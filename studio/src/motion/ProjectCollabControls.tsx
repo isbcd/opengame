@@ -118,7 +118,7 @@ export function ProjectPresenceBar({
 }) {
   const { locale } = useI18n();
   const isZh = locale.toLowerCase().startsWith('zh');
-  const { account } = useAccountSummary();
+  const { account } = useAccountSummary({ eager: false, enabled: false });
   const isTeamWorkspace = account?.activeWorkspace?.workspaceType === 'team';
   const selfDisplayName = account?.user?.name?.trim() || account?.user?.email?.split('@')[0] || '';
   const selfAvatarUrl = account?.user?.avatarUrl ?? null;
@@ -307,7 +307,7 @@ export function ProjectVisibilityControl({
 }) {
   const { locale } = useI18n();
   const isZh = locale.toLowerCase().startsWith('zh');
-  const { account } = useAccountSummary();
+  const { account } = useAccountSummary({ eager: false, enabled: false });
   const isTeamWorkspace = account?.activeWorkspace?.workspaceType === 'team';
 
   if (!isTeamWorkspace) return null;
