@@ -226,3 +226,52 @@ it('never retries a verification code or automatically sends another email after
   expect(fetcher).toHaveBeenCalledTimes(3);
   expect(fallback).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['TURNSTILE_REQUIRED', 400, false],
+  ['TURNSTILE_FAILED', 400, false],
+  ['TURNSTILE_UNAVAILABLE', 503, false],
+  ['EMAIL_DOMAIN_BLOCKED', 403, false],
+  ['EMAIL_DELIVERY_REJECTED', 400, false],
+  ['OTP_RATE_LIMITED', 429, false],
+  ['EMAIL_FLOW_EXPIRED', 400, true],
+  ['EMAIL_FLOW_INVALID', 400, true],
+  ['ACCOUNT_CHANGED', 409, true],
+] as const)('releases a provisional send after a confirmed %s rejection', async (code, status, resend) => {
+  const first = await setup();
+  if (resend) {
+    first.fetcher.mockResolvedValueOnce(Response.json(register));
+    await first.transport.start(start);
+    await vi.advanceTimersByTimeAsync(60_000);
+  }
+  first.fetcher.mockResolvedValueOnce(Response.json({ code }, { status }));
+  await expect(first.transport.start({ ...start, resend })).rejects.toMatchObject({
+    code: code === 'TURNSTILE_REQUIRED' ? 'AUTH_UNAVAILABLE' : code === 'TURNSTILE_UNAVAILABLE' ? 'CHALLENGE_UNAVAILABLE' : code,
+  });
+  expect(first.fetcher).toHaveBeenCalledTimes(resend ? 2 : 1);
+  first.controller.abort();
+  const next = await setup();
+  next.fetcher.mockResolvedValueOnce(Response.json(register));
+  await expect(next.transport.start(start)).resolves.toEqual({ kind: 'register' });
+  expect(next.fetcher).toHaveBeenCalledOnce();
+});
+
+it.each(['offline', 'timeout', 'delivery unknown', 'unknown rejection', 'unclassified 429', 'sent'])(
+  'keeps the same-address cooldown after a send with outcome %s', async outcome => {
+    const first = await setup();
+    if (outcome === 'offline') first.fetcher.mockRejectedValueOnce(new TypeError());
+    if (outcome === 'timeout') first.fetcher.mockRejectedValueOnce(new DOMException('', 'TimeoutError'));
+    if (outcome === 'delivery unknown') first.fetcher.mockResolvedValueOnce(Response.json({ code: 'EMAIL_DELIVERY_UNAVAILABLE' }, { status: 503 }));
+    if (outcome === 'unknown rejection') first.fetcher.mockResolvedValueOnce(Response.json({ code: 'UNKNOWN' }, { status: 400 }));
+    if (outcome === 'unclassified 429') first.fetcher.mockResolvedValueOnce(new Response(null, { status: 429 }));
+    if (outcome === 'sent') first.fetcher.mockResolvedValueOnce(Response.json(register));
+    const sent = first.transport.start(start);
+    if (outcome === 'sent') await expect(sent).resolves.toEqual({ kind: 'register' });
+    else await expect(sent).rejects.toHaveProperty('code');
+    expect(first.fetcher).toHaveBeenCalledOnce();
+    first.controller.abort();
+    const next = await setup();
+    await expect(next.transport.start(start)).rejects.toMatchObject({ code: 'OTP_RATE_LIMITED' });
+    expect(next.fetcher).not.toHaveBeenCalled();
+  },
+);
