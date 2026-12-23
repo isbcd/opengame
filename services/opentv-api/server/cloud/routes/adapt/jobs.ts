@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
-import { adaptErrorCode, adaptErrorKey, tryHint } from '../../adapt-errors.ts';
+import { adaptErrorCode, adaptErrorKey, parseMediaFailure, tryHint } from '../../adapt-errors.ts';
 import { digest } from '../../auth/amr.ts';
 import { register, type Output } from '../../workers/media/db.ts';
 import { transaction } from '../projects/common.ts';
@@ -52,14 +52,17 @@ export async function reserve(tx: PoolClient, actor: WorkspaceActor, cookie: str
   return { ...job, workspaceId: ws, jobId, sessionHash: digest(cookie) };
 }
 
-export async function failed(db: Pool, ticket: Ticket, errorCode?: string) {
+export async function failed(db: Pool, ticket: Ticket, errorCode?: string, detail?: string) {
   const { workspaceId: ws, jobId, runId, analysisId } = ticket;
   const safeCode = adaptErrorCode(errorCode) ?? null;
+  const diagnostic = safeCode && detail && ticket.kind === 'adapt_analyze'
+    ? parseMediaFailure(safeCode + '|' + detail).detail : undefined;
   await transaction(db, async tx => {
     const { rows: [row] } = await tx.query(`UPDATE tv_jobs SET status=CASE WHEN status='cancelling'
-      THEN 'cancelled' ELSE 'failed' END, error_code=COALESCE($3, error_code)
+      THEN 'cancelled' ELSE 'failed' END, error_code=COALESCE($3, error_code),
+      error_message=CASE WHEN status='cancelling' THEN NULL ELSE $4 END
       WHERE workspace_id=$1 AND job_id=$2 AND status IN ('queued','running','cancelling')
-      RETURNING status`, [ws, jobId, safeCode]);
+      RETURNING status`, [ws, jobId, safeCode, diagnostic ?? null]);
     if (!row) return;
     await tx.query('UPDATE tv_dag_runs SET status=$3 WHERE workspace_id=$1 AND run_id=$2', [ws, jobId, row.status]);
     await tx.query(`UPDATE tv_adapt_runs SET status=$4 WHERE workspace_id=$1 AND run_id=$2 AND source_id=$3
@@ -152,6 +155,7 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
       [ws, analysisId, runId, jobId]);
     return;
   }
+  let downloadDetail: string | undefined;
   try {
     const state = analysisId ? await session(db, ws, analysisId, runId) : undefined;
     if (analysisId && !state) throw new Error('Missing source');
@@ -163,8 +167,9 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
       } catch (err) {
         // Queue failures also cover storage, decoding and frame extraction.
         // Never guess a download failure from the source type or forward raw worker text.
-        const code = adaptErrorCode(err instanceof Error ? err.message : undefined);
-        throw new Error(code ?? 'MEDIA_PREPARATION_FAILED');
+        const failure = parseMediaFailure(err instanceof Error ? err.message : undefined);
+        downloadDetail = failure.detail;
+        throw new Error(failure.code ?? 'MEDIA_PREPARATION_FAILED');
       }
       if (kind === 'adapt_analyze') {
         clock = selection(outputs.source ?? {}, ticket.input, Object.keys(outputs).filter(n => n.startsWith('frame-')).length);
@@ -229,7 +234,7 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
     });
     const record = services.recordFailure;
     if (code && record) await tryHint(() => record(adaptErrorKey(ws, jobId), code));
-    await failed(db, ticket, code);
+    await failed(db, ticket, code, downloadDetail);
     throw error;
   }
 }

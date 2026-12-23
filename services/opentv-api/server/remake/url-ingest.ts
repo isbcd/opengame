@@ -1,6 +1,6 @@
 import { requiresPlatformResolver } from '../../../../packages/opentv-shared/remake-link.ts';
 import { resolver } from './resolver.ts';
-import { platformFailure, platformFormats } from './platform-import.ts';
+import { platformFailureDetail, platformFormats } from './platform-import.ts';
 import { runCommand } from '../child-processes.ts';
 import { lookup } from 'node:dns/promises';
 import { createWriteStream } from 'node:fs';
@@ -173,7 +173,7 @@ async function downloadPage(url: URL, dir: string, signal: AbortSignal, progress
       upstream.on('error', () => res.destroy());
       res.on('close', () => upstream.destroy());
       req.pipe(upstream);
-    } catch { res.writeHead(403).end(); }
+    } catch { res.writeHead(403, 'OpenTV URL blocked').end(); }
   });
   proxy.on('connection', socket => {
     sockets.add(socket);
@@ -298,10 +298,14 @@ export async function downloadVideo(raw: string, dir: string, options?: {
     if (error instanceof RemakeError) throw error;
     if (signal.aborted) throw new RemakeError(504, 'DOWNLOAD_TIMEOUT', 'The video download timed out.');
     const reason = error instanceof Error && 'stderr' in error ? String(error.stderr) : '';
-    const code = platformFailure(reason);
+    const detail = platformFailureDetail(reason);
+    const { code } = detail;
     const message = {
       DOWNLOAD_TIMEOUT: 'The video download timed out.',
-      VIDEO_RESTRICTED: 'Video requires access.',
+      UNSAFE_URL: 'Blocked video URL.',
+      VIDEO_RATE_LIMITED: 'Too many requests. Try again later.',
+      VIDEO_LOGIN_REQUIRED: 'The video platform requires sign-in.',
+      VIDEO_RESTRICTED: 'The platform declined this request.',
       VIDEO_GONE: 'Video unavailable.',
       VIDEO_UNSUPPORTED: 'Unsupported link.',
       VIDEO_FORMAT_UNAVAILABLE: 'No compatible video format is available.',
@@ -310,8 +314,7 @@ export async function downloadVideo(raw: string, dir: string, options?: {
       DOWNLOAD_FAILED: 'Could not download the video. Try a direct MP4 URL or local upload.',
     }[code];
     const failure = new RemakeError(code === 'DOWNLOAD_TIMEOUT' ? 504 : 422, code, message);
-    const status = /HTTP Error ([45]\d\d)\b/i.exec(reason)?.[1];
-    throw status ? Object.assign(failure, { upstreamStatus: Number(status) }) : failure;
+    throw reason ? Object.assign(failure, detail) : failure;
   } finally {
     dispose();
   }

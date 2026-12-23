@@ -40,7 +40,10 @@ it('uses a matching sheet clock and tile count in the FFmpeg selection, includin
     const sample = { width: 960, height: 540, duration: 205, hasAudio: true, isImage: false, format: 'mov' };
     sandbox.run = async (_binary, args) => {
       const filter = args[args.indexOf('-filter_complex') + 1];
-      assert.match(filter, /trim=start=5:end=202,setpts=PTS-STARTPTS/);
+      const seek = args.indexOf('-ss');
+      assert.ok(seek > 0 && seek < args.indexOf('-i'));
+      assert.deepEqual(args.slice(seek, seek + 4), ['-ss', '5', '-t', '197']);
+      assert.match(filter, /setpts=PTS-STARTPTS/);
       assert.match(filter, /fps=23\/196\.6:start_time=0:round=up/);
       assert.match(filter, /tile=4x6/);
       const count = Number(args[args.indexOf('-frames:v') + 1]);
@@ -71,4 +74,27 @@ it('fails closed on empty, disordered, gapped, fabricated or incomplete clocks',
     [{ timeRange: '0–194' }], [{ timeRange: '00:00–00:197' }]]) {
     assert.throws(() => checkedBeats(value, 197), { message: 'INCOMPLETE_TIMELINE' });
   }
+});
+
+it('checks the selected interval on long sources, and never silently analyzes with zero reader windows', async () => {
+  await withSandbox(mediaConfig({}), async sandbox => {
+    const source = { width: 960, height: 540, duration: 2734.57, hasAudio: true, isImage: false, format: 'mov' };
+    let calls = 0;
+    sandbox.run = async (_binary, args) => {
+      calls++;
+      const count = Number(args[args.indexOf('-frames:v') + 1]);
+      await Promise.all(Array.from({ length: count }, (_, i) =>
+        writeFile(join(sandbox.dir, 'frame-' + String(i + 1).padStart(2, '0') + '.jpg'), '')));
+      return '';
+    };
+    await assert.rejects(extractFrames(sandbox, 'video.mp4', source), { message: 'VIDEO_RANGE_TOO_LONG' });
+    await assert.rejects(extractFrames(sandbox, 'video.mp4', source, 10, 1810.01), { message: 'VIDEO_RANGE_TOO_LONG' });
+    await assert.rejects(extractFrames(sandbox, 'video.mp4', source, -1, 30), { message: 'Invalid source range' });
+    sandbox.config.maxDuration = 3600;
+    await assert.rejects(extractFrames(sandbox, 'video.mp4', source, 0, source.duration, true), { message: 'VIDEO_RANGE_TOO_LONG' });
+    assert.equal(calls, 0);
+    sandbox.config.maxDuration = 1800;
+    assert.equal((await extractFrames(sandbox, 'video.mp4', source, 2400, 2460, true)).frames.length, 16);
+    assert.equal((await extractFrames(sandbox, 'video.mp4', source, 60, 1860, true)).frames.length, 32);
+  });
 });
