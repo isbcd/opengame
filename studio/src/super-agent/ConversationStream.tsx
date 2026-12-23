@@ -244,7 +244,7 @@ export function ConversationStream({
   routedChatId,
   composerScopeKey,
   draftStudio = null,
-  draftOwner,
+  draftOwner, onLandingEditor,
   homeVisit = 0,
   conversations = [],
   activeArtifacts = [],
@@ -344,6 +344,7 @@ export function ConversationStream({
   composerScopeKey?: number;
   draftStudio?: DraftStudio | null;
   draftOwner?: string;
+  onLandingEditor?: (state: import('./useLandingDraft').LandingEditor) => void;
   conversations?: SuperAgentChatSummary[];
   activeArtifacts?: SuperAgentArtifact[];
   requestedMode?: SuperAgentCreationModeId | null;
@@ -1334,6 +1335,12 @@ export function ConversationStream({
   const hasMotionMedia = motionTabs && (localMotionFiles.length > 0 || attachments.some(isMotionMedia));
   const hasDraft = Boolean(text.trim() || cloneUrl || hasMotionMedia) || inlineMentions.length > 0 || hasBrowserAnnotation || hasGameStudioBrief;
   useGameDraftGuard(hasDraft || attachments.length > 0 || uploading);
+  useLayoutEffect(() => {
+    if (active && !chat && prevScopeKeyRef.current === effectiveScopeKey) onLandingEditor?.({
+      requestId: pendingDraftRequestIdRef.current?.requestId, prompt: text, attachments,
+      busy: uploading || submittingRef.current || sending, occupied: Boolean(text || hasDraft || attachments.length),
+    });
+  });
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);
   // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
   const signInToSend = !sessionRetry && cloudGuest && !editingQueuedId;

@@ -916,9 +916,7 @@ export function SuperAgentWorkspace({
   }, [homeVisit]);
   // Clear a one-shot mode seed once the route owns that mode so later Browser Back to `/agent` resets to CreationHome.
   useEffect(() => {
-    if (draftSeed?.mode && requestedMode === draftSeed.mode) {
-      setDraftSeed(null);
-    }
+    if (draftSeed?.mode && requestedMode === draftSeed.mode) setDraftSeed(null);
   }, [draftSeed, requestedMode]);
   const viewerPaneId = useId();
   const [viewerWidth, setViewerWidth] = useState<number | null>(null);
@@ -2137,6 +2135,7 @@ export function SuperAgentWorkspace({
     // composer alone, while a first send that materializes this draft into its own chat keeps the same scope and
     // still clears the attachments it sent (OPEND-6641, OPEND-6676).
     const sendScopeKey = composerScopeRef.current.key;
+    const landingId = meta?.requestId ?? (!meta?.keepDraftAttachments ? draftSeed?.requestId : undefined);
     const scopeStillOwned = () => composerScopeRef.current.key === sendScopeKey;
     beginSending();
     try {
@@ -2207,7 +2206,7 @@ export function SuperAgentWorkspace({
         // A new conversation and its first message go in one request, so a failed send leaves no empty one.
         const created = await createChat({ ...init, ...(meta?.requestId ? { requestId: meta.requestId } : {}), turn: turnPayload });
         meta?.onTargetChat?.(created.id);
-        if (meta?.requestId) await finishLandingSend?.(meta.requestId);
+        if (landingId) await landing?.finish(landingId);
       }
       if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
       return true;
@@ -3597,11 +3596,12 @@ export function SuperAgentWorkspace({
   const agentsLoaded = agentDir !== null || runtimesDir !== null;
   const handoffRuntimeId = selection.runtimeId ?? (isCloudOnly ? PILOT_RUNTIME_ID : undefined);
   const handoffRuntime = availableRuntimes.find(runtime => runtime.id === handoffRuntimeId);
-  const finishLandingSend = useLandingHomeHandoff({
+  const landing = useLandingHomeHandoff({
     active, agents: handoffRuntime?.agents ?? (isCloudOnly ? [] : agents), onChatIdChange, applyPendingHandoff,
     agentsLoaded: handoffRuntimeId ? runtimesDir !== null : agentDir !== null,
     chatId, cloudAccountEpoch, cloudGuest, selection, routedChatIdRef, setSelection,
     markModelPicked: useCallback(() => { userPickedEngineRef.current = true; }, []),
+    resetLandingEditor: () => { setAttachments([]); setDraftSeed({ id: ++handoffSeqRef.current, text: '' }); },
     onNotice: message => showToast(t(message), 'error', 'feedback'),
     onExpired: () => showToast(t('This prompt expired. Return to the homepage and try again.'), 'error', 'feedback'),
   });
@@ -3779,6 +3779,7 @@ export function SuperAgentWorkspace({
             interactionTrack: handoffTrack, supportsChoiceCard: handoffSupportsChoiceCard,
             ...(payload.requestId ? { requestId } : {}), turn,
           });
+          if (verify && payload.requestId) await landing?.finish(payload.requestId);
           bindWorkflowRunAgentTask(handoffAttachments, conversation.id, conversation.state);
           if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);
         }
@@ -3800,7 +3801,7 @@ export function SuperAgentWorkspace({
       }
     })();
   }, [
-    active, chatId, loadFailed, pendingAutoSend, sending, agentsLoaded, agentDir, agents,
+    active, chatId, loadFailed, pendingAutoSend, sending, agentsLoaded, agentDir, agents, landing,
     runtimesDir, runtimesError, agentStatus.ready, activeChat, conversations, launchHostAgent,
     availableRuntimes, selection.runtimeId, selection.engine, selection.model, selection.reasoning,
     turnModel, permissionMode, applyChatSnapshot, createChat, onChatIdChange, showToast, t,
@@ -4120,7 +4121,7 @@ export function SuperAgentWorkspace({
             routedChatId={chatId}
             composerScopeKey={composerScopeKey}
             draftStudio={studio}
-            draftOwner={draftOwner}
+            draftOwner={draftOwner} onLandingEditor={landing?.onEditor}
             homeVisit={homeVisit}
             conversations={conversations}
             activeArtifacts={viewerArtifacts}

@@ -25,6 +25,7 @@ import {
   type HostedAccountIdentity,
 } from './landingHomeHandoff';
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
+import { useLandingDraft } from './useLandingDraft';
 import { uploadSuperAgentFile } from './superAgentClient';
 
 // Object spread keeps this guard through queueing. JSON serialization never carries it.
@@ -46,6 +47,7 @@ interface LandingHomeHandoffOptions {
   setSelection: Dispatch<SetStateAction<AgentSelection>>;
   markModelPicked: () => void;
   onExpired?: () => void;
+  resetLandingEditor?: () => void;
   onNotice?: (message: string) => void;
   onChatIdChange: (id: string | null, replace?: boolean, mode?: SuperAgentCreationModeId | null) => void;
   applyPendingHandoff: () => void;
@@ -133,9 +135,13 @@ function useStudioLandingHomeHandoff({
   markModelPicked,
   onExpired,
   onNotice,
+  resetLandingEditor,
   onChatIdChange,
   applyPendingHandoff,
 }: LandingHomeHandoffOptions) {
+  const { remember, clear, onEditor } = useLandingDraft({
+    active, chatId, cloudGuest, cloudAccountEpoch, applyPendingHandoff, resetLandingEditor,
+  }, readHostedAccountIdentity);
   const pendingManual = useRef<string | null>(null);
   const consumingLandingHandoffRef = useRef<string | null>(null);
   const pendingModelDispatchRef = useRef<PendingModelDispatch | null>(null);
@@ -196,10 +202,12 @@ function useStudioLandingHomeHandoff({
       if (!stillHere()) return 'left';
       if (current === 'signed-out' || (owner && !current?.workspaceId) || epoch !== latestRef.current.cloudAccountEpoch) return 'wait';
       if (!sameHostedAccountIdentity(owner, current)) {
+        clear(handoffId);
         retire();
         return 'stop';
       }
       if (expired(createdAt)) {
+        clear(handoffId);
         latestRef.current.onExpired?.();
         retire();
         return 'stop';
@@ -210,6 +218,10 @@ function useStudioLandingHomeHandoff({
     if (result === 'wait') return false;
     if (result === 'stop' || result === 'left') return true;
     if (result === 'prefill') payload.autoSend = false;
+    if (owner && !queued.keepFiles && !remember(owner, payload)) {
+      payload.autoSend = false;
+      queued.keepFiles = true;
+    }
     if (owner && payload.autoSend) {
       waitingForQueue.current = handoffId;
       payload[submissionCheck] = async () => {
@@ -237,7 +249,7 @@ function useStudioLandingHomeHandoff({
     if (routedChatIdRef.current) onChatIdChange(null, true, payload.mode ?? null);
     else applyPendingHandoff();
     return true;
-  }, [applyPendingHandoff, onChatIdChange, routedChatIdRef, unlock]);
+  }, [applyPendingHandoff, clear, onChatIdChange, remember, routedChatIdRef, unlock]);
 
   useEffect(() => {
     const queued = pendingModelDispatchRef.current;
@@ -368,7 +380,8 @@ function useStudioLandingHomeHandoff({
           }
           const { record } = claimed;
           if (!mounted.current || currentGameUrl().href !== url.href) return;
-          let canAutoSend = claimed.canAutoSend && !attempt.claimed && !attempt.guestIdentityUncertain && record.rolloutAutoSend === true &&
+          const reload = (performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload';
+          let canAutoSend = !reload && claimed.canAutoSend && !attempt.claimed && !attempt.guestIdentityUncertain && record.rolloutAutoSend === true &&
             Boolean(owner) && explicitId === record.id && record.ownerKind !== 'unknown';
           attempt.claimed = true;
           if (accountEpochChanged()) { unavailable = true; return; }
@@ -441,11 +454,13 @@ function useStudioLandingHomeHandoff({
     else applyPendingHandoff();
   }, [active, dispatch, unlock, agents, agentsLoaded, chatId, cloudAccountEpoch, cloudGuest, markModelPicked, onChatIdChange, applyPendingHandoff, retryTick, routedChatIdRef, selection.engine, selection.model, setSelection]);
 
-  return useCallback(async (requestId: string) => {
+  const finish = useCallback(async (requestId: string) => {
+    clear(requestId);
     if (pendingManual.current !== requestId) return;
     pendingManual.current = null;
     const url = currentGameUrl();
     if (url.searchParams.get('home_handoff') === requestId) replaceGameUrl(withoutSuperAgentPromptLink(url.href));
     await deleteLandingHomeHandoff(requestId);
-  }, []);
+  }, [clear]);
+  return { finish, onEditor };
 }
