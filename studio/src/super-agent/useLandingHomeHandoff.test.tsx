@@ -58,6 +58,49 @@ async function flush(ticks = 8) {
   }
 }
 
+interface HandoffHarnessControls {
+  setEpoch: (epoch: number) => void;
+  setAgentsLoaded: (loaded: boolean) => void;
+}
+
+function HandoffHarness({
+  controls,
+  applyPendingHandoff,
+  initialAgentsLoaded = true,
+}: {
+  controls: HandoffHarnessControls;
+  applyPendingHandoff: () => void;
+  initialAgentsLoaded?: boolean;
+}) {
+  const [epoch, setEpoch] = useState(1);
+  const [agentsLoaded, setAgentsLoaded] = useState(initialAgentsLoaded);
+  controls.setEpoch = setEpoch;
+  controls.setAgentsLoaded = setAgentsLoaded;
+  const [selection, setSelection] = useState<AgentSelection>({
+    engine: 'pilot',
+    model: 'default',
+    reasoning: 'default',
+  });
+  const routedChatIdRef = useRef<string | null>(null);
+  const markModelPicked = useRef(() => {}).current;
+  const onChatIdChange = useRef(() => {}).current;
+  useLandingHomeHandoff({
+    active: true,
+    agents: [],
+    agentsLoaded,
+    chatId: null,
+    cloudGuest: false,
+    cloudAccountEpoch: epoch,
+    selection,
+    routedChatIdRef,
+    setSelection,
+    markModelPicked,
+    onChatIdChange,
+    applyPendingHandoff,
+  });
+  return null;
+}
+
 describe('useLandingHomeHandoff', () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -78,7 +121,7 @@ describe('useLandingHomeHandoff', () => {
     container.remove();
   });
 
-  it('dispatches exactly once with autoSend=true and uploaded attachment when switching models and URL also contains prompt', async () => {
+  it('uses the cloud model catalog to switch models and auto-send once with the uploaded attachment', async () => {
     const file = new File(['img-bytes'], 'card.png', { type: 'image/png' });
     const record = {
       id: 'h-model-1',
@@ -86,8 +129,8 @@ describe('useLandingHomeHandoff', () => {
       ownerAccountId: 'app-user-1',
       rolloutAutoSend: true,
       prompt: '给我生成一个圣诞节礼物卡片',
-      mode: 'website' as const,
-      model: 'gpt-6.3-astra',
+      mode: 'media' as const,
+      model: 'doubao-seedance-2-5-260628',
       media: {},
       files: [file],
     };
@@ -115,11 +158,12 @@ describe('useLandingHomeHandoff', () => {
     const agents: LocalAgent[] = [
       {
         id: 'pilot',
-        name: 'Pilot',
+        name: 'Cloud',
+        icon: 'cloud',
         installed: true,
         models: [
           { id: 'default', label: 'Default' },
-          { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' },
+          { id: 'doubao-seedance-2-5-260628', label: 'Seedance 2.5' },
         ],
       } as unknown as LocalAgent,
     ];
@@ -127,7 +171,7 @@ describe('useLandingHomeHandoff', () => {
     const applyPendingHandoff = vi.fn();
     const onChatIdChange = vi.fn();
     const markModelPicked = vi.fn();
-    let latestModel = '';
+    const harness = { latestModel: '' };
 
     function Harness() {
       const [selection, setSelection] = useState<AgentSelection>({
@@ -135,7 +179,7 @@ describe('useLandingHomeHandoff', () => {
         model: 'default',
         reasoning: 'default',
       });
-      latestModel = selection.model;
+      harness.latestModel = selection.model;
       const routedChatIdRef = useRef<string | null>(null);
       useLandingHomeHandoff({
         active: true,
@@ -159,7 +203,7 @@ describe('useLandingHomeHandoff', () => {
     });
     await flush(12);
 
-    expect(latestModel).toBe('gpt-6.3-astra');
+    expect(harness.latestModel).toBe('doubao-seedance-2-5-260628');
     expect(markModelPicked).toHaveBeenCalledTimes(1);
     expect(mocks.claimLandingHomeHandoff).toHaveBeenCalledTimes(1);
     expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
@@ -167,6 +211,13 @@ describe('useLandingHomeHandoff', () => {
     const dispatched = mocks.holdSuperAgentHandoff.mock.calls[0]?.[0] as SuperAgentHandoffPayload;
     expect(dispatched.autoSend).toBe(true);
     expect(dispatched.prompt).toBe('给我生成一个圣诞节礼物卡片');
+    expect(dispatched.mode).toBe('media');
+    expect(dispatched.contextTags).toContainEqual({
+      kind: 'param',
+      label: 'doubao-seedance-2-5-260628',
+      source: 'explicit',
+      optionKey: 'model',
+    });
     expect(dispatched.attachments).toEqual([{ id: 'att-1', kind: 'file', title: 'card.png' }]);
     expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledWith('h-model-1');
     expect(applyPendingHandoff).toHaveBeenCalledTimes(1);
@@ -207,11 +258,11 @@ describe('useLandingHomeHandoff', () => {
     ];
 
     const applyPendingHandoff = vi.fn();
-    let setLoadedExternal!: (v: boolean) => void;
+    const harness = { setLoaded: (_value: boolean) => {} };
 
     function Harness() {
       const [loaded, setLoaded] = useState(false);
-      setLoadedExternal = setLoaded;
+      harness.setLoaded = setLoaded;
       const [selection, setSelection] = useState<AgentSelection>({
         engine: 'pilot',
         model: 'gpt-6.3-astra',
@@ -238,7 +289,7 @@ describe('useLandingHomeHandoff', () => {
     await act(async () => { root.render(<Harness />); });
     await flush(4);
     // Flip agentsLoaded to true while readHostedAccountSummary is still pending
-    await act(async () => { setLoadedExternal(true); });
+    await act(async () => { harness.setLoaded(true); });
     await flush(4);
     // Now resolve account summary
     await act(async () => {
@@ -279,11 +330,11 @@ describe('useLandingHomeHandoff', () => {
     mocks.deleteLandingHomeHandoff.mockResolvedValue(undefined);
 
     const applyPendingHandoff = vi.fn();
-    let bumpEpoch!: () => void;
+    const harness = { bumpEpoch: () => {} };
 
     function Harness() {
       const [epoch, setEpoch] = useState(1);
-      bumpEpoch = () => setEpoch(e => e + 1);
+      harness.bumpEpoch = () => setEpoch(e => e + 1);
       const [selection, setSelection] = useState<AgentSelection>({
         engine: 'pilot',
         model: 'default',
@@ -310,7 +361,7 @@ describe('useLandingHomeHandoff', () => {
     await act(async () => { root.render(<Harness />); });
     await flush(4);
     // Account epoch updates while first readHostedAccountSummary is still in flight
-    await act(async () => { bumpEpoch(); });
+    await act(async () => { harness.bumpEpoch(); });
     await flush(4);
     // First read resolves as signed-out (pending) -> triggers queued retry -> second read is signed-in
     await act(async () => {
@@ -505,6 +556,140 @@ describe('useLandingHomeHandoff', () => {
     expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledWith(record.id);
     expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
     expect(applyPendingHandoff).not.toHaveBeenCalled();
+  });
+
+  it.each(['guest', 'authenticated'] as const)(
+    'rejects an in-flight %s upload after the account epoch changes',
+    async ownerKind => {
+      const record = {
+        id: `h-${ownerKind}-epoch-switch`,
+        ownerKind,
+        ownerAccountId: ownerKind === 'authenticated' ? 'app-user-1' : null,
+        rolloutAutoSend: true,
+        prompt: '账号或工作区变化后不能发送旧上传',
+        mode: 'website' as const,
+        media: {},
+        files: [new File(['secret'], 'secret.png', { type: 'image/png' })],
+      };
+      mocks.currentHref = `https://open-design.ai/studio/agent?home_handoff=${record.id}&auto_send=1`;
+      if (ownerKind === 'guest') {
+        safeSessionStorage()?.setItem(LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({
+          id: record.id,
+          createdAt: Date.now(),
+        }));
+      }
+      let resolveUpload!: (value: unknown) => void;
+      mocks.uploadSuperAgentFile.mockImplementationOnce(() => new Promise(resolve => {
+        resolveUpload = resolve;
+      }));
+      mocks.readHostedAccountSummary.mockResolvedValue({
+        state: 'signed-in',
+        userId: 'studio-u1',
+        appUserId: 'app-user-1',
+        activeWorkspace: { id: 'workspace-a' },
+      });
+      mocks.readLandingHomeHandoff.mockResolvedValue(record);
+      mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
+      mocks.deleteLandingHomeHandoff.mockResolvedValue(undefined);
+
+      const controls: HandoffHarnessControls = {
+        setEpoch: () => {},
+        setAgentsLoaded: () => {},
+      };
+      const applyPendingHandoff = vi.fn();
+      await act(async () => {
+        root.render(<HandoffHarness controls={controls} applyPendingHandoff={applyPendingHandoff} />);
+      });
+      await flush(8);
+      expect(resolveUpload).toBeTypeOf('function');
+
+      await act(async () => { controls.setEpoch(2); });
+      await flush(4);
+      await act(async () => {
+        resolveUpload({ id: 'att-stale', kind: 'file', title: 'secret.png' });
+      });
+      await flush(8);
+
+      expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledWith(record.id);
+      expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+      expect(applyPendingHandoff).not.toHaveBeenCalled();
+    },
+  );
+
+  it('preserves the draft after an inconclusive post-upload account read and dispatches on retry', async () => {
+    const record = {
+      id: 'h-inconclusive-account-read',
+      ownerKind: 'authenticated' as const,
+      ownerAccountId: 'app-user-1',
+      rolloutAutoSend: true,
+      prompt: '账号复核暂时失败时保留草稿',
+      mode: 'website' as const,
+      media: {},
+      files: [new File(['retry'], 'retry.png', { type: 'image/png' })],
+    };
+    mocks.currentHref = `https://open-design.ai/studio/agent?home_handoff=${record.id}&auto_send=1`;
+    let rejectSecondRead!: (reason: Error) => void;
+    let resolveThirdRead!: (value: unknown) => void;
+    let accountReads = 0;
+    const account = {
+      state: 'signed-in',
+      userId: 'studio-u1',
+      appUserId: 'app-user-1',
+      activeWorkspace: { id: 'workspace-a' },
+    };
+    mocks.readHostedAccountSummary.mockImplementation(() => {
+      accountReads += 1;
+      if (accountReads === 1) return Promise.resolve(account);
+      if (accountReads === 2) {
+        return new Promise((_, reject) => { rejectSecondRead = reject; });
+      }
+      if (accountReads === 3) {
+        return new Promise(resolve => { resolveThirdRead = resolve; });
+      }
+      return Promise.resolve(account);
+    });
+    mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
+    mocks.uploadSuperAgentFile.mockResolvedValue({ id: 'att-retry', kind: 'file', title: 'retry.png' });
+    mocks.deleteLandingHomeHandoff.mockResolvedValue(undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const controls: HandoffHarnessControls = {
+      setEpoch: () => {},
+      setAgentsLoaded: () => {},
+    };
+    const applyPendingHandoff = vi.fn();
+    await act(async () => {
+      root.render(
+        <HandoffHarness
+          controls={controls}
+          applyPendingHandoff={applyPendingHandoff}
+          initialAgentsLoaded={false}
+        />,
+      );
+    });
+    await flush(8);
+    expect(rejectSecondRead).toBeTypeOf('function');
+
+    await act(async () => { controls.setAgentsLoaded(true); });
+    await flush(4);
+    await act(async () => { rejectSecondRead(new Error('account summary unavailable')); });
+    await flush(8);
+
+    expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+    expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+    expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
+
+    await act(async () => { resolveThirdRead(account); });
+    await flush(12);
+
+    expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(2);
+    expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(1);
+    const dispatched = mocks.holdSuperAgentHandoff.mock.calls[0]?.[0] as SuperAgentHandoffPayload;
+    expect(dispatched.autoSend).toBe(true);
+    expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledTimes(1);
+    expect(applyPendingHandoff).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
   });
 
   it('prefills the URL fallback prompt when another tab consumes the draft before claiming', async () => {

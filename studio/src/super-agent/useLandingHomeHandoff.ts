@@ -156,7 +156,17 @@ export function useLandingHomeHandoff({
       const fallbackLink = readSuperAgentPromptLink(url.search);
       const tabId = getOrCreateLandingTabId();
       let completedOrSettled = false;
+      const attemptAccountEpoch = latestRef.current.cloudAccountEpoch;
+      const tracksCloudAccountEpoch = getCachedCloudDisklessMode();
+      const accountEpochChanged = () => (
+        tracksCloudAccountEpoch && latestRef.current.cloudAccountEpoch !== attemptAccountEpoch
+      );
       void (async () => {
+        const rejectStaleUpload = async () => {
+          await deleteLandingHomeHandoff(homeHandoffId);
+          replaceGameUrl(withoutSuperAgentPromptLink(url.href));
+          completedOrSettled = true;
+        };
         try {
           // 1. Peek without claiming so we can verify account ownership (by appUserId)
           // and wait for model catalog before acquiring the cross-tab processing lock.
@@ -208,6 +218,10 @@ export function useLandingHomeHandoff({
 
           // 2. Check the latest `agentsLoaded` value after async reads so mid-flight loads are not missed.
           if (peeked.model && !latestRef.current.agentsLoaded) return;
+          if (accountEpochChanged()) {
+            retryQueuedRef.current = true;
+            return;
+          }
 
           // 3. Atomically claim in a single readwrite IndexedDB transaction (only 1 tab ever auto-sends).
           const claimed = await claimLandingHomeHandoff(homeHandoffId, tabId);
@@ -225,6 +239,10 @@ export function useLandingHomeHandoff({
           if (claimed.status === 'claimed-by-other') {
             replaceGameUrl(withoutSuperAgentPromptLink(url.href));
             completedOrSettled = true;
+            return;
+          }
+          if (accountEpochChanged()) {
+            await rejectStaleUpload();
             return;
           }
 
@@ -257,25 +275,26 @@ export function useLandingHomeHandoff({
           if (failedCount > 0) {
             canAutoSend = false;
           }
+          if (accountEpochChanged()) {
+            await rejectStaleUpload();
+            return;
+          }
 
           // Keep the handoff bound to the signed-in account and workspace that accepted its files.
-          // A confirmed identity change aborts the transfer; an inconclusive read only disables auto-send.
+          // A confirmed identity change aborts the transfer; an inconclusive read keeps the
+          // draft available so a queued readiness retry can verify it before dispatching.
           if (signedInIdentityBeforeUpload) {
             const accountAfterUpload = await readHostedAccountIdentity();
-            if (accountAfterUpload.status === 'signed-out') {
-              return;
-            }
-            if (accountAfterUpload.status === 'signed-in' && !sameHostedAccountIdentity(
-              signedInIdentityBeforeUpload,
-              accountAfterUpload.identity,
-            )) {
-              await deleteLandingHomeHandoff(homeHandoffId);
-              replaceGameUrl(withoutSuperAgentPromptLink(url.href));
-              completedOrSettled = true;
-              return;
-            }
             if (accountAfterUpload.status === 'unavailable') {
-              canAutoSend = false;
+              return;
+            }
+            if (
+              accountEpochChanged()
+              || accountAfterUpload.status === 'signed-out'
+              || !sameHostedAccountIdentity(signedInIdentityBeforeUpload, accountAfterUpload.identity)
+            ) {
+              await rejectStaleUpload();
+              return;
             }
           }
 
