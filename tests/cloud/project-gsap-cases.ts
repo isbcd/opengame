@@ -32,6 +32,22 @@ export function registerProjectGsapCases(createEnv: typeof createStudioTestEnv) 
     assert.equal(Number(blobs[0].size_bytes), Buffer.byteLength(source));
   });
 
+  it('keeps missing GSAP unavailable in trash without hiding existing files', async () => {
+    const env = createEnv();
+    const html = { path: 'index.html', content: script(asset) };
+    for (const extra of [[], [{ path: asset, content: 'custom' }]]) {
+      const { projectId } = await env.workspace.createProject(env.auth, { initialFiles: [html, ...extra] });
+      const url = buildProjectApiPath(projectId, '/preview/');
+      await env.workspace.trashProject(env.auth, projectId, { allowLastActive: true });
+      assert.equal((await env.studioApp.request(url + 'index.html')).status, 200);
+      for (const method of ['GET', 'HEAD']) {
+        const response = await env.studioApp.request(url + asset, { method });
+        assert.equal(response.status, extra.length ? 200 : 404);
+        if (extra.length && method === 'GET') assert.equal(await response.text(), 'custom');
+      }
+    }
+  });
+
   for (const [name, html, expected] of [
     ['entry', script(asset), 'bundled'],
     ['absolute project path', script('/' + asset), 'bundled'],

@@ -181,6 +181,7 @@ export function buildBlankProjectFiles(title: string, namingLanguage?: string | 
     null,
     2,
   ) + '\n';
+  const gsap = bundledGsap();
   const metadata = { title, ...(namingLanguage ? { namingLanguage } : {}) };
   const motionProjectJson = JSON.stringify(metadata, null, 2) + '\n';
   const motionAssetsJson = JSON.stringify({ assets: [] }, null, 2) + '\n';
@@ -190,7 +191,7 @@ export function buildBlankProjectFiles(title: string, namingLanguage?: string | 
     { path: 'hyperframes.json', content: hyperframesJson, mimeType: 'application/json; charset=utf-8' },
     { path: 'motion-project.json', content: motionProjectJson, mimeType: 'application/json; charset=utf-8' },
     { path: 'motion-assets.json', content: motionAssetsJson, mimeType: 'application/json; charset=utf-8' },
-    { path: PROJECT_GSAP_PATH, content: bundledGsap() },
+    ...(gsap === undefined ? [] : [{ path: PROJECT_GSAP_PATH, content: gsap }]),
   ];
 }
 
