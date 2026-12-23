@@ -1,6 +1,10 @@
 import { blockWorkspaceWrites, workspaceBlocked, WORKSPACE_TRANSITION } from './workspaceTransition';
-import { guardStoredDrafts, canChangeWorkspace, WORKSPACE_LOCK } from './workspaceEditGuard';
+import { guardStoredDrafts, canChangeWorkspace, subscribeWorkspaceIdle, WORKSPACE_LOCK } from './workspaceEditGuard';
+import { safeLocalStorage } from '../utils/safeStorage';
+import { browserRequest } from './diagnosticRequests';
+import { subscribePrivateAccountChanged } from './swrCache';
 import { apiUrl } from '../../../shared/api-paths';
+import { HOST_WORKSPACE_PATH } from '../../../gateway/account-paths';
 import type { CloudAccountSummary, CloudWorkspaceSummary } from './cloudAccountTypes';
 
 type StudioSession = {
@@ -39,7 +43,7 @@ function uniqueWorkspace(directory: CloudWorkspaceSummary[], selection: CloudSel
 }
 
 async function request<T>(url: string, signal: AbortSignal, body?: object): Promise<T> {
-  const response = await fetch(url, {
+  const response = await browserRequest(url, {
     ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
       : { method: 'GET' }),
     credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store', signal,
@@ -52,7 +56,9 @@ async function request<T>(url: string, signal: AbortSignal, body?: object): Prom
 
 // A notice invalidates the selection. Only a new document publishes the account.
 export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
-  if (location.protocol !== 'https:' || !navigator.locks) return () => {};
+  const local = safeLocalStorage();
+  if (location.protocol !== 'https:' || !navigator.locks || !local) return () => {};
+  const storage = local;
   let channel: BroadcastChannel;
   try { channel = new window.BroadcastChannel('od-auth-session'); } catch { return () => {}; }
   const stopDraftGuard = guardStoredDrafts();
@@ -76,8 +82,8 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
     // A peer may have completed the POST, failed or closed while holding the lock.
     if (workspaceBlocked()) {
       if (!exclusive) return;
-      if (localStorage.getItem(WORKSPACE_TRANSITION)?.startsWith('pending:')) {
-        localStorage.setItem(WORKSPACE_TRANSITION, crypto.randomUUID());
+      if (storage.getItem(WORKSPACE_TRANSITION)?.startsWith('pending:')) {
+        storage.setItem(WORKSPACE_TRANSITION, crypto.randomUUID());
       }
       return reload();
     }
@@ -96,7 +102,7 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
     if (session.activeWorkspaceId !== owner.activeWorkspace?.id) return reload();
     if (!exclusive) return;
     const candidate = async () => {
-      const selection = await request<CloudSelection>('/api/v1/workspaces/current', read);
+      const selection = await request<CloudSelection>(HOST_WORKSPACE_PATH, read);
       if (!current() || selection.userId !== session.authUserId || selection.appUserId !== session.user.appUserId ||
           !identifier(selection.workspaceId) || selection.workspaceId !== selection.activeWorkspaceId ||
           !Number.isSafeInteger(selection.activeWorkspaceVersion) || selection.activeWorkspaceVersion < 0 ||
@@ -113,7 +119,7 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
       pending = false;
       return;
     }
-    localStorage.setItem(WORKSPACE_TRANSITION, 'pending:' + crypto.randomUUID());
+    storage.setItem(WORKSPACE_TRANSITION, 'pending:' + crypto.randomUUID());
     blockWorkspaceWrites();
     document.body.inert = true;
     try {
@@ -133,7 +139,7 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
     } finally {
       pending = false;
       // Even a lost response can mean the cookie was updated. Never unlock this document.
-      try { localStorage.setItem(WORKSPACE_TRANSITION, crypto.randomUUID()); }
+      try { storage.setItem(WORKSPACE_TRANSITION, crypto.randomUUID()); }
       finally { reload(); }
     }
   }
@@ -151,7 +157,9 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
     }
     running = true;
     void (idle ? navigator.locks.request(WORKSPACE_LOCK, { signal }, () => reconcile(true)) : reconcile(false))
-      .catch(() => { /* Retry failed reads on focus or return to idle. */ })
+      .catch(() => {
+        if (!signal.aborted && !reloading) console.warn('Workspace refresh unavailable');
+      })
       .finally(() => {
         running = false;
         if (rerun && !reloading) {
@@ -172,8 +180,8 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
   window.addEventListener('storage', event => {
     if (event.key === WORKSPACE_TRANSITION) run();
   }, { signal });
-  window.addEventListener('motion:account-changed', run, { signal });
-  window.addEventListener('motion:workspace-idle', run, { signal });
+  const stopAccount = subscribePrivateAccountChanged(run);
+  const stopIdle = subscribeWorkspaceIdle(run);
   window.addEventListener('focus', run, { signal });
   document.addEventListener('visibilitychange', run, { signal });
   for (const event of ['scrollend', 'pause', 'ended', 'close', 'focusout']) {
@@ -183,6 +191,8 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
   return () => {
     lifetime.abort();
     channel.close();
+    stopAccount();
+    stopIdle();
     stopDraftGuard();
   };
 }

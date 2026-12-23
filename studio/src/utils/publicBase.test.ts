@@ -8,6 +8,7 @@ import { workspacePageHref } from '../motion/workspacePageRouting';
 import { navigateWorkspaceHistory } from './workspaceHistory';
 import { renderStudioBuiltUrl } from './builtAssetUrl';
 import { apiUrl } from '../../../shared/api-paths';
+import { HOST_WORKSPACE_PATH } from '../../../gateway/account-paths';
 import { browserRequest } from '../motion/diagnosticRequests';
 
 type Host = Window & typeof globalThis;
@@ -317,6 +318,6 @@ it.each(['/studio', '/studio/_api/site'])('keeps the host selection URL at the o
   const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({}));
   host.fetch = transport;
   uninstall = installPublicBaseRouting(host);
-  await host.fetch('/api/v1/workspaces/current');
-  expect(new URL(String(transport.mock.calls[0][0]), origin).href).toBe(origin + '/api/v1/workspaces/current');
+  await host.fetch(HOST_WORKSPACE_PATH);
+  expect(new URL(String(transport.mock.calls[0][0]), origin).href).toBe(origin + HOST_WORKSPACE_PATH);
 });

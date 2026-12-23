@@ -7,7 +7,11 @@ export const HOME_DRAFT_STORAGE_KEY = 'motion.home.draft.v1';
 export { STUDIO_DRAFTS_STORAGE_KEY };
 export const HAD_AUTH_SESSION_KEY = 'openmotion.auth.had-session.v1';
 export const AUTH_RECOVERY_EVENT = 'motion:auth-recovery';
-export const STUDIO_DRAFT_CHANGED_EVENT = 'motion:studio-draft-changed';
+const draftListeners = new Set<() => void>();
+export function subscribeStudioDrafts(listener: () => void) {
+  draftListeners.add(listener);
+  return () => { draftListeners.delete(listener); };
+}
 export const AUTH_PENDING_DRAFT_CHANGED_EVENT = 'motion:auth-pending-draft-changed';
 export const PENDING_DRAFT_TTL_MS = 30 * 60_000;
 
@@ -152,7 +156,7 @@ export function savePersistedStudioDraft(key: string, draft: unknown): void {
     } else {
       studioSessionStorage()?.setItem(STUDIO_DRAFTS_STORAGE_KEY, JSON.stringify(current));
     }
-    window.dispatchEvent(new Event(STUDIO_DRAFT_CHANGED_EVENT));
+    for (const notify of draftListeners) notify();
   } catch {
     // Ignore storage quota / private mode failures.
   }
@@ -169,7 +173,7 @@ export function clearPersistedStudioDraft(key: string): void {
     } else {
       studioSessionStorage()?.setItem(STUDIO_DRAFTS_STORAGE_KEY, JSON.stringify(current));
     }
-    window.dispatchEvent(new Event(STUDIO_DRAFT_CHANGED_EVENT));
+    for (const notify of draftListeners) notify();
   } catch {
     // Ignore storage failures.
   }

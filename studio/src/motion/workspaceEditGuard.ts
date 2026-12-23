@@ -1,9 +1,15 @@
+import { safeLocalStorage } from '../utils/safeStorage';
 import {
-  AUTH_PENDING_DRAFT_CHANGED_EVENT, PENDING_DRAFT_TTL_MS, STUDIO_DRAFT_CHANGED_EVENT, hasPersistedStudioDraft, readAuthPendingDraft,
+  AUTH_PENDING_DRAFT_CHANGED_EVENT, PENDING_DRAFT_TTL_MS, subscribeStudioDrafts, hasPersistedStudioDraft, readAuthPendingDraft,
 } from './authRecoveryStore';
 
 export const WORKSPACE_LOCK = 'om:workspace-session';
 let holds = 0;
+const idleListeners = new Set<() => void>();
+export function subscribeWorkspaceIdle(listener: () => void) {
+  idleListeners.add(listener);
+  return () => { idleListeners.delete(listener); };
+}
 
 /** A session cookie is shared with other Studio tabs. Keep it pinned while a
  * project, running conversation, attachment or unsent composer is in use. */
@@ -13,11 +19,13 @@ export function pinWorkspace() {
   const { signal } = controller;
   void navigator.locks?.request(WORKSPACE_LOCK, { mode: 'shared', signal }, () => {
     if (!signal.aborted) return new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
-  }).catch(() => {});
+  }).catch(() => {
+    if (!signal.aborted) console.warn('Workspace edit lock unavailable');
+  });
   return () => {
     holds--;
     controller.abort();
-    if (!holds) window.dispatchEvent(new Event('motion:workspace-idle'));
+    if (!holds) for (const notify of idleListeners) notify();
   };
 }
 
@@ -48,11 +56,11 @@ export function guardStoredDrafts() {
     }
   };
   update();
-  window.addEventListener(STUDIO_DRAFT_CHANGED_EVENT, update);
+  const unsubscribe = subscribeStudioDrafts(update);
   window.addEventListener(AUTH_PENDING_DRAFT_CHANGED_EVENT, update);
   return () => {
     window.clearTimeout(expiry);
-    window.removeEventListener(STUDIO_DRAFT_CHANGED_EVENT, update);
+    unsubscribe();
     window.removeEventListener(AUTH_PENDING_DRAFT_CHANGED_EVENT, update);
     release?.();
   };
@@ -67,6 +75,7 @@ export function canChangeWorkspace() {
   // there is unsent work, including work in a retained, hidden composer.
   if (Array.from(document.querySelectorAll('textarea, [contenteditable="true"]')).some(element =>
     element instanceof HTMLTextAreaElement ? element.value : element.textContent)) return false;
-  return !Object.keys(localStorage).some(key =>
-    (key === 'motion.home.draft.v1' || key.startsWith('motion.conversation.draft.v1:')) && localStorage.getItem(key));
+  const storage = safeLocalStorage();
+  return storage !== null && !Object.keys(storage).some(key =>
+    (key === 'motion.home.draft.v1' || key.startsWith('motion.conversation.draft.v1:')) && storage.getItem(key));
 }

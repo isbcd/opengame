@@ -1,11 +1,15 @@
+import { apiUrl } from '../../../shared/api-paths';
+import { safeLocalStorage } from '../utils/safeStorage';
+
 // Each document keeps the generation it started with. A suspended tab must
 // reject writes even before its queued storage event runs.
 export const WORKSPACE_TRANSITION = 'om:workspace-transition';
 function generation() {
-  try { return localStorage.getItem(WORKSPACE_TRANSITION); } catch { return null; }
+  return safeLocalStorage()?.getItem(WORKSPACE_TRANSITION) ?? null;
 }
 const initial = generation();
 let blocked = false;
+const listeners = new Set<() => void>();
 
 export function workspaceBlocked() {
   const latest = generation();
@@ -15,12 +19,12 @@ export function workspaceBlocked() {
 export function blockWorkspaceWrites() {
   if (blocked) return;
   blocked = true;
-  window.dispatchEvent(new Event('motion:workspace-blocked'));
+  for (const notify of listeners) notify();
 }
 
 export function subscribeWorkspaceBlock(listener: () => void) {
-  window.addEventListener('motion:workspace-blocked', listener);
-  return () => window.removeEventListener('motion:workspace-blocked', listener);
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
 }
 
 function blockMutation(method: string, input: string | URL) {
@@ -29,7 +33,7 @@ function blockMutation(method: string, input: string | URL) {
   if (url.origin !== location.origin) return false;
   const path = url.pathname.replace(/^\/studio(?:\/_api\/(?:game|site))?\//, '/');
   if (!/^\/(?:motion-api|cloud-api|design-api|api)\//.test(path) ||
-      path === '/motion-api/account/workspaces/sync') return false;
+      path === apiUrl('account/workspaces/sync')) return false;
   return workspaceBlocked();
 }
 

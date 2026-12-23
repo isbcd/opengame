@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import { apiUrl } from '../../../shared/api-paths';
+import { HOST_WORKSPACE_PATH } from '../../../gateway/account-paths';
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CloudAccountSummary } from './cloudAccountTypes';
 
@@ -38,8 +41,8 @@ afterEach(() => {
   stop();
   document.body.replaceChildren();
   document.body.inert = false;
-  localStorage.clear();
-  sessionStorage.clear();
+  safeLocalStorage()?.clear();
+  safeSessionStorage()?.clear();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
   vi.useRealTimers();
@@ -56,7 +59,7 @@ it.each([200, 409, 503, 0])('keeps input and mutations locked through sign-out a
   notify();
   await settle();
   expect(requests.mock.calls.map(([url]) => url)).toEqual([
-    '/auth/me', '/api/v1/workspaces/current', '/motion-api/account/workspaces/sync',
+    '/auth/me', HOST_WORKSPACE_PATH, apiUrl('account/workspaces/sync'),
   ]);
   expect(JSON.parse(String(requests.mock.calls[2][1]?.body))).toMatchObject({
     previousWorkspaceId: personal.id, workspaceId: 'team', userId: 'subject',
@@ -108,7 +111,7 @@ it('preserves an existing draft but rejects mutations after another tab changed 
   expect(reload).not.toHaveBeenCalled();
   expect(editor.value).toBe('Private draft');
   editor.value = '';
-  window.dispatchEvent(new Event('motion:workspace-idle'));
+  editor.dispatchEvent(new Event('focusout'));
   await settle();
   expect(reload).toHaveBeenCalledOnce();
   expect(requests).toHaveBeenCalledOnce();
@@ -152,7 +155,7 @@ it('does not interrupt a scrolled view or media playback', async () => {
   notify();
   await settle();
   view.scrollTop = 0;
-  document.dispatchEvent(new Event('scrollend'));
+  view.dispatchEvent(new Event('scrollend'));
   await settle();
   expect(blocked()).toBe(false);
   Object.defineProperty(video, 'paused', { value: true });

@@ -1,3 +1,5 @@
+import { HOST_IDENTITY_PATH, PROJECT_LIST_PATH } from '../../gateway/account-paths.ts';
+import { apiUrl } from '../../shared/api-paths.ts';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { AmrIdentityClient, createBrowserSession } from '../../src/auth/index.ts';
@@ -18,7 +20,7 @@ export function registerWorkspaceSyncCases(fixture: typeof createApiFixture) {
       apiUrl: 'https://identity.example.test', internalToken: 'fixture',
       fetcher: async (input, init) => {
         const url = new URL(String(input));
-        assert.equal(url.pathname, '/api/internal/identity/subject');
+        assert.equal(url.pathname, HOST_IDENTITY_PATH + '/subject');
         const explicit = url.searchParams.get('workspaceId');
         if (!explicit) {
           assert.equal(url.search, '?includeWorkspaces=false');
@@ -54,7 +56,7 @@ export function registerWorkspaceSyncCases(fixture: typeof createApiFixture) {
     const team = await project('team');
     const session = await createBrowserSession(authStore, personal);
     const headers = { Cookie: `om_session=${session.token}`, Origin: config.APP_PUBLIC_ORIGIN, 'Content-Type': 'application/json' };
-    const post = (path: string, body: object) => app.request('/motion-api/' + path, {
+    const post = (path: string, body: object) => app.request(apiUrl(path), {
       method: 'POST', headers, body: JSON.stringify(body),
     });
     const sync = (overrides: object = {}) => post('account/workspaces/sync', {
@@ -99,14 +101,14 @@ export function registerWorkspaceSyncCases(fixture: typeof createApiFixture) {
     assert.equal(await authStore.updateSessionWorkspace(session.sessionId, personal.workspaceId, {
       workspaceId: personal.workspaceId, revision: 0,
     }), false);
-    const summary = await app.request('/motion-api/account/summary?refresh=true', { headers });
+    const summary = await app.request(apiUrl('account/summary?refresh=true'), { headers });
     assert.equal((await summary.json()).activeWorkspace.id, team.workspaceId);
     const context = billing.mock.calls.at(-1)!.arguments[0];
     assert.equal(context.workspaceId, team.workspaceId);
     assert.equal(context.externalWorkspaceId, 'team');
     assert.equal(context.amrWorkspaceMemberId, 'member-team');
     assert.equal((await post('projects', { title: 'Team project' })).status, 201);
-    const list = await app.request('/api/projects', { headers });
+    const list = await app.request(PROJECT_LIST_PATH, { headers });
     assert.equal(list.status, 200);
     const projects = (await list.json()).projects;
     assert.equal(projects.length, 1);

@@ -282,6 +282,10 @@ async function finalizeAuthContext(
   return { ...auth, entry };
 }
 
+export function workspaceOverride(request: Request): string | null {
+  return request.headers.get('x-openmotion-workspace-id');
+}
+
 /**
  * Best-effort optional auth resolution for guest-accessible endpoints such as `POST /motion-api/tracking`.
  * Never throws, never returns 401/403, and never auto-provisions dev tenants when no explicit
@@ -292,7 +296,7 @@ export async function resolveOptionalTrackingAuth(
   request: Request,
 ): Promise<AuthContext | null> {
   try {
-    const requestedWorkspaceId = request.headers.get('x-openmotion-workspace-id') ?? null;
+    const requestedWorkspaceId = workspaceOverride(request);
 
     const authHeader = request.headers.get('authorization');
     if (authHeader !== undefined && authHeader !== null) {
