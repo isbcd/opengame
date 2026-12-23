@@ -1,3 +1,4 @@
+import type { Job } from 'bullmq';
 import type { BlobScope } from '../contracts/storage.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
@@ -112,6 +113,7 @@ import {
 } from '../services/shelf-asset-store.ts';
 import { runMediaDecoder } from './media-decoder.ts';
 import { isInvalidMedia, isLibraryLimit, isPermanentArchiveFailure, rejectInvalidMedia, TerminalMediaJobError } from './media-job-failure.ts';
+import { claimObservedUpload, claimReservedUpload } from './upload-claim.ts';
 import { failMediaImport, isTransientStatus } from './media-import-failure.ts';
 export { TerminalMediaImportError } from './media-import-failure.ts';
 export const DEFAULT_MAX_REDIRECTS = 3;
@@ -424,6 +426,13 @@ export interface SafeFetchResult {
   sha256: string;
   contentType?: string;
 }
+export function mediaIngestAttempt(job: Pick<Job, 'attemptsMade' | 'opts' | 'stalledCounter'>) {
+  return {
+    isFinalAttempt: (job.attemptsMade + 1) >= (job.opts?.attempts ?? 1),
+    recoveringStalledUpload: job.stalledCounter > 0,
+  };
+}
+
 export interface MediaIngestDeps {
   readonly prismPublicationIndex?: SyncPrismGameS3Deps['publicationIndex'];
   readonly db: Database;
@@ -438,6 +447,7 @@ export interface MediaIngestDeps {
   readonly allowDohFakeIpFallback?: boolean;
   /** False while BullMQ still has retries left for this job; transient failures keep the job queued instead of failed. */
   readonly isFinalAttempt?: boolean;
+  readonly recoveringStalledUpload?: boolean;
   readonly libraryQuotaReservationTtlSec?: number; readonly libraryQuotaHardBlockEnabled?: boolean; readonly libraryQuotaLimitBytes?: number; readonly libraryQuotaFailOpen?: boolean;
   readonly libraryQuota?: LibraryQuotaGuard;
   readonly tmpBaseDir?: string;
@@ -1831,48 +1841,17 @@ export async function handleUploadCommitJob(
   let licenseFilename: string | null = null;
   const claimToken = randomUUID();
 
+  // Reject or replay before touching another delivery's working directory. The
+  // generic failure handler would otherwise overwrite the sweeper's ticket state.
+  const reserved = deps.libraryQuotaHardBlockEnabled ? await claimReservedUpload(deps, payload, claimToken) : null;
+  if (reserved && 'result' in reserved) return reserved.result;
   try {
     await mkdir(workDir, { recursive: true, mode: 0o700 });
-
-    const ticketRows = await deps.db
-      .select()
-      .from(uploadTickets)
-      .where(
-        and(eq(uploadTickets.id, payload.uploadId), eq(uploadTickets.workspaceId, payload.workspaceId)),
-      )
-      .limit(1);
-
-    if (ticketRows.length === 0) {
-      throw new CloudError('NOT_FOUND', `Upload ticket ${payload.uploadId} not found`, { status: 404 });
-    }
-    const ticket = ticketRows[0];
-    if (ticket.state === 'committed' && ticket.resultPayload) {
-      return ticket.resultPayload;
-    }
-
+    const claim = reserved ?? await claimObservedUpload(deps, payload, claimToken);
+    if ('result' in claim) return claim.result;
+    const { ticket } = claim;
     licenseKey = ticket.licenseS3StagingKey ?? null;
     licenseFilename = ticket.licenseFilename ?? null;
-
-    const now = new Date();
-    await deps.db
-      .update(uploadTickets)
-      .set(asUpdate(uploadTickets, { state: 'processing', updatedAt: now }))
-      .where(and(eq(uploadTickets.id, ticket.id), eq(uploadTickets.workspaceId, payload.workspaceId)));
-
-    await deps.db
-      .update(jobs)
-      .set(
-        asUpdate(jobs, {
-          state: 'running',
-          stage: 'probing',
-          progress: 20,
-          workerId: deps.workerId,
-          claimToken,
-          startedAt: now,
-          updatedAt: now,
-        }),
-      )
-      .where(and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId)));
 
     const stagedFilePath = path.join(workDir, 'staged.bin');
     const maxBytes = Math.min(Number(ticket.maxBytes), MAX_ASSET_BYTES);

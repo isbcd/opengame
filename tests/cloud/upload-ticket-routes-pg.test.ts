@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { QueueService } from '../../src/infra/queues.ts';
-import { handleUploadCommitJob } from '../../src/workers/media-ingest.ts';
+import { handleUploadCommitJob, mediaIngestAttempt } from '../../src/workers/media-ingest.ts';
 import { FakeLibraryFileStore } from './fake-library-store.ts';
 import { randomUUID } from 'node:crypto';
 import test, { after, before, type TestContext } from 'node:test';
@@ -88,7 +88,7 @@ async function fixture(t: TestContext, enforce = true) {
   const sweep = () => sweepExpiredUploads({
     db, storage, libraryQuotaHardBlockEnabled: enforce, logger: createLogger(),
   }, { batchSize: 100 });
-  return { auth, db, pool, storage, queues, id, key, complete, confirm, issue, state, cancel, prepare, sweep };
+  return { auth, db, pool, storage, queues, id, key, post, complete, confirm, issue, state, cancel, prepare, sweep };
 }
 
 function waiting(t: TestContext, writer: PoolClient, count: number) {
@@ -426,3 +426,180 @@ test('observe-only expiry during HEAD preserves the confirmation error and leave
   assert.match(await result.text(), /Upload ticket is no longer confirmable/);
   assert.equal((await f.pool.query('SELECT state FROM upload_tickets WHERE id=$1', [f.id])).rows[0].state, 'issued');
 });
+
+async function ingestFixture(t: TestContext, enforce = true) {
+  const f = await fixture(t, enforce);
+  const { workspaceId } = f.auth;
+  const library = new FakeLibraryFileStore();
+  const deliver = async (id: string, key: string, byte: number) => {
+    await f.storage.putObject(key, Buffer.alloc(100, byte), 'image/jpeg');
+    const response = await f.post(id + '/confirm');
+    assert.equal(response.status, 202);
+    const { jobId } = await response.json();
+    const run = (recoveringStalledUpload = false) => handleUploadCommitJob({
+      db: f.db, storage: f.storage, library, workerId: 'consumer', logger: createLogger(),
+      libraryQuotaHardBlockEnabled: enforce, isFinalAttempt: false, recoveringStalledUpload,
+      eventBus: { publish: async () => 1 },
+      probeMedia: async () => ({ modality: 'image', mimeType: 'image/jpeg', extension: 'jpg', sizeBytes: 100 }),
+      generateThumbnailBuffer: async () => null,
+    }, { workspaceId, uploadId: id, jobId, purpose: 'library_asset', name: byte + '.jpg' });
+    return { jobId, run };
+  };
+  const { jobId, run } = await deliver(f.id, f.key, 1);
+  const expire = () => f.pool.query('UPDATE upload_tickets SET expires_at=clock_timestamp() WHERE id=$1', [f.id]);
+  const job = async () => (await f.pool.query(
+    'SELECT state, error_code, terminal_at, started_at FROM jobs WHERE id=$1', [jobId])).rows[0];
+  const bytes = async () => (await f.pool.query(
+    'SELECT coalesce(sum(size_bytes),0)::int AS bytes FROM asset_versions WHERE workspace_id=$1', [workspaceId])).rows[0].bytes;
+  return { ...f, library, deliver, run, expire, job, jobId, bytes };
+}
+
+for (let round = 1; round <= 20; round++) {
+  test(`upload claim after sweep cannot spend the same 100 bytes twice (round ${round})`, options, async t => {
+    const f = await ingestFixture(t);
+    await f.expire();
+    const deleting = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const remove = f.storage.deleteObject.bind(f.storage);
+    f.storage.deleteObject = async key => {
+      if (key === f.key) {
+        f.storage.deleteObject = remove;
+        deleting.resolve();
+        await resume.promise;
+      }
+      await remove(key);
+    };
+    const sweeping = f.sweep();
+    try {
+      await Promise.race([deleting.promise, sweeping.then(() => assert.fail('Expected pending cleanup'))]);
+      assert.deepEqual(await f.state(), released);
+      const replacement = await f.issue();
+      assert.equal(replacement.status, 201);
+      const { uploadId, s3StagingKey } = await replacement.json();
+      await (await f.deliver(uploadId, s3StagingKey, 2)).run();
+      const outcome = await Promise.allSettled([f.run()]);
+      assert.equal(await f.bytes(), 100);
+      assert.equal(f.library.files.size, 1);
+      assert.equal(outcome[0].status, 'rejected');
+      assert.equal(f.storage.objects.has(f.key), true);
+      assert.deepEqual(await f.state(), released);
+    } finally {
+      resume.resolve();
+      await sweeping;
+    }
+  });
+}
+
+test('upload claim at expiry fails once and leaves staging for the next sweep', options, async t => {
+  const f = await ingestFixture(t);
+  // Freeze the database clock at the ticket deadline for this isolated pool.
+  await f.pool.query(`CREATE SCHEMA deadline;
+    CREATE FUNCTION deadline.clock_timestamp() RETURNS timestamptz LANGUAGE SQL AS $$
+      SELECT timestamptz '2000-01-01 00:00:00+00'
+    $$;
+    SET search_path TO deadline, pg_catalog, public`);
+  await f.expire();
+  const rejected = { name: 'UnrecoverableError', status: 410 };
+  await assert.rejects(f.run(), rejected);
+  const failed = await f.job();
+  assert.equal(failed.state, 'failed');
+  assert.equal(failed.error_code, 'INVALID_ARGUMENT');
+  assert.ok(failed.terminal_at);
+  assert.equal(failed.started_at, null);
+  assert.equal((await f.pool.query('SELECT expires_at=clock_timestamp() AS exact FROM upload_tickets WHERE id=$1', [f.id])).rows[0].exact, true);
+  await f.pool.query('RESET search_path; DROP FUNCTION deadline.clock_timestamp(); DROP SCHEMA deadline');
+  assert.equal(await heldReservationBytes(f.db, f.auth.workspaceId), 0);
+  assert.equal(f.storage.objects.has(f.key), true);
+  await assert.rejects(f.run(), rejected);
+  assert.deepEqual(await f.job(), failed);
+  assert.equal((await f.sweep()).swept, 1);
+  assert.equal(f.storage.objects.has(f.key), false);
+  assert.equal(await f.bytes(), 0);
+});
+
+test('upload claim reads the database clock after waiting for the ticket lock', options, async t => {
+  const f = await ingestFixture(t);
+  const writer = await f.pool.connect();
+  try {
+    await writer.query("UPDATE upload_tickets SET expires_at=clock_timestamp()+interval '1 second' WHERE id=$1", [f.id]);
+    await writer.query('BEGIN');
+    await writer.query('SELECT id FROM upload_tickets WHERE id=$1 FOR UPDATE', [f.id]);
+    const rejected = assert.rejects(f.run(), { name: 'UnrecoverableError', status: 410 });
+    await waiting(t, writer, 1);
+    const { rows } = await writer.query('SELECT extract(epoch FROM expires_at-clock_timestamp()) AS ttl FROM upload_tickets WHERE id=$1', [f.id]);
+    assert.ok(Number(rows[0].ttl) > 0);
+    await writer.query('SELECT pg_sleep($1)', [Number(rows[0].ttl) + 0.01]);
+    await writer.query('COMMIT');
+    await rejected;
+    assert.equal(await f.bytes(), 0);
+  } finally {
+    await writer.query('ROLLBACK');
+    writer.release();
+  }
+});
+
+test('upload claim survives expiry during processing and duplicate delivery', options, async t => {
+  const f = await ingestFixture(t);
+  const read = f.storage.getObjectStream.bind(f.storage);
+  let reads = 0;
+  f.storage.getObjectStream = async key => {
+    reads++;
+    assert.equal(reads, 1);
+    await f.expire();
+    assert.equal((await f.sweep()).swept, 0);
+    await f.run();
+    return read(key);
+  };
+  const result = await f.run();
+  const replay = await f.run();
+  assert.equal(replay.assetId, result.assetId);
+  assert.equal(replay.versionId, result.versionId);
+  assert.equal(reads, 1);
+  assert.equal(await f.bytes(), 100);
+  assert.equal((await f.job()).state, 'completed');
+});
+
+for (const swept of [false, true]) {
+  test(`observe-only upload claim still processes elapsed tickets with staging present (swept: ${swept})`, options, async t => {
+    const f = await ingestFixture(t, false);
+    await f.pool.query("UPDATE upload_tickets SET expires_at=now()-interval '1 second' WHERE id=$1", [f.id]);
+    if (swept) {
+      f.storage.deleteObject = async () => { throw new Error('Staging still present'); };
+      assert.equal((await f.sweep()).swept, 1);
+    }
+    await f.run();
+    assert.equal((await f.job()).state, 'completed');
+    assert.equal(await f.bytes(), 100);
+  });
+}
+
+test('BullMQ does not retry an expired upload claim with attempts remaining', withQueue, async t => {
+  const f = await queueFixture(t);
+  f.queues.enqueueMediaIngest = (name, data) => f.enqueue(name, data, { attempts: 3 });
+  assert.equal((await f.confirm()).status, 202);
+  await f.expire();
+  const worker = new Worker(f.queue.name, job => handleUploadCommitJob({
+    db: f.db, storage: f.storage, workerId: 'consumer', logger: createLogger(),
+    libraryQuotaHardBlockEnabled: true, ...mediaIngestAttempt(job), eventBus: { publish: async () => 1 },
+  }, job.data), { connection: f.connection });
+  try {
+    const [job, error] = await once(worker, 'failed', { signal: AbortSignal.timeout(10_000) });
+    assert.equal(error.name, 'UnrecoverableError');
+    assert.equal(job.attemptsMade, 1);
+    assert.equal(await job.getState(), 'failed');
+    assert.equal((await f.job()).state, 'failed');
+  } finally {
+    await worker.close();
+  }
+});
+
+for (const state of ['queued', 'running']) {
+  test(`upload claim resumes a ${state} retry after processing crossed expiry`, options, async t => {
+    const f = await ingestFixture(t);
+    await f.pool.query("UPDATE upload_tickets SET state='processing', expires_at=clock_timestamp() WHERE id=$1", [f.id]);
+    await f.pool.query('UPDATE jobs SET state=$1, started_at=now() WHERE id=$2', [state, f.jobId]);
+    await f.run(state === 'running');
+    assert.equal((await f.job()).state, 'completed');
+    assert.equal(await f.bytes(), 100);
+  });
+}

@@ -100,6 +100,18 @@ export async function failMediaImport(
       )
       .where(jobScope),
   ]);
+  await notifyImportFailure(deps, payload, errorCode, message);
+  if (kind === 'transient') throw error;
+  throw new TerminalMediaJobError(message, error, kind === 'rejected');
+}
+
+export async function notifyImportFailure(
+  deps: Pick<MediaIngestDeps, 'eventBus'>,
+  payload: MediaIngestPayloadMap['upload_commit' | 'url_fetch'],
+  errorCode: string,
+  message: string,
+) {
+  const upload = 'uploadId' in payload;
   // A notification outage must not retry a job whose terminal state is already committed.
   await Promise.allSettled([
     deps.eventBus.publish(jobChannel(payload.jobId), {
@@ -133,6 +145,4 @@ export async function failMediaImport(
         ]
       : []),
   ]);
-  if (kind === 'transient') throw error;
-  throw new TerminalMediaJobError(message, error, kind === 'rejected');
 }
