@@ -441,7 +441,7 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     expect(container.textContent).toContain('每日创意简报');
     expect(container.textContent).toContain('每周创意灵感');
     expect(container.textContent).toContain('未完成草稿跟进');
-    expect(container.textContent).toContain('审批与发布盯盘');
+    expect(container.textContent).toContain('审批与发布提醒');
     expect(container.textContent).toContain('每周一 · 10:00');
     expect(container.textContent).toContain('每天 · 18:00');
     expect(container.textContent).not.toContain('Weekly creative sparks');
@@ -467,5 +467,150 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     expect(personaProse).not.toContain("I'm Odi, the Personal AI Creative Agent");
     expect(container.textContent).toContain('飞书 / Lark');
     expect(container.textContent).not.toContain('Feishu / Lark');
+  });
+
+  it('guards stock persona no-op save, preserves custom persona and custom schedules, and supports zh-CN activity search', async () => {
+    const calls: RecordedFetchCall[] = [];
+    const snap = makeSnapshot();
+    snap.profile.persona = DEFAULT_PERSONAL_AGENT_PERSONA;
+    snap.schedules = [
+      {
+        id: 'sched_preset_1',
+        presetId: 'daily_creative_brief',
+        title: 'Daily creative digest',
+        description: 'Summarize active Work Agent progress, outputs, and pending approvals each morning.',
+        prompt: 'Summarize my active Work Agent sessions.',
+        kind: 'briefing',
+        cadence: 'daily',
+        scheduleLabel: 'Every day · 09:00',
+        status: 'active',
+        runCount: 0,
+        createdAt: '2026-04-01T10:00:00.000Z',
+        updatedAt: '2026-04-01T10:00:00.000Z',
+      },
+      {
+        id: 'sched_custom_1',
+        title: 'Weekly creative sparks',
+        description: 'Custom user note that must stay untouched.',
+        prompt: 'Custom user prompt',
+        kind: 'briefing',
+        cadence: 'daily',
+        scheduleLabel: 'Every Monday · 10:00',
+        status: 'active',
+        runCount: 0,
+        createdAt: '2026-04-01T10:00:00.000Z',
+        updatedAt: '2026-04-01T10:00:00.000Z',
+      },
+    ];
+    snap.activities = [
+      {
+        id: 'act_sched_preset',
+        kind: 'schedule',
+        title: 'Scheduled: Daily creative digest',
+        summary: 'Every day · 09:00',
+        status: 'completed',
+        createdAt: '2026-04-01T10:00:00.000Z',
+        updatedAt: '2026-04-01T10:00:00.000Z',
+      },
+      {
+        id: 'act_sched_custom',
+        kind: 'schedule',
+        title: 'Scheduled: Weekly creative sparks',
+        summary: 'Every Monday · 10:00',
+        status: 'completed',
+        createdAt: '2026-04-01T09:50:00.000Z',
+        updatedAt: '2026-04-01T09:50:00.000Z',
+      },
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        const method = (init?.method ?? 'GET').toUpperCase();
+        const rawBody = init?.body;
+        let body: Record<string, unknown> | undefined;
+        if (typeof rawBody === 'string' && rawBody.trim()) {
+          body = JSON.parse(rawBody) as Record<string, unknown>;
+        }
+        calls.push({ url, method, rawBody, body });
+        return new Response(JSON.stringify(snap), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <PersonalAgentPanel />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    // 1. Open Customize drawer, click edit persona, save WITHOUT changing -> must NOT PATCH profile.
+    const identityBtn = container.querySelector<HTMLButtonElement>('.om-pa-identity-btn');
+    await act(async () => {
+      identityBtn!.click();
+    });
+    await flushMicrotasks();
+    const drawerTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-drawer-tab'));
+    await act(async () => {
+      drawerTabs[3]!.click();
+    });
+    await flushMicrotasks();
+
+    const editPersonaBtn = container.querySelector<HTMLButtonElement>('.om-pa-persona-card button[aria-label]');
+    await act(async () => {
+      editPersonaBtn!.click();
+    });
+    await flushMicrotasks();
+    const savePersonaBtn = container.querySelector<HTMLButtonElement>('.om-pa-persona-editor .om-pa-save-btn');
+    await act(async () => {
+      savePersonaBtn!.click();
+    });
+    await flushMicrotasks();
+    expect(calls.some((c) => c.method === 'PATCH' && c.url.includes('/personal-agent/profile'))).toBe(false);
+
+    // 2. Switch to Activity tab -> preset schedule translated, custom same-title schedule preserved, zh search matches.
+    await act(async () => {
+      drawerTabs[0]!.click();
+    });
+    await flushMicrotasks();
+    expect(container.textContent).toContain('已添加定时跟进：每日创意简报');
+    expect(container.textContent).toContain('已添加定时跟进：Weekly creative sparks');
+    expect(container.textContent).not.toContain('每周创意灵感');
+
+    const activitySearch = container.querySelector<HTMLInputElement>('[data-panel-search-input]');
+    expect(activitySearch).not.toBeNull();
+    await act(async () => {
+      setNativeValue(activitySearch!, '每日创意简报');
+    });
+    await flushMicrotasks();
+    expect(container.textContent).toContain('已添加定时跟进：每日创意简报');
+    expect(container.textContent).not.toContain('Weekly creative sparks');
+
+    // 3. Re-render with custom persona -> must preserve custom text verbatim in zh-CN.
+    snap.profile.persona = 'Custom director persona in English.';
+    await act(async () => {
+      root.unmount();
+      root = createRoot(container);
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <PersonalAgentPanel />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.om-pa-identity-btn')!.click();
+    });
+    await flushMicrotasks();
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-drawer-tab'))[3]!.click();
+    });
+    await flushMicrotasks();
+    expect(container.querySelector('.om-pa-persona-prose')?.textContent).toBe('Custom director persona in English.');
   });
 });

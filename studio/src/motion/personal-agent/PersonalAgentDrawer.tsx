@@ -97,7 +97,8 @@ export function PersonalAgentDrawer({
   const { t } = useI18n();
   const [editingPersona, setEditingPersona] = useState(false);
   const rawPersona = state?.profile.persona || DEFAULT_PERSONAL_AGENT_PERSONA;
-  const personaText = isStockPersonalAgentPersona(rawPersona, displayName)
+  const isStockPersona = isStockPersonalAgentPersona(rawPersona, displayName);
+  const personaText = isStockPersona
     ? t(DEFAULT_STOCK_PERSONA_TEMPLATE, { name: displayName })
     : rawPersona;
   const [personaDraft, setPersonaDraft] = useState(personaText);
@@ -235,10 +236,15 @@ export function PersonalAgentDrawer({
   };
 
   const handlePersonaCommit = async () => {
-    if (!personaDraft.trim() || personaBusy) return;
+    const trimmed = personaDraft.trim();
+    if (!trimmed || personaBusy) return;
+    if (isStockPersona && trimmed === personaText.trim()) {
+      setEditingPersona(false);
+      return;
+    }
     setPersonaBusy(true);
     try {
-      await onSavePersona(personaDraft.trim());
+      await onSavePersona(trimmed);
       setEditingPersona(false);
     } finally {
       setPersonaBusy(false);

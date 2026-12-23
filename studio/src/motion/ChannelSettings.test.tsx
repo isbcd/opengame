@@ -1079,4 +1079,55 @@ describe('ChannelSettings pure-cloud channel management', () => {
       expect(renderedImgs).toEqual(expectedDiscordImages);
     }
   });
+
+  it('localizes Feishu editor Service region, saved default name, credential field labels, and pairing roles in zh-CN', async () => {
+    const channel = makeChannel({ name: 'Feishu / Lark' });
+    const pairing = makePairing({ externalSenderName: null, externalSenderId: null, role: 'collaborator' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith(apiUrl('channels'))) return jsonResponse({ channels: [channel] });
+        if (url.includes('/pairings')) return jsonResponse({ pairings: [pairing] });
+        return jsonResponse({});
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ChannelSettings />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    // Saved card localizes default platform name and configured credential field labels.
+    const savedCard = container.querySelector('.om-channel-saved-card');
+    expect(savedCard).not.toBeNull();
+    expect(savedCard!.textContent).toContain('飞书 / Lark');
+    expect(savedCard!.textContent).toContain('应用密钥（App Secret）');
+    expect(savedCard!.textContent).not.toContain('appSecret');
+
+    // Open Feishu editor -> renders 服务区域 instead of mis-translated 框选.
+    const feishuCard = container.querySelector('.om-channel-catalog-card[data-platform="feishu"]');
+    await act(async () => {
+      (feishuCard!.querySelector('button') as HTMLButtonElement).click();
+    });
+    await flushMicrotasks();
+    const editor = container.querySelector('.om-channel-editor');
+    expect(editor).not.toBeNull();
+    expect(editor!.textContent).toContain('服务区域');
+    expect(editor!.textContent).not.toContain('框选');
+    expect(editor!.textContent).toContain('打开飞书开发者后台');
+
+    // Open pairings drawer -> collaborator role & pending status render in zh-CN.
+    const pairingsBtn = Array.from(savedCard!.querySelectorAll<HTMLButtonElement>('.om-channel-saved-actions button'))[1];
+    await act(async () => {
+      pairingsBtn!.click();
+    });
+    await flushMicrotasks();
+    expect(savedCard!.textContent).toContain('协作者');
+    expect(savedCard!.textContent).toContain('待确认');
+  });
 });

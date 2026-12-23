@@ -103,6 +103,21 @@ type PersonalAgentRuntimeMessages = {
   continueInBackground: string;
   startedInBackground: string;
   dryRunReply: string;
+  scheduleBriefPending: string;
+  scheduleBriefRunning: string;
+  scheduleBriefReady: string;
+  scheduleBriefCalm: string;
+  scheduleBriefEmpty: string;
+  scheduleBriefFocus: string;
+  scheduleBriefDelivered: string;
+  scheduleBriefProactiveDelivered: string;
+  scheduleDispatchedBackground: string;
+  scheduleDispatchedState: string;
+  scheduleStartedText: string;
+  scheduleFinishedState: string;
+  scheduleListJoiner: string;
+  schedulePresetTitles?: Record<string, string>;
+  schedulePresetDescriptions?: Record<string, string>;
 };
 
 type PersonalAgentCatalog = {

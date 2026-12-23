@@ -30,7 +30,7 @@ import {
 } from './drawerHelpers';
 import { localizeScheduleLabel } from './personalAgentHelpers';
 
-const PRESET_TITLES = new Set(RECOMMENDED_SCHEDULE_PRESETS.map((preset) => preset.title));
+const PRESET_BY_ID = new Map(RECOMMENDED_SCHEDULE_PRESETS.map((preset) => [preset.id, preset]));
 
 export type PersonalAgentDrawerActivityTabProps = {
   state: PersonalAgentStateSnapshot | null;
@@ -96,23 +96,87 @@ export function PersonalAgentDrawerActivityTab({
     });
   }, [state?.activities, state?.sessions]);
 
+  const presetSchedulesByTitle = useMemo(() => {
+    const map = new Map<string, { presetId: string; cadence: 'once' | 'hourly' | 'daily' | 'weekly'; scheduleLabel: string }>();
+    for (const sched of state?.schedules ?? []) {
+      if (!sched.presetId) continue;
+      const preset = PRESET_BY_ID.get(sched.presetId);
+      if (preset && sched.title === preset.title) {
+        map.set(sched.title, {
+          presetId: sched.presetId,
+          cadence: sched.cadence,
+          scheduleLabel: sched.scheduleLabel,
+        });
+      }
+    }
+    return map;
+  }, [state?.schedules]);
+
+  const scheduleByTitle = useMemo(() => {
+    const map = new Map<string, { presetId?: string; cadence: 'once' | 'hourly' | 'daily' | 'weekly' }>();
+    for (const sched of state?.schedules ?? []) {
+      if (!map.has(sched.title)) {
+        map.set(sched.title, { presetId: sched.presetId, cadence: sched.cadence });
+      }
+    }
+    return map;
+  }, [state?.schedules]);
+
+  const resolveActivityDisplay = useMemo(() => {
+    return (item: PersonalAgentActivityItem) => {
+      const session = item.chatId ? sessionById.get(item.chatId) : undefined;
+      const effectiveStatus: PersonalAgentActivityItem['status'] =
+        (session?.pendingApprovalCount ?? 0) > 0
+          ? 'waiting'
+          : session?.state === 'running'
+            ? 'in_progress'
+            : item.status;
+      const originLabel = item.platform
+        ? (channelNameByPlatform.get(item.platform) ?? item.platform)
+        : undefined;
+      const rawInnerTitle = item.kind === 'schedule' && item.title.startsWith('Scheduled: ')
+        ? item.title.slice('Scheduled: '.length)
+        : item.title;
+      const matchedPresetSched = item.kind === 'schedule' ? presetSchedulesByTitle.get(rawInnerTitle) : undefined;
+      const matchedSched = item.kind === 'schedule' ? scheduleByTitle.get(rawInnerTitle) : undefined;
+      const localizedInnerTitle = matchedPresetSched ? t(rawInnerTitle) : rawInnerTitle;
+      const displayTitle = item.kind === 'schedule' && item.title.startsWith('Scheduled: ')
+        ? t('Scheduled: {title}', { title: localizedInnerTitle })
+        : localizedInnerTitle;
+      const rawSummary = item.summary || session?.previewText || '';
+      const localizedSummary = item.kind === 'schedule'
+        ? localizeScheduleLabel(rawSummary, t, matchedPresetSched ?? matchedSched)
+        : rawSummary;
+      const summaryText = cleanActivitySummary(localizedSummary);
+      const statusText = t(activityStatusLabel(effectiveStatus));
+      return {
+        session,
+        effectiveStatus,
+        originLabel,
+        displayTitle,
+        summaryText,
+        statusText,
+      };
+    };
+  }, [channelNameByPlatform, presetSchedulesByTitle, scheduleByTitle, sessionById, t]);
+
   const filteredActivities = useMemo(() => {
     const q = activitySearch.trim().toLowerCase();
     if (!q) return unifiedActivities;
     return unifiedActivities.filter((item) => {
-      const session = item.chatId ? sessionById.get(item.chatId) : undefined;
-      const originLabel = item.platform
-        ? (channelNameByPlatform.get(item.platform) ?? item.platform)
-        : '';
+      const display = resolveActivityDisplay(item);
       return (
         item.title.toLowerCase().includes(q)
+        || display.displayTitle.toLowerCase().includes(q)
         || (item.summary?.toLowerCase().includes(q) ?? false)
-        || (session?.previewText?.toLowerCase().includes(q) ?? false)
+        || display.summaryText.toLowerCase().includes(q)
+        || display.statusText.toLowerCase().includes(q)
+        || (display.session?.previewText?.toLowerCase().includes(q) ?? false)
         || (item.chatId?.toLowerCase().includes(q) ?? false)
-        || originLabel.toLowerCase().includes(q)
+        || (display.originLabel?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [unifiedActivities, activitySearch, sessionById, channelNameByPlatform]);
+  }, [unifiedActivities, activitySearch, resolveActivityDisplay]);
 
   const groupedActivities = useMemo(() => {
     const groups: Array<{ label: string; items: PersonalAgentActivityItem[] }> = [];
@@ -149,30 +213,17 @@ export function PersonalAgentDrawerActivityTab({
           <div key={group.label} className="om-pa-day-group">
             <div className="om-pa-day-heading">{group.label}</div>
             {group.items.map((item) => {
-              const session = item.chatId ? sessionById.get(item.chatId) : undefined;
+              const {
+                session,
+                effectiveStatus,
+                originLabel,
+                displayTitle,
+                summaryText,
+                statusText,
+              } = resolveActivityDisplay(item);
               const isFocused = Boolean(item.chatId && state?.profile.activeWorkerChatId === item.chatId);
               const busy = Boolean(item.chatId && busySessionId === item.chatId);
-              const effectiveStatus: PersonalAgentActivityItem['status'] =
-                (session?.pendingApprovalCount ?? 0) > 0
-                  ? 'waiting'
-                  : session?.state === 'running'
-                    ? 'in_progress'
-                    : item.status;
-              const rawSummary = item.summary || session?.previewText || '';
-              const localizedSummary = item.kind === 'schedule'
-                ? localizeScheduleLabel(rawSummary, t)
-                : rawSummary;
-              const summaryText = cleanActivitySummary(localizedSummary);
-              const displayTitle = item.kind === 'schedule' && item.title.startsWith('Scheduled: ')
-                ? (() => {
-                    const inner = item.title.slice('Scheduled: '.length);
-                    return t('Scheduled: {title}', { title: PRESET_TITLES.has(inner) ? t(inner) : inner });
-                  })()
-                : item.title;
               const sessionFiles = item.chatId ? (filesBySessionId.get(item.chatId) ?? []) : [];
-              const originLabel = item.platform
-                ? (channelNameByPlatform.get(item.platform) ?? item.platform)
-                : undefined;
               const hasUrgent = Boolean(
                 item.chatId && ((session?.pendingApprovalCount ?? 0) > 0 || session?.state === 'running'),
               );
@@ -213,7 +264,7 @@ export function PersonalAgentDrawerActivityTab({
                     <span className="om-pa-activity-meta">
                       <span className="om-pa-state-dot" data-state={effectiveStatus} aria-hidden="true" />
                       <span className="om-pa-activity-status-label" data-state={effectiveStatus}>
-                        {t(activityStatusLabel(effectiveStatus))}
+                        {statusText}
                       </span>
                       <span className="om-pa-activity-sep" aria-hidden="true">·</span>
                       <span className="om-pa-activity-time">{formatDividerTimestamp(item.updatedAt, locale)}</span>

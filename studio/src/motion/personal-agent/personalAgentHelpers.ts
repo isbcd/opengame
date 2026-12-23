@@ -18,31 +18,44 @@ export const DEFAULT_STOCK_PERSONA_TEMPLATE = [
   'I reply in your language with concise, structured answers — one clear sentence when one is enough, and proactive suggestions when a project needs your call.',
 ].join('\n\n');
 
-const STOCK_SCHEDULE_LABELS = new Set([
-  'One-time',
-  'Every hour',
-  'Every day',
-  'Every week',
-  ...RECOMMENDED_SCHEDULE_PRESETS.map((preset) => preset.scheduleLabel),
-]);
-
 const PRESET_BY_ID = new Map(RECOMMENDED_SCHEDULE_PRESETS.map((preset) => [preset.id, preset]));
+
+function defaultScheduleLabelForCadence(cadence: PersonalAgentScheduledTask['cadence']): string {
+  if (cadence === 'once') return 'One-time';
+  if (cadence === 'hourly') return 'Every hour';
+  if (cadence === 'weekly') return 'Every week';
+  return 'Every day';
+}
 
 export function localizeScheduleLabel(
   label: string,
   t: (key: string, params?: Record<string, string | number>) => string,
+  options?: { presetId?: string; cadence?: PersonalAgentScheduledTask['cadence'] },
 ): string {
-  return STOCK_SCHEDULE_LABELS.has(label) ? t(label) : label;
+  const preset = options?.presetId ? PRESET_BY_ID.get(options.presetId) : undefined;
+  if (preset && label === preset.scheduleLabel) return t(preset.scheduleLabel);
+  if (options?.cadence && label === defaultScheduleLabelForCadence(options.cadence)) {
+    return t(label);
+  }
+  if (!options?.presetId && !options?.cadence) {
+    if (label === 'One-time' || label === 'Every hour' || label === 'Every day' || label === 'Every week') {
+      return t(label);
+    }
+  }
+  return label;
 }
 
 export function localizeScheduleTask(
-  item: Pick<PersonalAgentScheduledTask, 'presetId' | 'title' | 'description' | 'scheduleLabel'>,
+  item: Pick<PersonalAgentScheduledTask, 'presetId' | 'cadence' | 'title' | 'description' | 'scheduleLabel'>,
   t: (key: string, params?: Record<string, string | number>) => string,
 ): { title: string; description: string; scheduleLabel: string } {
   const preset = item.presetId ? PRESET_BY_ID.get(item.presetId) : undefined;
   const title = preset && item.title === preset.title ? t(preset.title) : item.title;
   const description = preset && item.description === preset.description ? t(preset.description) : item.description;
-  const scheduleLabel = localizeScheduleLabel(item.scheduleLabel, t);
+  const scheduleLabel = localizeScheduleLabel(item.scheduleLabel, t, {
+    presetId: item.presetId,
+    cadence: item.cadence,
+  });
   return { title, description, scheduleLabel };
 }
 

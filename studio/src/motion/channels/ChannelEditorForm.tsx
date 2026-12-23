@@ -107,9 +107,9 @@ export function ChannelEditorForm({
 
           {form.platform === 'feishu' && (
             <div className="om-channel-field">
-              <span>{t('Region')}</span>
+              <span>{t('Service region')}</span>
               <Select
-                label={t('Region')}
+                label={t('Service region')}
                 value={form.feishuDomain}
                 onCommit={(value) =>
                   setForm((prev) => ({
