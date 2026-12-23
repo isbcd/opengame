@@ -56,7 +56,9 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
   }, []);
-  const [configuration, setConfiguration] = useState<Begin | null>(null);
+  const [configuration, updateConfiguration] = useState<Begin | null>(null);
+  // A configuration request may complete after a failed page-cache restore.
+  const setConfiguration = (next: Begin | null) => updateConfiguration(recordingBlocked.current ? null : next);
   const [failed, setFailed] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
   const [attemptVersion, setAttemptVersion] = useState(0);
@@ -86,9 +88,8 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   }, [props.open]);
   useEffect(() => {
     if (!props.open) return;
-    if (recordingBlocked.current) return;
     setConfiguration(null);
-    setFailed(false);
+    setFailed(recordingBlocked.current);
     setGoogleError(false);
     setGoogleReady(false);
     setEmailStarted(false);
@@ -96,11 +97,12 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     let disposed = false;
     closed.current = false;
     committed.current = false;
+    if (recordingBlocked.current) return;
     activeId.current = null;
     googleChallenge.current = null;
     clearGuestStudioAutoSubmit();
     void request<Begin>('begin').then(result => {
-      if (disposed || recordingBlocked.current) { void request('cancel', {}, result.attemptId).catch(() => undefined); return; }
+      if (disposed) { void request('cancel', {}, result.attemptId).catch(() => undefined); return; }
       activeId.current = result.attemptId;
       setConfiguration(result);
     }).catch(() => { if (!disposed) setFailed(true); });

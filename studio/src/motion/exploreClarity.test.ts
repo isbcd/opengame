@@ -128,6 +128,21 @@ describe('Explore-only Microsoft Clarity controller (Plan A)', () => {
     }
   });
 
+  it('does not schedule recording when privacy settings cannot be read', () => {
+    const controller = explore();
+    Object.defineProperty(navigator, 'globalPrivacyControl', {
+      configurable: true, get: () => { throw new Error('private-fixture'); },
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      controller.sync(true);
+      expect(controller.getState().scheduled).toBe(false);
+      expect(warn.mock.calls).toEqual([['[Clarity] recording eligibility unavailable']]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('discards queued startup even if the removed tag finishes after sign-in', () => {
     const controller = explore();
     controller.sync(true);

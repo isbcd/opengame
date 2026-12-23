@@ -2,8 +2,8 @@ import { authCaptureAttributes, canShowAuthForm } from '../../../packages/observ
 
 export const ONETAP_ANCHOR_ID = 'od-onetap-anchor' as const;
 export const ONETAP_DESKTOP_MIN_WIDTH = 768;
-export const ONETAP_ANCHOR_TOP_WITH_BANNER_PX = 112;
-export const ONETAP_ANCHOR_TOP_WITHOUT_BANNER_PX = 64;
+const ONETAP_ANCHOR_TOP_WITH_BANNER_PX = 112;
+const ONETAP_ANCHOR_TOP_WITHOUT_BANNER_PX = 64;
 
 export function removeOneTapAnchor(): void {
   if (typeof document === 'undefined') return;

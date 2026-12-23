@@ -9,8 +9,7 @@ import { optOutOfOdSilentSignIn, isOdSilentSignInOptedOut, useOdSilentSignInPend
 import type { CloudAccountSummary } from './AccountSettings';
 import { campaignPricingHref, newCampaignEntryId, productCampaignSource } from './campaignAttribution';
 import { ONETAP_ANCHOR_ID, ONETAP_DESKTOP_MIN_WIDTH, removeOneTapAnchor, syncOneTapAnchorPosition } from './oneTapAnchor';
-export { ONETAP_ANCHOR_ID, ONETAP_DESKTOP_MIN_WIDTH, ONETAP_ANCHOR_TOP_WITH_BANNER_PX,
-  ONETAP_ANCHOR_TOP_WITHOUT_BANNER_PX, removeOneTapAnchor, syncOneTapAnchorPosition } from './oneTapAnchor';
+export { ONETAP_ANCHOR_ID, ONETAP_DESKTOP_MIN_WIDTH, removeOneTapAnchor, syncOneTapAnchorPosition };
 import { clearPrivateSwrCache } from './swrCache';
 import { clearGuestStudioAutoSubmit } from './authRecoveryStore';
 import { trackMotion } from './tracking';
