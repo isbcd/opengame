@@ -71,10 +71,58 @@ it('refuses active debug logging without a preload', () => {
   checkPrivateFailure('redis://127.0.0.1:1', [], 'ioredis:*', 'debug logging must be disabled');
 });
 
+const diagnostics = [
+  { NODE_DEBUG: 'net' },
+  { NODE_DEBUG_NATIVE: 'tcp' },
+  { NODE_OPTIONS: '--trace-warnings' },
+  { NODE_OPTIONS: '--require=debug' },
+  { NODE_OPTIONS: '--import=ioredis' },
+];
+
+function refusesDiagnostics(env: NodeJS.ProcessEnv, source: string, target: string) {
+  const result = spawnSync(process.execPath, ['scripts/redis-copy.mjs', 'verify'], {
+    encoding: 'utf8', timeout: 15000,
+    env: { ...env, REDIS_SOURCE_URL: source, REDIS_TARGET_URL: target },
+  });
+  // Compare both streams exactly without exposing child output on assertion failure.
+  return result.status === 1 && result.stdout === '' && result.stderr === 'Node diagnostics must be disabled\n';
+}
+
+it('rejects Node diagnostics and preloads before parsing even invalid endpoints', () => {
+  for (const env of diagnostics) assert.ok(refusesDiagnostics(env, 'invalid', 'invalid'));
+});
+
 // Opt in with two empty disposable loopback databases, Redis 7.4 then Valkey 8.1.
 const { REDIS_COPY_TEST_FROM: from, REDIS_COPY_TEST_TO: to } = runtimeEnv.source;
 it('keeps the endpoint and authentication arguments private on rejected AUTH', { skip: !from }, () => {
   if (from) checkPrivateFailure(from, [], '', 'Redis operation failed');
+});
+
+it('opens neither endpoint under diagnostics regardless of authentication', { skip: !from || !to }, async t => {
+  if (!from || !to) return;
+  const endpoints = [new URL(from), new URL(to)];
+  for (const url of endpoints) assert.equal(url.hostname, '127.0.0.1');
+  const observers = endpoints.map(url => new Redis(url.href));
+  t.after(() => { for (const client of observers) client.disconnect(); });
+  const totals = () => Promise.all(observers.map(async client => {
+    const match = /^total_connections_received:(\d+)/m.exec(await client.info('stats'));
+    assert.ok(match);
+    return Number(match[1]);
+  }));
+  assert.equal(JSON.parse(invoke(['verify'], from, to, {})).verified, 0);
+  for (const invalid of [-1, 0, 1]) {
+    const urls = endpoints.map((endpoint, index) => {
+      const url = new URL(endpoint);
+      if (index === invalid) {
+        url.username ||= 'fixture';
+        url.password = randomUUID();
+      }
+      return url.href;
+    });
+    const before = await totals();
+    for (const env of diagnostics) assert.ok(refusesDiagnostics(env, urls[0], urls[1]));
+    assert.deepEqual(await totals(), before);
+  }
 });
 
 it('round trips binary values, absolute expirations, stream history and pending deliveries', {

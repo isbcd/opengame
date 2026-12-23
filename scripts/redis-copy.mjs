@@ -1,5 +1,6 @@
 // Offline, single logical database only. Stop all writers on both sides before either command.
-// Use a clean Node process with debug logging disabled. Confirm both write fences,
+// Unset NODE_DEBUG, NODE_DEBUG_NATIVE and NODE_OPTIONS before starting Node.
+// Preloads and Node itself can log before this script runs. Confirm both write fences,
 // copy, then run a separate verify while still fenced. Writes after either final
 // sample are invisible. Keep the old side fenced when enabling the new writer.
 // Set REDIS_SOURCE_URL and REDIS_TARGET_URL in the environment, then run
@@ -268,6 +269,10 @@ async function verify(source, target) {
 }
 
 async function run([mode = 'verify', flag, ...extra]) {
+  // Node can trace socket addresses independently of ioredis. Reject all inherited
+  // options to cover flag aliases, quoting and both forms of module preload.
+  const { NODE_DEBUG, NODE_DEBUG_NATIVE, NODE_OPTIONS } = runtimeEnv.source;
+  requireCondition(!NODE_DEBUG && !NODE_DEBUG_NATIVE && !NODE_OPTIONS, 'Node diagnostics must be disabled');
   const writing = mode === 'copy' && flag === '--write';
   requireCondition(!extra.length && (writing || (mode === 'verify' && flag === undefined)),
     'expected verify or copy --write');
