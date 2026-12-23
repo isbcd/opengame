@@ -215,6 +215,18 @@ export async function resumePicture(jobId: string, options: DrawingOptions = {})
   return finishJob(current.job, startedAt, options, jobId);
 }
 
+// Cloud status omits retryable on ordinary failures. Releasing a known job requires the generation
+// failure stage and empty output lists, even if the provider explicitly allows retries.
+function canRedraw(job: GenerationJob, resumedId?: string) {
+  if (job.state !== 'failed' || job.remoteTerminal !== true || job.retryable === false || job.attemptKind === 'retry_save') return false;
+  if (resumedId === undefined) return !job.savePending && !job.assets?.length && !job.libraryAssets?.length;
+  const result = job.result;
+  return job.id === resumedId && job.savePending === false && 'failureStage' in job && job.failureStage === 'generating' &&
+    job.assets?.length === 0 && job.libraryAssets?.length === 0 &&
+    !result?.assetId && !result?.versionId && !result?.retrySaveRequestId &&
+    (!result?.libraryAssets || (Array.isArray(result.libraryAssets) && result.libraryAssets.length === 0));
+}
+
 async function finishJob(first: GenerationJob, startedAt: number, options: DrawingOptions, resumedId?: string): Promise<DrawnPicture> {
   const { signal, submission, current } = options;
   let job = first;
@@ -244,13 +256,7 @@ async function finishJob(first: GenerationJob, startedAt: number, options: Drawi
   if (job.state === 'cancelled' && job.savePending) throw new HeroDrawError('failed', job.error, false, undefined, job.id);
   if (job.state === 'cancelled') throw new HeroDrawError('cancelled', undefined, false, undefined, undefined, undefined, undefined, job.updatedAt);
   if (job.state !== 'completed') {
-    // Only an explicit, output-free failure of the job we resumed can release a previous submission.
-    const retrySafe = job.state === 'failed' && job.remoteTerminal === true && job.retryable !== false &&
-      job.attemptKind !== 'retry_save' && !job.assets?.length && !job.libraryAssets?.length && !job.savePending &&
-      (resumedId === undefined || (job.id === resumedId && job.savePending === false &&
-        'failureStage' in job && job.failureStage === 'generating' &&
-        !job.result?.assetId && !job.result?.versionId && !job.result?.retrySaveRequestId));
-    throw new HeroDrawError('failed', job.error, retrySafe, undefined, job.savePending ? job.id : undefined, undefined, job.errorCode);
+    throw new HeroDrawError('failed', job.error, canRedraw(job, resumedId), undefined, job.savePending ? job.id : undefined, undefined, job.errorCode);
   }
   const saved = job.libraryAssets?.[0];
   if (!saved) throw new HeroDrawError('unreadable', undefined, false, undefined, undefined, job.id);

@@ -122,19 +122,23 @@ for (const kind of ['hero', 'theme']) {
   });
 
   it.each([
-    { outcome: 'serialized generation failure', flags: {}, next: 'generate' },
-    { outcome: 'confirmed retryable failure', flags: { retryable: true }, next: 'generate' },
-    { outcome: 'unknown result', flags: { remoteTerminal: false }, next: 'status' },
-    { outcome: 'different job', flags: { id: 'other', retryable: true }, next: 'status' },
-    { outcome: 'unknown save state', flags: { savePending: undefined, retryable: true }, next: 'status' },
-    { outcome: 'missing failure stage', flags: { failureStage: undefined, retryable: true }, next: 'status' },
-    { outcome: 'saving failure', flags: { failureStage: 'saving', retryable: true }, next: 'status' },
-    { outcome: 'non-retryable failure', flags: { retryable: false }, next: 'status' },
-    { outcome: 'unsaved picture', flags: { savePending: true }, next: 'retry_save' },
-    { outcome: 'produced picture', flags: { retryable: true, assets: [{ id: 'image' }] }, next: 'status' },
-    { outcome: 'saved picture', flags: { resultJson: { assetId: 'image', versionId: 'v1' } }, next: 'status' },
-    { outcome: 'partial output', flags: { retryable: true, resultJson: { assetId: 'image' } }, next: 'status' },
-  ])(kind + ' recovers after interrupted polling and a $outcome only on another click', async ({ flags, next }) => {
+    { outcome: 'serialized generation failure', job: jobResponse(), next: 'generate' },
+    { outcome: 'confirmed retryable failure', job: { ...jobResponse(), retryable: true }, next: 'generate' },
+    { outcome: 'unknown result', job: jobResponse({ remoteTerminal: false }), next: 'status' },
+    { outcome: 'different job', job: jobResponse({ id: 'other' }), next: 'status' },
+    { outcome: 'unknown save state', job: jobResponse({ savePending: undefined }), next: 'status' },
+    { outcome: 'missing failure stage', job: { ...jobResponse({ failureStage: null }), retryable: true }, next: 'status' },
+    { outcome: 'saving failure', job: jobResponse({ failureStage: 'saving' }), next: 'status' },
+    { outcome: 'no asset list', job: { ...jobResponse(), assets: undefined }, next: 'status' },
+    { outcome: 'no library result list', job: { ...jobResponse(), libraryAssets: undefined }, next: 'status' },
+    { outcome: 'balance refusal', job: jobResponse({ errorCode: 'INSUFFICIENT_BALANCE' }), next: 'status' },
+    { outcome: 'non-retryable failure', job: { ...jobResponse(), retryable: false }, next: 'status' },
+    { outcome: 'unsaved picture', job: jobResponse({ savePending: true }), next: 'retry_save' },
+    { outcome: 'produced picture', job: { ...jobResponse(), assets: [{ id: 'image' }] }, next: 'status' },
+    { outcome: 'saved picture', job: jobResponse({ resultJson: { assetId: 'image', versionId: 'v1' } }), next: 'status' },
+    { outcome: 'incomplete library asset', job: jobResponse({ resultJson: { libraryAssets: [{ assetId: 'image' }] } }), next: 'status' },
+    { outcome: 'partial output', job: jobResponse({ resultJson: { assetId: 'image' } }), next: 'status' },
+  ])(kind + ' waits for another click after interrupted polling ($outcome)', async ({ job, next, outcome }) => {
     bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'shared' } } as never);
     const actions: string[] = [];
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -143,7 +147,7 @@ for (const kind of ['hero', 'theme']) {
       actions.push(jobId ? action + '/' + jobId : action);
       if (actions.length === 1) return Response.json({ job: { id: 'one', state: 'running' } });
       if (actions.length === 2) throw new TypeError('offline');
-      if (actions.length === 3) return Response.json({ job: { ...jobResponse(flags), ...flags } });
+      if (actions.length === 3) return Response.json({ job });
       return success();
     });
     vi.useFakeTimers();
@@ -154,7 +158,10 @@ for (const kind of ['hero', 'theme']) {
       await click('generate');
       expect(actions).toEqual(['generate', 'status/one', 'status/one']);
       expect(change).not.toHaveBeenCalled();
-      await click('generate');
+      if (outcome === 'balance refusal') {
+        expect(element('gate')?.dataset.gate).toBe('top_up');
+        await click('resume');
+      } else await click('generate');
       expect(actions).toEqual(['generate', 'status/one', 'status/one', next === 'generate' ? next : next + '/one']);
       expect(change).toHaveBeenCalledOnce();
     } finally {
