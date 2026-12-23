@@ -3350,7 +3350,7 @@ export function ExecutionTimeline({
                 onClick={onContinue}
               >
                 <RiPlayFill size={14} />
-                <span>{t(quotaOrRateLimited === 'rate_limited' ? 'Retry' : 'Continue')}</span>
+                <span>{t(quotaOrRateLimited === 'rate_limited' || /Click Retry\b/i.test(turnFailure) ? 'Retry' : 'Continue')}</span>
               </Button>
             )}
           </div>
