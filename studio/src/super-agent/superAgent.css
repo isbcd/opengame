@@ -4500,6 +4500,18 @@ button.om-sa-stream-title:hover:not(:disabled) {
   transition: transform var(--motion-duration-fast) var(--motion-ease-out);
 }
 
+.om-sa-image-pending {
+  align-items: center;
+  justify-content: center;
+  color: var(--motion-muted);
+  user-select: none;
+}
+
+.om-sa-image-pending p {
+  margin: 0;
+  font-size: var(--motion-text-sm);
+}
+
 .om-sa-brand-view {
   padding: var(--motion-space-16);
   display: flex;
