@@ -275,3 +275,25 @@ it.each(['offline', 'timeout', 'delivery unknown', 'unknown rejection', 'unclass
     expect(next.fetcher).not.toHaveBeenCalled();
   },
 );
+
+it.each([201, 202, 204, 206])('treats terminal HTTP %i as unconfirmed without reading the response', async status => {
+  for (const registration of [false, true]) {
+    const { fetcher, transport, exchange, finish, fallback } = await setup();
+    const response = new Response(status === 204 ? null : '{}', { status });
+    fetcher.mockResolvedValueOnce(Response.json(registration ? register : known));
+    await transport.start(start);
+    if (registration) {
+      fetcher.mockResolvedValueOnce(Response.json(profile));
+      await transport.verify({ otp: '123456' });
+    }
+    fetcher.mockResolvedValueOnce(response);
+    const submit = () => registration ? transport.complete(password) : transport.password(password);
+    await expect(submit()).rejects.toMatchObject({ code: 'RESULT_UNKNOWN' });
+    expect(response.bodyUsed).toBe(false);
+    await finish();
+    await expect(submit()).rejects.toMatchObject({ code: 'AUTH_UNAVAILABLE' });
+    expect(fetcher).toHaveBeenCalledTimes(registration ? 3 : 2);
+    expect(exchange).not.toHaveBeenCalled();
+    expect(fallback).not.toHaveBeenCalled();
+  }
+});

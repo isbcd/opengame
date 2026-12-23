@@ -1,5 +1,5 @@
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
-import { normalizeAccountSummary } from './normalizeAccountSummary';
+import { normalizeAccountSummary, privateAccountIdentity } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
 import { deferLogoutNavigation, motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
 import type { CloudAccountSummary, CloudSummaryApiResponse } from './cloudAccountTypes';
@@ -650,7 +650,8 @@ export async function syncHostedAccountAfterSignIn(accept?: (account: CloudAccou
   try {
     const raw = await gatewayRequest<CloudSummaryApiResponse>('account/summary?refresh=true', 'GET', undefined, { suppressAuthRecovery: true, ...(accept && { rejectRedirects: true }) });
     const value = normalizeAccountSummary(raw);
-    if (change !== hostedAccountChange || value.state !== 'signed-in' || (accept && !accept(value))) return null;
+    const identity = privateAccountIdentity(value);
+    if (change !== hostedAccountChange || value.state !== 'signed-in' || (accept && (!identity || !accept(value)))) return null;
     clearPrivateSwrCache();
     invalidateCloudAccountSummary();
     invalidateCloudBillingSummary();
@@ -658,10 +659,7 @@ export async function syncHostedAccountAfterSignIn(accept?: (account: CloudAccou
     setCloudAuthHint('authenticated');
     setMotionSignedIn(true);
     markAuthenticatedSession(true);
-    setPrivateSwrIdentity({
-      userId: value.userId ?? value.user?.email ?? 'signed-in',
-      workspaceId: value.activeWorkspace?.id ?? 'default',
-    });
+    setPrivateSwrIdentity(identity);
     if (motionLaneEnabled()) resetOdSilentSignInAfterSignIn(pending, value.userId);
     publishHostedAccount(value);
     notifyProvidersChanged();
@@ -770,9 +768,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
           invalidateCloudBillingSummary();
           if (hasDocumentCloudAuthMeta()) setCloudAuthHint('guest');
         }
-        identityChanged = setPrivateSwrIdentity(value.state === 'signed-in' ? {
-          userId: value.userId ?? value.user?.email ?? 'signed-in', workspaceId: value.activeWorkspace?.id ?? 'default',
-        } : null);
+        identityChanged = setPrivateSwrIdentity(privateAccountIdentity(value));
       }
       if (cloud) publishHostedAccount(value);
       else setLocalAccount(value);
