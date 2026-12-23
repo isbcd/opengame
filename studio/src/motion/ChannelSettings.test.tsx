@@ -417,7 +417,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     await flushMicrotasks();
 
-    // Create invite code
+    // Create invite code -> displays Slack-safe bare pairing code (not a `/` command)
     const inviteBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-pairings-drawer button')).find(
       (b) => b.textContent?.includes('Create invite code'),
     );
@@ -425,7 +425,10 @@ describe('ChannelSettings pure-cloud channel management', () => {
       inviteBtn!.click();
     });
     await flushMicrotasks();
-    expect(container.textContent).toContain('/claim INV-9999');
+    const inviteBanner = container.querySelector('.om-channel-invite-banner');
+    expect(inviteBanner?.textContent).toContain('INV-9999');
+    expect(inviteBanner?.textContent).not.toContain('/claim');
+    expect(inviteBanner?.textContent).not.toContain('/join');
 
     expect(calls).toContainEqual(
       expect.objectContaining({
@@ -1400,10 +1403,12 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     await flushMicrotasks();
 
-    const editorInviteLinks = Array.from(container.querySelectorAll<HTMLAnchorElement>('.om-channel-editor a')).filter((a) =>
+      const editorInviteLinks = Array.from(container.querySelectorAll<HTMLAnchorElement>('.om-channel-editor a')).filter((a) =>
       a.getAttribute('href') === 'https://discord.com/oauth2/authorize?client_id=987654321098765432&scope=bot&permissions=117824',
     );
-    expect(editorInviteLinks.length).toBeGreaterThanOrEqual(1);
+    // Exactly one invite link renders inside the success banner (no duplicate competing primary CTA).
+    expect(editorInviteLinks).toHaveLength(1);
+    expect(editorInviteLinks[0]!.classList.contains('om-channels-primary-btn')).toBe(false);
 
     // 3. Slack create editor provides a 1-click prefilled App Manifest creation URL above the fold.
     const slackCatalog = container.querySelector('.om-channel-catalog-card[data-platform="slack"]')!;
@@ -1513,6 +1518,13 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     await flushMicrotasks();
 
+    // Setup guide starts collapsed by default; expand it before checking broken image fallback.
+    const guideToggle = container.querySelector<HTMLButtonElement>('.om-channel-guide-toggle');
+    expect(guideToggle).not.toBeNull();
+    await act(async () => {
+      guideToggle!.click();
+    });
+
     const img = container.querySelector<HTMLImageElement>('.om-channel-guide-thumb-img');
     expect(img).not.toBeNull();
     await act(async () => {
@@ -1570,4 +1582,83 @@ describe('ChannelSettings pure-cloud channel management', () => {
     expect(savedCard!.textContent).toContain('协作者');
     expect(savedCard!.textContent).toContain('待确认');
   });
+  it('keeps active Feishu QR code scannable across transient 502 poll blips and completes on retry', async () => {
+    vi.useFakeTimers();
+    try {
+      let pollCalls = 0;
+      const savedChannels: ChannelSummary[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const method = (init?.method ?? 'GET').toUpperCase();
+          if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+            return jsonResponse({ channels: [...savedChannels] });
+          }
+          if (url.endsWith(apiUrl('channels/feishu/registration/begin')) && method === 'POST') {
+            return jsonResponse({
+              registrationId: '22222222-3333-4444-8555-666666666666',
+              domain: 'feishu',
+              verificationUrl: 'https://open.feishu.cn/page/launcher?user_code=RETRY-42',
+              userCode: 'RETRY-42',
+              intervalSeconds: 2,
+              expiresAt: new Date(Date.now() + 600_000).toISOString(),
+            }, 201);
+          }
+          if (url.endsWith(apiUrl('channels/feishu/registration/22222222-3333-4444-8555-666666666666/poll')) && method === 'POST') {
+            pollCalls += 1;
+            if (pollCalls === 1) {
+              return jsonResponse({ error: 'Upstream timeout' }, 502);
+            }
+            const created = makeChannel({ id: 'ch_feishu_retry_ok', name: 'Recovered Feishu Bot' });
+            savedChannels.push(created);
+            return jsonResponse({ status: 'completed', channel: created, autoBoundOwner: true });
+          }
+          return jsonResponse({});
+        }),
+      );
+
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <ChannelSettings />
+          </I18nProvider>,
+        );
+      });
+      await flushMicrotasks();
+
+      const feishuCard = container.querySelector('.om-channel-catalog-card[data-platform="feishu"]')!;
+      await act(async () => {
+        (feishuCard.querySelector('button') as HTMLButtonElement).click();
+      });
+      const startBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-quick-connect button')).find(
+        (b) => b.textContent?.includes('Connect with Feishu (1-click)'),
+      )!;
+      await act(async () => {
+        startBtn.click();
+      });
+      await flushMicrotasks();
+      expect(container.querySelector('.om-channel-qr-img')).not.toBeNull();
+
+      // First poll hits transient 502 -> QR code MUST stay visible (phase remains pending).
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      await flushMicrotasks();
+      expect(pollCalls).toBe(1);
+      expect(container.querySelector('.om-channel-qr-img')).not.toBeNull();
+      expect(container.querySelector('.om-channel-quick-connect')?.getAttribute('data-phase')).toBe('pending');
+
+      // Backoff retry succeeds -> channel connects without forcing user to re-scan a new QR.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6_000);
+      });
+      await flushMicrotasks();
+      expect(pollCalls).toBe(2);
+      expect(container.textContent).toContain('Recovered Feishu Bot');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
 });

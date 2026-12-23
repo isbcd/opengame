@@ -28,12 +28,15 @@ function buildQrDataUrl(url: string): string | null {
     const qr = qrcode(0, 'M');
     qr.addData(url);
     qr.make();
-    return qr.createDataURL(6, 4);
+    // Omit margin so qrcode-generator uses its default cellSize * 4 (4-module ISO 18004 quiet zone).
+    return qr.createDataURL(6);
   } catch {
     // fail-open: desktop open button still works if QR rendering fails.
     return null;
   }
 }
+
+const MAX_TRANSIENT_POLL_ERRORS = 3;
 
 export function FeishuQuickConnectCard({
   domain,
@@ -50,6 +53,7 @@ export function FeishuQuickConnectCard({
 
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const transientErrorsRef = useRef(0);
   const mountedRef = useRef(true);
   const onConnectedRef = useRef(onConnected);
   onConnectedRef.current = onConnected;
@@ -110,6 +114,7 @@ export function FeishuQuickConnectCard({
       )
         .then((res) => {
           if (!mountedRef.current || controller.signal.aborted) return;
+          transientErrorsRef.current = 0;
           if (res.status === 'completed' && res.channel) {
             stopPolling();
             setPhase('idle');
@@ -139,6 +144,14 @@ export function FeishuQuickConnectCard({
             setPhase('expired');
             return;
           }
+          // Tolerate brief transient network/5xx blips so an active QR code stays scannable while user confirms on phone.
+          const isTransient = status === undefined || status >= 500 || status === 429;
+          if (isTransient && transientErrorsRef.current < MAX_TRANSIENT_POLL_ERRORS) {
+            transientErrorsRef.current += 1;
+            const retryDelay = Math.min(30, Math.max(delaySec, 3) * (transientErrorsRef.current + 1));
+            schedulePoll(registrationId, retryDelay);
+            return;
+          }
           setErrorMessage(err instanceof Error ? err.message : t('Could not check Feishu authorization status.'));
           setPhase('error');
         });
@@ -147,6 +160,7 @@ export function FeishuQuickConnectCard({
 
   const handleStart = useCallback(async () => {
     stopPolling();
+    transientErrorsRef.current = 0;
     setPhase('starting');
     setErrorMessage(null);
     setSession(null);

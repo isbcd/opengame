@@ -240,6 +240,7 @@ export const discordAdapter: ChannelAdapter = {
         activeWs = ws;
 
         ws.addEventListener('message', (evt) => {
+          if (stopped || activeWs !== ws) return;
           if (typeof evt.data !== 'string') return;
           let payload: { op: number; s?: number | null; t?: string | null; d?: Record<string, unknown> };
           try {
@@ -376,6 +377,7 @@ export const discordAdapter: ChannelAdapter = {
         });
 
         ws.addEventListener('close', (evt) => {
+          if (activeWs !== ws) return;
           clearTimers();
           if (stopped || options?.signal?.aborted) return;
           const closeEvt = evt as { code?: unknown; reason?: unknown };
@@ -399,6 +401,7 @@ export const discordAdapter: ChannelAdapter = {
         });
 
         ws.addEventListener('error', () => {
+          if (stopped || activeWs !== ws || options?.signal?.aborted) return;
           void callbacks.onStatus?.('error', 'Discord Gateway WebSocket error');
         });
       } catch (error) {

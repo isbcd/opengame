@@ -180,7 +180,7 @@
     "inviteDryRun": "[Dry Run] 将生成 24 小时有效的单次协作邀请码（未写入数据库）。",
     "inviteLines": [
       "协作邀请码：{code}",
-      "请让伙伴向机器人发送：/join {code}",
+      "请让伙伴在私聊中直接发送：{code}（或发送 /join {code}）",
       "24 小时内有效，单次使用。"
     ],
     "inviteWorkspaceLine": "工作区：{workspaceName}",
@@ -353,7 +353,7 @@
     "inviteDryRun": "[Dry Run] Would generate a single-use 24h collaborator invite code (no record created).",
     "inviteLines": [
       "Bot collaborator invite code: {code}",
-      "Ask your collaborator to send: /join {code}",
+      "Ask your collaborator to send {code} in DM (or /join {code}).",
       "Valid for 24 hours (single use)."
     ],
     "inviteWorkspaceLine": "Workspace: {workspaceName}",

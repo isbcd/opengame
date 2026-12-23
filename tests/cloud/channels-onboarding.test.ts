@@ -208,7 +208,14 @@ function makeFakeRedis(): ChannelRedisLike {
       return entry.value;
     },
     del: async (key) => (map.delete(key) ? 1 : 0),
-    eval: async () => 1,
+    eval: async (_script, _numkeys, key, token) => {
+      const entry = map.get(String(key));
+      if (entry && entry.value === String(token)) {
+        map.delete(String(key));
+        return 1;
+      }
+      return 0;
+    },
   };
 }
 
@@ -581,6 +588,8 @@ test('Discord gateway requests 4609 intents by default, adds MESSAGE_CONTENT onl
     assert.equal(identify2?.intents, 4609 | DISCORD_MESSAGE_CONTENT_INTENT);
 
     createdSockets[0]!.emitClose(4014, 'Disallowed intent(s).');
+    // A trailing error event after fatal 4014 close must NOT overwrite the 4014 error status.
+    createdSockets[0]!.dispatchEvent(new Event('error'));
     await new Promise((r) => setTimeout(r, 30));
 
     const lastStatus = statuses[statuses.length - 1];
@@ -861,4 +870,161 @@ test('Slack prefilled manifest URL, auto-generated 24h owner claim code, non-sla
   assert.equal(openCh.ownerClaimCode, undefined);
   assert.equal(openCh.channel.ownerClaimCode, undefined);
   assert.equal(directTurns.length, 0);
+});
+
+test('Service preserves ownerClaimCode on update/toggle, expires stale owner codes once an owner binds, and probes Discord botIdentity on create', async () => {
+  const store = makeMemoryStore();
+  const coordinator = createLocalChannelCoordinator();
+  const fakeFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith('/users/@me')) {
+      return Response.json({ id: '998877665544332211', username: 'odi_discord_bot', global_name: 'Odi Discord' });
+    }
+    return Response.json({ ok: true });
+  };
+  const router = createChannelRouter({
+    store,
+    coordinator,
+    runner: makeStubRunner(),
+    publicOrigin: 'https://studio.example.test',
+    fetchImpl: fakeFetch,
+  });
+  const service = createChannelService({
+    store,
+    coordinator,
+    router,
+    publicOrigin: 'https://studio.example.test',
+    fetchImpl: fakeFetch,
+  });
+  const owner = { workspaceId: 'ws-sec', ownerId: 'owner-sec' };
+
+  // 1. Creating a Discord channel resolves botIdentity eagerly AND creates a 24h owner claim code.
+  const created = await service.create(owner, {
+    platform: 'discord',
+    name: 'Discord Eager Invite',
+    credentials: { botToken: 'disc-eager-tok' },
+    config: { accessPolicy: 'pairing', allowedSenders: [] },
+  });
+  assert.equal(created.channel.botIdentity?.botId, '998877665544332211');
+  assert.ok(created.ownerClaimCode);
+  const originalOwnerCode = created.ownerClaimCode;
+
+  // 2. Toggling enabled off & on via update() must preserve ownerClaimCode on returned summary.
+  const disabled = await service.update(owner, created.channel.id, { enabled: false });
+  assert.equal(disabled.channel.ownerClaimCode?.code, originalOwnerCode);
+  const reenabled = await service.update(owner, created.channel.id, { enabled: true });
+  assert.equal(reenabled.channel.ownerClaimCode?.code, originalOwnerCode);
+
+  // 3. Even after 12 inbound stranger requests, findActiveOwnerClaimCode still finds the owner code (>10 limit).
+  for (let i = 0; i < 12; i += 1) {
+    await store.createPairing({
+      channelId: created.channel.id,
+      kind: 'pairing_request',
+      code: `STRNG${String(i).padStart(3, '0')}`,
+      externalSenderId: `U_STRANGER_${i}`,
+      externalSenderName: `Stranger ${i}`,
+      role: 'owner',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    });
+  }
+  const listedWithMany = await service.list(owner);
+  assert.equal(listedWithMany.channels[0]?.ownerClaimCode?.code, originalOwnerCode);
+
+  // 4. Owner approves an inbound pairing request in Studio -> stale unbound owner claim code MUST expire
+  //    and CANNOT be redeemed by a stranger to hijack owner privileges!
+  const ownerInbound = await store.createPairing({
+    channelId: created.channel.id,
+    kind: 'pairing_request',
+    code: 'INBOWN01',
+    externalSenderId: 'U_REAL_OWNER',
+    externalSenderName: 'Real Owner',
+    role: 'owner',
+    expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+  });
+  const approved = await service.decidePairing(owner, created.channel.id, ownerInbound.id, true);
+  assert.deepEqual(approved.channel.config.allowedSenders, ['U_REAL_OWNER']);
+  assert.equal(approved.channel.ownerClaimCode, undefined);
+
+  const staleRecord = await store.findPairingByCode(created.channel.id, originalOwnerCode);
+  assert.equal(staleRecord?.status, 'expired');
+
+  // Even if a stale unbound owner code somehow remained pending in DB, router rejects redemption once owner exists.
+  const forcedStale = await store.createPairing({
+    channelId: created.channel.id,
+    kind: 'pairing_request',
+    code: 'STALE999',
+    externalSenderId: null,
+    externalSenderName: 'Owner',
+    role: 'owner',
+    expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+  });
+  const hijackAttempt = await router.handleInbound(
+    store.channels.get(created.channel.id)!,
+    {
+      channelId: created.channel.id,
+      platform: 'discord',
+      eventId: 'ev-hijack-owner',
+      chatId: 'dm-attacker',
+      threadKey: 'dm-attacker',
+      senderId: 'U_ATTACKER',
+      chatType: 'dm',
+      isMentioned: true,
+      text: forcedStale.code,
+    },
+    {
+      adapter: {
+        platform: 'discord',
+        testConnection: async () => ({ ok: true }),
+        sendMessage: async () => ({ messageId: 'm-1' }),
+      },
+    },
+  );
+  assert.equal(hijackAttempt.handled, false);
+  assert.equal(hijackAttempt.ignoredReason, 'pairing_invalid');
+  assert.equal(store.channels.get(created.channel.id)!.config.allowedSenders.includes('U_ATTACKER'), false);
+  assert.equal((await store.findPairingById(created.channel.id, forcedStale.id))?.status, 'expired');
+
+  // 5. On an unbound channel, `join <OWNER_CODE>` in DM also redeems the one-time owner claim code cleanly.
+  const unboundCh = await service.create(owner, {
+    platform: 'slack',
+    name: 'Slack Join Owner Test',
+    credentials: { botToken: 'xoxb-1', appToken: 'xapp-1' },
+    config: { accessPolicy: 'pairing', allowedSenders: [] },
+  });
+  assert.ok(unboundCh.ownerClaimCode);
+  const joinOwnerRes = await router.handleInbound(
+    store.channels.get(unboundCh.channel.id)!,
+    {
+      channelId: unboundCh.channel.id,
+      platform: 'slack',
+      eventId: 'ev-join-owner-code',
+      chatId: 'D_OWN2',
+      threadKey: 'D_OWN2',
+      senderId: 'U_OWNER_2',
+      chatType: 'dm',
+      isMentioned: true,
+      text: `join ${unboundCh.ownerClaimCode}`,
+    },
+    {
+      adapter: {
+        platform: 'slack',
+        testConnection: async () => ({ ok: true }),
+        sendMessage: async () => ({ messageId: 'm-2' }),
+      },
+    },
+  );
+  assert.equal(joinOwnerRes.handled, true);
+  assert.deepEqual(store.channels.get(unboundCh.channel.id)!.config.allowedSenders, ['U_OWNER_2']);
+  assert.deepEqual(store.channels.get(unboundCh.channel.id)!.config.collaboratorSenders ?? [], []);
+
+  // 6. Feishu registration Redis lock enforces token-checked unlock so a slow holder cannot release a newer lock.
+  const fakeRedis = makeFakeRedis();
+  const regStore = createRedisFeishuRegistrationStore(fakeRedis);
+  const token1 = await regStore.acquireLock('reg-lock-1', 5000);
+  assert.ok(token1);
+  assert.equal(await regStore.acquireLock('reg-lock-1', 5000), null);
+  await regStore.releaseLock('reg-lock-1', 'wrong-token');
+  assert.equal(await regStore.acquireLock('reg-lock-1', 5000), null, 'Wrong token must not release lock');
+  await regStore.releaseLock('reg-lock-1', token1);
+  assert.ok(await regStore.acquireLock('reg-lock-1', 5000), 'Matching token releases lock');
 });
