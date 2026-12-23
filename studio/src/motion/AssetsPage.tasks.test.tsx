@@ -283,6 +283,25 @@ it('propagates AbortError and blocks incomplete retries on non-Abort catalog fai
     await act(async () => composer.onRetryJob!(strippedCompleteJob));
     expect(generateCalls).toHaveLength(2);
     expect(generateCalls[1]?.parameters).toEqual({ duration: 10, resolution: '720p', ratio: '16:9' });
+
+    // 5) Workspace switch during cached/async retry helper continuation must abort and never call assetRequest(generate).
+    const cachedHydratedJob: GenerationJob = {
+      ...strippedCompleteJob,
+      id: 'cached-hydrated-retry',
+      model: {
+        ...strippedCompleteJob.model,
+        nativeOptions: {
+          durations: { values: [5, 10], default: 5 },
+          resolutions: { values: ['720p', '1080p'], default: '720p' },
+          ratios: { values: ['16:9', '9:16'], default: '16:9' },
+        },
+      },
+    };
+    const callsBeforeSwitch = generateCalls.length;
+    const retryPending = composer.onRetryJob!(cachedHydratedJob);
+    setPrivateSwrIdentity({ userId: 'u2', workspaceId: 'ws-2' });
+    await expect(retryPending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(generateCalls).toHaveLength(callsBeforeSwitch);
   } finally {
     clearGatewayCacheState();
     setPrivateSwrIdentity(null);

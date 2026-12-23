@@ -5,7 +5,7 @@ import { useI18n } from '../i18n/I18n';
 import { usePlayerStore } from '../player/store/playerStore';
 import { gatewayRequest, generateAsset, loadGateway, type GatewayStatus, type Model, type GenerationJob, type Modality } from './gatewayClient';
 import { generationOptions, resolveGenerationParameters, usesInputImageRatio, validateGenerationOptions } from '../../../shared/generation-options';
-import { applyVideoDisplayedDefaults, isAbortError, resolveMediaGeneratorVideoControls, resolveRetryVideoParameters, resolveVideoSubmissionParameters } from './videoSubmissionDefaults';
+import { applyVideoDisplayedDefaults, assertRetryEpoch, isAbortError, resolveMediaGeneratorVideoControls, resolveRetryVideoParameters, resolveVideoSubmissionParameters } from './videoSubmissionDefaults';
 import { peekCachedGateway } from './gatewayCache';
 import { getPrivateCacheEpoch } from './swrCache';
 import type { MediaRequest } from './MediaGatewayContext';
@@ -237,6 +237,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   }
   submitRef.current = submit;
   async function retryFailedJob(failedJob: GenerationJob) {
+    const accountEpoch = getPrivateCacheEpoch();
     const hasRef = Boolean(failedJob.reference?.path);
     const retryParameters = await resolveRetryVideoParameters({
       model: failedJob.model,
@@ -248,6 +249,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       getEpoch: getPrivateCacheEpoch,
       loadCatalogModels: async () => (await loadGateway()).models,
     });
+    assertRetryEpoch(accountEpoch, getPrivateCacheEpoch, !mountedRef.current);
     const { job } = await generateAsset({
       modality: failedJob.modality,
       model: failedJob.model.id,
@@ -259,6 +261,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       ...(failedJob.usage ? { usage: failedJob.usage } : {}),
       idempotencyKey: `${request.id}-retry-${crypto.randomUUID()}`,
     });
+    assertRetryEpoch(accountEpoch, getPrivateCacheEpoch, !mountedRef.current);
     if (mountedRef.current) {
       setJobs(prev => [job, ...prev.filter(j => j.id !== job.id)]);
     }

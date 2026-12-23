@@ -143,6 +143,13 @@ export function hasCompleteExplicitVideoParameters(
     && parameters.images.some(item => Boolean(item) && typeof item === 'object' && ((item as { role?: unknown }).role === 'first_frame' || (item as { role?: unknown }).role === 'last_frame'));
 }
 
+/** Abort when the active workspace epoch changed or an AbortSignal/unmount aborted the flow. */
+export function assertRetryEpoch(accountEpoch: number, getEpoch: () => number, aborted = false): void {
+  if (aborted || getEpoch() !== accountEpoch) {
+    throw new DOMException('The active workspace changed.', 'AbortError');
+  }
+}
+
 /**
  * Hydrate a historical job's model metadata from cache or live catalog and backfill missing
  * displayed video defaults without swallowing AbortError or sending incomplete retries on outage.
@@ -155,29 +162,32 @@ export async function resolveRetryVideoParameters(options: {
   hasFirstFrameInput: boolean;
   cachedModels: readonly Model[];
   getEpoch: () => number;
+  signal?: AbortSignal;
   loadCatalogModels: () => Promise<readonly Model[] | undefined>;
 }): Promise<Record<string, unknown>> {
-  const { model, modality, parameters, references, hasFirstFrameInput, cachedModels, getEpoch, loadCatalogModels } = options;
-  if (modality !== 'video') return parameters;
+  const { model, modality, parameters, references, hasFirstFrameInput, cachedModels, getEpoch, signal, loadCatalogModels } = options;
   const accountEpoch = getEpoch();
+  assertRetryEpoch(accountEpoch, getEpoch, signal?.aborted);
+  if (modality !== 'video') return parameters;
   let retryModel = hydrateModelForDefaults(model, cachedModels);
   if (!retryModel.nativeOptions && !retryModel.generationOptions) {
     try {
       const liveModels = await loadCatalogModels();
+      assertRetryEpoch(accountEpoch, getEpoch, signal?.aborted);
       if (liveModels) {
-        if (getEpoch() !== accountEpoch) {
-          throw new DOMException('The active workspace changed.', 'AbortError');
-        }
         retryModel = hydrateModelForDefaults(model, liveModels);
         if (!retryModel.nativeOptions && !retryModel.generationOptions && !hasCompleteExplicitVideoParameters(parameters, hasFirstFrameInput)) {
           throw new Error(`Model ${model.id} metadata is unavailable to resolve required video parameters.`);
         }
       }
     } catch (error) {
-      if (isAbortError(error) || getEpoch() !== accountEpoch) throw error;
+      if (isAbortError(error) || signal?.aborted || getEpoch() !== accountEpoch) {
+        throw isAbortError(error) ? error : new DOMException('The active workspace changed.', 'AbortError');
+      }
       if (!hasCompleteExplicitVideoParameters(parameters, hasFirstFrameInput)) throw error;
     }
   }
+  assertRetryEpoch(accountEpoch, getEpoch, signal?.aborted);
   return resolveVideoSubmissionParameters(retryModel, parameters, references);
 }
 
@@ -187,7 +197,10 @@ export async function buildRetryAssetRequest(
   cachedModels: readonly Model[],
   getEpoch: () => number,
   loadCatalogModels: () => Promise<readonly Model[] | undefined>,
+  signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
+  const accountEpoch = getEpoch();
+  assertRetryEpoch(accountEpoch, getEpoch, signal?.aborted);
   const references = job.library?.references ?? [];
   const hasFirstFrameInput = references.some(ref => ref.role === 'first_frame' || ref.role === 'last_frame')
     || (references.length === 1 && !references[0]?.role);
@@ -199,8 +212,10 @@ export async function buildRetryAssetRequest(
     hasFirstFrameInput,
     cachedModels,
     getEpoch,
+    signal,
     loadCatalogModels,
   });
+  assertRetryEpoch(accountEpoch, getEpoch, signal?.aborted);
   return {
     action: 'generate',
     requestId: crypto.randomUUID(),

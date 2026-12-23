@@ -337,13 +337,23 @@ it('fills displayed video defaults for OpenDesign and Account models in MediaGen
 
   // 3) Triggering MediaGenerator's failed-job retry recovery on a historical pre-fix job fills missing displayed defaults.
   const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
+  const { setPrivateSwrIdentity } = await import('./swrCache');
   closeMonetizationGate();
   try {
     await act(async () => button('Top up credits').click());
     const gate = getMonetizationGateSnapshot();
     expect(gate?.onRecovered).toBeTypeOf('function');
     await act(async () => { await gate!.onRecovered!(); });
+
+    // 3b) Workspace switch while awaiting cached retry hydration must abort with AbortError and never POST.
+    setPrivateSwrIdentity({ userId: 'mg-u1', workspaceId: 'mg-ws-1' });
+    const postsBeforeAbortRetry = submittedPayloads.length;
+    const retryPromise = gate!.onRecovered!();
+    setPrivateSwrIdentity({ userId: 'mg-u2', workspaceId: 'mg-ws-2' });
+    await expect(retryPromise).rejects.toMatchObject({ name: 'AbortError' });
+    expect(submittedPayloads.length).toBe(postsBeforeAbortRetry);
   } finally {
+    setPrivateSwrIdentity(null);
     closeMonetizationGate();
   }
   expect(submittedPayloads[2]).toMatchObject({
@@ -493,6 +503,81 @@ it('propagates workspace-switch AbortError, allows model-less auto-route, and gu
       parameters: {},
     });
     expect(postCount).toBe(postsBeforeMiss + 2);
+
+    // 5) Workspace switch during the catalog-failure catch's dynamic import await must abort and never POST.
+    invalidateGatewayCache();
+    setPrivateSwrIdentity({ userId: 'u3', workspaceId: 'ws-3' });
+    let switchedDuringCatchImport = false;
+    const catalogOutageError = new Error('Catalog outage during fallback');
+    Object.defineProperty(catalogOutageError, 'name', {
+      get() {
+        const caller = new Error().stack?.split('\n')[2] ?? '';
+        if (!switchedDuringCatchImport && caller.includes('generateAsset')) {
+          switchedDuringCatchImport = true;
+          queueMicrotask(() => setPrivateSwrIdentity({ userId: 'u4', workspaceId: 'ws-4' }));
+        }
+        return 'Error';
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/models/generate') && init?.method === 'POST') {
+        postCount++;
+        return Response.json({ job: { id: `unexpected-${postCount}` } });
+      }
+      if (url.includes('models/capabilities')) throw catalogOutageError;
+      if (url.includes('/models?')) return Response.json({ models: [], nextOffset: null });
+      if (url.includes('capabilities?action=catalog')) return Response.json({ capabilities: [] });
+      throw new Error('Unexpected request ' + url);
+    }));
+    const postsBeforeCatchSwitch = postCount;
+    await expect(generateAsset({
+      modality: 'video',
+      model: 'opendesign:happywan',
+      prompt: 'Complete params switched during catch import',
+      parameters: { duration: 5, resolution: '720p', ratio: '16:9' },
+    })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(switchedDuringCatchImport).toBe(true);
+    expect(postCount).toBe(postsBeforeCatchSwitch);
+
+    // 6) Workspace switch during cache-hit dynamic import in generateAsset must also abort with zero POST.
+    const { saveCachedGateway, getGatewayCacheGeneration, getGatewayAuthScope } = await import('./gatewayCache');
+    const { setClientCacheOverrideForTest } = await import('../utils/clientCacheMode');
+    setClientCacheOverrideForTest(true);
+    try {
+      setPrivateSwrIdentity({ userId: 'u5', workspaceId: 'ws-5' });
+      const cachedHappywan: Model = {
+        id: 'opendesign:happywan',
+        provider: 'opendesign',
+        modelId: 'happywan',
+        label: 'HappyWan',
+        modality: 'video',
+        mode: 'text-to-video',
+        source: 'live',
+        nativeOptions: {
+          durations: { values: [5, 10], default: 5 },
+          resolutions: { values: ['720p', '1080p'], default: '720p' },
+          ratios: { values: ['16:9', '9:16'], default: '16:9' },
+        },
+      };
+      saveCachedGateway(
+        { status: { providers: [{ id: 'opendesign', available: true }], agents: [], routes: { video: cachedHappywan.id }, capabilities: [] }, models: [cachedHappywan] },
+        getGatewayCacheGeneration(),
+        getGatewayAuthScope(),
+      );
+      const postsBeforeCacheHitSwitch = postCount;
+      const cacheHitPending = generateAsset({
+        modality: 'video',
+        model: cachedHappywan.id,
+        prompt: 'Cache hit switched during dynamic import',
+        parameters: {},
+      });
+      setPrivateSwrIdentity({ userId: 'u6', workspaceId: 'ws-6' });
+      await expect(cacheHitPending).rejects.toMatchObject({ name: 'AbortError' });
+      expect(postCount).toBe(postsBeforeCacheHitSwitch);
+    } finally {
+      setClientCacheOverrideForTest(null);
+      invalidateGatewayCache();
+    }
   } finally {
     setPrivateSwrIdentity(null);
     invalidateGatewayCache();

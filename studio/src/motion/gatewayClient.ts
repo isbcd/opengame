@@ -240,8 +240,9 @@ export async function generateAsset(input: GenerateInput) {
         }
       } catch (error) {
         if ((error instanceof Error || error instanceof DOMException) && error.name === 'AbortError') throw error;
-        if (getPrivateCacheEpoch() !== accountEpoch) throw error;
+        assertGatewayAccount(accountEpoch);
         const { hasCompleteExplicitVideoParameters } = await defaultsPromise;
+        assertGatewayAccount(accountEpoch);
         if (!hasCompleteExplicitVideoParameters(input.parameters, hasFirstFrameInput)) throw error;
       }
     }
@@ -251,6 +252,7 @@ export async function generateAsset(input: GenerateInput) {
       const parameters = resolveVideoSubmissionParameters(model, input.parameters, references);
       return gatewayRequest<{ job: GenerationJob }>('models/generate', 'POST', { ...input, parameters });
     }
+    assertGatewayAccount(accountEpoch);
   }
   return gatewayRequest<{ job: GenerationJob }>('models/generate', 'POST', input);
 }
