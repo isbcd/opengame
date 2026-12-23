@@ -67,6 +67,7 @@ export interface WorkflowAppStitchPort {
 }
 
 export type WorkflowAppAssetByteReader = (input: {
+  auth?: AuthContext;
   workspaceId: string;
   assetId: string;
   versionId: string;
@@ -1412,6 +1413,7 @@ export class WorkflowAppRunner {
       let buf: Buffer | null = null;
       if (this.readAssetBytes && shot.assetId && shot.versionId) {
         buf = await this.readAssetBytes({
+          auth: actor,
           workspaceId: run.workspaceId,
           assetId: shot.assetId,
           versionId: shot.versionId,

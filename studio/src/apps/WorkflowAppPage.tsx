@@ -62,6 +62,7 @@ import {
   parseScriptFileLocally,
   rerollWorkflowAppCast,
   rerollWorkflowAppShot,
+  retryWorkflowAppStitch,
   submitWorkflowAppBatch,
   workflowArtifactDownloadUrl,
   workflowExportZipUrl,
@@ -861,6 +862,16 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
     }
   };
 
+  const handleRetryStitch = async (run: WorkflowAppRunRecord) => {
+    try {
+      const updated = await retryWorkflowAppStitch(activeSlug, run.runId);
+      applyRunChanges([updated]);
+      notify(t('Retrying FFmpeg stitch (free; all clips preserved)...'));
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error));
+    }
+  };
+
   const handleCloneVariants = async () => {
     if (!selectedRun) return;
     try {
@@ -945,8 +956,13 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
   const deliveryArtifact = useMemo(() => {
     if (!selectedRun) return null;
     const outputs = selectedRun.state.outputs ?? {};
-    return outputs[deliverMode] ?? outputs.final ?? outputs.turnaround ?? null;
+    return outputs[deliverMode] ?? null;
   }, [selectedRun, deliverMode]);
+
+  const selectedRunAllShotsReady = useMemo(() => {
+    const shots = selectedRun?.state.shots ?? [];
+    return shots.length > 0 && shots.every((s) => s.status === 'succeeded');
+  }, [selectedRun]);
 
   const exportTreePreview = useMemo(() => {
     if (!selectedRun) return '';
@@ -1664,6 +1680,28 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                               </div>
                             )}
                             <div className="od-wa-head-actions">
+                              {selectedRun.status === 'failed' && selectedRunAllShotsReady && (
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  type="button"
+                                  icon={<RemixIcon name="refresh-line" size={14} />}
+                                  onClick={() => void handleRetryStitch(selectedRun)}
+                                >
+                                  {t('Retry stitch (free)')}
+                                </Button>
+                              )}
+                              {selectedRunAllShotsReady && (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  type="button"
+                                  icon={<RemixIcon name="film-line" size={14} />}
+                                  onClick={() => setStageTab('shots')}
+                                >
+                                  {t('View completed clips')}
+                                </Button>
+                              )}
                               {selectedRun.status === 'awaiting_confirmation' && (
                                 <Button
                                   variant="primary"
@@ -1934,6 +1972,17 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                               {errCount > 0 ? ` · ${t('{count} failed', { count: errCount })}` : ''}
                             </span>
                             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                              {selectedRun.status === 'failed' && doneCount === allShots.length && allShots.length > 0 && (
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  type="button"
+                                  icon={<RemixIcon name="refresh-line" size={12} />}
+                                  onClick={() => void handleRetryStitch(selectedRun)}
+                                >
+                                  {t('Retry stitch (free)')}
+                                </Button>
+                              )}
                               {errCount > 0 && firstFailedShot && (
                                 <Button
                                   variant="secondary"
@@ -2011,6 +2060,18 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                               </span>
                             </div>
                             {shot.camera && <div className="od-wa-shot-camera">{shot.camera}</div>}
+                            {shot.status === 'succeeded' && shot.url && (
+                              <div className="od-wa-shot-preview">
+                                <video
+                                  key={shot.url}
+                                  src={shot.url}
+                                  controls
+                                  playsInline
+                                  preload="metadata"
+                                  className="od-wa-shot-video"
+                                />
+                              </div>
+                            )}
                             <div className="od-wa-shot-line">{shot.dialogue}</div>
                             {(isBusy || isPendingActive) && (
                               <div className="od-wa-shot-progress">

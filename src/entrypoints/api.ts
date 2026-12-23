@@ -5485,23 +5485,52 @@ export function createApiApp(deps: CreateApiAppDeps): {
     storage,
     logger,
     startBackgroundLoop: Boolean(deps.startWorkflowAppRunner),
-    readAssetBytes: async ({ workspaceId, assetId, versionId }) => {
-      const [row] = await db
-        .select({ sha256: assetVersions.sha256, sizeBytes: assetVersions.sizeBytes })
-        .from(assetVersions)
-        .where(
-          and(
-            eq(assetVersions.workspaceId, workspaceId),
-            eq(assetVersions.assetId, assetId),
-            eq(assetVersions.id, versionId),
-          ),
-        )
-        .limit(1);
-      if (!row?.sha256) return null;
-      return storage.getObjectBuffer(
-        workspaceBlobKey(workspaceId, row.sha256),
-        Math.max(64 * 1024 * 1024, Number(row.sizeBytes ?? 0)),
-      );
+    readAssetBytes: async ({ auth, workspaceId, assetId, versionId }) => {
+      const readCtx: AuthContext = auth ?? {
+        userId: 'system',
+        workspaceId,
+        workspaceType: 'personal',
+        role: 'editor',
+        authMode: 'oidc',
+        scopes: ['assets:read'],
+        authMethod: 'session_cookie',
+        entry: 'web',
+      };
+      try {
+        const opened = await assets.openAssetVersionFile(
+          readCtx,
+          { assetId, versionId },
+          { allowTrash: true, moveToShelf: false, maxBytes: 256 * 1024 * 1024 },
+        );
+        const chunks: Buffer[] = [];
+        for await (const chunk of opened.body) {
+          chunks.push(Buffer.from(chunk));
+        }
+        return Buffer.concat(chunks);
+      } catch (error) {
+        logger.warn('Workflow app AssetLibraryService read failed; falling back to direct workspace blob lookup', {
+          workspaceId,
+          assetId,
+          versionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        const [row] = await db
+          .select({ sha256: assetVersions.sha256, sizeBytes: assetVersions.sizeBytes })
+          .from(assetVersions)
+          .where(
+            and(
+              eq(assetVersions.workspaceId, workspaceId),
+              eq(assetVersions.assetId, assetId),
+              eq(assetVersions.id, versionId),
+            ),
+          )
+          .limit(1);
+        if (!row?.sha256) return null;
+        return storage.getObjectBuffer(
+          workspaceBlobKey(workspaceId, row.sha256),
+          Math.max(64 * 1024 * 1024, Number(row.sizeBytes ?? 0)),
+        );
+      }
     },
   });
   app.route('/', createLibraryUsageRoutes({ db, guard: assets.libraryQuota, auth: authWithWelcome }));
