@@ -18,7 +18,7 @@ import {
   peekLandingHomeHandoffId,
   readLandingHomeHandoff,
 } from './landingHomeHandoff';
-import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
+import { readSuperAgentPromptLink, SUPER_AGENT_PROMPT_PARAMS, withoutSuperAgentPromptLink } from './superAgentPromptLink';
 import { uploadSuperAgentFile } from './superAgentClient';
 
 interface LandingHomeHandoffOptions {
@@ -114,7 +114,9 @@ export function useLandingHomeHandoff({
     if (!active || typeof window === 'undefined') return;
     if (pendingModelDispatchRef.current) return;
     const url = currentGameUrl();
-    const homeHandoffId = peekLandingHomeHandoffId(url.search);
+    const explicitId = url.searchParams.get('home_handoff');
+    const hasLink = SUPER_AGENT_PROMPT_PARAMS.some(key => url.searchParams.has(key)) || url.searchParams.has('remix');
+    const homeHandoffId = hasLink ? explicitId : peekLandingHomeHandoffId(url.search);
     if (homeHandoffId) {
       if (cloudGuest) return;
       if (consumingLandingHandoffRef.current === homeHandoffId) {
@@ -179,7 +181,8 @@ export function useLandingHomeHandoff({
           }
 
           const { record } = claimed;
-          let canAutoSend = claimed.canAutoSend && record.rolloutAutoSend === true;
+          let canAutoSend = claimed.canAutoSend && record.rolloutAutoSend === true &&
+            getCachedCloudDisklessMode() && explicitId === record.id;
           if (accountMatch === 'unverified') {
             canAutoSend = false;
           }
