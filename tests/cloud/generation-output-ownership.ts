@@ -1,31 +1,32 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { env } from 'node:process';
 import { buffer } from 'node:stream/consumers';
 import test, { type TestContext } from 'node:test';
 import { loadShelfSdk, type ShelfClient } from '../../gateway/cloud/shelf/client.ts';
-import { createDbHandle } from '../../src/db/client.ts';
-import { runMigrations } from '../../src/db/migrate.ts';
-import { retrySaveWorkspaceMediaJob } from '../../src/entrypoints/media-job-lifecycle.ts';
+import type { DbHandle } from '../../src/db/client.ts';
+import { retrySaveWorkspaceMediaJob, type MediaJobLifecycleDeps } from '../../src/entrypoints/media-job-lifecycle.ts';
 import { deterministicUuid, ShelfLibraryFileStore, type LibraryFilePutFileInput } from '../../src/services/shelf-asset-store.ts';
 import { processMediaGenerateJob, type MediaGenerateDeps } from '../../src/workers/media-generate.ts';
 
-const connectionString = env.OPENMOTION_TEST_DATABASE_URL;
-const pg = { skip: !connectionString };
+type Setup = () => Promise<{ handle: DbHandle; workspaceId: string }>;
 const outputs = [Buffer.alloc(20, 1), Buffer.alloc(20, 2)];
 const blobs = new Map(outputs.map(bytes => [createHash('sha256').update(bytes).digest('hex'), bytes]));
 
-async function fixture(t: TestContext, mode: 'retry' | 'takeover' | 'cancel' | 'failure' | 'disabled') {
-  await runMigrations({ connectionString: connectionString! });
-  const { db, pool } = createDbHandle({ connectionString: connectionString! });
-  t.after(() => pool.end());
-  const workspaceId = randomUUID();
+async function fixture(t: TestContext, setup: Setup, mode: 'retry' | 'takeover' | 'cancel' | 'failure' | 'disabled') {
+  const { handle, workspaceId } = await setup();
+  const { db, pool } = handle;
   const jobId = randomUUID();
-  const user = randomUUID();
   const payload = { workspaceId, jobId };
-  await pool.query('INSERT INTO users(id,oidc_sub,display_name) VALUES($1,$2,$2)', [user, user]);
-  await pool.query("INSERT INTO workspaces(id,slug,name,owner_user_id,library_shelf_project_id) VALUES($1,$2,$2,$3,'lib')",
-    [workspaceId, workspaceId, user]);
+  const { rows: [owner] } = await pool.query(
+    "UPDATE workspaces SET library_shelf_project_id='lib' WHERE id=$1 RETURNING owner_user_id", [workspaceId]);
+  t.after(async () => {
+    try {
+      await pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
+      await pool.query('DELETE FROM users WHERE id=$1', [owner.owner_user_id]);
+    } finally {
+      await handle.close();
+    }
+  });
   await pool.query("INSERT INTO jobs(id,workspace_id,kind,state,stage,input_payload) VALUES($1,$2,'media_generate','queued','queued',$3)",
     [jobId, workspaceId, { modality: 'image', mode: 'text-to-image', modelId: 'mock-image-1', prompt: 'test', parameters: {}, assetName: 'outputs' }]);
 
@@ -53,6 +54,7 @@ async function fixture(t: TestContext, mode: 'retry' | 'takeover' | 'cancel' | '
         return { revision: randomUUID(), files: [] };
       }
       const { path, blobSha256 } = wirePuts![0];
+      assert.ok(blobSha256);
       live.set(path, blobSha256);
       if (mode === 'cancel' && live.size === outputs.length) {
         await pool.query("UPDATE jobs SET state='cancelling' WHERE id=$1", [jobId]);
@@ -121,7 +123,9 @@ async function fixture(t: TestContext, mode: 'retry' | 'takeover' | 'cancel' | '
   }
   return { run, live, deleted, deleting, release, verifyFiles,
     async retry() {
-      await retrySaveWorkspaceMediaJob(deps as never, { workspaceId } as never, jobId, 'second-attempt');
+      await retrySaveWorkspaceMediaJob(deps as unknown as MediaJobLifecycleDeps, {
+        workspaceId, userId: owner.owner_user_id, role: 'owner', scopes: ['assets:write'], authMode: 'dev', authMethod: 'dev_bypass',
+      }, jobId, 'second-attempt');
       return run(true);
     },
     async expire() {
@@ -130,44 +134,47 @@ async function fixture(t: TestContext, mode: 'retry' | 'takeover' | 'cancel' | '
   };
 }
 
-test('retry after a quota increase writes fresh files despite replayed Shelf receipts', pg, async t => {
-  const f = await fixture(t, 'retry');
-  await assert.rejects(f.run(), { code: 'LIBRARY_QUOTA_EXCEEDED' });
-  assert.equal(f.live.size, 0);
-  assert.equal((await f.retry()).state, 'completed');
-  await f.verifyFiles();
-});
+export function registerGenerationOutputCases(setup: Setup, skip: boolean) {
+  const pg = { skip };
+  test('retry after a quota increase writes fresh files despite replayed Shelf receipts', pg, async t => {
+    const f = await fixture(t, setup, 'retry');
+    await assert.rejects(f.run(), { code: 'LIBRARY_QUOTA_EXCEEDED' });
+    assert.equal(f.live.size, 0);
+    assert.equal((await f.retry()).state, 'completed');
+    await f.verifyFiles();
+  });
 
-test('delayed quota cleanup cannot remove files committed by a replacement worker', pg, async t => {
-  const f = await fixture(t, 'takeover');
-  const first = assert.rejects(f.run(), { code: 'LIBRARY_QUOTA_EXCEEDED' });
-  try {
-    await Promise.race([f.deleting.promise, first.then(() => assert.fail('expected cleanup'))]);
-    await f.expire();
-    assert.equal((await f.run(true)).state, 'completed');
-  } finally {
-    f.release.resolve();
-    await first;
-  }
-  await f.verifyFiles();
-});
+  test('delayed quota cleanup cannot remove files committed by a replacement worker', pg, async t => {
+    const f = await fixture(t, setup, 'takeover');
+    const first = assert.rejects(f.run(), { code: 'LIBRARY_QUOTA_EXCEEDED' });
+    try {
+      await Promise.race([f.deleting.promise, first.then(() => assert.fail('expected cleanup'))]);
+      await f.expire();
+      assert.equal((await f.run(true)).state, 'completed');
+    } finally {
+      f.release.resolve();
+      await first;
+    }
+    await f.verifyFiles();
+  });
 
-test('cancellation removes all staged generation outputs', pg, async t => {
-  const f = await fixture(t, 'cancel');
-  assert.equal((await f.run()).state, 'cancelled');
-  assert.equal(f.deleted.length, outputs.length);
-  assert.equal(f.live.size, 0);
-});
+  test('cancellation removes all staged generation outputs', pg, async t => {
+    const f = await fixture(t, setup, 'cancel');
+    assert.equal((await f.run()).state, 'cancelled');
+    assert.equal(f.deleted.length, outputs.length);
+    assert.equal(f.live.size, 0);
+  });
 
-test('a failed first removal still cleans the second output and preserves quota rejection', pg, async t => {
-  const f = await fixture(t, 'failure');
-  await assert.rejects(f.run(), { code: 'LIBRARY_QUOTA_EXCEEDED' });
-  assert.equal(f.deleted.length, outputs.length);
-  assert.deepEqual([...f.live.keys()], [f.deleted[0]]);
-});
+  test('a failed first removal still cleans the second output and preserves quota rejection', pg, async t => {
+    const f = await fixture(t, setup, 'failure');
+    await assert.rejects(f.run(), { code: 'LIBRARY_QUOTA_EXCEEDED' });
+    assert.equal(f.deleted.length, outputs.length);
+    assert.deepEqual([...f.live.keys()], [f.deleted[0]]);
+  });
 
-test('disabled enforcement keeps stable generation version IDs and replayable writes', pg, async t => {
-  const f = await fixture(t, 'disabled');
-  assert.equal((await f.run()).state, 'completed');
-  await f.verifyFiles();
-});
+  test('disabled enforcement keeps stable generation version IDs and replayable writes', pg, async t => {
+    const f = await fixture(t, setup, 'disabled');
+    assert.equal((await f.run()).state, 'completed');
+    await f.verifyFiles();
+  });
+}

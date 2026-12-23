@@ -15,9 +15,12 @@ import {
   heldReservationBytes,
 } from '../../src/services/library-quota-ledger.ts';
 import { cancelWorkspaceMediaJob } from '../../src/entrypoints/media-job-lifecycle.ts';
+import { registerGenerationOutputCases } from './generation-output-ownership.ts';
 
 const { env: testEnv } = await import('node:process');
 const connectionString = testEnv.OPENMOTION_TEST_DATABASE_URL;
+registerGenerationOutputCases(setup, !connectionString);
+
 const MIB = 1024 ** 2;
 const enforcing: LibraryQuotaSettings = {
   ...DEFAULT_LIBRARY_QUOTA_SETTINGS,
