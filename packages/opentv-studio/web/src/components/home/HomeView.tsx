@@ -1163,8 +1163,20 @@ export function HomeView() {
                     if (!mentionOpen) trackUiClick('home_composer', 'open_mention');
                     setActivePopover((cur) => toggleComposerPopover(cur, 'mention'));
                   }}
-                  title={isZh ? '引用生成模型或附加本地文件' : 'Reference a generation model or attach a file'}
-                  aria-label={isZh ? '引用生成模型或附加本地文件' : 'Reference a generation model or attach a file'}
+                  title={
+                    isZh
+                      ? cloudEnabled('LocalFileSystem')
+                        ? '引用生成模型或附加本地文件'
+                        : '引用生成模型或附加素材文件'
+                      : 'Reference a generation model or attach a file'
+                  }
+                  aria-label={
+                    isZh
+                      ? cloudEnabled('LocalFileSystem')
+                        ? '引用生成模型或附加本地文件'
+                        : '引用生成模型或附加素材文件'
+                      : 'Reference a generation model or attach a file'
+                  }
                   data-testid="home-mention-btn"
                   icon={<RiAtLine size={14} />}
                 />

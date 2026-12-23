@@ -533,10 +533,12 @@ function preprocessMediaEstimateInput(raw: unknown): unknown {
  * Pure SSOT builder for AMR `pricing/estimate` request bodies and exact deduplication keys.
  * Guarantees two nodes share a cached estimate if and only if their AMR payload is byte-identical.
  */
+export const DEFAULT_TTS_ESTIMATE_CHARACTERS = 100;
+
 export function prepareMediaEstimateSpec(
   data: unknown,
   env: NodeJS.ProcessEnv = process.env,
-  catalogEntry?: Pick<CloudCatalogModelEntry, 'capabilities'>,
+  catalogEntry?: Pick<CloudCatalogModelEntry, 'capabilities' | 'audioSubKind'>,
 ): PreparedMediaEstimateSpec {
   const spec = mediaInput.parse(preprocessMediaEstimateInput(data));
   const batchCount = spec.batchCount ?? 1;
@@ -576,15 +578,30 @@ export function prepareMediaEstimateSpec(
   } else {
     resolution = spec.resolution;
   }
-  const isMusicModel = modality === 'audio' && /music|suno|(?:^|[-_/])udio(?:[-_/]|$)/i.test(bareModel);
-  const isSfxModel = modality === 'audio' && /sfx|sound[-_]?effect/i.test(bareModel);
+  const normalizedMode = (spec.mode ?? '').trim().toLowerCase();
+  const isMusicModel =
+    modality === 'audio'
+    && (
+      catalogEntry?.audioSubKind === 'music'
+      || normalizedMode === 'text-to-music'
+      || /music|suno|(?:^|[-_/])udio(?:[-_/]|$)/i.test(bareModel)
+    );
+  const isSfxModel =
+    modality === 'audio'
+    && !isMusicModel
+    && (
+      catalogEntry?.audioSubKind === 'sfx'
+      || normalizedMode === 'text-to-sfx'
+      || normalizedMode === 'sfx'
+      || /sfx|sound[-_]?effect/i.test(bareModel)
+    );
   const audioText =
     modality === 'audio'
       ? (spec.dialogueText ?? spec.prompt ?? spec.text)?.trim() || undefined
       : undefined;
   const inputCharacters =
-    modality === 'audio' && !isMusicModel && !isSfxModel && audioText
-      ? Array.from(audioText).length
+    modality === 'audio' && !isMusicModel && !isSfxModel
+      ? (audioText ? Array.from(audioText).length : DEFAULT_TTS_ESTIMATE_CHARACTERS)
       : undefined;
   const duration =
     modality === 'video'

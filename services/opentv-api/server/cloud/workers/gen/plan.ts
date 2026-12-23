@@ -92,8 +92,42 @@ export function orderKey(workspace: string, job: string, seq: string) {
 }
 
 const IMAGE_SOURCE_KINDS = new Set(['image', 'character', 'scene', 'prop', 'media']);
-const VIDEO_SOURCE_KINDS = new Set(['video']);
+const VIDEO_SOURCE_KINDS = new Set(['video', 'editor']);
 const AUDIO_SOURCE_KINDS = new Set(['audio']);
+const TEXT_SOURCE_KINDS = new Set(['text', 'script', 'director']);
+const NON_EXECUTABLE_STRUCTURAL_KINDS = new Set(['director', 'stage3d', 'note', 'comment', 'group']);
+
+export function extractUpstreamPromptText(srcData: Record<string, unknown>): string {
+  if (typeof srcData.outputText === 'string' && srcData.outputText.trim().length > 0) {
+    return srcData.outputText.trim();
+  }
+  if (typeof srcData.prompt === 'string' && srcData.prompt.trim().length > 0) {
+    return srcData.prompt.trim();
+  }
+  if (Array.isArray(srcData.scriptShots) && srcData.scriptShots.length > 0) {
+    const lines: string[] = [];
+    for (const rawShot of srcData.scriptShots) {
+      if (!rawShot || typeof rawShot !== 'object') continue;
+      const shot = rawShot as Record<string, unknown>;
+      const parts = [
+        typeof shot.title === 'string' ? shot.title.trim() : '',
+        typeof shot.visualPrompt === 'string' && shot.visualPrompt.trim()
+          ? shot.visualPrompt.trim()
+          : typeof shot.scene === 'string' ? shot.scene.trim() : '',
+        typeof shot.dialogue === 'string' && shot.dialogue.trim() ? `"${shot.dialogue.trim()}"` : '',
+      ].filter(Boolean);
+      if (parts.length > 0) lines.push(parts.join(': '));
+    }
+    if (lines.length > 0) return lines.join('\n');
+  }
+  return '';
+}
+
+function hasStaticMediaPayload(data: Record<string, unknown>): boolean {
+  return (Array.isArray(data.outputAssets) && data.outputAssets.length > 0)
+    || (Array.isArray(data.inputAssets) && data.inputAssets.length > 0)
+    || (Array.isArray(data.referenceImages) && data.referenceImages.length > 0);
+}
 
 /**
  * In AMR `/v1/media/videos/tasks`, frame-anchored video generation (`first_frame` / `last_frame`)
@@ -194,11 +228,12 @@ function classifyMediaRole(
   imageEdgeCount: number,
 ): StepMediaRole | null {
   const handle = normalizeHandle(rawHandle);
+  const isTextTarget = targetKind === 'text' || targetKind === 'script';
   if (VIDEO_SOURCE_KINDS.has(sourceKind)) {
-    return targetKind === 'video' ? 'video_ref' : null;
+    return targetKind === 'video' || isTextTarget ? 'video_ref' : null;
   }
   if (!IMAGE_SOURCE_KINDS.has(sourceKind)) return null;
-  if (targetKind === 'image') return 'reference';
+  if (targetKind === 'image' || isTextTarget) return 'reference';
   if (targetKind !== 'video') return null;
 
   if (handle === 'first_frame' || handle === 'start_frame' || handle === 'firstframe' || handle === 'startframe' || handle === 'image') {
@@ -353,7 +388,7 @@ export function isRenderableEditorNode(
     const src = nodeMap.get(edge.source);
     if (!src) continue;
     const srcKind = String(src.type ?? (src.data as Record<string, unknown>)?.nodeType ?? '').trim().toLowerCase();
-    if (VIDEO_SOURCE_KINDS.has(srcKind)) return true;
+    if (VIDEO_SOURCE_KINDS.has(srcKind) || IMAGE_SOURCE_KINDS.has(srcKind)) return true;
   }
   return false;
 }
@@ -426,11 +461,6 @@ export function planSteps(
     const rawKind = String(node.type ?? data.nodeType ?? '').trim().toLowerCase();
     const isTextLike = rawKind === 'text' || rawKind === 'script';
     const hasModel = typeof data.model === 'string' && data.model.trim().length > 0;
-    const isStaticBoundMediaAnchor =
-      !hasModel
-      && (rawKind === 'image' || rawKind === 'video' || rawKind === 'audio')
-      && Array.isArray(data.outputAssets)
-      && data.outputAssets.length > 0;
 
     // First-class cloud editor stitch step (0-credit FFmpeg stitch via tv-worker-media, OPEND-8355).
     if (rawKind === 'editor') {
@@ -440,7 +470,7 @@ export function planSteps(
       for (const source of uniqueSources) {
         const input = nodes.get(source)!;
         const srcKind = String(input.type ?? (input.data as Record<string, unknown>)?.nodeType ?? '').trim().toLowerCase();
-        if (VIDEO_SOURCE_KINDS.has(srcKind)) {
+        if (VIDEO_SOURCE_KINDS.has(srcKind) || IMAGE_SOURCE_KINDS.has(srcKind)) {
           videoSources.push(source);
         } else if (AUDIO_SOURCE_KINDS.has(srcKind)) {
           audioSources.push(source);
@@ -472,9 +502,13 @@ export function planSteps(
       return;
     }
 
-    // Unpriced text/script/director/stage3d nodes and already-bound static media anchors
-    // in a whole-canvas batch act as prompt/structure/reference sources only.
-    if (!target && !hasModel && (isTextLike || rawKind === 'director' || rawKind === 'stage3d' || isStaticBoundMediaAnchor)) {
+    // Unpriced text/script/director/stage3d/note/comment/group nodes and uploaded/bound static media nodes
+    // act as prompt/structure/asset sources only in whole-canvas runs.
+    if (!target && !hasModel && (
+      isTextLike
+      || NON_EXECUTABLE_STRUCTURAL_KINDS.has(rawKind)
+      || (['image', 'video', 'audio'].includes(rawKind) && hasStaticMediaPayload(data))
+    )) {
       return;
     }
     if (isTextLike && !target && !uniqueSources.length && !hasModel) return;
@@ -518,22 +552,22 @@ export function planSteps(
       const srcKind = String(input.type ?? srcData.nodeType ?? '').trim().toLowerCase();
       const handle = normalizeHandle(edge.targetHandle);
 
-      if (srcKind === 'text' || srcKind === 'script') {
+      if (TEXT_SOURCE_KINDS.has(srcKind)) {
         if (!seenPromptSources.has(source)) {
           seenPromptSources.add(source);
-          // Prevent full-script text from polluting audio TTS dialogue/BGM cues when the audio node
+          // Prevent full-script/director text from polluting audio TTS dialogue/BGM cues when the audio node
           // already specifies its own prompt (OPEND-8354), unless explicitly wired to a prompt/text handle.
           const skipFullScriptForAudio =
             rawKind === 'audio'
-            && srcKind === 'script'
+            && (srcKind === 'script' || srcKind === 'director')
             && hasOwnPrompt
             && handle !== 'prompt'
             && handle !== 'text';
           if (!skipFullScriptForAudio) {
-            const fallbackText = String(srcData.outputText ?? srcData.prompt ?? '');
+            const fallbackText = extractUpstreamPromptText(srcData);
             prompts.push(fallbackText);
             promptSourceRefs.push({ sourceNodeId: source, fallbackText });
-            if (typeof srcData.model === 'string' && srcData.model.trim().length > 0) {
+            if ((srcKind === 'text' || srcKind === 'script') && typeof srcData.model === 'string' && srcData.model.trim().length > 0) {
               hasExecutableTextSource = true;
             }
           }
@@ -597,14 +631,27 @@ export function planSteps(
       const requestedAspectRatio = typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? data.aspectRatio.trim() : undefined;
       const requestedResolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
       const catalogEntry = findCatalogModel(catalog, bareModel, 'image');
-      const hasInputImage = mediaInputs.length > 0 || staticAssets.length > 0;
+      const maxInputImages =
+        catalogEntry?.capabilities?.edits === false
+          ? 0
+          : catalogEntry?.capabilities?.maxInputImages;
+      const hasInputImage = (mediaInputs.length > 0 || staticAssets.length > 0) && maxInputImages !== 0;
       const output = resolveCloudImageOutput(requestedAspectRatio, requestedResolution, catalogEntry?.capabilities, hasInputImage);
       const body = JSON.stringify({
         model: bareModel,
         prompt: joinedPrompt,
         output,
       });
-      steps.push({ nodeId: id, parents, body, modality: 'image', ...batchMeta, ...mediaMeta, ...promptSourcesFor('prompt') });
+      steps.push({
+        nodeId: id,
+        parents,
+        body,
+        modality: 'image',
+        ...(maxInputImages !== undefined ? { maxInputImages } : {}),
+        ...batchMeta,
+        ...mediaMeta,
+        ...promptSourcesFor('prompt'),
+      });
       return;
     }
 
@@ -643,7 +690,14 @@ export function planSteps(
         model: bareModel,
         messages: [{ role: 'user', content: joinedPrompt }],
       });
-      steps.push({ nodeId: id, parents, body, modality: 'text', ...promptSourcesFor('chat_user') });
+      steps.push({
+        nodeId: id,
+        parents,
+        body,
+        modality: 'text',
+        ...mediaMeta,
+        ...promptSourcesFor('chat_user'),
+      });
       return;
     }
 

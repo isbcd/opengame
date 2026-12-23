@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Hono } from 'hono';
+import type { Pool } from 'pg';
+import type { CloudEnv } from '../auth/session.ts';
+import type { Amr } from '../auth/amr.ts';
+import type { Transport } from '../workers/gen/queue.ts';
 import { Denied } from './access.ts';
-import { isNonBillableQuotedNode, isStaticMediaAnchorNode, resolveQuoteBatchSelection } from './quotes.ts';
+import { isNonBillableQuotedNode, isStaticMediaAnchorNode, quotes, resolveQuoteBatchSelection } from './quotes.ts';
 import { prepareMediaEstimateSpec } from './media.ts';
 import { buildCloudVideoBody, planSteps } from '../workers/gen/plan.ts';
 import { ensureNodeLabel, preprocessAuthorRequestBody } from '../routes/internal-canvas-normalize.ts';
@@ -277,4 +282,123 @@ test('OPEND-8595: durationSec float/string rounding and optional null cleanup st
   );
   assert.equal(videoBody.duration, 3);
   assert.equal('resolution' in videoBody, false);
+});
+
+test('quotes resolves upstream text for empty TTS pricing and sets user_confirmed_regenerate on batchCount > 1 and overlapping re-runs', async () => {
+  const graph = {
+    nodes: [
+      { id: 'txt-1', type: 'text', position: { x: 0, y: 0 }, data: { model: 'deepseek-v4.1-flash', prompt: 'Hello upstream dialogue prompt' } },
+      { id: 'aud-1', type: 'audio', position: { x: 200, y: 0 }, data: { model: 'opendesign:elevenlabs-v3', mode: 'text-to-speech', prompt: '' } },
+      { id: 'img-b2', type: 'image', position: { x: 0, y: 200 }, data: { model: 'opendesign:nano-banana-3', batchCount: 2, prompt: 'Neon owl' } },
+    ],
+    edges: [{ id: 'e1', source: 'txt-1', target: 'aud-1', targetHandle: 'prompt' }],
+  };
+  const estimatePayloads: Array<Record<string, unknown>> = [];
+  const insertedOrders: Array<{ nodeId: string; retryReason: unknown; fallback: boolean }> = [];
+  let simulatedOverlapOnce = true;
+
+  const client = {
+    async query(sql: string, params: unknown[] = []) {
+      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+      if (sql.includes('FROM tv_projects')) {
+        return { rows: [{ owner_member_id: 'm1', visibility: 'private' }], rowCount: 1 };
+      }
+      if (sql.includes('SELECT graph::text, revision::text FROM tv_canvases')) {
+        return { rows: [{ graph: JSON.stringify(graph), revision: '3' }], rowCount: 1 };
+      }
+      if (sql.includes('SELECT auth_user_id FROM tv_auth_sessions')) {
+        return { rows: [{ auth_user_id: 'auth-1' }], rowCount: 1 };
+      }
+      if (sql.includes('FROM tv_canvases c') && sql.includes('FOR SHARE OF c')) {
+        return { rows: [{ '?column?': 1 }], rowCount: 1 };
+      }
+      if (sql.includes('INSERT INTO tv_quote_confirmations')) return { rows: [], rowCount: 1 };
+      if (sql.includes('SELECT 1 FROM tv_quote_confirmations')) return { rows: [{ '?column?': 1 }], rowCount: 1 };
+      if (sql.includes('INSERT INTO tv_dag_runs')) return { rows: [], rowCount: 1 };
+      if (sql.includes('INSERT INTO tv_jobs')) return { rows: [], rowCount: 4 };
+      if (sql.includes('SELECT job_id, node_id FROM tv_jobs')) {
+        return {
+          rows: [
+            { job_id: 'j-txt-1', node_id: 'txt-1' },
+            { job_id: 'j-aud-1', node_id: 'aud-1' },
+            { job_id: 'j-img-1', node_id: 'img-b2' },
+            { job_id: 'j-img-2', node_id: 'img-b2' },
+          ],
+          rowCount: 4,
+        };
+      }
+      if (sql.includes('COALESCE(max(order_seq), 0)')) return { rows: [{ seq: '10' }], rowCount: 1 };
+      if (sql.includes('INSERT INTO tv_video_orders')) {
+        const nodeId = String(params[3]);
+        const isFallback = sql.includes("'user_confirmed_regenerate','queued'");
+        const retryReason = isFallback ? 'user_confirmed_regenerate' : params[12];
+        // Simulate an existing active order conflicting with aud-1's first insert
+        if (nodeId === 'aud-1' && !isFallback && simulatedOverlapOnce) {
+          simulatedOverlapOnce = false;
+          return { rows: [], rowCount: 0 };
+        }
+        insertedOrders.push({ nodeId, retryReason, fallback: isFallback });
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes('SELECT 1 FROM tv_dag_runs') || sql.includes('FROM tv_jobs j JOIN tv_dag_runs r')) {
+        return { rows: [], rowCount: 0 };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() {},
+  };
+  const db = { connect: async () => client, query: client.query.bind(client) } as unknown as Pool;
+  const amr = {
+    membership: async () => ({ workspaceId: 'ws1', memberId: 'm1', role: 'owner', appUserId: 'u1', writable: true, workspaceType: 'personal' as const }),
+  } as unknown as Amr;
+  const bus = {
+    save: async () => {},
+    load: async () => null,
+    client: { publish: async () => 1 },
+    queue: { remove: async () => 0 },
+    enqueue: async () => {},
+  } as unknown as Transport;
+  const app = new Hono<CloudEnv>();
+  app.use('*', async (c, next) => {
+    c.set('actor', { workspaceId: 'ws1', memberId: 'm1', role: 'owner', appUserId: 'u1', writable: true, workspaceType: 'personal' });
+    await next();
+  });
+  app.route('/', quotes(
+    db,
+    amr,
+    {
+      estimate: async (_actor, payload) => {
+        estimatePayloads.push(payload as Record<string, unknown>);
+        return 10n;
+      },
+      catalog: async () => [],
+    },
+    'test-secret-key',
+    () => bus,
+  ));
+
+  const body = { canvasId: 'c1', expectedRevision: '3', batchId: 'b1' };
+  const headers = { 'Content-Type': 'application/json', Cookie: '__Host-opentv=session-token-123' };
+  const qRes = await app.request('/projects/p1/quote-confirmations', { method: 'POST', headers, body: JSON.stringify(body) });
+  assert.equal(qRes.status, 200);
+  const card = (await qRes.json()) as { quoteId: string };
+  const audPayload = estimatePayloads.find(p => p.nodeType === 'audio');
+  assert.equal(audPayload?.prompt, 'Hello upstream dialogue prompt', 'empty TTS node must inherit upstream text for quote estimate');
+
+  const cRes = await app.request(`/projects/p1/quote-confirmations/${encodeURIComponent(card.quoteId)}/confirm`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
+  assert.equal(cRes.status, 200);
+
+  const imgOrders = insertedOrders.filter(o => o.nodeId === 'img-b2');
+  assert.equal(imgOrders.length, 2, 'batchCount=2 must stage both orders');
+  assert.equal(imgOrders[0].retryReason, null);
+  assert.equal(imgOrders[1].retryReason, 'user_confirmed_regenerate');
+
+  const audOrder = insertedOrders.find(o => o.nodeId === 'aud-1');
+  assert.ok(audOrder, 'overlapping active order must fall back to user_confirmed_regenerate instead of leaving orphan queued job');
+  assert.equal(audOrder!.fallback, true);
+  assert.equal(audOrder!.retryReason, 'user_confirmed_regenerate');
 });
