@@ -8380,4 +8380,144 @@ describe('OpenDesign Tracking v2 — R6 Collector $insert_id, Clock-Skew Clamp &
     assert.equal(disabledTracking.isEnabled(), false);
     assert.equal(disabledTracking.browserConfig().clarityProjectId, undefined);
   });
+
+  it('mirrors external non-bot generation_finished and turn_finished events to Prometheus counters', async () => {
+    resetMetricsForTests();
+    const capture = createPosthogCapture();
+    const tracking = createCloudTracking(
+      '1.0.0',
+      baseTestEnv({ APP_TRACKING_INTERNAL_ACCOUNTS: 'acct_internal_only' }),
+      { posthogFetch: capture.fetchFn },
+    );
+
+    const extActor = {
+      accountId: 'acct_ext_prom_1',
+      workspaceId: 'ws_ext_prom_1',
+      workspaceType: 'personal' as const,
+      surface: 'cloud_web' as const,
+      studio: 'design' as const,
+      workType: 'design' as const,
+      deviceId: '55555555-5555-4555-8555-555555555555',
+    };
+    const internalActor = {
+      ...extActor,
+      accountId: 'acct_internal_only',
+    };
+
+    assert.equal(
+      tracking.trackGenerationFinished(extActor, {
+        generation_id: 'gen_prom_1',
+        attempt_no: 1,
+        modality: 'image',
+        model_id: 'nano-banana-3',
+        model_provider: 'google',
+        billing_route: 'platform',
+        caller: 'user',
+        outcome: 'failure',
+        failure_stage: 'save',
+        failure_code: 'storage_failed',
+        failure_category: 'infra',
+        duration_ms: 2100,
+      }),
+      true,
+    );
+    assert.equal(
+      tracking.trackGenerationFinished(internalActor, {
+        generation_id: 'gen_prom_internal',
+        attempt_no: 1,
+        modality: 'image',
+        model_id: 'nano-banana-3',
+        model_provider: 'google',
+        billing_route: 'platform',
+        caller: 'user',
+        outcome: 'failure',
+        failure_stage: 'save',
+        failure_code: 'storage_failed',
+        failure_category: 'infra',
+        duration_ms: 2100,
+      }),
+      true,
+    );
+    assert.equal(
+      tracking.trackTurnFinished(extActor, {
+        turn_id: 'turn_prom_fast_reject',
+        chat_id: 'chat_prom_1',
+        work_id: 'work_prom_1',
+        turn_index: 1,
+        is_work_usable_before_turn: false,
+        outcome: 'failure',
+        failure_stage: 'runtime_start',
+        failure_code: 'insufficient_balance',
+        failure_category: 'policy',
+        duration_ms: 1700,
+        is_work_modified: false,
+        is_usable_after_turn: false,
+        tool_call_count: 0,
+        tool_failure_count: 0,
+        attachment_count: 0,
+        model_id: 'deepseek-v4.1-flash',
+      }),
+      true,
+    );
+    assert.equal(
+      tracking.trackTurnFinished(internalActor, {
+        turn_id: 'turn_prom_internal_reject',
+        chat_id: 'chat_prom_1',
+        work_id: 'work_prom_1',
+        turn_index: 1,
+        is_work_usable_before_turn: false,
+        outcome: 'failure',
+        failure_stage: 'runtime_start',
+        failure_code: 'insufficient_balance',
+        failure_category: 'policy',
+        duration_ms: 1700,
+        is_work_modified: false,
+        is_usable_after_turn: false,
+        tool_call_count: 0,
+        tool_failure_count: 0,
+        attachment_count: 0,
+        model_id: 'deepseek-v4.1-flash',
+      }),
+      true,
+    );
+
+    await tracking.shutdown({ timeoutMs: 2000 });
+
+    const families = await metricsRegistry.getMetricsAsJSON();
+    const findVal = (name: string, labels: Record<string, string>) =>
+      families
+        .find((f) => f.name === name)
+        ?.values.find((v) =>
+          Object.entries(labels).every(([k, val]) => v.labels[k] === val),
+        )?.value;
+
+    assert.equal(
+      findVal('opengame_media_generation_finished_total', {
+        surface: 'cloud_web',
+        modality: 'image',
+        outcome: 'failure',
+        failure_stage: 'save',
+        failure_code: 'storage_failed',
+        failure_category: 'infra',
+      }),
+      1,
+    );
+    assert.equal(
+      findVal('opengame_turn_balance_reject_total', {
+        surface: 'cloud_web',
+        studio: 'design',
+        fast_reject: 'lt_5s',
+      }),
+      1,
+    );
+    assert.equal(
+      findVal('opengame_turn_finished_total', {
+        surface: 'cloud_web',
+        studio: 'design',
+        outcome: 'failure',
+        failure_code: 'insufficient_balance',
+      }),
+      1,
+    );
+  });
 });

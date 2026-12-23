@@ -13,6 +13,7 @@ import {
   type BrowserTrackingRuntimeConfig,
 } from '../shared/tracking-runtime-config.ts';
 import { stripServerOwnedClientFields, v2AttributionContext } from './tracking-client-fields.ts';
+import { recordMediaGenerationFinished, recordTurnFinishedMetric } from './observability/metrics.ts';
 import { APP_COMMIT as BUILD_APP_COMMIT } from '../shared/build-info.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import {
@@ -711,7 +712,29 @@ export function createCloudTracking(
       ...props,
     }) as unknown as V2EventRecord;
 
-    return enqueueValidated(record);
+    const accepted = enqueueValidated(record);
+    if (accepted && !record.is_internal && !record.is_bot) {
+      const rec = record as unknown as Record<string, unknown>;
+      if (eventName === 'generation_finished') {
+        recordMediaGenerationFinished({
+          surface: typeof rec.surface === 'string' ? rec.surface : undefined,
+          modality: typeof rec.modality === 'string' ? rec.modality : undefined,
+          outcome: typeof rec.outcome === 'string' ? rec.outcome : undefined,
+          failureStage: typeof rec.failure_stage === 'string' ? rec.failure_stage : undefined,
+          failureCode: typeof rec.failure_code === 'string' ? rec.failure_code : undefined,
+          failureCategory: typeof rec.failure_category === 'string' ? rec.failure_category : undefined,
+        });
+      } else if (eventName === 'turn_finished') {
+        recordTurnFinishedMetric({
+          surface: typeof rec.surface === 'string' ? rec.surface : undefined,
+          studio: typeof rec.studio === 'string' ? rec.studio : undefined,
+          outcome: typeof rec.outcome === 'string' ? rec.outcome : undefined,
+          failureCode: typeof rec.failure_code === 'string' ? rec.failure_code : undefined,
+          durationMs: typeof rec.duration_ms === 'number' ? rec.duration_ms : undefined,
+        });
+      }
+    }
+    return accepted;
   }
 
   function allowsBrowserOrigin(origin: string | null): boolean {
