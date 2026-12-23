@@ -186,6 +186,7 @@ import {
 } from '../auth/session.ts';
 import { finishOidcProbe } from '../auth/oidc-diagnostics.ts';
 import { intersectScopesWithRole, timingSafeStringEqual } from '../auth/store.ts';
+import { studioOwner, studioOwnerHeaders } from '../auth/studio-owner.ts';
 import { PILOT_TURN_SCOPES, resolveOptionalTrackingAuth } from '../auth/middleware.ts';
 import { trackingTurnRuns, trackingWorks, workFeedback } from '../db/schema/tracking-v2.ts';
 import {
@@ -3722,6 +3723,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   // Mount Lens correlation + OTLP SERVER span middleware first so every downstream log,
   // error, BullMQ enqueue, and internal HTTP call shares trace_id / span_id / session_id / request_id.
   app.use('*', lens.honoMiddleware());
+  app.use('*', studioOwner);
   app.use('/mcp', gameRequestContext);
   app.use(phaseOneCallPath, gameRequestContext);
 
@@ -5281,6 +5283,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     // Forward Lens correlation response headers directly onto Node's ServerResponse because
     // `RESPONSE_ALREADY_SENT` bypasses Hono's response header emission.
     if (!outgoing.headersSent) {
+      studioOwnerHeaders(auth, (name, value) => outgoing.setHeader(name, value));
       const propHeaders = lens.getPropagationHeaders();
       for (const headerName of ['traceparent', 'x-request-id'] as const) {
         const value = propHeaders[headerName];

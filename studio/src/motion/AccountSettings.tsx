@@ -1,3 +1,4 @@
+import { privateSessionEnabled, verifyPrivateSession, type SessionResult } from './privateSession';
 import { hasOneTapGuestEvidence, pauseAutomaticOneTap, probeBrowserSession, publishOneTapAccount } from './oneTapAccountCheck';
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
@@ -513,7 +514,7 @@ async function readHostedAccountSummaryWithRaw(
       confirmedGuest = raw.authenticated === false || (!!checkingLogout && raw.authenticated == null && raw.state === 'signed-out');
     } catch (error) {
       if (!(error instanceof Error && 'status' in error && error.status === 401)) throw error;
-      if (change !== hostedAccountChange) throw error;
+      if (change !== hostedAccountChange || privateSessionEnabled()) throw error;
       confirmedGuest = true;
       if (pending) finishLaneLogout(pending.raw);
       recentCloudAccountSummary = null;
@@ -589,7 +590,41 @@ function rereadHostedAccount(login = false): void {
   invalidateCloudBillingSummary();
   publishHostedAccount(null);
 }
+export function acceptVerifiedSession({ account, changed }: SessionResult) {
+  if (account === null) {
+    if (changed || getHostedAccountState() !== 'signed-out') confirmHostedLogout();
+    return;
+  }
+  if (changed) {
+    advanceHostedAccount();
+    invalidateCloudAccountSummary();
+    invalidateCloudBillingSummary();
+  }
+  if (!account) {
+    publishHostedAccount(null);
+    setPrivateSwrIdentity(null);
+  } else if (changed || hostedAccountSummary?.state !== 'signed-in') {
+    const workspaceId = account.activeWorkspaceId ?? account.activeWorkspace?.id;
+    const activeWorkspace = account.activeWorkspace ?? account.workspaces?.find(w => w.id === workspaceId);
+    const value = normalizeAccountSummary({ ...account, activeWorkspace });
+    setCloudAuthHint('authenticated');
+    markAuthenticatedSession(true);
+    setMotionSignedIn(true);
+    setPrivateSwrIdentity({ userId: value.userId, workspaceId });
+    publishHostedAccount(value);
+  }
+  if (changed) dispatchPrivateAccountChanged(false, true);
+}
+
 function checkMergedSession(state: MergedSessionState, source: MergedSessionSource) {
+  if (privateSessionEnabled()) {
+    verifyPrivateSession(state === 'signed_out' || state === 'changed' && source === 'od-session');
+    advanceHostedAccount(state === 'signed_in');
+    invalidateCloudAccountSummary();
+    invalidateCloudBillingSummary();
+    dispatchPrivateAccountChanged(false, true);
+    return;
+  }
   const pending = pendingMergedSessionSignOut;
   if (state === 'signed_out' && pending?.source && pending.source !== source && !pending.consumed) {
     pending.consumed = true;
@@ -606,6 +641,10 @@ subscribeMergedSessionChanges(checkMergedSession, {
 });
 
 subscribeRemoteAccountChange(change => {
+  if (privateSessionEnabled()) {
+    verifyPrivateSession(change === 'signed-out');
+    return;
+  }
   if (change === 'signed-out') {
     confirmHostedLogout();
     // Leave private routes after the originating tab purges storage.
@@ -792,7 +831,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       return value;
     } catch (error) {
       if (superseded()) return;
-      if (cloud && error instanceof Error && 'status' in error && error.status === 401) {
+      if (cloud && !privateSessionEnabled() && error instanceof Error && 'status' in error && error.status === 401) {
         invalidateCloudAccountSummary();
         invalidateCloudBillingSummary();
         if (hasDocumentCloudAuthMeta()) setCloudAuthHint('guest');

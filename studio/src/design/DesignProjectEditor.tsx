@@ -1,3 +1,4 @@
+import { withPrivateView } from '../hooks/withPrivateView';
 import { DesignDeployPopover } from './DesignDeployPopover';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Popover } from '@base-ui/react/popover';
@@ -343,7 +344,9 @@ function designToolToExternalTool(tool: AnnotationTool): 'select' | 'region' | '
   return 'select';
 }
 
-export function DesignProjectEditor({
+export const DesignProjectEditor = withPrivateView(AccountDesignProjectEditor);
+
+function AccountDesignProjectEditor({
   projectId,
   onBack,
   onOpenMcp,

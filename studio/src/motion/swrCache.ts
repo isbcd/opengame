@@ -1,3 +1,4 @@
+import { privateSessionEnabled } from './privateSession';
 import { clearPrivateAccountStorage, PRIVATE_SCOPE_STORAGE_KEY } from './privateAccountStorage';
 
 export type SwrCacheScope = 'public' | 'private';
@@ -172,6 +173,7 @@ export function getPrivateSwrIdentity(): string | null {
   if (activePrivateScope !== undefined) {
     return activePrivateScope;
   }
+  if (privateSessionEnabled()) return null;
   const storage = getStorage();
   if (!storage) return null;
   try {
@@ -393,6 +395,14 @@ if (typeof window !== 'undefined') {
       const raw = storage.getItem(ACCOUNT_CHANGE_STORAGE_KEY);
       const accountChanged = raw !== null && raw !== lastAccountChange;
       lastAccountChange = raw;
+      if (privateSessionEnabled()) {
+        // Storage belongs to another document. Its marker can change transiently during a refresh.
+        if (accountChanged || scopeChanged || event.key === PRIVATE_SCOPE_STORAGE_KEY || event.key === null) {
+          const logout = accountChanged && JSON.parse(raw).signedOut === true;
+          notifyRemoteAccountChange(logout ? 'signed-out' : 'account-changed');
+        }
+        return;
+      }
       if (accountChanged) {
         const change = JSON.parse(raw) as { signedOut?: boolean };
         const signedOut = nextScope === null && change.signedOut === true;
