@@ -2253,7 +2253,7 @@ export function SuperAgentWorkspace({
       if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
       return true;
     } catch (error) {
-      if (!scopeStillOwned()) {
+      if (!scopeStillOwned() && (error as { current?: unknown })?.current) {
         restoreRejectedText(route, error, submission, text);
         return true;
       }
