@@ -2,18 +2,8 @@
 
 import { describe, it, expect, vi } from "vitest";
 import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
-
-const stamping = vi.hoisted(() => ({ calls: 0 }));
-vi.mock("@hyperframes/parsers/hf-ids", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@hyperframes/parsers/hf-ids")>();
-  return {
-    ...real,
-    ensureHfIds: (html: string) => {
-      stamping.calls += 1;
-      return real.ensureHfIds(html);
-    },
-  };
-});
+import { gsap } from "gsap";
+import { ensureHfIds as stampPreview } from "../../../packages/edit-core/hf-ids.ts";
 import {
   applyUndoRestoreToPreview,
   diffSoftReloadableRestore,
@@ -25,6 +15,8 @@ import { applyPatch } from "./sourcePatcher";
 import { beginStudioManualEditGesture } from "../components/editor/manualEdits";
 import { studioManualEditSavesIn } from "../components/editor/manualEditsDom";
 import { writePlainMove, writeTranslatePx } from "../components/editor/plainTranslate";
+
+vi.mock("../../../packages/edit-core/hf-ids.ts", { spy: true });
 
 // ── Bug 2: undo/redo restore soft-apply ──────────────────────────────────────
 
@@ -264,11 +256,43 @@ describe("applyUndoRestoreToPreview", () => {
     const blue = ensureHfIds(film("blue"));
     const red = blue.replace("background-color: blue", "background-color: red");
     const { iframe } = buildLiveIframe(red);
-    stamping.calls = 0;
+    vi.mocked(stampPreview).mockClear();
 
     const files = { [ROOT]: { previous: wrap(red), restored: wrap(blue) } };
     expect(applyUndoRestoreToPreview(iframe, ROOT, files, 3, vi.fn())).toBe("soft");
-    expect(stamping.calls).toBe(0);
+    expect(stampPreview).not.toHaveBeenCalled();
+  });
+
+  it("keeps native ID bytes and the same GSAP target through undo and redo of identical siblings", () => {
+    const original = wrap(`<div data-composition-id="root">${'<div class="clip"></div>'.repeat(8)}</div>`);
+    const stamped = ensureHfIds(original);
+    const { doc, iframe, contentWindow } = buildLiveIframe(stamped);
+    const clips = doc.querySelectorAll<HTMLElement>(".clip");
+    const target = clips[5];
+    const id = target.getAttribute("data-hf-id");
+    const selector = `[data-hf-id="${id}"]`;
+    const timeline = gsap.timeline({ paused: true }).to(target, { opacity: 0.25, duration: 1 });
+    contentWindow.__timelines.root = timeline;
+    const edited = stamped.replace(`data-hf-id="${id}"`, `data-hf-id="${id}" data-start="2"`);
+    target.setAttribute("data-start", "2");
+    vi.mocked(stampPreview).mockClear();
+    try {
+      for (const [previous, restored] of [[edited, original], [original, edited]]) {
+        const files = { [ROOT]: { previous, restored } };
+        expect(applyUndoRestoreToPreview(iframe, ROOT, files, 3, vi.fn())).toBe("soft");
+        expect(stampPreview).toHaveLastReturnedWith(stamped);
+        expect(doc.querySelector(selector)).toBe(target);
+        expect(target.getAttribute("data-start")).toBe(restored === edited ? "2" : null);
+        expect(contentWindow.__timelines.root).toBe(timeline);
+        expect(timeline.getTweensOf(target)).toHaveLength(1);
+        timeline.progress(0).progress(1);
+        expect(target.style.opacity).toBe("0.25");
+        expect(clips[4].style.opacity).toBe("");
+      }
+      expect(stampPreview).toHaveBeenCalledTimes(2);
+    } finally {
+      timeline.kill();
+    }
   });
 
   it("repaints in place an undo back to the film before Studio first stamped it", () => {
