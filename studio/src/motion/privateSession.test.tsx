@@ -9,7 +9,7 @@ import { studioApiFetch } from '../utils/studioApiFetch';
 import { withPrivateView } from '../hooks/withPrivateView';
 import { PRIVATE_SCOPE_STORAGE_KEY } from './privateAccountStorage';
 import { capturePrivateView, installPrivateSession, readPrivateView, verifyPrivateSession } from './privateSession';
-import { getPrivateAccountLeaveEpoch, subscribeRemoteAccountChange } from './swrCache';
+import { getPrivateAccountLeaveEpoch, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
 
 const projects = apiUrl('design/projects');
 const summary = apiUrl('account/summary');
@@ -143,4 +143,16 @@ it('allows unlabelled data during deployment without inferring its owner from a 
   const current = capturePrivateView();
   await studioApiFetch(summary);
   expect(current()).toBe(true);
+});
+
+it('never trusts persisted ownership before verification or deletes a matching tab’s new draft on binding', () => {
+  const storage = safeLocalStorage()!;
+  storage.setItem(PRIVATE_SCOPE_STORAGE_KEY, 'one:workspace');
+  const key = 'motion.conversation.draft.v1:example';
+  storage.setItem(key, 'unsaved');
+  expect(getPrivateSwrIdentity()).toBeNull();
+  setPrivateSwrIdentity({ userId: 'one', workspaceId: 'workspace' });
+  expect(storage.getItem(key)).toBe('unsaved');
+  expect(getPrivateSwrIdentity()).toBe('one:workspace');
+  setPrivateSwrIdentity(null);
 });

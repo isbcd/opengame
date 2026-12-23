@@ -208,9 +208,12 @@ export function setPrivateSwrIdentity(
   if (nextScope === null) scopeVerifiedInTab = false;
   activePrivateScope = nextScope;
   const storage = getStorage();
+  let alreadyBound = false;
   if (storage) {
     try {
       if (nextScope) {
+        // A sibling may already have established this verified account. Do not purge its new drafts.
+        alreadyBound = privateSessionEnabled() && storage.getItem(PRIVATE_SCOPE_STORAGE_KEY) === nextScope;
         storage.setItem(PRIVATE_SCOPE_STORAGE_KEY, nextScope);
       } else {
         storage.removeItem(PRIVATE_SCOPE_STORAGE_KEY);
@@ -219,7 +222,7 @@ export function setPrivateSwrIdentity(
       // Ignore storage write failures.
     }
   }
-  invalidatePrivateAccountCaches(false, true, currentScope !== null, wasVerified && currentScope !== null);
+  invalidatePrivateAccountCaches(alreadyBound, true, currentScope !== null, wasVerified && currentScope !== null);
   notifyPrivateIdentityChanged();
   return true;
 }
@@ -326,6 +329,14 @@ export function clearSwrScope(scope: SwrCacheScope): void {
   } catch {
     // Ignore storage enumeration failures.
   }
+}
+
+/** A labelled response has changed owner but the new account details are still pending. */
+export function retirePrivateViewCaches(): void {
+  scopeVerifiedInTab = false;
+  activePrivateScope = null;
+  invalidatePrivateAccountCaches(true, true, true, true);
+  notifyPrivateIdentityChanged();
 }
 
 export function clearPrivateSwrCache(): void {

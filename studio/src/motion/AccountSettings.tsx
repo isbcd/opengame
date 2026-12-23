@@ -16,7 +16,7 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { hadAuthenticatedSession, markAuthenticatedSession } from './authRecoveryStore';
-import { clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
+import { clearPrivateSwrCache, retirePrivateViewCaches, dispatchPrivateAccountChanged, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
 import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
@@ -553,7 +553,8 @@ function rereadHostedAccount(login = false): void {
 export function acceptVerifiedSession({ account, changed }: SessionResult) {
   if (account === null) {
     if (changed && !getPrivateSwrIdentity()) clearPrivateSwrCache();
-    if (changed || getHostedAccountState() !== 'signed-out') confirmHostedLogout();
+    if (changed || hadAuthenticatedSession()) confirmHostedLogout();
+    else if (getHostedAccountState() !== 'signed-out') markHostedAccountSignedOut();
     return;
   }
   if (changed) {
@@ -563,7 +564,7 @@ export function acceptVerifiedSession({ account, changed }: SessionResult) {
   }
   if (!account) {
     publishHostedAccount(null);
-    clearPrivateSwrCache();
+    retirePrivateViewCaches();
   } else if (changed || hostedAccountSummary?.state !== 'signed-in') {
     const workspaceId = account.activeWorkspaceId ?? account.activeWorkspace?.id;
     const activeWorkspace = account.activeWorkspace ?? account.workspaces?.find(w => w.id === workspaceId);
@@ -580,10 +581,9 @@ export function acceptVerifiedSession({ account, changed }: SessionResult) {
 function checkMergedSession(state: MergedSessionState, source: MergedSessionSource) {
   if (privateSessionEnabled()) {
     verifyPrivateSession(state === 'signed_out' || state === 'changed' && source === 'od-session');
-    advanceHostedAccount(state === 'signed_in');
-    invalidateCloudAccountSummary();
-    invalidateCloudBillingSummary();
-    dispatchPrivateAccountChanged(false, true);
+    const change = advanceHostedAccount(state === 'signed_in');
+    // Read the summary alongside /auth/me without refreshing private lists under an unverified account.
+    void fetchCloudAccountSummary().catch(() => { if (change === hostedAccountChange && !hostedAccountSummary) publishOneTapAccount('invalid'); });
     return;
   }
   const pending = pendingMergedSessionSignOut;
