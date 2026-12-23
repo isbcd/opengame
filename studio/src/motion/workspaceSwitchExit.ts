@@ -72,7 +72,7 @@ export function workspaceSwitchExitHref(href: string): string | null {
   }
 }
 
-export async function exitRemovedTeam() {
+export async function exitWorkspaceEntityRoute() {
   const exit = workspaceSwitchExitHref(window.location.href);
   if (exit) await navigateWorkspaceHistory(exit, true).catch(() => {
     // fail-open: a navigation failure must not prevent clearing the previous team's account state.

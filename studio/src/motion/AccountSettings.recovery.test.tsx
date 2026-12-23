@@ -97,7 +97,7 @@ const oldTeam = { id: 'old', workspaceType: 'team', role: 'editor', name: 'Forme
 const personalOnly = { authenticated: true, user: { id: 'member' }, activeWorkspace: personalWorkspace, workspaces: [personalWorkspace] };
 const removalNotice = 'You no longer have access to this team. We switched you to your personal workspace.';
 
-async function withAccountMenu(run: (render: () => Promise<void>) => Promise<void>) {
+async function withAccountMenu(run: (render: () => Promise<void>) => Promise<void>, trackFocus = false) {
   const container = document.createElement('div');
   document.body.append(container);
   const originalUrl = location.href;
@@ -109,7 +109,7 @@ async function withAccountMenu(run: (render: () => Promise<void>) => Promise<voi
   try {
     await run(async () => {
       await act(async () => menuRoot.render(
-        <I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>,
+        <I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} trackingPage={trackFocus ? 'explore' : undefined} /></I18nProvider>,
       ));
     });
   } finally {
@@ -190,4 +190,39 @@ it.each(['different user', 'team still listed'])('ignores a tab hint for a %s on
     expect(location.pathname).toBe('/agent/current');
     expect(document.body.textContent).not.toContain(removalNotice);
   });
+});
+
+const otherTeam = { ...oldTeam, id: 'other', name: 'Other team' };
+
+it.each([
+  ['/editor/old-project', oldTeam, personalWorkspace, '/motion'],
+  ['/agent/old-chat', oldTeam, otherTeam, '/agent'],
+  ['/design/projects/old-project', personalWorkspace, otherTeam, '/design'],
+  ['/assets', oldTeam, otherTeam, '/assets'],
+] as const)('handles %s before notifying consumers of a workspace switch on focus', async (route, from, to, expected) => {
+  await withAccountMenu(async render => {
+    const summary = { ...personalOnly, workspaces: [personalWorkspace, oldTeam, otherTeam] };
+    hooks.request.mockResolvedValue({ ...summary, activeWorkspace: from });
+    history.replaceState(null, '', route);
+    await render();
+    expect(location.pathname).toBe(route);
+    // A refresh without a switch must keep the current entity open.
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(location.pathname).toBe(route);
+    const paths: string[] = [];
+    const capture = () => { paths.push(location.pathname); };
+    window.addEventListener('motion:account-changed', capture);
+    try {
+      hooks.request.mockResolvedValue({ ...summary, activeWorkspace: to });
+      await act(async () => {
+        window.dispatchEvent(new Event('blur'));
+        window.dispatchEvent(new Event('focus'));
+      });
+      expect(paths).toEqual([expected]);
+      expect(location.pathname).toBe(expected);
+      expect(document.body.textContent).not.toContain(removalNotice);
+    } finally {
+      window.removeEventListener('motion:account-changed', capture);
+    }
+  }, true);
 });

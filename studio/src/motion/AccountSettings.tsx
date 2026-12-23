@@ -1,6 +1,6 @@
 import { clearFreshSummaries, readFreshCloudSummary, recordFreshCloudSummary } from './cloudSummaryCache';
 import { onWorkspaceRevoked } from '../utils/trackingContextFetch';
-import { coldTeamRecovery, exitRemovedTeam, recoveredFromRemovedTeam, rememberVerifiedTeam } from './workspaceSwitchExit';
+import { coldTeamRecovery, exitWorkspaceEntityRoute, recoveredFromRemovedTeam, rememberVerifiedTeam } from './workspaceSwitchExit';
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
@@ -728,6 +728,10 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
         value = { ...value, recoveredFromTeam: true };
       }
       const recovered = cloud && recoveredFromRemovedTeam(previousAccount, value);
+      // A different tab can switch workspaces while both memberships remain valid.
+      const previousId = previousAccount?.state === 'signed-in' ? previousAccount.activeWorkspace?.id : null;
+      const nextId = value.state === 'signed-in' ? value.activeWorkspace?.id : null;
+      const shouldExit = recovered || (cloud && previousId && nextId && previousId !== nextId);
       // Disarm auto-resume before a subscriber can observe the new signed-in workspace.
       if (recovered) cancelAuthPendingIntent();
       if (cloud) {
@@ -746,7 +750,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       if (cloud) publishHostedAccount(value);
       else setLocalAccount(value);
       setError(false);
-      if (identityChanged || recovered) {
+      if (identityChanged || shouldExit) {
         if (motionLaneEnabled() && value.state === 'signed-in' && rawForCache?.authenticated === true) {
           resetOdSilentSignInAfterSignIn(pending, value.userId);
         }
@@ -756,9 +760,9 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
         if (rawForCache && value.state === 'signed-in') {
           recordFreshCloudSummary(rawForCache, cacheAsBilling);
         }
-        if (recovered) {
+        if (shouldExit) {
           const generation = hostedAccountChange;
-          await exitRemovedTeam();
+          await exitWorkspaceEntityRoute();
           if (generation !== hostedAccountChange) return;
         }
         const event = new Event('motion:account-changed');
