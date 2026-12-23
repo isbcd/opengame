@@ -1,7 +1,9 @@
 import { SectionErrorBoundary } from '../../components/SectionErrorBoundary';
 import { Dialog } from '@base-ui/react/dialog';
+import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal, preconnect } from 'react-dom';
 import { gameGenres, gameSettings, gameStyles, isReadyBuiltInTemplate, type GameCard, type GameCreated, type GameGenre, type GameSetting, type GameStyle } from '../../../../shared/game-contract';
@@ -1074,28 +1076,11 @@ export function GameStudio({
             <Button variant="plain" role="tab" className="om-game-genre-chip" aria-selected={category === 'portrait'} onClick={() => { if (category !== 'portrait') reportGameClick('game_market', 'category_select', null, optionFilter('portrait')); setCategory('portrait'); }}><RemixIcon name="smartphone-line" size={15} />{t('Portrait')}</Button>
           </div>
           <span className="om-game-selects">
-            <span className="om-field om-game-search">
-              <RemixIcon name="search-line" size={15} />
-              <input
-                value={query}
-                placeholder={t('Search')}
-                aria-label={t('Search games')}
-                onFocus={() => reportGameClick('game_market', 'search_focus')}
-                onBlur={event => {
-                  const nextFocus = event.relatedTarget as Element | null;
-                  if (nextFocus?.closest('.om-game-search-clear')) return;
-                  flushSettledSearch();
-                }}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing && !searchComposingRef.current) {
-                    flushSettledSearch();
-                  }
-                }}
-                onCompositionStart={() => { searchComposingRef.current = true; setSearchComposing(true); }}
-                onCompositionEnd={event => commitSearchQuery(event.currentTarget.value)}
-                onChange={event => applySearchQuery(event.target.value)}
-              />
-              {query && (
+            <Input
+              size="default"
+              className="om-game-search"
+              prefix={<RemixIcon name="search-line" size={15} className="text-text-muted" />}
+              suffix={query ? (
                 <IconButton
                   variant="plain"
                   className="om-game-search-clear"
@@ -1104,8 +1089,25 @@ export function GameStudio({
                   onClick={() => commitSearchQuery('')}
                   icon={<RemixIcon name="close-line" size={12} />}
                 />
-              )}
-            </span>
+              ) : undefined}
+              value={query}
+              placeholder={t('Search')}
+              aria-label={t('Search games')}
+              onFocus={() => reportGameClick('game_market', 'search_focus')}
+              onBlur={event => {
+                const nextFocus = event.relatedTarget as Element | null;
+                if (nextFocus?.closest('.om-game-search-clear')) return;
+                flushSettledSearch();
+              }}
+              onKeyDown={event => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing && !searchComposingRef.current) {
+                  flushSettledSearch();
+                }
+              }}
+              onCompositionStart={() => { searchComposingRef.current = true; setSearchComposing(true); }}
+              onCompositionEnd={event => commitSearchQuery(event.currentTarget.value)}
+              onChange={event => applySearchQuery(event.target.value)}
+            />
             <label className="om-field"><RemixIcon name="sort-desc" size={15} /><select value={sort} aria-label={t('Sort')} onChange={event => { reportGameClick('game_market', 'sort_option', null, optionFilter(event.target.value)); setSort(event.target.value as Sort); }}>
               <option value="relevance">{t('Relevance')}</option><option value="plays">{t('Most played')}</option><option value="newest">{t('Newest')}</option></select></label>
             <Button variant="plain" type="button" className="om-game-surprise-btn" onClick={openSurpriseGame}>
@@ -1114,7 +1116,7 @@ export function GameStudio({
             </Button>
           </span>
         </div>
-        {offline && <p className="om-muted om-game-note">{t('Showing the built-in games. Your games appear once the local game service is running.')}</p>}
+        {offline && <Alert variant="neutral" compact className="om-game-note w-full">{t('Showing the built-in games. Your games appear once the local game service is running.')}</Alert>}
         {rows.filter(row => row.games.length || row.id === 'all').map(row => <section key={row.id} className="om-game-row" aria-label={row.title}>
           {row.id !== 'featured' && <header><h2 className="om-subtitle"><RemixIcon name={row.icon} size={16} />{row.title}</h2></header>}
           <SectionErrorBoundary resetKey={category}>
