@@ -45,7 +45,7 @@ export function classifySuperAgentTurnFailure(signals: SuperAgentTurnFailureSign
   const rawErrCode = (signals.errorCode ?? '').toUpperCase();
   const rawErrDetail = (signals.errorDetail ?? '').toLowerCase();
   const pilotReason = (signals.pilotReason ?? '').toLowerCase();
-  if (signals.pilotTerminalCode === 'SHELF_COMMIT_FAILED' || pilotReason === 'shelf_commit_failed') {
+  if (signals.pilotTerminalCode === 'SHELF_COMMIT_FAILED') {
     return { stage: 'delivery', code: 'shelf_commit_failed', category: 'infra' };
   }
   if (signals.errorDetail === 'quota_exhausted' || rawErrCode === 'RATE_LIMITED') {

@@ -270,13 +270,23 @@ test('resolveSuperAgentFailedStage and classifySuperAgentV2TurnFailure separate 
   });
 });
 
-for (const [reason, code] of [
-  ['shelf_commit_failed', 'mount_fenced'],
-  ['shelf_commit_failed', 'uncommitted_changes_lost'],
-  ['mount_fenced', 'shelf_commit_failed'],
-  ['uncommitted_changes_lost', 'shelf_commit_failed'],
+const topUp = { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' } as const;
+const upgrade = { code: 'model_not_entitled', canContinue: false, guidance: 'upgrade' } as const;
+
+for (const [reason, code, isCommitFailure, message, recovery] of [
+  ['shelf_commit_failed', 'mount_fenced', true],
+  ['shelf_commit_failed', 'uncommitted_changes_lost', true],
+  ['mount_fenced', 'shelf_commit_failed', true],
+  ['uncommitted_changes_lost', 'shelf_commit_failed', true],
+  ['SHELF_COMMIT_FAILED', 'mount_fenced', false],
+  [' shelf_commit_failed ', 'mount_fenced', false],
+  ['mount_fenced', 'SHELF_COMMIT_FAILED', false],
+  ['mount_fenced', ' shelf_commit_failed ', false],
+  ['quota_exceeded', 'shelf_commit_failed', true, PILOT_MESSAGES.quotaExceeded, topUp],
+  ['insufficient_balance', 'shelf_commit_failed', true, PILOT_MESSAGES.quotaExceeded, topUp],
+  ['model_not_entitled', 'shelf_commit_failed', true, PILOT_MESSAGES.modelNotEntitled, upgrade],
 ] as const) {
-  test(`Pilot ${reason} / ${code} counts as a shelf commit failure without exposing details`, t => fixture(async store => {
+  test(`Pilot "${reason}" / "${code}" preserves recovery and matches shelf failures exactly`, t => fixture(async store => {
     resetMetricsForTests();
     const stub = createAttributionPilotStub();
     await withCloudAttributionService(t, store, stub, async ({ service, runtime, turns }) => {
@@ -291,10 +301,15 @@ for (const [reason, code] of [
       );
       stub.failInput(requestId, reason, { code, message: 'private diagnostic', retryable: false });
       const result = await service.waitForChat(chat.id);
-      assert.equal(result.error, PILOT_MESSAGES.turnFailed);
-      assert.deepEqual(turns.map(turn => [turn.outcome, turn.failureStage, turn.failureCode, turn.failureCategory]),
-        [['failure', 'delivery', 'shelf_commit_failed', 'infra']]);
-      assert.match(await renderPrometheusMetrics(), /opengame_super_agent_turns_total\{studio="\w+",outcome="failed",reason="shelf_commit_failed"\} 1\n/);
+      assert.equal(result.error, message ?? PILOT_MESSAGES.turnFailed);
+      assert.deepEqual(result.pilotFailure, recovery);
+      const expected = isCommitFailure
+        ? ['failure', 'delivery', 'shelf_commit_failed', 'infra']
+        : ['failure', 'model', 'model_error', 'upstream'];
+      assert.deepEqual(turns.map(turn => [turn.outcome, turn.failureStage, turn.failureCode, turn.failureCategory]), [expected]);
+      const metrics = await renderPrometheusMetrics();
+      const samples = [...metrics.matchAll(/^opengame_super_agent_turns_total\{studio="\w+",outcome="failed",reason="(\w+)"\} ([1-9]\d*)$/gm)];
+      assert.deepEqual(samples.map(match => [match[1], match[2]]), [[isCommitFailure ? 'shelf_commit_failed' : 'turn_failed', '1']]);
     });
   }));
 }

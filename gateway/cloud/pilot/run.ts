@@ -280,19 +280,18 @@ function isUncertain(error: unknown): boolean {
 }
 
 function failedTurn(error: string, code?: string | null, inputErrorCode?: string): PilotTurnFailure {
+  const failure: PilotTurnFailure = { state: 'failed', error };
   const terminalCode = pilotTerminalCode(code, inputErrorCode);
-  if (terminalCode) return withPilotFailureReason({ state: 'failed', error, terminalCode }, code);
-  switch (code) {
-    case 'insufficient_balance':
-    case 'quota_exceeded':
-      return withPilotFailureReason({ state: 'failed', error: PILOT_MESSAGES.quotaExceeded, pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' } }, code);
-    case 'rate_limited':
-      return withPilotFailureReason({ state: 'failed', error: PILOT_MESSAGES.rateLimited }, code);
-    case 'model_not_entitled':
-      return withPilotFailureReason({ state: 'failed', error, pilotFailure: { code, canContinue: false, guidance: 'upgrade' } }, code);
-    default:
-      return withPilotFailureReason({ state: 'failed', error }, code);
+  if (terminalCode) failure.terminalCode = terminalCode;
+  if (code === 'insufficient_balance' || code === 'quota_exceeded') {
+    failure.error = PILOT_MESSAGES.quotaExceeded;
+    failure.pilotFailure = { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' };
+  } else if (code === 'rate_limited') {
+    failure.error = PILOT_MESSAGES.rateLimited;
+  } else if (code === 'model_not_entitled') {
+    failure.pilotFailure = { code, canContinue: false, guidance: 'upgrade' };
   }
+  return withPilotFailureReason(failure, code);
 }
 
 function sessionErrorMessage(error: unknown): string {
