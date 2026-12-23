@@ -19,7 +19,7 @@ RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY \
     fi
 COPY . .
 ARG APP_COMMIT=
-RUN npm run build:studio
+RUN npm run build:studio -- "${APP_COMMIT}"
 
 # Runtime stage: production dependencies, system Chromium, FFmpeg and fonts.
 FROM node:${NODE_VERSION}-bookworm-slim AS runtime
