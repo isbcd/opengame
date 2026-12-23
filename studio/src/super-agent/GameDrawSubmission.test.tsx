@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { serializeJob } from '../../../src/entrypoints/media-job-response';
 import { bindChatAccount } from '../motion/chatOwner';
 import { clearPrivateSwrCache, setPrivateSwrIdentity } from '../motion/swrCache';
 import { I18nProvider } from '../i18n/I18n';
@@ -25,6 +26,11 @@ vi.mock('../motion/game/themeDrawing', async original => ({
 
 const template = { ...remixTemplateFor('gold-miner')!, themeAi: { enabled: true as const, parts: [{ asset: 'player', role: 'hero' as const }] } };
 const success = () => Response.json({ job: { state: 'completed', id: 'draw', libraryAssets: [{ assetId: 'image', versionId: 'v1' }] } });
+const jobResponse = (fields: Record<string, unknown> = {}) => serializeJob({
+  id: 'one', kind: 'media_generate', workspaceId: 'shared', inputPayload: { modality: 'image', modelId: 'image' },
+  state: 'failed', stage: 'failed', failureStage: 'generating', remoteTerminal: true, savePending: false,
+  createdAt: new Date(0), updatedAt: new Date(0), ...fields,
+} as Parameters<typeof serializeJob>[0]);
 const change = vi.fn();
 let root: ReturnType<typeof createRoot>;
 let container: HTMLElement;
@@ -116,14 +122,18 @@ for (const kind of ['hero', 'theme']) {
   });
 
   it.each([
-    { outcome: 'confirmed failure', flags: { remoteTerminal: true, retryable: true, savePending: false }, next: 'generate' },
-    { outcome: 'unknown result', flags: { retryable: true }, next: 'status' },
-    { outcome: 'different job', flags: { id: 'other', remoteTerminal: true, retryable: true, savePending: false }, next: 'status' },
-    { outcome: 'unknown save state', flags: { remoteTerminal: true, retryable: true }, next: 'status' },
-    { outcome: 'missing retry permission', flags: { remoteTerminal: true, savePending: false }, next: 'status' },
-    { outcome: 'unsaved picture', flags: { remoteTerminal: true, retryable: true, savePending: true }, next: 'retry_save' },
-    { outcome: 'produced picture', flags: { remoteTerminal: true, retryable: true, savePending: false, assets: [{ id: 'image' }] }, next: 'status' },
-    { outcome: 'saved picture', flags: { remoteTerminal: true, retryable: true, savePending: false, libraryAssets: [{ assetId: 'image', versionId: 'v1' }] }, next: 'status' },
+    { outcome: 'serialized generation failure', flags: {}, next: 'generate' },
+    { outcome: 'confirmed retryable failure', flags: { retryable: true }, next: 'generate' },
+    { outcome: 'unknown result', flags: { remoteTerminal: false }, next: 'status' },
+    { outcome: 'different job', flags: { id: 'other', retryable: true }, next: 'status' },
+    { outcome: 'unknown save state', flags: { savePending: undefined, retryable: true }, next: 'status' },
+    { outcome: 'missing failure stage', flags: { failureStage: undefined, retryable: true }, next: 'status' },
+    { outcome: 'saving failure', flags: { failureStage: 'saving', retryable: true }, next: 'status' },
+    { outcome: 'non-retryable failure', flags: { retryable: false }, next: 'status' },
+    { outcome: 'unsaved picture', flags: { savePending: true }, next: 'retry_save' },
+    { outcome: 'produced picture', flags: { retryable: true, assets: [{ id: 'image' }] }, next: 'status' },
+    { outcome: 'saved picture', flags: { resultJson: { assetId: 'image', versionId: 'v1' } }, next: 'status' },
+    { outcome: 'partial output', flags: { retryable: true, resultJson: { assetId: 'image' } }, next: 'status' },
   ])(kind + ' recovers after interrupted polling and a $outcome only on another click', async ({ flags, next }) => {
     bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'shared' } } as never);
     const actions: string[] = [];
@@ -133,7 +143,7 @@ for (const kind of ['hero', 'theme']) {
       actions.push(jobId ? action + '/' + jobId : action);
       if (actions.length === 1) return Response.json({ job: { id: 'one', state: 'running' } });
       if (actions.length === 2) throw new TypeError('offline');
-      if (actions.length === 3) return Response.json({ job: { id: 'one', state: 'failed', ...flags } });
+      if (actions.length === 3) return Response.json({ job: { ...jobResponse(flags), ...flags } });
       return success();
     });
     vi.useFakeTimers();
@@ -152,6 +162,49 @@ for (const kind of ['hero', 'theme']) {
       bindChatAccount(null);
     }
   });
+
+  it.each(['offline', 'owner', 'workspace', 'still pending', 'inconsistent failure'])(
+    kind + ' checks an accepted save before another action after %s', async scenario => {
+      bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'shared' } } as never);
+      const actions: string[] = [];
+      const pending = jobResponse({ savePending: true, failureStage: 'saving' });
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        const { action, jobId } = url.endsWith('/file') ? { action: 'read' } : JSON.parse(String(init.body)).arguments;
+        actions.push(jobId ? action + '/' + jobId : action);
+        if (action === 'read') return new Response('image');
+        if (actions.length === 1) return Response.json({ job: pending });
+        if (actions.length === 2) return Response.json({ job: jobResponse({ state: 'queued', stage: 'saving', savePending: true }) });
+        if (actions.length === 3) {
+          const current = { label: 'Second', user: 'second', workspace: 'shared' };
+          if (scenario === 'owner') return Response.json({ code: 'DRAFT_OWNER_MISMATCH', current }, { status: 409 });
+          if (scenario === 'workspace') return Response.json({ code: 'DRAFT_WORKSPACE_MISMATCH', current: { user: 'first', workspace: 'other' } }, { status: 409 });
+          throw new TypeError('offline');
+        }
+        if (actions.length === 4 && scenario === 'still pending') return Response.json({ job: pending });
+        if (actions.length === 4 && scenario === 'inconsistent failure') return Response.json({ job: jobResponse() });
+        return Response.json({ job: jobResponse({ state: 'completed', stage: 'completed', failureStage: null,
+          resultJson: { assetId: 'image', versionId: 'v1' } }) });
+      });
+      vi.useFakeTimers();
+      try {
+        await start();
+        await click('generate');
+        await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+        if (scenario === 'owner' || scenario === 'workspace') expect(element('failed')?.textContent).toContain('Switch back');
+        const expected = ['generate', 'retry_save/one', 'status/one'];
+        expect(actions).toEqual(expected);
+        await click('generate');
+        expected.push('status/one');
+        if (scenario === 'still pending' || scenario === 'inconsistent failure') {
+          expect(actions).toEqual(expected);
+          await click('generate');
+          expected.push(scenario === 'still pending' ? 'retry_save/one' : 'status/one');
+        }
+        expect(actions).toEqual([...expected, 'read']);
+        expect(change).toHaveBeenCalledOnce();
+      } finally { vi.useRealTimers(); bindChatAccount(null); }
+    },
+  );
 
   it(kind + ' never releases an unsaved picture on a failed save attempt', async () => {
     bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'shared' } } as never);

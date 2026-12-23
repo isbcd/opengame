@@ -41,6 +41,17 @@ export class HeroDrawError extends Error {
   }
 }
 
+export type PictureRecovery = Pick<HeroDrawError, 'saved' | 'unsavedJobId' | 'runningJobId'>;
+
+// A pending save proves a picture exists. Once the save is accepted, poll it first, keeping that proof
+// until status confirms the picture is saved or still needs saving.
+export function nextPictureRecovery(prior: PictureRecovery | undefined, error: HeroDrawError): PictureRecovery | undefined {
+  if (error.saved || error.unsavedJobId) return error;
+  if (error.runningJobId) return { runningJobId: error.runningJobId, unsavedJobId: prior?.unsavedJobId };
+  if (prior?.runningJobId && !prior.unsavedJobId && error.retrySafe) return undefined;
+  return prior;
+}
+
 const providerReady = (providers: ProviderState[], id: string) => providers.some(provider => provider.id === id && provider.available);
 
 /** What stands between the player and a drawing, and the image model to use when nothing does. */
@@ -234,10 +245,11 @@ async function finishJob(first: GenerationJob, startedAt: number, options: Drawi
   if (job.state === 'cancelled') throw new HeroDrawError('cancelled', undefined, false, undefined, undefined, undefined, undefined, job.updatedAt);
   if (job.state !== 'completed') {
     // Only an explicit, output-free failure of the job we resumed can release a previous submission.
-    const retrySafe = job.state === 'failed' && job.remoteTerminal === true && !job.assets?.length && !job.libraryAssets?.length &&
-      job.attemptKind !== 'retry_save' && (resumedId === undefined
-        ? job.retryable !== false && !job.savePending
-        : job.id === resumedId && job.retryable === true && job.savePending === false);
+    const retrySafe = job.state === 'failed' && job.remoteTerminal === true && job.retryable !== false &&
+      job.attemptKind !== 'retry_save' && !job.assets?.length && !job.libraryAssets?.length && !job.savePending &&
+      (resumedId === undefined || (job.id === resumedId && job.savePending === false &&
+        'failureStage' in job && job.failureStage === 'generating' &&
+        !job.result?.assetId && !job.result?.versionId && !job.result?.retrySaveRequestId));
     throw new HeroDrawError('failed', job.error, retrySafe, undefined, job.savePending ? job.id : undefined, undefined, job.errorCode);
   }
   const saved = job.libraryAssets?.[0];
@@ -268,12 +280,12 @@ export async function readPicture(ref: AssetReference, { submission, current }: 
 }
 
 /** Recover the previous picture for this description before considering another generation. */
-export async function drawHero(model: HeroDrawModel, prompt: string, options: DrawingOptions & { title?: string; recovery?: HeroDrawError } = {}): Promise<HeroDrawResult> {
+export async function drawHero(model: HeroDrawModel, prompt: string, options: DrawingOptions & { title?: string; recovery?: PictureRecovery } = {}): Promise<HeroDrawResult> {
   const startedAt = Date.now();
   const prior = options.recovery;
   const picture = prior?.saved ? await readPicture(prior.saved, options)
-    : prior?.unsavedJobId ? await recoverPicture(prior.unsavedJobId, options)
-      : prior?.runningJobId ? await resumePicture(prior.runningJobId, options)
+    : prior?.runningJobId ? await resumePicture(prior.runningJobId, options)
+      : prior?.unsavedJobId ? await recoverPicture(prior.unsavedJobId, options)
         : await drawPicture(model, prompt, options);
   const hero = await heroPictureFrom(picture.blob).catch(() => { throw new HeroDrawError('unreadable', undefined, false, picture.saved); });
   return { hero, model: model.id, jobId: picture.jobId, durationMs: Date.now() - startedAt };

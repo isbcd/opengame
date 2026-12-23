@@ -5,7 +5,7 @@
 import type { AssetReference } from '../../../../shared/asset-library';
 import { AcceptedChatOutsideScope } from '../../utils/chatResponseScope';
 import { submissionConflict } from '../../../../shared/chat-submission';
-import { drawingParameters, drawPicture, readPicture, type DrawingOptions, recoverPicture, resumePicture, heroPictureFrom, HeroDrawError, subjectNouns, takesReference, viewLines, type HeroDrawModel } from './heroDrawing';
+import { drawingParameters, drawPicture, nextPictureRecovery, readPicture, type DrawingOptions, recoverPicture, resumePicture, heroPictureFrom, HeroDrawError, subjectNouns, takesReference, viewLines, type HeroDrawModel } from './heroDrawing';
 import { isCutOut } from '../../../../shared/game-contract';
 export { isCutOut, partFit } from '../../../../shared/game-contract';
 import type { ThemeAiPart } from './gameSkins';
@@ -154,9 +154,12 @@ export async function drawTheme(model: HeroDrawModel, parts: ThemeAiPart[], desc
     if (error instanceof AcceptedChatOutsideScope) blocked = error;
     else if (submissionConflict(refusal?.status ?? 0, refusal)) blocked ??= error;
     if (!(error instanceof HeroDrawError)) return;
-    if (error.saved) saved[asset] = error.saved;
-    if (error.unsavedJobId) unsaved[asset] = error.unsavedJobId;
-    if (error.runningJobId) running[asset] = error.runningJobId;
+    const next = nextPictureRecovery({ saved: saved[asset], unsavedJobId: unsaved[asset], runningJobId: running[asset] }, error);
+    if (next?.saved) saved[asset] = next.saved;
+    if (next?.unsavedJobId) unsaved[asset] = next.unsavedJobId;
+    else delete unsaved[asset];
+    if (next?.runningJobId) running[asset] = next.runningJobId;
+    else delete running[asset];
   };
   const { signal, submission, current } = options;
   const drawingOptions = { signal, submission, current };
@@ -179,8 +182,8 @@ export async function drawTheme(model: HeroDrawModel, parts: ThemeAiPart[], desc
       const unsavedJob = unsaved[part.asset], runningJob = running[part.asset];
       // A job being recovered keeps its id until it is recovered: a failed check leaves it for the next retry.
       picture = saved[part.asset] ? await readPicture(saved[part.asset], drawingOptions)
-        : unsavedJob ? await recoverPicture(unsavedJob, drawingOptions)
-          : runningJob ? await resumePicture(runningJob, drawingOptions)
+        : runningJob ? await resumePicture(runningJob, drawingOptions)
+          : unsavedJob ? await recoverPicture(unsavedJob, drawingOptions)
             : await request(references);
       delete unsaved[part.asset];
       delete running[part.asset];
@@ -197,10 +200,6 @@ export async function drawTheme(model: HeroDrawModel, parts: ThemeAiPart[], desc
           delete running[part.asset];
         }
         throw new HeroDrawError('failed', 'The earlier drawing of this picture was cancelled.');
-      }
-      // Release only this failed job for the next click. This attempt remains a recovery, never a redraw.
-      if (running[part.asset] && !unsaved[part.asset] && error instanceof HeroDrawError && error.retrySafe) {
-        delete running[part.asset];
       }
       keep(part.asset, error);
       // A provider failure on one picture is retried once (without the reference, which some providers reject)

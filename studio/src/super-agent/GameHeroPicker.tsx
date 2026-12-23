@@ -11,7 +11,7 @@ import { Popover } from '../components/ui/Popover';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { addHeroToLibrary, heroDataUrl, heroPreviewUrl, lookFor, useRemixState, type GameSkinSelection, type GameSkinTemplate } from '../motion/game/gameSkins';
-import { drawHero, heroPrompt, HeroDrawError } from '../motion/game/heroDrawing';
+import { drawHero, heroPrompt, HeroDrawError, nextPictureRecovery, type PictureRecovery } from '../motion/game/heroDrawing';
 import { reportGameRemixClick, reportGameRemixResult } from '../motion/game/gameTracking';
 import { detectMonetizationGateFromError } from '../motion/monetization/monetizationGateBus';
 import type { GameCard } from '../../../shared/game-contract';
@@ -82,7 +82,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
   }, []);
   useEffect(() => { if (aiOpen) setMissed(false); }, [aiOpen]);
 
-  const recovery = useRef<{ prompt: string; error: HeroDrawError } | null>(null);
+  const recovery = useRef<{ prompt: string; picture: PictureRecovery } | null>(null);
   useEffect(() => () => { runRef.current++; abortRef.current?.abort(); }, []);
   // Each game gets its own drawings: moving to another game stops the one under way and forgets its card or
   // error, so nothing from it shows up later, here or after coming back.
@@ -166,7 +166,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
     setNow(Date.now());
     setDrawing('busy');
     try {
-      const result = await drawHero(model, heroPrompt(sentence, lookName, { view: template.heroAi?.view, subject: template.heroAi?.subject }), { submission, current, recovery: recovery.current?.error, signal: controller.signal, title: sentence.slice(0, 60) });
+      const result = await drawHero(model, heroPrompt(sentence, lookName, { view: template.heroAi?.view, subject: template.heroAi?.subject }), { submission, current, recovery: recovery.current?.picture, signal: controller.signal, title: sentence.slice(0, 60) });
       // Stopped, or the player moved to another game: the drawing is not used.
       if (controller.signal.aborted || stale() || !current()) return;
       recovery.current = null;
@@ -178,11 +178,8 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
       if (stale()) return;
       if (error instanceof AcceptedChatOutsideScope) { recovery.current = null; return; }
       if (current() && error instanceof HeroDrawError) {
-        const prior = recovery.current?.error;
-        if (prior?.runningJobId && error.retrySafe) recovery.current = null;
-        else if (error.saved || error.unsavedJobId || (error.runningJobId && !prior?.unsavedJobId)) {
-          recovery.current = { prompt: sentence, error };
-        }
+        const picture = nextPictureRecovery(recovery.current?.picture, error);
+        recovery.current = picture ? { prompt: sentence, picture } : null;
       }
       const conflict = drawingConflict(error, t, submission, Boolean(recovery.current));
       if (conflict) { showFailure({ message: conflict }); return; }
