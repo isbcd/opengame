@@ -1618,5 +1618,6 @@
   "After topping up, return here to continue.": "チャージ完了後、このページに戻ると続行できます。",
   "Checking balance…": "残高を確認中…",
   "Ready": "準備完了",
-  "No error details returned. Try again or switch model.": "エラー詳細が返されませんでした。再試行するかモデルを切り替えてください。"
+  "No error details returned. Try again or switch model.": "エラー詳細が返されませんでした。再試行するかモデルを切り替えてください。",
+  "Short Drama project": "ショートドラマプロジェクト"
 }

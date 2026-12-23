@@ -206,7 +206,7 @@ describe('TvAssetsSection (OPEND-8412)', () => {
       root.render(<TvProjectsRow data={sampleData} isTeamWorkspace onViewAll={onViewAll} />);
     });
 
-    expect(container.textContent).toContain('TV projects');
+    expect(container.textContent).toContain('Short Drama projects');
     expect(container.textContent).toContain('Cyber Neon Drama');
     const coverImg = container.querySelector<HTMLImageElement>('img.om-asset-tv-thumb');
     expect(coverImg?.getAttribute('src')).toBe('https://cdn.example.test/hero-shot.png');

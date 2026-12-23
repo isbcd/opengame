@@ -628,6 +628,16 @@ export const api = {
     );
   },
 
+  async readComposerAsset(asset: AssetItem, signal: AbortSignal): Promise<File> {
+    const { url } = await api.resolveAssetDownloadUrl(asset.projectId, asset, asset.name);
+    if (!url) throw new Error('Missing asset URL');
+    // Signed storage URLs must not receive workspace authentication headers.
+    const response = await fetch(url, { signal, credentials: 'same-origin' });
+    if (!response.ok) throw new Error('Asset download failed');
+    const blob = await response.blob();
+    return new File([blob], asset.name, { type: blob.type, lastModified: 0 });
+  },
+
   getAssetFileUrl(projectId: string | null | undefined, asset: Parameters<typeof buildAssetUrl>[1]) {
     if (typeof asset === 'object' && asset && 'crossStudio' in asset && isCrossStudioAsset(asset as AssetItem)) {
       const origin = (asset as AssetItem).crossStudio!;
