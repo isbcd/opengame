@@ -29,7 +29,6 @@ import type { Model } from '../../shared/gateway.ts';
 import {
   compatibleImageResolutions,
   generationOptions,
-  usesInputImageRatio,
 } from '../../shared/generation-options.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { StoragePort } from '../contracts/storage.ts';
@@ -1182,7 +1181,6 @@ export class WorkflowAppRunner {
           .map((candidate) => liveVideoModels.find((m) => m.modelId === candidate))
           .find((m): m is Model => Boolean(m)) ?? liveVideoModels[0];
       const resolvedVideoModelId = matchedVideoModel?.modelId ?? cfg.videoModel;
-      const nativeOpts = (matchedVideoModel?.nativeOptions ?? {}) as Record<string, unknown>;
       // Single turnaround sheet reference uses `first_frame`, which is universally accepted
       // across live AMR video models (Seedance 2.5/2.6/Flash and Magi 2).
       const turnaroundRef =
@@ -1197,70 +1195,33 @@ export class WorkflowAppRunner {
         ? generationOptions(matchedVideoModel, turnaroundRef.length > 0)
         : undefined;
       const ratioField = videoGenOpts?.fields.find((f) => f.key === 'ratio');
-      const resolutionField = videoGenOpts?.fields.find((f) => f.key === 'resolution');
       const durationField = videoGenOpts?.fields.find((f) => f.key === 'duration');
+      const defaultModelDuration =
+        typeof durationField?.default === 'number' && Number.isFinite(durationField.default) && durationField.default > 0
+          ? Math.round(durationField.default)
+          : 5;
 
-      const rawDurations = nativeOpts.durations;
-      const publishedDurations: number[] = Array.isArray(rawDurations)
-        ? rawDurations.filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0)
-        : rawDurations && typeof rawDurations === 'object' && Array.isArray((rawDurations as { values?: unknown[] }).values)
-          ? ((rawDurations as { values: unknown[] }).values).filter(
-              (v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0,
-            )
-          : (durationField?.choices ?? [])
-              .map((c) => Number(c.value))
-              .filter((v) => Number.isFinite(v) && v > 0);
-
-      const pickShotDuration = (requested: number): number => {
-        const target = Math.max(4, Math.min(12, Math.round(requested || 8)));
-        if (publishedDurations.length > 0) {
-          if (publishedDurations.includes(target)) return target;
-          let best = publishedDurations[0];
-          for (const d of publishedDurations) {
-            if (Math.abs(d - target) < Math.abs(best - target)) best = d;
-          }
-          return best;
-        }
-        return resolvedVideoModelId === 'magi-2' ? Math.max(4, Math.min(5, target)) : target;
-      };
-
-      // AMR/Link enforces that `first_frame` video requests follow the input image ratio
-      // (only `adaptive` or omitted `ratio` is accepted; fixed ratios like `9:16` fail 400).
+      // Reuse the exact minimal payload pattern from Studio `AssetComposer` & Cloud TV Studio
+      // (`buildCloudVideoBody`):
+      // - When a `first_frame` turnaround reference is attached, OMIT `ratio`, `resolution`, and
+      //   `duration` so AMR's server-side admission (`dispatchDuration` + `normalizeVideoResolutionForMeta`)
+      //   automatically picks the exact tier- and campaign-waiver-safe defaults (e.g. 5s, 1080p for
+      //   Magi-2, 720p for Seedance, 480p for HappyWan) and follows the input frame geometry.
+      // - Only send `ratio` on pure text-to-video calls with no frame reference.
       const hasFirstFrameRef = turnaroundRef.length > 0;
-      const needsAdaptiveRatio =
-        hasFirstFrameRef ||
-        (matchedVideoModel
-          ? usesInputImageRatio(matchedVideoModel, turnaroundRef, { ratio: cfg.aspectRatio })
-          : false);
-
-      const pickShotRatio = (): string | undefined => {
-        const choices = (ratioField?.choices ?? []).map((c) => String(c.value));
-        if (needsAdaptiveRatio) {
-          if (!matchedVideoModel) return 'adaptive';
-          return choices.includes('adaptive') ? 'adaptive' : undefined;
-        }
+      const pickTextToVideoRatio = (): string | undefined => {
+        if (hasFirstFrameRef) return undefined;
         if (!matchedVideoModel) return cfg.aspectRatio;
         if (!ratioField) return undefined;
+        const choices = (ratioField.choices ?? []).map((c) => String(c.value));
         if (choices.length === 0) return cfg.aspectRatio;
         if (choices.includes(cfg.aspectRatio)) return cfg.aspectRatio;
         if (typeof ratioField.default === 'string' && choices.includes(ratioField.default)) {
           return ratioField.default;
         }
-        return choices[0];
+        return undefined;
       };
-      const resolvedRatio = pickShotRatio();
-
-      const pickShotResolution = (): string | undefined => {
-        if (!resolutionField) {
-          return resolvedVideoModelId === 'magi-2' ? '1080p' : undefined;
-        }
-        const choices = (resolutionField.choices ?? []).map((c) => String(c.value));
-        if (typeof resolutionField.default === 'string' && (!choices.length || choices.includes(resolutionField.default))) {
-          return resolutionField.default;
-        }
-        return choices[0];
-      };
-      const resolvedResolution = pickShotResolution();
+      const resolvedRatio = pickTextToVideoRatio();
 
       const updatedShots: WorkflowAppShotState[] = [];
       let traces = state.traces;
@@ -1276,16 +1237,8 @@ export class WorkflowAppRunner {
         let result: ParsedMediaJobResult;
         let effectiveDurationSec = shot.durationSec;
         if (!shot.mediaJobId) {
-          const rawClampedDuration = pickShotDuration(shot.durationSec);
-          const clampedDuration =
-            durationField?.kind === 'number' && typeof durationField.min === 'number' && typeof durationField.max === 'number'
-              ? Math.max(durationField.min, Math.min(durationField.max, rawClampedDuration))
-              : rawClampedDuration;
-          effectiveDurationSec = clampedDuration;
-          const videoParams: Record<string, unknown> = {};
-          if (resolvedRatio) videoParams.ratio = resolvedRatio;
-          if (resolvedResolution) videoParams.resolution = resolvedResolution;
-          if (!matchedVideoModel || durationField) videoParams.duration = clampedDuration;
+          effectiveDurationSec = defaultModelDuration;
+          const videoParams: Record<string, unknown> = resolvedRatio ? { ratio: resolvedRatio } : {};
           result = parseMediaJobPayload(
             await this.mediaJobs.submitGeneration(actor, {
               modality: 'video',
@@ -1594,18 +1547,7 @@ export class WorkflowAppRunner {
               ]
             : [];
 
-        const chainVideoOpts =
-          modality === 'video' && matchedVideo ? generationOptions(matchedVideo, refList.length > 0) : undefined;
-        const chainResolutionField = chainVideoOpts?.fields.find((f) => f.key === 'resolution');
-        const chainResolution =
-          typeof chainResolutionField?.default === 'string'
-            ? chainResolutionField.default
-            : chainResolutionField?.choices?.[0]
-              ? String(chainResolutionField.choices[0].value)
-              : model === 'magi-2'
-                ? '1080p'
-                : undefined;
-        const needsAdaptiveRatio = modality === 'video' && refList.length > 0;
+        const hasChainFrameRef = modality === 'video' && refList.length > 0;
         const result = parseMediaJobPayload(
           existingJobId
             ? await this.mediaJobs.getJob(actor, existingJobId)
@@ -1619,22 +1561,9 @@ export class WorkflowAppRunner {
                 parameters:
                   modality === 'image'
                     ? (resolvedImage?.parameters ?? {})
-                    : {
-                        ...(needsAdaptiveRatio
-                          ? { ratio: 'adaptive' }
-                          : spec.aspectRatio
-                            ? { ratio: spec.aspectRatio }
-                            : {}),
-                        ...(chainResolution ? { resolution: chainResolution } : {}),
-                        ...(spec.durationSec
-                          ? {
-                              duration:
-                                model === 'magi-2'
-                                  ? Math.max(4, Math.min(5, Math.round(spec.durationSec)))
-                                  : spec.durationSec,
-                            }
-                          : {}),
-                      },
+                    : !hasChainFrameRef && spec.aspectRatio
+                      ? { ratio: spec.aspectRatio }
+                      : {},
                 ...(refList.length > 0 ? { references: refList } : {}),
               }),
         );

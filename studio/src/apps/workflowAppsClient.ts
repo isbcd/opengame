@@ -154,13 +154,27 @@ export async function rerollWorkflowAppShot(
   slug: string,
   runId: string,
   shotIndex: number,
-  adjustPrompt?: string,
+  options?:
+    | string
+    | {
+        readonly adjustPrompt?: string;
+        readonly videoModel?: string;
+        readonly retryAllFailed?: boolean;
+      },
 ): Promise<WorkflowAppRunRecord> {
+  const payload: Record<string, unknown> = {};
+  if (typeof options === 'string') {
+    if (options.trim()) payload.adjustPrompt = options.trim();
+  } else if (options) {
+    if (options.adjustPrompt?.trim()) payload.adjustPrompt = options.adjustPrompt.trim();
+    if (options.videoModel?.trim()) payload.videoModel = options.videoModel.trim();
+    if (options.retryAllFailed) payload.retryAllFailed = true;
+  }
   const data = await requestJson<{ run: WorkflowAppRunRecord }>(
     `/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runId)}/shots/${encodeURIComponent(String(shotIndex))}/reroll`,
     {
       method: 'POST',
-      body: JSON.stringify(adjustPrompt?.trim() ? { adjustPrompt: adjustPrompt.trim() } : {}),
+      body: JSON.stringify(payload),
     },
   );
   return data.run;

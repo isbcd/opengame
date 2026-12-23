@@ -15,6 +15,7 @@ import {
   type WorkflowAppRunRecord,
   type WorkflowAppRunState,
   type WorkflowAppRunStatus,
+  type WorkflowAppShotState,
 } from '../../shared/workflow-apps.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { Database } from '../db/client.ts';
@@ -98,6 +99,10 @@ export interface WorkflowAppsStore {
     runId: string,
     shotIndex: number,
     adjustPrompt?: string,
+    options?: {
+      readonly videoModel?: string;
+      readonly retryAllFailed?: boolean;
+    },
   ): Promise<WorkflowAppRunRecord | null>;
   cancelRun(owner: CloudDataOwner, appSlug: string, runId: string): Promise<WorkflowAppRunRecord | null>;
 }
@@ -229,52 +234,65 @@ function buildRerollShotState(
   shotIndex: number,
   adjustPrompt: string | undefined,
   nowIso: string,
+  retryAllFailed = false,
 ): WorkflowAppRunState {
   const shots = existing.state.shots ?? [];
   const target = shots.find((s) => s.index === shotIndex);
-  if (!target) {
+  if (!retryAllFailed && !target) {
     throw new CloudError('NOT_FOUND', `Shot #${shotIndex} not found on run ${existing.runId}`, { status: 404 });
   }
-  const nextVersion = (target.version || 1) + 1;
-  const existingShotVersions = target.versions ?? [];
-  const currentShotVersion = target.version || 1;
-  const archived =
-    (target.url || target.assetId) && !existingShotVersions.some((v) => v.version === currentShotVersion)
-      ? [
-          ...existingShotVersions,
-          {
-            version: currentShotVersion,
-            mediaJobId: target.mediaJobId,
-            assetId: target.assetId,
-            versionId: target.versionId,
-            url: target.url,
-            createdAt: nowIso,
-          },
-        ]
-      : [...existingShotVersions];
 
-  const nextVisualPrompt = adjustPrompt?.trim()
-    ? `${target.visualPrompt} Reroll refinement: ${adjustPrompt.trim()}.`
-    : target.visualPrompt;
+  const shouldResetShot = (shot: WorkflowAppShotState): boolean =>
+    retryAllFailed
+      ? shot.status === 'failed' || shot.status === 'pending' || shot.index === shotIndex
+      : shot.index === shotIndex;
 
-  const updatedShots = shots.map((shot) =>
-    shot.index === shotIndex
-      ? {
-          ...shot,
-          version: nextVersion,
-          visualPrompt: nextVisualPrompt,
-          mediaJobId: undefined,
-          assetId: undefined,
-          versionId: undefined,
-          url: undefined,
-          status: 'pending' as const,
-          error: undefined,
-          versions: archived,
-        }
-      : shot,
-  );
+  let resetCount = 0;
+  let lastVersion = 2;
+  const updatedShots = shots.map((shot) => {
+    if (!shouldResetShot(shot)) return shot;
+    resetCount += 1;
+    const nextVersion = (shot.version || 1) + 1;
+    lastVersion = nextVersion;
+    const existingShotVersions = shot.versions ?? [];
+    const currentShotVersion = shot.version || 1;
+    const archived =
+      (shot.url || shot.assetId) && !existingShotVersions.some((v) => v.version === currentShotVersion)
+        ? [
+            ...existingShotVersions,
+            {
+              version: currentShotVersion,
+              mediaJobId: shot.mediaJobId,
+              assetId: shot.assetId,
+              versionId: shot.versionId,
+              url: shot.url,
+              createdAt: nowIso,
+            },
+          ]
+        : [...existingShotVersions];
+    const nextVisualPrompt =
+      shot.index === shotIndex && adjustPrompt?.trim()
+        ? `${shot.visualPrompt} Reroll refinement: ${adjustPrompt.trim()}.`
+        : shot.visualPrompt;
+    return {
+      ...shot,
+      version: nextVersion,
+      visualPrompt: nextVisualPrompt,
+      mediaJobId: undefined,
+      assetId: undefined,
+      versionId: undefined,
+      url: undefined,
+      status: 'pending' as const,
+      error: undefined,
+      versions: archived,
+    };
+  });
 
-  // Clear previously stitched final/clean outputs so runner automatically re-stitches once this single shot finishes.
+  if (resetCount === 0) {
+    throw new CloudError('NOT_FOUND', `Shot #${shotIndex} not found on run ${existing.runId}`, { status: 404 });
+  }
+
+  // Clear previously stitched final/clean outputs so runner automatically re-stitches once shots finish.
   const nextOutputs = { ...existing.state.outputs };
   delete nextOutputs.final;
   delete nextOutputs.rough_cut;
@@ -291,7 +309,10 @@ function buildRerollShotState(
           status: 'running',
           finishedAt: undefined,
           error: undefined,
-          summary: `Rerolling clip ${String(shotIndex).padStart(2, '0')} (v${nextVersion})`,
+          summary:
+            retryAllFailed && resetCount > 1
+              ? `Retrying ${resetCount} clips`
+              : `Rerolling clip ${String(shotIndex).padStart(2, '0')} (v${lastVersion})`,
         };
       }
       if (step.id === 'stitch') {
@@ -592,20 +613,29 @@ export function createPgWorkflowAppsStore(db: Database): WorkflowAppsStore {
       return row ? toRunRecord(row) : null;
     },
 
-    async rerollShot(owner, appSlug, runId, shotIndex, adjustPrompt) {
+    async rerollShot(owner, appSlug, runId, shotIndex, adjustPrompt, options) {
       const existing = await this.getRun(owner, appSlug, runId);
       if (!existing) return null;
       if (existing.status === 'cancelled') {
         throw new CloudError('VERSION_CONFLICT', `Cannot reroll shot on cancelled run ${runId}`, { status: 409 });
       }
       const nowIso = new Date().toISOString();
-      const nextState = buildRerollShotState(existing, shotIndex, adjustPrompt, nowIso);
+      const nextVideoModel = options?.videoModel?.trim() || undefined;
+      const nextInput = nextVideoModel ? { ...existing.input, videoModel: nextVideoModel } : existing.input;
+      const nextState = buildRerollShotState(
+        existing,
+        shotIndex,
+        adjustPrompt,
+        nowIso,
+        Boolean(options?.retryAllFailed),
+      );
       const [row] = await db
         .update(workflowAppRuns)
         .set(
           asUpdate(workflowAppRuns, {
             status: 'running',
             currentStep: 'shots',
+            input: nextInput,
             state: nextState,
             errorMessage: null,
             leaseOwner: null,
@@ -897,7 +927,7 @@ export function createMemoryWorkflowAppsStore(): WorkflowAppsStore {
       return entry.run;
     },
 
-    async rerollShot(owner, appSlug, runId, shotIndex, adjustPrompt) {
+    async rerollShot(owner, appSlug, runId, shotIndex, adjustPrompt, options) {
       const entry = runRows.get(keyOf(owner.workspaceId, runId));
       if (!entry || entry.run.appSlug !== appSlug) return null;
       if (entry.run.status === 'cancelled') {
@@ -905,11 +935,20 @@ export function createMemoryWorkflowAppsStore(): WorkflowAppsStore {
       }
       const nowMs = Date.now();
       const nowIso = new Date(nowMs).toISOString();
+      const nextVideoModel = options?.videoModel?.trim() || undefined;
+      const nextInput = nextVideoModel ? { ...entry.run.input, videoModel: nextVideoModel } : entry.run.input;
       entry.run = {
         ...entry.run,
         status: 'running',
         currentStep: 'shots',
-        state: buildRerollShotState(entry.run, shotIndex, adjustPrompt, nowIso),
+        input: nextInput,
+        state: buildRerollShotState(
+          entry.run,
+          shotIndex,
+          adjustPrompt,
+          nowIso,
+          Boolean(options?.retryAllFailed),
+        ),
         errorMessage: null,
         updatedAtMs: nowMs,
         updatedAt: nowIso,

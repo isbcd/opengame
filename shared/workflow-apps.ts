@@ -500,10 +500,10 @@ export const DEFAULT_DRAMA_AD_CONFIG: WorkflowAppDramaAdConfig = {
   imageModel: 'seedream-5.0-flash',
   videoModel: 'doubao-seedance-2-6-261215',
   shotCount: 6,
-  shotDurationSec: 8,
+  shotDurationSec: 5,
   aspectRatio: '9:16',
   systemPrompt:
-    'You are a commercial short-drama storyboard director. Break the user dialogue script into strict JSON with zero alteration to original dialogue lines or price terms: extract recurring character appearance and wardrobe, unified visual style, and 6 coherent 9:16 vertical shots (8-10s each with 2s hook, expressive close-ups, product macro, dialogue, and detailed video generation prompts).',
+    'You are a commercial short-drama storyboard director. Break the user dialogue script into strict JSON with zero alteration to original dialogue lines or price terms: extract recurring character appearance and wardrobe, unified visual style, and 6 coherent 9:16 vertical shots (5s each with 2s hook, expressive close-ups, product macro, dialogue, and detailed video generation prompts).',
   turnaroundPromptPrefix:
     '3:2 character and product turnaround reference sheet, front/side/back views plus hero product packaging detail on clean neutral studio background, consistent facial identity and wardrobe, photorealistic commercial ad lighting, ultra detailed',
   shotPromptPrefix:
