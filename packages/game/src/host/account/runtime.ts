@@ -1,3 +1,4 @@
+import { workspaceRetryKey } from '../../../../../shared/chat-submission.ts';
 import { useState, useSyncExternalStore } from 'react';
 import { gameAccount, reportAuthFailure } from './index.ts';
 import { getGameHost } from '../binding.ts';
@@ -62,7 +63,7 @@ export function useGameDraftGuard(_hasUnsavedInput: boolean): void {}
 
 function subscribeDraft(listener: () => void) {
   return getGameHost().storage.subscribe('session', ({ key }) => {
-    if (key === draftKey) listener();
+    if (key === draftKey || key === workspaceRetryKey || key === null) listener();
   });
 }
 

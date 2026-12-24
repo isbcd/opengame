@@ -1,7 +1,7 @@
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { captureChatSubmission } from '../motion/chatOwner';
-import { workspaceRetryKey, type ChatOwner, type ChatSubmission } from '../../../shared/chat-submission';
+import { parseWorkspaceRetry, workspaceRetryKey, type ChatOwner, type ChatSubmission } from '../../../shared/chat-submission';
 import type { Translate } from '../i18n/I18n';
 
 // Restore text only, never a command, an attachment or an automatic retry.
@@ -11,11 +11,10 @@ export function takeWorkspaceRetry() {
     if (!raw) return;
     const owner = captureChatSubmission()?.binding.owner;
     if (!owner) return;
-    const saved = JSON.parse(raw);
-    if (!matchesAuthReturnPath(saved.route)) return;
+    const saved = parseWorkspaceRetry(raw);
+    if (saved && saved.user === owner.user && (saved.workspace !== owner.workspace || !matchesAuthReturnPath(saved.route))) return;
     writeStorage('session', workspaceRetryKey, null);
-    if (saved.user === owner.user && saved.workspace === owner.workspace && Date.now() < saved.expires &&
-      typeof saved.text === 'string') return saved.text as string;
+    if (saved?.user === owner.user) return saved.text;
   } catch {
     // fail-open: Storage is optional. Never replay a malformed draft.
   }
@@ -26,7 +25,7 @@ export function chatConflict(error: unknown, t: Translate, submission?: ChatSubm
   if (conflict?.status !== 409 || !conflict.current) return;
   const { user, workspace, label } = conflict.current;
   if (conflict.code === 'DRAFT_WORKSPACE_MISMATCH') {
-    if (text && user === submission?.binding.owner?.user) {
+    if (text && user === submission?.binding.owner?.user && user === captureChatSubmission()?.binding.owner?.user) {
       try {
         writeStorage('session', workspaceRetryKey, JSON.stringify({
           user, workspace, text, route: currentReturnToPath(), expires: Date.now() + 15 * 60_000,

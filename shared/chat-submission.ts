@@ -58,3 +58,16 @@ export async function chatHeaders(submission?: ChatSubmission): Promise<Record<s
     ...(binding.owner.workspace && { 'x-studio-draft-workspace-id': binding.owner.workspace }),
   };
 }
+
+export function parseWorkspaceRetry(raw: string | null) {
+  if (!raw) return;
+  try {
+    const saved = JSON.parse(raw);
+    if (typeof saved?.user === 'string' && typeof saved.workspace === 'string' &&
+      typeof saved.route === 'string' && typeof saved.text === 'string' && Date.now() < saved.expires) {
+      return saved as Required<ChatOwner> & { route: string; text: string; expires: number };
+    }
+  } catch {
+    // fail-open: Invalid session data is discarded without blocking a new chat.
+  }
+}
