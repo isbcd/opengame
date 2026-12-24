@@ -277,13 +277,14 @@ function useStudioLandingHomeHandoff({
       const epoch = latestRef.current.cloudAccountEpoch;
       const current = owner && refresh ? await readHostedAccountIdentity() : owner;
       if (!stillHere()) return 'left';
-      if (current === 'signed-out' || current === 'incomplete' || (owner && !current?.workspaceId) || epoch !== latestRef.current.cloudAccountEpoch) return 'wait';
-      if (guestRead.current?.id === handoffId && !guestRead.current.matches(current)) {
+      if (guestRead.current?.id === handoffId && current !== null &&
+          (typeof current === 'string' || !guestRead.current.matches(current))) {
         event.report('read_failed');
         latestRef.current.onNotice?.(accountUnverified);
         completed.current = handoffId;
         return 'stop';
       }
+      if (current === 'signed-out' || current === 'incomplete' || (owner && !current?.workspaceId) || epoch !== latestRef.current.cloudAccountEpoch) return 'wait';
       if (!sameHostedAccountIdentity(owner, current) || (owner && pageOwnerChanged(owner))) {
         stopForOwner(handoffId, urlHref);
         return 'stop';

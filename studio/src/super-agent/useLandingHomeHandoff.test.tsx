@@ -628,12 +628,14 @@ describe('useLandingHomeHandoff', () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it.each(['partial same', 'partial switch', 'failed same', 'failed switch', 'failed workspace', 'failed logout', 'failed reload', 'failed unknown', 'failed return', 'failed exhaust', 'unavailable same', 'incomplete same', 'incomplete switch', 'upload failure', 'cold login'])(
+  it.each(['partial same', 'partial switch', 'failed same', 'failed switch', 'failed workspace', 'failed logout', 'failed delayed logout', 'failed reload', 'failed unknown', 'failed return', 'failed exhaust', 'unavailable same', 'incomplete same', 'incomplete switch', 'upload failure', 'cold login'])(
     'requires a continuous guest login before prefilling on %s', async scenario => {
       const id = 'h-model-1';
       safeSessionStorage()?.setItem(LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({ id, createdAt: Date.now() }));
+      const delayed = scenario === 'failed delayed logout';
+      const agents = delayed ? [{ id: 'pilot', models: [{ id: 'wanted', label: 'Wanted' }] }] as LocalAgent[] : [];
       const record = { id, createdAt: Date.now(), ownerKind: 'guest', ownerAccountId: null, rolloutAutoSend: true,
-        prompt: 'original', files: [new File(['a'], 'a.txt')], media: {} };
+        prompt: 'original', model: delayed ? 'wanted' : undefined, files: delayed ? [] : [new File(['a'], 'a.txt')], media: {} };
       mocks.readLandingHomeHandoff.mockResolvedValue(record);
       mocks.claimLandingHomeHandoff.mockImplementation(async (_id, _tab, _owner, bindOnly) =>
         bindOnly ? { status: 'bound' } : { status: 'claimed', record, canAutoSend: true });
@@ -642,6 +644,8 @@ describe('useLandingHomeHandoff', () => {
       setPrivateSwrIdentity(scenario === 'failed unknown' ? null : page);
       const account = { state: 'signed-in', userId: page.userId, appUserId: 'first', activeWorkspace: { id: 'original' } };
       if (scenario.startsWith('failed')) mocks.readHostedAccountSummary.mockRejectedValueOnce(new Error('offline'));
+      if (delayed) mocks.readHostedAccountSummary.mockResolvedValueOnce(account).mockResolvedValueOnce(account)
+        .mockResolvedValueOnce({ state: 'signed-out' });
       if (scenario === 'unavailable same') mocks.readHostedAccountSummary.mockResolvedValueOnce({ state: 'unavailable' });
       if (scenario.startsWith('incomplete')) mocks.readHostedAccountSummary.mockResolvedValueOnce({ state: 'signed-in', activeWorkspace: null });
       if (scenario.startsWith('partial')) mocks.readHostedAccountSummary.mockResolvedValueOnce({ ...account, activeWorkspace: null });
@@ -653,7 +657,7 @@ describe('useLandingHomeHandoff', () => {
       else mocks.uploadSuperAgentFile.mockResolvedValue({ id: 'file', kind: 'file', title: 'a.txt' });
       function Harness({ epoch }: { epoch: number }) {
         const [selection, setSelection] = useState<AgentSelection>({ engine: 'pilot', model: 'default', reasoning: 'default' });
-        useLandingHomeHandoff({ active: true, onNotice: notice, agents: [], agentsLoaded: true, chatId: null, cloudGuest: false,
+        useLandingHomeHandoff({ active: true, onNotice: notice, agents, agentsLoaded: true, chatId: null, cloudGuest: false,
           cloudAccountEpoch: epoch, selection, setSelection, markModelPicked: vi.fn(), routedChatIdRef: useRef(null),
           onChatIdChange: vi.fn(), applyPendingHandoff: vi.fn() });
         return null;
@@ -684,6 +688,7 @@ describe('useLandingHomeHandoff', () => {
         setPrivateSwrIdentity(page);
       }
       await render(2);
+      if (delayed) await render(3);
       if (scenario.startsWith('failed') && scenario !== 'failed same') {
         expect(mocks.uploadSuperAgentFile).not.toHaveBeenCalled();
         expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
