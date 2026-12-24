@@ -3335,12 +3335,17 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--motion-space-18);
   border: 0;
   border-radius: var(--motion-radius-xl);
   background: var(--motion-panel);
   box-shadow: var(--motion-shadow-lg);
   animation: omHtmlAsideEnter var(--motion-duration-slow) cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.om-html-detail-aside > * {
+  flex-shrink: 0;
 }
 
 .om-html-detail-aside-head {
@@ -6432,11 +6437,11 @@
 
 /* Default-collapsed SEO overview & FAQ accordion (crawlable in DOM) */
 .om-html-detail-seo-fold {
+  flex-shrink: 0;
   margin-top: var(--motion-space-8);
   border-radius: var(--motion-radius-md);
   border: 1px solid color-mix(in srgb, var(--motion-text) 10%, transparent);
   background: color-mix(in srgb, var(--motion-text) 3%, transparent);
-  overflow: hidden;
 }
 
 .om-html-detail-seo-fold-summary {
@@ -6503,6 +6508,7 @@
 
 /* Related HTML works cards */
 .om-html-detail-related {
+  flex-shrink: 0;
   display: grid;
   gap: var(--motion-space-8);
   padding-top: var(--motion-space-8);
