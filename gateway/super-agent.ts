@@ -6508,6 +6508,7 @@ export class SuperAgentConversations {
         isCoding: chat.intent === 'coding' || effectiveInput.mode === 'coding',
         resolvedIntent: chat.intent,
         mode: effectiveInput.mode,
+        hiddenInstructions: effectiveHiddenInstructions,
         promptText: effectiveInput.text,
       });
       const turnClarification = resolveTurnContextClarification(resolvedTrack);
