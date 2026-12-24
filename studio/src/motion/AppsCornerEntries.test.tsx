@@ -82,14 +82,14 @@ describe('StageTopRightBar single commercial entry', () => {
     mockAccount = null;
   });
 
-  it('keeps only the Enterprise API link and a single Upgrade pill with localized 4 折 in zh-CN', () => {
+  it('keeps only the Enterprise Token link and a single Upgrade pill with localized 4 折 in zh-CN', () => {
     const bar = renderTopRightBar(
       { state: 'signed-in', plan: 'pro', balance: '100.00', consoleUrl: 'https://open-design.ai/cloud' },
       'zh-CN',
     );
     const apiLink = bar.querySelector('[data-testid="topbar-router-link"]');
-    expect(apiLink?.textContent).toBe('企业API');
-    expect(apiLink?.getAttribute('aria-label')).toBe('企业API');
+    expect(apiLink?.textContent).toBe('企业Token');
+    expect(apiLink?.getAttribute('aria-label')).toBe('企业Token');
     expect(apiLink?.querySelector('svg')).not.toBeNull();
     expect(bar.querySelector('[data-testid="topbar-yearend-gift"]')).toBeNull();
     expect(bar.querySelector('[data-testid="topbar-balance-upgrade"]')).toBeNull();
