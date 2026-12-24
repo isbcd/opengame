@@ -150,7 +150,7 @@ export function ApplicationAccountMenu({
         if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_subscription' });
         openSettings('subscription');
       }}><span className="om-menu-label"><RemixIcon name="user-3-line" size={16} /><span className={balanceStyles.identity}><strong>{userName}</strong>{planText && <span className={balanceStyles.plan}>{planText}</span>}</span><RemixIcon className="om-menu-external" name="arrow-right-s-line" size={14} /></span></MenuItem>
-      {!cloudWeb && chrome?.openProfile && (
+      {chrome?.openProfile && (
         <MenuItem onClick={() => { chrome.openProfile?.('links'); }}>
           <span className="om-menu-label"><RemixIcon name="link" size={16} />{t('My Profile & Links')}</span>
         </MenuItem>

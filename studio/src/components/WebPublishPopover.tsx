@@ -804,7 +804,7 @@ export function WebPublishPopover({
                   <RemixIcon name="share-forward-line" size={15} />
                   <span>{t('Share on X')}</span>
                 </a>
-                {!cloudWeb && <Button
+                <Button
                   variant="ghost"
                   type="button"
                   className="om-button om-web-publish-full"
@@ -817,6 +817,7 @@ export function WebPublishPopover({
                         targetId,
                         filePath: filePath || pub.entryPath,
                         slug: pub.slug,
+                        shareUrl: pub.url ?? undefined,
                         title: title || status?.title || pub.name,
                       });
                       setCommunitySubmitted(true);
@@ -830,7 +831,7 @@ export function WebPublishPopover({
                 >
                   <RemixIcon name={communitySubmitted ? 'check-line' : 'apps-2-line'} size={15} />
                   <span>{t(communitySubmitted ? 'Submitted · Pending review' : 'Submit to HTML Community')}</span>
-                </Button>}
+                </Button>
                 {status?.freshness === 'outdated' && (
                   <Button
                     variant="ghost"

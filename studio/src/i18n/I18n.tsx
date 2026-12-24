@@ -15,6 +15,7 @@ import {
   type MessageValues,
 } from './messages';
 import { pageMetadata } from '../../../packages/design-system/metadata.js';
+import { parseLocalizedHtmlCommunityPath } from '../../../shared/localized-html-community';
 export {
   languages,
   isLocale,
@@ -154,7 +155,7 @@ export function I18nProvider({ children, initialLocale, initialRouteLocale }: {
     syncDesktopLocale(locale);
     const isHtmlCommunityRoute =
       typeof window !== 'undefined'
-      && (window.location.pathname === '/html' || window.location.pathname.startsWith('/html/'));
+      && parseLocalizedHtmlCommunityPath(window.location.pathname) !== null;
     if (!isHtmlCommunityRoute) {
       const metadata = pageMetadata(locale, cloudDiskless);
       document.title = metadata.title;

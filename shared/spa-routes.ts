@@ -1,6 +1,7 @@
 import { findTechniqueStudio } from './studio-catalog.ts';
 import type { CapabilityDefinition } from './capability-registry.ts';
 import { legacyLocalizedModelHubSlug, parseLocalizedModelHubPath } from './localized-model-hub.ts';
+import { parseLocalizedHtmlCommunityPath } from './localized-html-community.ts';
 import { copyPresentationParams, isWorkspaceSettingsPage } from './workspace-url.ts';
 
 /**
@@ -202,6 +203,7 @@ export function isSpaRoutePath(pathname: string): boolean {
   if (isReservedBackendPath(normalized)) return false;
   if (NON_SPA_FILE_EXTENSION.test(normalized)) return false;
   if (parseLocalizedModelHubPath(pathname)) return true;
+  if (parseLocalizedHtmlCommunityPath(pathname)) return true;
   return SPA_ROUTE_PREFIXES.some(prefix => prefix !== '/' && matchesPrefix(normalized, prefix));
 }
 
@@ -218,6 +220,7 @@ export function isStandaloneSpaPath(
   const normalized = normalizePathname(pathname);
   if (normalized === '/') return isWorkspaceSettingsPage(search, hash, capabilities);
   if (parseLocalizedModelHubPath(pathname)) return true;
+  if (parseLocalizedHtmlCommunityPath(pathname)) return true;
   if (matchesPrefix(normalized, '/editor')) return false;
   const bookmark = gameBookmark(pathname);
   if (bookmark) return !bookmark.path.startsWith('/editor/');
@@ -298,6 +301,12 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
   if (localizedHub) {
     query.set('page', 'model-hub');
     query.set('hub', localizedHub);
+    return `?${query.toString()}`;
+  }
+  const localizedHtml = parseLocalizedHtmlCommunityPath(pathname);
+  if (localizedHtml) {
+    query.set('page', 'html');
+    if (localizedHtml.slug && !query.has('item')) query.set('item', localizedHtml.slug);
     return `?${query.toString()}`;
   }
   const parts = normalized.slice(1).split('/').map(decodeSegment);

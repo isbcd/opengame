@@ -1,5 +1,6 @@
 import { isDesignScenario } from '../../shared/design-project.ts';
 import { parseLocalizedModelHubPath } from '../../shared/localized-model-hub.ts';
+import { parseLocalizedHtmlCommunityPath } from '../../shared/localized-html-community.ts';
 import { scenarioDefinitions } from '../../shared/scenarios.ts';
 import { isNotFoundSpaPath, spaPathnameToSearch } from '../../shared/spa-routes.ts';
 import { findLandingScene, findMediaStudio, findTechniqueStudio } from '../../shared/studio-catalog.ts';
@@ -254,7 +255,9 @@ export function renderRoutePreloadHints(
   // Parallelize initial locale chunk downloads with entry JS so main.tsx does not
   // stall React mount on a serial locale round-trip for non-English users.
   // Match studio/src/main.tsx: localized model-hub URLs force the path locale over Accept-Language.
-  const pathLocale = options?.pathname ? parseLocalizedModelHubPath(options.pathname)?.locale : undefined;
+  const htmlPathRoute = options?.pathname ? parseLocalizedHtmlCommunityPath(options.pathname) : null;
+  const pathLocale = (options?.pathname ? parseLocalizedModelHubPath(options.pathname)?.locale : undefined)
+    ?? (htmlPathRoute?.explicitLocalePrefix ? htmlPathRoute.locale : undefined);
   const locale = pathLocale !== undefined
     ? (pathLocale === 'en' ? null : pathLocale)
     : resolvePreloadLocale(options?.acceptLanguage);

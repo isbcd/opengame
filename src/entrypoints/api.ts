@@ -258,6 +258,16 @@ import { extractGamePreviewToken } from '../auth/game-preview-token.ts';
 import { type PilotTurnClaims } from '../auth/pilot-turn-token.ts';
 import { GameCommunityService } from '../services/game-community.ts';
 import { createFeedbackStore, createUserFeedbackRoutes } from '../routes/user-feedback.ts';
+import { createHtmlCommunityRoutes } from '../routes/html-community.ts';
+import { HtmlCommunityCloudService } from '../services/html-community-cloud.ts';
+import { createPgHtmlCommunityStore } from '../services/html-community-store.ts';
+import {
+  extractHtmlCommunityItemParam,
+  injectHtmlCommunitySeo,
+  isHtmlCommunitySeoPath,
+  renderHtmlCommunityRobotsTxt,
+  renderHtmlCommunitySitemapXml,
+} from '../../gateway/html-community-seo.ts';
 import { modelPreviewExcludedOrigins, modelPreviewTickets, type ReadModelFile } from '../routes/games/model-preview.ts';
 import { createGamesRouter } from '../routes/games/index.ts';
 import {
@@ -4598,6 +4608,35 @@ export function createApiApp(deps: CreateApiAppDeps): {
     save: createFeedbackStore(db),
   }));
 
+  const htmlCommunityService = new HtmlCommunityCloudService({
+    store: createPgHtmlCommunityStore(db),
+    adminToken: process.env.OPENDESIGN_HTML_COMMUNITY_ADMIN_TOKEN,
+  });
+  app.route('/motion-api/html-community', createHtmlCommunityRoutes({
+    service: htmlCommunityService,
+    authenticate: authMiddleware,
+    authStore,
+    limiter: requestRateLimiter,
+    trustProxyHops: config.TRUST_PROXY_HOPS,
+    playOrigin: previewOriginUrl?.origin ?? config.APP_PUBLIC_ORIGIN,
+    frameAncestors: `'self' ${config.APP_PUBLIC_ORIGIN}`,
+    isolatedPreview: Boolean(previewHostIsolationEnabled),
+  }));
+
+  app.get('/robots.txt', (c) => {
+    return c.text(renderHtmlCommunityRobotsTxt(config.APP_PUBLIC_ORIGIN), 200, {
+      'Cache-Control': 'public, max-age=3600',
+    });
+  });
+
+  app.get('/sitemap.xml', async (c) => {
+    const items = await htmlCommunityService.listPublicSeoItems().catch(() => []);
+    return c.body(renderHtmlCommunitySitemapXml(config.APP_PUBLIC_ORIGIN, items), 200, {
+      'Content-Type': 'application/xml; charset=utf-8',
+      'Cache-Control': 'public, max-age=600',
+    });
+  });
+
   // POST /motion-api/feedback — Authoritative server persistence + `feedback_submitted` emission.
   // Stores optional free-text `note` strictly in first-party PG (`work_feedback`) and NEVER emits it to analytics.
   app.post('/motion-api/feedback', authWithWelcome, bodyLimit({ maxSize: 32 * 1024 }), async (c) => {
@@ -5885,9 +5924,16 @@ export function createApiApp(deps: CreateApiAppDeps): {
     // while returning an authentic HTTP 404 status code.
     try {
       const rawHtml = await readFile(path.join(studioBuildDir, 'index.html'), 'utf8');
-      const localizedHtml = localizeStudioDocument(
+      let localizedHtml = localizeStudioDocument(
         rawHtml, pathname, config.APP_PUBLIC_ORIGIN, c.req.header('accept-language'),
       );
+      if (isHtmlCommunitySeoPath(pathname)) {
+        const itemParam = extractHtmlCommunityItemParam(pathname);
+        const seoItem = itemParam
+          ? await htmlCommunityService.findSeoItem(itemParam).catch(() => null)
+          : null;
+        localizedHtml = injectHtmlCommunitySeo(localizedHtml, pathname, config.APP_PUBLIC_ORIGIN, seoItem);
+      }
       const renderedHtml = injectTrackingRuntimeConfigIntoHtml(
         injectRuntimeConfigIntoHtml(localizedHtml, browserObservabilityConfig),
         cloudTracking.browserConfig(),

@@ -138,6 +138,7 @@ export const htmlCommunityClient = {
     targetId?: string;
     filePath?: string;
     slug?: string;
+    shareUrl?: string;
     title?: string;
     description?: string;
     category?: HtmlCommunityCategory;

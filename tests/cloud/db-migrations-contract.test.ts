@@ -41,6 +41,11 @@ const CORE_CLOUD_TABLES = [
   'game_interaction_stats',
   'user_feedback',
   'studio_products',
+  'html_community_submissions',
+  'html_community_stats',
+  'html_community_comments',
+  'html_community_profiles',
+  'html_community_moderation_log',
 ];
 
 function stripSqlComments(sqlText: string): string {

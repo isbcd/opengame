@@ -1,11 +1,15 @@
-import { HTML_COMMUNITY_CATEGORY_META, type HtmlCommunityItem } from '../shared/html-community.ts';
+import type { HtmlCommunityItem } from '../shared/html-community.ts';
+import {
+  getHtmlCommunityLocaleCopy,
+  HTML_COMMUNITY_LOCALES,
+  localizedHtmlCommunityPath,
+  localizedHtmlCommunitySeoLinks,
+  parseLocalizedHtmlCommunityPath,
+  type HtmlCommunityLocale,
+} from '../shared/localized-html-community.ts';
 
 const DEFAULT_OG_IMAGE =
   'https://releases.open-design.ai/open-motion/media/sha256/730e1d6235820d39ba8adde42810d1165377992136a3b20290ad5d504abb527b.jpg';
-
-const HUB_TITLE = 'OpenDesign HTML Community — Free HTML Hosting, Live Preview & Interactive Creations';
-const HUB_DESCRIPTION =
-  'Explore open-source HTML creations, interactive games, web prototypes, slide decks, and dashboards. Upload any HTML file, folder, or ZIP for free one-click cloud hosting, live preview, team review comments, and AI remixing.';
 
 function escapeHtml(raw: string): string {
   return raw
@@ -32,29 +36,25 @@ function resolveAbsoluteUrl(raw: string | null | undefined, origin: string): str
   return DEFAULT_OG_IMAGE;
 }
 
-function categoryLabel(category: HtmlCommunityItem['category']): string {
-  return HTML_COMMUNITY_CATEGORY_META.find(c => c.id === category)?.label ?? 'HTML Creation';
-}
-
 function serializeJsonLd(data: Record<string, unknown>): string {
   // Escape </script> sequences so user-controlled fields cannot break out of JSON-LD script tags.
   return JSON.stringify(data).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
 }
 
+function localizedItemText(item: HtmlCommunityItem, locale: HtmlCommunityLocale): { title: string; description: string } {
+  const translated = item.i18n?.[locale];
+  return {
+    title: translated?.title?.trim() || item.title,
+    description: translated?.description?.trim() || item.description,
+  };
+}
+
 export function isHtmlCommunitySeoPath(pathname: string): boolean {
-  const normalized = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
-  return normalized === '/html' || normalized.startsWith('/html/');
+  return parseLocalizedHtmlCommunityPath(pathname) !== null;
 }
 
 export function extractHtmlCommunityItemParam(pathname: string): string | null {
-  const normalized = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
-  const match = /^\/html\/([^/]+)$/.exec(normalized);
-  if (!match) return null;
-  try {
-    return decodeURIComponent(match[1]);
-  } catch {
-    return match[1];
-  }
+  return parseLocalizedHtmlCommunityPath(pathname)?.slug ?? null;
 }
 
 export function injectHtmlCommunitySeo(
@@ -64,20 +64,29 @@ export function injectHtmlCommunitySeo(
   item?: HtmlCommunityItem | null,
 ): string {
   const cleanOrigin = origin.replace(/\/+$/, '');
-  const normalizedPath = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+  const parsed = parseLocalizedHtmlCommunityPath(pathname) ?? {
+    locale: 'en' as HtmlCommunityLocale,
+    slug: null,
+    explicitLocalePrefix: false,
+  };
+  const locale = parsed.locale;
+  const copy = getHtmlCommunityLocaleCopy(locale);
 
   const isDetail = Boolean(item);
+  const localizedItem = item ? localizedItemText(item, locale) : null;
+  const itemCategoryLabel = item ? copy.categoryLabel(item.category) : '';
   const title = isDetail
-    ? `${item!.title} — OpenDesign HTML Community`
-    : HUB_TITLE;
+    ? `${localizedItem!.title} — ${copy.brandSuffix}`
+    : copy.hubTitle;
   const description = isDetail
-    ? (item!.description?.trim()
-      || `Interactive ${categoryLabel(item!.category)} created by ${item!.authorName}. Preview live, leave review pins, or remix with OpenDesign.`)
-    : HUB_DESCRIPTION;
-  const canonicalPath = isDetail
-    ? `/html/${encodeURIComponent(item!.id)}`
-    : (normalizedPath === '/html' ? '/html' : normalizedPath);
-  const canonicalUrl = `${cleanOrigin}${canonicalPath}`;
+    ? (localizedItem!.description?.trim() || copy.defaultDetailDescription(itemCategoryLabel, item!.authorName))
+    : copy.hubDescription;
+
+  const canonicalSlug = isDetail ? item!.id : null;
+  const seoLinks = localizedHtmlCommunitySeoLinks(pathname, cleanOrigin, canonicalSlug);
+  const canonicalUrl =
+    seoLinks.find((link) => link.rel === 'canonical')?.href
+    ?? `${cleanOrigin}${localizedHtmlCommunityPath(locale, canonicalSlug)}`;
   const ogImage = resolveAbsoluteUrl(item?.coverUrl, cleanOrigin);
   const ogType = isDetail ? 'article' : 'website';
 
@@ -85,10 +94,11 @@ export function injectHtmlCommunitySeo(
     ? {
         '@context': 'https://schema.org',
         '@type': 'WebApplication',
-        name: item!.title,
+        inLanguage: locale,
+        name: localizedItem!.title,
         description,
         url: canonicalUrl,
-        applicationCategory: categoryLabel(item!.category),
+        applicationCategory: itemCategoryLabel,
         operatingSystem: 'Web Browser',
         image: ogImage,
         author: {
@@ -109,8 +119,9 @@ export function injectHtmlCommunitySeo(
     : {
         '@context': 'https://schema.org',
         '@type': 'CollectionPage',
-        name: HUB_TITLE,
-        description: HUB_DESCRIPTION,
+        inLanguage: locale,
+        name: copy.hubTitle,
+        description: copy.hubDescription,
         url: canonicalUrl,
         isPartOf: {
           '@type': 'WebSite',
@@ -119,6 +130,12 @@ export function injectHtmlCommunitySeo(
         },
       };
 
+  const linkTags = seoLinks.map(({ rel, href, hreflang }) =>
+    hreflang
+      ? `<link rel="${rel}" hreflang="${escapeHtml(hreflang)}" href="${escapeHtml(href)}" />`
+      : `<link rel="${rel}" href="${escapeHtml(href)}" />`,
+  );
+
   const metadataBlock = [
     '<!-- openmotion:metadata -->',
     `<title>${escapeHtml(title)}</title>`,
@@ -126,13 +143,14 @@ export function injectHtmlCommunitySeo(
     '<meta name="application-name" content="OpenDesign" />',
     '<meta name="apple-mobile-web-app-title" content="OpenDesign" />',
     '<meta name="robots" content="index, follow" />',
-    `<link rel="canonical" href="${escapeHtml(canonicalUrl)}" />`,
+    ...linkTags,
     '<meta name="color-scheme" content="light dark" />',
     '<meta name="twitter:card" content="summary_large_image" />',
     `<meta name="twitter:title" content="${escapeHtml(title)}" />`,
     `<meta name="twitter:description" content="${escapeHtml(description)}" />`,
     `<meta name="twitter:image" content="${escapeHtml(ogImage)}" />`,
     `<meta property="og:type" content="${ogType}" />`,
+    `<meta property="og:locale" content="${escapeHtml(locale.replace('-', '_'))}" />`,
     '<meta property="og:site_name" content="OpenDesign" />',
     `<meta property="og:title" content="${escapeHtml(title)}" />`,
     `<meta property="og:description" content="${escapeHtml(description)}" />`,
@@ -151,25 +169,24 @@ export function injectHtmlCommunitySeo(
     metadataBlock,
   );
 
-  // Switch html lang to en for international SEO pages when metadata was replaced.
-  next = next.replace(/<html\s+lang="[^"]*"/i, '<html lang="en"');
+  next = next.replace(/<html\s+lang="[^"]*"/i, `<html lang="${escapeHtml(locale)}"`);
 
   // Inject crawlable semantic summary inside #root (replaced automatically when React mounts).
   const ssrSummary = isDetail
     ? [
         '<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;">',
-        `<h1>${escapeHtml(item!.title)}</h1>`,
+        `<h1>${escapeHtml(localizedItem!.title)}</h1>`,
         `<p>${escapeHtml(description)}</p>`,
-        `<p>By ${escapeHtml(item!.authorName)} · Category: ${escapeHtml(categoryLabel(item!.category))}${item!.tags.length ? ` · Tags: ${escapeHtml(item!.tags.join(', '))}` : ''}</p>`,
+        `<p>${escapeHtml(copy.byAuthor(item!.authorName))} · ${escapeHtml(copy.categoryPrefix)}: ${escapeHtml(itemCategoryLabel)}${item!.tags.length ? ` · ${escapeHtml(copy.tagsLabel)}: ${escapeHtml(item!.tags.join(', '))}` : ''}</p>`,
         item!.sourceRepoUrl
-          ? `<p>Open-source repository: <a href="${escapeHtml(item!.sourceRepoUrl)}" rel="noopener noreferrer">${escapeHtml(item!.sourceRepoUrl)}</a>${item!.sourceLicense ? ` (${escapeHtml(item!.sourceLicense)})` : ''}</p>`
+          ? `<p>${escapeHtml(copy.openSourceRepoLabel)}: <a href="${escapeHtml(item!.sourceRepoUrl)}" rel="noopener noreferrer">${escapeHtml(item!.sourceRepoUrl)}</a>${item!.sourceLicense ? ` (${escapeHtml(item!.sourceLicense)})` : ''}</p>`
           : '',
         '</main>',
       ].join('')
     : [
         '<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;">',
-        '<h1>Free HTML Hosting &amp; Interactive Creation Community</h1>',
-        `<p>${escapeHtml(HUB_DESCRIPTION)}</p>`,
+        `<h1>${escapeHtml(copy.hubHeading)}</h1>`,
+        `<p>${escapeHtml(copy.hubDescription)}</p>`,
         '</main>',
       ].join('');
 
@@ -183,10 +200,17 @@ export function injectHtmlCommunitySeo(
 
 export function renderHtmlCommunityRobotsTxt(origin: string): string {
   const cleanOrigin = origin.replace(/\/+$/, '');
-  return [
-    'User-agent: *',
+  const allowLines = [
     'Allow: /html',
     'Allow: /html/',
+    ...HTML_COMMUNITY_LOCALES.filter((l) => l !== 'en').flatMap((locale) => [
+      `Allow: /${locale}/html`,
+      `Allow: /${locale}/html/`,
+    ]),
+  ];
+  return [
+    'User-agent: *',
+    ...allowLines,
     'Disallow: /api/',
     'Disallow: /motion-api/',
     'Disallow: /design-api/',
@@ -198,12 +222,28 @@ export function renderHtmlCommunityRobotsTxt(origin: string): string {
   ].join('\n');
 }
 
+function renderAlternatesXml(cleanOrigin: string, slug?: string | null): string {
+  const lines = HTML_COMMUNITY_LOCALES.map((locale) => {
+    const href = `${cleanOrigin}${localizedHtmlCommunityPath(locale, slug)}`;
+    return `    <xhtml:link rel="alternate" hreflang="${escapeXml(locale)}" href="${escapeXml(href)}" />`;
+  });
+  const defaultHref = `${cleanOrigin}${localizedHtmlCommunityPath('en', slug)}`;
+  lines.push(`    <xhtml:link rel="alternate" hreflang="x-default" href="${escapeXml(defaultHref)}" />`);
+  return lines.join('\n');
+}
+
 export function renderHtmlCommunitySitemapXml(origin: string, items: readonly HtmlCommunityItem[]): string {
   const cleanOrigin = origin.replace(/\/+$/, '');
   const nowIso = new Date().toISOString();
-  const urls: string[] = [
-    `  <url>\n    <loc>${escapeXml(`${cleanOrigin}/html`)}</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>1.0</priority>\n  </url>`,
-  ];
+  const urls: string[] = [];
+
+  const hubAlternates = renderAlternatesXml(cleanOrigin, null);
+  for (const locale of HTML_COMMUNITY_LOCALES) {
+    const loc = `${cleanOrigin}${localizedHtmlCommunityPath(locale, null)}`;
+    urls.push(
+      `  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>${locale === 'en' ? '1.0' : '0.9'}</priority>\n${hubAlternates}\n  </url>`,
+    );
+  }
 
   const seen = new Set<string>();
   for (const item of items) {
@@ -211,15 +251,19 @@ export function renderHtmlCommunitySitemapXml(origin: string, items: readonly Ht
     if (item.visibility === 'private') continue;
     seen.add(item.id);
     const lastmod = new Date(item.updatedAt || item.publishedAt || item.createdAt || Date.now()).toISOString();
-    const loc = `${cleanOrigin}/html/${encodeURIComponent(item.id)}`;
-    urls.push(
-      `  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>${item.moderationStatus === 'featured' ? '0.8' : '0.6'}</priority>\n  </url>`,
-    );
+    const itemAlternates = renderAlternatesXml(cleanOrigin, item.id);
+    const priority = item.moderationStatus === 'featured' ? '0.8' : '0.6';
+    for (const locale of HTML_COMMUNITY_LOCALES) {
+      const loc = `${cleanOrigin}${localizedHtmlCommunityPath(locale, item.id)}`;
+      urls.push(
+        `  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>${priority}</priority>\n${itemAlternates}\n  </url>`,
+      );
+    }
   }
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">',
     ...urls,
     '</urlset>',
     '',
