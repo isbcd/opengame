@@ -468,3 +468,18 @@ test('share responses require a fresh publication check for every request', asyn
     }
   }
 });
+
+test('private snapshots require verified access before rendering or storage reads', async (t) => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const { submission } = await h.service.uploadAndDeploy(owner, { ...bundle, visibility: 'private' });
+  const read = t.mock.method(h.service, 'readSnapshotFile');
+  const root = `/share/html/${submission.slug}`;
+  const paths = [root, new URL(submission.shareUrl).pathname, root + '/index.html', root + '/orbit.js'];
+  const responses = await Promise.all(paths.map((path) => h.app.request(path)));
+  assert.deepEqual(responses.map((res) => res.status), [404, 404, 404, 404]);
+  assert.equal(read.mock.callCount(), 0);
+  assert.equal((await h.service.getItem(owner, submission.id)).item.id, submission.id);
+  await h.service.updateSubmissionSettings(owner, submission.id, { visibility: 'unlisted' });
+  assert.equal((await h.app.request(root + '/orbit.js')).status, 200);
+});

@@ -213,6 +213,8 @@ export class HtmlCommunityService {
   } | null> {
     const sub = await this.store.getSubmission(slugOrId);
     if (!sub || !sub.snapshotRevision) return null;
+    // The isolated share host has no authenticated viewer. Keep private files off it.
+    if (sub.visibility === 'private') return null;
     if (sub.moderationStatus === 'taken_down' || sub.moderationStatus === 'rejected') {
       throw new HtmlCommunityError(410, 'PUBLICATION_TAKEN_DOWN', 'This HTML publication is no longer available.');
     }
