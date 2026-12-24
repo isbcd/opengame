@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import * as accounts from '../motion/AccountSettings';
 import * as campaign from '../motion/campaignAttribution';
 import * as tracking from '../motion/trackingV2';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
@@ -263,4 +264,33 @@ it.each(['super_agent', 'game', 'motion', 'design'] as const)('routes locked row
     }
   }
   closeMonetizationGate();
+});
+
+it('marks only granted chats covered by the current active signup grant', async () => {
+  const summary = vi.spyOn(accounts, 'useAccountSummary');
+  const models = [{ id: 'p/a', label: 'Alpha' }, { id: 'p/image', label: 'Image' }];
+  const usage = {
+    enabled: true, defaultImageModelId: null, status: 'active' as const, balanceUsd: '1', expiresAt: null,
+    models: [
+      { publicModelId: 'first', modelId: 'a', requestKind: 'chat_completions' as const },
+      { publicModelId: 'second', modelId: 'image', requestKind: 'image_generations' as const },
+      { publicModelId: 'third', modelId: 'b', requestKind: 'chat_completions' as const },
+    ],
+  };
+  const trialRows = () => [...document.querySelectorAll('.om-sa-model-row')]
+    .filter(row => row.textContent?.includes('Free trial for new users')).map(row => row.querySelector('strong')?.textContent);
+  const renderGrant = async (grant?: accounts.CloudAccountSummary['signupGrantUsage'], error = false) => {
+    summary.mockReturnValue({
+      account: { state: 'signed-in', plan: 'free', signupGrantUsage: grant },
+      error, refresh: vi.fn(), setAccount: vi.fn(),
+    } as ReturnType<typeof accounts.useAccountSummary>);
+    await mount({ locked: 'go', models }, Boolean(document.querySelector('.om-sa-model-trigger')));
+    return trialRows();
+  };
+  expect(await renderGrant(usage)).toEqual(['Alpha']);
+  expect(await renderGrant()).toEqual([]);
+  expect(await renderGrant({ ...usage, status: 'exhausted' })).toEqual([]);
+  expect(await renderGrant({ ...usage, expiresAt: '2000-01-01T00:00:00Z' })).toEqual([]);
+  expect(await renderGrant({ ...usage, models: [] })).toEqual([]);
+  expect(await renderGrant(usage, true)).toEqual([]);
 });

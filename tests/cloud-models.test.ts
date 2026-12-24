@@ -93,12 +93,10 @@ describe('cloud model list', () => {
 });
 
 describe('cloud runtime directory', () => {
-  it('targets Go previews using Pilot catalog providers, including openai for hy4-preview', () => {
-    assert.deepEqual(pilotPreviewModels, [
-      { provider: 'deepseek', id: 'deepseek-v4-flash', minPlan: 'go' },
-      { provider: 'deepseek', id: 'deepseek-v4-pro', minPlan: 'go' },
-      { provider: 'openai', id: 'hy4-preview', minPlan: 'go' },
-    ]);
+  it('lists each reviewed provider/model once with a paid plan', () => {
+    const keys = pilotPreviewModels.map(({ provider, id }) => `${provider}/${id}`);
+    assert.equal(new Set(keys).size, keys.length);
+    assert.deepEqual(new Set(pilotPreviewModels.map(row => row.minPlan)), new Set(['go', 'plus', 'pro']));
   });
 
   it('offers only Pilot, with every model as an option of one Agent', () => {

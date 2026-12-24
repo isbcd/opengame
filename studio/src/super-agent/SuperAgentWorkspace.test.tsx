@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { isTemplateCatalogRequest, checkSceneFilters, checkTemplateReplacement } from './motionComposer.test-utils';
+import { typeInComposer, isTemplateCatalogRequest, checkSceneFilters, checkTemplateReplacement } from './motionComposer.test-utils';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { onTestFinished, afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -986,51 +986,6 @@ it('republishes the same target once after signing in from the publish card', as
 
 function getComposerEditor(rootEl: ParentNode = container): HTMLElement {
   return rootEl.querySelector<HTMLElement>('.om-sa-composer .om-sa-composer-editor')!;
-}
-
-async function typeInComposer(editor: HTMLElement, text: string, options?: { clear?: boolean }) {
-  await act(async () => {
-    editor.focus();
-    await Promise.resolve();
-    if (options?.clear) {
-      editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true }));
-      editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }));
-      await Promise.resolve();
-    }
-    // Sync happy-dom DOM selection to the end of the last paragraph/text node so Lexical's onInput matches the active node
-    const doc = editor.ownerDocument;
-    const sel = doc.getSelection();
-    if (sel) {
-      const walker = doc.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
-      let lastText: Node | null = null;
-      let cur = walker.nextNode();
-      while (cur) {
-        if (!cur.parentElement?.closest('.om-sa-inline-mention')) lastText = cur;
-        cur = walker.nextNode();
-      }
-      const p = editor.querySelector('p:last-of-type') ?? editor;
-      const range = doc.createRange();
-      if (lastText) {
-        const prev = lastText.textContent ?? '';
-        lastText.textContent = `${prev}${text}`;
-        range.setStart(lastText, prev.length + text.length);
-      } else {
-        range.setStart(p, p.childNodes.length);
-      }
-      range.collapse(true);
-      sel.removeAllRanges();
-      sel.addRange(range);
-      doc.dispatchEvent(new Event('selectionchange'));
-    }
-    editor.dispatchEvent(
-      new InputEvent('input', {
-        inputType: 'insertText',
-        data: text,
-        bubbles: true,
-      }),
-    );
-    await Promise.resolve();
-  });
 }
 
 it.each([
@@ -3128,6 +3083,28 @@ async function renderCloudModelPicker(storedModel: string | undefined, options: 
   const triggerName = () => container.querySelector('.om-sa-model-trigger-name')?.textContent;
   return { saved, triggerName, preferenceReads: () => preferenceReads };
 }
+
+it('finds a locked chat model and keeps the selected model and unsent draft when opening the upgrade gate', async () => {
+  const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('../motion/monetization/monetizationGateBus');
+  onTestFinished(closeMonetizationGate);
+  const { saved, triggerName } = await renderCloudModelPicker('provider/b', { preview: () => true });
+  await vi.waitFor(() => expect(triggerName()).toBe('Model B'));
+  await typeInComposer(getComposerEditor(container), 'Keep this draft');
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-model-trigger')!.click());
+  const search = document.querySelector<HTMLInputElement>('.om-sa-model-search input')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'mOdEl C');
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const rows = document.querySelectorAll<HTMLButtonElement>('.om-sa-model-row [role="option"]');
+  expect(rows).toHaveLength(1);
+  expect(rows[0].closest('[data-locked]')?.textContent).toContain('Model C');
+  await act(async () => rows[0].click());
+  expect(getMonetizationGateSnapshot()).toMatchObject({ requiredPlan: 'pro', hookId: 'model_picker_upgrade' });
+  expect(triggerName()).toBe('Model B');
+  expect(saved).not.toHaveBeenCalled();
+  expect(getComposerEditor(container).textContent).toContain('Keep this draft');
+});
 
 it.each(['focus', 'visibilitychange'])('updates the open cloud picker on %s and saves the newly unlocked pick', async event => {
   let preview = true;

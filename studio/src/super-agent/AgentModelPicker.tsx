@@ -1,6 +1,7 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { activeSignupGrant } from '../../../shared/signup-grant';
 import { PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { agentSupportsOpenMotionTools, type AgentModel, type LocalAgent } from '../../../shared/local-agents';
@@ -11,6 +12,7 @@ import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { formatReasoningLabel, matchSupportedReasoning, resolveReasoningForModel } from './agentModelReasoning';
+import { LockedChatModels } from './LockedChatModels';
 import { chatModelPreviews } from './chatModelPreviews';
 import './chatModelPreviews.css';
 import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
@@ -152,7 +154,12 @@ export function AgentModelPicker({
 }) {
   const { locale, t } = useI18n();
   const campaign = useBlackFridayActive();
-  const { account } = useAccountSummary({ eager: open });
+  const { account, error: accountError } = useAccountSummary({ eager: open });
+  const trial = activeRuntime?.id === PILOT_RUNTIME_ID && !onGuestPick && !accountError
+    && account?.state === 'signed-in' && !account.billingUnavailable
+    ? activeSignupGrant(account.signupGrantUsage) : undefined;
+  // Pilot uses the public model name after the provider prefix. The grant's publicModelId is opaque.
+  const trialModels = new Set(trial?.models.filter(rule => rule.requestKind === 'chat_completions').map(rule => rule.modelId));
   const cloudWeb = useCloudWebMode();
   const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
   const [campaignEntryId, setCampaignEntryId] = useState(newCampaignEntryId);
@@ -808,6 +815,9 @@ export function AgentModelPicker({
                                 </span>
                                 <span className="om-sa-model-option-text">
                                   <strong>{model.label}</strong>
+                                  {trialModels.has(model.id.slice(model.id.indexOf('/') + 1)) && (
+                                    <span className="om-sa-model-tag">{t('Free trial for new users')}</span>
+                                  )}
                                   {hasReasoning && (
                                     <span className="om-sa-model-tag" data-tone="reasoning" aria-hidden="true">
                                       <RemixIcon name="sparkling-fill" size={10} />
@@ -836,21 +846,8 @@ export function AgentModelPicker({
                         );
                       })}
 
-                      {previews?.map(model => (
-                        <div className="om-sa-model-row" key={model.id} data-locked>
-                          <Button variant="plain" type="button" role="option" aria-selected={false}
-                            className="om-sa-model-row-main" onClick={() => openGate(model.minPlan)}>
-                            <span className="om-sa-model-avatar" aria-hidden="true">
-                              <ModelAvatar name={model.label} modelId={model.id} provider={providerRef} preferMark />
-                            </span>
-                            <span className="om-sa-model-option-text"><strong>{model.label}</strong></span>
-                            <span className="om-sa-model-tag">
-                              <RemixIcon name="lock-line" size={11} />
-                              {model.minPlan === 'go' ? 'Go' : model.minPlan === 'plus' ? 'Plus' : 'Pro'}
-                            </span>
-                          </Button>
-                        </div>
-                      ))}
+                      <LockedChatModels previews={previews} providerRef={providerRef}
+                        showHeading={!query && models.length > 0} openGate={openGate} />
                       {query && !showDefaultRow && !previews?.length && filteredModels.length === 0 && (
                         <div className="om-sa-model-unavailable">
                           <p className="om-muted">{t('No matching models')}</p>
