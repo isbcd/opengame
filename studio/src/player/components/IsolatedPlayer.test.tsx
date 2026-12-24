@@ -61,6 +61,15 @@ function mountPlayer({ suppressLoadingOverlay = false, trackAssets = false, defe
 
 const advance = (ms: number) => act(() => vi.advanceTimersByTime(ms));
 
+it("renders the leased preview with its configured origin and sandbox", () => {
+  const player = mountPlayer();
+  try {
+    expect(new URL(player.frame.src).origin).toBe("https://preview.test");
+    expect(new URL(player.frame.src).origin).not.toBe(window.location.origin);
+    expect(player.frame.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
+  } finally { player.unmount(); }
+});
+
 it("covers a newly navigated frame even when the loading mark is suppressed", () => {
   const player = mountPlayer({ suppressLoadingOverlay: true });
   try {

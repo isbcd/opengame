@@ -30,14 +30,18 @@
   transform: translateY(-1px);
 }
 
-/* Let the page receive clicks and scrolling between header controls. */
+/* Float top-right utility controls over the stage so studios bleed uninterrupted from y=0.
+   Expand across the top only when leading media tabs or a back link are mounted inside. */
 .stageTopRightBar > * { pointer-events: auto; }
 .stageTopRightBar {
+  position: absolute;
+  top: 0;
+  inset-inline-end: 0;
   pointer-events: none;
-  flex: 0 0 auto;
   height: 48px;
   min-height: 48px;
-  width: 100%;
+  width: auto;
+  max-width: 100%;
   padding: 0 16px;
   box-sizing: border-box;
   display: flex;
@@ -45,5 +49,9 @@
   justify-content: flex-end;
   gap: 8px;
   background: transparent;
-  z-index: 20;
+  z-index: 30;
+}
+
+.stageTopRightBar:has(> [data-media-tabs]:not(:empty)) {
+  inset-inline-start: 0;
 }
