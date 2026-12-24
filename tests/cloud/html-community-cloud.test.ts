@@ -544,3 +544,16 @@ test('link submissions request fresh review when the complete bundle is unavaila
     assert.equal(await h.service.getSnapshotAccess(submission.id), null);
   }
 });
+
+test('the cloud upload endpoint declines legacy local preview requests', async (t) => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const upload = t.mock.method(h.service, 'uploadAndDeploy');
+  const response = await h.app.request(apiUrl('html-community/upload-deploy'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-test-user': owner.userId },
+    body: JSON.stringify({ ...bundle, allowLocalFallback: true }),
+  });
+  assert.equal(response.status, 400);
+  assert.equal(upload.mock.callCount(), 0);
+});

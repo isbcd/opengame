@@ -145,6 +145,9 @@ export const htmlCommunityClient = {
     notice: string;
     optimization?: HtmlBundleOptimizationSummary;
   }> {
+    if (body.allowLocalFallback) {
+      throw new HtmlCommunityApiError('Use the draft preview before publishing.', 400, 'LOCAL_PREVIEW_ONLY');
+    }
     const raw = await requestJson<{
       item?: HtmlCommunityItem;
       submission?: HtmlCommunityItem;

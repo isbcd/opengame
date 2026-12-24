@@ -204,7 +204,6 @@ export function HtmlUploadMetadataForm({
   error,
   needsSignInPrompt,
   onSwitchSource,
-  onSaveLocalPreview,
 }: {
   isFileSource: boolean;
   preparedBundle: PreparedClientUploadBundle | null;
@@ -215,7 +214,6 @@ export function HtmlUploadMetadataForm({
   error: string | null;
   needsSignInPrompt: boolean;
   onSwitchSource: () => void;
-  onSaveLocalPreview: () => void;
 }) {
   const { t } = useI18n();
   const [draftCoverTab, setDraftCoverTab] = useState<CoverPreviewTab>('desktop');
@@ -475,9 +473,6 @@ export function HtmlUploadMetadataForm({
             <div className="flex flex-wrap items-center gap-2">
               <Button type="button" size="sm" variant="plain" className="om-html-warm-cta" onClick={() => void startDirectAccountSignIn('other_hook')}>
                 {t('Sign in to Cloud')}
-              </Button>
-              <Button type="button" size="sm" variant="plain" className="om-html-warm-soft-btn" onClick={onSaveLocalPreview}>
-                {t('Save local preview')}
               </Button>
             </div>
           )}

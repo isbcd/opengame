@@ -64,6 +64,7 @@ const submissionSettingsSchema = z.object({
 
 const uploadDeployBodySchema = z
   .object({
+    allowLocalFallback: z.literal(false).optional(),
     submissionId: z.string().trim().max(128).optional(),
     title: z.string().trim().min(1).max(160).optional(),
     description: z.string().trim().max(2000).optional(),

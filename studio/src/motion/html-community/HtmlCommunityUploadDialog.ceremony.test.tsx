@@ -7,7 +7,7 @@ import { readZipEntries } from '../../../../shared/browser-zip';
 import type { HtmlCommunityItem } from '../../../../shared/html-community';
 import { I18nProvider } from '../../i18n/I18n';
 import { HtmlCommunityUploadDialog } from './HtmlCommunityUploadDialog';
-import { htmlCommunityClient } from './htmlCommunityClient';
+import { HtmlCommunityApiError, htmlCommunityClient } from './htmlCommunityClient';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -89,6 +89,45 @@ describe('HtmlCommunityUploadDialog ceremony and launch choreography', () => {
     }
     container.remove();
     vi.restoreAllMocks();
+  });
+
+  it('declines legacy local previews before sending a request', async () => {
+    const send = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected request'));
+    await expect(htmlCommunityClient.uploadAndDeploy({ allowLocalFallback: true, htmlContent: '<main>Preview</main>' }))
+      .rejects.toMatchObject({ code: 'LOCAL_PREVIEW_ONLY' });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('keeps the draft preview on device before publication and after a sign-in prompt', async () => {
+    const upload = vi.spyOn(htmlCommunityClient, 'uploadAndDeploy')
+      .mockRejectedValue(new HtmlCommunityApiError('Sign in to publish', 401, 'AUTH_REQUIRED'));
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <I18nProvider locale="en">
+          <HtmlCommunityUploadDialog open initialHtml="<!doctype html><title>Sample</title><main>Example</main>"
+            onClose={() => {}} onUploaded={() => {}} onOpenProfile={() => {}} />
+        </I18nProvider>,
+      );
+    });
+    const button = (label: string) => Array.from(document.body.querySelectorAll('button')).find(btn => btn.textContent?.includes(label));
+    await act(async () => { button('Continue to Publish')!.click(); });
+    await act(async () => { document.querySelectorAll('summary').forEach(el => {
+      if (el.textContent?.includes('Live cover preview')) el.click();
+    }); });
+    expect(document.querySelector('iframe[srcdoc]')).not.toBeNull();
+    await act(async () => {
+      button('Save local preview')?.click();
+      await new Promise(resolve => setTimeout(resolve, 60));
+    });
+    expect(upload).not.toHaveBeenCalled();
+    await act(async () => {
+      button('Publish & Get Link')!.click();
+      await new Promise(resolve => setTimeout(resolve, 60));
+    });
+    expect(button('Sign in to Cloud')).toBeDefined();
+    expect(button('Save local preview')).toBeUndefined();
+    expect(upload).toHaveBeenCalledTimes(1);
   });
 
   it('animates step connector, launches full-viewport confetti, and activates share momentum on Copy link', async () => {
