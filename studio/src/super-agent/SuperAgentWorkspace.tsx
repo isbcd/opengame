@@ -681,8 +681,8 @@ export function SuperAgentWorkspace({
   const chatOwner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, () => 'local');
   const previousChatOwner = useRef(chatOwner);
   const { toasts, showToast, dismissToast } = useToast();
-  const showConflict = useCallback((error: unknown, submission?: ChatSubmission, text?: string) => {
-    const message = chatConflict(error, t, submission, text);
+  const showConflict = useCallback((error: unknown, submission?: ChatSubmission, text?: string, card?: string) => {
+    const message = chatConflict(error, t, submission, text, card);
     if (message) showToast(message, 'error', 'feedback');
     return Boolean(message);
   }, [showToast, t]);
@@ -2212,7 +2212,11 @@ export function SuperAgentWorkspace({
         if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
         return true;
       }
-      if ((!scopeStillOwned() || meta?.keepDraftAttachments) && (error as { current?: unknown })?.current) {
+      if (meta?.keepDraftAttachments && !meta.gamePrompt && showConflict(error, submission, undefined, meta.continuationKey)) {
+        if (meta.continuationKey) throw Object.assign(new Error(t('Could not continue the conversation. Try again.')), { status: 409 });
+        return false;
+      }
+      if ((!scopeStillOwned() || meta?.gamePrompt) && (error as { current?: unknown })?.current) {
         restoreRejectedText(route, error, submission, text);
         return !scopeStillOwned();
       }
@@ -3239,7 +3243,7 @@ export function SuperAgentWorkspace({
       }
     }
     return handleSend(prompt, {
-      submission, keepDraftAttachments: true,
+      submission, gamePrompt: true, keepDraftAttachments: true,
       ...(att ? { overrideAttachments: [att] } : {}),
       followUpBehavior: 'queue',
       interactionTrack: 'direct',
@@ -3284,7 +3288,7 @@ export function SuperAgentWorkspace({
               ? 'Billing updated — please continue.'
               : 'Signed in — please continue.'),
       {
-        requestId, submission,
+        requestId, submission, continuationKey: key,
         hiddenInstructions: publish
           ? 'The user just signed in to OpenDesign. Retry the web publish that failed with sign-in required in the previous turn'
             + (target ? ` (target: ${target})` : '')

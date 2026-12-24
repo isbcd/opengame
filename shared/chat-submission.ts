@@ -65,7 +65,7 @@ export function parseWorkspaceRetry(raw: string | null) {
     const saved = JSON.parse(raw);
     if (typeof saved?.user === 'string' && typeof saved.workspace === 'string' &&
       typeof saved.route === 'string' && typeof saved.text === 'string' && Date.now() < saved.expires) {
-      return saved as Required<ChatOwner> & { route: string; text: string; expires: number };
+      return saved as Required<ChatOwner> & { route: string; text: string; expires: number; card?: string };
     }
   } catch {
     // fail-open: Invalid session data is discarded without blocking a new chat.
