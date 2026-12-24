@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -17,7 +17,6 @@ import {
   sanitizeCloudText,
   sanitizeCloudUrl,
 } from '../../packages/opentv-studio/web/src/observability/cloudSentry.ts';
-import { normalizeClientRoute } from '../../packages/opentv-studio/web/src/diagnostics/clientDiagnostics.ts';
 import type { CloudExceptionMeta } from '../../packages/opentv-studio/web/src/observability/cloudSentry.ts';
 import {
   buildOpentvCloudObservabilityConfig,
@@ -809,18 +808,24 @@ test('OpenTV route allowlists retain home-tab routes and fold unknown paths', ()
   const homeTabPaths = ['/pricing', '/mcp-hub', '/plugins', '/usage', '/academy', '/featured', '/challenge'];
   for (const route of ['/', '/projects', '/assets', '/remake', '/interactive', '/skills', '/settings/mcp', ...homeTabPaths]) {
     assert.equal(normalizeRouteTag(route), route, `cloud route tag ${route}`);
-    assert.equal(normalizeClientRoute(route), route, `client route ${route}`);
     const mounted = `/studio/opentv-app${route === '/' ? '/' : route}`;
     assert.equal(normalizeRouteTag(mounted), mounted, `cloud mounted route ${mounted}`);
-    assert.equal(normalizeClientRoute(mounted), mounted, `client mounted route ${mounted}`);
   }
   // Dynamic entity IDs still normalize under known route roots, including mounted Studio paths.
   assert.equal(normalizeRouteTag('/studio/opentv-app/projects/private-project'), '/studio/opentv-app/projects/:id');
-  assert.equal(normalizeClientRoute('/studio/opentv-app/projects/private-project'), '/studio/opentv-app/projects/:id');
 
   // Genuinely unknown 404 paths never reach route tags or transactions.
   for (const unknown of ['/totally-unknown/secret', '/studio/totally-unknown/secret']) {
     assert.equal(normalizeRouteTag(unknown), '/:unknown', `cloud unknown ${unknown}`);
-    assert.equal(normalizeClientRoute(unknown), '/:unknown', `client unknown ${unknown}`);
   }
+
+  // clientDiagnostics must delegate to cloudSentry's single route allowlist so this test
+  // (and root tsconfig.cloud.json) never transitively pulls in packages/opentv-studio/web/src/host.ts.
+  const clientDiagnosticsSource = readFileSync(
+    new URL('../../packages/opentv-studio/web/src/diagnostics/clientDiagnostics.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(clientDiagnosticsSource, /import \{[^}]*\bnormalizeRouteTag\b[^}]*\} from '\.\.\/observability\/cloudSentry\.ts';/);
+  assert.match(clientDiagnosticsSource, /return normalizeRouteTag\(raw\);/);
+  assert.doesNotMatch(clientDiagnosticsSource, /CLIENT_KNOWN_ROUTE_ROOTS/);
 });
