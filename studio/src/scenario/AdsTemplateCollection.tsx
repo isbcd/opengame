@@ -240,7 +240,7 @@ export function AdsTemplateCollection({
             MARKETPLACE_INDUSTRY_BY_ID[item.curated.id] ??
             classifyTemplateIndustry(item.curated);
           if (itemIndustry !== industry) return false;
-        } else if (industry !== 'beauty' && industry !== 'wellness') {
+        } else if (industry !== 'beauty') {
           return false;
         }
       }

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { AdsTemplateCollection } from './AdsTemplateCollection';
+import { KIT_INDUSTRY_OPTIONS } from './adsKitStyleCatalog';
 import { tiktokUgcVideoTemplates } from './tiktokUgcVideoTemplates';
 
 declare global {
@@ -124,5 +125,10 @@ describe('AdsTemplateCollection All tab ordering', () => {
     expect(
       [...allRows[1].querySelectorAll<HTMLElement>('[data-curated-template]')].map(el => el.dataset.curatedTemplate),
     ).toEqual(EXPECTED_PINNED_TIKTOK_IDS);
+  });
+
+  it('omits Wellness & Home from industry filter options', () => {
+    expect(KIT_INDUSTRY_OPTIONS.map(opt => opt.id)).toEqual(['all', 'beauty', 'tech', 'food', 'fashion']);
+    expect(KIT_INDUSTRY_OPTIONS.some(opt => opt.labelKey === 'Wellness & Home')).toBe(false);
   });
 });
