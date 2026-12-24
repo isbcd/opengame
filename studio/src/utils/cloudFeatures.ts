@@ -6,6 +6,11 @@ export { CLOUD_P1_FEATURES, type CloudFeatureKey };
 
 let testOverrides: Partial<Record<CloudFeatureKey, boolean>> | null = null;
 
+export function htmlCommunityAvailable(): boolean {
+  return typeof document === 'undefined'
+    || !document.head?.querySelector('meta[name="openmotion-runtime"][data-html-community-disabled="1"]');
+}
+
 export function externalAgentSetupAvailable(cloudDiskless = getCachedCloudDisklessMode()): boolean {
   return !usesHostedStudioAccount(cloudDiskless);
 }

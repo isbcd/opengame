@@ -3826,6 +3826,10 @@ describe('Cloud API Entrypoint — Static Assets, Read-Only GSAP & API 404 vs SP
       assert.doesNotMatch(spaHtml, /open.source|开源/i);
       assert.match(spaHtml, /<link rel="preconnect" href="https:\/\/r\.open-design\.ai" crossorigin>/);
       assert.doesNotMatch(spaHtml, /cloud-features|data-game-shell/);
+      assert.doesNotMatch(spaHtml, /data-html-community-disabled/);
+      const withoutCommunity = createApiFixture({ config: { HTML_COMMUNITY_ENABLED: 'false' } });
+      const withoutCommunityHtml = await (await withoutCommunity.app.request('/editor/client-route')).text();
+      assert.match(withoutCommunityHtml, /<meta name="openmotion-runtime" [^>]*data-html-community-disabled="1"/);
       const withGames = createApiFixture({ config: { APP_DATA_DIR: '/tmp/workspace-data', APP_GAME_SHELL_ENABLED: 'true' } });
       const withGamesHtml = await (await withGames.app.request('/editor/client-route')).text();
       assert.match(withGamesHtml, /<meta name="cloud-features" content="gameStudio">/);

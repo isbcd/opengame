@@ -155,7 +155,7 @@ export function I18nProvider({ children, initialLocale, initialRouteLocale }: {
     syncDesktopLocale(locale);
     const isHtmlCommunityRoute =
       typeof window !== 'undefined'
-      && parseLocalizedHtmlCommunityPath(window.location.pathname) !== null;
+      && parseLocalizedHtmlCommunityPath(window.location?.pathname ?? '') !== null;
     if (!isHtmlCommunityRoute) {
       const metadata = pageMetadata(locale, cloudDiskless);
       document.title = metadata.title;

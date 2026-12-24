@@ -38,11 +38,13 @@ export const LAZY_PAGE_MODULE_PATHS = [
   'motion/MobileEditorDesktopGuide.tsx',
 ] as const;
 
+const communityNamespaces = ['core', 'super-agent', 'game', 'settings', 'scenario'] as const;
+
 export const LAZY_PAGE_I18N_MANIFEST: Record<typeof LAZY_PAGE_MODULE_PATHS[number], readonly I18nNamespace[]> = {
   'motion/ExploreStudios.tsx': ['skills', 'design'],
   'super-agent/SuperAgentWorkspace.tsx': ['super-agent', 'game', 'settings'],
-  'motion/html-community/HtmlCommunityPage.tsx': ['core'],
-  'motion/profile/ProfilePage.tsx': ['core'],
+  'motion/html-community/HtmlCommunityPage.tsx': communityNamespaces,
+  'motion/profile/ProfilePage.tsx': communityNamespaces,
   'motion/MotionStudioPage.tsx': ['assets', 'skills'],
   'motion/CinemaStudioPage.tsx': ['assets', 'skills'],
   'motion/CreativeWorkspace.tsx': ['assets', 'game', 'super-agent'],
