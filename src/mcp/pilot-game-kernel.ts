@@ -319,7 +319,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_studio_action',
-    'Run studio actions. Game: capture_cover; tune (get|apply_draft|propose_presets|commit|reset); customize (get|save under assets/remix/); search_game_props; import_game_prop; trailer (start|status). Motion: export (request|record_review|cancel; omit requestId), canvas (ratio/fit), work_round. TV: canvas_author (params.{expectedRevision?,graph|operations}; types: text|script|image|video|audio|director|editor|stage3d; priced nodes set data.model), bind_node_asset (nodeId+assetId|uploadId|blobSha256), stage_produce (projectId required; dryRun or quoteId), adapt_drama, sculta_3d, interactive_story (params.subAction+story).',
+    'Game: capture_cover; tune (get|apply_draft|propose_presets|commit|reset); customize (get|save under assets/remix/); search_game_props; import_game_prop; trailer (start|status). Motion: export (request|record_review|cancel; omit requestId), canvas (ratio/fit), work_round. TV: canvas_author (params.{expectedRevision?,graph|operations}; text|script|image|video|audio|director|editor|stage3d; priced: data.model), bind_node_asset (nodeId+assetId|uploadId|blobSha256), stage_produce (projectId required; dryRun|quoteId|free subAction=stitch; nodeId/nodeIds), adapt_drama, sculta_3d, interactive_story (params.subAction+story).',
     ['canvasId', 'requestId', 'params'],
     {
       action: Object.keys(PILOT_STUDIO_ACTION_OWNER),
@@ -337,7 +337,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
         graph: {
           type: 'object',
           additionalProperties: true,
-          description: 'TV: {aspectRatio?,nodes:[{id,type,data:{label,prompt,mode?,model?,durationSec?,role?,voiceId?}}],edges:[{source,target,targetHandle?:"first_frame"|"last_frame"|"ref_image"}]}; omit data.model on static uploaded-asset nodes',
+          description: 'TV: {aspectRatio?,nodes:[{id,type,data:{label,prompt,mode?,model?,durationSec?,role?,voiceId?}}],edges:[{source,target,targetHandle?:"first_frame"|"last_frame"|"ref_image"}]}; omit data.model for static uploads',
         },
         operations: {
           type: 'array',
@@ -346,6 +346,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
           description: 'replace_graph|add_node({node})|update_node({nodeId,data})|delete_node({nodeId})|connect_nodes({edge})|disconnect_nodes({edgeId|source,target})',
         },
         dryRun: { type: 'boolean' },
+        stitchOnly: { type: 'boolean' },
         quoteId: { type: 'string', minLength: 1, maxLength: 128 },
         batchId: { type: 'string', minLength: 1, maxLength: 128 },
         nodeId: { type: 'string', minLength: 1, maxLength: 128 },
@@ -359,7 +360,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
           type: 'string',
           minLength: 1,
           maxLength: 64,
-          description: 'interactive_story: get|list|create|replace|update|link_node|import_canvas; adapt_drama: analyze|status(jobId,analysisId,runId)|list|get|regenerate_suggestions|draft_script|replan|build_workflow',
+          description: 'stage_produce: quote|execute|retake|stitch|status; interactive_story: get|list|create|replace|update|link_node|import_canvas; adapt_drama: analyze|status(jobId,analysisId,runId)|list|get|regenerate_suggestions|draft_script|replan|build_workflow',
         },
         targetDurationSec: {
           type: 'integer', minimum: 1, maximum: 60,
@@ -369,7 +370,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
         story: {
           type: 'object',
           additionalProperties: true,
-          description: 'interactive_story create/replace: {startNodeId,nodes:[{id,title,role:"scene"|"branch"|"ending",choices?,ending?}]}',
+          description: 'create/replace: {startNodeId,nodes:[{id,title,role:"scene"|"branch"|"ending",choices?,ending?}]}',
         },
       },
     },
