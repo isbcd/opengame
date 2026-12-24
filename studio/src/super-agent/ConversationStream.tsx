@@ -1,5 +1,4 @@
 import type { ChatSend, ChatQueueEdit } from './chatSend';
-import { takeWorkspaceRetry } from '../utils/chatConflict';
 import { subscribeAccountChanged } from '../gameHostBoundary/account';
 import { manualSubmission, type ChatSubmission } from '../../../shared/chat-submission';
 import { captureChatSubmission, onceChatAccountBound } from '../motion/chatOwner';
@@ -122,7 +121,7 @@ import { GameStudioEntry } from './GameStudioEntry';
 import { HostAppHandoff } from './HostAppHandoff';
 import { hostAppLabel } from '../../../shared/host-default-agent';
 import { compactDirLabel, isInternalManagedStorageDir } from './changedFilePaths';
-import type { AccountHandoffResume } from './useAccountHandoff';
+import { restoreWorkspaceRetry, type AccountHandoffResume } from './useAccountHandoff';
 import type { SuperAgentTurnFeedbackSubmit } from './ExecutionTimeline';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import { loadApprovalCardComponent, loadExecutionTimelineComponent } from './executionTimelinePreload';
@@ -1592,16 +1591,7 @@ export function ConversationStream({
   useEffect(() => {
     if (!active || draftSeed || cloudGuest) return;
     const restore = () => {
-      // An account event can precede the scope reset. Let the new scope's effect restore instead.
-      if (ownerEpoch !== getPrivateAccountLeaveEpoch()) return;
-      const editor = composerRef.current;
-      if (!editor || editor.getSnapshot().text || attachmentsRef.current.length) return;
-      takeWorkspaceRetry(text => {
-        editor.setStructuredContent(text, [], [], { resetHistory: true });
-        if (editor.getSnapshot().text !== text) return false;
-        setText(text);
-        return true;
-      });
+      restoreWorkspaceRetry(ownerEpoch, composerRef, attachmentsRef, setText);
     };
     restore();
     const unsubscribeBound = onceChatAccountBound(restore);

@@ -22,7 +22,7 @@ import {
   filterKnownComplianceReasons,
   isChinaStoreComplianceReason,
 } from '../../../../shared/game-audit-summary';
-import { describeLinkError, publishGameLink, type GamePublishLinkTarget } from './gamePublishAdapter';
+import { describeLinkError, isCleanPackage, publishGameLink, type GamePublishLinkTarget } from './gamePublishAdapter';
 import type { GamePublishDevToolId } from './devTools';
 import {
   openpaasAdUnitsProblem,
@@ -463,10 +463,6 @@ function buildXiaohongshuSkillInstructions(
 
 function say(key: string, vars?: Record<string, string | number>) {
   return translate(readLocale(), key, vars);
-}
-
-function isCleanPackage(pkg?: GamePublishPackageState) {
-  return pkg?.state === 'ready' && !pkg.result?.checks.some(check => check.tone === 'fail');
 }
 
 /** Makes step `index` current, builds its package if it has one and no clean build is cached. */

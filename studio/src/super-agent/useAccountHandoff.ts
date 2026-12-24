@@ -1,9 +1,11 @@
 import { manualSubmission, type ChatSubmission } from '../../../shared/chat-submission';
-import { clearCardRetry, hasCardRetry } from '../utils/chatConflict';
+import { clearCardRetry, hasCardRetry, takeWorkspaceRetry } from '../utils/chatConflict';
+import type { ConversationPromptEditorHandle } from './ConversationPromptEditor';
+import { getPrivateAccountLeaveEpoch } from '../motion/swrCache';
 import { captureChatSubmission } from '../motion/chatOwner';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { AccountSummary } from '../../../shared/provider-directory';
-import type { SuperAgentActionCard } from '../../../shared/super-agent';
+import type { SuperAgentActionCard, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { notifyAccountChanged, useAccountLifetime } from '../gameHostBoundary/account';
 import { gatewayRequest } from '../motion/gatewayClient';
 import { useAccountSummary } from '../motion/AccountSettings';
@@ -312,4 +314,22 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
     state, alreadySignedIn, signedInForPlans, entryId: entryIdState, hookId: hookId.current,
     beginAttempt, start, retry: () => start(card), cancel, refresh, openPlans,
   };
+}
+
+export function restoreWorkspaceRetry(
+  ownerEpoch: number,
+  composerRef: RefObject<ConversationPromptEditorHandle | null>,
+  attachmentsRef: RefObject<SuperAgentResourceAttachment[]>,
+  setText: (text: string) => void,
+) {
+  // An account event can precede the scope reset. Let the new scope's effect restore instead.
+  if (ownerEpoch !== getPrivateAccountLeaveEpoch()) return;
+  const editor = composerRef.current;
+  if (!editor || editor.getSnapshot().text || attachmentsRef.current.length) return;
+  takeWorkspaceRetry(text => {
+    editor.setStructuredContent(text, [], [], { resetHistory: true });
+    if (editor.getSnapshot().text !== text) return false;
+    setText(text);
+    return true;
+  });
 }
