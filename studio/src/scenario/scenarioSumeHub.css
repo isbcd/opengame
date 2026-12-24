@@ -40,6 +40,14 @@
   pointer-events: auto;
 }
 
+/* The collapsed top bar is already out of flow above, so skip the duplicate -44px stage pull-up
+ * on .motion-workspace (keeping the ambient glow at stage y=0 and .om-app-floating-login-bonus 8px below the bar). */
+:where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"]))
+  .om-application .om-app-stage .om-app-stage-body:has(.om-ads-framer-hub[data-active="true"]):has(> .om-app-collapsed-bar) > .motion-workspace {
+  margin-block-start: 0;
+  padding-block-start: 0;
+}
+
 .om-app-stage-body:has(> .om-app-collapsed-bar) .om-ads-framer-hub[data-active="true"] .om-sume-topbar-float {
   top: 52px;
 }
