@@ -126,7 +126,7 @@ function parseFeishuContentText(messageType: string | undefined, contentRaw: str
   return '';
 }
 
-function parseFeishuEventPayload(
+export function parseFeishuEventPayload(
   channel: DecryptedChannel,
   payload: Record<string, unknown>,
   botOpenId?: string,
@@ -176,6 +176,7 @@ function parseFeishuEventPayload(
 
   const message = event.message as {
     message_id?: string;
+    thread_id?: string;
     root_id?: string;
     parent_id?: string;
     chat_id?: string;
@@ -195,8 +196,13 @@ function parseFeishuEventPayload(
     || (botOpenId
       ? mentions.some((m) => m.id?.open_id === botOpenId)
       : mentions.length > 0);
-  const threadId = message.root_id || message.parent_id || undefined;
+  const threadId = message.thread_id || message.root_id || message.parent_id || undefined;
   const senderId = sender?.sender_id?.open_id || sender?.sender_id?.user_id || sender?.sender_id?.union_id || 'unknown';
+  const isNonTextAttachment = message.message_type === 'image' || message.message_type === 'file';
+  const isZhChannel = channel.config.domain !== 'lark';
+  const syntheticPlaceholder = isZhChannel
+    ? CHANNEL_STATIC_COPY.feishuImageUnsupported
+    : CHANNEL_STATIC_COPY.feishuFileUnsupported;
 
   return {
     channelId: channel.id,
@@ -209,11 +215,10 @@ function parseFeishuEventPayload(
     senderId,
     chatType,
     isMentioned,
-    text: text || (message.message_type === 'image'
-      ? CHANNEL_STATIC_COPY.feishuImageUnsupported
-      : CHANNEL_STATIC_COPY.feishuFileUnsupported),
-    ...(message.message_type === 'image' || message.message_type === 'file'
-      ? { contextMeta: { nonTextAttachment: true } } : {}),
+    text: text || syntheticPlaceholder,
+    ...(isNonTextAttachment
+      ? { contextMeta: { nonTextAttachment: true, ...(!text ? { syntheticAttachmentPlaceholder: true } : {}) } }
+      : {}),
   };
 }
 
@@ -435,6 +440,7 @@ export const feishuAdapter: ChannelAdapter = {
     const token = await getFeishuTenantToken(channel, fetchImpl);
     const base = feishuBaseUrl(channel.config.domain);
     const useReply = Boolean(message.replyToMessageId);
+    const replyInThread = useReply && Boolean(message.threadId?.startsWith('omt_'));
     const endpoint = useReply
       ? `${base}/open-apis/im/v1/messages/${encodeURIComponent(message.replyToMessageId!)}/reply`
       : `${base}/open-apis/im/v1/messages?receive_id_type=chat_id`;
@@ -446,7 +452,7 @@ export const feishuAdapter: ChannelAdapter = {
     if (useCard) {
       const card = buildFeishuCardPayload(message, uploadedImages);
       const body = useReply
-        ? { msg_type: 'interactive', content: JSON.stringify(card) }
+        ? { msg_type: 'interactive', content: JSON.stringify(card), ...(replyInThread ? { reply_in_thread: true } : {}) }
         : { receive_id: message.chatId, msg_type: 'interactive', content: JSON.stringify(card) };
       const res = await fetchWithRetryAfter(fetchImpl, endpoint, {
         method: 'POST',
@@ -511,7 +517,7 @@ export const feishuAdapter: ChannelAdapter = {
       const textChunks = chunkChannelText(fallbackText, 4000);
       for (const chunk of textChunks) {
         const textBody = useReply
-          ? { msg_type: 'text', content: JSON.stringify({ text: chunk }) }
+          ? { msg_type: 'text', content: JSON.stringify({ text: chunk }), ...(replyInThread ? { reply_in_thread: true } : {}) }
           : { receive_id: message.chatId, msg_type: 'text', content: JSON.stringify({ text: chunk }) };
         const fbRes = await fetchWithRetryAfter(fetchImpl, endpoint, {
           method: 'POST',
@@ -535,7 +541,7 @@ export const feishuAdapter: ChannelAdapter = {
     const chunks = chunkChannelText(message.text, 4000);
     for (const chunk of chunks) {
       const body = useReply
-        ? { msg_type: 'text', content: JSON.stringify({ text: chunk }) }
+        ? { msg_type: 'text', content: JSON.stringify({ text: chunk }), ...(replyInThread ? { reply_in_thread: true } : {}) }
         : { receive_id: message.chatId, msg_type: 'text', content: JSON.stringify({ text: chunk }) };
       const res = await fetchWithRetryAfter(fetchImpl, endpoint, {
         method: 'POST',

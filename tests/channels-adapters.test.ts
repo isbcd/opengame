@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chunkChannelText, normalizeChannelConfig } from '../shared/channels.ts';
 import type { ManagedSessionDetail } from '../shared/personal-agent.ts';
-import { buildDiscordMessagePayload } from '../src/channels/adapters/discord.ts';
+import { buildDiscordMessagePayload, formatDiscordSlashCommandText } from '../src/channels/adapters/discord.ts';
 import { buildFeishuCardPayload } from '../src/channels/adapters/feishu-cards.ts';
+import { parseFeishuEventPayload } from '../src/channels/adapters/feishu.ts';
 import { getChannelAdapter } from '../src/channels/adapters/index.ts';
 import { buildSlackBlocks } from '../src/channels/adapters/slack.ts';
 import {
@@ -881,7 +882,8 @@ test('Feishu non-text fast-path enforces group mention and access policy before 
   }, { dryRun: false });
   assert.equal(allowedGroup.handled, true);
   assert.equal(allowedGroup.replies[0]?.title, '暂不支持该类型附件');
-  assert.ok(allowedGroup.replies[0]?.text.includes('PNG/JPEG/WebP'));
+  assert.ok(allowedGroup.replies[0]?.text.includes('纯文本'));
+  assert.ok(!allowedGroup.replies[0]?.text.includes('PNG/JPEG/WebP'));
   assert.ok(allowedGroup.replies[0]?.links?.some((link) => link.url === 'https://cloud.example.test/studio'));
   assert.equal(runTurnCalls, 0);
 });
@@ -1405,4 +1407,271 @@ test('Slack startTransport emits botIdentity via auth.test and tolerates auth.te
   } finally {
     globalThis.WebSocket = OriginalWebSocket;
   }
+});
+
+test('Discord adapter ACKs native /new slash command within 3s and chunks >2000-char updateMessage/interaction replies (OPEND-8911, OPEND-8910)', async () => {
+  assert.equal(formatDiscordSlashCommandText({ name: 'new' }), '/new');
+  assert.equal(
+    formatDiscordSlashCommandText({
+      name: 'deploy',
+      options: [{ name: 'stop', type: 1, options: [{ name: 'project', type: 3, value: 'proj-1' }] }],
+    }),
+    '/deploy stop proj-1',
+  );
+
+  // 1. Slash command INTERACTION_CREATE (type=2) immediately sends type=5 deferred ACK then calls onInbound with interactionToken
+  const OriginalWebSocket = globalThis.WebSocket;
+  const sockets: FakeDiscordSocket[] = [];
+  class FakeDiscordSocket extends EventTarget {
+    readyState = 1;
+    static OPEN = 1;
+    constructor(_url: string) {
+      super();
+      sockets.push(this);
+      queueMicrotask(() => {
+        this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ op: 10, d: { heartbeat_interval: 60000 } }) }));
+      });
+    }
+    send() {}
+    close() { this.readyState = 3; }
+  }
+  globalThis.WebSocket = FakeDiscordSocket as unknown as typeof WebSocket;
+
+  const adapter = getChannelAdapter('discord');
+  const channel = makeTestChannel({
+    platform: 'discord',
+    transport: 'discord_gateway',
+    credentials: { botToken: 'bot-tok-1', applicationId: 'app-123' },
+  });
+
+  const apiCalls: Array<{ url: string; method: string; body: Record<string, unknown> }> = [];
+  const received: InboundChannelEvent[] = [];
+  const fetchStub = (async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    const method = init?.method ?? 'GET';
+    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+    apiCalls.push({ url: u, method, body });
+    if (u.endsWith('/gateway/bot')) {
+      return Response.json({ url: 'wss://discord.example.test' });
+    }
+    return Response.json({ id: 'msg-discord-1' });
+  }) as typeof fetch;
+
+  try {
+    const transport = await adapter.startTransport!(
+      channel,
+      { onInbound: async (ev) => { received.push(ev); } },
+      { fetchImpl: fetchStub },
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    const activeSocket = sockets[0];
+    assert.ok(activeSocket);
+    activeSocket.dispatchEvent(new MessageEvent('message', {
+      data: JSON.stringify({
+        op: 0,
+        t: 'INTERACTION_CREATE',
+        d: {
+          id: 'inter-new-1',
+          type: 2,
+          token: 'tok-abc',
+          application_id: 'app-999',
+          channel_id: 'dm-chan-1',
+          user: { id: 'u-1', username: 'alice' },
+          data: { name: 'new' },
+        },
+      }),
+    }));
+    // Autocomplete (type=4) must NOT trigger ACK or slash execution
+    activeSocket.dispatchEvent(new MessageEvent('message', {
+      data: JSON.stringify({
+        op: 0,
+        t: 'INTERACTION_CREATE',
+        d: {
+          id: 'inter-auto-1',
+          type: 4,
+          token: 'tok-auto',
+          application_id: 'app-999',
+          channel_id: 'dm-chan-1',
+          user: { id: 'u-1', username: 'alice' },
+          data: { name: 'deploy', options: [{ name: 'project', value: 'st', focused: true }] },
+        },
+      }),
+    }));
+    await new Promise((r) => setTimeout(r, 30));
+    await transport.stop();
+
+    const ackCall = apiCalls.find((c) => c.url.includes('/interactions/inter-new-1/tok-abc/callback'));
+    assert.ok(ackCall, 'Expected immediate Discord interaction callback ACK');
+    assert.deepEqual(ackCall.body, { type: 5 });
+    assert.equal(apiCalls.some((c) => c.url.includes('inter-auto-1')), false, 'Autocomplete type=4 must not be ACKed as a command');
+    assert.equal(received.length, 1);
+    assert.equal(received[0]!.text, '/new');
+    assert.equal(received[0]!.contextMeta?.interactionToken, 'tok-abc');
+    assert.equal(received[0]!.contextMeta?.applicationId, 'app-999');
+  } finally {
+    globalThis.WebSocket = OriginalWebSocket;
+  }
+
+  // 2. chunkChannelText never exceeds limit even when Chinese punctuation sits at index === limit
+  const cjkBoundary = `${'测'.repeat(2000)}。后续内容`;
+  const cjkChunks = chunkChannelText(cjkBoundary, 2000);
+  assert.ok(cjkChunks.every((c) => c.length <= 2000), `Expected every chunk <= 2000, got lengths ${cjkChunks.map((c) => c.length)}`);
+
+  // 3. Expired interaction token (401 on @original) falls back to Bot Token channel message send
+  apiCalls.length = 0;
+  const fallbackFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    const method = init?.method ?? 'GET';
+    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+    apiCalls.push({ url: u, method, body });
+    if (u.includes('/webhooks/app-999/expired-tok/messages/@original')) {
+      return Response.json({ message: 'Invalid Webhook Token' }, { status: 401 });
+    }
+    return Response.json({ id: 'msg-fallback-1' });
+  }) as typeof fetch;
+  const fallbackRes = await adapter.sendMessage(
+    channel,
+    {
+      chatId: 'dm-chan-1',
+      text: 'Delivered after 15m',
+      contextMeta: { interactionToken: 'expired-tok', applicationId: 'app-999' },
+    },
+    fallbackFetch,
+  );
+  assert.equal(fallbackRes.messageId, 'msg-fallback-1');
+  assert.ok(apiCalls.some((c) => c.url.endsWith('/channels/dm-chan-1/messages') && c.method === 'POST'));
+
+  // 4. updateMessage >2000 chars patches first chunk and posts remaining chunks sequentially with embeds on last chunk
+  apiCalls.length = 0;
+  const longText = `${'Arcade history paragraph one. '.repeat(75)}\n\n${'Second long paragraph of arcade history. '.repeat(35)}`;
+  assert.ok(longText.length > 2500);
+  await adapter.updateMessage!(
+    channel,
+    'progress-msg-1',
+    {
+      chatId: 'dm-chan-1',
+      title: 'Arcade History',
+      text: longText,
+      cardTone: 'done',
+    },
+    fetchStub,
+  );
+  assert.ok(apiCalls.length >= 2, `Expected PATCH + follow-up POST chunks, got ${apiCalls.length}`);
+  assert.equal(apiCalls[0]!.method, 'PATCH');
+  assert.ok(apiCalls[0]!.url.endsWith('/channels/dm-chan-1/messages/progress-msg-1'));
+  assert.ok(String(apiCalls[0]!.body.content).length <= 2000);
+  assert.deepEqual(apiCalls[0]!.body.embeds, []);
+  const combined = apiCalls.map((c) => String(c.body.content)).join('\n\n');
+  assert.ok(combined.includes('Second long paragraph of arcade history.'), 'Overflow content must not be truncated');
+  assert.ok(Array.isArray(apiCalls.at(-1)!.body.embeds), 'Final chunk should carry the embed');
+});
+
+test('Feishu adapter isolates group threads via message.thread_id and keeps consistent zh/en non-text attachment fallback (OPEND-8921, OPEND-8902)', async () => {
+  const feishuChannel = makeTestChannel({
+    platform: 'feishu',
+    transport: 'feishu_ws',
+    config: normalizeChannelConfig('feishu', { domain: 'feishu', accessPolicy: 'allowlist', allowedSenders: ['ou_tester'] }),
+  });
+  const larkChannel = makeTestChannel({
+    platform: 'feishu',
+    transport: 'feishu_ws',
+    config: normalizeChannelConfig('feishu', { domain: 'lark', accessPolicy: 'allowlist', allowedSenders: ['ou_tester'] }),
+  });
+
+  // 1. Distinct topic thread_ids in the same Feishu group produce distinct threadKeys (even without root_id)
+  const topicX = parseFeishuEventPayload(feishuChannel, {
+    header: { event_id: 'ev-x', event_type: 'im.message.receive_v1' },
+    event: {
+      sender: { sender_type: 'user', sender_id: { open_id: 'ou_tester' } },
+      message: {
+        message_id: 'om_x',
+        thread_id: 'omt_topic_x',
+        chat_id: 'oc_group_1',
+        chat_type: 'group',
+        message_type: 'text',
+        content: JSON.stringify({ text: '@_user_1 PHOENIX-X' }),
+        mentions: [{ key: '@_user_1', id: { open_id: 'bot_1' } }],
+      },
+    },
+  }, 'bot_1');
+  const topicY = parseFeishuEventPayload(feishuChannel, {
+    header: { event_id: 'ev-y', event_type: 'im.message.receive_v1' },
+    event: {
+      sender: { sender_type: 'user', sender_id: { open_id: 'ou_tester' } },
+      message: {
+        message_id: 'om_y',
+        thread_id: 'omt_topic_y',
+        chat_id: 'oc_group_1',
+        chat_type: 'group',
+        message_type: 'text',
+        content: JSON.stringify({ text: '@_user_1 ORION-Y' }),
+        mentions: [{ key: '@_user_1', id: { open_id: 'bot_1' } }],
+      },
+    },
+  }, 'bot_1');
+  assert.equal(topicX?.threadId, 'omt_topic_x');
+  assert.equal(topicX?.threadKey, 'oc_group_1:omt_topic_x');
+  assert.equal(topicY?.threadId, 'omt_topic_y');
+  assert.equal(topicY?.threadKey, 'oc_group_1:omt_topic_y');
+  assert.notEqual(topicX?.threadKey, topicY?.threadKey);
+
+  // 2. Both image and file attachments on Feishu CN return consistent zh-CN non-contradictory copy, and Lark returns en-US
+  const sentCards: Array<{ title?: string; text: string }> = [];
+  const router = createChannelRouter({
+    store: {
+      getSession: async () => null,
+      upsertSession: async () => ({}) as never,
+      recordMessage: async () => ({}) as never,
+      updateRuntimeState: async () => {},
+    } as never,
+    coordinator: createLocalChannelCoordinator(),
+    runner: {
+      runTurn: async () => { throw new Error('must not run'); },
+      stopTurn: async () => {},
+      answerApproval: async () => ({ chatId: 'c1', state: 'idle', assistantText: '', artifacts: [], approvals: [] }),
+      getChat: async () => null,
+    },
+    publicOrigin: 'https://studio.example.test',
+  });
+  const captureAdapter = {
+    ...getChannelAdapter('feishu'),
+    sendMessage: async (_ch: DecryptedChannel, msg: { title?: string; text: string }) => {
+      sentCards.push({ title: msg.title, text: msg.text });
+      return { messageId: `m-${sentCards.length}` };
+    },
+  };
+
+  const pngEvent = parseFeishuEventPayload(feishuChannel, {
+    header: { event_id: 'ev-png', event_type: 'im.message.receive_v1' },
+    event: {
+      sender: { sender_type: 'user', sender_id: { open_id: 'ou_tester' } },
+      message: { message_id: 'om_png', chat_id: 'oc_dm', chat_type: 'p2p', message_type: 'image', content: JSON.stringify({ image_key: 'img_1' }) },
+    },
+  });
+  const fileEvent = parseFeishuEventPayload(feishuChannel, {
+    header: { event_id: 'ev-txt', event_type: 'im.message.receive_v1' },
+    event: {
+      sender: { sender_type: 'user', sender_id: { open_id: 'ou_tester' } },
+      message: { message_id: 'om_txt', chat_id: 'oc_dm', chat_type: 'p2p', message_type: 'file', content: JSON.stringify({ file_key: 'file_1' }) },
+    },
+  });
+  const larkFileEvent = parseFeishuEventPayload(larkChannel, {
+    header: { event_id: 'ev-lark-txt', event_type: 'im.message.receive_v1' },
+    event: {
+      sender: { sender_type: 'user', sender_id: { open_id: 'ou_tester' } },
+      message: { message_id: 'om_lark_txt', chat_id: 'oc_dm', chat_type: 'p2p', message_type: 'file', content: JSON.stringify({ file_key: 'file_2' }) },
+    },
+  });
+
+  await router.handleInbound(feishuChannel, pngEvent!, { adapter: captureAdapter });
+  await router.handleInbound(feishuChannel, fileEvent!, { adapter: captureAdapter });
+  await router.handleInbound(larkChannel, larkFileEvent!, { adapter: captureAdapter });
+
+  assert.equal(sentCards.length, 3);
+  assert.match(sentCards[0]!.text, /纯文本/);
+  assert.doesNotMatch(sentCards[0]!.text, /PNG\/JPEG\/WebP/i);
+  assert.match(sentCards[1]!.text, /纯文本/, 'Feishu CN file attachment must also reply in zh-CN');
+  assert.doesNotMatch(sentCards[1]!.text, /PNG\/JPEG\/WebP/i);
+  assert.match(sentCards[2]!.text, /plain text/i, 'Lark international file attachment must reply in en-US');
+  assert.doesNotMatch(sentCards[2]!.text, /PNG\/JPEG\/WebP/i);
 });

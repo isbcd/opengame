@@ -52,6 +52,43 @@ export function stripDiscordMentions(text: string, botUserId?: string): string {
   return text.replace(/<@!?\d+>/g, '').trim();
 }
 
+type DiscordSlashOption = {
+  name?: string;
+  type?: number;
+  value?: unknown;
+  options?: DiscordSlashOption[];
+};
+
+export function formatDiscordSlashCommandText(data?: {
+  name?: string;
+  options?: DiscordSlashOption[];
+}): string {
+  const commandName = typeof data?.name === 'string' ? data.name.trim() : '';
+  if (!commandName) return '';
+  const parts: string[] = [`/${commandName}`];
+  const walkOptions = (options?: DiscordSlashOption[]) => {
+    if (!Array.isArray(options)) return;
+    for (const opt of options) {
+      if (!opt || typeof opt !== 'object') continue;
+      if (Array.isArray(opt.options) && opt.options.length > 0) {
+        if (typeof opt.name === 'string' && opt.name.trim()) {
+          parts.push(opt.name.trim());
+        }
+        walkOptions(opt.options);
+      } else if (opt.type === 1 || opt.type === 2) {
+        if (typeof opt.name === 'string' && opt.name.trim()) {
+          parts.push(opt.name.trim());
+        }
+      } else if (opt.value !== undefined && opt.value !== null) {
+        const val = String(opt.value).trim();
+        if (val) parts.push(val);
+      }
+    }
+  };
+  walkOptions(data?.options);
+  return parts.join(' ');
+}
+
 function discordEmbedColor(tone?: OutboundChannelMessage['cardTone']): number {
   switch (tone) {
     case 'working':
@@ -300,8 +337,82 @@ export const discordAdapter: ChannelAdapter = {
             const interaction = payload.d;
             const interactionId = typeof interaction.id === 'string' ? interaction.id : '';
             const token = typeof interaction.token === 'string' ? interaction.token : '';
-            const data = interaction.data as { custom_id?: string; component_type?: number } | undefined;
-            if (!interactionId || !token || !data?.custom_id || data.component_type !== 2) return;
+            const interactionType = typeof interaction.type === 'number' ? interaction.type : undefined;
+            const data = interaction.data as {
+              custom_id?: string;
+              component_type?: number;
+              name?: string;
+              options?: DiscordSlashOption[];
+            } | undefined;
+            if (!interactionId || !token || !data) return;
+            const member = interaction.member as { user?: { id?: string; username?: string; bot?: boolean } } | undefined;
+            const user = member?.user ?? interaction.user as { id?: string; username?: string; bot?: boolean } | undefined;
+            if (!user || user.bot) return;
+            const chatId = String((interaction.message as { channel_id?: string } | undefined)?.channel_id ?? interaction.channel_id ?? '');
+            if (!chatId) return;
+
+            if (
+              interactionType === 2
+              || (interactionType === undefined && !data.custom_id && typeof data.name === 'string' && data.name.trim())
+            ) {
+              const slashText = formatDiscordSlashCommandText(data);
+              if (!slashText) return;
+              const applicationId = typeof interaction.application_id === 'string' && interaction.application_id.trim()
+                ? interaction.application_id.trim()
+                : (channel.credentials.applicationId?.trim() || botUserId);
+              void (async () => {
+                // Discord requires an interaction callback ACK within 3 seconds before webhook edits.
+                let acked = false;
+                try {
+                  const ackRes = await fetchImpl(`${DISCORD_API}/interactions/${encodeURIComponent(interactionId)}/${encodeURIComponent(token)}/callback`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ type: 5 }),
+                  });
+                  acked = ackRes.ok;
+                } catch {
+                  /* fail-open: fall back to bot channel message if deferred ACK failed */
+                }
+                try {
+                  await callbacks.onInbound({
+                    channelId: channel.id,
+                    platform: 'discord',
+                    eventId: interactionId,
+                    chatId,
+                    threadKey: chatId,
+                    senderId: user.id ?? 'unknown',
+                    senderName: user.username,
+                    chatType: interaction.guild_id ? 'group' : 'dm',
+                    isMentioned: true,
+                    text: slashText,
+                    ...(acked
+                      ? {
+                          contextMeta: {
+                            interactionToken: token,
+                            ...(applicationId ? { applicationId } : {}),
+                          },
+                        }
+                      : {}),
+                  });
+                } catch {
+                  if (acked && applicationId) {
+                    await fetchImpl(
+                      `${DISCORD_API}/webhooks/${encodeURIComponent(applicationId)}/${encodeURIComponent(token)}/messages/@original`,
+                      {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ content: 'Command failed. Please try again.' }),
+                      },
+                    ).catch(() => {
+                      /* fail-open: best-effort error fallback on deferred slash interaction */
+                    });
+                  }
+                }
+              })();
+              return;
+            }
+
+            if (!data.custom_id || data.component_type !== 2) return;
             const parts = data.custom_id.split(':');
             const kind = parts.shift();
             const parsedSessionId = parts.length >= 2 ? parts.shift() : undefined;
@@ -313,11 +424,6 @@ export const discordAdapter: ChannelAdapter = {
             }).catch(() => {
               /* fail-open: interaction deferred ACK is best-effort */
             });
-            const member = interaction.member as { user?: { id?: string; username?: string; bot?: boolean } } | undefined;
-            const user = member?.user ?? interaction.user as { id?: string; username?: string; bot?: boolean } | undefined;
-            if (!user || user.bot) return;
-            const chatId = String((interaction.message as { channel_id?: string } | undefined)?.channel_id ?? interaction.channel_id ?? '');
-            if (!chatId) return;
             void callbacks.onInbound({
               channelId: channel.id, platform: 'discord', eventId: interactionId,
               chatId, threadKey: chatId, messageId: interactionId,
@@ -461,33 +567,70 @@ export const discordAdapter: ChannelAdapter = {
       ? message.contextMeta.applicationId
       : channel.credentials.applicationId;
 
+    const botToken = channel.credentials.botToken?.trim();
     const { embeds, components } = buildDiscordMessagePayload(message);
+    const files = (message.media ?? []).filter((m) => Boolean(m.bytes)).slice(0, 3);
 
     if (interactionToken && applicationId) {
-      const res = await fetchWithRetryAfter(
-        fetchImpl,
-        `${DISCORD_API}/webhooks/${encodeURIComponent(applicationId)}/${encodeURIComponent(interactionToken)}/messages/@original`,
-        {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            content: message.text.slice(0, 2000),
-            ...(embeds ? { embeds } : {}),
-            ...(components ? { components } : {}),
-          }),
-        },
-      );
-      if (!res.ok) {
-        throw new Error(`Discord interaction reply failed (${res.status})`);
+      const chunks = chunkChannelText(message.text, 2000);
+      if (chunks.length === 0) chunks.push(message.title ?? 'Done.');
+      const isSingle = chunks.length === 1;
+      let lastId: string | undefined;
+      let webhookExpired = false;
+
+      for (let i = 0; i < chunks.length; i += 1) {
+        const isFirst = i === 0;
+        const isLast = i === chunks.length - 1;
+        const url = isFirst
+          ? `${DISCORD_API}/webhooks/${encodeURIComponent(applicationId)}/${encodeURIComponent(interactionToken)}/messages/@original`
+          : `${DISCORD_API}/webhooks/${encodeURIComponent(applicationId)}/${encodeURIComponent(interactionToken)}`;
+        const bodyPayload: Record<string, unknown> = {
+          content: chunks[i],
+          ...(isFirst && !isSingle
+            ? { embeds: [], components: [] }
+            : {
+                ...(isLast && embeds ? { embeds } : {}),
+                ...(isLast && components ? { components } : {}),
+              }),
+        };
+        const chunkFiles = isLast ? files : [];
+        let res: Response;
+        if (chunkFiles.length > 0) {
+          const form = new FormData();
+          form.append('payload_json', JSON.stringify(bodyPayload));
+          chunkFiles.forEach((f, idx) => {
+            form.append(`files[${idx}]`, new Blob([new Uint8Array(f.bytes!)], { type: f.mimeType }), f.filename);
+          });
+          res = await fetchWithRetryAfter(fetchImpl, url, {
+            method: isFirst ? 'PATCH' : 'POST',
+            body: form,
+          });
+        } else {
+          res = await fetchWithRetryAfter(fetchImpl, url, {
+            method: isFirst ? 'PATCH' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(bodyPayload),
+          });
+        }
+        if (!res.ok) {
+          // Interaction tokens expire after 15 minutes; fall back to bot channel delivery if available.
+          if (isFirst && (res.status === 401 || res.status === 404) && botToken) {
+            webhookExpired = true;
+            break;
+          }
+          throw new Error(`Discord interaction reply failed (${res.status})`);
+        }
+        const data = (await res.json().catch(() => {
+          /* fail-open: optional interaction message ID parse */
+          return {};
+        })) as { id?: string };
+        lastId = data.id ?? lastId;
       }
-      const data = (await res.json().catch(() => {
-        /* fail-open: optional interaction message ID parse */
-        return {};
-      })) as { id?: string };
-      return { messageId: data.id };
+      if (!webhookExpired) {
+        return { messageId: lastId };
+      }
     }
 
-    const botToken = channel.credentials.botToken?.trim();
     if (!botToken) throw new Error('Discord Bot Token is required to send messages.');
 
     const chunks = chunkChannelText(message.text, 2000);
@@ -505,12 +648,12 @@ export const discordAdapter: ChannelAdapter = {
         ...(isLast && components ? { components } : {}),
       };
 
-      const files = isLast ? (message.media ?? []).filter((m) => Boolean(m.bytes)).slice(0, 3) : [];
+      const chunkFiles = isLast ? files : [];
       let res: Response;
-      if (files.length > 0) {
+      if (chunkFiles.length > 0) {
         const form = new FormData();
         form.append('payload_json', JSON.stringify(bodyPayload));
-        files.forEach((f, idx) => {
+        chunkFiles.forEach((f, idx) => {
           form.append(`files[${idx}]`, new Blob([new Uint8Array(f.bytes!)], { type: f.mimeType }), f.filename);
         });
         res = await fetchWithRetryAfter(fetchImpl, `${DISCORD_API}/channels/${encodeURIComponent(message.chatId)}/messages`, {
@@ -550,33 +693,69 @@ export const discordAdapter: ChannelAdapter = {
     const botToken = channel.credentials.botToken?.trim();
     if (!botToken) return;
     const { embeds, components } = buildDiscordMessagePayload(message);
-    const bodyPayload: Record<string, unknown> = {
-      content: (message.title && !embeds ? `**${message.title}**\n\n${message.text}` : message.text).slice(0, 2000),
-      ...(embeds ? { embeds } : {}),
-      ...(components ? { components } : {}),
-    };
+    const rawContent = message.title && !embeds ? `**${message.title}**\n\n${message.text}` : message.text;
+    const chunks = chunkChannelText(rawContent, 2000);
+    if (chunks.length === 0) chunks.push(message.title ?? 'Done.');
     const files = (message.media ?? []).filter((m) => Boolean(m.bytes)).slice(0, 3);
-    let res: Response;
-    if (files.length > 0) {
-      const form = new FormData();
-      form.append('payload_json', JSON.stringify(bodyPayload));
-      files.forEach((f, idx) => {
-        form.append(`files[${idx}]`, new Blob([new Uint8Array(f.bytes!)], { type: f.mimeType }), f.filename);
-      });
-      res = await fetchWithRetryAfter(fetchImpl, `${DISCORD_API}/channels/${encodeURIComponent(message.chatId)}/messages/${encodeURIComponent(messageId)}`, {
-        method: 'PATCH',
-        headers: { Authorization: `Bot ${botToken}` },
-        body: form,
-      });
-    } else {
-      res = await fetchWithRetryAfter(fetchImpl, `${DISCORD_API}/channels/${encodeURIComponent(message.chatId)}/messages/${encodeURIComponent(messageId)}`, {
-        method: 'PATCH',
-        headers: { Authorization: `Bot ${botToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(bodyPayload),
-      });
-    }
-    if (!res.ok) {
-      throw new Error(`Discord edit failed (${res.status})`);
+
+    const sendPayload = async (
+      url: string,
+      method: 'PATCH' | 'POST',
+      bodyPayload: Record<string, unknown>,
+      attachFiles: typeof files,
+    ) => {
+      let res: Response;
+      if (attachFiles.length > 0) {
+        const form = new FormData();
+        form.append('payload_json', JSON.stringify(bodyPayload));
+        attachFiles.forEach((f, idx) => {
+          form.append(`files[${idx}]`, new Blob([new Uint8Array(f.bytes!)], { type: f.mimeType }), f.filename);
+        });
+        res = await fetchWithRetryAfter(fetchImpl, url, {
+          method,
+          headers: { Authorization: `Bot ${botToken}` },
+          body: form,
+        });
+      } else {
+        res = await fetchWithRetryAfter(fetchImpl, url, {
+          method,
+          headers: { Authorization: `Bot ${botToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(bodyPayload),
+        });
+      }
+      if (!res.ok) {
+        throw new Error(method === 'PATCH' ? `Discord edit failed (${res.status})` : `Discord send failed (${res.status})`);
+      }
+    };
+
+    const isSingle = chunks.length === 1;
+    await sendPayload(
+      `${DISCORD_API}/channels/${encodeURIComponent(message.chatId)}/messages/${encodeURIComponent(messageId)}`,
+      'PATCH',
+      {
+        content: chunks[0],
+        ...(isSingle
+          ? {
+              ...(embeds ? { embeds } : {}),
+              ...(components ? { components } : {}),
+            }
+          : { embeds: [], components: [] }),
+      },
+      isSingle ? files : [],
+    );
+
+    for (let i = 1; i < chunks.length; i += 1) {
+      const isLast = i === chunks.length - 1;
+      await sendPayload(
+        `${DISCORD_API}/channels/${encodeURIComponent(message.chatId)}/messages`,
+        'POST',
+        {
+          content: chunks[i],
+          ...(isLast && embeds ? { embeds } : {}),
+          ...(isLast && components ? { components } : {}),
+        },
+        isLast ? files : [],
+      );
     }
   },
 

@@ -509,12 +509,16 @@ export function chunkChannelText(text: string, maxChars: number): string[] {
         splitAt = lineIdx;
       }
     }
-    // 3. Prefer sentence boundary or whitespace outside URLs.
+    // 3. Prefer sentence boundary or whitespace outside URLs (never exceeding `limit`).
     if (splitAt < 0) {
       for (let i = limit; i >= Math.floor(limit * 0.5); i -= 1) {
         const ch = remaining[i];
-        if (ch === ' ' || ch === '\t' || ch === '。' || ch === '！' || ch === '？') {
-          splitAt = ch === ' ' || ch === '\t' ? i : i + 1;
+        if (ch === ' ' || ch === '\t') {
+          splitAt = i;
+          break;
+        }
+        if (i < limit && (ch === '。' || ch === '！' || ch === '？')) {
+          splitAt = i + 1;
           break;
         }
       }
