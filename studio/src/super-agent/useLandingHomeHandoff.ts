@@ -34,7 +34,7 @@ import { uploadSuperAgentFile } from './superAgentClient';
 const submissionCheck = Symbol('landing owner check');
 const retryDelay = 1000;
 const readWindow = 2 * retryDelay;
-type LandingRetry = { id: string; epoch: number; deadline: number; timer?: number; notified?: boolean };
+type LandingRetry = { id: string; epoch: number; deadline: number; timer?: number };
 type ReadLimit = { id: string; timer: number; deadline: number; finish: (epoch: number) => void };
 const transferFailed = 'Your prompt could not be transferred. Resubmit it from the homepage.';
 const accountUnverified = 'We could not verify your account. Return to the homepage in this tab and resubmit. Add any attachments again.';
@@ -201,7 +201,7 @@ function useStudioLandingHomeHandoff({
       return;
     }
     const previous = retry.current?.id === id ? retry.current : null;
-    if (previous?.notified || previous?.timer !== undefined) return;
+    if (previous?.timer !== undefined) return;
     const epoch = lastAttemptEpoch.current;
     const now = Date.now();
     // Give a refreshed identity its own retry, but cap repeated refreshes at two delay intervals.
@@ -383,25 +383,25 @@ function useStudioLandingHomeHandoff({
       const explainReadFailure = async (epoch = attemptAccountEpoch) => {
         const limit = readLimit.current;
         if (!limit || limit.id !== homeHandoffId) return;
-        if (readFailure === 'account') {
-          // Another tab may have claimed or consumed the draft during the last identity lookup.
-          let taken = false;
+        // A confirmation still in flight at the deadline must not delay the notice.
+        let taken = false;
+        if (readFailure === 'account' && !pastLimit()) {
           const source = await readLandingHomeHandoff(homeHandoffId, (_, holder) => {
             taken = Boolean(holder && holder !== tabId);
           });
-          if (!source || source === 'expired' || taken) return;
+          if (!source || source === 'expired') taken = true;
         }
         const latest = latestRef.current;
         if (!mounted.current || !latest.active || latest.cloudGuest || currentGameUrl().href !== url.href ||
           completed.current === homeHandoffId || readLimit.current !== limit || epoch !== latest.cloudAccountEpoch) return;
-        if (pastLimit()) completed.current = homeHandoffId;
-        else if (retry.current?.id === homeHandoffId) retry.current.notified = true;
+        completed.current = homeHandoffId;
         clearReadLimit();
+        if (taken) return;
         event.report('read_failed');
         latest.onNotice?.(readFailure === 'account' ? accountUnverified : transferFailed);
       };
       const boundReadFailure = () => {
-        if (!mounted.current || currentGameUrl().href !== url.href || (retry.current?.id === homeHandoffId && retry.current.notified)) return;
+        if (!mounted.current || currentGameUrl().href !== url.href) return;
         if (readLimit.current) {
           readLimit.current.finish = explainReadFailure;
           return;

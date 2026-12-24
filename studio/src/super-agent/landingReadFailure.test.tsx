@@ -25,7 +25,7 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-it.each(['503', 'offline', 'timeout', 'database', 'recovered', 'navigated', 'switched', 'taken', 'consumed'])(
+it.each(['503', 'offline', 'timeout', 'database', 'recovered', 'navigated', 'switched', 'taken', 'consumed', 'early notice', 'slow confirmation'])(
   'only explains an exhausted read on the active draft for %s', async scenario => {
     vi.useFakeTimers();
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -40,6 +40,9 @@ it.each(['503', 'offline', 'timeout', 'database', 'recovered', 'navigated', 'swi
     let taken = false;
     mocks.read.mockImplementation(async (_, observe) => {
       if (scenario === 'database') return 'unavailable';
+      if (scenario === 'slow confirmation' && mocks.read.mock.calls.length === 3) {
+        await new Promise(resolve => setTimeout(resolve, 3000));
+      }
       if (taken && scenario === 'consumed') return null;
       observe?.(rollout, taken ? 'other-tab' : undefined);
       return record;
@@ -66,6 +69,28 @@ it.each(['503', 'offline', 'timeout', 'database', 'recovered', 'navigated', 'swi
       expect(notice).not.toHaveBeenCalled();
       await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
       await flush();
+      if (scenario === 'early notice' || scenario === 'slow confirmation') {
+        if (scenario === 'slow confirmation') await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(notice).toHaveBeenCalledTimes(1);
+        expect(send).toHaveBeenCalledTimes(1);
+        mocks.account.mockResolvedValue(owner);
+        await act(async () => { await vi.advanceTimersByTimeAsync(1300); });
+        await act(async () => controls.setEpoch(2));
+        await flush();
+        await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+        expect(mocks.account).toHaveBeenCalledTimes(2);
+        expect(mocks.hold).not.toHaveBeenCalled();
+        expect(mocks.upload).not.toHaveBeenCalled();
+        expect(mocks.remove).not.toHaveBeenCalled();
+        expect(notice).toHaveBeenCalledTimes(1);
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(send.mock.calls[0][1].body)).toMatchObject({ reason_code: 'read_failed', auto_send: 'skipped' });
+        await act(async () => root.render(<LandingHarness key="reload" controls={controls} onNotice={notice} applyPendingHandoff={vi.fn()} />));
+        await flush();
+        expect(mocks.hold).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: 'original', autoSend: false }));
+        expect(send).toHaveBeenCalledTimes(1);
+        return;
+      }
       if (scenario === 'recovered') {
         expect(mocks.hold).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: 'original', autoSend: false }));
         expect(notice).not.toHaveBeenCalled();
@@ -79,6 +104,7 @@ it.each(['503', 'offline', 'timeout', 'database', 'recovered', 'navigated', 'swi
         return;
       }
       if (['navigated', 'taken', 'consumed'].includes(scenario)) {
+        await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
         expect(notice).not.toHaveBeenCalled();
         expect(send).not.toHaveBeenCalled();
         return;
