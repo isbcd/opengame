@@ -1179,7 +1179,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const navStandaloneMcp = navPage.settings === 'mcp' && !navPage.mcpInSettings;
   const navSettings = navTemplatesPage || navStandaloneMcp ? null : navPage.settings;
   const navSuperAgentActive = navPage.superAgent && !navSettings && !navTemplatesPage;
-  const helpInDrawer = narrow && navSuperAgentActive && (!navPage.superAgentMode || Boolean(navPage.superAgentChat));
+  const helpInSidebar = navPage.workflowApps || (narrow && navSuperAgentActive && (!navPage.superAgentMode || Boolean(navPage.superAgentChat)));
   const navCurrentPage = navTemplatesPage || navPage.explore || ((Boolean(navPage.modelHub) || Boolean(navPage.modelOverview)) && !navSettings) || (navPage.skills && !navSettings) ? 'explore' : navStandaloneMcp ? 'mcp' : (navPage.plugins && !navSettings) ? 'plugins' : navSuperAgentActive ? 'agent' : null;
   const navEditorRoute = !navSettings && !isWorkspacePageOpen(navPage, navTemplatesPage);
   const navEditorActive = navEditorRoute && !navConnectionsOpen;
@@ -1355,6 +1355,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     onNotify: (msg, tone = 'info') => navigationToast.showToast(msg, tone, 'feedback'),
   };
 
+  const sidebarProps = {
+    ...appNavProps, searchNavigation: sidebarSearchNavigation,
+    showHelp: !editorRoute && helpInSidebar, onPricingCheckout: markPricingCheckout,
+  };
+
   const magi2Suppressed = hostChrome || presentation.embedded || isMagi2ModalRouteSuppressed(page);
   const magi2SeenParam = typeof location !== 'undefined' && /[?&]od_bf_seen=/.test(location.search);
   const [magi2Activated, setMagi2Activated] = useState(!magi2Suppressed || magi2SeenParam);
@@ -1405,12 +1410,10 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
               inert={!appSidebarOpen || undefined}
             >
               <AppSidebar
-                {...appNavProps}
-                searchNavigation={sidebarSearchNavigation}
+                {...sidebarProps}
                 workspaceOnly
                 showFooterAccount={editorRoute}
                 visible={appSidebarOpen}
-                onPricingCheckout={markPricingCheckout}
                 onCollapse={() => updateAppSidebarOpen(false)}
                 loginBonus={cloudWeb && !hostChrome && !presentation.embedded && !narrow && appSidebarOpen ? <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} /> : undefined}
               />
@@ -1426,11 +1429,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                   onKeyDown={event => event.stopPropagation()}
                 >
                   <AppSidebar
-                    {...appNavProps}
-                    searchNavigation={sidebarSearchNavigation}
+                    {...sidebarProps}
                     inDrawer
-                    showHelp={!editorRoute && helpInDrawer}
-                    onPricingCheckout={markPricingCheckout}
                     onCollapse={() => setAppSidebarDrawerOpen(false)}
                     onAfterNavigate={() => setAppSidebarDrawerOpen(false)}
                   />
@@ -1462,7 +1462,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                 />
               )}
               <div className="motion-workspace">
-                {cloudWeb && !hostChrome && !presentation.embedded && (!dockWorkspaceRail || !appSidebarOpen || narrow) && <div className="om-app-floating-login-bonus">
+                {cloudWeb && !hostChrome && !presentation.embedded && !navPage.workflowApps && (!dockWorkspaceRail || !appSidebarOpen || narrow) && <div className="om-app-floating-login-bonus">
                   <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} />
                 </div>}
       {isRoutePending && <div className="motion-route-progress" role="progressbar" aria-hidden="true" />}
@@ -1561,7 +1561,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     </div>
     </Dialog.Root>
     <OverlayLayer {...overlaySharedProps} placement="portal" />
-    {!editorRoute && !hostChrome && !helpInDrawer && !navPage.workflowApps && <HelpMenu />}
+    {!editorRoute && !hostChrome && !helpInSidebar && <HelpMenu />}
     {cloudWeb && <EntitlementModalHost />}
     <MonetizationGateModal />
     {magi2Activated && (

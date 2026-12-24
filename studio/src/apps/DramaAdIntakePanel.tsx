@@ -36,7 +36,7 @@ interface DramaAdIntakePanelProps {
   readonly modelProvidersEnabled: boolean;
   readonly adaptationNote: string;
   readonly showNoteBox: boolean;
-  readonly liveEstimate: DramaAdCostEstimate;
+  readonly liveEstimate: Pick<DramaAdCostEstimate, 'stageNowUsd' | 'remainingAfterApprovalUsd'> | null;
   readonly submitting: boolean;
   readonly onAddBlankDraft: () => void;
   readonly onSelectDraft: (id: string) => void;
@@ -376,11 +376,13 @@ export function DramaAdIntakePanel({
               ? t('Stage 1 est. (turnaround · {count})', { count: selectedDraftCount })
               : t('Full run est. (24h auto · {count})', { count: selectedDraftCount })}
           </span>
-          <span className="od-wa-est-usd od-wa-mono">{fmtUsd(liveEstimate.stageNowUsd)}</span>
+          <span className="od-wa-est-usd od-wa-mono">
+            {liveEstimate ? fmtUsd(liveEstimate.stageNowUsd) : t('Estimate unavailable')}
+          </span>
         </div>
         <div className="od-wa-est-sub">
           {runMode === 'confirm_turnaround'
-            ? t('Remaining {usd} billed after turnaround approval · Charged on success', {
+            ? liveEstimate && t('Remaining {usd} billed after turnaround approval · Charged on success', {
                 usd: fmtUsd(liveEstimate.remainingAfterApprovalUsd),
               })
             : t('Cloud persisted 24h queue · Safe to close browser · Charged on success')}

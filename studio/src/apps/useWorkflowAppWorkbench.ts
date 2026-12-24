@@ -81,6 +81,9 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
   const [stageOpen, setStageOpen] = useState(false);
   const queueButtonRef = useRef<HTMLButtonElement>(null);
   const pendingRunIds = useRef(new Set<string>());
+  // Polling the queue must not invalidate an in-flight bootstrap or app list.
+  const appsVersion = useRef(0);
+  const bootstrapVersion = useRef(0);
   const refreshVersion = useRef(0);
   const reloadInFlightRef = useRef<Promise<void> | null>(null);
 
@@ -116,10 +119,12 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
   );
 
   const refreshApps = useCallback(async () => {
+    const version = ++appsVersion.current;
     try {
       const list = await listWorkflowApps();
-      if (list.length > 0) setApps(list);
+      if (version === appsVersion.current && list.length > 0) setApps(list);
     } catch (error) {
+      if (version !== appsVersion.current) return;
       if (isWorkflowAppAuthError(error)) {
         setAuthRequired(true);
         return;
@@ -129,10 +134,12 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
   }, [showToast]);
 
   const refreshBootstrap = useCallback(async () => {
+    const version = ++bootstrapVersion.current;
     try {
       const info = await getWorkflowAppBootstrap(activeSlug);
-      setBootstrap(info);
+      if (version === bootstrapVersion.current) setBootstrap(info);
     } catch (error) {
+      if (version !== bootstrapVersion.current) return;
       if (isWorkflowAppAuthError(error)) setAuthRequired(true);
     }
   }, [activeSlug]);
@@ -173,10 +180,18 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     void Promise.all([refreshBootstrap(), pollRuns()]);
   }, [refreshBootstrap, pollRuns]);
 
+  const invalidateWorkspace = useCallback(() => {
+    appsVersion.current += 1;
+    bootstrapVersion.current += 1;
+    refreshVersion.current += 1;
+    reloadInFlightRef.current = null;
+  }, []);
+
   useEffect(() => {
     void refreshApps();
     void refreshBootstrap();
-  }, [refreshApps, refreshBootstrap]);
+    return invalidateWorkspace;
+  }, [refreshApps, refreshBootstrap, invalidateWorkspace]);
 
   useEffect(() => {
     void pollRuns();
@@ -203,13 +218,16 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     if (newlySignedIn || recoveringBanner) {
       lastAuthRecoveryIdentityRef.current = signedInIdentity;
       setAuthRequired(false);
-      void reloadWorkspace();
+      // An in-flight focus refresh may still belong to the guest.
+      void reloadWorkspace(newlySignedIn);
     }
   }, [signedInIdentity, authRequired, reloadWorkspace]);
 
   useEffect(() => subscribePrivateAccountChanged(() => {
     if (isCloudSignOutDispatch() || isPrivateAccountSignOutDispatch()) {
+      invalidateWorkspace();
       lastAuthRecoveryIdentityRef.current = null;
+      setApps([...BUILTIN_WORKFLOW_APPS]);
       setRuns([]);
       setBootstrap(null);
       setAuthRequired(true);
@@ -218,7 +236,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     lastAuthRecoveryIdentityRef.current = null;
     setAuthRequired(false);
     void reloadWorkspace(true);
-  }), [reloadWorkspace]);
+  }), [invalidateWorkspace, reloadWorkspace]);
 
   useEffect(() => {
     if (!authRequired) return;
@@ -311,10 +329,17 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
   };
 
   const selectedDrafts = useMemo(() => drafts.filter((d) => d.selected && d.script.trim()), [drafts]);
-  const liveEstimate = useMemo(
-    () => estimateDramaAdCost({ modelPresetId: models.effectivePresetId, mode: runMode, count: selectedDrafts.length }),
-    [models.effectivePresetId, runMode, selectedDrafts.length],
-  );
+  const liveEstimate = useMemo(() => {
+    const preset = models.pricingRows.find(row => row.isSelected)?.preset;
+    if (!preset) return null;
+    const estimate = estimateDramaAdCost({ modelPresetId: preset.id, mode: runMode, count: selectedDrafts.length });
+    if (estimate.unitCastUsd === preset.castUsd && estimate.unitVideoUsd === preset.videoUsd) return estimate;
+    // Honor workspace-specific rates with the same batch limit as the built-in calculator.
+    return {
+      stageNowUsd: estimate.count * (runMode === 'confirm_turnaround' ? preset.castUsd : preset.castUsd + preset.videoUsd),
+      remainingAfterApprovalUsd: estimate.count * preset.videoUsd,
+    };
+  }, [models.pricingRows, runMode, selectedDrafts.length]);
 
   const queueCounts = useMemo(() => {
     const counts = { all: runs.length, review: 0, running: 0, done: 0, error: 0 };

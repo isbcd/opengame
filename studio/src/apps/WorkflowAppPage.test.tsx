@@ -132,10 +132,15 @@ function withFinalVideo(run: WorkflowAppRunRecord): WorkflowAppRunRecord {
   };
 }
 
-async function renderWorkbench(initialRuns: WorkflowAppRunRecord[] = []) {
+async function renderWorkbench(
+  initialRuns: WorkflowAppRunRecord[] = [],
+  intercept?: (url: string) => Promise<Response> | Response | undefined,
+) {
   const server = { runs: initialRuns };
   const requests = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    const response = intercept?.(url);
+    if (response) return response;
     const method = (init?.method ?? 'GET').toUpperCase();
 
     if (url === workflowAppsApiPath() && method === 'GET') {
@@ -554,6 +559,28 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(queue()?.textContent).toContain('Alien & Crispy Yam Chips');
   });
 
+  it.each(['apps', 'bootstrap'])('ignores a late guest %s 401 after the signed-in queue loads', async endpoint => {
+    const target = endpoint === 'apps' ? workflowAppsApiPath() : workflowAppsApiPath('/drama-ad/bootstrap');
+    let signedIn = false;
+    let finish!: (response: Response) => void;
+    const stale = new Promise<Response>(resolve => { finish = resolve; });
+    const unauthorized = () => Response.json({ error: 'Sign in required' }, { status: 401 });
+    const run = makeSampleRun();
+    await renderWorkbench([run], url => {
+      if (signedIn || !url.startsWith(workflowAppsApiPath())) return;
+      return url === target ? stale : unauthorized();
+    });
+    expect(container.querySelector('.od-wa-notice-auth')).toBeTruthy();
+    await act(async () => button('24h Queue').click());
+    signedIn = true;
+    await act(async () => { dispatchPrivateAccountChanged(false); });
+    expect(queue()?.textContent).toContain(run.title);
+    expect(container.querySelector('.od-wa-notice-auth')).toBeNull();
+    await act(async () => finish(unauthorized()));
+    expect(container.querySelector('.od-wa-notice-auth')).toBeNull();
+    expect(queue()?.textContent).toContain(run.title);
+  });
+
   it('populates pricing comparison rows from live catalog, labels close as Close, and uses layout-agnostic queue empty copy', async () => {
     const bootstrapPath = workflowAppsApiPath('/drama-ad/bootstrap');
     vi.stubGlobal(
@@ -593,6 +620,7 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
             mode: 'opendesign',
             models: [
               { id: 'opendesign:magi-2', provider: 'opendesign', modelId: 'magi-2', label: 'Magi 2 Live', modality: 'video', source: 'live', mode: 'text-to-video', recommendedCapabilities: ['high_quality'] },
+              { id: 'opendesign:flash', provider: 'opendesign', modelId: 'doubao-seedance-2-5-flash-261115', label: 'Seedance 2.5 Flash', modality: 'video', source: 'live', mode: 'text-to-video' },
               { id: 'opendesign:wan-2.7', provider: 'opendesign', modelId: 'wan-2.7', label: 'Wan 2.7 Live', modality: 'video', source: 'live', mode: 'text-to-video', description: 'Balanced cinematic motion' },
             ],
           });
@@ -623,6 +651,12 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(dialog.textContent).toContain('Magi 2 Live');
     expect(dialog.textContent).toContain('Wan 2.7 Live');
     expect(dialog.textContent).toContain('Balanced cinematic motion');
+    const row = (label: string) => Array.from(dialog.querySelectorAll('tbody tr'))
+      .find(tr => tr.textContent?.includes(label))?.textContent;
+    expect(row('Seedance 2.5 Flash')).toContain('$0.30');
+    expect(row('Magi 2 Live')).toContain('$0.68');
+    expect(row('Wan 2.7 Live')).toContain('Estimate unavailable');
+    expect(row('Wan 2.7 Live')).not.toContain('$');
     const footerBtn = dialog.querySelector('.od-wa-modal-ft button')!;
     expect(footerBtn.textContent?.trim()).toBe('Close');
   });

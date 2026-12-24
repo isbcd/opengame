@@ -5,7 +5,6 @@ import {
 } from '../../../shared/gateway';
 import {
   DRAMA_AD_MODEL_PRESETS,
-  findDramaAdModelPreset,
   type DramaAdModelPreset,
   type WorkflowAppRunRecord,
 } from '../../../shared/workflow-apps';
@@ -27,10 +26,8 @@ export interface PricingComparisonRow {
   readonly modelId: string;
   readonly label: string;
   readonly translateLabel: boolean;
-  readonly tierBadge: string;
-  readonly estUsd: number;
-  readonly useCase: string;
-  readonly translateUseCase: boolean;
+  readonly preset?: DramaAdModelPreset;
+  readonly description?: string;
   readonly isSelected: boolean;
 }
 
@@ -232,27 +229,6 @@ export function presetIdForVideoModel(modelId?: string): string {
   return 'seedance26';
 }
 
-function matchPresetForModel(
-  modelId: string,
-  presets: readonly DramaAdModelPreset[],
-): { exact: DramaAdModelPreset | undefined; effective: DramaAdModelPreset } {
-  const exact = presets.find(
-    (preset) => preset.modelId === modelId || preset.fallbackModelIds?.includes(modelId),
-  );
-  if (exact) return { exact, effective: exact };
-  const inferredId = presetIdForVideoModel(modelId);
-  const fromPresets = presets.find((preset) => preset.id === inferredId);
-  return { exact: undefined, effective: fromPresets ?? findDramaAdModelPreset(inferredId) };
-}
-
-function tierBadgeForLiveModel(model: Model, matched: DramaAdModelPreset, exact?: DramaAdModelPreset): string {
-  if (exact) return exact.discountBadge;
-  const tags = model.recommendedCapabilities ?? [];
-  if (tags.includes('high_quality') || tags.includes('1080p')) return 'Direct flagship';
-  if (tags.includes('fast') || tags.includes('budget')) return 'Fastest draft';
-  return matched.discountBadge;
-}
-
 export function buildPricingComparisonRows(
   liveVideoModels: readonly Model[],
   bootstrapPresets: readonly DramaAdModelPreset[] | undefined,
@@ -266,16 +242,15 @@ export function buildPricingComparisonRows(
     for (const model of liveVideoModels) {
       if (seen.has(model.modelId)) continue;
       seen.add(model.modelId);
-      const { exact, effective } = matchPresetForModel(model.modelId, presets);
+      // Fallback IDs describe routing, not a quote for that model.
+      const preset = presets.find(item => item.modelId === model.modelId);
       rows.push({
         key: model.id,
         modelId: model.modelId,
         label: model.label,
         translateLabel: false,
-        tierBadge: tierBadgeForLiveModel(model, effective, exact),
-        estUsd: effective.castUsd + effective.videoUsd,
-        useCase: exact ? exact.useCase : model.description?.trim() || effective.useCase,
-        translateUseCase: Boolean(exact || !model.description?.trim()),
+        preset,
+        description: model.description?.trim(),
         isSelected: Boolean(selectedVideoModelId && model.modelId === selectedVideoModelId),
       });
     }
@@ -287,10 +262,7 @@ export function buildPricingComparisonRows(
     modelId: preset.modelId,
     label: preset.label,
     translateLabel: true,
-    tierBadge: preset.discountBadge,
-    estUsd: preset.castUsd + preset.videoUsd,
-    useCase: preset.useCase,
-    translateUseCase: true,
+    preset,
     isSelected: preset.id === selectedPresetId,
   }));
 }

@@ -245,23 +245,24 @@ export function DramaAdModals({
                 <table className="od-wa-price-tbl">
                   <thead>
                     <tr>
-                      <th>{t('Video engine')}</th>
-                      <th>{t('Tier')}</th>
-                      <th>{t('Est. per ad')}</th>
-                      <th>{t('Best for')}</th>
+                      <th scope="col">{t('Video engine')}</th>
+                      <th scope="col">{t('Est. per ad')}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {pricingRows.map((row) => (
-                      <tr key={row.key} className={row.isSelected ? 'od-wa-price-row-active' : undefined}>
+                    {pricingRows.map(({ key, label, translateLabel, isSelected, preset, description }) => (
+                      <tr key={key} className={isSelected ? 'od-wa-price-row-active' : undefined}>
                         <td>
-                          <strong>{row.translateLabel ? t(row.label) : row.label}</strong>
+                          <strong>{translateLabel ? t(label) : label}</strong>
+                          <div className="od-wa-field-dim">
+                            {preset ? `${t(preset.discountBadge)} · ${t(preset.useCase)}` : description}
+                          </div>
                         </td>
                         <td>
-                          <span className="od-wa-tag od-wa-tag-done">{t(row.tierBadge)}</span>
+                          {preset
+                            ? <span className="od-wa-mono">{fmtUsd(preset.castUsd + preset.videoUsd)}</span>
+                            : <span className="od-wa-field-dim">{t('Estimate unavailable')}</span>}
                         </td>
-                        <td className="od-wa-mono">{fmtUsd(row.estUsd)}</td>
-                        <td>{row.translateUseCase ? t(row.useCase) : row.useCase}</td>
                       </tr>
                     ))}
                   </tbody>
