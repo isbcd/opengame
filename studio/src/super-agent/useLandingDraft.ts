@@ -108,29 +108,35 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     return saved;
   }, []);
 
+  const submissionSource = useCallback((draft: StoredDraft) => {
+    if (draft !== current.current || !draft.payload.requestId || draft.pendingUploads) {
+      latest.current.onNotice?.(transferFailed);
+      return false;
+    }
+    return draft.payload.requestId;
+  }, []);
+
   const actions = useCallback((draft: StoredDraft): NonNullable<LandingEntry[typeof landingRequest]> => ({
     consumeLanding() {
-      if (draft !== current.current || !draft.payload.requestId) return false;
-      if (draft.pendingUploads) {
-        latest.current.onNotice?.(transferFailed);
-        return false;
-      }
-      clear(draft.payload.requestId);
-      latest.current.consumeSource?.(draft.payload.requestId);
+      const source = submissionSource(draft);
+      if (!source) return false;
+      clear(source);
+      latest.current.consumeSource?.(source);
       return true;
     },
     // Pin ordinary submissions before clearing the editor. A reload can outlive the response.
     prepareLanding(prompt, attachments) {
-      if (draft !== current.current || !draft.payload.requestId) return false;
+      const source = submissionSource(draft);
+      if (!source) return false;
       const files = JSON.stringify(attachments);
       const prior = draft.submitted;
       const same = prior && prior.prompt === prompt && prior.files === files;
-      const id = same ? prior.id : prior ? crypto.randomUUID() : draft.payload.requestId;
+      const id = same ? prior.id : prior ? crypto.randomUUID() : source;
       draft.submitted = { id, prompt, files };
       draft.payload = { ...draft.payload, prompt, attachments };
       return persist(draft, { submitting: true }) && id;
     },
-  }), [clear, persist]);
+  }), [submissionSource, clear, persist]);
 
   const sourceId = useCallback((requestId: string) => {
     const draft = current.current;

@@ -168,6 +168,13 @@ it.each(['success', 'copy failure', 'retry copy', 'turn failure', 'retry', 'canc
         onLandingEditor: draft.onEditor, attachments: [file],
       });
       await flush();
+      if (scenario === 'pending upload') {
+        await clickSend();
+        expect(first.sends).toHaveLength(0);
+        expect(notice).toHaveBeenCalledExactlyOnceWith('Your prompt could not be transferred. Resubmit it from the homepage.');
+        expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toContain(entry.prompt);
+        notice.mockClear();
+      }
       await pickHomeCard('Apex Drift 3D game');
       const chip = () => container!.querySelector('.om-sa-game-remix-chip');
       const editor = () => container!.querySelector<HTMLElement>('.om-sa-composer-editor')!;

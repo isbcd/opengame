@@ -190,6 +190,28 @@ it('ignores unrelated completions and consumes only the active landing draft on 
   } finally { await close(); }
 });
 
+it('blocks a manual turn until the homepage upload succeeds on reload', async () => {
+  const { mount, storage, notice, close } = setup();
+  try {
+    mocks.upload.mockRejectedValueOnce(new Error('offline'));
+    const entry = await mount(1);
+    const seed = buildHandoffDraftSeed(1, entry);
+    expect(seed.landing!.accept(false)).toBe(true);
+    expect(entry.autoSend).toBe(false);
+    notice.mockClear();
+    expect.soft(seed.prepareLanding!(entry.prompt, [])).toBe(false);
+    expect.soft(notice).toHaveBeenCalledExactlyOnceWith('Your prompt could not be transferred. Resubmit it from the homepage.');
+    const saved = JSON.parse(storage.getItem('om:studio:landing-draft:v1')!);
+    expect.soft(saved.submitted).toBeUndefined();
+    expect(saved.pendingUploads).toBe(true);
+    expect(mocks.remove).not.toHaveBeenCalled();
+    const restored = await mount(2);
+    const retry = buildHandoffDraftSeed(2, restored);
+    expect(restored.attachments).toEqual([{ kind: 'file', id: 'file', title: 'a.txt' }]);
+    expect(retry.prepareLanding!(restored.prompt, restored.attachments!)).toBe(entry.requestId);
+  } finally { await close(); }
+});
+
 it.each(['upload', 'storage'])('handles a retained homepage source after %s failure on template Send', async failure => {
   const { mount, storage, notice, close } = setup();
   try {
