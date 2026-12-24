@@ -271,9 +271,9 @@ export function HomeTopNav({
   };
   const onHtmlCommunity = currentPage === 'html-community' || pathname === '/html' || pathname.startsWith('/html/');
   const secondaryLinks = (<>
-    <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onHtmlCommunity ? 'page' : undefined} onClick={() => { setMoreOpen(false); click('nav_more', 'html_community', compactNav); onOpenPage('html-community'); }}>
+    {!cloudWeb && <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onHtmlCommunity ? 'page' : undefined} onClick={() => { setMoreOpen(false); click('nav_more', 'html_community', compactNav); onOpenPage('html-community'); }}>
       {t('HTML Hub', undefined, 'home nav')}
-    </Button>
+    </Button>}
     {gamesEnabled && <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onCommunityActive ? 'page' : undefined} onClick={() => { setMoreOpen(false); click('nav_more', 'community', compactNav); writeWorkspaceHistory(communityTarget()); }}>
       {t('Community', undefined, 'home nav')}
     </Button>}

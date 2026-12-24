@@ -23,6 +23,7 @@ import { supportsHostedWebPublish, WebPublishApiError, webPublishClient, webPubl
 import { WebPublishStatsStrip } from './WebPublishStatsStrip';
 import { normalizeWebPublishStats } from './webPublishStats';
 import { htmlCommunityClient } from '../motion/html-community/htmlCommunityClient';
+import { useCloudWebMode } from '../motion/entitlementModalBus';
 import './webPublishPopover.css';
 
 export interface WebPublishPopoverProps {
@@ -218,6 +219,7 @@ export function WebPublishPopover({
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [communitySubmitted, setCommunitySubmitted] = useState(false);
+  const cloudWeb = useCloudWebMode();
   const [submittingCommunity, setSubmittingCommunity] = useState(false);
   const [publishNotice, setPublishNotice] = useState<PublishNoticeState>(null);
   const [prepublishEnabled, setPrepublishEnabled] = useState(true);
@@ -802,7 +804,7 @@ export function WebPublishPopover({
                   <RemixIcon name="share-forward-line" size={15} />
                   <span>{t('Share on X')}</span>
                 </a>
-                <Button
+                {!cloudWeb && <Button
                   variant="ghost"
                   type="button"
                   className="om-button om-web-publish-full"
@@ -813,6 +815,8 @@ export function WebPublishPopover({
                       await htmlCommunityClient.submitExisting({
                         targetKind,
                         targetId,
+                        filePath: filePath || pub.entryPath,
+                        slug: pub.slug,
                         title: title || status?.title || pub.name,
                       });
                       setCommunitySubmitted(true);
@@ -826,7 +830,7 @@ export function WebPublishPopover({
                 >
                   <RemixIcon name={communitySubmitted ? 'check-line' : 'apps-2-line'} size={15} />
                   <span>{t(communitySubmitted ? 'Submitted · Pending review' : 'Submit to HTML Community')}</span>
-                </Button>
+                </Button>}
                 {status?.freshness === 'outdated' && (
                   <Button
                     variant="ghost"

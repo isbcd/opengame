@@ -601,8 +601,15 @@ export class HtmlCommunityService {
         profiles: parsed.profiles && typeof parsed.profiles === 'object' ? parsed.profiles : {},
         moderationLog: Array.isArray(parsed.moderationLog) ? parsed.moderationLog : [],
       };
-    } catch {
-      return emptyState();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        return emptyState();
+      }
+      throw new HtmlCommunityError(
+        `Failed to read HTML community state: ${(error as Error)?.message || 'unreadable state file'}`,
+        500,
+        'STATE_READ_ERROR',
+      );
     }
   }
 
@@ -897,7 +904,11 @@ export class HtmlCommunityService {
       if (!found) {
         throw new HtmlCommunityError('Submission to update was not found', 404, 'NOT_FOUND');
       }
-      if (found.authorId !== viewer.viewerId) {
+      const canClaimLocalPreview =
+        found.authorId === 'local'
+        && found.deploymentMode === 'local_preview'
+        && viewer.signedIn;
+      if (found.authorId !== viewer.viewerId && !canClaimLocalPreview) {
         throw new HtmlCommunityError('You can only update your own published links', 403, 'FORBIDDEN');
       }
       existingToUpdate = found;
@@ -1153,6 +1164,8 @@ export class HtmlCommunityService {
     submissionId?: string;
     targetKind?: WebPublishTargetKind;
     targetId?: string;
+    filePath?: string;
+    slug?: string;
     title?: string;
     description?: string;
     category?: HtmlCommunityCategory;
@@ -1177,18 +1190,36 @@ export class HtmlCommunityService {
 
       let targetRecord = input.submissionId ? state.submissions[input.submissionId] : undefined;
       if (!targetRecord && input.targetKind && input.targetId) {
+        const cleanFilePath = input.filePath?.trim();
+        const cleanSlug = input.slug?.trim();
         targetRecord = Object.values(state.submissions).find(
-          s => s.webPublish?.targetKind === input.targetKind && s.webPublish?.targetId === input.targetId,
+          s =>
+            s.authorId === viewer.viewerId
+            && s.webPublish?.targetKind === input.targetKind
+            && s.webPublish?.targetId === input.targetId
+            && (!cleanSlug || s.webPublish?.slug === cleanSlug || s.slug === cleanSlug)
+            && (!cleanFilePath || s.entryPath === cleanFilePath),
         );
       }
 
       if (!targetRecord && input.targetKind && input.targetId) {
-        const pub = publications.find(p => p.targetKind === input.targetKind && p.targetId === input.targetId);
+        const cleanFilePath = input.filePath?.trim();
+        const cleanSlug = input.slug?.trim();
+        const pub = publications.find(
+          p =>
+            p.targetKind === input.targetKind
+            && p.targetId === input.targetId
+            && (!cleanSlug || p.slug === cleanSlug)
+            && (!cleanFilePath || p.entryPath === cleanFilePath),
+        ) ?? (!cleanSlug && !cleanFilePath
+          ? publications.find(p => p.targetKind === input.targetKind && p.targetId === input.targetId)
+          : undefined);
         if (!pub) {
           throw new HtmlCommunityError('Published item not found. Deploy to cloud first.', 404, 'NOT_FOUND');
         }
         const visuals = await this.resolvePublicationVisuals(pub, designMap, gameMap, corpusMap);
-        const id = `sub-${pub.targetKind}-${slugifyTitle(pub.targetId)}-${createHash('sha256').update(`${pub.targetKind}:${pub.targetId}`).digest('hex').slice(0, 6)}`;
+        const pubIdentityKey = `${pub.targetKind}:${pub.targetId}:${pub.slug || pub.entryPath || 'index.html'}`;
+        const id = `sub-${pub.targetKind}-${slugifyTitle(pub.targetId)}-${createHash('sha256').update(pubIdentityKey).digest('hex').slice(0, 6)}`;
         const title = input.title?.trim() || pub.name || pub.targetId;
         const description = input.description?.trim() || visuals.description || '';
         const category = input.category && isValidHtmlCategory(input.category)
@@ -1247,6 +1278,9 @@ export class HtmlCommunityService {
       if (!targetRecord) {
         throw new HtmlCommunityError('Submission not found', 404, 'NOT_FOUND');
       }
+      if (targetRecord.authorId !== viewer.viewerId) {
+        throw new HtmlCommunityError('You can only submit your own published links', 403, 'FORBIDDEN');
+      }
 
       if (input.title?.trim()) targetRecord.title = input.title.trim();
       if (input.description !== undefined) targetRecord.description = input.description.trim();
@@ -1278,6 +1312,9 @@ export class HtmlCommunityService {
       const state = await this.readState();
       const record = state.submissions[id];
       if (!record) throw new HtmlCommunityError('Submission not found', 404, 'NOT_FOUND');
+      if (record.authorId !== viewer.viewerId) {
+        throw new HtmlCommunityError('You can only withdraw your own submissions', 403, 'FORBIDDEN');
+      }
       record.visibility = 'unlisted';
       record.moderationStatus = 'none';
       record.moderationReason = null;
@@ -1320,15 +1357,28 @@ export class HtmlCommunityService {
   }
 
   async deleteSubmission(id: string, unpublishCloud = false): Promise<{ deleted: boolean }> {
+    const viewer = await resolveHtmlCommunityViewer(this.dataDirectory);
     const existing = (await this.readState()).submissions[id];
     if (!existing) throw new HtmlCommunityError('Submission not found', 404, 'NOT_FOUND');
+    if (existing.authorId !== viewer.viewerId) {
+      throw new HtmlCommunityError('You can only delete your own submissions', 403, 'FORBIDDEN');
+    }
     if (unpublishCloud && existing.deploymentMode === 'cloud' && existing.webPublish) {
       const target = {
         kind: existing.webPublish.targetKind,
         id: existing.webPublish.targetId,
         entryPath: existing.entryPath || 'index.html',
       };
-      await this.publishService.unpublish(target, { filePath: existing.entryPath }).catch(() => undefined);
+      try {
+        await this.publishService.unpublish(target, { filePath: existing.entryPath });
+      } catch (error) {
+        const mapped = mapWebPublishError(error);
+        throw new HtmlCommunityError(
+          `Could not stop the live cloud link; local record preserved for retry. (${mapped.message})`,
+          mapped.status >= 400 ? mapped.status : 502,
+          'CLOUD_UNPUBLISH_FAILED',
+        );
+      }
     }
     await this.runSerialized(async () => {
       const state = await this.readState();
@@ -1355,6 +1405,9 @@ export class HtmlCommunityService {
       const state = await this.readState();
       const record = state.submissions[id];
       if (!record) throw new HtmlCommunityError('Submission not found', 404, 'NOT_FOUND');
+      if (record.authorId !== viewer.viewerId) {
+        throw new HtmlCommunityError('You can only withdraw your own submissions', 403, 'FORBIDDEN');
+      }
       const now = Date.now();
       record.moderationStatus =
         input.decision === 'feature'
@@ -1624,7 +1677,7 @@ export class HtmlCommunityService {
     const state = await this.readState();
     const corpus = await this.loadMergedCorpus(state);
     const match = corpus.find(entry => entry.id === clean || entry.slug === clean);
-    if (!match || match.visibility === 'private' || match.moderationStatus === 'rejected') return null;
+    if (!match || !isVisibleInPublicHtmlCommunity(match)) return null;
     return match;
   }
 
@@ -2167,19 +2220,28 @@ export class HtmlCommunityService {
     const designMap = new Map(designList.map(d => [d.id, d] as const));
     const gameMap = new Map(gameList.map(g => [g.id, g] as const));
 
-    // Aggregate all WebPublishService publications (Design, Game, Motion, HTML) alongside HTML submissions.
+    // Aggregate owned WebPublishService publications (Design, Game, Motion, HTML) alongside owned HTML submissions.
+    const ownedSubmissions = Object.values(state.submissions).filter(
+      s => s.authorId === viewer.viewerId || (viewer.signedIn && s.authorId === 'local' && s.deploymentMode === 'local_preview'),
+    );
+    const pubKeyFor = (kind: string, targetId: string, slug?: string, entryPath?: string) =>
+      `${kind}:${targetId}:${slug || entryPath || 'index.html'}`;
     const submissionByPubKey = new Map<string, HtmlCommunitySubmissionRecord>();
-    for (const sub of Object.values(state.submissions)) {
+    for (const sub of ownedSubmissions) {
       if (sub.webPublish) {
-        submissionByPubKey.set(`${sub.webPublish.targetKind}:${sub.webPublish.targetId}`, sub);
+        submissionByPubKey.set(
+          pubKeyFor(sub.webPublish.targetKind, sub.webPublish.targetId, sub.webPublish.slug, sub.entryPath),
+          sub,
+        );
       }
     }
 
-    const publications: HtmlCommunityItem[] = [...Object.values(state.submissions).map(s => this.mergeStats(s, state))];
+    const publications: HtmlCommunityItem[] = [...ownedSubmissions.map(s => this.mergeStats(s, state))];
     for (const pub of webPubs) {
-      const key = `${pub.targetKind}:${pub.targetId}`;
+      const key = pubKeyFor(pub.targetKind, pub.targetId, pub.slug, pub.entryPath);
       if (submissionByPubKey.has(key)) {
-        const existing = publications.find(p => p.webPublish?.targetKind === pub.targetKind && p.webPublish?.targetId === pub.targetId);
+        const matchedSub = submissionByPubKey.get(key)!;
+        const existing = publications.find(p => p.id === matchedSub.id);
         if (existing && pub.stats && existing.webPublish) {
           existing.webPublish.cloudStats = pub.stats;
           existing.webPublish.status = pub.status;

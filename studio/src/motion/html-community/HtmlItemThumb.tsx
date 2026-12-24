@@ -7,7 +7,7 @@ import { RemixIcon } from '../../icons/RemixIcons';
 import { resolveCommunityGameCover } from '../game/gameCatalog';
 import { CATEGORY_VISUAL_META } from './htmlCommunityVisuals';
 
-export const HTML_CATEGORY_ICON: Record<HtmlCommunityCategory, string> = {
+const HTML_CATEGORY_ICON: Record<HtmlCommunityCategory, string> = {
   games: 'gamepad-line',
   'web-apps': 'layout-2-line',
   'decks-reports': 'slideshow-line',
@@ -90,12 +90,12 @@ function prefersReducedMotion(): boolean {
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-export function isVideoPreviewUrl(url?: string | null): boolean {
+function isVideoPreviewUrl(url?: string | null): boolean {
   if (!url) return false;
   return /^(?:\/|https:\/\/)/i.test(url.trim()) && /\.(?:mp4|webm|mov|m4v)(?:[?#]|$)/i.test(url.trim());
 }
 
-export function resolveHtmlVideoSrc(
+function resolveHtmlVideoSrc(
   item: Pick<HtmlCommunityItem, 'previewVideoUrl' | 'previewUrl'>,
 ): string | null {
   if (isVideoPreviewUrl(item.previewVideoUrl)) return item.previewVideoUrl!.trim();
@@ -340,7 +340,7 @@ function LiveCoverThumb({
         <iframe
           src={liveUrl}
           title={title}
-          sandbox="allow-scripts allow-same-origin"
+          sandbox="allow-scripts"
           allow="autoplay"
           tabIndex={-1}
           aria-hidden="true"

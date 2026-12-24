@@ -179,7 +179,7 @@ export async function extractDroppedFiles(dataTransfer: DataTransfer | null): Pr
   return Array.from(dataTransfer.files ?? []).filter(file => !shouldSkipPath(relativePathOf(file)));
 }
 
-export function extractMetaFromHtmlText(html: string): { title?: string; description?: string } {
+function extractMetaFromHtmlText(html: string): { title?: string; description?: string } {
   const title = html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/\s+/g, ' ').trim();
   const description = html.match(/<meta\b[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i)?.[1]?.trim();
   return {
@@ -434,7 +434,7 @@ export function formatByteSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function uint8ArrayToBase64(bytes: Uint8Array): string {
+function uint8ArrayToBase64(bytes: Uint8Array): string {
   const CHUNK_SIZE = 8192;
   const parts: string[] = [];
   for (let offset = 0; offset < bytes.byteLength; offset += CHUNK_SIZE) {

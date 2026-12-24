@@ -8,7 +8,7 @@ const PREFETCH_REMAINING_THRESHOLD = 5;
 
 export type HtmlFeedTransitionDirection = 'up' | 'down' | null;
 
-export function createHtmlVisitorSeed(): string {
+function createHtmlVisitorSeed(): string {
   try {
     if (typeof sessionStorage !== 'undefined') {
       const existing = sessionStorage.getItem(HTML_FEED_SEED_SESSION_KEY)?.trim();
@@ -40,7 +40,7 @@ export function createHtmlVisitorSeed(): string {
   return generated;
 }
 
-export function buildHtmlRoundSeed(visitorSeed: string, round: number, salt?: string): string {
+function buildHtmlRoundSeed(visitorSeed: string, round: number, salt?: string): string {
   return salt ? `${visitorSeed}:${salt}:${round}` : `${visitorSeed}:${round}`;
 }
 

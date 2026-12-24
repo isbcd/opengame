@@ -338,7 +338,7 @@ function LiveCoverFrame({
           data-variant={variant}
           src={src!}
           title={title}
-          sandbox="allow-scripts allow-same-origin"
+          sandbox="allow-scripts"
           tabIndex={-1}
           onLoad={() => setLoaded(true)}
         />

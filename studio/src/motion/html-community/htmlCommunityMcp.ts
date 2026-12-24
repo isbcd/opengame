@@ -3,7 +3,7 @@ import { buildRemoteMcpConfigs, MCP_HTTP_PATH, type McpHttpStatus } from '../../
 
 export type HtmlMcpTabId = 'remote' | 'prompt' | 'local' | 'cli';
 
-export function resolveHtmlMcpEndpoint(
+function resolveHtmlMcpEndpoint(
   info: IntegrationInfo | null,
   status: McpHttpStatus | null,
 ): string {
@@ -15,7 +15,7 @@ export function resolveHtmlMcpEndpoint(
   return `https://apps.open-design.ai${MCP_HTTP_PATH}`;
 }
 
-export function buildHtmlCommunityFullInstruction(
+function buildHtmlCommunityFullInstruction(
   info: IntegrationInfo | null,
   status: McpHttpStatus | null,
   locale: string,

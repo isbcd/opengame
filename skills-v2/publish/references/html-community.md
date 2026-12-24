@@ -1,10 +1,12 @@
 # Standalone HTML Cloud Deploy & Community Publishing
 
-Use this guide when the user wants to upload or publish standalone HTML (a single `.html` file, static folder, `.zip` archive, or generated HTML deliverable) to get a shareable cloud link and optionally list it in the public HTML Community.
+Use this guide when the user wants to upload or publish standalone HTML (a single `.html` file, static folder, `.zip` archive, or generated HTML deliverable) from a **local OpenDesign / OpenMotion installation (local Studio, local MCP, or CLI)** to get a shareable cloud link and optionally list it in the public HTML Community.
+
+> **Hosted environment scope:** Hosted Pilot sessions currently permit `cloud_web` status reads only and do not expose standalone HTML/ZIP upload or community submission targets yet. In hosted sessions, direct the user to local OpenDesign Studio or the CLI until hosted HTML Community APIs are enabled.
 
 ## 1. Input Acceptance & Packaging
 
-1. Confirm the HTML entry file (`index.html` or root `.html`/`.htm`) and ensure relative assets stay inside the package without hidden credential files or broken external paths. Both local paths (file, folder, or `.zip`) and remote inline payloads (HTML string, base64 `.zip`, or file map) are supported, and unreferenced files are automatically pruned before cloud upload so only HTML-referenced assets are deployed.
+1. Confirm the HTML entry file (`index.html` or root `.html`/`.htm`) and ensure relative assets stay inside the package without hidden credential files or broken external paths. Local paths (file, folder, or `.zip`) and inline payloads (HTML string, base64 `.zip`, or file map) are supported on the local MCP server; unreferenced static files are pruned before cloud upload while dynamically referenced assets are preserved conservatively.
 2. Collect optional discovery metadata: title, short description, category (`games`, `web-apps`, `decks-reports`, `tools-dashboards`, `motion-3d`, or `other`), tags, and whether others may remix it.
 
 ## 2. Cloud Deployment & Moderation Boundary

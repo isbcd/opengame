@@ -12,7 +12,7 @@ import type { HtmlCommunityCategory } from '../../../../shared/html-community';
 import { RemixIcon } from '../../icons/RemixIcons';
 
 export type AvatarTone = 'violet' | 'cyan' | 'amber' | 'emerald' | 'rose' | 'blue';
-export const AVATAR_TONES: readonly AvatarTone[] = ['violet', 'cyan', 'amber', 'emerald', 'rose', 'blue'];
+const AVATAR_TONES: readonly AvatarTone[] = ['violet', 'cyan', 'amber', 'emerald', 'rose', 'blue'];
 
 function hashSeed(seed: string): number {
   let h = 2166136261;
@@ -132,7 +132,7 @@ export function avatarToneFor(seed: string): AvatarTone {
   return AVATAR_TONES[(h >>> 0) % AVATAR_TONES.length]!;
 }
 
-export function isOfficialStudioAuthor(authorId: string): boolean {
+function isOfficialStudioAuthor(authorId: string): boolean {
   return (
     authorId === 'opengame-templates'
     || authorId === 'opendesign-library'

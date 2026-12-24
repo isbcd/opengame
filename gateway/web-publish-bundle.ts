@@ -492,6 +492,9 @@ async function collectSourceFiles(
     const baseLimit = Math.max(MAX_PUBLISH_BYTES, maxBytes);
     let keptTotalBytes = 0;
 
+    const DYNAMIC_ASSET_EXPR = /(?:\$\{[^}]+\}[^`"']*\.(?:png|jpe?g|webp|gif|svg|avif|mp3|wav|ogg|mp4|webm|glb|gltf|json|wasm|css|js|mjs)|(?:\+\s*['"`][^'"`]*\.(?:png|jpe?g|webp|gif|svg|avif|mp3|wav|ogg|mp4|webm|glb|gltf|json|wasm|css|js|mjs)['"`]))/i;
+    let hasComputedAssetPaths = false;
+
     for (const [keptRel, origRel] of shaken.sourcePathByKeptPath.entries()) {
       if (results.length >= MAX_PUBLISH_FILES) {
         throw new Error(`INVALID_ARGUMENT: Publication exceeds ${MAX_PUBLISH_FILES} files limit`);
@@ -504,7 +507,24 @@ async function collectSourceFiles(
       if (keptTotalBytes > baseLimit) {
         throw new Error(`INVALID_ARGUMENT: Publication exceeds ${Math.round(baseLimit / (1024 * 1024))} MiB limit`);
       }
+      if (/\.(?:html?|js|mjs|cjs|css)$/i.test(keptRel) && DYNAMIC_ASSET_EXPR.test(rawBuf.toString('utf8'))) {
+        hasComputedAssetPaths = true;
+      }
       results.push({ path: keptRel, data: rawBuf });
+    }
+
+    // Preserve allowed static assets conservatively when scripts construct asset paths dynamically.
+    if (hasComputedAssetPaths) {
+      const included = new Set(results.map(r => r.path));
+      for (const [relPosix, entry] of lazyEntries.entries()) {
+        if (included.has(relPosix) || !isAllowedHtmlBundlePath(relPosix)) continue;
+        if (results.length >= MAX_PUBLISH_FILES) break;
+        if (keptTotalBytes + entry.size > baseLimit) continue;
+        const rawBuf = Buffer.from(await entry.readBytes());
+        keptTotalBytes += rawBuf.length;
+        results.push({ path: relPosix, data: rawBuf });
+        included.add(relPosix);
+      }
     }
     results.sort((a, b) => a.path.localeCompare(b.path));
     return { files: results, originalBytes: shaken.optimization.originalBytes + filteredOriginalBytes };

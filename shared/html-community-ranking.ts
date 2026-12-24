@@ -155,7 +155,7 @@ function addMap(map: Map<string, number>, key: string, delta: number): void {
  * Stage 1 (Query Hydration): convert raw user profile, follows, negative signals,
  * and recent engagement logs into time-decayed user interest vectors.
  */
-export function hydrateRankingContext(
+function hydrateRankingContext(
   profile: Partial<HtmlUserProfile> | null | undefined,
   options: {
     now?: number;
@@ -294,7 +294,7 @@ function computeCosineSimilarity(item: HtmlCommunityItem, ctx: HydratedUserConte
  * Stage 2 (Multi-Source Retrieval): splits candidates into In-Network (explicit follows
  * & remix lineage) and Out-of-Network (Two-Tower cosine affinity + quality discovery).
  */
-export function retrieveCandidates(
+function retrieveCandidates(
   corpus: readonly HtmlCommunityItem[],
   ctx: HydratedUserContext,
 ): RetrievedCandidate[] {
@@ -325,7 +325,7 @@ export function retrieveCandidates(
  * Stage 3 (Pre-Scoring Filters): hard moderation gate + explicit user blocks +
  * requested facet filters (`category`, `topic`, `query`, `followingOnly`, `excludeIds`).
  */
-export function applyPreScoringFilters(
+function applyPreScoringFilters(
   candidates: readonly RetrievedCandidate[],
   ctx: HydratedUserContext,
   options: {
@@ -375,7 +375,7 @@ function queryMatchBonus(item: HtmlCommunityItem, query?: string): number {
  * Stage 4 (Candidate-Isolated Multi-Action Weighted Scorer — Phoenix style):
  * Computes per-action probabilities for each candidate in complete isolation from other candidates.
  */
-export function scoreCandidate(
+function scoreCandidate(
   candidate: RetrievedCandidate,
   ctx: HydratedUserContext,
   options: { now?: number; query?: string } = {},
@@ -472,7 +472,7 @@ export function scoreCandidate(
  * Applies `authorDiversity` & `oon` multipliers, deterministic `xoshiro128**` exploration
  * jitter, and a sliding anti-clump pass preventing repetitive authors or category streaks.
  */
-export function selectRankedFeed(
+function selectRankedFeed(
   scored: readonly ScoredCandidate[],
   ctx: HydratedUserContext,
   options: {
@@ -657,7 +657,7 @@ export function selectRankedFeed(
   };
 }
 
-export function computeTrendingScore(item: HtmlCommunityItem, now = Date.now()): number {
+function computeTrendingScore(item: HtmlCommunityItem, now = Date.now()): number {
   const { views, plays, likes, remixes, comments, shares, reactions } = item.stats;
   const reactionTotal = Object.values(reactions).reduce((a, b) => a + b, 0);
   const engagement =

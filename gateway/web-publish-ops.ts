@@ -560,6 +560,15 @@ export async function webPublishOperation(
   }
 
   if (command === 'publish') {
+    if (input.visibility === 'private') {
+      const { HtmlCommunityError } = await import('./html-community.ts');
+      throw new HtmlCommunityError(
+        'Private HTML hosting requires an OpenDesign Plus plan. Switch visibility to Public or Unlisted (free), or upgrade to Plus.',
+        402,
+        'PLAN_UPGRADE_REQUIRED',
+        { upgradeUrl: 'https://open-design.ai/pricing/?od_entry_source=html_community_private_gate' },
+      );
+    }
     let effectiveSourcePath = sourcePath;
     let stagedEntryPath = filePath;
     let stagedTitle = title;
@@ -602,6 +611,9 @@ export async function webPublishOperation(
       parameters: { sourcePath: effectiveSourcePath, filePath: selection.filePath, title: stagedTitle, embedUrl,
         projectTitle: resolved.title, revision: selection.contentFingerprint,
         publication: selection.publication, publicationDigest: selection.digest,
+        publishToCommunity: Boolean(input.publishToCommunity),
+        allowRemix: typeof input.allowRemix === 'boolean' ? input.allowRemix : true,
+        communityCategory: typeof input.category === 'string' ? input.category : undefined,
         workspaceId: typeof input.workspaceId === 'string' ? input.workspaceId : undefined,
         mode: typeof input.deployMode === 'string' ? input.deployMode : 'publish' },
     }, input.approvalId);
@@ -624,6 +636,8 @@ export async function webPublishOperation(
         const submission = await communitySvc.submitExistingToCommunity({
           targetKind: result.publication.targetKind,
           targetId: result.publication.targetId,
+          filePath: result.publication.entryPath,
+          slug: result.publication.slug,
           title: stagedTitle || result.publication.name,
           description: typeof input.description === 'string' ? input.description : undefined,
           category: typeof input.category === 'string' ? (input.category as any) : undefined,

@@ -711,7 +711,7 @@ export function pixelSpriteViewBox(avatarId: GamePixelAvatarId): string {
 }
 
 /** Return a padded square SVG viewBox with room for 3D voxel extrusion depth layers. */
-export function pixelSpriteVoxelViewBox(avatarId: GamePixelAvatarId): string {
+function pixelSpriteVoxelViewBox(avatarId: GamePixelAvatarId): string {
   return VOXEL_VIEWBOXES[avatarId] ?? VOXEL_VIEWBOXES.slime;
 }
 
@@ -725,7 +725,7 @@ const BACKDROP_COLORS: Record<GameAvatarBackdrop, string> = {
 };
 
 /** Emit a standalone centered pixel-avatar SVG for static HTML public creator profile pages. */
-export function renderPixelAvatarSvg(
+function renderPixelAvatarSvg(
   avatarId: GamePixelAvatarId,
   backdrop: GameAvatarBackdrop = 'mint',
   size = 88,
@@ -739,7 +739,7 @@ export function renderPixelAvatarSvg(
 }
 
 /** Palette used by the pixel-art confetti celebration canvas. */
-export const PIXEL_CONFETTI_COLORS = [
+const PIXEL_CONFETTI_COLORS = [
   '#00ff08',
   '#38bdf8',
   '#ffb86b',

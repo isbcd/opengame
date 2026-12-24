@@ -89,9 +89,9 @@ function buildHtmlRemixHandoff(item: HtmlCommunityItem, locale: string): SuperAg
       : rawPreviewHref;
 
   const attachmentKind: SuperAgentResourceAttachment['kind'] =
-    item.sourceKind === 'game-template' || mode === 'game'
+    item.sourceKind === 'game-template'
       ? 'game-project'
-      : item.sourceKind === 'motion-template' || mode === 'motion'
+      : item.sourceKind === 'motion-template'
         ? 'motion-template'
         : 'design-template';
 

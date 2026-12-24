@@ -19,7 +19,7 @@ import type { WebPublicationRecord, WebPublishTargetKind } from '../../../../sha
 const BASE = '/motion-api/html-community';
 const VISITOR_SEED_KEY = 'om.htmlCommunity.visitorSeed.v1';
 
-export function getHtmlVisitorSeed(): string {
+function getHtmlVisitorSeed(): string {
   if (typeof window === 'undefined') return 'server';
   try {
     const existing = window.localStorage.getItem(VISITOR_SEED_KEY)?.trim();
@@ -136,6 +136,8 @@ export const htmlCommunityClient = {
     submissionId?: string;
     targetKind?: WebPublishTargetKind;
     targetId?: string;
+    filePath?: string;
+    slug?: string;
     title?: string;
     description?: string;
     category?: HtmlCommunityCategory;
