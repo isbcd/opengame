@@ -1,3 +1,4 @@
+import { buildTvCanvasArtifactUrl } from '../../../shared/tv-studio-host.ts';
 import { normalizeOpenMotionToolName, type SuperAgentMessage } from '../../../shared/super-agent.ts';
 import { parseTvAdaptationPreview, pendingTvAdaptation, TV_BACKGROUND_GUIDANCE, tvAdaptationGuidance, tvAdaptationSelection } from '../../../shared/tv-adaptation-handoff.ts';
 
@@ -75,4 +76,25 @@ export function adaptationTurnGuidance(
   if (mentionsAdaptation(current.text)) {
     return 'If the user asks to turn a supplied story, script or video into a short drama, start with opendesign_studio_action(studio="tv", action="adapt_drama", params.subAction="analyze"). Use storyText for a written source, videoUrl for a link, uploadId for an attachment. Omit targetDurationSec unless the user specified output seconds. ' + TV_BACKGROUND_GUIDANCE + ' On success the card lists directions. Show relationships, then ask the user to choose from the card without repeating or reordering choices. Skip template selection and project creation. Do not apply this to original briefs, other media, questions or negated requests.';
   }
+}
+
+// The authenticated build already persisted a canvas. Expose the same stable
+// artifact as opendesign_present even if the model skips that optional call.
+// Never use a URL or an artifact object supplied by the screenplay.
+export function builtAdaptationCanvas(value: Record<string, unknown>) {
+  const { projectId, canvasId, workflow } = value;
+  if (value.studio !== 'tv' || value.action !== 'adapt_drama' || value.subAction !== 'build_workflow' ||
+      value.phase !== 'workflow' || value.status !== 'succeeded' ||
+      typeof projectId !== 'string' || !/^[\w-]{1,128}$/.test(projectId) ||
+      typeof canvasId !== 'string' || !/^[\w-]{1,128}$/.test(canvasId) ||
+      !workflow || typeof workflow !== 'object' || Array.isArray(workflow)) return;
+  const saved = workflow as Record<string, unknown>;
+  const embedPath = buildTvCanvasArtifactUrl(projectId, canvasId);
+  if (saved.projectId !== projectId || saved.canvasId !== canvasId || value.embedPath !== embedPath) return;
+  const title = typeof saved.adaptedTitle === 'string' ? saved.adaptedTitle.trim().slice(0, 256) : '';
+  const now = Date.now();
+  return {
+    id: 'tv:' + projectId + ':' + canvasId, kind: 'web' as const, title: title || 'TV Studio',
+    subtitle: 'TV Studio', projectId, canvasId, url: embedPath, embedPath, createdAt: now, updatedAt: now,
+  };
 }

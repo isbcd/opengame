@@ -72,7 +72,7 @@ export function tvAdaptationGuidance(value?: string): string | undefined {
     list: 'Show saved adaptations in this workspace and let the user select one. Do not start analysis.',
     get: 'Resume this version. Present an existing TV canvas if available, otherwise show the current breakdown or script.',
     draft_script: 'Use targetDurationSec for a requested episode duration. Show only the saved shots and savedDurationSec for review. Stop before building the canvas or producing media.',
-    build_workflow: 'Use the reviewed revision. If stale show the current draft for review. Present the returned TV projectId and canvasId. Get one episode quote via stage_produce using the returned projectId and canvasId at the top level with params={"dryRun":true}. Do not request additional per-shot quotes. Do not execute production.',
+    build_workflow: 'Use the reviewed revision. If stale show the current draft for review. The saved canvas appears in chat automatically. Do not print internal IDs or paths. Get one episode quote via stage_produce using the returned projectId and canvasId at the top level with params={"dryRun":true}. Do not request additional per-shot quotes. Do not execute production.',
   }[params.subAction];
   return [
     'Use opendesign_studio_action with studio=tv, action=adapt_drama and params=' + JSON.stringify(params) + '.',

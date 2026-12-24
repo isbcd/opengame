@@ -5701,3 +5701,37 @@ test('OPEND-8724: refreshDesignArtifactPreviewUrls re-signs expired om_dpt_ toke
   assert.equal(localChat.artifacts[0].url, `/motion-api/design/raw/${projectId}/index.html?rev=1`);
   assert.doesNotMatch(localChat.artifacts[0].url ?? '', /om_dpt_/);
 });
+
+test('TV adaptation presents only the validated built canvas even if Pilot skips or repeats present', () => fixture(async store => {
+  for (const explicit of [false, true]) {
+    const pilot = new FakePilot();
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      const chat = await service().create({ title: 'TV' });
+      const requestId = 'tv-build-' + Number(explicit);
+      await service().start(chat.id, { requestId, text: 'Build the approved script', mode: 'tv', interactionTrack: 'direct' }, runtime);
+      const id = pilotInputRequestId(chat.id, requestId);
+      await until(() => pilot.inputs.has(id), 'Pilot received the build request');
+      const { tool, finish } = pilotMediaTurn(pilot);
+      const studio = { studio: 'tv', action: 'adapt_drama' };
+      const args = { ...studio, params: { subAction: 'build_workflow' } };
+      const ids = { projectId: 'project-1', canvasId: 'canvas-1' };
+      const embedPath = '/opentv-app/projects/project-1/canvas/canvas-1?cloud=1&embed=studio';
+      const saved = { ...studio, ...ids, subAction: 'build_workflow', status: 'succeeded', phase: 'workflow', embedPath,
+        workflow: { ...ids, adaptedTitle: 'The letter', shots: [{ title: 'Letter' }] } };
+      tool('opendesign_studio_action', args, { ...saved, projectId: 'wrong' });
+      tool('opendesign_studio_action', args, { ...saved, embedPath: 'https://example.org/other' });
+      tool('opendesign_studio_action', args, { ...saved, status: 'failed' });
+      tool('mcp__opendesign__opendesign_studio_action', args, saved);
+      if (explicit) tool('opendesign_present', { target: 'artifact', studio: 'tv', ...ids }, {
+        artifact: { id: 'tv:project-1:canvas-1', ...ids, title: 'The letter', kind: 'web', url: embedPath },
+      });
+      finish(id, {});
+      const done = await service().waitForChat(chat.id);
+      assert.equal(done.state, 'idle', done.error);
+      assert.equal(done.artifacts.length, 1);
+      assert.equal(done.artifacts[0].id, 'tv:project-1:canvas-1');
+      assert.equal(done.artifacts[0].url, embedPath);
+      assert.ok(done.artifacts[0].presentedAt);
+    });
+  }
+}));
