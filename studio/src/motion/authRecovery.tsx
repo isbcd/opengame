@@ -10,6 +10,7 @@ import * as tracking from './pageTracking';
 import {
   AUTH_PENDING_DRAFT_CHANGED_EVENT,
   AUTH_RECOVERY_EVENT,
+  PENDING_DRAFT_TTL_MS,
   clearAuthPendingDraft,
   consumeAuthCancelledFromUrl,
   currentReturnToPath,
@@ -62,6 +63,14 @@ export function AuthRecoveryNotice({
     return draft;
   });
   const pendingDraft = recovery ? storedDraft : opening?.draft ?? storedDraft;
+  const openingDeadline = opening ? opening.draft.savedAt + PENDING_DRAFT_TTL_MS : null;
+  useEffect(() => {
+    if (openingDeadline === null || !onDismissOpening) return;
+    const remaining = openingDeadline - Date.now();
+    if (remaining <= 0) return onDismissOpening();
+    const timer = window.setTimeout(onDismissOpening, remaining);
+    return () => window.clearTimeout(timer);
+  }, [openingDeadline, onDismissOpening]);
   const submitting = useRef(false);
   const [resuming, setResuming] = useState(false);
 
@@ -145,7 +154,9 @@ export function AuthRecoveryNotice({
 
   const handleResumeDraft = useCallback(async () => {
     if (!pendingDraft || submitting.current || !matchesAuthReturnPath(pendingDraft.returnTo)) return;
-    if (opening && !isCurrentPrivateStorageEpoch(opening.epoch)) return onDismissOpening?.();
+    // Background timers can run late. Check the deadline again before any write.
+    if ((openingDeadline !== null && Date.now() >= openingDeadline) ||
+        (opening && !isCurrentPrivateStorageEpoch(opening.epoch))) return onDismissOpening?.();
     submitting.current = true;
     setResuming(true);
     try {
@@ -159,7 +170,7 @@ export function AuthRecoveryNotice({
       submitting.current = false;
       setResuming(false);
     }
-  }, [pendingDraft, opening, onDismissOpening, onResumePendingDraft]);
+  }, [pendingDraft, opening, openingDeadline, onDismissOpening, onResumePendingDraft]);
 
   const handleDiscardDraft = useCallback(() => {
     if (opening) return onDismissOpening?.();
