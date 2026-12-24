@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { AgentModelPicker } from './AgentModelPicker';
 import { I18nProvider } from '../i18n/I18n';
+import type { AgentPreviewModel } from '../../../shared/agent-runtimes';
 import type { LocalAgent } from '../../../shared/local-agents';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 
@@ -27,7 +28,7 @@ async function mount(props: {
   compact?: boolean;
   studioId?: 'super_agent' | 'game' | 'motion' | 'design';
   onGuestPick?: (entryId: string) => void;
-  locked?: 'go' | 'plus' | 'pro';
+  locked?: AgentPreviewModel['minPlan'] | AgentPreviewModel[];
   noRunnableAgent?: boolean;
   open?: boolean;
   offline?: boolean;
@@ -39,7 +40,7 @@ async function mount(props: {
   models?: LocalAgent['models'];
 }, reuse = false) {
   const available = props.models ? [{ ...choices[0], agent: { ...choices[0].agent, models: props.models } }] : choices;
-  const pilot = { ...available[0].agent, previewModels: props.locked
+  const pilot = { ...available[0].agent, previewModels: Array.isArray(props.locked) ? props.locked : props.locked
     ? [{ provider: 'p', id: 'b', label: 'Beta', minPlan: props.locked }] : [] };
   if (!reuse) { const host = document.createElement('div'); document.body.append(host); root = createRoot(host); }
   await act(async () => root.render(
@@ -293,4 +294,84 @@ it('marks only granted chats covered by the current active signup grant', async 
   expect(await renderGrant({ ...usage, expiresAt: '2000-01-01T00:00:00Z' })).toEqual([]);
   expect(await renderGrant({ ...usage, models: [] })).toEqual([]);
   expect(await renderGrant(usage, true)).toEqual([]);
+});
+
+const mixedPreviews = [
+  { provider: 'p', id: 'claude-haiku', label: 'Haiku', minPlan: 'go' as const },
+  { provider: 'p', id: 'claude-opus-5.6', label: 'Opus', minPlan: 'pro' as const },
+  { provider: 'p', id: 'claude-opus-5.5', label: 'Opus Classic', minPlan: 'pro' as const },
+];
+const footer = () => document.querySelector<HTMLElement>('.om-sa-model-yearend-bar');
+async function searchModels(query: string) {
+  const input = document.querySelector<HTMLInputElement>('.om-sa-model-search input')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, query);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+it('matches the footer to visible locked rows as the search changes', async () => {
+  const onChangeSelection = vi.fn();
+  await mount({ locked: mixedPreviews, onChangeSelection });
+  for (const [query, requiredPlan] of [['claude-opus-5.6', 'pro'], ['Haiku', 'go'], ['opus', 'pro']]) {
+    await searchModels(query);
+    for (const action of [footer(), document.querySelector<HTMLElement>('[data-locked] [role="option"]')]) {
+      closeMonetizationGate();
+      await act(async () => action!.click());
+      expect(getMonetizationGateSnapshot()).toMatchObject({ requiredPlan });
+    }
+  }
+  closeMonetizationGate();
+  expect(onChangeSelection).not.toHaveBeenCalled();
+});
+
+it.each([true, false])('opens pricing without a selected tier for mixed results (campaign %s)', async active => {
+  vi.spyOn(campaign, 'useBlackFridayActive').mockReturnValue(active);
+  vi.spyOn(accounts, 'useAccountSummary').mockReturnValue({
+    account: { state: 'signed-in', plan: 'free' }, error: false, refresh: vi.fn(), setAccount: vi.fn(),
+  } as ReturnType<typeof accounts.useAccountSummary>);
+  setCachedCloudDisklessMode(true);
+  const onChangeSelection = vi.fn();
+  const track = vi.spyOn(tracking, 'trackV2ElementClicked').mockImplementation(() => undefined);
+  closeMonetizationGate();
+  await mount({ locked: mixedPreviews, studioId: 'game', onChangeSelection });
+  for (const query of ['', 'claude']) {
+    await searchModels(query);
+    const link = footer() as HTMLAnchorElement;
+    expect(link.target).toBe('_blank');
+    expect(link.textContent).toContain('Upgrade plan for this model');
+    link.addEventListener('click', event => event.preventDefault(), { once: true });
+    await act(async () => link.click());
+    const url = new URL(link.href);
+    expect(url.searchParams.get('studio_id')).toBe('game');
+    expect(url.pathname).toBe('/auth/upgrade-handoff');
+    expect(url.searchParams.get('targetPath')).toBe('/pricing');
+    expect(url.searchParams.get('od_entry_source')).toContain('header_pricing');
+    expect(track).toHaveBeenCalledWith(expect.objectContaining({ hook_id: 'model_switcher_gate', element: 'upgrade' }), { studio: 'game' });
+    expect(url.href).not.toMatch(/requiredPlan|recommendedPlan|required_plan|recommended_plan/);
+    expect(getMonetizationGateSnapshot()).toBeNull();
+    expect(onChangeSelection).not.toHaveBeenCalled();
+  }
+});
+
+it('hides the footer when a search only matches granted models or nothing', async () => {
+  vi.spyOn(campaign, 'useBlackFridayActive').mockReturnValue(true);
+  await mount({ locked: mixedPreviews, models: [{ id: 'p/a', label: 'Alpha' }] });
+  expect(footer()).not.toBeNull();
+  for (const query of ['Alpha', 'unknown']) {
+    await searchModels(query);
+    expect(footer()).toBeNull();
+  }
+});
+
+it('keeps guests on sign-in for both mixed and single-tier results', async () => {
+  const onGuestPick = vi.fn();
+  closeMonetizationGate();
+  await mount({ locked: mixedPreviews, onGuestPick });
+  for (const query of ['claude', 'opus']) {
+    await searchModels(query);
+    await act(async () => footer()!.click());
+  }
+  expect(onGuestPick).toHaveBeenCalledTimes(2);
+  expect(getMonetizationGateSnapshot()).toBeNull();
 });

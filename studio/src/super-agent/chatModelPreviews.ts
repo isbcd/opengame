@@ -11,3 +11,7 @@ export function chatModelPreviews(agent: (LocalAgent & { previewModels?: AgentPr
     return [{ ...model, id }];
   });
 }
+
+export function matchesChatModel(model: { id: string; label: string }, query: string) {
+  return !query || model.label.toLowerCase().includes(query) || model.id.toLowerCase().includes(query);
+}
