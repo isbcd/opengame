@@ -1,14 +1,17 @@
 // @vitest-environment happy-dom
-import { installMotionLane } from '../utils/motionLaneTestUtils';
+import { installMotionLane, simulateBrowserEvent } from '../utils/motionLaneTestUtils';
+import { resetPublicBaseCache } from '../../../shared/public-base';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { guardLaneDraft } from '../utils/motionLane';
+import { guardLaneDraft, redirectAfterLogout } from '../utils/motionLane';
 import { safeLocalStorage } from '../utils/safeStorage';
-import { probeHostedAccountAfterSignIn, signOutHostedAccount, readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
+import { syncHostedAccountAfterSignIn, probeHostedAccountAfterSignIn, signOutHostedAccount, readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
 import { beginLaneLogout, resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
-import { setPrivateSwrIdentity, subscribePrivateAccountChanged } from './swrCache';
+import { OD_AUTH_SESSION_CHANNEL_NAME, OD_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest, studioSignoutOwner } from './odSessionChannel';
+import { hadAuthenticatedSession } from './authRecoveryStore';
+import { getPrivateSwrIdentity, setPrivateSwrIdentity, subscribePrivateAccountChanged } from './swrCache';
 
 const hooks = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: hooks.request }));
@@ -20,10 +23,29 @@ const storage = safeLocalStorage()!;
 beforeEach(installMotionLane);
 afterEach(() => { storage.clear(); document.body.innerHTML = ''; vi.clearAllMocks(); });
 
-function simulateBrowserEvent(target: EventTarget, event: Event) {
-  return target.dispatchEvent(event);
-}
 const canLeave = () => simulateBrowserEvent(window, new Event('beforeunload', { cancelable: true }));
+
+function installMergedAmrRuntime() {
+  const base = document.createElement('meta');
+  base.name = 'od-public-base';
+  base.content = '/studio';
+  base.dataset.origin = window.location.origin;
+  base.dataset.api = '/studio/_api/site';
+  base.dataset.auth = '/studio/_api/game';
+  base.dataset.assets = '/studio-assets/game/build';
+  const auth = document.createElement('meta');
+  auth.name = 'openmotion-auth';
+  auth.content = 'session';
+  auth.dataset.amrSignoutEnabled = '1';
+  auth.dataset.amrSignoutOrigin = 'https://vela-api.example.test';
+  document.head.append(base, auth);
+  resetPublicBaseCache();
+  return () => {
+    base.remove();
+    auth.remove();
+    resetPublicBaseCache();
+  };
+}
 
 it.each([false, true])('keeps logout local without the Motion marker (Game shell=%s)', async gameShell => {
   const runtime = document.head.querySelector<HTMLMetaElement>('meta[data-motion-lane]')!;
@@ -39,6 +61,95 @@ it.each([false, true])('keeps logout local without the Motion marker (Game shell
     await logout;
     expect(replace).toHaveBeenCalledWith('/');
   } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+async function loadStudioOwner(appUserId: string) {
+  hooks.request.mockResolvedValueOnce({ authenticated: true, user: { id: 'studio', appUserId } });
+  expect((await syncHostedAccountAfterSignIn())?.appUserId).toBe(appUserId);
+}
+
+it.each([['app-1', 'app-2'], ['app-2', 'app-1']])('logs out Studio %s without ending console %s', async (appUserId, current) => {
+  const cleanupRuntime = installMergedAmrRuntime();
+  const replace = vi.fn();
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId, sessionId: 'original' } }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: current, sessionId: 'replacement' } }));
+  vi.stubGlobal('location', Object.assign(new URL('https://site.example/studio/settings'), { replace }));
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    await loadStudioOwner(appUserId);
+    expect((await signOutHostedAccount()).state).toBe('signed-out');
+    expect(fetcher.mock.calls.filter(([, init]) => init.method === 'POST').map(([url]) => url)).toEqual(['/auth/logout']);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(replace).toHaveBeenCalledOnce();
+  } finally {
+    cleanupRuntime();
+    vi.unstubAllGlobals();
+  }
+});
+
+const signoutUrl = 'https://vela-api.example.test/api/auth/sign-out';
+
+it('waits for the AMR sign-out before navigating away', async () => {
+  const cleanupRuntime = installMergedAmrRuntime();
+  const replace = vi.fn();
+  let resolveSignout!: (response: Response) => void;
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
+    .mockImplementationOnce(() => new Promise<Response>(resolve => { resolveSignout = resolve; }));
+  vi.stubGlobal('location', Object.assign(new URL('https://site.example/studio/settings'), { replace }));
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    await loadStudioOwner('app-1');
+    await vi.waitFor(() => expect(studioSignoutOwner('app-1')?.sessionId).toBe('sess-1'));
+    const logout = signOutHostedAccount();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(replace).not.toHaveBeenCalled();
+    await vi.waitFor(() => {
+      const signoutCall = fetcher.mock.calls.find(([input]) => input === signoutUrl);
+      expect(signoutCall?.[1]).toMatchObject({ method: 'POST', keepalive: true });
+    });
+    // The editor observes account invalidation while AMR is still pending.
+    redirectAfterLogout();
+    expect(replace).not.toHaveBeenCalled();
+    resolveSignout(new Response(null, { status: 204 }));
+    await logout;
+    expect(replace).toHaveBeenCalledOnce();
+  } finally {
+    cleanupRuntime();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('continues navigation after the bounded AMR wait expires', async () => {
+  vi.useFakeTimers();
+  const cleanupRuntime = installMergedAmrRuntime();
+  const replace = vi.fn();
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    .mockImplementationOnce(() => new Promise<Response>(() => {}));
+  vi.stubGlobal('location', Object.assign(new URL('https://site.example/studio/settings'), { replace }));
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    await loadStudioOwner('app-1');
+    const logout = signOutHostedAccount();
+    await Promise.resolve();
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(replace).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await logout;
+    expect(replace).toHaveBeenCalledOnce();
+  } finally {
+    cleanupRuntime();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   }
 });
@@ -187,3 +298,125 @@ it.each([401, 200])('settles a pending logout when the session probe confirms a 
     vi.unstubAllGlobals();
   }
 });
+
+it('refreshes a stale Studio owner on logout conflict without signing out the current account', async () => {
+  const cleanupRuntime = installMergedAmrRuntime();
+  const replace = vi.fn();
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app+a', sessionId: 'original' } }))
+    .mockResolvedValueOnce(Response.json({ code: 'ACCOUNT_MISMATCH' }, { status: 409 }));
+  vi.stubGlobal('location', Object.assign(new URL('https://site.example/studio/settings'), { replace }));
+  vi.stubGlobal('fetch', fetcher);
+  const refresh = vi.fn();
+  const unsubscribe = subscribePrivateAccountChanged(refresh);
+  try {
+    await loadStudioOwner('app-b');
+    hooks.request.mockResolvedValueOnce({ authenticated: true, user: { id: 'current', appUserId: 'app-b' } });
+    const current = await signOutHostedAccount({ account: { state: 'signed-in', appUserId: 'app+a' } });
+    expect(current.appUserId).toBe('app-b');
+    expect(refresh).toHaveBeenCalled();
+    expect(fetcher.mock.calls.filter(([, init]) => init.method === 'POST')).toEqual([
+      ['/auth/logout', { method: 'POST', credentials: 'same-origin', headers: { 'x-expected-app-user-id': 'app%2Ba' } }],
+    ]);
+    expect(storage.getItem('ogsd.logoutPending.v1')).toBeNull();
+    expect(replace).not.toHaveBeenCalled();
+  } finally {
+    unsubscribe();
+    cleanupRuntime();
+    resetAccountSummaryCacheForTest();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('ends both matching upstream sessions after a successful legacy Studio sign-out', async () => {
+  const replace = vi.fn();
+  const legacy = 'https://legacy.example.test';
+  const merged = 'https://site.example.test/studio/auth/logout';
+  const api = 'https://vela-api.example.test';
+  vi.stubGlobal('location', Object.assign(new URL(legacy + '/settings'), { replace }));
+  const auth = document.createElement('meta');
+  auth.name = 'openmotion-auth';
+  Object.assign(auth.dataset, {
+    legacyStudioOrigin: legacy, mergedStudioLogout: merged, amrSignoutEnabled: '1', amrSignoutOrigin: api,
+  });
+  document.head.appendChild(auth);
+  resetPublicBaseCache();
+  const fetcher = vi.fn(async (_url: string, init: RequestInit) => init.method === 'GET'
+    ? Response.json({ current: { appUserId: 'legacy-a', sessionId: 'session-a' } }) : Response.json({ ok: true }));
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    await loadStudioOwner('legacy-a');
+    await vi.waitFor(() => expect(studioSignoutOwner('legacy-a')?.sessionId).toBe('session-a'));
+    expect((await signOutHostedAccount()).state).toBe('signed-out');
+    const posts = fetcher.mock.calls.filter(([, init]) => init.method === 'POST');
+    expect(posts[0][0]).toBe('/auth/logout');
+    expect(posts).toHaveLength(3);
+    expect(posts.find(([url]) => url === merged)?.[1]).toMatchObject({
+      credentials: 'include', headers: { 'x-expected-app-user-id': 'legacy-a' },
+    });
+    const amr = posts.find(([url]) => url === signoutUrl);
+    expect(JSON.parse(String(amr?.[1].body))).toEqual({ expectedAppUserId: 'legacy-a', expectedSessionId: 'session-a' });
+    expect(replace).toHaveBeenCalledOnce();
+  } finally {
+    auth.remove();
+    resetPublicBaseCache();
+    resetAccountSummaryCacheForTest();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(['account mismatch', 'session mismatch', '409', 'timeout', 'match', 'no session'])(
+  'reports only the verified outcome across both logout channels (%s)', async outcome => {
+    const cleanupRuntime = installMergedAmrRuntime();
+    resetOdSessionChannelForTest();
+    const sent: Array<[string, unknown]> = [];
+    vi.stubGlobal('BroadcastChannel', class {
+      constructor(readonly name: string) {}
+      postMessage(data: unknown) { sent.push([this.name, data]); }
+      close() {}
+    });
+    const replace = vi.fn();
+    vi.stubGlobal('location', Object.assign(new URL('https://site.example/studio/settings'), { replace }));
+    const owner = { appUserId: 'app-a', sessionId: 'session-a' };
+    const other = { appUserId: 'app-b', sessionId: 'session-b' };
+    let finishResolve!: (value: Response) => void;
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ current: owner }))
+      .mockResolvedValueOnce(Response.json({ ok: true }))
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { finishResolve = resolve; }))
+      .mockResolvedValueOnce(new Response(null, { status: outcome === '409' ? 409 : 204 }))
+      .mockResolvedValueOnce(Response.json({ current: other }));
+    vi.stubGlobal('fetch', fetcher);
+    vi.useFakeTimers();
+    try {
+      await loadStudioOwner(owner.appUserId);
+      await vi.advanceTimersByTimeAsync(0);
+      sent.length = 0;
+      const logout = signOutHostedAccount();
+      await vi.advanceTimersByTimeAsync(outcome === 'timeout' ? 3000 : 0);
+      const current = outcome === 'no session' ? null : outcome === 'session mismatch'
+        ? { ...owner, sessionId: 'new-session' } : outcome === 'account mismatch' || outcome === 'timeout' ? other : owner;
+      finishResolve(Response.json({ current }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect((await logout).state).toBe('signed-out');
+      expect(getPrivateSwrIdentity()).toBeNull();
+      expect(hadAuthenticatedSession()).toBe(false);
+      expect(storage.getItem('om_od_silent_signin_opt_out')).toBe('1');
+      expect(replace).toHaveBeenCalledOnce();
+      const actions = fetcher.mock.calls.filter(([url]) => url === signoutUrl);
+      expect(actions.map(([, init]) => JSON.parse(init.body))).toEqual(outcome === 'match' || outcome === '409'
+        ? [{ expectedAppUserId: owner.appUserId, expectedSessionId: owner.sessionId }] : []);
+      const messages = (channel: string) => sent.filter(([name]) => channel === name).map(([, data]) => data);
+      expect(messages(OD_AUTH_SESSION_CHANNEL_NAME)).toEqual(outcome === 'match'
+        ? [{ type: 'signed_out', confirmedAtMs: expect.any(Number) }] : outcome === 'no session' ? [] : ['changed']);
+      expect(messages(OD_SESSION_CHANNEL_NAME)).toEqual(outcome === 'match' || outcome === 'no session'
+        ? [{ type: 'od-session-changed', source: 'studio', reason: 'logout' }] : []);
+    } finally {
+      vi.useRealTimers();
+      resetOdSessionChannelForTest();
+      cleanupRuntime();
+      resetAccountSummaryCacheForTest();
+      vi.unstubAllGlobals();
+    }
+  },
+);

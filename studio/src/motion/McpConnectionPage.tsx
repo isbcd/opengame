@@ -1,8 +1,9 @@
+import { buildCursorDeeplink, DSH_PLUGIN_URL } from './mcpInstallLinks';
 import { Collapsible } from '@base-ui/react/collapsible';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { currentProductId } from '../../../shared/product-identity';
-import { claudeDesktopManualConnection, integrationConfig, isStreamableHttpTransport, manualConnection, setupGuideUrl, setupPrompt, transcriptExamplePrompt, type IntegrationInfo } from '../../../shared/integration';
+import { claudeDesktopManualConnection, integrationConfig, isStreamableHttpTransport, manualConnection, setupGuideUrl, setupPrompt, transcriptExamplePrompt } from '../../../shared/integration';
 import { clipMoveExample, projectEditExample } from '../../../shared/clip-move-guide';
 import { projectFileExample } from '../../../shared/project-file-guide';
 import { reviewCommentsPrompt } from '../../../shared/review-comments';
@@ -19,6 +20,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCommunityLink } from './CommunityLink';
 import { HorizontalRail } from './HorizontalRail';
+import { McpClientGrid } from './McpClientGrid';
 import { McpClientAvatar } from './McpClientAvatar';
 import { McpDeveloperDrawer } from './McpDeveloperDrawer';
 import { McpFeatureCarousels } from './McpFeatureCarousels';
@@ -44,42 +46,17 @@ import { readWorkspacePage, type WorkspacePage } from './workspacePageRouting';
 import type { WorkspaceChrome } from './WorkspaceChromeContext';
 import { useAccountSummary } from './AccountSettings';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
+import { McpPostCopyUpsellCard } from './monetization/McpPostCopyUpsellCard';
 import { isDesktopApp } from '../utils/platformHost';
 import '../../../packages/design-system/studio/mcp.css';
 import './McpConnectionPage.css';
 
 const cloudFaqQuestions = new Set<string>([
-  'Which Agents are supported?',
-  'How do I switch from local OpenMotion to Cloud?',
-  'Does connecting start generation or spend credits?',
-  'Do I need an OpenMotion API key or third-party BYOK keys?',
-  'Can ChatGPT Cloud connect to this workspace?',
-  'How do I import my own files into a cloud project?',
-  'Can I transcribe recordings and make multilingual platform videos?',
+  'Which Agents are supported?', 'How do I switch from local OpenMotion to Cloud?', 'Does connecting start generation or spend credits?',
+  'Do I need an OpenMotion API key or third-party BYOK keys?', 'Can ChatGPT Cloud connect to this workspace?',
+  'How do I import my own files into a cloud project?', 'Can I transcribe recordings and make multilingual platform videos?',
 ]);
-const cloudQuickFaq = cloudMcpFaq
-  .filter(([question]) => cloudFaqQuestions.has(question))
-  .map(([questionKey, answerKey]) => ({ id: questionKey, questionKey, answerKey }));
-
-const DSH_PLUGIN_URL = 'https://github.com/nexu-io/openmotion/tree/main/integrations/dsh';
-
-function buildCursorDeeplink(info: IntegrationInfo | null): string | null {
-  if (!info || info.transport.type !== 'stdio' || info.deployment?.type === 'docker') return null;
-  const payload = {
-    command: info.transport.command,
-    args: info.transport.args,
-    env: info.transport.env,
-  };
-  try {
-    const json = JSON.stringify(payload);
-    const bytes = new TextEncoder().encode(json);
-    let binary = '';
-    for (const b of bytes) binary += String.fromCharCode(b);
-    return `cursor://anysphere.cursor-deeplink/mcp/install?name=openmotion&config=${encodeURIComponent(btoa(binary))}`;
-  } catch {
-    return null;
-  }
-}
+const cloudQuickFaq = cloudMcpFaq.filter(([q]) => cloudFaqQuestions.has(q)).map(([questionKey, answerKey]) => ({ id: questionKey, questionKey, answerKey }));
 
 export function McpConnectionPage({
   openLibrary: openLibraryRaw,
@@ -109,21 +86,19 @@ export function McpConnectionPage({
   const { t, locale } = useI18n();
   const toast = useToast();
   const community = useCommunityLink();
-  const { info, failed, retry } = useIntegrationInfo();
+  const { info, setupHelpUrl, failed, retry } = useIntegrationInfo();
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const httpTransport = isStreamableHttpTransport(info?.transport) ? info.transport : null;
   const cloudWeb = useCloudWebMode();
   const hostedGame = cloudWeb && (info ? info.name === 'OpenGame' : currentProductId() === 'opengame');
   const loadingHostedSetup = hostedGame && !info && !failed;
+  const clientGridId = useId();
   const primaryClients = httpTransport || hostedGame ? clients : clients.filter(supportsLocalConnection);
   const [manualScenario, setManualScenario] = useState<{ id: string; text: string } | null>(null);
+  const [postCopyCount, setPostCopyCount] = useState(0);
   const [localRoute, setLocalRoute] = useState(() => readWorkspacePage(location.search, location.hash, location.pathname));
-  const [setupResult, setSetupResult] = useState<{
-    clientId: McpClient;
-    fallbackPrompt?: string;
-    copied?: boolean;
-  } | null>(null);
+  const [setupResult, setSetupResult] = useState<{ clientId: McpClient; fallbackPrompt?: string; copied?: boolean } | null>(null);
 
   const { client: clientId, setup: setupMode } = route ?? localRoute;
   const changeRoute = (patch: Partial<WorkspacePage>) => {
@@ -228,11 +203,11 @@ export function McpConnectionPage({
 
   const supported = supportsConnection(client, info);
   const language = locale === 'zh-CN' ? 'zh-CN' : 'en';
-  const prompt = setupPrompt(info, client.host, language, t).replace('MCP / CLI', agent);
-  const taskSetupPrompt = setupPrompt(info, client.host, language, t, { waitForBrief: false }).replace('MCP / CLI', agent);
+  const prompt = setupPrompt(info, client.host, language, t, { setupHelpUrl }).replace('MCP / CLI', agent);
+  const taskSetupPrompt = setupPrompt(info, client.host, language, t, { waitForBrief: false, setupHelpUrl }).replace('MCP / CLI', agent);
   const examplePrompt = supported
     ? taskSetupPrompt
-    : setupPrompt(info, 'mcp', language, t, { waitForBrief: false }).replace('MCP / CLI', t('your Agent'));
+    : setupPrompt(info, 'mcp', language, t, { waitForBrief: false, setupHelpUrl }).replace('MCP / CLI', t('your Agent'));
   const manual = info
     ? desktop
       ? claudeDesktopManualConnection(info, language)
@@ -258,6 +233,7 @@ export function McpConnectionPage({
     try {
       if (!(await copyTextToClipboard(text))) throw new Error('Clipboard copy failed');
       toast.showToast(successMessage, 'info', 'feedback');
+      setPostCopyCount(count => count + 1);
       tracking.reportMcpCopyResult(report.kind, 'clipboard_written', clientKey, extra);
       return true;
     } catch {
@@ -308,6 +284,7 @@ export function McpConnectionPage({
     try {
       if (!(await copyTextToClipboard(instruction))) throw new Error('Clipboard copy failed');
       toast.showToast(t('Copied. Paste into your Agent.'), 'info', 'feedback');
+      setPostCopyCount(count => count + 1);
       tracking.reportMcpCopyResult('capability_example', 'clipboard_written', clientKey, {
         capability: item.id,
         includesSetup: item.id !== 'platform-export' && item.id !== 'review-comments',
@@ -463,7 +440,7 @@ export function McpConnectionPage({
                   <span className="om-mcp-h1-logo om-mcp-h1-od" aria-hidden="true">
                     <img src={designSystemAsset(brand.loadingMark)} alt="" />
                   </span>
-                  <span>{hostedGame ? 'OpenGame' : 'OpenDesign'}</span>
+                  <span>OpenDesign</span>
                 </span>
                 {heroLine2After.trim() ? <span>{heroLine2After.trim()}</span> : null}
               </span>
@@ -538,6 +515,8 @@ export function McpConnectionPage({
                     <span>{t('Upgrading from local OpenMotion? Paste the instruction above—your Agent will remove the legacy local MCP/plugin and switch to Cloud (local project files stay intact).')}</span>
                   </p>
                 )}
+
+                <McpPostCopyUpsellCard triggerCount={postCopyCount} account={account} clientKey={clientKey} />
 
                 {feedback?.fallbackPrompt && (
                   <div className="om-mcp-manual-pop">
@@ -645,6 +624,21 @@ export function McpConnectionPage({
           </section>
         </div>
       </div>
+
+      {!inSettings && (
+        <section className="om-mcp-products om-mcp-content" aria-labelledby={clientGridId}>
+          <h2 id={clientGridId}>{t('MCP supported products')}</h2>
+          <McpClientGrid
+            supportedClients={primaryClients.filter(item => item.id !== client.id)}
+            isHttpTransport={Boolean(httpTransport || hostedGame)}
+            onSelect={id => {
+              handleSelectPrimaryTab(id);
+              heading.current?.focus({ preventScroll: true });
+              page.current?.scrollTo({ top: 0 });
+            }}
+          />
+        </section>
+      )}
 
       {/* Main Content Container */}
       {hostedGame && <McpHostedGameFaq tools={availableCloudTools} onOpen={index => click('mcp_faq', 'faq_open', { faq_index: index })} />}

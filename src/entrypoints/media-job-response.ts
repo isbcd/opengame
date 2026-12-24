@@ -1,4 +1,5 @@
 import { classifyAudioKind } from '../../shared/audio-kind.ts';
+import type { AuthContext } from '../contracts/auth.ts';
 import type { jobs } from '../db/schema/jobs.ts';
 import type { Model, Modality } from '../../shared/gateway.ts';
 import { buildCloudBalanceLowGuidance, isInsufficientBalanceError } from '../services/media-balance-circuit.ts';
@@ -152,3 +153,18 @@ export const serializeJob = (row: typeof jobs.$inferSelect): Record<string, unkn
     ...(row.terminalAt ? { terminalAt: row.terminalAt.toISOString() } : {}),
   };
 };
+
+// Studio may first see a short-lived external job after it has already failed.
+// Derive ownership on the server so the browser never needs the submitting account ID.
+export function serializeListedJob(
+  row: typeof jobs.$inferSelect,
+  auth: Pick<AuthContext, 'entry' | 'workspaceId' | 'userId' | 'appUserId'>,
+): Record<string, unknown> {
+  const job = serializeJob(row);
+  if (auth.entry !== 'web' || row.inputPayload?.caller !== 'external_client') return job;
+  const actor = auth.appUserId ?? auth.userId;
+  return {
+    ...job,
+    ownExternalMcpJob: Boolean(actor) && row.workspaceId === auth.workspaceId && row.inputPayload.accountId === actor,
+  };
+}

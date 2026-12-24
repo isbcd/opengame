@@ -25,10 +25,26 @@
     "od/no-raw-storage": ["error", { "wrapper": "studio/src/utils/safeStorage.ts" }]
   },
   "overrides": [
+    { "files": ["src/workers/sharp-input-error.ts"], "rules": { "od/no-error-message-match": "off" } },
     { "files": ["studio/src/utils/safeStorage.ts"], "rules": { "od/no-raw-storage": "off" } },
+    {
+      "files": ["shared/studio-products.ts"],
+      "rules": {
+        "od/no-product-token": ["error", { "allow": ["openmotion.studio.products.v1"] }]
+      }
+    },
     {
       "files": ["gateway/**", "server.ts"],
       "rules": { "od/no-api-path-literal": "off", "od/no-raw-fetch": "off" }
+    },
+    {
+      "files": ["shared/draft-carry.ts"],
+      "rules": {
+        "od/no-product-token": [
+          "error",
+          { "allow": ["openmotion.auth.pending-draft.v1", "openmotion.studio.drafts.v1"] }
+        ]
+      }
     }
   ]
 }

@@ -22,6 +22,7 @@ import {
   type AuthPendingDraft,
   type AuthRecoveryDetail,
 } from './authRecoveryStore';
+import { publicUrl } from '../utils/publicBase';
 
 export * from './authRecoveryStore';
 
@@ -120,7 +121,7 @@ export function AuthRecoveryNotice({
     } else if (isDesktopApp()) {
       void startDesktopBrowserLogin({ loginUrl: url, returnTo: targetReturnTo });
     } else {
-      window.location.assign(url);
+      window.location.assign(publicUrl(url));
     }
   }, [recovery, pendingDraft, onLoginNavigate]);
 

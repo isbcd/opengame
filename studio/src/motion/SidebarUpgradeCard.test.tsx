@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -19,7 +20,7 @@ let root: Root;
 let container: HTMLDivElement;
 
 beforeEach(async () => {
-  localStorage.clear();
+  safeLocalStorage()!.clear();
   await preloadAllLocales();
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
@@ -33,7 +34,7 @@ beforeEach(async () => {
 afterEach(() => {
   setCachedCloudDisklessMode(false);
   window.history.replaceState(null, '', '/');
-  sessionStorage.clear();
+  safeSessionStorage()!.clear();
   act(() => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
@@ -169,7 +170,7 @@ it('collapses into a single-row bar and expands back while persisting preference
   expect(collapsedCard?.querySelectorAll('li').length).toBe(0);
   expect(collapsedCard?.textContent).toContain('升级会员');
   expect(collapsedCard?.textContent?.match(/低至 4 折/g)).toHaveLength(1);
-  expect(localStorage.getItem('openmotion.sidebar-upgrade.collapsed')).toBe('1');
+  expect(safeLocalStorage()!.getItem('openmotion.sidebar-upgrade.collapsed')).toBe('1');
 
   const compactLink = collapsedCard?.querySelector('a') as HTMLAnchorElement | null;
   expect(compactLink).toBeTruthy();
@@ -187,45 +188,17 @@ it('collapses into a single-row bar and expands back while persisting preference
 
   expect(container.querySelector('section[data-collapsed="false"]')).toBeTruthy();
   expect(container.querySelectorAll('li').length).toBe(3);
-  expect(localStorage.getItem('openmotion.sidebar-upgrade.collapsed')).toBe('0');
+  expect(safeLocalStorage()!.getItem('openmotion.sidebar-upgrade.collapsed')).toBe('0');
   // Collapsing / expanding is a layout preference: no click of its own.
   expect(clicks().map(props => props.element)).toEqual(['open_pricing']);
 });
 
-it('auto-collapses only on Create after 60 seconds and respects a manual expansion across sidebar remounts', async () => {
+it('keeps the Create upgrade card expanded beyond one minute', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-  const card = () => container.querySelector('section')?.getAttribute('data-collapsed');
-  const create = <SidebarUpgradeCard trackingPage="home" isCreatePage />;
-
-  await render(create);
-  await advance(30_000);
-  await render(<SidebarUpgradeCard trackingPage="studio" />);
-  await advance(60_000);
-  expect(card()).toBe('false');
-
-  await render(create);
-  await advance(59_999);
-  expect(card()).toBe('false');
-  await advance(1);
-  expect(card()).toBe('true');
-  expect(localStorage.getItem('openmotion.sidebar-upgrade.collapsed')).toBeNull();
-
-  await render(<SidebarUpgradeCard trackingPage="studio" />);
-  expect(card()).toBe('false');
-  await render(create);
-  expect(card()).toBe('true');
-  await act(async () => {
-    container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click();
-  });
-  expect(card()).toBe('false');
-  await advance(60_000);
-  expect(card()).toBe('false');
-
-  await render(null);
-  await render(create);
-  await advance(60_000);
-  expect(card()).toBe('false');
+  await render(<SidebarUpgradeCard trackingPage="home" />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(container.querySelector('section[data-collapsed="false"]')).toBeTruthy();
+  expect(safeLocalStorage()!.getItem('openmotion.sidebar-upgrade.collapsed')).toBeNull();
 });
 
 it('opens Pricing in a new tab under Cloud Web in both expanded and collapsed states', async () => {

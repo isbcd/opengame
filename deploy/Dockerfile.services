@@ -24,6 +24,7 @@ RUN set -eu; mkdir -p /app/card-defaults; \
       grep -Fq "/$card" studio/src/motion/game/starterBundledGames.ts || rm "$card"; \
     done
 ARG APP_PRODUCT
+ARG VITE_ROUTER_ORIGIN
 ARG STUDIO_SOURCEMAP=false
 ARG SENTRY_DEBUG_IDS=
 RUN STUDIO_SOURCEMAP="${STUDIO_SOURCEMAP}" \
@@ -150,7 +151,7 @@ COPY library/templates/catalog/motion-a28f0e5d-aa8b-45a7-87f9-9afcac65a09b/sourc
      library/templates/catalog/motion-a28f0e5d-aa8b-45a7-87f9-9afcac65a09b/source/preview.html \
      library/templates/catalog/motion-a28f0e5d-aa8b-45a7-87f9-9afcac65a09b/source/manifest.json \
      ./library/templates/catalog/motion-a28f0e5d-aa8b-45a7-87f9-9afcac65a09b/source/
-COPY scripts/verify-export.ts scripts/init-s3.ts scripts/migrate-library-to-shelf.ts scripts/lint-project.mjs scripts/zip.mjs ./scripts/
+COPY scripts/verify-export.ts scripts/init-s3.ts scripts/migrate-library-to-shelf.ts scripts/reconcile-library-quota.ts scripts/lint-project.mjs scripts/zip.mjs ./scripts/
 COPY hyperframes.ts server.ts template-library.ts LICENSE ./
 # Conversations and games: the api process runs server.ts through gateway/cloud-bridge.ts
 # (OPEND-5989), so its import closure ships too. Official game templates are delivered by Prism.
@@ -191,7 +192,7 @@ FROM prod-base AS api
 # The managed public endpoint is restricted to first-party cloud origins.
 # Self-hosters can provide their own build or runtime DSN. Empty disables the image endpoint.
 ARG OPENGAME_SENTRY_DSN=managed
-ARG MANAGED_WEB_DSN=https://82deeb244ba18f9298d7f1c3199d9693@o4507205453414400.ingest.us.sentry.io/4512621233307648
+ARG MANAGED_WEB_DSN=https://fbf1a6b5b39198cdf97edb229e50d43e@o4507205453414400.ingest.us.sentry.io/4512643265396736
 ARG OPENGAME_SENTRY_ENVIRONMENT=
 RUN --mount=type=bind,target=/source \
     if [ "$APP_PRODUCT" = opengame ]; then \

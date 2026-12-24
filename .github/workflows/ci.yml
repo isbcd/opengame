@@ -2,7 +2,7 @@ name: OpenGame checks
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   push:
     branches: [main, cloud/main]
   workflow_dispatch:
@@ -20,6 +20,9 @@ jobs:
     # Drafts use the required check's runner for the source scan only.
     if: github.event.pull_request.draft != true
     name: Source policy checks
+    permissions:
+      contents: read
+      pull-requests: read
     # Fork PR safety depends on repo fork-pr-contributor-approval=all_external_contributors; the expression also keeps forks on GitHub-hosted.
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
     timeout-minutes: 7
@@ -54,11 +57,19 @@ jobs:
                 any(.parameters.required_status_checks[]; .context=="standalone")) and
               all(.[]; .ruleset_id!=29571429)' >/dev/null
           echo 'trusted=true' >> "$GITHUB_OUTPUT"
+      - name: Select daily history checks
+        id: routing
+        if: >-
+          github.event_name == 'pull_request' && github.repository == 'nexu-io/opengame' &&
+          (startsWith(github.base_ref, 'daily/') ||
+           (github.base_ref == 'main' && (startsWith(github.head_ref, 'daily/') ||
+            vars.OPENGAME_DAILY_ROUTING == 'enforce')))
+        run: echo "enabled=true" >> "$GITHUB_OUTPUT"
       - name: Checkout the merge tree and its parents without LFS media
         uses: actions/checkout@v6.0.2
         with:
-          # Allow a few intervening base commits before falling back to full history. Pushes can span arbitrarily many commits.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 5 || 0 }}
+          # Daily ancestry checks need main and the historical daily branches.
+          fetch-depth: ${{ github.event_name == 'pull_request' && steps.routing.outputs.enabled != 'true' && 5 || 0 }}
           lfs: false
           persist-credentials: false
       - name: Check for a stale event base
@@ -82,6 +93,11 @@ jobs:
         with:
           node-version: '26.11.1'
           package-manager-cache: false
+      - name: Verify daily intake or release history
+        if: steps.routing.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/daily-policy.mjs "$GITHUB_EVENT_PATH" "$GITHUB_STEP_SUMMARY"
       - name: Select checks for the changed boundary
         id: scope
         env:
@@ -115,7 +131,7 @@ jobs:
           npm run storage:check -- --final-tree
           node --test tests/repository-storage.test.ts tests/media-transfer.test.ts
           node --test tests/repository-publication.test.ts
-          node --test tests/template-library.test.ts tests/game-template-sdk.test.ts tests/ci-scope.test.mjs tests/internal-sdk-policy.test.mjs
+          node --test tests/template-library.test.ts tests/game-template-sdk.test.ts tests/ci-scope.test.mjs tests/internal-sdk-policy.test.mjs tests/daily-policy.test.mjs
       - name: Install scanner
         run: &install-scanner node .github/scripts/motion-scan.mjs install "$RUNNER_TEMP/scanner"
       - name: Scan tracked source without publication credentials
@@ -166,8 +182,9 @@ jobs:
     needs: policy
     if: needs.policy.outputs.full == 'true' || needs.policy.outputs.game_rules == 'true'
     # Same-repository PRs into main, cloud/main, the OpenDesign 2.0 integration branch, pilot/mfe, or a verified daily target, plus main/cloud/main pushes, may read the SDK archives during CI.
+    # Shared-site consolidation only: same-repository PRs whose base or head branch starts with feat/site-merge-, including PRs stacked on such branches, may read them too. Re-evaluate before merging back into main.
     environment: &ci-environment
-      name: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)) && 'opengame-ci-npm' || 'opengame-ci-public' }}
+      name: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || startsWith(github.event.pull_request.base.ref, 'feat/site-merge-') || startsWith(github.event.pull_request.head.ref, 'feat/site-merge-') || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)) && 'opengame-ci-npm' || 'opengame-ci-public' }}
       deployment: false
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 15 }}
@@ -184,7 +201,7 @@ jobs:
       - &warp-tarballs
         name: Fetch the two locked SDK tarballs
         id: warp
-        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)
+        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || startsWith(github.event.pull_request.base.ref, 'feat/site-merge-') || startsWith(github.event.pull_request.head.ref, 'feat/site-merge-') || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)
         # Run the inline fetch outside the checkout, using the runner's isolated interpreter.
         shell: bash
         working-directory: ${{ runner.temp }}
@@ -485,7 +502,7 @@ jobs:
       matrix:
         suite: ${{ fromJSON(github.event_name == 'pull_request' && '["runtime","runtime-core"]' || '["runtime","rendering","transcript","export"]') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 40 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 40 }}
     defaults:
       run:
         shell: bash
@@ -603,7 +620,7 @@ jobs:
             tests/install.test.ts tests/native-runtime.test.ts tests/source-install.test.ts tests/source-update.test.ts \
             tests/bootstrap.test.ts tests/inline-onboarding.test.ts tests/inline-storyboard.test.ts \
             tests/onboarding-workspace.test.ts tests/source-marketplace.test.ts \
-            tests/transcription.test.ts tests/transcription-transport.test.ts tests/generation-options.test.ts \
+            tests/transcription.test.ts tests/transcription-transport.test.ts tests/generation-options.test.ts tests/generation-options-video-defaults.test.ts \
             tests/gateway.test.ts tests/github-stars.test.ts tests/user-feedback.test.ts tests/capability-center.test.ts tests/3d-dynamic-routing-and-budget-guard.test.ts tests/media-wait-timeout-policy.test.ts tests/mcp-onboarding.test.ts tests/media-use.test.ts tests/product-identity.test.ts \
             tests/local-agents.test.ts tests/agent-cmd-shim.test.ts tests/host-default-agent.test.ts tests/agent-runtimes.test.ts tests/super-agent-adapters.test.ts \
             tests/web-publish.test.ts tests/web-publish-legacy-path.test.ts tests/publish-approval.test.ts tests/game-publish-bundler.test.ts tests/content-batch.test.ts tests/paid-automation-approval.test.ts tests/design-deploy.test.ts tests/e2e-deploy-game-chain.test.ts tests/mcp-http.test.ts tests/mcp-http-authorization.test.ts \
@@ -651,7 +668,7 @@ jobs:
       - name: Super Agent regression
         if: matrix.suite == 'runtime'
         timeout-minutes: 5
-        run: node --test --test-concurrency=4 tests/super-agent.test.ts tests/super-agent-turn-saves.test.ts tests/super-agent-first-send.test.ts tests/super-agent-intent-state.test.ts tests/super-agent-stream.test.ts tests/redaction-super-agent-attribution.test.ts tests/super-agent-codex-runtime.test.ts tests/super-agent-codex-path-guard.test.ts tests/super-agent-telemetry-and-resources.test.ts tests/external-mcp-mirror.test.ts
+        run: node --test --test-concurrency=4 tests/super-agent.test.ts tests/super-agent-live-media.test.ts tests/super-agent-turn-saves.test.ts tests/super-agent-first-send.test.ts tests/super-agent-intent-state.test.ts tests/super-agent-stream.test.ts tests/redaction-super-agent-attribution.test.ts tests/super-agent-codex-runtime.test.ts tests/super-agent-codex-path-guard.test.ts tests/super-agent-telemetry-and-resources.test.ts tests/external-mcp-mirror.test.ts
       - name: Related template preview browser regression
         if: matrix.suite == 'runtime'
         run: node --experimental-strip-types tests/related-template-preview-browser.mjs "$RUNNER_TEMP/related-template-preview"
@@ -755,11 +772,11 @@ jobs:
             tests/opendesign-kernel-unit.test.ts tests/opendesign-kernel-security.test.ts tests/kernel-v2-game-parity.test.ts \
             tests/opengame-sdk.test.ts tests/opengame-sdk-multiplatform.test.ts tests/opengame-sdk-analytics.test.ts tests/minigame-export-bridge.test.ts tests/game-sdk-ads-adapters.test.ts tests/game-sdk-lint.test.ts tests/game-sdk-preview.test.ts tests/playgama-export.test.ts tests/openpaas-sdk.test.ts \
             tests/design-catalog.test.ts tests/design-skill-cover.test.ts tests/design-system-verification.test.ts tests/scenario-content.test.ts tests/font-catalog.test.ts tests/font-import.test.ts tests/font-specimen.test.ts tests/studio-fonts.test.ts \
-            tests/tracking-device.test.ts tests/studio-tracking.test.ts tests/mcp-caller-surface.test.ts tests/codex-session-tracking.test.ts tests/host-session-tracking.test.ts tests/monetization-attribution.test.ts tests/kernel-v2-telemetry.test.ts \
+            tests/tracking-device.test.ts tests/studio-tracking.test.ts tests/mcp-caller-surface.test.ts tests/codex-session-tracking.test.ts tests/host-session-tracking.test.ts tests/monetization-attribution.test.ts tests/kernel-v2-telemetry.test.ts tests/design-export-tracking.test.ts \
             tests/cloud-remix-roundtrip.test.ts \
             tests/prism-templates.test.ts tests/prism-game-templates.test.ts tests/game-cover-version.test.ts tests/cloud-bridge.test.ts tests/hosted-game-templates.test.ts tests/game-template-startup-preload.test.ts tests/fuzzy-search.test.ts \
             tests/cloud-pilot-send.test.ts tests/cloud-pilot-send-e2e.test.ts tests/cloud-pilot-workflow-e2e.test.ts tests/cloud-pilot-sessions.test.ts tests/cloud-pilot-instructions.test.ts tests/cloud-pilot-project-mounts.test.ts tests/game-remix-persist.test.ts tests/game-remix-generated-assets.test.ts \
-            tests/cloud-game-shelf.test.ts tests/cloud-design-shelf.test.ts tests/cloud-pilot-progress.test.ts tests/cloud-pilot-control.test.ts tests/cloud-pilot-idle-watchdog.test.ts tests/cloud-pilot-failure-attribution.test.ts tests/cloud-pilot-metrics.test.ts tests/cloud-attachments.test.ts tests/cloud-eval-archive.test.ts \
+            tests/cloud-game-shelf.test.ts tests/cloud-design-shelf.test.ts tests/cloud-pilot-progress.test.ts tests/pilot-live-media-progress.test.ts tests/cloud-pilot-control.test.ts tests/cloud-pilot-idle-watchdog.test.ts tests/cloud-pilot-failure-attribution.test.ts tests/cloud-pilot-metrics.test.ts tests/cloud-attachments.test.ts tests/cloud-eval-archive.test.ts \
             tests/cloud-game-tools.test.ts tests/cloud-game-trailer.test.ts tests/external-game-projects.test.ts tests/cloud-game-analytics-relay.test.ts tests/upload-cloud-skills.test.ts tests/agent-turn-context.test.ts
       - name: Cache apt archives for FFmpeg
         uses: actions/cache@v4
@@ -823,7 +840,7 @@ jobs:
         run: |
           node --experimental-strip-types --test --test-concurrency=4 \
             tests/design-verify-and-export.test.ts tests/design-mcp.test.ts tests/opendesign-kernel-e2e.test.ts \
-            tests/scenario-runs.test.ts tests/scenario-bundle.test.ts tests/pilot-workflow-loop.test.ts \
+            tests/scenario-runs.test.ts tests/scenario-bundle.test.ts tests/pilot-workflow-loop.test.ts tests/pilot-outputs-reconcile.test.ts \
             tests/scenario-deliverables-loop.test.ts tests/scenario-fact-safety.test.ts tests/scenario-source-persistence.test.ts \
             tests/template-attribution.test.ts tests/tracking.test.ts \
             tests/mcp-tracking-host.test.ts tests/strategy-tracking-enrichment.test.ts

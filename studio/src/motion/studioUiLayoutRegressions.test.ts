@@ -13,11 +13,25 @@ describe('Studio UI layout regressions', () => {
 
   it('uses the shell surface throughout the pinned sidebar and mobile drawer', () => {
     const css = readStudioCss('./appSidebar.css');
-    for (const suffix of ['', '-slot', '-drawer', '-upgrade', '-foot']) {
+    for (const suffix of ['', '-slot', '-drawer', '-foot']) {
       const selector = 'om-app-sidebar' + suffix;
       const rule = css.match(new RegExp(`^\\.${selector}\\s*\\{([^}]*)\\}`, 'm'));
       expect(rule?.[1], selector).toContain('background: var(--design-shell);');
     }
+  });
+
+  it('keeps the conversation footer clear of floating Help without padding landing or split-view composers', () => {
+    const css = readStudioCss('../super-agent/composerInput.css');
+    const help = readStudioCss('./AppsCornerEntries.module.css');
+    const tokens = readStudioCss('../../../packages/design-system/tokens.css');
+    const inset = Number(help.match(/\.floatingHelpRoot\s*\{[^}]*right:\s*(\d+)px/)?.[1]);
+    const size = Number(help.match(/\.floatingHelpFab\s*\{[^}]*width:\s*(\d+)px/)?.[1]);
+    const rule = css.match(/@media \(min-width: 768px\)\s*\{([^}]+)/)?.[1] ?? '';
+    expect(rule).toContain('.om-super-agent:not([data-viewer-open]) .om-sa-stream > .om-sa-composer-placement .om-sa-composer-wrap');
+    const space = rule.match(/padding-inline: var\((--motion-space-\d+)\)/)?.[1];
+    expect(space).toBeDefined();
+    const clearance = Number(tokens.match(new RegExp(`${space}: (\\d+)px`))?.[1]);
+    expect(clearance).toBeGreaterThan(inset + size);
   });
 
   it('shares the inline card surface across composers and preserves pending approvals', () => {

@@ -1,13 +1,17 @@
+import { SIGNUP_RESTRICTED, signupRestrictionMessage } from './signup-restriction.ts';
+import { signupGrantUpgradeUrl, signupImageParameters, type SignupGrantModel } from '../../shared/signup-grant.ts';
 import { randomUUID } from 'node:crypto';
 import type { Model, Modality } from '../../shared/gateway.ts';
 import { getAmrImageReferenceCap } from '../../shared/amr-media-contract.ts';
 import {
   assertOpenDesignMediaRequestParameters,
+  generationOptions,
   resolveGenerationParameters,
   validateGenerationOptions,
 } from '../../shared/generation-options.ts';
 import {
-  normalizeImageParameters,
+  normalizeImagePixelSize,
+  completeImageOutputProfile,
   parseImagePixelSize,
   readImageProfileEnvelope,
 } from './image-profile-compat.ts';
@@ -453,10 +457,11 @@ export function extractInvalidInputTrackingFields(errorOrCode: unknown): Structu
   };
 }
 
-function emitPreflightInvalidInput(ctx: PreflightTrackingContext | undefined, error: unknown): void {
+function emitPreflightFailure(ctx: PreflightTrackingContext | undefined, error: unknown): void {
   if (!ctx?.cloudTracking) return;
   try {
-    const meta = extractInvalidInputTrackingFields(error);
+    const meta = isCloudError(error) && error.details?.legacyCode === SIGNUP_RESTRICTED
+      ? undefined : extractInvalidInputTrackingFields(error);
     const safeModelId =
       String(ctx.modelId || 'unknown').trim().replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, '_').slice(0, 128) || 'unknown';
     const safeProvider =
@@ -484,11 +489,17 @@ function emitPreflightInvalidInput(ctx: PreflightTrackingContext | undefined, er
         ...(ctx.clientApp ? { client_app: ctx.clientApp } : {}),
         outcome: 'failure',
         failure_stage: 'validation',
-        failure_code: 'invalid_input',
-        failure_category: 'product',
-        error_code: meta.errorCode,
-        invalid_field: meta.invalidField,
-        error_reason: meta.errorReason,
+        ...(meta ? {
+          failure_code: 'invalid_input' as const,
+          failure_category: 'product' as const,
+          error_code: meta.errorCode,
+          invalid_field: meta.invalidField,
+          error_reason: meta.errorReason,
+        } : {
+          failure_code: 'entitlement_required' as const,
+          failure_category: 'user' as const,
+          error_code: SIGNUP_RESTRICTED,
+        }),
         duration_ms: 0,
         queue_ms: 0,
         ...(ctx.workId ? { work_id: ctx.workId } : {}),
@@ -497,7 +508,7 @@ function emitPreflightInvalidInput(ctx: PreflightTrackingContext | undefined, er
       },
     );
   } catch {
-    // fail-open: best-effort validation telemetry must never mask synchronous 400 errors
+    // fail-open: best-effort validation telemetry must never mask synchronous preflight errors
   }
 }
 
@@ -511,13 +522,13 @@ export function runMediaGenerationPreflight(input: {
   readonly resolvedRefs: readonly { role?: string }[];
   readonly requireSignupGrant?: boolean;
   readonly signupGrantModelIds?: readonly string[];
+  readonly signup?: { rule: SignupGrantModel; consoleUrl: string };
   readonly tracking?: PreflightTrackingContext;
 }): Record<string, unknown> {
   const {
     modelForValidation,
     matchedCatalogModel,
     catalogModels,
-    parameters,
     prompt,
     resolvedRefs,
     requireSignupGrant,
@@ -540,6 +551,20 @@ export function runMediaGenerationPreflight(input: {
       refCount: resolvedRefs.length,
       catalogModels,
     });
+    // Resolve pixel aliases before checking grant tiers, but prefer grant defaults over catalog defaults.
+    let parameters = normalizeImagePixelSize(modelForValidation, input.parameters, hasInputRefs);
+    if (input.signup) {
+      const { rule, consoleUrl } = input.signup;
+      const options = modelForValidation.generationOptions ?? generationOptions(modelForValidation);
+      const eligible = signupImageParameters(rule, parameters, !!options?.fields.some(field => field.key === 'resolution'));
+      if (!eligible) {
+        throw new CloudError('FORBIDDEN', signupRestrictionMessage(rule.parameters), {
+          status: 403, applied: false, retryable: false,
+          details: { legacyCode: SIGNUP_RESTRICTED, upgradeUrl: signupGrantUpgradeUrl(consoleUrl) },
+        });
+      }
+      parameters = eligible;
+    }
     const isProfileDependentUnmatchedImage =
       modelForValidation.modality === 'image'
       && !matchedCatalogModel
@@ -551,7 +576,7 @@ export function runMediaGenerationPreflight(input: {
       assertOpenDesignMediaRequestParameters(modelForValidation, parameters, prompt);
       return parameters;
     }
-    const normalizedParameters = normalizeImageParameters(modelForValidation, parameters, hasInputRefs);
+    const normalizedParameters = completeImageOutputProfile(modelForValidation, parameters, hasInputRefs);
     validateImageProfileWithGuidance({
       model: modelForValidation,
       parameters: normalizedParameters,
@@ -564,7 +589,7 @@ export function runMediaGenerationPreflight(input: {
     assertOpenDesignMediaRequestParameters(modelForValidation, resolvedParams, prompt);
     return normalizedParameters;
   } catch (error) {
-    emitPreflightInvalidInput(tracking, error);
+    emitPreflightFailure(tracking, error);
     if (isCloudError(error)) throw error;
     const meta = extractInvalidInputTrackingFields(error);
     throw new CloudError(

@@ -51,6 +51,10 @@ export const mcpKernelVersions = ['v1', 'v2'] as const;
 export type McpKernelVersion = typeof mcpKernelVersions[number];
 export const kernelStudioIds = ['game', 'design', 'motion', 'media'] as const;
 export type KernelStudioId = typeof kernelStudioIds[number];
+export const designScenarioIds = [
+  'prototype', 'mobile-app', 'deck', 'document', 'poster', 'web-clone', 'live-artifact', 'webgl', 'image',
+] as const;
+export type DesignScenarioTelemetry = typeof designScenarioIds[number];
 export const mcpCallerSurfaces = ['external_mcp', 'studio_super_agent', 'studio_asset_chat'] as const;
 export type McpCallerSurface = typeof mcpCallerSurfaces[number];
 
@@ -111,7 +115,7 @@ export type MediaGenerationCancelPhase = typeof mediaGenerationCancelPhases[numb
 export const mediaGenerationCancelSources = ['studio', 'mcp', 'unknown'] as const;
 export type MediaGenerationCancelSource = typeof mediaGenerationCancelSources[number];
 export const mediaGenerationUpstreamErrorCodes = [
-  'unauthorized', 'invalid_request', 'tier_model_not_entitled', 'tier_request_kind_not_entitled',
+  'unauthorized', 'invalid_request', 'tier_model_not_entitled', 'signup_grant_restricted', 'tier_request_kind_not_entitled',
   'model_access_denied', 'insufficient_balance', 'tier_limit_exceeded', 'video_concurrency_limit_exceeded', 'provider_error',
   'provider_concurrency_exceeded', 'upstream_rate_limited', 'upstream_capacity_unavailable', 'server_busy',
   'upstream_request_failed', 'upstream_error',
@@ -228,6 +232,7 @@ export const toolDimensions = {
   action: [...new Set(Object.values(actionSets).flat())],
   target: targets,
   modality: mediaModalities,
+  design_scenario: designScenarioIds,
   capability_id: 'code',
   dry_run: 'boolean',
   executor_kind: capabilityExecutorKinds,

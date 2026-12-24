@@ -50,7 +50,7 @@ export function accountNotEntitledMessage(options?: { codexHint?: boolean }): st
 export const PLAN_GATE_ERROR_CODES: ReadonlySet<string> = new Set<string>([
   'account_not_entitled',
   'plan_not_entitled',
-  'tier_model_not_entitled',
+  'tier_model_not_entitled', 'signup_grant_restricted',
   'tier_request_kind_not_entitled',
   'model_access_denied',
   'plan_required',
@@ -82,7 +82,6 @@ export const CONCURRENCY_GATE_ERROR_CODES: ReadonlySet<string> = new Set<string>
   'concurrency_limit',
   'concurrency_limit_exceeded',
   'video_concurrency_limit_exceeded',
-  'provider_concurrency_exceeded',
   'too_many_concurrent_tasks',
   'tier_limit_exceeded',
 ]);
@@ -136,7 +135,12 @@ export const BILLING_ATTENTION_ERROR_RE = new RegExp(
 );
 
 export const LOW_BALANCE_ERROR_RE = new RegExp(
-  `${codeWordPattern(BALANCE_GATE_ERROR_CODES)}|balance is too low|insufficient balance|insufficient credits|credits exhausted|out of credits|quota depleted|quota exceeded|billing past due|billing needs attention|\\b402\\b`,
+  `${codeWordPattern(BALANCE_GATE_ERROR_CODES)}|balance is too low|low[_ ]balance|insufficient[_ ]balance|insufficient[_ ]credits|insufficient[_ ]quota|insufficient[_ ]funds|not enough credits|not enough balance|credits exhausted|out of credits|quota depleted|quota exhausted|quota exceeded|weekly quota|free quota|free credits|payment required|billing past due|billing needs attention|\\b402\\b`,
+  'i',
+);
+
+const BALANCE_EXHAUSTED_TEXT_RE = new RegExp(
+  `${codeWordPattern(BALANCE_GATE_ERROR_CODES)}|balance is too low|low[_ ]balance|insufficient[_ ]balance|insufficient[_ ]credits|insufficient[_ ]quota|insufficient[_ ]funds|not enough credits|not enough balance|credits exhausted|out of credits|quota depleted|quota exhausted|quota exceeded|weekly quota|free quota|free credits|payment required|\\bhttp\\s*402\\b|\\bstatus\\s*402\\b|\\b402\\s+payment\\b`,
   'i',
 );
 
@@ -210,6 +214,7 @@ function resolveBalanceReason(
 function isBalanceExhaustedMessage(message: string): boolean {
   return (
     BILLING_ATTENTION_ERROR_RE.test(message)
+    || BALANCE_EXHAUSTED_TEXT_RE.test(message)
     || message.includes('balance is too low')
     || message.includes('insufficient balance')
     || message.includes('insufficient credits')

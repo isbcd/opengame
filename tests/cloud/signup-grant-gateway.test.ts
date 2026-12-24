@@ -5,6 +5,9 @@ import { Hono } from 'hono';
 import { InMemoryAuthStore, type AuthEnv } from '../../src/auth/index.ts';
 import { createAccountRoutes } from '../../src/routes/account.ts';
 import { gatewayCallContextFromAuth, normalizeGatewayErrorMessage } from '../../src/services/model-gateway.ts';
+import { signupRestrictionError } from '../../src/services/amr-error.ts';
+import { mediaGenerationError } from '../../tracking/tool-fields.ts';
+import { classifyMediaGenerationFailure } from '../../src/workers/media-generate-failure.ts';
 import { OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
 import { makeGatewayConfig } from './gateway-config.fixture.ts';
 import { classifyMonetizationGateError } from '../../shared/monetization-gate.ts';
@@ -157,4 +160,30 @@ it('classifies queued signup payment failures as balance gates', () => {
     assert.deepEqual(classifyMonetizationGateError({ code }, { provider: 'opendesign' }),
       { kind: 'balance', reason: 'insufficient_balance' });
   }
+});
+
+it('classifies signup restrictions on generation and estimate responses as user entitlements', () => {
+  const issues = [{ path: 'quality', message: 'quality is not available for signup credit' }];
+  const quality = { field: 'quality', value: 'high', allowed: ['low', 'medium'], defaultValue: 'medium', retryable: false };
+  const size = { field: 'size', value: '2K', allowed: ['1K'], defaultValue: '1K', retryable: false };
+  for (const body of [
+    { error: 'invalid_request', issues },
+    { error: 'signup_grant_restricted', issues, details: quality },
+    { error: 'signup_grant_restricted', issues: [{ path: 'size', message: 'size is not available for signup credit' }], details: size },
+    { error: 'signup_grant_restricted', details: quality },
+  ]) {
+    const error = signupRestrictionError(403, body);
+    assert.equal(error?.code, 'signup_grant_restricted');
+    assert.equal(error.retryable, false);
+    assert.equal(mediaGenerationError(error, 'submitting'), 'PLAN_NOT_ENTITLED');
+    assert.equal(classifyMonetizationGateError(error, { provider: 'opendesign' })?.kind, 'plan');
+    assert.deepEqual(classifyMediaGenerationFailure(error.code), {
+      failureStage: 'upstream', failureCode: 'entitlement_required', failureCategory: 'user',
+    });
+    if (body.details) assert.ok(error.message.includes(body.details.allowed.join(', ') + ' (default: ' + body.details.defaultValue + ')'));
+  }
+  assert.equal(signupRestrictionError(400, { error: 'invalid_request', issues }), undefined);
+  assert.equal(signupRestrictionError(403, { error: 'invalid_request' }), undefined);
+  assert.equal(signupRestrictionError(403, { error: 'tier_model_not_entitled', issues }), undefined);
+  assert.equal(signupRestrictionError(402, { error: 'signup_grant_insufficient' }), undefined);
 });
