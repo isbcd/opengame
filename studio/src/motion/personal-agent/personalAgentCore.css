@@ -269,18 +269,22 @@
   z-index: 4;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: var(--motion-space-12);
-  width: calc(100% - 32px);
-  max-width: min(880px, 100%);
+  width: fit-content;
+  max-width: min(560px, calc(100% - 32px));
   margin: 6px auto 8px;
-  padding: 9px 14px;
+  padding: 8px 10px 8px 14px;
   border: 0;
   border-radius: var(--motion-radius-lg);
   background: color-mix(in srgb, var(--motion-danger) 10%, var(--motion-inset));
   color: var(--motion-text);
   font-size: var(--motion-text-sm);
   box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.om-pa-error-bar .om-pa-action-btn {
   flex-shrink: 0;
 }
 
@@ -306,6 +310,10 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.om-pa-error-copy svg {
+  flex-shrink: 0;
 }
 
 /* Full-bleed centered single-column reading stream gliding behind floating header & dock */
@@ -1079,6 +1087,13 @@
   pointer-events: none;
   box-sizing: border-box;
   z-index: 12;
+}
+
+/* Keep the Odi dock clear of the bottom-right floating Help button on desktop viewports. */
+@media (min-width: 768px) {
+  .om-application[data-host-chrome="false"] .om-pa-canvas:not([data-drawer-open="true"]) .om-pa-dock {
+    padding-inline: var(--motion-space-64);
+  }
 }
 
 /* Dot-style dismissible floating channel onboarding banner */

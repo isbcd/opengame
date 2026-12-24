@@ -7,6 +7,7 @@ import type {
   ChannelTestResult,
 } from '../../../../shared/channels';
 import { Select } from '../../components/ui/Select';
+import { Tooltip } from '../../components/ui/Tooltip';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { ChannelPlatformIcon } from '../ChannelPlatformIcon';
@@ -19,6 +20,7 @@ import {
   buildSlackPrefilledAppUrl,
   extractFeishuCredentials,
   FEISHU_PERMISSIONS_JSON,
+  formatChannelTestSuccessMessage,
   resolveConsoleLink,
   type ChannelFormState,
   type CloudPlatformConfig,
@@ -39,6 +41,9 @@ export type ChannelEditorFormProps = {
   formErrorMeta?: { code?: string; httpStatus?: number } | null;
   testErrorMeta?: { code?: string; httpStatus?: number } | null;
   setFormError: Dispatch<SetStateAction<string | null>>;
+  authRequired?: boolean;
+  onSignIn?: () => void;
+  onAuthRequired?: () => void;
   onClose: () => void;
   onSave: (event: FormEvent) => Promise<void>;
   onTestDraft: () => Promise<void>;
@@ -61,6 +66,9 @@ export function ChannelEditorForm({
   formErrorMeta,
   testErrorMeta,
   setFormError,
+  authRequired = false,
+  onSignIn,
+  onAuthRequired,
   onClose,
   onSave,
   onTestDraft,
@@ -105,24 +113,24 @@ export function ChannelEditorForm({
   );
 
   return (
-    <section className="om-channel-editor" aria-label={form.editingId ? t('Edit channel') : t('Connect channel')}>
-      <div className="om-channel-editor-head">
-        <div className="om-channel-editor-title">
-          <ChannelPlatformIcon platform={form.platform} size={20} badge badgeSize={34} />
-          <h2 className="om-subtitle">
-            {form.editingId
-              ? t('Edit {name}', { name: t(activeSpec.name) })
-              : t('Connect {name}', { name: t(activeSpec.name) })}
-          </h2>
+    <section className="om-card om-channel-editor" aria-label={form.editingId ? t('Edit channel') : t('Connect channel')}>
+      {Boolean(form.editingId) && (
+        <div className="om-channel-editor-head">
+          <div className="om-channel-editor-title">
+            <ChannelPlatformIcon platform={form.platform} size={20} badge badgeSize={34} />
+            <h2 className="om-subtitle">
+              {t('Edit {name}', { name: t(activeSpec.name) })}
+            </h2>
+          </div>
+          <IconButton
+            type="button"
+            size="sm"
+            aria-label={t('Close')}
+            icon={<RemixIcon name="close-line" size={16} />}
+            onClick={onClose}
+          />
         </div>
-        <IconButton
-          type="button"
-          size="sm"
-          aria-label={t('Close')}
-          icon={<RemixIcon name="close-line" size={16} />}
-          onClick={onClose}
-        />
-      </div>
+      )}
 
       {isFeishuCreate && (
         <FeishuQuickConnectCard
@@ -136,6 +144,9 @@ export function ChannelEditorForm({
           accessPolicy={form.accessPolicy}
           groupRequireMention={form.groupRequireMention}
           allowWebDeploy={form.allowWebDeploy}
+          authRequired={authRequired}
+          onSignIn={onSignIn}
+          onAuthRequired={onAuthRequired}
           onConnected={onFeishuQuickConnected}
         />
       )}
@@ -157,13 +168,22 @@ export function ChannelEditorForm({
 
       {manualOpen && (
         <form className="om-channel-form" onSubmit={(event) => void onSave(event)}>
+          <p className="om-muted om-channel-form-hint">
+            {form.platform === 'feishu'
+              ? t('For existing or team bots: only App ID and App Secret are required.')
+              : form.platform === 'discord'
+                ? t('Only Bot Token is required; the rest is optional.')
+                : t('Only Bot Token and App Token are required; the rest is optional.')}
+          </p>
+
           <div className="om-channel-helper-row">
             {slackPrefilledUrl && (
               <a
                 href={slackPrefilledUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="om-channels-primary-btn om-channel-link-btn"
+                className="om-button om-channel-link-btn"
+                data-primary=""
               >
                 <RemixIcon name="flashlight-line" size={14} />
                 <span>{t('Create Slack App')}</span>
@@ -179,15 +199,17 @@ export function ChannelEditorForm({
               <span>{t(consoleLink.label)}</span>
             </a>
             {form.platform === 'feishu' && (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-channels-tonal-btn"
-                onClick={() => void onCopyText(FEISHU_PERMISSIONS_JSON, t('Permissions JSON copied'))}
-              >
-                <RemixIcon name="file-copy-line" size={13} />
-                <span>{t('Copy permissions JSON')}</span>
-              </Button>
+              <Tooltip label={t('Paste into Permissions → Batch import in Console')} side="top">
+                <Button
+                  variant="ghost"
+                  type="button"
+                  className="om-button"
+                  onClick={() => void onCopyText(FEISHU_PERMISSIONS_JSON, t('Permissions JSON copied'))}
+                >
+                  <RemixIcon name="file-copy-line" size={13} />
+                  <span>{t('Copy permissions JSON')}</span>
+                </Button>
+              </Tooltip>
             )}
             {discordInviteUrl && !(testResult?.ok && testResult.botIdentity?.botId) && (
               <>
@@ -195,15 +217,15 @@ export function ChannelEditorForm({
                   href={discordInviteUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="om-channels-tonal-btn om-channel-link-btn"
+                  className="om-button om-channel-link-btn"
                 >
                   <RemixIcon name="external-link-line" size={13} />
                   <span>{t('Invite to server')}</span>
                 </a>
                 <Button
-                  variant="plain"
+                  variant="ghost"
                   type="button"
-                  className="om-channels-tonal-btn"
+                  className="om-button"
                   onClick={() => void onCopyText(discordInviteUrl, t('Invite link copied'))}
                 >
                   <RemixIcon name="file-copy-line" size={13} />
@@ -211,6 +233,17 @@ export function ChannelEditorForm({
                 </Button>
               </>
             )}
+          </div>
+
+          <div ref={guideWrapperRef}>
+            <ChannelSetupGuide
+              platform={form.platform}
+              feishuDomain={form.platform === 'feishu' ? form.feishuDomain : undefined}
+              defaultExpanded={false}
+              expandSignal={guideExpandSignal}
+              fallbackSteps={activeSpec.setupSteps}
+              onCopyText={onCopyText}
+            />
           </div>
 
           <div className="om-channel-fields-stack">
@@ -222,7 +255,14 @@ export function ChannelEditorForm({
               return (
                 <div key={field.key} className="om-channel-field">
                   <div className="om-channel-field-label-row">
-                    <label htmlFor={`om-ch-${form.platform}-${field.key}`}>{t(field.label)}</label>
+                    <span className="om-channel-field-label-group">
+                      <label htmlFor={`om-ch-${form.platform}-${field.key}`}>{t(field.label)}</label>
+                      {!configured && (
+                        <span className="om-channel-field-badge" data-kind="required">
+                          {t('Required')}
+                        </span>
+                      )}
+                    </span>
                     {configured && (
                       <span className="om-channel-configured-pill">
                         <RemixIcon name="check-line" size={12} />
@@ -230,7 +270,7 @@ export function ChannelEditorForm({
                       </span>
                     )}
                   </div>
-                  <div className="om-channel-secret-wrap">
+                  <div className="om-field om-channel-secret-wrap">
                     <input
                       id={`om-ch-${form.platform}-${field.key}`}
                       name={field.key}
@@ -286,13 +326,20 @@ export function ChannelEditorForm({
 
           <div className="om-channel-form-grid">
             <label className="om-channel-field">
-              <span>{t('Display name')}</span>
-              <input
-                type="text"
-                value={form.name}
-                placeholder={t(activeSpec.name)}
-                onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
-              />
+              <span className="om-channel-field-label-group">
+                <span>{t('Display name')}</span>
+                <span className="om-channel-field-badge" data-kind="optional">
+                  {t('Optional')}
+                </span>
+              </span>
+              <div className="om-field">
+                <input
+                  type="text"
+                  value={form.name}
+                  placeholder={t('Defaults to {name}', { name: t(activeSpec.name) })}
+                  onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
+                />
+              </div>
             </label>
 
             {form.platform === 'feishu' && Boolean(form.editingId) && (
@@ -316,17 +363,6 @@ export function ChannelEditorForm({
             )}
           </div>
 
-          <div ref={guideWrapperRef}>
-            <ChannelSetupGuide
-              platform={form.platform}
-              feishuDomain={form.platform === 'feishu' ? form.feishuDomain : undefined}
-              defaultExpanded={false}
-              expandSignal={guideExpandSignal}
-              fallbackSteps={activeSpec.setupSteps}
-              onCopyText={onCopyText}
-            />
-          </div>
-
           <div className="om-channel-disclosure-card">
             <Button
               variant="plain"
@@ -337,6 +373,9 @@ export function ChannelEditorForm({
             >
               <RemixIcon name={advancedOpen ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={15} />
               <span>{t('Advanced settings')}</span>
+              <span className="om-channel-field-badge" data-kind="optional">
+                {t('Optional')}
+              </span>
             </Button>
 
             {advancedOpen && (
@@ -395,7 +434,10 @@ export function ChannelEditorForm({
                 <RemixIcon name="check-line" size={15} />
                 <div className="om-channel-feedback-body">
                   <strong>{t('Connection verified')}</strong>
-                  {testResult.message && <p>{testResult.message}</p>}
+                  {(() => {
+                    const summary = formatChannelTestSuccessMessage(testResult, t);
+                    return summary !== t('Connection verified') ? <p>{summary}</p> : null;
+                  })()}
                   {(testResult.botIdentity?.botName || testResult.botIdentity?.botUsername) && (
                     <p>
                       {t('Bot: {name}', {
@@ -409,15 +451,15 @@ export function ChannelEditorForm({
                         href={discordInviteUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="om-channels-tonal-btn om-channel-link-btn"
+                        className="om-button om-channel-link-btn"
                       >
                         <RemixIcon name="external-link-line" size={13} />
                         <span>{t('Invite to server')}</span>
                       </a>
                       <Button
-                        variant="plain"
+                        variant="ghost"
                         type="button"
-                        className="om-channels-tonal-btn"
+                        className="om-button"
                         onClick={() => void onCopyText(discordInviteUrl, t('Invite link copied'))}
                       >
                         <RemixIcon name="file-copy-line" size={13} />
@@ -448,26 +490,47 @@ export function ChannelEditorForm({
             />
           )}
 
+          {!isFeishuCreate && authRequired && (
+            <div className="om-channel-feedback" role="status" data-tone="warning" data-auth-required="true">
+              <RemixIcon name="lock-line" size={15} />
+              <div className="om-channel-feedback-body">
+                <p>{t('Sign in to configure messaging channels.')}</p>
+              </div>
+              {onSignIn && (
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-channels-primary-btn"
+                  onClick={onSignIn}
+                >
+                  <RemixIcon name="login-box-line" size={14} />
+                  <span>{t('Sign in with OpenDesign')}</span>
+                </Button>
+              )}
+            </div>
+          )}
+
           <div className="om-channel-form-actions">
             <Button
-              variant="plain"
+              variant="ghost"
               type="button"
-              className="om-channels-tonal-btn"
-              disabled={testingDraft || saving}
+              className="om-button"
+              disabled={testingDraft || saving || authRequired}
               onClick={() => void onTestDraft()}
             >
               <RemixIcon name="plug-line" size={14} />
               <span>{testingDraft ? t('Testing…') : t('Test connection')}</span>
             </Button>
             <div className="om-channel-form-actions-right">
-              <Button variant="plain" type="button" className="om-channels-tonal-btn" onClick={onClose}>
+              <Button variant="ghost" type="button" className="om-button" onClick={onClose}>
                 {t('Cancel')}
               </Button>
               <Button
-                variant="plain"
+                variant="ghost"
                 type="submit"
-                className="om-channels-primary-btn"
-                disabled={saving}
+                className="om-button"
+                data-primary=""
+                disabled={saving || authRequired}
               >
                 {saving ? t('Saving…') : form.editingId ? t('Save changes') : t('Save & connect')}
               </Button>

@@ -12,7 +12,6 @@ import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { ChannelPlatformIcon, ChannelsHubIcon } from '../ChannelPlatformIcon';
 import { PersonalAgentCommandPalette } from './PersonalAgentCommandPalette';
-import type { DrawerTab } from './PersonalAgentDrawer';
 import type { PaletteGroup, PaletteItem, PaletteTrigger } from './commandPalette';
 import { navigateInternal, type AttachedTarget } from './personalAgentHelpers';
 
@@ -25,6 +24,8 @@ const ROTATING_PROMPT_PLACEHOLDERS = [
 
 type PersonalAgentDockProps = {
   composerRef: RefObject<HTMLTextAreaElement | null>;
+  authRequired?: boolean;
+  onSignIn?: () => void;
   isEmpty?: boolean;
   composerFocused?: boolean;
   showChannelBanner: boolean;
@@ -55,17 +56,14 @@ type PersonalAgentDockProps = {
   connectedPlatforms: Map<ChannelPlatform, number>;
   onPickPlatform: (platform: ChannelPlatform) => void;
   onManageChannels: () => void;
-  drawerOpen: boolean;
-  drawerTab: DrawerTab;
-  onOpenDrawerTo: (tab: DrawerTab) => void;
-  pendingActivityCount: number;
-  memoryCount: number;
   sending: boolean;
   onSend: () => void;
 };
 
 export function PersonalAgentDock({
   composerRef,
+  authRequired = false,
+  onSignIn,
   isEmpty = false,
   composerFocused = false,
   showChannelBanner,
@@ -96,11 +94,6 @@ export function PersonalAgentDock({
   connectedPlatforms,
   onPickPlatform,
   onManageChannels,
-  drawerOpen,
-  drawerTab,
-  onOpenDrawerTo,
-  pendingActivityCount,
-  memoryCount,
   sending,
   onSend,
 }: PersonalAgentDockProps) {
@@ -108,7 +101,7 @@ export function PersonalAgentDock({
   const [promptIndex, setPromptIndex] = useState(0);
 
   useEffect(() => {
-    if (!isEmpty || composerFocused || composerText.length > 0) return;
+    if (authRequired || !isEmpty || composerFocused || composerText.length > 0) return;
     const prefersReduced = typeof window !== 'undefined'
       && typeof window.matchMedia === 'function'
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -117,7 +110,7 @@ export function PersonalAgentDock({
       setPromptIndex((prev) => (prev + 1) % ROTATING_PROMPT_PLACEHOLDERS.length);
     }, 3600);
     return () => window.clearInterval(timer);
-  }, [isEmpty, composerFocused, composerText]);
+  }, [authRequired, isEmpty, composerFocused, composerText]);
 
   const composerPlaceholder = isEmpty
     ? t(ROTATING_PROMPT_PLACEHOLDERS[promptIndex] ?? ROTATING_PROMPT_PLACEHOLDERS[0])
@@ -201,7 +194,7 @@ export function PersonalAgentDock({
       )}
 
       <div className="om-pa-composer-anchor">
-        {activeTrigger && paletteResult && (
+        {!authRequired && activeTrigger && paletteResult && (
           <PersonalAgentCommandPalette
             trigger={activeTrigger.trigger}
             groups={paletteResult.groups}
@@ -289,7 +282,12 @@ export function PersonalAgentDock({
             ref={composerRef}
             rows={1}
             value={composerText}
-            placeholder={composerPlaceholder}
+            disabled={authRequired}
+            placeholder={
+              authRequired
+                ? t('Sign in to use your Personal Agent.')
+                : composerPlaceholder
+            }
             onFocus={onComposerFocus}
             onBlur={onComposerBlur}
             onClick={(e) => onComposerCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
@@ -302,7 +300,7 @@ export function PersonalAgentDock({
             }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              const isPaletteOpen = Boolean(activeTrigger && paletteResult);
+              const isPaletteOpen = Boolean(!authRequired && activeTrigger && paletteResult);
               if (isPaletteOpen && paletteResult && paletteResult.flat.length > 0) {
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
@@ -339,31 +337,25 @@ export function PersonalAgentDock({
           />
           <div className="om-pa-composer-bar">
             <div className="om-pa-composer-left">
-              <Tooltip
-                label={t('Commands & views')}
-                description={t('Search shortcuts, actions, and panel views')}
-                side="top"
-              >
+              <Tooltip label={t('Commands & views')} side="top">
                 <Button
                   variant="plain"
                   type="button"
                   className="om-pa-trigger-key"
                   aria-label={t('Insert / command')}
+                  disabled={authRequired}
                   onClick={() => onOpenTriggerButton('/')}
                 >
                   /
                 </Button>
               </Tooltip>
-              <Tooltip
-                label={t('Mention context')}
-                description={t('Reference a task, schedule, memory, or channel')}
-                side="top"
-              >
+              <Tooltip label={t('Mention context')} side="top">
                 <Button
                   variant="plain"
                   type="button"
                   className="om-pa-trigger-key"
                   aria-label={t('Mention @ target')}
+                  disabled={authRequired}
                   onClick={() => onOpenTriggerButton('@')}
                 >
                   @
@@ -430,57 +422,18 @@ export function PersonalAgentDock({
                   </div>
                 </Popover>
               )}
-
-              <Tooltip
-                label={t('Activity')}
-                description={t('View running and recent background tasks')}
-                side="top"
-              >
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-pa-composer-pill"
-                  data-active={drawerOpen && drawerTab === 'activity' ? 'true' : undefined}
-                  onClick={() => onOpenDrawerTo('activity')}
-                >
-                  <RemixIcon name="sparkling-line" size={13} />
-                  <span>{t('Activity')}</span>
-                  {pendingActivityCount > 0 && <span className="om-pa-pill-count">{pendingActivityCount}</span>}
-                </Button>
-              </Tooltip>
-              <Tooltip
-                label={t('Memory')}
-                description={t('View and edit saved preferences and notes')}
-                side="top"
-              >
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-pa-composer-pill"
-                  data-active={drawerOpen && drawerTab === 'memory' ? 'true' : undefined}
-                  onClick={() => onOpenDrawerTo('memory')}
-                >
-                  <RemixIcon name="brain-line" size={13} />
-                  <span>{t('Memory')}</span>
-                  {memoryCount > 0 && <span className="om-pa-pill-count">{memoryCount}</span>}
-                </Button>
-              </Tooltip>
             </div>
 
-            <Tooltip
-              label={t('Send')}
-              description={t('Enter to send · Shift+Enter for new line')}
-              side="top"
-            >
+            <Tooltip label={authRequired ? t('Sign in') : t('Send')} side="top">
               <Button
                 variant="plain"
                 type="button"
                 className="om-pa-send-circle"
-                aria-label={t('Send')}
-                disabled={sending || !composerText.trim()}
-                onClick={onSend}
+                aria-label={authRequired ? t('Sign in') : t('Send')}
+                disabled={!authRequired && (sending || !composerText.trim())}
+                onClick={authRequired ? (onSignIn ?? onSend) : onSend}
               >
-                <RemixIcon name="arrow-up-line" size={16} />
+                <RemixIcon name={authRequired ? 'lock-line' : 'arrow-up-line'} size={16} />
               </Button>
             </Tooltip>
           </div>

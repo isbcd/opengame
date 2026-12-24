@@ -552,13 +552,14 @@ export async function handleChannelSlashCommand(params: {
         return { handled: false, command: 'deploy', ignoredReason: 'forbidden', replies };
       }
     }
+    const targetChatId = event.interactionAction?.sessionId || existingSession?.superAgentChatId;
     const kindLower = tokens[0]?.toLowerCase();
     const explicitKind = kindLower === 'game' || kindLower === 'design' || kindLower === 'motion'
       ? (tokens.shift()!.toLowerCase() as ChannelDeployTargetKind)
       : undefined;
-    const explicitProjectId = tokens[0] && tokens[0] !== existingSession?.superAgentChatId ? tokens[0] : undefined;
+    const explicitProjectId = tokens[0] && tokens[0] !== targetChatId ? tokens[0] : undefined;
 
-    const chat = existingSession ? await runner.getChat(owner, existingSession.superAgentChatId) : null;
+    const chat = targetChatId ? await runner.getChat(owner, targetChatId) : null;
     const target = resolveProjectTargetFromArtifacts(chat?.artifacts ?? [], explicitKind, explicitProjectId);
     if (!target) {
       const replies = await emitChannelReplies(deps, fetchImpl, channel, event, [{

@@ -39,7 +39,7 @@ type DiscordResolvedAttachment = {
   url?: string;
 };
 
-type DiscordSlashInteractionData = {
+export type DiscordSlashInteractionData = {
   name?: string;
   options?: DiscordSlashOption[];
   resolved?: {

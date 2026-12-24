@@ -14,6 +14,46 @@ export function isChinesePrompt(text: string): boolean {
   return /[\u4e00-\u9fff]/.test(text);
 }
 
+const MAX_FINALIZED_PROGRESS_IDS = 500;
+const finalizedProgressMessageIds = new Set<string>();
+
+export function markProgressMessageFinalized(messageId: string): void {
+  const trimmed = messageId.trim();
+  if (!trimmed) return;
+  if (finalizedProgressMessageIds.has(trimmed)) return;
+  if (finalizedProgressMessageIds.size >= MAX_FINALIZED_PROGRESS_IDS) {
+    const oldest = finalizedProgressMessageIds.values().next().value;
+    if (oldest) finalizedProgressMessageIds.delete(oldest);
+  }
+  finalizedProgressMessageIds.add(trimmed);
+}
+
+export function isProgressMessageFinalized(messageId: string): boolean {
+  return finalizedProgressMessageIds.has(messageId.trim());
+}
+
+export function buildSupersededPlaceholderMessage(input: {
+  chatId: string;
+  threadId?: string;
+  contextMeta?: Record<string, unknown>;
+  isZh: boolean;
+  assistantName?: string;
+}): OutboundChannelMessage {
+  const copy = channelMessages(input.isZh);
+  const assistantName = input.assistantName || DEFAULT_PERSONAL_AGENT_NAME;
+  return {
+    chatId: input.chatId,
+    threadId: input.threadId,
+    title: formatChannelTemplate(copy.supersededTitle, { assistantName }),
+    statusLabel: copy.statusDone,
+    text: copy.supersededText,
+    footer: copy.supersededFooter,
+    cardTone: 'done',
+    forceCard: true,
+    contextMeta: input.contextMeta,
+  };
+}
+
 function cleanNoteText(raw: string): string {
   return raw
     .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
@@ -156,8 +196,13 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
   const startedAt = Date.now();
 
   let workingReactionHandle: ChannelReactionHandle | null = null;
+  let workingReactionPromise: Promise<void> | null = null;
   let progressMessageId: string | null = null;
   let sendingInitialCard: Promise<void> | null = null;
+  let initialCardAttempted = false;
+  let ackHandedOffProgressId: string | null = null;
+  let ackHandedOffReaction = false;
+  let handedOffToDurable = false;
   let finished = false;
 
   let ackTimer: ReturnType<typeof setTimeout> | null = null;
@@ -235,6 +280,7 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
   const ensureInitialCard = async (): Promise<void> => {
     if (!canEdit || finished || progressMessageId) return;
     if (sendingInitialCard) return sendingInitialCard;
+    initialCardAttempted = true;
     sendingInitialCard = (async () => {
       try {
         const res = await adapter.sendMessage(channel, buildProgressMessage(), fetchImpl);
@@ -253,12 +299,15 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
 
   const flushPatch = async (): Promise<void> => {
     if (!canEdit || finished) return;
+    if (progressMessageId && isProgressMessageFinalized(progressMessageId)) return;
     clearTimer(throttleTimer);
     throttleTimer = null;
     if (!progressMessageId) {
+      if (handedOffToDurable) return;
       await ensureInitialCard();
       return;
     }
+    if (isProgressMessageFinalized(progressMessageId)) return;
     lastPatchAt = Date.now();
     try {
       await adapter.updateMessage!(channel, progressMessageId, buildProgressMessage(), fetchImpl);
@@ -325,11 +374,14 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
     async start(): Promise<void> {
       if (dryRun || finished) return;
       if (event.messageId && adapter.addReaction) {
-        void adapter
+        workingReactionPromise = adapter
           .addReaction(channel, { chatId: event.chatId, messageId: event.messageId, threadId: event.threadId }, 'working', fetchImpl)
           .then((handle) => {
             if (!handle) return;
-            if (finished && adapter.removeReaction && event.messageId) {
+            const alreadyFinalized = finished
+              || (handedOffToDurable && !ackHandedOffReaction)
+              || Boolean(progressMessageId && isProgressMessageFinalized(progressMessageId));
+            if (alreadyFinalized && adapter.removeReaction && event.messageId) {
               void adapter.removeReaction(
                 channel,
                 { chatId: event.chatId, messageId: event.messageId, threadId: event.threadId },
@@ -344,6 +396,9 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
           })
           .catch(() => {
             /* fail-open: initial reaction is cosmetic */
+          })
+          .finally(() => {
+            workingReactionPromise = null;
           });
       }
       sendSafeTyping();
@@ -366,8 +421,48 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
       }
     },
 
+    async awaitInitialAck(timeoutMs = 1500): Promise<{
+      progressMessageId?: string;
+      workingReactionHandle?: ChannelReactionHandle;
+    }> {
+      if (dryRun || finished) return {};
+      const waits: Array<Promise<unknown>> = [];
+      if (sendingInitialCard) {
+        waits.push(sendingInitialCard);
+      } else if (canEdit && !progressMessageId && !initialCardAttempted) {
+        clearTimer(ackTimer);
+        ackTimer = null;
+        waits.push(ensureInitialCard());
+      }
+      if (workingReactionPromise) {
+        waits.push(workingReactionPromise);
+      }
+      if (waits.length > 0) {
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        try {
+          await Promise.race([
+            Promise.allSettled(waits),
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, timeoutMs);
+              if (typeof (timer as unknown as { unref?: () => void }).unref === 'function') {
+                (timer as unknown as { unref: () => void }).unref();
+              }
+            }),
+          ]);
+        } finally {
+          clearTimer(timer);
+        }
+      }
+      ackHandedOffProgressId = progressMessageId;
+      ackHandedOffReaction = Boolean(workingReactionHandle);
+      return {
+        ...(progressMessageId ? { progressMessageId } : {}),
+        ...(workingReactionHandle ? { workingReactionHandle } : {}),
+      };
+    },
+
     async reportProgress(step?: string, note?: string): Promise<void> {
-      if (dryRun || finished) return;
+      if (dryRun || finished || handedOffToDurable) return;
       let changed = false;
       const cleanStep = step?.trim();
       if (cleanStep && steps[steps.length - 1]?.text !== cleanStep) {
@@ -388,19 +483,40 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
 
     async handOffBackground(
       initialOutbound: OutboundChannelMessage,
-      handoffOpts?: { releaseTimers?: boolean },
+      handoffOpts?: {
+        releaseTimers?: boolean;
+        skipPatch?: boolean;
+        checkStillRunning?: () => Promise<boolean>;
+      },
     ): Promise<void> {
       if (dryRun || finished) return;
       introText = initialOutbound.text.trim();
       backgroundTitle = initialOutbound.title || formatChannelTemplate(copy.backgroundTitle, { assistantName });
       backgroundLinks = initialOutbound.links;
       if (handoffOpts?.releaseTimers) {
+        handedOffToDurable = true;
         clearAllTimers();
       } else {
         clearTimer(ackTimer);
         ackTimer = null;
       }
+      if (handoffOpts?.skipPatch) {
+        return;
+      }
       if (canEdit) {
+        if (handoffOpts?.releaseTimers) {
+          if (!ackHandedOffProgressId) return;
+          if (isProgressMessageFinalized(ackHandedOffProgressId)) return;
+          if (handoffOpts.checkStillRunning) {
+            const stillRunning = await handoffOpts.checkStillRunning().catch(() => {
+              // fail-open: avoid clobbering a possibly finished card if job lookup fails.
+              return false;
+            });
+            if (!stillRunning) return;
+          }
+          await flushPatch();
+          return;
+        }
         if (sendingInitialCard) await sendingInitialCard;
         await flushPatch();
         return;
@@ -444,23 +560,15 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
       try {
         let recordedStatus: 'accepted' | 'sent' = 'sent';
         if (canEdit && progressMessageId) {
+          const supersededCard = buildSupersededPlaceholderMessage({
+            chatId: event.chatId,
+            threadId: event.threadId,
+            contextMeta: event.contextMeta,
+            isZh,
+            assistantName,
+          });
           if (finishOpts?.superseded) {
-            await adapter.updateMessage!(
-              channel,
-              progressMessageId,
-              {
-                chatId: event.chatId,
-                threadId: event.threadId,
-                title: formatChannelTemplate(copy.supersededTitle, { assistantName }),
-                statusLabel: copy.statusDone,
-                text: copy.supersededText,
-                footer: copy.supersededFooter,
-                cardTone: 'done',
-                forceCard: true,
-                contextMeta: event.contextMeta,
-              },
-              fetchImpl,
-            ).catch(() => {
+            await adapter.updateMessage!(channel, progressMessageId, supersededCard, fetchImpl).catch(() => {
               /* fail-open: superseded progress card update is non-blocking before posting final card */
             });
             const sendRes = await adapter.sendMessage(channel, payload, fetchImpl);
@@ -471,8 +579,12 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
             } catch {
               const sendRes = await adapter.sendMessage(channel, payload, fetchImpl);
               if (sendRes?.deliveryStage === 'provider_accepted') recordedStatus = 'accepted';
+              await adapter.updateMessage!(channel, progressMessageId, supersededCard, fetchImpl).catch(() => {
+                /* fail-open: best-effort placeholder closure after fallback send */
+              });
             }
           }
+          markProgressMessageFinalized(progressMessageId);
         } else {
           const sendRes = await adapter.sendMessage(channel, payload, fetchImpl);
           if (sendRes?.deliveryStage === 'provider_accepted') recordedStatus = 'accepted';

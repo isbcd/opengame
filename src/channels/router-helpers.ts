@@ -1,5 +1,5 @@
 import { CLOUD_API_PREFIX } from '../../shared/api-paths.ts';
-import type { ChannelSimulateResult } from '../../shared/channels.ts';
+import type { ChannelSessionRecord, ChannelSimulateResult } from '../../shared/channels.ts';
 import { DEFAULT_PERSONAL_AGENT_NAME } from '../../shared/personal-agent.ts';
 import type { SafeDownloadOptions } from './attachment-downloader.ts';
 import {
@@ -470,7 +470,7 @@ export async function formatDirectTurnResult(
     links,
     brandPortals: buildOpenDesignStudioPortals(publicOrigin, isZh),
     ...(media.length > 0 ? { media } : {}),
-    ...(hasDeployableProject ? { actions: [{ id: result.chatId, label: copy.btnPublishLive, kind: 'deploy' }] } : {}),
+    ...(hasDeployableProject ? { actions: [{ id: result.chatId, sessionId: result.chatId, label: copy.btnPublishLive, kind: 'deploy' }] } : {}),
     contextMeta: baseMeta,
   };
 }
@@ -638,4 +638,110 @@ export async function buildPersonalAgentOutboundMessage(params: {
     ...(actions.length > 0 ? { actions } : {}),
     contextMeta: event.contextMeta,
   };
+}
+
+const GROUP_LATEST_SESSION_SUFFIX = ':__latest__';
+
+export function getGroupLatestAliasKey(chatId: string): string {
+  return `${chatId}${GROUP_LATEST_SESSION_SUFFIX}`;
+}
+
+export function resolveFallbackThreadKey(event: InboundChannelEvent): string | undefined {
+  const raw = typeof event.contextMeta?.fallbackThreadKey === 'string'
+    ? event.contextMeta.fallbackThreadKey.trim()
+    : '';
+  return raw && raw.startsWith(`${event.chatId}:`) ? raw : undefined;
+}
+
+export async function resolveExistingChannelSession(
+  store: ChannelStorePort,
+  channelId: string,
+  event: InboundChannelEvent,
+  cmd: string | undefined,
+): Promise<{
+  session: ChannelSessionRecord | null;
+  fallbackThreadKey?: string;
+  resolvedViaChatAlias: boolean;
+}> {
+  const fallbackThreadKey = resolveFallbackThreadKey(event);
+  const direct = await store.getSession(channelId, event.threadKey);
+  if (direct) return { session: direct, fallbackThreadKey, resolvedViaChatAlias: false };
+
+  if (fallbackThreadKey && fallbackThreadKey !== event.threadKey) {
+    const fromFallback = await store.getSession(channelId, fallbackThreadKey);
+    if (fromFallback) return { session: fromFallback, fallbackThreadKey, resolvedViaChatAlias: false };
+  }
+
+  // Regular-group top-level commands (no thread_id/root_id) are keyed per message_id for root
+  // isolation, so let explicit slash commands resolve the chat's latest active session pointer.
+  if (cmd && event.chatType === 'group' && !fallbackThreadKey && event.threadKey !== event.chatId) {
+    const alias = await store.getSession(channelId, getGroupLatestAliasKey(event.chatId));
+    if (alias) return { session: alias, fallbackThreadKey, resolvedViaChatAlias: true };
+  }
+
+  return { session: null, fallbackThreadKey, resolvedViaChatAlias: false };
+}
+
+export async function upsertSessionWithGroupAlias(
+  store: ChannelStorePort,
+  input: Parameters<ChannelStorePort['upsertSession']>[0],
+  event: InboundChannelEvent,
+  fallbackThreadKey?: string,
+): Promise<void> {
+  await store.upsertSession(input);
+  if (event.chatType !== 'group' || event.threadKey === event.chatId) return;
+  const aliasMeta: Record<string, unknown> = {
+    ...input.contextMeta,
+    latestThreadKey: event.threadKey,
+    ...(fallbackThreadKey && fallbackThreadKey !== event.threadKey
+      ? { latestFallbackThreadKey: fallbackThreadKey }
+      : {}),
+  };
+  await store.upsertSession({
+    ...input,
+    externalThreadKey: getGroupLatestAliasKey(event.chatId),
+    contextMeta: aliasMeta,
+  });
+}
+
+export async function resetChannelSessionKeys(
+  store: ChannelStorePort,
+  channelId: string,
+  event: InboundChannelEvent,
+  fallbackThreadKey: string | undefined,
+  existingSession: ChannelSessionRecord | null,
+  resolvedViaChatAlias: boolean,
+): Promise<void> {
+  const keys = new Set<string>([event.threadKey]);
+  const addScopedKey = (candidate: unknown) => {
+    if (typeof candidate === 'string' && candidate.startsWith(`${event.chatId}:`)) {
+      keys.add(candidate);
+    }
+  };
+  if (fallbackThreadKey) keys.add(fallbackThreadKey);
+
+  if (event.chatType === 'group' && event.threadKey !== event.chatId) {
+    const aliasKey = getGroupLatestAliasKey(event.chatId);
+    if (resolvedViaChatAlias) {
+      keys.add(aliasKey);
+      addScopedKey(existingSession?.contextMeta?.latestThreadKey);
+      addScopedKey(existingSession?.contextMeta?.latestFallbackThreadKey);
+    } else {
+      const aliasSession = await store.getSession(channelId, aliasKey);
+      const aliasThread = aliasSession?.contextMeta?.latestThreadKey;
+      const aliasFallback = aliasSession?.contextMeta?.latestFallbackThreadKey;
+      const matchesResetTarget = Boolean(
+        aliasSession && (
+          aliasThread === event.threadKey
+          || (fallbackThreadKey && (aliasThread === fallbackThreadKey || aliasFallback === fallbackThreadKey))
+          || (existingSession && aliasSession.superAgentChatId === existingSession.superAgentChatId)
+        ),
+      );
+      if (matchesResetTarget) keys.add(aliasKey);
+    }
+  }
+
+  for (const key of keys) {
+    await store.deleteSession(channelId, key);
+  }
 }

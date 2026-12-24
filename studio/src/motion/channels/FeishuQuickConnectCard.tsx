@@ -11,6 +11,8 @@ import type {
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { gatewayRequest } from '../gatewayClient';
+import { isPrivateAccountSignOutDispatch, subscribePrivateAccountChanged } from '../swrCache';
+import { isChannelAuthRequiredError, startChannelSignIn } from './channelSettingsConfig';
 import { FeishuVisibilityPopover } from './FeishuVisibilityPopover';
 
 export type FeishuQuickConnectCardProps = {
@@ -19,10 +21,13 @@ export type FeishuQuickConnectCardProps = {
   accessPolicy: ChannelAccessPolicy;
   groupRequireMention: boolean;
   allowWebDeploy: boolean;
+  authRequired?: boolean;
+  onSignIn?: () => void;
+  onAuthRequired?: () => void;
   onConnected: (channel: ChannelSummary, autoBoundOwner: boolean) => void;
 };
 
-type QuickConnectPhase = 'idle' | 'starting' | 'pending' | 'expired' | 'denied' | 'error';
+type QuickConnectPhase = 'idle' | 'starting' | 'pending' | 'expired' | 'denied' | 'auth-required' | 'error';
 
 function buildQrDataUrl(url: string): string | null {
   try {
@@ -45,6 +50,9 @@ export function FeishuQuickConnectCard({
   accessPolicy,
   groupRequireMention,
   allowWebDeploy,
+  authRequired = false,
+  onSignIn,
+  onAuthRequired,
   onConnected,
 }: FeishuQuickConnectCardProps) {
   const { t } = useI18n();
@@ -56,6 +64,9 @@ export function FeishuQuickConnectCard({
   const abortRef = useRef<AbortController | null>(null);
   const transientErrorsRef = useRef(0);
   const mountedRef = useRef(true);
+  const prevAuthRequiredRef = useRef(authRequired);
+  const phaseRef = useRef<QuickConnectPhase>(phase);
+  phaseRef.current = phase;
   const onConnectedRef = useRef(onConnected);
   onConnectedRef.current = onConnected;
 
@@ -70,6 +81,19 @@ export function FeishuQuickConnectCard({
     }
   }, []);
 
+  const triggerSignIn = useCallback(() => {
+    startChannelSignIn(onSignIn);
+  }, [onSignIn]);
+
+  const enterAuthRequired = useCallback(() => {
+    stopPolling();
+    transientErrorsRef.current = 0;
+    setSession(null);
+    setErrorMessage(null);
+    setPhase('auth-required');
+    onAuthRequired?.();
+  }, [onAuthRequired, stopPolling]);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -77,6 +101,44 @@ export function FeishuQuickConnectCard({
       stopPolling();
     };
   }, [stopPolling]);
+
+  useEffect(() => {
+    if (authRequired) {
+      stopPolling();
+      setSession(null);
+      setErrorMessage(null);
+      setPhase('auth-required');
+    } else if (prevAuthRequiredRef.current) {
+      setErrorMessage(null);
+      setPhase((prev) => (prev === 'auth-required' ? 'idle' : prev));
+    }
+    prevAuthRequiredRef.current = authRequired;
+  }, [authRequired, stopPolling]);
+
+  useEffect(() => {
+    return subscribePrivateAccountChanged(() => {
+      if (!mountedRef.current) return;
+      if (isPrivateAccountSignOutDispatch()) {
+        stopPolling();
+        setSession(null);
+        setErrorMessage(null);
+        setPhase('auth-required');
+        return;
+      }
+      // Always abort any active QR registration started under a previous account on in-place account switches.
+      if (phaseRef.current === 'starting' || phaseRef.current === 'pending') {
+        stopPolling();
+        setSession(null);
+        setErrorMessage(null);
+        setPhase(authRequired ? 'auth-required' : 'idle');
+        return;
+      }
+      if (!authRequired) {
+        setErrorMessage(null);
+        setPhase((prev) => (prev === 'auth-required' ? 'idle' : prev));
+      }
+    });
+  }, [authRequired, stopPolling]);
 
   const schedulePoll = useCallback((registrationId: string, delaySec: number) => {
     if (pollTimerRef.current) {
@@ -111,7 +173,7 @@ export function FeishuQuickConnectCard({
         `channels/feishu/registration/${encodeURIComponent(registrationId)}/poll`,
         'POST',
         {},
-        { signal: controller.signal },
+        { signal: controller.signal, suppressAuthRecovery: true },
       )
         .then((res) => {
           if (!mountedRef.current || controller.signal.aborted) return;
@@ -139,6 +201,10 @@ export function FeishuQuickConnectCard({
         })
         .catch((err: unknown) => {
           if (!mountedRef.current || controller.signal.aborted) return;
+          if (isChannelAuthRequiredError(err)) {
+            enterAuthRequired();
+            return;
+          }
           const status = (err as { status?: number })?.status;
           if (status === 404) {
             stopPolling();
@@ -163,9 +229,14 @@ export function FeishuQuickConnectCard({
           setPhase('error');
         });
     }, Math.max(200, delaySec * 1000));
-  }, [domain, stopPolling, t]);
+  }, [domain, enterAuthRequired, stopPolling, t]);
 
   const handleStart = useCallback(async () => {
+    if (authRequired) {
+      enterAuthRequired();
+      triggerSignIn();
+      return;
+    }
     stopPolling();
     transientErrorsRef.current = 0;
     setPhase('starting');
@@ -184,7 +255,7 @@ export function FeishuQuickConnectCard({
           groupRequireMention,
           allowWebDeploy,
         },
-        { signal: controller.signal },
+        { signal: controller.signal, suppressAuthRecovery: true },
       );
       if (!mountedRef.current || controller.signal.aborted) return;
       setSession(begun);
@@ -192,6 +263,10 @@ export function FeishuQuickConnectCard({
       schedulePoll(begun.registrationId, begun.intervalSeconds || 5);
     } catch (err: unknown) {
       if (!mountedRef.current || controller.signal.aborted) return;
+      if (isChannelAuthRequiredError(err)) {
+        enterAuthRequired();
+        return;
+      }
       setErrorMessage(
         err instanceof Error
           ? err.message
@@ -201,14 +276,14 @@ export function FeishuQuickConnectCard({
       );
       setPhase('error');
     }
-  }, [accessPolicy, allowWebDeploy, domain, groupRequireMention, schedulePoll, stopPolling, t]);
+  }, [accessPolicy, allowWebDeploy, authRequired, domain, enterAuthRequired, groupRequireMention, schedulePoll, stopPolling, t, triggerSignIn]);
 
   const handleSelectDomain = (nextDomain: FeishuRegistrationDomain) => {
     if (nextDomain === domain) return;
     stopPolling();
     setSession(null);
     setErrorMessage(null);
-    setPhase('idle');
+    setPhase((prev) => (prev === 'auth-required' || authRequired ? 'auth-required' : 'idle'));
     onDomainChange(nextDomain);
   };
 
@@ -218,22 +293,22 @@ export function FeishuQuickConnectCard({
   );
 
   const isLark = domain === 'lark';
+  const needsSignIn = authRequired || phase === 'auth-required';
+  const effectivePhase: QuickConnectPhase = needsSignIn ? 'auth-required' : phase;
 
   return (
-    <div className="om-channel-quick-connect" data-phase={phase} data-domain={domain}>
+    <div className="om-channel-quick-connect" data-phase={effectivePhase} data-domain={domain}>
       <div className="om-channel-quick-head">
         <div className="om-channel-quick-title-row">
           <strong>{t('Auto-create a personal bot')}</strong>
           <FeishuVisibilityPopover domain={domain} triggerLabel={t('Visible to you only')} />
         </div>
-        <div className="om-channel-region-segmented" role="radiogroup" aria-label={t('Service region')}>
+        <div className="om-segmented om-channel-region-segmented" role="group" aria-label={t('Service region')}>
           <Button
             variant="plain"
             type="button"
-            role="radio"
-            aria-checked={!isLark}
-            data-active={!isLark ? 'true' : 'false'}
-            className="om-channel-region-option"
+            className="om-nav-item"
+            aria-pressed={!isLark}
             onClick={() => handleSelectDomain('feishu')}
           >
             {t('Feishu (China)')}
@@ -241,10 +316,8 @@ export function FeishuQuickConnectCard({
           <Button
             variant="plain"
             type="button"
-            role="radio"
-            aria-checked={isLark}
-            data-active={isLark ? 'true' : 'false'}
-            className="om-channel-region-option"
+            className="om-nav-item"
+            aria-pressed={isLark}
             onClick={() => handleSelectDomain('lark')}
           >
             {t('Lark (International)')}
@@ -252,12 +325,31 @@ export function FeishuQuickConnectCard({
         </div>
       </div>
 
-      {phase === 'idle' && (
+      {needsSignIn && (
+        <div className="om-channel-feedback" role="status" data-tone="warning" data-auth-required="true">
+          <RemixIcon name="lock-line" size={15} />
+          <div className="om-channel-quick-error-body">
+            <p>{t('Sign in to configure messaging channels.')}</p>
+            <Button
+              variant="plain"
+              type="button"
+              className="om-channels-primary-btn"
+              onClick={triggerSignIn}
+            >
+              <RemixIcon name="login-box-line" size={14} />
+              <span>{t('Sign in with OpenDesign')}</span>
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {!needsSignIn && phase === 'idle' && (
         <div className="om-channel-quick-cta-row">
           <Button
-            variant="plain"
+            variant="ghost"
             type="button"
-            className="om-channels-primary-btn"
+            className="om-button"
+            data-primary=""
             onClick={() => void handleStart()}
           >
             <RemixIcon name="flashlight-line" size={14} />
@@ -266,14 +358,14 @@ export function FeishuQuickConnectCard({
         </div>
       )}
 
-      {phase === 'starting' && (
+      {!needsSignIn && phase === 'starting' && (
         <div className="om-channel-quick-status" role="status">
           <RemixIcon name="loader-4-line" size={15} className="om-channel-spin" />
           <span>{t('Generating QR code…')}</span>
         </div>
       )}
 
-      {phase === 'pending' && session && (
+      {!needsSignIn && phase === 'pending' && session && (
         <div className="om-channel-quick-qr-panel">
           {qrDataUrl && (
             <div className="om-channel-qr-box">
@@ -290,15 +382,16 @@ export function FeishuQuickConnectCard({
                 href={session.verificationUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="om-channels-primary-btn om-channel-link-btn"
+                className="om-button om-channel-link-btn"
+                data-primary=""
               >
                 <RemixIcon name="external-link-line" size={14} />
                 <span>{isLark ? t('Open in Lark') : t('Open in Feishu')}</span>
               </a>
               <Button
-                variant="plain"
+                variant="ghost"
                 type="button"
-                className="om-channels-tonal-btn"
+                className="om-button"
                 onClick={() => void handleStart()}
               >
                 <RemixIcon name="refresh-line" size={14} />
@@ -318,7 +411,7 @@ export function FeishuQuickConnectCard({
         </div>
       )}
 
-      {(phase === 'expired' || phase === 'denied' || phase === 'error') && (
+      {!needsSignIn && (phase === 'expired' || phase === 'denied' || phase === 'error') && (
         <div className="om-channel-feedback" role="alert" data-tone="error">
           <RemixIcon name="error-warning-line" size={15} />
           <div className="om-channel-quick-error-body">
@@ -330,9 +423,9 @@ export function FeishuQuickConnectCard({
                   : (errorMessage || (isLark ? t('Could not complete Lark 1-click connect.') : t('Could not complete Feishu 1-click connect.')))}
             </p>
             <Button
-              variant="plain"
+              variant="ghost"
               type="button"
-              className="om-channels-tonal-btn"
+              className="om-button"
               onClick={() => void handleStart()}
             >
               <RemixIcon name="refresh-line" size={14} />

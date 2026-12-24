@@ -143,7 +143,7 @@ export function PersonalAgentChatStream({
               <h2 className="om-title om-pa-empty-title">
                 {t('Bring OpenDesign into your messaging apps — create with a message')}
               </h2>
-              <p className="om-muted om-pa-empty-desc">
+              <p className="om-muted om-pa-empty-desc" data-quiet="">
                 {t('Images, videos, short dramas, designs, and live deploys — just send a message.')}
               </p>
             </div>
@@ -153,7 +153,7 @@ export function PersonalAgentChatStream({
                 <div className="om-pa-im-head">
                   <span className="om-subtitle om-pa-im-kicker">{t('Install {name} in your messaging app', { name: displayName })}</span>
                   <Button variant="plain" type="button" className="om-muted om-pa-im-all-btn" data-quiet="" onClick={onManageChannels}>
-                    <span>{t('Manage all channels')}</span>
+                    <span>{t('All channels')}</span>
                     <RemixIcon name="arrow-right-s-line" size={14} />
                   </Button>
                 </div>
@@ -176,8 +176,8 @@ export function PersonalAgentChatStream({
                     </Button>
                   ))}
                 </div>
-                <p className="om-muted om-pa-im-foot" data-quiet="">
-                  {t('Works in DMs and group @mentions — share links for feedback and stay synced with Web.')}
+                <p className="om-muted om-pa-im-foot">
+                  {t('Works in DMs and group @mentions, synced with Web.')}
                 </p>
               </section>
             ) : (

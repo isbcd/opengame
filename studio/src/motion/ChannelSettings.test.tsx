@@ -727,7 +727,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     await flushMicrotasks();
     const editor = container.querySelector('.om-channel-editor')!;
-    expect(editor.querySelector('[role="radiogroup"]')?.getAttribute('aria-label')).toBe('服务区域');
+    expect(editor.querySelector('.om-channel-region-segmented')?.getAttribute('aria-label')).toBe('服务区域');
     expect(editor.textContent).not.toContain('框选');
     const visibilityTrigger = editor.querySelector<HTMLButtonElement>('.om-channel-quick-connect .om-channel-info-trigger');
     expect(visibilityTrigger?.textContent).toContain('仅本人可见');
@@ -751,7 +751,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     const feishuConsoleLink = editor.querySelector<HTMLAnchorElement>('.om-channel-external-link');
     expect(feishuConsoleLink?.getAttribute('href')).toBe(`${FEISHU_OPEN_ORIGIN}/app`);
     expect(feishuConsoleLink?.textContent).toContain('打开飞书开放平台');
-    const larkRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((btn) =>
+    const larkRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('.om-channel-region-segmented button')).find((btn) =>
       btn.textContent?.includes('Lark'),
     );
     expect(larkRadio).toBeDefined();
@@ -990,7 +990,9 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     await flushMicrotasks();
     expect(channelGets).toBe(1);
-    expect(container.textContent).toContain('Authentication required');
+    expect(container.textContent).toContain('请先登录 OpenDesign 后查看和管理已连接渠道。');
+    expect(container.textContent).toContain('使用 OpenDesign 登录');
+    expect(container.textContent).not.toContain('Authentication required');
     authenticated = true;
     await act(async () => {
       dispatchPrivateAccountChanged(false);
@@ -998,7 +1000,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     await flushMicrotasks();
     expect(channelGets).toBe(2);
     expect(container.textContent).toContain('Recovered Bot');
-    expect(container.textContent).not.toContain('Authentication required');
+    expect(container.textContent).not.toContain('请先登录 OpenDesign 后查看和管理已连接渠道。');
   });
   it('hides broken guide screenshot thumbnails cleanly on image load error (OPEND-8733)', async () => {
     const brokenUrl = 'https://r.open-design.ai/files/broken-guide-shot';
@@ -1251,7 +1253,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
       (feishuCard.querySelector('button') as HTMLButtonElement).click();
     });
     const editor = container.querySelector('.om-channel-editor')!;
-    const larkRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((btn) =>
+    const larkRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('.om-channel-region-segmented button')).find((btn) =>
       btn.textContent?.includes('Lark'),
     );
     expect(larkRadio).toBeDefined();
@@ -1297,7 +1299,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     await flushMicrotasks();
     expect(editor.querySelector('.om-channel-feedback[data-tone="success"]')).not.toBeNull();
-    const feishuRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((btn) =>
+    const feishuRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('.om-channel-region-segmented button')).find((btn) =>
       btn.textContent?.includes('飞书'),
     )!;
     await act(async () => {
@@ -1378,7 +1380,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
       await act(async () => {
         (feishuCard.querySelector('button') as HTMLButtonElement).click();
       });
-      const larkRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((btn) =>
+      const larkRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-region-segmented button')).find((btn) =>
         btn.textContent?.includes('Lark'),
       )!;
       await act(async () => {
@@ -1465,7 +1467,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     }
     expect(container.querySelector('.om-channel-guide-summary')?.textContent).not.toContain('{{consoleUrl}}');
     const editor = container.querySelector('.om-channel-editor')!;
-    const larkRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((btn) =>
+    const larkRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('.om-channel-region-segmented button')).find((btn) =>
       btn.textContent?.includes('Lark'),
     );
     expect(larkRadio).toBeDefined();

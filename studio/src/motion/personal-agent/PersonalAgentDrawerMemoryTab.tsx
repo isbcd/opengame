@@ -68,8 +68,10 @@ export function PersonalAgentDrawerMemoryTab({
     userProfileUsedChars: 0,
     workingMemoryUsedChars: 0,
   };
-  const profilePct = Math.min(100, Math.round((limits.userProfileUsedChars / Math.max(1, limits.userProfileMaxChars)) * 100));
-  const workingPct = Math.min(100, Math.round((limits.workingMemoryUsedChars / Math.max(1, limits.workingMemoryMaxChars)) * 100));
+  const memories = state?.memories ?? [];
+  const hasMemoryUsage = limits.userProfileUsedChars > 0 || limits.workingMemoryUsedChars > 0;
+  const savedMessageCount = state?.contextStatus?.totalMessages ?? state?.messages.length ?? 0;
+  const compactionCount = state?.contextStatus?.compactionCount ?? 0;
 
   const handleMemSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -136,218 +138,207 @@ export function PersonalAgentDrawerMemoryTab({
           </Tooltip>
         </div>
 
-        <div className="om-pa-budget-group">
-          <div className="om-pa-budget-row">
-            <div className="om-pa-budget-label">
-              <span>{t('About you')}</span>
-              <span>{t('{used}/{max} chars', { used: limits.userProfileUsedChars, max: limits.userProfileMaxChars })}</span>
-            </div>
-            <div className="om-pa-budget-track">
-              <div className="om-pa-budget-fill" data-scope="user_profile" style={{ width: `${profilePct}%` }} />
-            </div>
-          </div>
-          <div className="om-pa-budget-row">
-            <div className="om-pa-budget-label">
-              <span>{t('Working notes')}</span>
-              <span>{t('{used}/{max} chars', { used: limits.workingMemoryUsedChars, max: limits.workingMemoryMaxChars })}</span>
-            </div>
-            <div className="om-pa-budget-track">
-              <div className="om-pa-budget-fill" data-scope="working_memory" style={{ width: `${workingPct}%` }} />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="om-pa-drawer-card om-pa-archive-card">
-        <div className="om-pa-drawer-subhead">
-          <span className="om-pa-drawer-hint">
-            <RemixIcon name="history-line" size={13} />
-            <span>{t('Conversation archive')}</span>
-          </span>
-          <div className="om-pa-archive-actions">
-            {onExportArchive && (
-              <Tooltip label={t('Export archive')} description={t('Download archived history with secrets redacted')} side="top">
-                <IconButton
-                  icon={<RemixIcon name="file-text-line" size={13} />}
-                  aria-label={t('Export archive')}
-                  onClick={() => void onExportArchive()}
-                />
-              </Tooltip>
-            )}
-            {onCompactContext && (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-pa-action-btn"
-                disabled={compacting}
-                onClick={() => void onCompactContext()}
-              >
-                {compacting ? t('Compacting…') : t('Compact now')}
-              </Button>
-            )}
-          </div>
-        </div>
-        <div className="om-pa-archive-meta">
-          <span>
-            {t('{count} saved messages', {
-              count: state?.contextStatus?.totalMessages ?? state?.messages.length ?? 0,
-            })}
-          </span>
-          {(state?.contextStatus?.compactionCount ?? 0) > 0 && (
-            <span>
-              · {t('{count} summaries', { count: state!.contextStatus!.compactionCount })}
-            </span>
-          )}
-        </div>
-        <p className="om-pa-archive-redact-note">
-          {t('Exports automatically redact credentials and secrets.')}
-        </p>
-        {state?.profile.compactedDigest && (
-          <details className="om-pa-digest-disclosure">
-            <summary>{t('Rolling summary')}</summary>
-            <p className="om-pa-digest-body">{state.profile.compactedDigest}</p>
-          </details>
+        {hasMemoryUsage && (
+          <p className="om-pa-memory-quota">
+            {t('About you')} {t('{used}/{max} chars', { used: limits.userProfileUsedChars, max: limits.userProfileMaxChars })}
+            {' · '}
+            {t('Working notes')} {t('{used}/{max} chars', { used: limits.workingMemoryUsedChars, max: limits.workingMemoryMaxChars })}
+          </p>
         )}
-        {onSearchArchive && (
-          <form className="om-pa-archive-search-form" onSubmit={(e) => void handleArchiveSearchSubmit(e)}>
-            <div className="om-pa-archive-search-controls">
-              <div className="om-pa-search-wrap">
-                <RemixIcon name="search-line" size={13} />
-                <input
-                  type="text"
-                  data-panel-search-input
-                  value={archiveQuery}
-                  placeholder={t('Search past messages…')}
-                  onChange={(e) => {
-                    const nextVal = e.target.value;
-                    setArchiveQuery(nextVal);
-                    if (!nextVal.trim() && archivePlatform === 'all') setArchiveHits(null);
-                  }}
-                />
-              </div>
+
+        {manualMemOpen && (
+          <form className="om-pa-memory-form" onSubmit={(e) => void handleMemSubmit(e)}>
+            <div className="om-pa-form-row" data-layout="split">
               <Select
-                label={t('Source filter')}
-                value={archivePlatform}
-                onCommit={(val) => setArchivePlatform(val)}
+                label={t('Memory group')}
+                value={memScope}
+                onCommit={(val) => setMemScope(val as PersonalAgentMemoryScope)}
                 options={[
-                  { value: 'all', label: t('All sources') },
-                  { value: 'web', label: t('Web studio') },
-                  { value: 'feishu', label: t('Feishu / Lark') },
-                  { value: 'discord', label: 'Discord' },
-                  { value: 'slack', label: 'Slack' },
+                  { value: 'user_profile', label: t('About you') },
+                  { value: 'working_memory', label: t('Working notes') },
                 ]}
               />
+              <input
+                type="text"
+                className="om-pa-field-input"
+                value={memKey}
+                placeholder={t('e.g. tone')}
+                aria-label={t('Label')}
+                onChange={(e) => setMemKey(e.target.value)}
+              />
+            </div>
+            <div className="om-pa-form-row" data-layout="action">
+              <input
+                type="text"
+                className="om-pa-field-input"
+                value={memContent}
+                placeholder={t('e.g. Reply concisely in Chinese')}
+                aria-label={t('Note content')}
+                onChange={(e) => setMemContent(e.target.value)}
+              />
+              <Button variant="plain" type="submit" className="om-pa-save-btn" disabled={memBusy || !memKey.trim() || !memContent.trim()}>
+                {t('Save')}
+              </Button>
             </div>
           </form>
         )}
-        {archiveHits !== null && (
-          <div className="om-pa-archive-hits">
-            {archiveSearching ? (
-              <span className="om-pa-muted-empty">{t('Searching archive…')}</span>
-            ) : archiveHits.length === 0 ? (
-              <span className="om-pa-muted-empty">{t('No matching messages')}</span>
-            ) : (
-              archiveHits.map((hit) => (
-                <div key={hit.messageId} className="om-pa-archive-hit-wrap">
-                  <Button
-                    variant="plain"
-                    type="button"
-                    className="om-pa-archive-hit-row"
-                    onClick={() => onJumpToMessage?.(hit.messageId)}
-                  >
-                    <span className="om-pa-archive-hit-meta">
-                      {ARCHIVE_ORIGIN_KEY_BY_ID[hit.origin] ? t(ARCHIVE_ORIGIN_KEY_BY_ID[hit.origin]!) : hit.origin} · {formatDividerTimestamp(hit.createdAt, locale)}
-                    </span>
-                    <span className="om-pa-archive-hit-snippet">{hit.snippet}</span>
-                  </Button>
-                  {onDeleteArchivedMessage && (
-                    <Tooltip label={t('Delete message')} side="left">
-                      <IconButton
-                        className="om-pa-archive-hit-delete"
-                        icon={<RemixIcon name="delete-bin-line" size={12} />}
-                        aria-label={t('Delete message')}
-                        onClick={() => void handleArchiveDeleteHit(hit.messageId)}
-                      />
-                    </Tooltip>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
-        )}
-      </div>
 
-      {manualMemOpen && (
-        <form className="om-pa-memory-form" onSubmit={(e) => void handleMemSubmit(e)}>
-          <div className="om-pa-form-row" data-layout="split">
-            <Select
-              label={t('Memory group')}
-              value={memScope}
-              onCommit={(val) => setMemScope(val as PersonalAgentMemoryScope)}
-              options={[
-                { value: 'user_profile', label: t('About you') },
-                { value: 'working_memory', label: t('Working notes') },
-              ]}
-            />
-            <input
-              type="text"
-              className="om-pa-field-input"
-              value={memKey}
-              placeholder={t('e.g. tone')}
-              aria-label={t('Label')}
-              onChange={(e) => setMemKey(e.target.value)}
-            />
-          </div>
-          <div className="om-pa-form-row" data-layout="action">
-            <input
-              type="text"
-              className="om-pa-field-input"
-              value={memContent}
-              placeholder={t('e.g. Reply concisely in Chinese')}
-              aria-label={t('Note content')}
-              onChange={(e) => setMemContent(e.target.value)}
-            />
-            <Button variant="plain" type="submit" className="om-pa-save-btn" disabled={memBusy || !memKey.trim() || !memContent.trim()}>
-              {t('Save')}
-            </Button>
-          </div>
-        </form>
-      )}
-
-      <div className="om-pa-list">
-        {(state?.memories ?? []).length === 0 ? (
-          <div className="om-pa-drawer-empty">
-            <span className="om-pa-drawer-empty-icon" aria-hidden="true">
-              <RemixIcon name="brain-line" size={16} />
-            </span>
-            <p className="om-pa-muted-empty">{t('No saved notes yet')}</p>
-          </div>
-        ) : (
-          (state?.memories ?? []).map((item) => (
-            <div key={item.id} className="om-pa-memory-item">
-              <div className="om-pa-memory-copy">
-                <div className="om-pa-memory-head">
-                  <span className="om-pa-memory-scope" data-scope={item.scope}>
-                    {item.scope === 'user_profile' ? t('About you') : t('Working notes')}
-                  </span>
-                  <span className="om-pa-memory-key">
-                    {AUTO_MEMORY_KEY_LABELS[item.key] ? t(AUTO_MEMORY_KEY_LABELS[item.key]!) : item.key}
-                  </span>
-                  {item.origin === 'auto' && <span className="om-pa-auto-badge">{t('Auto saved')}</span>}
-                </div>
-                <span className="om-pa-memory-content">{item.content}</span>
-              </div>
-              <Tooltip label={t('Remove note')} side="left">
-                <IconButton
-                  icon={<RemixIcon name="delete-bin-line" size={13} />}
-                  aria-label={t('Remove note')}
-                  onClick={() => onDeleteMemory(item.id)}
-                />
-              </Tooltip>
+        <div className="om-pa-list">
+          {memories.length === 0 ? (
+            <div className="om-pa-drawer-empty">
+              <p className="om-pa-muted-empty">{t('No saved notes yet')}</p>
             </div>
-          ))
-        )}
+          ) : (
+            memories.map((item) => (
+              <div key={item.id} className="om-pa-memory-item">
+                <div className="om-pa-memory-copy">
+                  <div className="om-pa-memory-head">
+                    <span className="om-pa-memory-scope" data-scope={item.scope}>
+                      {item.scope === 'user_profile' ? t('About you') : t('Working notes')}
+                    </span>
+                    <span className="om-pa-memory-key">
+                      {AUTO_MEMORY_KEY_LABELS[item.key] ? t(AUTO_MEMORY_KEY_LABELS[item.key]!) : item.key}
+                    </span>
+                    {item.origin === 'auto' && <span className="om-pa-auto-badge">{t('Auto saved')}</span>}
+                  </div>
+                  <span className="om-pa-memory-content">{item.content}</span>
+                </div>
+                <Tooltip label={t('Remove note')} side="left">
+                  <IconButton
+                    icon={<RemixIcon name="delete-bin-line" size={13} />}
+                    aria-label={t('Remove note')}
+                    onClick={() => onDeleteMemory(item.id)}
+                  />
+                </Tooltip>
+              </div>
+            ))
+          )}
+        </div>
       </div>
+
+      <details className="om-pa-drawer-card om-pa-archive-card om-pa-archive-disclosure">
+        <summary className="om-pa-archive-summary">
+          <span className="om-pa-archive-summary-lead">
+            <span className="om-pa-drawer-hint">
+              <RemixIcon name="history-line" size={13} />
+              <span>{t('Conversation archive')}</span>
+            </span>
+          </span>
+          <span className="om-pa-archive-summary-meta">
+            <span>{t('{count} saved messages', { count: savedMessageCount })}</span>
+            {compactionCount > 0 && (
+              <span>· {t('{count} summaries', { count: compactionCount })}</span>
+            )}
+            <span className="om-pa-archive-chevron" aria-hidden="true">
+              <RemixIcon name="arrow-down-s-line" size={15} />
+            </span>
+          </span>
+        </summary>
+
+        <div className="om-pa-archive-body">
+          <div className="om-pa-archive-toolbar">
+            <p className="om-pa-archive-redact-note">
+              {t('Exports automatically redact credentials and secrets.')}
+            </p>
+            <div className="om-pa-archive-actions">
+              {onExportArchive && (
+                <Tooltip label={t('Export archive')} description={t('Download archived history with secrets redacted')} side="top">
+                  <IconButton
+                    icon={<RemixIcon name="file-text-line" size={13} />}
+                    aria-label={t('Export archive')}
+                    onClick={() => void onExportArchive()}
+                  />
+                </Tooltip>
+              )}
+              {onCompactContext && (
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-pa-action-btn"
+                  disabled={compacting}
+                  onClick={() => void onCompactContext()}
+                >
+                  {compacting ? t('Compacting…') : t('Compact now')}
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {state?.profile.compactedDigest && (
+            <details className="om-pa-digest-disclosure">
+              <summary>{t('Rolling summary')}</summary>
+              <p className="om-pa-digest-body">{state.profile.compactedDigest}</p>
+            </details>
+          )}
+          {onSearchArchive && (
+            <form className="om-pa-archive-search-form" onSubmit={(e) => void handleArchiveSearchSubmit(e)}>
+              <div className="om-pa-archive-search-controls">
+                <div className="om-pa-search-wrap">
+                  <RemixIcon name="search-line" size={13} />
+                  <input
+                    type="text"
+                    data-panel-search-input
+                    value={archiveQuery}
+                    placeholder={t('Search past messages…')}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setArchiveQuery(nextVal);
+                      if (!nextVal.trim() && archivePlatform === 'all') setArchiveHits(null);
+                    }}
+                  />
+                </div>
+                <Select
+                  label={t('Source filter')}
+                  value={archivePlatform}
+                  onCommit={(val) => setArchivePlatform(val)}
+                  options={[
+                    { value: 'all', label: t('All sources') },
+                    { value: 'web', label: t('Web studio') },
+                    { value: 'feishu', label: t('Feishu / Lark') },
+                    { value: 'discord', label: 'Discord' },
+                    { value: 'slack', label: 'Slack' },
+                  ]}
+                />
+              </div>
+            </form>
+          )}
+          {archiveHits !== null && (
+            <div className="om-pa-archive-hits">
+              {archiveSearching ? (
+                <span className="om-pa-muted-empty">{t('Searching archive…')}</span>
+              ) : archiveHits.length === 0 ? (
+                <span className="om-pa-muted-empty">{t('No matching messages')}</span>
+              ) : (
+                archiveHits.map((hit) => (
+                  <div key={hit.messageId} className="om-pa-archive-hit-wrap">
+                    <Button
+                      variant="plain"
+                      type="button"
+                      className="om-pa-archive-hit-row"
+                      onClick={() => onJumpToMessage?.(hit.messageId)}
+                    >
+                      <span className="om-pa-archive-hit-meta">
+                        {ARCHIVE_ORIGIN_KEY_BY_ID[hit.origin] ? t(ARCHIVE_ORIGIN_KEY_BY_ID[hit.origin]!) : hit.origin} · {formatDividerTimestamp(hit.createdAt, locale)}
+                      </span>
+                      <span className="om-pa-archive-hit-snippet">{hit.snippet}</span>
+                    </Button>
+                    {onDeleteArchivedMessage && (
+                      <Tooltip label={t('Delete message')} side="left">
+                        <IconButton
+                          className="om-pa-archive-hit-delete"
+                          icon={<RemixIcon name="delete-bin-line" size={12} />}
+                          aria-label={t('Delete message')}
+                          onClick={() => void handleArchiveDeleteHit(hit.messageId)}
+                        />
+                      </Tooltip>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      </details>
     </div>
   );
 }

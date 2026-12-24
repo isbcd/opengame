@@ -34,24 +34,10 @@
   align-items: center;
   justify-content: center;
   gap: var(--motion-space-10);
-  padding: var(--motion-space-24) var(--motion-space-16);
-  border: 0;
-  border-radius: var(--motion-radius-xl);
-  background: var(--motion-inset);
-  color: var(--motion-dim);
+  padding: var(--motion-space-32) var(--motion-space-16);
+  color: var(--motion-placeholder);
   text-align: center;
   box-sizing: border-box;
-}
-
-.om-pa-drawer-empty-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--motion-radius-full);
-  background: var(--motion-panel);
-  color: var(--motion-dim);
 }
 
 .om-pa-drawer-subhead {
@@ -179,43 +165,11 @@
   flex-wrap: wrap;
 }
 
-.om-pa-budget-group {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.om-pa-budget-row {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.om-pa-budget-label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: var(--motion-text-sm);
-  color: var(--motion-muted);
+.om-pa-memory-quota {
+  margin: 0;
+  font-size: var(--motion-text-xs);
+  color: var(--motion-placeholder);
   font-variant-numeric: tabular-nums;
-}
-
-.om-pa-budget-track {
-  height: 6px;
-  border-radius: var(--motion-radius-pill);
-  background: var(--motion-panel);
-  overflow: hidden;
-}
-
-.om-pa-budget-fill {
-  height: 100%;
-  border-radius: var(--motion-radius-pill);
-  background: var(--motion-accent);
-  transition: width var(--motion-duration-fast) var(--motion-ease-out);
-}
-
-.om-pa-budget-fill[data-scope='working_memory'] {
-  background: var(--motion-success);
 }
 
 .om-pa-memory-item {
@@ -224,8 +178,8 @@
   justify-content: space-between;
   gap: 10px;
   padding: 12px 14px;
-  border-radius: 14px;
-  background: var(--motion-inset);
+  border-radius: var(--motion-radius-lg);
+  background: light-dark(var(--motion-raised), var(--design-card));
   flex-shrink: 0;
   min-width: 0;
 }
@@ -428,8 +382,8 @@
 
 .om-pa-muted-empty {
   margin: 0;
-  font-size: var(--motion-text-sm);
-  color: var(--motion-muted);
+  font-size: var(--motion-text-xs);
+  color: var(--motion-placeholder);
   padding: 0;
   text-align: center;
 }
@@ -984,10 +938,8 @@
   align-items: center;
   gap: var(--motion-space-10);
   padding: var(--motion-space-32) var(--motion-space-20);
-  border-radius: var(--motion-radius-xl);
-  background: var(--motion-inset);
-  color: var(--motion-dim);
-  font-size: var(--motion-text-md);
+  color: var(--motion-placeholder);
+  font-size: var(--motion-text-sm);
   text-align: center;
 }
 
