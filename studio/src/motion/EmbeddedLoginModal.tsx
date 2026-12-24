@@ -86,6 +86,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const theme = useShownStudioTheme();
   const { account, error: accountError } = useAccountSummary({ enabled: !hostedPopupApi });
   const dialog = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const recordingBlocked = useRef(false);
   const [showcaseVisible, setShowcaseVisible] = useState(() => window.matchMedia?.(showcaseQuery).matches ?? false);
   useEffect(() => {
@@ -145,7 +146,10 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
       setFailed(true);
     };
     checkRecording();
-    if (!dialog.current?.open) dialog.current?.showModal();
+    if (!dialog.current?.open) {
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      dialog.current?.showModal();
+    }
     window.addEventListener('pageshow', checkRecording);
     return () => window.removeEventListener('pageshow', checkRecording);
   }, [props.open]);
@@ -244,6 +248,12 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     setAttemptVersion(value => value + 1);
   };
   const close = () => {
+    const target = opener.current;
+    dialog.current?.close();
+    // Some browsers lose focus during teardown. Respect any focus chosen by the caller.
+    queueMicrotask(() => {
+      if (target?.isConnected && document.activeElement === document.body) target.focus({ preventScroll: true });
+    });
     direct?.abort();
     closed.current = true;
     redirectIntent.current = false;

@@ -279,6 +279,27 @@ it('keeps the modal open for an invalid code, supports registration and displays
   expect(onCompleted).toHaveBeenCalledTimes(1);
 });
 
+it.each(['Escape', 'Close'])('closes the native dialog before unmount on %s', async action => {
+  const opener = document.createElement('button');
+  document.body.append(opener);
+  opener.focus();
+  const onClose = vi.fn(() => {
+    expect(host.querySelector('dialog')?.open).toBe(false);
+    opener.blur();
+  });
+  await render({ onClose });
+  const dialog = host.querySelector('dialog')!;
+  expect(dialog.open).toBe(true);
+  await act(async () => {
+    if (action === 'Escape') dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    else host.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
+  });
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(dialog.open).toBe(false);
+  expect(document.activeElement).toBe(opener);
+  opener.remove();
+});
+
 it('cancels an uncommitted attempt on close without confirming a session', async () => {
   const onClose = vi.fn();
   await render({ onClose });
