@@ -727,7 +727,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     await flushMicrotasks();
     const editor = container.querySelector('.om-channel-editor')!;
-    expect(editor.querySelector('[role="radiogroup"]')?.getAttribute('aria-label')).toBe('服务区域');
+    expect(editor.querySelector('.om-channel-region-segmented')?.getAttribute('aria-label')).toBe('服务区域');
     expect(editor.textContent).not.toContain('框选');
     const visibilityTrigger = editor.querySelector<HTMLButtonElement>('.om-channel-quick-connect .om-channel-info-trigger');
     expect(visibilityTrigger?.textContent).toContain('仅本人可见');
@@ -751,7 +751,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     const feishuConsoleLink = editor.querySelector<HTMLAnchorElement>('.om-channel-external-link');
     expect(feishuConsoleLink?.getAttribute('href')).toBe(`${FEISHU_OPEN_ORIGIN}/app`);
     expect(feishuConsoleLink?.textContent).toContain('打开飞书开放平台');
-    const larkRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((btn) =>
+    const larkRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('.om-channel-region-segmented button')).find((btn) =>
       btn.textContent?.includes('Lark'),
     );
     expect(larkRadio).toBeDefined();
@@ -990,7 +990,9 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     await flushMicrotasks();
     expect(channelGets).toBe(1);
-    expect(container.textContent).toContain('Authentication required');
+    expect(container.textContent).toContain('请先登录 OpenDesign 后查看和管理已连接渠道。');
+    expect(container.textContent).toContain('使用 OpenDesign 登录');
+    expect(container.textContent).not.toContain('Authentication required');
     authenticated = true;
     await act(async () => {
       dispatchPrivateAccountChanged(false);
@@ -998,7 +1000,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     await flushMicrotasks();
     expect(channelGets).toBe(2);
     expect(container.textContent).toContain('Recovered Bot');
-    expect(container.textContent).not.toContain('Authentication required');
+    expect(container.textContent).not.toContain('请先登录 OpenDesign 后查看和管理已连接渠道。');
   });
   it('hides broken guide screenshot thumbnails cleanly on image load error (OPEND-8733)', async () => {
     const brokenUrl = 'https://r.open-design.ai/files/broken-guide-shot';
@@ -1251,7 +1253,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
       (feishuCard.querySelector('button') as HTMLButtonElement).click();
     });
     const editor = container.querySelector('.om-channel-editor')!;
-    const larkRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((btn) =>
+    const larkRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('.om-channel-region-segmented button')).find((btn) =>
       btn.textContent?.includes('Lark'),
     );
     expect(larkRadio).toBeDefined();
@@ -1297,14 +1299,14 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     await flushMicrotasks();
     expect(editor.querySelector('.om-channel-feedback[data-tone="success"]')).not.toBeNull();
-    const feishuRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((btn) =>
+    const feishuRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('.om-channel-region-segmented button')).find((btn) =>
       btn.textContent?.includes('飞书'),
     )!;
     await act(async () => {
       feishuRadio.click();
     });
     await flushMicrotasks();
-    expect(editor.querySelector('.om-channel-feedback[data-tone="success"]')).toBeNull();
+    expect(editor.querySelector('.om-channel-feedback[data-tone="success"]')).not.toBeNull();
     expect(editor.querySelector<HTMLAnchorElement>('.om-channel-external-link')?.getAttribute('href')).toBe(
       `${FEISHU_OPEN_ORIGIN}/app`,
     );
@@ -1378,7 +1380,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
       await act(async () => {
         (feishuCard.querySelector('button') as HTMLButtonElement).click();
       });
-      const larkRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((btn) =>
+      const larkRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-region-segmented button')).find((btn) =>
         btn.textContent?.includes('Lark'),
       )!;
       await act(async () => {
@@ -1400,5 +1402,89 @@ describe('ChannelSettings pure-cloud channel management', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  it('expands {{consoleUrl}} and adapts live CMS console links as clickable external links for Feishu and Lark', async () => {
+    const seedGuides = (await import('../../../shared/prism-channel-guides-seed.json')).default;
+    const seedGuide = seedGuides['zh-CN'].feishu;
+    const liveCmsConsoleUrl = `${FEISHU_OPEN_ORIGIN}/app`;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+          return jsonResponse({ channels: [] });
+        }
+        if (url.includes(apiUrl('channels/setup-guide')) && method === 'GET') {
+          return jsonResponse({
+            platform: 'feishu',
+            locale: 'zh-CN',
+            resourceId: 'ada78771-216b-4f24-b793-d447137a382c',
+            source: 'seed-fallback',
+            guide: {
+              ...seedGuide,
+              summary: `${seedGuide.summary} 实时 CMS 控制台：${liveCmsConsoleUrl}`,
+            },
+          });
+        }
+        return jsonResponse({});
+      }),
+    );
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ChannelSettings />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+    const feishuCard = container.querySelector('.om-channel-catalog-card[data-platform="feishu"]');
+    expect(feishuCard).not.toBeNull();
+    await act(async () => {
+      (feishuCard!.querySelector('button') as HTMLButtonElement).click();
+    });
+    const manualToggle = container.querySelector<HTMLButtonElement>('.om-channel-disclosure-toggle');
+    expect(manualToggle).not.toBeNull();
+    await act(async () => {
+      manualToggle!.click();
+    });
+    await flushMicrotasks();
+    const guideToggle = container.querySelector<HTMLButtonElement>('.om-channel-guide-toggle');
+    expect(guideToggle).not.toBeNull();
+    await act(async () => {
+      guideToggle!.click();
+    });
+    await flushMicrotasks();
+    const summaryLinks = () =>
+      Array.from(container.querySelectorAll<HTMLAnchorElement>('.om-channel-guide-summary a.om-channel-external-link'));
+    expect(summaryLinks().map((link) => link.getAttribute('href'))).toEqual([
+      `${FEISHU_OPEN_ORIGIN}/app`,
+      `${FEISHU_OPEN_ORIGIN}/app`,
+    ]);
+    for (const link of summaryLinks()) {
+      expect(link.getAttribute('target')).toBe('_blank');
+      expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    }
+    expect(container.querySelector('.om-channel-guide-summary')?.textContent).not.toContain('{{consoleUrl}}');
+    const editor = container.querySelector('.om-channel-editor')!;
+    const larkRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('.om-channel-region-segmented button')).find((btn) =>
+      btn.textContent?.includes('Lark'),
+    );
+    expect(larkRadio).toBeDefined();
+    await act(async () => {
+      larkRadio!.click();
+    });
+    await flushMicrotasks();
+    expect(summaryLinks().map((link) => link.getAttribute('href'))).toEqual([
+      `${LARK_OPEN_ORIGIN}/app`,
+      `${LARK_OPEN_ORIGIN}/app`,
+    ]);
+    for (const link of summaryLinks()) {
+      expect(link.getAttribute('target')).toBe('_blank');
+      expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    }
+    expect(container.querySelector('.om-channel-guide-callout a.om-channel-external-link')?.getAttribute('href')).toBe(
+      `${LARK_OPEN_ORIGIN}/app`,
+    );
   });
 });

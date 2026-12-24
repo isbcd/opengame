@@ -881,7 +881,8 @@ test('Feishu non-text fast-path enforces group mention and access policy before 
   }, { dryRun: false });
   assert.equal(allowedGroup.handled, true);
   assert.equal(allowedGroup.replies[0]?.title, '暂不支持该类型附件');
-  assert.ok(allowedGroup.replies[0]?.text.includes('PNG/JPEG/WebP'));
+  assert.ok(allowedGroup.replies[0]?.text.includes('纯文本'));
+  assert.ok(!allowedGroup.replies[0]?.text.includes('PNG/JPEG/WebP'));
   assert.ok(allowedGroup.replies[0]?.links?.some((link) => link.url === 'https://cloud.example.test/studio'));
   assert.equal(runTurnCalls, 0);
 });
@@ -1406,3 +1407,9 @@ test('Slack startTransport emits botIdentity via auth.test and tolerates auth.te
     globalThis.WebSocket = OriginalWebSocket;
   }
 });
+
+import { registerDiscordAdapterTests } from './channels-adapters/discord-cases.test.ts';
+import { registerFeishuAdapterTests } from './channels-adapters/feishu-cases.test.ts';
+
+registerDiscordAdapterTests();
+registerFeishuAdapterTests();

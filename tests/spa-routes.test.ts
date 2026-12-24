@@ -185,7 +185,7 @@ test('unknown and incomplete routes are classified as 404 rather than editor rou
   }
 
   assert.equal(isNotFoundSpaPath('/', '?page=model-hub'), false);
-  for (const route of ['/model-hub', '/explore', '/brand-kit', '/design/deck', '/scenarios', '/apps', '/apps/drama-ad', '/studios/game', '/settings/local', '/templates', '/']) {
+  for (const route of ['/model-hub', '/explore', '/brand-kit', '/design/deck', '/scenarios', '/studios/game', '/settings/local', '/templates', '/odi', '/channels', '/apps', '/apps/drama-ad', '/']) {
     assert.equal(isNotFoundSpaPath(route), false, `valid route must not be 404: ${route}`);
   }
 });

@@ -6,6 +6,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AuthContext } from '../src/contracts/auth.ts';
+import { createOwnerAmrIdentityResolver, createOwnerPilotSession } from '../src/channels/cloud-runtime-helpers.ts';
+import { createChannelsAndOdiWiring } from '../src/entrypoints/channels-odi-wiring.ts';
 import { CloudError, isCloudError } from '../src/contracts/errors.ts';
 import type {
   ManagedSessionDetail,
@@ -539,6 +541,22 @@ test('Tapback reactions, quoted replies, and buildSessionLinks work end-to-end',
   assert.ok(links.some((l) => l.label === 'Download Voiceover.mp3' && l.url.includes('asset-aud-1')));
   assert.ok(links.some((l) => l.label === 'Open Pitch Deck.pptx' && l.url.includes('https://studio.example.com') && l.url.includes('deck-1')));
   assert.ok(links.some((l) => l.label === 'Preview Landing Page' && l.internalPath === '/design/projects/proj-web-1'));
+
+  const manyLinks = buildSessionLinks(
+    'chat-many-1',
+    'https://studio.example.com',
+    Array.from({ length: 7 }, (_, i) => ({
+      kind: 'asset-image' as const,
+      title: `Poster ${i + 1}`,
+      assetId: `asset-${i + 1}`,
+      versionId: 'v1',
+    })),
+  );
+  assert.equal(manyLinks.length, 6);
+  assert.ok(
+    manyLinks.some((l) => l.label === 'View task' && l.internalPath === '/agent/chat-many-1'),
+    'View task link must remain preserved when >= 6 artifacts are present',
+  );
 });
 
 test('Lossless >200 archive rotation, rolling LLM compaction, extractive fallback, and 90-day TTL purge with watermark repair', async () => {
@@ -1142,4 +1160,338 @@ test('personal-agent handleTurn rolls back user message when fatal brain error r
 
   const page = await store.listMessagesPage(OWNER, { limit: 20 });
   assert.equal(page.messages.length, 0, 'fatal 401 must not leave an orphan user message persisted');
+});
+
+test('personal-agent /deploy stop stops publication or requests approval and never falls back to publish (OPEND-8920)', async () => {
+  const store = createMemoryPersonalAgentStore();
+  const fake = createFakeSessions();
+  let publishCalls = 0;
+  let stopCalls = 0;
+  let statusCalls = 0;
+  const lastStopInputs: Array<{ targetKind: string; projectId: string; requireApproval: boolean }> = [];
+
+  await store.updateProfile(OWNER, { activeWorkerChatId: 'chat-game-1' });
+
+  const runtime = createPersonalAgentRuntime({
+    store,
+    sessions: fake.port,
+    publicOrigin: 'https://app.example.test',
+    deploy: {
+      async publishProject(_owner, input) {
+        publishCalls += 1;
+        return { status: 'published', targetKind: input.targetKind, projectId: input.projectId, url: 'https://live.example.test/game' };
+      },
+      async getPublicationStatus(_owner, input) {
+        statusCalls += 1;
+        return { status: 'published', targetKind: input.targetKind, projectId: input.projectId, url: 'https://live.example.test/game' };
+      },
+      async stopPublication(_owner, input) {
+        stopCalls += 1;
+        lastStopInputs.push({ targetKind: input.targetKind, projectId: input.projectId, requireApproval: Boolean(input.requireApproval) });
+        return input.requireApproval
+          ? { status: 'approval_required', targetKind: input.targetKind, projectId: input.projectId, approvalUrl: 'https://app.example.test/approve-stop' }
+          : { status: 'stopped', targetKind: input.targetKind, projectId: input.projectId, message: 'Publication stopped.' };
+      },
+    },
+  });
+
+  // 1. Bare `/deploy stop` with requireDeployApproval=true requests stop confirmation and never publishes
+  const stopWithApproval = await runtime.channelPort.handleChannelTurn(OWNER, {
+    channelId: 'ch-feishu',
+    channelName: 'Feishu Bot',
+    platform: 'feishu',
+    senderId: 'ou_owner',
+    text: '/deploy stop',
+    command: 'deploy',
+    commandArgs: 'stop',
+    allowWebDeploy: true,
+    requireDeployApproval: true,
+  });
+  assert.equal(publishCalls, 0, '/deploy stop must never invoke publishProject');
+  assert.equal(stopCalls, 1);
+  assert.deepEqual(lastStopInputs[0], { targetKind: 'game', projectId: 'proj-game-1', requireApproval: true });
+  assert.match(stopWithApproval.title ?? '', /stop/i);
+  assert.equal(stopWithApproval.links[0]?.url, 'https://app.example.test/approve-stop');
+
+  // 2. Explicit `/deploy stop game space` targets explicit projectId even if a session title contains "space"
+  const stopDirect = await runtime.channelPort.handleChannelTurn(OWNER, {
+    channelId: 'ch-feishu',
+    channelName: 'Feishu Bot',
+    platform: 'feishu',
+    senderId: 'ou_owner',
+    text: '/deploy stop game space',
+    command: 'deploy',
+    commandArgs: 'stop game space',
+    allowWebDeploy: true,
+    requireDeployApproval: false,
+  });
+  assert.equal(publishCalls, 0);
+  assert.equal(stopCalls, 2);
+  assert.deepEqual(lastStopInputs[1], { targetKind: 'game', projectId: 'space', requireApproval: false });
+  assert.match(stopDirect.title ?? '', /stopped/i);
+
+  // 3. `/deploy stop unknown-target` reports not found instead of falling back to publish or active session
+  const stopUnknown = await runtime.channelPort.handleChannelTurn(OWNER, {
+    channelId: 'ch-feishu',
+    channelName: 'Feishu Bot',
+    platform: 'feishu',
+    senderId: 'ou_owner',
+    text: '/deploy stop nonexistent',
+    command: 'deploy',
+    commandArgs: 'stop nonexistent',
+    allowWebDeploy: true,
+    requireDeployApproval: false,
+  });
+  assert.equal(publishCalls, 0);
+  assert.equal(stopCalls, 2);
+  assert.match(stopUnknown.text, /Could not find/i);
+
+  // 4. `/deploy status` queries publication status without publishing
+  const statusRes = await runtime.channelPort.handleChannelTurn(OWNER, {
+    channelId: 'ch-feishu',
+    channelName: 'Feishu Bot',
+    platform: 'feishu',
+    senderId: 'ou_owner',
+    text: '/deploy status',
+    command: 'deploy',
+    commandArgs: 'status',
+    allowWebDeploy: true,
+    requireDeployApproval: false,
+  });
+  assert.equal(publishCalls, 0);
+  assert.equal(statusCalls, 1);
+  assert.match(statusRes.title ?? '', /status/i);
+
+  // 5. `/deploy stop` when stopPublication throws NOT_FOUND normalizes cleanly to not_published instead of throwing
+  const notFoundStore = createMemoryPersonalAgentStore();
+  await notFoundStore.updateProfile(OWNER, { activeWorkerChatId: 'chat-game-1' });
+  const notFoundRuntime = createPersonalAgentRuntime({
+    store: notFoundStore,
+    sessions: fake.port,
+    deploy: {
+      publishProject: async () => { throw new Error('must not publish'); },
+      stopPublication: async () => {
+        const err = Object.assign(new Error('Publication not found'), { code: 'NOT_FOUND', status: 404 });
+        throw err;
+      },
+      getPublicationStatus: async () => ({ status: 'not_published', targetKind: 'game', projectId: 'game-proj-42' }),
+    },
+    publicOrigin: 'https://studio.example.test',
+  });
+  const notPubRes = await notFoundRuntime.channelPort.handleChannelTurn(OWNER, {
+    channelId: 'ch-feishu',
+    channelName: 'Feishu Bot',
+    platform: 'feishu',
+    senderId: 'ou_owner',
+    text: '/deploy stop',
+    command: 'deploy',
+    commandArgs: 'stop',
+    allowWebDeploy: true,
+    requireDeployApproval: false,
+  });
+  assert.match(notPubRes.text, /not currently published/i);
+});
+
+test('Web Odi billing preflight forwards full AMR 4-tuple and prefers OPENDESIGN_INTERNAL_API_TOKEN over OPENGAME_INTERNAL_API_TOKEN (OPEND-8732)', async () => {
+  const seenOwners: PersonalAgentOwner[] = [];
+  const seenPreflight: Array<{ url: string; token: string | null }> = [];
+  const amrToken = 'amr-internal-token-32-chars-minimum-ok';
+  const opengameToken = 'opengame-pilot-token-32-chars-different';
+
+  // 1. createAmrGatedBrainPort must forward full owner (including appUserId, externalWorkspaceId, amrWorkspaceMemberId) to resolveOwnerIdentity.
+  const resolver = createOwnerAmrIdentityResolver({
+    authStore: {
+      findMembership: async () => ({
+        user: { oidcSub: 'sub-fallback' },
+        workspace: { externalWorkspaceId: 'ext-ws-fallback' },
+      }) as never,
+    },
+    amrIdentity: {
+      lookupIdentity: async () => ({
+        kind: 'ok',
+        data: {
+          active: true,
+          appUserId: 'app-user-lookup',
+          workspace: {
+            workspaceId: 'ext-ws-lookup',
+            workspaceMemberId: 'member-lookup',
+            role: 'owner',
+            lifecycleState: 'active',
+            effectiveWriteAccess: 'writable',
+          },
+        },
+      }) as never,
+    },
+    authMode: 'oidc',
+  });
+
+  let capturedLlmIdentity: unknown = null;
+  const gated = createAmrGatedBrainPort({
+    inner: {
+      runTurn: async (req) => {
+        capturedLlmIdentity = await resolver(req.owner);
+        return { text: 'ok', toolCalls: [] };
+      },
+    },
+    amrBaseUrl: 'https://amr.internal.test',
+    internalToken: amrToken,
+    resolveOwnerIdentity: async (owner) => {
+      seenOwners.push(owner);
+      return resolver(owner);
+    },
+    fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      seenPreflight.push({ url: String(input), token: headers.get('x-internal-token') });
+      return new Response(JSON.stringify({ totalAvailableCreditsUsd: 300.67, membershipTier: 'max' }), { status: 200 });
+    }) as typeof fetch,
+  });
+
+  const fullWebOwner: PersonalAgentOwner = {
+    workspaceId: 'local-ws-1',
+    ownerId: 'local-user-1',
+    authUserId: 'oidc-sub-web-1',
+    appUserId: 'app-user-web-1',
+    externalWorkspaceId: 'ext-ws-max-1',
+    amrWorkspaceMemberId: 'amr-member-web-1',
+    amrWorkspaceRole: 'owner',
+    amrWorkspaceLifecycleState: 'active',
+    effectiveWriteAccess: 'writable',
+  };
+  await gated.runTurn({
+    owner: fullWebOwner,
+    instructions: 'be helpful',
+    contextBlock: '',
+    history: [],
+    userText: 'hello',
+    tools: [],
+    executeTool: async () => ({ ok: true, output: {} }),
+    requestId: 'req-8732-full',
+  });
+
+  assert.equal(seenOwners[0]?.appUserId, 'app-user-web-1');
+  assert.equal(seenOwners[0]?.externalWorkspaceId, 'ext-ws-max-1');
+  assert.equal(seenOwners[0]?.amrWorkspaceMemberId, 'amr-member-web-1');
+  assert.equal(
+    seenPreflight[0]?.url,
+    'https://amr.internal.test/api/internal/billing/summary/app-user-web-1?workspaceId=ext-ws-max-1',
+  );
+  assert.equal(seenPreflight[0]?.token, amrToken);
+  assert.equal((capturedLlmIdentity as { amrWorkspaceMemberId?: string })?.amrWorkspaceMemberId, 'amr-member-web-1');
+
+  // 2. When amrWorkspaceMemberId or effectiveWriteAccess is missing on owner, resolver fails closed to lookupIdentity.
+  const partialResolved = await resolver({
+    workspaceId: 'local-ws-1',
+    ownerId: 'local-user-1',
+    appUserId: 'app-user-partial',
+    externalWorkspaceId: 'ext-ws-partial',
+  });
+  assert.equal(partialResolved?.amrWorkspaceMemberId, 'member-lookup');
+  const missingWriteAccess = await resolver({
+    workspaceId: 'local-ws-1',
+    ownerId: 'local-user-1',
+    authUserId: 'oidc-sub-no-wa',
+    appUserId: 'app-user-no-wa',
+    externalWorkspaceId: 'ext-ws-no-wa',
+    amrWorkspaceMemberId: 'member-no-wa',
+  });
+  assert.equal(missingWriteAccess?.amrWorkspaceMemberId, 'member-lookup', 'Omitting effectiveWriteAccess must not short-circuit to writable');
+  const missingAuthUserId = await resolver({
+    workspaceId: 'local-ws-1',
+    ownerId: 'local-user-1',
+    appUserId: 'app-user-no-sub',
+    externalWorkspaceId: 'ext-ws-no-sub',
+    amrWorkspaceMemberId: 'member-no-sub',
+    effectiveWriteAccess: 'writable',
+  });
+  assert.equal(missingAuthUserId?.amrWorkspaceMemberId, 'member-lookup', 'Omitting authUserId must fall back to lookupIdentity');
+
+  // 2b. createOwnerPilotSession must always re-verify live AMR status rather than reusing frozen request-time effectiveWriteAccess.
+  let revoked = false;
+  const liveResolver = createOwnerAmrIdentityResolver({
+    authStore: {
+      findMembership: async () => ({
+        user: { oidcSub: 'sub-live' },
+        workspace: { externalWorkspaceId: 'ext-ws-live' },
+      }) as never,
+    },
+    amrIdentity: {
+      lookupIdentity: async () => ({
+        kind: 'ok',
+        data: {
+          active: !revoked,
+          appUserId: 'app-user-live',
+          workspace: {
+            workspaceId: 'ext-ws-live',
+            workspaceMemberId: 'member-live',
+            role: 'owner',
+            lifecycleState: 'active',
+            effectiveWriteAccess: revoked ? 'read_only' : 'writable',
+          },
+        },
+      }) as never,
+    },
+    authMode: 'oidc',
+  });
+  const pilotSession = createOwnerPilotSession(fullWebOwner, liveResolver);
+  assert.equal((await pilotSession.readIdentity())?.actor, 'app-user-live');
+  revoked = true;
+  assert.equal(await pilotSession.readIdentity(), null, 'Revoked owner must fail closed on Pilot grant renewal');
+
+  // 3. createChannelsAndOdiWiring prefers OPENDESIGN_INTERNAL_API_TOKEN over OPENGAME_INTERNAL_API_TOKEN (input.internalServiceToken).
+  const wiringFetches: Array<{ url: string; token: string | null; velaUserId: string | null }> = [];
+  const wiring = createChannelsAndOdiWiring({
+    deps: {
+      personalAgentStore: createMemoryPersonalAgentStore(),
+      channelFetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        wiringFetches.push({ url, token: headers.get('x-internal-token'), velaUserId: headers.get('x-vela-user-id') });
+        if (url.includes('billing/summary/')) {
+          return new Response(JSON.stringify({ totalAvailableCreditsUsd: 50, membershipTier: 'pro' }), { status: 200 });
+        }
+        return new Response(JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: 'RETEST_ODI_OK' } }],
+        }), { status: 200 });
+      }) as typeof fetch,
+    },
+    config: {
+      AUTH_MODE: 'oidc',
+      NODE_ENV: 'test',
+      APP_DEPLOYMENT_MODE: 'cloud',
+      ALLOW_INSECURE_DEV_AUTH: false,
+      CHANNEL_CREDENTIAL_ENCRYPTION_KEY: 'v1:' + 'a'.repeat(32),
+      OPENDESIGN_API_URL: 'https://amr.internal.test',
+      OPENDESIGN_INTERNAL_API_TOKEN: amrToken,
+      OPENDESIGN_LINK_URL: 'https://link.internal.test',
+    },
+    internalServiceToken: opengameToken,
+    amrIdentity: {
+      lookupIdentity: async () => { throw new Error('should use projected 4-tuple'); },
+    },
+    db: {} as never,
+    eventBus: undefined,
+    defaultFetch: fetch,
+    cloudBridgeEnabled: false,
+    loadBridge: async () => { throw new Error('unused'); },
+    authStore: { findMembership: async () => null },
+    assets: { openAssetVersionFile: async () => null },
+    publishApprovals: {
+      createApproval: async () => { throw new Error('unused'); },
+      getApproval: async () => null,
+      decideApproval: async () => { throw new Error('unused'); },
+    } as never,
+    appOrigin: 'https://studio.example.test',
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  });
+
+  const turnRes = await wiring.services.personalAgentRuntime.handleTurn(fullWebOwner, {
+    text: 'RETEST_ODI_OK',
+  });
+  assert.equal(turnRes.assistantMessage.text, 'RETEST_ODI_OK');
+  const billingCall = wiringFetches.find((f) => f.url.includes('billing/summary/app-user-web-1'));
+  assert.ok(billingCall, 'Must call AMR internal billing summary endpoint');
+  assert.equal(billingCall.token, amrToken, 'Must authenticate AMR billing preflight with OPENDESIGN_INTERNAL_API_TOKEN, not OPENGAME_INTERNAL_API_TOKEN');
+  const llmCall = wiringFetches.find((f) => f.url.includes('link.internal.test'));
+  assert.ok(llmCall, 'Must call AMR Link LLM endpoint');
+  assert.equal(llmCall.velaUserId, 'oidc-sub-web-1', 'Must forward authUserId (not local ownerId) in x-vela-user-id');
 });

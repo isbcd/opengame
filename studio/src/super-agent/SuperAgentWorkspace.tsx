@@ -20,6 +20,7 @@ import { hostAppLabel, pickDefaultAgent } from '../../../shared/host-default-age
 import { defaultEngineForRuntime, effectiveEngineForRuntime, preferredCloudModel } from './runtimeDefaultEngine';
 import { applySendModelSelection, resetGuestPilotSelectionModel, resolveCreateModel } from './pilotFallbackModel';
 import type { LocalAgent } from '../../../shared/local-agents';
+const EMPTY_LOCAL_AGENTS: LocalAgent[] = [];
 import { assetMediaUrl, parseLibraryAssetRef, type LibraryAsset } from '../../../shared/asset-library';
 import { assetRequest } from '../motion/assetClient';
 import { ensureActiveLocaleNamespaces } from '../i18n/messages';
@@ -146,7 +147,6 @@ import type { ComposerCommandId } from './ComposerMentionMenu';
 import { ConversationStream, type AgentSelection, type DraftStudio } from './ConversationStream';
 import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
 import { resourceKey } from './ResourcePickerDialog';
-
 const LazySupportingAssetLightbox = preloadableLazyWithChunkReload(() =>
   Promise.all([
     import('./SupportingAssetsSection'),
@@ -827,7 +827,7 @@ export function SuperAgentWorkspace({
   const { data: runtimesDir, error: runtimesError, loading: runtimesLoading, refresh: refreshRuntimes } = useAgentRuntimes();
   const isCloudOnly = cloud || !externalAgentSetup || runtimesDir?.deploymentMode === 'cloud';
   const launchHostAgent = useLaunchHostAgent();
-  const agents = agentDir?.agents ?? [];
+  const agents = agentDir?.agents ?? EMPTY_LOCAL_AGENTS;
 
   const availableRuntimes = useMemo<AgentRuntimeInfo[]>(() => {
     if (runtimesDir?.runtimes) {

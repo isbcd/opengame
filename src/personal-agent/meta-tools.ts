@@ -235,7 +235,7 @@ export function buildSessionLinks(
       if (dl) add(art.title ? `Download ${art.title}` : 'Download Video', dl.startsWith('http') ? dl : `${base}${dl}`);
     } else if (art.kind === 'asset-image' || art.kind === 'asset-video' || art.kind === 'asset-audio') {
       const urls = resolveAssetMediaUrls(art.assetId, art.versionId, base);
-      const dl = art.downloadUrl ?? urls.downloadUrl ?? art.previewUrl ?? urls.previewUrl ?? art.url;
+      const dl = urls.downloadUrl ?? art.downloadUrl ?? art.previewUrl ?? urls.previewUrl ?? art.url;
       const abs = dl ? (dl.startsWith('http') ? dl : `${base}${dl}`) : undefined;
       const fallbackLabel = art.kind === 'asset-video' ? 'Download Video' : art.kind === 'asset-audio' ? 'Download Audio' : 'Download Image';
       add(art.title ? `Download ${art.title}` : fallbackLabel, abs);
@@ -246,9 +246,14 @@ export function buildSessionLinks(
     }
   }
 
+  // Reserve the final slot for the task link so large artifact sets never evict /agent/<chatId>.
+  const limited = links.slice(0, 5);
   const agentPath = internalAgentPath(chatId);
-  add('View task', `${base}${agentPath}`, agentPath);
-  return links.slice(0, 6);
+  const agentUrl = `${base}${agentPath}`;
+  if (!limited.some((item) => item.url === agentUrl)) {
+    limited.push({ label: 'View task', url: agentUrl, internalPath: agentPath });
+  }
+  return limited;
 }
 
 export function buildSessionActions(
@@ -504,20 +509,16 @@ function resolveDeployTarget(
   return null;
 }
 
-export async function toolWorkspacePublish(
+async function resolveWorkspaceDeployTarget(
   ctx: PersonalAgentMetaToolContext,
   input: {
     chatId?: string;
     targetKind?: ChannelDeployTargetKind;
-    requireApproval?: boolean;
-    channelPlatform?: ChannelPlatform;
+    projectId?: string;
   },
-): Promise<MetaToolResult<ChannelDeployResult | { status: 'error'; message: string }>> {
-  if (!ctx.deploy) {
-    return {
-      data: { status: 'error', message: 'Publishing is not configured on this server.' },
-      toolCall: { name: 'workspace_publish', summary: 'Deploy unavailable', ok: false },
-    };
+): Promise<{ targetKind: ChannelDeployTargetKind; projectId: string } | null> {
+  if (input.targetKind && input.projectId) {
+    return { targetKind: input.targetKind, projectId: input.projectId };
   }
   let targetDetail: ManagedSessionDetail | null = null;
   if (input.chatId) {
@@ -536,30 +537,99 @@ export async function toolWorkspacePublish(
       }
     }
   }
+  return targetDetail ? resolveDeployTarget(targetDetail, input.targetKind) : null;
+}
 
-  const target = targetDetail ? resolveDeployTarget(targetDetail, input.targetKind) : null;
-  if (!target) {
+export async function toolWorkspaceDeploy(
+  ctx: PersonalAgentMetaToolContext,
+  input: {
+    action: 'publish' | 'status' | 'stop';
+    chatId?: string;
+    targetKind?: ChannelDeployTargetKind;
+    projectId?: string;
+    requireApproval?: boolean;
+    channelPlatform?: ChannelPlatform;
+  },
+): Promise<MetaToolResult<ChannelDeployResult | { status: 'error'; message: string }>> {
+  const toolName = input.action === 'stop'
+    ? 'workspace_deploy_stop'
+    : input.action === 'status'
+      ? 'workspace_deploy_status'
+      : 'workspace_publish';
+  if (!ctx.deploy) {
     return {
-      data: {
-        status: 'error',
-        message: 'There is no finished game, website, or video to publish yet. Ask me to build one first, or select an existing session from the right panel.',
-      },
-      toolCall: { name: 'workspace_publish', summary: 'No deployable project', ok: false },
+      data: { status: 'error', message: 'Publishing is not configured on this server.' },
+      toolCall: { name: toolName, summary: 'Deploy unavailable', ok: false },
+    };
+  }
+  const target = await resolveWorkspaceDeployTarget(ctx, input);
+  if (!target) {
+    const message = input.action === 'stop'
+      ? 'No published game, website, or video project was found to stop. Use /deploy stop <game|design|motion> <projectId> or focus the target session first.'
+      : input.action === 'status'
+        ? 'No published game, website, or video project was found to check. Use /deploy status <game|design|motion> <projectId> or focus a session first.'
+        : 'There is no finished game, website, or video to publish yet. Ask me to build one first, or select an existing session from the right panel.';
+    return {
+      data: { status: 'error', message },
+      toolCall: { name: toolName, summary: 'No deployable project', ok: false },
     };
   }
 
-  const res = await ctx.deploy.publishProject(ctx.owner, {
-    targetKind: target.targetKind,
-    projectId: target.projectId,
-    requireApproval: Boolean(input.requireApproval),
-    channelPlatform: input.channelPlatform ?? 'feishu',
-  });
+  const isNotPublishedError = (err: unknown): boolean => {
+    if (!err || typeof err !== 'object') return false;
+    const rec = err as { code?: unknown; status?: unknown };
+    return rec.code === 'NOT_FOUND' || rec.status === 404;
+  };
+
+  let res: ChannelDeployResult;
+  if (input.action === 'status') {
+    res = await ctx.deploy.getPublicationStatus(ctx.owner, {
+      targetKind: target.targetKind,
+      projectId: target.projectId,
+    });
+  } else if (input.action === 'stop') {
+    try {
+      res = await ctx.deploy.stopPublication(ctx.owner, {
+        targetKind: target.targetKind,
+        projectId: target.projectId,
+        requireApproval: Boolean(input.requireApproval),
+        channelPlatform: input.channelPlatform ?? 'feishu',
+      });
+    } catch (err) {
+      if (!isNotPublishedError(err)) throw err;
+      res = { status: 'not_published', targetKind: target.targetKind, projectId: target.projectId };
+    }
+  } else {
+    res = await ctx.deploy.publishProject(ctx.owner, {
+      targetKind: target.targetKind,
+      projectId: target.projectId,
+      requireApproval: Boolean(input.requireApproval),
+      channelPlatform: input.channelPlatform ?? 'feishu',
+    });
+  }
+  const ok = input.action === 'stop'
+    ? res.status === 'stopped' || res.status === 'approval_required'
+    : input.action === 'status'
+      ? true
+      : res.status === 'published' || res.status === 'approval_required';
   return {
     data: res,
     toolCall: {
-      name: 'workspace_publish',
+      name: toolName,
       summary: `${target.targetKind} ${res.status}`,
-      ok: res.status === 'published' || res.status === 'approval_required',
+      ok,
     },
   };
+}
+
+export async function toolWorkspacePublish(
+  ctx: PersonalAgentMetaToolContext,
+  input: {
+    chatId?: string;
+    targetKind?: ChannelDeployTargetKind;
+    requireApproval?: boolean;
+    channelPlatform?: ChannelPlatform;
+  },
+): Promise<MetaToolResult<ChannelDeployResult | { status: 'error'; message: string }>> {
+  return toolWorkspaceDeploy(ctx, { action: 'publish', ...input });
 }

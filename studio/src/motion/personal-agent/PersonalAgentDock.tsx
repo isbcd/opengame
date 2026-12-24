@@ -1,4 +1,4 @@
-import type { Dispatch, RefObject, SetStateAction } from 'react';
+import { useEffect, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { CHANNEL_PLATFORM_CATALOG, type ChannelPlatform } from '../../../../shared/channels';
@@ -12,13 +12,24 @@ import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { ChannelPlatformIcon, ChannelsHubIcon } from '../ChannelPlatformIcon';
 import { PersonalAgentCommandPalette } from './PersonalAgentCommandPalette';
-import type { DrawerTab } from './PersonalAgentDrawer';
 import type { PaletteGroup, PaletteItem, PaletteTrigger } from './commandPalette';
 import { navigateInternal, type AttachedTarget } from './personalAgentHelpers';
 
+const ROTATING_PROMPT_PLACEHOLDERS = [
+  'Generate a set of cyberpunk product launch posters',
+  'Storyboard and create a 15-second product promo video',
+  'Write a 30-second suspense short drama script with storyboard frames',
+  'Design a minimal tech landing page and publish a shareable link',
+] as const;
+
 type PersonalAgentDockProps = {
   composerRef: RefObject<HTMLTextAreaElement | null>;
+  authRequired?: boolean;
+  onSignIn?: () => void;
+  isEmpty?: boolean;
+  composerFocused?: boolean;
   showChannelBanner: boolean;
+  hideChannelMenu?: boolean;
   onDismissBanner: () => void;
   activeWorkerChatId: string | null;
   activeSession: ManagedSessionSummary | null;
@@ -45,18 +56,18 @@ type PersonalAgentDockProps = {
   connectedPlatforms: Map<ChannelPlatform, number>;
   onPickPlatform: (platform: ChannelPlatform) => void;
   onManageChannels: () => void;
-  drawerOpen: boolean;
-  drawerTab: DrawerTab;
-  onOpenDrawerTo: (tab: DrawerTab) => void;
-  pendingActivityCount: number;
-  memoryCount: number;
   sending: boolean;
   onSend: () => void;
 };
 
 export function PersonalAgentDock({
   composerRef,
+  authRequired = false,
+  onSignIn,
+  isEmpty = false,
+  composerFocused = false,
   showChannelBanner,
+  hideChannelMenu = false,
   onDismissBanner,
   activeWorkerChatId,
   activeSession,
@@ -83,15 +94,27 @@ export function PersonalAgentDock({
   connectedPlatforms,
   onPickPlatform,
   onManageChannels,
-  drawerOpen,
-  drawerTab,
-  onOpenDrawerTo,
-  pendingActivityCount,
-  memoryCount,
   sending,
   onSend,
 }: PersonalAgentDockProps) {
   const { t } = useI18n();
+  const [promptIndex, setPromptIndex] = useState(0);
+
+  useEffect(() => {
+    if (authRequired || !isEmpty || composerFocused || composerText.length > 0) return;
+    const prefersReduced = typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) return;
+    const timer = window.setInterval(() => {
+      setPromptIndex((prev) => (prev + 1) % ROTATING_PROMPT_PLACEHOLDERS.length);
+    }, 3600);
+    return () => window.clearInterval(timer);
+  }, [authRequired, isEmpty, composerFocused, composerText]);
+
+  const composerPlaceholder = isEmpty
+    ? t(ROTATING_PROMPT_PLACEHOLDERS[promptIndex] ?? ROTATING_PROMPT_PLACEHOLDERS[0])
+    : t('Tell me what to create in plain language, or type / for commands…');
 
   return (
     <div className="om-pa-dock">
@@ -171,7 +194,7 @@ export function PersonalAgentDock({
       )}
 
       <div className="om-pa-composer-anchor">
-        {activeTrigger && paletteResult && (
+        {!authRequired && activeTrigger && paletteResult && (
           <PersonalAgentCommandPalette
             trigger={activeTrigger.trigger}
             groups={paletteResult.groups}
@@ -259,7 +282,12 @@ export function PersonalAgentDock({
             ref={composerRef}
             rows={1}
             value={composerText}
-            placeholder={t('Type / for commands & views, or @ to mention sessions and channels…')}
+            disabled={authRequired}
+            placeholder={
+              authRequired
+                ? t('Sign in to use your Personal Agent.')
+                : composerPlaceholder
+            }
             onFocus={onComposerFocus}
             onBlur={onComposerBlur}
             onClick={(e) => onComposerCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
@@ -272,7 +300,7 @@ export function PersonalAgentDock({
             }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              const isPaletteOpen = Boolean(activeTrigger && paletteResult);
+              const isPaletteOpen = Boolean(!authRequired && activeTrigger && paletteResult);
               if (isPaletteOpen && paletteResult && paletteResult.flat.length > 0) {
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
@@ -309,146 +337,103 @@ export function PersonalAgentDock({
           />
           <div className="om-pa-composer-bar">
             <div className="om-pa-composer-left">
-              <Tooltip
-                label={t('Commands & views')}
-                description={t('Search shortcuts, actions, and panel views')}
-                side="top"
-              >
+              <Tooltip label={t('Commands & views')} side="top">
                 <Button
                   variant="plain"
                   type="button"
                   className="om-pa-trigger-key"
                   aria-label={t('Insert / command')}
+                  disabled={authRequired}
                   onClick={() => onOpenTriggerButton('/')}
                 >
                   /
                 </Button>
               </Tooltip>
-              <Tooltip
-                label={t('Mention context')}
-                description={t('Reference a task, schedule, memory, or channel')}
-                side="top"
-              >
+              <Tooltip label={t('Mention context')} side="top">
                 <Button
                   variant="plain"
                   type="button"
                   className="om-pa-trigger-key"
                   aria-label={t('Mention @ target')}
+                  disabled={authRequired}
                   onClick={() => onOpenTriggerButton('@')}
                 >
                   @
                 </Button>
               </Tooltip>
-              <Popover
-                open={channelMenuOpen}
-                onOpenChange={onChannelMenuOpenChange}
-                side="top"
-                align="start"
-                className="p-0"
-                initialFocus={false}
-                aria-label={t('Connect a messaging app')}
-                tooltip={t('Connect a messaging app')}
-                data-tooltip-description={t('Quick-pick Feishu, Discord, or Slack')}
-                trigger={
-                  <Button variant="plain" type="button" className="om-pa-composer-action-btn">
-                    <ChannelsHubIcon size={14} />
-                    <span>
-                      {enabledChannelCount > 0
-                        ? t('Channels ({count})', { count: enabledChannelCount })
-                        : t('Connect channel')}
-                    </span>
-                    <RemixIcon name="arrow-down-s-line" size={13} />
-                  </Button>
-                }
-              >
-                <div className="om-pa-ch-popover">
-                  <div className="om-pa-ch-popover-title">{t('Connect a messaging app')}</div>
-                  {CHANNEL_PLATFORM_CATALOG.map((spec) => {
-                    const count = connectedPlatforms.get(spec.id) ?? 0;
-                    return (
-                      <Button
-                        key={spec.id}
-                        variant="plain"
-                        type="button"
-                        className="om-pa-ch-row"
-                        onClick={() => onPickPlatform(spec.id)}
-                      >
-                        <span className="om-pa-ch-row-lead">
-                          <ChannelPlatformIcon platform={spec.id} size={18} badge />
-                          <span>{t(spec.name)}</span>
-                        </span>
-                        <span className="om-pa-ch-row-meta" data-connected={count > 0 ? 'true' : undefined}>
-                          {count > 0 ? (
-                            <>
-                              <span className="om-pa-state-dot" data-state="connected" aria-hidden="true" />
-                              <span>{t('Connected')}</span>
-                            </>
-                          ) : (
-                            <span>{t('+ Connect')}</span>
-                          )}
-                        </span>
-                      </Button>
-                    );
-                  })}
-                  <div className="om-pa-ch-popover-foot">
-                    <Button variant="plain" type="button" className="om-pa-ch-manage-btn" onClick={onManageChannels}>
-                      <span>{t('Manage all channels')}</span>
-                      <RemixIcon name="arrow-right-s-line" size={14} />
+              {!hideChannelMenu && (
+                <Popover
+                  open={channelMenuOpen}
+                  onOpenChange={onChannelMenuOpenChange}
+                  side="top"
+                  align="start"
+                  className="p-0"
+                  initialFocus={false}
+                  aria-label={t('Connect a messaging app')}
+                  tooltip={t('Connect a messaging app')}
+                  data-tooltip-description={t('Quick-pick Feishu, Discord, or Slack')}
+                  trigger={
+                    <Button variant="plain" type="button" className="om-pa-composer-action-btn">
+                      <ChannelsHubIcon size={14} />
+                      <span>
+                        {enabledChannelCount > 0
+                          ? t('Channels ({count})', { count: enabledChannelCount })
+                          : t('Connect channel')}
+                      </span>
+                      <RemixIcon name="arrow-down-s-line" size={13} />
                     </Button>
+                  }
+                >
+                  <div className="om-pa-ch-popover">
+                    <div className="om-pa-ch-popover-title">{t('Connect a messaging app')}</div>
+                    {CHANNEL_PLATFORM_CATALOG.map((spec) => {
+                      const count = connectedPlatforms.get(spec.id) ?? 0;
+                      return (
+                        <Button
+                          key={spec.id}
+                          variant="plain"
+                          type="button"
+                          className="om-pa-ch-row"
+                          onClick={() => onPickPlatform(spec.id)}
+                        >
+                          <span className="om-pa-ch-row-lead">
+                            <ChannelPlatformIcon platform={spec.id} size={18} badge />
+                            <span>{t(spec.name)}</span>
+                          </span>
+                          <span className="om-pa-ch-row-meta" data-connected={count > 0 ? 'true' : undefined}>
+                            {count > 0 ? (
+                              <>
+                                <span className="om-pa-state-dot" data-state="connected" aria-hidden="true" />
+                                <span>{t('Connected')}</span>
+                              </>
+                            ) : (
+                              <span>{t('+ Connect')}</span>
+                            )}
+                          </span>
+                        </Button>
+                      );
+                    })}
+                    <div className="om-pa-ch-popover-foot">
+                      <Button variant="plain" type="button" className="om-pa-ch-manage-btn" onClick={onManageChannels}>
+                        <span>{t('Manage all channels')}</span>
+                        <RemixIcon name="arrow-right-s-line" size={14} />
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              </Popover>
-
-              <Tooltip
-                label={t('Activity')}
-                description={t('View running and recent background tasks')}
-                side="top"
-              >
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-pa-composer-pill"
-                  data-active={drawerOpen && drawerTab === 'activity' ? 'true' : undefined}
-                  onClick={() => onOpenDrawerTo('activity')}
-                >
-                  <RemixIcon name="sparkling-line" size={13} />
-                  <span>{t('Activity')}</span>
-                  {pendingActivityCount > 0 && <span className="om-pa-pill-count">{pendingActivityCount}</span>}
-                </Button>
-              </Tooltip>
-              <Tooltip
-                label={t('Memory')}
-                description={t('View and edit saved preferences and notes')}
-                side="top"
-              >
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-pa-composer-pill"
-                  data-active={drawerOpen && drawerTab === 'memory' ? 'true' : undefined}
-                  onClick={() => onOpenDrawerTo('memory')}
-                >
-                  <RemixIcon name="brain-line" size={13} />
-                  <span>{t('Memory')}</span>
-                  {memoryCount > 0 && <span className="om-pa-pill-count">{memoryCount}</span>}
-                </Button>
-              </Tooltip>
+                </Popover>
+              )}
             </div>
 
-            <Tooltip
-              label={t('Send')}
-              description={t('Enter to send · Shift+Enter for new line')}
-              side="top"
-            >
+            <Tooltip label={authRequired ? t('Sign in') : t('Send')} side="top">
               <Button
                 variant="plain"
                 type="button"
                 className="om-pa-send-circle"
-                aria-label={t('Send')}
-                disabled={sending || !composerText.trim()}
-                onClick={onSend}
+                aria-label={authRequired ? t('Sign in') : t('Send')}
+                disabled={!authRequired && (sending || !composerText.trim())}
+                onClick={authRequired ? (onSignIn ?? onSend) : onSend}
               >
-                <RemixIcon name="arrow-up-line" size={16} />
+                <RemixIcon name={authRequired ? 'lock-line' : 'arrow-up-line'} size={16} />
               </Button>
             </Tooltip>
           </div>

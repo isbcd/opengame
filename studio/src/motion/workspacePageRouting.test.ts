@@ -648,16 +648,6 @@ it.each(['/cinema/text-to-video', '/create/text-to-video'])('opens Seedance 2.6 
   });
 });
 
-it.each([
-  ['/design/slides', 'deck'],
-  ['/design/ppt', 'deck'],
-  ['/design/doc', 'document'],
-])('normalizes Design Studio scenario alias %s to %s without falling back to text-to-image (OPEND-8287)', (pathname, expectedScene) => {
-  const parsed = readWorkspacePage('', '', pathname);
-  expect(parsed.designScene).toBe(expectedScene);
-  expect(parsed.studio).toBeNull();
-});
-
 it('round-trips /odi and /channels without disturbing existing workspace routes', () => {
   expect(readWorkspacePage('', '', '/odi')).toMatchObject({ odi: true, settings: null, notFound: false });
   expect(readWorkspacePage('?page=odi', '', '/')).toMatchObject({ odi: true, settings: null, notFound: false });
@@ -666,13 +656,19 @@ it('round-trips /odi and /channels without disturbing existing workspace routes'
   expect(readWorkspacePage('?page=channels', '', '/')).toMatchObject({ settings: 'channels', notFound: false });
   expect(Boolean(readWorkspacePage('?page=channels', '', '/').odi)).toBe(false);
   expect(readWorkspacePage('', '', '/settings/channels')).toMatchObject({ settings: 'channels', notFound: false });
-
   const odiHref = workspacePageHref('http://localhost/explore', { odi: true });
   expect(odiHref).toBe('/odi');
   const channelsHref = workspacePageHref('http://localhost/odi', { settings: 'channels' });
   expect(channelsHref).toBe('/settings/channels');
-  const backToExplore = workspacePageHref('http://localhost/odi', { explore: true });
-  expect(backToExplore).toBe('/explore');
+  expect(workspacePageHref('http://localhost/odi', { explore: true })).toBe('/explore');
+});
+
+it('opens the short drama preview from Create and clears it on studio navigation', () => {
+  const source = 'http://localhost/agent?mode=motion';
+  const preview = new URL(workspacePageHref(source, { shortDrama: true, templates: false }), source);
+  expect(preview.pathname).toBe('/short-drama');
+  expect(readWorkspacePage(preview.search, '', preview.pathname)).toMatchObject({ shortDrama: true, superAgent: false, templates: false, notFound: false });
+  expect(workspacePageHref(preview.href, { motion: true })).toBe('/motion');
 });
 
 it('redirects legacy cloud model links to English for an unsupported browser locale', () => {

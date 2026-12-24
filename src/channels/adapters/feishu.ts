@@ -126,7 +126,7 @@ function parseFeishuContentText(messageType: string | undefined, contentRaw: str
   return '';
 }
 
-function parseFeishuEventPayload(
+export function parseFeishuEventPayload(
   channel: DecryptedChannel,
   payload: Record<string, unknown>,
   botOpenId?: string,
@@ -139,16 +139,20 @@ function parseFeishuEventPayload(
     const action = event.action as { value?: Record<string, unknown> } | undefined;
     const val = action?.value ?? {};
     const operator = event.operator as { open_id?: string } | undefined;
-    const context = event.context as { open_chat_id?: string; open_message_id?: string } | undefined;
+    const context = event.context as { open_chat_id?: string; open_message_id?: string; open_thread_id?: string } | undefined;
     const chatId = String(context?.open_chat_id ?? val.chatId ?? '');
     if (!chatId) return null;
+    const threadId = (typeof val.threadId === 'string' && val.threadId.trim())
+      || (typeof context?.open_thread_id === 'string' && context.open_thread_id.trim())
+      || undefined;
     const kind = val.kind === 'approve' || val.kind === 'reject' || val.kind === 'deploy' ? val.kind : undefined;
     return {
       channelId: channel.id,
       platform: 'feishu',
       eventId: String(header.event_id ?? `${Date.now()}`),
       chatId,
-      threadKey: chatId,
+      threadKey: threadId ? `${chatId}:${threadId}` : chatId,
+      ...(threadId ? { threadId } : {}),
       messageId: context?.open_message_id,
       senderId: String(operator?.open_id ?? 'unknown'),
       chatType: 'dm',
@@ -176,6 +180,7 @@ function parseFeishuEventPayload(
 
   const message = event.message as {
     message_id?: string;
+    thread_id?: string;
     root_id?: string;
     parent_id?: string;
     chat_id?: string;
@@ -195,25 +200,45 @@ function parseFeishuEventPayload(
     || (botOpenId
       ? mentions.some((m) => m.id?.open_id === botOpenId)
       : mentions.length > 0);
-  const threadId = message.root_id || message.parent_id || undefined;
+  const threadId = message.thread_id || message.root_id || message.parent_id || undefined;
+  // Isolate regular-group root messages by message_id so distinct threads never overwrite
+  // one another; when a reply enters a Feishu thread (omt_*) with root_id pointing back to
+  // the original root message, preserve fallbackThreadKey so the router finds the root session.
+  const threadKey = chatType === 'group'
+    ? `${message.chat_id}:${threadId ?? message.message_id}`
+    : (threadId ? `${message.chat_id}:${threadId}` : message.chat_id);
+  const fallbackRootId = chatType === 'group' && message.thread_id
+    ? (message.root_id || message.parent_id)
+    : undefined;
+  const fallbackThreadKey = fallbackRootId && fallbackRootId !== message.thread_id
+    ? `${message.chat_id}:${fallbackRootId}`
+    : undefined;
   const senderId = sender?.sender_id?.open_id || sender?.sender_id?.user_id || sender?.sender_id?.union_id || 'unknown';
+  const isNonTextAttachment = message.message_type === 'image' || message.message_type === 'file';
+  const isZhChannel = channel.config.domain !== 'lark';
+  const syntheticPlaceholder = isZhChannel
+    ? CHANNEL_STATIC_COPY.feishuImageUnsupported
+    : CHANNEL_STATIC_COPY.feishuFileUnsupported;
+  const contextMeta: Record<string, unknown> = {
+    ...(isNonTextAttachment
+      ? { nonTextAttachment: true, ...(!text ? { syntheticAttachmentPlaceholder: true } : {}) }
+      : {}),
+    ...(fallbackThreadKey ? { fallbackThreadKey } : {}),
+  };
 
   return {
     channelId: channel.id,
     platform: 'feishu',
     eventId: header.event_id || message.message_id,
     chatId: message.chat_id,
-    threadKey: threadId ? `${message.chat_id}:${threadId}` : message.chat_id,
+    threadKey,
     threadId,
     messageId: message.message_id,
     senderId,
     chatType,
     isMentioned,
-    text: text || (message.message_type === 'image'
-      ? CHANNEL_STATIC_COPY.feishuImageUnsupported
-      : CHANNEL_STATIC_COPY.feishuFileUnsupported),
-    ...(message.message_type === 'image' || message.message_type === 'file'
-      ? { contextMeta: { nonTextAttachment: true } } : {}),
+    text: text || syntheticPlaceholder,
+    ...(Object.keys(contextMeta).length > 0 ? { contextMeta } : {}),
   };
 }
 
@@ -435,6 +460,7 @@ export const feishuAdapter: ChannelAdapter = {
     const token = await getFeishuTenantToken(channel, fetchImpl);
     const base = feishuBaseUrl(channel.config.domain);
     const useReply = Boolean(message.replyToMessageId);
+    const replyInThread = useReply && Boolean(message.threadId?.startsWith('omt_'));
     const endpoint = useReply
       ? `${base}/open-apis/im/v1/messages/${encodeURIComponent(message.replyToMessageId!)}/reply`
       : `${base}/open-apis/im/v1/messages?receive_id_type=chat_id`;
@@ -446,7 +472,7 @@ export const feishuAdapter: ChannelAdapter = {
     if (useCard) {
       const card = buildFeishuCardPayload(message, uploadedImages);
       const body = useReply
-        ? { msg_type: 'interactive', content: JSON.stringify(card) }
+        ? { msg_type: 'interactive', content: JSON.stringify(card), ...(replyInThread ? { reply_in_thread: true } : {}) }
         : { receive_id: message.chatId, msg_type: 'interactive', content: JSON.stringify(card) };
       const res = await fetchWithRetryAfter(fetchImpl, endpoint, {
         method: 'POST',
@@ -458,7 +484,7 @@ export const feishuAdapter: ChannelAdapter = {
         return {};
       })) as { code?: number; msg?: string; data?: { message_id?: string } };
       if (res.ok && data.code === 0) {
-        await sendFeishuFiles(endpoint, useReply, message.chatId, token, uploadedFiles, fetchImpl);
+        await sendFeishuFiles(endpoint, useReply, message.chatId, token, uploadedFiles, fetchImpl, replyInThread);
         return { messageId: data.data?.message_id };
       }
       if (res.status === 429) {
@@ -467,7 +493,11 @@ export const feishuAdapter: ChannelAdapter = {
 
       for (const img of uploadedImages) {
         const imgBody = useReply
-          ? { msg_type: 'image', content: JSON.stringify({ image_key: img.imageKey }) }
+          ? {
+              msg_type: 'image',
+              content: JSON.stringify({ image_key: img.imageKey }),
+              ...(replyInThread ? { reply_in_thread: true } : {}),
+            }
           : { receive_id: message.chatId, msg_type: 'image', content: JSON.stringify({ image_key: img.imageKey }) };
         await fetchImpl(endpoint, {
           method: 'POST',
@@ -477,7 +507,7 @@ export const feishuAdapter: ChannelAdapter = {
           /* fail-open: fallback standalone image post is best-effort */
         });
       }
-      await sendFeishuFiles(endpoint, useReply, message.chatId, token, uploadedFiles, fetchImpl);
+      await sendFeishuFiles(endpoint, useReply, message.chatId, token, uploadedFiles, fetchImpl, replyInThread);
 
       const fallbackLines: string[] = [];
       if (message.title) fallbackLines.push(message.title);
@@ -511,7 +541,7 @@ export const feishuAdapter: ChannelAdapter = {
       const textChunks = chunkChannelText(fallbackText, 4000);
       for (const chunk of textChunks) {
         const textBody = useReply
-          ? { msg_type: 'text', content: JSON.stringify({ text: chunk }) }
+          ? { msg_type: 'text', content: JSON.stringify({ text: chunk }), ...(replyInThread ? { reply_in_thread: true } : {}) }
           : { receive_id: message.chatId, msg_type: 'text', content: JSON.stringify({ text: chunk }) };
         const fbRes = await fetchWithRetryAfter(fetchImpl, endpoint, {
           method: 'POST',
@@ -530,12 +560,12 @@ export const feishuAdapter: ChannelAdapter = {
       return { messageId: lastMessageId };
     }
 
-    await sendFeishuFiles(endpoint, useReply, message.chatId, token, uploadedFiles, fetchImpl);
+    await sendFeishuFiles(endpoint, useReply, message.chatId, token, uploadedFiles, fetchImpl, replyInThread);
 
     const chunks = chunkChannelText(message.text, 4000);
     for (const chunk of chunks) {
       const body = useReply
-        ? { msg_type: 'text', content: JSON.stringify({ text: chunk }) }
+        ? { msg_type: 'text', content: JSON.stringify({ text: chunk }), ...(replyInThread ? { reply_in_thread: true } : {}) }
         : { receive_id: message.chatId, msg_type: 'text', content: JSON.stringify({ text: chunk }) };
       const res = await fetchWithRetryAfter(fetchImpl, endpoint, {
         method: 'POST',
@@ -578,10 +608,11 @@ export const feishuAdapter: ChannelAdapter = {
     }
     if (uploadedFiles.length > 0) {
       const useReply = Boolean(message.replyToMessageId);
+      const replyInThread = useReply && Boolean(message.threadId?.startsWith('omt_'));
       const endpoint = useReply
         ? `${base}/open-apis/im/v1/messages/${encodeURIComponent(message.replyToMessageId!)}/reply`
         : `${base}/open-apis/im/v1/messages?receive_id_type=chat_id`;
-      await sendFeishuFiles(endpoint, useReply, message.chatId, token, uploadedFiles, fetchImpl);
+      await sendFeishuFiles(endpoint, useReply, message.chatId, token, uploadedFiles, fetchImpl, replyInThread);
     }
   },
 

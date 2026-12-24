@@ -1,5 +1,5 @@
-import { LEGACY_API_PREFIX } from '../../shared/api-paths.ts';
-import type { ChannelSimulateResult } from '../../shared/channels.ts';
+import { CLOUD_API_PREFIX } from '../../shared/api-paths.ts';
+import type { ChannelSessionRecord, ChannelSimulateResult } from '../../shared/channels.ts';
 import { DEFAULT_PERSONAL_AGENT_NAME } from '../../shared/personal-agent.ts';
 import type { SafeDownloadOptions } from './attachment-downloader.ts';
 import {
@@ -186,6 +186,27 @@ export function buildHiddenInstructions(channel: DecryptedChannel): string {
   ].join(' ');
 }
 
+const INTERNAL_WORKSPACE_FILE_CONTENT_RE = /\/(?:motion-api|cloud-api|api)\/super-agent\/file-content(?:[?#]|$)/i;
+
+function isInternalWorkspaceFileContentUrl(url: string | undefined): boolean {
+  return Boolean(url && INTERNAL_WORKSPACE_FILE_CONTENT_RE.test(url));
+}
+
+function disambiguateRepeatedLinkLabels(links: readonly OutboundLinkItem[]): OutboundLinkItem[] {
+  const totals = new Map<string, number>();
+  for (const link of links) {
+    totals.set(link.label, (totals.get(link.label) ?? 0) + 1);
+  }
+  const seen = new Map<string, number>();
+  return links.map((link) => {
+    const total = totals.get(link.label) ?? 0;
+    if (total <= 1) return link;
+    const next = (seen.get(link.label) ?? 0) + 1;
+    seen.set(link.label, next);
+    return { ...link, label: `${link.label} ${next}` };
+  });
+}
+
 export function formatArtifactsLinks(
   result: ChannelSuperAgentTurnResult,
   publicOrigin: string,
@@ -220,29 +241,40 @@ export function formatArtifactsLinks(
         `${publicOrigin.replace(/\/+$/, '')}/editor/${encodeURIComponent(art.projectId)}${sessionQuery}`,
       );
     } else if (art.kind === 'motion-export') {
-      add(art.title ? `Download ${art.title}` : 'Download Video', absoluteUrl(art.downloadUrl ?? art.url, publicOrigin, previewOrigin));
+      const rawUrl = art.downloadUrl ?? art.url;
+      if (!isInternalWorkspaceFileContentUrl(rawUrl)) {
+        add('Download Video', absoluteUrl(rawUrl, publicOrigin, previewOrigin));
+      }
     } else if (art.kind === 'asset-image' || art.kind === 'asset-video' || art.kind === 'asset-audio') {
       const assetPath = art.assetId && art.versionId
-        ? `${LEGACY_API_PREFIX}/assets/${encodeURIComponent(art.assetId)}/versions/${encodeURIComponent(art.versionId)}/file?download=1`
+        ? `${CLOUD_API_PREFIX}/assets/${encodeURIComponent(art.assetId)}/versions/${encodeURIComponent(art.versionId)}/file?download=1`
         : undefined;
+      const candidateRaw = assetPath
+        ?? (!isInternalWorkspaceFileContentUrl(art.downloadUrl) ? art.downloadUrl : undefined)
+        ?? (!isInternalWorkspaceFileContentUrl(art.previewUrl) ? art.previewUrl : undefined)
+        ?? (!isInternalWorkspaceFileContentUrl(art.url) ? art.url : undefined);
       const fallbackLabel = art.kind === 'asset-video' ? 'Download Video' : art.kind === 'asset-audio' ? 'Download Audio' : 'Download Image';
       add(
-        art.title ? `Download ${art.title}` : fallbackLabel,
-        absoluteUrl(art.downloadUrl ?? art.previewUrl ?? art.url ?? assetPath, publicOrigin, previewOrigin),
+        fallbackLabel,
+        absoluteUrl(candidateRaw, publicOrigin, previewOrigin),
       );
     } else if (art.downloadUrl || art.url) {
-      add(
-        art.title ? `Open ${art.title}` : 'Open Deliverable',
-        absoluteUrl(art.downloadUrl ?? art.url, publicOrigin, previewOrigin),
-      );
+      const rawUrl = art.downloadUrl ?? art.url;
+      if (!isInternalWorkspaceFileContentUrl(rawUrl)) {
+        add(
+          art.title ? `Open ${art.title}` : 'Open Deliverable',
+          absoluteUrl(rawUrl, publicOrigin, previewOrigin),
+        );
+      }
     }
   }
 
-  add(
-    copy.linkViewOpenDesignTasks,
-    `${publicOrigin.replace(/\/+$/, '')}/agent/${encodeURIComponent(result.chatId)}`,
-  );
-  return buildOpenDesignCtaLinks(publicOrigin, isZh, links, {
+  const numberedLinks = disambiguateRepeatedLinkLabels(links);
+  numberedLinks.push({
+    label: humanizeChannelLinkLabel(copy.linkViewOpenDesignTasks, `${publicOrigin.replace(/\/+$/, '')}/agent/${encodeURIComponent(result.chatId)}`, isZh),
+    url: `${publicOrigin.replace(/\/+$/, '')}/agent/${encodeURIComponent(result.chatId)}`,
+  });
+  return buildOpenDesignCtaLinks(publicOrigin, isZh, numberedLinks, {
     includeCloud: result.artifacts.length === 0,
     maxButtons: result.artifacts.length === 0 ? 3 : 4,
   });
@@ -438,7 +470,7 @@ export async function formatDirectTurnResult(
     links,
     brandPortals: buildOpenDesignStudioPortals(publicOrigin, isZh),
     ...(media.length > 0 ? { media } : {}),
-    ...(hasDeployableProject ? { actions: [{ id: result.chatId, label: copy.btnPublishLive, kind: 'deploy' }] } : {}),
+    ...(hasDeployableProject ? { actions: [{ id: result.chatId, sessionId: result.chatId, label: copy.btnPublishLive, kind: 'deploy' }] } : {}),
     contextMeta: baseMeta,
   };
 }
@@ -486,16 +518,46 @@ export async function buildPersonalAgentOutboundMessage(params: {
   const isZh = isChinesePrompt(event.text) || isChinesePrompt(resolvedText);
   const copy = channelMessages(isZh);
   const taskContext = paRes.workerResult?.state === 'waiting' || paRes.workerResult?.state === 'failed';
-  const baseLinks: OutboundLinkItem[] = paRes.links
-    .map((l) => {
-      const url = absoluteUrl(l.url, publicOrigin, previewOrigin) ?? l.url;
-      return {
-        label: humanizeChannelLinkLabel(l.label, url, isZh, { taskContext }),
-        url,
-      };
-    })
-    .filter((l) => /^https?:\/\//i.test(l.url))
-    .slice(0, 4);
+  const mergedArtifacts: ChannelArtifactSummary[] = [
+    ...(paRes.workerResult?.artifacts ?? []),
+    ...(paRes.artifacts ?? []),
+  ];
+  const artifactKindByUrl = new Map<string, string>();
+  for (const art of mergedArtifacts) {
+    for (const candidate of [art.downloadUrl, art.previewUrl, art.url]) {
+      const abs = absoluteUrl(candidate, publicOrigin, previewOrigin);
+      if (abs) artifactKindByUrl.set(abs, art.kind);
+    }
+    if (art.assetId && art.versionId) {
+      const libAbs = absoluteUrl(
+        `${CLOUD_API_PREFIX}/assets/${encodeURIComponent(art.assetId)}/versions/${encodeURIComponent(art.versionId)}/file?download=1`,
+        publicOrigin,
+        previewOrigin,
+      );
+      if (libAbs) artifactKindByUrl.set(libAbs, art.kind);
+    }
+  }
+  const seenBaseUrls = new Set<string>();
+  const rawBaseLinks: OutboundLinkItem[] = [];
+  for (const l of paRes.links) {
+    const url = absoluteUrl(l.url, publicOrigin, previewOrigin) ?? l.url;
+    if (!/^https?:\/\//i.test(url) || isInternalWorkspaceFileContentUrl(url) || seenBaseUrls.has(url)) continue;
+    seenBaseUrls.add(url);
+    const artKind = artifactKindByUrl.get(url);
+    const modalityLabel = artKind === 'asset-image'
+      ? 'Download Image'
+      : artKind === 'asset-video' || artKind === 'motion-export'
+        ? 'Download Video'
+        : artKind === 'asset-audio'
+          ? 'Download Audio'
+          : l.label;
+    rawBaseLinks.push({
+      label: humanizeChannelLinkLabel(modalityLabel, url, isZh, { taskContext }),
+      url,
+    });
+    if (rawBaseLinks.length >= 4) break;
+  }
+  const baseLinks = disambiguateRepeatedLinkLabels(rawBaseLinks);
   const actions = paRes.actions
     .filter((a): a is typeof a & { kind: 'approve' | 'reject' | 'deploy' } =>
       a.kind === 'approve' || a.kind === 'reject' || a.kind === 'deploy')
@@ -506,10 +568,6 @@ export async function buildPersonalAgentOutboundMessage(params: {
       kind: a.kind,
     }))
     .slice(0, 3);
-  const mergedArtifacts: ChannelArtifactSummary[] = [
-    ...(paRes.workerResult?.artifacts ?? []),
-    ...(paRes.artifacts ?? []),
-  ];
   const targetChatId = paRes.workerResult?.chatId ?? paRes.activeWorkerChatId ?? '';
   const media = !dryRun && mergedArtifacts.length > 0 && targetChatId
     ? await resolveMediaForReply(deps, owner, targetChatId, mergedArtifacts)
@@ -580,4 +638,110 @@ export async function buildPersonalAgentOutboundMessage(params: {
     ...(actions.length > 0 ? { actions } : {}),
     contextMeta: event.contextMeta,
   };
+}
+
+const GROUP_LATEST_SESSION_SUFFIX = ':__latest__';
+
+export function getGroupLatestAliasKey(chatId: string): string {
+  return `${chatId}${GROUP_LATEST_SESSION_SUFFIX}`;
+}
+
+export function resolveFallbackThreadKey(event: InboundChannelEvent): string | undefined {
+  const raw = typeof event.contextMeta?.fallbackThreadKey === 'string'
+    ? event.contextMeta.fallbackThreadKey.trim()
+    : '';
+  return raw && raw.startsWith(`${event.chatId}:`) ? raw : undefined;
+}
+
+export async function resolveExistingChannelSession(
+  store: ChannelStorePort,
+  channelId: string,
+  event: InboundChannelEvent,
+  cmd: string | undefined,
+): Promise<{
+  session: ChannelSessionRecord | null;
+  fallbackThreadKey?: string;
+  resolvedViaChatAlias: boolean;
+}> {
+  const fallbackThreadKey = resolveFallbackThreadKey(event);
+  const direct = await store.getSession(channelId, event.threadKey);
+  if (direct) return { session: direct, fallbackThreadKey, resolvedViaChatAlias: false };
+
+  if (fallbackThreadKey && fallbackThreadKey !== event.threadKey) {
+    const fromFallback = await store.getSession(channelId, fallbackThreadKey);
+    if (fromFallback) return { session: fromFallback, fallbackThreadKey, resolvedViaChatAlias: false };
+  }
+
+  // Regular-group top-level commands (no thread_id/root_id) are keyed per message_id for root
+  // isolation, so let explicit slash commands resolve the chat's latest active session pointer.
+  if (cmd && event.chatType === 'group' && !fallbackThreadKey && event.threadKey !== event.chatId) {
+    const alias = await store.getSession(channelId, getGroupLatestAliasKey(event.chatId));
+    if (alias) return { session: alias, fallbackThreadKey, resolvedViaChatAlias: true };
+  }
+
+  return { session: null, fallbackThreadKey, resolvedViaChatAlias: false };
+}
+
+export async function upsertSessionWithGroupAlias(
+  store: ChannelStorePort,
+  input: Parameters<ChannelStorePort['upsertSession']>[0],
+  event: InboundChannelEvent,
+  fallbackThreadKey?: string,
+): Promise<void> {
+  await store.upsertSession(input);
+  if (event.chatType !== 'group' || event.threadKey === event.chatId) return;
+  const aliasMeta: Record<string, unknown> = {
+    ...input.contextMeta,
+    latestThreadKey: event.threadKey,
+    ...(fallbackThreadKey && fallbackThreadKey !== event.threadKey
+      ? { latestFallbackThreadKey: fallbackThreadKey }
+      : {}),
+  };
+  await store.upsertSession({
+    ...input,
+    externalThreadKey: getGroupLatestAliasKey(event.chatId),
+    contextMeta: aliasMeta,
+  });
+}
+
+export async function resetChannelSessionKeys(
+  store: ChannelStorePort,
+  channelId: string,
+  event: InboundChannelEvent,
+  fallbackThreadKey: string | undefined,
+  existingSession: ChannelSessionRecord | null,
+  resolvedViaChatAlias: boolean,
+): Promise<void> {
+  const keys = new Set<string>([event.threadKey]);
+  const addScopedKey = (candidate: unknown) => {
+    if (typeof candidate === 'string' && candidate.startsWith(`${event.chatId}:`)) {
+      keys.add(candidate);
+    }
+  };
+  if (fallbackThreadKey) keys.add(fallbackThreadKey);
+
+  if (event.chatType === 'group' && event.threadKey !== event.chatId) {
+    const aliasKey = getGroupLatestAliasKey(event.chatId);
+    if (resolvedViaChatAlias) {
+      keys.add(aliasKey);
+      addScopedKey(existingSession?.contextMeta?.latestThreadKey);
+      addScopedKey(existingSession?.contextMeta?.latestFallbackThreadKey);
+    } else {
+      const aliasSession = await store.getSession(channelId, aliasKey);
+      const aliasThread = aliasSession?.contextMeta?.latestThreadKey;
+      const aliasFallback = aliasSession?.contextMeta?.latestFallbackThreadKey;
+      const matchesResetTarget = Boolean(
+        aliasSession && (
+          aliasThread === event.threadKey
+          || (fallbackThreadKey && (aliasThread === fallbackThreadKey || aliasFallback === fallbackThreadKey))
+          || (existingSession && aliasSession.superAgentChatId === existingSession.superAgentChatId)
+        ),
+      );
+      if (matchesResetTarget) keys.add(aliasKey);
+    }
+  }
+
+  for (const key of keys) {
+    await store.deleteSession(channelId, key);
+  }
 }

@@ -70,7 +70,7 @@ export function sessionStateLabel(
   return t('Session idle');
 }
 
-export type MainView = 'chat' | 'briefs' | 'schedules' | 'about';
+export type MainView = 'chat' | 'schedules' | 'about';
 
 export type AttachedTarget = {
   kind: 'session' | 'channel' | 'schedule' | 'memory' | 'studio';

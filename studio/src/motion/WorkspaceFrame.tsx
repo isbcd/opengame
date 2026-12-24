@@ -70,6 +70,7 @@ import { MonetizationGateModal } from './monetization/MonetizationGateModal';
 import { dismissBannerToday, shouldShowBlackFridayBanner, useExploreCampaign, useMinuteCondition } from './campaignAttribution';
 import { reportSignInClick, type McpEntry } from './pageTracking';
 import { WorkspaceProjectsButton } from './WorkspaceProjectsButton';
+import { resolveCollapsedPageTitle, resolveWorkspaceActivePage } from './workspaceFrameTitles';
 import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref, isUnsettledModelHubHref, readWorkspacePage, shouldDeferSuperAgentHandoffAnnounce, unresolvedCreateSceneId, workspacePageHref, type SettingsSection, type SuperAgentRouteMode, type WorkspacePage, type WorkspacePagePatch } from './workspacePageRouting';
 import { peekCachedGateway } from './gatewayClient';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
@@ -1202,11 +1203,18 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const desktopShell = !hostChrome && !narrow;
   const isMediaToolPage = !navSettings && !navPage.designScene && !navPage.specialty && !navPage.cinemaLanding
     && (Boolean(navPage.soundTab) || Boolean(navPage.studio?.scene.modality));
-  const isExploreBrowseTemplateLibrary = navTemplatesPage && !(
-    navPage.motion || navPage.superAgent || navPage.specialty || navPage.designScene
-    || navPage.cinemaLanding || navPage.scenario || navPage.scenarioHub || navPage.workflowApps
-    || navPage.assets || navSettings
-  );
+  const isExploreBrowseTemplateLibrary = navTemplatesPage
+    && !navPage.odi
+    && !navPage.motion
+    && !navPage.superAgent
+    && !navPage.specialty
+    && !navPage.designScene
+    && !navPage.cinemaLanding
+    && !navPage.scenario
+    && !navPage.scenarioHub
+    && !navPage.workflowApps
+    && !navPage.assets
+    && !navSettings;
   const isBrowseFullWidth = !navPage.workspaceRail && (isExploreBrowseTemplateLibrary
     || (!navTemplatesPage
       && ((navPage.explore && !navSettings)
@@ -1544,7 +1552,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     </div>
     </Dialog.Root>
     <OverlayLayer {...overlaySharedProps} placement="portal" />
-    {!editorRoute && !hostChrome && !helpInSidebar && <HelpMenu />}
+    {!editorRoute && !hostChrome && !helpInSidebar && !(Boolean(navPage.odi) && !navSettings && !navTemplatesPage) && <HelpMenu />}
     {cloudWeb && <EntitlementModalHost />}
     <MonetizationGateModal />
     {magi2Activated && (

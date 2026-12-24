@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import type { ChannelPlatform, FeishuRegistrationDomain } from '../../../../shared/channels';
@@ -11,6 +11,7 @@ import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { gatewayRequest } from '../gatewayClient';
 import { subscribePrivateAccountChanged } from '../swrCache';
+import { resolveConsoleLink } from './channelSettingsConfig';
 
 export type ChannelSetupGuideProps = {
   platform: ChannelPlatform;
@@ -20,6 +21,64 @@ export type ChannelSetupGuideProps = {
   fallbackSteps: readonly string[];
   onCopyText: (text: string, feedback: string) => Promise<void>;
 };
+
+const CONSOLE_URL_TOKEN = '{{consoleUrl}}';
+
+function escapeRegExpLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function adaptGuideCopyForDomain(
+  text: string,
+  platform: ChannelPlatform,
+  feishuDomain?: FeishuRegistrationDomain,
+): string {
+  const consoleUrl = resolveConsoleLink(platform, feishuDomain).url;
+  let adapted = text.split(CONSOLE_URL_TOKEN).join(consoleUrl);
+  if (platform === 'feishu' && feishuDomain === 'lark') {
+    const feishuConsoleUrl = resolveConsoleLink('feishu', 'feishu').url;
+    adapted = adapted.split(feishuConsoleUrl).join(consoleUrl);
+  }
+  return adapted;
+}
+
+function buildConsoleUrlPattern(
+  platform: ChannelPlatform,
+  feishuDomain?: FeishuRegistrationDomain,
+): RegExp {
+  const urls = new Set<string>([resolveConsoleLink(platform, feishuDomain).url]);
+  if (platform === 'feishu') {
+    urls.add(resolveConsoleLink('feishu', 'feishu').url);
+    urls.add(resolveConsoleLink('feishu', 'lark').url);
+  }
+  const alternation = Array.from(urls).map(escapeRegExpLiteral).join('|');
+  return new RegExp(`(${alternation}(?![\\w]))`, 'g');
+}
+
+function renderGuideTextWithLinks(
+  raw: string,
+  platform: ChannelPlatform,
+  feishuDomain?: FeishuRegistrationDomain,
+): ReactNode {
+  const adapted = adaptGuideCopyForDomain(raw, platform, feishuDomain);
+  const parts = adapted.split(buildConsoleUrlPattern(platform, feishuDomain));
+  if (parts.length === 1) return adapted;
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <a
+        key={`${part}-${idx}`}
+        href={part}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="om-channel-external-link"
+      >
+        {part}
+      </a>
+    ) : (
+      <Fragment key={idx}>{part}</Fragment>
+    ),
+  );
+}
 
 function adaptCommandForDomain(
   command: string,
@@ -142,8 +201,8 @@ export function ChannelSetupGuide({
         setLightbox(null);
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [lightbox]);
 
   if (!guide || !activeMode) {
@@ -189,12 +248,14 @@ export function ChannelSetupGuide({
 
       {expanded && (
         <div className="om-channel-guide-body">
-          <p className="om-channel-guide-summary">{guide.summary}</p>
+          <p className="om-channel-guide-summary">
+            {renderGuideTextWithLinks(guide.summary, platform, feishuDomain)}
+          </p>
 
           {guide.pitfallCallout && (
             <div className="om-channel-guide-callout" role="note">
               <RemixIcon name="alert-line" size={15} className="om-channel-guide-callout-icon" />
-              <p>{guide.pitfallCallout}</p>
+              <p>{renderGuideTextWithLinks(guide.pitfallCallout, platform, feishuDomain)}</p>
             </div>
           )}
 
@@ -223,7 +284,11 @@ export function ChannelSetupGuide({
           )}
 
           <div className="om-channel-guide-panel" role="tabpanel">
-            {activeMode.intro && <p className="om-channel-guide-intro">{activeMode.intro}</p>}
+            {activeMode.intro && (
+              <p className="om-channel-guide-intro">
+                {renderGuideTextWithLinks(activeMode.intro, platform, feishuDomain)}
+              </p>
+            )}
 
             <ol className="om-channel-guide-step-list">
               {activeMode.steps.map((step) => (
@@ -234,12 +299,14 @@ export function ChannelSetupGuide({
                     </span>
                     <div className="om-channel-guide-step-copy">
                       <strong>{step.title}</strong>
-                      <p>{step.description}</p>
+                      <p>{renderGuideTextWithLinks(step.description, platform, feishuDomain)}</p>
                     </div>
                   </div>
 
                   {step.note && (
-                    <p className="om-channel-guide-step-note">{step.note}</p>
+                    <p className="om-channel-guide-step-note">
+                      {renderGuideTextWithLinks(step.note, platform, feishuDomain)}
+                    </p>
                   )}
 
                   {step.checklist && step.checklist.length > 0 && (
@@ -247,7 +314,7 @@ export function ChannelSetupGuide({
                       {step.checklist.map((item) => (
                         <li key={item}>
                           <RemixIcon name="check-line" size={13} className="om-channel-guide-check-icon" />
-                          <span>{item}</span>
+                          <span>{renderGuideTextWithLinks(item, platform, feishuDomain)}</span>
                         </li>
                       ))}
                     </ul>

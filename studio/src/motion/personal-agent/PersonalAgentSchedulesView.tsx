@@ -131,8 +131,8 @@ export function PersonalAgentSchedulesView({
       <div className="om-pa-view-column">
         <div className="om-pa-view-head">
           <div className="om-pa-view-head-copy">
-            <h2 className="om-pa-view-title">{t('Follow up')}</h2>
-            <p className="om-pa-view-sub">{t('Tell me what matters and I will keep track')}</p>
+            <h2 className="om-title om-pa-view-title">{t('Follow up')}</h2>
+            <p className="om-muted om-pa-view-sub">{t('Tell me what matters and I will keep track')}</p>
           </div>
           <Tooltip label={t('New follow-up')} description={t('Create a recurring check-in, digest, or creative task')} side="bottom">
             <Button
@@ -157,7 +157,7 @@ export function PersonalAgentSchedulesView({
         {createOpen && (
           <form className="om-pa-sched-sheet" onSubmit={(e) => void handleSubmit(e)}>
             <div className="om-pa-sched-sheet-head">
-              <span className="om-pa-sched-sheet-title">{t('Create a scheduled task')}</span>
+              <span className="om-subtitle om-pa-sched-sheet-title">{t('Create a scheduled task')}</span>
               <IconButton
                 icon={<RemixIcon name="close-line" size={14} />}
                 aria-label={t('Close')}
@@ -273,7 +273,6 @@ export function PersonalAgentSchedulesView({
           </div>
         ) : visibleSchedules.length === 0 ? (
           <div className="om-pa-view-empty">
-            <RemixIcon name="time-line" size={20} />
             <p>{t('No follow-ups here yet')}</p>
             <Button variant="plain" type="button" className="om-pa-action-btn" onClick={() => setFilterTab('suggested')}>
               {t('Suggested')}

@@ -57,8 +57,13 @@ function requireWrite(c: Context<AuthEnv>) {
   return {
     workspaceId: auth.workspaceId,
     ownerId: auth.userId,
+    authUserId: auth.authUserId,
     appUserId: auth.appUserId,
     externalWorkspaceId: auth.externalWorkspaceId,
+    amrWorkspaceMemberId: auth.amrWorkspaceMemberId,
+    amrWorkspaceRole: auth.amrWorkspaceRole,
+    amrWorkspaceLifecycleState: auth.amrWorkspaceLifecycleState,
+    effectiveWriteAccess: auth.effectiveWriteAccess,
   };
 }
 

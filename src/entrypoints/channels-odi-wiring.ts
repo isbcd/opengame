@@ -3,7 +3,7 @@ import type { Redis } from 'ioredis';
 import type { AmrIdentityClient } from '../auth/amr-identity.ts';
 import type { AmrPilotSession } from '../auth/amr-pilot-auth.ts';
 import type { AuthEnv } from '../auth/middleware.ts';
-import type { AuthStore } from '../auth/store.ts';
+import type { AuthKeyValueCache, AuthStore } from '../auth/store.ts';
 import {
   createCloudChannelAdapters,
   type CloudChannelBridgePort,
@@ -48,8 +48,37 @@ import { createPersonalAgentRoutes } from '../personal-agent/routes.ts';
 import { createPersonalAgentRuntime, type PersonalAgentRuntime } from '../personal-agent/runtime.ts';
 import type { PersonalAgentBrainPort, PersonalAgentStorePort } from '../personal-agent/types.ts';
 import type { AssetLibraryService } from '../services/asset-library-service.ts';
+import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
+import { amrPilotSession } from '../auth/cloud-pilot-session.ts';
+import { PAT_PILOT_SESSION_PREFIX } from '../auth/session.ts';
+import { parseChannelPilotSessionKey } from '../channels/cloud-runtime-helpers.ts';
 
 export type { CloudChannelBridgePort };
+
+export function resolveCloudBridgePilotSession(
+  sessionKey: string,
+  owner: CloudDataOwner | undefined,
+  deps: {
+    authCache: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>;
+    authStore: AuthStore;
+    amrPilotPatSession: (tokenId: string) => AmrPilotSession;
+    authMode: AuthContext['authMode'];
+    amrIdentity?: Pick<AmrIdentityClient, 'lookupIdentity'>;
+  },
+): AmrPilotSession {
+  if (sessionKey.startsWith(PAT_PILOT_SESSION_PREFIX)) {
+    return deps.amrPilotPatSession(sessionKey.slice(PAT_PILOT_SESSION_PREFIX.length));
+  }
+  const channelOwner = parseChannelPilotSessionKey(sessionKey);
+  if (channelOwner) {
+    return createOwnerPilotSession(channelOwner, createOwnerAmrIdentityResolver({
+      authStore: deps.authStore,
+      authMode: deps.authMode,
+      amrIdentity: deps.amrIdentity,
+    }));
+  }
+  return amrPilotSession(sessionKey, deps.authCache, deps.authStore, owner ? { workspaceId: owner.workspaceId } : undefined);
+}
 
 export interface ChannelsOdiApiDeps {
   /** Optional Redis client used by the cloud Channels coordinator and durable turn-job port. */
@@ -85,6 +114,9 @@ export type CreateChannelsAndOdiWiringInput = {
   config: ChannelCipherConfig & {
     AUTH_MODE: AuthContext['authMode'];
     AMR_API_INTERNAL_URL?: string;
+    OPENDESIGN_API_URL?: string;
+    OPENDESIGN_INTERNAL_API_TOKEN?: string;
+    OPENDESIGN_S2S_API_KEY?: string;
     OPENDESIGN_LINK_URL?: string;
     PILOT_URLS?: string;
     PREVIEW_PUBLIC_ORIGIN?: string | null;
@@ -179,11 +211,18 @@ export function createChannelsAndOdiWiring(input: CreateChannelsAndOdiWiringInpu
   });
 
   const personalAgentStore = deps.personalAgentStore ?? createPgPersonalAgentStore(db);
+  // AMR billing preflight (`/api/internal/billing/summary/:appUserId`) and OpenDesign Link
+  // require AMR's internal token (`OPENDESIGN_INTERNAL_API_TOKEN` / `OPENDESIGN_S2S_API_KEY`),
+  // not OpenGame's `OPENGAME_INTERNAL_API_TOKEN` (matching `amrIdentityFromConfig` and `worker-channels`).
+  const amrInternalToken = config.OPENDESIGN_INTERNAL_API_TOKEN?.trim()
+    || config.OPENDESIGN_S2S_API_KEY?.trim()
+    || input.internalServiceToken?.trim()
+    || undefined;
   const personalAgentBrain: PersonalAgentBrainPort | undefined = deps.personalAgentBrain ?? createCloudAmrBrainPort({
-    amrApiInternalUrl: config.AMR_API_INTERNAL_URL,
+    amrApiInternalUrl: config.AMR_API_INTERNAL_URL ?? config.OPENDESIGN_API_URL,
     linkUrl: config.OPENDESIGN_LINK_URL,
     pilotUrls: config.PILOT_URLS,
-    internalToken: input.internalServiceToken,
+    internalToken: amrInternalToken,
     resolveOwnerIdentity: ownerIdentityResolver,
     fetchImpl: channelFetch,
     onPreflightBlocked: (ev) => {

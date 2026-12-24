@@ -23,7 +23,10 @@ import {
   ownerOf,
   parseSlashCommand,
   parseUnpairedDmClaimCommand,
+  resetChannelSessionKeys,
+  resolveExistingChannelSession,
   sanitizeSessionContextMeta,
+  upsertSessionWithGroupAlias,
 } from './router-helpers.ts';
 import {
   PERSONAL_AGENT_SESSION_ID,
@@ -34,9 +37,7 @@ import {
   type InboundChannelEvent,
   type OutboundChannelMessage,
 } from './types.ts';
-
 export type { ChannelActorAction, ChannelRouterDeps };
-
 type ActiveTurnRecord = {
   controller: AbortController;
   workspaceId: string;
@@ -54,13 +55,14 @@ function resolveRequiredActorAction(
     : undefined,
   shouldRoutePersonalAgent: boolean,
 ): ChannelActorAction {
-  if (shouldRoutePersonalAgent) return 'write';
   if (actionKind === 'deploy') return 'deploy_write';
+  if (cmd === 'publish') return 'deploy_write';
+  if (cmd === 'deploy') {
+    return /^status(?:\s|$)/i.test(cmdArgs.trim()) ? 'deploy_read' : 'deploy_write';
+  }
+  if (shouldRoutePersonalAgent) return 'write';
   if (actionKind === 'approve' || actionKind === 'reject') return 'write';
   if (cmd === 'invite') return 'invite';
-  if (cmd === 'deploy') {
-    return cmdArgs.trim().toLowerCase().startsWith('status') ? 'deploy_read' : 'deploy_write';
-  }
   if (cmd === 'help' || cmd === 'status') return 'read';
   return 'write';
 }
@@ -341,7 +343,8 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     if (policyBlock) return policyBlock;
 
     if (event.contextMeta?.nonTextAttachment === true) {
-      const isZhAttachment = event.text.trim()
+      const hasUserText = event.contextMeta?.syntheticAttachmentPlaceholder !== true && Boolean(event.text.trim());
+      const isZhAttachment = hasUserText
         ? isChinesePrompt(event.text)
         : (channel.platform === 'feishu' && channel.config.domain !== 'lark');
       const outbound = buildChannelErrorOutbound({
@@ -373,7 +376,8 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     const actionKind = event.interactionAction?.kind;
     const cmd = actionKind ?? parsed?.command;
     const cmdArgs = event.interactionAction?.targetId ?? parsed?.args ?? '';
-    const existingSession = await store.getSession(channel.id, event.threadKey);
+    const { session: existingSession, fallbackThreadKey, resolvedViaChatAlias } =
+      await resolveExistingChannelSession(store, channel.id, event, cmd);
 
     const isCollaborator = (channel.config.collaboratorSenders ?? []).includes(event.senderId);
     const shouldRoutePersonalAgent = Boolean(deps.personalAgent)
@@ -519,17 +523,24 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
 
       try {
         const uploadedAttachments = await uploadInboundAttachments(owner, event);
-        const inboundCtx = {
-          platform: channel.platform,
-          chatId: event.chatId,
-          threadKey: event.threadKey,
-          threadId: event.threadId,
-          messageId: event.messageId,
-          senderId: event.senderId,
-          senderName: event.senderName,
-          chatType: event.chatType,
-          contextMeta: event.contextMeta,
-          durableCallbackHandled: false,
+        const inboundCtx: {
+          platform: typeof channel.platform;
+          chatId: string;
+          threadKey: string;
+          threadId?: string;
+          messageId?: string;
+          senderId: string;
+          senderName?: string;
+          chatType: 'dm' | 'group';
+          contextMeta?: Record<string, unknown>;
+          durableCallbackHandled: boolean;
+          awaitInitialAck: () => ReturnType<typeof interaction.awaitInitialAck>;
+          isSubmittedJobStillRunning?: () => Promise<boolean>;
+        } = {
+          platform: channel.platform, chatId: event.chatId, threadKey: event.threadKey, threadId: event.threadId,
+          messageId: event.messageId, senderId: event.senderId, senderName: event.senderName,
+          chatType: event.chatType, contextMeta: event.contextMeta, durableCallbackHandled: false,
+          awaitInitialAck: () => interaction.awaitInitialAck(1500),
         };
         const paRes = await runWithChannelInboundContext(inboundCtx, () =>
           deps.personalAgent!.handleChannelTurn(owner, {
@@ -579,7 +590,9 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         if (paRes.dispatchedBackground) {
           await interaction.handOffBackground(
             outbound,
-            inboundCtx.durableCallbackHandled ? { releaseTimers: true } : undefined,
+            inboundCtx.durableCallbackHandled
+              ? { releaseTimers: true, checkStillRunning: inboundCtx.isSubmittedJobStillRunning }
+              : undefined,
           );
         } else {
           await interaction.finish(outbound, { tone: 'done' });
@@ -625,7 +638,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     let promptText = event.text.trim();
     if (cmd === 'new') {
       if (!dryRun) {
-        await store.deleteSession(channel.id, event.threadKey);
+        await resetChannelSessionKeys(store, channel.id, event, fallbackThreadKey, existingSession, resolvedViaChatAlias);
       }
       activeChatId = undefined;
       promptText = cmdArgs.trim();
@@ -704,33 +717,31 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     const uploadedAttachments = await uploadInboundAttachments(owner, event, activeChatId);
 
     try {
-      const result = await runner.runTurn(owner, {
-        channelId: channel.id,
-        chatId: activeChatId,
-        title: `[${channel.name}] ${promptText.slice(0, 48)}`,
-        text: promptText,
-        hiddenInstructions: buildHiddenInstructions(channel),
-        requestId: `ch-${channel.id.slice(0, 8)}-${event.eventId ? event.eventId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) : randomUUID().slice(0, 16)}`,
-        model: channel.config.defaultModel,
-        paidGenerationPolicy: channel.config.paidGenerationPolicy,
-        ...(uploadedAttachments.length > 0 ? { attachments: uploadedAttachments } : {}),
-        inboundContext: {
-          platform: channel.platform,
-          chatId: event.chatId,
-          threadKey: event.threadKey,
-          threadId: event.threadId,
-          messageId: event.messageId,
-          senderId: event.senderId,
-          senderName: event.senderName,
-          chatType: event.chatType,
-          contextMeta: event.contextMeta,
-        },
-        onProgress: (label: string) => directInteraction.reportProgress(label),
-        signal: directAbort.signal,
-      });
+      const directInboundCtx = {
+        platform: channel.platform, chatId: event.chatId, threadKey: event.threadKey, threadId: event.threadId,
+        messageId: event.messageId, senderId: event.senderId, senderName: event.senderName,
+        chatType: event.chatType, contextMeta: event.contextMeta,
+      };
+      const result = await runWithChannelInboundContext(
+        { ...directInboundCtx, awaitInitialAck: () => directInteraction.awaitInitialAck(1500) },
+        () => runner.runTurn(owner, {
+          channelId: channel.id,
+          chatId: activeChatId,
+          title: `[${channel.name}] ${promptText.slice(0, 48)}`,
+          text: promptText,
+          hiddenInstructions: buildHiddenInstructions(channel),
+          requestId: `ch-${channel.id.slice(0, 8)}-${event.eventId ? event.eventId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) : randomUUID().slice(0, 16)}`,
+          model: channel.config.defaultModel,
+          paidGenerationPolicy: channel.config.paidGenerationPolicy,
+          ...(uploadedAttachments.length > 0 ? { attachments: uploadedAttachments } : {}),
+          inboundContext: directInboundCtx,
+          onProgress: (label: string) => directInteraction.reportProgress(label),
+          signal: directAbort.signal,
+        }),
+      );
       directTrackedChatId = result.chatId;
 
-      await store.upsertSession({
+      await upsertSessionWithGroupAlias(store, {
         channelId: channel.id,
         externalThreadKey: event.threadKey,
         externalChatId: event.chatId,
@@ -738,7 +749,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         externalSenderName: event.senderName ?? null,
         superAgentChatId: result.chatId,
         contextMeta: sanitizeSessionContextMeta(event.contextMeta),
-      });
+      }, event, fallbackThreadKey);
 
       const isAsyncTurnHandoff = result.state === 'running'
         && !result.assistantText.trim()
@@ -747,44 +758,23 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       if (isAsyncTurnHandoff) {
         await directInteraction.handOffBackground(
           {
-            chatId: event.chatId,
-            threadId: event.threadId,
-            replyToMessageId: event.messageId,
+            chatId: event.chatId, threadId: event.threadId, replyToMessageId: event.messageId,
             title: formatChannelTemplate(promptCopy.progressTitle, { assistantName: DEFAULT_PERSONAL_AGENT_NAME }),
-            statusLabel: promptCopy.statusWorking,
-            cardTone: 'working',
-            text: promptCopy.progressReading,
+            statusLabel: promptCopy.statusWorking, cardTone: 'working', text: promptCopy.progressReading,
             contextMeta: event.contextMeta,
           },
-          { releaseTimers: true },
+          { releaseTimers: true, skipPatch: true },
         );
-        return {
-          handled: true,
-          superAgentChatId: result.chatId,
-          replies: [],
-        };
+        return { handled: true, superAgentChatId: result.chatId, replies: [] };
       }
 
       const outbound = await formatDirectTurnResult(deps, owner, event, result, dryRun);
-      const tone = result.state === 'failed'
-        ? 'error'
-        : result.state === 'waiting'
-          ? 'approval'
-          : 'done';
+      const tone = result.state === 'failed' ? 'error' : result.state === 'waiting' ? 'approval' : 'done';
       await directInteraction.finish(outbound, { tone });
-      return {
-        handled: true,
-        superAgentChatId: result.chatId,
-        replies: [toSimulateReply(outbound)],
-      };
+      return { handled: true, superAgentChatId: result.chatId, replies: [toSimulateReply(outbound)] };
     } catch (error) {
       return handleTurnError({
-        channel,
-        event,
-        isZh: isZhPrompt,
-        error,
-        interaction: directInteraction,
-        logLabel: 'Direct channel turn failed',
+        channel, event, isZh: isZhPrompt, error, interaction: directInteraction, logLabel: 'Direct channel turn failed',
       });
     } finally {
       unregisterDirect();

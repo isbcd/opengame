@@ -14,6 +14,7 @@ export type ChannelLocaleMessages = {
   linkDownloadImage: string;
   linkDownloadVideo: string;
   linkDownloadAudio: string;
+  linkDownloadPrefix: string;
   linkManageChannels: string;
   linkOpenOdi: string;
   portalStudio: string;

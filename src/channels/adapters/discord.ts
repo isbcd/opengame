@@ -1,7 +1,5 @@
 import { chunkChannelText, type ChannelBotIdentity, type ChannelTestResult } from '../../../shared/channels.ts';
-import { OPENDESIGN_BRAND } from '../brand.ts';
 import { fetchWithRetryAfter } from '../crypto.ts';
-import { channelMessages } from '../i18n.ts';
 import type {
   ActiveChannelTransport,
   AdapterInboundCallbacks,
@@ -29,120 +27,20 @@ export function computeDiscordGatewayIntents(config?: { groupRequireMention?: bo
 
 const DISCORD_FATAL_CLOSE_CODES = new Set<number>([4004, 4010, 4011, 4012, 4013, 4014]);
 
-function formatDiscordFatalCloseError(code: number, reason: string): string {
-  if (code === 4014) {
-    return reason
-      ? `Discord Gateway closed with code 4014: ${reason}`
-      : 'Discord Gateway closed with code 4014: Disallowed intent';
-  }
-  if (code === 4004) {
-    return reason
-      ? `Discord Gateway closed with code 4004: ${reason}`
-      : 'Discord Gateway closed with code 4004: Authentication failed';
-  }
-  return reason
-    ? `Discord Gateway closed with code ${code}: ${reason}`
-    : `Discord Gateway closed with code ${code}`;
-}
+export {
+  buildDiscordMessagePayload,
+  extractDiscordSlashAttachments,
+  formatDiscordSlashCommandText,
+} from './discord-formatters.ts';
+import {
+  buildDiscordMessagePayload,
+  extractDiscordSlashAttachments,
+  formatDiscordFatalCloseError,
+  formatDiscordSlashCommandText,
+  stripDiscordMentions,
+  type DiscordSlashInteractionData,
+} from './discord-formatters.ts';
 
-export function stripDiscordMentions(text: string, botUserId?: string): string {
-  if (botUserId) {
-    return text.replace(new RegExp(`<@!?${botUserId}>`, 'g'), '').trim();
-  }
-  return text.replace(/<@!?\d+>/g, '').trim();
-}
-
-function discordEmbedColor(tone?: OutboundChannelMessage['cardTone']): number {
-  switch (tone) {
-    case 'working':
-      return 0x3b82f6;
-    case 'done':
-      return 0x22c55e;
-    case 'approval':
-      return 0xf59e0b;
-    case 'error':
-      return 0xef4444;
-    default:
-      return 0x6366f1;
-  }
-}
-
-export function buildDiscordMessagePayload(message: OutboundChannelMessage): {
-  embeds?: Array<Record<string, unknown>>;
-  components?: Array<Record<string, unknown>>;
-} {
-  const safeLinks = (message.links ?? [])
-    .filter((link) => /^https?:\/\//i.test(link.url))
-    .slice(0, 4);
-  const safePortals = (message.brandPortals ?? [])
-    .filter((portal) => /^https?:\/\//i.test(portal.url))
-    .slice(0, 6);
-  const hasRichMeta = Boolean(
-    message.forceCard
-    || message.title?.trim()
-    || message.subtitle?.trim()
-    || message.footer?.trim()
-    || safeLinks.length > 0
-    || safePortals.length > 0
-    || message.cardTone,
-  );
-
-  const components: Array<Record<string, unknown>> = [];
-  if (message.actions && message.actions.length > 0) {
-    components.push({
-      type: 1,
-      components: message.actions.slice(0, 5).map((act) => ({
-        type: 2,
-        style: act.kind === 'approve' || act.kind === 'deploy' ? 3 : 4,
-        label: act.label.slice(0, 80),
-        custom_id: (act.sessionId ? `${act.kind}:${act.sessionId}:${act.id}` : `${act.kind}:${act.id}`).slice(0, 100),
-      })),
-    });
-  }
-  if (safeLinks.length > 0) {
-    components.push({
-      type: 1,
-      components: safeLinks.map((link) => ({
-        type: 2,
-        style: 5,
-        label: link.label.slice(0, 80),
-        url: link.url,
-      })),
-    });
-  }
-
-  let embeds: Array<Record<string, unknown>> | undefined;
-  if (hasRichMeta) {
-    const descParts: string[] = [];
-    if (message.subtitle?.trim()) {
-      descParts.push(`**${message.subtitle.trim()}**`);
-    }
-    if (safePortals.length > 0) {
-      descParts.push(
-        safePortals
-          .map((p) => `[${p.label.replace(/[[\]]/g, '').trim()}](${p.url})`)
-          .join(' · '),
-      );
-    }
-    const isZh = /[\u4e00-\u9fff]/.test(`${message.title ?? ''} ${message.subtitle ?? ''} ${message.text} ${message.footer ?? ''}`);
-    const copy = channelMessages(isZh);
-    const footerText = message.footer?.trim()
-      ? `${message.footer.trim().slice(0, 140)} · ${OPENDESIGN_BRAND.name}`
-      : `${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.slogan} · ${copy.brandTagline}`;
-    embeds = [{
-      author: { name: OPENDESIGN_BRAND.name, url: OPENDESIGN_BRAND.websiteUrl },
-      color: discordEmbedColor(message.cardTone),
-      title: (message.title?.trim() || OPENDESIGN_BRAND.name).slice(0, 256),
-      ...(descParts.length > 0 ? { description: descParts.join('\n').slice(0, 4096) } : {}),
-      footer: { text: footerText.slice(0, 2048) },
-    }];
-  }
-
-  return {
-    ...(embeds ? { embeds } : {}),
-    ...(components.length > 0 ? { components: components.slice(0, 5) } : {}),
-  };
-}
 
 export const discordAdapter: ChannelAdapter = {
   platform: 'discord',
@@ -300,8 +198,82 @@ export const discordAdapter: ChannelAdapter = {
             const interaction = payload.d;
             const interactionId = typeof interaction.id === 'string' ? interaction.id : '';
             const token = typeof interaction.token === 'string' ? interaction.token : '';
-            const data = interaction.data as { custom_id?: string; component_type?: number } | undefined;
-            if (!interactionId || !token || !data?.custom_id || data.component_type !== 2) return;
+            const interactionType = typeof interaction.type === 'number' ? interaction.type : undefined;
+            const data = interaction.data as ({
+              custom_id?: string;
+              component_type?: number;
+            } & DiscordSlashInteractionData) | undefined;
+            if (!interactionId || !token || !data) return;
+            const member = interaction.member as { user?: { id?: string; username?: string; bot?: boolean } } | undefined;
+            const user = member?.user ?? interaction.user as { id?: string; username?: string; bot?: boolean } | undefined;
+            if (!user || user.bot) return;
+            const chatId = String((interaction.message as { channel_id?: string } | undefined)?.channel_id ?? interaction.channel_id ?? '');
+            if (!chatId) return;
+
+            if (
+              interactionType === 2
+              || (interactionType === undefined && !data.custom_id && typeof data.name === 'string' && data.name.trim())
+            ) {
+              const slashText = formatDiscordSlashCommandText(data);
+              if (!slashText) return;
+              const slashAttachments = extractDiscordSlashAttachments(data);
+              const applicationId = typeof interaction.application_id === 'string' && interaction.application_id.trim()
+                ? interaction.application_id.trim()
+                : (channel.credentials.applicationId?.trim() || botUserId);
+              void (async () => {
+                // Discord requires an interaction callback ACK within 3 seconds before webhook edits.
+                let acked = false;
+                try {
+                  const ackRes = await fetchImpl(`${DISCORD_API}/interactions/${encodeURIComponent(interactionId)}/${encodeURIComponent(token)}/callback`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ type: 5 }),
+                  });
+                  acked = ackRes.ok;
+                } catch {
+                  /* fail-open: fall back to bot channel message if deferred ACK failed */
+                }
+                try {
+                  await callbacks.onInbound({
+                    channelId: channel.id,
+                    platform: 'discord',
+                    eventId: interactionId,
+                    chatId,
+                    threadKey: chatId,
+                    senderId: user.id ?? 'unknown',
+                    senderName: user.username,
+                    chatType: interaction.guild_id ? 'group' : 'dm',
+                    isMentioned: true,
+                    text: slashText,
+                    ...(slashAttachments ? { attachments: slashAttachments } : {}),
+                    ...(acked
+                      ? {
+                          contextMeta: {
+                            interactionToken: token,
+                            ...(applicationId ? { applicationId } : {}),
+                          },
+                        }
+                      : {}),
+                  });
+                } catch {
+                  if (acked && applicationId) {
+                    await fetchImpl(
+                      `${DISCORD_API}/webhooks/${encodeURIComponent(applicationId)}/${encodeURIComponent(token)}/messages/@original`,
+                      {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ content: 'Command failed. Please try again.' }),
+                      },
+                    ).catch(() => {
+                      /* fail-open: best-effort error fallback on deferred slash interaction */
+                    });
+                  }
+                }
+              })();
+              return;
+            }
+
+            if (!data.custom_id || data.component_type !== 2) return;
             const parts = data.custom_id.split(':');
             const kind = parts.shift();
             const parsedSessionId = parts.length >= 2 ? parts.shift() : undefined;
@@ -313,11 +285,6 @@ export const discordAdapter: ChannelAdapter = {
             }).catch(() => {
               /* fail-open: interaction deferred ACK is best-effort */
             });
-            const member = interaction.member as { user?: { id?: string; username?: string; bot?: boolean } } | undefined;
-            const user = member?.user ?? interaction.user as { id?: string; username?: string; bot?: boolean } | undefined;
-            if (!user || user.bot) return;
-            const chatId = String((interaction.message as { channel_id?: string } | undefined)?.channel_id ?? interaction.channel_id ?? '');
-            if (!chatId) return;
             void callbacks.onInbound({
               channelId: channel.id, platform: 'discord', eventId: interactionId,
               chatId, threadKey: chatId, messageId: interactionId,
@@ -461,33 +428,70 @@ export const discordAdapter: ChannelAdapter = {
       ? message.contextMeta.applicationId
       : channel.credentials.applicationId;
 
+    const botToken = channel.credentials.botToken?.trim();
     const { embeds, components } = buildDiscordMessagePayload(message);
+    const files = (message.media ?? []).filter((m) => Boolean(m.bytes)).slice(0, 3);
 
     if (interactionToken && applicationId) {
-      const res = await fetchWithRetryAfter(
-        fetchImpl,
-        `${DISCORD_API}/webhooks/${encodeURIComponent(applicationId)}/${encodeURIComponent(interactionToken)}/messages/@original`,
-        {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            content: message.text.slice(0, 2000),
-            ...(embeds ? { embeds } : {}),
-            ...(components ? { components } : {}),
-          }),
-        },
-      );
-      if (!res.ok) {
-        throw new Error(`Discord interaction reply failed (${res.status})`);
+      const chunks = chunkChannelText(message.text, 2000);
+      if (chunks.length === 0) chunks.push(message.title ?? 'Done.');
+      const isSingle = chunks.length === 1;
+      let lastId: string | undefined;
+      let webhookExpired = false;
+
+      for (let i = 0; i < chunks.length; i += 1) {
+        const isFirst = i === 0;
+        const isLast = i === chunks.length - 1;
+        const url = isFirst
+          ? `${DISCORD_API}/webhooks/${encodeURIComponent(applicationId)}/${encodeURIComponent(interactionToken)}/messages/@original`
+          : `${DISCORD_API}/webhooks/${encodeURIComponent(applicationId)}/${encodeURIComponent(interactionToken)}`;
+        const bodyPayload: Record<string, unknown> = {
+          content: chunks[i],
+          ...(isFirst && !isSingle
+            ? { embeds: [], components: [] }
+            : {
+                ...(isLast && embeds ? { embeds } : {}),
+                ...(isLast && components ? { components } : {}),
+              }),
+        };
+        const chunkFiles = isLast ? files : [];
+        let res: Response;
+        if (chunkFiles.length > 0) {
+          const form = new FormData();
+          form.append('payload_json', JSON.stringify(bodyPayload));
+          chunkFiles.forEach((f, idx) => {
+            form.append(`files[${idx}]`, new Blob([new Uint8Array(f.bytes!)], { type: f.mimeType }), f.filename);
+          });
+          res = await fetchWithRetryAfter(fetchImpl, url, {
+            method: isFirst ? 'PATCH' : 'POST',
+            body: form,
+          });
+        } else {
+          res = await fetchWithRetryAfter(fetchImpl, url, {
+            method: isFirst ? 'PATCH' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(bodyPayload),
+          });
+        }
+        if (!res.ok) {
+          // Interaction tokens expire after 15 minutes; fall back to bot channel delivery if available.
+          if (isFirst && (res.status === 401 || res.status === 404) && botToken) {
+            webhookExpired = true;
+            break;
+          }
+          throw new Error(`Discord interaction reply failed (${res.status})`);
+        }
+        const data = (await res.json().catch(() => {
+          /* fail-open: optional interaction message ID parse */
+          return {};
+        })) as { id?: string };
+        lastId = data.id ?? lastId;
       }
-      const data = (await res.json().catch(() => {
-        /* fail-open: optional interaction message ID parse */
-        return {};
-      })) as { id?: string };
-      return { messageId: data.id };
+      if (!webhookExpired) {
+        return { messageId: lastId };
+      }
     }
 
-    const botToken = channel.credentials.botToken?.trim();
     if (!botToken) throw new Error('Discord Bot Token is required to send messages.');
 
     const chunks = chunkChannelText(message.text, 2000);
@@ -505,12 +509,12 @@ export const discordAdapter: ChannelAdapter = {
         ...(isLast && components ? { components } : {}),
       };
 
-      const files = isLast ? (message.media ?? []).filter((m) => Boolean(m.bytes)).slice(0, 3) : [];
+      const chunkFiles = isLast ? files : [];
       let res: Response;
-      if (files.length > 0) {
+      if (chunkFiles.length > 0) {
         const form = new FormData();
         form.append('payload_json', JSON.stringify(bodyPayload));
-        files.forEach((f, idx) => {
+        chunkFiles.forEach((f, idx) => {
           form.append(`files[${idx}]`, new Blob([new Uint8Array(f.bytes!)], { type: f.mimeType }), f.filename);
         });
         res = await fetchWithRetryAfter(fetchImpl, `${DISCORD_API}/channels/${encodeURIComponent(message.chatId)}/messages`, {
@@ -550,33 +554,69 @@ export const discordAdapter: ChannelAdapter = {
     const botToken = channel.credentials.botToken?.trim();
     if (!botToken) return;
     const { embeds, components } = buildDiscordMessagePayload(message);
-    const bodyPayload: Record<string, unknown> = {
-      content: (message.title && !embeds ? `**${message.title}**\n\n${message.text}` : message.text).slice(0, 2000),
-      ...(embeds ? { embeds } : {}),
-      ...(components ? { components } : {}),
-    };
+    const rawContent = message.title && !embeds ? `**${message.title}**\n\n${message.text}` : message.text;
+    const chunks = chunkChannelText(rawContent, 2000);
+    if (chunks.length === 0) chunks.push(message.title ?? 'Done.');
     const files = (message.media ?? []).filter((m) => Boolean(m.bytes)).slice(0, 3);
-    let res: Response;
-    if (files.length > 0) {
-      const form = new FormData();
-      form.append('payload_json', JSON.stringify(bodyPayload));
-      files.forEach((f, idx) => {
-        form.append(`files[${idx}]`, new Blob([new Uint8Array(f.bytes!)], { type: f.mimeType }), f.filename);
-      });
-      res = await fetchWithRetryAfter(fetchImpl, `${DISCORD_API}/channels/${encodeURIComponent(message.chatId)}/messages/${encodeURIComponent(messageId)}`, {
-        method: 'PATCH',
-        headers: { Authorization: `Bot ${botToken}` },
-        body: form,
-      });
-    } else {
-      res = await fetchWithRetryAfter(fetchImpl, `${DISCORD_API}/channels/${encodeURIComponent(message.chatId)}/messages/${encodeURIComponent(messageId)}`, {
-        method: 'PATCH',
-        headers: { Authorization: `Bot ${botToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(bodyPayload),
-      });
-    }
-    if (!res.ok) {
-      throw new Error(`Discord edit failed (${res.status})`);
+
+    const sendPayload = async (
+      url: string,
+      method: 'PATCH' | 'POST',
+      bodyPayload: Record<string, unknown>,
+      attachFiles: typeof files,
+    ) => {
+      let res: Response;
+      if (attachFiles.length > 0) {
+        const form = new FormData();
+        form.append('payload_json', JSON.stringify(bodyPayload));
+        attachFiles.forEach((f, idx) => {
+          form.append(`files[${idx}]`, new Blob([new Uint8Array(f.bytes!)], { type: f.mimeType }), f.filename);
+        });
+        res = await fetchWithRetryAfter(fetchImpl, url, {
+          method,
+          headers: { Authorization: `Bot ${botToken}` },
+          body: form,
+        });
+      } else {
+        res = await fetchWithRetryAfter(fetchImpl, url, {
+          method,
+          headers: { Authorization: `Bot ${botToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(bodyPayload),
+        });
+      }
+      if (!res.ok) {
+        throw new Error(method === 'PATCH' ? `Discord edit failed (${res.status})` : `Discord send failed (${res.status})`);
+      }
+    };
+
+    const isSingle = chunks.length === 1;
+    await sendPayload(
+      `${DISCORD_API}/channels/${encodeURIComponent(message.chatId)}/messages/${encodeURIComponent(messageId)}`,
+      'PATCH',
+      {
+        content: chunks[0],
+        ...(isSingle
+          ? {
+              ...(embeds ? { embeds } : {}),
+              ...(components ? { components } : {}),
+            }
+          : { embeds: [], components: [] }),
+      },
+      isSingle ? files : [],
+    );
+
+    for (let i = 1; i < chunks.length; i += 1) {
+      const isLast = i === chunks.length - 1;
+      await sendPayload(
+        `${DISCORD_API}/channels/${encodeURIComponent(message.chatId)}/messages`,
+        'POST',
+        {
+          content: chunks[i],
+          ...(isLast && embeds ? { embeds } : {}),
+          ...(isLast && components ? { components } : {}),
+        },
+        isLast ? files : [],
+      );
     }
   },
 

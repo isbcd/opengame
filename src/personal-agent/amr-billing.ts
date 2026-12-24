@@ -278,15 +278,15 @@ export async function preflightWorkspaceBilling(
 
 export function createAmrGatedBrainPort(deps: AmrGatedBrainPortDeps): PersonalAgentBrainPort {
   async function assertPreflight(
-    workspaceId: string,
-    ownerId: string,
+    owner: PersonalAgentOwner,
     requestId: string,
     signal?: AbortSignal,
   ): Promise<void> {
+    const { workspaceId, ownerId } = owner;
     let ownerIdentity: AmrBillingOwnerIdentity | null | undefined;
     if (deps.resolveOwnerIdentity) {
       try {
-        ownerIdentity = await deps.resolveOwnerIdentity({ workspaceId, ownerId });
+        ownerIdentity = await deps.resolveOwnerIdentity(owner);
       } catch (error) {
         const msg = error instanceof Error ? error.message : 'AMR identity lookup failed.';
         throw new CloudError('SERVICE_UNAVAILABLE', msg, {
@@ -424,14 +424,14 @@ export function createAmrGatedBrainPort(deps: AmrGatedBrainPortDeps): PersonalAg
   return {
     async runTurn(req: PersonalAgentBrainTurnRequest): Promise<PersonalAgentBrainTurnResult | null> {
       const requestId = req.requestId?.trim() || randomUUID();
-      await assertPreflight(req.owner.workspaceId, req.owner.ownerId, requestId, req.signal);
+      await assertPreflight(req.owner, requestId, req.signal);
       return deps.inner.runTurn({ ...req, requestId });
     },
     ...(deps.inner.summarize
       ? {
           async summarize(req: PersonalAgentBrainSummarizeRequest): Promise<string | null> {
             const requestId = req.requestId?.trim() || randomUUID();
-            await assertPreflight(req.owner.workspaceId, req.owner.ownerId, requestId, req.signal);
+            await assertPreflight(req.owner, requestId, req.signal);
             return deps.inner.summarize!({ ...req, requestId });
           },
         }
