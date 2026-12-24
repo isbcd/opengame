@@ -1460,7 +1460,7 @@
     "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Dein OpenDesign-Tarif enthält dieses Modell nicht (Multimodal erfordert Plus oder höher). Wähle ein anderes Modell oder upgrade unter {url}."
   },
   "fr": {
-    "Upload media or generate images, video, and audio": "Importez des médias ou générez des images, vidéos et sons",
+    "Upload media or generate images, video, and audio": "Importez ou générez des images, vidéos et sons",
     "Autosaved to library · Billed to your account": "Enregistrement auto dans la bibliothèque · Facturation sur votre compte",
     "Your creative tasks will appear here.": "Vos tâches de création apparaîtront ici.",
     "Follows first frame": "Selon la première image",
@@ -1659,7 +1659,7 @@
     "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Votre forfait OpenDesign n’inclut pas ce modèle (le multimodal nécessite Plus ou supérieur). Choisissez un autre modèle ou mettez à niveau sur {url}."
   },
   "ru": {
-    "Upload media or generate images, video, and audio": "Загрузите файлы или создайте изображения, видео и аудио",
+    "Upload media or generate images, video, and audio": "Загрузите или создайте изображения, видео и аудио",
     "Autosaved to library · Billed to your account": "Автосохранение в библиотеке · Оплата с вашего аккаунта",
     "Your creative tasks will appear here.": "Здесь появятся ваши творческие задачи.",
     "Follows first frame": "По первому кадру",
