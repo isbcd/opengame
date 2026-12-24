@@ -32,6 +32,11 @@ import {
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
 import { createHtmlCommunityPolicy, HtmlCommunityError } from './policy.ts';
 import {
+  applySeoEnrichmentToItem,
+  enrichHtmlSubmissionSeo,
+  type HtmlSeoLlmConfig,
+} from './seo-enrichment.ts';
+import {
   emptyHtmlStats,
   executeUploadAndDeploy,
   safeHtmlSlug,
@@ -105,6 +110,7 @@ export class HtmlCommunityService {
   private readonly policy: HtmlPolicyPort;
   private readonly catalog: HtmlCatalogPort;
   private readonly adminToken?: string;
+  private readonly seoLlmConfig?: HtmlSeoLlmConfig;
 
   constructor(options: {
     store: HtmlCommunityStorePort;
@@ -112,12 +118,14 @@ export class HtmlCommunityService {
     policy?: HtmlPolicyPort;
     catalog?: HtmlCatalogPort;
     adminToken?: string;
+    seoLlmConfig?: HtmlSeoLlmConfig;
   }) {
     this.store = options.store;
     this.publisher = options.publisher;
     this.policy = options.policy ?? createHtmlCommunityPolicy();
     this.catalog = options.catalog ?? createCloudHtmlCatalog();
     this.adminToken = options.adminToken?.trim() || undefined;
+    this.seoLlmConfig = options.seoLlmConfig;
   }
 
   private async attachStats(
@@ -331,6 +339,54 @@ export class HtmlCommunityService {
     };
   }
 
+  private scheduleSeoEnrichment(item: HtmlCommunityItem, htmlSource?: string | null): void {
+    void this.runSeoEnrichment(item, htmlSource).catch(() => {
+      // fail-open: background SEO enrichment must never reject user submission flows
+    });
+  }
+
+  private async runSeoEnrichment(
+    item: HtmlCommunityItem,
+    htmlSource?: string | null,
+  ): Promise<HtmlCommunityItem> {
+    let resolvedHtml = htmlSource ?? null;
+    if (!resolvedHtml && item.snapshotRevision && item.entryPath) {
+      const buf = await this.publisher
+        .readSnapshotFile(item.snapshotRevision, item.entryPath)
+        .catch(() => null);
+      if (buf) resolvedHtml = buf.toString('utf8');
+    }
+    const result = await enrichHtmlSubmissionSeo(
+      {
+        title: item.title,
+        description: item.description,
+        category: item.category,
+        tags: item.tags,
+        authorName: item.authorName,
+        htmlSource: resolvedHtml,
+      },
+      this.seoLlmConfig,
+    );
+    const latest = (await this.store.getSubmission(item.id)) ?? item;
+    const enriched = applySeoEnrichmentToItem(latest, result);
+    await this.store.upsertSubmission(enriched);
+    return enriched;
+  }
+
+  async enrichSubmissionSeo(options: {
+    itemId: string;
+    providedToken?: string;
+    htmlSource?: string | null;
+  }): Promise<{ submission: HtmlCommunityItem }> {
+    this.assertAdminToken(options.providedToken);
+    const existing = await this.store.getSubmission(options.itemId);
+    if (!existing) {
+      throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
+    }
+    const submission = await this.runSeoEnrichment(existing, options.htmlSource);
+    return { submission };
+  }
+
   async uploadAndDeploy(
     viewer: HtmlCloudViewer,
     input: UploadAndDeployInput,
@@ -338,7 +394,7 @@ export class HtmlCommunityService {
     submission: HtmlCommunityItem;
     optimization: HtmlBundleOptimizationSummary;
   }> {
-    return executeUploadAndDeploy(
+    const result = await executeUploadAndDeploy(
       {
         store: this.store,
         publisher: this.publisher,
@@ -348,6 +404,8 @@ export class HtmlCommunityService {
       viewer,
       input,
     );
+    this.scheduleSeoEnrichment(result.submission, null);
+    return result;
   }
 
   async createSubmission(
@@ -443,6 +501,7 @@ export class HtmlCommunityService {
       stats: (await this.store.getStats(id)) ?? emptyHtmlStats(),
     };
     await this.store.upsertSubmission(item);
+    this.scheduleSeoEnrichment(item, null);
     return { submission: item };
   }
 

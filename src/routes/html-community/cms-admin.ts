@@ -112,5 +112,18 @@ export function createHtmlCommunityCmsRoutes(deps: { service: HtmlCommunityServi
     }
   });
 
+  app.post('/items/:id/enrich-seo', bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
+    try {
+      return c.json(
+        await deps.service.enrichSubmissionSeo({
+          itemId: c.req.param('id'),
+          providedToken: extractAdminToken(c),
+        }),
+      );
+    } catch (err) {
+      return handleCmsError(c, err);
+    }
+  });
+
   return app;
 }

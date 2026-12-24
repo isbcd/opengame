@@ -500,7 +500,9 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
                 </summary>
                 <div className="om-html-detail-seo-fold-body">
                   <p>
-                    {localizedDescription || t('Interactive HTML creation hosted for instant browser preview on OpenDesign.')}
+                    {(!locale.toLowerCase().startsWith('zh') && activeItem.seoEnrichment?.seoOverview)
+                      || localizedDescription
+                      || t('Interactive HTML creation hosted for instant browser preview on OpenDesign.')}
                   </p>
                   <p>
                     {locale.toLowerCase().startsWith('zh')
@@ -508,26 +510,37 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
                       : `${localizedTitle} by ${activeItem.authorName} runs directly in your browser under ${t(CATEGORY_VISUAL_META[activeItem.category].label)} on OpenDesign Explore. Preview it live with zero setup, leave anchored visual review pins, or remix it into your own project.`}
                   </p>
                   <dl className="om-html-detail-seo-faq">
-                    <dt>
-                      {locale.toLowerCase().startsWith('zh')
-                        ? `如何基于「${localizedTitle}」进行二创？`
-                        : `How can I remix ${localizedTitle}?`}
-                    </dt>
-                    <dd>
-                      {locale.toLowerCase().startsWith('zh')
-                        ? '点击上方「Remix」按钮即可将该作品的交互结构与预览上下文带入 OpenDesign 工作区，继续修改样式、逻辑或导出部署。'
-                        : 'Click the Remix button above to open this creation in OpenDesign, customize its layout or gameplay, and publish your own live URL.'}
-                    </dd>
-                    <dt>
-                      {locale.toLowerCase().startsWith('zh')
-                        ? '如何免费托管自己的 HTML 作品？'
-                        : 'How do I host my own HTML file for free?'}
-                    </dt>
-                    <dd>
-                      {locale.toLowerCase().startsWith('zh')
-                        ? '在 OpenDesign 中发布你的网页、小游戏或演示文稿，即可获得独立沙盒预览链接并投稿至 OpenDesign Explore 展示。'
-                        : 'Upload or publish any HTML project, game, or interactive deck on OpenDesign to get a sandboxed live preview URL and submit it to OpenDesign Explore.'}
-                    </dd>
+                    {(!locale.toLowerCase().startsWith('zh') && activeItem.seoEnrichment?.faqs && activeItem.seoEnrichment.faqs.length > 0) ? (
+                      activeItem.seoEnrichment.faqs.map((faq, idx) => (
+                        <div key={idx}>
+                          <dt>{faq.question}</dt>
+                          <dd>{faq.answer}</dd>
+                        </div>
+                      ))
+                    ) : (
+                      <>
+                        <dt>
+                          {locale.toLowerCase().startsWith('zh')
+                            ? `如何基于「${localizedTitle}」进行二创？`
+                            : `How can I remix ${localizedTitle}?`}
+                        </dt>
+                        <dd>
+                          {locale.toLowerCase().startsWith('zh')
+                            ? '点击上方「Remix」按钮即可将该作品的交互结构与预览上下文带入 OpenDesign 工作区，继续修改样式、逻辑或导出部署。'
+                            : 'Click the Remix button above to open this creation in OpenDesign, customize its layout or gameplay, and publish your own live URL.'}
+                        </dd>
+                        <dt>
+                          {locale.toLowerCase().startsWith('zh')
+                            ? '如何免费托管自己的 HTML 作品？'
+                            : 'How do I host my own HTML file for free?'}
+                        </dt>
+                        <dd>
+                          {locale.toLowerCase().startsWith('zh')
+                            ? '在 OpenDesign 中发布你的网页、小游戏或演示文稿，即可获得独立沙盒预览链接并投稿至 OpenDesign Explore 展示。'
+                            : 'Upload or publish any HTML project, game, or interactive deck on OpenDesign to get a sandboxed live preview URL and submit it to OpenDesign Explore.'}
+                        </dd>
+                      </>
+                    )}
                   </dl>
                 </div>
               </details>

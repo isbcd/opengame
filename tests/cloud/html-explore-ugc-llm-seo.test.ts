@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type { HtmlCommunityItem } from '../../shared/html-community.ts';
+import { injectHtmlCommunitySeo } from '../../src/services/html-community/seo.ts';
+import {
+  applySeoEnrichmentToItem,
+  enrichHtmlSubmissionSeo,
+  extractHtmlSeoSignals,
+} from '../../src/services/html-community/seo-enrichment.ts';
+
+function sampleItem(): HtmlCommunityItem {
+  const now = 1_765_000_000_000;
+  return {
+    id: 'sub-test-webgl-1',
+    slug: 'solar-system-sandbox',
+    title: 'Solar System Sandbox',
+    description: '',
+    category: 'other',
+    tags: ['space'],
+    sourceKind: 'user-published',
+    deploymentMode: 'cloud',
+    shareUrl: 'https://open-design.app/share/html/solar-system-sandbox/index.html',
+    previewUrl: 'https://open-design.app/share/html/solar-system-sandbox/index.html',
+    authorId: 'u-1',
+    authorName: 'Alice',
+    visibility: 'public',
+    moderationStatus: 'approved',
+    allowRemix: true,
+    qualityScore: 70,
+    createdAt: now,
+    updatedAt: now,
+    publishedAt: now,
+    stats: { views: 0, plays: 0, likes: 0, remixes: 0, comments: 0, shares: 0, reactions: {} },
+  };
+}
+
+describe('UGC HTML LLM SEO auto-tagging & enrichment', () => {
+  it('extracts safe HTML signals while stripping scripts, styles, and base64 payloads', () => {
+    const html = `<!doctype html>
+      <html>
+        <head>
+          <title>Solar System 3D</title>
+          <meta name="description" content="Explore planetary orbits in WebGL." />
+          <style>body { background: url(data:image/png;base64,AAAAABBBBBCCCCC); }</style>
+        </head>
+        <body>
+          <canvas id="scene"></canvas>
+          <h1>Interactive Solar System</h1>
+          <p>Drag to orbit planets in real time.</p>
+          <script>const r = new THREE.WebGLRenderer(); requestAnimationFrame(loop);</script>
+        </body>
+      </html>`;
+    const signals = extractHtmlSeoSignals(html);
+    assert.equal(signals.htmlTitle, 'Solar System 3D');
+    assert.equal(signals.metaDescription, 'Explore planetary orbits in WebGL.');
+    assert.match(signals.textExcerpt, /Interactive Solar System/);
+    assert.doesNotMatch(signals.textExcerpt, /WebGLRenderer|base64/);
+    assert.ok(signals.techSignals.includes('webgl'));
+    assert.ok(signals.techSignals.includes('canvas'));
+    assert.ok(signals.techSignals.includes('3d'));
+  });
+
+  it('calls OpenAI-compatible LLM endpoint, backfills category/tags/i18n/FAQ, and renders into SSR', async () => {
+    const mockFetch: typeof fetch = async () => new Response(JSON.stringify({
+      choices: [{
+        message: {
+          content: JSON.stringify({
+            category: 'motion-3d',
+            tags: ['webgl', 'threejs', 'solar-system', 'interactive'],
+            seoTitle: 'Solar System 3D — Interactive WebGL Sandbox',
+            seoDescription: 'Orbit planets and explore real-time 3D solar mechanics directly in your browser.',
+            seoOverview: 'An interactive Three.js solar system simulation with real-time orbital controls.',
+            faqs: [
+              { question: 'Does Solar System 3D require WebGL?', answer: 'Yes, it runs on standard browser WebGL with no plugins.' },
+              { question: 'Can I customize planet speeds?', answer: 'Remix the project in OpenDesign to adjust orbit speeds and textures.' },
+            ],
+            i18n: {
+              'zh-CN': {
+                title: '3D 太阳系交互沙盒',
+                description: '在浏览器中实时探索 3D 行星轨道的 WebGL 交互作品。',
+              },
+            },
+            qualityScore: 91,
+            moderationHint: 'clean',
+          }),
+        },
+      }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+    const result = await enrichHtmlSubmissionSeo(
+      {
+        title: 'Solar System Sandbox',
+        description: '',
+        category: 'other',
+        tags: ['space'],
+        authorName: 'Alice',
+        htmlSource: '<title>Solar System</title><canvas></canvas><script>THREE.Scene</script>',
+      },
+      {
+        baseUrl: 'https://llm.internal/v1',
+        apiKey: 'test-key',
+        model: 'gpt-4o-mini',
+        fetchImpl: mockFetch,
+      },
+    );
+
+    assert.equal(result.enrichment.source, 'llm');
+    assert.equal(result.enrichment.model, 'gpt-4o-mini');
+    assert.equal(result.enrichment.suggestedCategory, 'motion-3d');
+    assert.equal(result.i18n?.['zh-CN']?.title, '3D 太阳系交互沙盒');
+
+    const updated = applySeoEnrichmentToItem(sampleItem(), result);
+    assert.equal(updated.category, 'motion-3d');
+    assert.ok(updated.tags.includes('webgl'));
+    assert.ok(updated.tags.includes('space'));
+    assert.equal(updated.qualityScore, 91);
+
+    const shell = '<!doctype html><html lang="en"><head><!-- studio:metadata --><title>Old</title><!-- /studio:metadata --></head><body><div id="root"></div>\n    <script></script></body></html>';
+    const html = injectHtmlCommunitySeo(shell, '/html-explore/solar-system-sandbox', 'https://open-design.ai', updated);
+    assert.match(html, /<title>Solar System 3D — Interactive WebGL Sandbox<\/title>/);
+    assert.match(html, /Does Solar System 3D require WebGL\?/);
+    assert.match(html, /An interactive Three\.js solar system simulation/);
+    assert.match(html, /hreflang="zh-CN"/);
+  });
+
+  it('falls back cleanly to heuristic enrichment on LLM HTTP 500 or malformed JSON', async () => {
+    const failingFetch: typeof fetch = async () => new Response('upstream error', { status: 500 });
+    const res = await enrichHtmlSubmissionSeo(
+      {
+        title: 'Revenue Chart',
+        description: 'Interactive KPI dashboard',
+        category: 'other',
+        tags: ['kpi'],
+        authorName: 'Bob',
+        htmlSource: '<title>Revenue Chart</title><canvas></canvas><script>new Chart(ctx)</script>',
+      },
+      {
+        baseUrl: 'https://llm.internal/v1',
+        apiKey: 'test-key',
+        fetchImpl: failingFetch,
+      },
+    );
+    assert.equal(res.enrichment.source, 'heuristic');
+    assert.ok(res.enrichment.seoOverview && res.enrichment.seoOverview.length > 20);
+    assert.ok((res.enrichment.faqs?.length ?? 0) >= 2);
+  });
+});

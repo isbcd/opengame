@@ -306,6 +306,9 @@ const rawConfigSchema = z.object({
     (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
     z.coerce.number().int().positive().optional(),
   ),
+  HTML_COMMUNITY_SEO_LLM_BASE_URL: optionalUrl,
+  HTML_COMMUNITY_SEO_LLM_API_KEY: optionalNonEmptyString,
+  HTML_COMMUNITY_SEO_LLM_MODEL: optionalNonEmptyString,
 });
 
 export function maintenanceDatabaseUrl(env = new RuntimeEnv().source): string {

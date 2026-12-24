@@ -114,6 +114,26 @@ export type HtmlModerationPreflight = {
   checkedAt: number;
 };
 
+export type HtmlCommunitySeoFaq = {
+  question: string;
+  answer: string;
+};
+
+export type HtmlCommunitySeoEnrichment = {
+  seoTitle?: string;
+  seoDescription?: string;
+  seoOverview?: string;
+  faqs?: HtmlCommunitySeoFaq[];
+  suggestedCategory?: HtmlCommunityCategory;
+  suggestedTags?: string[];
+  techSignals?: string[];
+  qualityScore?: number;
+  moderationHint?: 'clean' | 'review' | 'thin';
+  source: 'llm' | 'heuristic';
+  model?: string | null;
+  enrichedAt: number;
+};
+
 export type HtmlCommunityItem = {
   id: string;
   slug: string;
@@ -142,6 +162,7 @@ export type HtmlCommunityItem = {
   snapshotRevision?: string | null;
   entryPath?: string | null;
   preflight?: HtmlModerationPreflight;
+  seoEnrichment?: HtmlCommunitySeoEnrichment | null;
   allowRemix: boolean;
   remixOfId?: string | null;
   remixTarget?: HtmlRemixTarget;

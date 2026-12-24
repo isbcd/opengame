@@ -42,6 +42,9 @@ type HtmlMountConfig = {
   HTML_COMMUNITY_AUTO_APPROVE_MIN_SCORE?: number;
   PRISM_CONTENT_ENV?: PrismHtmlEnvironment;
   PRISM_PUBLIC_ORIGIN?: string;
+  HTML_COMMUNITY_SEO_LLM_BASE_URL?: string;
+  HTML_COMMUNITY_SEO_LLM_API_KEY?: string;
+  HTML_COMMUNITY_SEO_LLM_MODEL?: string;
 };
 
 export function createHtmlCommunityRuntime(deps: {
@@ -80,6 +83,11 @@ export function createHtmlCommunityRuntime(deps: {
     policy,
     catalog,
     adminToken: deps.config.OPENDESIGN_HTML_MODERATION_TOKEN || deps.config.OPENDESIGN_HTML_COMMUNITY_ADMIN_TOKEN,
+    seoLlmConfig: {
+      baseUrl: deps.config.HTML_COMMUNITY_SEO_LLM_BASE_URL,
+      apiKey: deps.config.HTML_COMMUNITY_SEO_LLM_API_KEY,
+      model: deps.config.HTML_COMMUNITY_SEO_LLM_MODEL,
+    },
   });
   return { enabled, service };
 }
