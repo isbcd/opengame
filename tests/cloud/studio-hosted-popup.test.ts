@@ -166,23 +166,34 @@ it('requires atomic consumption before registering a popup proof with a Redis ad
   assert.equal(await scripted.allows(destination, 'user'), false);
 });
 
-it('resolves the AMR browser account before the hosted social authorize request only', async t => {
-  const root = await createMergedSiteTestRuntime();
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const app = createMergedSiteTestApp(root, { ...enabled, APP_PRODUCT: 'opengame', APP_GAME_SHELL_ENABLED: 'true' });
-  const login = '/studio/auth/login?prompt=none&popup=1&popup_id=studio_current_attempt';
-  const response = await app.request(login, { headers: merged });
-  assert.equal(response.status, 200);
-  assert.ok(response.headers.get('content-security-policy')?.includes("connect-src " + api + ";"));
-  const html = await response.text();
-  assert.ok(html.includes(api + '/api/auth/account/resolve'));
-  assert.ok(html.includes('/studio/auth/popup-error/studio_current_attempt'));
-  for (const path of ['/studio/auth/login', '/studio/auth/login?prompt=none', login.replace('studio_', 'other_')]) {
-    const ordinary = await app.request(path, { headers: merged });
-    assert.doesNotMatch(await ordinary.text(), /account\/resolve/);
-    assert.doesNotMatch(ordinary.headers.get('content-security-policy') ?? '', /connect-src/);
-  }
-});
+for (const gameShell of [undefined, 'true']) {
+  it(`resolves only hosted social accounts with the game shell ${gameShell ? 'enabled' : 'unset'}`, async t => {
+    const root = await createMergedSiteTestRuntime();
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const app = createMergedSiteTestApp(root, {
+      ...enabled, APP_PRODUCT: 'opengame', APP_GAME_SHELL_ENABLED: gameShell,
+      APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN, APP_MERGED_SITE_AMR_SIGNOUT: 'true',
+    });
+    const login = '/studio/auth/login?prompt=none&popup=1&popup_id=studio_current_attempt';
+    const response = await app.request(login, { headers: merged });
+    assert.equal(response.status, 200);
+    assert.ok(response.headers.get('content-security-policy')?.includes('connect-src ' + api + ';'));
+    const html = await response.text();
+    assert.ok(html.includes(api + '/api/auth/account/resolve'));
+    assert.ok(html.includes('/studio/auth/popup-error/studio_current_attempt'));
+    assert.equal(html.includes('window.localStorage'), Boolean(gameShell));
+    const ordinary = [
+      '/studio/auth/login', '/studio/auth/login?prompt=none', login.replace('studio_', 'other_'),
+      login.replace('popup=1&', ''), login.replace('prompt=none', 'prompt=login'), login + '&switch=1',
+    ];
+    const responses = await Promise.all(ordinary.map(path => app.request(path, { headers: merged })));
+    responses.push(await app.request(login.slice('/studio'.length), { headers: { host: new URL(PUBLIC_ORIGIN).host } }));
+    for (const result of responses) {
+      assert.doesNotMatch(await result.text(), /account\/resolve/);
+      assert.doesNotMatch(result.headers.get('content-security-policy') ?? '', /connect-src/);
+    }
+  });
+}
 
 it('can dismiss a pending provider window on the single merged host after disabling login', async t => {
   const root = await createMergedSiteTestRuntime();

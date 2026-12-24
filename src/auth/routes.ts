@@ -850,9 +850,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     } else {
       headers.append('Set-Cookie', clearCookie(AUTH_ATTR_COOKIE_NAME, secureCookie, '/auth'));
     }
-    if (motionLane) {
-      const resolveSocialAccount = !switchAccount && prompt === 'none' &&
-        hostedPopup(deps, requestAppOrigin(deps.config, c.req.raw), cookies).accepts(popupAttemptId);
+    const resolveSocialAccount = popup && !switchAccount && prompt === 'none' &&
+      hostedPopup(deps, requestAppOrigin(deps.config, c.req.raw), cookies).accepts(popupAttemptId);
+    if (motionLane || resolveSocialAccount) {
       return redirectWithAccountSwitch(headers, authorizationUrl, accountSwitchScript(state, {
         phase: 'start', via: switchAccount ? 'switch' : 'login', popupAttemptId,
       }), resolveSocialAccount ? {

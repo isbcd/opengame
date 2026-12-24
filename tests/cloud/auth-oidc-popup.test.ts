@@ -873,6 +873,24 @@ it('keeps the hosted window sessionless and only lets the same account complete 
     PREVIEW_PUBLIC_ORIGIN: 'https://preview.example.test', OPENDESIGN_API_URL: 'https://idp.example.test',
   } });
   const { app, authorizeLogin, selectSubject } = harness;
+  const resolveAccount = async (response: Response) => {
+    const source = /<script nonce="([^"]+)">([\s\S]*?)<\/script>/.exec(await response.text());
+    assert.ok(source);
+    assert.ok(response.headers.get('content-security-policy')?.includes(`script-src 'nonce-${source[1]}'`));
+    const events: string[] = [];
+    await runInNewContext(source[2], {
+      AbortSignal,
+      fetch: async (url: string, options: RequestInit) => {
+        assert.equal(options.credentials, 'include');
+        events.push(url);
+        return Response.json({ current: { appUserId: 'profile' } });
+      },
+      window: { location: { replace(url: string) { events.push(url); } } },
+    });
+    assert.equal(events.length, 2);
+    assert.equal(events[0], 'https://idp.example.test/api/auth/account/resolve');
+    return events[1];
+  };
   const complete = async (state: string, cookie: string) => app.request('/auth/callback?code=fixture&state=' + encodeURIComponent(state), {
     headers: { ...gateway, cookie },
   });
@@ -886,7 +904,7 @@ it('keeps the hosted window sessionless and only lets the same account complete 
     return response.json() as Promise<{ authenticated: boolean; popupReady?: boolean }>;
   };
   for (const [error, status] of [['login_required', 'error'], ['access_denied', 'cancelled']] as const) {
-    const popup = await authorizeLogin('/auth/login?popup=1&prompt=none&popup_id=studio_cancel');
+    const popup = await authorizeLogin('/auth/login?popup=1&prompt=none&popup_id=studio_cancel', resolveAccount);
     const response = await app.request('/auth/callback?error=' + error + '&state=' + encodeURIComponent(popup.state), {
       headers: { ...gateway, cookie: cookiePair(popup.res, 'om_oidc_tx=') },
     });
@@ -896,7 +914,7 @@ it('keeps the hosted window sessionless and only lets the same account complete 
   for (const scenario of ['match', 'switched', 'signed-out']) {
     const id = 'studio_' + scenario;
     selectSubject('first');
-    const interactive = await authorizeLogin('/auth/login?popup=1&prompt=none&popup_id=' + id);
+    const interactive = await authorizeLogin('/auth/login?popup=1&prompt=none&popup_id=' + id, resolveAccount);
     const intent = cookiePair(interactive.res, 'om_oidc_intent=');
     assert.equal(interactive.authorize.searchParams.get('redirect_uri'), site + '/studio/auth/callback');
     const response = await complete(interactive.state, intent + '; ' + cookiePair(interactive.res, 'om_oidc_tx='));
