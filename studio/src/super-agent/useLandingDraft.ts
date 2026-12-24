@@ -5,7 +5,10 @@ import { currentGameUrl } from '../gameHostBoundary/chrome';
 import { holdSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
-import { landingRequest, silentLandingRestore, type LandingEntry } from './optimisticHandoff';
+import { normalizeGameSummaries } from '../motion/game/gameCatalogValidation';
+import type { ModeComposerOptions } from './ModeComposerControls';
+import { manualDraft, type ComposerExample } from './composerExample';
+import { landingGame, landingRequest, silentLandingRestore, type LandingEntry } from './optimisticHandoff';
 import { peekLandingHomeHandoffId, sameHostedAccountIdentity, type HostedAccountIdentity } from './landingHomeHandoff';
 
 export function pageOwnerChanged(owner: HostedAccountIdentity) {
@@ -27,8 +30,35 @@ type StoredDraft = {
   revision: string | null;
   uploadedSlots?: number[];
   pendingUploads?: boolean;
-  submitted?: { id: string; prompt: string; files: string; gameKey?: string };
+  submitted?: { id: string; prompt: string; files: string; gameKey?: string; example?: ComposerExample };
 };
+function originalPrompt(text: string, submitted?: StoredDraft['submitted']) {
+  if (!submitted?.example || submitted.prompt !== text) return text;
+  return manualDraft({ text, mentions: [], segments: [{ type: 'text', text }] }, submitted.example).text;
+}
+
+function restoreGame(entry: LandingEntry, submitted?: StoredDraft['submitted']) {
+  if (!submitted?.gameKey || entry.prompt !== originalPrompt(submitted.prompt, submitted)) return;
+  try {
+    // The first-send key captures the selected card, including its publication and cover.
+    const [, options]: [string, ModeComposerOptions] = JSON.parse(submitted.gameKey);
+    const template = options.gameTemplate;
+    if (template?.source !== 'template' || template.external || template.multiplayer ||
+      !normalizeGameSummaries([template]).length || options.explicitOptionKeys?.some(key => typeof key !== 'string')) return;
+    entry[landingGame] = {
+      text: submitted.prompt, example: submitted.example,
+      options: {
+        gameTemplate: template,
+        gameGenre: options.gameGenre, gameOrientation: options.gameOrientation,
+        gameStyle: options.gameStyle, gameSetting: options.gameSetting, gamePlayableAd: options.gamePlayableAd,
+        explicitOptionKeys: options.explicitOptionKeys,
+      },
+    };
+  } catch {
+    // Older drafts may only have a template ID. Keep the editable prompt.
+  }
+}
+
 type DraftOptions = {
   active: boolean;
   cloudGuest: boolean;
@@ -110,8 +140,8 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     const prior = draft.submitted;
     const same = prior && prior.prompt === prompt && prior.files === files && (!game || prior.gameKey === game.key);
     const id = same ? prior.id : game?.id ?? (prior ? crypto.randomUUID() : draft.payload.requestId);
-    draft.payload = { ...draft.payload, prompt, attachments };
-    draft.submitted = { id, prompt, files, gameKey: same ? prior.gameKey : game?.key };
+    draft.submitted = { id, prompt, files, gameKey: same ? prior.gameKey : game?.key, example: game?.example ?? undefined };
+    draft.payload = { ...draft.payload, prompt: originalPrompt(prompt, draft.submitted), attachments };
     return persist(draft) && id;
   }, [persist]);
 
@@ -125,6 +155,7 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     const { prompt, attachments, requestId, mode, contextTags, hiddenInstructions } = saved.payload;
     const entry = { prompt, attachments, requestId, mode, contextTags, hiddenInstructions, autoSend: false,
       newChat: true, [silentLandingRestore]: true, [landingRequest]: prepare(saved) };
+    restoreGame(entry, saved.submitted);
     holdSuperAgentHandoff(entry);
     latest.current.applyPendingHandoff();
   }, [prepare]);
@@ -196,6 +227,7 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
       owner, payload: { ...payload, autoSend: false }, revision: revision ?? null, uploadedSlots, submitted,
       pendingUploads: uploadedSlots.length < uploads.length,
     };
+    restoreGame(payload, submitted);
     payload[landingRequest] = prepare(draft);
     current.current = draft;
     return persist(draft, temporary);
@@ -211,7 +243,8 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
       draft.payload = { requestId: state.requestId, prompt: '', autoSend: false, newChat: true };
       return;
     }
-    const { prompt, attachments } = state;
+    const { attachments } = state;
+    const prompt = originalPrompt(state.prompt, draft.submitted);
     if (!failed.current && draft.payload.prompt === prompt && draft.payload.attachments === attachments) return true;
     draft.payload = { ...draft.payload, prompt, attachments };
     return persist(draft);

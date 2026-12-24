@@ -668,10 +668,10 @@ export function ConversationStream({
     modeOptionsRef.current = options;
     setModeOptions(options);
   }, []);
-  const resetModeOptions = useCallback(() => {
+  const resetModeOptions = useCallback((retry?: Partial<ModeComposerOptions>) => {
     editedOptionKeys.current.clear();
     appliedMoneyDefaultPortraitRef.current = false;
-    replaceModeOptions(DEFAULT_MODE_COMPOSER_OPTIONS);
+    replaceModeOptions(retry ? { ...DEFAULT_MODE_COMPOSER_OPTIONS, ...retry } : DEFAULT_MODE_COMPOSER_OPTIONS);
   }, [replaceModeOptions]);
   const updateModeOptions = useCallback((patch: Partial<ModeComposerOptions>, explicitKeys: readonly string[] = [], editing = true) => {
     const current = modeOptionsRef.current;
@@ -779,7 +779,7 @@ export function ConversationStream({
     pendingDraftRequestIdRef.current = draftSeed.requestId ? { text: draftSeed.text, requestId: draftSeed.requestId, prepare: draftSeed.prepareLanding } : null;
     pendingGameBrief.current = draftSeed.gameBriefRequestId ? { text: draftSeed.text, requestId: draftSeed.gameBriefRequestId } : null;
     seededThisCommitRef.current = true;
-    exampleDraftRef.current = null;
+    exampleDraftRef.current = draftSeed.gameRetry?.example ?? null;
     setSelectedStarter(null);
     setText(draftSeed.text);
     setSegments([]);
@@ -788,10 +788,10 @@ export function ConversationStream({
     composerRef.current?.setPlainText(draftSeed.text);
     pendingHiddenInstructionsRef.current = draftSeed.hiddenInstructions?.trim() || undefined;
     pendingContextTagsRef.current = draftSeed.contextTags?.length ? draftSeed.contextTags : undefined;
-    resetModeOptions();
+    resetModeOptions(draftSeed.gameRetry?.options);
     if (draftSeed.mode && !chat?.messages.length) {
       enterMode(draftSeed.mode, draftSeed.designModule, {
-        ...(draftSeed.gameBriefRequestId ? DEFAULT_MODE_COMPOSER_OPTIONS : { gameTemplate: null }),
+        ...(draftSeed.gameRetry?.options ?? (draftSeed.gameBriefRequestId ? DEFAULT_MODE_COMPOSER_OPTIONS : { gameTemplate: null })),
         ...(draftSeed.motionOptions?.aspect ? { motionAspect: draftSeed.motionOptions.aspect } : {}),
         ...(draftSeed.motionOptions?.duration ? { motionDuration: draftSeed.motionOptions.duration } : {}),
       }, draftSeed.motionOptions ? draftSeed.contextTags?.flatMap(tag => tag.source === 'explicit' && tag.optionKey ? [tag.optionKey] : []) : []);
@@ -2257,7 +2257,7 @@ export function ConversationStream({
         }
         const selectedTemplate = selectedGameTemplate;
         // Persist the copy key before the first network write. A reload can outlive either response.
-        const prepared = submittedDraftRequest?.prepare?.(snapText, cappedAttachments, firstSendRef.current!);
+        const prepared = submittedDraftRequest?.prepare?.(snapText, cappedAttachments, { ...firstSendRef.current!, example: exampleDraftRef.current });
         if (prepared === false) return;
         const firstSendId = prepared ?? gameFirstSendId!;
         const pendingGameText = getCachedCloudDisklessMode() ? snapText.trim() || (selectedTemplate

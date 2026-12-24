@@ -58,6 +58,7 @@ function renderForSubmit(options: {
   agents: LocalAgent[];
   engine: string;
   onSendResult: boolean;
+  onLandingEditor?: React.ComponentProps<typeof ConversationStream>['onLandingEditor'];
   chat?: SuperAgentChat;
   requestedMode?: SuperAgentCreationModeId | null;
   requestedModeExplicit?: boolean;
@@ -90,6 +91,7 @@ function renderForSubmit(options: {
       <I18nProvider initialLocale="en">
         <WithAttachments
           key={draftSeedId}
+          onLandingEditor={options.onLandingEditor}
           active
           chat={options.chat ?? null}
           requestedMode={options.requestedMode === undefined ? 'game' : options.requestedMode}
