@@ -776,3 +776,15 @@ test('static bundled resources resolve inside the published creation', async t =
   assert.match(await read('assets/orbit.js'), /orbit = 1/);
   assert.equal(await read('assets/star.svg'), '<svg></svg>');
 });
+
+test('encoded uploads report the request limit before processing oversized content', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const result = await h.app.request(apiUrl('html-community/upload-deploy'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-test-user': owner.userId },
+    body: JSON.stringify({ zipBase64: 'A'.repeat(32 * 1024 * 1024) }),
+  });
+  assert.equal(result.status, 413);
+  assert.match((await result.json()).error.message, /32 MiB/);
+});

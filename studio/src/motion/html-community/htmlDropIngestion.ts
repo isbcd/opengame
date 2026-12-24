@@ -166,7 +166,7 @@ export function inspectClientUploadBundle(files: readonly File[]): ClientBundleP
     return preflightResult(false, 'folder', files.length, totalBytes, null, warnings, 'Upload exceeds 500 files limit');
   }
   if (totalBytes > MAX_CLIENT_UPLOAD_BYTES) {
-    return preflightResult(false, isSingleZip ? 'zip' : 'folder', files.length, totalBytes, null, warnings, 'Upload exceeds 50 MB size limit');
+    return preflightResult(false, isSingleZip ? 'zip' : 'folder', files.length, totalBytes, null, warnings, 'This bundle is too large. Reduce the file size and try again.');
   }
 
   if (isSingleZip) {
@@ -309,7 +309,7 @@ export async function prepareOptimizedUploadBundle(
   if (files.length === 1 && /\.html?$/i.test(files[0]!.name)) {
     const htmlFile = files[0]!;
     if (htmlFile.size > MAX_CLIENT_UPLOAD_BYTES) {
-      return emptyPreparedBundle('single_html', 'Upload exceeds 50 MB size limit', {
+      return emptyPreparedBundle('single_html', 'This bundle is too large. Reduce the file size and try again.', {
         originalFileCount: 1,
         originalBytes: htmlFile.size,
       });
