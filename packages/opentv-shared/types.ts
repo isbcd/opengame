@@ -72,6 +72,8 @@ export interface TakeUsage {
 
 export interface VideoOrder {
   id: string;
+  errorCode?: string | null;
+  upstreamTaskId?: string | null;
   /** Each item in a batch has its own order but shares the execution receipt. */
   jobId?: string;
   /** Server-only receipt. Always rebuild the authenticated request from the current account. */

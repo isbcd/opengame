@@ -138,7 +138,7 @@ test('OPEND-8424: POST /projects/:id/video-orders/:orderId/recover preserves wor
 
   const recover = () => app.request('/projects/proj-1/video-orders/job-1/recover', { method: 'POST', body: '{}' });
   const submitting = await recover();
-  assert.deepEqual(await submitting.json(), { status: 'pending', waitTimedOut: 'needs_reconciliation' });
+  assert.deepEqual(await submitting.json(), { status: 'pending', safeToRetry: false, waitTimedOut: 'needs_reconciliation' });
   assert.equal(receiptCalled, 0);
   assert.ok(!executedSql.some(sql => sql.includes('UPDATE')));
 
@@ -151,7 +151,7 @@ test('OPEND-8424: POST /projects/:id/video-orders/:orderId/recover preserves wor
   };
   const pending = await recover();
   assert.deepEqual(await pending.json(), {
-    status: 'pending', waitTimedOut: 'needs_reconciliation', upstreamTaskId: 'amr-task-77',
+    status: 'pending', safeToRetry: false, waitTimedOut: 'needs_reconciliation', upstreamTaskId: 'amr-task-77',
     upstreamStatus: 'running', upstreamPhase: 'needs_reconciliation',
   });
   assert.ok(executedSql.some(sql => sql.includes('SET inspect_at = now()')));
@@ -165,6 +165,7 @@ test('OPEND-8424: POST /projects/:id/video-orders/:orderId/recover preserves wor
     assert.equal(result.status, 200);
     assert.deepEqual(await result.json(), {
       status: 'failed', upstreamTaskId: 'amr-task-77', upstreamStatus: status, upstreamPhase: phase,
+      errorCode: 'UPSTREAM_REQUEST_STATE_UNKNOWN', safeToRetry: false,
       waitTimedOut: phase === 'needs_reconciliation' ? phase : false,
     });
   }
@@ -176,6 +177,10 @@ test('OPEND-8424: POST /projects/:id/video-orders/:orderId/recover preserves wor
     assert.equal(unavailable.status, 502);
     assert.deepEqual(await unavailable.json(), { error: 'Video task inspection failed' });
   }
+  currentOrder.taskId = null;
+  assert.partialDeepStrictEqual(await (await recover()).json(), {
+    status: 'failed', upstreamTaskId: null, safeToRetry: false, errorCode: 'UPSTREAM_REQUEST_STATE_UNKNOWN',
+  });
   currentOrder.errorCode = 'UPSTREAM_TASK_FAILED';
   assert.equal((await (await recover()).json()).status, 'failed');
   assert.deepEqual(inspected, Array(4).fill('amr-task-77'));

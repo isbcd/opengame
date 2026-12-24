@@ -10,6 +10,11 @@ import { enStageActors, enStageRecording } from './stage3d.ts';
 import { openskydiveEn, voiceCompanionEn, voiceLauncherEn } from './openskydive.ts';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
 export const en = {
+  videoRecovery: {
+    check: (id: string) => `Check original task ${id} before submitting again to avoid a second charge.`,
+    uncertain: (id: string) => `The outcome of task ${id} is unconfirmed. Check the original task before submitting again to avoid a second charge.`,
+    succeeded: (id: string) => `Task ${id} succeeded upstream. Check the original video before submitting again to avoid a second charge.`,
+  },
   quoteSpec: quoteSpec['en-US'],
   review: { captions: 'Subtitles', version: 'Version', download: 'Download' },
   exportTask: enExportTask, editorSave: enEditorSave, stageActors: enStageActors,

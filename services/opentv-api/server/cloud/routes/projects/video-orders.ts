@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 import type { Pool } from 'pg';
+import { isInspectableVideoFailure } from '../../../../../../packages/opentv-shared/generation-outcome.ts';
 import type { Amr } from '../../auth/amr.ts';
 import type { CloudEnv } from '../../auth/session.ts';
 import { browserCanvas } from '../../failure-response.ts';
@@ -15,11 +16,6 @@ type VideoOrderRow = {
   orderStatus: string;
   jobStatus: string;
 };
-
-const inspectableFailures = new Set([
-  'UPSTREAM_REQUEST_STATE_UNKNOWN', 'request_state_unknown',
-  'UPSTREAM_IDEMPOTENCY_KEY_REUSED', 'idempotency_key_reused',
-]);
 
 function diagnosticToken(value: unknown) {
   const token = typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -75,7 +71,8 @@ export async function recoverCloudVideoOrder(
   }
   const failed = row.orderStatus === 'failed';
   const taskId = row.taskId?.trim();
-  if (row.orderStatus === 'cancelled' || (failed && (!taskId || !inspectableFailures.has(row.errorCode ?? '')))) {
+  const uncertain = failed && isInspectableVideoFailure(row.errorCode);
+  if (row.orderStatus === 'cancelled' || (failed && !uncertain)) {
     return c.json({ status: row.orderStatus, canvas: await loadCanvas() });
   }
   if (row.modality && row.modality !== 'video') {
@@ -84,7 +81,11 @@ export async function recoverCloudVideoOrder(
 
   // Only the worker has the outbound fingerprint and knows when the submission lease expires.
   if (!taskId) {
-    return c.json({ status: 'pending', waitTimedOut: row.orderStatus === 'submitting' ? 'needs_reconciliation' : false });
+    if (uncertain) {
+      return c.json({ status: 'failed', errorCode: row.errorCode, safeToRetry: false, upstreamTaskId: null,
+        waitTimedOut: 'needs_reconciliation', canvas: await loadCanvas() });
+    }
+    return c.json({ status: 'pending', safeToRetry: false, waitTimedOut: row.orderStatus === 'submitting' ? 'needs_reconciliation' : false });
   }
   if (taskId === '.' || taskId === '..') return c.json({ error: 'Invalid video task ID' }, 502);
   if (!failed) {
@@ -120,6 +121,8 @@ export async function recoverCloudVideoOrder(
   }
   return c.json({
     status: failed ? 'failed' : 'pending',
+    safeToRetry: false,
+    ...(uncertain ? { errorCode: row.errorCode } : {}),
     upstreamTaskId: taskId,
     upstreamStatus,
     upstreamPhase,

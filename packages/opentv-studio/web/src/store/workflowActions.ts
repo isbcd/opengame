@@ -14,6 +14,7 @@ import { selectTextModels } from '../platform/models';
 import { trackUiClick } from '../tracking/tracert';
 import { resolveCloudSelectionBatch } from './cloudBatchSelection';
 import { runInputTarget } from './runInputTarget';
+import { cloudVideoCheck, needsVideoCheck, videoRecoveryNotice } from './videoRecovery';
 import type { WorkflowErrors } from './runPreflight';
 import { collectRetryableFailedNodeIds, projectCanvasTaskState } from './taskQueueEngine';
 import { canvasKey, isCloudWorkspaceReadOnly, linkBilling, type AppState } from './useAppStore';
@@ -216,6 +217,7 @@ export async function runNode(
   const latestOrder = targetNode?.type === 'video' ? activeProject?.videoOrders?.findLast(
     o => o.canvasId === activeCanvasId && o.nodeId === nodeId) : undefined;
   const lastOrder = latestOrder?.supersededBy ? undefined : latestOrder;
+  if (lastOrder && needsVideoCheck(lastOrder)) return get().recoverVideoOrder(lastOrder.id);
   // Changed model or video settings: the server checks the original order first
   // and submits nothing new unless it failed or the user confirmed one new order.
   const { videoOrderInputsChanged } = await import('@shared/video-order-inputs');
@@ -764,8 +766,10 @@ export async function recoverVideoOrder(
   const { store, applyRemoteCanvas, flushBeforeMutation } = ctx;
   const get = store.getState;
   const project = get().getActiveProject();
-  const order = project?.videoOrders?.find(o => o.id === orderId);
-  if (!project || !order || !await flushBeforeMutation(project.id, order.canvasId)) return;
+  if (!project) return;
+  const order = project.videoOrders?.find(o => o.id === orderId)
+    ?? cloudVideoCheck(get().jobs.find(job => job.projectId === project.id && job.id === orderId));
+  if (!order || !await flushBeforeMutation(project.id, order.canvasId)) return;
   const copy = (await import('../i18n/video-orders')).videoOrders[get().locale];
   try {
     const result = await api.recoverVideoOrder(project.id, orderId);
@@ -773,9 +777,12 @@ export async function recoverVideoOrder(
       applyRemoteCanvas(project.id, order.canvasId, result.canvas);
       void get().refreshProjectAssets(project.id);
     }
-    if (result.status === 'pending') {
-      get().pushToast(result.waitTimedOut === 'needs_reconciliation' ? copy.reconciling : copy.processing, 'info');
-    } else if (result.status === 'failed') {
+    const notice = videoRecoveryNotice(getTranslations(get().locale).videoRecovery, result, order);
+    if (notice) {
+      get().pushToast(notice, 'warning');
+    } else if (result.status === 'pending') {
+      get().pushToast(copy.processing, 'info');
+    } else if (result.status === 'failed' || result.status === 'cancelled') {
       get().pushToast(copy.failed, 'warning');
     } else {
       get().pushToast(copy.recovered, 'success');

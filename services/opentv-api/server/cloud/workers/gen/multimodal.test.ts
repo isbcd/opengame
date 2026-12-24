@@ -1097,6 +1097,9 @@ describe('OPEND-8361 generation recovery', () => {
       status: 'queued', modality, uncertain_ms: 0, quote_id: null, execution_id: null,
     };
     const plan: Plan = { sessionHash: 'hash', steps: [{ nodeId: 'node', body: '{}', parents: [], modality }] };
+    const dependents: Array<{ id: string; nodeId: string; status: string }> = [];
+    const assets: unknown[][] = [];
+    const takes: unknown[] = [];
     const outputs: string[] = [];
     const canvas = { exists: true };
     let originalJob = { ...job };
@@ -1115,7 +1118,10 @@ describe('OPEND-8361 generation recovery', () => {
         }
         if (sql.includes('AND node_id=ANY')) return { rows: [], rowCount: 0 };
         if (sql.includes('SELECT auth_user_id,app_user_id')) return { rows: [{ auth_user_id: 'user', app_user_id: 'app' }] };
+        if (sql.includes('SELECT j.job_id AS id') && sql.includes('j.run_id=$2')) return { rows: [{ ...job }, ...dependents] };
         if (sql.includes('SELECT status FROM tv_jobs') || sql.includes('SELECT j.job_id AS id')) return { rows: [{ ...job }] };
+        if (sql.includes('INSERT INTO tv_project_assets')) assets.push(args);
+        if (sql.includes("jsonb_build_object('takes'")) takes.push(args[4]);
         if (sql.includes("UPDATE tv_jobs SET status='submitting'")) job.status = 'submitting';
         if (sql.includes("UPDATE tv_video_orders SET status='submitting'")) {
           assert.equal(args[1], modality);
@@ -1164,7 +1170,7 @@ describe('OPEND-8361 generation recovery', () => {
       membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
     });
     return {
-      job, order, outputs, calls, requests, bus, canvas, db, plan, ticket, services,
+      job, order, outputs, calls, requests, bus, canvas, db, plan, ticket, services, dependents, assets, takes,
       send: (reply: () => Response) => dispatch(db, api(reply), services, ticket),
       inspect: (reply: () => Response) => inspectDue(db, api(reply), services),
       advance: () => advance(db, bus, 'ws', 'run'),
@@ -1898,6 +1904,10 @@ describe('OPEND-8361 generation recovery', () => {
       const f = fixture('video');
       const released: string[] = [];
       const events: string[] = [];
+      f.plan.steps.push({ nodeId: 'edit', body: '{}', parents: ['node'], modality: 'editor' });
+      f.dependents.push({ id: 'child', nodeId: 'edit', status: 'queued' });
+      const removed: string[] = [];
+      f.bus.queue.remove = async key => removed.push(key);
       f.bus.release = async (_ws, job) => released.push(job);
       f.bus.enqueue = async () => assert.fail('must not requeue');
       f.bus.client.publish = async (_channel, message) => events.push(JSON.parse(String(message)).type);
@@ -1915,6 +1925,8 @@ describe('OPEND-8361 generation recovery', () => {
       assert.equal(f.order.task_id, expectedTask);
       if ('task_id' in payload && payload.task_id === 'vwt_other') assert.match(String(f.job.errorMessage), /did not match/);
       assert.deepEqual(released, ['job']);
+      assert.equal(f.dependents[0].status, 'skipped_upstream_failed');
+      assert.equal(removed.length, 1);
       assert.ok(events.includes('run:completed'));
       assert.equal(await f.inspect(() => assert.fail('unexpected inspection')), 0);
       assert.equal(f.calls.length, 1);
@@ -2004,6 +2016,8 @@ describe('OPEND-8361 generation recovery', () => {
       await f.inspect(() => Response.json({ task_id: 'vwt_paid', status: 'succeeded' }));
       assert.deepEqual(deleted, ['DELETE https://amr.test/api/v1/media/videos/tasks/vwt_paid']);
       assert.deepEqual(saved, ['vwt_paid']);
+      assert.deepEqual(f.assets, [['ws', 'p', 'job', 'a'.repeat(64)]]);
+      assert.partialDeepStrictEqual(f.takes, [{ id: 'job', outputAssets: [{ id: 'job', kind: 'video' }] }]);
       assert.equal(f.job.status, 'succeeded');
       assert.equal(f.order.status, 'succeeded');
     }

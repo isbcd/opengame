@@ -7,6 +7,11 @@ const unconfirmed = new Set([
   'invalid_upstream_response', 'invalid_upstream_task', 'invalid_upstream_status', 'generation_persist_failed',
 ]);
 
+export function isInspectableVideoFailure(code?: string | null): boolean {
+  return code === 'UPSTREAM_REQUEST_STATE_UNKNOWN' || code === 'request_state_unknown'
+    || code === 'UPSTREAM_IDEMPOTENCY_KEY_REUSED' || code === 'idempotency_key_reused';
+}
+
 export function isUnconfirmedGeneration(value: unknown, status = 'failed'): boolean {
   if (typeof value !== 'string') return false;
   const code = value.trim().toLowerCase();
