@@ -4646,6 +4646,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     mergedSite: config,
     runtimeRoot,
     documentHeaders: studioEmbeddedDocumentSecurityHeaders,
+    allowSourcemaps,
     // Require explicit runtime SENTRY_WEB_DSN opt-in for OpenTV while preserving managed-site isolation.
     observabilityConfig: config.SENTRY_WEB_DSN?.trim() ? browserObservabilityConfig : null,
     getTrackingConfig: () => cloudTracking.browserConfig(),
