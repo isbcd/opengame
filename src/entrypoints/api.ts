@@ -394,6 +394,8 @@ import {
   RedisEventBus,
   createRedisClient,
 } from '../infra/redis.ts';
+import { startReviewSync } from '../workers/html-review-sync.ts';
+import type { CreateReviewerPreviewUrl } from '../services/html-community/review-card.ts';
 import { ShutdownCoordinator, closeHttpServerWithDrain, retireDrainingSockets } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
 import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
@@ -4594,7 +4596,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     save: createFeedbackStore(db),
   }));
 
-  if (htmlCommunityEnabled) mountHtmlCommunityApiRoutes(app, { htmlAgent, authDeps, service: htmlCommunityService, authenticate: authMiddleware, authStore, gateway, limiter: requestRateLimiter, config, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin, previewHostIsolationEnabled });
+  if (htmlCommunityEnabled) mountHtmlCommunityApiRoutes(app, { db: deps.db, htmlAgent, authDeps, service: htmlCommunityService, authenticate: authMiddleware, authStore, gateway, limiter: requestRateLimiter, config, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin, previewHostIsolationEnabled });
 
   // POST /motion-api/feedback — Authoritative server persistence + `feedback_submitted` emission.
   // Stores optional free-text `note` strictly in first-party PG (`work_feedback`) and NEVER emits it to analytics.
@@ -6160,6 +6162,9 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   });
   shutdown.register('cloud-tracking', () => cloudTracking.shutdown({ timeoutMs: 3000 }));
   shutdown.register('workflow-app-runner', () => stopWorkflowAppRunner());
+  const reviewServices: ApiAppServices & { createReviewerPreviewUrl?: CreateReviewerPreviewUrl } = services;
+  const stopReviewSync = startReviewSync(config, dbHandle.db, logger, reviewServices.createReviewerPreviewUrl);
+  if (stopReviewSync) shutdown.register('html-review-sync', stopReviewSync);
 
   // In AUTH_MODE=dev, eagerly provision the dev tenant & welcome project (non-fatal if catalog isn't synced yet).
   if (config.AUTH_MODE === 'dev') {

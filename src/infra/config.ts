@@ -105,9 +105,13 @@ const rawConfigSchema = z.object({
   BIND_HOST: z.string().min(1).default('0.0.0.0'),
   WORKER_METRICS_PORT: z.coerce.number().int().min(0).max(65535).default(9090),
   METRICS_AUTH_TOKEN: optionalNonEmptyString,
-  // Optional outbound feedback delivery. Supply only to media workers.
+  // Shared application identity for feedback delivery and HTML moderation.
   FEISHU_APP_ID: optionalNonEmptyString,
   FEISHU_APP_SECRET: optionalNonEmptyString,
+  FEISHU_HTML_REVIEW_CHAT_ID: optionalNonEmptyString,
+  FEISHU_HTML_REVIEW_OPEN_IDS: optionalNonEmptyString,
+  FEISHU_HTML_REVIEW_ENCRYPT_KEY: optionalNonEmptyString,
+  FEISHU_HTML_REVIEW_VERIFICATION_TOKEN: optionalNonEmptyString,
   FEISHU_FEEDBACK_APP_TOKEN: optionalNonEmptyString,
   FEISHU_FEEDBACK_TABLE_ID: optionalNonEmptyString,
   NODE_ENV: z.preprocess(

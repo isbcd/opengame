@@ -1,6 +1,7 @@
 import { sha256Canonical } from '../../../shared/idempotency-key.ts';
 import type { HtmlCommunityItem, HtmlCommunityVisibility } from '../../../shared/html-community.ts';
 import { HTML_COMMUNITY_DEFAULT_QUOTAS } from './helpers.ts';
+import { seoVersion } from './seo-review.ts';
 import { extractHtmlSeoSignals, hasThinContent } from './seo-enrichment.ts';
 import { normalizePlanTier } from '../billing-plan.ts';
 import type { HtmlArtifactPublisherPort, HtmlCloudViewer, HtmlCommunityQuotaLimits, HtmlCommunityStorePort, HtmlPolicyPort } from './ports.ts';
@@ -98,6 +99,12 @@ export async function readReviewSource(item: HtmlCommunityItem, publisher: HtmlA
   }
 }
 
+async function queuePendingReview(store: HtmlCommunityStorePort, saved: HtmlCommunityItem, screening: boolean) {
+  if (saved.visibility === 'public' && saved.moderationStatus === 'pending') {
+    await store.enqueueReviewCard(saved.id, seoVersion(saved), screening);
+  }
+}
+
 export async function retainListingReview(
   store: HtmlCommunityStorePort, item: HtmlCommunityItem, reason: 'review' | 'thin',
 ): Promise<HtmlCommunityItem> {
@@ -107,11 +114,14 @@ export async function retainListingReview(
     const current = await scoped.getSubmission(item.id);
     if (!current?.preflight || current.snapshotRevision !== revision || current.reviewedAt !== item.reviewedAt ||
         (current.moderationStatus !== 'pending' && current.moderationStatus !== 'none')) return current ?? item;
-    return scoped.upsertSubmission({
+    const saved = await scoped.upsertSubmission({
       ...current, expected: current,
       preflight: { ...current.preflight, listingReview: { revision, reason } },
       updatedAt: Math.max(Date.now(), current.updatedAt + 1),
     }, 'moderator');
+    // Recording a manual hold advances the version. Queue that version in the same transaction.
+    await queuePendingReview(scoped, saved, false);
+    return saved;
   });
 }
 
@@ -147,6 +157,7 @@ export async function savePublication(
       ...(eligible && !screen ? { moderationStatus: 'approved', reviewedAt: Date.now() } : {}),
       updatedAt: Math.max(item.updatedAt, (current?.updatedAt ?? 0) + 1), expected: current ?? undefined,
     });
+    await queuePendingReview(store, saved, eligible && screen);
     return { saved, screening: eligible && screen };
   };
   const fingerprint = item.snapshotRevision;

@@ -310,7 +310,12 @@ export class HtmlCommunityService {
   }
 
   private scheduleSeoEnrichment(item: HtmlCommunityItem, htmlSource?: string | null, screening = false): void {
-    void this.runSeoEnrichment(item, htmlSource, screening).catch(() => {
+    let superseded = false;
+    void this.runSeoEnrichment(item, htmlSource, screening).then(result => {
+      superseded = screening && seoVersion(result) !== seoVersion(item);
+    }).finally(async () => {
+      if (screening) await this.store.finishReviewScreening(item.id, seoVersion(item), superseded);
+    }).catch(() => {
       warnSeo('background');
     });
   }
@@ -900,6 +905,32 @@ export class HtmlCommunityService {
     this.assertAdminToken(input.providedToken);
     const existing = await this.store.getSubmission(input.itemId);
     if (!existing) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
+    const updated = await this.writeModeration(this.store, existing, input);
+    this.afterModeration(updated);
+    return { submission: displayHtmlItem(updated) };
+  }
+
+  async moderateReviewCard(store: HtmlCommunityStorePort, input: {
+    submissionId: string; version: string; actorId: string; decision: 'approved' | 'rejected' | 'taken_down';
+  }) {
+    const item = await store.getSubmission(input.submissionId);
+    if (!item || item.id !== input.submissionId || item.visibility !== 'public' ||
+        item.moderationStatus !== 'pending' || seoVersion(item) !== input.version) return null;
+    try {
+      return await this.writeModeration(store, item, input);
+    } catch (error) {
+      if (error instanceof HtmlCommunityError && error.code === 'SUBMISSION_CHANGED') return null;
+      throw error;
+    }
+  }
+
+  afterModeration(updated: HtmlCommunityItem) {
+    if (acceptsSeoDraft(updated)) this.scheduleSeoEnrichment({ ...updated, seoEnrichment: undefined });
+  }
+
+  private async writeModeration(store: HtmlCommunityStorePort, existing: HtmlCommunityItem, input: {
+    actorId: string; decision: HtmlModerationDecision; reason?: string | null; editorialRank?: number | null;
+  }) {
     const now = Math.max(Date.now(), existing.updatedAt + 1);
     const updated: HtmlCommunityItem = {
       ...existing,
@@ -910,11 +941,8 @@ export class HtmlCommunityService {
       editorialRank: input.editorialRank !== undefined ? input.editorialRank : existing.editorialRank,
       updatedAt: now,
     };
-    await this.store.upsertSubmission({ ...updated, expected: existing }, 'moderator');
-    if (acceptsSeoDraft(updated)) {
-      this.scheduleSeoEnrichment({ ...updated, seoEnrichment: undefined });
-    }
-    await this.store.appendModerationLog({ itemId: existing.id, decision: input.decision, reason: updated.moderationReason ?? null, actorId: input.actorId });
-    return { submission: displayHtmlItem(updated) };
+    await store.upsertSubmission({ ...updated, expected: existing }, 'moderator');
+    await store.appendModerationLog({ itemId: existing.id, decision: input.decision, reason: updated.moderationReason ?? null, actorId: input.actorId });
+    return updated;
   }
 }

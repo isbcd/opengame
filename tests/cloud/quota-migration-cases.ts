@@ -76,11 +76,12 @@ export function registerQuotaMigrationTests(base: string | undefined) {
     await runMigrations({ connectionString });
     const complete = await history();
     assert.deepEqual(complete.slice(0, 30), partial);
-    assert.equal(complete.length, 37);
+    assert.equal(complete.length, 38);
     assert.equal(Number(complete[33].created_at), 1798444800000);
     assert.equal(Number(complete[34].created_at), 1798531200000);
     assert.equal(Number(complete[35].created_at), 1798617600000);
     assert.equal(Number(complete[36].created_at), 1798704000000);
+    assert.equal(Number(complete[37].created_at), 1798790400000);
   });
 
   test('a second migration process waits beyond the DDL lock timeout and exits without replaying SQL', { skip: !base }, async t => {
@@ -101,7 +102,7 @@ export function registerQuotaMigrationTests(base: string | undefined) {
       assert.ok(Date.now() - started > 5_000);
     })();
     await Promise.all([first, second]);
-    assert.equal((await history()).length, 37);
+    assert.equal((await history()).length, 38);
   });
 
   async function historical(t: TestContext, count = 1) {

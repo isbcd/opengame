@@ -63,8 +63,24 @@ async function readJsonBody(c: Context, fallback: unknown = null): Promise<unkno
  * Dedicated internal CMS & moderation router (`/internal/cms/html-explore/*`).
  * Completely isolated from public `/motion-api/html-community/*` and external MCP surfaces.
  */
-export function createHtmlCommunityCmsRoutes(deps: { service: HtmlCommunityService }) {
+export function createHtmlCommunityCmsRoutes(deps: {
+  service: HtmlCommunityService;
+  retryCard?: (target: { submissionId: string; version: string }) => Promise<boolean>;
+}) {
   const app = new Hono();
+
+  app.post('/items/:id/retry-review-card', requireReviewOrigin, bodyLimit({ maxSize: 4096 }), async c => {
+    try {
+      deps.service.assertAdminToken(extractAdminToken(c));
+      const parsed = z.object({ version: z.string().regex(/^[a-f0-9]{64}$/) }).safeParse(await readJsonBody(c));
+      if (!parsed.success) return c.json({ error: { code: 'INVALID_ARGUMENT' } }, 400);
+      const queued = await deps.retryCard?.({ submissionId: c.req.param('id'), version: parsed.data.version });
+      if (!queued) return c.json({ error: { code: 'CARD_NOT_RETRYABLE' } }, 409);
+      return c.json({ queued }, 202);
+    } catch (err) {
+      return handleCmsError(c, err);
+    }
+  });
 
   app.get('/seo/queue', async c => {
     try {
