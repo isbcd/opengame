@@ -1,6 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { useEffect, useMemo, useState, type RefObject } from 'react';
+import { Fragment, useEffect, useMemo, useState, type RefObject } from 'react';
 import {
   HTML_COMMUNITY_BRAND_NAME,
   HTML_COMMUNITY_REACTIONS,
@@ -493,57 +493,7 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
             </div>
 
             {activeItem && (
-              <details className="om-html-detail-seo-fold">
-                <summary className="om-html-detail-seo-fold-summary">
-                  <span>{t('About this HTML work & FAQ')}</span>
-                  <RemixIcon name="arrow-down-s-line" size={15} className="om-html-detail-seo-fold-chevron" />
-                </summary>
-                <div className="om-html-detail-seo-fold-body">
-                  <p>
-                    {(!locale.toLowerCase().startsWith('zh') && activeItem.seoEnrichment?.seoOverview)
-                      || localizedDescription
-                      || t('Interactive HTML creation hosted for instant browser preview on OpenDesign.')}
-                  </p>
-                  <p>
-                    {locale.toLowerCase().startsWith('zh')
-                      ? `「${localizedTitle}」由 ${activeItem.authorName} 发布在 OpenDesign Explore「${t(CATEGORY_VISUAL_META[activeItem.category].label)}」分类，支持在浏览器中免安装直接运行、画面打点评论协作，以及一键 Remix 进入 OpenDesign 进行二次创作与免费云端托管。`
-                      : `${localizedTitle} by ${activeItem.authorName} runs directly in your browser under ${t(CATEGORY_VISUAL_META[activeItem.category].label)} on OpenDesign Explore. Preview it live with zero setup, leave anchored visual review pins, or remix it into your own project.`}
-                  </p>
-                  <dl className="om-html-detail-seo-faq">
-                    {(!locale.toLowerCase().startsWith('zh') && activeItem.seoEnrichment?.faqs && activeItem.seoEnrichment.faqs.length > 0) ? (
-                      activeItem.seoEnrichment.faqs.map((faq, idx) => (
-                        <div key={idx}>
-                          <dt>{faq.question}</dt>
-                          <dd>{faq.answer}</dd>
-                        </div>
-                      ))
-                    ) : (
-                      <>
-                        <dt>
-                          {locale.toLowerCase().startsWith('zh')
-                            ? `如何基于「${localizedTitle}」进行二创？`
-                            : `How can I remix ${localizedTitle}?`}
-                        </dt>
-                        <dd>
-                          {locale.toLowerCase().startsWith('zh')
-                            ? '点击上方「Remix」按钮即可将该作品的交互结构与预览上下文带入 OpenDesign 工作区，继续修改样式、逻辑或导出部署。'
-                            : 'Click the Remix button above to open this creation in OpenDesign, customize its layout or gameplay, and publish your own live URL.'}
-                        </dd>
-                        <dt>
-                          {locale.toLowerCase().startsWith('zh')
-                            ? '如何免费托管自己的 HTML 作品？'
-                            : 'How do I host my own HTML file for free?'}
-                        </dt>
-                        <dd>
-                          {locale.toLowerCase().startsWith('zh')
-                            ? '在 OpenDesign 中发布你的网页、小游戏或演示文稿，即可获得独立沙盒预览链接并投稿至 OpenDesign Explore 展示。'
-                            : 'Upload or publish any HTML project, game, or interactive deck on OpenDesign to get a sandboxed live preview URL and submit it to OpenDesign Explore.'}
-                        </dd>
-                      </>
-                    )}
-                  </dl>
-                </div>
-              </details>
+              <HtmlSeoDetails item={activeItem} title={localizedTitle} description={localizedDescription} />
             )}
 
             {relatedItems.length > 0 && (
@@ -589,5 +539,63 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
         )}
       </aside>
     </>
+  );
+}
+
+export function HtmlSeoDetails({ item, title, description }: {
+  item: Pick<HtmlCommunityItem, 'authorName' | 'category' | 'seoDisplay'>;
+  title: string;
+  description: string;
+}) {
+  const { t, locale } = useI18n();
+  const display = locale === 'en' ? item.seoDisplay : undefined;
+  return (
+    <details className="om-html-detail-seo-fold">
+      <summary className="om-html-detail-seo-fold-summary">
+        <span>{t('About this HTML work & FAQ')}</span>
+        <RemixIcon name="arrow-down-s-line" size={15} className="om-html-detail-seo-fold-chevron" />
+      </summary>
+      <div className="om-html-detail-seo-fold-body">
+        <p>
+          {display?.overview || description || t('Interactive HTML creation hosted for instant browser preview on OpenDesign.')}
+        </p>
+        <p>
+          {locale.toLowerCase().startsWith('zh')
+            ? `「${title}」由 ${item.authorName} 发布在 OpenDesign Explore「${t(CATEGORY_VISUAL_META[item.category].label)}」分类，支持在浏览器中免安装直接运行、画面打点评论协作，以及一键 Remix 进入 OpenDesign 进行二次创作与免费云端托管。`
+            : `${title} by ${item.authorName} runs directly in your browser under ${t(CATEGORY_VISUAL_META[item.category].label)} on OpenDesign Explore. Preview it live with zero setup, leave anchored visual review pins, or remix it into your own project.`}
+        </p>
+        <dl className="om-html-detail-seo-faq">
+          {display?.faqs?.length ? display.faqs.map((faq, index) => (
+            <Fragment key={index}>
+              <dt>{faq.question}</dt>
+              <dd>{faq.answer}</dd>
+            </Fragment>
+          )) : (
+            <>
+              <dt>
+                {locale.toLowerCase().startsWith('zh')
+                  ? `如何基于「${title}」进行二创？`
+                  : `How can I remix ${title}?`}
+              </dt>
+              <dd>
+                {locale.toLowerCase().startsWith('zh')
+                  ? '点击上方「Remix」按钮即可将该作品的交互结构与预览上下文带入 OpenDesign 工作区，继续修改样式、逻辑或导出部署。'
+                  : 'Click the Remix button above to open this creation in OpenDesign, customize its layout or gameplay, and publish your own live URL.'}
+              </dd>
+              <dt>
+                {locale.toLowerCase().startsWith('zh')
+                  ? '如何免费托管自己的 HTML 作品？'
+                  : 'How do I host my own HTML file for free?'}
+              </dt>
+              <dd>
+                {locale.toLowerCase().startsWith('zh')
+                  ? '在 OpenDesign 中发布你的网页、小游戏或演示文稿，即可获得独立沙盒预览链接并投稿至 OpenDesign Explore 展示。'
+                  : 'Upload or publish any HTML project, game, or interactive deck on OpenDesign to get a sandboxed live preview URL and submit it to OpenDesign Explore.'}
+              </dd>
+            </>
+          )}
+        </dl>
+      </div>
+    </details>
   );
 }

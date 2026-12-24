@@ -473,4 +473,51 @@ describe('HtmlCommunityDetailModal', () => {
     });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('resolves direct deep links addressed by slug when item.id differs from item.slug and appends embed=1 to share previews', async () => {
+    const unlistedBySlug: HtmlCommunityItem = {
+      ...makeItem('sub-22921fae-294', 'E2E Smoke Widget', 'other', 'elian'),
+      slug: 'e2e-smoke-widget-ae-294',
+      visibility: 'unlisted',
+      moderationStatus: 'none',
+      showShareShell: true,
+      shareUrl: 'https://preview.example.com/share/html/e2e-smoke-widget-ae-294/',
+      previewUrl: 'https://preview.example.com/share/html/e2e-smoke-widget-ae-294/',
+    };
+    vi.spyOn(htmlCommunityClient, 'fetchItem').mockResolvedValueOnce({
+      item: unlistedBySlug,
+      comments: [{ ...SAMPLE_COMMENT, itemId: unlistedBySlug.id, body: 'Persisted pin note' }],
+      related: [],
+      viewer: { liked: false, bookmarked: false, reactions: [] },
+    });
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <I18nProvider locale="en">
+          <HtmlCommunityDetailModal
+            itemId="e2e-smoke-widget-ae-294"
+            poolItems={[]}
+            onClose={() => {}}
+            onRemix={() => {}}
+            onItemUpdated={() => {}}
+            onSelectTopic={() => {}}
+          />
+        </I18nProvider>,
+      );
+      await flushMicrotasks();
+    });
+
+    expect(document.body.querySelector('.om-html-detail-bar-title')?.textContent).toBe('E2E Smoke Widget');
+    const iframe = document.body.querySelector<HTMLIFrameElement>('iframe.om-html-detail-iframe');
+    expect(iframe).not.toBeNull();
+    expect(iframe!.getAttribute('src')).toBe('https://preview.example.com/share/html/e2e-smoke-widget-ae-294/?embed=1');
+
+    const commentsBtn = document.body.querySelector<HTMLButtonElement>('[data-action="comments"] button')!;
+    await act(async () => {
+      commentsBtn.click();
+      await flushMicrotasks();
+    });
+    expect(document.body.querySelector('.om-html-detail-aside')?.textContent).toContain('Persisted pin note');
+  });
 });

@@ -1,6 +1,15 @@
+import type { Redis } from 'ioredis';
+import { createSeoQuota } from '../../services/html-community/seo-quota.ts';
+import type { PublishApprovals } from '../../../shared/publish-approval.ts';
+import type { AuthContext } from '../../contracts/auth.ts';
+import { createHtmlApprovalGate } from '../../services/html-community/agent-approval.ts';
+import { createHtmlAgentUploads } from '../../services/html-community/agent-upload.ts';
+import { resolveHtmlCloudViewer } from '../../services/html-community/viewer.ts';
 import type { Hono, MiddlewareHandler } from 'hono';
+import { isVisibleInPublicHtmlCommunity } from '../../../shared/html-community.ts';
 import { parseLocalizedHtmlCommunityPath } from '../../../shared/localized-html-community.ts';
-import type { AuthEnv } from '../../auth/middleware.ts';
+import { createMcpBearerAuthMiddleware, type AuthEnv, type AuthMiddlewareDeps } from '../../auth/middleware.ts';
+import { createHtmlAgentUploadRoutes } from './agent-upload.ts';
 import type { AuthStore } from '../../auth/store.ts';
 import type { Database } from '../../db/client.ts';
 import type { WindowedRateLimiter } from '../../infra/request-rate-limit.ts';
@@ -42,18 +51,30 @@ type HtmlMountConfig = {
   HTML_COMMUNITY_AUTO_APPROVE_MIN_SCORE?: number;
   PRISM_CONTENT_ENV?: PrismHtmlEnvironment;
   PRISM_PUBLIC_ORIGIN?: string;
+  HTML_COMMUNITY_SEO_LLM_ENABLED?: boolean;
+  HTML_COMMUNITY_SEO_LLM_USER_DAILY_LIMIT?: number;
+  HTML_COMMUNITY_SEO_LLM_SITE_DAILY_LIMIT?: number;
   HTML_COMMUNITY_SEO_LLM_BASE_URL?: string;
   HTML_COMMUNITY_SEO_LLM_API_KEY?: string;
+  HTML_COMMUNITY_SEO_LLM_PROVIDER_ID?: string;
+  HTML_COMMUNITY_SEO_LLM_FORMAT?: 'json_schema' | 'json_object' | 'off';
+  HTML_COMMUNITY_SEO_LLM_TIMEOUT_MS?: number;
   HTML_COMMUNITY_SEO_LLM_MODEL?: string;
 };
 
 export function createHtmlCommunityRuntime(deps: {
+  redis?: Pick<Redis, 'eval'>;
   db: Database;
-  storage: Parameters<typeof createCloudHtmlArtifactPublisher>[0]['storage'];
+  storage: import('../../contracts/storage.ts').StoragePort;
+  tickets?: Parameters<typeof createHtmlAgentUploads>[0]['tickets'];
+  authStore: AuthStore;
+  gateway: import('../../services/account-plan.ts').AccountPlanSource['gateway'];
+  publishApprovals: PublishApprovals;
+  limiter: WindowedRateLimiter;
   config: HtmlMountConfig;
   shareOrigin: string;
   appOrigin: string;
-}): { enabled: boolean; service: HtmlCommunityService } {
+}) {
   const enabled = deps.config.HTML_COMMUNITY_ENABLED !== false;
   const publisher = createCloudHtmlArtifactPublisher({
     shareOrigin: deps.shareOrigin,
@@ -84,12 +105,36 @@ export function createHtmlCommunityRuntime(deps: {
     catalog,
     adminToken: deps.config.OPENDESIGN_HTML_MODERATION_TOKEN || deps.config.OPENDESIGN_HTML_COMMUNITY_ADMIN_TOKEN,
     seoLlmConfig: {
+      enabled: deps.config.HTML_COMMUNITY_SEO_LLM_ENABLED && Boolean(deps.config.HTML_COMMUNITY_SEO_LLM_PROVIDER_ID?.trim()),
+      ...(deps.redis ? createSeoQuota(deps.redis, deps.config.HTML_COMMUNITY_SEO_LLM_USER_DAILY_LIMIT,
+        deps.config.HTML_COMMUNITY_SEO_LLM_SITE_DAILY_LIMIT) : {}),
       baseUrl: deps.config.HTML_COMMUNITY_SEO_LLM_BASE_URL,
       apiKey: deps.config.HTML_COMMUNITY_SEO_LLM_API_KEY,
+      providerId: deps.config.HTML_COMMUNITY_SEO_LLM_PROVIDER_ID,
+      format: deps.config.HTML_COMMUNITY_SEO_LLM_FORMAT,
+      timeoutMs: deps.config.HTML_COMMUNITY_SEO_LLM_TIMEOUT_MS,
       model: deps.config.HTML_COMMUNITY_SEO_LLM_MODEL,
     },
   });
-  return { enabled, service };
+  const htmlAgent = enabled && deps.config.objectStorageConfigured && deps.tickets
+    ? createHtmlAgentRuntime({
+        origin: deps.appOrigin, storage: deps.storage, tickets: deps.tickets, policy,
+        authStore: deps.authStore, gateway: deps.gateway, publishApprovals: deps.publishApprovals, limiter: deps.limiter,
+      })
+    : undefined;
+  return { enabled, service, htmlAgent };
+}
+
+export function createHtmlAgentRuntime(deps: Parameters<typeof createHtmlAgentUploads>[0] & {
+  authStore: Pick<AuthStore, 'findUserById'>;
+  gateway?: import('../../services/account-plan.ts').AccountPlanSource['gateway'];
+  publishApprovals: PublishApprovals;
+}) {
+  return {
+    uploads: createHtmlAgentUploads(deps),
+    resolveViewer: (auth: AuthContext) => resolveHtmlCloudViewer(auth, deps),
+    requireApproval: createHtmlApprovalGate(deps.publishApprovals, deps.origin),
+  };
 }
 
 export function mountHtmlCommunityShareRoutes(
@@ -104,7 +149,10 @@ export function mountHtmlCommunityApiRoutes(
   deps: {
     service: HtmlCommunityService;
     authenticate: MiddlewareHandler<AuthEnv>;
+    htmlAgent?: ReturnType<typeof createHtmlAgentRuntime>;
+    authDeps: AuthMiddlewareDeps;
     authStore: AuthStore;
+    gateway: import('../../services/model-gateway.ts').PlatformModelGateway;
     limiter: WindowedRateLimiter;
     config: HtmlMountConfig;
     shareOrigin: string;
@@ -112,12 +160,19 @@ export function mountHtmlCommunityApiRoutes(
     previewHostIsolationEnabled: boolean;
   },
 ): void {
+  if (deps.htmlAgent) {
+    app.route('/', createHtmlAgentUploadRoutes({
+      ...deps.htmlAgent,
+      authenticate: createMcpBearerAuthMiddleware(deps.authDeps),
+    }));
+  }
   app.route(
     '/motion-api/html-community',
     createHtmlCommunityRoutes({
       service: deps.service,
       authenticate: deps.authenticate,
       authStore: deps.authStore,
+      gateway: deps.gateway,
       limiter: deps.limiter,
       trustProxyHops: deps.config.TRUST_PROXY_HOPS,
       playOrigin: deps.shareOrigin,
@@ -146,7 +201,7 @@ export function mountHtmlCommunityApiRoutes(
       status: 200,
       headers: {
         'Content-Type': 'application/xml; charset=utf-8',
-        'Cache-Control': 'public, max-age=300',
+        'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
       },
     });
@@ -198,8 +253,9 @@ export async function applyHtmlCommunitySeoToDocument(deps: {
     ...seoOverrides,
   });
   const itemHasLocale = !seoItem || !htmlRoute || getItemIndexableLocales(seoItem).includes(htmlRoute.locale);
+  const itemIndexable = !seoItem || isVisibleInPublicHtmlCommunity(seoItem);
   const robotsHeaders: Record<string, string> =
-    missingItem || !isProductionSeoOrigin(deps.appPublicOrigin) || !itemHasLocale
+    missingItem || !isProductionSeoOrigin(deps.appPublicOrigin) || !itemHasLocale || !itemIndexable
       ? { 'X-Robots-Tag': 'noindex, nofollow' }
       : {};
   return { html, notFound: missingItem, robotsHeaders };

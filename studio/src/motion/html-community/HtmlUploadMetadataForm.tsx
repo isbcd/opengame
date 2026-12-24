@@ -9,6 +9,7 @@ import {
 import { Checkbox } from '../../components/ui/Checkbox';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
+import { campaignPricingUrl, newCampaignEntryId, studioFreeGateSource } from '../campaignAttribution';
 import { startDirectAccountSignIn } from '../directSignIn';
 import { CATEGORY_VISUAL_META } from './htmlCommunityVisuals';
 import { formatByteSize, type PreparedClientUploadBundle } from './htmlDropIngestion';
@@ -47,7 +48,7 @@ const VISIBILITY_OPTIONS: ReadonlyArray<{
 }> = [
   { mode: 'public', title: 'Public · Community', badge: 'FREE', desc: 'Direct link works right away; listed in the public gallery after review.' },
   { mode: 'unlisted', title: 'Unlisted · Direct link', badge: 'FREE', desc: 'Only people with the link can open and review; hidden from community feed.' },
-  { mode: 'private', title: 'Private · Team only', badge: 'Plus', tone: 'plus', desc: 'Restrict access to invited teammates and password-protected reviews.' },
+  { mode: 'private', title: 'Private · Only you', badge: 'Plus', tone: 'plus', desc: 'Only you can view this creation.' },
 ];
 
 export function LiveCoverFrame({
@@ -204,7 +205,6 @@ export function HtmlUploadMetadataForm({
   error,
   needsSignInPrompt,
   onSwitchSource,
-  onSaveLocalPreview,
 }: {
   isFileSource: boolean;
   preparedBundle: PreparedClientUploadBundle | null;
@@ -215,9 +215,9 @@ export function HtmlUploadMetadataForm({
   error: string | null;
   needsSignInPrompt: boolean;
   onSwitchSource: () => void;
-  onSaveLocalPreview: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const [entryId] = useState(newCampaignEntryId);
   const [draftCoverTab, setDraftCoverTab] = useState<CoverPreviewTab>('desktop');
   const [previewExpanded, setPreviewExpanded] = useState(false);
 
@@ -379,11 +379,15 @@ export function HtmlUploadMetadataForm({
           })}
         </div>
 
+        {activeVisibility === 'public' && typeof document !== 'undefined' &&
+          document.head.querySelector('meta[name="html-community-seo"][content="enabled"]') && (
+          <span className="text-xs text-text-muted">{t('After approval, text from public submissions may be sent to an AI service to generate search descriptions. Generated content may appear on the work page.')}</span>
+        )}
         {draft.privateRequested && (
           <div className="om-html-private-gate" role="note">
-            <span>{t('Private HTML hosting is included in OpenDesign Plus. Use Public or Unlisted for free, or upgrade to unlock private team links.')}</span>
+            <span>{t('Private hosting is included in Plus.')}</span>
             <a
-              href="https://open-design.ai/pricing/?od_entry_source=html_community_private_gate"
+              href={campaignPricingUrl(locale, studioFreeGateSource, entryId, { placementId: 'html_community_private_gate' })}
               target="_blank"
               rel="noopener noreferrer"
               className="om-html-private-upgrade-link"
@@ -475,9 +479,6 @@ export function HtmlUploadMetadataForm({
             <div className="flex flex-wrap items-center gap-2">
               <Button type="button" size="sm" variant="plain" className="om-html-warm-cta" onClick={() => void startDirectAccountSignIn('other_hook')}>
                 {t('Sign in to Cloud')}
-              </Button>
-              <Button type="button" size="sm" variant="plain" className="om-html-warm-soft-btn" onClick={onSaveLocalPreview}>
-                {t('Save local preview')}
               </Button>
             </div>
           )}

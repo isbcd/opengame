@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiUrl } from '../../../../shared/api-paths';
@@ -7,7 +7,7 @@ import { readZipEntries } from '../../../../shared/browser-zip';
 import type { HtmlCommunityItem } from '../../../../shared/html-community';
 import { I18nProvider } from '../../i18n/I18n';
 import { HtmlCommunityUploadDialog } from './HtmlCommunityUploadDialog';
-import { htmlCommunityClient } from './htmlCommunityClient';
+import { HtmlCommunityApiError, htmlCommunityClient } from './htmlCommunityClient';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -89,6 +89,131 @@ describe('HtmlCommunityUploadDialog ceremony and launch choreography', () => {
     }
     container.remove();
     vi.restoreAllMocks();
+  });
+
+  it('creates a separate publication after sharing an updated version', async () => {
+    const original = makeDeployedItem();
+    const creations = new Map([[original.id, original]]);
+    const upload = vi.spyOn(htmlCommunityClient, 'uploadAndDeploy').mockImplementation(async body => {
+      const id = body.updateSubmissionId ?? 'second';
+      const item = { ...original, id, title: body.title ?? 'Untitled' };
+      creations.set(id, item);
+      return { item, submission: item, deployment: null, notice: '' };
+    });
+    function ProfileUpload() {
+      const [target, setTarget] = useState<HtmlCommunityItem | null>(original);
+      return <HtmlCommunityUploadDialog open updatingItem={target} onShareAnother={() => setTarget(null)}
+        onClose={() => {}} onUploaded={() => {}} onOpenProfile={() => {}} />;
+    }
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<I18nProvider locale="en"><ProfileUpload /></I18nProvider>);
+    });
+    const click = async (label: string) => {
+      const button = Array.from(document.body.querySelectorAll('button')).find(btn => btn.textContent?.includes(label));
+      expect(button, label).toBeDefined();
+      await act(async () => { button!.click(); });
+    };
+    const publish = async () => {
+      await click('Paste HTML');
+      await click('Load sample page');
+      await click('Continue to Publish');
+      await click(document.body.textContent?.includes('Publish New Version') ? 'Publish New Version' : 'Publish & Get Link');
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 450)); });
+    };
+    await publish();
+    expect(upload.mock.calls[0]?.[0].updateSubmissionId).toBe(original.id);
+    const updated = creations.get(original.id);
+    await click('Share another');
+    await publish();
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(upload.mock.calls[1]![0]).not.toHaveProperty('updateSubmissionId');
+    expect(creations.get(original.id)).toBe(updated);
+    expect(creations.size).toBe(2);
+  });
+
+  it('shows available upload sources and describes private access for the owner', async () => {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<I18nProvider locale="en">
+        <HtmlCommunityUploadDialog open onClose={() => {}} onUploaded={() => {}} onOpenProfile={() => {}} />
+      </I18nProvider>);
+    });
+    const click = async (label: string) => {
+      const button = Array.from(document.body.querySelectorAll('button')).find(btn => btn.textContent?.includes(label));
+      expect(button, label).toBeDefined();
+      await act(async () => { button!.click(); });
+    };
+    expect(document.body.textContent).not.toContain('My Projects');
+    await click('Paste HTML');
+    await click('Load sample page');
+    await click('Continue to Publish');
+    await click('Private · Only you');
+    expect(document.body.textContent).toContain('Only you can view this creation.');
+    expect(document.body.textContent).toContain('Private hosting is included in Plus.');
+  });
+
+  it('declines legacy local previews before sending a request', async () => {
+    const send = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected request'));
+    await expect(htmlCommunityClient.uploadAndDeploy({ allowLocalFallback: true, htmlContent: '<main>Preview</main>' }))
+      .rejects.toMatchObject({ code: 'LOCAL_PREVIEW_ONLY' });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('keeps the draft preview on device before publication and after a sign-in prompt', async () => {
+    const upload = vi.spyOn(htmlCommunityClient, 'uploadAndDeploy')
+      .mockRejectedValue(new HtmlCommunityApiError('Sign in to publish', 401, 'AUTH_REQUIRED'));
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <I18nProvider locale="en">
+          <HtmlCommunityUploadDialog open initialHtml="<!doctype html><title>Sample</title><main>Example</main>"
+            onClose={() => {}} onUploaded={() => {}} onOpenProfile={() => {}} />
+        </I18nProvider>,
+      );
+    });
+    const button = (label: string) => Array.from(document.body.querySelectorAll('button')).find(btn => btn.textContent?.includes(label));
+    await act(async () => { button('Continue to Publish')!.click(); });
+    await act(async () => { document.querySelectorAll('summary').forEach(el => {
+      if (el.textContent?.includes('Live cover preview')) el.click();
+    }); });
+    expect(document.querySelector('iframe[srcdoc]')).not.toBeNull();
+    await act(async () => {
+      button('Save local preview')?.click();
+      await new Promise(resolve => setTimeout(resolve, 60));
+    });
+    expect(upload).not.toHaveBeenCalled();
+    await act(async () => {
+      button('Publish & Get Link')!.click();
+      await new Promise(resolve => setTimeout(resolve, 60));
+    });
+    expect(button('Sign in to Cloud')).toBeDefined();
+    expect(button('Save local preview')).toBeUndefined();
+    expect(upload).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])('shows the public copy notice only when enabled (%s)', async enabled => {
+    const meta = document.createElement('meta');
+    meta.name = 'html-community-seo';
+    meta.content = 'enabled';
+    if (enabled) document.head.append(meta);
+    try {
+      await act(async () => {
+        root = createRoot(container);
+        root.render(
+          <I18nProvider locale="en">
+            <HtmlCommunityUploadDialog open initialFiles={[new File(['<title>Orbit</title>'], 'index.html', { type: 'text/html' })]}
+              onClose={() => {}} onUploaded={() => {}} onOpenProfile={() => {}} />
+          </I18nProvider>,
+        );
+        await flushMicrotasks(12);
+      });
+      expect(document.body.textContent).toContain('Publish & Get Link');
+      expect(document.body.textContent?.includes('generate search descriptions')).toBe(enabled);
+      expect(document.body.textContent?.includes('may appear on the work page')).toBe(enabled);
+    } finally {
+      meta.remove();
+    }
   });
 
   it('animates step connector, launches full-viewport confetti, and activates share momentum on Copy link', async () => {
@@ -289,4 +414,13 @@ describe('HtmlCommunityUploadDialog ceremony and launch choreography', () => {
       window.matchMedia = originalMatchMedia;
     }
   });
+});
+
+it('offers only connection instructions to external clients', async () => {
+  const { buildHtmlCommunityMcpSnippets } = await import('./htmlCommunityMcp');
+  const snippets = buildHtmlCommunityMcpSnippets(null, null);
+  expect(snippets.local).toBe('');
+  expect(snippets.remote).toContain(snippets.endpoint);
+  expect(snippets.cli).toContain(snippets.endpoint);
+  expect(JSON.stringify(snippets)).not.toMatch(/opendesign_(catalog|publish)|opendesign:\/\/workflow/);
 });

@@ -1,3 +1,4 @@
+import { SEO_SITE_DAILY_LIMIT, SEO_USER_DAILY_LIMIT } from '../services/html-community/seo-quota.ts';
 import { gameTestConfig, type GameTestConfig } from './game-test-config.ts';
 import os from 'node:os';
 import path from 'node:path';
@@ -306,8 +307,14 @@ const rawConfigSchema = z.object({
     (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
     z.coerce.number().int().positive().optional(),
   ),
+  HTML_COMMUNITY_SEO_LLM_ENABLED: booleanEnv.default(false),
+  HTML_COMMUNITY_SEO_LLM_USER_DAILY_LIMIT: z.coerce.number().int().nonnegative().default(SEO_USER_DAILY_LIMIT),
+  HTML_COMMUNITY_SEO_LLM_SITE_DAILY_LIMIT: z.coerce.number().int().nonnegative().default(SEO_SITE_DAILY_LIMIT),
   HTML_COMMUNITY_SEO_LLM_BASE_URL: optionalUrl,
   HTML_COMMUNITY_SEO_LLM_API_KEY: optionalNonEmptyString,
+  HTML_COMMUNITY_SEO_LLM_PROVIDER_ID: optionalNonEmptyString,
+  HTML_COMMUNITY_SEO_LLM_FORMAT: z.enum(['json_schema', 'json_object', 'off']).default('json_schema'),
+  HTML_COMMUNITY_SEO_LLM_TIMEOUT_MS: z.coerce.number().int().positive().max(120_000).default(25_000),
   HTML_COMMUNITY_SEO_LLM_MODEL: optionalNonEmptyString,
 });
 

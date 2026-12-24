@@ -1,3 +1,4 @@
+import { assertOwnerMayEdit } from '../../src/services/html-community/policy.ts';
 import type {
   HtmlCommunityComment,
   HtmlCommunityItem,
@@ -12,6 +13,7 @@ function emptyStats(): HtmlCommunityStats {
 }
 
 export function createInMemoryHtmlCommunityStore(): HtmlCommunityStorePort {
+  const locks = new Map<string, Promise<void>>();
   const submissions = new Map<string, HtmlCommunityItem>();
   const profiles = new Map<string, HtmlUserProfile>();
   const comments = new Map<string, HtmlCommunityComment[]>();
@@ -42,11 +44,27 @@ export function createInMemoryHtmlCommunityStore(): HtmlCommunityStorePort {
     async getSubmissionsByIds(ids) {
       return ids.map((id) => submissions.get(id)).filter((item): item is HtmlCommunityItem => Boolean(item));
     },
-    async upsertSubmission(item) {
+    async listSeoReviews(limit, offset) {
+      return [...submissions.values()].filter(item => isVisibleInPublicHtmlCommunity(item) &&
+        item.seoEnrichment?.review?.status === 'pending').slice(offset, offset + limit);
+    },
+    async updateSeoDraft(expected, draft) {
+      const current = submissions.get(expected.id);
+      if (!current || JSON.stringify(current.seoEnrichment) !== JSON.stringify(expected.seoEnrichment) ||
+          current.updatedAt !== expected.updatedAt ||
+          current.snapshotRevision !== expected.snapshotRevision ||
+          current.visibility !== expected.visibility || current.moderationStatus !== expected.moderationStatus) return null;
+      const saved = { ...current, seoEnrichment: draft };
+      submissions.set(expected.id, saved);
+      return saved;
+    },
+    async upsertSubmission(item, actor = 'owner') {
+      if (actor !== 'moderator') assertOwnerMayEdit(submissions.get(item.id)?.moderationStatus);
       submissions.set(item.id, item);
       return item;
     },
     async deleteSubmission(id) {
+      assertOwnerMayEdit(submissions.get(id)?.moderationStatus);
       if (!submissions.has(id)) return false;
       submissions.delete(id);
       comments.delete(id);
@@ -119,8 +137,17 @@ export function createInMemoryHtmlCommunityStore(): HtmlCommunityStorePort {
     async appendModerationLog() {
       // No-op in memory test store.
     },
-    async withUserLock<T>(_userId: string, fn: (scoped: HtmlCommunityStorePort) => Promise<T>): Promise<T> {
-      return fn(store);
+    async withUserLock<T>(userId: string, fn: (scoped: HtmlCommunityStorePort) => Promise<T>): Promise<T> {
+      const previous = locks.get(userId);
+      const { promise, resolve } = Promise.withResolvers<void>();
+      locks.set(userId, promise);
+      await previous;
+      try {
+        return await fn(store);
+      } finally {
+        resolve();
+        if (locks.get(userId) === promise) locks.delete(userId);
+      }
     },
   };
   return store;

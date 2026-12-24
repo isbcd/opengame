@@ -423,6 +423,7 @@ export function ProfilePage({
         <HtmlCommunityUploadDialog
           open={uploadOpen}
           updatingItem={updatingItem}
+          onShareAnother={() => setUpdatingItem(null)}
           onClose={() => { setUploadOpen(false); setUpdatingItem(null); }}
           onUploaded={() => { void loadProfile(); }}
           onOpenProfile={() => selectTab('links')}

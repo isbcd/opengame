@@ -6,7 +6,6 @@ import { apiUrl } from '../../../../shared/api-paths';
 import { inferHtmlCategoryFromMetadata, type HtmlCommunityItem } from '../../../../shared/html-community';
 import { useI18n, type Translate } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
-import { useAccountSummary } from '../AccountSettings';
 import { HtmlCommunityApiError, htmlCommunityClient } from './htmlCommunityClient';
 import {
   formatByteSize,
@@ -56,10 +55,9 @@ async function buildDeployRequestBody(params: {
   preparedBundle: PreparedClientUploadBundle | null;
   draft: UploadDraftState;
   updatingItem?: HtmlCommunityItem | null;
-  allowLocalFallback: boolean;
   t: Translate;
 }): Promise<{ ok: true; body: DeployRequestBody } | { ok: false; error: string }> {
-  const { sourceTab, htmlCode, selectedProjectKey, selectedFiles, preparedBundle, draft, updatingItem, allowLocalFallback, t } = params;
+  const { sourceTab, htmlCode, selectedProjectKey, selectedFiles, preparedBundle, draft, updatingItem, t } = params;
   const publishToCommunity = draft.privateRequested ? false : draft.submitToCommunity;
   const basePayload = {
     ...(updatingItem ? { updateSubmissionId: updatingItem.id } : {}),
@@ -72,7 +70,6 @@ async function buildDeployRequestBody(params: {
     submitToCommunity: publishToCommunity,
     publishToCommunity,
     visibility: (draft.privateRequested ? 'private' : draft.submitToCommunity ? 'public' : 'unlisted') as 'public' | 'unlisted' | 'private',
-    allowLocalFallback,
   };
 
   if (sourceTab === 'paste') {
@@ -115,6 +112,7 @@ export function HtmlCommunityUploadDialog({
   initialFiles,
   initialHtml,
   updatingItem,
+  onShareAnother,
   onClose,
   onUploaded,
   onOpenProfile,
@@ -124,14 +122,13 @@ export function HtmlCommunityUploadDialog({
   initialFiles?: File[] | null;
   initialHtml?: string | null;
   updatingItem?: HtmlCommunityItem | null;
+  onShareAnother?: () => void;
   onClose: () => void;
   onUploaded: (result: { item: HtmlCommunityItem; notice: string }) => void;
   onOpenProfile: () => void;
   onNotify?: (message: string, variant?: 'info' | 'error') => void;
 }) {
   const { t } = useI18n();
-  const { account } = useAccountSummary();
-  const signedIn = account?.state === 'signed-in';
 
   const [step, setStep] = useState<UploadStep>(1);
   const [sourceTab, setSourceTab] = useState<UploadSourceTab>('files');
@@ -200,6 +197,7 @@ export function HtmlCommunityUploadDialog({
   const resetWizard = () => {
     clearStageTimers();
     analysisSeqRef.current += 1;
+    onShareAnother?.();
     resetSession(null);
     setSelectedProjectKey('');
   };
@@ -376,7 +374,7 @@ export function HtmlCommunityUploadDialog({
     fireConfetti('micro');
   };
 
-  const runDeploy = async (allowLocalFallback: boolean) => {
+  const runDeploy = async () => {
     clearStageTimers();
     setSubmitting(true);
     setPublishStage(0);
@@ -386,7 +384,7 @@ export function HtmlCommunityUploadDialog({
 
     try {
       const built = await buildDeployRequestBody({
-        sourceTab, htmlCode, selectedProjectKey, selectedFiles, preparedBundle, draft, updatingItem, allowLocalFallback, t,
+        sourceTab, htmlCode, selectedProjectKey, selectedFiles, preparedBundle, draft, updatingItem, t,
       });
       if (!built.ok) {
         setError(built.error);
@@ -421,7 +419,7 @@ export function HtmlCommunityUploadDialog({
       onUploaded({ item: deployedItem, notice });
       onNotify?.(t(notice), 'info');
     } catch (err) {
-      if (err instanceof HtmlCommunityApiError && err.code === 'AUTH_REQUIRED') {
+      if (err instanceof HtmlCommunityApiError && (err.status === 401 || err.code === 'AUTH_REQUIRED')) {
         setNeedsSignInPrompt(true);
         setError(err.message);
       } else {
@@ -512,7 +510,7 @@ export function HtmlCommunityUploadDialog({
               <HtmlUploadMetadataForm
                 isFileSource={sourceTab === 'files'} preparedBundle={preparedBundle} sourceSummaryLabel={sourceSummaryLabel}
                 draftPreview={draftPreview} draft={draft} onPatchDraft={patchDraft} error={error}
-                needsSignInPrompt={needsSignInPrompt} onSwitchSource={() => setStep(1)} onSaveLocalPreview={() => void runDeploy(true)}
+                needsSignInPrompt={needsSignInPrompt} onSwitchSource={() => setStep(1)}
               />
             )}
           </div>
@@ -537,12 +535,7 @@ export function HtmlCommunityUploadDialog({
                     <RemixIcon name="arrow-left-line" size={14} /><span>{t('Back')}</span>
                   </Button>
                   <div className="flex flex-wrap items-center gap-2">
-                    {!signedIn && (
-                      <Button type="button" variant="plain" className="om-html-warm-soft-btn" onClick={() => void runDeploy(true)}>
-                        {t('Save local preview')}
-                      </Button>
-                    )}
-                    <Button type="button" variant="plain" className="om-html-warm-cta om-html-warm-cta-shimmer" onClick={() => void runDeploy(false)}>
+                    <Button type="button" variant="plain" className="om-html-warm-cta om-html-warm-cta-shimmer" onClick={() => void runDeploy()}>
                       <RemixIcon name="sparkling-fill" size={15} />
                       <span>{updatingItem ? t('Publish New Version') : t('Publish & Get Link')}</span>
                     </Button>

@@ -1,4 +1,5 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { sha256Canonical } from '../../../shared/idempotency-key.ts';
 import type { HtmlBundleOptimizationSummary } from '../../../shared/html-bundle-treeshake.ts';
 import {
   HTML_COMMUNITY_REACTIONS,
@@ -22,7 +23,12 @@ import {
   type HtmlUserProfile,
   type HtmlUserProfileResponse,
 } from '../../../shared/html-community.ts';
-import { normalizeHtmlCategory, normalizeHtmlTags } from './helpers.ts';
+import {
+  buildDefaultHtmlProfile as defaultProfile,
+  mergeHtmlCommunityStats as mergeStats,
+  normalizeHtmlCategory,
+  normalizeHtmlTags,
+} from './helpers.ts';
 import {
   computeHotHtmlItems,
   computeHotHtmlTopics,
@@ -30,7 +36,9 @@ import {
   rankHtmlCommunityFeed,
 } from '../../../shared/html-community-ranking.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
-import { createHtmlCommunityPolicy, HtmlCommunityError } from './policy.ts';
+import { assertFreeQuotas, assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, needsManualReview } from './policy.ts';
+import { acceptsSeoDraft, currentSeoDraft, displayHtmlItem, seoVersion, stageSeoDraft } from './seo-review.ts';
+import { warnSeo } from './seo-client.ts';
 import {
   applySeoEnrichmentToItem,
   enrichHtmlSubmissionSeo,
@@ -55,53 +63,15 @@ import type {
 export { HtmlCommunityError, type UploadAndDeployInput };
 
 const STATEFUL_TOGGLE_ACTIONS = new Set<HtmlUserEngagementAction>(['like', 'bookmark', 'reaction', 'not_interested']);
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 function canViewItem(item: HtmlCommunityItem, viewer: HtmlCloudViewer): boolean {
   if (item.moderationStatus === 'taken_down') return false;
   if (viewer.userId && item.authorId === viewer.userId) return true;
-  if (item.visibility === 'private' || item.moderationStatus === 'rejected') return false;
+  if (needsManualReview(item) || item.visibility === 'private' || item.moderationStatus === 'rejected') return false;
   if (item.visibility === 'public' && item.sourceKind === 'user-published') {
     return item.moderationStatus === 'approved' || item.moderationStatus === 'featured';
   }
   return true;
-}
-
-function defaultProfile(viewer: HtmlCloudViewer): HtmlUserProfile {
-  return {
-    viewerId: viewer.userId ?? 'guest',
-    displayName: viewer.displayName || 'Creator',
-    handle: viewer.handle || 'creator',
-    bio: '',
-    avatarUrl: viewer.avatarUrl ?? null,
-    coverUrl: null,
-    coverPreset: 'aurora',
-    website: null,
-    follows: { categories: [], topics: [], authors: [] },
-    likedIds: [],
-    bookmarkedIds: [],
-    notInterestedIds: [],
-    reactions: {},
-    engagements: [],
-    updatedAt: Date.now(),
-  };
-}
-
-function mergeStats(base: HtmlCommunityStats, persisted?: HtmlCommunityStats | null): HtmlCommunityStats {
-  if (!persisted) return base;
-  const reactions: Record<string, number> = { ...base.reactions };
-  for (const [key, count] of Object.entries(persisted.reactions ?? {})) {
-    reactions[key] = Math.max(0, (reactions[key] ?? 0) + count);
-  }
-  return {
-    views: Math.max(0, base.views + persisted.views),
-    plays: Math.max(0, base.plays + persisted.plays),
-    likes: Math.max(0, base.likes + persisted.likes),
-    remixes: Math.max(0, base.remixes + persisted.remixes),
-    comments: Math.max(0, base.comments + persisted.comments),
-    shares: Math.max(0, base.shares + persisted.shares),
-    reactions,
-  };
 }
 
 export class HtmlCommunityService {
@@ -140,7 +110,7 @@ export class HtmlCommunityService {
       byId.set(item.id, { ...item, stats: mergeStats(item.stats, statsMap.get(item.id)) });
     }
     for (const sub of submissions) {
-      byId.set(sub.id, { ...sub, stats: statsMap.get(sub.id) ?? sub.stats });
+      byId.set(sub.id, { ...displayHtmlItem(sub), stats: statsMap.get(sub.id) ?? sub.stats });
     }
     return [...byId.values()];
   }
@@ -160,7 +130,7 @@ export class HtmlCommunityService {
     const sub = await store.getSubmission(idOrSlug);
     if (sub) {
       const persisted = await store.getStats(sub.id);
-      return { item: { ...sub, stats: persisted ?? sub.stats }, baseStats: emptyHtmlStats() };
+      return { item: { ...displayHtmlItem(sub), stats: persisted ?? sub.stats }, baseStats: emptyHtmlStats() };
     }
     const seeded = await this.catalog.loadCuratedItems();
     const match = seeded.find((entry) => entry.id === idOrSlug || entry.slug === idOrSlug);
@@ -177,29 +147,23 @@ export class HtmlCommunityService {
     return (await store.getProfile(viewer.userId)) ?? defaultProfile(viewer);
   }
 
-  private async assertFreeQuotas(viewer: HtmlCloudViewer, visibility: HtmlCommunityVisibility, isUpdate: boolean): Promise<void> {
-    if (!viewer.userId || this.policy.isPaidViewer(viewer)) return;
-    if (!isUpdate) {
-      const daily = await this.store.countAuthorDailyDeploys(viewer.userId, Date.now() - DAY_MS);
-      if (daily >= this.policy.limits.freeDailyDeployLimit) {
-        throw new HtmlCommunityError(
-          429,
-          'DAILY_DEPLOY_QUOTA_EXCEEDED',
-          `Free accounts can deploy up to ${this.policy.limits.freeDailyDeployLimit} HTML creations per 24 hours.`,
-        );
-      }
+  private async saveOwnerSubmission(
+    viewer: HtmlCloudViewer, item: HtmlCommunityItem, previous: HtmlCommunityItem | null, expectedRevision?: string,
+  ) {
+    if (!viewer.userId || item.authorId !== viewer.userId) {
+      throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can save this submission');
     }
-    if (visibility === 'public' && !isUpdate) {
-      const publicCount = await this.store.countAuthorPublicLinks(viewer.userId);
-      if (publicCount >= this.policy.limits.freeMaxPublicLinks) {
-        throw new HtmlCommunityError(
-          402,
-          'PUBLIC_LINK_QUOTA_EXCEEDED',
-          `Free accounts can keep up to ${this.policy.limits.freeMaxPublicLinks} public HTML links active.`,
-          { requiredTier: 'plus' },
-        );
+    return this.store.withUserLock(viewer.userId, async store => {
+      const current = await store.getSubmission(item.id);
+      this.assertApprovedRevision(current, expectedRevision);
+      assertOwnerMayEdit(current?.moderationStatus);
+      if (current?.authorId !== previous?.authorId || current?.updatedAt !== previous?.updatedAt
+        || current?.visibility !== previous?.visibility || current?.snapshotRevision !== previous?.snapshotRevision) {
+        throw new HtmlCommunityError(409, 'SUBMISSION_CHANGED', 'The submission changed. Refresh and try again.');
       }
-    }
+      await assertFreeQuotas(this.policy, store, viewer, item.visibility, current?.visibility);
+      return store.upsertSubmission(item);
+    });
   }
 
   async listPublicSeoItems(): Promise<HtmlCommunityItem[]> {
@@ -211,8 +175,17 @@ export class HtmlCommunityService {
     const normalized = idOrSlug.trim();
     if (!normalized) return null;
     const resolved = await this.resolveSingleItem(normalized);
-    if (!resolved || !isVisibleInPublicHtmlCommunity(resolved.item)) return null;
-    return resolved.item;
+    if (!resolved) return null;
+    const { item } = resolved;
+    if (
+      item.visibility === 'private'
+      || item.moderationStatus === 'rejected'
+      || item.moderationStatus === 'taken_down'
+      || needsManualReview(item)
+    ) {
+      return null;
+    }
+    return item;
   }
 
   getLocalizedSeoOverrides(locale: string, category: HtmlCommunityCategory | null): {
@@ -231,11 +204,14 @@ export class HtmlCommunityService {
   } | null> {
     const sub = await this.store.getSubmission(slugOrId);
     if (!sub || !sub.snapshotRevision) return null;
+    // The isolated share host has no authenticated viewer. Keep private files off it.
+    if (sub.visibility === 'private') return null;
     if (sub.moderationStatus === 'taken_down' || sub.moderationStatus === 'rejected') {
       throw new HtmlCommunityError(410, 'PUBLICATION_TAKEN_DOWN', 'This HTML publication is no longer available.');
     }
+    if (needsManualReview(sub)) return null;
     return {
-      item: sub,
+      item: displayHtmlItem(sub),
       allowIndex: isVisibleInPublicHtmlCommunity(sub),
     };
   }
@@ -341,7 +317,7 @@ export class HtmlCommunityService {
 
   private scheduleSeoEnrichment(item: HtmlCommunityItem, htmlSource?: string | null): void {
     void this.runSeoEnrichment(item, htmlSource).catch(() => {
-      // fail-open: background SEO enrichment must never reject user submission flows
+      warnSeo('background');
     });
   }
 
@@ -349,6 +325,7 @@ export class HtmlCommunityService {
     item: HtmlCommunityItem,
     htmlSource?: string | null,
   ): Promise<HtmlCommunityItem> {
+    if (!acceptsSeoDraft(item)) return item;
     let resolvedHtml = htmlSource ?? null;
     if (!resolvedHtml && item.snapshotRevision && item.entryPath) {
       const buf = await this.publisher
@@ -356,21 +333,83 @@ export class HtmlCommunityService {
         .catch(() => null);
       if (buf) resolvedHtml = buf.toString('utf8');
     }
+    const current = await this.store.getSubmission(item.id);
+    if (!current || current.id !== item.id) {
+      throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
+    }
+    if (!acceptsSeoDraft(current) || current.updatedAt !== item.updatedAt ||
+        current.snapshotRevision !== item.snapshotRevision || current.moderationStatus !== item.moderationStatus) return current;
+    const version = seoVersion(current);
+    const hash = createHash('sha256').update(JSON.stringify([
+      current.title, current.description, current.category, current.tags, resolvedHtml,
+    ])).digest('hex');
+    if (current.seoEnrichment?.contentHash === hash) return current;
+    let denied = false;
     const result = await enrichHtmlSubmissionSeo(
       {
-        title: item.title,
-        description: item.description,
-        category: item.category,
-        tags: item.tags,
-        authorName: item.authorName,
+        title: current.title,
+        description: current.description,
+        category: current.category,
+        tags: current.tags,
+        authorName: current.authorName,
         htmlSource: resolvedHtml,
       },
-      this.seoLlmConfig,
+      {
+        ...this.seoLlmConfig,
+        beforeRequest: async (retry) => {
+          denied = true;
+          if (!current.authorId || !await this.seoLlmConfig?.reserve?.(current.authorId, current.id, hash, retry)) return false;
+          const fresh = await this.store.getSubmission(current.id);
+          denied = !fresh || fresh.id !== current.id || !acceptsSeoDraft(fresh) ||
+            seoVersion(fresh) !== version;
+          return !denied;
+        },
+      },
     );
-    const latest = (await this.store.getSubmission(item.id)) ?? item;
-    const enriched = applySeoEnrichmentToItem(latest, result);
-    await this.store.upsertSubmission(enriched);
-    return enriched;
+    if (denied) return current;
+    result.enrichment.contentHash = hash;
+    const draft = stageSeoDraft(current, applySeoEnrichmentToItem(current, result).seoEnrichment!);
+    const saved = await this.store.updateSeoDraft(current, draft);
+    if (saved) return saved;
+    const latest = await this.store.getSubmission(item.id);
+    if (!latest || latest.id !== item.id) {
+      throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
+    }
+    return latest;
+  }
+
+  async listSeoReviews(providedToken: string | undefined, offset = 0) {
+    this.assertAdminToken(providedToken);
+    const rows = await this.store.listSeoReviews(51, offset);
+    const items = rows.slice(0, 50).flatMap(item => {
+      const current = currentSeoDraft(item);
+      if (current?.review.status !== 'pending') return [];
+      const { version, digest, reasons } = current.review;
+      const { seoTitle, seoDescription, seoOverview, suggestedTags, suggestedCategory, faqs, suggestedTranslations } = current.fields;
+      return [{
+        id: item.id, title: item.title, version, digest, reasons,
+        draft: { seoTitle, seoDescription, seoOverview, suggestedCategory, suggestedTags, faqs, suggestedTranslations },
+      }];
+    });
+    return { items, nextOffset: rows.length > 50 ? offset + 50 : null };
+  }
+
+  async reviewSeoDraft(input: {
+    providedToken?: string; id: string; version: string; digest: string; decision: 'approved' | 'rejected';
+  }) {
+    this.assertAdminToken(input.providedToken);
+    const item = await this.store.getSubmission(input.id);
+    const current = item && currentSeoDraft(item);
+    const stale = () => new HtmlCommunityError(409, 'STALE_REVIEW', 'Refresh the review queue');
+    if (!item || item.id !== input.id || !current || current.review.version !== input.version ||
+        current.review.digest !== input.digest) throw stale();
+    const withdrawal = input.decision === 'rejected' && current.review.status === 'approved';
+    if (current.review.status !== 'pending' && !withdrawal) throw stale();
+    const saved = await this.store.updateSeoDraft(item, {
+      ...current.fields, review: { ...current.review, status: input.decision },
+    });
+    if (!saved) throw stale();
+    return { id: item.id, decision: input.decision };
   }
 
   async enrichSubmissionSeo(options: {
@@ -387,19 +426,37 @@ export class HtmlCommunityService {
     return { submission };
   }
 
+  async getOwnedSubmission(viewer: HtmlCloudViewer, id: string): Promise<HtmlCommunityItem> {
+    if (!viewer.signedIn || !viewer.userId) throw new HtmlCommunityError(401, 'UNAUTHORIZED', 'Sign in required');
+    const item = await this.store.getSubmission(id);
+    if (!item || item.authorId !== viewer.userId) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
+    return item;
+  }
+
+  private assertApprovedRevision(item: HtmlCommunityItem | null, expected?: string) {
+    if (expected && sha256Canonical(item) !== expected) {
+      throw new HtmlCommunityError(409, 'SUBMISSION_CHANGED', 'The submission changed. Request approval again.');
+    }
+  }
+
   async uploadAndDeploy(
     viewer: HtmlCloudViewer,
     input: UploadAndDeployInput,
+    expectedRevision?: string,
   ): Promise<{
     submission: HtmlCommunityItem;
     optimization: HtmlBundleOptimizationSummary;
   }> {
+    if (expectedRevision && input.submissionId) {
+      this.assertApprovedRevision(await this.getOwnedSubmission(viewer, input.submissionId), expectedRevision);
+    }
     const result = await executeUploadAndDeploy(
       {
         store: this.store,
         publisher: this.publisher,
         policy: this.policy,
-        assertFreeQuotas: (v, vis, upd) => this.assertFreeQuotas(v, vis, upd),
+        checkUploadQuota: (visibility, previous) => assertFreeQuotas(this.policy, this.store, viewer, visibility, previous),
+        saveSubmission: (item, previous) => this.saveOwnerSubmission(viewer, item, previous, expectedRevision),
       },
       viewer,
       input,
@@ -436,10 +493,10 @@ export class HtmlCommunityService {
     if (existing && existing.authorId !== viewer.userId) {
       throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can update this submission');
     }
+    assertOwnerMayEdit(existing?.moderationStatus);
 
-    const visibility: HtmlCommunityVisibility = input.visibility ?? existing?.visibility ?? 'public';
+    const visibility: HtmlCommunityVisibility = input.visibility ?? (existing?.visibility === 'private' ? 'private' : 'public');
     this.policy.assertCanUseVisibility(viewer, visibility);
-    await this.assertFreeQuotas(viewer, visibility, Boolean(existing));
 
     const resolvedTitle = (input.title ?? existing?.title ?? '').trim();
     const resolvedShareUrl = (input.shareUrl ?? existing?.shareUrl ?? '').trim();
@@ -484,25 +541,33 @@ export class HtmlCommunityService {
       authorHandle: savedProfile?.handle || viewer.handle,
       authorAvatar: savedProfile?.avatarUrl ?? viewer.avatarUrl ?? null,
       visibility,
-      moderationStatus: visibility === 'public' ? 'pending' : 'none',
+      moderationStatus: 'pending',
       moderationReason: null,
       reviewedAt: null,
       editorialRank: existing?.editorialRank ?? null,
       showShareShell: input.showShareShell ?? existing?.showShareShell ?? false,
       snapshotRevision: existing?.snapshotRevision ?? null,
       entryPath: existing?.entryPath ?? null,
-      preflight: existing?.preflight,
+      // A link has no complete bundle manifest. Never attest to a previous upload's checks.
+      preflight: {
+        ok: false,
+        warnings: ['Review the submitted links manually or upload the complete bundle for automated checks.'],
+        autoScore: 0,
+        checkedAt: now,
+        fileCount: 0,
+        totalBytes: 0,
+      },
       allowRemix: input.allowRemix ?? existing?.allowRemix ?? true,
       remixOfId: existing?.remixOfId ?? null,
-      qualityScore: existing?.qualityScore ?? 72,
+      qualityScore: 0,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
       publishedAt: existing?.publishedAt ?? now,
       stats: (await this.store.getStats(id)) ?? emptyHtmlStats(),
     };
-    await this.store.upsertSubmission(item);
-    this.scheduleSeoEnrichment(item, null);
-    return { submission: item };
+    const saved = await this.saveOwnerSubmission(viewer, item, existing);
+    this.scheduleSeoEnrichment(saved, null);
+    return { submission: saved };
   }
 
   async updateSubmissionSettings(
@@ -515,6 +580,7 @@ export class HtmlCommunityService {
       title?: string;
       description?: string;
     },
+    expectedRevision?: string,
   ): Promise<{ submission: HtmlCommunityItem }> {
     if (!viewer.signedIn || !viewer.userId) {
       throw new HtmlCommunityError(401, 'UNAUTHORIZED', 'Sign in required');
@@ -524,13 +590,14 @@ export class HtmlCommunityService {
     if (existing.authorId !== viewer.userId) {
       throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can update this submission');
     }
+    assertOwnerMayEdit(existing?.moderationStatus);
     const nextVisibility = patch.visibility ?? existing.visibility;
     this.policy.assertCanUseVisibility(viewer, nextVisibility);
 
     const nextModeration: HtmlCommunityModerationStatus =
       nextVisibility === 'public' && existing.moderationStatus === 'none'
         ? 'pending'
-        : nextVisibility !== 'public' && existing.moderationStatus === 'pending'
+        : nextVisibility !== 'public' && existing.moderationStatus === 'pending' && !needsManualReview(existing)
           ? 'none'
           : existing.moderationStatus;
 
@@ -544,26 +611,34 @@ export class HtmlCommunityService {
       allowRemix: patch.allowRemix ?? existing.allowRemix,
       updatedAt: Date.now(),
     };
-    await this.store.upsertSubmission(updated);
-    return { submission: updated };
+    const saved = await this.saveOwnerSubmission(viewer, updated, existing, expectedRevision);
+    if (acceptsSeoDraft(saved)) this.scheduleSeoEnrichment({ ...saved, seoEnrichment: undefined });
+    return { submission: displayHtmlItem(saved) };
   }
 
-  async withdrawSubmission(viewer: HtmlCloudViewer, id: string): Promise<{ submission: HtmlCommunityItem }> {
+  async withdrawSubmission(viewer: HtmlCloudViewer, id: string, expectedRevision?: string): Promise<{ submission: HtmlCommunityItem }> {
     if (!viewer.signedIn || !viewer.userId) throw new HtmlCommunityError(401, 'UNAUTHORIZED', 'Sign in required');
     const existing = await this.store.getSubmission(id);
     if (!existing) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
     if (existing.authorId !== viewer.userId) throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can withdraw this submission');
-    const updated: HtmlCommunityItem = { ...existing, visibility: 'unlisted', moderationStatus: 'none', updatedAt: Date.now() };
-    await this.store.upsertSubmission(updated);
-    return { submission: updated };
+    assertOwnerMayEdit(existing?.moderationStatus);
+    const updated: HtmlCommunityItem = {
+      ...existing, visibility: 'unlisted', updatedAt: Date.now(),
+      moderationStatus: needsManualReview(existing) ? 'pending' : 'none',
+    };
+    const saved = await this.saveOwnerSubmission(viewer, updated, existing, expectedRevision);
+    return { submission: displayHtmlItem(saved) };
   }
 
   async deleteSubmission(viewer: HtmlCloudViewer, id: string): Promise<{ deleted: boolean }> {
     if (!viewer.signedIn || !viewer.userId) throw new HtmlCommunityError(401, 'UNAUTHORIZED', 'Sign in required');
-    const existing = await this.store.getSubmission(id);
-    if (!existing) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
-    if (existing.authorId !== viewer.userId) throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can delete this submission');
-    return { deleted: await this.store.deleteSubmission(existing.id) };
+    return this.store.withUserLock(viewer.userId, async store => {
+      const existing = await store.getSubmission(id);
+      if (!existing) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
+      if (existing.authorId !== viewer.userId) throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can delete this submission');
+      assertOwnerMayEdit(existing?.moderationStatus);
+      return { deleted: await store.deleteSubmission(existing.id) };
+    });
   }
 
   async interact(
@@ -686,10 +761,10 @@ export class HtmlCommunityService {
     ];
     const statsMap = await this.store.getStatsByIds(allRelevantIds);
 
-    const publications = authorSubs.map((sub) => ({ ...sub, stats: statsMap.get(sub.id) ?? sub.stats }));
+    const publications = authorSubs.map((sub) => ({ ...displayHtmlItem(sub), stats: statsMap.get(sub.id) ?? sub.stats }));
     const itemLookup = new Map<string, HtmlCommunityItem>();
     for (const item of publications) itemLookup.set(item.id, item);
-    for (const sub of extraSubmissions) itemLookup.set(sub.id, { ...sub, stats: statsMap.get(sub.id) ?? sub.stats });
+    for (const sub of extraSubmissions) itemLookup.set(sub.id, { ...displayHtmlItem(sub), stats: statsMap.get(sub.id) ?? sub.stats });
     for (const id of referencedIds) {
       const seed = seededMap.get(id);
       if (seed && !itemLookup.has(id)) itemLookup.set(id, { ...seed, stats: mergeStats(seed.stats, statsMap.get(id)) });
@@ -842,8 +917,11 @@ export class HtmlCommunityService {
       editorialRank: input.editorialRank !== undefined ? input.editorialRank : existing.editorialRank,
       updatedAt: now,
     };
-    await this.store.upsertSubmission(updated);
+    await this.store.upsertSubmission(updated, 'moderator');
+    if (acceptsSeoDraft(updated)) {
+      this.scheduleSeoEnrichment({ ...updated, seoEnrichment: undefined });
+    }
     await this.store.appendModerationLog({ itemId: existing.id, decision: input.decision, reason: updated.moderationReason ?? null, actorId: input.actorId });
-    return { submission: updated };
+    return { submission: displayHtmlItem(updated) };
   }
 }

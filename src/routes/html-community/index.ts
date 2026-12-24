@@ -16,14 +16,15 @@ import {
 import type { AuthEnv } from '../../auth/middleware.ts';
 import { parseCookies, readBrowserSessionToken } from '../../auth/session.ts';
 import type { AuthStore } from '../../auth/store.ts';
-import { hasScope } from '../../contracts/auth.ts';
+import { isCloudPublishBrowserActor } from '../../services/publish-approval.ts';
 import { buildGamePlayCsp } from '../../infra/game-play-csp.ts';
 import { resolveTrustedClientIp, type WindowedRateLimiter } from '../../infra/request-rate-limit.ts';
 import {
   HtmlCommunityError,
   type HtmlCommunityService,
 } from '../../services/html-community/service.ts';
-import type { HtmlCloudViewer } from '../../services/html-community/ports.ts';
+import type { AccountPlanSource } from '../../services/account-plan.ts';
+import { resolveHtmlCloudViewer } from '../../services/html-community/viewer.ts';
 
 const safeUrlSchema = z
   .string()
@@ -62,8 +63,12 @@ const submissionSettingsSchema = z.object({
   allowRemix: z.boolean().optional(),
 });
 
+const MAX_UPLOAD_REQUEST_BYTES = 32 * 1024 * 1024;
+const uploadContent = z.string().max(MAX_UPLOAD_REQUEST_BYTES).optional();
+
 const uploadDeployBodySchema = z
   .object({
+    allowLocalFallback: z.literal(false).optional(),
     submissionId: z.string().trim().max(128).optional(),
     title: z.string().trim().min(1).max(160).optional(),
     description: z.string().trim().max(2000).optional(),
@@ -74,14 +79,14 @@ const uploadDeployBodySchema = z
     showShareShell: z.boolean().optional(),
     allowRemix: z.boolean().optional(),
     entryPath: z.string().trim().max(256).optional(),
-    htmlContent: z.string().max(12_000_000).optional(),
-    zipBase64: z.string().max(32_000_000).optional(),
+    htmlContent: uploadContent,
+    zipBase64: uploadContent,
     files: z
       .array(
         z.object({
           path: z.string().trim().min(1).max(256),
-          contentBase64: z.string().max(24_000_000).optional(),
-          text: z.string().max(12_000_000).optional(),
+          contentBase64: uploadContent,
+          text: uploadContent,
         }),
       )
       .max(1500)
@@ -156,13 +161,13 @@ const requireSignedIn: MiddlewareHandler<AuthEnv> = async (c, next) => {
   return next();
 };
 
-const requirePublishScope: MiddlewareHandler<AuthEnv> = async (c, next) => {
+const requirePublishBrowser: MiddlewareHandler<AuthEnv> = async (c, next) => {
   const auth = c.get('auth');
   if (!auth) {
     return c.json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } }, 401);
   }
-  if (auth.authMethod !== 'session_cookie' && auth.authMethod !== 'dev_bypass' && !hasScope(auth, 'projects:write')) {
-    return c.json({ error: { code: 'INSUFFICIENT_SCOPE', message: "Missing required scope 'projects:write'" } }, 403);
+  if (!isCloudPublishBrowserActor(auth, c.req.header('Authorization'))) {
+    return c.json({ error: { code: 'FORBIDDEN', message: 'Use the publication approval workflow.' } }, 403);
   }
   return next();
 };
@@ -171,6 +176,7 @@ export function createHtmlCommunityRoutes(deps: {
   service: HtmlCommunityService;
   authenticate: MiddlewareHandler<AuthEnv>;
   authStore: Pick<AuthStore, 'findUserById'>;
+  gateway?: AccountPlanSource['gateway'];
   limiter: Pick<WindowedRateLimiter, 'allow'>;
   trustProxyHops: number;
   playOrigin: string;
@@ -195,28 +201,8 @@ export function createHtmlCommunityRoutes(deps: {
     }
   }
 
-  async function resolveViewer(c: Context<AuthEnv>): Promise<HtmlCloudViewer> {
-    const auth = c.get('auth');
-    if (!auth) return { userId: null, displayName: 'Guest', handle: 'guest', signedIn: false };
-    // fail-open: fall back to JWT/session claims if user profile enrichment query transiently fails
-    const user = await deps.authStore.findUserById(auth.userId).catch(() => null);
-    const userId = auth.appUserId ?? user?.appUserId ?? auth.userId;
-    const displayName = user?.displayName ?? auth.displayName ?? auth.email?.split('@')[0] ?? 'Creator';
-    const handle =
-      (user?.email ?? auth.email ?? displayName)
-        .split('@')[0]
-        .toLowerCase()
-        .replace(/[^a-z0-9._-]/g, '')
-        .slice(0, 32) || 'creator';
-    return {
-      userId,
-      displayName,
-      handle,
-      email: user?.email ?? auth.email ?? null,
-      plan: user?.planTier ?? null,
-      avatarUrl: null,
-      signedIn: true,
-    };
+  function resolveViewer(c: Context<AuthEnv>) {
+    return resolveHtmlCloudViewer(c.get('auth'), deps, c.req.raw.signal);
   }
 
   async function checkLimit(c: Context<AuthEnv>, bucket: string, limit: number): Promise<boolean> {
@@ -324,7 +310,10 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.post('/upload-deploy', bodyLimit({ maxSize: 32 * 1024 * 1024 }), deps.authenticate, requirePublishScope, async (c) => {
+  app.post('/upload-deploy', bodyLimit({
+    maxSize: MAX_UPLOAD_REQUEST_BYTES,
+    onError: c => c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'The encoded upload exceeds 32 MiB. Compress the files or reduce their size.' } }, 413),
+  }), deps.authenticate, requirePublishBrowser, async (c) => {
     if (!(await checkLimit(c, 'html-community-upload', 15))) {
       return c.json({ error: { code: 'RATE_LIMITED', message: 'Too many uploads' } }, 429);
     }
@@ -339,7 +328,7 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.post('/submissions', bodyLimit({ maxSize: 64 * 1024 }), deps.authenticate, requirePublishScope, async (c) => {
+  app.post('/submissions', bodyLimit({ maxSize: 64 * 1024 }), deps.authenticate, requirePublishBrowser, async (c) => {
     if (!(await checkLimit(c, 'html-community-submit', 15))) {
       return c.json({ error: { code: 'RATE_LIMITED', message: 'Too many requests' } }, 429);
     }
@@ -352,7 +341,7 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.patch('/submissions/:id', bodyLimit({ maxSize: 32 * 1024 }), deps.authenticate, requirePublishScope, async (c) => {
+  app.patch('/submissions/:id', bodyLimit({ maxSize: 32 * 1024 }), deps.authenticate, requirePublishBrowser, async (c) => {
     const parsed = submissionSettingsSchema.safeParse(await readJsonBody(c));
     if (!parsed.success) return c.json({ error: { code: 'INVALID_ARGUMENT', message: 'Invalid settings payload' } }, 400);
     try {
@@ -362,7 +351,7 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.post('/submissions/:id/withdraw', deps.authenticate, requirePublishScope, async (c) => {
+  app.post('/submissions/:id/withdraw', deps.authenticate, requirePublishBrowser, async (c) => {
     try {
       return c.json(await deps.service.withdrawSubmission(await resolveViewer(c), c.req.param('id')));
     } catch (err) {
@@ -370,7 +359,7 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.delete('/submissions/:id', deps.authenticate, requirePublishScope, async (c) => {
+  app.delete('/submissions/:id', deps.authenticate, requirePublishBrowser, async (c) => {
     try {
       return c.json(await deps.service.deleteSubmission(await resolveViewer(c), c.req.param('id')));
     } catch (err) {

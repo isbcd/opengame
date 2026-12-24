@@ -1,46 +1,36 @@
+import { sha256Canonical } from '../../shared/idempotency-key.ts';
+import { htmlPublishTool } from '../../shared/html-community-mcp.ts';
+import { validateInput } from '../../shared/phase1-tools.ts';
+import type { AccountPlanSource } from '../services/account-plan.ts';
+import { resolveHtmlCloudViewer } from '../services/html-community/viewer.ts';
+import { requireToolScopes } from './tool-scopes.ts';
+import type { HtmlAgentUploads } from '../services/html-community/agent-upload.ts';
+import type { createHtmlApprovalGate } from '../services/html-community/agent-approval.ts';
+import type { UploadAndDeployInput } from '../services/html-community/upload-deploy.ts';
 import {
   HTML_COMMUNITY_CATEGORIES,
   type HtmlCommunityCategory,
   type HtmlCommunityVisibility,
 } from '../../shared/html-community.ts';
-import { HTML_COMMUNITY_VISIBILITIES } from '../services/html-community/helpers.ts';
-import type { AuthContext, PatScope } from '../contracts/auth.ts';
+import type { AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { HtmlCommunityError, type HtmlCommunityService } from '../services/html-community/service.ts';
 import type { HtmlCloudViewer } from '../services/html-community/ports.ts';
 
 type Args = Record<string, unknown>;
 
-function viewerFromAuth(auth: AuthContext): HtmlCloudViewer {
-  const userId = auth.appUserId ?? auth.userId;
-  const displayName = auth.displayName ?? auth.email?.split('@')[0] ?? 'Creator';
-  const handle =
-    (auth.email ?? displayName)
-      .split('@')[0]
-      .toLowerCase()
-      .replace(/[^a-z0-9._-]/g, '')
-      .slice(0, 32) || 'creator';
-  return {
-    userId,
-    displayName,
-    handle,
-    email: auth.email ?? null,
-    plan: null,
-    avatarUrl: null,
-    signedIn: Boolean(userId),
-  };
-}
-
 function mapHtmlCommunityError(err: unknown): never {
   if (err instanceof HtmlCommunityError) {
     throw new CloudError(
       err.status === 401
         ? 'UNAUTHORIZED'
-        : err.status === 402
+        : err.status === 402 || err.status === 429
           ? 'QUOTA_EXCEEDED'
           : err.status === 403
             ? 'FORBIDDEN'
-            : err.status === 404
+            : err.status === 409
+              ? 'REVISION_CONFLICT'
+              : err.status === 404
               ? 'NOT_FOUND'
               : 'INVALID_ARGUMENT',
       err.message,
@@ -56,12 +46,6 @@ function asCategory(value: unknown): HtmlCommunityCategory | undefined {
     : undefined;
 }
 
-function asVisibility(value: unknown): HtmlCommunityVisibility | undefined {
-  return typeof value === 'string' && (HTML_COMMUNITY_VISIBILITIES as readonly string[]).includes(value)
-    ? (value as HtmlCommunityVisibility)
-    : undefined;
-}
-
 /**
  * Handles `opendesign_catalog(kind="html_community", action="search"|"list"|"get")`.
  * Strictly read-only public OpenDesign Explore discovery.
@@ -70,8 +54,9 @@ export async function dispatchHtmlCommunityCatalog(
   auth: AuthContext,
   service: HtmlCommunityService,
   args: Args,
+  account: AccountPlanSource,
 ): Promise<Args> {
-  const viewer = viewerFromAuth(auth);
+  const viewer = await resolveHtmlCloudViewer(auth, account);
   const action = String(args.action ?? 'search');
   try {
     if (action === 'get') {
@@ -103,151 +88,98 @@ export async function dispatchHtmlCommunityCatalog(
   }
 }
 
-/**
- * Handles `opendesign_publish(target="cloud_web", params={targetKind:"html", ...})`
- * and `opendesign_publish(target="html_community", action="list"|"status"|"submit"|"withdraw")`.
- * Note: moderation/review is NEVER exposed on MCP; it lives exclusively on internal CMS endpoints.
- */
+export interface HtmlAgentPorts {
+  uploads: HtmlAgentUploads;
+  resolveViewer(auth: AuthContext): Promise<HtmlCloudViewer>;
+  requireApproval: ReturnType<typeof createHtmlApprovalGate>;
+}
+
+function invalid(message: string): never {
+  throw new CloudError('INVALID_ARGUMENT', message, { status: 400, applied: false });
+}
+
+function requiredString(value: unknown, name: string) {
+  if (typeof value !== 'string' || !value.trim()) invalid('Provide params.' + name + '.');
+  return value.trim();
+}
+
+async function changePublication(
+  auth: AuthContext, viewer: HtmlCloudViewer, service: HtmlCommunityService, agent: HtmlAgentPorts,
+  action: 'publish' | 'submit' | 'withdraw', params: Args, approvalId: unknown,
+) {
+  const submissionId = action === 'publish' && params.submissionId === undefined
+    ? undefined : requiredString(params.submissionId, 'submissionId');
+  const current = submissionId ? await service.getOwnedSubmission(viewer, submissionId) : undefined;
+  const uploadId = action === 'publish' ? requiredString(params.uploadId, 'uploadId') : undefined;
+  const staged = uploadId ? await agent.uploads.inspectUpload(viewer, uploadId) : undefined;
+  const visibility: HtmlCommunityVisibility = action === 'submit' ? 'public'
+    : action === 'withdraw' ? 'unlisted' : (params.visibility as HtmlCommunityVisibility | undefined) ?? 'unlisted';
+  const title = action === 'publish' && params.title !== undefined
+    ? requiredString(params.title, 'title') : current?.title ?? 'Untitled HTML';
+  const revision = current && sha256Canonical(current);
+  const decision = await agent.requireApproval({
+    auth, action, submissionId: current?.id ?? uploadId!, visibility, approvalId, title,
+    contentHash: sha256Canonical({ owner: viewer.userId, revision, params, upload: staged?.contentHash }),
+  });
+  if (decision.status === 'required') return decision.result;
+
+  if (action === 'submit') return service.updateSubmissionSettings(viewer, current!.id, { visibility }, revision);
+  if (action === 'withdraw') return service.withdrawSubmission(viewer, current!.id, revision);
+  const upload = await agent.uploads.consumeUpload(viewer, uploadId!);
+  if (upload.contentHash !== staged?.contentHash) {
+    throw new CloudError('REVISION_CONFLICT', 'Upload changed. Request approval again.', { applied: false });
+  }
+  const { description, category, tags, showShareShell, allowRemix } = params as UploadAndDeployInput;
+  return service.uploadAndDeploy(viewer, {
+    submissionId: current?.id, title, visibility, files: upload.files,
+    description, category, tags, showShareShell, allowRemix,
+  }, revision);
+}
+
 export async function dispatchHtmlCommunityPublish(
-  auth: AuthContext,
-  service: HtmlCommunityService,
-  args: Args,
+  auth: AuthContext, service: HtmlCommunityService, args: Args, account: AccountPlanSource, agent?: HtmlAgentPorts,
 ): Promise<Args> {
-  const viewer = viewerFromAuth(auth);
-  const target = String(args.target ?? '');
-  const params = (args.params && typeof args.params === 'object' && !Array.isArray(args.params)
-    ? args.params
-    : {}) as Args;
-  const action = String(args.action ?? params.action ?? 'list');
-
+  const { target, approvalId } = args;
+  const params = (args.params ?? {}) as Args;
+  const action = args.action === 'deploy' ? 'publish' : args.action;
+  const read = action === 'list' || action === 'status' || action === 'deploy_status';
+  if (!read && action !== 'publish' && action !== 'submit' && action !== 'withdraw' && action !== 'prepare_upload') {
+    invalid('Unsupported html_community action.');
+  }
+  if (!read && !agent) {
+    throw new CloudError('FORBIDDEN', 'Confirm changes to HTML publications in Studio.', {
+      status: 403, applied: false, details: { legacyCode: 'CLOUD_PUBLISH_REQUIRES_STUDIO_APPROVAL' },
+    });
+  }
+  requireToolScopes(auth, read ? ['projects:read'] : ['projects:write']);
+  validateInput(htmlPublishTool.inputSchema, args);
+  const viewer = await (agent?.resolveViewer(auth) ?? resolveHtmlCloudViewer(auth, account));
+  if (!viewer.signedIn || !viewer.userId || auth.authMethod === 'preview_token' || auth.authMethod === 'dev_bypass') {
+    throw new CloudError('UNAUTHORIZED', 'Sign in to manage HTML publications.', { status: 401, applied: false });
+  }
   try {
-    if (target === 'cloud_web') {
-      if (action === 'status' || action === 'deploy_status' || action === 'list') {
-        const profile = await service.getProfile(viewer);
-        return {
-          target: 'cloud_web',
-          targetKind: 'html',
-          publications: profile.publications,
-          metrics: profile.metrics,
-        };
+    if (read) {
+      if (params.submissionId !== undefined) {
+        return { target, submission: await service.getOwnedSubmission(viewer, requiredString(params.submissionId, 'submissionId')) };
       }
-
-      if (action === 'publish' || action === 'deploy') {
-        const files = Array.isArray(params.files)
-          ? params.files
-              .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object'))
-              .map((f) => ({
-                path: String(f.path ?? ''),
-                ...(typeof f.contentBase64 === 'string' ? { contentBase64: f.contentBase64 } : {}),
-                ...(typeof f.text === 'string' ? { text: f.text } : {}),
-              }))
-          : undefined;
-        const deployed = await service.uploadAndDeploy(viewer, {
-          submissionId: typeof params.submissionId === 'string' ? params.submissionId : undefined,
-          title: typeof params.title === 'string' ? params.title : undefined,
-          description: typeof params.description === 'string' ? params.description : undefined,
-          category: asCategory(params.category),
-          tags: Array.isArray(params.tags) ? params.tags.map(String) : undefined,
-          visibility: asVisibility(params.visibility),
-          publishToCommunity: typeof params.publishToCommunity === 'boolean' ? params.publishToCommunity : false,
-          showShareShell: typeof params.showShareShell === 'boolean' ? params.showShareShell : false,
-          allowRemix: typeof params.allowRemix === 'boolean' ? params.allowRemix : true,
-          entryPath: typeof params.entryPath === 'string' ? params.entryPath : undefined,
-          htmlContent: typeof params.htmlContent === 'string' ? params.htmlContent : undefined,
-          zipBase64: typeof params.zipBase64 === 'string' ? params.zipBase64 : undefined,
-          files,
-        });
-        return {
-          target: 'cloud_web',
-          targetKind: 'html',
-          url: deployed.submission.shareUrl,
-          previewUrl: deployed.submission.previewUrl,
-          submission: deployed.submission,
-          optimization: deployed.optimization,
-        };
+      const { profile, publications, metrics } = await service.getProfile(viewer);
+      return { target, targetKind: 'html', profile, publications, metrics };
+    }
+    if (action === 'prepare_upload') {
+      const { kind, sizeBytes } = params;
+      if ((kind !== 'html' && kind !== 'zip') || typeof sizeBytes !== 'number' || !Number.isSafeInteger(sizeBytes)) {
+        invalid('Provide params.kind and params.sizeBytes.');
       }
-
-      throw new CloudError(
-        'INVALID_ARGUMENT',
-        `Unsupported HTML cloud_web action "${action}". Use "publish", "status", or "list".`,
-        { status: 400, applied: false },
-      );
+      const ticket = await agent!.uploads.createUpload(viewer, { kind, sizeBytes, filename: requiredString(params.filename, 'filename') });
+      return { target, ...ticket };
     }
-
-    // target === 'html_community'
-    if (action === 'list' || action === 'status') {
-      const profile = await service.getProfile(viewer);
-      const submissionId = typeof params.submissionId === 'string' ? params.submissionId.trim() : '';
-      if (submissionId) {
-        const match = profile.publications.find((p) => p.id === submissionId || p.slug === submissionId) ?? null;
-        if (!match) {
-          throw new CloudError('NOT_FOUND', `Submission "${submissionId}" not found.`, { status: 404, applied: false });
-        }
-        return { target: 'html_community', submission: match };
-      }
-      return {
-        target: 'html_community',
-        profile: profile.profile,
-        metrics: profile.metrics,
-        publications: profile.publications,
-      };
-    }
-
-    if (action === 'submit') {
-      const result = await service.createSubmission(viewer, {
-        submissionId: typeof params.submissionId === 'string' ? params.submissionId : undefined,
-        title: typeof params.title === 'string' ? params.title : undefined,
-        description: typeof params.description === 'string' ? params.description : undefined,
-        category: asCategory(params.category),
-        tags: Array.isArray(params.tags) ? params.tags.map(String) : undefined,
-        shareUrl: typeof params.shareUrl === 'string' ? params.shareUrl : undefined,
-        previewUrl: typeof params.previewUrl === 'string' ? params.previewUrl : undefined,
-        visibility: asVisibility(params.visibility) ?? 'public',
-        showShareShell: typeof params.showShareShell === 'boolean' ? params.showShareShell : undefined,
-        allowRemix: typeof params.allowRemix === 'boolean' ? params.allowRemix : undefined,
-      });
-      return { target: 'html_community', ...result };
-    }
-
-    if (action === 'withdraw') {
-      const submissionId = typeof params.submissionId === 'string' ? params.submissionId.trim() : '';
-      if (!submissionId) {
-        throw new CloudError('INVALID_ARGUMENT', 'params.submissionId is required for withdraw.', { status: 400, applied: false });
-      }
-      return { target: 'html_community', ...(await service.withdrawSubmission(viewer, submissionId)) };
-    }
-
-    throw new CloudError(
-      'INVALID_ARGUMENT',
-      `Unsupported html_community action "${action}". Allowed actions: list, status, submit, withdraw.`,
-      { status: 400, applied: false },
-    );
+    return await changePublication(auth, viewer, service, agent!, action, params, approvalId);
   } catch (err) {
     return mapHtmlCommunityError(err);
   }
 }
 
-export function isHtmlCommunityPublishCall(name: string, argsObj: Args): boolean {
-  if (name !== 'opendesign_publish') return false;
-  if (argsObj.target === 'html_community') return true;
-  if (argsObj.target !== 'cloud_web') return false;
-  const paramsObj = argsObj.params && typeof argsObj.params === 'object' && !Array.isArray(argsObj.params)
-    ? (argsObj.params as Args)
-    : null;
-  return paramsObj?.targetKind === 'html';
-}
-
-export async function runHtmlCommunityPublishCall(opts: {
-  auth: AuthContext;
-  service: HtmlCommunityService | undefined;
-  argsObj: Args;
-  requireScopes: (auth: AuthContext, scopes: PatScope[]) => void;
-}): Promise<Args> {
-  if (!opts.service) {
-    throw new CloudError('SERVICE_UNAVAILABLE', 'OpenDesign Explore service is unavailable.', { status: 503, applied: false });
-  }
-  const action = String(opts.argsObj.action ?? (opts.argsObj.target === 'cloud_web' ? 'publish' : ''));
-  const readOnly = action === 'list' || action === 'status' || (opts.argsObj.target === 'cloud_web' && action === 'deploy_status');
-  opts.requireScopes(opts.auth, [readOnly ? 'projects:read' : 'projects:write']);
-  return dispatchHtmlCommunityPublish(opts.auth, opts.service, opts.argsObj);
+export function isHtmlCommunityPublishCall(name: string, args: Args): boolean {
+  return name === 'opendesign_publish' && (args.target === 'html_community'
+    || (args.target === 'cloud_web' && (args.params as Args | undefined)?.targetKind === 'html'));
 }

@@ -32,7 +32,7 @@ const APPEND_SKELETON_COUNT = 3;
 const SEO_GUIDE_CARDS: ReadonlyArray<{ title: string; body: string }> = [
   {
     title: 'Free HTML Hosting in One Click',
-    body: 'Drop a single .html file, static folder, or .zip archive—or publish straight from Cursor and Claude Code via MCP/CLI. Dependencies are tree-shaken automatically and your share link goes live immediately.',
+    body: 'Drop .html, folder, or .zip here',
   },
   {
     title: 'Live HTML Viewer & Visual Pin Review',

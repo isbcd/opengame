@@ -12,9 +12,10 @@ import {
   type HtmlCommunityStats,
   type HtmlCommunityVisibility,
 } from '../../../shared/html-community.ts';
+import { localizeBundlePaths } from './bundle-paths.ts';
 import { normalizeHtmlCategory, normalizeHtmlTags } from './helpers.ts';
 import { runHtmlSafetyChecks } from '../../../shared/html-community-safety.ts';
-import { HtmlCommunityError } from './policy.ts';
+import { assertOwnerMayEdit, HtmlCommunityError } from './policy.ts';
 import type {
   HtmlArtifactPublisherPort,
   HtmlCloudViewer,
@@ -22,7 +23,7 @@ import type {
   HtmlPolicyPort,
 } from './ports.ts';
 
-const MAX_UPLOAD_FILES = 1500;
+export const MAX_UPLOAD_FILES = 1500;
 
 export interface UploadAndDeployInput {
   title?: string;
@@ -92,11 +93,49 @@ async function decodeUploadBundle(
   return rawFiles;
 }
 
+export function prepareHtmlUpload(
+  rawFiles: ReadonlyMap<string, Uint8Array>,
+  maxBytes: number,
+  requestedEntry?: string,
+) {
+  const shaken = treeShakeHtmlBundle(rawFiles, { requestedEntry });
+
+  if (shaken.optimization.keptBytes <= maxBytes) {
+    shaken.optimization.keptBytes = localizeBundlePaths(shaken.files, maxBytes);
+  }
+  if (shaken.optimization.keptBytes > maxBytes) {
+    const limitMb = Math.round(maxBytes / (1024 * 1024));
+    throw new HtmlCommunityError(
+      413,
+      'BUNDLE_TOO_LARGE',
+      `The optimized HTML bundle exceeds your ${limitMb} MiB limit. Reduce the file size and try again.`,
+      { maxBundleBytes: maxBytes, keptBytes: shaken.optimization.keptBytes },
+    );
+  }
+
+  const safetyFiles = [...shaken.files.entries()].map(([p, bytes]) => ({ path: p, bytes }));
+  const { preflight } = runHtmlSafetyChecks({
+    entryPath: shaken.entryPath,
+    files: safetyFiles,
+  });
+  if (preflight.blockers?.length) {
+    throw new HtmlCommunityError(
+      400,
+      'SAFETY_CHECK_FAILED',
+      preflight.blockers?.[0] ?? 'HTML bundle failed security preflight checks.',
+      { blockers: preflight.blockers ?? [], warnings: preflight.warnings },
+    );
+  }
+
+  return { shaken, preflight };
+}
+
 export async function executeUploadAndDeploy(deps: {
   store: HtmlCommunityStorePort;
   publisher: HtmlArtifactPublisherPort;
   policy: HtmlPolicyPort;
-  assertFreeQuotas: (viewer: HtmlCloudViewer, visibility: HtmlCommunityVisibility, isUpdate: boolean) => Promise<void>;
+  checkUploadQuota: (visibility: HtmlCommunityVisibility, previous: HtmlCommunityVisibility | undefined) => Promise<void>;
+  saveSubmission: (item: HtmlCommunityItem, previous: HtmlCommunityItem | null) => Promise<HtmlCommunityItem>;
 }, viewer: HtmlCloudViewer, input: UploadAndDeployInput): Promise<{
   submission: HtmlCommunityItem;
   optimization: HtmlBundleOptimizationSummary;
@@ -111,39 +150,17 @@ export async function executeUploadAndDeploy(deps: {
   if (existing && existing.authorId !== viewer.userId) {
     throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can update this deployment');
   }
+  assertOwnerMayEdit(existing?.moderationStatus);
 
   const visibility: HtmlCommunityVisibility =
     input.visibility ?? (input.publishToCommunity === false ? 'unlisted' : 'public');
   deps.policy.assertCanUseVisibility(viewer, visibility);
-  await deps.assertFreeQuotas(viewer, visibility, Boolean(existing));
+  // Avoid unnecessary storage work. The owner transaction rechecks both limits before saving.
+  await deps.checkUploadQuota(visibility, existing?.visibility);
 
   const maxBytes = deps.policy.maxBundleBytesFor(viewer);
   const rawFiles = await decodeUploadBundle(input, maxBytes);
-  const shaken = treeShakeHtmlBundle(rawFiles, { requestedEntry: input.entryPath });
-
-  if (shaken.optimization.keptBytes > maxBytes) {
-    const limitMb = Math.round(maxBytes / (1024 * 1024));
-    throw new HtmlCommunityError(
-      413,
-      'BUNDLE_TOO_LARGE',
-      `Optimized HTML bundle (${Math.ceil(shaken.optimization.keptBytes / 1024 / 1024)} MB) exceeds your ${limitMb} MB limit.`,
-      { maxBundleBytes: maxBytes, keptBytes: shaken.optimization.keptBytes },
-    );
-  }
-
-  const safetyFiles = [...shaken.files.entries()].map(([p, bytes]) => ({ path: p, bytes }));
-  const { preflight } = runHtmlSafetyChecks({
-    entryPath: shaken.entryPath,
-    files: safetyFiles,
-  });
-  if (!preflight.ok) {
-    throw new HtmlCommunityError(
-      400,
-      'SAFETY_CHECK_FAILED',
-      preflight.blockers?.[0] ?? 'HTML bundle failed security preflight checks.',
-      { blockers: preflight.blockers ?? [], warnings: preflight.warnings },
-    );
-  }
+  const { shaken, preflight } = prepareHtmlUpload(rawFiles, maxBytes, input.entryPath);
 
   const now = Date.now();
   const id = existing?.id ?? `sub-${randomUUID().slice(0, 12)}`;
@@ -170,7 +187,7 @@ export async function executeUploadAndDeploy(deps: {
     && !duplicate
     && deps.policy.shouldAutoApprove(finalPreflight.ok, finalPreflight.autoScore);
   const moderationStatus: HtmlCommunityModerationStatus =
-    visibility !== 'public' ? 'none' : (autoApproved ? 'approved' : 'pending');
+    autoApproved ? 'approved' : visibility === 'public' || !finalPreflight.ok ? 'pending' : 'none';
 
   const savedProfile = await deps.store.getProfile(viewer.userId);
   const tags = normalizeHtmlTags(input.tags ?? existing?.tags ?? []);
@@ -219,6 +236,6 @@ export async function executeUploadAndDeploy(deps: {
       fileCount: published.fileCount,
     },
   };
-  await deps.store.upsertSubmission(item);
-  return { submission: item, optimization: shaken.optimization };
+  const submission = await deps.saveSubmission(item, existing);
+  return { submission, optimization: shaken.optimization };
 }

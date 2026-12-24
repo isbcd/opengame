@@ -319,7 +319,7 @@ export function HtmlCommunityDetailModal({
     () => (activeId ? effectivePool.find(entry => entry.id === activeId || entry.slug === activeId) ?? null : null),
     [activeId, effectivePool],
   );
-  const activeItem = (item?.id === activeId || item?.slug === activeId) ? item : poolItem;
+  const activeItem = item && (item.id === activeId || item.slug === activeId) ? item : poolItem;
   const localized = activeItem ? localizeHtmlItem(activeItem, locale) : { title: '', description: '' };
 
   const commentAvatarMap = useMemo(

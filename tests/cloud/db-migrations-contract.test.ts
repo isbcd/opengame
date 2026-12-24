@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { getTableName } from 'drizzle-orm';
+import * as communitySchema from '../../src/db/schema/html-community.ts';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -46,8 +48,8 @@ const CORE_CLOUD_TABLES = [
   'html_community_submissions',
   'html_community_profiles',
   'html_community_comments',
-  'html_community_interactions',
-  'html_community_follows',
+  'html_community_stats',
+  'html_community_moderation_log',
 ];
 
 function stripSqlComments(sqlText: string): string {
@@ -58,6 +60,14 @@ function stripSqlComments(sqlText: string): string {
 }
 
 describe('Database migrations contract', () => {
+  it('matches community tables across the schema, migration and live contract', async () => {
+    const sql = stripSqlComments(await readFile(path.join(MIGRATIONS_DIR, '0035_html_community.sql'), 'utf8'));
+    const created = [...sql.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?"(html_community_\w+)"/gi)].map(match => match[1]).sort();
+    const expected = Object.values(communitySchema).map(table => getTableName(table)).sort();
+    assert.deepEqual(created, expected);
+    assert.deepEqual(CORE_CLOUD_TABLES.filter(name => name.startsWith('html_community_')).sort(), expected);
+  });
+
   it('enforces strictly monotonic journal ordering, non-empty SQL, and rolling-deploy safety', async () => {
     const journalRaw = await readFile(JOURNAL_PATH, 'utf8');
     const journal = JSON.parse(journalRaw) as {
@@ -163,6 +173,13 @@ describe('Database migrations contract', () => {
           for (const table of CORE_CLOUD_TABLES) {
             assert.ok(present.has(table), `Expected core cloud table "${table}" to exist after migrations`);
           }
+          const columns = await checkPool.query<{ column_name: string }>(
+            `SELECT column_name FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'html_community_submissions'
+               AND column_name IN ('i18n_json', 'seo_enrichment_json') AND data_type = 'jsonb'
+             ORDER BY column_name`,
+          );
+          assert.deepEqual(columns.rows.map(row => row.column_name), ['i18n_json', 'seo_enrichment_json']);
         } finally {
           await checkPool.end();
         }
@@ -250,7 +267,7 @@ describe('auth_sessions.lineage_root (merged-site sign-in lineage)', () => {
  */
 const ROLLBACK_SQL = [
   'DROP TABLE IF EXISTS "studio_products"',
-  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at IN (1798272000000, 1798358400000, 1798444800000, 1798531200000, 1798617600000)`,
+  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at IN (1798272000000, 1798358400000, 1798444800000, 1798531200000, 1798617600000, 1798704000000)`,
 ];
 
 const product = (id: string, overrides: Partial<StudioProduct> = {}): StudioProduct => ({
@@ -334,8 +351,8 @@ describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
           const migrated = await journalRows();
           assert.deepEqual(migrated.slice(0, original.length), original);
           assert.deepEqual(
-            migrated.slice(-4).map(row => Number(row.created_at)),
-            [1798358400000, 1798444800000, 1798531200000, 1798617600000],
+            migrated.slice(-5).map(row => Number(row.created_at)),
+            [1798358400000, 1798444800000, 1798531200000, 1798617600000, 1798704000000],
           );
           await runMigrations({ connectionString });
           assert.deepEqual(await journalRows(), migrated);
