@@ -62,6 +62,23 @@ function formatGrantUsd(balanceUsd: string): string {
   return Number.isFinite(value) ? value.toFixed(2) : balanceUsd;
 }
 
+function formatGrantExpiry(
+  expiresAt: string | null | undefined,
+  t: ReturnType<typeof useI18n>['t'],
+): string | null {
+  if (!expiresAt) return null;
+  const parsed = Date.parse(expiresAt);
+  if (!Number.isFinite(parsed)) return null;
+  const diffMs = parsed - Date.now();
+  if (diffMs <= 0) return null;
+  if (diffMs >= 24 * 60 * 60 * 1000) {
+    const days = Math.ceil(diffMs / 86_400_000);
+    return t('{days}d left', { days });
+  }
+  const hours = Math.max(1, Math.ceil(diffMs / 3_600_000));
+  return t('{hours}h left', { hours });
+}
+
 export function SidebarLoginBonusCard({
   guest,
   oneTapSettled,
@@ -145,6 +162,7 @@ export function SidebarLoginBonusCard({
 
   const activeFamilies = signupImageFamilies(activeGrant);
   const amount = formatGrantUsd(activeGrant.balanceUsd);
+  const expiryLabel = formatGrantExpiry(activeGrant.expiresAt, t);
   const defaultModel = defaultSignupGrantImageModel(activeGrant);
   const defaultModelId = defaultModel?.modelId ?? defaultModel?.publicModelId ?? null;
 
@@ -211,9 +229,21 @@ export function SidebarLoginBonusCard({
       <div className={styles.body}>
         <h3 className={styles.title}>{t('Free AI image trial ready')}</h3>
         <p className={styles.subtitle}>
-          {activeFamilies
-            ? t('Supports {models} · ${amount} left', { models: activeFamilies, amount })
-            : t('${amount} free image credit left', { amount })}
+          {activeFamilies && (
+            <>
+              <span>{t('Supports {models}', { models: activeFamilies })}</span>
+              {' · '}
+            </>
+          )}
+          <span className={styles.nowrap} data-testid="signup-grant-balance">
+            {t('${amount} left', { amount })}
+          </span>
+          {expiryLabel && (
+            <>
+              {' · '}
+              <span className={styles.nowrap} data-testid="signup-grant-expiry">{expiryLabel}</span>
+            </>
+          )}
         </p>
       </div>
       <Button variant="plain" type="button" className={styles.cta} onClick={handleActivateTrial}>

@@ -7,6 +7,7 @@ import { useI18n } from '../i18n/I18n';
 import { isolatedPreviewOrigin } from '../player/lib/previewLease';
 import { isTemplateGuideEvent } from '../../../shared/template-guide';
 import { send } from './reporting';
+import { publicUrl } from '../utils/publicBase';
 
 export function TemplateMotionGuide({ url, title, expanded = false, onEscape }: { url: string; title: string; expanded?: boolean; onEscape?: () => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -52,10 +53,10 @@ export function TemplateMotionGuide({ url, title, expanded = false, onEscape }: 
         const result = await handleGuideAction(id, message.action, message.value, locale);
         if (!active) return;
         frame.current?.contentWindow?.postMessage({ type: 'openmotion:guide-action-result', requestId: message.requestId, result }, '*');
-        if (message.action === 'library' && result && typeof result === 'object' && 'url' in result) location.assign(String(result.url));
+        if (message.action === 'library' && result && typeof result === 'object' && 'url' in result) location.assign(publicUrl(String(result.url)));
         if (message.action === 'open' && result && typeof result === 'object' && 'url' in result && 'projectId' in result) {
           send('template_guide_interaction', { page_name: 'studio', template_id: id, view_id: message.viewId, action: 'open_editor', outcome: 'success', project_id: String(result.projectId) });
-          location.assign(String(result.url));
+          location.assign(publicUrl(String(result.url)));
         }
       } catch (error) { if (active) {
         if (message.action === 'open') send('template_guide_interaction', { page_name: 'studio', template_id: id, view_id: message.viewId, action: 'open_editor', outcome: 'failure', error_code: classifyGuideOpenError(error) });

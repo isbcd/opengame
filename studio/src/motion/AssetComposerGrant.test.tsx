@@ -173,6 +173,11 @@ it.each([
       open.mockClear();
     }
     const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+    if (active && !withReference) {
+      expect(submit.textContent).toContain('Free Generate');
+    } else if (withReference || ordinaryAccess) {
+      expect(submit.textContent).not.toContain('Free Generate');
+    }
     if (status === 'ineligible' && !ordinaryAccess) {
       expect(container.querySelector('.om-dock-model-slot')?.textContent).toContain('No active signup gift remains.');
       expect(submit.disabled).toBe(false);
@@ -243,6 +248,7 @@ it.each([
       },
     }} />));
     const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+    expect(submit.textContent?.includes('Free Generate')).toBe(plan === 'free');
     await act(async () => submit.click());
     if (plan === 'free') {
       expect(open).toHaveBeenCalledTimes(1);

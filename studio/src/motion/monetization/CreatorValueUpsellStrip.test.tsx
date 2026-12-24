@@ -135,7 +135,7 @@ describe('CreatorValueUpsellStrip', () => {
 
       const bar = host.querySelector('[data-testid="creator-upsell-my-works"]');
       expect(bar).not.toBeNull();
-      expect(bar?.textContent).toContain('Upgrade to Plus for hosted AI art, video & audio (20 concurrent tasks)');
+      expect(bar?.textContent).toContain('Upgrade to Plus for hosted AI art, video, audio & flagship models');
 
       const cta = Array.from(bar!.querySelectorAll('button')).find(b => /Upgrade to Plus/i.test(b.textContent ?? ''));
       expect(cta).toBeTruthy();

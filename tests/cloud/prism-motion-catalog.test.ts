@@ -92,6 +92,12 @@ test('fails on cross-environment content, the wrong resource or channel and inco
   }
 });
 
+test('reserves Motion starter IDs for built-in projects', () => {
+  const data = fixture();
+  data.content['zh-CN'].templates[1].templateId = 'starter-cash-app';
+  assert.throws(() => parsePrismMotionPublication(data, 'dev'), /reserved for a builtin: starter-cash-app/);
+});
+
 test('rejects reserved or duplicated template IDs and conflicting, incomplete, or untrusted file lists', () => {
   const changes: Array<(d: ReturnType<typeof fixture>) => void> = [
     d => { d.content['zh-CN'].templates[1].templateId = 'openmotion-welcome'; },

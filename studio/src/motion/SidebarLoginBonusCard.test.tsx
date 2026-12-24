@@ -176,6 +176,9 @@ it('renders post-login signup grant activation card for Free users with active g
     expect(card).not.toBeNull();
     expect(card?.textContent).toContain('Free AI image trial ready');
     expect(card?.textContent).toContain('Supports Seedream · $0.10 left');
+    expect(card?.textContent).toContain('3d left');
+    expect(card?.querySelector('[data-testid="signup-grant-balance"]')?.textContent).toBe('$0.10 left');
+    expect(card?.querySelector('[data-testid="signup-grant-expiry"]')?.textContent).toBe('3d left');
     expect(accountMock.reportEntitlementGateView).toHaveBeenCalledWith(
       'explore',
       'sidebar_grant_activate_card',
@@ -260,6 +263,61 @@ it('hides post-login signup grant activation card for Plus accounts or exhausted
       <SidebarLoginBonusCard guest={false} oneTapSettled page="explore" />
     </I18nProvider>));
     expect(host.querySelector('[data-testid="sidebar-signup-grant-active-card"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('renders dynamic expiry countdown in days (>=24h) and hours (<24h) with nowrap styling', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-22T08:00:00Z'));
+  const css = readFileSync(resolve(import.meta.dirname, './SidebarLoginBonusCard.module.css'), 'utf8');
+  expect(css).toMatch(/\.nowrap\s*\{[^}]*white-space:\s*nowrap/);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    accountMock.account = {
+      state: 'signed-in',
+      plan: 'free',
+      billingUnavailable: false,
+      signupGrantUsage: {
+        enabled: true,
+        status: 'active',
+        balanceUsd: '0.1',
+        expiresAt: '2026-12-25T08:00:00Z',
+        defaultImageModelId: 'seedream-5.5',
+        models: [{ publicModelId: 'seedream-5.5', modelId: 'seedream-5.5', requestKind: 'image_generations' }],
+      },
+    };
+    act(() => root.render(<I18nProvider key="zh" initialLocale="zh-CN">
+      <SidebarLoginBonusCard guest={false} oneTapSettled page="explore" />
+    </I18nProvider>));
+    expect(host.querySelector('[data-testid="signup-grant-balance"]')?.textContent).toBe('剩余 $0.10');
+    expect(host.querySelector('[data-testid="signup-grant-expiry"]')?.textContent).toBe('剩 3 天');
+
+    accountMock.account = {
+      ...accountMock.account,
+      signupGrantUsage: {
+        ...(accountMock.account.signupGrantUsage as Record<string, unknown>),
+        expiresAt: '2026-12-22T13:30:00Z',
+      },
+    };
+    act(() => root.render(<I18nProvider key="en-hours" initialLocale="en">
+      <SidebarLoginBonusCard guest={false} oneTapSettled page="explore" />
+    </I18nProvider>));
+    expect(host.querySelector('[data-testid="signup-grant-expiry"]')?.textContent).toBe('6h left');
+
+    accountMock.account = {
+      ...accountMock.account,
+      signupGrantUsage: {
+        ...(accountMock.account.signupGrantUsage as Record<string, unknown>),
+        expiresAt: null,
+      },
+    };
+    act(() => root.render(<I18nProvider key="en-none" initialLocale="en">
+      <SidebarLoginBonusCard guest={false} oneTapSettled page="explore" />
+    </I18nProvider>));
+    expect(host.querySelector('[data-testid="signup-grant-expiry"]')).toBeNull();
   } finally {
     act(() => root.unmount());
   }

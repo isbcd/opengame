@@ -112,7 +112,7 @@ const VARIANT_CONFIG = {
     defaultStudio: 'design' as const,
     modality: 'all' as const,
     testId: 'creator-upsell-my-works',
-    label: 'Upgrade to Plus for hosted AI art, video & audio (20 concurrent tasks)',
+    label: 'Upgrade to Plus for hosted AI art, video, audio & flagship models',
     dismissible: true,
   },
 } as const;

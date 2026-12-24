@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { authPrefixes, mountAuthPrefix } from './publicBaseTestUtils';
+import * as accountOffer from './accountOffer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MouseEvent } from 'react';
 
@@ -434,4 +436,76 @@ it('drops a superseded guest click after an in-flight cloud probe resolves', asy
   } finally {
     fetchSpy.mockRestore();
   }
+});
+
+it.each(authPrefixes.flatMap(prefix => [false, true].map(signedIn => ({ prefix, signedIn }))))(
+  'preserves the same-tab upgrade handoff with auth prefix "$prefix" and signedIn=$signedIn',
+  async ({ prefix, signedIn }) => {
+    mountAuthPrefix(prefix);
+    setCachedCloudDisklessMode(true);
+    const build = vi.spyOn(accountOffer, 'buildCloudSubscriptionUrl');
+    routeUpgradeClick(clickOn('https://open-design.ai/pricing/'), 'opengame_studio_free_gate', entryId, { signedIn });
+    await flush();
+    const target = new URL(build.mock.results[0]!.value);
+    expect(target.pathname).toBe('/auth/upgrade-handoff');
+    expect(window.open).toHaveBeenCalledTimes(signedIn ? 1 : 0);
+    expect(assign).toHaveBeenCalledExactlyOnceWith(target.origin + prefix + target.pathname + target.search);
+  },
+);
+
+it.each(authPrefixes)('keeps an already public sign-in handoff intact on "%s"', async prefix => {
+  mountAuthPrefix(prefix);
+  setCachedCloudDisklessMode(true);
+  const login = window.location.origin + prefix + '/auth/login?returnTo=%2Fauth%2Fupgrade-handoff%3FrequireAuth%3D1';
+  vi.spyOn(accountOffer, 'buildCloudSubscriptionUrl').mockReturnValue(login);
+  routeUpgradeClick(clickOn('https://open-design.ai/pricing/'), 'opengame_studio_free_gate', entryId, { signedIn: false });
+  await flush();
+  expect(assign).toHaveBeenCalledExactlyOnceWith(login);
+});
+
+it('forwards recommendedPlan and billingCycle on both local subscription POST and cloud handoff links', async () => {
+  setMotionSignedIn(true);
+  request.mockResolvedValue({ url: 'https://open-design.ai/dashboard?billing=plan', opened: true });
+  const pricing = campaignPricingUrl('en', 'opengame_resolution_gate', entryId, {
+    studioId: 'motion',
+    modality: 'video',
+    recommendedPlan: 'pro',
+    billingCycle: 'yearly',
+  });
+  routeUpgradeClick(clickOn(pricing), 'opengame_resolution_gate', entryId, {
+    context: {
+      studioId: 'motion',
+      modality: 'video',
+      recommendedPlan: 'pro',
+      billingCycle: 'yearly',
+    },
+  });
+  await flush();
+  expect(request).toHaveBeenCalledWith('settings/account/subscription', 'POST', {
+    hookId: 'studio_res_gate',
+    entryId,
+    studioId: 'motion',
+    modality: 'video',
+    recommendedPlan: 'pro',
+    billingCycle: 'yearly',
+  });
+
+  request.mockReset();
+  setCachedCloudDisklessMode(true);
+  vi.mocked(window.open).mockReturnValue({} as Window);
+  routeUpgradeClick(clickOn(pricing), 'opengame_resolution_gate', entryId, {
+    context: {
+      studioId: 'motion',
+      modality: 'video',
+      recommendedPlan: 'pro',
+      billingCycle: 'yearly',
+    },
+  });
+  await flush();
+  const handoff = openedHandoffUrl();
+  expect(handoff.searchParams.get('plan')).toBe('pro');
+  expect(handoff.searchParams.get('plan_id')).toBe('pro');
+  expect(handoff.searchParams.get('interval')).toBe('yearly');
+  expect(handoff.searchParams.get('billing_interval')).toBe('yearly');
+  expect(handoff.searchParams.get('billing_cycle')).toBe('yearly');
 });

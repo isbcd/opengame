@@ -22,6 +22,12 @@ import { clearPrivateSwrCache, getPrivateCacheEpoch, getPrivateSwrIdentity, read
 import { apiUrl } from '../../../shared/api-paths';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, setCloudAuthHint, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { readV2ShareReferral } from './trackingV2';
+import { studioPathname, publicUrl } from '../utils/publicBase';
+import {
+  clearActiveTemplateAttribution,
+  rememberActiveTemplateAttribution,
+  syncTemplateAttributionForProject,
+} from './entitlementAttribution';
 
 const WORKSPACE_CATALOG_CACHE_KEY = 'workspace-catalog';
 
@@ -142,8 +148,8 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
 export function navigateWorkspace(url: string, replace = false) {
   // A document navigation releases every old edit session, observer and upload handler.
   const target = preservePresentation(url, location.search);
-  if (replace) window.location.replace(target);
-  else window.location.assign(target);
+  if (replace) window.location.replace(publicUrl(target));
+  else window.location.assign(publicUrl(target));
 }
 const jsonBody = (body: unknown) => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
@@ -332,8 +338,8 @@ export function useWorkspace(
       setCatalogLoaded(true);
       updateCatalog(catalog);
       const awaitingArtifact = sessionWithoutProject
-        && !isStandaloneSpaPath(location.pathname, location.search, location.hash)
-        && !isNotFoundSpaPath(location.pathname, location.search, location.hash);
+        && !isStandaloneSpaPath(studioPathname(), location.search, location.hash)
+        && !isNotFoundSpaPath(studioPathname(), location.search, location.hash);
       if (awaitingArtifact) {
         const saved = catalog.sessions?.find(item => item.id === sessionWithoutProject);
         const session = saved && availableSession(saved, new Set(catalog.projects.filter(project => project.trashedAt).map(project => project.id)));
@@ -476,7 +482,7 @@ export function useWorkspace(
       if (!path) { navigate('/'); return true; }
       if (path === '/projects' && !options?.instruction) {
         const target = newMotionTarget();
-        if (target) { location.assign(target); return true; }
+        if (target) { location.assign(publicUrl(target)); return true; }
       }
       // A supporting cloud server checks the source and activates the target in one request.
       if (route.existing && navigate !== navigateWorkspace && document.head.querySelector('meta[name="openmotion-runtime"][data-editor-open="1"]')) {
@@ -523,6 +529,12 @@ export function useWorkspace(
     finally { acting.current = false; setBusy(false); }
   }, [waitForSaves, effectiveProjectId, request, navigate]);
   const open = useCallback((kind: 'templates' | 'projects', id: string) => {
+    if (kind === 'templates') {
+      rememberActiveTemplateAttribution({ templateId: id, hookOrigin: 'template_open' });
+    } else {
+      const targetProject = projectsRef.current.find(item => item.id === id);
+      syncTemplateAttributionForProject(targetProject ? { templateId: targetProject.templateId } : null);
+    }
     const shareReferral = kind === 'templates' ? readV2ShareReferral() : {};
     return transition(
       `/${kind}/${encodeURIComponent(id)}/open`,
@@ -532,6 +544,7 @@ export function useWorkspace(
   }, [transition]);
   const followActiveProject = useCallback((id: string) => navigate(projectHref(id), true), [navigate]);
   const create = useCallback((instruction?: string, requestId?: string) => {
+    clearActiveTemplateAttribution();
     const payload: { instruction?: string; requestId?: string; refShareId?: string } = { ...readV2ShareReferral() };
     if (instruction?.trim()) payload.instruction = instruction.trim();
     if (requestId) payload.requestId = requestId;
@@ -540,6 +553,7 @@ export function useWorkspace(
   const home = useCallback(() => transition(), [transition]);
   const startSession = useCallback(async (instruction?: string, templateId?: string, mode: CreationMode = 'motion', requestId?: string) => {
     if (acting.current) return false;
+    syncTemplateAttributionForProject(templateId ? { templateId, hookOrigin: 'start_session' } : null);
     acting.current = true; setBusy(true); setError('');
     let createdId: string | undefined;
     const options = { mode, ...(instruction?.trim() ? { instruction: instruction.trim() } : {}), ...(templateId ? { templateId } : {}) };
@@ -557,7 +571,7 @@ export function useWorkspace(
       await waitForSaves();
       if (!options.instruction && !templateId && mode === 'motion') {
         const target = newMotionTarget();
-        if (target) { location.assign(target); return true; }
+        if (target) { location.assign(publicUrl(target)); return true; }
       }
       const shareReferral = readV2ShareReferral();
       const created = await motionApi<{ sessionId: string; session: CreativeSession }>('/sessions', { method: 'POST', ...jsonBody({ ...options, ...shareReferral, id: pendingSession.current.id }) });
@@ -599,6 +613,7 @@ export function useWorkspace(
   }, [waitForSaves, request, navigate]);
   const openSession = useCallback((id: string, artifactProjectId?: string) => transition(`/sessions/${encodeURIComponent(id)}/open`, artifactProjectId ? { projectId: artifactProjectId } : undefined, { session: true, revealArtifact: Boolean(artifactProjectId), existing: { sessionId: id, projectId: artifactProjectId } }), [transition]);
   const createArtifact = useCallback((id: string, templateId?: string, requestId?: string) => {
+    syncTemplateAttributionForProject(templateId ? { templateId, hookOrigin: 'create_artifact' } : null);
     const payload: { templateId?: string; requestId?: string; refShareId?: string } = { ...readV2ShareReferral() };
     if (templateId) payload.templateId = templateId;
     if (requestId) payload.requestId = requestId;

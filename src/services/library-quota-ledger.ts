@@ -11,7 +11,6 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Database, DbExecutor } from '../db/client.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { libraryQuotaLedger, libraryQuotaReservations, workspaces } from '../db/schema/index.ts';
-import type { LibraryQuotaLedgerState } from '../db/schema/index.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import {
   DEFAULT_LIBRARY_QUOTA_SETTINGS,
@@ -21,6 +20,7 @@ import {
   type LibraryQuotaModality,
   type LibraryQuotaSettings,
 } from './library-quota-config.ts';
+import { quotaPageKeys, type QuotaPage } from './library-quota-batch.ts';
 import { gatewayCallContextFromAuth, type GatewayCallContext, type GatewayBillingSummary } from './model-gateway.ts';
 
 /** Anything that may expose the platform gateway's billing summary (the worker's gateway port is narrower). */
@@ -303,34 +303,6 @@ export async function releaseExpiredLibraryReservations(
   return rows.length;
 }
 
-export interface RecordLibraryVersionInput {
-  workspaceId: string;
-  assetId: string;
-  assetVersionId: string;
-  sizeBytes: number;
-  trashed?: boolean;
-  shelfProjectId?: string | null;
-  shelfPath?: string | null;
-}
-
-/** Ledger sync for a newly committed library version. Run it in the transaction that inserts the version row. */
-export async function recordLibraryVersion(db: DbExecutor, input: RecordLibraryVersionInput): Promise<void> {
-  const state: LibraryQuotaLedgerState = input.trashed ? 'trash' : 'active';
-  await db.execute(sql`
-    INSERT INTO library_quota_ledger
-      (workspace_id, asset_id, asset_version_id, size_bytes, state, shelf_project_id, shelf_path)
-    VALUES
-      (${input.workspaceId}, ${input.assetId}, ${input.assetVersionId}, ${input.sizeBytes}, ${state},
-       ${input.shelfProjectId ?? null}, ${input.shelfPath ?? null})
-    ON CONFLICT (asset_version_id) DO UPDATE SET
-      size_bytes = EXCLUDED.size_bytes,
-      state = EXCLUDED.state,
-      shelf_project_id = EXCLUDED.shelf_project_id,
-      shelf_path = EXCLUDED.shelf_path,
-      updated_at = now()
-  `);
-}
-
 export interface LibraryLedgerReconcileResult {
   workspaceId: string;
   repaired: boolean;
@@ -338,6 +310,8 @@ export interface LibraryLedgerReconcileResult {
   driftFiles: number;
   missingRows: number;
   staleRows: number;
+  mismatchedRows: number;
+  next?: string;
   checkedAt: string;
 }
 
@@ -349,27 +323,42 @@ export interface LibraryLedgerReconcileResult {
 export async function reconcileWorkspaceLibraryLedger(
   db: Database,
   workspaceId: string,
-  options: { repair?: boolean } = {},
+  options: { repair?: boolean; page?: QuotaPage } = {},
 ): Promise<LibraryLedgerReconcileResult> {
   const repair = options.repair === true;
-  // REPEATABLE READ: the truth query and the ledger query must see one snapshot, otherwise a concurrent trigger
-  // write between them reads as drift and `repair` would flip a healthy row.
   const attempt = () => db.transaction(async (tx) => {
-    await lockWorkspaceLibraryQuota(tx, workspaceId);
+    if (repair) {
+      await tx.execute(sql`SET LOCAL lock_timeout = '2s'`);
+      await lockWorkspaceLibraryQuota(tx, workspaceId);
+      // A new version can supersede a different asset on the same Shelf path. Serialize its workspace FK check.
+      await tx.execute(sql`SELECT id FROM workspaces WHERE id = ${workspaceId} FOR UPDATE`);
+    }
+    const page = await quotaPageKeys(tx, workspaceId, options.page);
+    const scope = sql`asset_versions.workspace_id = ${workspaceId} AND ${page.versions ?? sql`true`}`;
+    if (repair) {
+      // Take a fresh READ COMMITTED snapshot after concurrent trash, restore, resize or delete finishes.
+      await tx.execute(sql`
+        SELECT asset_versions.id FROM asset_versions JOIN assets ON assets.id = asset_versions.asset_id
+        WHERE ${scope} ORDER BY assets.id, asset_versions.id FOR UPDATE OF assets, asset_versions
+      `);
+    }
     const truthRows = (await tx.execute(sql`
-      SELECT v.version_id, v.asset_id, v.size_bytes, v.shelf_project_id, v.shelf_path, v.state
-      FROM (
-        SELECT av.id AS version_id, av.asset_id, av.size_bytes, av.shelf_project_id, av.shelf_path,
-               CASE WHEN a.trashed THEN 'trash' ELSE 'active' END AS state,
-               ROW_NUMBER() OVER (
-                 PARTITION BY av.shelf_project_id, av.shelf_path
-                 ORDER BY av.created_at DESC, av.id DESC
-               ) AS rn
-        FROM asset_versions av
-        JOIN assets a ON a.id = av.asset_id
-        WHERE av.workspace_id = ${workspaceId}
-      ) v
-      WHERE v.shelf_path IS NULL OR v.shelf_project_id IS NULL OR v.rn = 1
+      SELECT av.id AS version_id, av.asset_id, av.size_bytes, av.shelf_project_id, av.shelf_path,
+             CASE WHEN a.trashed THEN 'trash' ELSE 'active' END AS state
+      FROM (SELECT * FROM asset_versions WHERE ${scope}) av
+      JOIN assets a ON a.id = av.asset_id
+      LEFT JOIN library_quota_ledger own ON own.asset_version_id = av.id
+      WHERE (own.state IS NULL OR own.state IN ('active','trash'))
+        AND NOT EXISTS (
+          SELECT 1 FROM asset_versions newer WHERE newer.workspace_id = av.workspace_id
+            AND newer.shelf_project_id = av.shelf_project_id AND newer.shelf_path = av.shelf_path
+            AND (newer.created_at, newer.id) > (av.created_at, av.id)
+        )
+        AND (own.id IS NOT NULL OR NOT EXISTS (
+          SELECT 1 FROM library_quota_ledger retired WHERE retired.workspace_id = av.workspace_id
+            AND retired.shelf_project_id = av.shelf_project_id AND retired.shelf_path = av.shelf_path
+            AND retired.state IN ('released','pending_delete')
+        ))
     `)).rows as Array<{
       version_id: string;
       asset_id: string;
@@ -381,7 +370,7 @@ export async function reconcileWorkspaceLibraryLedger(
     const ledgerRows = await tx
       .select()
       .from(libraryQuotaLedger)
-      .where(and(eq(libraryQuotaLedger.workspaceId, workspaceId), inArray(libraryQuotaLedger.state, ['active', 'trash'])));
+      .where(and(eq(libraryQuotaLedger.workspaceId, workspaceId), inArray(libraryQuotaLedger.state, ['active', 'trash']), page.ledger));
 
     const truthByVersion = new Map(truthRows.map((row) => [row.version_id, row]));
     const ledgerByVersion = new Map(
@@ -394,32 +383,23 @@ export async function reconcileWorkspaceLibraryLedger(
     const stale = ledgerRows.filter((row) => !row.assetVersionId || !truthByVersion.has(row.assetVersionId));
     const mismatched = ledgerRows.filter((row) => {
       const truth = row.assetVersionId ? truthByVersion.get(row.assetVersionId) : undefined;
-      return truth && (toNumber(truth.size_bytes) !== toNumber(row.sizeBytes) || truth.state !== row.state);
+      return truth && (toNumber(truth.size_bytes) !== toNumber(row.sizeBytes) || truth.state !== row.state
+        || truth.shelf_project_id !== row.shelfProjectId || truth.shelf_path !== row.shelfPath || truth.asset_id !== row.assetId);
     });
 
     if (repair) {
-      for (const row of missing) {
-        await recordLibraryVersion(tx, {
-          workspaceId,
-          assetId: row.asset_id,
-          assetVersionId: row.version_id,
-          sizeBytes: toNumber(row.size_bytes),
-          trashed: row.state === 'trash',
-          shelfProjectId: row.shelf_project_id,
-          shelfPath: row.shelf_path,
-        });
-      }
-      for (const row of mismatched) {
-        const truth = truthByVersion.get(row.assetVersionId as string)!;
-        await recordLibraryVersion(tx, {
-          workspaceId,
-          assetId: truth.asset_id,
-          assetVersionId: truth.version_id,
-          sizeBytes: toNumber(truth.size_bytes),
-          trashed: truth.state === 'trash',
-          shelfProjectId: truth.shelf_project_id,
-          shelfPath: truth.shelf_path,
-        });
+      const changes = [...missing, ...mismatched.map(row => truthByVersion.get(row.assetVersionId!)!)];
+      if (changes.length) {
+        await tx.execute(sql`
+          INSERT INTO library_quota_ledger (workspace_id, asset_id, asset_version_id, size_bytes, state, shelf_project_id, shelf_path)
+          SELECT ${workspaceId}, asset_id, version_id, size_bytes, state, shelf_project_id, shelf_path
+          FROM jsonb_to_recordset(${JSON.stringify(changes)}::jsonb) AS batch(
+            asset_id uuid, version_id uuid, size_bytes bigint, state text, shelf_project_id text, shelf_path text)
+          ON CONFLICT (asset_version_id) DO UPDATE SET
+            asset_id = excluded.asset_id, size_bytes = excluded.size_bytes, state = excluded.state,
+            shelf_project_id = excluded.shelf_project_id, shelf_path = excluded.shelf_path, updated_at = now()
+          WHERE library_quota_ledger.state IN ('active','trash')
+        `);
       }
       if (stale.length > 0) {
         const staleIds = stale.map((row) => row.id);
@@ -438,18 +418,20 @@ export async function reconcileWorkspaceLibraryLedger(
       driftFiles: ledgerRows.length - truthRows.length,
       missingRows: missing.length,
       staleRows: stale.length,
+      mismatchedRows: mismatched.length,
+      next: page.next,
       checkedAt: new Date().toISOString(),
     };
-  }, { isolationLevel: 'repeatable read' });
+  }, repair ? { isolationLevel: 'read committed' } : { isolationLevel: 'repeatable read', accessMode: 'read only' });
 
-  // Repairing a row a trigger just changed aborts with a serialization failure; the retry sees the new state.
+  // Retry complete transactions when writers acquire their row locks in a different order.
   for (let tries = 1; ; tries++) {
     try {
       return await attempt();
     } catch (error) {
       const code = (error as { code?: string; cause?: { code?: string } }).code
         ?? (error as { cause?: { code?: string } }).cause?.code;
-      if (code !== '40001' || tries >= 5) throw error;
+      if ((code !== '40001' && code !== '40P01') || tries >= 5) throw error;
     }
   }
 }

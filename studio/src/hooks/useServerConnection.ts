@@ -5,6 +5,7 @@ import { useMountEffect } from "./useMountEffect";
 import { trackStudioEvent } from "../utils/studioTelemetry";
 import { studioApiFetch } from "../utils/studioApiFetch";
 import { writeWorkspaceHistory } from "../utils/workspaceHistory";
+import { studioHref, studioPathname } from '../utils/publicBase';
 
 interface ServerConnectionState {
   projectId: string | null;
@@ -65,7 +66,7 @@ async function resolveHashProject(id: string): Promise<ProjectHashVerdict> {
  */
 function replaceProjectHash(projectId: string): void {
   const hash = buildProjectHash(projectId);
-  const url = new URL(window.location.href);
+  const url = new URL(studioHref());
   const hasEditorPath =
     editorProjectIdFromPath(url.pathname) !== null || url.pathname === "/editor" || url.pathname === "/editor/";
   const hasQueryProject = url.searchParams.has("project");
@@ -88,7 +89,7 @@ function replaceProjectHash(projectId: string): void {
  * `hashchange` switches projects, preserving existing hash query parameters.
  */
 function syncEditorPath(projectId: string): void {
-  const url = new URL(window.location.href);
+  const url = new URL(studioHref());
   const currentPathId = editorProjectIdFromPath(url.pathname);
   const hasQueryProject = url.searchParams.has("project");
   if (currentPathId === null && !hasQueryProject) return;
@@ -99,7 +100,7 @@ function syncEditorPath(projectId: string): void {
     url.searchParams.delete("project");
   }
   const nextUrl = `${url.pathname}${url.search}${url.hash}`;
-  if (nextUrl !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+  if (nextUrl !== `${studioPathname()}${window.location.search}${window.location.hash}`) {
     writeWorkspaceHistory(nextUrl, true);
   }
 }
@@ -137,7 +138,7 @@ export function useServerConnection(resolvedProjectId?: string): ServerConnectio
   useMountEffect(() => {
     if (resolvedProjectId) return;
     const hashProjectId =
-      editorProjectIdFromPath(window.location.pathname) ??
+      editorProjectIdFromPath(studioPathname()) ??
       (new URLSearchParams(window.location.search).get("project") || null) ??
       parseProjectIdFromHash(window.location.hash);
     let cancelled = false;

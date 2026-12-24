@@ -6,6 +6,7 @@ import { I18nProvider } from '../i18n/I18n';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { CLOUD_P1_FEATURES, setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { providerSettingsPreview } from '../../../shared/workspace-url';
+import { resetPublicBaseCache } from '../../../shared/public-base';
 import { MotionApp } from './MotionApp';
 import { useWorkspaceChrome } from './WorkspaceFrame';
 import { trackMotion } from './tracking';
@@ -138,6 +139,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   act(() => root.unmount());
   container.remove();
   setCloudFeatureOverridesForTest(null);
@@ -194,13 +196,80 @@ describe('Cloud Phase 1 feature gates', () => {
     }
   });
 
+  it.each([
+    '/studios/game', '/studio/game/', '/studios/ads', '/studio/ads/',
+    '/motion', '/studio/motion/', '/design', '/studio/design/',
+  ])('docks workspace navigation on %s', async url => {
+    const meta = document.createElement('meta');
+    if (url.startsWith('/studio/')) {
+      meta.name = 'od-public-base';
+      meta.content = '/studio';
+      Object.assign(meta.dataset, { origin: location.origin, api: '/studio/_api/site', auth: '/studio/_api/game', assets: '/studio-assets/game/abc123' });
+      document.head.append(meta);
+    }
+    resetPublicBaseCache();
+    try {
+      setCloudFeatureOverridesForTest({ gameStudio: true, designStudio: true });
+      await mountApp(url);
+      expect(container.querySelector('.om-app-sidebar')).not.toBeNull();
+      expect(container.querySelector('.om-home-topnav')).toBeNull();
+    } finally {
+      meta.remove();
+      resetPublicBaseCache();
+    }
+  });
+
+  it.each([
+    ['/agent', 390, true],
+    ['/agent/review-chat', 375, true],
+    ['/agent/review-chat', 767, true],
+    ['/agent', 768, false],
+    ['/agent/review-chat', 1440, false],
+    ['/explore', 390, false],
+    ['/agent?mode=motion', 390, false],
+  ] as const)('preserves Help placement on Agent and Explore pages (%s, %d px)', async (path, width, inDrawer) => {
+    vi.stubGlobal('innerWidth', width);
+    await mountApp(path);
+    const floating = document.querySelector('[data-testid="floating-help-widget"]');
+    if (!inDrawer) {
+      expect(floating?.querySelector('[aria-label="Help"]')).toBeTruthy();
+      return;
+    }
+    expect(floating).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open sidebar"]')!.click());
+    expect(document.querySelector('.om-app-sidebar-drawer .om-app-sidebar-foot')?.textContent).toContain('Help');
+  });
+
+  it.each([[1440, 900], [1280, 800], [390, 844]])('keeps Help in navigation without covering workflow actions at %d × %d', async (width, height) => {
+    vi.stubGlobal('innerWidth', width);
+    vi.stubGlobal('innerHeight', height);
+    await mountApp('/apps/drama-ad');
+    expect(container.textContent).toContain('Generate turnarounds & queue');
+    expect(document.querySelector('[data-testid="floating-help-widget"]')).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>('.od-wa-queue-toggle')!.click());
+    expect(container.textContent).toContain('Export for editors');
+    if (width !== 390) {
+      expect(container.querySelector('.om-app-sidebar-foot')?.textContent).toContain('Help');
+      await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Collapse sidebar"]')!.click());
+      expect(container.querySelector('.om-app-sidebar-slot')?.hasAttribute('inert')).toBe(true);
+    }
+    expect(document.querySelector('[data-testid="floating-help-widget"], .om-app-floating-login-bonus')).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open sidebar"]')!.click());
+    const sidebar = width === 390 ? '.om-app-sidebar-drawer' : '.om-app-sidebar-slot:not([inert])';
+    const help = [...document.querySelectorAll<HTMLButtonElement>(sidebar + ' .om-app-sidebar-foot button')].find(button => button.textContent?.trim() === 'Help');
+    await act(async () => help!.click());
+    expect(document.querySelector('[role="menu"][aria-label="Help"]')?.textContent).toContain('Help Center');
+  });
+
   it('keeps hosted OpenGame creation available alongside external media MCP setup', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-09T12:00:00+08:00'));
     vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
     setCloudFeatureOverridesForTest({ gameStudio: true, localAgents: true });
     await mountApp('/explore');
 
     await act(() => vi.dynamicImportSettled());
-    expect(container.querySelector('textarea[aria-label="Create anything"], [data-arcade-hero="yearend-purple"] input[type="text"]')).not.toBeNull();
+    expect(container.querySelector('textarea[aria-label="Create anything"]')).not.toBeNull();
     expect(container.querySelector('.om-home-topnav')!.textContent).toContain('MCP');
     expect(container.querySelector('.om-capability-index')!.textContent).not.toContain('Connect Agent');
     expect(container.textContent).not.toContain('Connect OpenDesign MCP');

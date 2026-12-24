@@ -20,7 +20,7 @@ export function isWorkspaceSettingsPage(search: string, hash = '', capabilities?
   // Every model hub URL resolves to a hub or to Explore (see readWorkspacePage), never to a project.
   if (page === 'model-hub') return true;
   if (page === 'create') return Boolean(findLandingScene(query.get('scene'), capabilities));
-  return page === '404' || page === 'settings' || page === 'mcp' || page === 'plugins' || page === 'assets' || page === 'skills' || page === 'brand-kit' || page === 'explore' || page === 'motion' || page === 'audio' || page === 'agent' || page === 'scenario' || page === 'scenarios' || Boolean(findMediaStudio(page) || findTechniqueStudio(page));
+  return page === '404' || page === 'settings' || page === 'mcp' || page === 'short-drama' || page === 'plugins' || page === 'assets' || page === 'skills' || page === 'brand-kit' || page === 'explore' || page === 'motion' || page === 'audio' || page === 'agent' || page === 'scenario' || page === 'scenarios' || page === 'apps' || Boolean(findMediaStudio(page) || findTechniqueStudio(page));
 }
 export function workspacePresentation(search: string): WorkspacePresentation {
   const query = new URLSearchParams(search), embedded = query.get('embed') === '1';
@@ -36,11 +36,17 @@ export function sessionPath(sessionId: string, projectId?: string, options: { op
   }
   return `/editor?${query}`;
 }
+export function copyPresentationParams(target: URLSearchParams, current: URLSearchParams) {
+  for (const key of ['embed', 'sidebar', 'conversation']) {
+    const value = current.get(key);
+    if (value !== null) target.set(key, value);
+  }
+  const tracking = current.get('tracking_context');
+  if (tracking && /^[0-9a-f-]{36}$/i.test(tracking) && !target.has('tracking_context')) target.set('tracking_context', tracking);
+}
 export function preservePresentation(target: string, search: string) {
   const url = new URL(target, 'http://workspace.local'), current = new URLSearchParams(search);
-  for (const key of ['embed', 'sidebar', 'conversation']) if (current.has(key)) url.searchParams.set(key, current.get(key)!);
-  const tracking = current.get('tracking_context');
-  if (tracking && /^[0-9a-f-]{36}$/i.test(tracking) && !url.searchParams.has('tracking_context')) url.searchParams.set('tracking_context', tracking);
+  copyPresentationParams(url.searchParams, current);
   return url.pathname + url.search + url.hash;
 }
 

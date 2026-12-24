@@ -34,12 +34,20 @@ export function isHighResLockedForAccountModel(options: {
   modelId?: string;
   resolutionValue: string;
 }): boolean {
-  const isAccountBilled =
-    options.selectedProvider === 'account'
-    || (options.selectedProvider === 'opendesign' && options.providerCredentialSource === 'environment');
-  if (!isAccountBilled) return false;
+  const isAccountProvider = options.selectedProvider === 'account';
+  const isCloudOpendesign =
+    options.selectedProvider === 'opendesign' && options.providerCredentialSource === 'environment';
+  if (!isAccountProvider && !isCloudOpendesign) return false;
   const trimmed = options.resolutionValue.trim();
   const plan = options.accountPlan?.trim().toLowerCase();
+  if (isAccountProvider) {
+    if (options.accountNotIncluded || (plan && !['pro', 'max', 'ultra', 'team', 'enterprise'].includes(plan))) {
+      return /^(2k|4k|2160p|1440p)$/i.test(trimmed);
+    }
+    const cap = imageResolutionCapForPlan(plan, options.modelId);
+    if (cap === '2K' && options.modality === 'image') return /^(4k|2160p)$/i.test(trimmed);
+    return false;
+  }
   if (options.accountNotIncluded || (plan && planMediaEntitlement(plan) === 'not-included')) {
     return /^(2k|4k|2160p|1440p)$/i.test(trimmed);
   }

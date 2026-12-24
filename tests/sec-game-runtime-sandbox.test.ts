@@ -789,7 +789,7 @@ test('attachGameRooms marks room failed and disposes runtime when setup() throws
         socket,
         Buffer.alloc(0),
       );
-      await new Promise(resolve => setTimeout(resolve, 20));
+      await t.waitFor(() => assert.ok(socket.output.includes('\r\n\r\n'), 'Missing room upgrade headers'), { timeout: 5_000, interval: 10 });
       assert.match(socket.output.toString('utf8'), /^HTTP\/1\.1 101 Switching Protocols\r\n/);
 
       socket.emit('data', encodeMaskedWsText({ type: 'join', name: 'Player 1' }));

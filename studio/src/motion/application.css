@@ -145,10 +145,28 @@
 [data-motion-studio][data-theme="paper"] .om-app-header .motion-github-link { background: color-mix(in srgb, var(--motion-text) 6%, transparent); color: var(--motion-dim); }
 [data-motion-studio][data-theme="paper"] .om-app-header .motion-github-link:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--motion-text) 11%, transparent); color: var(--motion-strong); }
 [data-motion-studio][data-theme="paper"] .om-app-header .om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) .om-avatar { background: var(--color-hover); border-color: var(--motion-border-strong); color: var(--motion-strong); }
+.om-session-actions {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+  margin-inline-start: var(--motion-space-6);
+  padding-inline-start: var(--motion-space-10);
+  border-inline-start: 1px solid transparent;
+  flex: none;
+}
+.om-session-actions::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: -1px;
+  width: 1px;
+  height: 16px;
+  background: var(--motion-border-subtle);
+}
 .om-account-menu { width: 258px; max-width: calc(100vw - 24px); }
 /* Signed in: a round avatar framed by the remaining-credits ring, with exact concentric alignment and no outer border. */
-[data-motion-studio] :is(.om-app-header, .om-home-topnav) .om-account-trigger .om-avatar[data-round],
-[data-motion-studio] :is(.om-app-header, .om-home-topnav) .om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) .om-avatar[data-round] {
+[data-motion-studio] :is(.om-app-header, .om-home-topnav, .om-stage-top-right-bar, .om-app-collapsed-bar, .om-session-actions) .om-account-trigger .om-avatar[data-round],
+[data-motion-studio] :is(.om-app-header, .om-home-topnav, .om-stage-top-right-bar, .om-app-collapsed-bar, .om-session-actions) .om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) .om-avatar[data-round] {
   position: relative;
   display: grid;
   place-items: center;
@@ -160,12 +178,13 @@
   overflow: visible;
   background: transparent;
 }
-[data-motion-studio] :is(.om-app-header, .om-home-topnav) .om-nav-item.om-account-trigger:has(.om-avatar[data-round]) {
+[data-motion-studio] :is(.om-app-header, .om-home-topnav, .om-stage-top-right-bar, .om-app-collapsed-bar, .om-session-actions) .om-nav-item.om-account-trigger:has(.om-avatar[data-round]) {
   width: 28px;
   height: 28px;
   min-width: 28px;
   min-height: 28px;
   padding: 0;
+  border: 0;
   border-radius: 50% !important;
 }
 .om-application .motion-workspace { min-width: 0; }
@@ -379,7 +398,7 @@
 @media (max-width: 600px) {
   .om-app-header { gap: var(--motion-space-8); padding-inline: var(--motion-space-8); }
   .om-app-header-actions { margin-left: 0; }
-  .om-app-header-links a span { display: none; }
+  .om-app-header-links a.motion-github-link span { display: none; }
 }
 @container app-stage (max-width: 600px) {
   .om-provider-list { flex: 1; }
@@ -876,6 +895,7 @@
 .om-route-error { flex: 1 1 auto; display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; }
 .om-super-agent-host:has(.om-gf-container[data-fallback-fullscreen="true"]) { contain: none; overflow: visible; }
 /* Route container shells shared with RouteViewport so lazy route stylesheets can defer off the critical path. */
+.om-short-drama-preview { flex: 1; width: 100%; min-width: 0; height: 100%; border: 0; }
 .om-explore-host { display: flex; flex: 1; min-width: 0; min-height: 0; contain: layout style; }
 .om-explore-host[hidden] { display: none; }
 .om-skills-host { flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
@@ -1428,6 +1448,17 @@
 /* The account menu's Upgrade row, for plans below the top tier. */
 .om-account-upgrade .om-menu-label { color: var(--motion-accent); font-weight: var(--motion-weight-medium); }
 
+/* Reserve the leading space for media tabs or the community back button. */
+.om-app-stage-body [data-media-tabs] {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.om-app-stage-body [data-media-tabs]:empty,
+.om-app-collapsed-bar:has([data-media-tabs]:not(:empty)) .om-app-collapsed-bar-left > :is(.om-app-brand, .om-app-collapsed-title, .om-app-collapsed-divider) {
+  display: none;
+}
 
 .om-image-menu-badge[data-tone='free'] {
   padding-inline: var(--motion-space-8);

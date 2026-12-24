@@ -54,6 +54,10 @@
   overflow-wrap: break-word;
 }
 
+.nowrap {
+  white-space: nowrap;
+}
+
 .cta {
   display: inline-flex;
   align-items: center;
