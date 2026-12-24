@@ -214,9 +214,12 @@ export function injectHtmlCommunitySeo(
   const hasRealTranslation = !isDetail || itemLocales.includes(locale);
 
   const prodAllowed = options.allowIndexing ?? isProductionSeoOrigin(cleanOrigin);
-  const robotsContent = !isNotFound && prodAllowed && itemIndexable && hasRealTranslation
-    ? 'index, follow'
-    : 'noindex, nofollow';
+  const tagThin = isTag && (options.listItems?.length ?? 0) < 3;
+  const robotsContent = isNotFound || !prodAllowed || !itemIndexable || !hasRealTranslation
+    ? 'noindex, nofollow'
+    : tagThin
+      ? 'noindex, follow'
+      : 'index, follow';
 
   const localizedItem = item ? localizedItemText(item, locale) : null;
   const activeCategory: HtmlCommunityCategory | null = isDetail ? item!.category : parsed.category;
@@ -243,18 +246,19 @@ export function injectHtmlCommunitySeo(
                   ? `${options.categoryCopyOverride.seoTitle.replace(/\s*[—|-]\s*OpenDesign.*$/i, '').trim()} | ${effectiveBrandSuffix}`
                   : `${options.categoryCopyOverride.seoTitle.replace(/\s*[—|-]\s*OpenDesign.*$/i, '').trim()} HTML | ${effectiveBrandSuffix}`)
               : `${activeCategoryLabel} — Interactive HTML Demos | ${effectiveBrandSuffix}`)
-          : (effectiveHubTitle.includes(`| ${effectiveBrandSuffix}`)
+          : (effectiveHubTitle.endsWith(`| ${effectiveBrandSuffix}`)
               ? effectiveHubTitle
               : `${effectiveHubTitle.replace(/\s*[—|-]\s*OpenDesign.*$/i, '').trim()} | ${effectiveBrandSuffix}`);
 
+  const rawDetailDesc = isDetail
+    ? (localizedItem!.description?.trim() || copy.defaultDetailDescription(activeCategoryLabel, item!.authorName))
+    : '';
   const description = isNotFound
     ? effectiveHubDescription
     : isDetail
-      ? (localizedItem!.description?.trim()
-          ? (/\bhtml5?\b/i.test(localizedItem!.description)
-              ? localizedItem!.description.trim()
-              : `${localizedItem!.description.trim()} — Live interactive HTML preview & free remix on OpenDesign Explore.`)
-          : copy.defaultDetailDescription(activeCategoryLabel, item!.authorName))
+      ? (/\bhtml5?\b/i.test(rawDetailDesc)
+          ? rawDetailDesc
+          : `${rawDetailDesc} — Live interactive HTML preview & free remix on OpenDesign Explore.`)
       : isTag && activeTag
         ? (locale === 'zh-CN'
             ? `浏览与 #${activeTag} 相关的交互式 HTML 作品、在线实时预览与 AI 一键二创模板。`
@@ -398,11 +402,14 @@ export function injectHtmlCommunitySeo(
     ? `<section aria-label="FAQ"><dl>${detailFaqs.map((entry) => `<dt>${escapeHtml(entry.q)}</dt><dd>${escapeHtml(entry.a)}</dd>`).join('')}</dl></section>`
     : '';
 
+  const toolsPrefix = locale === 'zh-CN' ? '/zh/tools' : '/tools';
+  const htmlToolsNavHtml = `<nav aria-label="HTML Tools"><a href="${toolsPrefix}/html-viewer/">${locale === 'zh-CN' ? '在线 HTML 查看器' : 'HTML Viewer'}</a> · <a href="${toolsPrefix}/html-hosting/">${locale === 'zh-CN' ? '免费 HTML 托管' : 'Free HTML Hosting'}</a> · <a href="${toolsPrefix}/html-to-pdf/">${locale === 'zh-CN' ? 'HTML 转 PDF' : 'HTML to PDF'}</a> · <a href="${toolsPrefix}/html-to-image/">${locale === 'zh-CN' ? 'HTML 转图片' : 'HTML to Image'}</a></nav>`;
+
   const ssrSummary = isNotFound
     ? `<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;"><h1>404 | ${escapeHtml(effectiveBrandSuffix)}</h1><p><a href="${escapeHtml(localizedHtmlCommunityPath(locale, null))}">${escapeHtml(effectiveHubHeading)}</a></p></main>`
     : isDetail
-      ? `<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;"><nav aria-label="Breadcrumb"><a href="${escapeHtml(localizedHtmlCommunityPath(locale, null))}">${escapeHtml(effectiveBrandSuffix)}</a> / <a href="${escapeHtml(localizedHtmlCategoryPath(locale, item!.category))}">${escapeHtml(activeCategoryLabel)}</a></nav><h1>${escapeHtml(localizedItem!.title)}</h1><p>${escapeHtml(description)}</p><p>${escapeHtml(copy.byAuthor(item!.authorName))} · ${escapeHtml(copy.categoryPrefix)}: ${escapeHtml(activeCategoryLabel)}${item!.tags.length ? ` · ${escapeHtml(copy.tagsLabel)}: ${item!.tags.map((tag) => `<a href="${escapeHtml(localizedHtmlTagPath(locale, tag))}">#${escapeHtml(tag)}</a>`).join(', ')}` : ''}</p>${item!.sourceRepoUrl ? `<p>${escapeHtml(copy.openSourceRepoLabel)}: <a href="${escapeHtml(item!.sourceRepoUrl)}" rel="noopener noreferrer">${escapeHtml(item!.sourceRepoUrl)}</a>${item!.sourceLicense ? ` (${escapeHtml(item!.sourceLicense)})` : ''}</p>` : ''}${detailFaqHtml}${options.relatedItems?.length ? renderItemLinks(options.relatedItems, 6) : ''}</main>`
-      : `<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;"><h1>${escapeHtml(isTag && activeTag ? `#${activeTag} Interactive HTML` : isCategory ? activeCategoryLabel : effectiveHubHeading)}</h1><p>${escapeHtml(description)}</p>${categoryNavHtml}${options.listItems?.length ? renderItemLinks(options.listItems, 48) : ''}</main>`;
+      ? `<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;"><nav aria-label="Breadcrumb"><a href="${escapeHtml(localizedHtmlCommunityPath(locale, null))}">${escapeHtml(effectiveBrandSuffix)}</a> / <a href="${escapeHtml(localizedHtmlCategoryPath(locale, item!.category))}">${escapeHtml(activeCategoryLabel)}</a></nav><h1>${escapeHtml(localizedItem!.title)}</h1><p>${escapeHtml(description)}</p><p>${escapeHtml(copy.byAuthor(item!.authorName))} · ${escapeHtml(copy.categoryPrefix)}: ${escapeHtml(activeCategoryLabel)}${item!.tags.length ? ` · ${escapeHtml(copy.tagsLabel)}: ${item!.tags.map((tag) => `<a href="${escapeHtml(localizedHtmlTagPath(locale, tag))}">#${escapeHtml(tag)}</a>`).join(', ')}` : ''}</p>${item!.sourceRepoUrl ? `<p>${escapeHtml(copy.openSourceRepoLabel)}: <a href="${escapeHtml(item!.sourceRepoUrl)}" rel="noopener noreferrer">${escapeHtml(item!.sourceRepoUrl)}</a>${item!.sourceLicense ? ` (${escapeHtml(item!.sourceLicense)})` : ''}</p>` : ''}${detailFaqHtml}${options.relatedItems?.length ? renderItemLinks(options.relatedItems, 6) : ''}${htmlToolsNavHtml}</main>`
+      : `<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;"><h1>${escapeHtml(isTag && activeTag ? `#${activeTag} Interactive HTML` : isCategory ? activeCategoryLabel : effectiveHubHeading)}</h1><p>${escapeHtml(description)}</p>${categoryNavHtml}${htmlToolsNavHtml}${options.listItems?.length ? renderItemLinks(options.listItems, 48) : ''}</main>`;
 
   // Preserve the native `.motion-loading` splash inside `#root` so JS browsers never flash
   // unstyled SEO fallback markup before React mounts, while non-JS crawlers still receive full
