@@ -379,13 +379,17 @@ export function resolveInternalArtifactRoute(
   return directMatch ? { kind: 'artifact', artifactId: directMatch.id } : null;
 }
 
-function isCloudGameChat(chat: SuperAgentChat) {
+function isCloudChat(chat: SuperAgentChat) {
   return chat.runtimeId === PILOT_RUNTIME_ID || getCachedCloudDisklessMode();
 }
 
-function isPendingCloudGame(chat: SuperAgentChat, artifact: SuperAgentArtifact | undefined) {
+function isPendingCloudPreview(chat: SuperAgentChat, artifact: SuperAgentArtifact | undefined) {
+  if (artifact?.kind === 'motion-project') {
+    // Empty chats can start with a project the user explicitly opened.
+    return chat.messages.length > 0 && artifact.presentedAt === undefined && isCloudChat(chat);
+  }
   // Older building cards could carry a Shelf revision for the starter files.
-  return artifact?.kind === 'game-project' && artifact.buildPhase === 'building' && isCloudGameChat(chat);
+  return artifact?.kind === 'game-project' && artifact.buildPhase === 'building' && isCloudChat(chat);
 }
 
 function availableArtifacts(artifacts: SuperAgentArtifact[]) {
@@ -395,7 +399,7 @@ function availableArtifacts(artifacts: SuperAgentArtifact[]) {
 function hasAutoPreviewContent(chat: SuperAgentChat) {
   const artifacts = availableArtifacts(chat.artifacts);
   const selected = artifacts.find(item => item.id === chat.activeArtifactId) ?? artifacts.at(-1);
-  return !isPendingCloudGame(chat, selected)
+  return !isPendingCloudPreview(chat, selected)
     && artifacts.some(item => item.kind !== 'asset-image' && item.kind !== 'workspace-file');
 }
 
@@ -1739,7 +1743,7 @@ export function SuperAgentWorkspace({
       const newDesign = next.messages.length === 0 && initialArtifact?.kind === 'design-project' && initialArtifact.projectId;
       const openRunningGame = (next.state === 'running' || next.state === 'waiting')
         && initialArtifact?.kind === 'game-project'
-        && (isCloudGameChat(next)
+        && (isCloudChat(next)
           ? initialArtifact.buildPhase === 'playable_preview' || initialArtifact.buildPhase === 'ready'
           : initialArtifact.buildPhase === 'building');
       const autoOpen = Boolean(pendingForcedId || newMotion || newDesign || openRunningGame || isTvStudioArtifact(initialArtifact));
@@ -1797,7 +1801,9 @@ export function SuperAgentWorkspace({
         newIds,
         prevPendingVisualSet,
         playingWhileWaiting: Boolean(playingWhileWaiting),
-        isPendingCloudGameArtifact: isPendingCloudGame(next, activeArtifact),
+        blockActiveAutoOpen: isPendingCloudPreview(next, activeArtifact)
+          || (userDismissedViewer && activeArtifact?.kind === 'motion-project'
+            && activeTabIdRef.current === activeArtifact.id && isCloudChat(next)),
         isStudioProjectViewerOpen,
         userDismissedViewer,
         pendingPublicTrialIds: pendingPublicTrials.current,

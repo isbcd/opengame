@@ -543,6 +543,7 @@ interface ActiveSuperAgentChat {
   touchedMotionIds?: Set<string>;
   deliveredMotionIds?: Set<string>;
   mutatedMotionIds?: Set<string>;
+  motionPreviewRevisions?: Map<string, string>;
   writtenGameCodeIds?: Set<string>;
   /** Games whose files were delivered in an earlier turn but could not be validated yet (OPEND-6782). */
   revalidateGameIds?: Set<string>;
@@ -12266,6 +12267,17 @@ export class SuperAgentConversations {
     const isCloudPilotTurn = active.runtimeId === PILOT_RUNTIME_ID
       || active.chat.runtimeId === PILOT_RUNTIME_ID
       || Boolean(active.pilotGrant);
+    // Pilot can return the preview as a nested artifact or as a flat project result.
+    // A successful handoff must match the content we actually edited in this turn.
+    if (isCloudPilotTurn && (name === 'opendesign_present' || name === 'openmotion_present_artifact' || name === 'openmotion_open_preview')
+      && (value.artifact?.kind === 'motion-project' || (args.studio === 'motion' && args.target === 'artifact') || name === 'openmotion_open_preview')) {
+      const projectId = value.artifact?.projectId ?? value.projectId;
+      const revision = value.artifact?.revision ?? value.revision;
+      const draft = active.chat.artifacts.find(item => item.kind === 'motion-project' && item.projectId === projectId);
+      if (!draft || draft.presentedAt !== undefined || !revision || draft.revision !== revision
+        || active.motionPreviewRevisions?.get(projectId) !== revision) return draft;
+      return this.presentChatArtifact(active, draft);
+    }
     const builtCanvas = isCloudPilotTurn && name === 'opendesign_studio_action'
       ? builtAdaptationCanvas(value) : undefined;
     if (builtCanvas || (
@@ -12512,28 +12524,12 @@ export class SuperAgentConversations {
       }
     }
 
-    if (
-      (name === 'openmotion_create_project' || (name === 'opendesign_project_write' && args.studio === 'motion' && args.action === 'create'))
-      && value.projectId
-    ) {
-      active.touchedMotionIds ??= new Set();
-      active.touchedMotionIds.add(value.projectId);
-      return this.presentChatArtifact(active, {
-        id: `motion:${value.projectId}`,
-        kind: 'motion-project',
-        title: value.project?.title || (typeof args.title === 'string' ? args.title : 'Motion Project'),
-        subtitle: 'Motion Studio',
-        projectId: value.projectId,
-        sessionId: value.sessionId,
-        revision: value.revision,
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-
+    const creatingMotion = name === 'openmotion_create_project'
+      || (name === 'opendesign_project_write' && args.studio === 'motion' && args.action === 'create');
     if (
       (
-        name === 'openmotion_edit_project'
+        creatingMotion
+        || name === 'openmotion_edit_project'
         || name === 'openmotion_restore_version'
         || name === 'openmotion_open_preview'
         || (name === 'opendesign_file_write' && args.studio === 'motion')
@@ -12556,21 +12552,28 @@ export class SuperAgentConversations {
         (active.mutatedMotionIds ??= new Set()).add(value.projectId);
         active.pilotDelivery?.candidates.set(artifactId, value.revision);
       }
+      const existing = active.chat.artifacts.find(item => item.id === artifactId);
+      if (isCloudPilotTurn && name === 'opendesign_file_write'
+        && isMotionContentEdit(value, args, active.motionPreviewRevisions?.get(value.projectId), true)) {
+        (active.motionPreviewRevisions ??= new Map()).set(value.projectId, value.revision);
+      }
       const artifactDraft: SuperAgentArtifact = {
         id: artifactId,
         kind: 'motion-project',
-        title: value.project?.title || projectMeta?.title || 'Motion Project',
+        title: value.project?.title || (creatingMotion && typeof args.title === 'string' && args.title)
+          || projectMeta?.title || existing?.title || 'Motion Project',
         subtitle: 'Motion Studio',
         projectId: value.projectId,
-        sessionId: value.sessionId || session?.id,
+        sessionId: value.sessionId || session?.id || existing?.sessionId,
         revision: value.revision,
         createdAt: now,
         updatedAt: now,
       };
-      if (name === 'openmotion_open_preview' || name === 'opendesign_present' || !active.presentedArtifactIds?.has(artifactId)) {
+      if (!isCloudPilotTurn && (creatingMotion || name === 'openmotion_open_preview'
+        || name === 'opendesign_present' || !active.presentedArtifactIds?.has(artifactId))) {
         return this.presentChatArtifact(active, artifactDraft);
       }
-      const stored = this.upsertTurnArtifact(active, artifactDraft, true);
+      const stored = this.upsertTurnArtifact(active, artifactDraft, !isCloudPilotTurn);
       this.syncProjectDir(active.chat);
       await this.persist(active, true);
       return stored;

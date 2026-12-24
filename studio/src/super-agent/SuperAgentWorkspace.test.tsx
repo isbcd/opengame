@@ -5084,6 +5084,62 @@ it('keeps an open TV canvas tab in the foreground when a standalone media presen
   expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(portraitImage.url);
 });
 
+it.each([false, true])('keeps a cloud Motion draft closed until presented (closed manually first: %s)', async closedEarly => {
+  const id = 'afafafaf-afaf-4faf-8faf-afafafafafaf';
+  const draft: SuperAgentArtifact = {
+    id: 'motion:promo', kind: 'motion-project', projectId: 'promo', title: 'Promo',
+    revision: '1', createdAt: 2000, updatedAt: 2000,
+  };
+  const chat: SuperAgentChat = {
+    ...sampleChat, id, runtimeId: 'service:pilot', engine: 'pilot', intent: 'video', state: 'running', approvals: [],
+    messages: [{ id: 'u', role: 'user', text: 'Make a promo', createdAt: 1000 }],
+    activeArtifactId: draft.id, artifacts: [draft],
+  };
+  const fallback = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const url = String(input);
+    if (url === SUPER_AGENT_API + '/chats' && init?.method === 'POST') return Promise.resolve(Response.json({ conversation: chat, turnStarted: true }));
+    if (url === SUPER_AGENT_API + '/chats/' + id) return Promise.resolve(Response.json({ conversation: chat }));
+    return fallback(input, init);
+  };
+  const changeChat = vi.fn();
+  const viewer = () => container.querySelector('.om-sa-viewer');
+  const emit = async (artifacts: SuperAgentArtifact[], updatedAt: number) => {
+    const next = { ...chat, artifacts, activeArtifactId: artifacts[0]?.id, updatedAt };
+    await act(async () => {
+      for (const fn of MockEventSource.instances.at(-1)!.listeners.get('chat') ?? []) fn({ data: JSON.stringify(next) } as MessageEvent);
+    });
+    await flush();
+  };
+  await renderNewConversation(null, changeChat);
+  await typeInComposer(getComposerEditor(container), 'Make a promo');
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+  await flush();
+  expect(changeChat).toHaveBeenCalledWith(id, true);
+  expect(viewer()).toBeNull();
+  await renderNewConversation(id, changeChat);
+  await emit([], 3000);
+  await emit([draft], 4000);
+  expect(viewer()).toBeNull();
+  if (closedEarly) {
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-viewer-toggle')!.click());
+    await vi.waitFor(() => expect(viewer()?.querySelector('iframe')?.src).toContain('project=promo'));
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close viewer"]')!.click());
+  }
+  const edited = { ...draft, revision: '2' };
+  await emit([edited], 5000);
+  expect(viewer()).toBeNull();
+  const ready = { ...edited, presentedAt: 6000 };
+  await emit([ready], 6000);
+  if (!closedEarly) {
+    await vi.waitFor(() => expect(viewer()?.querySelector('iframe')?.src).toContain('project=promo'));
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close viewer"]')!.click());
+  }
+  expect(viewer()).toBeNull();
+  await emit([{ ...ready, revision: '3' }], 7000);
+  expect(viewer()).toBeNull();
+});
+
 it.each(['create response', 'live update'] as const)('waits for a playable cloud game when the draft arrives in the %s', async arrival => {
   const id = 'dadadada-dada-4ada-8ada-dadadadadada';
   const game: SuperAgentArtifact = {
