@@ -27,27 +27,6 @@ const EXPLORE_PAGE_DEFAULT_LOCALE = 'en';
 const EXPLORE_PAGE_CACHE_PREFIX = 'od-cloud:explore-page:v1';
 const EXPLORE_PAGE_SWR_TTL_MS = 10 * 60 * 1000;
 
-export interface ExploreHeroChannel {
-  id: string;
-  hudLabel: string;
-  line1: string;
-  line2: string;
-  subLabel: string;
-  headline: string;
-}
-
-export interface ExploreCampaignHeroConfig {
-  enabled?: boolean;
-  campaignId: string;
-  startsAt?: string;
-  endsAt?: string;
-  sectionLabel: string;
-  primaryCta: string;
-  promptPlaceholder: string;
-  promptSubmit: string;
-  channels: ExploreHeroChannel[];
-}
-
 export interface ExploreFeaturedModelItem {
   id: ModelHubRouteId;
   enabled?: boolean;
@@ -172,7 +151,6 @@ export interface ExploreGameLeaderboardConfig {
 }
 
 export interface ExplorePageContent {
-  campaignHero?: ExploreCampaignHeroConfig;
   featuredModels?: ExploreFeaturedModelsConfig;
   editorialPicks?: ExploreEditorialPicksConfig;
   promoCard?: ExplorePromoCardConfig;
@@ -224,27 +202,125 @@ function cacheKey(env: PrismDeliveryEnv, channel: string, locale: string): strin
   return `${EXPLORE_PAGE_CACHE_PREFIX}:${env}:${channel}:${normalizePlacementLocale(locale)}`;
 }
 
+const SEEDANCE_SCENE_IDS = new Set<ExploreSeedanceSceneId>([
+  'text-to-video',
+  'image-to-video',
+  'video-camera-control',
+  'video-multi-shot',
+]);
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** Validate that a Prism response has a plain-object `content` payload (empty `{}` is valid and hides all sections). */
-export function isValidExplorePageEnvelope(data: unknown): data is ExplorePageEnvelope {
-  if (!isPlainObject(data)) return false;
-  if (!isPlainObject(data.content)) return false;
-  const c = data.content;
-  const knownKeys = [
-    'campaignHero',
-    'featuredModels',
-    'editorialPicks',
-    'promoCard',
-    'modelGrid',
-    'featureBanners',
-    'gameLeaderboard',
-  ];
-  for (const key of knownKeys) {
-    if (key in c && c[key] !== undefined && !isPlainObject(c[key])) return false;
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(item => typeof item === 'string');
+}
+
+function hasStrings(obj: Record<string, unknown>, keys: readonly string[]): boolean {
+  return keys.every(key => typeof obj[key] === 'string');
+}
+
+function isValidEditorialPickItem(item: unknown): boolean {
+  return isPlainObject(item) && hasStrings(item, ['id', 'title', 'meta', 'genreLabel', 'genre']);
+}
+
+function isValidFeaturedModels(value: unknown): boolean {
+  if (!isPlainObject(value) || !Array.isArray(value.items)) return false;
+  return value.items.every(
+    item => isPlainObject(item) && typeof item.id === 'string' && item.id.length > 0 && hasStrings(item, ['title', 'vendor']),
+  );
+}
+
+function isValidEditorialPicks(value: unknown): boolean {
+  if (!isPlainObject(value) || typeof value.heading !== 'string' || !Array.isArray(value.segments)) return false;
+  return value.segments.every(
+    seg =>
+      isPlainObject(seg) &&
+      typeof seg.key === 'string' &&
+      isValidEditorialPickItem(seg.featured) &&
+      Array.isArray(seg.quad) &&
+      seg.quad.length === 4 &&
+      seg.quad.every(isValidEditorialPickItem),
+  );
+}
+
+function isValidPromoCard(value: unknown): boolean {
+  return (
+    isPlainObject(value) &&
+    hasStrings(value, ['campaignId', 'sectionLabel', 'titleLead', 'titleHighlight', 'headline', 'primaryCta'])
+  );
+}
+
+function isValidModelGrid(value: unknown): boolean {
+  if (!isPlainObject(value) || !Array.isArray(value.items)) return false;
+  return value.items.every(item => {
+    if (!isPlainObject(item)) return false;
+    if (typeof item.modelId !== 'string' || item.modelId.length === 0) return false;
+    if (item.medium !== 'image' && item.medium !== 'video') return false;
+    if (typeof item.note !== 'string') return false;
+    if (item.badge !== undefined) {
+      if (!isPlainObject(item.badge)) return false;
+      if (typeof item.badge.label !== 'string') return false;
+      if (item.badge.tone !== 'new' && item.badge.tone !== 'spec') return false;
+    }
+    return true;
+  });
+}
+
+function isValidFeatureBanners(value: unknown): boolean {
+  if (!isPlainObject(value)) return false;
+  if (value.fable !== undefined) {
+    if (
+      !isPlainObject(value.fable) ||
+      !hasStrings(value.fable, ['hubId', 'heading', 'emblemMain', 'emblemVersion', 'subtitle', 'ctaLabel', 'playLabel']) ||
+      (value.fable.pinnedGameIds !== undefined && !isStringArray(value.fable.pinnedGameIds))
+    ) {
+      return false;
+    }
   }
+  if (value.seedance !== undefined) {
+    if (
+      !isPlainObject(value.seedance) ||
+      !hasStrings(value.seedance, ['hubId', 'heading', 'emblemMain', 'emblemVersion', 'subtitle', 'ctaLabel', 'actionLabel']) ||
+      !Array.isArray(value.seedance.clips)
+    ) {
+      return false;
+    }
+    const validClips = value.seedance.clips.every(
+      clip =>
+        isPlainObject(clip) &&
+        hasStrings(clip, ['id', 'title', 'category', 'prompt', 'posterUrl', 'videoUrl']) &&
+        typeof clip.sceneId === 'string' &&
+        SEEDANCE_SCENE_IDS.has(clip.sceneId as ExploreSeedanceSceneId),
+    );
+    if (!validClips) return false;
+  }
+  return true;
+}
+
+function isValidGameLeaderboard(value: unknown): boolean {
+  if (!isPlainObject(value)) return false;
+  if (value.excludedGameIds !== undefined && !isStringArray(value.excludedGameIds)) return false;
+  if (value.pinnedByTab !== undefined) {
+    if (!isPlainObject(value.pinnedByTab)) return false;
+    for (const tab of ['money', 'play', 'make']) {
+      if (value.pinnedByTab[tab] !== undefined && !isStringArray(value.pinnedByTab[tab])) return false;
+    }
+  }
+  return true;
+}
+
+/** Validate that a Prism response has a well-formed `content` payload (empty `{}` is valid and hides all sections). */
+export function isValidExplorePageEnvelope(data: unknown): data is ExplorePageEnvelope {
+  if (!isPlainObject(data) || !isPlainObject(data.content)) return false;
+  const c = data.content;
+  if (c.featuredModels !== undefined && !isValidFeaturedModels(c.featuredModels)) return false;
+  if (c.editorialPicks !== undefined && !isValidEditorialPicks(c.editorialPicks)) return false;
+  if (c.promoCard !== undefined && !isValidPromoCard(c.promoCard)) return false;
+  if (c.modelGrid !== undefined && !isValidModelGrid(c.modelGrid)) return false;
+  if (c.featureBanners !== undefined && !isValidFeatureBanners(c.featureBanners)) return false;
+  if (c.gameLeaderboard !== undefined && !isValidGameLeaderboard(c.gameLeaderboard)) return false;
   return true;
 }
 
@@ -410,17 +486,6 @@ export function safePrismMediaUrl(url: string | undefined): string | undefined {
 }
 
 /**
- * Check whether the Prism `campaignHero` section should render.
- * Requires the section to be present, active within its window, and have at least one channel.
- */
-export function isExploreHeroActive(
-  hero: ExploreCampaignHeroConfig | null | undefined,
-  nowMs = Date.now(),
-): boolean {
-  return Boolean(hero && isExploreSectionActive(hero, nowMs) && Array.isArray(hero.channels) && hero.channels.length > 0);
-}
-
-/**
  * React hook returning the Explore page Prism snapshot with synchronous SWR cache hydration.
  * `config` is `null` before Prism has loaded (or on offline fallback); once loaded, `config`
  * is a non-null `ExplorePageContent` object where any omitted section must be hidden.
@@ -491,13 +556,15 @@ export function resolveExplorePageSections(
 ) {
   const prismLoaded = exploreConfig !== null;
   const editorialPicks = prismLoaded ? exploreConfig.editorialPicks : undefined;
+  const editorialSegments = Array.isArray(editorialPicks?.segments) ? editorialPicks.segments : [];
   const fableBannerConfig = prismLoaded ? exploreConfig.featureBanners?.fable : undefined;
   const seedanceBannerConfig = prismLoaded ? exploreConfig.featureBanners?.seedance : undefined;
+  const seedanceClips = Array.isArray(seedanceBannerConfig?.clips) ? seedanceBannerConfig.clips : [];
   return {
     prismLoaded,
     editorialPicks,
     showEditorialPicks: prismLoaded
-      ? Boolean(flags.gamesEnabled && editorialPicks && editorialPicks.segments.length > 0)
+      ? Boolean(flags.gamesEnabled && editorialSegments.length > 0)
       : flags.showHotGames,
     fableBannerConfig,
     showFableBanner: prismLoaded
@@ -505,7 +572,7 @@ export function resolveExplorePageSections(
       : flags.gamesEnabled,
     seedanceBannerConfig,
     showSeedanceBanner: prismLoaded
-      ? Boolean(isExploreSectionActive(seedanceBannerConfig) && (seedanceBannerConfig?.clips.length ?? 0) > 0)
+      ? Boolean(isExploreSectionActive(seedanceBannerConfig) && seedanceClips.length > 0)
       : true,
     leaderboardConfig: prismLoaded ? (exploreConfig.gameLeaderboard ?? null) : undefined,
   };

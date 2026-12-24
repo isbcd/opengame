@@ -74,38 +74,6 @@ export interface StudioVisualEnvelope {
 
 const EXPLORE_PAGE_VISUAL_OVERRIDES: readonly StudioVisualOverrideRule[] = [
   {
-    scope: "[data-prism-scope='campaignHero'][data-prism-channel-id=':id']",
-    match: "[data-prism-field='subLabel']",
-    pointer: '/campaignHero/channels[id=:id]/subLabel',
-    localeScope: 'current-locale',
-    control: 'text',
-    label: 'Hero countdown caption',
-  },
-  {
-    scope: "[data-prism-scope='campaignHero'][data-prism-channel-id=':id']",
-    match: "[data-prism-field='headline']",
-    pointer: '/campaignHero/channels[id=:id]/headline',
-    localeScope: 'current-locale',
-    control: 'text',
-    label: 'Hero channel headline',
-  },
-  {
-    scope: "[data-prism-scope='campaignHero']",
-    match: "[data-prism-field='primaryCta']",
-    pointer: '/campaignHero/primaryCta',
-    localeScope: 'current-locale',
-    control: 'text',
-    label: 'Hero primary CTA',
-  },
-  {
-    scope: "[data-prism-scope='campaignHero']",
-    match: "[data-prism-field='promptSubmit']",
-    pointer: '/campaignHero/promptSubmit',
-    localeScope: 'current-locale',
-    control: 'text',
-    label: 'Hero prompt submit button',
-  },
-  {
     scope: ".om-home-row-studios-section [data-hub=':id']",
     match: "[data-prism-field='title']",
     pointer: '/featuredModels/items[id=:id]/title',
@@ -316,7 +284,6 @@ const EXPLORE_PAGE_VISUAL_OVERRIDES: readonly StudioVisualOverrideRule[] = [
 ];
 
 const EXPLORE_PAGE_VISUAL_LIST_POLICIES: Record<string, StudioVisualListPolicy> = {
-  '/campaignHero/channels': { allowReorder: true, allowAdd: true, allowRemove: true },
   '/featuredModels/items': { allowReorder: true, allowAdd: true, allowRemove: true },
   '/editorialPicks/segments': { allowReorder: true, allowAdd: true, allowRemove: true },
   '/modelGrid/items': { allowReorder: true, allowAdd: true, allowRemove: true },

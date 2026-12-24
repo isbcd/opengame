@@ -8,13 +8,13 @@ import { I18nProvider, type Locale } from '../i18n/I18n';
 import { safeLocalStorage } from '../utils/safeStorage';
 import {
   EXPLORE_PAGE_RESOURCE_ID,
-  isExploreHeroActive,
   isExploreSectionActive,
   isValidExplorePageEnvelope,
   loadExplorePageConfig,
   readCachedExplorePage,
   resetExplorePageCacheForTests,
   resolveExplorePageLocaleUrl,
+  resolveExplorePageSections,
   seedExplorePageCacheForTests,
   type ExplorePageContent,
 } from './explorePageClient';
@@ -67,12 +67,68 @@ describe('explorePageClient', () => {
     );
   });
 
-  it('accepts empty content object {} and rejects malformed envelopes', () => {
+  it('accepts valid payloads and rejects malformed nested section envelopes', () => {
     expect(isValidExplorePageEnvelope({ content: {} })).toBe(true);
     expect(isValidExplorePageEnvelope({ content: { modelGrid: { items: [] } } })).toBe(true);
     expect(isValidExplorePageEnvelope({ content: null })).toBe(false);
     expect(isValidExplorePageEnvelope({ content: { promoCard: 'bad' } })).toBe(false);
+    expect(isValidExplorePageEnvelope({ content: { editorialPicks: {} } })).toBe(false);
+    expect(isValidExplorePageEnvelope({ content: { featureBanners: { seedance: {} } } })).toBe(false);
+    expect(isValidExplorePageEnvelope({ content: { featuredModels: { items: 'bad' } } })).toBe(false);
+    expect(isValidExplorePageEnvelope({ content: { gameLeaderboard: { excludedGameIds: 'bad' } } })).toBe(false);
+    expect(
+      isValidExplorePageEnvelope({
+        content: {
+          editorialPicks: {
+            heading: 'Hot',
+            segments: [
+              {
+                key: 'seg-1',
+                featured: { id: 'g1', title: 'T', meta: 'M', genreLabel: 'Action', genre: 'action' },
+                quad: [],
+              },
+            ],
+          },
+        },
+      }),
+    ).toBe(false);
+    expect(
+      isValidExplorePageEnvelope({
+        content: {
+          featureBanners: {
+            seedance: {
+              hubId: 'seedance-2-5',
+              heading: 'Seedance',
+              emblemMain: 'SEEDANCE',
+              emblemVersion: '2.5',
+              subtitle: 'Sub',
+              ctaLabel: 'CTA',
+              actionLabel: 'Use',
+              clips: [
+                {
+                  id: 'c1',
+                  title: 'Clip',
+                  category: 'Cinema',
+                  sceneId: 'invalid-scene',
+                  prompt: 'p',
+                  posterUrl: 'https://example.test/p.jpg',
+                  videoUrl: 'https://example.test/v.mp4',
+                },
+              ],
+            },
+          },
+        },
+      }),
+    ).toBe(false);
     expect(isValidExplorePageEnvelope(null)).toBe(false);
+
+    // Defensive check: resolveExplorePageSections never throws even on malformed partial objects.
+    const sections = resolveExplorePageSections(
+      { editorialPicks: {} as never, featureBanners: { seedance: {} as never } },
+      { showHotGames: true, gamesEnabled: true },
+    );
+    expect(sections.showEditorialPicks).toBe(false);
+    expect(sections.showSeedanceBanner).toBe(false);
   });
 
   it('evaluates optional section enabled flags and schedule windows accurately', () => {
@@ -84,27 +140,6 @@ describe('explorePageClient', () => {
     expect(isExploreSectionActive({ endsAt: '2026-12-23T00:00:00Z' }, now)).toBe(false);
     expect(
       isExploreSectionActive({ startsAt: '2026-12-01T00:00:00Z', endsAt: '2027-01-01T00:00:00Z' }, now),
-    ).toBe(true);
-
-    expect(
-      isExploreHeroActive({
-        campaignId: 'c1',
-        sectionLabel: 'Hero',
-        primaryCta: 'Go',
-        promptPlaceholder: 'Type',
-        promptSubmit: 'Start',
-        channels: [],
-      }, now),
-    ).toBe(false);
-    expect(
-      isExploreHeroActive({
-        campaignId: 'c1',
-        sectionLabel: 'Hero',
-        primaryCta: 'Go',
-        promptPlaceholder: 'Type',
-        promptSubmit: 'Start',
-        channels: [{ id: 'ch1', hudLabel: 'H', line1: 'L1', line2: 'L2', subLabel: 'S', headline: 'Head' }],
-      }, now),
     ).toBe(true);
   });
 
@@ -254,6 +289,8 @@ describe('explorePageClient', () => {
       expect(route.localeSource).toBe('document');
       expect(route.bindings[0]?.resourceId).toBe(EXPLORE_PAGE_VISUAL_RESOURCE_ID);
       expect(route.overrides.length).toBeGreaterThan(10);
+      expect(route.overrides.some(rule => rule.pointer.startsWith('/campaignHero'))).toBe(false);
+      expect('/campaignHero/channels' in route.listPolicies).toBe(false);
     }
 
     const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
