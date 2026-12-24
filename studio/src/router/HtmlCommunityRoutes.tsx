@@ -4,6 +4,7 @@ import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { useI18n, type Translate } from '../i18n/I18n';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import type { WorkspacePage, WorkspacePagePatch } from '../motion/workspacePageRouting';
+import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { LazyHtmlCommunityPage, LazyProfilePage } from './lazyPages';
 import { RouteSurface } from './RouteViewportSettings';
 
@@ -61,7 +62,7 @@ function buildHtmlRemixHandoff(item: HtmlCommunityItem, locale: string, t: Trans
     prompt,
     hiddenInstructions: hiddenLines.join('\n'),
     attachments: [attachment],
-    ...(previewHref
+    ...(!getCachedCloudDisklessMode() && previewHref
       ? {
           initialArtifact: {
             kind: 'web',

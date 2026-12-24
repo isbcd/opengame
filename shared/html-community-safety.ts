@@ -41,10 +41,19 @@ interface AstNode {
   [key: string]: unknown;
 }
 
-const TEXT_SCAN_EXT_RE = /\.(?:html?|css|m?js|cjs|json|svg|xml|txt)$/i;
+// Treat retained files as text unless they have a known binary format.
+const BINARY_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif|ico|woff2?|ttf|otf|eot|mp3|wav|ogg|m4a|mp4|webm|glb|bin|wasm)$/i;
 const JS_SCAN_EXT_RE = /\.(?:m?js|cjs)$/i;
 const HTML_SCAN_EXT_RE = /\.html?$/i;
-const MAX_TEXT_SCAN_BYTES = 1_500_000;
+const MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_TEXT_BUNDLE_BYTES = 8 * 1024 * 1024;
+
+function incompleteScan(path: string): HtmlSafetyIssue {
+  return {
+    code: 'INCOMPLETE_SCAN', severity: 'warning', path,
+    message: `${path} needs manual review because automated checks could not finish.`,
+  };
+}
 
 const PASSWORD_INPUT_HTML_RE = /<input\b[^>]*\btype\s*=\s*(?:["']password["']|password(?:\s|\/|>))/i;
 const EXTERNAL_FORM_ACTION_RE = /<form\b[^>]*\baction\s*=\s*["']https?:\/\/[^"']+["']/i;
@@ -90,66 +99,81 @@ function readStaticString(node: AstNode | null | undefined): string | null {
   return null;
 }
 
-function parseScriptAst(source: string): AstNode | null {
+interface ParseBudget {
+  tokens: number;
+  scripts: number;
+}
+
+function parseScriptAst(source: string, budget: ParseBudget, moduleOnly: boolean): AstNode | null {
+  if (--budget.scripts < 0 || budget.tokens <= 0) return null;
   for (const sourceType of ['module', 'script'] as const) {
     try {
-      return parseJs(source, { ecmaVersion: 'latest', sourceType, allowHashBang: true }) as unknown as AstNode;
-    } catch {
-      // fail-open: retry script sourceType when ES module parsing fails
+      return parseJs(source, {
+        ecmaVersion: 'latest', sourceType, allowHashBang: true,
+        onToken() {
+          if (--budget.tokens < 0) throw new RangeError('Script inspection limit reached');
+        },
+      }) as unknown as AstNode;
+    } catch (error) {
+      if (moduleOnly || !(error instanceof SyntaxError)) return null;
     }
   }
   return null;
 }
 
-function hasDynamicPasswordInputInJs(source: string): boolean {
-  if (!source.toLowerCase().includes('password')) return false;
-  const ast = parseScriptAst(source);
-  if (!ast) return false;
-
-  let detected = false;
-  const visit = (node: AstNode | null | undefined): void => {
-    if (detected || !node || typeof node !== 'object') return;
+function inspectFormScript(ast: AstNode, path: string): HtmlSafetyIssue | null {
+  let incomplete = false;
+  const stack = [ast];
+  while (stack.length) {
+    const node = stack.pop()!;
+    let attribute: string | null = null;
+    let value: AstNode | undefined;
     if (node.type === 'AssignmentExpression') {
       const left = node.left as AstNode | undefined;
-      const right = node.right as AstNode | undefined;
-      if (
-        left?.type === 'MemberExpression'
-        && readPropName(left.property as AstNode | undefined) === 'type'
-        && readStaticString(right)?.toLowerCase() === 'password'
-      ) {
-        detected = true;
-        return;
+      if (left?.type === 'MemberExpression') {
+        attribute = readPropName(left.property as AstNode);
+        value = node.right as AstNode;
       }
     } else if (node.type === 'CallExpression') {
       const callee = node.callee as AstNode | undefined;
-      const args = Array.isArray(node.arguments) ? (node.arguments as AstNode[]) : [];
-      if (
-        callee?.type === 'MemberExpression'
-        && readPropName(callee.property as AstNode | undefined) === 'setAttribute'
-        && readStaticString(args[0])?.toLowerCase() === 'type'
-        && readStaticString(args[1])?.toLowerCase() === 'password'
-      ) {
-        detected = true;
-        return;
+      if (callee?.type === 'MemberExpression' && readPropName(callee.property as AstNode) === 'setAttribute') {
+        const args = node.arguments as AstNode[];
+        attribute = readStaticString(args[0]);
+        value = args[1];
+      }
+    }
+    const name = attribute?.toLowerCase();
+    if (name === 'type' && readStaticString(value)?.toLowerCase() === 'password') {
+      return {
+        code: 'PHISHING_DYNAMIC_PASSWORD_INPUT', severity: 'blocker', path,
+        message: `${path} dynamically creates a password input via JavaScript.`,
+      };
+    }
+    if (name === 'action' || name === 'formaction') {
+      const destination = readStaticString(value);
+      if (destination === null) incomplete = true;
+      else if (/^(?:https?:)?\/\//i.test(destination.trim())) {
+        return {
+          code: 'PHISHING_EXTERNAL_FORM', severity: 'blocker', path,
+          message: `${path} sets an external form destination.`,
+        };
       }
     }
     for (const [key, val] of Object.entries(node)) {
       if (key === 'loc' || key === 'start' || key === 'end' || key === 'type') continue;
       if (Array.isArray(val)) {
         for (const item of val) {
-          if (item && typeof item === 'object' && 'type' in item) visit(item as AstNode);
+          if (item && typeof item === 'object' && 'type' in item) stack.push(item as AstNode);
         }
       } else if (val && typeof val === 'object' && 'type' in val) {
-        visit(val as AstNode);
+        stack.push(val as AstNode);
       }
     }
-  };
-  visit(ast);
-  return detected;
+  }
+  return incomplete ? incompleteScan(path) : null;
 }
 
-function extractInlineExecutableScripts(html: string): string[] {
-  const scripts: string[] = [];
+function* extractInlineExecutableScripts(html: string) {
   INLINE_SCRIPT_TAG_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = INLINE_SCRIPT_TAG_RE.exec(html)) !== null) {
@@ -160,15 +184,20 @@ function extractInlineExecutableScripts(html: string): string[] {
       continue;
     }
     const body = (match[2] ?? '').trim();
-    if (body) scripts.push(body);
+    if (body) yield { body, moduleOnly: scriptType === 'module' };
   }
-  return scripts;
 }
 
 const phishingRule: HtmlSafetyRule = {
   id: 'phishing-credentials',
   check(ctx) {
     const issues: HtmlSafetyIssue[] = [];
+    const budget: ParseBudget = { tokens: 100_000, scripts: 256 };
+    const inspect = (path: string, script: string, moduleOnly: boolean) => {
+      const ast = parseScriptAst(script, budget, moduleOnly);
+      const issue = ast ? inspectFormScript(ast, path) : incompleteScan(path);
+      if (issue) issues.push(issue);
+    };
     for (const [filePath, content] of ctx.textFiles.entries()) {
       if (HTML_SCAN_EXT_RE.test(filePath)) {
         if (PASSWORD_INPUT_HTML_RE.test(content)) {
@@ -195,24 +224,12 @@ const phishingRule: HtmlSafetyRule = {
             message: `${filePath} performs an automatic external meta-refresh redirect.`,
           });
         }
-        for (const scriptBody of extractInlineExecutableScripts(content)) {
-          if (hasDynamicPasswordInputInJs(scriptBody)) {
-            issues.push({
-              code: 'PHISHING_DYNAMIC_PASSWORD_INPUT',
-              severity: 'blocker',
-              path: filePath,
-              message: `${filePath} dynamically creates a password input via JavaScript.`,
-            });
-            break;
-          }
+        for (const { body, moduleOnly } of extractInlineExecutableScripts(content)) {
+          inspect(filePath, body, moduleOnly);
+          if (budget.scripts < 0 || budget.tokens < 0) break;
         }
-      } else if (JS_SCAN_EXT_RE.test(filePath) && hasDynamicPasswordInputInJs(content)) {
-        issues.push({
-          code: 'PHISHING_DYNAMIC_PASSWORD_INPUT',
-          severity: 'blocker',
-          path: filePath,
-          message: `${filePath} dynamically creates a password input via JavaScript.`,
-        });
+      } else if (JS_SCAN_EXT_RE.test(filePath)) {
+        inspect(filePath, content, /\.mjs$/i.test(filePath));
       }
     }
     return issues;
@@ -304,14 +321,24 @@ export function runHtmlSafetyChecks(input: {
   duplicateBundleDetected?: boolean;
   extraRules?: readonly HtmlSafetyRule[];
 }): { preflight: HtmlModerationPreflight; issues: HtmlSafetyIssue[] } {
-  const decoder = new TextDecoder('utf-8', { fatal: false });
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const issues: HtmlSafetyIssue[] = [];
+  let remainingBytes = MAX_TEXT_BUNDLE_BYTES;
   const textFiles = new Map<string, string>();
   let totalBytes = 0;
 
   for (const file of input.files) {
     totalBytes += file.bytes.byteLength;
-    if (TEXT_SCAN_EXT_RE.test(file.path) && file.bytes.byteLength <= MAX_TEXT_SCAN_BYTES) {
+    if (BINARY_EXT_RE.test(file.path)) continue;
+    if (file.bytes.byteLength > Math.min(remainingBytes, MAX_TEXT_FILE_BYTES)) {
+      issues.push(incompleteScan(file.path));
+      continue;
+    }
+    remainingBytes -= file.bytes.byteLength;
+    try {
       textFiles.set(file.path, decoder.decode(file.bytes));
+    } catch {
+      issues.push(incompleteScan(file.path));
     }
   }
 
@@ -327,7 +354,6 @@ export function runHtmlSafetyChecks(input: {
     ? [...DEFAULT_SAFETY_RULES, ...input.extraRules]
     : DEFAULT_SAFETY_RULES;
 
-  const issues: HtmlSafetyIssue[] = [];
   for (const rule of rules) {
     issues.push(...rule.check(ctx));
   }
@@ -341,7 +367,7 @@ export function runHtmlSafetyChecks(input: {
   return {
     issues,
     preflight: {
-      ok: blockers.length === 0,
+      ok: blockers.length === 0 && !issues.some(issue => issue.code === 'INCOMPLETE_SCAN'),
       warnings,
       ...(blockers.length > 0 ? { blockers } : {}),
       autoScore,

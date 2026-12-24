@@ -1,6 +1,7 @@
 import type { Redis } from 'ioredis';
 import { createSeoQuota } from '../../services/html-community/seo-quota.ts';
 import type { Hono, MiddlewareHandler } from 'hono';
+import { isVisibleInPublicHtmlCommunity } from '../../../shared/html-community.ts';
 import { parseLocalizedHtmlCommunityPath } from '../../../shared/localized-html-community.ts';
 import type { AuthEnv } from '../../auth/middleware.ts';
 import type { AuthStore } from '../../auth/store.ts';
@@ -120,6 +121,7 @@ export function mountHtmlCommunityApiRoutes(
     service: HtmlCommunityService;
     authenticate: MiddlewareHandler<AuthEnv>;
     authStore: AuthStore;
+    gateway: import('../../services/model-gateway.ts').PlatformModelGateway;
     limiter: WindowedRateLimiter;
     config: HtmlMountConfig;
     shareOrigin: string;
@@ -133,6 +135,7 @@ export function mountHtmlCommunityApiRoutes(
       service: deps.service,
       authenticate: deps.authenticate,
       authStore: deps.authStore,
+      gateway: deps.gateway,
       limiter: deps.limiter,
       trustProxyHops: deps.config.TRUST_PROXY_HOPS,
       playOrigin: deps.shareOrigin,
@@ -213,8 +216,9 @@ export async function applyHtmlCommunitySeoToDocument(deps: {
     ...seoOverrides,
   });
   const itemHasLocale = !seoItem || !htmlRoute || getItemIndexableLocales(seoItem).includes(htmlRoute.locale);
+  const itemIndexable = !seoItem || isVisibleInPublicHtmlCommunity(seoItem);
   const robotsHeaders: Record<string, string> =
-    missingItem || !isProductionSeoOrigin(deps.appPublicOrigin) || !itemHasLocale
+    missingItem || !isProductionSeoOrigin(deps.appPublicOrigin) || !itemHasLocale || !itemIndexable
       ? { 'X-Robots-Tag': 'noindex, nofollow' }
       : {};
   return { html, notFound: missingItem, robotsHeaders };

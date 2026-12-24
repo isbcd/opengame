@@ -104,3 +104,34 @@ test('runHtmlSafetyChecks blocks SVG script injection and crypto miners', () => 
   });
   assert.equal(minerRes.preflight.ok, false);
 });
+
+test('text rules inspect both boundary sizes and retained text formats', () => {
+  const files = ['a.js', 'b.js', 'notes.md', 'data.csv', 'site.webmanifest', 'README'].map((path, i) => ({
+    path, bytes: encode(' '.repeat(i < 2 ? 1_500_000 + i : 32)),
+  }));
+  const inspected: string[] = [];
+  runHtmlSafetyChecks({
+    entryPath: 'index.html', files,
+    extraRules: [{ id: 'coverage', check(ctx) { inspected.push(...ctx.textFiles.keys()); return []; } }],
+  });
+  assert.deepEqual(inspected, files.map(file => file.path));
+});
+
+test('form destination policy applies to scripts and preserves local forms', () => {
+  const check = (script: string) => runHtmlSafetyChecks({
+    entryPath: 'index.html',
+    files: [{ path: 'index.html', bytes: encode(
+      `<!doctype html><html><body><form id="survey"><input name="answer"></form><script>${script}</script></body></html>`,
+    ) }],
+  }).preflight;
+  for (const statement of [
+    'survey.action = "https://example.org/results";',
+    'survey.setAttribute("action", "https://example.org/results");',
+  ]) {
+    assert.equal(check(statement).blockers?.length, 1);
+  }
+  assert.equal(check('survey.action = "./results";').ok, true);
+  const pending = check('survey.action = destination;');
+  assert.equal(pending.ok, false);
+  assert.equal(pending.blockers, undefined);
+});

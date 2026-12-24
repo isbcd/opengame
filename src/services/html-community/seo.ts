@@ -379,7 +379,13 @@ export function injectHtmlCommunitySeo(
       ? `<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;"><nav aria-label="Breadcrumb"><a href="${escapeHtml(localizedHtmlCommunityPath(locale, null))}">${escapeHtml(effectiveBrandSuffix)}</a> / <a href="${escapeHtml(localizedHtmlCategoryPath(locale, item!.category))}">${escapeHtml(activeCategoryLabel)}</a></nav><h1>${escapeHtml(localizedItem!.title)}</h1><p>${escapeHtml(description)}</p>${overviewHtml}<p>${escapeHtml(copy.byAuthor(item!.authorName))} · ${escapeHtml(copy.categoryPrefix)}: ${escapeHtml(activeCategoryLabel)}${item!.tags.length ? ` · ${escapeHtml(copy.tagsLabel)}: ${escapeHtml(item!.tags.join(', '))}` : ''}</p>${item!.sourceRepoUrl ? `<p>${escapeHtml(copy.openSourceRepoLabel)}: <a href="${escapeHtml(item!.sourceRepoUrl)}" rel="noopener noreferrer">${escapeHtml(item!.sourceRepoUrl)}</a>${item!.sourceLicense ? ` (${escapeHtml(item!.sourceLicense)})` : ''}</p>` : ''}${detailFaqHtml}${options.relatedItems?.length ? renderItemLinks(options.relatedItems, 6) : ''}</main>`
       : `<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;"><h1>${escapeHtml(isCategory ? activeCategoryLabel : effectiveHubHeading)}</h1><p>${escapeHtml(description)}</p>${categoryNavHtml}${options.listItems?.length ? renderItemLinks(options.listItems, 48) : ''}</main>`;
 
-  return next.replace(/<div id="root">[\s\S]*?<\/div>\s*<script/, () => `<div id="root">${ssrSummary}</div>\n    <script`);
+  // Preserve the native `.motion-loading` splash inside `#root` so JS browsers never flash
+  // unstyled SEO fallback markup before React mounts, while non-JS crawlers still receive full
+  // semantic links inside `<noscript>`.
+  return next.replace(
+    /(<div id="root">[\s\S]*?)(<\/div>\s*<script)/,
+    (_match, open: string, close: string) => `${open}\n      <noscript>${ssrSummary}</noscript>\n    ${close}`,
+  );
 }
 
 function renderAlternatesXml(

@@ -2681,7 +2681,7 @@ export function createMcpDomainPorts(deps: {
 
     mediaJobs: deps.mediaJobs,
     importAssets: deps.importAssets,
-    gateway: deps.gateway,
+    authStore: deps.authStore, gateway: deps.gateway,
     async getWorkspaceDefaultModels(workspaceId) {
       const ws = await deps.authStore.findWorkspaceById(workspaceId);
       return (ws?.defaultModels ?? {}) as Record<string, string | undefined>;
@@ -4590,7 +4590,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     save: createFeedbackStore(db),
   }));
 
-  if (htmlCommunityEnabled) mountHtmlCommunityApiRoutes(app, { service: htmlCommunityService, authenticate: authMiddleware, authStore, limiter: requestRateLimiter, config, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin, previewHostIsolationEnabled });
+  if (htmlCommunityEnabled) mountHtmlCommunityApiRoutes(app, { service: htmlCommunityService, authenticate: authMiddleware, authStore, gateway, limiter: requestRateLimiter, config, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin, previewHostIsolationEnabled });
 
   // POST /motion-api/feedback — Authoritative server persistence + `feedback_submitted` emission.
   // Stores optional free-text `note` strictly in first-party PG (`work_feedback`) and NEVER emits it to analytics.
@@ -5856,7 +5856,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     if (!publicOrigin) return c.body(null, 403);
     const legacyHtmlRedirect = htmlCommunityEnabled ? resolveHtmlCommunityLegacyRedirect(pathname, requestUrl.search) : null;
     if (legacyHtmlRedirect) return c.redirect(legacyHtmlRedirect, 301);
-    let notFoundRoute = isNotFoundSpaPath(pathname, requestUrl.search);
+    let notFoundRoute = isNotFoundSpaPath(pathname, requestUrl.search, '', htmlCommunityEnabled);
 
     const page = await preparePage(c);
     if (page.redirect) return page.redirect;
@@ -5925,7 +5925,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       );
       const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;
       const studioHtml = renderedHtml.replace('</head>',
-        `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${motionLane ? ' data-motion-lane="1"' : ''}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${htmlSeoMeta}${previewOriginMeta}</head>`);
+        `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${htmlCommunityEnabled ? '' : ' data-html-community-disabled="1"'}${motionLane ? ' data-motion-lane="1"' : ''}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${htmlSeoMeta}${previewOriginMeta}</head>`);
       const legacyDocument = config.APP_MERGED_SITE_PASSTHROUGH && publicOrigin === appOriginUrl.origin;
       const document = legacyDocument ? studioHtml : injectServerProductLibraryMeta(studioHtml, config);
       const bytes = Buffer.from(injectRuntimeCountry(renderMergedSiteDocument(document, config, c.req.raw), detectRequestCountry(c.req.raw)), 'utf8');

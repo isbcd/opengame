@@ -1,3 +1,4 @@
+import type { HtmlCommunityItem } from '../../../shared/html-community.ts';
 import { HTML_COMMUNITY_DEFAULT_QUOTAS } from './helpers.ts';
 import { normalizePlanTier } from '../billing-plan.ts';
 import type { HtmlCloudViewer, HtmlCommunityQuotaLimits, HtmlPolicyPort } from './ports.ts';
@@ -12,6 +13,16 @@ export class HtmlCommunityError extends Error {
     this.status = status;
     this.code = code;
     this.details = details;
+  }
+}
+
+export function needsManualReview(item: HtmlCommunityItem): boolean {
+  return item.preflight?.ok === false && item.moderationStatus !== 'approved' && item.moderationStatus !== 'featured';
+}
+
+export function assertOwnerMayEdit(status: string | undefined): void {
+  if (status === 'taken_down') {
+    throw new HtmlCommunityError(410, 'PUBLICATION_TAKEN_DOWN', 'This HTML publication is no longer available.');
   }
 }
 

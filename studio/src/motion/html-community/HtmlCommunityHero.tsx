@@ -13,12 +13,6 @@ import { buildHtmlCommunityMcpSnippets, type HtmlMcpTabId } from './htmlCommunit
 
 const MCP_TABS: ReadonlyArray<{ id: HtmlMcpTabId; icon: string; label: string; hint: string }> = [
   {
-    id: 'prompt',
-    icon: 'sparkling-line',
-    label: 'Full Agent Prompt',
-    hint: 'Paste this complete instruction into Cursor, Claude Code, or Codex to connect MCP and deploy HTML directly.',
-  },
-  {
     id: 'remote',
     icon: 'plug-line',
     label: 'Cloud Remote MCP',
@@ -34,7 +28,7 @@ const MCP_TABS: ReadonlyArray<{ id: HtmlMcpTabId; icon: string; label: string; h
     id: 'cli',
     icon: 'terminal-box-line',
     label: 'CLI One-Liner',
-    hint: 'Deploy a single .html file, folder, or .zip archive from any terminal with automatic unused-file pruning.',
+    hint: 'Cloud Remote MCP',
   },
 ];
 
@@ -104,8 +98,8 @@ export function HtmlCommunityHero({
   onCloseMcpModal,
   onOpenMcpSettings,
 }: HtmlCommunityHeroProps) {
-  const { t, locale } = useI18n();
-  const [mcpTab, setMcpTab] = useState<HtmlMcpTabId>('prompt');
+  const { t } = useI18n();
+  const [mcpTab, setMcpTab] = useState<HtmlMcpTabId>('remote');
   const [copiedMcp, setCopiedMcp] = useState(false);
   const [copiedEndpoint, setCopiedEndpoint] = useState(false);
   const [mcpStatus, setMcpStatus] = useState<McpHttpStatus | null>(null);
@@ -129,8 +123,8 @@ export function HtmlCommunityHero({
   }, [mcpModalOpen]);
 
   const mcpSnippets = useMemo(
-    () => buildHtmlCommunityMcpSnippets(integrationInfo, mcpStatus, locale, t),
-    [integrationInfo, mcpStatus, locale, t],
+    () => buildHtmlCommunityMcpSnippets(integrationInfo, mcpStatus),
+    [integrationInfo, mcpStatus],
   );
   const activeMcpSnippet = mcpSnippets[mcpTab];
   const activeTabMeta = MCP_TABS.find(tab => tab.id === mcpTab) ?? MCP_TABS[0]!;
@@ -223,7 +217,7 @@ export function HtmlCommunityHero({
                 <div className="grid gap-0.5">
                   <Dialog.Title className="m-0 text-sm font-bold text-text-0">{t('Agent MCP & CLI')}</Dialog.Title>
                   <Dialog.Description className="m-0 text-xs text-text-muted">
-                    {t('Publish HTML & folders straight from Cursor, Claude Code, or terminal')}
+                    {t('Cloud Remote MCP')}
                   </Dialog.Description>
                 </div>
                 <IconButton
@@ -260,7 +254,7 @@ export function HtmlCommunityHero({
                   </Button>
                 </div>
                 <div className="om-html-mcp-tabs" role="tablist" aria-label={t('Agent integration mode')}>
-                  {MCP_TABS.map(tab => (
+                  {MCP_TABS.filter(tab => mcpSnippets[tab.id]).map(tab => (
                     <Button
                       key={tab.id}
                       type="button"
@@ -276,21 +270,7 @@ export function HtmlCommunityHero({
                   ))}
                 </div>
                 <span className="text-xs text-text-muted">{t(activeTabMeta.hint)}</span>
-                {mcpTab === 'prompt' ? (
-                  <div className="om-html-mcp-prompt-card">
-                    <ul className="om-html-mcp-checklist">
-                      <li>{t('Connects your Agent to the live MCP endpoint and workflow guide')}</li>
-                      <li>{t('Deploys single HTML, folders, or ZIPs with automatic unused-file pruning')}</li>
-                      <li>{t('Supports cloud share links, profile tracking, and community submission')}</li>
-                    </ul>
-                    <details className="om-html-mcp-details">
-                      <summary>{t('Preview full prompt')}</summary>
-                      <pre className="om-html-mcp-code om-html-mcp-code-wrap">{activeMcpSnippet}</pre>
-                    </details>
-                  </div>
-                ) : (
-                  <pre className="om-html-mcp-code">{activeMcpSnippet}</pre>
-                )}
+                <pre className="om-html-mcp-code">{activeMcpSnippet}</pre>
               </div>
               <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                 <Button
@@ -306,7 +286,7 @@ export function HtmlCommunityHero({
                   }}
                 >
                   <RemixIcon name={copiedMcp ? 'check-line' : 'file-copy-line'} size={13} />
-                  <span>{t(copiedMcp ? 'Copied' : mcpTab === 'prompt' ? 'Copy full prompt' : 'Copy')}</span>
+                  <span>{t(copiedMcp ? 'Copied' : 'Copy')}</span>
                 </Button>
                 <Button
                   type="button"

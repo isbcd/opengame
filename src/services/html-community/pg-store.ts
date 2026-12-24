@@ -1,3 +1,4 @@
+import { HtmlCommunityError } from './policy.ts';
 import { and, asc, desc, eq, gte, inArray, isNull, ne, sql } from 'drizzle-orm';
 import {
   HTML_PROFILE_COVER_PRESETS,
@@ -248,7 +249,7 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
       return row ? rowToItem(row) : null;
     },
 
-    async upsertSubmission(item) {
+    async upsertSubmission(item, actor = 'owner') {
       const payload = {
         id: item.id,
         slug: item.slug,
@@ -288,11 +289,13 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
         updatedAt: new Date(item.updatedAt),
         publishedAt: new Date(item.publishedAt),
       };
-      await exec
+      const saved = await exec
         .insert(htmlCommunitySubmissions)
         .values(asInsert(htmlCommunitySubmissions, payload))
         .onConflictDoUpdate({
           target: htmlCommunitySubmissions.id,
+          // Check the current row under the conflict lock, even for long-running uploads.
+          setWhere: actor === 'moderator' ? undefined : ne(htmlCommunitySubmissions.moderationStatus, 'taken_down'),
           set: asUpdate(htmlCommunitySubmissions, {
             title: payload.title,
             description: payload.description,
@@ -323,7 +326,9 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
             updatedAt: payload.updatedAt,
             publishedAt: payload.publishedAt,
           }),
-        });
+        })
+        .returning({ id: htmlCommunitySubmissions.id });
+      if (!saved.length) throw new HtmlCommunityError(410, 'PUBLICATION_TAKEN_DOWN', 'Publication unavailable.');
       return item;
     },
 
@@ -333,9 +338,10 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
         await tx.delete(htmlCommunityStats).where(eq(htmlCommunityStats.itemId, id));
         const deleted = await tx
           .delete(htmlCommunitySubmissions)
-          .where(eq(htmlCommunitySubmissions.id, id))
+          .where(and(eq(htmlCommunitySubmissions.id, id), ne(htmlCommunitySubmissions.moderationStatus, 'taken_down')))
           .returning({ id: htmlCommunitySubmissions.id });
-        return deleted.length > 0;
+        if (!deleted.length) throw new HtmlCommunityError(410, 'PUBLICATION_TAKEN_DOWN', 'Publication unavailable.');
+        return true;
       };
       if (!inTransaction && exec.transaction) {
         return exec.transaction(async (tx) => perform(tx as unknown as DbExecutor));
@@ -465,7 +471,7 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
     },
 
     async saveProfile(profile) {
-      const attempt = async (handle: string) => {
+      const attempt = async (db: DbExecutor, handle: string) => {
         const payload = {
           userId: profile.viewerId,
           displayName: profile.displayName,
@@ -483,7 +489,7 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
           engagementsJson: profile.engagements.slice(-200),
           updatedAt: new Date(profile.updatedAt),
         };
-        await exec
+        await db
           .insert(htmlCommunityProfiles)
           .values(asInsert(htmlCommunityProfiles, payload))
           .onConflictDoUpdate({
@@ -509,14 +515,26 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
       };
 
       try {
-        return await attempt(profile.handle);
+        // Keep the parent transaction usable if the preferred handle is already taken.
+        if (inTransaction && exec.transaction) {
+          return await exec.transaction(tx => attempt(tx as unknown as DbExecutor, profile.handle));
+        }
+        return await attempt(exec, profile.handle);
       } catch (err) {
         const code = (err as { code?: string; cause?: { code?: string } })?.code
           ?? (err as { cause?: { code?: string } })?.cause?.code;
         if (code === '23505') {
           const suffix = profile.viewerId.replace(/[^a-z0-9]/gi, '').slice(-5) || 'user';
           const fallbackHandle = `${profile.handle.slice(0, 25)}-${suffix}`;
-          return attempt(fallbackHandle);
+          try {
+            return await attempt(exec, fallbackHandle);
+          } catch (retryError) {
+            const failure = retryError as { code?: string; cause?: { code?: string } };
+            if ((failure.code ?? failure.cause?.code) === '23505') {
+              throw new HtmlCommunityError(409, 'HANDLE_TAKEN', 'That handle is already in use. Choose another handle.');
+            }
+            throw retryError;
+          }
         }
         throw err;
       }

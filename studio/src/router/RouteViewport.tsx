@@ -1,3 +1,4 @@
+import { htmlCommunityAvailable } from '../utils/htmlCommunityAvailable';
 import type { ExploreCampaign } from '../motion/campaignAttribution';
 import { Suspense, useCallback, useMemo, useRef, useState, type RefObject } from 'react';
 import type { AdsStudioDraft } from '../scenario/ScenarioHub';
@@ -312,7 +313,7 @@ export function RouteViewport({
         </RouteSurface>
       </KeepAliveSlot>
 
-      {(page.htmlCommunity || page.profile) && !templatesPage && !settings && (
+      {htmlCommunityAvailable() && (page.htmlCommunity || page.profile) && !templatesPage && !settings && (
         <HtmlCommunityRoutes page={page} locale={locale} navigatePage={navigatePage} openMcp={openMcp} onNotify={onNotify} />
       )}
       {((workflowsEnabled && page.scenarioHub) || adsStudioActive) && !templatesPage && !settings && (

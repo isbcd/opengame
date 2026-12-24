@@ -52,6 +52,21 @@ function resolveIframeSandbox(item: HtmlCommunityItem): string {
   return isUntrustedUserPreview(item) ? USER_PUBLISHED_IFRAME_SANDBOX : TRUSTED_EMBED_IFRAME_SANDBOX;
 }
 
+function resolveStageEmbedSrc(item: HtmlCommunityItem | null): string {
+  const raw = item?.previewUrl || '';
+  if (!raw || !item || !isUntrustedUserPreview(item) || !/(?:^|\/)share\/html(?:\/|$)/i.test(raw)) {
+    return raw;
+  }
+  try {
+    const parsed = new URL(raw, typeof window !== 'undefined' ? window.location.origin : 'https://open-design.ai');
+    if (!parsed.searchParams.has('embed')) parsed.searchParams.set('embed', '1');
+    return raw.startsWith('/') ? `${parsed.pathname}${parsed.search}${parsed.hash}` : parsed.toString();
+  } catch {
+    // fail-open: malformed preview URL falls back to raw string
+    return raw;
+  }
+}
+
 function isRealBrowserLayout(): boolean {
   return typeof window !== 'undefined' && typeof document !== 'undefined'
     && typeof window.requestAnimationFrame === 'function'
@@ -126,7 +141,7 @@ export function HtmlDetailStage(props: HtmlDetailStageProps) {
   const wheelCooldownUntilRef = useRef(0);
   const pointerSwipeRef = useRef<{ id: number; startX: number; startY: number } | null>(null);
 
-  const embedSrc = activeItem?.previewUrl || '';
+  const embedSrc = resolveStageEmbedSrc(activeItem);
   const isVideoPreview = /\.(?:mp4|webm|mov)(?:[?#]|$)/i.test(embedSrc);
   const coverSrc = activeItem ? resolveHtmlCoverSrc(activeItem) : null;
   const isExternalEmbed = /^https?:\/\//i.test(embedSrc);

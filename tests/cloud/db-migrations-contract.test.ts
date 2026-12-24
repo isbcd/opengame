@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { getTableName } from 'drizzle-orm';
+import * as communitySchema from '../../src/db/schema/html-community.ts';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -46,8 +48,8 @@ const CORE_CLOUD_TABLES = [
   'html_community_submissions',
   'html_community_profiles',
   'html_community_comments',
-  'html_community_interactions',
-  'html_community_follows',
+  'html_community_stats',
+  'html_community_moderation_log',
 ];
 
 function stripSqlComments(sqlText: string): string {
@@ -58,6 +60,14 @@ function stripSqlComments(sqlText: string): string {
 }
 
 describe('Database migrations contract', () => {
+  it('matches community tables across the schema, migration and live contract', async () => {
+    const sql = stripSqlComments(await readFile(path.join(MIGRATIONS_DIR, '0035_html_community.sql'), 'utf8'));
+    const created = [...sql.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?"(html_community_\w+)"/gi)].map(match => match[1]).sort();
+    const expected = Object.values(communitySchema).map(table => getTableName(table)).sort();
+    assert.deepEqual(created, expected);
+    assert.deepEqual(CORE_CLOUD_TABLES.filter(name => name.startsWith('html_community_')).sort(), expected);
+  });
+
   it('enforces strictly monotonic journal ordering, non-empty SQL, and rolling-deploy safety', async () => {
     const journalRaw = await readFile(JOURNAL_PATH, 'utf8');
     const journal = JSON.parse(journalRaw) as {

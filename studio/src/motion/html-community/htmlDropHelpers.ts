@@ -333,7 +333,7 @@ export function validateShakenBundle(params: {
   if (mergedOpt.keptBytes > MAX_CLIENT_UPLOAD_BYTES) {
     return {
       optimization: mergedOpt,
-      error: emptyPreparedBundle(kind, 'Upload exceeds 50 MB size limit', {
+      error: emptyPreparedBundle(kind, 'This bundle is too large. Reduce the file size and try again.', {
         originalFileCount: mergedOpt.originalFileCount,
         originalBytes: mergedOpt.originalBytes,
       }),
