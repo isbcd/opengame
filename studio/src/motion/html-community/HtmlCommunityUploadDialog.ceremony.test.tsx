@@ -329,3 +329,12 @@ describe('HtmlCommunityUploadDialog ceremony and launch choreography', () => {
     }
   });
 });
+
+it('offers only connection instructions to external clients', async () => {
+  const { buildHtmlCommunityMcpSnippets } = await import('./htmlCommunityMcp');
+  const snippets = buildHtmlCommunityMcpSnippets(null, null, 'en');
+  expect(snippets.local).toBe('');
+  expect(snippets.remote).toContain(snippets.endpoint);
+  expect(snippets.cli).toContain(snippets.endpoint);
+  expect(JSON.stringify(snippets)).not.toMatch(/opendesign_(catalog|publish)|opendesign:\/\/workflow/);
+});

@@ -328,9 +328,7 @@
     "htmlCommunity.upload.shareShellHint": "默认关闭，全屏纯净展示；开启后分享链接顶部会附带跳转广场打点批注的评审条",
     "htmlCommunity.profile.shareShellOn": "分享壳已开",
     "htmlCommunity.profile.shareShellOff": "纯净全屏",
-    "Remix \"{title}\" — keep its core structure and customize it as follows:": "基于「{title}」进行 Remix 二创，保留核心交互与风格，并按以下想法调整：",
-    "Connect to the OpenDesign Remote MCP server (Streamable HTTP) and help me deploy and share HTML creations on OpenDesign Explore (/html-explore).\n\n## 1. Connect to Cloud MCP\n- Remote Streamable HTTP endpoint: {endpoint} (sign in via OAuth or issue a Bearer token in MCP Settings)\n{bootstrap}\n\n## 2. Read the Official Workflow Guide\nRead the workflow resource first: opendesign://workflow/html-community/start\n\n## 3. One-Click Cloud Deploy & Explore Publishing (Auto Tree-Shaking + Safety Scan)\n- Call opendesign_publish(target=\"cloud_web\", action=\"publish\", params={ ... }):\n  - targetKind: \"html\"\n  - Cloud MCP payload: pass htmlContent (UTF-8 HTML), zipBase64 (base64 .zip), or files ([{ path, contentBase64 }])\n  - Unreferenced assets are pruned automatically and bundles are scanned for phishing forms and leaked secrets\n  - Optional params: title, description, category, tags, allowRemix, showShareShell (defaults to false; set true to enable colleague review shell)\n  - Publish to OpenDesign Explore: set publishToCommunity: true\n\n## 4. Manage Published Links & Discover OpenDesign Explore\n- List my published links and metrics: opendesign_publish(target=\"html_community\", action=\"list\")\n- Submit an existing deployment: opendesign_publish(target=\"html_community\", action=\"submit\", params={ ... })\n- Withdraw a submission: opendesign_publish(target=\"html_community\", action=\"withdraw\", params={ submissionId })\n- Search and inspect community works: opendesign_catalog(kind=\"html_community\", action=\"search\", query=\"...\", category=\"...\", limit=12) and action=\"get\"": "请接入 OpenDesign 远程 MCP（Streamable HTTP）并协助我将 HTML 作品部署并分享到 OpenDesign Explore（/html-explore）。\n\n## 1. 连接云端 MCP 服务\n- 远程 Streamable HTTP MCP 端点：{endpoint}（支持 OAuth 登录或在设置中签发 Bearer Token）\n{bootstrap}\n\n## 2. 阅读官方工作流规范\n调用工具前先读取工作流资源：opendesign://workflow/html-community/start\n\n## 3. 一键云部署与社区投稿（自动依赖裁剪 + 安全检测）\n- 调用 opendesign_publish(target=\"cloud_web\", action=\"publish\", params={ ... })：\n  - targetKind: \"html\"\n  - 远程云端 MCP 调用：直接传 htmlContent（HTML 源码）、zipBase64（Base64 ZIP）或 files（[{ path, contentBase64 }]）\n  - 部署前会自动裁剪未引用冗余文件并扫描钓鱼表单与密钥泄露\n  - 可选参数：title、description、category、tags、allowRemix、showShareShell（默认 false，设为 true 时打开同事批注分享壳）\n  - 同步发布到 OpenDesign Explore：设 publishToCommunity: true\n\n## 4. 管理我的链接与探索 OpenDesign Explore\n- 查看已发布链接与数据：opendesign_publish(target=\"html_community\", action=\"list\")\n- 将已有云部署投稿到广场：opendesign_publish(target=\"html_community\", action=\"submit\", params={ ... })\n- 撤回社区投稿：opendesign_publish(target=\"html_community\", action=\"withdraw\", params={ submissionId })\n- 检索广场作品与详情：opendesign_catalog(kind=\"html_community\", action=\"search\", query=\"...\", category=\"...\", limit=12) 与 action=\"get\"",
-    "htmlCommunity.mcp.integrationLang": "zh-CN"
+    "Remix \"{title}\" — keep its core structure and customize it as follows:": "基于「{title}」进行 Remix 二创，保留核心交互与风格，并按以下想法调整："
   },
   "ja": {
     "OpenDesign HTML Community — Free HTML Hosting & Interactive Creations": "OpenDesign HTML コミュニティ — 無料 HTML ホスティングとインタラクティブ作品",
@@ -660,7 +658,8 @@
     "htmlCommunity.upload.shareShellLabel": "Enable colleague review shell",
     "htmlCommunity.upload.shareShellHint": "Off by default for clean full-screen viewing; turn on to add a lightweight review bar linking to pin comments",
     "htmlCommunity.profile.shareShellOn": "Review shell on",
-    "htmlCommunity.profile.shareShellOff": "Clean fullscreen"
+    "htmlCommunity.profile.shareShellOff": "Clean fullscreen",
+    "Remix \"{title}\" — keep its core structure and customize it as follows:": "「{title}」をリミックスします。基本構造を保ち、次のように変更してください。"
   },
   "ko": {
     "OpenDesign HTML Community — Free HTML Hosting & Interactive Creations": "OpenDesign HTML 커뮤니티 — 무료 HTML 호스팅 및 인터랙티브 작품",
@@ -990,7 +989,8 @@
     "htmlCommunity.upload.shareShellLabel": "Enable colleague review shell",
     "htmlCommunity.upload.shareShellHint": "Off by default for clean full-screen viewing; turn on to add a lightweight review bar linking to pin comments",
     "htmlCommunity.profile.shareShellOn": "Review shell on",
-    "htmlCommunity.profile.shareShellOff": "Clean fullscreen"
+    "htmlCommunity.profile.shareShellOff": "Clean fullscreen",
+    "Remix \"{title}\" — keep its core structure and customize it as follows:": "“{title}” 리믹스 — 기본 구조를 유지하고 다음과 같이 변경하세요."
   },
   "de": {
     "OpenDesign HTML Community — Free HTML Hosting & Interactive Creations": "OpenDesign HTML-Community — Kostenloses HTML-Hosting & interaktive Werke",
@@ -1320,7 +1320,8 @@
     "htmlCommunity.upload.shareShellLabel": "Enable colleague review shell",
     "htmlCommunity.upload.shareShellHint": "Off by default for clean full-screen viewing; turn on to add a lightweight review bar linking to pin comments",
     "htmlCommunity.profile.shareShellOn": "Review shell on",
-    "htmlCommunity.profile.shareShellOff": "Clean fullscreen"
+    "htmlCommunity.profile.shareShellOff": "Clean fullscreen",
+    "Remix \"{title}\" — keep its core structure and customize it as follows:": "„{title}“ remixen – behalte die Grundstruktur bei und passe das Werk wie folgt an."
   },
   "fr": {
     "OpenDesign HTML Community — Free HTML Hosting & Interactive Creations": "Communauté HTML OpenDesign — Hébergement HTML gratuit et créations interactives",
@@ -1650,7 +1651,8 @@
     "htmlCommunity.upload.shareShellLabel": "Enable colleague review shell",
     "htmlCommunity.upload.shareShellHint": "Off by default for clean full-screen viewing; turn on to add a lightweight review bar linking to pin comments",
     "htmlCommunity.profile.shareShellOn": "Review shell on",
-    "htmlCommunity.profile.shareShellOff": "Clean fullscreen"
+    "htmlCommunity.profile.shareShellOff": "Clean fullscreen",
+    "Remix \"{title}\" — keep its core structure and customize it as follows:": "Remixe « {title} » en conservant sa structure de base et en appliquant les modifications suivantes."
   },
   "ru": {
     "OpenDesign HTML Community — Free HTML Hosting & Interactive Creations": "HTML-сообщество OpenDesign — Бесплатный хостинг HTML и интерактивные проекты",
@@ -1980,7 +1982,8 @@
     "htmlCommunity.upload.shareShellLabel": "Enable colleague review shell",
     "htmlCommunity.upload.shareShellHint": "Off by default for clean full-screen viewing; turn on to add a lightweight review bar linking to pin comments",
     "htmlCommunity.profile.shareShellOn": "Review shell on",
-    "htmlCommunity.profile.shareShellOff": "Clean fullscreen"
+    "htmlCommunity.profile.shareShellOff": "Clean fullscreen",
+    "Remix \"{title}\" — keep its core structure and customize it as follows:": "Сделай ремикс «{title}», сохранив основную структуру и внеся следующие изменения."
   },
   "es": {
     "OpenDesign HTML Community — Free HTML Hosting & Interactive Creations": "Comunidad HTML de OpenDesign — Hosting HTML gratuito y creaciones interactivas",
@@ -2310,7 +2313,8 @@
     "htmlCommunity.upload.shareShellLabel": "Enable colleague review shell",
     "htmlCommunity.upload.shareShellHint": "Off by default for clean full-screen viewing; turn on to add a lightweight review bar linking to pin comments",
     "htmlCommunity.profile.shareShellOn": "Review shell on",
-    "htmlCommunity.profile.shareShellOff": "Clean fullscreen"
+    "htmlCommunity.profile.shareShellOff": "Clean fullscreen",
+    "Remix \"{title}\" — keep its core structure and customize it as follows:": "Crea una remezcla de «{title}» conservando su estructura básica y aplicando los siguientes cambios."
   },
   "pt-BR": {
     "OpenDesign HTML Community — Free HTML Hosting & Interactive Creations": "Comunidade HTML OpenDesign — Hospedagem HTML gratuita e criações interativas",
@@ -2640,7 +2644,8 @@
     "htmlCommunity.upload.shareShellLabel": "Enable colleague review shell",
     "htmlCommunity.upload.shareShellHint": "Off by default for clean full-screen viewing; turn on to add a lightweight review bar linking to pin comments",
     "htmlCommunity.profile.shareShellOn": "Review shell on",
-    "htmlCommunity.profile.shareShellOff": "Clean fullscreen"
+    "htmlCommunity.profile.shareShellOff": "Clean fullscreen",
+    "Remix \"{title}\" — keep its core structure and customize it as follows:": "Faça um remix de “{title}” mantendo a estrutura básica e aplicando as seguintes alterações."
   },
   "it": {
     "OpenDesign HTML Community — Free HTML Hosting & Interactive Creations": "Community HTML OpenDesign — Hosting HTML gratuito e creazioni interattive",
@@ -2970,7 +2975,8 @@
     "htmlCommunity.upload.shareShellLabel": "Enable colleague review shell",
     "htmlCommunity.upload.shareShellHint": "Off by default for clean full-screen viewing; turn on to add a lightweight review bar linking to pin comments",
     "htmlCommunity.profile.shareShellOn": "Review shell on",
-    "htmlCommunity.profile.shareShellOff": "Clean fullscreen"
+    "htmlCommunity.profile.shareShellOff": "Clean fullscreen",
+    "Remix \"{title}\" — keep its core structure and customize it as follows:": "Crea un remix di «{title}» mantenendo la struttura di base e apportando le seguenti modifiche."
   },
   "tr": {
     "OpenDesign HTML Community — Free HTML Hosting & Interactive Creations": "OpenDesign HTML Topluluğu — Ücretsiz HTML Barındırma ve Etkileşimli Çalışmalar",
@@ -3300,6 +3306,7 @@
     "htmlCommunity.upload.shareShellLabel": "Enable colleague review shell",
     "htmlCommunity.upload.shareShellHint": "Off by default for clean full-screen viewing; turn on to add a lightweight review bar linking to pin comments",
     "htmlCommunity.profile.shareShellOn": "Review shell on",
-    "htmlCommunity.profile.shareShellOff": "Clean fullscreen"
+    "htmlCommunity.profile.shareShellOff": "Clean fullscreen",
+    "Remix \"{title}\" — keep its core structure and customize it as follows:": "“{title}” çalışmasının temel yapısını koruyarak şu değişikliklerle bir remiks oluştur."
   }
 }

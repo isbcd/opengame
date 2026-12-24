@@ -60,7 +60,6 @@ const ALT_SOURCE_CHIPS: ReadonlyArray<{
 ];
 
 const AGENT_CONNECT_TABS: ReadonlyArray<readonly [HtmlMcpTabId, string, string]> = [
-  ['prompt', 'sparkling-line', 'Full Agent Prompt'],
   ['remote', 'plug-line', 'Cloud Remote MCP'],
   ['local', 'code-s-slash-line', 'Local Stdio'],
   ['cli', 'terminal-box-line', 'CLI One-Liner'],
@@ -69,10 +68,10 @@ const AGENT_CONNECT_TABS: ReadonlyArray<readonly [HtmlMcpTabId, string, string]>
 function HtmlUploadMcpPanel() {
   const { t, locale } = useI18n();
   const { info } = useIntegrationInfo();
-  const [activeMode, setActiveMode] = useState<HtmlMcpTabId>('prompt');
+  const [activeMode, setActiveMode] = useState<HtmlMcpTabId>('remote');
   const [copiedTarget, setCopiedTarget] = useState<'endpoint' | 'snippet' | null>(null);
 
-  const snippets = useMemo(() => buildHtmlCommunityMcpSnippets(info, null, locale, t), [info, locale, t]);
+  const snippets = useMemo(() => buildHtmlCommunityMcpSnippets(info, null, locale), [info, locale]);
   const snippetText = snippets[activeMode];
 
   const copyValue = async (target: 'endpoint' | 'snippet', value: string) => {
@@ -85,7 +84,7 @@ function HtmlUploadMcpPanel() {
     <div className="om-html-alt-panel">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs text-text-muted">
-          {t('Publish HTML & folders straight from Cursor, Claude Code, or terminal')}
+          {t('Cloud Remote MCP')}
         </span>
         <Button
           type="button"
@@ -100,7 +99,7 @@ function HtmlUploadMcpPanel() {
       </div>
 
       <div className="om-html-mcp-tabs" role="tablist" aria-label={t('Agent integration mode')}>
-        {AGENT_CONNECT_TABS.map(([id, iconName, labelKey]) => (
+        {AGENT_CONNECT_TABS.filter(([id]) => snippets[id]).map(([id, iconName, labelKey]) => (
           <Button
             key={id}
             type="button"
@@ -123,14 +122,7 @@ function HtmlUploadMcpPanel() {
         <span className="truncate font-mono text-xs text-text-muted" title={snippets.endpoint}>
           {snippets.endpoint}
         </span>
-        {activeMode === 'prompt' ? (
-          <details className="om-html-preflight-details">
-            <summary>{t('Preview full prompt')}</summary>
-            <pre className="om-html-mcp-code om-html-mcp-code-wrap">{snippetText}</pre>
-          </details>
-        ) : (
-          <pre className="om-html-mcp-code">{snippetText}</pre>
-        )}
+        <pre className="om-html-mcp-code">{snippetText}</pre>
       </div>
 
       <div className="flex items-center justify-end">
@@ -142,7 +134,7 @@ function HtmlUploadMcpPanel() {
           onClick={() => void copyValue('snippet', snippetText)}
         >
           <RemixIcon name={copiedTarget === 'snippet' ? 'check-line' : 'file-copy-line'} size={13} />
-          <span>{t(copiedTarget === 'snippet' ? 'Copied' : activeMode === 'prompt' ? 'Copy full prompt' : 'Copy')}</span>
+          <span>{t(copiedTarget === 'snippet' ? 'Copied' : 'Copy')}</span>
         </Button>
       </div>
     </div>
