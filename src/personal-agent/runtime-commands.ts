@@ -602,6 +602,12 @@ export async function executeIntent(
     });
   } else if (intent.kind === 'schedule_create') {
     command = 'schedule';
+    const copy = paRuntimeMessages(hasChineseChars(intent.prompt));
+    if (!deps.schedulerSupported) {
+      title = 'Scheduling unavailable';
+      text = copy.scheduleManualHint;
+      return { command, title, text, links, actions, toolCalls, artifacts };
+    }
     const nextRunAt = computeNextRunAt(intent.cadence, new Date(), true);
     const created = await deps.store.createSchedule(owner, {
       title: intent.title,
@@ -621,12 +627,10 @@ export async function executeIntent(
       platform: source.platform,
     });
     title = 'Follow-up scheduled';
-    const copy = paRuntimeMessages(hasChineseChars(intent.prompt));
-    const manualHint = !deps.schedulerSupported ? copy.scheduleManualHint : '';
     text = formatPaTemplate(copy.scheduleCreated, {
       title: created.title,
       scheduleLabel: created.scheduleLabel,
-      manualHint,
+      manualHint: '',
     });
   } else if (intent.kind === 'persona_update') {
     command = 'persona';
