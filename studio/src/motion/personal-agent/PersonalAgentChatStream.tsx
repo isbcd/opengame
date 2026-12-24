@@ -176,8 +176,8 @@ export function PersonalAgentChatStream({
                     </Button>
                   ))}
                 </div>
-                <p className="om-muted om-pa-im-foot" data-quiet="">
-                  {t('Works in DMs and group @mentions — share links for feedback and stay synced with Web.')}
+                <p className="om-muted om-pa-im-foot">
+                  {t('Works in DMs and group @mentions, synced with Web.')}
                 </p>
               </section>
             ) : (

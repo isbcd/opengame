@@ -1173,8 +1173,10 @@
   transition: color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-.om-pa-im-foot {
+:root[data-motion-ui][data-motion-studio] .om-pa-im-foot {
   margin: 0;
+  font-size: var(--motion-text-xs);
+  color: var(--motion-placeholder);
 }
 
 .om-pa-im-connected {
