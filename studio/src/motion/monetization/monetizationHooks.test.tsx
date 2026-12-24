@@ -1070,29 +1070,4 @@ describe('OpenGame monetization attribution & gate hooks', () => {
       closeMonetizationGate();
     }
   });
-
-  it('shows model- and plan-qualified 2K / 4K resolution description for lightbox_res_upgrade', async () => {
-    try {
-      await act(async () => {
-        root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
-      });
-      await act(async () => {
-        openMonetizationGate({
-          kind: 'resolution',
-          resolutionLabel: '2K / 4K',
-          pageName: 'creative_studio',
-          studioId: 'design',
-          modality: 'image',
-          hookId: 'lightbox_res_upgrade',
-        });
-      });
-      const dialog = document.querySelector('[data-testid="resolution-gate-dialog"]');
-      expect(dialog?.textContent).toContain(
-        'Upgrade to Pro, Max, or Ultra to generate higher-resolution images up to 2K / 4K directly (available resolutions vary by model and plan).',
-      );
-      expect(dialog?.textContent).not.toContain('8K');
-    } finally {
-      closeMonetizationGate();
-    }
-  });
 });

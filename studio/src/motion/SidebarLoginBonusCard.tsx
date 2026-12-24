@@ -3,19 +3,20 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { planMediaEntitlement } from '../../../shared/account-plan';
-import { activeSignupGrant, defaultSignupGrantImageModel } from '../../../shared/signup-grant';
+import { activeSignupGrant, defaultSignupGrantImageModel, type SignupGrantUsage } from '../../../shared/signup-grant';
 import { normalizeHookId } from '../../../tracking/v2/contract';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { safeLocalStorage } from '../utils/safeStorage';
-import { useAccountSummary } from './AccountSettings';
+import { useAccountSummary, type CloudAccountSummary } from './AccountSettings';
 import { startSignupGrantLogin } from './accountLogin';
 import { templateTrackingIds } from './entitlementAttribution';
 import { reportEntitlementGateClick, reportEntitlementGateView } from './pageTracking';
 import { newTrackingId } from './reporting';
 import { signupImageFamilies } from './signupImageFamilies';
+import { subscribePrivateStorageInvalidation } from './swrCache';
 import { trackV2ElementClicked, trackV2ElementViewedWithEntryId } from './trackingV2';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 import styles from './SidebarLoginBonusCard.module.css';
@@ -23,6 +24,16 @@ import styles from './SidebarLoginBonusCard.module.css';
 const ACTIVE_CARD_DISMISSED_UNTIL_KEY = 'signup-grant-active-card-dismissed-until';
 const ACTIVE_CARD_DISMISS_TTL_MS = 24 * 60 * 60 * 1000;
 let activeDismissedUntilMemory = 0;
+const activeCardDismissalListeners = new Set<() => void>();
+
+function notifyActiveCardDismissalListeners(): void {
+  for (const listener of activeCardDismissalListeners) listener();
+}
+
+subscribePrivateStorageInvalidation(() => {
+  activeDismissedUntilMemory = 0;
+  notifyActiveCardDismissalListeners();
+});
 
 function readActiveCardDismissed(): boolean {
   const now = Date.now();
@@ -45,6 +56,7 @@ function writeActiveCardDismissed(): void {
   } catch {
     // fail-open: keep in-memory dismissal when localStorage is unavailable
   }
+  notifyActiveCardDismissalListeners();
 }
 
 /** Test hook: clear post-login signup grant activation card dismissal state. */
@@ -55,6 +67,48 @@ export function resetSignupGrantActiveCardDismissal(): void {
   } catch {
     // fail-open: ignore storage cleanup errors in restricted environments
   }
+  notifyActiveCardDismissalListeners();
+}
+
+function useSignupGrantActiveCardDismissed(): boolean {
+  const [dismissed, setDismissed] = useState(readActiveCardDismissed);
+  useEffect(() => {
+    const sync = () => setDismissed(readActiveCardDismissed());
+    sync();
+    activeCardDismissalListeners.add(sync);
+    return () => {
+      activeCardDismissalListeners.delete(sync);
+    };
+  }, []);
+  return dismissed;
+}
+
+/** Returns the active, spendable signup grant for signed-in Free/Go accounts, or undefined. */
+export function isActiveSignupGrantEligible(account?: CloudAccountSummary | null): SignupGrantUsage | undefined {
+  if (
+    account?.state === 'signed-in'
+    && !account.billingUnavailable
+    && planMediaEntitlement(account.plan) === 'not-included'
+  ) {
+    const grant = activeSignupGrant(account.signupGrantUsage);
+    if (grant && Number(grant.balanceUsd) > 0) return grant;
+  }
+  return undefined;
+}
+
+/**
+ * Reactive single source of truth for whether the post-login `$0.1` signup grant sidebar card
+ * is currently active. Used by both `SidebarLoginBonusCard` and `SidebarUpgradeCard` to guarantee
+ * zero card stacking in `AppSidebar` and instant restoration after dismissal or exhaustion.
+ */
+export function useIsActiveSignupGrantCardVisible(
+  account: CloudAccountSummary | null | undefined,
+  suppressed = false,
+): boolean {
+  const dismissed = useSignupGrantActiveCardDismissed();
+  const routeCtx = useV2RouteContext();
+  const isTextToImageScene = routeCtx.page === 'studio' && routeCtx.scene === 'image';
+  return Boolean(!suppressed && !dismissed && !isTextToImageScene && isActiveSignupGrantEligible(account));
 }
 
 function formatGrantUsd(balanceUsd: string): string {
@@ -82,11 +136,13 @@ function formatGrantExpiry(
 export function SidebarLoginBonusCard({
   guest,
   oneTapSettled,
+  suppressed = false,
   page,
   onActivateFreeImage,
 }: {
   guest: boolean;
   oneTapSettled: boolean;
+  suppressed?: boolean;
   page: Parameters<typeof reportEntitlementGateView>[0];
   onActivateFreeImage?: (modelId?: string | null) => void;
 }) {
@@ -99,15 +155,12 @@ export function SidebarLoginBonusCard({
   const activeEntryIdRef = useRef(activeEntryId);
   activeEntryIdRef.current = activeEntryId;
   const activeViewedRef = useRef(false);
-  const [activeDismissed, setActiveDismissed] = useState(readActiveCardDismissed);
 
-  const showGuestCard = guest && oneTapSettled && Boolean(defaultSignupGrantImageModel(offer));
-  const activeGrant = !guest && account?.state === 'signed-in' && !account.billingUnavailable
-    && planMediaEntitlement(account.plan) === 'not-included'
-    ? activeSignupGrant(account.signupGrantUsage)
-    : undefined;
-  const showActiveCard = Boolean(
-    !showGuestCard && !activeDismissed && activeGrant && Number(activeGrant.balanceUsd) > 0,
+  const showGuestCard = !suppressed && guest && oneTapSettled && Boolean(defaultSignupGrantImageModel(offer));
+  const activeGrant = !guest ? isActiveSignupGrantEligible(account) : undefined;
+  const showActiveCard = useIsActiveSignupGrantCardVisible(
+    guest ? undefined : account,
+    suppressed || showGuestCard,
   );
 
   useEffect(() => {
@@ -208,7 +261,6 @@ export function SidebarLoginBonusCard({
       { studio: 'design' },
     );
     writeActiveCardDismissed();
-    setActiveDismissed(true);
   }
 
   return (

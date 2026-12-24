@@ -281,7 +281,7 @@ export function useProjectArchives(
             </div>
           </div>
           {tab === 'projects' && workspace.projects.length > 0 && (
-            <CreatorValueUpsellStrip variant="my_works_deliverable" studioId="motion" pageName="projects" />
+            <CreatorValueUpsellStrip studioId="motion" pageName="projects" />
           )}
           <div className="om-project-manager-list" aria-label={t(tab === 'trash' ? 'Trash' : 'Project list')} aria-busy={loading || Boolean(busy)}>
             {loading && [0, 1, 2].map(id => <Skeleton key={id} style={{ height: 'var(--motion-control)' }} />)}

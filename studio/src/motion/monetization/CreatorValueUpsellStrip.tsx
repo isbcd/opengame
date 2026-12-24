@@ -3,6 +3,7 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { planMediaEntitlement } from '../../../../shared/account-plan';
 import type { AccountSummary } from '../../../../shared/provider-directory';
+import { activeSignupGrant } from '../../../../shared/signup-grant';
 import { normalizeHookId } from '../../../../tracking/v2/contract';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
@@ -18,18 +19,13 @@ import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewedWithEn
 import { openPlanGate } from './monetizationGateBus';
 import styles from './CreatorValueUpsellStrip.module.css';
 
-export type CreatorValueUpsellVariant =
-  | 'work_detail_game'
-  | 'template_detail_design'
-  | 'my_works_deliverable';
-
 export interface CreatorValueUpsellStripProps {
-  variant: CreatorValueUpsellVariant;
   studioId?: 'game' | 'design' | 'motion';
   pageName?: Parameters<typeof reportEntitlementGateView>[0];
   className?: string;
 }
 
+const HOOK_ID = 'my_works_deliverable_upgrade' as const;
 const DISMISSED_KEY_PREFIX = 'creator-my-works-upsell-dismissed-v1:';
 const DISMISS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const dismissedUntilInMemory = new Map<string, number>();
@@ -90,50 +86,20 @@ export function resetCreatorValueUpsellDismissal(): void {
   for (const listener of dismissalListeners) listener();
 }
 
-const VARIANT_CONFIG = {
-  work_detail_game: {
-    hookId: 'work_detail_reskin_upgrade' as const,
-    defaultStudio: 'game' as const,
-    modality: 'all' as const,
-    testId: 'creator-upsell-work-detail-game',
-    label: 'Unlock AI game art, SFX & music · Plus',
-    dismissible: false,
-  },
-  template_detail_design: {
-    hookId: 'template_detail_media_upgrade' as const,
-    defaultStudio: 'design' as const,
-    modality: 'image' as const,
-    testId: 'creator-upsell-template-detail-design',
-    label: 'Unlock hosted AI image generation · Plus',
-    dismissible: false,
-  },
-  my_works_deliverable: {
-    hookId: 'my_works_deliverable_upgrade' as const,
-    defaultStudio: 'design' as const,
-    modality: 'all' as const,
-    testId: 'creator-upsell-my-works',
-    label: 'Upgrade to Plus for hosted AI image, video & audio',
-    dismissible: true,
-  },
-} as const;
-
 /**
- * Reusable non-blocking inline value-add upsell for Free/Go creators across
- * Playable Game Detail, Design Template Detail, and My Works surfaces.
+ * Non-blocking inline Plus creator bar shown inside the Motion "All projects" modal (`ProjectArchives`)
+ * for signed-in Free/Go creators who have ≥1 project and no unused `$0.1` signup grant remaining.
  */
 export function CreatorValueUpsellStrip({
-  variant,
-  studioId,
-  pageName = 'creative_studio',
+  studioId = 'motion',
+  pageName = 'projects',
   className,
 }: CreatorValueUpsellStripProps) {
   const { t } = useI18n();
   const { account } = useAccountSummary({ eager: false });
-  const config = VARIANT_CONFIG[variant];
-  const resolvedStudio = studioId ?? config.defaultStudio;
   const accountKey = accountKeyFor(account);
   const storageEpoch = getPrivateStorageEpoch();
-  const [dismissed, setDismissed] = useState(() => config.dismissible && readMyWorksDismissed(accountKey));
+  const [dismissed, setDismissed] = useState(() => readMyWorksDismissed(accountKey));
   const [entryId, setEntryId] = useState<string>(newCampaignEntryId);
   const entryIdRef = useRef(entryId);
   entryIdRef.current = entryId;
@@ -141,27 +107,30 @@ export function CreatorValueUpsellStrip({
   const viewedSigRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!config.dismissible) return;
     const sync = () => setDismissed(readMyWorksDismissed(accountKey));
     sync();
     dismissalListeners.add(sync);
     return () => {
       dismissalListeners.delete(sync);
     };
-  }, [accountKey, config.dismissible]);
+  }, [accountKey]);
+
+  const activeGrant = account?.state === 'signed-in' ? activeSignupGrant(account.signupGrantUsage) : undefined;
+  const hasActiveSignupGrant = Boolean(activeGrant && Number(activeGrant.balanceUsd) > 0);
 
   const eligible = Boolean(
-    (!config.dismissible || !dismissed)
+    !dismissed
+      && !hasActiveSignupGrant
       && account?.state === 'signed-in'
       && !account.billingUnavailable
       && planMediaEntitlement(account.plan) === 'not-included',
   );
 
-  const v2HookId = normalizeHookId(config.hookId) ?? 'free_limit_gate';
+  const v2HookId = normalizeHookId(HOOK_ID) ?? 'artifact_upgrade';
 
   useEffect(() => {
     if (!eligible || routeCtx.suppressed) return;
-    const sig = `${variant}:${resolvedStudio}:${accountKey}`;
+    const sig = `${studioId}:${accountKey}`;
     if (viewedSigRef.current === sig) return;
     viewedSigRef.current = sig;
     const v2Result = trackV2ElementViewedWithEntryId(
@@ -174,7 +143,7 @@ export function CreatorValueUpsellStrip({
         entry_id: entryIdRef.current,
         ...templateTrackingIds(),
       },
-      { studio: resolvedStudio, viewKey: `${config.hookId}:${resolvedStudio}` },
+      { studio: studioId, viewKey: `${HOOK_ID}:${studioId}` },
     );
     const effectiveEntryId =
       v2Result?.status === 'duplicate' && v2Result.entryId ? v2Result.entryId : entryIdRef.current;
@@ -182,9 +151,9 @@ export function CreatorValueUpsellStrip({
       entryIdRef.current = effectiveEntryId;
       setEntryId(effectiveEntryId);
     }
-    reportEntitlementGateView(pageName, config.hookId, {
-      studio_id: resolvedStudio,
-      modality: config.modality,
+    reportEntitlementGateView(pageName, HOOK_ID, {
+      studio_id: studioId,
+      modality: 'all',
       entry_id: effectiveEntryId,
     });
   }, [
@@ -192,12 +161,9 @@ export function CreatorValueUpsellStrip({
     routeCtx.suppressed,
     routeCtx.page,
     routeCtx.scene,
-    variant,
-    resolvedStudio,
+    studioId,
     accountKey,
     pageName,
-    config.hookId,
-    config.modality,
     v2HookId,
   ]);
 
@@ -205,9 +171,9 @@ export function CreatorValueUpsellStrip({
 
   function handleUpgrade() {
     const clickedId = entryIdRef.current;
-    reportEntitlementGateClick(pageName, 'open_pricing', config.hookId, {
-      studio_id: resolvedStudio,
-      modality: config.modality,
+    reportEntitlementGateClick(pageName, 'open_pricing', HOOK_ID, {
+      studio_id: studioId,
+      modality: 'all',
       entry_id: clickedId,
     });
     trackV2ElementClicked(
@@ -216,19 +182,19 @@ export function CreatorValueUpsellStrip({
         ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
         area: 'entitlement_gate',
         element: 'upgrade',
-        option_value: config.hookId,
+        option_value: HOOK_ID,
         hook_id: v2HookId,
         entry_id: clickedId,
         ...templateTrackingIds(),
       },
-      { studio: resolvedStudio },
+      { studio: studioId },
     );
     openPlanGate({
       pageName,
-      studioId: resolvedStudio,
-      modality: config.modality,
+      studioId,
+      modality: 'all',
       entryId: clickedId,
-      hookId: config.hookId,
+      hookId: HOOK_ID,
       requiredPlan: 'plus',
     });
     if (typeof isTrackingV2Protocol !== 'function' || !isTrackingV2Protocol()) {
@@ -243,57 +209,39 @@ export function CreatorValueUpsellStrip({
         ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
         area: 'entitlement_gate',
         element: 'dismiss',
-        option_value: config.hookId,
+        option_value: HOOK_ID,
         hook_id: v2HookId,
         entry_id: entryIdRef.current,
         ...templateTrackingIds(),
       },
-      { studio: resolvedStudio },
+      { studio: studioId },
     );
     if (isCurrentPrivateStorageEpoch(storageEpoch)) writeMyWorksDismissed(accountKey);
   }
 
-  if (variant === 'my_works_deliverable') {
-    return (
-      <div
-        className={className ? `${styles.creatorBar} ${className}` : styles.creatorBar}
-        role="status"
-        data-testid={config.testId}
-      >
-        <div className={styles.creatorCopy}>
-          <RemixIcon name="sparkling-line" size={15} className={styles.compactIcon} />
-          <span>{t(config.label)}</span>
-        </div>
-        <div className={styles.creatorActions}>
-          <Button size="sm" variant="primary" type="button" onClick={handleUpgrade}>
-            {t('Upgrade to Plus')}
-          </Button>
-          <IconButton
-            size="sm"
-            variant="plain"
-            type="button"
-            aria-label={t('Dismiss')}
-            onClick={handleDismiss}
-            icon={<RemixIcon name="close-line" size={14} />}
-          />
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <Button
-      variant="plain"
-      type="button"
-      className={className ? `${styles.compactRow} ${className}` : styles.compactRow}
-      data-testid={config.testId}
-      onClick={handleUpgrade}
+    <div
+      className={className ? `${styles.creatorBar} ${className}` : styles.creatorBar}
+      role="status"
+      data-testid="creator-upsell-my-works"
     >
-      <span className={styles.compactLead}>
-        <RemixIcon name="sparkling-line" size={14} className={styles.compactIcon} />
-        <span>{t(config.label)}</span>
-      </span>
-      <RemixIcon name="arrow-right-s-line" size={15} className={styles.compactArrow} />
-    </Button>
+      <div className={styles.creatorCopy}>
+        <RemixIcon name="sparkling-line" size={15} className={styles.icon} />
+        <span>{t('Upgrade to Plus for hosted AI image, video & audio')}</span>
+      </div>
+      <div className={styles.creatorActions}>
+        <Button size="sm" variant="primary" type="button" onClick={handleUpgrade}>
+          {t('Upgrade to Plus')}
+        </Button>
+        <IconButton
+          size="sm"
+          variant="plain"
+          type="button"
+          aria-label={t('Dismiss')}
+          onClick={handleDismiss}
+          icon={<RemixIcon name="close-line" size={14} />}
+        />
+      </div>
+    </div>
   );
 }

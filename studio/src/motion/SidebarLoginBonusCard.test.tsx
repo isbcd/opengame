@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
+import { V2RouteContext } from '../router/V2RouteContext';
 import { ImageMegaMenu } from './ImageMegaMenu';
 import { startSignupGrantLogin } from './accountLogin';
 import { SidebarLoginBonusCard, resetSignupGrantActiveCardDismissal } from './SidebarLoginBonusCard';
@@ -318,6 +319,60 @@ it('renders dynamic expiry countdown in days (>=24h) and hours (<24h) with nowra
       <SidebarLoginBonusCard guest={false} oneTapSettled page="explore" />
     </I18nProvider>));
     expect(host.querySelector('[data-testid="signup-grant-expiry"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('hides active signup grant card when suppressed by an open modal or already on text-to-image studio', () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  accountMock.account = {
+    state: 'signed-in',
+    plan: 'free',
+    billingUnavailable: false,
+    signupGrantUsage: {
+      enabled: true,
+      status: 'active',
+      balanceUsd: '0.1',
+      expiresAt: null,
+      defaultImageModelId: 'seedream-5.5',
+      models: [{ publicModelId: 'seedream-5.5', modelId: 'seedream-5.5', requestKind: 'image_generations' }],
+    },
+  };
+  try {
+    // Hidden while campaignModalOpen / popup modal is open
+    act(() => root.render(
+      <V2RouteContext.Provider value={{ arrival: { arrivalKey: 'explore', page: 'explore', scene: 'gallery', studio: 'none', workType: 'none' }, suppressed: false }}>
+        <I18nProvider initialLocale="en">
+          <SidebarLoginBonusCard guest={false} oneTapSettled suppressed page="explore" />
+        </I18nProvider>
+      </V2RouteContext.Provider>,
+    ));
+    expect(host.querySelector('[data-testid="sidebar-signup-grant-active-card"]')).toBeNull();
+    expect(accountMock.trackV2ElementViewedWithEntryId).not.toHaveBeenCalled();
+
+    // Hidden when already on Design text-to-image scene (Free Generate button is already on screen)
+    act(() => root.render(
+      <V2RouteContext.Provider value={{ arrival: { arrivalKey: 'studio:image', page: 'studio', scene: 'image', studio: 'design', workType: 'design' }, suppressed: false }}>
+        <I18nProvider initialLocale="en">
+          <SidebarLoginBonusCard guest={false} oneTapSettled suppressed={false} page="creative_studio" />
+        </I18nProvider>
+      </V2RouteContext.Provider>,
+    ));
+    expect(host.querySelector('[data-testid="sidebar-signup-grant-active-card"]')).toBeNull();
+    expect(accountMock.trackV2ElementViewedWithEntryId).not.toHaveBeenCalled();
+
+    // Renders cleanly once back on Explore with no modal open
+    act(() => root.render(
+      <V2RouteContext.Provider value={{ arrival: { arrivalKey: 'explore', page: 'explore', scene: 'gallery', studio: 'none', workType: 'none' }, suppressed: false }}>
+        <I18nProvider initialLocale="en">
+          <SidebarLoginBonusCard guest={false} oneTapSettled suppressed={false} page="explore" />
+        </I18nProvider>
+      </V2RouteContext.Provider>,
+    ));
+    expect(host.querySelector('[data-testid="sidebar-signup-grant-active-card"]')).not.toBeNull();
+    expect(accountMock.trackV2ElementViewedWithEntryId).toHaveBeenCalledTimes(1);
   } finally {
     act(() => root.unmount());
   }

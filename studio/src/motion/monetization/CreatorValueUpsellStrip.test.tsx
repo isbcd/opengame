@@ -59,76 +59,14 @@ describe('CreatorValueUpsellStrip', () => {
     host.remove();
   });
 
-  it('renders game detail upsell for Free/Go and opens Plus gate with work_detail_reskin_upgrade', async () => {
-    mocks.account = { state: 'signed-in', appUserId: 'go-creator', plan: 'go', billingUnavailable: false };
-    await act(async () => {
-      root.render(
-        <I18nProvider>
-          <CreatorValueUpsellStrip variant="work_detail_game" studioId="game" pageName="creative_studio" />
-        </I18nProvider>,
-      );
-    });
-
-    const el = host.querySelector<HTMLButtonElement>('[data-testid="creator-upsell-work-detail-game"]');
-    expect(el).not.toBeNull();
-    expect(el?.textContent).toContain('Unlock AI game art, SFX & music · Plus');
-    expect(mocks.reportEntitlementGateView).toHaveBeenCalledWith(
-      'creative_studio',
-      'work_detail_reskin_upgrade',
-      expect.objectContaining({ studio_id: 'game', modality: 'all' }),
-    );
-
-    await act(async () => { el!.click(); });
-
-    expect(mocks.trackV2ElementClicked).toHaveBeenCalledWith(
-      expect.objectContaining({
-        area: 'entitlement_gate',
-        element: 'upgrade',
-        option_value: 'work_detail_reskin_upgrade',
-        hook_id: 'plan_tier_gate',
-      }),
-      { studio: 'game' },
-    );
-    expect(mocks.openPlanGate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        hookId: 'work_detail_reskin_upgrade',
-        studioId: 'game',
-        requiredPlan: 'plus',
-      }),
-    );
-  });
-
-  it('renders template detail upsell for Free and opens Plus gate with template_detail_media_upgrade', async () => {
-    await act(async () => {
-      root.render(
-        <I18nProvider>
-          <CreatorValueUpsellStrip variant="template_detail_design" studioId="design" pageName="explore" />
-        </I18nProvider>,
-      );
-    });
-
-    const el = host.querySelector<HTMLButtonElement>('[data-testid="creator-upsell-template-detail-design"]');
-    expect(el).not.toBeNull();
-    expect(el?.textContent).toContain('Unlock hosted AI image generation · Plus');
-    await act(async () => { el!.click(); });
-    expect(mocks.openPlanGate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        hookId: 'template_detail_media_upgrade',
-        studioId: 'design',
-        modality: 'image',
-        requiredPlan: 'plus',
-      }),
-    );
-  });
-
-  it('renders My Works creator bar for Free, triggers Plus gate, and dismisses for 7 days per account', async () => {
+  it('renders All Projects creator bar for Free/Go, triggers Plus gate, and dismisses for 7 days per account', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-22T10:00:00Z'));
     try {
       await act(async () => {
         root.render(
           <I18nProvider>
-            <CreatorValueUpsellStrip variant="my_works_deliverable" studioId="motion" pageName="projects" />
+            <CreatorValueUpsellStrip studioId="motion" pageName="projects" />
           </I18nProvider>,
         );
       });
@@ -136,6 +74,19 @@ describe('CreatorValueUpsellStrip', () => {
       const bar = host.querySelector('[data-testid="creator-upsell-my-works"]');
       expect(bar).not.toBeNull();
       expect(bar?.textContent).toContain('Upgrade to Plus for hosted AI image, video & audio');
+      expect(mocks.reportEntitlementGateView).toHaveBeenCalledWith(
+        'projects',
+        'my_works_deliverable_upgrade',
+        expect.objectContaining({ studio_id: 'motion', modality: 'all' }),
+      );
+      expect(mocks.trackV2ElementViewedWithEntryId).toHaveBeenCalledWith(
+        expect.objectContaining({
+          area: 'entitlement_gate',
+          element: 'gate',
+          hook_id: 'artifact_upgrade',
+        }),
+        expect.objectContaining({ studio: 'motion' }),
+      );
 
       const cta = Array.from(bar!.querySelectorAll('button')).find(b => /Upgrade to Plus/i.test(b.textContent ?? ''));
       expect(cta).toBeTruthy();
@@ -157,6 +108,7 @@ describe('CreatorValueUpsellStrip', () => {
           area: 'entitlement_gate',
           element: 'dismiss',
           option_value: 'my_works_deliverable_upgrade',
+          hook_id: 'artifact_upgrade',
         }),
         { studio: 'motion' },
       );
@@ -167,7 +119,7 @@ describe('CreatorValueUpsellStrip', () => {
       await act(async () => {
         root.render(
           <I18nProvider>
-            <CreatorValueUpsellStrip variant="my_works_deliverable" studioId="motion" pageName="projects" />
+            <CreatorValueUpsellStrip studioId="motion" pageName="projects" />
           </I18nProvider>,
         );
       });
@@ -180,7 +132,7 @@ describe('CreatorValueUpsellStrip', () => {
       await act(async () => {
         root.render(
           <I18nProvider>
-            <CreatorValueUpsellStrip variant="my_works_deliverable" studioId="motion" pageName="projects" />
+            <CreatorValueUpsellStrip studioId="motion" pageName="projects" />
           </I18nProvider>,
         );
       });
@@ -190,20 +142,62 @@ describe('CreatorValueUpsellStrip', () => {
     }
   });
 
-  it.each(['plus', 'pro', 'max', 'ultra'] as const)('hides all variants for %s subscribers', async plan => {
+  it('hides while Free user still has an active $0.1 signup grant, and renders once exhausted', async () => {
+    mocks.account = {
+      state: 'signed-in',
+      appUserId: 'free-with-grant',
+      plan: 'free',
+      billingUnavailable: false,
+      signupGrantUsage: {
+        enabled: true,
+        status: 'active',
+        balanceUsd: '0.1',
+        expiresAt: null,
+        defaultImageModelId: 'seedream-5.5',
+        models: [{ publicModelId: 'seedream-5.5', modelId: 'seedream-5.5', requestKind: 'image_generations' }],
+      },
+    };
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <CreatorValueUpsellStrip studioId="motion" pageName="projects" />
+        </I18nProvider>,
+      );
+    });
+    expect(host.querySelector('[data-testid="creator-upsell-my-works"]')).toBeNull();
+    expect(mocks.trackV2ElementViewedWithEntryId).not.toHaveBeenCalled();
+
+    mocks.account = {
+      ...mocks.account,
+      signupGrantUsage: {
+        enabled: true,
+        status: 'exhausted',
+        balanceUsd: '0.00',
+        expiresAt: null,
+        defaultImageModelId: null,
+        models: [],
+      },
+    };
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <CreatorValueUpsellStrip key="exhausted" studioId="motion" pageName="projects" />
+        </I18nProvider>,
+      );
+    });
+    expect(host.querySelector('[data-testid="creator-upsell-my-works"]')).not.toBeNull();
+  });
+
+  it.each(['plus', 'pro', 'max', 'ultra'] as const)('hides for %s subscribers', async plan => {
     mocks.account = { state: 'signed-in', appUserId: `paid-${plan}`, plan, billingUnavailable: false };
     await act(async () => {
       root.render(
         <I18nProvider>
-          <div>
-            <CreatorValueUpsellStrip variant="work_detail_game" />
-            <CreatorValueUpsellStrip variant="template_detail_design" />
-            <CreatorValueUpsellStrip variant="my_works_deliverable" />
-          </div>
+          <CreatorValueUpsellStrip studioId="motion" pageName="projects" />
         </I18nProvider>,
       );
     });
-    expect(host.querySelector('[data-testid^="creator-upsell-"]')).toBeNull();
+    expect(host.querySelector('[data-testid="creator-upsell-my-works"]')).toBeNull();
     expect(mocks.trackV2ElementViewedWithEntryId).not.toHaveBeenCalled();
   });
 });

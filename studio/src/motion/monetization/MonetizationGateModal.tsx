@@ -104,8 +104,15 @@ function describeGatePresentation(
     }
     case 'resolution': {
       const resLabel = gate.resolutionLabel?.toUpperCase() || '2K / 4K';
-      const description = gate.hookId === 'lightbox_res_upgrade' ? t('Upgrade to Pro, Max, or Ultra to generate higher-resolution images up to 2K / 4K directly (available resolutions vary by model and plan).') : t('{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.', { resolution: resLabel });
-      return { tone: 'accent', icon: 'image-line', badge: t('High Resolution'), title: t('Upgrade to unlock {resolution} output', { resolution: resLabel }), description, perksTitle: t('Included with OpenDesign Pro & above'), ctaLabel: t('Upgrade plan') };
+      return {
+        tone: 'accent',
+        icon: 'image-line',
+        badge: t('High Resolution'),
+        title: t('Upgrade to unlock {resolution} output', { resolution: resLabel }),
+        description: t('{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.', { resolution: resLabel }),
+        perksTitle: t('Included with OpenDesign Pro & above'),
+        ctaLabel: t('Upgrade plan'),
+      };
     }
     case 'concurrency':
       return {
@@ -580,17 +587,17 @@ export function MonetizationGateModal() {
     : isResolution
       ? campaign
         ? [
-            t('Nano Banana 3 up to 4K & Magi-2 1080p unlimited'),
+            t('Nano Banana 3 up to 4K / 8K & Magi-2 1080p unlimited'),
             t('10 flagships unlimited up to 365 days across studios'),
             t('Annual Pro, Max & Ultra up to 60% off'),
           ]
         : [
-            t('Unlock 4K game art, 3D models & 1080p trailers'),
+            t('Unlock 4K / 8K game art, 3D models & 1080p trailers'),
             t('Higher weekly quota and parallel builds with zero API key setup'),
           ]
       : isMax
         ? [
-            t('4K output & up to 100 parallel builds on priority queue'),
+            t('8K output & up to 100 parallel builds on priority queue'),
             t('Up to $8,000/mo quota pool & 365-day unlimited game assets'),
             campaign
               ? t('Go Ultra 60% off · from $200/mo')
@@ -598,7 +605,7 @@ export function MonetizationGateModal() {
           ]
         : isPro
           ? [
-              t('4K output, higher monthly quota pool & more parallel builds'),
+              t('8K output, higher monthly quota pool & more parallel builds'),
               t('10 flagships unlimited up to 365 days across studios'),
               campaign
                 ? t('Annual Max & Ultra up to 60% off')
@@ -609,7 +616,7 @@ export function MonetizationGateModal() {
                 isBalance
                   ? t('10 flagships 0-credit unlimited up to 365 days')
                   : t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
-                t('Unlock 4K game art, 3D models & 1080p trailers'),
+                t('Unlock 4K / 8K game art, 3D models & 1080p trailers'),
                 campaign
                   ? t('Annual Pro, Max & Ultra up to 60% off')
                   : t('Higher weekly quota and parallel builds with zero API key setup'),

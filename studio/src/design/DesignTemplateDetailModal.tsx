@@ -11,7 +11,6 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { MotionIcon } from '../motion/icons';
-import { CreatorValueUpsellStrip } from '../motion/monetization/CreatorValueUpsellStrip';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
@@ -238,21 +237,15 @@ export function DesignTemplateDetailModal({
                   <Button type="button" variant="secondary" icon={<RemixIcon name="plug-line" size={15} />} onClick={() => { trackClick('copy_instruction', 'use_with_agent'); void onUseWithAgent(template); }}>
                     {t('Use with Agent')}
                   </Button>
-                  <CreatorValueUpsellStrip variant="template_detail_design" studioId="design" pageName="explore" />
                 </div>}
               </div>
-              {studioActions && <>
-                <DesignTemplateActions
-                  key={template.id}
-                  popupRef={popupRef}
-                  remixing={remixing}
-                  onRecreate={() => { trackClick('copy_instruction', 'recreate'); return onUseWithAgent(template); }}
-                  onRemix={() => { trackClick('remix'); onRemix(template); }}
-                />
-                <div style={{ padding: '0 20px 14px' }}>
-                  <CreatorValueUpsellStrip variant="template_detail_design" studioId="design" pageName="explore" />
-                </div>
-              </>}
+              {studioActions && <DesignTemplateActions
+                key={template.id}
+                popupRef={popupRef}
+                remixing={remixing}
+                onRecreate={() => { trackClick('copy_instruction', 'recreate'); return onUseWithAgent(template); }}
+                onRemix={() => { trackClick('remix'); onRemix(template); }}
+              />}
             </aside>
           </div>
         </Dialog.Popup>

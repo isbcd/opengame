@@ -1,54 +1,3 @@
-.compactRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--motion-space-8);
-  width: 100%;
-  box-sizing: border-box;
-  margin-top: var(--motion-space-8);
-  padding: var(--motion-space-8) var(--motion-space-10);
-  border: 1px solid var(--motion-border-subtle);
-  border-radius: var(--motion-radius-lg);
-  background: var(--motion-inset);
-  color: var(--motion-text);
-  font-family: var(--motion-font-sans);
-  font-size: var(--motion-text-xs);
-  font-weight: var(--motion-weight-medium);
-  line-height: 1.4;
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--motion-duration-fast) var(--motion-ease-out),
-    border-color var(--motion-duration-fast) var(--motion-ease-out);
-}
-
-.compactRow:hover {
-  background: var(--motion-hover);
-  border-color: var(--motion-border);
-  color: var(--motion-strong);
-}
-
-.compactRow:focus-visible {
-  outline: var(--motion-campaign-focus-ring);
-  outline-offset: 2px;
-}
-
-.compactLead {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--motion-space-6);
-  min-width: 0;
-}
-
-.compactIcon {
-  flex: none;
-  color: var(--motion-accent);
-}
-
-.compactArrow {
-  flex: none;
-  color: var(--motion-muted);
-}
-
 .creatorBar {
   display: flex;
   flex-wrap: wrap;
@@ -70,6 +19,11 @@
   flex: 1 1 240px;
   font-size: var(--motion-text-sm);
   color: var(--motion-text);
+}
+
+.icon {
+  flex: none;
+  color: var(--motion-accent);
 }
 
 .creatorActions {

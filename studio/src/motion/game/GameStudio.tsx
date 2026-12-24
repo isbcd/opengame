@@ -24,7 +24,6 @@ import { useCloudDisklessMode } from '../../utils/cloudRuntime';
 import { useDeferredIframeSource } from '../../utils/useDeferredIframeSource';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { openEntitlementModal, useCloudWebMode, type EntitlementHookId } from '../entitlementModalBus';
-import { CreatorValueUpsellStrip } from '../monetization/CreatorValueUpsellStrip';
 import { currentReturnToPath } from '../authRecoveryStore';
 import { markHostedAccountSignedOut, upgradePlan, useAccountSignIn } from '../AccountSettings';
 import {
@@ -1793,12 +1792,23 @@ function GameProject({
       {playable && !game.external && mine && <footer className="om-game-actions" role="toolbar" aria-label={t('Game actions')}>
         {!game.multiplayer && onEditInSuperAgent && <Button variant="ghost" className="om-button h-auto" data-primary onClick={onEditInSuperAgent}><RemixIcon name="gamepad-line" size={16} />{t('Edit in Agent')}</Button>}
         {!cloud && (!offline ? (
-          <WebPublishPopover targetKind="game" targetId={game.id} title={gameTitle(game)} revisionKey={game.updatedAt} compact lazy side="top" align="end" onStatusChange={setShareStatus} onNotify={(message, tone) => notify(message, tone ?? 'info')} onOpenAccount={onOpenAccount} />
+          <WebPublishPopover
+            targetKind="game"
+            targetId={game.id}
+            title={gameTitle(game)}
+            revisionKey={game.updatedAt}
+            compact
+            lazy
+            side="top"
+            align="end"
+            onStatusChange={setShareStatus}
+            onNotify={(message, tone) => notify(message, tone ?? 'info')}
+            onOpenAccount={onOpenAccount}
+          />
         ) : (
           <IconButton variant="ghost" className="motion-icon-button" aria-label={t('Share')} onClick={() => void openCloudShare()} icon={<RemixIcon name="share-forward-line" size={17} />} />
         ))}
       </footer>}
-      {playable && !game.external && <CreatorValueUpsellStrip variant="work_detail_game" studioId="game" pageName="creative_studio" />}
     </aside>
     <section className="om-game-preview" aria-label={t('Preview')}>
       <header>

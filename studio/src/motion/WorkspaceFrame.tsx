@@ -1413,7 +1413,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                 showFooterAccount={editorRoute}
                 visible={appSidebarOpen}
                 onCollapse={() => updateAppSidebarOpen(false)}
-                loginBonus={cloudWeb && !hostChrome && !presentation.embedded && !narrow && appSidebarOpen ? <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} onActivateFreeImage={openFreeImageStudio} /> : undefined}
+                loginBonus={cloudWeb && !hostChrome && !presentation.embedded && !narrow && appSidebarOpen ? <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} suppressed={campaignModalOpen} onActivateFreeImage={openFreeImageStudio} /> : undefined}
               />
             </div>
           )}
@@ -1460,7 +1460,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
               )}
               <div className="motion-workspace">
                 {cloudWeb && !hostChrome && !presentation.embedded && !navPage.workflowApps && (!dockWorkspaceRail || !appSidebarOpen || narrow) && <div className="om-app-floating-login-bonus">
-                  <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} onActivateFreeImage={openFreeImageStudio} />
+                  <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} suppressed={campaignModalOpen} onActivateFreeImage={openFreeImageStudio} />
                 </div>}
       {isRoutePending && <div className="motion-route-progress" role="progressbar" aria-hidden="true" />}
       <Dialog.Portal>
