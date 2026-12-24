@@ -96,7 +96,8 @@ export async function executeUploadAndDeploy(deps: {
   store: HtmlCommunityStorePort;
   publisher: HtmlArtifactPublisherPort;
   policy: HtmlPolicyPort;
-  assertFreeQuotas: (viewer: HtmlCloudViewer, visibility: HtmlCommunityVisibility, previousVisibility: HtmlCommunityVisibility | undefined) => Promise<void>;
+  checkUploadQuota: (visibility: HtmlCommunityVisibility, previous: HtmlCommunityVisibility | undefined) => Promise<void>;
+  saveSubmission: (item: HtmlCommunityItem, previous: HtmlCommunityItem | null) => Promise<HtmlCommunityItem>;
 }, viewer: HtmlCloudViewer, input: UploadAndDeployInput): Promise<{
   submission: HtmlCommunityItem;
   optimization: HtmlBundleOptimizationSummary;
@@ -116,7 +117,8 @@ export async function executeUploadAndDeploy(deps: {
   const visibility: HtmlCommunityVisibility =
     input.visibility ?? (input.publishToCommunity === false ? 'unlisted' : 'public');
   deps.policy.assertCanUseVisibility(viewer, visibility);
-  await deps.assertFreeQuotas(viewer, visibility, existing?.visibility);
+  // Avoid unnecessary storage work. The owner transaction rechecks both limits before saving.
+  await deps.checkUploadQuota(visibility, existing?.visibility);
 
   const maxBytes = deps.policy.maxBundleBytesFor(viewer);
   const rawFiles = await decodeUploadBundle(input, maxBytes);
@@ -127,7 +129,7 @@ export async function executeUploadAndDeploy(deps: {
     throw new HtmlCommunityError(
       413,
       'BUNDLE_TOO_LARGE',
-      `Optimized HTML bundle (${Math.ceil(shaken.optimization.keptBytes / 1024 / 1024)} MB) exceeds your ${limitMb} MB limit.`,
+      `The optimized HTML bundle exceeds your ${limitMb} MiB limit. Reduce the file size and try again.`,
       { maxBundleBytes: maxBytes, keptBytes: shaken.optimization.keptBytes },
     );
   }
@@ -220,6 +222,6 @@ export async function executeUploadAndDeploy(deps: {
       fileCount: published.fileCount,
     },
   };
-  await deps.store.upsertSubmission(item);
-  return { submission: item, optimization: shaken.optimization };
+  const submission = await deps.saveSubmission(item, existing);
+  return { submission, optimization: shaken.optimization };
 }

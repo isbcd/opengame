@@ -13,6 +13,7 @@ function emptyStats(): HtmlCommunityStats {
 }
 
 export function createInMemoryHtmlCommunityStore(): HtmlCommunityStorePort {
+  const locks = new Map<string, Promise<void>>();
   const submissions = new Map<string, HtmlCommunityItem>();
   const profiles = new Map<string, HtmlUserProfile>();
   const comments = new Map<string, HtmlCommunityComment[]>();
@@ -122,8 +123,17 @@ export function createInMemoryHtmlCommunityStore(): HtmlCommunityStorePort {
     async appendModerationLog() {
       // No-op in memory test store.
     },
-    async withUserLock<T>(_userId: string, fn: (scoped: HtmlCommunityStorePort) => Promise<T>): Promise<T> {
-      return fn(store);
+    async withUserLock<T>(userId: string, fn: (scoped: HtmlCommunityStorePort) => Promise<T>): Promise<T> {
+      const previous = locks.get(userId);
+      const { promise, resolve } = Promise.withResolvers<void>();
+      locks.set(userId, promise);
+      await previous;
+      try {
+        return await fn(store);
+      } finally {
+        resolve();
+        if (locks.get(userId) === promise) locks.delete(userId);
+      }
     },
   };
   return store;

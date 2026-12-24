@@ -616,3 +616,90 @@ test('the cloud upload endpoint declines legacy local preview requests', async (
   assert.equal(response.status, 400);
   assert.equal(upload.mock.callCount(), 0);
 });
+
+for (const action of ['create', 'deploy', 'settings', 'submit', 'daily']) {
+  test(`author quotas serialize concurrent ${action} requests`, async t => {
+    const daily = action === 'daily';
+    const h = await createHarness({ freeMaxPublicLinks: 1, freeDailyDeployLimit: daily ? 1 : 10 });
+    t.after(h.cleanup);
+    const pending = action === 'create' || daily ? [] : await Promise.all(
+      [1, 2].map(() => h.service.uploadAndDeploy(freeOwner, { ...bundle, visibility: 'unlisted' })),
+    );
+    const publish = (index: number) => {
+      const submissionId = pending[index]?.submission.id;
+      const visibility = daily ? 'unlisted' : 'public';
+      if (action === 'settings') return h.service.updateSubmissionSettings(freeOwner, submissionId!, { visibility });
+      if (action === 'submit') return h.service.createSubmission(freeOwner, { submissionId, visibility });
+      return h.service.uploadAndDeploy(freeOwner, { ...bundle, visibility, submissionId });
+    };
+    const results = await Promise.allSettled([publish(0), publish(1)]);
+    assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+    const rejected = results.find(r => r.status === 'rejected');
+    assert.equal(rejected?.reason.code, daily ? 'DAILY_DEPLOY_QUOTA_EXCEEDED' : 'PUBLIC_LINK_QUOTA_EXCEEDED');
+    const saved = await h.store.listAuthorSubmissions(freeOwner.userId);
+    assert.equal(saved.filter(item => daily || item.visibility === 'public').length, 1);
+    assert.equal((await h.service.uploadAndDeploy(owner, bundle)).submission.visibility, 'public');
+  });
+}
+
+test('the upload endpoint accepts the full free bundle allowance and explains excess bytes', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const limit = 20 * 1024 * 1024;
+  const upload = (size: number) => {
+    const bytes = Buffer.alloc(size, 32);
+    bytes.write(VALID_HTML);
+    return h.app.request(apiUrl('html-community/upload-deploy'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-test-user': freeOwner.userId },
+      body: JSON.stringify({ files: [{ path: 'index.html', contentBase64: bytes.toString('base64') }] }),
+    });
+  };
+  const accepted = await upload(limit);
+  assert.equal(accepted.status, 201);
+  assert.equal((await accepted.json()).optimization.keptBytes, limit);
+  const excess = await upload(limit + 1);
+  assert.equal(excess.status, 413);
+  const { error } = await excess.json();
+  assert.equal(error.code, 'BUNDLE_TOO_LARGE');
+  assert.match(error.message, /20 MiB/);
+});
+
+test('direct detail links respect the current publication state', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const { submission } = await h.service.uploadAndDeploy(owner, { ...bundle, visibility: 'private' });
+  const { id, slug } = submission;
+  const open = () => h.service.getItem(freeOwner, slug);
+  await assert.rejects(open, { status: 404 });
+  await h.service.updateSubmissionSettings(owner, id, { visibility: 'public' });
+  const review = { actorId: 'reviewer', providedToken: h.adminToken, itemId: id };
+  await h.service.moderateSubmission({ ...review, decision: 'approved' });
+  assert.equal((await open()).item.id, id);
+  await h.service.moderateSubmission({ ...review, decision: 'taken_down' });
+  await assert.rejects(open, { status: 404 });
+});
+
+test('a renewed community submission waits for approval and uses a public slot', async t => {
+  const h = await createHarness({ freeMaxPublicLinks: 1 });
+  t.after(h.cleanup);
+  const { submission } = await h.service.uploadAndDeploy(freeOwner, bundle);
+  const { id, title, shareUrl } = submission;
+  await h.service.withdrawSubmission(freeOwner, id);
+  const submit = () => h.app.request(apiUrl('html-community/submissions'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-test-user': freeOwner.userId },
+    body: JSON.stringify({ submissionId: id, title, shareUrl }),
+  });
+  const second = await h.service.uploadAndDeploy(freeOwner, bundle);
+  assert.equal((await submit()).status, 402);
+  await h.service.withdrawSubmission(freeOwner, second.submission.id);
+  const result = await submit();
+  assert.equal(result.status, 201);
+  const pending = (await result.json()).submission;
+  assert.equal(pending.visibility, 'public');
+  assert.equal(pending.moderationStatus, 'pending');
+  assert.equal((await h.store.listPublicSubmissions()).length, 0);
+  await h.service.moderateSubmission({ actorId: 'reviewer', providedToken: h.adminToken, itemId: id, decision: 'approved' });
+  assert.deepEqual((await h.store.listPublicSubmissions()).map(item => item.id), [id]);
+});

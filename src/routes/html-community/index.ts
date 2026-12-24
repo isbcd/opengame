@@ -62,6 +62,9 @@ const submissionSettingsSchema = z.object({
   allowRemix: z.boolean().optional(),
 });
 
+const MAX_UPLOAD_REQUEST_BYTES = 32 * 1024 * 1024;
+const uploadContent = z.string().max(MAX_UPLOAD_REQUEST_BYTES).optional();
+
 const uploadDeployBodySchema = z
   .object({
     allowLocalFallback: z.literal(false).optional(),
@@ -75,14 +78,14 @@ const uploadDeployBodySchema = z
     showShareShell: z.boolean().optional(),
     allowRemix: z.boolean().optional(),
     entryPath: z.string().trim().max(256).optional(),
-    htmlContent: z.string().max(12_000_000).optional(),
-    zipBase64: z.string().max(32_000_000).optional(),
+    htmlContent: uploadContent,
+    zipBase64: uploadContent,
     files: z
       .array(
         z.object({
           path: z.string().trim().min(1).max(256),
-          contentBase64: z.string().max(24_000_000).optional(),
-          text: z.string().max(12_000_000).optional(),
+          contentBase64: uploadContent,
+          text: uploadContent,
         }),
       )
       .max(1500)
@@ -325,7 +328,10 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.post('/upload-deploy', bodyLimit({ maxSize: 32 * 1024 * 1024 }), deps.authenticate, requirePublishScope, async (c) => {
+  app.post('/upload-deploy', bodyLimit({
+    maxSize: MAX_UPLOAD_REQUEST_BYTES,
+    onError: c => c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'The encoded upload exceeds 32 MiB. Compress the files or reduce their size.' } }, 413),
+  }), deps.authenticate, requirePublishScope, async (c) => {
     if (!(await checkLimit(c, 'html-community-upload', 15))) {
       return c.json({ error: { code: 'RATE_LIMITED', message: 'Too many uploads' } }, 429);
     }
