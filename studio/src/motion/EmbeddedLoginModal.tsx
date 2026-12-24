@@ -154,6 +154,38 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     return () => window.removeEventListener('pageshow', checkRecording);
   }, [props.open]);
   useEffect(() => {
+    const modal = dialog.current;
+    if (!props.open || !modal || !window.matchMedia?.('(pointer: coarse)').matches) return;
+    const viewport = window.visualViewport;
+    const target = viewport ?? window;
+    let height = viewport?.height ?? window.innerHeight;
+    const revealField = () => {
+      const previous = height;
+      height = viewport?.height ?? window.innerHeight;
+      const field = document.activeElement;
+      if (height >= previous || window.matchMedia?.(showcaseQuery).matches || !modal.open ||
+          !(field instanceof HTMLInputElement) || !modal.contains(field)) return;
+      const bounds = modal.getBoundingClientRect();
+      const offset = viewport?.offsetTop ?? 0;
+      const top = Math.max(bounds.top + modal.clientTop, offset);
+      const bottom = Math.min(bounds.bottom - modal.clientTop, offset + height);
+      const input = field.getBoundingClientRect();
+      if (bottom <= top || (input.top >= top && input.bottom <= bottom)) return;
+
+      // Keep the action visible too when it fits, without moving an already visible field.
+      const action = field.form?.querySelector('button[type="submit"]')?.getBoundingClientRect();
+      const end = action && action.bottom - input.top <= bottom - top ? action.bottom : input.bottom;
+      if (modal.scrollHeight <= modal.clientHeight && viewport && height < window.innerHeight) {
+        // A visual-only shrink may leave no scroll range inside the dialog.
+        field.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+      } else {
+        modal.scrollTop += input.top < top ? Math.floor(input.top - top) : Math.ceil(end - bottom);
+      }
+    };
+    target.addEventListener('resize', revealField);
+    return () => target.removeEventListener('resize', revealField);
+  }, [props.open]);
+  useEffect(() => {
     setEmailExpired(false);
     setProviderFailed(false);
     if (!props.open) { interactionOwner.current = 'guest'; setSavedEmail(''); return; }
