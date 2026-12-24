@@ -99,25 +99,32 @@ function readStaticString(node: AstNode | null | undefined): string | null {
   return null;
 }
 
-function parseScriptAst(source: string): AstNode | null {
+interface ParseBudget {
+  tokens: number;
+  scripts: number;
+}
+
+function parseScriptAst(source: string, budget: ParseBudget, moduleOnly: boolean): AstNode | null {
+  if (--budget.scripts < 0 || budget.tokens <= 0) return null;
   for (const sourceType of ['module', 'script'] as const) {
     try {
-      return parseJs(source, { ecmaVersion: 'latest', sourceType, allowHashBang: true }) as unknown as AstNode;
-    } catch {
-      // fail-open: retry script sourceType when ES module parsing fails
+      return parseJs(source, {
+        ecmaVersion: 'latest', sourceType, allowHashBang: true,
+        onToken() {
+          if (--budget.tokens < 0) throw new RangeError('Script inspection limit reached');
+        },
+      }) as unknown as AstNode;
+    } catch (error) {
+      if (moduleOnly || !(error instanceof SyntaxError)) return null;
     }
   }
   return null;
 }
 
-function hasDynamicPasswordInputInJs(source: string): boolean {
-  if (!source.toLowerCase().includes('password')) return false;
-  const ast = parseScriptAst(source);
-  if (!ast) return false;
-
-  let detected = false;
-  const visit = (node: AstNode | null | undefined): void => {
-    if (detected || !node || typeof node !== 'object') return;
+function hasDynamicPasswordInputInJs(ast: AstNode): boolean {
+  const stack = [ast];
+  while (stack.length) {
+    const node = stack.pop()!;
     if (node.type === 'AssignmentExpression') {
       const left = node.left as AstNode | undefined;
       const right = node.right as AstNode | undefined;
@@ -126,8 +133,7 @@ function hasDynamicPasswordInputInJs(source: string): boolean {
         && readPropName(left.property as AstNode | undefined) === 'type'
         && readStaticString(right)?.toLowerCase() === 'password'
       ) {
-        detected = true;
-        return;
+        return true;
       }
     } else if (node.type === 'CallExpression') {
       const callee = node.callee as AstNode | undefined;
@@ -138,27 +144,24 @@ function hasDynamicPasswordInputInJs(source: string): boolean {
         && readStaticString(args[0])?.toLowerCase() === 'type'
         && readStaticString(args[1])?.toLowerCase() === 'password'
       ) {
-        detected = true;
-        return;
+        return true;
       }
     }
     for (const [key, val] of Object.entries(node)) {
       if (key === 'loc' || key === 'start' || key === 'end' || key === 'type') continue;
       if (Array.isArray(val)) {
         for (const item of val) {
-          if (item && typeof item === 'object' && 'type' in item) visit(item as AstNode);
+          if (item && typeof item === 'object' && 'type' in item) stack.push(item as AstNode);
         }
       } else if (val && typeof val === 'object' && 'type' in val) {
-        visit(val as AstNode);
+        stack.push(val as AstNode);
       }
     }
-  };
-  visit(ast);
-  return detected;
+  }
+  return false;
 }
 
-function extractInlineExecutableScripts(html: string): string[] {
-  const scripts: string[] = [];
+function* extractInlineExecutableScripts(html: string) {
   INLINE_SCRIPT_TAG_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = INLINE_SCRIPT_TAG_RE.exec(html)) !== null) {
@@ -169,15 +172,28 @@ function extractInlineExecutableScripts(html: string): string[] {
       continue;
     }
     const body = (match[2] ?? '').trim();
-    if (body) scripts.push(body);
+    if (body) yield { body, moduleOnly: scriptType === 'module' };
   }
-  return scripts;
 }
 
 const phishingRule: HtmlSafetyRule = {
   id: 'phishing-credentials',
   check(ctx) {
     const issues: HtmlSafetyIssue[] = [];
+    const budget: ParseBudget = { tokens: 100_000, scripts: 256 };
+    const inspect = (path: string, script: string, moduleOnly: boolean) => {
+      const ast = parseScriptAst(script, budget, moduleOnly);
+      if (!ast) {
+        issues.push(incompleteScan(path));
+      } else if (hasDynamicPasswordInputInJs(ast)) {
+        issues.push({
+          code: 'PHISHING_DYNAMIC_PASSWORD_INPUT',
+          severity: 'blocker',
+          path,
+          message: `${path} dynamically creates a password input via JavaScript.`,
+        });
+      }
+    };
     for (const [filePath, content] of ctx.textFiles.entries()) {
       if (HTML_SCAN_EXT_RE.test(filePath)) {
         if (PASSWORD_INPUT_HTML_RE.test(content)) {
@@ -204,24 +220,12 @@ const phishingRule: HtmlSafetyRule = {
             message: `${filePath} performs an automatic external meta-refresh redirect.`,
           });
         }
-        for (const scriptBody of extractInlineExecutableScripts(content)) {
-          if (hasDynamicPasswordInputInJs(scriptBody)) {
-            issues.push({
-              code: 'PHISHING_DYNAMIC_PASSWORD_INPUT',
-              severity: 'blocker',
-              path: filePath,
-              message: `${filePath} dynamically creates a password input via JavaScript.`,
-            });
-            break;
-          }
+        for (const { body, moduleOnly } of extractInlineExecutableScripts(content)) {
+          inspect(filePath, body, moduleOnly);
+          if (budget.scripts < 0 || budget.tokens < 0) break;
         }
-      } else if (JS_SCAN_EXT_RE.test(filePath) && hasDynamicPasswordInputInJs(content)) {
-        issues.push({
-          code: 'PHISHING_DYNAMIC_PASSWORD_INPUT',
-          severity: 'blocker',
-          path: filePath,
-          message: `${filePath} dynamically creates a password input via JavaScript.`,
-        });
+      } else if (JS_SCAN_EXT_RE.test(filePath)) {
+        inspect(filePath, content, /\.mjs$/i.test(filePath));
       }
     }
     return issues;

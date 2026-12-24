@@ -502,3 +502,25 @@ test('large optimized scripts receive a complete check or wait for editorial rev
     }
   }
 });
+
+test('only complete script checks qualify for automatic approval', async (t) => {
+  const h = await createHarness({ autoApproveEnabled: true });
+  t.after(h.cleanup);
+  const normal = await h.service.uploadAndDeploy(owner, {
+    title: 'Survey',
+    htmlContent: VALID_HTML.replace('</body>', '<form action="./results"><input name="choice"></form><script type="module">export const ready = true;</script></body>'),
+  });
+  assert.equal(normal.submission.moderationStatus, 'approved');
+  for (const text of ['const value =', 'void 0;'.repeat(50_000)]) {
+    const { submission } = await h.service.uploadAndDeploy(owner, {
+      ...bundle, files: [bundle.files[0]!, { path: 'orbit.js', text }],
+    });
+    assert.equal(submission.moderationStatus, 'pending');
+    assert.equal(submission.preflight?.ok, false);
+    assert.ok(submission.preflight?.warnings.length);
+    assert.equal(submission.preflight?.blockers, undefined);
+    const changed = await h.service.updateSubmissionSettings(owner, submission.id, { visibility: 'unlisted' });
+    assert.equal(changed.submission.moderationStatus, 'pending');
+    assert.equal(await h.service.getSnapshotAccess(submission.id), null);
+  }
+});
