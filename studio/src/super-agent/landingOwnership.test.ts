@@ -79,7 +79,7 @@ it('leaves an inconclusive guest bind retryable and blocks a definite incomplete
 });
 
 it('resumes partial uploads only on the original claim and ignores stale writes', async () => {
-  await seed('authenticated');
+  await seed('authenticated', workspace);
   const owner = { appUserId: 'first', workspaceId: workspace };
   const claim = await claimLandingHomeHandoff('draft', 'tab', owner);
   if (claim.status !== 'claimed') throw Error('Expected the original claim');

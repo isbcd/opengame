@@ -230,7 +230,8 @@ describe('useLandingHomeHandoff', () => {
       mode: 'media' as const,
       model: 'doubao-seedance-2-5-260628',
       media: {},
-      files: [file],
+      files: scenario === 'no source workspace' ? [] : [file],
+      attachmentsSkipped: scenario === 'no source workspace',
     };
 
     mocks.readHostedAccountSummary.mockResolvedValue({
@@ -354,7 +355,7 @@ describe('useLandingHomeHandoff', () => {
       return;
     }
     expect(mocks.claimLandingHomeHandoff).toHaveBeenCalledTimes(1);
-    expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
+    expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(scenario === 'no source workspace' ? 0 : 1);
     expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(1);
     const dispatched = mocks.holdSuperAgentHandoff.mock.calls[0]?.[0] as SuperAgentHandoffPayload;
     expect(dispatched.autoSend).toBe(scenario === 'explicit' || scenario.startsWith('queued'));
@@ -403,7 +404,7 @@ describe('useLandingHomeHandoff', () => {
       source: 'explicit',
       optionKey: 'videoModelId',
     });
-    expect(dispatched.attachments).toEqual([{ id: 'att-1', kind: 'file', title: 'card.png' }]);
+    expect(dispatched.attachments ?? []).toEqual(scenario === 'no source workspace' ? [] : [{ id: 'att-1', kind: 'file', title: 'card.png' }]);
     if (scenario === 'queued account' || scenario === 'queued workspace') expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
     else expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledWith('h-model-1');
     expect(applyPendingHandoff).toHaveBeenCalledTimes(1);

@@ -62,6 +62,14 @@ test('Studio accepts only bounded landing outcomes and counts each operation onc
   const metric = await metricsRegistry.getSingleMetric('studio_flow_terminal_total')!.get();
   assert.deepEqual(metric.values.map(v => v.value), [1, 1]);
   assert.deepEqual(Object.keys(metric.values[0].labels).sort(), ['flow_id', 'reason', 'result', 'variant']);
+  const partial = { operation_ref: crypto.randomUUID(), result: 'partial', reason_code: 'attachments_skipped' };
+  assert.equal(await post({ ...partial, result: 'restored' }), 400);
+  assert.equal(await post({ ...partial, auto_send: 'sent' }), 400);
+  assert.equal(await post({ ...partial, filename: 'private.txt' }), 400);
+  assert.equal(await post(partial), 204);
+  assert.equal(await post(partial), 204);
+  assert.equal(lines.length, 3);
+  assert.equal(JSON.parse(lines[2]).reason_code, 'attachments_skipped');
   for (let i = 0; i < 60; i++) await post();
   assert.equal(await post(), 429);
 });

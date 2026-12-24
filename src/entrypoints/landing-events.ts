@@ -17,8 +17,8 @@ const terminalCount = new Counter({
 const terminal = z.object({
   flow_id: z.literal(landingFlowId), operation_ref: z.string().regex(operationPattern).nullable(),
   variant: z.literal('new').nullable(), reason: z.string().max(8).nullable(), revision: z.string().max(40).nullable(),
-  result: z.enum(['restored', 'expired', 'conflict', 'failed']),
-  reason_code: z.enum(['ok', 'expired', 'kept_existing', 'not_found', 'owner_mismatch', 'read_failed', 'save_failed', 'unknown']),
+  result: z.enum(['restored', 'partial', 'expired', 'conflict', 'failed']),
+  reason_code: z.enum(['ok', 'attachments_skipped', 'expired', 'kept_existing', 'not_found', 'owner_mismatch', 'read_failed', 'save_failed', 'unknown']),
   auto_send: z.enum(['sent', 'failed', 'skipped', 'unknown']),
 }).strict().refine(row => outcomes[row.reason_code] === row.result && (row.result === 'restored' || row.auto_send === 'skipped') &&
   (row.operation_ref ? landingRollout({ flowId: row.flow_id, operationRef: row.operation_ref,

@@ -4,7 +4,7 @@ export const operationPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-
 const revisionPattern = /^\d{1,40}$/;
 const landingReasons = ['included', 'full', 'bucket'] as const;
 export const outcomes = {
-  ok: 'restored', expired: 'expired', kept_existing: 'conflict', not_found: 'failed',
+  ok: 'restored', attachments_skipped: 'partial', expired: 'expired', kept_existing: 'conflict', not_found: 'failed',
   owner_mismatch: 'failed', read_failed: 'failed', save_failed: 'failed', unknown: 'failed',
 } as const;
 export type ReasonCode = keyof typeof outcomes;

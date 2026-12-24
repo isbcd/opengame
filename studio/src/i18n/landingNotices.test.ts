@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { languages, translate } from './messages';
 
 const notices = [
+  'Text added. Please add the attachments again here.',
   'Your prompt could not be transferred. Resubmit it from the homepage.',
   'Your content was kept. The homepage prompt was not added. You can resubmit it from the homepage.',
   'Your prompt was not saved. Copy it before leaving this page.',
@@ -23,5 +24,8 @@ it.each(languages)('renders landing notices in $locale', ({ locale }) => {
     expect(message).not.toBe(key);
     expect(message).toBe(catalogs[`./super-agent-ui/${locale}.json`][key]);
   }
-  if (locale === 'zh-CN') expect(translate(locale, notices[0])).toBe('提示词没能带过来，请回首页重新提交。');
+  if (locale === 'zh-CN') {
+    expect(translate(locale, notices[0])).toBe('文字已填入。请在这里重新添加附件。');
+    expect(translate(locale, notices[1])).toBe('提示词没能带过来，请回首页重新提交。');
+  }
 });

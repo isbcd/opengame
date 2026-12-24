@@ -70,6 +70,7 @@ interface PendingModelDispatch {
   uploads: Awaited<ReturnType<typeof uploadHandoffFiles>>['uploads'];
   previousSlots: number[];
   keepFiles: boolean;
+  attachmentsSkipped?: boolean;
   temporary: boolean;
   createdAt?: number;
   epoch: number;
@@ -338,7 +339,11 @@ function useStudioLandingHomeHandoff({
       acceptModel();
       event.expectEditor();
       if (guestRead.current?.id === handoffId) guestRead.current.release();
-      if (!queued.keepFiles) { event.consumed(); retire(); }
+      if (queued.attachmentsSkipped) {
+        event.report('attachments_skipped');
+        if (!event.consumed()) latestRef.current.onNotice?.('Text added. Please add the attachments again here.');
+      } else if (!queued.keepFiles) event.consumed();
+      if (!queued.keepFiles) retire();
       return true;
     };
     if (owner && payload.autoSend) {
@@ -473,7 +478,7 @@ function useStudioLandingHomeHandoff({
           if (completed.current !== homeHandoffId) return;
           if (wasExpired) latestRef.current.onExpired?.();
           if (!fallbackLink) {
-            if (!wasExpired && explicitId) latestRef.current.onNotice?.('Your prompt was not found. Paste it here or resubmit it from the homepage.');
+            if (!wasExpired && explicitId && !event.alreadyConsumed) latestRef.current.onNotice?.('Your prompt was not found. Paste it here or resubmit it from the homepage.');
             return;
           }
           holdSuperAgentHandoff(fallbackLink);
@@ -643,7 +648,7 @@ function useStudioLandingHomeHandoff({
           }
           const payload = buildLandingHomeHandoffPayload(record, uploadedAttachments, { autoSend: canAutoSend });
           const queued = { handoffId: homeHandoffId, owner, payload, urlHref: url.href,
-            uploads, previousSlots: claimed.uploads?.flatMap((file, index) => file ? [index] : []) ?? [],
+            uploads, attachmentsSkipped: record.attachmentsSkipped, previousSlots: claimed.uploads?.flatMap((file, index) => file ? [index] : []) ?? [],
             createdAt: record.createdAt, temporary: !tabId, keepFiles: failedCount > 0, epoch: attemptAccountEpoch };
 
           unavailable = !await dispatch({

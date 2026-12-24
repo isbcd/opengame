@@ -108,6 +108,7 @@ export interface ConsumedLandingHomeHandoff {
   ownerKind: LandingHandoffOwnerKind;
   ownerAccountId: string | null;
   ownerWorkspaceId?: string;
+  attachmentsSkipped?: boolean;
   rolloutAutoSend: boolean;
   prompt: string;
   studio?: string;
@@ -333,6 +334,8 @@ export function isRolloutAutoSendEnabled(rollout: unknown): boolean {
 
 function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHomeHandoff | null {
   const prompt = typeof record.prompt === 'string' ? record.prompt : '';
+  const ownerWorkspaceId = typeof record.ownerWorkspaceId === 'string' && WORKSPACE_UUID.test(record.ownerWorkspaceId)
+    ? record.ownerWorkspaceId : undefined;
   const files = reviveFiles(record.files);
   if (!prompt.trim() && files.length === 0) return null;
   const mode = typeof record.mode === 'string' && VALID_MODES.has(record.mode as NonNullable<SuperAgentHandoffPayload['mode']>)
@@ -346,15 +349,16 @@ function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHome
     ownerAccountId: typeof record.ownerAccountId === 'string' && record.ownerAccountId.trim()
       ? record.ownerAccountId.trim()
       : null,
-    ownerWorkspaceId: typeof record.ownerWorkspaceId === 'string' && WORKSPACE_UUID.test(record.ownerWorkspaceId)
-      ? record.ownerWorkspaceId : undefined,
+    ownerWorkspaceId,
+    // Never expose homepage files to the uploader without the source workspace.
+    attachmentsSkipped: !ownerWorkspaceId && files.length > 0,
     rolloutAutoSend: isRolloutAutoSendEnabled(record.rollout),
     prompt,
     ...(typeof record.studio === 'string' && record.studio.trim() ? { studio: record.studio.trim() } : {}),
     ...(mode ? { mode } : {}),
     ...(canonicalModel ? { model: canonicalModel } : {}),
     media: normalizeMedia(record.media),
-    files,
+    files: ownerWorkspaceId ? files : [],
   };
 }
 
@@ -488,7 +492,7 @@ export async function claimLandingHomeHandoff(
             }
             put({ ...raw, processingOwner: owner });
           }
-          const uploads = owner && raw.processingOwner && Array.isArray(raw.processingUploads) ? raw.processingUploads : undefined;
+          const uploads = parsed.ownerWorkspaceId && owner && raw.processingOwner && Array.isArray(raw.processingUploads) ? raw.processingUploads : undefined;
           outcome = { status: 'claimed', record: parsed, canAutoSend: false, uploads };
           return;
         }

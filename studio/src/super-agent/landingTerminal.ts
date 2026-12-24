@@ -72,6 +72,7 @@ export function landingTerminal(id: string) {
     return finish;
   }
   return { observe, report, sending, consumed: () => consumedInTab(id, true),
+    get alreadyConsumed() { return consumedInTab(id); },
     get settled() { return settled; },
     expectEditor() { waiting = true; },
     edited(saved: boolean) { if (waiting) report(saved ? 'ok' : 'save_failed'); },
