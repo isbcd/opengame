@@ -3743,6 +3743,10 @@ export function ConversationStream({
               activeViewerArtifactId={activeViewerArtifactId}
               onOpenArtifactId={onOpenArtifactId}
               onFocusTvCanvasNodes={onFocusTvCanvasNodes}
+              onAdjustTvQuote={request => {
+                applyDraftExample(request);
+                focusModeComposer();
+              }}
               onContinueTvWorkflow={(prompt, hiddenInstructions) => void onSend(prompt, {
                 ...(hiddenInstructions ? { hiddenInstructions, overrideAttachments: [] } : {}),
                 interactionTrack: 'direct',

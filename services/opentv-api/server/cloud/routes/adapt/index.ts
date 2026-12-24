@@ -10,7 +10,7 @@ import { resolveSessionSecret, type CloudEnv } from '../../auth/session.ts';
 import { file } from '../assets/media.ts';
 import { body, digest, name, router, transaction } from '../projects/common.ts';
 import { failed, reserve, type Enqueue, type Services, type Ticket } from './jobs.ts';
-import { type Draft, addRun, binding, draftSchema, initial, isUnfinishedImport, mediaUrl, reference, samples, save, scriptOptions, session, sessions, source, validDraft } from './store.ts';
+import { type Draft, addRun, binding, draftSchema, initial, isUnfinishedImport, mediaUrl, reference, retrySource, samples, save, scriptOptions, session, sessions, source, validDraft } from './store.ts';
 import { startQueue } from './worker.ts';
 import { pendingPilotWrite } from './pilot.ts';
 import type { production } from './production.ts';
@@ -36,7 +36,10 @@ function productionQueue(db: Pool, { env }: Pick<NodeJS.Process, 'env'>, publish
 }
 
 export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof production>,
-  directorAvailable = false, platformImport = false, publish?: Services['publishFailure']) {
+  directorAvailable = false, sourceMode: 'uploads' | 'direct' | 'platform' = 'uploads', publish?: Services['publishFailure']) {
+  const platformImport = sourceMode === 'platform';
+  const needsUpload = (input: z.infer<typeof reference>) => sourceMode === 'uploads' &&
+    (input.videoUrl || input.sampleId || (input.storyText && /^https?:\/\/\S+$/i.test(input.storyText)));
   const submitJob = enqueue ?? productionQueue(db, process, publish);
   const app = router();
   const studio = router();
@@ -96,7 +99,7 @@ export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof p
 
   app.get('/capabilities', c => {
     c.header('Cache-Control', 'private, no-store');
-    return c.json({ ytDlp: platformImport, platformImport, directMp4Url: true, s3DirectUpload: true, asyncJobs: true });
+    return c.json({ ytDlp: platformImport, platformImport, directMp4Url: sourceMode !== 'uploads', s3DirectUpload: true, asyncJobs: true });
   });
   app.get('/samples', c => c.json({ samples }));
   app.get('/sample-media/:id/:kind', c => {
@@ -129,6 +132,7 @@ export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof p
   }));
   studio.post('/lookup', async c => {
     const input = await body(c, z.union([reference, z.strictObject({ sourceKey: name })]));
+    if (!('sourceKey' in input) && needsUpload(input)) return c.json({ code: 'ADAPT_UPLOAD_REQUIRED' }, 422);
     const scope = platformScope(c);
     const key = 'sourceKey' in input ? input.sourceKey : (await source(input, scope))?.key;
     if (key?.startsWith('platform:') && (!scope || !key.startsWith(scope))) return c.json({ match: null }, 404);
@@ -138,6 +142,7 @@ export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof p
   });
   studio.post('/analyze', async c => {
     const input = await body(c, reference);
+    if (needsUpload(input)) return c.json({ code: 'ADAPT_UPLOAD_REQUIRED' }, 422);
     const ref = await source(input, platformScope(c));
     if (!ref) return input.sampleId ? c.notFound() : c.json({ code: 'EXTERNAL_SITE_UNSUPPORTED' }, 422);
     const actor = c.get('actor');
@@ -175,14 +180,15 @@ export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof p
       }
       if (ref.sha && !(await tx.query('SELECT 1 FROM tv_workspace_blobs WHERE workspace_id=$1 AND sha256=$2 FOR KEY SHARE',
         [workspace, ref.sha])).rowCount) return;
+      const sha = ref.sha ?? (!input.force && ref.videoUrl ? await retrySource(tx, actor, ref.key) : undefined);
       const analysisId = randomUUID();
       const doc = initial(analysisId, ref, { ownerMemberId: actor.memberId, visibility: 'private' });
       await tx.query(`INSERT INTO tv_adapt_sources(workspace_id,source_id,blob_sha256,source_kind,source_key,source_text)
-        VALUES ($1,$2,$3,$4,$5,$6)`, [workspace, analysisId, ref.sha, ref.kind, ref.key, JSON.stringify(doc)]);
+        VALUES ($1,$2,$3,$4,$5,$6)`, [workspace, analysisId, sha, ref.kind, ref.key, JSON.stringify(doc)]);
       const ticket = await reserve(tx, actor, authorization(c), { kind: 'adapt_analyze', analysisId,
         input: { locale: input.locale, startSec: input.startSec, endSec: input.endSec,
           targetDurationSec: input.targetDurationSec, aspectRatio: input.aspectRatio },
-        ref: { sha: ref.sha, videoUrl: ref.videoUrl } });
+        ref: { sha, videoUrl: sha ? undefined : ref.videoUrl } });
       doc.analysisJobId = ticket.jobId;
       ticket.runId = await addRun(tx, workspace, doc, undefined, input.targetDurationSec);
       return { ticket };

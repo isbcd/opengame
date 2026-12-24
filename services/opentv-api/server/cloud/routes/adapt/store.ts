@@ -34,6 +34,19 @@ function linkLabel(raw: string) {
   return (id ? hostname + ' · ' + id : hostname).slice(0, 256);
 }
 
+// Only collapse known sharing variants of a public BV page. Never reserialize
+// a signed URL or conflate parts, unrecognized parameters or short links.
+function importUrl(url: URL) {
+  url.hash = '';
+  if (url.hostname !== 'www.bilibili.com' || !/^\/video\/BV[a-zA-Z0-9]{10}\/?$/.test(url.pathname)) return url.href;
+  const parts = url.searchParams.getAll('p');
+  if (parts.length > 1 || (parts.length && !/^[1-9]\d*$/.test(parts[0]))) return url.href;
+  for (const key of url.searchParams.keys()) {
+    if (!['p', 'spm_id_from', 'vd_source', 'share_source', 'share_medium'].includes(key)) return url.href;
+  }
+  return url.origin + url.pathname.replace(/\/$/, '') + (parts.length ? '?p=' + parts[0] : '');
+}
+
 export async function source(input: z.infer<typeof reference>, platformScope?: string) {
   const sha = input.blobSha256 ?? input.fileHash;
   const sample = samples.find(s => s.id === input.sampleId);
@@ -49,8 +62,7 @@ export async function source(input: z.infer<typeof reference>, platformScope?: s
     }
     try {
       const { url: safe } = await resolvePublicUrl(url);
-      safe.hash = '';
-      url = safe.href;
+      url = importUrl(safe);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'UNSAFE_URL') return;
       throw error;
@@ -244,6 +256,27 @@ export async function session(
 // without presenting its placeholder document as an older, reusable adaptation.
 export function isUnfinishedImport(status: string) {
   return ['failed', 'cancelled', 'cancelling', 'queued', 'running'].includes(status);
+}
+
+// The media worker commits the original before the model runs. On a failed
+// analysis, reuse only those bytes, never the incomplete analysis or its job.
+export async function retrySource(tx: PoolClient, actor: WorkspaceActor, key: string) {
+  if (!key.startsWith('platform:')) return;
+  const { rows } = await tx.query<Row>(`SELECT ${fields}
+    AND s.source_key=$2 AND s.source_kind='direct_url' AND s.blob_sha256 IS NOT NULL
+    AND r.status='failed' AND r.project_id IS NULL
+    ORDER BY r.created_at DESC LIMIT 1 FOR KEY SHARE OF s`, [actor.workspaceId, key]);
+  const row = rows[0];
+  if (!row?.blob_sha256) return;
+  const doc = read(row);
+  if (doc.ownerMemberId !== actor.memberId || adaptAccessFor(row, doc, actor) !== 'writable'
+      || doc.media.source !== row.blob_sha256 || !doc.analysisJobId) return;
+  const blob = await tx.query(`SELECT 1 FROM tv_workspace_blobs b
+    JOIN tv_jobs j ON j.workspace_id=b.workspace_id
+    WHERE b.workspace_id=$1 AND b.sha256=$2 AND j.job_id=$3
+    AND j.node_id='adapt_analyze' AND j.status='failed' AND j.amr_workspace_member_id=$4 FOR KEY SHARE OF b`,
+    [actor.workspaceId, row.blob_sha256, doc.analysisJobId, actor.memberId]);
+  return blob.rowCount ? row.blob_sha256 : undefined;
 }
 
 export async function sessions(db: Pool | PoolClient, ws: string, key?: string, actor?: AdaptActorScope) {
