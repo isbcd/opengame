@@ -711,6 +711,7 @@ export const gamePublishActions = {
     const session = sessions.get(artifactId);
     if (!session) return;
     const { gameId, gameTitle, orientation, chatId } = session;
+    const submission = captureChatSubmission();
     const run = platformRuns.get(artifactId);
     let revision: string | undefined;
     try {
@@ -724,6 +725,7 @@ export const gamePublishActions = {
     }
     if (platformRuns.get(artifactId) !== run) return;
     queueSuperAgentHandoff({
+      submission,
       prompt: say('Publish “{title}” to TapTap', { title: gameTitle }),
       hiddenInstructions: taptapPublishInstructions(gameId, location.origin, revision, orientation),
       attachments: [{ kind: 'game-project', id: gameId, title: gameTitle, publishTarget: 'taptap',
@@ -1081,6 +1083,7 @@ export const gamePublishActions = {
     if (!session) return;
     const slug = gameSlug(session.gameTitle, session.gameId);
     const origin = typeof location === 'undefined' ? '' : location.origin;
+    const submission = captureChatSubmission();
     const run = platformRuns.get(artifactId);
     let revision = remixEditRevision(session.gameId, session.revision);
     if (getCachedCloudDisklessMode() && hasUnsavedRemixChanges(session.gameId)) {
@@ -1103,6 +1106,7 @@ export const gamePublishActions = {
       : say('Publish “{title}” to CrazyGames', { title: session.gameTitle });
     update(artifactId, { status: { tone: 'running', key: 'The Agent is guiding you in the conversation' } });
     queueSuperAgentHandoff({
+      submission,
       prompt,
       hiddenInstructions: getCachedCloudDisklessMode() ? undefined : [
         `The user requested CrazyGames publishing assistance for “${session.gameTitle}” (game ID ${session.gameId}, orientation: ${orientation}).`,

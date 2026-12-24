@@ -8,6 +8,7 @@ import { act } from 'react';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { SUPER_AGENT_API, type SuperAgentChat } from '../../../../shared/super-agent';
 import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
+import { PRIVATE_SCOPE_STORAGE_KEY } from '../../motion/privateAccountStorage';
 import { setPrivateSwrIdentity } from '../../motion/swrCache';
 import { bindChatAccount } from '../../motion/chatOwner';
 import { queueSuperAgentHandoff } from '../../motion/superAgentHandoff';
@@ -175,6 +176,56 @@ export function registerChatSubmissionTests(
     await vi.waitFor(() => expect(writes).toEqual([['first', next], ['second', next]]));
     expect(targets[0]).toHaveLength(1);
     expect(targets[1]).toEqual(targets[0]);
+  });
+
+  it.each(['before', 'after'])('restores a workspace retry with account hydration %s mount', async timing => {
+    const harness = setup();
+    const container = getContainer();
+    const prompt = 'Keep this workspace draft';
+    const current = { user: 'first', workspace: 'next', label: 'First' };
+    const writes: string[][] = [];
+    const fallback = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (init?.method === 'POST' && String(input).startsWith(SUPER_AGENT_API + '/chats')) {
+        const headers = new Headers(init.headers);
+        const body = JSON.parse(String(init.body));
+        writes.push([headers.get('x-studio-draft-workspace-id')!, (body.turn ?? body).text]);
+        if (writes.length > 1) return Response.json({ conversation: harness.handoffChat, turnStarted: true });
+      }
+      return fallback(input, init);
+    };
+    onTestFinished(() => { bindChatAccount(null); setPrivateSwrIdentity(null); setCachedCloudDisklessMode(null); });
+    setCachedCloudDisklessMode(true);
+    setPrivateSwrIdentity({ userId: 'first', workspaceId: 'shared' });
+    await harness.render(null);
+    await act(async () => queueSuperAgentHandoff({ prompt, autoSend: false, newChat: false }));
+    await vi.waitFor(() => expect(getComposerEditor(container).textContent).toBe(prompt));
+    localStorage.setItem(PRIVATE_SCOPE_STORAGE_KEY, 'first:next');
+    const send = () => act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+    await send();
+    await vi.waitFor(() => expect(harness.createStarted()).toBe(true));
+    await act(async () => harness.settleCreate(Response.json({ code: 'DRAFT_WORKSPACE_MISMATCH', current }, { status: 409 })));
+    expect(readStorage('session', workspaceRetryKey)).toContain(prompt);
+    await harness.unmount();
+    bindChatAccount(null);
+    const identity = { userId: 'first', workspaceId: 'next' };
+    setPrivateSwrIdentity(identity);
+    const hydrate = () => {
+      expect(setPrivateSwrIdentity(identity)).toBe(false);
+      bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'next' } } as Parameters<typeof bindChatAccount>[0]);
+    };
+    if (timing === 'before') hydrate();
+    await harness.render(null);
+    if (timing === 'after') {
+      expect(getComposerEditor(container).textContent).toBe('');
+      await act(async () => hydrate());
+      await harness.render(null);
+    }
+    await vi.waitFor(() => expect(getComposerEditor(container).textContent).toBe(prompt));
+    expect(readStorage('session', workspaceRetryKey)).toBeNull();
+    expect(writes).toEqual([['shared', prompt]]);
+    await send();
+    await vi.waitFor(() => expect(writes).toEqual([['shared', prompt], ['next', prompt]]));
   });
 
   it.each(['account', 'workspace'])('keeps the brief when the %s changes during chat creation', async change => {

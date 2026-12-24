@@ -2,6 +2,8 @@
 import { inflateRawSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { zipStore } from './gamePackage';
+import { chatHeaders } from '../../../../shared/chat-submission';
+import * as saves from '../../motion/game/remixSaveQueue';
 import { bindChatAccount } from '../../motion/chatOwner';
 import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { validProperties } from '../../../../tracking/core.ts';
@@ -800,6 +802,40 @@ describe('gamePublishStore', () => {
       setCachedCloudDisklessMode(null);
     }
   });
+
+  it.each(['startHostedTaptapAgent', 'startCrazyGamesAgent'] as const)(
+    'keeps the %s click owner across a pending remix save', async action => {
+      const queue = await vi.importActual<typeof import('../../motion/superAgentHandoff')>('../../motion/superAgentHandoff');
+      const save = Promise.withResolvers<string>();
+      const dirty = vi.spyOn(saves, 'hasUnsavedRemixChanges').mockReturnValue(true);
+      const resolve = vi.spyOn(saves, 'resolveRemixOutputRevision').mockReturnValue(save.promise);
+      const bind = (userId: string, id: string) => bindChatAccount({
+        state: 'signed-in', userId, activeWorkspace: { id },
+      } as Parameters<typeof bindChatAccount>[0]);
+      setCachedCloudDisklessMode(true);
+      try {
+        gamePublishActions.open(input);
+        handoff.mockImplementationOnce(queue.queueSuperAgentHandoff);
+        bind('first', 'original');
+        const pending = gamePublishActions[action](input.artifactId);
+        expect(resolve).toHaveBeenCalledOnce();
+        expect(handoff).not.toHaveBeenCalled();
+        bind('second', 'next');
+        save.resolve('17');
+        await pending;
+        const payload = queue.consumeSuperAgentHandoff();
+        expect(payload?.autoSend).toBe(true);
+        expect(await chatHeaders(payload?.submission)).toMatchObject({
+          'x-studio-draft-user-id': 'first', 'x-studio-draft-workspace-id': 'original',
+        });
+      } finally {
+        dirty.mockRestore();
+        resolve.mockRestore();
+        bindChatAccount(null);
+        setCachedCloudDisklessMode(null);
+      }
+    },
+  );
 
   it('carries the selected build to hosted SDK and guide turns and rebuilds the exact repaired revision', async () => {
     setCachedCloudDisklessMode(true);

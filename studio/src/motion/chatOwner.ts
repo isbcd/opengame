@@ -21,9 +21,19 @@ const owners = createChatOwners(async observed => {
   }
 });
 
+const accountBoundListeners = new Set<() => void>();
+
+export function subscribeChatAccountBound(listener: () => void) {
+  accountBoundListeners.add(listener);
+  return () => { accountBoundListeners.delete(listener); };
+}
+
 export function bindChatAccount(account: CloudAccountSummary | null) {
   if (account?.state === 'signed-in') {
-    if (account.userId && account.activeWorkspace?.id) owners.update(account.userId, account.activeWorkspace.id);
+    if (!account.userId || !account.activeWorkspace?.id) return;
+    owners.update(account.userId, account.activeWorkspace.id);
+    // A cold reload can verify the persisted workspace without an account-change event.
+    for (const listener of accountBoundListeners) listener();
   } else if (!account || account.state === 'signed-out') owners.update();
 }
 
