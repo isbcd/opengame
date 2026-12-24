@@ -23,7 +23,7 @@ const origin = 'http://127.0.0.1:4173';
 const html = Buffer.from('<!doctype html><html><head><title>Orbit</title></head><body><h1>Orbit</h1></body></html>');
 const target = 'html_community';
 
-async function setup(t: TestContext, paid = false, enabled = true, product = 'openmotion', billingPlan?: string) {
+async function setup(t: TestContext, paid = false, enabled = true, product = 'openmotion', billingPlan?: string, configured = false) {
   const config = parseConfig({ APP_PRODUCT: product, HTML_COMMUNITY_ENABLED: String(enabled), APP_PUBLIC_ORIGIN: origin, AUTH_MODE: 'oidc', OIDC_ISSUER: origin, OIDC_CLIENT_ID: 'test', SESSION_SECRET: randomUUID(),
     DATABASE_URL: 'postgres://localhost/test', REDIS_URL: 'redis://localhost', PAT_AUTH_ENABLED: 'true', MODEL_GATEWAY_MODE: 'mock' });
   const authStore = new InMemoryAuthStore();
@@ -42,8 +42,13 @@ async function setup(t: TestContext, paid = false, enabled = true, product = 'op
     shareUrl: origin + '/' + slug, previewUrl: origin + '/' + slug, snapshotRevision: randomUUID(),
     contentFingerprint: randomUUID(), entryPath, fileCount: 1, totalBytes: html.length,
   }));
-  const service = new HtmlCommunityService({ store, policy: createHtmlCommunityPolicy({ freeDailyDeployLimit: 1 }),
-    publisher: { publishBundle: publish } as never, catalog: { loadCuratedItems: async () => [] } });
+  const adminToken = randomUUID();
+  const reserve = t.mock.fn(async () => false);
+  const request = t.mock.fn(async () => new Response(null, { status: 400 }));
+  const service = new HtmlCommunityService({ store, adminToken,
+    seoLlmConfig: { enabled: true, baseUrl: 'https://example.invalid/internal/v1', model: 'sample',
+      apiKey: configured ? randomUUID() : undefined, reserve, fetchImpl: request }, policy: createHtmlCommunityPolicy({ freeDailyDeployLimit: 1 }),
+    publisher: { publishBundle: publish, readSnapshotFile: async () => html } as never, catalog: { loadCuratedItems: async () => [] } });
   const approvals = new PublishApprovals(new LocalPublishApprovalStore());
   const limiter = new WindowedRateLimiter();
   const authDeps = { config, store: authStore };
@@ -73,7 +78,7 @@ async function setup(t: TestContext, paid = false, enabled = true, product = 'op
     assert.equal(response.status, 201);
     return { uploadId: ticket.uploadId, title: 'Orbit' };
   };
-  return { app, auth, invoke, approve, store, publish, studio, cookie, pat, service, approvals, stage, objects };
+  return { adminToken, request, reserve, app, auth, invoke, approve, store, publish, studio, cookie, pat, service, approvals, stage, objects };
 }
 
 for (const [product, restricted] of [['openmotion', false], ['opengame', true]] as const) for (const enabled of [true, false]) {
@@ -252,3 +257,36 @@ test('Pilot advertises browser-approved HTML actions only with the upload servic
   assert.throws(() => validateInput(publishing(true, false).inputSchema, publish));
   assert.doesNotMatch(JSON.stringify(publishing(false, true)), /html_community|html-community/);
 });
+
+for (const configured of [false, true]) {
+  test('public MCP submissions respect moderation and ' + (configured ? 'the author budget' : 'missing configuration'), async t => {
+    const h = await setup(t, false, true, 'openmotion', undefined, configured);
+    const params = { ...await h.stage(), visibility: 'public' };
+    const pending = await h.invoke('publish', params);
+    await h.approve(pending.approvalId);
+    const { submission } = await h.invoke('publish', params, pending.approvalId);
+    const itemId = submission.id;
+    assert.equal(submission.moderationStatus, 'pending');
+    assert.equal((await h.store.getSubmission(itemId))?.seoEnrichment, undefined);
+    assert.equal(h.reserve.mock.callCount(), 0);
+    await h.service.moderateSubmission({ actorId: 'editor', itemId, decision: 'approved', providedToken: h.adminToken });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const draft = (await h.store.getSubmission(itemId))?.seoEnrichment;
+    assert.equal(h.request.mock.callCount(), 0);
+    if (configured) {
+      assert.equal(h.reserve.mock.callCount(), 1);
+      assert.deepEqual(h.reserve.mock.calls[0].arguments.slice(0, 2), [h.auth.userId, itemId]);
+      assert.equal(draft, undefined);
+    } else {
+      assert.equal(h.reserve.mock.callCount(), 0);
+      assert.equal(draft?.source, 'heuristic');
+      assert.equal(draft.review?.status, 'pending');
+    }
+    const targetItem = { submissionId: itemId };
+    const withdrawal = await h.invoke('withdraw', targetItem);
+    await h.approve(withdrawal.approvalId);
+    assert.equal((await h.invoke('withdraw', targetItem, withdrawal.approvalId)).submission.visibility, 'unlisted');
+    assert.equal((await h.service.listPublicSeoItems()).some(item => item.id === itemId), false);
+    assert.equal((await h.service.findSeoItem(itemId))?.seoDisplay, undefined);
+  });
+}
