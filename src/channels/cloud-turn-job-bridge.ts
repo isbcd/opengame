@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
+import { isClientRequestId, uuidForRequest } from '../../gateway/request-uuid.ts';
 import type { ManagedSessionDetail, ManagedSessionSummary } from '../../shared/personal-agent.ts';
 import type { PersonalAgentSessionsPort } from '../personal-agent/types.ts';
 import {
@@ -299,7 +300,8 @@ export function createWorkerTurnJobBridge(
       if (activeCtx) {
         activeCtx.durableCallbackHandled = true;
       }
-      const chatId = input.chatId ?? job.id;
+      const chatId = input.chatId
+        ?? (isClientRequestId(input.requestId) ? uuidForRequest('og-chat', input.requestId) : job.id);
       watchAsyncTurnJob(turnJobs, job.id, chatId, onSettled, asyncTimeoutMs, asyncPollIntervalMs);
       return { chatId, state: 'running' };
     },

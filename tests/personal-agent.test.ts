@@ -1159,3 +1159,133 @@ test('personal-agent handleTurn rolls back user message when fatal brain error r
   const page = await store.listMessagesPage(OWNER, { limit: 20 });
   assert.equal(page.messages.length, 0, 'fatal 401 must not leave an orphan user message persisted');
 });
+
+test('personal-agent /deploy stop stops publication or requests approval and never falls back to publish (OPEND-8920)', async () => {
+  const store = createMemoryPersonalAgentStore();
+  const fake = createFakeSessions();
+  let publishCalls = 0;
+  let stopCalls = 0;
+  let statusCalls = 0;
+  const lastStopInputs: Array<{ targetKind: string; projectId: string; requireApproval: boolean }> = [];
+
+  await store.updateProfile(OWNER, { activeWorkerChatId: 'chat-game-1' });
+
+  const runtime = createPersonalAgentRuntime({
+    store,
+    sessions: fake.port,
+    publicOrigin: 'https://app.example.test',
+    deploy: {
+      async publishProject(_owner, input) {
+        publishCalls += 1;
+        return { status: 'published', targetKind: input.targetKind, projectId: input.projectId, url: 'https://live.example.test/game' };
+      },
+      async getPublicationStatus(_owner, input) {
+        statusCalls += 1;
+        return { status: 'published', targetKind: input.targetKind, projectId: input.projectId, url: 'https://live.example.test/game' };
+      },
+      async stopPublication(_owner, input) {
+        stopCalls += 1;
+        lastStopInputs.push({ targetKind: input.targetKind, projectId: input.projectId, requireApproval: Boolean(input.requireApproval) });
+        return input.requireApproval
+          ? { status: 'approval_required', targetKind: input.targetKind, projectId: input.projectId, approvalUrl: 'https://app.example.test/approve-stop' }
+          : { status: 'stopped', targetKind: input.targetKind, projectId: input.projectId, message: 'Publication stopped.' };
+      },
+    },
+  });
+
+  // 1. Bare `/deploy stop` with requireDeployApproval=true requests stop confirmation and never publishes
+  const stopWithApproval = await runtime.channelPort.handleChannelTurn(OWNER, {
+    channelId: 'ch-feishu',
+    channelName: 'Feishu Bot',
+    platform: 'feishu',
+    senderId: 'ou_owner',
+    text: '/deploy stop',
+    command: 'deploy',
+    commandArgs: 'stop',
+    allowWebDeploy: true,
+    requireDeployApproval: true,
+  });
+  assert.equal(publishCalls, 0, '/deploy stop must never invoke publishProject');
+  assert.equal(stopCalls, 1);
+  assert.deepEqual(lastStopInputs[0], { targetKind: 'game', projectId: 'proj-game-1', requireApproval: true });
+  assert.match(stopWithApproval.title ?? '', /stop/i);
+  assert.equal(stopWithApproval.links[0]?.url, 'https://app.example.test/approve-stop');
+
+  // 2. Explicit `/deploy stop game space` targets explicit projectId even if a session title contains "space"
+  const stopDirect = await runtime.channelPort.handleChannelTurn(OWNER, {
+    channelId: 'ch-feishu',
+    channelName: 'Feishu Bot',
+    platform: 'feishu',
+    senderId: 'ou_owner',
+    text: '/deploy stop game space',
+    command: 'deploy',
+    commandArgs: 'stop game space',
+    allowWebDeploy: true,
+    requireDeployApproval: false,
+  });
+  assert.equal(publishCalls, 0);
+  assert.equal(stopCalls, 2);
+  assert.deepEqual(lastStopInputs[1], { targetKind: 'game', projectId: 'space', requireApproval: false });
+  assert.match(stopDirect.title ?? '', /stopped/i);
+
+  // 3. `/deploy stop unknown-target` reports not found instead of falling back to publish or active session
+  const stopUnknown = await runtime.channelPort.handleChannelTurn(OWNER, {
+    channelId: 'ch-feishu',
+    channelName: 'Feishu Bot',
+    platform: 'feishu',
+    senderId: 'ou_owner',
+    text: '/deploy stop nonexistent',
+    command: 'deploy',
+    commandArgs: 'stop nonexistent',
+    allowWebDeploy: true,
+    requireDeployApproval: false,
+  });
+  assert.equal(publishCalls, 0);
+  assert.equal(stopCalls, 2);
+  assert.match(stopUnknown.text, /Could not find/i);
+
+  // 4. `/deploy status` queries publication status without publishing
+  const statusRes = await runtime.channelPort.handleChannelTurn(OWNER, {
+    channelId: 'ch-feishu',
+    channelName: 'Feishu Bot',
+    platform: 'feishu',
+    senderId: 'ou_owner',
+    text: '/deploy status',
+    command: 'deploy',
+    commandArgs: 'status',
+    allowWebDeploy: true,
+    requireDeployApproval: false,
+  });
+  assert.equal(publishCalls, 0);
+  assert.equal(statusCalls, 1);
+  assert.match(statusRes.title ?? '', /status/i);
+
+  // 5. `/deploy stop` when stopPublication throws NOT_FOUND normalizes cleanly to not_published instead of throwing
+  const notFoundStore = createMemoryPersonalAgentStore();
+  await notFoundStore.updateProfile(OWNER, { activeWorkerChatId: 'chat-game-1' });
+  const notFoundRuntime = createPersonalAgentRuntime({
+    store: notFoundStore,
+    sessions: fake.port,
+    deploy: {
+      publishProject: async () => { throw new Error('must not publish'); },
+      stopPublication: async () => {
+        const err = Object.assign(new Error('Publication not found'), { code: 'NOT_FOUND', status: 404 });
+        throw err;
+      },
+      getPublicationStatus: async () => ({ status: 'not_published', targetKind: 'game', projectId: 'game-proj-42' }),
+    },
+    publicOrigin: 'https://studio.example.test',
+  });
+  const notPubRes = await notFoundRuntime.channelPort.handleChannelTurn(OWNER, {
+    channelId: 'ch-feishu',
+    channelName: 'Feishu Bot',
+    platform: 'feishu',
+    senderId: 'ou_owner',
+    text: '/deploy stop',
+    command: 'deploy',
+    commandArgs: 'stop',
+    allowWebDeploy: true,
+    requireDeployApproval: false,
+  });
+  assert.match(notPubRes.text, /not currently published/i);
+});
