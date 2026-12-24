@@ -3397,7 +3397,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
   flex: 0 0 1px;
   cursor: col-resize;
   touch-action: none;
-  background: var(--motion-border-subtle);
+  background: var(--sa-divider);
   transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
 
