@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../i18n/I18n';
+import { setHostedSubscriptionAccount } from '../accountOffer';
 import { SignupGrantRescueHint } from './SignupGrantRescueHint';
 
 const mocks = vi.hoisted(() => ({
@@ -42,6 +43,7 @@ describe('SignupGrantRescueHint', () => {
   beforeEach(() => {
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.clearAllMocks();
+    setHostedSubscriptionAccount(null);
     mocks.account = {
       state: 'signed-in',
       plan: 'free',
@@ -61,6 +63,7 @@ describe('SignupGrantRescueHint', () => {
   });
 
   afterEach(async () => {
+    setHostedSubscriptionAccount(null);
     await act(async () => { root.unmount(); });
     host.remove();
   });
@@ -154,5 +157,68 @@ describe('SignupGrantRescueHint', () => {
       );
     });
     expect(host.querySelector('[data-testid="balance-gate-grant-rescue"]')).toBeNull();
+  });
+
+  it('suppresses the personal grant rescue hint for Team non-owner members while preserving it for Team owner and personal Free accounts', async () => {
+    const activeGrant = {
+      enabled: true,
+      status: 'active',
+      balanceUsd: '0.1',
+      expiresAt: null,
+      defaultImageModelId: 'seedream-5.5',
+      models: [{ publicModelId: 'seedream-5.5', modelId: 'seedream-5.5', requestKind: 'image_generations' }],
+    };
+
+    for (const role of ['editor', 'admin', 'viewer'] as const) {
+      mocks.account = {
+        state: 'signed-in',
+        plan: 'free',
+        billingUnavailable: false,
+        activeWorkspace: { id: 'ws-team', slug: 'acme', name: 'Acme Team', role, workspaceType: 'team' },
+        signupGrantUsage: activeGrant,
+      };
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <SignupGrantRescueHint key={role} studioId="super_agent" />
+          </I18nProvider>,
+        );
+      });
+      expect(host.querySelector('[data-testid="balance-gate-grant-rescue"]')).toBeNull();
+    }
+    expect(mocks.trackV2ElementViewedWithEntryId).not.toHaveBeenCalled();
+    expect(mocks.reportEntitlementGateView).not.toHaveBeenCalled();
+
+    mocks.account = {
+      state: 'signed-in',
+      plan: 'free',
+      billingUnavailable: false,
+      activeWorkspace: { id: 'ws-team', slug: 'acme', name: 'Acme Team', role: 'owner', workspaceType: 'team' },
+      signupGrantUsage: activeGrant,
+    };
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <SignupGrantRescueHint key="owner" studioId="super_agent" />
+        </I18nProvider>,
+      );
+    });
+    expect(host.querySelector('[data-testid="balance-gate-grant-rescue"]')).not.toBeNull();
+
+    mocks.account = {
+      state: 'signed-in',
+      plan: 'free',
+      billingUnavailable: false,
+      activeWorkspace: { id: 'ws-personal', slug: 'me', name: 'Personal', role: 'owner', workspaceType: 'personal' },
+      signupGrantUsage: activeGrant,
+    };
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <SignupGrantRescueHint key="personal" studioId="super_agent" />
+        </I18nProvider>,
+      );
+    });
+    expect(host.querySelector('[data-testid="balance-gate-grant-rescue"]')).not.toBeNull();
   });
 });

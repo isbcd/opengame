@@ -13,6 +13,7 @@ import { safeLocalStorage } from '../utils/safeStorage';
 import { useAccountSummary, type CloudAccountSummary } from './AccountSettings';
 import { startSignupGrantLogin } from './accountLogin';
 import { templateTrackingIds } from './entitlementAttribution';
+import { resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import { reportEntitlementGateClick, reportEntitlementGateView } from './pageTracking';
 import { newTrackingId } from './reporting';
 import { signupImageFamilies } from './signupImageFamilies';
@@ -88,6 +89,7 @@ function isActiveSignupGrantEligible(account?: CloudAccountSummary | null): Sign
   if (
     account?.state === 'signed-in'
     && !account.billingUnavailable
+    && !resolveWorkspaceBillingNotice(account).isTeamNonOwner
     && planMediaEntitlement(account.plan) === 'not-included'
   ) {
     const grant = activeSignupGrant(account.signupGrantUsage);

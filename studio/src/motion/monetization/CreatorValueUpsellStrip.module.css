@@ -5,9 +5,12 @@
   justify-content: space-between;
   gap: var(--motion-space-8);
   padding: var(--motion-space-8) var(--motion-space-12);
-  border: 1px solid var(--motion-border-subtle);
+  border: 1px solid light-dark(var(--motion-border), var(--motion-border-subtle));
   border-radius: var(--motion-radius-lg);
-  background: var(--motion-inset);
+  background: light-dark(
+    color-mix(in srgb, var(--motion-inset) 45%, var(--motion-bg)),
+    var(--motion-inset)
+  );
   color: var(--motion-text);
 }
 
@@ -18,12 +21,14 @@
   min-width: 0;
   flex: 1 1 240px;
   font-size: var(--motion-text-sm);
-  color: var(--motion-text);
+  font-weight: var(--motion-weight-medium);
+  line-height: 1.4;
+  color: var(--motion-strong);
 }
 
 .icon {
   flex: none;
-  color: var(--motion-accent);
+  color: light-dark(var(--motion-success), var(--motion-creation-home-accent));
 }
 
 .creatorActions {
@@ -31,4 +36,24 @@
   align-items: center;
   gap: var(--motion-space-4);
   flex-shrink: 0;
+}
+
+.dismissBtn {
+  color: var(--motion-muted);
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.dismissBtn:hover:not(:disabled) {
+  background: light-dark(
+    color-mix(in srgb, var(--motion-text) 8%, transparent),
+    var(--motion-hover)
+  ) !important;
+  color: var(--motion-strong) !important;
+}
+
+.dismissBtn:focus-visible {
+  outline: 2px solid var(--motion-focus);
+  outline-offset: 2px;
 }

@@ -16,7 +16,7 @@ import { newCampaignEntryId } from '../campaignAttribution';
 import { templateTrackingIds } from '../entitlementAttribution';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../pageTracking';
 import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewedWithEntryId } from '../trackingV2';
-import { openPlanGate } from './monetizationGateBus';
+import { openPlanGate, resolveWorkspaceBillingNotice } from './monetizationGateBus';
 import styles from './CreatorValueUpsellStrip.module.css';
 
 export interface CreatorValueUpsellStripProps {
@@ -117,10 +117,12 @@ export function CreatorValueUpsellStrip({
 
   const activeGrant = account?.state === 'signed-in' ? activeSignupGrant(account.signupGrantUsage) : undefined;
   const hasActiveSignupGrant = Boolean(activeGrant && Number(activeGrant.balanceUsd) > 0);
+  const billingNotice = resolveWorkspaceBillingNotice(account);
 
   const eligible = Boolean(
     !dismissed
       && !hasActiveSignupGrant
+      && !billingNotice.isTeamNonOwner
       && account?.state === 'signed-in'
       && !account.billingUnavailable
       && planMediaEntitlement(account.plan) === 'not-included',
@@ -239,6 +241,7 @@ export function CreatorValueUpsellStrip({
           size="sm"
           variant="plain"
           type="button"
+          className={styles.dismissBtn}
           aria-label={t('Dismiss')}
           onClick={handleDismiss}
           icon={<RemixIcon name="close-line" size={14} />}

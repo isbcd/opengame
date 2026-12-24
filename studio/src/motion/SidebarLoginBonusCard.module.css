@@ -113,9 +113,20 @@
   top: var(--motion-space-6);
   right: var(--motion-space-6);
   color: var(--motion-muted);
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-.dismissBtn:hover {
-  color: var(--motion-strong);
-  background: var(--motion-hover);
+.dismissBtn:hover:not(:disabled) {
+  color: var(--motion-strong) !important;
+  background: light-dark(
+    color-mix(in srgb, var(--motion-text) 8%, transparent),
+    var(--motion-hover)
+  ) !important;
+}
+
+.dismissBtn:focus-visible {
+  outline: var(--motion-campaign-focus-ring);
+  outline-offset: 2px;
 }

@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../i18n/I18n';
+import { setHostedSubscriptionAccount } from '../accountOffer';
 import {
   CreatorValueUpsellStrip,
   resetCreatorValueUpsellDismissal,
@@ -25,9 +26,13 @@ vi.mock('../AccountSettings', () => ({
   useAccountSummary: () => ({ account: mocks.account, refresh: vi.fn() }),
 }));
 
-vi.mock('./monetizationGateBus', () => ({
-  openPlanGate: mocks.openPlanGate,
-}));
+vi.mock('./monetizationGateBus', async () => {
+  const actual = await vi.importActual<typeof import('./monetizationGateBus')>('./monetizationGateBus');
+  return {
+    ...actual,
+    openPlanGate: mocks.openPlanGate,
+  };
+});
 
 vi.mock('../pageTracking', () => ({
   reportEntitlementGateView: mocks.reportEntitlementGateView,
@@ -47,6 +52,7 @@ describe('CreatorValueUpsellStrip', () => {
   beforeEach(() => {
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.clearAllMocks();
+    setHostedSubscriptionAccount(null);
     resetCreatorValueUpsellDismissal();
     mocks.account = { state: 'signed-in', appUserId: 'free-creator', plan: 'free', billingUnavailable: false };
     host = document.createElement('div');
@@ -55,6 +61,7 @@ describe('CreatorValueUpsellStrip', () => {
   });
 
   afterEach(async () => {
+    setHostedSubscriptionAccount(null);
     await act(async () => { root.unmount(); });
     host.remove();
   });
@@ -201,5 +208,59 @@ describe('CreatorValueUpsellStrip', () => {
     });
     expect(host.querySelector('[data-testid="creator-upsell-my-works"]')).toBeNull();
     expect(mocks.trackV2ElementViewedWithEntryId).not.toHaveBeenCalled();
+  });
+
+  it('suppresses the upsell bar for Team non-owner members while preserving it for Team owner and personal Free accounts', async () => {
+    for (const role of ['editor', 'admin', 'viewer'] as const) {
+      mocks.account = {
+        state: 'signed-in',
+        appUserId: `team-${role}`,
+        plan: 'free',
+        billingUnavailable: false,
+        activeWorkspace: { id: 'ws-team', slug: 'acme', name: 'Acme Team', role, workspaceType: 'team' },
+      };
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <CreatorValueUpsellStrip key={role} studioId="motion" pageName="projects" />
+          </I18nProvider>,
+        );
+      });
+      expect(host.querySelector('[data-testid="creator-upsell-my-works"]')).toBeNull();
+    }
+    expect(mocks.trackV2ElementViewedWithEntryId).not.toHaveBeenCalled();
+    expect(mocks.reportEntitlementGateView).not.toHaveBeenCalled();
+
+    mocks.account = {
+      state: 'signed-in',
+      appUserId: 'team-owner',
+      plan: 'free',
+      billingUnavailable: false,
+      activeWorkspace: { id: 'ws-team', slug: 'acme', name: 'Acme Team', role: 'owner', workspaceType: 'team' },
+    };
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <CreatorValueUpsellStrip key="owner" studioId="motion" pageName="projects" />
+        </I18nProvider>,
+      );
+    });
+    expect(host.querySelector('[data-testid="creator-upsell-my-works"]')).not.toBeNull();
+
+    mocks.account = {
+      state: 'signed-in',
+      appUserId: 'personal-free',
+      plan: 'free',
+      billingUnavailable: false,
+      activeWorkspace: { id: 'ws-personal', slug: 'me', name: 'Personal', role: 'owner', workspaceType: 'personal' },
+    };
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <CreatorValueUpsellStrip key="personal" studioId="motion" pageName="projects" />
+        </I18nProvider>,
+      );
+    });
+    expect(host.querySelector('[data-testid="creator-upsell-my-works"]')).not.toBeNull();
   });
 });

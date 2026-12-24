@@ -12,6 +12,7 @@ import { newCampaignEntryId } from '../campaignAttribution';
 import { templateTrackingIds } from '../entitlementAttribution';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../pageTracking';
 import { trackV2ElementClicked, trackV2ElementViewedWithEntryId } from '../trackingV2';
+import { resolveWorkspaceBillingNotice } from './monetizationGateBus';
 import styles from './SignupGrantRescueHint.module.css';
 
 export interface SignupGrantRescueHintProps {
@@ -38,8 +39,10 @@ export function SignupGrantRescueHint({
   entryIdRef.current = entryId;
   const viewedRef = useRef(false);
 
+  const billingNotice = resolveWorkspaceBillingNotice(account);
   const activeGrant = account?.state === 'signed-in'
     && !account.billingUnavailable
+    && !billingNotice.isTeamNonOwner
     && planMediaEntitlement(account.plan) === 'not-included'
     ? activeSignupGrant(account.signupGrantUsage)
     : undefined;

@@ -7,8 +7,14 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { V2RouteContext } from '../router/V2RouteContext';
 import { ImageMegaMenu } from './ImageMegaMenu';
+import { setHostedSubscriptionAccount } from './accountOffer';
 import { startSignupGrantLogin } from './accountLogin';
-import { SidebarLoginBonusCard, resetSignupGrantActiveCardDismissal } from './SidebarLoginBonusCard';
+import {
+  SidebarLoginBonusCard,
+  resetSignupGrantActiveCardDismissal,
+  useIsActiveSignupGrantCardVisible,
+} from './SidebarLoginBonusCard';
+import type { CloudAccountSummary } from './cloudAccountTypes';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 
 const accountMock = vi.hoisted(() => ({
@@ -37,6 +43,7 @@ vi.mock('./accountLogin', () => ({ startSignupGrantLogin: vi.fn() }));
 afterEach(() => {
   vi.useRealTimers();
   vi.clearAllMocks();
+  setHostedSubscriptionAccount(null);
   accountMock.account = { state: 'signed-out' };
   resetSignupGrantActiveCardDismissal();
 });
@@ -441,6 +448,83 @@ it('emits V2 element_viewed and element_clicked with shared entry_id on guest lo
       }),
     );
     expect(startSignupGrantLogin).toHaveBeenCalledExactlyOnceWith('explore_grant_float_card', 'explore', viewedEntryId);
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('suppresses the post-login sidebar grant activation card and visibility hook for Team non-owner members while preserving it for Team owner and personal Free accounts', () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const activeGrant = {
+    enabled: true,
+    status: 'active' as const,
+    balanceUsd: '0.1',
+    expiresAt: null,
+    defaultImageModelId: 'seedream-5.5',
+    models: [{ publicModelId: 'seedream-5.5', modelId: 'seedream-5.5', requestKind: 'image_generations' as const }],
+  };
+
+  function VisibilityProbe({ account }: { account: CloudAccountSummary }) {
+    const visible = useIsActiveSignupGrantCardVisible(account);
+    return <span data-testid="grant-visible">{String(visible)}</span>;
+  }
+
+  try {
+    for (const role of ['editor', 'admin', 'viewer'] as const) {
+      const teamMemberAccount: CloudAccountSummary = {
+        state: 'signed-in',
+        plan: 'free',
+        billingUnavailable: false,
+        activeWorkspace: { id: 'ws-team', slug: 'acme', name: 'Acme Team', role, workspaceType: 'team' },
+        signupGrantUsage: activeGrant,
+      };
+      accountMock.account = teamMemberAccount as unknown as Record<string, unknown>;
+      act(() => root.render(
+        <I18nProvider initialLocale="en">
+          <SidebarLoginBonusCard key={role} guest={false} oneTapSettled page="explore" />
+          <VisibilityProbe account={teamMemberAccount} />
+        </I18nProvider>,
+      ));
+      expect(host.querySelector('[data-testid="sidebar-signup-grant-active-card"]')).toBeNull();
+      expect(host.querySelector('[data-testid="grant-visible"]')?.textContent).toBe('false');
+    }
+    expect(accountMock.trackV2ElementViewedWithEntryId).not.toHaveBeenCalled();
+    expect(accountMock.reportEntitlementGateView).not.toHaveBeenCalled();
+
+    const teamOwnerAccount: CloudAccountSummary = {
+      state: 'signed-in',
+      plan: 'free',
+      billingUnavailable: false,
+      activeWorkspace: { id: 'ws-team', slug: 'acme', name: 'Acme Team', role: 'owner', workspaceType: 'team' },
+      signupGrantUsage: activeGrant,
+    };
+    accountMock.account = teamOwnerAccount as unknown as Record<string, unknown>;
+    act(() => root.render(
+      <I18nProvider initialLocale="en">
+        <SidebarLoginBonusCard key="owner" guest={false} oneTapSettled page="explore" />
+        <VisibilityProbe account={teamOwnerAccount} />
+      </I18nProvider>,
+    ));
+    expect(host.querySelector('[data-testid="sidebar-signup-grant-active-card"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="grant-visible"]')?.textContent).toBe('true');
+
+    const personalAccount: CloudAccountSummary = {
+      state: 'signed-in',
+      plan: 'free',
+      billingUnavailable: false,
+      activeWorkspace: { id: 'ws-personal', slug: 'me', name: 'Personal', role: 'owner', workspaceType: 'personal' },
+      signupGrantUsage: activeGrant,
+    };
+    accountMock.account = personalAccount as unknown as Record<string, unknown>;
+    act(() => root.render(
+      <I18nProvider initialLocale="en">
+        <SidebarLoginBonusCard key="personal" guest={false} oneTapSettled page="explore" />
+        <VisibilityProbe account={personalAccount} />
+      </I18nProvider>,
+    ));
+    expect(host.querySelector('[data-testid="sidebar-signup-grant-active-card"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="grant-visible"]')?.textContent).toBe('true');
   } finally {
     act(() => root.unmount());
   }
