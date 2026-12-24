@@ -1,3 +1,4 @@
+import { HtmlCommunityError } from './policy.ts';
 import { and, asc, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 import {
   HTML_PROFILE_COVER_PRESETS,
@@ -218,7 +219,7 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
       return bySlug ? rowToItem(bySlug) : null;
     },
 
-    async upsertSubmission(item) {
+    async upsertSubmission(item, actor = 'owner') {
       const payload = {
         id: item.id,
         slug: item.slug,
@@ -257,11 +258,13 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
         updatedAt: new Date(item.updatedAt),
         publishedAt: new Date(item.publishedAt),
       };
-      await exec
+      const saved = await exec
         .insert(htmlCommunitySubmissions)
         .values(asInsert(htmlCommunitySubmissions, payload))
         .onConflictDoUpdate({
           target: htmlCommunitySubmissions.id,
+          // Check the current row under the conflict lock, even for long-running uploads.
+          setWhere: actor === 'moderator' ? undefined : ne(htmlCommunitySubmissions.moderationStatus, 'taken_down'),
           set: asUpdate(htmlCommunitySubmissions, {
             title: payload.title,
             description: payload.description,
@@ -290,7 +293,9 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
             updatedAt: payload.updatedAt,
             publishedAt: payload.publishedAt,
           }),
-        });
+        })
+        .returning({ id: htmlCommunitySubmissions.id });
+      if (!saved.length) throw new HtmlCommunityError(410, 'PUBLICATION_TAKEN_DOWN', 'Publication unavailable.');
       return item;
     },
 
@@ -300,9 +305,10 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
         await tx.delete(htmlCommunityStats).where(eq(htmlCommunityStats.itemId, id));
         const deleted = await tx
           .delete(htmlCommunitySubmissions)
-          .where(eq(htmlCommunitySubmissions.id, id))
+          .where(and(eq(htmlCommunitySubmissions.id, id), ne(htmlCommunitySubmissions.moderationStatus, 'taken_down')))
           .returning({ id: htmlCommunitySubmissions.id });
-        return deleted.length > 0;
+        if (!deleted.length) throw new HtmlCommunityError(410, 'PUBLICATION_TAKEN_DOWN', 'Publication unavailable.');
+        return true;
       };
       if (!inTransaction && exec.transaction) {
         return exec.transaction(async (tx) => perform(tx as unknown as DbExecutor));

@@ -65,8 +65,9 @@ async function createHarness(options?: { freeDailyDeployLimit?: number; freeMaxP
     ['user-plus-1', { id: 'user-plus-1', appUserId: 'user-plus-1', displayName: 'Bob Plus', email: 'bob@example.com', planTier: 'plus' }],
   ]);
 
+  const store = createInMemoryHtmlCommunityStore();
   const service = new HtmlCommunityService({
-    store: createInMemoryHtmlCommunityStore(),
+    store,
     publisher: createCloudHtmlArtifactPublisher({
       shareOrigin,
       trustedOrigins: [shareOrigin, appOrigin],
@@ -110,6 +111,7 @@ async function createHarness(options?: { freeDailyDeployLimit?: number; freeMaxP
 
   return {
     app,
+    store,
     service,
     adminToken,
     shareOrigin,
@@ -404,3 +406,48 @@ test('SEO resolves legacy /html 301 to /html-explore, prevents Soft-404, and emi
     await h.cleanup();
   }
 });
+
+const owner = { userId: 'user-plus-1', signedIn: true, plan: 'plus', displayName: 'Creator', handle: 'creator' };
+const bundle = {
+  title: 'Orbit',
+  showShareShell: true,
+  files: [
+    { path: 'index.html', text: VALID_HTML.replace('</body>', '<script src="orbit.js"></script></body>') },
+    { path: 'orbit.js', text: 'void 0;' },
+  ],
+};
+
+for (const action of ['withdraw', 'submit', 'deploy', 'settings', 'delete', 'concurrent update']) {
+  test(`moderation remains authoritative during owner ${action}`, async (t) => {
+    const h = await createHarness();
+    t.after(h.cleanup);
+    const { submission } = await h.service.uploadAndDeploy(owner, bundle);
+    const { id, slug } = submission;
+    const review = { actorId: 'reviewer', providedToken: h.adminToken, itemId: id };
+    const takeDown = () => h.service.moderateSubmission({ ...review, decision: 'taken_down' });
+    if (action === 'concurrent update') {
+      const save = h.store.upsertSubmission.bind(h.store);
+      t.mock.method(h.store, 'upsertSubmission', async (item: typeof submission) => {
+        await takeDown();
+        return save(item);
+      }, { times: 1 });
+    } else {
+      await takeDown();
+    }
+    const change = () => {
+      switch (action) {
+        case 'withdraw': return h.service.withdrawSubmission(owner, id);
+        case 'submit': return h.service.createSubmission(owner, { submissionId: id });
+        case 'deploy': return h.service.uploadAndDeploy(owner, { ...bundle, submissionId: id });
+        case 'delete': return h.service.deleteSubmission(owner, id);
+        default: return h.service.updateSubmissionSettings(owner, id, { visibility: 'unlisted' });
+      }
+    };
+    await assert.rejects(change, { status: 410 });
+    for (const suffix of ['', '?raw=1', '/index.html', '/orbit.js']) {
+      assert.equal((await h.app.request(`/share/html/${slug}${suffix}`)).status, 410);
+    }
+    await h.service.moderateSubmission({ ...review, decision: 'approved' });
+    assert.equal((await h.app.request(`/share/html/${slug}/index.html`)).status, 200);
+  });
+}

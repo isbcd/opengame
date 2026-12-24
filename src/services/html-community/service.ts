@@ -30,7 +30,7 @@ import {
   rankHtmlCommunityFeed,
 } from '../../../shared/html-community-ranking.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
-import { createHtmlCommunityPolicy, HtmlCommunityError } from './policy.ts';
+import { createHtmlCommunityPolicy, assertOwnerMayEdit, HtmlCommunityError } from './policy.ts';
 import {
   emptyHtmlStats,
   executeUploadAndDeploy,
@@ -368,6 +368,7 @@ export class HtmlCommunityService {
     if (existing && existing.authorId !== viewer.userId) {
       throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can update this submission');
     }
+    assertOwnerMayEdit(existing?.moderationStatus);
 
     const visibility: HtmlCommunityVisibility = input.visibility ?? existing?.visibility ?? 'public';
     this.policy.assertCanUseVisibility(viewer, visibility);
@@ -455,6 +456,7 @@ export class HtmlCommunityService {
     if (existing.authorId !== viewer.userId) {
       throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can update this submission');
     }
+    assertOwnerMayEdit(existing?.moderationStatus);
     const nextVisibility = patch.visibility ?? existing.visibility;
     this.policy.assertCanUseVisibility(viewer, nextVisibility);
 
@@ -484,6 +486,7 @@ export class HtmlCommunityService {
     const existing = await this.store.getSubmission(id);
     if (!existing) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
     if (existing.authorId !== viewer.userId) throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can withdraw this submission');
+    assertOwnerMayEdit(existing?.moderationStatus);
     const updated: HtmlCommunityItem = { ...existing, visibility: 'unlisted', moderationStatus: 'none', updatedAt: Date.now() };
     await this.store.upsertSubmission(updated);
     return { submission: updated };
@@ -494,6 +497,7 @@ export class HtmlCommunityService {
     const existing = await this.store.getSubmission(id);
     if (!existing) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
     if (existing.authorId !== viewer.userId) throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can delete this submission');
+    assertOwnerMayEdit(existing?.moderationStatus);
     return { deleted: await this.store.deleteSubmission(existing.id) };
   }
 
@@ -773,7 +777,7 @@ export class HtmlCommunityService {
       editorialRank: input.editorialRank !== undefined ? input.editorialRank : existing.editorialRank,
       updatedAt: now,
     };
-    await this.store.upsertSubmission(updated);
+    await this.store.upsertSubmission(updated, 'moderator');
     await this.store.appendModerationLog({ itemId: existing.id, decision: input.decision, reason: updated.moderationReason ?? null, actorId: input.actorId });
     return { submission: updated };
   }

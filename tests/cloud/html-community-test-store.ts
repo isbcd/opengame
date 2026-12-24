@@ -1,3 +1,4 @@
+import { assertOwnerMayEdit } from '../../src/services/html-community/policy.ts';
 import type {
   HtmlCommunityComment,
   HtmlCommunityItem,
@@ -42,11 +43,13 @@ export function createInMemoryHtmlCommunityStore(): HtmlCommunityStorePort {
     async getSubmissionsByIds(ids) {
       return ids.map((id) => submissions.get(id)).filter((item): item is HtmlCommunityItem => Boolean(item));
     },
-    async upsertSubmission(item) {
+    async upsertSubmission(item, actor = 'owner') {
+      if (actor !== 'moderator') assertOwnerMayEdit(submissions.get(item.id)?.moderationStatus);
       submissions.set(item.id, item);
       return item;
     },
     async deleteSubmission(id) {
+      assertOwnerMayEdit(submissions.get(id)?.moderationStatus);
       if (!submissions.has(id)) return false;
       submissions.delete(id);
       comments.delete(id);

@@ -14,7 +14,7 @@ import {
 } from '../../../shared/html-community.ts';
 import { normalizeHtmlCategory, normalizeHtmlTags } from './helpers.ts';
 import { runHtmlSafetyChecks } from '../../../shared/html-community-safety.ts';
-import { HtmlCommunityError } from './policy.ts';
+import { assertOwnerMayEdit, HtmlCommunityError } from './policy.ts';
 import type {
   HtmlArtifactPublisherPort,
   HtmlCloudViewer,
@@ -111,6 +111,7 @@ export async function executeUploadAndDeploy(deps: {
   if (existing && existing.authorId !== viewer.userId) {
     throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can update this deployment');
   }
+  assertOwnerMayEdit(existing?.moderationStatus);
 
   const visibility: HtmlCommunityVisibility =
     input.visibility ?? (input.publishToCommunity === false ? 'unlisted' : 'public');

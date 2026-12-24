@@ -15,6 +15,12 @@ export class HtmlCommunityError extends Error {
   }
 }
 
+export function assertOwnerMayEdit(status: string | undefined): void {
+  if (status === 'taken_down') {
+    throw new HtmlCommunityError(410, 'PUBLICATION_TAKEN_DOWN', 'This HTML publication is no longer available.');
+  }
+}
+
 function readHtmlCommunityQuotaLimits(
   overrides?: Partial<HtmlCommunityQuotaLimits>,
 ): HtmlCommunityQuotaLimits {
