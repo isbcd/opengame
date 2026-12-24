@@ -427,7 +427,7 @@ export function McpConnectionPage({
               <span className="om-mcp-h1-line">
                 {heroLine1Before.trim() ? <span>{heroLine1Before.trim()}</span> : null}
                 <span className="om-mcp-h1-name">
-                  <span className="om-mcp-h1-logo" aria-hidden="true"><McpClientAvatar client={client} /></span>
+                  <span className="om-mcp-h1-logo" aria-hidden="true"><McpClientAvatar client={client} size="fill" /></span>
                   <span className="om-mcp-h1-agent">{heroClientDisplay}</span>
                 </span>
                 {heroLine1After.trim() ? <span>{heroLine1After.trim()}</span> : null}

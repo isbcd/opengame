@@ -3,7 +3,7 @@ import { RiPlugLine } from 'open-design-ui-studio/icons';
 import type { mcpClients } from './mcpClients';
 import { ProviderAvatar } from './ModelArtwork';
 
-export function McpClientAvatar({ client, inDock = false, size = 'fill' }: { client: typeof mcpClients[number]; inDock?: boolean; size?: number | 'fill' }) {
+export function McpClientAvatar({ client, inDock = false, size = 32 }: { client: typeof mcpClients[number]; inDock?: boolean; size?: number | 'fill' }) {
   const brand = inDock && client.id === 'codex' ? 'codex-mark' : client.brand;
   if (client.id !== 'mcp') {
     return <ProviderAvatar size={inDock ? 16 : size} name={client.name} provider={{ id: brand, custom: false }} />;
