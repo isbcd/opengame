@@ -155,15 +155,22 @@ describe('HTML Explore Prism 11-locale consumer, clean 2-level slugs, and /zh ro
       hubCopyOverride: partial.hubByLocale.ja ?? null,
       categoryCopyOverride: partial.categoriesByLocale.ja?.games ?? null,
     });
-    assert.match(detailHtml, /<title>ブレイクアウト包囲 3D — OpenDesign Explore<\/title>/);
+    assert.match(detailHtml, /<title>ブレイクアウト包囲 3D — HTML5 Game Live Demo \| OpenDesign Explore<\/title>/);
     assert.match(detailHtml, /rel="canonical" href="https:\/\/open-design\.ai\/ja\/html-explore\/breakout-siege-3d"/);
     assert.match(detailHtml, /"@type":"FAQPage"/);
+    assert.match(detailHtml, /オープン|ホスティング|HTML作品をオンライン/);
     assert.doesNotMatch(detailHtml, /hreflang="tr"/);
+
+    const tagHtml = injectHtmlCommunitySeo(shell, '/html-explore/tag/webgl', 'https://open-design.ai', null, {
+      listItems: [item],
+    });
+    assert.match(tagHtml, /<title>#webgl Interactive HTML Examples &amp; Live Preview \| OpenDesign Explore<\/title>/);
+    assert.match(tagHtml, /rel="canonical" href="https:\/\/open-design\.ai\/html-explore\/tag\/webgl"/);
 
     const hubHtml = injectHtmlCommunitySeo(shell, '/ja/html-explore', 'https://open-design.ai', null, {
       hubCopyOverride: partial.hubByLocale.ja ?? null,
     });
-    assert.match(hubHtml, /<title>カスタム日本語タイトル<\/title>/);
+    assert.match(hubHtml, /<title>カスタム日本語タイトル \| OpenDesign Explore<\/title>/);
     assert.match(hubHtml, /<h1>カスタム見出し<\/h1>/);
   });
 

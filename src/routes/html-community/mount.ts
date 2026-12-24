@@ -212,8 +212,13 @@ export async function applyHtmlCommunitySeoToDocument(deps: {
         return [];
       })
     : [];
+  const tagParam = htmlRoute?.tag ?? null;
   const listItems = !itemParam
-    ? (categoryParam ? allPublicItems.filter((entry) => entry.category === categoryParam) : allPublicItems)
+    ? (tagParam
+        ? allPublicItems.filter((entry) => entry.tags.some((t) => t.toLowerCase() === tagParam))
+        : categoryParam
+          ? allPublicItems.filter((entry) => entry.category === categoryParam)
+          : allPublicItems)
     : undefined;
   const relatedItems = seoItem
     ? allPublicItems
