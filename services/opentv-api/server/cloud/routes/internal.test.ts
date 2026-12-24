@@ -1406,11 +1406,11 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
           reservedCost += cost;
           return { rows: [], rowCount: 1 };
         }
-        if (sql.includes('INSERT INTO tv_video_orders')) return { rows: [], rowCount: 1 };
         if (sql.includes('INSERT INTO tv_jobs')) {
           dispatchedJobs.push({ jobId: String(params[1]), nodeId: String(params[3]) });
           return { rows: [], rowCount: 1 };
         }
+        if (sql.includes('INSERT INTO tv_video_orders')) return { rows: [], rowCount: 1 };
         return { rows: [], rowCount: 0 };
       },
       release() {},
