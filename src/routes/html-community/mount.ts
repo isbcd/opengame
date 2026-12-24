@@ -28,13 +28,16 @@ import {
   resolveHtmlCommunityLegacyRedirect,
 } from '../../services/html-community/seo.ts';
 import { HtmlCommunityService } from '../../services/html-community/service.ts';
+import { createFeishuReviewRoutes } from './feishu-review.ts';
+import type { ReviewConfig } from '../../services/html-community/review-card.ts';
+import { applyReviewAction, retryReviewCard } from '../../services/html-community/review-queue.ts';
 import { createHtmlCommunityCmsRoutes } from './cms-admin.ts';
 import { createHtmlCommunityRoutes } from './index.ts';
 import { createHtmlSnapshotHostRoutes } from './snapshot-host.ts';
 
 export { resolveHtmlCommunityLegacyRedirect };
 
-type HtmlMountConfig = {
+type HtmlMountConfig = ReviewConfig & {
   PREVIEW_PUBLIC_ORIGIN?: string;
   objectStorageConfigured?: boolean;
   APP_DATA_DIR?: string;
@@ -148,6 +151,7 @@ export function mountHtmlCommunityApiRoutes(
   app: Hono<AuthEnv>,
   deps: {
     service: HtmlCommunityService;
+    db: Database;
     authenticate: MiddlewareHandler<AuthEnv>;
     htmlAgent?: ReturnType<typeof createHtmlAgentRuntime>;
     authDeps: AuthMiddlewareDeps;
@@ -180,7 +184,11 @@ export function mountHtmlCommunityApiRoutes(
       isolatedPreview: deps.previewHostIsolationEnabled || deps.shareOrigin !== deps.appOrigin,
     }),
   );
-  app.route('/internal/cms/html-explore', createHtmlCommunityCmsRoutes({ service: deps.service }));
+  app.route('/motion-api/html-review', createFeishuReviewRoutes(deps.config,
+    input => applyReviewAction(deps.db, deps.service, input)));
+  app.route('/internal/cms/html-explore', createHtmlCommunityCmsRoutes({
+    service: deps.service, retryCard: target => retryReviewCard(deps.db, target),
+  }));
 
   const serveHtmlSitemap = async () => {
     let items;

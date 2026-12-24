@@ -74,6 +74,8 @@ export function createInMemoryHtmlCommunityStore(): HtmlCommunityStorePort {
       submissions.set(item.id, saved);
       return saved;
     },
+    async enqueueReviewCard() {},
+    async finishReviewScreening() {},
     async deleteSubmission(id) {
       assertOwnerMayEdit(submissions.get(id)?.moderationStatus);
       if (!submissions.has(id)) return false;

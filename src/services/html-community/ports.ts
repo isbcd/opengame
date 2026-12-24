@@ -42,6 +42,8 @@ export interface HtmlCommunityStorePort {
   listSeoReviews(limit: number, offset: number): Promise<HtmlCommunityItem[]>;
   updateSeoDraft(expected: HtmlCommunityItem, draft: NonNullable<HtmlCommunityItem['seoEnrichment']>, approvedAt?: number): Promise<HtmlCommunityItem | null>;
   upsertSubmission(item: HtmlCommunityItem & { expected?: HtmlCommunityItem }, actor?: 'owner' | 'moderator'): Promise<HtmlCommunityItem>;
+  enqueueReviewCard(submissionId: string, version: string, screening: boolean): Promise<void>;
+  finishReviewScreening(submissionId: string, version: string): Promise<void>;
   deleteSubmission(id: string): Promise<boolean>;
   getStatsByIds(itemIds: readonly string[]): Promise<Map<string, HtmlCommunityStats>>;
   getStats(itemId: string): Promise<HtmlCommunityStats | null>;

@@ -10,10 +10,11 @@ import {
   type HtmlUserProfile,
 } from '../../../shared/html-community.ts';
 import { normalizeHtmlCategory } from './helpers.ts';
-import type { Database } from '../../db/client.ts';
+import type { Database, DbTransaction } from '../../db/client.ts';
 import { asInsert, asUpdate } from '../../db/helpers.ts';
 import {
   htmlCommunityComments,
+  htmlReviewCards,
   htmlCommunityModerationLog,
   htmlCommunityProfiles,
   htmlCommunityStats,
@@ -333,6 +334,20 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
       throw new HtmlCommunityError(409, 'SUBMISSION_CHANGED', 'The submission changed. Refresh and try again.');
     },
 
+    async enqueueReviewCard(submissionId, version, screening) {
+      await exec.insert(htmlReviewCards).values(asInsert(htmlReviewCards, {
+        submissionId, version,
+        // Recover a screening job if the API process exits before its finalizer.
+        ...(screening ? { status: 'screening', nextAttemptAt: sql`now() + interval '10 minutes'` } : {}),
+      })).onConflictDoNothing({ target: [htmlReviewCards.submissionId, htmlReviewCards.version] });
+    },
+
+    async finishReviewScreening(submissionId, version) {
+      await exec.update(htmlReviewCards).set(asUpdate(htmlReviewCards, { status: 'ready', nextAttemptAt: sql`now()` }))
+        .where(and(eq(htmlReviewCards.submissionId, submissionId), eq(htmlReviewCards.version, version),
+          eq(htmlReviewCards.status, 'screening')));
+    },
+
     async deleteSubmission(id) {
       const perform = async (tx: DbExecutor): Promise<boolean> => {
         await tx.delete(htmlCommunityComments).where(eq(htmlCommunityComments.itemId, id));
@@ -561,6 +576,6 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
   return store;
 }
 
-export function createPgHtmlCommunityStore(db: Database): HtmlCommunityStorePort {
-  return createStoreOnExecutor(db, false);
+export function createPgHtmlCommunityStore(db: Database | DbTransaction): HtmlCommunityStorePort {
+  return createStoreOnExecutor(db as DbExecutor, !('$client' in db));
 }
