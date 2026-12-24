@@ -145,3 +145,30 @@ describe('UGC HTML LLM SEO auto-tagging & enrichment', () => {
     assert.ok((res.enrichment.faqs?.length ?? 0) >= 2);
   });
 });
+
+import { HtmlCommunityService } from '../../src/services/html-community/service.ts';
+import { createInMemoryHtmlCommunityStore } from './html-community-test-store.ts';
+
+async function seoFixture(item = sampleItem()) {
+  const store = createInMemoryHtmlCommunityStore();
+  await store.upsertSubmission({ ...item, snapshotRevision: 'revision', entryPath: 'index.html' });
+  const publisher = { readSnapshotFile: async () => Buffer.from('<p>Solar system</p>') };
+  const service = new HtmlCommunityService({
+    store, publisher: publisher as ConstructorParameters<typeof HtmlCommunityService>[0]['publisher'],
+    adminToken: item.id,
+  });
+  return {
+    store, publisher, item,
+    run: () => service.enrichSubmissionSeo({ itemId: item.id, providedToken: item.id }),
+  };
+}
+
+it('stops enrichment when the submission is deleted', async () => {
+  const { store, publisher, item, run } = await seoFixture();
+  publisher.readSnapshotFile = async () => {
+    await store.deleteSubmission(item.id);
+    return Buffer.from('');
+  };
+  await assert.rejects(run, { code: 'NOT_FOUND' });
+  assert.equal(await store.getSubmission(item.id), null);
+});

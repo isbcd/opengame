@@ -367,7 +367,10 @@ export class HtmlCommunityService {
       },
       this.seoLlmConfig,
     );
-    const latest = (await this.store.getSubmission(item.id)) ?? item;
+    const latest = await this.store.getSubmission(item.id);
+    if (!latest || latest.id !== item.id) {
+      throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
+    }
     const enriched = applySeoEnrichmentToItem(latest, result);
     await this.store.upsertSubmission(enriched);
     return enriched;
