@@ -1,4 +1,4 @@
-import { cloudErrorCode, failureMessage } from './cloudFailures.ts';
+import { cloudErrorCode, failureMessage, sameRunOutcomePriority } from './cloudFailures.ts';
 import { isUnconfirmedGeneration } from '../../../../../packages/opentv-shared/generation-outcome.ts';
 import { mediaLimitMessage } from '../../../../../packages/opentv-shared/media-limit.ts';
 import type {
@@ -476,18 +476,10 @@ export function formatQueueJobError(job: WorkflowJob, locale: Locale): string {
   });
 }
 
-function sameRunOutcomePriority(job: TaskQueueJob): number {
-  if (job.status === 'error') return 3;
-  if (job.status === 'completed') return 2;
-  if (!job.finishedAt) return 1;
-  return 0;
-}
-
 function compareNodeJobsNewestFirst(a: TaskQueueJob, b: TaskQueueJob): number {
   const aMeta = getJobCloudMeta(a);
   const bMeta = getJobCloudMeta(b);
-  // Same run (e.g. multi-take batch on one node): prefer error > completed > active > cancelled
-  // so a partial batch failure stays visible.
+  // Use the same outcome priority as the canvas before breaking ties by ID.
   if (aMeta.runId && bMeta.runId && aMeta.runId === bMeta.runId) {
     const rankDiff = sameRunOutcomePriority(b) - sameRunOutcomePriority(a);
     if (rankDiff !== 0) return rankDiff;

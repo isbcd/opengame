@@ -12,13 +12,14 @@ export const nodeKey = (project: string | null, canvas: string | null, node: str
 
 // Select a representative only for the node marker. The jobs list and successful
 // assets retain every take. IDs break ties only between equivalent outcomes.
+export function sameRunOutcomePriority(job: CloudJob): number {
+  if (job.status === 'error') return isUnconfirmedGeneration(job.errorCode) ? 4 : 3;
+  if (job.status === 'completed') return 2;
+  return job.finishedAt ? 0 : 1;
+}
+
 function preferTake(current: CloudJob, incoming: CloudJob) {
-  const rank = (job: CloudJob) => job.status === 'error' ? 3 : job.status === 'completed' ? 2 : job.finishedAt ? 0 : 1;
-  const diff = rank(incoming) - rank(current);
-  if (!diff && incoming.status === 'error') {
-    const uncertain = isUnconfirmedGeneration(incoming.errorCode);
-    if (uncertain !== isUnconfirmedGeneration(current.errorCode)) return uncertain;
-  }
+  const diff = sameRunOutcomePriority(incoming) - sameRunOutcomePriority(current);
   return diff > 0 || (diff === 0 && incoming.id < current.id);
 }
 
