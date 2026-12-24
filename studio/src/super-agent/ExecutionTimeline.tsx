@@ -44,7 +44,13 @@ import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
 import { AccountHandoffCard } from './AccountHandoffCard';
 import { BalanceGateActionCard, type ResolvedGateStudio } from './BalanceGateActionCard';
 import { PilotFailureCard } from './PilotFailureCard';
-import { classifyMonetizationGateError } from '../../../shared/monetization-gate';
+import {
+  trackRetryTaskClick,
+  isQuotaOrRateLimitedTurnError,
+  resolveTurnRecoveryMode,
+  type FallbackCloudModel,
+  type TurnRecoveryMode,
+} from './pilotFallbackModel';
 import type { AccountHandoffResume } from './useAccountHandoff';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { openBalanceGate, openConcurrencyGate, resolveWorkspaceBillingNotice } from '../motion/monetization/monetizationGateBus';
@@ -2491,7 +2497,7 @@ export function ExecutionTimeline({
   onContinue,
   onChooseModel,
   fallbackCloudModel,
-  onSwitchModelAndRetry,
+  onRecoverTurn,
   onSubmitChoiceCard,
   onChoiceCardDraftChange,
   agentRecovery,
@@ -2529,8 +2535,8 @@ export function ExecutionTimeline({
   onApprove: (approvalId: string, accepted: boolean, alwaysAllow?: boolean) => void;
   onContinue?: () => void | boolean | Promise<unknown>;
   onChooseModel?: () => void;
-  fallbackCloudModel?: { id: string; label: string };
-  onSwitchModelAndRetry?: (modelId: string, mode: 'retry' | 'continue') => void;
+  fallbackCloudModel?: FallbackCloudModel;
+  onRecoverTurn?: (mode: TurnRecoveryMode, modelId?: string) => void;
   onSubmitChoiceCard?: (submission: SuperAgentChoiceCardSubmit) => Promise<boolean> | boolean;
   onChoiceCardDraftChange?: (draft: SuperAgentChoiceCardDraft | null) => void;
   /** Recovery details for a turn that failed because the local Agent is not signed in (errorCode AUTH_ERROR). */
@@ -2694,14 +2700,11 @@ export function ExecutionTimeline({
   const lastTurnActionCards = (lastTurn?.actionCards ?? []).filter(card => billingAvailable || !isBillingActionCard(card));
   const hasTopUpActionCard = lastTurnActionCards.some(card => card.kind === 'top_up');
   const blocked = chat.state === 'failed' && chat.pilotFailure?.canContinue === false;
-  const pilotFailure = blocked && (billingAvailable || chat.pilotFailure?.guidance === 'choose_model')
-    ? chat.pilotFailure
+  const pilotFailure = blocked && (billingAvailable || chat.pilotFailure?.guidance === 'choose_model') ? chat.pilotFailure : undefined;
+  const recoveryMode = resolveTurnRecoveryMode(lastTurn);
+  const switchToFallback = fallbackCloudModel && onRecoverTurn
+    ? () => onRecoverTurn(recoveryMode, fallbackCloudModel.id)
     : undefined;
-  const lastTurnHasProgress = Boolean(
-    lastTurn && (lastTurn.assistantItems.length > 0 || lastTurn.workItems.length > 0 || lastTurn.artifacts.length > 0),
-  );
-  const canSwitchToFallbackModel = Boolean(fallbackCloudModel && onSwitchModelAndRetry);
-  const switchToFallbackMode: 'retry' | 'continue' = lastTurnHasProgress ? 'continue' : 'retry';
   const suppressMonetizationErrorCard = shouldSuppressPausedCardForMonetization(chat, lastTurnActionCards);
   const showAgentAuthError = Boolean(chat.error && chat.errorCode === 'AUTH_ERROR' && !isPilotModelAuthFailedMessage(chat.error));
   const showInterruptedCard = !busy && !sending && !chat.error && (
@@ -3264,6 +3267,7 @@ export function ExecutionTimeline({
 
       {pilotFailure && pilotFailure.guidance === 'top_up' && !hasTopUpActionCard && (
         <GateActionCard
+          modelQuota
           key={`pilot-quota:${chat.id}:${chat.updatedAt}`}
           card={{
             id: 'pilot-quota',
@@ -3287,10 +3291,8 @@ export function ExecutionTimeline({
           onChooseModel={onChooseModel}
           onResume={onRetryTurn ?? onContinue}
           resumeDisabled={continueDisabled || busy || sending}
-          fallbackModelLabel={canSwitchToFallbackModel ? fallbackCloudModel?.label : undefined}
-          onSwitchToFallbackModel={canSwitchToFallbackModel && fallbackCloudModel && onSwitchModelAndRetry
-            ? () => onSwitchModelAndRetry(fallbackCloudModel.id, switchToFallbackMode)
-            : undefined}
+          fallbackModelLabel={fallbackCloudModel?.label}
+          onSwitchToFallbackModel={switchToFallback}
           disabled={Boolean(continueDisabled || busy || sending)}
         />
       )}
@@ -3302,6 +3304,7 @@ export function ExecutionTimeline({
           if (hasTopUpActionCard) return null;
           return (
             <GateActionCard
+              modelQuota
               key={`fallback-quota:${chat.id}:${chat.updatedAt}`}
               card={{
                 id: 'fallback-quota',
@@ -3316,62 +3319,33 @@ export function ExecutionTimeline({
             />
           );
         }
-        if (!turnFailure) return null;
+        const rateLimited = quotaOrRateLimited === 'rate_limited';
+        if (!turnFailure && !rateLimited) return null;
         const formattedErr = formatConsumerChatError(turnFailure, t);
-        const showErrorCardFallbackModelSwitch = !blocked
-          && canSwitchToFallbackModel
-          && Boolean(fallbackCloudModel && onSwitchModelAndRetry)
-          && (chat.errorCode === 'MODEL_ERROR' || quotaOrRateLimited === 'rate_limited');
+        const retry = rateLimited || chat.errorCode === 'MODEL_ERROR' || /Click Retry\b/i.test(turnFailure);
+        const action = retry && onRecoverTurn ? () => {
+          trackRetryTaskClick(resolvedChatStudio);
+          onRecoverTurn(recoveryMode);
+        } : onContinue;
         return (
           <div className="om-sa-error-card" role="alert">
             <span className="om-sa-error-icon" aria-hidden="true">
               <RiErrorWarningLine size={18} />
             </span>
             <div className="om-sa-error-copy">
-              <strong>{quotaOrRateLimited === 'rate_limited' ? t('Request temporarily limited') : t('Conversation paused')}</strong>
+              <strong>{t('Conversation paused')}</strong>
               <p className="om-muted" title={formattedErr.detail}>
-                {billingAvailable && quotaOrRateLimited === 'rate_limited'
-                  ? t('This can happen when model traffic is high or your current plan quota is reached. Retry now, or check your plan and credits.')
-                  : formattedErr.summary}
+                {rateLimited ? t('The cloud model is receiving too many requests. Try again in a moment.') : formattedErr.summary}
               </p>
             </div>
-            {billingAvailable && quotaOrRateLimited === 'rate_limited' && (
-              <Button
-                variant="plain"
-                className="om-sa-continue-btn"
-                onClick={() => openBalanceGate({ reason: 'quota_exceeded', hookId: 'failure_card_topup', studioId: resolvedChatStudio })}
-              >
-                <span>{t('Check plan & credits')}</span>
-              </Button>
-            )}
-            {showErrorCardFallbackModelSwitch && fallbackCloudModel && onSwitchModelAndRetry && (
-              <Button
-                variant="plain"
-                className="om-sa-continue-btn"
-                data-primary
-                disabled={continueDisabled || busy || sending}
-                onClick={() => {
-                  trackV2ElementClicked(
-                    {
-                      page: 'chat',
-                      area: 'chat_action_card',
-                      element: 'retry_task',
-                    },
-                    { studio: resolvedChatStudio },
-                  );
-                  onSwitchModelAndRetry(fallbackCloudModel.id, switchToFallbackMode);
-                }}
-              >
-                <span>{t('Switch to {model} & retry', { model: fallbackCloudModel.label })}</span>
-              </Button>
-            )}
-            {!blocked && onContinue && (
+            {!blocked && quotaOrRateLimited !== 'quota' && action && (
               <Button variant="plain" className="om-sa-continue-btn"
+                data-primary={retry || undefined}
                 disabled={continueDisabled || busy || sending}
-                onClick={onContinue}
+                onClick={action}
               >
-                <RiPlayFill size={14} />
-                <span>{t(quotaOrRateLimited === 'rate_limited' || /Click Retry\b/i.test(turnFailure) ? 'Retry' : 'Continue')}</span>
+                {retry ? <RiRefreshLine size={14} /> : <RiPlayFill size={14} />}
+                <span>{t(retry ? 'Retry' : 'Continue')}</span>
               </Button>
             )}
           </div>
@@ -3416,28 +3390,6 @@ export function ExecutionTimeline({
     </div>
     </PreviewLinkContext.Provider>
   );
-}
-
-function isQuotaOrRateLimitedTurnError(
-  rawError: string,
-  errorCode?: string,
-): 'quota' | 'rate_limited' | null {
-  const normalizedCode = (errorCode ?? '').trim().toLowerCase();
-  if (normalizedCode === 'payment_required' || normalizedCode === 'http_402') {
-    return 'quota';
-  }
-  const classified = classifyMonetizationGateError(
-    { code: errorCode, message: rawError },
-    { provider: 'opendesign' },
-  );
-  if (classified?.kind === 'balance') {
-    return 'quota';
-  }
-  const lower = rawError.toLowerCase();
-  if (errorCode === 'RATE_LIMITED' || lower.includes('rate_limited') || lower.includes('rate limit')) {
-    return 'rate_limited';
-  }
-  return null;
 }
 
 function isBillingActionCard(card: SuperAgentActionCard) {
@@ -3706,6 +3658,7 @@ export function resetGateActionRecovered() { recoveredGateKeys.clear(); }
 
 export function GateActionCard({
   card,
+  modelQuota,
   handoffKey,
   studioId,
   onTrigger,
@@ -3713,6 +3666,7 @@ export function GateActionCard({
   onOpenSettings,
 }: {
   card: SuperAgentActionCard;
+  modelQuota?: boolean;
   handoffKey?: string;
   studioId?: ResolvedGateStudio;
   onTrigger?: (card: SuperAgentActionCard) => void;
@@ -3997,6 +3951,7 @@ export function GateActionCard({
       </div>
     ) : (
       <BalanceGateActionCard
+        modelQuota={modelQuota}
         descriptionId={descriptionId}
         hookId={hookId ?? 'failure_card_topup'}
         entryId={entryId}
