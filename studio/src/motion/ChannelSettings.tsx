@@ -10,6 +10,8 @@ import type {
   ChannelUpdateInput,
 } from '../../../shared/channels';
 import { gatewayRequest, type CloudApiError } from './gatewayClient';
+import { buildLoginUrl } from './AccountSettings';
+import { currentReturnToPath } from './authRecoveryStore';
 import { isOdSilentSignInPending, useOdSilentSignInPending } from './odSilentSignIn';
 import { subscribePrivateAccountChanged } from './swrCache';
 import { useI18n } from '../i18n/I18n';
@@ -17,6 +19,8 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
+import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
+import { publicUrl } from '../utils/publicBase';
 import { ChannelPlatformIcon, ChannelsHubIcon } from './ChannelPlatformIcon';
 import { PersonalAgentPanel } from './PersonalAgentPanel';
 import { ChannelEditorForm } from './channels/ChannelEditorForm';
@@ -59,6 +63,7 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
   const [channels, setChannels] = useState<ChannelSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAuthRequired, setLoadAuthRequired] = useState(false);
 
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<ChannelFormState>(() => createEmptyForm('feishu'));
@@ -97,6 +102,7 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
       if (!opts?.silent) {
         setLoading(true);
         setLoadError(null);
+        setLoadAuthRequired(false);
       }
       try {
         const data = await gatewayRequest<ChannelsListResponse>(
@@ -111,6 +117,7 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
           : [];
         setChannels(list);
         setLoadError(null);
+        setLoadAuthRequired(false);
         lastLoadStatusRef.current = 200;
       } catch (err) {
         if (!mountedRef.current || opts?.signal?.aborted) return;
@@ -119,11 +126,20 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
         if (status !== null) lastLoadStatusRef.current = status;
         // Hold off surfacing a 401 error while silent sign-in is still in flight on cold start.
         if (status === 401 && isOdSilentSignInPending()) {
-          if (!opts?.silent) setLoadError(null);
+          if (!opts?.silent) {
+            setLoadError(null);
+            setLoadAuthRequired(false);
+          }
           return;
         }
         if (!opts?.silent) {
-          setLoadError(err instanceof Error ? err.message : t('Could not load channels.'));
+          if (status === 401) {
+            setLoadAuthRequired(true);
+            setLoadError(null);
+          } else {
+            setLoadAuthRequired(false);
+            setLoadError(err instanceof Error ? err.message : t('Could not load channels.'));
+          }
         }
         if (opts?.throwOnError) {
           throw err;
@@ -505,6 +521,16 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
     }
   };
 
+  const handleSignIn = useCallback(() => {
+    const returnTo = currentReturnToPath();
+    const url = buildLoginUrl(returnTo);
+    if (isDesktopApp()) {
+      void startDesktopBrowserLogin({ loginUrl: url, returnTo });
+    } else {
+      window.location.assign(publicUrl(url));
+    }
+  }, []);
+
   if (view === 'personal-agent') {
     return (
       <div className="om-channels-page" data-view="personal-agent">
@@ -523,7 +549,7 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
 
   return (
     <div className="om-settings-page om-channels-page" data-view="channels">
-      <header className="om-channels-header">
+      <header className="om-settings-row om-channels-header">
         <div className="om-channels-header-lead">
           <span className="om-channels-hub-badge" aria-hidden="true">
             <ChannelsHubIcon size={20} />
@@ -537,9 +563,9 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
         </div>
         <div className="om-channels-header-actions">
           <Button
-            variant="plain"
+            variant="ghost"
             type="button"
-            className="om-channels-tonal-btn"
+            className="om-button"
             disabled={loading}
             onClick={() => void loadChannels()}
           >
@@ -549,15 +575,15 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
         </div>
       </header>
 
-      <section className="om-channels-section" aria-label={t('Add channel')}>
+      <section className="om-settings-section" aria-label={t('Add channel')}>
         <div className="om-channels-section-head">
           <h2 className="om-subtitle">{t('Add channel')}</h2>
         </div>
-        <div className="om-channel-catalog-grid">
+        <div className="om-card om-channel-catalog-list">
           {CLOUD_PLATFORM_SPECS.map((spec) => {
             const existingCount = channels.filter((item) => item.platform === spec.id).length;
             return (
-              <article key={spec.id} className="om-channel-catalog-card" data-platform={spec.id}>
+              <article key={spec.id} className="om-settings-row om-channel-catalog-card" data-platform={spec.id}>
                 <div className="om-channel-catalog-head">
                   <ChannelPlatformIcon platform={spec.id} size={20} badge badgeSize={36} />
                   <div className="om-channel-catalog-title">
@@ -570,9 +596,10 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
                   </div>
                 </div>
                 <Button
-                  variant="plain"
+                  variant="ghost"
                   type="button"
-                  className="om-channels-primary-btn"
+                  className="om-button"
+                  data-primary
                   aria-label={t('Connect {name}', { name: t(spec.name) })}
                   onClick={() => openCreateForm(spec.id)}
                 >
@@ -609,27 +636,39 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
         />
       )}
 
-      <section className="om-channels-section" aria-label={t('Connected')}>
+      <section className="om-settings-section" aria-label={t('Connected')}>
         <div className="om-channels-section-head">
           <h2 className="om-subtitle">{t('Connected')}</h2>
           {channels.length > 0 && <span className="om-channels-section-count">{channels.length}</span>}
         </div>
 
         {loading && channels.length === 0 ? (
-          <div className="om-channels-empty" role="status">
-            <span>{t('Loading channels…')}</span>
+          <div className="om-card om-channels-empty" role="status">
+            <p className="om-muted">{t('Loading channels…')}</p>
+          </div>
+        ) : loadAuthRequired ? (
+          <div className="om-card om-settings-row om-channel-auth-card" role="status">
+            <div className="om-channel-feedback-lead">
+              <RemixIcon name="login-box-line" size={16} />
+              <p className="om-muted">{t('Sign in to OpenDesign to view and manage connected channels.')}</p>
+            </div>
+            <Button variant="ghost" type="button" className="om-button" data-primary onClick={handleSignIn}>
+              <span>{t('Sign in with OpenDesign')}</span>
+            </Button>
           </div>
         ) : loadError ? (
-          <div className="om-channel-feedback" role="alert" data-tone="error">
-            <RemixIcon name="error-warning-line" size={15} />
-            <p>{loadError}</p>
-            <Button variant="plain" type="button" className="om-channels-tonal-btn" onClick={() => void loadChannels()}>
+          <div className="om-channel-feedback om-channel-feedback-inline" role="alert" data-tone="error">
+            <div className="om-channel-feedback-lead">
+              <RemixIcon name="error-warning-line" size={15} />
+              <p>{loadError}</p>
+            </div>
+            <Button variant="ghost" type="button" className="om-button" onClick={() => void loadChannels()}>
               {t('Retry')}
             </Button>
           </div>
         ) : channels.length === 0 ? (
-          <div className="om-channels-empty">
-            <p>{t('No channels connected yet')}</p>
+          <div className="om-card om-channels-empty">
+            <p className="om-muted">{t('No channels connected yet')}</p>
           </div>
         ) : (
           <div className="om-channel-saved-list">
