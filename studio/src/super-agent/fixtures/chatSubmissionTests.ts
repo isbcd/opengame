@@ -1,7 +1,8 @@
 import * as entitlements from '../../motion/entitlementModalBus';
 import { getMonetizationGateSnapshot, closeMonetizationGate } from '../../motion/monetization/monetizationGateBus';
 import { resetAccountHandoffSessions } from '../useAccountHandoff';
-import { readStorage } from '../../gameHostBoundary/storage';
+import { readStorage, writeStorage } from '../../gameHostBoundary/storage';
+import * as conflicts from '../../utils/chatConflict';
 import { workspaceRetryKey } from '../../../../shared/chat-submission';
 import * as skins from '../../motion/game/gameSkins';
 import { act, createElement } from 'react';
@@ -10,7 +11,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { SUPER_AGENT_API, type SuperAgentChat } from '../../../../shared/super-agent';
 import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { PRIVATE_SCOPE_STORAGE_KEY } from '../../motion/privateAccountStorage';
-import { setPrivateSwrIdentity } from '../../motion/swrCache';
+import { dispatchPrivateAccountChanged, setPrivateSwrIdentity, subscribePrivateAccountChanged } from '../../motion/swrCache';
 import { bindChatAccount } from '../../motion/chatOwner';
 import { queueSuperAgentHandoff } from '../../motion/superAgentHandoff';
 
@@ -20,11 +21,12 @@ export function registerChatSubmissionTests(
   setup: () => {
     handoffChat: SuperAgentChat;
     unmount: () => PromiseLike<unknown>;
-    render: (id: string | null) => PromiseLike<unknown>;
+    render: (id: string | null, strict?: boolean) => PromiseLike<unknown>;
     createStarted: () => boolean;
     settleCreate: (response: Response) => void;
     onChatIdChange: unknown;
   },
+  typeInComposer: (editor: HTMLElement, value: string, options?: { clear?: boolean }) => Promise<void>,
 ) {
   for (const kind of ['sign_in', 'web_publish_sign_in', 'top_up', 'upgrade_tier', 'concurrency_limit', 'billing_attention'] as const) {
     it.each(['account', 'workspace'])('retries ' + kind + ' on its card after %s conflict without editing the composer', async change => {
@@ -179,7 +181,7 @@ export function registerChatSubmissionTests(
     expect(targets[1]).toEqual(targets[0]);
   });
 
-  it.each(['before', 'after'])('restores a workspace retry with account hydration %s mount', async timing => {
+  it.each(['before', 'after', 'occupied', 'different user', 'StrictMode'])('restores a workspace retry with account hydration (%s)', async timing => {
     const harness = setup();
     const container = getContainer();
     const prompt = 'Keep this workspace draft';
@@ -201,7 +203,7 @@ export function registerChatSubmissionTests(
     await harness.render(null);
     await act(async () => queueSuperAgentHandoff({ prompt, autoSend: false, newChat: false }));
     await vi.waitFor(() => expect(getComposerEditor(container).textContent).toBe(prompt));
-    localStorage.setItem(PRIVATE_SCOPE_STORAGE_KEY, 'first:next');
+    writeStorage('local', PRIVATE_SCOPE_STORAGE_KEY, 'first:next');
     const send = () => act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
     await send();
     await vi.waitFor(() => expect(harness.createStarted()).toBe(true));
@@ -216,26 +218,59 @@ export function registerChatSubmissionTests(
     globalThis.fetch = async (input, init) => {
       if (!String(input).includes('/account/summary')) return previousFetch(input, init);
       await summary.promise;
-      return Response.json({ authenticated: true, user: { id: 'first' }, activeWorkspace: { id: 'next' } });
+      const id = timing === 'different user' ? 'second' : 'first';
+      return Response.json({ authenticated: true, user: { id }, activeWorkspace: { id: 'next' } });
     };
     const accountRoot = createRoot(document.createElement('div'));
-    const Account = () => { useAccountSummary(); return null; };
+    let refresh!: ReturnType<typeof useAccountSummary>['refresh'];
+    const Account = () => { refresh = useAccountSummary().refresh; return null; };
     onTestFinished(() => { act(() => accountRoot.unmount()); resetAccountSummaryCacheForTest(); });
     const changed = vi.fn();
-    window.addEventListener('motion:account-changed', changed);
-    onTestFinished(() => window.removeEventListener('motion:account-changed', changed));
+    onTestFinished(subscribePrivateAccountChanged(changed));
     await act(async () => accountRoot.render(createElement(Account)));
     if (timing === 'before') await act(async () => summary.resolve());
-    await harness.render(null);
-    if (timing === 'after') {
-      expect(getComposerEditor(container).textContent).toBe('');
+    const strict = timing === 'StrictMode';
+    const take = vi.spyOn(conflicts, 'takeWorkspaceRetry');
+    await harness.render(null, strict);
+    if (strict) expect(take).toHaveBeenCalledTimes(2);
+    if (timing === 'occupied') {
+      await typeInComposer(getComposerEditor(container), 'replacement');
       await act(async () => summary.resolve());
-      await harness.render(null);
+      expect(getComposerEditor(container).textContent).toBe('replacement');
+      await typeInComposer(getComposerEditor(container), '', { clear: true });
+      expect(getComposerEditor(container).textContent).toBe('');
+      await act(async () => { await refresh(); });
+      expect(changed).not.toHaveBeenCalled();
+      expect(getComposerEditor(container).textContent).toBe('');
+      await act(async () => dispatchPrivateAccountChanged(false));
+      expect(getComposerEditor(container).textContent).toBe(prompt);
+      return;
+    }
+    if (timing !== 'before') {
+      expect(getComposerEditor(container).textContent).toBe('');
+      take.mockClear();
+      await act(async () => summary.resolve());
+      await harness.render(null, strict);
+    }
+    if (timing === 'different user') {
+      expect(changed).toHaveBeenCalled();
+      expect(readStorage('session', workspaceRetryKey)).toBeNull();
+      expect(getComposerEditor(container).textContent).toBe('');
+      expect(writes).toEqual([['shared', prompt]]);
+      return;
     }
     expect(changed).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(getComposerEditor(container).textContent).toBe(prompt));
     expect(readStorage('session', workspaceRetryKey)).toBeNull();
     expect(writes).toEqual([['shared', prompt]]);
+    if (strict) {
+      expect(take).toHaveBeenCalledOnce();
+      await typeInComposer(getComposerEditor(container), '', { clear: true });
+      await act(async () => { await refresh(); });
+      expect(take).toHaveBeenCalledOnce();
+      expect(getComposerEditor(container).textContent).toBe('');
+      return;
+    }
     await send();
     await vi.waitFor(() => expect(writes).toEqual([['shared', prompt], ['next', prompt]]));
   });

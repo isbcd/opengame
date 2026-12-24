@@ -2,7 +2,7 @@ import type { ChatSend, ChatQueueEdit } from './chatSend';
 import { takeWorkspaceRetry } from '../utils/chatConflict';
 import { subscribeAccountChanged } from '../gameHostBoundary/account';
 import { manualSubmission, type ChatSubmission } from '../../../shared/chat-submission';
-import { captureChatSubmission, subscribeChatAccountBound } from '../motion/chatOwner';
+import { captureChatSubmission, onceChatAccountBound } from '../motion/chatOwner';
 import { SuspenseMountSignal } from './SuspenseMountSignal';
 import { SessionActions } from '../contexts/SessionActions';
 import { ComposerAttachmentChip } from './ComposerAttachmentChip';
@@ -1598,7 +1598,7 @@ export function ConversationStream({
       composerRef.current?.setPlainText(saved);
     };
     restore();
-    const unsubscribeBound = subscribeChatAccountBound(restore);
+    const unsubscribeBound = onceChatAccountBound(restore);
     const unsubscribeChanged = subscribeAccountChanged(restore);
     return () => { unsubscribeBound(); unsubscribeChanged(); };
   }, [active, cloudGuest, draftSeed, effectiveScopeKey]);

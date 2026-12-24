@@ -23,8 +23,10 @@ const owners = createChatOwners(async observed => {
 
 const accountBoundListeners = new Set<() => void>();
 
-export function subscribeChatAccountBound(listener: () => void) {
-  accountBoundListeners.add(listener);
+export function onceChatAccountBound(listener: () => void) {
+  // Inspect the current binding without starting an account read. A mounted
+  // composer already tried to restore if the account was available.
+  if (!owners.capture(true).binding.owner) accountBoundListeners.add(listener);
   return () => { accountBoundListeners.delete(listener); };
 }
 
@@ -33,7 +35,10 @@ export function bindChatAccount(account: CloudAccountSummary | null) {
     if (!account.userId || !account.activeWorkspace?.id) return;
     owners.update(account.userId, account.activeWorkspace.id);
     // A cold reload can verify the persisted workspace without an account-change event.
-    for (const listener of accountBoundListeners) listener();
+    for (const listener of accountBoundListeners) {
+      accountBoundListeners.delete(listener);
+      listener();
+    }
   } else if (!account || account.state === 'signed-out') owners.update();
 }
 

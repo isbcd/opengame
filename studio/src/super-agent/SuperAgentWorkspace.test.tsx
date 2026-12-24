@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { apiUrl } from '../../../shared/api-paths';
 import { isTemplateCatalogRequest, checkSceneFilters, checkTemplateReplacement } from './motionComposer.test-utils';
-import { act, useState } from 'react';
+import { act, StrictMode, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { onTestFinished, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GameCard } from '../../../shared/game-contract';
@@ -2834,14 +2834,17 @@ function setUpPendingAutoSendHandoffCreate() {
     if (url === `${chatPath}/${otherChat.id}`) return Response.json({ conversation: otherChat });
     return fallbackFetch(input, init);
   };
-  const render = (chatId: string | null) => act(async () => root.render(
-    <I18nProvider initialLocale="en">
-      <SuperAgentWorkspace active chatId={chatId} onChatIdChange={onChatIdChange}
-        onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
-        onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()}
-      />
-    </I18nProvider>,
-  ));
+  const render = (chatId: string | null, strict = false) => act(async () => {
+    const view = (
+      <I18nProvider initialLocale="en">
+        <SuperAgentWorkspace active chatId={chatId} onChatIdChange={onChatIdChange}
+          onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+          onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    root.render(strict ? <StrictMode>{view}</StrictMode> : view);
+  });
   return {
     otherChat,
     handoffChat,
@@ -2856,7 +2859,7 @@ function setUpPendingAutoSendHandoffCreate() {
   };
 }
 
-registerChatSubmissionTests(() => container, getComposerEditor, setUpPendingAutoSendHandoffCreate);
+registerChatSubmissionTests(() => container, getComposerEditor, setUpPendingAutoSendHandoffCreate, typeInComposer);
 
 const pendingAutoSendArtifact = {
   id: 'handoff-artifact',
