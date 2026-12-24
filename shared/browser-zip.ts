@@ -85,8 +85,8 @@ async function runDeflateStream(
     await writePromise;
     return concatChunks(chunks, total);
   } catch (error) {
-    // fail-open: stream writer may already be errored/closed during abort cleanup
-    await writer.abort().catch(() => {});
+    // Stop both sides and observe any pending write when the reader stops early.
+    await Promise.allSettled([reader.cancel(), writer.abort(), writePromise]);
     throw error;
   }
 }
@@ -99,13 +99,15 @@ function hasUnsafePathSegment(seg: string): boolean {
 
 /**
  * Parses a ZIP buffer in browser or Node using Web Streams without external dependencies.
- * Rejects Zip Slip traversals, symlinks, encrypted archives, overlapping entries, and CRC mismatches.
+ * Rejects unsafe paths, encrypted archives, overlapping entries, and CRC mismatches.
+ * Symlinks are skipped by default or rejected when requested by the caller.
  */
 export async function readZipEntries(
   bytes: Uint8Array,
   options?: {
     maxFiles?: number;
     maxExpandedBytes?: number;
+    rejectSymlinks?: boolean;
     shouldSkipPath?: (cleanPath: string) => boolean;
     onSkip?: (cleanPath: string, uncompressedBytes: number) => void;
   },
@@ -117,7 +119,7 @@ export async function readZipEntries(
   };
 
   if (bytes.byteLength > maxExpandedBytes) {
-    throw new Error(`ZIP_TOO_LARGE: Archive exceeds ${Math.round(maxExpandedBytes / (1024 * 1024))} MiB limit`);
+    throw new ZipError('ZIP_TOO_LARGE', `ZIP_TOO_LARGE: Archive exceeds ${Math.round(maxExpandedBytes / (1024 * 1024))} MiB limit`);
   }
   if (bytes.byteLength < 22) {
     return failInvalid();
@@ -256,6 +258,7 @@ export async function readZipEntries(
     offset += 46 + nameLength + extraLength + commentLength;
 
     if (isSymlinkEntry) {
+      if (options?.rejectSymlinks) return failInvalid('Symbolic links are not allowed');
       continue;
     }
 
@@ -270,7 +273,7 @@ export async function readZipEntries(
     }
 
     if (files.size >= maxFiles) {
-      throw new Error(`ZIP_TOO_LARGE: ZIP contains more than ${maxFiles} files`);
+      throw new ZipError('ZIP_TOO_LARGE', `ZIP_TOO_LARGE: ZIP contains more than ${maxFiles} files`);
     }
 
     expanded += uncompressed;

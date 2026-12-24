@@ -1,3 +1,4 @@
+import { sha256Canonical } from '../../../shared/idempotency-key.ts';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { HtmlBundleOptimizationSummary } from '../../../shared/html-bundle-treeshake.ts';
 import {
@@ -137,12 +138,15 @@ export class HtmlCommunityService {
     return (await store.getProfile(viewer.userId)) ?? defaultProfile(viewer);
   }
 
-  private async saveOwnerSubmission(viewer: HtmlCloudViewer, item: HtmlCommunityItem, previous: HtmlCommunityItem | null) {
+  private async saveOwnerSubmission(
+    viewer: HtmlCloudViewer, item: HtmlCommunityItem, previous: HtmlCommunityItem | null, expectedRevision?: string,
+  ) {
     if (!viewer.userId || item.authorId !== viewer.userId) {
       throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can save this submission');
     }
     return this.store.withUserLock(viewer.userId, async store => {
       const current = await store.getSubmission(item.id);
+      this.assertApprovedRevision(current, expectedRevision);
       assertOwnerMayEdit(current?.moderationStatus);
       if (current?.authorId !== previous?.authorId || current?.updatedAt !== previous?.updatedAt
         || current?.visibility !== previous?.visibility || current?.snapshotRevision !== previous?.snapshotRevision) {
@@ -322,20 +326,37 @@ export class HtmlCommunityService {
     };
   }
 
+  async getOwnedSubmission(viewer: HtmlCloudViewer, id: string): Promise<HtmlCommunityItem> {
+    if (!viewer.signedIn || !viewer.userId) throw new HtmlCommunityError(401, 'UNAUTHORIZED', 'Sign in required');
+    const item = await this.store.getSubmission(id);
+    if (!item || item.authorId !== viewer.userId) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
+    return item;
+  }
+
+  private assertApprovedRevision(item: HtmlCommunityItem | null, expected?: string) {
+    if (expected && sha256Canonical(item) !== expected) {
+      throw new HtmlCommunityError(409, 'SUBMISSION_CHANGED', 'The submission changed. Request approval again.');
+    }
+  }
+
   async uploadAndDeploy(
     viewer: HtmlCloudViewer,
     input: UploadAndDeployInput,
+    expectedRevision?: string,
   ): Promise<{
     submission: HtmlCommunityItem;
     optimization: HtmlBundleOptimizationSummary;
   }> {
+    if (expectedRevision && input.submissionId) {
+      this.assertApprovedRevision(await this.getOwnedSubmission(viewer, input.submissionId), expectedRevision);
+    }
     return executeUploadAndDeploy(
       {
         store: this.store,
         publisher: this.publisher,
         policy: this.policy,
         checkUploadQuota: (visibility, previous) => this.assertFreeQuotas(this.store, viewer, visibility, previous),
-        saveSubmission: (item, previous) => this.saveOwnerSubmission(viewer, item, previous),
+        saveSubmission: (item, previous) => this.saveOwnerSubmission(viewer, item, previous, expectedRevision),
       },
       viewer,
       input,
@@ -455,6 +476,7 @@ export class HtmlCommunityService {
       title?: string;
       description?: string;
     },
+    expectedRevision?: string,
   ): Promise<{ submission: HtmlCommunityItem }> {
     if (!viewer.signedIn || !viewer.userId) {
       throw new HtmlCommunityError(401, 'UNAUTHORIZED', 'Sign in required');
@@ -485,10 +507,10 @@ export class HtmlCommunityService {
       allowRemix: patch.allowRemix ?? existing.allowRemix,
       updatedAt: Date.now(),
     };
-    return { submission: await this.saveOwnerSubmission(viewer, updated, existing) };
+    return { submission: await this.saveOwnerSubmission(viewer, updated, existing, expectedRevision) };
   }
 
-  async withdrawSubmission(viewer: HtmlCloudViewer, id: string): Promise<{ submission: HtmlCommunityItem }> {
+  async withdrawSubmission(viewer: HtmlCloudViewer, id: string, expectedRevision?: string): Promise<{ submission: HtmlCommunityItem }> {
     if (!viewer.signedIn || !viewer.userId) throw new HtmlCommunityError(401, 'UNAUTHORIZED', 'Sign in required');
     const existing = await this.store.getSubmission(id);
     if (!existing) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
@@ -498,7 +520,7 @@ export class HtmlCommunityService {
       ...existing, visibility: 'unlisted', updatedAt: Date.now(),
       moderationStatus: needsManualReview(existing) ? 'pending' : 'none',
     };
-    return { submission: await this.saveOwnerSubmission(viewer, updated, existing) };
+    return { submission: await this.saveOwnerSubmission(viewer, updated, existing, expectedRevision) };
   }
 
   async deleteSubmission(viewer: HtmlCloudViewer, id: string): Promise<{ deleted: boolean }> {

@@ -1,3 +1,8 @@
+import type { PublishApprovals } from '../../../shared/publish-approval.ts';
+import type { AuthContext } from '../../contracts/auth.ts';
+import { createHtmlApprovalGate } from '../../services/html-community/agent-approval.ts';
+import { createHtmlAgentUploads } from '../../services/html-community/agent-upload.ts';
+import { resolveHtmlCloudViewer } from '../../services/html-community/viewer.ts';
 import type { Hono, MiddlewareHandler } from 'hono';
 import { isVisibleInPublicHtmlCommunity } from '../../../shared/html-community.ts';
 import { parseLocalizedHtmlCommunityPath } from '../../../shared/localized-html-community.ts';
@@ -48,7 +53,7 @@ export function createHtmlCommunityRuntime(deps: {
   config: HtmlMountConfig;
   shareOrigin: string;
   appOrigin: string;
-}): { enabled: boolean; service: HtmlCommunityService } {
+}) {
   const enabled = deps.config.HTML_COMMUNITY_ENABLED !== false;
   const publisher = createCloudHtmlArtifactPublisher({
     shareOrigin: deps.shareOrigin,
@@ -74,7 +79,19 @@ export function createHtmlCommunityRuntime(deps: {
     policy,
     adminToken: deps.config.OPENDESIGN_HTML_MODERATION_TOKEN || deps.config.OPENDESIGN_HTML_COMMUNITY_ADMIN_TOKEN,
   });
-  return { enabled, service };
+  return { enabled, service, policy };
+}
+
+export function createHtmlAgentRuntime(deps: Parameters<typeof createHtmlAgentUploads>[0] & {
+  authStore: Pick<AuthStore, 'findUserById'>;
+  gateway?: import('../../services/account-plan.ts').AccountPlanSource['gateway'];
+  publishApprovals: PublishApprovals;
+}) {
+  return {
+    uploads: createHtmlAgentUploads(deps),
+    resolveViewer: (auth: AuthContext) => resolveHtmlCloudViewer(auth, deps),
+    requireApproval: createHtmlApprovalGate(deps.publishApprovals, deps.origin),
+  };
 }
 
 export function mountHtmlCommunityShareRoutes(

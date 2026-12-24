@@ -39,7 +39,7 @@ import {
   handlePilotPublishCloudWeb,
 } from './pilot-kernel-extras.ts';
 import type { AccountPlanSource } from '../services/account-plan.ts';
-import { isHtmlCommunityPublishCall, runHtmlCommunityPublishCall } from './html-community-tools.ts';
+import { isHtmlCommunityPublishCall, dispatchHtmlCommunityPublish, type HtmlAgentPorts } from './html-community-tools.ts';
 import {
   dispatchCloudCatalog,
   handleDesignCatalog,
@@ -105,6 +105,7 @@ export interface McpDomainPorts extends AccountPlanSource {
   designPublication?: import('../services/design-web-publish.ts').DesignWebPublishService;
   motionPublication?: import('../services/motion-web-publish.ts').MotionWebPublishService;
   gamePublication?: import('../services/game-web-publish.ts').GameWebPublishService;
+  htmlAgent?: HtmlAgentPorts;
   htmlCommunity?: import('../services/html-community/service.ts').HtmlCommunityService;
   componentFiles?: MotionComponentFiles;
   projects?: {
@@ -346,10 +347,12 @@ export class McpToolDispatcher {
     this.ports = ports;
     this.cloudTracking = options?.cloudTracking;
     this.toolTimeoutMs = options?.toolTimeoutMs;
-    this.phase1ByName = new Map(cloudPhase1Tools(config.APP_PUBLIC_ORIGIN, Boolean(ports.wechatPublish), Boolean(ports.customizeGame)).map(tool => [tool.name, tool]));
+    this.phase1ByName = new Map(cloudPhase1Tools(config.APP_PUBLIC_ORIGIN, Boolean(ports.wechatPublish), Boolean(ports.customizeGame), this.supportsHtmlAgent).map(tool => [tool.name, tool]));
   }
+
   get supportsGameCustomize() { return Boolean(this.ports.customizeGame); }
   get supportsHtmlCommunity() { return this.config.HTML_COMMUNITY_ENABLED !== false && Boolean(this.ports.htmlCommunity); }
+  get supportsHtmlAgent() { return this.supportsHtmlCommunity && Boolean(this.ports.htmlAgent); }
   get supportsWechatPublish() { return Boolean(this.ports.wechatPublish); }
 
   async dispatch(
@@ -508,6 +511,22 @@ export class McpToolDispatcher {
       return balanceStopResult(result, error);
     };
     const execute = async (): Promise<McpToolCallResponse> => {
+      if (definition && isHtmlCommunityPublishCall(name, argsObj)) {
+        if (this.config.HTML_COMMUNITY_ENABLED === false) {
+          throw new CloudError('NOT_FOUND', 'MCP_TOOL_NOT_EXPOSED: opendesign_publish', { status: 404, applied: false });
+        }
+        const service = this.ports.htmlCommunity;
+        if (!service) throw new CloudError('SERVICE_UNAVAILABLE', 'Explore is unavailable.', { applied: false });
+        accepted = true;
+        const result = await dispatchHtmlCommunityPublish(ctx.auth, service, argsObj, this.ports, this.ports.htmlAgent);
+        const pending = publishApprovalMcpResult(result, undefined);
+        if (pending && 'content' in pending) {
+          emitToolFinished('failure', { failureCode: 'policy_blocked', failureCategory: 'policy', metricOutcome: 'ok' });
+          return pending as McpToolCallResponse;
+        }
+        emitToolFinished('success');
+        return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
+      }
       // Cloud Pilot turns run strictly against the unified OpenDesign Kernel v2 surface (`opendesign_*`):
       // Game operations run against the Shelf revision Pilot committed (OPEND-6188/OPEND-6489), Motion operations
       // run against workspace project/export services, and Catalog queries serve read-only Motion/Design/Game catalogs.
@@ -518,6 +537,7 @@ export class McpToolDispatcher {
             applied: false,
           });
         }
+
         if (name === 'opendesign_catalog') {
           const catalogInput = normalizeCloudCatalogArgs(argsObj) as Record<string, unknown>;
           validateInput(definition.inputSchema, catalogInput);
@@ -607,13 +627,6 @@ export class McpToolDispatcher {
           };
         }
 
-        if (this.supportsHtmlCommunity && isHtmlCommunityPublishCall(name, argsObj)) {
-          accepted = true;
-          const rawResult = await runHtmlCommunityPublishCall({ auth: ctx.auth, service: this.ports.htmlCommunity, account: this.ports, argsObj, requireScopes: requireToolScopes });
-          const result = publicToolResult(rawResult) as Record<string, unknown>;
-          emitToolFinished('success');
-          return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
-        }
         if (name === 'opendesign_publish' && argsObj.target === 'cloud_web') {
           accepted = true;
           const { result: rawResult, workId } = await handlePilotPublishCloudWeb(ctx, this.ports, argsObj, claims, pilotGameToolError);

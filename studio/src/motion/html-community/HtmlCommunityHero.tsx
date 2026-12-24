@@ -19,6 +19,12 @@ const MCP_TABS: ReadonlyArray<{ id: HtmlMcpTabId; icon: string; label: string; h
     hint: 'Connect any cloud or remote MCP client over Streamable HTTP; mint a Bearer token in MCP Settings when auth is enabled.',
   },
   {
+    id: 'prompt',
+    icon: 'code-s-slash-line',
+    label: 'Full Agent Prompt',
+    hint: 'Connects your Agent to the live MCP endpoint and workflow guide',
+  },
+  {
     id: 'local',
     icon: 'code-s-slash-line',
     label: 'Local Stdio',
