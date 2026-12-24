@@ -116,6 +116,10 @@ describe('One Tap auth journey instrumentation', () => {
       await h.cloudTracking.shutdown({ timeoutMs: 2000 });
       const stages = h.tracking.events.filter(event => event.event === 'auth_journey_stage_reached');
       assert.deepEqual(stages.map(event => event.properties.stage).sort(), ['entry_start', 'session_established']);
+      const session = stages.find(event => event.properties.stage === 'session_established')!;
+      assert.equal(session.properties.account_id, 'usr_journey');
+      assert.equal(session.properties.distinct_id, 'usr_journey');
+      assert.equal(session.properties.workspace_id, 'ws_journey');
       assert.equal(new Set(stages.map(event => event.properties.journey_id)).size, 1);
       assert.deepEqual(stages.map(event => event.properties.attempt_id), ['att-1', 'att-1']);
       assert.deepEqual(stages.map(event => event.properties.transport), ['onetap', 'onetap']);
