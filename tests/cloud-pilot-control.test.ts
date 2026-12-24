@@ -3868,7 +3868,7 @@ test('TV adaptation carries only the selected source, direction and revision int
     const digest = 'f'.repeat(64);
     const turns = [
       ['帮我改编这个短剧', tvAdaptationHandoff({ blobSha256: digest }), digest],
-      ['帮我改编这个短剧 https://www.bilibili.com/video/BV1vLtj65EvB', tvAdaptationHandoff(undefined, '16:9'), '"aspectRatio":"16:9"'],
+      ['帮我按 16:9 横屏改编这个故事', tvAdaptationHandoff(undefined, '16:9'), '"aspectRatio":"16:9"'],
       ['从女主的视角写', tvAdaptationSelection({ subAction: 'draft_script', ...ids, suggestionId: 'dir-2' }), '"suggestionId":"dir-2"'],
       ['建画布看看报价', tvAdaptationSelection({ subAction: 'build_workflow', ...ids, expectedDraftRevision: 3 }), '"expectedDraftRevision":3'],
       ['继续上次的改编', tvAdaptationHandoff(ids), '"subAction":"get"'],
