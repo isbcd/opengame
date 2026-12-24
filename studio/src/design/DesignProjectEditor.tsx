@@ -21,6 +21,8 @@ import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { ResizablePane } from '../motion/ResizablePane';
 import { ReviewAnnotationGraphic } from '../motion/ReviewAnnotationGraphic';
+import { FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
+import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
 import { trackDesignEditorElementClick, useDesignPreviewLoadTracking } from './useDesignPreviewLoadTracking';
 import { captureSuperAgentPreviewSnapshot } from '../super-agent/superAgentClient';
@@ -426,6 +428,7 @@ export function DesignProjectEditor({
   const [agentNote, setAgentNote] = useState('');
   const [manualCopy, setManualCopy] = useState<string | null>(null);
   const [exporting, setExporting] = useState<DesignExportFormat | null>(null);
+  const [exported, setExported] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [openInOpen, setOpenInOpen] = useState(false);
   const [deviceOpen, setDeviceOpen] = useState(false);
@@ -893,7 +896,11 @@ export function DesignProjectEditor({
         : isHtmlActive ? effectiveFile : project.entry;
       const filename = await designClient.downloadExport(project.id, { format, versionId: exportVersionId, filePath });
       showToast(t('Exported {filename}', { filename }), 'info', 'feedback');
+      setExported(true);
     } catch (err) {
+      if (handleMonetizationGateError(err, { pageName: 'creative_studio', studioId: 'design', modality: 'image' })) {
+        return;
+      }
       showToast(err instanceof Error ? err.message : t('Export failed'), 'error', 'feedback');
     } finally {
       setExporting(null);
@@ -1775,6 +1782,10 @@ export function DesignProjectEditor({
             </Popover.Root>
           </div>
         </header>
+      )}
+
+      {exported && (
+        <FirstExportUpsellBar studioId="design" pageName="creative_studio" />
       )}
 
       {embedded ? embeddedToolbar : (

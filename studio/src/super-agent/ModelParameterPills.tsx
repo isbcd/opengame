@@ -7,6 +7,18 @@ import { cn } from '../components/ui/cn';
 import { Popover } from '../components/ui/Popover';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
+import { peekCachedGateway } from '../motion/gatewayClient';
+import {
+  YearEndExposure,
+  interactionMethod,
+  reportYearEndClick,
+  reportYearEndClickV2,
+  reportYearEndView,
+  reportYearEndViewV2,
+  yearEndExposureKey,
+  yearEndFields,
+} from '../motion/yearEndTracking';
 import {
   applyModelParamChange,
   effectiveFieldValue,
@@ -39,6 +51,9 @@ export function ModelParameterPills({
   popoverClassName = 'om-sa-ssot-popover',
   openMenu,
   disabled,
+  studioId,
+  isLockedResolution,
+  onLockedResolutionClick,
   onOpenMenuChange,
   onChange,
 }: {
@@ -51,10 +66,15 @@ export function ModelParameterPills({
   popoverClassName?: string;
   openMenu: string | null;
   disabled?: boolean;
+  studioId?: string;
+  isLockedResolution?: (value: string) => boolean;
+  onLockedResolutionClick?: (value: string, label: string, entryId?: string) => void;
   onOpenMenuChange: (menu: ModelParamMenuKey | null) => void;
   onChange: (nextValues: Record<string, unknown>, chosenField?: string) => void;
 }) {
   const { t } = useI18n();
+  const campaign = useBlackFridayActive();
+  const [resolutionHintEntryId, setResolutionHintEntryId] = useState(newCampaignEntryId);
   const inline = Boolean(inlineParameters);
 
   const {
@@ -146,6 +166,19 @@ export function ModelParameterPills({
         ? [{ value: undefined, label: t('Smart') }, ...visibleChoices.filter(choice => choice !== defaultChoice)]
         : visibleChoices;
       const selectedValue = currentVal === defaultChoice?.value ? undefined : currentVal;
+      const isResolutionField = field.key === 'resolution' || field.standardKey === 'resolution';
+      const lockedResolutions = isResolutionField && isLockedResolution
+        ? visibleChoices.filter(option => typeof option.value === 'string' && isLockedResolution(option.value))
+        : [];
+      const highestLockedResolution = lockedResolutions[lockedResolutions.length - 1];
+      const resolutionYearEnd = campaign && isResolutionField && highestLockedResolution
+        ? yearEndFields('ye_08', {
+            campaign,
+            targetTier: 'pro',
+            fallbackPlan: peekCachedGateway()?.status.providers.find(provider => provider.id === 'account')?.plan,
+          })
+        : null;
+      const trackingModality = modality === 'image' || modality === 'video' || modality === 'audio' ? { modality } : {};
 
       return (
         <div key={field.key} className="om-sa-mode-field">
@@ -157,11 +190,15 @@ export function ModelParameterPills({
           >
             {choices.map(option => {
               const isSmart = option.value === undefined;
-              const activeOption = selectedValue === option.value;
+              const locked = Boolean(
+                !isSmart && isResolutionField && typeof option.value === 'string' && isLockedResolution?.(option.value),
+              );
+              const activeOption = !locked && selectedValue === option.value;
               const blockedByReq = activeConstraints[field.key] !== undefined && activeConstraints[field.key] !== option.value;
               const rawLabel = option.label ?? String(option.value);
               const displayLabel = isSmart ? option.label
                 : option.value === -1 ? t('Auto') : formatParamDisplayValue(field, option.value, t);
+              const formattedLabel = isResolutionField ? formatResolutionLabel(displayLabel) : displayLabel;
               const box = isRatioTiles ? ratioPreviewBox(rawLabel) : null;
               return (
                 <Button
@@ -171,8 +208,14 @@ export function ModelParameterPills({
                   className="om-sa-popover-pill"
                   aria-pressed={activeOption}
                   data-active={activeOption || undefined}
+                  data-locked={locked || undefined}
                   disabled={blockedByReq}
                   onClick={() => {
+                    if (locked && typeof option.value === 'string') {
+                      onOpenMenuChange(null);
+                      onLockedResolutionClick?.(option.value, formattedLabel);
+                      return;
+                    }
                     updateField(field, option.value);
                     if (options?.autoClose) onOpenMenuChange(null);
                   }}
@@ -187,12 +230,62 @@ export function ModelParameterPills({
                     <RemixIcon name={isSmart ? 'fullscreen-line' : 'layout-line'} size={16} />
                   ) : null}
                   <span>
-                    {inline && field.standardKey === 'resolution' ? formatResolutionLabel(displayLabel) : displayLabel}
+                    {inline && field.standardKey === 'resolution' ? formattedLabel : displayLabel}
                   </span>
+                  {locked && <RemixIcon name="lock-line" size={11} aria-hidden="true" />}
                 </Button>
               );
             })}
           </div>
+          {resolutionYearEnd && highestLockedResolution && typeof highestLockedResolution.value === 'string' && onLockedResolutionClick && (
+            <Button
+              variant="plain"
+              type="button"
+              className="om-resolution-yearend-hint"
+              onClick={event => {
+                const clickedId = resolutionHintEntryId;
+                reportYearEndClick('creative_studio', 'generation_params', 'open_upgrade', {
+                  ...resolutionYearEnd,
+                  hook_id: 'studio_res_gate',
+                  entry_id: clickedId,
+                  interaction_method: interactionMethod(event),
+                  ...(studioId ? { studio_id: studioId } : {}),
+                  ...trackingModality,
+                });
+                reportYearEndClickV2('resolution_hint', 'studio', clickedId);
+                onOpenMenuChange(null);
+                onLockedResolutionClick(
+                  String(highestLockedResolution.value),
+                  formatResolutionLabel(highestLockedResolution.label ?? String(highestLockedResolution.value)),
+                  clickedId,
+                );
+                window.setTimeout(() => setResolutionHintEntryId(newCampaignEntryId()), 0);
+              }}
+            >
+              {(inline || openMenu !== null) && (
+                <YearEndExposure
+                  exposureKey={yearEndExposureKey(resolutionYearEnd, `sa_resolution_hint|${resolutionHintEntryId}`)}
+                  report={() => {
+                    reportYearEndView('creative_studio', 'generation_params', 'upgrade', {
+                      ...resolutionYearEnd,
+                      hook_id: 'studio_res_gate',
+                      entry_id: resolutionHintEntryId,
+                      ...(studioId ? { studio_id: studioId } : {}),
+                      ...trackingModality,
+                    });
+                    reportYearEndViewV2('resolution_hint', 'studio', resolutionHintEntryId);
+                  }}
+                />
+              )}
+              <RemixIcon name="flashlight-fill" size={11} />
+              <span className="om-resolution-yearend-hint-text">
+                {t('Year-End 60% off · Unlock {resolutions}', {
+                  resolutions: [...new Set(lockedResolutions.map(opt => formatResolutionLabel(opt.label ?? String(opt.value))))].join(' / '),
+                })}
+              </span>
+              <span className="om-resolution-yearend-hint-cta">{t('Upgrade')}</span>
+            </Button>
+          )}
           {field.allowCustom && (
             <input
               type="text"

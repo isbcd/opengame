@@ -59,6 +59,7 @@ export function MediaModelPopover({
     badge?: ReactNode;
     description?: string;
     tier: (model: Model) => { locked: boolean; badge: ReactNode };
+    footer?: ReactNode;
   };
 }) {
   const { t } = useI18n();
@@ -163,7 +164,7 @@ export function MediaModelPopover({
                 className="om-sa-mode-model-row"
                 onClick={() => {
                   onSelect(model.id, model);
-                  if (!imageSettings) onOpenChange(false);
+                  if (!imageSettings || tier?.locked) onOpenChange(false);
                 }}
               >
                 <span className="om-sa-mode-model-avatar" aria-hidden="true">
@@ -189,6 +190,7 @@ export function MediaModelPopover({
             </div>
           )}
         </div>
+        {dock?.footer}
         {onOpenModelSettings && (
           <div className="om-sa-model-menu-foot">
             <Button

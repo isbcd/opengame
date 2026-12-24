@@ -1,7 +1,8 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { planMediaEntitlement } from '../../../../shared/account-plan';
 import { assetDownloadUrl, assetMediaUrl, assetUploadAccept, type AssetReference, type LibraryAsset } from '../../../../shared/asset-library';
-import { modelReferenceLimit } from '../../../../shared/gateway';
+import { modelReferenceLimit, type GenerationJob } from '../../../../shared/gateway';
 import { usesInputImageRatio, type GenerationOption } from '../../../../shared/generation-options';
 import { durationKeys, pickMinimalFields, workflowMusicDurationField } from './mediaStepParams';
 import type { PoolItem, ScenarioRun, StepIteration } from '../../../../shared/scenario-runs';
@@ -14,6 +15,7 @@ import { Skeleton } from '../../components/ui/Skeleton';
 import { assetUploadFormatsHint, assetUploadMessage, recordAssetUploadFailure, type AssetUploadSummary } from '../../i18n/assetUploadMessages';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
+import { useAccountSummary } from '../../motion/AccountSettings';
 import { AssetAudioPreview } from '../../motion/AssetAudioPreview';
 import { AssetPicker } from '../../motion/AssetBrowser';
 import { uploadLibraryAsset } from '../../motion/assetClient';
@@ -21,7 +23,12 @@ import { needsImage, sceneDestination, studioScenes } from '../../motion/creativ
 import { DurationControl } from '../../motion/GenerationParameters';
 import { providerDisplayName } from '../../motion/imageMenuModels';
 import { ConcurrencyQueueUpgradeBar } from '../../motion/monetization/ConcurrencyQueueUpgradeBar';
+import { FailureCardGateButton } from '../../motion/monetization/FailureCardGateButton';
+import { FirstExportUpsellBar } from '../../motion/monetization/FirstExportUpsellBar';
+import { handleMonetizationGateError } from '../../motion/monetization/monetizationGateBus';
+import { StudioFreeGateCard } from '../../motion/monetization/StudioFreeGateCard';
 import { useMediaCatalog } from '../../motion/useMediaCatalog';
+import { useIsKnownCloudGuest } from '../../utils/cloudRuntime';
 import { ScenarioApiError } from '../scenarioClient';
 import type { StepProps } from '../stepContract';
 import { BindingSlot } from './BindingSlot';
@@ -93,6 +100,15 @@ export function MediaStep(props: StepProps) {
   } = props;
 
   const { t, locale } = useI18n();
+  const { account } = useAccountSummary({ eager: false });
+  const cloudGuest = useIsKnownCloudGuest();
+  const showFreeGate = Boolean(
+    !cloudGuest
+    && account?.state === 'signed-in'
+    && !account.billingUnavailable
+    && planMediaEntitlement(account.plan) === 'not-included',
+  );
+  const [downloadedOutput, setDownloadedOutput] = useState(false);
   const modality: 'image' | 'video' | 'audio' =
     step.type === 'video' ? 'video' : step.type === 'audio' ? 'audio' : 'image';
   const uploadHintId = useId();
@@ -309,6 +325,14 @@ export function MediaStep(props: StepProps) {
       });
       toast.showToast(t('Generation started'), 'info', 'feedback');
     } catch (error) {
+      if (handleMonetizationGateError(error, {
+        pageName: 'creative_studio',
+        studioId: 'ads',
+        modality,
+        provider: selectedModel?.provider,
+      })) {
+        return;
+      }
       if (error instanceof ScenarioApiError && error.code === 'PROVIDER_UNAVAILABLE') {
         setProviderUnavailable(true);
         toast.showToast(t('No configured model provider is available for this step.'), 'error', 'feedback');
@@ -578,6 +602,15 @@ export function MediaStep(props: StepProps) {
             </Button>
           )}
         </div>
+
+        {showFreeGate && (
+          <StudioFreeGateCard
+            pageName="creative_studio"
+            studioId="ads"
+            modality={modality}
+            testId="ads-studio-free-gate"
+          />
+        )}
 
         {sceneIds.length > 1 && (
           <div className="om-step-chip-list" role="group" aria-label={t('Mode')}>
@@ -969,6 +1002,38 @@ export function MediaStep(props: StepProps) {
                 )}
                 {activeIteration.job.state === 'failed' && (
                   <>
+                    <FailureCardGateButton
+                      job={{
+                        id: activeIteration.job.jobId ?? activeIteration.id,
+                        state: 'failed',
+                        modality: activeIteration.job.modality,
+                        error: activeIteration.job.error,
+                        prompt: activeIteration.prompt ?? '',
+                        parameters: {},
+                        requestHash: '',
+                        phase: activeIteration.job.phase ?? 'failed',
+                        assets: [],
+                        createdAt: activeIteration.createdAt,
+                        updatedAt: activeIteration.createdAt,
+                        model: {
+                          id: activeIteration.job.model,
+                          provider: availableModels.find(m => m.id === activeIteration.job?.model)?.provider ?? 'opendesign',
+                          label: activeJobModelLabel,
+                          modality: activeIteration.job.modality,
+                          modelId: activeIteration.job.model,
+                          source: 'live',
+                          mode: activeIteration.job.modality === 'video'
+                            ? 'text-to-video'
+                            : activeIteration.job.modality === 'audio'
+                              ? 'text-to-audio'
+                              : 'text-to-image',
+                        },
+                      } satisfies GenerationJob}
+                      pageName="creative_studio"
+                      studioId="ads"
+                      fallbackModality={modality}
+                      className="om-step-failure-gate-btn"
+                    />
                     <Button
                       variant={showLimitHint && !switchedModel ? 'secondary' : 'ghost'}
                       size="sm"
@@ -1000,7 +1065,7 @@ export function MediaStep(props: StepProps) {
                       <img src={src} alt={item.label} loading="lazy" />
                       <figcaption className="om-step-media-caption">
                         <span>{item.label}</span>
-                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })}>
+                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })} onClick={() => setDownloadedOutput(true)}>
                           <RemixIcon name="download-2-line" size={14} />
                         </a>
                       </figcaption>
@@ -1014,7 +1079,7 @@ export function MediaStep(props: StepProps) {
                       <StepVideoPreview key={src} src={src} active={active} label={item.label} />
                       <figcaption className="om-step-media-caption">
                         <span>{item.label}</span>
-                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })}>
+                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })} onClick={() => setDownloadedOutput(true)}>
                           <RemixIcon name="download-2-line" size={14} />
                         </a>
                       </figcaption>
@@ -1028,7 +1093,7 @@ export function MediaStep(props: StepProps) {
                       <AudioPreviewCard src={src} />
                       <div className="om-step-media-caption">
                         <span>{item.label}</span>
-                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })}>
+                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })} onClick={() => setDownloadedOutput(true)}>
                           <RemixIcon name="download-2-line" size={14} />
                         </a>
                       </div>
@@ -1052,6 +1117,9 @@ export function MediaStep(props: StepProps) {
             </div>
           ) : (
             <p className="om-step-muted">{t('No media outputs attached to this version yet.')}</p>
+          )}
+          {downloadedOutput && (
+            <FirstExportUpsellBar studioId="motion" pageName="creative_studio" />
           )}
         </section>
         );

@@ -14,6 +14,7 @@ import type { WebPublishTargetKind } from '../../../shared/web-publish';
 import { Popover } from '../components/ui/Popover';
 import { WebPublishPopover } from '../components/WebPublishPopover';
 import { resolveRemixOutputRevision } from '../motion/game/gameSkins';
+import { FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
 import { designClient } from '../design/designClient';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -489,6 +490,7 @@ export function ArtifactDeliverableCard({
 }: ArtifactDeliverableCardProps) {
   const { t } = useI18n();
   const [exportBusy, setExportBusy] = useState(false);
+  const [exported, setExported] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [coverIdx, setCoverIdx] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -607,6 +609,7 @@ export function ArtifactDeliverableCard({
         fallback,
       );
       onNotify?.(t('Exported {name}', { name: filename }), 'info');
+      setExported(true);
     } catch (error) {
       onNotify?.(error instanceof Error ? error.message : t('Export failed'), 'error');
     } finally {
@@ -624,6 +627,7 @@ export function ArtifactDeliverableCard({
         filePath: artifact.entry ?? null,
       });
       onNotify?.(t('Exported {name}', { name: filename }), 'info');
+      setExported(true);
     } catch (error) {
       onNotify?.(error instanceof Error ? error.message : t('Export failed'), 'error');
     } finally {
@@ -637,6 +641,7 @@ export function ArtifactDeliverableCard({
     try {
       const filename = await triggerFetchDownload(url, fallbackName);
       onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
+      setExported(true);
     } catch (error) {
       onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
     } finally {
@@ -1025,6 +1030,21 @@ export function ArtifactDeliverableCard({
           </>
         )}
       </div>
+
+      {exported && (
+        <FirstExportUpsellBar
+          studioId={
+            artifact.kind === 'game-project'
+              ? 'game'
+              : artifact.kind === 'motion-project' || artifact.kind === 'motion-export' || artifact.kind === 'asset-video' || artifact.kind === 'asset-audio'
+                ? 'motion'
+                : artifact.kind === 'design-project' || artifact.kind === 'brand-kit' || artifact.kind === 'web' || artifact.kind === 'asset-image'
+                  ? 'design'
+                  : 'super_agent'
+          }
+          pageName="creative_studio"
+        />
+      )}
 
       {lightboxMedia && (
         <MediaPreviewLightbox

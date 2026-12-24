@@ -1,8 +1,9 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import qrcode from 'qrcode-generator';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { currentProductId } from '../../../shared/product-identity';
+import { normalizePlanTier } from '../motion/yearEndFlagships';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import type { WebPublicationRecord, WebPublishMode, WebPublishStatusResponse, WebPublishTargetKind } from '../../../shared/web-publish';
 import { useI18n, type Translate } from '../i18n/I18n';
@@ -11,10 +12,19 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { notifyAccountChanged, startPublishSignIn, usePublishSession } from '../gameHostBoundary/account';
 import { useAccountSummary } from '../motion/AccountSettings';
+import {
+  YEAR_END_CAMPAIGN,
+  campaignPricingUrl,
+  newCampaignEntryId,
+  useBlackFridayActive,
+} from '../motion/campaignAttribution';
+import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
 import { gatewayRequest } from '../motion/gatewayClient';
+import { FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
 import { notifyProvidersChanged } from '../motion/useProviderDirectory';
-import { publishAccountAttribution } from '../motion/pageTracking';
+import { publishAccountAttribution, reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
 import { newTrackingId, send } from '../motion/reporting';
+import { routeUpgradeClick } from '../motion/upgradeRouting';
 import { normalizeHookId, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { resolveRemixOutputRevision, useCopySyncedVersion } from '../motion/game/gameSkins';
@@ -193,6 +203,11 @@ export function WebPublishPopover({
   const publishSession = usePublishSession(usesWebSession);
   const [sessionExpired, setSessionExpired] = useState(false);
   const { account, refresh: refreshAccount, setAccount } = useAccountSummary({ eager: !lazy, enabled: !usesWebSession });
+  const { account: planAccount } = useAccountSummary({ eager: false });
+  const campaign = useBlackFridayActive();
+  const [unlistedEntryId, setUnlistedEntryId] = useState(newCampaignEntryId);
+  const markUnlistedCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'game_publish_unlisted_upgrade');
+  const unlistedGateReportedRef = useRef(false);
   const publishHookId = targetKind === 'game' ? 'game_publish_signin' as const : 'cloud_share_signin' as const;
   const [status, setStatus] = useState<WebPublishStatusResponse | null>(null);
   const resolvedAccountState: AccountSummary['state'] | undefined =
@@ -515,6 +530,73 @@ export function WebPublishPopover({
   const accountState = resolvedAccountState ?? 'signed-out';
   const signedIn = accountState === 'signed-in';
   const authorizing = accountState === 'authorizing';
+  const effectivePlanAccount = account ?? planAccount;
+  const resolvedPlanTier = normalizePlanTier(effectivePlanAccount?.plan);
+  const showUnlistedUpgrade = Boolean(
+    signedIn
+    && targetKind !== 'game'
+    && !effectivePlanAccount?.billingUnavailable
+    && resolvedPlanTier === 'free',
+  );
+  useEffect(() => {
+    if (!open || !showUnlistedUpgrade) {
+      unlistedGateReportedRef.current = false;
+      return;
+    }
+    if (!unlistedGateReportedRef.current) {
+      unlistedGateReportedRef.current = true;
+      trackV2ElementViewed(
+        {
+          page: 'studio',
+          area: 'publish_popover',
+          element: 'upgrade',
+          hook_id: normalizeHookId('game_publish_unlisted_upgrade'),
+          entry_id: unlistedEntryId,
+          ...(validWorkId ? { work_id: validWorkId } : {}),
+        },
+        { studio: publishStudio, workType: publishWorkType },
+      );
+      reportEntitlementGateView('creative_studio', 'game_publish_unlisted_upgrade', {
+        studio_id: publishStudio,
+        publish_target: targetKind,
+        entry_id: unlistedEntryId,
+        ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
+      });
+    }
+  }, [open, showUnlistedUpgrade, unlistedEntryId, validWorkId, publishStudio, publishWorkType, targetKind, campaign]);
+  const handleUnlistedUpgradeClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    const clickedId = unlistedEntryId;
+    markUnlistedCheckoutReturn(clickedId);
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'publish_popover',
+        element: 'upgrade',
+        hook_id: normalizeHookId('game_publish_unlisted_upgrade'),
+        entry_id: clickedId,
+        ...(validWorkId ? { work_id: validWorkId } : {}),
+      },
+      { studio: publishStudio, workType: publishWorkType },
+    );
+    routeUpgradeClick(event, 'opengame_publish_unlisted', clickedId, {
+      context: { studioId: publishStudio, modality: 'all' },
+      signedIn,
+      report: destination => reportEntitlementGateClick('creative_studio', 'open_pricing', 'game_publish_unlisted_upgrade', {
+        studio_id: publishStudio,
+        publish_target: targetKind,
+        entry_id: clickedId,
+        destination,
+        ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
+      }),
+    });
+    window.setTimeout(() => setUnlistedEntryId(newCampaignEntryId()), 0);
+  };
+  const unlistedUpgradeHref = showUnlistedUpgrade
+    ? campaignPricingUrl(locale, 'opengame_publish_unlisted', unlistedEntryId, {
+        studioId: publishStudio,
+        modality: 'all',
+      })
+    : '';
   const signInGateReportedRef = useRef(false);
   useEffect(() => {
     if (!open || signedIn) { signInGateReportedRef.current = false; return; }
@@ -879,6 +961,34 @@ export function WebPublishPopover({
               </Button>
             )}
           </div>
+
+          {showUnlistedUpgrade && (
+            <div className="om-web-publish-unlisted-card" data-testid="web-publish-unlisted-hook">
+              <div className="om-web-publish-unlisted-copy">
+                <strong>
+                  <RemixIcon name="eye-off-line" size={13} />
+                  <span>{t('Unlisted link (private preview)')}</span>
+                </strong>
+                <span>{t('Free links are shared in the community. Upgrade to Go+ to keep share links unlisted.')}</span>
+              </div>
+              <a
+                className="om-web-publish-unlisted-link"
+                href={unlistedUpgradeHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={handleUnlistedUpgradeClick}
+                onAuxClick={event => { if (event.button === 1) handleUnlistedUpgradeClick(event); }}
+              >
+                <RemixIcon name="sparkling-line" size={13} />
+                <span>{campaign ? t('Upgrade · 60% OFF') : t('Upgrade to Go+')}</span>
+                <RemixIcon name="external-link-line" size={12} />
+              </a>
+            </div>
+          )}
+
+          {isPublished && pub?.url && targetKind !== 'game' && (
+            <FirstExportUpsellBar studioId={publishStudio} pageName="creative_studio" />
+          )}
         </>
       ) : (
         <>

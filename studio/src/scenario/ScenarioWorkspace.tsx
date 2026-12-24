@@ -37,6 +37,8 @@ import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
+import { FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
+import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
 import { startBackgroundSuperAgentTask } from '../super-agent/backgroundSuperAgentTask';
@@ -678,6 +680,13 @@ export function ScenarioWorkspace({
         });
         toast.showToast(t('Generation started'), 'info', 'feedback');
       } catch (err) {
+        if (handleMonetizationGateError(err, {
+          pageName: 'creative_studio',
+          studioId: 'ads',
+          modality: iteration.job.modality,
+        })) {
+          return;
+        }
         if (!isScenarioConflictError(err)) {
           toast.showToast(err instanceof Error ? err.message : t('Could not retry generation'), 'error', 'feedback');
         }
@@ -1168,6 +1177,10 @@ export function ScenarioWorkspace({
           exportReport={exportReport}
           onOpenStep={handleOpenStepInManual}
         />
+      )}
+
+      {scopedExportState?.status === 'ready' && (
+        <FirstExportUpsellBar studioId="motion" pageName="creative_studio" />
       )}
 
       <div

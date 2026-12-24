@@ -1,8 +1,11 @@
 import { modeToSuperAgentIntent, type SuperAgentChat, type SuperAgentModeId } from '../../../shared/super-agent';
 
+export type V2SuperAgentStudioId = 'game' | 'motion' | 'design' | 'super_agent';
+export type MonetizationStudioId = V2SuperAgentStudioId | 'ads';
+
 export function resolveLiveMediaStudioId(
   chat: Pick<SuperAgentChat, 'projectKind' | 'intent'>,
-): 'game' | 'motion' | 'design' | 'super_agent' {
+): V2SuperAgentStudioId {
   if (chat.projectKind === 'game' || chat.intent === 'game') return 'game';
   if (chat.projectKind === 'motion' || chat.intent === 'video' || chat.intent === 'audio') return 'motion';
   if (
@@ -23,6 +26,31 @@ export function resolveLiveMediaStudioId(
 export function resolvePickerStudioId(
   mode: SuperAgentModeId | 'poster' | null,
   chat?: Pick<SuperAgentChat, 'projectKind' | 'intent'> | null,
-): ReturnType<typeof resolveLiveMediaStudioId> {
+): V2SuperAgentStudioId {
   return resolveLiveMediaStudioId(mode ? { intent: modeToSuperAgentIntent(mode) } : chat ?? {});
+}
+
+const ADS_MARKETING_HINT_RE = /^(?:ads|marketing|ad[-_]?campaign|product[-_]?ads|social[-_]?ads|ugc[-_]?ads|promo[-_]?ads)/i;
+
+/**
+ * Resolves the fine-grained monetization studio ID used for V1 funnel attribution,
+ * distinguishing Ads / Marketing scenario workflows (`'ads'`) from general Motion / Design.
+ */
+export function resolveMonetizationStudioId(
+  chat?: Pick<SuperAgentChat, 'projectKind' | 'intent'> | null,
+  options?: { scenarioId?: string | null; isAds?: boolean; mode?: SuperAgentModeId | 'poster' | null },
+): MonetizationStudioId {
+  if (options?.isAds) return 'ads';
+  if (options?.scenarioId && ADS_MARKETING_HINT_RE.test(options.scenarioId.trim())) {
+    return 'ads';
+  }
+  if (options?.mode) {
+    return resolvePickerStudioId(options.mode, chat);
+  }
+  return resolveLiveMediaStudioId(chat ?? {});
+}
+
+/** Maps a fine-grained monetization studio ID into the locked Tracking V2 `V2Studio` enum. */
+export function toV2MonetizationStudio(studioId: MonetizationStudioId): V2SuperAgentStudioId {
+  return studioId === 'ads' ? 'motion' : studioId;
 }

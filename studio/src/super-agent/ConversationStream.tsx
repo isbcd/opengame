@@ -14,6 +14,7 @@ import { captureStorageScope, readStorage, writeStorage } from '../gameHostBound
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Suspense, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { planMediaEntitlement } from '../../../shared/account-plan';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { designRoutes, findDesignScenario } from '../../../shared/design-project';
 import { designClient } from '../design/designClient';
@@ -108,6 +109,8 @@ import { gatewayRequest } from '../motion/gatewayClient';
 import { inspectBridgeAgent, notifyRuntimesChanged } from '../motion/useAgentRuntimes';
 import { notifyAgentsChanged } from '../motion/useLocalAgents';
 import { AgentLaunchDialog } from '../motion/AgentSettings';
+import { useAccountSummary } from '../motion/AccountSettings';
+import { StudioFreeGateCard } from '../motion/monetization/StudioFreeGateCard';
 import { WorkspaceBack } from '../motion/WorkspaceBack';
 import { resolvePickerStudioId } from './chatStudioId';
 import { AgentModelPicker } from './AgentModelPicker';
@@ -3050,6 +3053,34 @@ export function ConversationStream({
     if (onOpenModelSettings) onOpenModelSettings();
     else onOpenAgentSettings();
   };
+  const { account: composerAccount } = useAccountSummary({ eager: false });
+  const isMediaOrGameMode = Boolean(
+    activeMode && (
+      activeMode.id === 'game'
+      || activeMode.id === 'image'
+      || activeMode.id === 'media'
+      || activeMode.id === 'audio'
+      || activeMode.id === 'motion'
+      || (activeMode.id === 'design' && modeOptions.designFormat === 'image')
+    ),
+  );
+  const composerFreeGateModality: 'image' | 'video' | 'audio' | 'all' =
+    activeMode?.id === 'image' || (activeMode?.id === 'design' && modeOptions.designFormat === 'image')
+      ? 'image'
+      : activeMode?.id === 'audio'
+        ? 'audio'
+        : activeMode?.id === 'motion' || activeMode?.id === 'media'
+          ? 'video'
+          : 'all';
+  const showComposerFreeGate = Boolean(
+    !cloudGuest
+    && isMediaOrGameMode
+    && !isExternalHandoffReady
+    && !startingPendingChat
+    && composerAccount?.state === 'signed-in'
+    && !composerAccount.billingUnavailable
+    && planMediaEntitlement(composerAccount.plan) === 'not-included',
+  );
   const modeTopBar = activeMode && !isExternalHandoffReady && !designIntegratedComposer && !startingPendingChat ? (
       <ModeComposerTopBar
         active={active}
@@ -3781,6 +3812,17 @@ export function ConversationStream({
                   : 'Configure Local Agent',
               )}
             </Button>
+          </div>
+        )}
+
+        {showComposerFreeGate && (
+          <div className="om-sa-composer-free-gate">
+            <StudioFreeGateCard
+              pageName="creative_studio"
+              studioId={pickerStudioId}
+              modality={composerFreeGateModality}
+              testId="super-agent-free-gate"
+            />
           </div>
         )}
 
