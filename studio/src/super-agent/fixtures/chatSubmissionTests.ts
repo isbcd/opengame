@@ -4,7 +4,8 @@ import { resetAccountHandoffSessions } from '../useAccountHandoff';
 import { readStorage } from '../../gameHostBoundary/storage';
 import { workspaceRetryKey } from '../../../../shared/chat-submission';
 import * as skins from '../../motion/game/gameSkins';
-import { act } from 'react';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { SUPER_AGENT_API, type SuperAgentChat } from '../../../../shared/super-agent';
 import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
@@ -207,20 +208,31 @@ export function registerChatSubmissionTests(
     await act(async () => harness.settleCreate(Response.json({ code: 'DRAFT_WORKSPACE_MISMATCH', current }, { status: 409 })));
     expect(readStorage('session', workspaceRetryKey)).toContain(prompt);
     await harness.unmount();
-    bindChatAccount(null);
-    const identity = { userId: 'first', workspaceId: 'next' };
-    setPrivateSwrIdentity(identity);
-    const hydrate = () => {
-      expect(setPrivateSwrIdentity(identity)).toBe(false);
-      bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'next' } } as Parameters<typeof bindChatAccount>[0]);
+    const { resetAccountSummaryCacheForTest, useAccountSummary } = await import('../../motion/AccountSettings');
+    resetAccountSummaryCacheForTest();
+    setPrivateSwrIdentity({ userId: 'first', workspaceId: 'next' });
+    const summary = Promise.withResolvers<void>();
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (!String(input).includes('/account/summary')) return previousFetch(input, init);
+      await summary.promise;
+      return Response.json({ authenticated: true, user: { id: 'first' }, activeWorkspace: { id: 'next' } });
     };
-    if (timing === 'before') hydrate();
+    const accountRoot = createRoot(document.createElement('div'));
+    const Account = () => { useAccountSummary(); return null; };
+    onTestFinished(() => { act(() => accountRoot.unmount()); resetAccountSummaryCacheForTest(); });
+    const changed = vi.fn();
+    window.addEventListener('motion:account-changed', changed);
+    onTestFinished(() => window.removeEventListener('motion:account-changed', changed));
+    await act(async () => accountRoot.render(createElement(Account)));
+    if (timing === 'before') await act(async () => summary.resolve());
     await harness.render(null);
     if (timing === 'after') {
       expect(getComposerEditor(container).textContent).toBe('');
-      await act(async () => hydrate());
+      await act(async () => summary.resolve());
       await harness.render(null);
     }
+    expect(changed).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(getComposerEditor(container).textContent).toBe(prompt));
     expect(readStorage('session', workspaceRetryKey)).toBeNull();
     expect(writes).toEqual([['shared', prompt]]);

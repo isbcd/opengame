@@ -3,7 +3,10 @@ import { inflateRawSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { zipStore } from './gamePackage';
 import { chatHeaders } from '../../../../shared/chat-submission';
-import * as saves from '../../motion/game/remixSaveQueue';
+import { persistGameCopy, resetRemixSaveQueues } from '../../motion/game/remixSaveQueue';
+import { gameApi } from '../../motion/game/gameCatalogRuntime';
+import { setPrivateSwrIdentity } from '../../motion/swrCache';
+import type { GameCard } from '../../../../shared/game-contract';
 import { bindChatAccount } from '../../motion/chatOwner';
 import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { validProperties } from '../../../../tracking/core.ts';
@@ -803,34 +806,43 @@ describe('gamePublishStore', () => {
     }
   });
 
-  it.each(['startHostedTaptapAgent', 'startCrazyGamesAgent'] as const)(
-    'keeps the %s click owner across a pending remix save', async action => {
+  it.each([
+    ['startHostedTaptapAgent', 'second'],
+    ['startHostedTaptapAgent', 'first'],
+    ['startCrazyGamesAgent', 'second'],
+    ['startCrazyGamesAgent', 'first'],
+  ] as const)(
+    'keeps the %s click owner across a pending remix save when %s binds next', async (action, nextUser) => {
       const queue = await vi.importActual<typeof import('../../motion/superAgentHandoff')>('../../motion/superAgentHandoff');
-      const save = Promise.withResolvers<string>();
-      const dirty = vi.spyOn(saves, 'hasUnsavedRemixChanges').mockReturnValue(true);
-      const resolve = vi.spyOn(saves, 'resolveRemixOutputRevision').mockReturnValue(save.promise);
+      const game = { id: input.gameId, shelfRevision: '16' } as GameCard;
+      const save = Promise.withResolvers<GameCard>();
+      const write = vi.spyOn(gameApi, 'saveRemixState').mockReturnValue(save.promise);
       const bind = (userId: string, id: string) => bindChatAccount({
         state: 'signed-in', userId, activeWorkspace: { id },
       } as Parameters<typeof bindChatAccount>[0]);
       setCachedCloudDisklessMode(true);
       try {
+        // The storage event can precede the refreshed account summary in this tab.
+        bind('first', 'original');
+        setPrivateSwrIdentity({ userId: nextUser, workspaceId: 'next' });
         gamePublishActions.open(input);
         handoff.mockImplementationOnce(queue.queueSuperAgentHandoff);
-        bind('first', 'original');
+        const saving = persistGameCopy(game, { params: {} });
         const pending = gamePublishActions[action](input.artifactId);
-        expect(resolve).toHaveBeenCalledOnce();
+        await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
         expect(handoff).not.toHaveBeenCalled();
-        bind('second', 'next');
-        save.resolve('17');
-        await pending;
+        bind(nextUser, 'next');
+        save.resolve({ ...game, shelfRevision: '17' });
+        await Promise.all([saving, pending]);
         const payload = queue.consumeSuperAgentHandoff();
         expect(payload?.autoSend).toBe(true);
         expect(await chatHeaders(payload?.submission)).toMatchObject({
           'x-studio-draft-user-id': 'first', 'x-studio-draft-workspace-id': 'original',
         });
       } finally {
-        dirty.mockRestore();
-        resolve.mockRestore();
+        write.mockRestore();
+        resetRemixSaveQueues();
+        setPrivateSwrIdentity(null);
         bindChatAccount(null);
         setCachedCloudDisklessMode(null);
       }
