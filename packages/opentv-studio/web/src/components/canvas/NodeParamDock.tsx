@@ -70,6 +70,7 @@ import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs'
 import {
   getMaterialPresetAllSnippets,
   getMaterialPresetPromptSnippet,
+  MATERIAL_CATEGORY_TABS,
   OFFICIAL_MATERIAL_PRESETS,
 } from '@shared/material-presets';
 import { findImageScenario, type ImageScenarioPreset } from '@shared/image-scenarios';
@@ -187,10 +188,13 @@ import {
   type PromptMentionEditorHandle,
 } from './PromptMentionEditor';
 
+type PresetShortcut = 'strip' | 'pinned' | 'more';
+
 type DockPopover =
   | null
   | { kind: 'add-ref' }
-  | { kind: 'presets'; tab: MaterialCategory | 'quick' }
+  | { kind: 'presets'; source: 'library'; tab: MaterialCategory | 'quick' }
+  | { kind: 'presets'; source: PresetShortcut; tab: MaterialCategory }
   | { kind: 'top-more' }
   | { kind: 'more' }
   | { kind: 'models' }
@@ -2244,12 +2248,10 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
 
   const isVisualNode = node.type === 'image' || node.type === 'video';
   const quickPresets = useMemo(() => {
-    const categories: [MaterialCategory, string][] = [
-      ['style', isZh ? '风格' : 'Style'],
-      ['palette', isZh ? '配色' : 'Palette'],
-      node.type === 'video' ? ['camera', isZh ? '运镜' : 'Camera'] : ['composition', isZh ? '构图' : 'Frame'],
-    ];
-    return categories.map(([category, label]) => {
+    const third = node.type === 'video' ? 'camera' : 'composition';
+    const categories = MATERIAL_CATEGORY_TABS.filter(({ id }) => id === 'style' || id === 'palette' || id === third);
+    return categories.map(({ id: category, label: zh, labelEn }) => {
+      const label = isZh ? zh : labelEn;
       const selected = getCategoryPresetIds(node.data.presets, category)
         .map(id => allPresets.find(p => p.category === category && p.id === id))
         .filter((p): p is MaterialPreset => Boolean(p));
@@ -2269,10 +2271,13 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     () => (effectiveModel ? getModelPresentation(effectiveModel) : undefined),
     [effectiveModel],
   );
-  const togglePresetsTab = (tab: MaterialCategory) => {
-    setOpenPop((prev) =>
-      prev?.kind === 'presets' && prev.tab === tab ? null : { kind: 'presets', tab },
-    );
+  const presetPanel = openPop?.kind === 'presets' ? openPop : null;
+  const libraryOpen = presetPanel?.source === 'library';
+  const shortcutOpen = (source: PresetShortcut, tab: MaterialCategory) =>
+    presetPanel?.source === source && presetPanel.tab === tab;
+  const toggleShortcut = (source: PresetShortcut, tab: MaterialCategory, trigger: HTMLElement) => {
+    triggerRefs.current.presets = trigger;
+    setOpenPop(shortcutOpen(source, tab) ? null : { kind: 'presets', source, tab });
   };
 
   const handleSelectImageScenario = (preset: ImageScenarioPreset | null) => {
@@ -2651,7 +2656,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
         {isVisualNode && (
           <div className="otv-dock-visual-strip" data-testid="dock-visual-quick-strip">
             {quickPresets.map(({ category, label, preset, value }) => {
-              const expanded = openPop?.kind === 'presets' && openPop.tab === category;
+              const expanded = shortcutOpen('strip', category);
               const title = preset ? `${label} · ${value}` : label;
               return (
                 <Button
@@ -2664,10 +2669,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                   aria-expanded={expanded}
                   data-dock-presets-trigger="true"
                   data-active={expanded || categoryPresetCounts[category] > 0 ? 'true' : 'false'}
-                  onClick={(event) => {
-                    triggerRefs.current.presets = event.currentTarget;
-                    setOpenPop(expanded ? null : { kind: 'presets', tab: category });
-                  }}
+                  onClick={(event) => toggleShortcut('strip', category, event.currentTarget)}
                 >
                   {preset && <MaterialVisualPreview preset={preset} category={category} size="dock" />}
                   <span className="otv-dock-visual-card-value">{value}</span>
@@ -3036,7 +3038,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 variant="plain"
                 className={cn('otv-dock-add-ref-btn', (node.data.presets?.characterIds?.length ?? 0) > 0 && 'active')}
                 data-dock-presets-trigger="true"
-                onClick={() => togglePresetsTab('character')}
+                aria-expanded={shortcutOpen('pinned', 'character')}
+                onClick={(event) => toggleShortcut('pinned', 'character', event.currentTarget)}
               >
                 <RiUserAddLine size={12} aria-hidden="true" />
                 <span>{isZh ? '角色库' : 'Characters'}</span>
@@ -3052,7 +3055,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 variant="plain"
                 className={cn('otv-dock-add-ref-btn', hasSelectedCameraPreset && 'active')}
                 data-dock-presets-trigger="true"
-                onClick={() => togglePresetsTab('camera')}
+                aria-expanded={shortcutOpen('pinned', 'camera')}
+                onClick={(event) => toggleShortcut('pinned', 'camera', event.currentTarget)}
               >
                 <RiVidicon2Line size={12} aria-hidden="true" />
                 <span>{isZh ? '运镜' : 'Camera'}</span>
@@ -3065,7 +3069,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 variant="plain"
                 className={cn('otv-dock-add-ref-btn', hasSelectedRhythmPreset && 'active')}
                 data-dock-presets-trigger="true"
-                onClick={() => togglePresetsTab('rhythm')}
+                aria-expanded={shortcutOpen('pinned', 'rhythm')}
+                onClick={(event) => toggleShortcut('pinned', 'rhythm', event.currentTarget)}
               >
                 <RiPulseLine size={12} aria-hidden="true" />
                 <span>{isZh ? '节奏' : 'Rhythm'}</span>
@@ -3078,13 +3083,13 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                   ref={triggerRefHandlers.presets}
                   type="button"
                   variant="plain"
-                  className={cn('otv-dock-add-ref-btn', (activePresetCount > 0 || openPop?.kind === 'presets') && 'active')}
-                  aria-expanded={openPop?.kind === 'presets'}
+                  className={cn('otv-dock-add-ref-btn', (activePresetCount > 0 || libraryOpen) && 'active')}
+                  aria-expanded={libraryOpen}
                   data-testid="dock-presets-btn"
                   data-dock-presets-trigger="true"
                   onClick={(event) => {
                     triggerRefs.current.presets = event.currentTarget;
-                    setOpenPop((prev) => (prev?.kind === 'presets' ? null : { kind: 'presets', tab: 'style' }));
+                    setOpenPop(libraryOpen ? null : { kind: 'presets', source: 'library', tab: presetPanel?.tab ?? 'style' });
                   }}
                 >
                   <RiTextSnippet size={12} aria-hidden="true" />
@@ -3092,26 +3097,27 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                   {activePresetCount > 0 && <span className="otv-dock-count-dot">{activePresetCount}</span>}
                 </Button>
 
-                {openPop?.kind === 'presets' && (
+                {presetPanel && (
                   <DockPopoverPortal
+                    key={presetPanel.source}
                     kind="presets"
                     triggerRefs={triggerRefs}
                     dockRef={dockRef}
                     popoverRef={popoverRef}
                     anchorStyle={anchorStyle}
-                    repositionKey={`${openPop.tab}:${activePresetCount}`}
+                    repositionKey={`${presetPanel.tab}:${activePresetCount}`}
                     className="otv-dock-popover-presets"
                     dataTestId="dock-presets-popover"
                   >
                     <DockPresetsPopoverContent
-                      activeTab={openPop.tab}
+                      activeTab={presetPanel.tab}
                       locale={locale}
                       allPresets={allPresets}
                       categoryCounts={categoryPresetCounts}
                       activePresetCount={activePresetCount}
                       promptValue={promptValue}
                       isPresetSelected={isPresetSelected}
-                      onSelectTab={(tab) => setOpenPop({ kind: 'presets', tab })}
+                      onSelectTab={libraryOpen ? (tab) => setOpenPop({ kind: 'presets', source: 'library', tab }) : undefined}
                       onSelectPreset={applyMaterialPreset}
                       onSelectQuickPrompt={(prompt) => {
                         updateNode(node.id, { prompt }, true, true);
@@ -3183,7 +3189,10 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                               variant="plain"
                               className="otv-mention-item otv-top-more-action"
                               data-dock-presets-trigger="true"
-                              onClick={() => togglePresetsTab(entry.tab)}
+                              onClick={() => {
+                                const trigger = triggerRefs.current['top-more'];
+                                if (trigger) toggleShortcut('more', entry.tab, trigger);
+                              }}
                             >
                               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-6)' }}>
                                 {entry.icon}

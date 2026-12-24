@@ -316,7 +316,7 @@ export const en = {
       `${reason || 'Inputs changed'}. Regenerate only this node.`,
     presetsSelectedSingle: '1 preset selected',
     presetsSelectedPlural: '{count} presets selected',
-    clearPresetCategory: 'Clear tab',
+    clearPresetCategory: 'Clear category',
     clearAllPresets: 'Clear all',
     quickPromptsTab: 'Prompts',
     emptyQuickPrompts: 'No prompt templates available',
