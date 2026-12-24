@@ -1,4 +1,5 @@
-import { cloudErrorCode } from './cloudFailures.ts';
+import { cloudErrorCode, failureMessage, sameRunOutcomePriority } from './cloudFailures.ts';
+import { isUnconfirmedGeneration } from '../../../../../packages/opentv-shared/generation-outcome.ts';
 import { mediaLimitMessage } from '../../../../../packages/opentv-shared/media-limit.ts';
 import type {
   CanvasDocument,
@@ -12,6 +13,7 @@ import {
   normalizeWorkflowJob,
   type TaskQueueJob,
 } from '../api/cloudJobs.ts';
+import { unconfirmedResult } from '../i18n/cloud.ts';
 import { outputPolicyNotice } from '../i18n/content-policy.ts';
 import type { Locale } from '../i18n/locale.ts';
 import { getTaskQueueCopy } from '../i18n/task-queue.ts';
@@ -426,6 +428,8 @@ export function formatQueueJobError(job: WorkflowJob, locale: Locale): string {
   if (limit) return limit;
 
   switch (code) {
+    case 'generation_result_unconfirmed':
+      return unconfirmedResult[locale];
     case 'content_policy':
       return copy.errors.contentPolicy;
     case 'input_policy_rejected':
@@ -444,6 +448,8 @@ export function formatQueueJobError(job: WorkflowJob, locale: Locale): string {
     case 'editor_no_video_clips':
     case 'editor_missing_upstream_media':
       return copy.errors.missingAsset;
+    case 'quote_spec_unavailable':
+      return failureMessage(getJobCloudMeta(job), locale);
     case 'quote_invalid':
       return copy.errors.quoteExpired;
     case 'membership_revoked':
@@ -470,18 +476,10 @@ export function formatQueueJobError(job: WorkflowJob, locale: Locale): string {
   });
 }
 
-function sameRunOutcomePriority(job: TaskQueueJob): number {
-  if (job.status === 'error') return 3;
-  if (job.status === 'completed') return 2;
-  if (!job.finishedAt) return 1;
-  return 0;
-}
-
 function compareNodeJobsNewestFirst(a: TaskQueueJob, b: TaskQueueJob): number {
   const aMeta = getJobCloudMeta(a);
   const bMeta = getJobCloudMeta(b);
-  // Same run (e.g. multi-take batch on one node): prefer error > completed > active > cancelled
-  // so a partial batch failure stays visible.
+  // Use the same outcome priority as the canvas before breaking ties by ID.
   if (aMeta.runId && bMeta.runId && aMeta.runId === bMeta.runId) {
     const rankDiff = sameRunOutcomePriority(b) - sameRunOutcomePriority(a);
     if (rankDiff !== 0) return rankDiff;
@@ -571,7 +569,15 @@ export function nodeHasValidOutput(data: Pick<CanvasNodeData, 'outputAssets' | '
   );
 }
 
+function persistedFailureMessage(data: CanvasNodeData, locale: Locale) {
+  if (isUnconfirmedGeneration(data.errorCode)) return unconfirmedResult[locale];
+  return data.errorMessage
+    ? formatUserError(data.errorMessage, locale, { errorCode: data.errorCode, context: 'node' })
+    : getTaskQueueCopy(locale).errors.generationFailed;
+}
+
 export function canRetryNode(params: {
+  failedJob?: TaskQueueJob;
   node: Pick<CanvasNode, 'type' | 'data'> | undefined;
   effectiveStatus: NodeStatus;
   errorCode?: string;
@@ -584,6 +590,8 @@ export function canRetryNode(params: {
   if (workspaceReadOnly) return false;
   if (effectiveStatus === 'running' || effectiveStatus === 'queued') return false;
   if (errorCode === 'auth_expired') return false;
+  // A refreshed job can supersede an older unconfirmed code on the canvas.
+  if (isUnconfirmedGeneration(params.failedJob ? params.failedJob.errorCode : errorCode)) return false;
   if (node.type === 'stage3d') return false;
   if (node.type === 'director' && isCloudMode && !canRunDirector) return false;
   return true;
@@ -673,8 +681,8 @@ export function projectNodeTaskState(input: ProjectNodeTaskStateInput): Projecte
     return {
       nodeId: node.id,
       effectiveStatus: fallbackStatus,
-      ...(isErr && node.data.errorMessage
-        ? { errorMessage: formatUserError(node.data.errorMessage, locale, { errorCode: actionableCode, context: 'node' }) }
+      ...(isErr && (node.data.errorMessage || isUnconfirmedGeneration(actionableCode))
+        ? { errorMessage: persistedFailureMessage(node.data, locale) }
         : {}),
       ...(actionableCode ? { errorCode: actionableCode } : {}),
       hasPriorOutput,
@@ -742,6 +750,7 @@ export function projectNodeTaskState(input: ProjectNodeTaskStateInput): Projecte
         errorCode: actionableCode,
         hasPriorOutput,
         canRetry: canRetryNode({
+          failedJob: latestJob,
           node,
           effectiveStatus: 'error',
           errorCode: actionableCode,
@@ -755,10 +764,7 @@ export function projectNodeTaskState(input: ProjectNodeTaskStateInput): Projecte
 
   if (node.data.status === 'error' && !latestJob) {
     const actionableCode = node.data.errorCode;
-    const rawError = node.data.errorMessage || '';
-    const localizedError = rawError
-      ? formatUserError(rawError, locale, { errorCode: actionableCode, context: 'node' })
-      : getTaskQueueCopy(locale).errors.generationFailed;
+    const localizedError = persistedFailureMessage(node.data, locale);
     return {
       nodeId: node.id,
       effectiveStatus: 'error',
@@ -901,6 +907,7 @@ export function projectCanvasTaskState(input: ProjectCanvasTaskStateInput): Canv
         const actionableCode = extractActionableErrorCode(latestJob) ?? node.data.errorCode;
         const localizedError = formatQueueJobError(latestJob, locale);
         const retryable = canRetryNode({
+          failedJob: latestJob,
           node,
           effectiveStatus: 'error',
           errorCode: actionableCode,
@@ -939,10 +946,7 @@ export function projectCanvasTaskState(input: ProjectCanvasTaskStateInput): Canv
     // Fallback to persisted node status (local mode, cold load before jobs hydrate, or persisted error).
     if (node.data.status === 'error' && !latestJob) {
       const actionableCode = node.data.errorCode;
-      const rawError = node.data.errorMessage || '';
-      const localizedError = rawError
-        ? formatUserError(rawError, locale, { errorCode: actionableCode, context: 'node' })
-        : getTaskQueueCopy(locale).errors.generationFailed;
+      const localizedError = persistedFailureMessage(node.data, locale);
       const retryable = canRetryNode({
         node,
         effectiveStatus: 'error',

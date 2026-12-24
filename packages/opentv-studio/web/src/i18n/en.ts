@@ -1,3 +1,4 @@
+import { quoteSpec } from './quote-spec.ts';
 import { enRemakeInput } from './remake-input.ts';
 import { mcpEn } from './mcp-session.ts';
 import { enTelemetry } from './telemetry.ts';
@@ -9,6 +10,7 @@ import { enStageActors, enStageRecording } from './stage3d.ts';
 import { openskydiveEn, voiceCompanionEn, voiceLauncherEn } from './openskydive.ts';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
 export const en = {
+  quoteSpec: quoteSpec['en-US'],
   review: { captions: 'Subtitles', version: 'Version', download: 'Download' },
   exportTask: enExportTask, editorSave: enEditorSave, stageActors: enStageActors,
   editorCaptions: { applyAll: 'Apply to all subtitles', burnHint: 'Burn subtitles into MP4 and save a separate .srt' },
@@ -523,6 +525,12 @@ export const en = {
     locateNode: 'Locate node',
     disconnect: 'Disconnect',
     disconnectedToast: 'Disconnected script-to-anchor edge',
+  },
+  editorPackaging: {
+    settings: 'Titles & settings', presets: 'Title presets', opening: 'Opening', ending: 'Ending',
+    off: 'Off', modern: 'Modern', guofeng: 'Chinese', title: 'Title', episode: 'Episode',
+    subtitle: 'Opening subtitle', endingTitle: 'Ending text', next: 'Next episode', endText: 'To be continued',
+    speaker: 'Speaker captions', speakerName: 'Speaker name', tag: 'Speaker label', color: 'Speaker color',
   },
   editorGuardrails: {
     safeZoneShow: 'Show safe zone guides',

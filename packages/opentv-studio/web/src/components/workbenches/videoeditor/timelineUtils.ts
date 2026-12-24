@@ -319,6 +319,10 @@ export function reconcileSavedEditorTimeline(
   });
 
   let subtitles = saved.subtitles ?? [];
+  const needsIds = subtitles.some(cue => !cue.id);
+  if (needsIds) {
+    subtitles = subtitles.map((cue, index) => cue.id ? cue : { ...cue, id: `sub-node-${index + 1}` });
+  }
   let subtitlesChanged = false;
   if (subtitles.length === 0) {
     const fromNode = extractNodeSubtitleCues(editorNode?.data);
@@ -329,9 +333,12 @@ export function reconcileSavedEditorTimeline(
     }
   }
 
-  if (!clipsChanged && !subtitlesChanged) return saved;
+  // Match cloud precedence. Explicit nulls suppress inherited cards after a save.
+  const inherited = editorNode?.data.packaging;
+  if (!clipsChanged && !subtitlesChanged && !needsIds && !inherited) return saved;
   return {
     ...saved,
+    ...(inherited && { packaging: { ...inherited, ...saved.packaging } }),
     clips: reconciledClips,
     subtitles,
     ...(subtitlesChanged ? { burnSubtitles: true } : {}),
@@ -566,6 +573,7 @@ export function buildInitialTimelineFromCanvas(
   const lastRendered = editorNode?.data.outputAssets?.find((a) => a.kind === 'video');
 
   return {
+    ...(editorNode?.data.packaging && { packaging: editorNode.data.packaging }),
     aspectRatio: normalizeTimelineAspectRatio(editorNode?.data.aspectRatio ?? fallbackAspectRatio),
     fps: editorNode?.data.fps && editorNode.data.fps > 0 ? editorNode.data.fps : 24,
     resolution: editorNode?.data.resolution === '1080p' ? '1080p' : '720p',

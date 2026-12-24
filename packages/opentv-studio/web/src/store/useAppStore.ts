@@ -133,7 +133,7 @@ import type { ProviderSetupPendingAction } from '../components/modals/ProviderSe
 import type { WorkflowErrors, RunInputFocus } from './runPreflight';
 import type { CloudJob } from '../api/cloudJobs';
 import { cloudFailures, failureMessage, latestNodeJobs, nodeKey } from './cloudFailures';
-import { cloudEn, cloudZh } from '../i18n/cloud';
+import { cloudEn, cloudZh, unconfirmedResult } from '../i18n/cloud';
 import { mergeJobSnapshot, mergeJobUpdate } from './taskQueueEngine';
 import type { WorkflowActionContext } from './workflowActions';
 
@@ -205,7 +205,7 @@ export interface ToastItem {
   kind: 'info' | 'success' | 'warning' | 'error';
   message: string;
   billing?: LinkBilling;
-  canvasFailure?: { key: string; id: string }[];
+  canvasFailure?: { runId: string; keys: string[] };
 }
 
 function parseLinkBilling(raw: unknown): LinkBilling | undefined {
@@ -1698,21 +1698,25 @@ function createAppStore(
   // Closing a tab activates the next project before React Router commits its URL.
   // Wait for both the active canvas and the mounted route before consuming a notice.
   let toastRoute: ReturnType<typeof parseWorkspacePath> | undefined;
-  const receive = isCloud() && cloudFailures(cloudScope()!.id, signal, jobs => {
+  const receive = isCloud() && cloudFailures(cloudScope()!.id, signal, (current, unconfirmed) => {
     const state = store.getState();
     if (state.route !== 'workspace' || state.viewMode !== 'canvas') return;
     if (toastRoute !== undefined && (toastRoute?.viewMode !== 'canvas' ||
         toastRoute.projectId !== state.activeProjectId ||
         toastRoute.canvasId !== state.activeCanvasId)) return;
-    if (state.activeProjectId !== jobs[0].projectId || state.activeCanvasId !== jobs[0].canvasId) return;
-    const current = jobs.filter(job =>
-      state.cloudOutcomes.get(nodeKey(job.projectId, job.canvasId, job.nodeId!))?.id === job.id);
-    if (!current.length) return false;
+    const { projectId, canvasId, runId } = current[0];
+    if (state.activeProjectId !== projectId || state.activeCanvasId !== canvasId) return;
     const copy = state.locale === 'zh-CN' ? cloudZh : cloudEn;
-    showToast(current.length > 1 ? copy.batchFailure : failureMessage(current[0], state.locale), 'error', undefined,
-      current.map(job => ({ key: nodeKey(job.projectId, job.canvasId, job.nodeId!), id: job.id })));
+    const message = unconfirmed ? unconfirmedResult[state.locale]
+      : current.length > 1 ? copy.batchFailure : failureMessage(current[0], state.locale);
+    for (const toast of state.toasts) {
+      if (toast.canvasFailure?.runId === runId) state.dismissToast(toast.id);
+    }
+    showToast(message, unconfirmed ? 'warning' : 'error', undefined, {
+      runId: runId!, keys: current.map(job => nodeKey(projectId, canvasId, job.nodeId!)),
+    });
     return true;
-  });
+  }, job => store.getState().cloudOutcomes.get(nodeKey(job.projectId, job.canvasId, job.nodeId!))?.id === job.id);
 
   function applyCloudJobs(jobs: WorkflowJob[], live = false) {
     if (!receive || signal.aborted) return;
@@ -1730,7 +1734,8 @@ function createAppStore(
     store.setState({ cloudOutcomes: outcomes });
     // A batch notice remains relevant until every failed node has a newer job.
     for (const toast of state.toasts) {
-      if (toast.canvasFailure?.every(({ key, id }) => outcomes.get(key)?.id !== id)) state.dismissToast(toast.id);
+      const notice = toast.canvasFailure;
+      if (notice && notice.keys.every(key => outcomes.get(key)?.runId !== notice.runId)) state.dismissToast(toast.id);
     }
   }
 
@@ -1743,7 +1748,7 @@ function createAppStore(
     if (previous) store.getState().dismissToast(previous.id);
     store.setState((state) => ({ toasts: [...state.toasts, { id, kind, message: displayMessage, billing, canvasFailure }] }));
     if (billing) return;
-    const duration = kind === 'error' ? 6000 : kind === 'success' ? 2600 : 4200;
+    const duration = kind === 'error' || (kind === 'warning' && canvasFailure) ? 6000 : kind === 'success' ? 2600 : 4200;
     toastTimers.set(id, window.setTimeout(() => store.getState().dismissToast(id), duration));
   }
 

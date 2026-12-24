@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import type { CanvasDocument, CanvasEdge, CanvasNode, WorkflowJob } from '../../opentv-shared/types.ts';
-import { quoteBatch, type CloudQuoteBatch, type CloudQuoteCard } from '../web/src/api/cloudJobs.ts';
+import { quoteBatch, workflowJob, type CloudQuoteBatch, type CloudQuoteCard } from '../web/src/api/cloudJobs.ts';
 import { ApiError } from '../web/src/api/job-poll.ts';
 import { buildTvCanvasAttachNodesMessage } from '../web/src/components/home/superAgentHandoff.ts';
+import { cloudErrorCode, failureMessage, latestNodeJobs } from '../web/src/store/cloudFailures.ts';
+import { getTranslations } from '../web/src/i18n/index.ts';
 import { cloudEn } from '../web/src/i18n/cloud.ts';
 import {
   executeCloudQuoteRun,
@@ -513,7 +515,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
     assert.equal(reconciledJobs[0].id, 'job-reconciled-1');
     assert.equal(toasts2.length, 1);
     assert.equal(toasts2[0].tone, 'warning');
-    assert.equal(toasts2[0].message, cloudEn.confirmUncertain);
+    assert.equal(toasts2[0].message, 'Result not confirmed. Refresh to check before trying again.');
     assert.doesNotMatch(toasts2[0].message, /try again|fewer nodes/i);
 
     // 3. Definite pre-charge rejection on confirm (402 insufficient credits) -> 0 jobs created, surfaces 402 error
@@ -779,4 +781,44 @@ it('keeps reference assets for image targets even on a frame handle', async () =
     { id: 'e', source: source.id, target: target.id, targetHandle: 'first_frame' },
   ]);
   assert.equal(draftImageCount(target, canvas), 2);
+});
+
+it('unknown outcomes use refresh guidance, including persisted jobs from earlier workers', () => {
+  for (const errorCode of [
+    'GENERATION_RESULT_UNCONFIRMED', 'UPSTREAM_TASK_TIMEOUT', 'UPSTREAM_TIMEOUT', 'UPSTREAM_REQUEST_FAILED',
+    'TEXT_COMPLETION_TIMEOUT', 'GENERATION_PERSIST_FAILED', 'request_state_unknown', 'INVALID_UPSTREAM_RESPONSE',
+    'INVALID_UPSTREAM_TASK', 'INVALID_UPSTREAM_STATUS', 'UPSTREAM_HTTP_502', 'UPSTREAM_HTTP_599',
+    'UPSTREAM_HTTP_404', 'UPSTREAM_HTTP_408', 'UPSTREAM_HTTP_409', 'ORDER_NOT_FOUND_UPSTREAM',
+  ]) {
+    const failed = { errorCode, errorMessage: 'private diagnostics' };
+    assert.equal(cloudErrorCode(failed), 'generation_result_unconfirmed', errorCode);
+    assert.equal(failureMessage(failed, 'zh-CN'), '结果未确认，请先刷新查看，再决定要不要重试');
+    assert.equal(failureMessage(failed, 'en-US'), 'Result not confirmed. Refresh to check before trying again.');
+  }
+  for (const errorCode of ['video_submission_not_found', 'order_not_found', 'UPSTREAM_HTTP_422',
+    'UPSTREAM_TASK_FAILED', 'UPSTREAM_TASK_EXPIRED', 'invalid_request', 'server_busy']) {
+    assert.equal(failureMessage({ errorCode }, 'zh-CN'), '生成失败，请重试', errorCode);
+  }
+});
+
+it('an unconfirmed take outranks a definite failure from the same batch in either order', () => {
+  const row = { projectId: 'p', canvasId: 'c', nodeId: 'image', runId: 'run', status: 'failed' as const };
+  const rejected = workflowJob({ ...row, id: 'a', errorCode: 'invalid_request' });
+  const unconfirmed = workflowJob({ ...row, id: 'z', errorCode: 'UPSTREAM_TASK_TIMEOUT' });
+  for (const jobs of [[unconfirmed, rejected], [rejected, unconfirmed]]) {
+    assert.equal([...latestNodeJobs(jobs).values()][0].id, 'z');
+  }
+});
+
+it('asks users to check before retrying in all other supported locales', () => {
+  const guidance = {
+    'ja-JP': '再試行する前に', 'ko-KR': '다시 시도하기 전에', 'de-DE': 'bevor du es erneut versuchst',
+    'es-ES': 'antes de volver a intentarlo', 'fr-FR': 'avant de réessayer', 'it-IT': 'prima di riprovare',
+    'pt-BR': 'antes de tentar novamente', 'ru-RU': 'перед повторной попыткой', 'tr-TR': 'tekrar denemeden önce',
+  };
+  for (const locale of Object.keys(guidance) as (keyof typeof guidance)[]) {
+    const message = failureMessage({ errorCode: 'UPSTREAM_TIMEOUT' }, locale);
+    assert.equal(message, getTranslations(locale).cloud.confirmUncertain);
+    assert.ok(message.toLowerCase().includes(guidance[locale]), locale);
+  }
 });
