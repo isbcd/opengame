@@ -63,7 +63,7 @@ interface StoredHandoffFile {
   blob: Blob;
 }
 
-export type HostedAccountIdentity = { appUserId: string; workspaceId: string };
+export type HostedAccountIdentity = { appUserId: string; workspaceId: string; userId?: string };
 
 export function sameHostedAccountIdentity(a: HostedAccountIdentity | null, b: HostedAccountIdentity | null) {
   return a?.appUserId === b?.appUserId && a?.workspaceId === b?.workspaceId;

@@ -3600,8 +3600,9 @@ export function SuperAgentWorkspace({
   useLandingHomeHandoff({
     active, agents: handoffRuntime?.agents ?? (isCloudOnly ? [] : agents),
     agentsLoaded: handoffRuntimeId ? runtimesDir !== null : agentDir !== null,
-    chatId, cloudAccountEpoch, cloudGuest, selection, routedChatIdRef, setSelection,
-    markModelPicked: markHandoffModelPicked, onChatIdChange, applyPendingHandoff,
+    chatId, cloudAccountEpoch, cloudGuest, selection, routedChatIdRef, setSelection, onChatIdChange,
+    markModelPicked: markHandoffModelPicked, applyPendingHandoff,
+    onNotice: message => showToast(t(message), 'error', 'feedback'),
     onExpired: () => showToast(t('This prompt expired. Return to the homepage and try again.'), 'error', 'feedback'),
   });
   const openRuntimes = useCallback(() => {
