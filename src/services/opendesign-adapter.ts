@@ -694,6 +694,9 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       const imageIds = input.inputs.map((entry) => entry.remoteAssetId);
       const isEdit =
         imageIds.length > 0 || (Array.isArray(resolved.images) && resolved.images.length > 0);
+      if (isEdit && !input.requireSignupGrant && (modelForValidation.supportsSignupGrantReference || modelForValidation.nativeOptions?.edits === false)) {
+        throw new GatewayError('invalid_request', 'This model does not support paid reference edits.', { status: 400 });
+      }
       if (input.requireSignupGrant && (resolved.images !== undefined || imageIds.some(id => !id.trim()))) {
         throw new GatewayError('invalid_request', 'Signup image references must use uploaded assets.', { status: 400 });
       }

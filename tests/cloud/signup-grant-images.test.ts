@@ -46,3 +46,25 @@ it('checks the merged model defaults for hidden references and multiple outputs'
     }), /Signup credit requires one output/);
   }
 });
+
+it('limits a grant-only reference model to a verified grant at preflight', async () => {
+  const { runMediaGenerationPreflight } = await import('../../src/services/media-preflight-guidance.ts');
+  const { normalizeCapabilities } = await import('../../src/services/opendesign-media-capabilities.ts');
+  const { modelReferenceLimit } = await import('../../shared/gateway.ts');
+  const model = {
+    id: 'opendesign:test', provider: 'opendesign', modelId: 'test', label: 'Test',
+    modality: 'image', mode: 'text-to-image', source: 'live',
+    ...normalizeCapabilities({ kind: 'image', capabilities: { edits: false, max_input_images: 1 },
+      signup_grant_options: { image_to_image: true, max_input_images: 1 } }),
+  } as const;
+  const request = {
+    modelForValidation: model, matchedCatalogModel: model, catalogModels: [model],
+    parameters: {}, prompt: 'Keep the flower', resolvedRefs: [{}],
+  };
+  const signup = { rule: parseModel({ imageToImage: true, maxInputImages: 1 })!, consoleUrl: 'https://example.test' };
+  assert.equal(modelReferenceLimit(model), 0);
+  for (const input of [request, { ...request, signup }, { ...request, requireSignupGrant: true }]) {
+    assert.throws(() => runMediaGenerationPreflight(input), { code: 'INVALID_ARGUMENT' });
+  }
+  assert.doesNotThrow(() => runMediaGenerationPreflight({ ...request, requireSignupGrant: true, signup }));
+});

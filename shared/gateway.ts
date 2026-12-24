@@ -36,6 +36,8 @@ export type Model = {
   recommendedCapabilities?: string[];
   /** Cloud: true/false is explicit provider evidence; absent means editing capability is unknown. */
   supportsImageReference?: boolean;
+  /** Available only for a reference request pinned to an active signup grant. */
+  supportsSignupGrantReference?: boolean;
   /** Most input images the provider accepts: edit references for images, a first frame for video. */
   maxInputImages?: number;
   /** Provider-published native options (durations, resolutions, ratios, quality, sizes) shown during discovery. */

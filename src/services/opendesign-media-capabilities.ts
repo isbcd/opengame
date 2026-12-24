@@ -18,7 +18,10 @@ export function normalizeCapabilities(row: Record<string, unknown>): Partial<Mod
   const grant = row.signup_grant_options;
   const grantReference = grant && typeof grant === 'object' && 'image_to_image' in grant
     && grant.image_to_image === true && 'max_input_images' in grant && grant.max_input_images === 1 && max === 1;
-  if (row.kind === 'image' && (capabilities.edits === true || grantReference)) {
+  if (row.kind === 'image' && grantReference && capabilities.edits !== true) {
+    return { nativeOptions: capabilities, supportsImageReference: false, supportsSignupGrantReference: true };
+  }
+  if (row.kind === 'image' && capabilities.edits === true) {
     return {
       nativeOptions: capabilities,
       supportsImageReference: true,

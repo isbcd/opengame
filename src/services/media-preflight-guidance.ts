@@ -64,7 +64,9 @@ function nonEmptyString(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function liveImageRefCap(model: Model): number | undefined {
+function liveImageRefCap(model: Model, grant = false): number | undefined {
+  if (model.supportsSignupGrantReference) return grant ? 1 : 0;
+  if (model.nativeOptions?.edits === false) return 0;
   if (typeof model.maxInputImages === 'number') return model.maxInputImages;
   if (typeof model.nativeOptions?.max_input_images === 'number') return model.nativeOptions.max_input_images;
   return getAmrImageReferenceCap(model.modelId);
@@ -159,13 +161,14 @@ export function validateCatalogModelExists(input: {
 
 /** Synchronously reject reference counts above the live model's cap and dynamically recommend models supporting that count. */
 export function validateImageReferencesWithGuidance(input: {
+  readonly grant?: boolean;
   readonly model: Model;
   readonly refCount: number;
   readonly catalogModels: readonly Model[];
 }): void {
   const { model, refCount, catalogModels } = input;
   if (model.modality !== 'image' || refCount <= 0) return;
-  const refCap = liveImageRefCap(model);
+  const refCap = liveImageRefCap(model, input.grant);
   if (refCap === undefined || (refCap > 0 && refCount <= refCap)) return;
 
   const suggestedModels: SuggestedAlternativeModel[] = catalogModels
@@ -547,6 +550,7 @@ export function runMediaGenerationPreflight(input: {
       });
     }
     validateImageReferencesWithGuidance({
+      grant: Boolean(requireSignupGrant && input.signup),
       model: modelForValidation,
       refCount: resolvedRefs.length,
       catalogModels,

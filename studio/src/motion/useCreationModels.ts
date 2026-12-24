@@ -1,5 +1,5 @@
 import { usesHostedStudioAccount } from '../utils/cloudFeatures';
-import { activeSignupGrant, defaultSignupGrantImageModel } from '../../../shared/signup-grant';
+import { activeSignupGrant, defaultSignupGrantImageModel, signupGrantImageModel, signupGrantSupportsImage } from '../../../shared/signup-grant';
 import type { useAccountSummary } from './AccountSettings';
 import type { AssetDraft } from './AssetComposer';
 import { creationModels } from './creationModels';
@@ -21,7 +21,11 @@ export function useCreationModels(
     && draft.modality === 'image' && !draft.target;
   const grant = grantScene && account?.state === 'signed-in' && !account.billingUnavailable ? account.signupGrantUsage : undefined;
   // Included media uses ordinary authorization even when an earlier signup grant is still active.
-  const activeGrant = hasIncludedMediaAccess(catalog?.status.providers) ? undefined : activeSignupGrant(grant);
+  const active = hasIncludedMediaAccess(catalog?.status.providers) ? undefined : activeSignupGrant(grant);
+  // A text-only gift must not take over an ordinary edit or mark it as free.
+  const activeGrant = active && draft.references.length
+    ? { ...active, models: active.models.filter(rule => rule.imageToImage === true) }
+    : active;
   const guestOffer = useSignupGrantOffer(Boolean(grantScene && hostedGuest));
   const guestGrantSignup = Boolean(defaultSignupGrantImageModel(guestOffer));
   const showPlusLocks = grant?.enabled && account?.state === 'signed-in' && !account.billingUnavailable
@@ -42,6 +46,17 @@ export function useCreationModels(
     const modality = previewCatalog ? draft.modality : 'image';
     const previews = guestMediaCatalog.models.filter(model => model.modality === modality && !liveIds.has(model.id));
     if (previews.length) gateway = { ...catalog, models: [...catalog.models, ...previews] };
+  }
+  // Project grant-only capabilities into the signed-in composer without
+  // changing the shared catalog used for ordinary paid requests.
+  if (gateway && activeGrant && gateway.models.some(model => model.supportsSignupGrantReference)) {
+    gateway = { ...gateway, models: gateway.models.map(model => {
+      if (!model.supportsSignupGrantReference || model.provider !== 'opendesign' || model.source !== 'live') return model;
+      const rule = signupGrantImageModel(activeGrant, model.modelId);
+      return rule && signupGrantSupportsImage(rule, 1)
+        ? { ...model, supportsImageReference: true, maxInputImages: 1 }
+        : model;
+    }) };
   }
   const resolvedModels = creationModels(
     gateway, draft.modality, modelId, destination, draft.references.length, draft.preferredModel, activeGrant, guestOffer,

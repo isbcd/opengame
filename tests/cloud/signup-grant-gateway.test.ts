@@ -113,8 +113,13 @@ it('projects the public image offer and refreshes the exact workspace gift over 
   });
   const ctx = gatewayCallContextFromAuth(auth);
   const models = await gateway.listMediaModels(ctx);
-  assert.equal(models[0]?.supportsImageReference, true);
-  assert.equal(models[0]?.maxInputImages, 1);
+  assert.equal(models[0]?.supportsImageReference, false);
+  assert.equal(models[0]?.supportsSignupGrantReference, true);
+  assert.equal(models[0]?.maxInputImages, undefined);
+  await assert.rejects(gateway.submitTask(ctx, {
+    jobId: 'paid-reference-job', modality: 'image', mode: 'text-to-image', modelId: 'gift-image',
+    prompt: 'Keep the flower', parameters: { quality: 'low' }, inputs: [{ remoteAssetId: 'flower-asset' }],
+  }), /does not support paid reference edits/);
   assert.equal((await gateway.submitTask(ctx, {
     jobId: 'reference-job', requireSignupGrant: true,
     modality: 'image', mode: 'text-to-image', modelId: 'gift-image',

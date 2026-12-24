@@ -107,6 +107,7 @@ it('uses the hosted public offer for one sign-in action and saves the entered dr
 
 it.each([
   ['0.005', 'active', false, false, true],
+  ['0.005', 'active', false, false, true, null, '15', false, false, true],
   ['0.005', 'active', true, false, true, null, '0', false, true],
   ['0.03', 'active', false, false],
   ['0.005', 'active', true, false],
@@ -119,13 +120,14 @@ it.each([
   ['0', 'ineligible', false, false, false, null, '30.38', true],
   ['0', 'exhausted', false, false, false, null, '15', true],
   ['0.005', 'active', false, false, false, '2000-01-01T00:00:00Z'],
-] as const)('uses the hosted signup policy for %s, %s (warning %s, locked settings %s)', async (balanceUsd, status, showWarning, checkLocks, withReference = false, expiresAt = null, wallet = balanceUsd, ordinaryAccess = false, referenceGrant = false) => {
+] as const)('uses the hosted signup policy for %s, %s (warning %s, locked settings %s)', async (balanceUsd, status, showWarning, checkLocks, withReference = false, expiresAt = null, wallet = balanceUsd, ordinaryAccess = false, referenceGrant = false, legacyPaid = false) => {
   const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
   const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
   const { generationOptions } = await import('../../../shared/generation-options');
   const base: Model = {
     id: 'opendesign:signup-image', provider: 'opendesign', modelId: 'signup-image',
-    label: 'Configured image', source: 'live', supportsImageReference: true, maxInputImages: 1, modality: 'image', mode: 'text-to-image',
+    label: 'Configured image', source: 'live', modality: 'image', mode: 'text-to-image',
+    ...(referenceGrant ? { supportsImageReference: false, supportsSignupGrantReference: true } : { supportsImageReference: true, maxInputImages: 1 }),
     nativeOptions: { quality: { values: ['low', 'medium', 'high'], default: 'high' }, sizes: { values: ['1024x1024', '1536x1024'], default: '1536x1024' } },
   };
   const live = { ...base, generationOptions: generationOptions(base) };
@@ -152,7 +154,8 @@ it.each([
         catalog: { mode: 'opendesign', models: active || ordinaryAccess ? [live] : [], status: {
           routes: {}, providers: [{
             ...unifiedCloudProvider, available: active || ordinaryAccess || status === 'ineligible',
-            mediaEntitlement: (withReference && !referenceGrant) || ordinaryAccess ? 'included' : 'not-included',
+            mediaEntitlement: (withReference && !referenceGrant && !legacyPaid) || ordinaryAccess ? 'included' : 'not-included',
+            ...(legacyPaid ? { entitledModelIds: [base.id] } : {}),
             ...(status === 'ineligible' && !ordinaryAccess ? { signupGrantState: 'none' as const, entitledModelIds: [] } : {}),
           }], capabilities: [], agents: [],
         } }, failed: false, retry: vi.fn(),

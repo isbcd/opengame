@@ -27,7 +27,7 @@ export function useComposerGrant({
   const eligibleGrantModel = (model?: Model) => model?.provider === 'opendesign' && model.source === 'live'
     ? signupGrantImageModel(activeGrant, model.modelId) : undefined;
   const currentGrantModel = eligibleGrantModel(model);
-  const grantLimit = currentGrantModel
+  const grantLimit = currentGrantModel?.imageToImage
     ? signupGrantSupportsImage(currentGrantModel, 1) ? 1 : 0
     : Infinity;
   const hasGrantModel = available.some(model => Boolean(eligibleGrantModel(model)));
