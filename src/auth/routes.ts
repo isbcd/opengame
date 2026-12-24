@@ -851,9 +851,14 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       headers.append('Set-Cookie', clearCookie(AUTH_ATTR_COOKIE_NAME, secureCookie, '/auth'));
     }
     if (motionLane) {
+      const resolveSocialAccount = !switchAccount && prompt === 'none' &&
+        hostedPopup(deps, requestAppOrigin(deps.config, c.req.raw), cookies).accepts(popupAttemptId);
       return redirectWithAccountSwitch(headers, authorizationUrl, accountSwitchScript(state, {
         phase: 'start', via: switchAccount ? 'switch' : 'login', popupAttemptId,
-      }));
+      }), resolveSocialAccount ? {
+        apiOrigin: new URL(deps.config.OPENDESIGN_API_URL).origin,
+        errorPath: publicPageFor(deps.config, c.req.raw)(`/auth/popup-error/${popupAttemptId}`),
+      } : undefined);
     }
     headers.set('Location', authorizationUrl);
     return new Response(null, { status: 302, headers });

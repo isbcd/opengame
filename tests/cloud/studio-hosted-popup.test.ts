@@ -165,3 +165,21 @@ it('requires atomic consumption before registering a popup proof with a Redis ad
   assert.equal(await scripted.allows(destination, 'user'), true);
   assert.equal(await scripted.allows(destination, 'user'), false);
 });
+
+it('resolves the AMR browser account before the hosted social authorize request only', async t => {
+  const root = await createMergedSiteTestRuntime();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const app = createMergedSiteTestApp(root, { ...enabled, APP_PRODUCT: 'opengame', APP_GAME_SHELL_ENABLED: 'true' });
+  const login = '/studio/auth/login?prompt=none&popup=1&popup_id=studio_current_attempt';
+  const response = await app.request(login, { headers: merged });
+  assert.equal(response.status, 200);
+  assert.ok(response.headers.get('content-security-policy')?.includes("connect-src " + api + ";"));
+  const html = await response.text();
+  assert.ok(html.includes(api + '/api/auth/account/resolve'));
+  assert.ok(html.includes('/studio/auth/popup-error/studio_current_attempt'));
+  for (const path of ['/studio/auth/login', '/studio/auth/login?prompt=none', login.replace('studio_', 'other_')]) {
+    const ordinary = await app.request(path, { headers: merged });
+    assert.doesNotMatch(await ordinary.text(), /account\/resolve/);
+    assert.doesNotMatch(ordinary.headers.get('content-security-policy') ?? '', /connect-src/);
+  }
+});
