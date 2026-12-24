@@ -150,7 +150,7 @@ function useStudioLandingHomeHandoff({
   onChatIdChange,
   applyPendingHandoff,
 }: LandingHomeHandoffOptions) {
-  const { remember, clear, onEditor, keepExisting } = useLandingDraft({
+  const { remember, clear, onEditor, keepExisting, sourceId } = useLandingDraft({
     active, chatId, cloudGuest, cloudAccountEpoch, applyPendingHandoff, resetLandingEditor, onNotice,
   }, readHostedAccountIdentity);
   const latestTerminal = useRef<{ id: string; event: ReturnType<typeof landingTerminal> } | null>(null);
@@ -608,7 +608,8 @@ function useStudioLandingHomeHandoff({
     else applyPendingHandoff();
   }, [active, clearReadLimit, conflict, dispatch, unlock, stopForOwner, terminal, agents, agentsLoaded, chatId, cloudAccountEpoch, cloudGuest, markModelPicked, onChatIdChange, applyPendingHandoff, retryTick, routedChatIdRef, selection.engine, selection.model, setSelection]);
 
-  const finish = useCallback(async (requestId: string) => {
+  const finish = useCallback(async (submissionId: string) => {
+    const requestId = sourceId(submissionId);
     clear(requestId);
     if (pendingManual.current !== requestId) return;
     pendingManual.current = null;
@@ -616,7 +617,7 @@ function useStudioLandingHomeHandoff({
     const url = currentGameUrl();
     if (url.searchParams.get('home_handoff') === requestId) replaceGameUrl(withoutSuperAgentPromptLink(url.href));
     await deleteLandingHomeHandoff(requestId);
-  }, [clear]);
+  }, [clear, sourceId]);
   const trackEditor = useCallback((state: Parameters<typeof onEditor>[0]) => {
     const saved = onEditor(state);
     if (saved !== undefined && state.occupied && state.requestId === latestTerminal.current?.id) {

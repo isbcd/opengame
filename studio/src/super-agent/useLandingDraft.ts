@@ -5,7 +5,7 @@ import { currentGameUrl } from '../gameHostBoundary/chrome';
 import { holdSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
-import { silentLandingRestore } from './optimisticHandoff';
+import { landingRequest, silentLandingRestore, type LandingEntry } from './optimisticHandoff';
 import { peekLandingHomeHandoffId, sameHostedAccountIdentity, type HostedAccountIdentity } from './landingHomeHandoff';
 
 export type LandingEditor = {
@@ -20,6 +20,7 @@ type StoredDraft = {
   owner: HostedAccountIdentity;
   payload: SuperAgentHandoffPayload;
   revision: string | null;
+  submitted?: { id: string; prompt: string; files: string };
 };
 type DraftOptions = {
   active: boolean;
@@ -87,13 +88,39 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
   }, [clear]);
   useEffect(() => subscribePrivateStorageInvalidation(leaving => { if (leaving) leave(); }), [leave]);
 
+  const failed = useRef(false);
+  const persist = useCallback((draft: StoredDraft, temporary = false) => {
+    const saved = !temporary && saveDraft(draft);
+    if (!saved && !failed.current) latest.current.onNotice?.('Your prompt was not saved. Copy it before leaving this page.');
+    failed.current = !saved;
+    return saved;
+  }, []);
+
+  // Record the click before clearing the editor. A reload can outlive the response.
+  const prepare = useCallback((draft: StoredDraft): NonNullable<LandingEntry[typeof landingRequest]> => (prompt, attachments) => {
+    if (draft !== current.current || !draft.payload.requestId) return false;
+    const files = JSON.stringify(attachments);
+    const prior = draft.submitted;
+    const id = !prior ? draft.payload.requestId :
+      prior.prompt === prompt && prior.files === files ? prior.id : crypto.randomUUID();
+    draft.payload = { ...draft.payload, prompt, attachments };
+    draft.submitted = { id, prompt, files };
+    return persist(draft) && id;
+  }, [persist]);
+
+  const sourceId = useCallback((requestId: string) => {
+    const draft = current.current;
+    return draft?.submitted?.id === requestId ? draft.payload.requestId! : requestId;
+  }, []);
+
   const restore = useCallback((saved: StoredDraft) => {
     current.current = saved;
     const { prompt, attachments, requestId, mode, contextTags, hiddenInstructions } = saved.payload;
-    const entry = { prompt, attachments, requestId, mode, contextTags, hiddenInstructions, autoSend: false, newChat: true, [silentLandingRestore]: true };
+    const entry = { prompt, attachments, requestId, mode, contextTags, hiddenInstructions, autoSend: false,
+      newChat: true, [silentLandingRestore]: true, [landingRequest]: prepare(saved) };
     holdSuperAgentHandoff(entry);
     latest.current.applyPendingHandoff();
-  }, []);
+  }, [prepare]);
 
   const keepExisting = useCallback((id: string, owner: HostedAccountIdentity | null, queued: boolean) => {
     const snapshot = editor.current;
@@ -125,19 +152,13 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     return () => { cancelled = true; };
   }, [active, chatId, cloudAccountEpoch, cloudGuest, identify, leave, restore]);
 
-  const failed = useRef(false);
-  const persist = useCallback((draft: StoredDraft, temporary = false) => {
-    const saved = !temporary && saveDraft(draft);
-    if (!saved && !failed.current) latest.current.onNotice?.('Your prompt was not saved. Copy it before leaving this page.');
-    failed.current = !saved;
-    return saved;
-  }, []);
-
-  const remember = useCallback((owner: HostedAccountIdentity, payload: SuperAgentHandoffPayload, temporary: boolean) => {
+  const remember = useCallback((owner: HostedAccountIdentity, payload: LandingEntry, temporary: boolean) => {
     failed.current = false;
     // A retained source supplies pending files. The verified tab's editor owns subsequent text edits.
     const saved = !window.opener && readDraft();
+    let submitted: StoredDraft['submitted'];
     if (saved && saved.payload.requestId === payload.requestId && sameHostedAccountIdentity(saved.owner, owner)) {
+      submitted = saved.submitted;
       payload.prompt = saved.payload.prompt;
       payload.autoSend = false;
     }
@@ -146,10 +167,14 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
       // fail-open: keep the original and warn if the logout marker cannot be checked.
       temporary = true;
     }
-    const draft = { owner, payload: { ...payload, autoSend: false }, revision: revision ?? null };
+    if (payload.autoSend && payload.requestId) {
+      submitted = { id: payload.requestId, prompt: payload.prompt, files: JSON.stringify(payload.attachments ?? []) };
+    }
+    const draft = { owner, payload: { ...payload, autoSend: false }, revision: revision ?? null, submitted };
+    payload[landingRequest] = prepare(draft);
     current.current = draft;
     return persist(draft, temporary);
-  }, [persist]);
+  }, [persist, prepare]);
 
   const onEditor = useCallback((state: LandingEditor) => {
     editor.current = state;
@@ -166,5 +191,5 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     return persist(draft);
   }, [persist]);
 
-  return { remember, clear, onEditor, keepExisting };
+  return { remember, clear, onEditor, keepExisting, sourceId };
 }

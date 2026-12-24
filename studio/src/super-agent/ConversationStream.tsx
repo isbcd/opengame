@@ -728,7 +728,7 @@ export function ConversationStream({
   useEffect(() => { setBrowsingEngine(selection.engine); }, [selection.engine]);
 
   const appliedDraftSeedRef = useRef<number | null>(null);
-  const pendingDraftRequestIdRef = useRef<{ text: string; requestId: string } | null>(null);
+  const pendingDraftRequestIdRef = useRef<{ text: string; requestId: string; prepare?: SuperAgentDraftSeed['prepareLanding'] } | null>(null);
   const pendingGameBrief = useRef<{ text: string; requestId: string } | null>(null);
   const pendingHiddenInstructionsRef = useRef<string | undefined>(undefined);
   const pendingContextTagsRef = useRef<SuperAgentContextTag[] | undefined>(undefined);
@@ -776,7 +776,7 @@ export function ConversationStream({
       onAttachmentsChange(draftSeed.landing.attachments);
     }
     invalidatePendingUploads();
-    pendingDraftRequestIdRef.current = draftSeed.requestId ? { text: draftSeed.text, requestId: draftSeed.requestId } : null;
+    pendingDraftRequestIdRef.current = draftSeed.requestId ? { text: draftSeed.text, requestId: draftSeed.requestId, prepare: draftSeed.prepareLanding } : null;
     pendingGameBrief.current = draftSeed.gameBriefRequestId ? { text: draftSeed.text, requestId: draftSeed.gameBriefRequestId } : null;
     seededThisCommitRef.current = true;
     exampleDraftRef.current = null;
@@ -2740,6 +2740,10 @@ export function ConversationStream({
         }
         activeChoiceCardDraftRef.current = null;
       }
+      const prepared = submittedDraftRequest?.prepare?.(snapText, outgoingAttachments);
+      if (prepared === false) { pendingDraftRequestIdRef.current = submittedDraftRequest; return; }
+      const matchedDraftRequestId = prepared ?? (submittedDraftRequest?.text.trim() === snapText.trim() ? submittedDraftRequest.requestId : undefined);
+      const effectiveRequestId = prepared ?? cloudGameFirstSendId ?? matchedDraftRequestId;
       const effectiveFollowUp = isRunning ? (overrideBehavior ?? followUpBehavior) : undefined;
       const isImmediateTurn = effectiveFollowUp !== 'queue';
       const optimisticId = `optimistic-${Date.now()}`;
@@ -2754,10 +2758,6 @@ export function ConversationStream({
         });
         followRef.current = true;
       }
-      const matchedDraftRequestId = submittedDraftRequest && submittedDraftRequest.text.trim() === snapText.trim()
-        ? submittedDraftRequest.requestId
-        : undefined;
-      const effectiveRequestId = cloudGameFirstSendId ?? matchedDraftRequestId;
       clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
       try {
         const ok = await onSend(outgoingBody, {
