@@ -36,7 +36,7 @@ import {
   rankHtmlCommunityFeed,
 } from '../../../shared/html-community-ranking.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
-import { assertFreeQuotas, assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, needsManualReview } from './policy.ts';
+import { assertFreeQuotas, assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, linkPreflight, needsManualReview } from './policy.ts';
 import { acceptsSeoDraft, currentSeoDraft, displayHtmlItem, seoVersion, stageSeoDraft } from './seo-review.ts';
 import { warnSeo } from './seo-client.ts';
 import {
@@ -554,15 +554,7 @@ export class HtmlCommunityService {
       showShareShell: input.showShareShell ?? existing?.showShareShell ?? false,
       snapshotRevision: existing?.snapshotRevision ?? null,
       entryPath: existing?.entryPath ?? null,
-      // A link has no complete bundle manifest. Never attest to a previous upload's checks.
-      preflight: {
-        ok: false,
-        warnings: ['Review the submitted links manually or upload the complete bundle for automated checks.'],
-        autoScore: 0,
-        checkedAt: now,
-        fileCount: 0,
-        totalBytes: 0,
-      },
+      preflight: linkPreflight(now),
       allowRemix: input.allowRemix ?? existing?.allowRemix ?? true,
       remixOfId: existing?.remixOfId ?? null,
       qualityScore: 0,
