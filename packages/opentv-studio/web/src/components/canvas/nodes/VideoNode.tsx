@@ -28,7 +28,7 @@ import {
 } from '@/components/canvas/canvasGuardrails';
 import { canvasKey, useAppStore } from '@/store/useAppStore';
 import { useI18n } from '@/store/useI18n';
-import { cloudVideoCheck, needsVideoCheck } from '@/store/videoRecovery';
+import { cloudVideoCheck } from '@/store/videoRecovery';
 import { nodeKey } from '@/store/cloudFailures';
 import { formatMediaTime } from '@/utils/mediaPlayback';
 import {
@@ -139,8 +139,8 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       && j.nodeId === id && j.id === jobId) : undefined;
   });
   const localOrder = useAppStore(s => s.getActiveProject()?.videoOrders?.findLast(o =>
-    o.canvasId === s.activeCanvasId && o.nodeId === id && (needsVideoCheck(o)
-      || (o.waitTimedOut && (o.status === 'pending' || o.status === 'succeeded')))));
+    o.canvasId === s.activeCanvasId && o.nodeId === id && o.waitTimedOut &&
+    (o.status === 'pending' || o.status === 'succeeded')));
   const order = cloudVideoCheck(failedJob) ?? localOrder;
   // An unconfirmed order for other settings: nothing was submitted for the current ones.
   const switchedOrder = useAppStore(s => {
@@ -335,7 +335,7 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const checkBelowPreview = order?.status === 'failed' && !videoUrl;
   const orderNotice = order && (order.status === 'failed' || nodeData.status !== 'running') && (
     <div role="status" className="nodrag" style={{ padding: 'var(--od-space-12)', overflowWrap: 'anywhere', fontSize: 'var(--od-text-sm)' }}>
-      <div>{order.status === 'failed' ? videoRecovery.check(order.upstreamTaskId || order.taskId)
+      <div>{order.status === 'failed' ? videoRecovery.check(order.taskId)
         : order.status === 'pending' ? pendingOrderNotice(copy, order.waitTimedOut) : copy.ready}</div>
       {order.status !== 'failed' && <div className="otv-muted">{order.taskId}</div>}
       {order.supersededBy && <div className="otv-muted">{copy.superseded}</div>}

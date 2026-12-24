@@ -2,7 +2,7 @@ import { Button } from 'open-design-ui/button';
 import VideoGenerate from 'open-design-ui/icons/video-on-ai-line';
 import { applyNodeOverrides } from '@shared/node-validation';
 import type { CanvasDocument, CanvasNode, ProjectMetadata, VideoOrder, WorkflowJob } from '@shared/types';
-import { cloudVideoCheck, needsVideoCheck } from '../../store/videoRecovery';
+import { cloudVideoCheck } from '../../store/videoRecovery';
 import { outstandingVideoOrder, videoOrderInputsChanged } from '@shared/video-order-inputs';
 import { api, ApiError } from '../../api/client';
 import { videoOrders } from '../../i18n/video-orders';
@@ -36,12 +36,10 @@ export function nodePrimaryAssetUrl(projectId: string, node?: CanvasNode): strin
 export function shotRecoveries(project: ProjectMetadata, canvasId: string, nodes: CanvasNode[], jobs: WorkflowJob[]): ShotRecovery[] {
   return nodes.flatMap<ShotRecovery>(node => {
     const check = cloudVideoCheck(jobs.find(j => j.id === node.data.lastJobId && j.projectId === project.id
-      && j.canvasId === canvasId && j.nodeId === node.id))
-      ?? project.videoOrders?.findLast(o => o.canvasId === canvasId && o.nodeId === node.id
-        && (o.jobId ?? o.id) === node.data.lastJobId && needsVideoCheck(o));
+      && j.canvasId === canvasId && j.nodeId === node.id));
     if (check) return [{
       id: check.id, nodeId: node.id, jobId: node.data.lastJobId ?? check.id, label: node.data.label, pending: true,
-      taskId: check.upstreamTaskId || check.taskId, errorCode: check.errorCode, project,
+      taskId: check.taskId, errorCode: check.errorCode, project,
     }];
     const order = outstandingVideoOrder(project, canvasId, node.id);
     return order ? [{

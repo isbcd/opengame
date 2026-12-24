@@ -67,6 +67,11 @@ it('treats each uncertainty signal independently across mixed worker and Studio 
   }
   expect(videoRecoveryNotice(copy, { status: 'failed' }, { ...original, errorCode })).toBe(copy.uncertain(upstreamTaskId));
   expect(videoRecoveryNotice(copy, { status: 'failed', upstreamStatus: 'succeeded' }, original)).toBe(copy.succeeded(upstreamTaskId));
+  for (const upstreamStatus of ['failed', 'cancelled', 'expired']) {
+    expect(videoRecoveryNotice(copy, { status: 'pending', upstreamStatus }, original)).toBe(copy.ended(upstreamTaskId));
+    expect(videoRecoveryNotice(copy, { status: 'pending', upstreamStatus, upstreamPhase: 'needs_reconciliation' }, original))
+      .toBe(copy.uncertain(upstreamTaskId));
+  }
   expect(videoRecoveryNotice(copy, { status: 'failed' }, original)).toBeUndefined();
   expect(videoRecoveryNotice(copy, { status: 'saved' }, { ...original, errorCode })).toBeUndefined();
 });
@@ -102,6 +107,21 @@ it.each([
     expect(url).toMatch(/\/projects\/p\/video-orders\/j\/recover$/);
     expect(init.method).toBe('POST');
   }
+});
+
+it('checks by job ID when a live failure arrives before the diagnostic snapshot or AMR never returned an ID', async () => {
+  useAppStore.setState({ jobs: [{ ...job, upstreamTaskId: undefined, upstreamStatus: undefined }] });
+  const inspect = vi.spyOn(api, 'recoverVideoOrder').mockResolvedValue({
+    status: 'failed', errorCode, upstreamTaskId: null, safeToRetry: false, canvas,
+  });
+  const applyRemoteCanvas = vi.fn();
+  const context = { store: useAppStore, flushBeforeMutation: async () => true, applyRemoteCanvas } as unknown as WorkflowActionContext;
+  useAppStore.setState({ recoverVideoOrder: id => recoverVideoOrder(context, id) });
+  await act(async () => root.render(createElement(VideoNode, node as ComponentProps<typeof VideoNode>)));
+  await act(async () => button('check-video-task').click());
+  expect(inspect).toHaveBeenCalledWith('p', 'j');
+  expect(pushToast).toHaveBeenCalledWith(expect.stringContaining('原订单（j）结果待核查'), 'warning');
+  expect(applyRemoteCanvas).not.toHaveBeenCalled();
 });
 
 it('keeps the original task reachable from both the failed video node and the queue without a desktop order', async () => {

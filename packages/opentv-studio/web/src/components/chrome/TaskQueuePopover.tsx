@@ -19,7 +19,7 @@ import { mediaLimitMessage } from '@shared/media-limit';
 import type { AgentTaskSummary, CanvasDocument, CanvasNode, ProjectMetadata, WorkflowJob } from '@shared/types';
 import { getTaskQueueCopy } from '@/i18n/task-queue';
 import { formatQueuedReason, pendingOrderNotice, queueCopy, videoOrders } from '@/i18n/video-orders';
-import { cloudVideoCheck, needsVideoCheck } from '@/store/videoRecovery';
+import { cloudVideoCheck } from '@/store/videoRecovery';
 import type { Locale } from '@/i18n/locale';
 import {
   buildQueueDisplayModel,
@@ -139,7 +139,7 @@ export const TaskQueuePopover: React.FC<TaskQueuePopoverProps> = ({
   );
   const recoverable = useMemo(() => {
     const local = project.videoOrders?.filter(o => o.canvasId === activeCanvasId &&
-      (o.status === 'pending' || o.status === 'succeeded' || needsVideoCheck(o)) &&
+      (o.status === 'pending' || o.status === 'succeeded') &&
       !activeJobs.some(job => job.id === (o.jobId ?? o.id))) ?? [];
     const cloud = projectJobs.flatMap(job => {
       const order = cloudVideoCheck(job);
@@ -405,10 +405,10 @@ export const TaskQueuePopover: React.FC<TaskQueuePopoverProps> = ({
         {recoverable.map((order) => (
           <div key={order.id} className="otv-queue-row otv-tq-recoverable">
             <div className="otv-tq-row-title">
-              {order.workspaceId || videoCopy.original} · {order.upstreamTaskId || order.taskId}
+              {order.workspaceId || videoCopy.original} · {order.taskId}
             </div>
             <div className="otv-muted otv-tq-row-sub">
-              {order.status === 'failed' ? t.videoRecovery.check(order.upstreamTaskId || order.taskId)
+              {order.status === 'failed' ? t.videoRecovery.check(order.taskId)
                 : order.status === 'pending' ? pendingOrderNotice(videoCopy, order.waitTimedOut) : videoCopy.ready}
               {order.actualCostUsd !== undefined && ` · $${order.actualCostUsd}`}
               {order.supersededBy && ` · ${videoCopy.superseded}`}
