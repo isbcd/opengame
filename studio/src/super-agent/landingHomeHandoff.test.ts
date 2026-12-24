@@ -14,6 +14,16 @@ import {
 import { withoutSuperAgentPromptLink } from './superAgentPromptLink';
 
 describe('landingHomeHandoff', () => {
+  it('landing regression: keeps a chat model out of free-text instructions', () => {
+    const payload = buildLandingHomeHandoffPayload({
+      id: 'chat', ownerKind: 'authenticated', ownerAccountId: 'a', rolloutAutoSend: false,
+      mode: 'game', model: 'gpt-6.3-astra', prompt: 'Cyberpunk', media: {}, files: [],
+    }, []);
+    expect(payload.hiddenInstructions).toBeUndefined();
+    expect(payload.contextTags).toBeUndefined();
+  });
+
+
   afterEach(() => {
     clearLandingHomeHandoffPointer();
   });

@@ -560,7 +560,7 @@ export function buildLandingHomeHandoffPayload(
   const instructionLines: string[] = [];
 
   const canonicalModel = normalizeLandingCloudModelId(handoff.model);
-  if (canonicalModel) {
+  if (canonicalModel && isKnownLandingMediaModel(canonicalModel, handoff.mode)) {
     contextTags.push({
       kind: 'param',
       label: canonicalModel,
