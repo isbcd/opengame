@@ -12,7 +12,6 @@ import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { ChannelPlatformIcon, ChannelsHubIcon } from '../ChannelPlatformIcon';
 import { PersonalAgentCommandPalette } from './PersonalAgentCommandPalette';
-import type { DrawerTab } from './PersonalAgentDrawer';
 import type { PaletteGroup, PaletteItem, PaletteTrigger } from './commandPalette';
 import { navigateInternal, type AttachedTarget } from './personalAgentHelpers';
 
@@ -55,11 +54,6 @@ type PersonalAgentDockProps = {
   connectedPlatforms: Map<ChannelPlatform, number>;
   onPickPlatform: (platform: ChannelPlatform) => void;
   onManageChannels: () => void;
-  drawerOpen: boolean;
-  drawerTab: DrawerTab;
-  onOpenDrawerTo: (tab: DrawerTab) => void;
-  pendingActivityCount: number;
-  memoryCount: number;
   sending: boolean;
   onSend: () => void;
 };
@@ -96,11 +90,6 @@ export function PersonalAgentDock({
   connectedPlatforms,
   onPickPlatform,
   onManageChannels,
-  drawerOpen,
-  drawerTab,
-  onOpenDrawerTo,
-  pendingActivityCount,
-  memoryCount,
   sending,
   onSend,
 }: PersonalAgentDockProps) {
@@ -339,11 +328,7 @@ export function PersonalAgentDock({
           />
           <div className="om-pa-composer-bar">
             <div className="om-pa-composer-left">
-              <Tooltip
-                label={t('Commands & views')}
-                description={t('Search shortcuts, actions, and panel views')}
-                side="top"
-              >
+              <Tooltip label={t('Commands & views')} side="top">
                 <Button
                   variant="plain"
                   type="button"
@@ -354,11 +339,7 @@ export function PersonalAgentDock({
                   /
                 </Button>
               </Tooltip>
-              <Tooltip
-                label={t('Mention context')}
-                description={t('Reference a task, schedule, memory, or channel')}
-                side="top"
-              >
+              <Tooltip label={t('Mention context')} side="top">
                 <Button
                   variant="plain"
                   type="button"
@@ -430,48 +411,9 @@ export function PersonalAgentDock({
                   </div>
                 </Popover>
               )}
-
-              <Tooltip
-                label={t('Activity')}
-                description={t('View running and recent background tasks')}
-                side="top"
-              >
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-pa-composer-pill"
-                  data-active={drawerOpen && drawerTab === 'activity' ? 'true' : undefined}
-                  onClick={() => onOpenDrawerTo('activity')}
-                >
-                  <RemixIcon name="sparkling-line" size={13} />
-                  <span>{t('Activity')}</span>
-                  {pendingActivityCount > 0 && <span className="om-pa-pill-count">{pendingActivityCount}</span>}
-                </Button>
-              </Tooltip>
-              <Tooltip
-                label={t('Memory')}
-                description={t('View and edit saved preferences and notes')}
-                side="top"
-              >
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-pa-composer-pill"
-                  data-active={drawerOpen && drawerTab === 'memory' ? 'true' : undefined}
-                  onClick={() => onOpenDrawerTo('memory')}
-                >
-                  <RemixIcon name="brain-line" size={13} />
-                  <span>{t('Memory')}</span>
-                  {memoryCount > 0 && <span className="om-pa-pill-count">{memoryCount}</span>}
-                </Button>
-              </Tooltip>
             </div>
 
-            <Tooltip
-              label={t('Send')}
-              description={t('Enter to send · Shift+Enter for new line')}
-              side="top"
-            >
+            <Tooltip label={t('Send')} side="top">
               <Button
                 variant="plain"
                 type="button"

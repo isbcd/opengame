@@ -141,8 +141,8 @@
   width: 36px;
   height: 36px;
   border-radius: var(--motion-radius-lg);
-  background: color-mix(in srgb, var(--motion-accent) 12%, var(--motion-panel));
-  color: var(--motion-accent);
+  background: var(--design-card);
+  color: var(--motion-muted);
   flex-shrink: 0;
 }
 
