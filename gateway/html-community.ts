@@ -241,6 +241,9 @@ export async function resolveHtmlCommunityViewer(workspace: string): Promise<{
   displayName?: string;
   email?: string;
   avatarUrl?: string;
+  accountUserId?: string;
+  workspaceId?: string;
+  ownerMemberId?: string;
 }> {
   try {
     const root = accountDirectory(workspace);
@@ -264,12 +267,42 @@ export async function resolveHtmlCommunityViewer(workspace: string): Promise<{
       const avatarUrl = typeof profile.user?.image === 'string' && /^https:\/\/[^\s]+$/i.test(profile.user.image.trim())
         ? profile.user.image.trim().slice(0, 500)
         : undefined;
-      return { viewerId, signedIn: true, displayName, email, avatarUrl };
+      const workspaceId = typeof profile.workspace?.id === 'string' ? profile.workspace.id : undefined;
+      const ownerMemberId = typeof profile.workspace?.memberId === 'string'
+        ? profile.workspace.memberId
+        : typeof profile.memberId === 'string'
+          ? profile.memberId
+          : undefined;
+      return { viewerId, signedIn: true, displayName, email, avatarUrl, accountUserId: profile.user.id, workspaceId, ownerMemberId };
     }
   } catch {
     // Fall back to local viewer profile when credentials are unavailable or signed out.
   }
   return { viewerId: 'local', signedIn: false };
+}
+
+function isRawPublicationOwnedByViewer(
+  pub: WebPublicationRecord,
+  viewer: { signedIn: boolean; accountUserId?: string; workspaceId?: string; ownerMemberId?: string },
+  accountSignedIn = viewer.signedIn,
+): boolean {
+  if (!viewer.signedIn && !accountSignedIn) return false;
+  if (viewer.ownerMemberId && pub.ownerMemberId && pub.ownerMemberId !== viewer.ownerMemberId) return false;
+  if (viewer.workspaceId && pub.workspaceId && pub.workspaceId !== viewer.workspaceId) return false;
+  if (!viewer.ownerMemberId && !viewer.workspaceId && pub.ownerMemberId && viewer.accountUserId && pub.ownerMemberId !== viewer.accountUserId) {
+    return false;
+  }
+  return true;
+}
+
+function rawPublicationItemId(
+  pub: Pick<WebPublicationRecord, 'targetKind' | 'targetId' | 'slug' | 'entryPath'>,
+  disambiguate = false,
+): string {
+  if (!disambiguate) return `pub-${pub.targetKind}-${pub.targetId}`;
+  const pageSuffix = pub.slug?.trim()
+    || createHash('sha256').update(pub.entryPath || 'index.html').digest('hex').slice(0, 8);
+  return `pub-${pub.targetKind}-${pub.targetId}-${pageSuffix}`;
 }
 
 function defaultProfile(viewerId: string, nameHint?: string): HtmlUserProfile {
@@ -1278,8 +1311,13 @@ export class HtmlCommunityService {
       if (!targetRecord) {
         throw new HtmlCommunityError('Submission not found', 404, 'NOT_FOUND');
       }
-      if (targetRecord.authorId !== viewer.viewerId) {
+      const canClaimLocalPreview =
+        viewer.signedIn && targetRecord.authorId === 'local' && targetRecord.deploymentMode === 'local_preview';
+      if (targetRecord.authorId !== viewer.viewerId && !canClaimLocalPreview) {
         throw new HtmlCommunityError('You can only submit your own published links', 403, 'FORBIDDEN');
+      }
+      if (canClaimLocalPreview) {
+        targetRecord.authorId = viewer.viewerId;
       }
 
       if (input.title?.trim()) targetRecord.title = input.title.trim();
@@ -1405,9 +1443,6 @@ export class HtmlCommunityService {
       const state = await this.readState();
       const record = state.submissions[id];
       if (!record) throw new HtmlCommunityError('Submission not found', 404, 'NOT_FOUND');
-      if (record.authorId !== viewer.viewerId) {
-        throw new HtmlCommunityError('You can only withdraw your own submissions', 403, 'FORBIDDEN');
-      }
       const now = Date.now();
       record.moderationStatus =
         input.decision === 'feature'
@@ -1519,7 +1554,8 @@ export class HtmlCommunityService {
     const corpus = await this.loadMergedCorpus(state);
 
     const offset = /^\d+$/.test(query.cursor ?? '') ? Number(query.cursor) : 0;
-    const limit = Math.min(Math.max(1, query.limit ?? 24), 60);
+    const rawLimit = query.limit === undefined ? 24 : Number(query.limit);
+    const limit = Math.min(Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 24), 60);
     const sort: HtmlCommunitySortMode =
       query.sort && ['for_you', 'trending', 'latest', 'following'].includes(query.sort)
         ? query.sort
@@ -1571,6 +1607,7 @@ export class HtmlCommunityService {
     },
     profile: { displayName: string; handle: string },
     viewerId: string,
+    disambiguate = false,
   ): HtmlCommunityItem {
     const category = inferHtmlCategoryFromMetadata({
       scenario: visuals.scenario,
@@ -1584,7 +1621,7 @@ export class HtmlCommunityService {
       ],
     });
     return {
-      id: `pub-${pub.targetKind}-${pub.targetId}`,
+      id: rawPublicationItemId(pub, disambiguate),
       slug: pub.slug,
       title: pub.name || pub.targetId,
       description: visuals.description,
@@ -1635,16 +1672,30 @@ export class HtmlCommunityService {
   private async findOwnedPublicationItem(
     id: string,
     preloaded?: {
-      viewer?: { viewerId: string; displayName?: string };
+      viewer?: { viewerId: string; signedIn: boolean; displayName?: string; accountUserId?: string; workspaceId?: string; ownerMemberId?: string };
       state?: PersistedHtmlCommunityState;
     },
   ): Promise<HtmlCommunityItem | undefined> {
     if (!id.startsWith('pub-')) return undefined;
-    const webPubs = await this.publishService.listAll().then(r => r.publications).catch(() => [] as WebPublicationRecord[]);
-    const pub = webPubs.find(entry => `pub-${entry.targetKind}-${entry.targetId}` === id);
-    if (!pub) return undefined;
-
     const viewer = preloaded?.viewer ?? await resolveHtmlCommunityViewer(this.dataDirectory);
+    const acctSignedIn = viewer.signedIn
+      || (await this.publishService.listAll().then(r => Boolean((r as { accountSignedIn?: boolean }).accountSignedIn ?? r.publications.length > 0)).catch(() => false));
+    if (!acctSignedIn) return undefined;
+    const webPubs = await this.publishService.listAll().then(r => r.publications).catch(() => [] as WebPublicationRecord[]);
+    const ownedPubs = webPubs.filter(entry => isRawPublicationOwnedByViewer(entry, viewer, acctSignedIn));
+    const countByTarget = new Map<string, number>();
+    for (const p of ownedPubs) {
+      const k = `${p.targetKind}:${p.targetId}`;
+      countByTarget.set(k, (countByTarget.get(k) ?? 0) + 1);
+    }
+    const pub = ownedPubs.find(
+      entry =>
+        rawPublicationItemId(entry, true) === id
+        || rawPublicationItemId(entry, false) === id,
+    );
+    if (!pub) return undefined;
+    const disambiguate = (countByTarget.get(`${pub.targetKind}:${pub.targetId}`) ?? 0) > 1;
+
     const state = preloaded?.state ?? await this.readState();
     const profile = state.profiles[viewer.viewerId] ?? defaultProfile(viewer.viewerId, viewer.displayName);
     const [corpus, designList, gameList] = await Promise.all([
@@ -1662,7 +1713,7 @@ export class HtmlCommunityService {
       new Map(gameList.map(g => [g.id, g] as const)),
       new Map(corpus.map(item => [item.id, item] as const)),
     );
-    return this.buildRawPublicationItem(pub, visuals, profile, viewer.viewerId);
+    return this.buildRawPublicationItem(pub, visuals, profile, viewer.viewerId, disambiguate);
   }
 
   async listPublicItemsForSeo(): Promise<HtmlCommunityItem[]> {
@@ -1714,12 +1765,12 @@ export class HtmlCommunityService {
 
     return {
       item,
-      comments: state.comments[id] ?? [],
+      comments: state.comments[item.id] ?? [],
       related,
       viewer: {
-        liked: profile.likedIds.includes(id),
-        bookmarked: profile.bookmarkedIds.includes(id),
-        reactions: profile.reactions[id] ?? [],
+        liked: profile.likedIds.includes(item.id),
+        bookmarked: profile.bookmarkedIds.includes(item.id),
+        reactions: profile.reactions[item.id] ?? [],
       },
     };
   }
@@ -2237,7 +2288,15 @@ export class HtmlCommunityService {
     }
 
     const publications: HtmlCommunityItem[] = [...ownedSubmissions.map(s => this.mergeStats(s, state))];
-    for (const pub of webPubs) {
+    const acctSignedIn = viewer.signedIn || accountSummary?.state === 'signed-in'
+      || (accountSummary === undefined && webPubs.length > 0);
+    const ownedWebPubs = webPubs.filter(pub => isRawPublicationOwnedByViewer(pub, viewer, acctSignedIn));
+    const countByTarget = new Map<string, number>();
+    for (const pub of ownedWebPubs) {
+      const k = `${pub.targetKind}:${pub.targetId}`;
+      countByTarget.set(k, (countByTarget.get(k) ?? 0) + 1);
+    }
+    for (const pub of ownedWebPubs) {
       const key = pubKeyFor(pub.targetKind, pub.targetId, pub.slug, pub.entryPath);
       if (submissionByPubKey.has(key)) {
         const matchedSub = submissionByPubKey.get(key)!;
@@ -2256,8 +2315,8 @@ export class HtmlCommunityService {
         gameMap,
         corpusMap,
       );
-
-      publications.push(this.mergeStats(this.buildRawPublicationItem(pub, visuals, profile, viewer.viewerId), state));
+      const disambiguate = (countByTarget.get(`${pub.targetKind}:${pub.targetId}`) ?? 0) > 1;
+      publications.push(this.mergeStats(this.buildRawPublicationItem(pub, visuals, profile, viewer.viewerId, disambiguate), state));
     }
 
     publications.sort((a, b) => b.updatedAt - a.updatedAt);

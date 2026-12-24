@@ -88,21 +88,25 @@ function buildHtmlRemixHandoff(item: HtmlCommunityItem, locale: string): SuperAg
       ? `${window.location.origin}${rawPreviewHref}`
       : rawPreviewHref;
 
-  const attachmentKind: SuperAgentResourceAttachment['kind'] =
-    item.sourceKind === 'game-template'
+  const attachmentKind: SuperAgentResourceAttachment['kind'] | null =
+    target?.templateId && item.sourceKind === 'game-template'
       ? 'game-project'
-      : item.sourceKind === 'motion-template'
+      : target?.templateId && item.sourceKind === 'motion-template'
         ? 'motion-template'
-        : 'design-template';
+        : target?.templateId && item.sourceKind === 'design-template'
+          ? 'design-template'
+          : null;
 
-  const attachment: SuperAgentResourceAttachment = {
-    id: target?.templateId || item.id,
-    kind: attachmentKind,
-    title: localizedTitle,
-    ...(item.authorName ? { subtitle: item.authorName } : {}),
-    ...(item.coverUrl || previewHref ? { previewUrl: item.coverUrl || previewHref } : {}),
-    ...(item.tags.length > 0 ? { tags: item.tags.slice(0, 6) } : {}),
-  };
+  const attachment: SuperAgentResourceAttachment | null = attachmentKind
+    ? {
+        id: target!.templateId!,
+        kind: attachmentKind,
+        title: localizedTitle,
+        ...(item.authorName ? { subtitle: item.authorName } : {}),
+        ...(item.coverUrl || previewHref ? { previewUrl: item.coverUrl || previewHref } : {}),
+        ...(item.tags.length > 0 ? { tags: item.tags.slice(0, 6) } : {}),
+      }
+    : null;
 
   const prompt = zh
     ? `基于「${localizedTitle}」进行 Remix 二创，保留核心交互与风格，并按以下想法调整：`
@@ -121,7 +125,7 @@ function buildHtmlRemixHandoff(item: HtmlCommunityItem, locale: string): SuperAg
   return {
     prompt,
     hiddenInstructions: hiddenLines.join('\n'),
-    attachments: [attachment],
+    attachments: attachment ? [attachment] : [],
     ...(previewHref
       ? {
           initialArtifact: {
