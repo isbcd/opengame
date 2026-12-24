@@ -2947,6 +2947,8 @@ it('remixes Community templates into their destination scene with a fresh draft 
 it('keeps Nano Banana 3 unpinned on cloud Community arrivals/remixes and switches mobileView when selecting studio tabs', async () => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  const { findModelHub } = await import('./modelHubs');
+  accountState = 'signed-out';
   const nb3Lite = {
     id: 'opendesign:nano-banana-3-lite',
     provider: 'opendesign',
@@ -2954,7 +2956,7 @@ it('keeps Nano Banana 3 unpinned on cloud Community arrivals/remixes and switche
     label: 'Nano Banana 3 Lite',
     modality: 'image' as const,
     mode: 'text-to-image',
-    source: 'catalog' as const,
+    source: 'builtin' as const,
     supportsImageReference: true,
     maxInputImages: 1,
   };
@@ -2986,9 +2988,13 @@ it('keeps Nano Banana 3 unpinned on cloud Community arrivals/remixes and switche
     // Banner arrival must never pin opendesign:nano-banana-3-lite into URL or draft.model.
     expect(chooseModel).not.toHaveBeenCalled();
     expect(remember.mock.lastCall?.[0]).toMatchObject({ preferredModel: 'hub:nano-banana-3', model: undefined });
-    // Guest / Free NB3 Community renders Lite copy & signup gift note instead of flagship 8K copy.
-    expect(container.textContent).toContain('Nano Banana 3 Lite generates 1K images');
-    expect(container.textContent).toContain('Standard Free signup gift');
+    // Public previews identify the hub, not a runnable variant or a personal grant.
+    const header = container.querySelector('.om-studio-community .om-hub-editorial-title-block')!;
+    expect(header.querySelector('h2')?.textContent).toBe('Nano Banana 3');
+    expect(header.querySelector('p')?.textContent).toBe(findModelHub('nano-banana-3')!.summary);
+    expect(header.textContent).not.toContain('Nano Banana 3 Lite generates 1K images');
+    expect(header.textContent).not.toContain('Standard Free signup gift');
+    expect(header.textContent).not.toContain('Shared signup gift remaining:');
 
     // Same-scene remix clears batchCount and keeps preferredModel='hub:nano-banana-3' without pinning Lite.
     const remixBtn = container.querySelector<HTMLButtonElement>('.om-hub-showcase-cta')!;
