@@ -700,7 +700,7 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     await flushMicrotasks();
 
     expect(container.querySelector('.om-pa-error-bar')).toBeNull();
-    expect(container.textContent).not.toContain('Sign in to use your Personal Agent.');
+    expect(container.querySelector('.om-pa-identity-meta')?.textContent).not.toContain('Sign in required');
     const toastAlert = document.querySelector('[role="alert"]');
     expect(toastAlert).not.toBeNull();
     expect(toastAlert?.textContent).toContain('Action not completed. Please try again.');
@@ -748,7 +748,7 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     });
     await flushMicrotasks();
 
-    expect(container.querySelector('.om-pa-error-bar')?.textContent).toContain('Sign in to use your Personal Agent.');
+    expect(container.querySelector('.om-pa-identity-meta')?.textContent).toContain('Sign in required');
   });
 
 });

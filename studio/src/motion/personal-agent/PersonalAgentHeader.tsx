@@ -19,12 +19,12 @@ type PersonalAgentHeaderProps = {
   hasDrawerAttention: boolean;
   enabledChannelCount: number;
   uniqueActivePlatforms: ChannelPlatform[];
+  hideConnectChannel?: boolean;
   alertsOpen: boolean;
   alertItems: AlertItem[];
   pendingApprovalTotal: number;
   activeScheduleCount: number;
   mainView: MainView;
-  authRequired: boolean;
   error: string | null;
   onAvatarActivate: () => void;
   onIdentityToggleDrawer: () => void;
@@ -44,12 +44,12 @@ export function PersonalAgentHeader({
   hasDrawerAttention,
   enabledChannelCount,
   uniqueActivePlatforms,
+  hideConnectChannel = false,
   alertsOpen,
   alertItems,
   pendingApprovalTotal,
   activeScheduleCount,
   mainView,
-  authRequired,
   error,
   onAvatarActivate,
   onIdentityToggleDrawer,
@@ -95,33 +95,35 @@ export function PersonalAgentHeader({
         </div>
 
         <div className="om-pa-topbar-actions">
-          <Tooltip
-            label={t('Connect messaging apps')}
-            description={t('Chat with {name} from Feishu, Discord, or Slack', { name: displayName })}
-            side="bottom"
-          >
-            <Button
-              variant="plain"
-              type="button"
-              className="om-pa-top-ch-btn"
-              onClick={onManageChannels}
+          {!hideConnectChannel && (
+            <Tooltip
+              label={t('Connect messaging apps')}
+              description={t('Chat with {name} from Feishu, Discord, or Slack', { name: displayName })}
+              side="bottom"
             >
-              {uniqueActivePlatforms.length > 0 ? (
-                <span className="om-pa-mini-icons">
-                  {uniqueActivePlatforms.map((platform) => (
-                    <ChannelPlatformIcon key={platform} platform={platform} size={14} />
-                  ))}
+              <Button
+                variant="plain"
+                type="button"
+                className="om-pa-top-ch-btn"
+                onClick={onManageChannels}
+              >
+                {uniqueActivePlatforms.length > 0 ? (
+                  <span className="om-pa-mini-icons">
+                    {uniqueActivePlatforms.map((platform) => (
+                      <ChannelPlatformIcon key={platform} platform={platform} size={14} />
+                    ))}
+                  </span>
+                ) : (
+                  <ChannelsHubIcon size={15} />
+                )}
+                <span>
+                  {enabledChannelCount > 0
+                    ? t('{count} connected', { count: enabledChannelCount })
+                    : t('Connect channels')}
                 </span>
-              ) : (
-                <ChannelsHubIcon size={15} />
-              )}
-              <span>
-                {enabledChannelCount > 0
-                  ? t('{count} connected', { count: enabledChannelCount })
-                  : t('Connect channels')}
-              </span>
-            </Button>
-          </Tooltip>
+              </Button>
+            </Tooltip>
+          )}
 
           <Popover
             open={alertsOpen}
@@ -254,15 +256,6 @@ export function PersonalAgentHeader({
               : mainView === 'schedules'
                 ? t('Follow up')
                 : t('About you')}
-          </span>
-        </div>
-      )}
-
-      {authRequired && (
-        <div className="om-pa-error-bar" role="alert">
-          <span className="om-pa-error-copy">
-            <RemixIcon name="lock-line" size={15} />
-            <span>{t('Sign in to use your Personal Agent.')}</span>
           </span>
         </div>
       )}

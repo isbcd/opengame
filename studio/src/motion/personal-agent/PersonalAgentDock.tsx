@@ -19,6 +19,7 @@ import { navigateInternal, type AttachedTarget } from './personalAgentHelpers';
 type PersonalAgentDockProps = {
   composerRef: RefObject<HTMLTextAreaElement | null>;
   showChannelBanner: boolean;
+  hideChannelMenu?: boolean;
   onDismissBanner: () => void;
   activeWorkerChatId: string | null;
   activeSession: ManagedSessionSummary | null;
@@ -57,6 +58,7 @@ type PersonalAgentDockProps = {
 export function PersonalAgentDock({
   composerRef,
   showChannelBanner,
+  hideChannelMenu = false,
   onDismissBanner,
   activeWorkerChatId,
   activeSession,
@@ -259,7 +261,7 @@ export function PersonalAgentDock({
             ref={composerRef}
             rows={1}
             value={composerText}
-            placeholder={t('Type / for commands & views, or @ to mention sessions and channels…')}
+            placeholder={t('Tell me what to create in plain language, or type / for commands…')}
             onFocus={onComposerFocus}
             onBlur={onComposerBlur}
             onClick={(e) => onComposerCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
@@ -339,65 +341,67 @@ export function PersonalAgentDock({
                   @
                 </Button>
               </Tooltip>
-              <Popover
-                open={channelMenuOpen}
-                onOpenChange={onChannelMenuOpenChange}
-                side="top"
-                align="start"
-                className="p-0"
-                initialFocus={false}
-                aria-label={t('Connect a messaging app')}
-                tooltip={t('Connect a messaging app')}
-                data-tooltip-description={t('Quick-pick Feishu, Discord, or Slack')}
-                trigger={
-                  <Button variant="plain" type="button" className="om-pa-composer-action-btn">
-                    <ChannelsHubIcon size={14} />
-                    <span>
-                      {enabledChannelCount > 0
-                        ? t('Channels ({count})', { count: enabledChannelCount })
-                        : t('Connect channel')}
-                    </span>
-                    <RemixIcon name="arrow-down-s-line" size={13} />
-                  </Button>
-                }
-              >
-                <div className="om-pa-ch-popover">
-                  <div className="om-pa-ch-popover-title">{t('Connect a messaging app')}</div>
-                  {CHANNEL_PLATFORM_CATALOG.map((spec) => {
-                    const count = connectedPlatforms.get(spec.id) ?? 0;
-                    return (
-                      <Button
-                        key={spec.id}
-                        variant="plain"
-                        type="button"
-                        className="om-pa-ch-row"
-                        onClick={() => onPickPlatform(spec.id)}
-                      >
-                        <span className="om-pa-ch-row-lead">
-                          <ChannelPlatformIcon platform={spec.id} size={18} badge />
-                          <span>{t(spec.name)}</span>
-                        </span>
-                        <span className="om-pa-ch-row-meta" data-connected={count > 0 ? 'true' : undefined}>
-                          {count > 0 ? (
-                            <>
-                              <span className="om-pa-state-dot" data-state="connected" aria-hidden="true" />
-                              <span>{t('Connected')}</span>
-                            </>
-                          ) : (
-                            <span>{t('+ Connect')}</span>
-                          )}
-                        </span>
-                      </Button>
-                    );
-                  })}
-                  <div className="om-pa-ch-popover-foot">
-                    <Button variant="plain" type="button" className="om-pa-ch-manage-btn" onClick={onManageChannels}>
-                      <span>{t('Manage all channels')}</span>
-                      <RemixIcon name="arrow-right-s-line" size={14} />
+              {!hideChannelMenu && (
+                <Popover
+                  open={channelMenuOpen}
+                  onOpenChange={onChannelMenuOpenChange}
+                  side="top"
+                  align="start"
+                  className="p-0"
+                  initialFocus={false}
+                  aria-label={t('Connect a messaging app')}
+                  tooltip={t('Connect a messaging app')}
+                  data-tooltip-description={t('Quick-pick Feishu, Discord, or Slack')}
+                  trigger={
+                    <Button variant="plain" type="button" className="om-pa-composer-action-btn">
+                      <ChannelsHubIcon size={14} />
+                      <span>
+                        {enabledChannelCount > 0
+                          ? t('Channels ({count})', { count: enabledChannelCount })
+                          : t('Connect channel')}
+                      </span>
+                      <RemixIcon name="arrow-down-s-line" size={13} />
                     </Button>
+                  }
+                >
+                  <div className="om-pa-ch-popover">
+                    <div className="om-pa-ch-popover-title">{t('Connect a messaging app')}</div>
+                    {CHANNEL_PLATFORM_CATALOG.map((spec) => {
+                      const count = connectedPlatforms.get(spec.id) ?? 0;
+                      return (
+                        <Button
+                          key={spec.id}
+                          variant="plain"
+                          type="button"
+                          className="om-pa-ch-row"
+                          onClick={() => onPickPlatform(spec.id)}
+                        >
+                          <span className="om-pa-ch-row-lead">
+                            <ChannelPlatformIcon platform={spec.id} size={18} badge />
+                            <span>{t(spec.name)}</span>
+                          </span>
+                          <span className="om-pa-ch-row-meta" data-connected={count > 0 ? 'true' : undefined}>
+                            {count > 0 ? (
+                              <>
+                                <span className="om-pa-state-dot" data-state="connected" aria-hidden="true" />
+                                <span>{t('Connected')}</span>
+                              </>
+                            ) : (
+                              <span>{t('+ Connect')}</span>
+                            )}
+                          </span>
+                        </Button>
+                      );
+                    })}
+                    <div className="om-pa-ch-popover-foot">
+                      <Button variant="plain" type="button" className="om-pa-ch-manage-btn" onClick={onManageChannels}>
+                        <span>{t('Manage all channels')}</span>
+                        <RemixIcon name="arrow-right-s-line" size={14} />
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              </Popover>
+                </Popover>
+              )}
 
               <Tooltip
                 label={t('Activity')}

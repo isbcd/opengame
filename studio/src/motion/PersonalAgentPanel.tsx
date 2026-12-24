@@ -111,7 +111,6 @@ export function PersonalAgentPanel({
 
   const [channelMenuOpen, setChannelMenuOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
-  const [bannerDismissed, setBannerDismissed] = useState(false);
   const [scheduleComposerOpen, setScheduleComposerOpen] = useState(false);
   const [archivedPrefix, setArchivedPrefix] = useState<PersonalAgentMessage[]>([]);
   const [archivedHasMore, setArchivedHasMore] = useState<boolean | null>(null);
@@ -264,7 +263,12 @@ export function PersonalAgentPanel({
       return;
     }
     const el = streamRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    if ((state?.messages?.length ?? 0) === 0 && !pendingUserText) {
+      el.scrollTop = 0;
+      return;
+    }
+    el.scrollTop = el.scrollHeight;
   }, [state?.messages?.length, pendingUserText, sending, mainView]);
 
   const openDrawerTo = (tab: DrawerTab) => {
@@ -409,6 +413,23 @@ export function PersonalAgentPanel({
   const olderRemainingCount = Math.max(0, (state?.contextStatus?.totalMessages ?? messages.length) - messages.length);
   const displayName = state?.profile.name || DEFAULT_PERSONAL_AGENT_NAME;
   const pendingApprovalTotal = state?.workspaceSummary.pendingApprovals ?? 0;
+  const isEmptyChannelOnboarding = mainView === 'chat'
+    && messages.length === 0
+    && !pendingUserText
+    && enabledChannels.length === 0;
+
+  const handlePickStarter = useCallback((prompt: string) => {
+    setComposerText(prompt);
+    setCursorPos(prompt.length);
+    setPaletteDismissed(false);
+    setPaletteIndex(0);
+    window.setTimeout(() => {
+      const el = composerRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(prompt.length, prompt.length);
+    }, 0);
+  }, []);
 
   const { mood, text: statusText, dot } = resolveAgentPresence({
     authRequired,
@@ -456,12 +477,12 @@ export function PersonalAgentPanel({
           hasDrawerAttention={hasDrawerAttention}
           enabledChannelCount={enabledChannels.length}
           uniqueActivePlatforms={uniqueActivePlatforms}
+          hideConnectChannel={isEmptyChannelOnboarding}
           alertsOpen={alertsOpen}
           alertItems={alertItems}
           pendingApprovalTotal={pendingApprovalTotal}
           activeScheduleCount={activeScheduleCount}
           mainView={mainView}
-          authRequired={authRequired}
           error={error}
           onAvatarActivate={handleAvatarActivate}
           onIdentityToggleDrawer={() => {
@@ -494,9 +515,13 @@ export function PersonalAgentPanel({
             activeWorkerChatId={state?.profile.activeWorkerChatId ?? null}
             busySessionId={busySessionId}
             sending={sending}
+            enabledChannelCount={enabledChannels.length}
+            uniqueActivePlatforms={uniqueActivePlatforms}
+            onPickPlatform={handlePickPlatform}
+            onManageChannels={handleManageChannels}
             onOpenDrawerTo={openDrawerTo}
             onSelectMainView={setMainView}
-            onSetComposerText={setComposerText}
+            onSetComposerText={handlePickStarter}
             onLoadOlderMessages={() => void actions.handleLoadOlderMessages()}
             onCopyMessage={(item) => void actions.handleCopyMessage(item)}
             onCopyCode={actions.handleCopyCode}
@@ -563,8 +588,9 @@ export function PersonalAgentPanel({
         {mainView === 'chat' && (
           <PersonalAgentDock
             composerRef={composerRef}
-            showChannelBanner={messages.length === 0 && !pendingUserText && enabledChannels.length === 0 && !bannerDismissed}
-            onDismissBanner={() => setBannerDismissed(true)}
+            showChannelBanner={false}
+            hideChannelMenu={isEmptyChannelOnboarding}
+            onDismissBanner={() => {}}
             activeWorkerChatId={state?.profile.activeWorkerChatId ?? null}
             activeSession={activeSession}
             onClearFocus={() => void actions.handleClearFocus()}

@@ -1,5 +1,6 @@
 import { Fragment, type RefObject } from 'react';
 import { Button } from 'open-design-ui/button';
+import { CHANNEL_PLATFORM_CATALOG, type ChannelPlatform } from '../../../../shared/channels';
 import type {
   PersonalAgentActionButton,
   PersonalAgentMessage,
@@ -7,6 +8,7 @@ import type {
 } from '../../../../shared/personal-agent';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
+import { ChannelPlatformIcon } from '../ChannelPlatformIcon';
 import { OdiMiniIcon } from '../PersonalAgentAvatar';
 import { SettingsLoading } from '../settingsPrimitives';
 import type { DrawerTab } from './PersonalAgentDrawer';
@@ -38,6 +40,10 @@ type PersonalAgentChatStreamProps = {
   activeWorkerChatId: string | null;
   busySessionId: string | null;
   sending: boolean;
+  enabledChannelCount: number;
+  uniqueActivePlatforms: ChannelPlatform[];
+  onPickPlatform: (platform: ChannelPlatform) => void;
+  onManageChannels: () => void;
   onOpenDrawerTo: (tab: DrawerTab) => void;
   onSelectMainView: (view: MainView) => void;
   onSetComposerText: (text: string) => void;
@@ -72,8 +78,12 @@ export function PersonalAgentChatStream({
   activeWorkerChatId,
   busySessionId,
   sending,
-  onOpenDrawerTo,
-  onSelectMainView,
+  enabledChannelCount,
+  uniqueActivePlatforms,
+  onPickPlatform,
+  onManageChannels,
+  onOpenDrawerTo: _onOpenDrawerTo,
+  onSelectMainView: _onSelectMainView,
   onSetComposerText,
   onLoadOlderMessages,
   onCopyMessage,
@@ -104,31 +114,104 @@ export function PersonalAgentChatStream({
           <SettingsLoading />
         ) : messages.length === 0 && !pendingUserText ? (
           <div className="om-pa-empty">
-            <p className="om-pa-empty-desc">
-              {t('One personal thread across Web and every connected messaging app. Create across Design, Motion, and Game Studios with continuous memory.')}
-            </p>
-            <div className="om-pa-starters">
-              <Button variant="plain" type="button" className="om-pa-chip-btn" onClick={() => onOpenDrawerTo('activity')}>
-                <RemixIcon name="sparkling-line" size={13} />
-                {t('Activity')}
-              </Button>
-              <Button variant="plain" type="button" className="om-pa-chip-btn" onClick={() => onSelectMainView('schedules')}>
-                <RemixIcon name="time-line" size={13} />
-                {t('Follow up')}
-              </Button>
-              <Button variant="plain" type="button" className="om-pa-chip-btn" onClick={() => onOpenDrawerTo('memory')}>
-                <RemixIcon name="brain-line" size={13} />
-                {t('Memory')}
-              </Button>
-              <Button
-                variant="plain"
-                type="button"
-                className="om-pa-chip-btn"
-                onClick={() => onSetComposerText(t('Create a retro arcade game'))}
-              >
-                <RemixIcon name="add-line" size={13} />
-                {t('Create a retro arcade game')}
-              </Button>
+            <div className="om-pa-empty-hero">
+              <h2 className="om-pa-empty-title">
+                {t('Bring OpenDesign into your messaging apps — create with a message')}
+              </h2>
+              <p className="om-pa-empty-desc">
+                {t('Call image, video, short drama, design, and live shareable deploys from Feishu, Discord, or Slack — no UI required.')}
+              </p>
+            </div>
+
+            {enabledChannelCount === 0 ? (
+              <section className="om-pa-im-card" aria-label={t('Connect a messaging app')}>
+                <div className="om-pa-im-head">
+                  <span className="om-pa-im-kicker">{t('Install {name} in your messaging app', { name: displayName })}</span>
+                  <Button variant="plain" type="button" className="om-pa-im-all-btn" onClick={onManageChannels}>
+                    <span>{t('Manage all channels')}</span>
+                    <RemixIcon name="arrow-right-s-line" size={14} />
+                  </Button>
+                </div>
+                <div className="om-pa-im-grid">
+                  {CHANNEL_PLATFORM_CATALOG.map((spec) => (
+                    <Button
+                      key={spec.id}
+                      variant="plain"
+                      type="button"
+                      className="om-pa-im-platform-btn"
+                      onClick={() => onPickPlatform(spec.id)}
+                    >
+                      <span className="om-pa-im-platform-lead">
+                        <ChannelPlatformIcon platform={spec.id} size={20} badge />
+                        <span className="om-pa-im-platform-name">{t(spec.name)}</span>
+                      </span>
+                      <span className="om-pa-im-platform-cta" aria-hidden="true">
+                        <RemixIcon name="arrow-right-s-line" size={16} />
+                      </span>
+                    </Button>
+                  ))}
+                </div>
+                <p className="om-pa-im-foot">
+                  {t('Works in DMs and group @mentions — share links for feedback and stay synced with Web.')}
+                </p>
+              </section>
+            ) : (
+              <div className="om-pa-im-connected">
+                <span className="om-pa-mini-icons">
+                  {uniqueActivePlatforms.map((platform) => (
+                    <ChannelPlatformIcon key={platform} platform={platform} size={16} />
+                  ))}
+                </span>
+                <span className="om-pa-im-connected-text">
+                  {t('{count} messaging app connected — chat from your app or right here.', { count: enabledChannelCount })}
+                </span>
+                <Button variant="plain" type="button" className="om-pa-im-all-btn" onClick={onManageChannels}>
+                  <span>{t('Manage')}</span>
+                  <RemixIcon name="arrow-right-s-line" size={14} />
+                </Button>
+              </div>
+            )}
+
+            <div className="om-pa-try-section">
+              <span className="om-pa-try-label">{t('Or try a prompt right here')}</span>
+              <div className="om-pa-starters">
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-pa-chip-btn"
+                  onClick={() => onSetComposerText(t('Generate a set of cyberpunk product launch posters'))}
+                >
+                  <RemixIcon name="image-line" size={13} />
+                  {t('Image · Launch poster')}
+                </Button>
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-pa-chip-btn"
+                  onClick={() => onSetComposerText(t('Storyboard and create a 15-second product promo video'))}
+                >
+                  <RemixIcon name="film-line" size={13} />
+                  {t('Video · 15s promo')}
+                </Button>
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-pa-chip-btn"
+                  onClick={() => onSetComposerText(t('Write a 30-second suspense short drama script with storyboard frames'))}
+                >
+                  <RemixIcon name="clapperboard-line" size={13} />
+                  {t('Short drama · Storyboard')}
+                </Button>
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-pa-chip-btn"
+                  onClick={() => onSetComposerText(t('Design a minimal tech landing page and publish a shareable link'))}
+                >
+                  <RemixIcon name="palette-line" size={13} />
+                  {t('Design · Live share link')}
+                </Button>
+              </div>
             </div>
           </div>
         ) : (
