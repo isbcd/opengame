@@ -28,6 +28,43 @@ export function registerChatSubmissionTests(
   },
   typeInComposer: (editor: HTMLElement, value: string, options?: { clear?: boolean }) => Promise<void>,
 ) {
+  it('retries a local auth failure on another Agent without sending cloud ownership headers', async () => {
+    setCachedCloudDisklessMode(false);
+    onTestFinished(() => setCachedCloudDisklessMode(null));
+    const harness = setup();
+    const chat: SuperAgentChat = {
+      ...harness.handoffChat, state: 'failed', engine: 'codex', errorCode: 'AUTH_ERROR',
+      error: 'Agent authentication required. Sign in to the local Agent CLI and try again.',
+      messages: [{ id: 'user', role: 'user', text: 'Make a game', createdAt: 1 }],
+    };
+    const agents = ['codex', 'claude'].map(id => ({ id, label: id, installed: true, auth: 'signed-in', models: [] }));
+    const path = `${SUPER_AGENT_API}/chats/${chat.id}`;
+    const fallback = globalThis.fetch;
+    const turns: RequestInit[] = [];
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/agent-runtimes')) return Response.json({
+        runtimes: [{ id: 'local', kind: 'local-direct', name: 'Local', status: 'online', agents, runnableAgentIds: ['codex', 'claude'] }],
+      });
+      if (url.includes('/settings/agents')) return Response.json({ agents });
+      if (url === path) return Response.json({ conversation: chat });
+      if (url === path + '/turn' && init?.method === 'POST') turns.push(init);
+      return fallback(input, init);
+    };
+    await harness.render(chat.id);
+    const button = await vi.waitFor(() => {
+      const action = getContainer().querySelector<HTMLButtonElement>('[data-switch-engine="claude"]');
+      expect(action).toBeTruthy();
+      return action!;
+    });
+    await act(async () => button.click());
+    await vi.waitFor(() => expect(turns).toHaveLength(1));
+    expect(JSON.parse(String(turns[0]!.body))).toMatchObject({ text: 'Make a game', engine: 'claude' });
+    const headers = new Headers(turns[0]!.headers);
+    expect(headers.has('x-studio-draft-user-id')).toBe(false);
+    expect(headers.has('x-studio-draft-workspace-id')).toBe(false);
+  });
+
   for (const kind of ['sign_in', 'web_publish_sign_in', 'top_up', 'upgrade_tier', 'concurrency_limit', 'billing_attention'] as const) {
     it.each(['account', 'workspace'])('retries ' + kind + ' on its card after %s conflict without editing the composer', async change => {
       const harness = setup();
@@ -341,4 +378,22 @@ export function registerChatSubmissionTests(
     if (change === 'account') expect(retryTurn).toMatchObject({ hiddenInstructions: 'Keep the brief', attachments: [{ id: 'source' }] });
     expect(harness.onChatIdChange).toHaveBeenCalledTimes(1);
   });
+}
+
+export async function submitTrialDrawing(button: HTMLButtonElement) {
+  await act(async () => {
+    bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'shared' } } as Parameters<typeof bindChatAccount>[0]);
+    button.click();
+    bindChatAccount({ state: 'signed-in', userId: 'second', activeWorkspace: { id: 'next' } } as Parameters<typeof bindChatAccount>[0]);
+  });
+}
+
+export function expectTrialSubmissionOwner(chatId: string) {
+  for (const path of [`${SUPER_AGENT_API}/chats`, `${SUPER_AGENT_API}/chats/${chatId}/turn`]) {
+    const writes = vi.mocked(globalThis.fetch).mock.calls.filter(([url, init]) => String(url) === path && init?.method === 'POST');
+    expect(writes).toHaveLength(1);
+    const headers = new Headers(writes[0]![1]!.headers);
+    expect(headers.get('x-studio-draft-user-id')).toBe('first');
+    expect(headers.get('x-studio-draft-workspace-id')).toBe('shared');
+  }
 }

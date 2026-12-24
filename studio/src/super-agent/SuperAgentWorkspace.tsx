@@ -21,6 +21,7 @@ import { Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffec
 import { LOCAL_DIRECT_RUNTIME_ID, PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { hostAppLabel, pickDefaultAgent } from '../../../shared/host-default-agent';
 import { defaultEngineForRuntime, effectiveEngineForRuntime, preferredCloudModel } from './runtimeDefaultEngine';
+import { applySendModelSelection, resetGuestPilotSelectionModel, resolveCreateModel } from './pilotFallbackModel';
 import type { LocalAgent } from '../../../shared/local-agents';
 import { assetMediaUrl, parseLibraryAssetRef, type LibraryAsset } from '../../../shared/asset-library';
 import { assetRequest } from '../motion/assetClient';
@@ -1280,7 +1281,8 @@ export function SuperAgentWorkspace({
     lastCloudModelRequestedRef.current = false;
     userPickedEngineRef.current = false;
     setLastCloudModel(undefined);
-  }, [cloudAccountEpoch]);
+    setSelection(previous => resetGuestPilotSelectionModel(previous, activeChat?.threadId));
+  }, [cloudAccountEpoch, activeChat?.threadId]);
 
   // Read the user's last cloud pick once the cloud runtime is available, whatever conversation is open (OPEND-6233).
   const pilotOnline = availableRuntimes.some(item => item.id === PILOT_RUNTIME_ID && item.status === 'online');
@@ -1321,7 +1323,7 @@ export function SuperAgentWorkspace({
     );
 
     const current = selection.runtimeId ? online.find(item => item.id === selection.runtimeId) : undefined;
-    if (current?.id === PILOT_RUNTIME_ID && !activeChat?.threadId && !userPickedEngineRef.current && lastCloudModel !== undefined) {
+    if (current?.id === PILOT_RUNTIME_ID && !runtimesLoading && !activeChat?.threadId && !userPickedEngineRef.current && lastCloudModel !== undefined) {
       // A draft shows the user's last pick, else follows the latest Pilot default until the user picks a model (OPEND-6233).
       const draftModel = preferredCloudModel(current, selection.engine, lastCloudModel);
       if (draftModel && selection.model !== draftModel) {
@@ -1345,19 +1347,12 @@ export function SuperAgentWorkspace({
       ?? (!runtimesDir.localDirectAvailable ? online.find(item => item.runnableAgentIds.length > 0) ?? online[0] : undefined);
     if (!preferred) return;
 
-    // Wait for the user's last pick so the picker does not show Pilot's default first (OPEND-6233).
-    if (preferred.id === PILOT_RUNTIME_ID && lastCloudModel === undefined) return;
+    // Wait for the user's last pick (and any in-flight runtime refresh after sign-in) so the picker never stamps a stale guest default (OPEND-6233).
+    if (preferred.id === PILOT_RUNTIME_ID && (lastCloudModel === undefined || runtimesLoading)) return;
     const firstEngine = engineFor(preferred) ?? selection.engine;
-    const cloudDefault = preferred.id === PILOT_RUNTIME_ID
-      ? preferredCloudModel(preferred, firstEngine, lastCloudModel)
-      : undefined;
-    setSelection({
-      runtimeId: preferred.id,
-      engine: firstEngine,
-      model: cloudDefault ?? 'default',
-      reasoning: 'default',
-    });
-  }, [runtimesDir, availableRuntimes, activeChat, selection.runtimeId, selection.engine, selection.model, launchHostAgent, agentDir, agents, lastCloudModel]);
+    const cloudDefault = preferred.id === PILOT_RUNTIME_ID ? preferredCloudModel(preferred, firstEngine, lastCloudModel) : undefined;
+    setSelection({ runtimeId: preferred.id, engine: firstEngine, model: cloudDefault ?? 'default', reasoning: 'default' });
+  }, [runtimesDir, runtimesLoading, availableRuntimes, activeChat, selection.runtimeId, selection.engine, selection.model, launchHostAgent, agentDir, agents, lastCloudModel]);
 
   useEffect(() => {
     const now = Date.now();
@@ -1805,15 +1800,19 @@ export function SuperAgentWorkspace({
    * another conversation or reset the blank task while the request ran, the new one only joins the list and the
    * newer task keeps the composer (OPEND-6676).
    */
+  const turnModel = selection.runtimeId === PILOT_RUNTIME_ID && !userPickedEngineRef.current && selection.model !== lastCloudModel ? 'default' : selection.model;
+  const requestedCreateModel = resolveCreateModel(turnModel);
+
   const createChat = useCallback(async (init?: NewChat, submission?: ChatSubmission): Promise<SuperAgentChat> => {
     const routeAtRequest = routedChatIdRef.current;
     // The composer belongs to the conversation on screen and to its blank-draft generation, so a creation that
     // finishes after a task switch or a blank-task reset (`homeVisit` / New task) is not applied here.
     const scopeKeyAtRequest = composerScopeRef.current.key;
+    const createModel = resolveCreateModel(turnModel, init?.turn?.model);
     const { conversation } = await createSuperAgentChat({
       ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
       engine: selection.engine,
-      model: selection.model !== 'default' ? selection.model : undefined,
+      model: createModel,
       permissionMode,
       ...(init?.intent ? { intent: init.intent } : {}),
       ...(init?.title ? { title: init.title } : {}),
@@ -1833,7 +1832,7 @@ export function SuperAgentWorkspace({
     markMaterializedInPlace(conversation.id);
     onChatIdChange(conversation.id, true);
     return conversation;
-  }, [selection.runtimeId, selection.engine, selection.model, permissionMode, applyChatSnapshot, onChatIdChange, upsertGlobalConversation, setConversations]);
+  }, [selection.runtimeId, selection.engine, turnModel, permissionMode, applyChatSnapshot, onChatIdChange, upsertGlobalConversation, setConversations]);
 
   const applyPendingHandoff = useCallback(() => {
     if (!active) return;
@@ -2121,11 +2120,6 @@ export function SuperAgentWorkspace({
     if (sendingCountRef.current === 0) setSending(false);
   }, []);
 
-  // Pilot resolves automatic selections when the request arrives and keeps established sessions pinned.
-  // The user's remembered pick is not automatic, so it is sent as chosen (OPEND-6233).
-  const turnModel = selection.runtimeId === PILOT_RUNTIME_ID && !userPickedEngineRef.current && selection.model !== lastCloudModel
-    ? 'default'
-    : selection.model;
   const resumeRequestIds = useRef(new Map<string, string>());
   const handleSend: ChatSend = async (text, meta) => {
     // The composer's draft and attachments belong to the conversation on screen and to its blank-draft generation.
@@ -2152,7 +2146,7 @@ export function SuperAgentWorkspace({
         ...(viewerOpen && activeTabId ? { activeArtifactId: activeTabId } : {}),
         ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
         engine: meta?.engine ?? selection.engine,
-        model: meta?.engine && meta.engine !== selection.engine ? 'default' : turnModel,
+        model: meta?.model ?? (meta?.engine && meta.engine !== selection.engine ? 'default' : turnModel),
         reasoning: meta?.engine && meta.engine !== selection.engine ? 'default' : selection.reasoning,
         permissionMode,
         attachments: outgoingAttachments,
@@ -2160,10 +2154,12 @@ export function SuperAgentWorkspace({
         ...(meta?.supportsChoiceCard !== undefined ? { supportsChoiceCard: meta.supportsChoiceCard } : {}),
         ...(meta?.choiceCardResponse ? { choiceCardResponse: meta.choiceCardResponse } : {}),
       };
-      if (meta?.engine && meta.engine !== selection.engine) {
-        userPickedEngineRef.current = true;
-        setSelection(prev => ({ ...prev, engine: meta.engine!, model: 'default', reasoning: 'default' }));
-      }
+      applySendModelSelection({
+        engineOverride: meta?.engine, modelOverride: meta?.model, currentEngine: selection.engine, currentRuntimeId: selection.runtimeId, lastCloudModel,
+        onMarkUserPicked: () => { userPickedEngineRef.current = true; },
+        onPersistCloudModel: model => { setLastCloudModel(model); saveLastCloudModel(model); },
+        setSelection,
+      });
       if (activeChat?.state === 'running' && !(activeChat.approvals?.length)) {
         meta?.onTargetChat?.(activeChat.id);
         const effectiveBehavior = meta?.followUpBehavior ?? followUpBehavior;
@@ -3385,7 +3381,7 @@ export function SuperAgentWorkspace({
         rememberInstruction(copy.id, created.agentInstruction);
         if (!stillViewing()) return;
         const { conversation } = await createSuperAgentChat({
-          engine: selection.engine, model: selection.model !== 'default' ? selection.model : undefined,
+          engine: selection.engine, model: requestedCreateModel,
           runtimeId: selection.runtimeId, permissionMode, title, intent: 'game', initialArtifact: toGameArtifact(copy, title),
           interactionTrack: 'direct', supportsChoiceCard: false,
           requestId: trialRemix.current.requestId,
@@ -3446,7 +3442,7 @@ export function SuperAgentWorkspace({
         : [...prev, att].slice(0, 30),
     );
     showToast(t('Attached "{title}" to prompt', { title: att.title }), 'info', 'feedback');
-  }, [handleRemixGame, applyChatSnapshot, locale, onChatIdChange, permissionMode, restoreRejectedDraft, selection.engine, selection.model, selection.runtimeId, showToast, t]);
+  }, [handleRemixGame, applyChatSnapshot, locale, onChatIdChange, permissionMode, requestedCreateModel, restoreRejectedDraft, selection.engine, selection.runtimeId, showToast, t]);
 
   const externalMirrorGame = useMemo(() => {
     if (cloud || chatId || !requestedMineGame || requestedMineGame.source !== 'mine') return null;
@@ -3496,7 +3492,7 @@ export function SuperAgentWorkspace({
         },
         runtimeId: selection.runtimeId,
         engine: selection.engine,
-        model: selection.model === 'default' ? undefined : selection.model,
+        model: requestedCreateModel,
         permissionMode,
       });
       const created = res.conversation;
@@ -3521,8 +3517,8 @@ export function SuperAgentWorkspace({
     locale,
     onChatIdChange,
     permissionMode,
+    requestedCreateModel,
     selection.engine,
-    selection.model,
     selection.runtimeId,
     showToast,
     t,

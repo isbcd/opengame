@@ -27,7 +27,7 @@ import {
   getModeComposerPlaceholder,
 } from './ModeComposerControls';
 import { SUPER_AGENT_MODES } from './ModeResourceShowcase';
-import { registerChatSubmissionTests } from './fixtures/chatSubmissionTests';
+import { expectTrialSubmissionOwner, registerChatSubmissionTests, submitTrialDrawing } from './fixtures/chatSubmissionTests';
 import { bindChatAccount } from '../motion/chatOwner';
 import { registerWorkspaceUploadTests } from './fixtures/workspaceUploadTests';
 import { ConversationStream } from './ConversationStream';
@@ -6062,12 +6062,13 @@ it('copies a cloud trial and sends AI hero drawing as the copy conversation\'s f
   });
   await act(async () => heroAi.click());
   await act(async () => document.querySelectorAll<HTMLButtonElement>('[data-testid="remix-hero-example"]')[0]!.click());
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="remix-hero-generate"]')!.click());
+  await submitTrialDrawing(document.querySelector<HTMLButtonElement>('[data-testid="remix-hero-generate"]')!);
   await flush();
   await flush();
   await vi.waitFor(() => expect(turns).toHaveLength(1));
   expect(JSON.stringify(turns[0])).toContain('Draw a new hero for this game with AI: ');
   expect(turns[0].attachments).toEqual([expect.objectContaining({ kind: 'game-project', id: copy.id })]);
+  expectTrialSubmissionOwner(chat.id);
   expect(chat.artifacts[0].projectId).toBe(copy.id);
 });
 

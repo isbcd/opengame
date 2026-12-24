@@ -37,6 +37,8 @@ export type ChatSend = (
     keepDraftAttachments?: boolean;
     /** Run this turn on another Agent (recovery after a sign-in failure); the selection follows it. */
     engine?: SuperAgentEngine;
+    /** Explicit cloud model override (e.g. one-click switch & retry after a model failure). */
+    model?: string;
     interactionTrack?: SuperAgentInteractionTrack;
     supportsChoiceCard?: boolean;
     choiceCardResponse?: SuperAgentChoiceCardResponse;

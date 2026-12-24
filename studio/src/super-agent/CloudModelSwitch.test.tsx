@@ -6,6 +6,8 @@ import { apiUrl } from '../../../shared/api-paths';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import { SUPER_AGENT_API, type SuperAgentChat } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
+import { bindChatAccount } from '../motion/chatOwner';
+import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { ensureLocaleLoaded } from '../i18n/messages';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { clearSuperAgentCache } from './superAgentClient';
@@ -53,6 +55,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  bindChatAccount(null);
   act(() => {
     root.unmount();
   });
@@ -433,5 +436,56 @@ it('keeps the cloud picker disabled during the sending moment and keeps non-Pilo
       ?? container.querySelector<HTMLButtonElement>('.om-sa-model-trigger');
     expect(localTrigger).toBeTruthy();
     expect(localTrigger!.disabled).toBe(true);
+  });
+});
+
+const retryText = 'Build a puzzle game';
+const continueText = 'Continue from where you stopped and finish the task.';
+const switchButton = 'Switch to Model B & retry';
+
+it.each([
+  ['unavailable model', switchButton, false, retryText],
+  ['failed first turn', switchButton, false, retryText],
+  ['partial turn', switchButton, true, continueText],
+  ['continue', 'Continue', true, continueText],
+  ['auth retry', 'Retry', false, retryText],
+  ['existing chat handoff', null, false, retryText],
+] as const)('keeps the submitting account and workspace for %s', async (scenario, label, progress, text) => {
+  const chat = makeCloudChat({
+    state: 'failed',
+    error: 'The cloud Agent could not finish this message. Try again.',
+    errorCode: scenario === 'auth retry' ? 'AUTH_ERROR' : 'MODEL_ERROR',
+    messages: [{ id: 'u1', role: 'user', text: retryText, createdAt: 1 }],
+  });
+  if (scenario === 'unavailable model') {
+    chat.error = 'The selected cloud model is unavailable. Choose another model.';
+    chat.pilotFailure = { code: 'model_unavailable', canContinue: false, guidance: 'choose_model' };
+  }
+  if (progress) chat.messages.push({ id: 'a1', role: 'assistant', text: 'Scaffolded index.html', createdAt: 2 });
+  if (!label) Object.assign(chat, { state: 'idle', error: undefined, errorCode: undefined, threadId: undefined });
+  await mountCloudWorkspace({ chat });
+  const button = label && await vi.waitFor(() => {
+    const action = [...container.querySelectorAll('button')].find(item => item.textContent?.trim() === label);
+    expect(action).toBeDefined();
+    return action!;
+  });
+  bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'shared' } } as Parameters<typeof bindChatAccount>[0]);
+  await act(async () => {
+    if (button) button.click();
+    else queueSuperAgentHandoff({ prompt: text, autoSend: true, newChat: false, existingChatId: CHAT_ID });
+    bindChatAccount({ state: 'signed-in', userId: 'second', activeWorkspace: { id: 'next' } } as Parameters<typeof bindChatAccount>[0]);
+  });
+  await vi.waitFor(() => {
+    const turns = vi.mocked(globalThis.fetch).mock.calls.filter(([url, init]) =>
+      String(url) === `${SUPER_AGENT_API}/chats/${CHAT_ID}/turn` && init?.method === 'POST');
+    expect(turns).toHaveLength(1);
+    const init = turns[0]![1]!;
+    const headers = new Headers(init.headers);
+    expect(headers.get('x-studio-draft-user-id')).toBe('first');
+    expect(headers.get('x-studio-draft-workspace-id')).toBe('shared');
+    const body = JSON.parse(String(init.body));
+    expect(body.text).toBe(text);
+    if (label === switchButton) expect(body.model).toBe('provider/b');
+    if (!label) expect(body.followUpBehavior).toBe('queue');
   });
 });
