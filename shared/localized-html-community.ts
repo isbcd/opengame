@@ -300,18 +300,26 @@ export function normalizeHtmlCommunityLocale(raw: string | null | undefined): Ht
 }
 
 /**
+ * Public URL path segment for each locale (`zh-CN` uses concise `/zh`, `en` uses root `/html-explore`).
+ */
+export function htmlCommunityLocaleSegment(locale: HtmlCommunityLocale): string {
+  return locale === 'zh-CN' ? 'zh' : locale;
+}
+
+/**
  * Canonical path for HTML Community pages:
  * - Default English (`en`): `/html-explore` and `/html-explore/:slug`
- * - Non-English locales: `/:locale/html-explore` and `/:locale/html-explore/:slug`
+ * - Chinese (`zh-CN`): `/zh/html-explore` and `/zh/html-explore/:slug`
+ * - Other locales: `/:locale/html-explore` and `/:locale/html-explore/:slug`
  */
 export function localizedHtmlCommunityPath(locale: HtmlCommunityLocale, slug?: string | null): string {
   const cleanSlug = slug?.trim();
-  const base = locale === 'en' ? '/html-explore' : `/${locale}/html-explore`;
+  const base = locale === 'en' ? '/html-explore' : `/${htmlCommunityLocaleSegment(locale)}/html-explore`;
   return cleanSlug ? `${base}/${encodeURIComponent(cleanSlug)}` : base;
 }
 
 export function localizedHtmlCategoryPath(locale: HtmlCommunityLocale, category: HtmlCommunityCategory): string {
-  const base = locale === 'en' ? '/html-explore' : `/${locale}/html-explore`;
+  const base = locale === 'en' ? '/html-explore' : `/${htmlCommunityLocaleSegment(locale)}/html-explore`;
   return `${base}/category/${encodeURIComponent(category)}`;
 }
 

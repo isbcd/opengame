@@ -26,6 +26,7 @@ import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { useDeferredIframeSource } from '../../utils/useDeferredIframeSource';
 import { resolveHtmlCoverSrc } from './HtmlItemThumb';
+import { localizedHtmlCommunityPath, parseLocalizedHtmlCommunityPath } from '../../../../shared/localized-html-community';
 import { htmlCommunityClient, localizeHtmlItem } from './htmlCommunityClient';
 import { assignUniquePixelAvatars, CATEGORY_VISUAL_META, CreatorAvatar, formatCompactMetric } from './htmlCommunityVisuals';
 import { buildHtmlEmbedCode, buildShareOnXUrl } from './htmlDropIngestion';
@@ -1676,10 +1677,12 @@ export function HtmlCommunityDetailModal({
                         <div className="om-html-detail-related-list">
                           {relatedItems.slice(0, 4).map(rel => {
                             const relLoc = localizeHtmlItem(rel, locale);
+                            const currentRouteLocale =
+                              (typeof window !== 'undefined' ? parseLocalizedHtmlCommunityPath(window.location.pathname)?.locale : null) ?? 'en';
                             return (
                               <a
                                 key={rel.id}
-                                href={`/html-explore/${encodeURIComponent(rel.id)}`}
+                                href={localizedHtmlCommunityPath(currentRouteLocale, rel.id)}
                                 className="om-html-detail-related-item"
                                 onClick={ev => {
                                   if (!ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey) {
@@ -1692,7 +1695,7 @@ export function HtmlCommunityDetailModal({
                                   {rel.coverUrl ? (
                                     <img src={rel.coverUrl} alt="" loading="lazy" />
                                   ) : (
-                                    <RemixIcon name={CATEGORY_VISUAL_META[rel.category].icon as never} size={16} />
+                                    <RemixIcon name={CATEGORY_VISUAL_META[rel.category].lineIcon as never} size={16} />
                                   )}
                                 </span>
                                 <span className="om-html-detail-related-copy">
