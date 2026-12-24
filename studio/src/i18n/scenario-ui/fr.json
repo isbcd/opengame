@@ -1739,7 +1739,6 @@
   "3:4 / 4:5 carousel + copy · IG / XHS": "Carrousel 3:4 + texte · IG / XHS",
   "Hero stills + PDP + specs · Shopify / Amazon": "Visuels + fiche produit + specs",
   "Landing + Shorts + Social + Stills · 6 assets": "Landing + Shorts + Social + Visuels · 6 pièces",
-  "Product Launch": "Lancement produit",
   "16:9 hero + banner + post · X / Web": "16:9 hero + bannière + post lancement",
   "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "Conservez la direction visuelle de « {title} » et étendez-la au kit marketing complet en 6 pièces (Reel TikTok 9:16, page produit, 3 cartes carrousel social et archive ZIP). Conservez le premier visuel principal tel quel.",
   "Style applied in Hero Visual mode — sign in to unlock full 6-piece kits": "Style appliqué en mode Visuel principal — connectez-vous pour débloquer le kit complet 6 pièces",
@@ -1747,5 +1746,6 @@
   "Style applied in Hero Visual mode — upgrade to build a full 6-piece kit": "Style appliqué en mode Visuel principal — passez à un forfait supérieur pour créer un kit complet 6 pièces",
   "Sign in": "Se connecter",
   "Top up": "Recharger",
-  "Upgrade": "Mettre à niveau"
+  "Upgrade": "Mettre à niveau",
+  "Launch Campaign": "Lancement produit"
 }

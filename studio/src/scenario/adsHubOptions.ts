@@ -74,7 +74,7 @@ export const HERO_CHANNEL_OPTIONS: readonly HeroChannelOption[] = [
   },
   {
     id: 'launch-x',
-    labelKey: 'Product Launch',
+    labelKey: 'Launch Campaign',
     triggerKey: 'X / Launch',
     subKey: '16:9 hero + banner + post · X / Web',
     tierHint: 'medium',

@@ -1739,7 +1739,6 @@
   "3:4 / 4:5 carousel + copy · IG / XHS": "3:4 카드뉴스 + 카피 · IG / 샤오홍슈",
   "Hero stills + PDP + specs · Shopify / Amazon": "대표컷 + 상세페이지 + 스펙 카드",
   "Landing + Shorts + Social + Stills · 6 assets": "랜딩 + 숏폼 + 소셜 + 대표컷 · 6종",
-  "Product Launch": "신제품 런칭",
   "16:9 hero + banner + post · X / Web": "16:9 히어로 + 배너 + 런칭 포스트",
   "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "\"{title}\"의 비주얼 방향을 유지한 채 전체 6종 마케팅 키트(9:16 틱톡 릴스, 스토어 상세페이지, 소셜 캐러셀 3장, ZIP 패키지)로 확장해 주세요. 첫 대표 비주얼은 그대로 유지해 주세요.",
   "Style applied in Hero Visual mode — sign in to unlock full 6-piece kits": "대표 비주얼 모드로 스타일이 적용되었습니다 — 로그인하여 6종 키트를 이용하세요",
@@ -1747,5 +1746,6 @@
   "Style applied in Hero Visual mode — upgrade to build a full 6-piece kit": "대표 비주얼 모드로 스타일이 적용되었습니다 — 업그레이드해 6종 키트를 만들어 보세요",
   "Sign in": "로그인",
   "Top up": "충전하기",
-  "Upgrade": "업그레이드"
+  "Upgrade": "업그레이드",
+  "Launch Campaign": "신제품 런칭"
 }

@@ -1722,7 +1722,6 @@
   "3:4 / 4:5 carousel + copy · IG / XHS": "3:4 轮播组图 + 配文 · 小红书 / IG",
   "Hero stills + PDP + specs · Shopify / Amazon": "主图 + 详情页 + 卖点卡 · 1:1 / 16:9",
   "Landing + Shorts + Social + Stills · 6 assets": "落地页 + 短片 + 社媒 + 主图 · 6 件套",
-  "Product Launch": "新品官宣",
   "16:9 hero + banner + post · X / Web": "16:9 首屏大片 + 横幅 + 官宣帖",
   "~1 min": "约 1 分钟",
   "Single Visual": "单图",
@@ -1746,6 +1745,7 @@
   "Style applied in Hero Visual mode — add credits to build a full 6-piece kit": "已以快速首图模式应用该风格 — 充值额度后可生成全套 6 件营销套件",
   "Style applied in Hero Visual mode — upgrade to build a full 6-piece kit": "已以快速首图模式应用该风格 — 升级套餐后可生成全套 6 件营销套件",
   "Sign in": "去登录",
-  "Top up": "去充值",
-  "Upgrade": "升级套餐"
+  "Top up": "充值",
+  "Upgrade": "升级",
+  "Launch Campaign": "新品官宣"
 }
