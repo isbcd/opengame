@@ -38,7 +38,7 @@ import {
   toolSessionsRename,
   toolSessionsSearch,
   toolSessionsSend,
-  toolWorkspacePublish,
+  toolWorkspaceDeploy,
   type PersonalAgentMetaToolContext,
 } from './meta-tools.ts';
 import {
@@ -429,43 +429,116 @@ export async function executeIntent(
     }
   } else if (intent.kind === 'deploy') {
     command = 'deploy';
+    const subAction = intent.subAction ?? 'publish';
     if (!options.allowWebDeploy) {
-      toolCalls.push({ name: 'workspace_publish', summary: 'Disabled by channel policy', ok: false });
+      toolCalls.push({
+        name: subAction === 'stop' ? 'workspace_deploy_stop' : subAction === 'status' ? 'workspace_deploy_status' : 'workspace_publish',
+        summary: 'Disabled by channel policy',
+        ok: false,
+      });
       text = 'Web publishing is turned off for this channel.';
     } else {
-      const target = intent.target ? await resolveSessionTarget(ctx, intent.target) : null;
-      const res = await toolWorkspacePublish(ctx, {
-        chatId: target?.chatId,
-        targetKind: intent.targetKind,
-        requireApproval: options.requireDeployApproval,
-        channelPlatform: source.platform,
-      });
-      toolCalls.push(res.toolCall);
-      if (res.data.status === 'published') {
-        title = 'Published live';
-        text = `Your ${res.data.targetKind} project is live!${res.data.url ? `\n${res.data.url}` : ''}`;
-        if (res.data.url) links = [{ label: 'Open live link', url: res.data.url }];
-        await deps.store.upsertActivity(owner, {
-          kind: 'publish',
-          title: `Published ${res.data.targetKind}`,
-          summary: res.data.url ?? 'Live link ready',
-          status: 'completed',
-          platform: source.platform,
+      // When both `<kind> <projectId>` are explicitly given, avoid hijacking the explicit
+      // projectId via fuzzy session-title substring matching; only treat `#N` or exact chatId as a session ref.
+      let target = null;
+      let explicitProjectId: string | undefined;
+      if (intent.targetKind && intent.target) {
+        if (/^#\d+$/.test(intent.target)) {
+          target = await resolveSessionTarget(ctx, intent.target);
+        } else {
+          const allSessions = await ctx.sessions.listSessions(ctx.owner);
+          target = allSessions.find((s) => s.chatId === intent.target) ?? null;
+        }
+        if (!target) explicitProjectId = intent.target;
+      } else if (intent.target) {
+        target = await resolveSessionTarget(ctx, intent.target);
+      }
+      if (intent.target && !target && !explicitProjectId) {
+        const usageCmd = subAction === 'stop'
+          ? '/deploy stop <game|design|motion> <projectId>'
+          : subAction === 'status'
+            ? '/deploy status <game|design|motion> <projectId>'
+            : '/deploy <game|design|motion> <projectId>';
+        toolCalls.push({
+          name: subAction === 'stop' ? 'workspace_deploy_stop' : subAction === 'status' ? 'workspace_deploy_status' : 'workspace_publish',
+          summary: 'Target not found',
+          ok: false,
         });
-      } else if (res.data.status === 'approval_required') {
-        title = 'Approval needed to publish';
-        text = 'Confirm publishing in the browser to make this project public.';
-        if (res.data.approvalUrl) links = [{ label: 'Confirm publish', url: res.data.approvalUrl }];
-        await deps.store.upsertActivity(owner, {
-          kind: 'publish',
-          title: `Publish approval (${res.data.targetKind})`,
-          summary: 'Waiting for browser confirmation',
-          status: 'waiting',
-          platform: source.platform,
-        });
+        title = subAction === 'stop' ? 'Stop publish target not found' : subAction === 'status' ? 'Publication not found' : 'Publish target not found';
+        text = `Could not find session or project "${intent.target}". Use ${usageCmd} or run /sessions first.`;
       } else {
-        title = 'Not ready to publish yet';
-        text = res.data.message || 'Create a game, website, or video project first, then publish it from here.';
+        const res = await toolWorkspaceDeploy(ctx, {
+          action: subAction,
+          chatId: target?.chatId,
+          targetKind: intent.targetKind,
+          projectId: explicitProjectId,
+          requireApproval: options.requireDeployApproval,
+          channelPlatform: source.platform,
+        });
+        toolCalls.push(res.toolCall);
+        if (subAction === 'stop') {
+          if (res.data.status === 'stopped') {
+            title = 'Publication stopped';
+            text = res.data.message || `Stopped the live ${res.data.targetKind} publication.`;
+            await deps.store.upsertActivity(owner, {
+              kind: 'publish',
+              title: `Stopped ${res.data.targetKind}`,
+              summary: text,
+              status: 'completed',
+              platform: source.platform,
+            });
+          } else if (res.data.status === 'approval_required') {
+            title = 'Approval needed to stop publication';
+            text = 'Confirm stopping this live publication in the browser.';
+            if (res.data.approvalUrl) links = [{ label: 'Confirm stop', url: res.data.approvalUrl }];
+            await deps.store.upsertActivity(owner, {
+              kind: 'publish',
+              title: `Stop approval (${res.data.targetKind})`,
+              summary: 'Waiting for browser confirmation',
+              status: 'waiting',
+              platform: source.platform,
+            });
+          } else if (res.data.status === 'not_published') {
+            title = 'Not published';
+            text = res.data.message || `This ${res.data.targetKind} project is not currently published.`;
+          } else {
+            title = 'Could not stop publication';
+            text = res.data.message || 'Use /deploy stop <game|design|motion> <projectId> to stop a published project.';
+          }
+        } else if (subAction === 'status') {
+          title = 'Publication status';
+          text = res.data.status === 'published'
+            ? `Your ${res.data.targetKind} project is live.${res.data.url ? `\n${res.data.url}` : ''}`
+            : res.data.message || `Status: ${res.data.status}`;
+          if (res.data.status !== 'error' && res.data.url) {
+            links = [{ label: 'Open live link', url: res.data.url }];
+          }
+        } else if (res.data.status === 'published') {
+          title = 'Published live';
+          text = `Your ${res.data.targetKind} project is live!${res.data.url ? `\n${res.data.url}` : ''}`;
+          if (res.data.url) links = [{ label: 'Open live link', url: res.data.url }];
+          await deps.store.upsertActivity(owner, {
+            kind: 'publish',
+            title: `Published ${res.data.targetKind}`,
+            summary: res.data.url ?? 'Live link ready',
+            status: 'completed',
+            platform: source.platform,
+          });
+        } else if (res.data.status === 'approval_required') {
+          title = 'Approval needed to publish';
+          text = 'Confirm publishing in the browser to make this project public.';
+          if (res.data.approvalUrl) links = [{ label: 'Confirm publish', url: res.data.approvalUrl }];
+          await deps.store.upsertActivity(owner, {
+            kind: 'publish',
+            title: `Publish approval (${res.data.targetKind})`,
+            summary: 'Waiting for browser confirmation',
+            status: 'waiting',
+            platform: source.platform,
+          });
+        } else {
+          title = 'Not ready to publish yet';
+          text = res.data.message || 'Create a game, website, or video project first, then publish it from here.';
+        }
       }
     }
   } else if (intent.kind === 'memory_list') {

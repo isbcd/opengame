@@ -22,7 +22,7 @@ export type DetectedIntent =
   | { kind: 'sessions_approve'; target?: string; approvalId?: string }
   | { kind: 'sessions_reject'; target?: string; approvalId?: string }
   | { kind: 'sessions_stop'; target?: string }
-  | { kind: 'deploy'; target?: string; targetKind?: ChannelDeployTargetKind }
+  | { kind: 'deploy'; subAction?: 'publish' | 'status' | 'stop'; target?: string; targetKind?: ChannelDeployTargetKind }
   | { kind: 'memory_list' }
   | { kind: 'memory_upsert'; scope: PersonalAgentMemoryScope; key: string; content: string }
   | { kind: 'memory_delete'; idOrKey: string }
@@ -117,11 +117,18 @@ export function detectIntent(
     if (command === 'stop') return { kind: 'sessions_stop', target: args || undefined };
     if (command === 'deploy' || command === 'publish') {
       const tokens = args.split(/\s+/).filter(Boolean);
-      let targetKind: ChannelDeployTargetKind | undefined;
-      if (tokens[0] === 'game' || tokens[0] === 'design' || tokens[0] === 'motion') {
-        targetKind = tokens.shift() as ChannelDeployTargetKind;
+      const firstLower = tokens[0]?.toLowerCase();
+      let subAction: 'publish' | 'status' | 'stop' = 'publish';
+      if (command === 'deploy' && (firstLower === 'stop' || firstLower === 'status' || firstLower === 'publish')) {
+        subAction = firstLower;
+        tokens.shift();
       }
-      return { kind: 'deploy', targetKind, target: tokens[0] };
+      let targetKind: ChannelDeployTargetKind | undefined;
+      const kindLower = tokens[0]?.toLowerCase();
+      if (kindLower === 'game' || kindLower === 'design' || kindLower === 'motion') {
+        targetKind = tokens.shift()!.toLowerCase() as ChannelDeployTargetKind;
+      }
+      return { kind: 'deploy', subAction, targetKind, target: tokens[0] };
     }
     if (command === 'memory' || command === 'memories') return { kind: 'memory_list' };
     if (command === 'remember') {

@@ -5,6 +5,7 @@
  * progress humanization, attachment uploads, and managed session summaries
  * stay modular, strict-typechecked, and free of duplicated mapping logic.
  */
+import { isClientRequestId } from '../../gateway/request-uuid.ts';
 import type { AmrPilotSession } from '../auth/amr-pilot-auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { isCloudDataOwner, type CloudDataOwner } from '../../shared/cloud-data-dir.ts';
@@ -33,7 +34,11 @@ export interface ChannelSuperAgentConversationManagerPort {
   get(chatId: string): Promise<SuperAgentChat>;
   list(): Promise<SuperAgentChatSummary[]>;
   start(chatId: string, input: ChannelSuperAgentTurnInput, runtime: unknown): Promise<SuperAgentChat>;
-  createAndStart(meta: { title: string }, input: ChannelSuperAgentTurnInput, runtime: unknown): Promise<SuperAgentChat>;
+  createAndStart(
+    meta: { title: string; requestId?: string },
+    input: ChannelSuperAgentTurnInput,
+    runtime: unknown,
+  ): Promise<SuperAgentChat>;
   saveUploadedFile(
     name: string,
     bytes: Buffer,
@@ -220,6 +225,10 @@ export function createCloudChannelBridgeMethods(deps: {
       supportsChoiceCard: false,
     };
     const resolvedActor = trackingActor ?? (await deps.ensureOwnerTrackingActor(owner, directory));
+    const createMeta = {
+      title: input.title,
+      ...(isClientRequestId(input.requestId) ? { requestId: input.requestId } : {}),
+    };
     const started = await deps.runWithTrackingActor(resolvedActor, directory, async () => {
       if (input.chatId) {
         try {
@@ -236,7 +245,7 @@ export function createCloudChannelBridgeMethods(deps: {
             // after this read confirms it cannot be recovered.
           }
           if (error instanceof CloudError && error.code === 'SESSION_NOT_FOUND') {
-            return manager.createAndStart({ title: input.title }, turnInput, runtime);
+            return manager.createAndStart(createMeta, turnInput, runtime);
           }
           // Legacy managers expose absence as an untyped error. The successful
           // get above handled active chats, so retain the historical recovery for
@@ -244,12 +253,12 @@ export function createCloudChannelBridgeMethods(deps: {
           try {
             await manager.get(input.chatId);
           } catch {
-            return manager.createAndStart({ title: input.title }, turnInput, runtime);
+            return manager.createAndStart(createMeta, turnInput, runtime);
           }
           throw error;
         }
       }
-      return manager.createAndStart({ title: input.title }, turnInput, runtime);
+      return manager.createAndStart(createMeta, turnInput, runtime);
     });
     return { started, manager };
   };
