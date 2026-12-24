@@ -175,7 +175,7 @@ export function PersonalAgentDock({
       )}
 
       <div className="om-pa-composer-anchor">
-        {activeTrigger && paletteResult && (
+        {!authRequired && activeTrigger && paletteResult && (
           <PersonalAgentCommandPalette
             trigger={activeTrigger.trigger}
             groups={paletteResult.groups}
@@ -281,7 +281,7 @@ export function PersonalAgentDock({
             }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              const isPaletteOpen = Boolean(activeTrigger && paletteResult);
+              const isPaletteOpen = Boolean(!authRequired && activeTrigger && paletteResult);
               if (isPaletteOpen && paletteResult && paletteResult.flat.length > 0) {
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();

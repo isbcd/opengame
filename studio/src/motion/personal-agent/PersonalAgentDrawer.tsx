@@ -47,6 +47,7 @@ export type PersonalAgentDrawerProps = {
   onNameDraftChange: (value: string) => void;
   onRenameCommit: () => void;
   onToggleProactivePush: (enabled: boolean) => void;
+  onResumePaused?: () => void;
   onSavePersona: (persona: string) => Promise<void>;
   onChatToAdjustPersona: () => void;
   onSessionAction: (chatId: string, action: PersonalAgentSessionAction) => void;
@@ -81,6 +82,7 @@ export function PersonalAgentDrawer({
   onNameDraftChange,
   onRenameCommit,
   onToggleProactivePush,
+  onResumePaused,
   onSavePersona,
   onChatToAdjustPersona,
   onSessionAction,
@@ -273,6 +275,16 @@ export function PersonalAgentDrawer({
           <span className="om-pa-drawer-sub">
             <span className="om-pa-state-dot" data-state={isPaused ? 'idle' : 'connected'} aria-hidden="true" />
             <span>{isPaused ? t('Paused') : t('Status active')}</span>
+            {isPaused && onResumePaused && (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-pa-action-btn"
+                onClick={onResumePaused}
+              >
+                {t('Resume')}
+              </Button>
+            )}
           </span>
         </div>
 

@@ -365,10 +365,18 @@ export function PersonalAgentPanel({
     handleManageChannels,
   });
 
+  const handleGatedSend = useCallback(async (overrideText?: string) => {
+    if (authRequired) {
+      handleSignIn();
+      return;
+    }
+    await actions.handleSend(overrideText);
+  }, [authRequired, handleSignIn, actions]);
+
   const { activeTrigger, paletteResult, openTriggerButton } = usePersonalAgentPalette({
     composerText,
     cursorPos,
-    paletteDismissed,
+    paletteDismissed: paletteDismissed || authRequired,
     composerRef,
     state,
     connectedPlatforms,
@@ -381,7 +389,7 @@ export function PersonalAgentPanel({
     setMainView,
     setAlertsOpen,
     setScheduleComposerOpen,
-    handleSend: actions.handleSend,
+    handleSend: handleGatedSend,
     handlePickPlatform,
     handleManageChannels,
     openDrawerTo,
@@ -474,14 +482,6 @@ export function PersonalAgentPanel({
       setMainView('chat');
     }
     if (mood === 'idle' && reaction?.mood !== 'concerned') setReaction({ mood: 'happy' });
-  };
-
-  const handleGatedSend = (overrideText?: string) => {
-    if (authRequired) {
-      handleSignIn();
-      return;
-    }
-    void actions.handleSend(overrideText);
   };
 
   return (
@@ -578,7 +578,7 @@ export function PersonalAgentPanel({
             onReplyMessage={actions.handleReplyMessage}
             onJumpToMessage={(id) => void actions.handleJumpToMessage(id)}
             onReuseMessage={actions.handleReuseMessage}
-            onResendMessage={(text) => handleGatedSend(text)}
+            onResendMessage={(text) => void handleGatedSend(text)}
             onSaveMessageToMemory={(item) => void actions.handleSaveMessageToMemory(item)}
             onActionButton={actions.handleActionButton}
             onCopyLink={actions.handleCopyLink}
@@ -682,7 +682,7 @@ export function PersonalAgentPanel({
             pendingActivityCount={pendingActivities.length}
             memoryCount={state?.memories.length ?? 0}
             sending={sending}
-            onSend={() => handleGatedSend()}
+            onSend={() => void handleGatedSend()}
           />
         )}
       </div>
@@ -705,7 +705,7 @@ export function PersonalAgentPanel({
           <PersonalAgentDrawer
             displayName={displayName}
             isPaused={isPaused}
-            proactivePushEnabled={state?.profile.proactivePushEnabled !== false}
+            proactivePushEnabled={!isPaused && state?.profile.proactivePushEnabled !== false}
             showProactiveUpdates={showProactiveUpdatesToggle}
             expression={avatarExpression}
             drawerTab={drawerTab}
@@ -718,6 +718,7 @@ export function PersonalAgentPanel({
             onNameDraftChange={setNameDraft}
             onRenameCommit={() => void actions.handleRenameCommit()}
             onToggleProactivePush={(enabled) => void actions.handleToggleProactivePush(enabled)}
+            onResumePaused={() => void actions.handleResumePaused()}
             onSavePersona={actions.handleSavePersona}
             onChatToAdjustPersona={actions.handleChatToAdjustPersona}
             onSessionAction={(chatId, action) => void actions.handleSessionAction(chatId, action)}

@@ -166,8 +166,22 @@ export function usePersonalAgentActions({
 
   const handleToggleProactivePush = async (proactivePushEnabled: boolean) => {
     try {
+      const patch: { proactivePushEnabled: boolean; paused?: boolean } = { proactivePushEnabled };
+      if (proactivePushEnabled && state?.profile.paused) {
+        patch.paused = false;
+      }
+      const next = await odiRequest<PersonalAgentStateSnapshot>('personal-agent/profile', 'PATCH', patch);
+      setState(normalizeSnapshot(next, t));
+    } catch (err) {
+      setReaction({ mood: 'concerned' });
+      showToast(err instanceof Error ? err.message : t('Session action failed.'), 'error');
+    }
+  };
+
+  const handleResumePaused = async () => {
+    try {
       const next = await odiRequest<PersonalAgentStateSnapshot>('personal-agent/profile', 'PATCH', {
-        proactivePushEnabled,
+        paused: false,
       });
       setState(normalizeSnapshot(next, t));
     } catch (err) {
@@ -692,6 +706,7 @@ export function usePersonalAgentActions({
   return {
     handleRenameCommit,
     handleToggleProactivePush,
+    handleResumePaused,
     handleSavePersona,
     handleChatToAdjustPersona,
     handleClearFocus,
