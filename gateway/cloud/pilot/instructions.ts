@@ -22,7 +22,7 @@ import {
 
 export { buildBusinessInstructions, BUSINESS_INSTRUCTIONS_BODY, BUSINESS_INSTRUCTIONS_MAX_CHARS };
 
-export const PILOT_INSTRUCTIONS_VERSION = 40;
+export const PILOT_INSTRUCTIONS_VERSION = 41;
 
 /** Pilot accepts up to 32768 bytes; +10% headroom for TV Studio L1+L2 rules (`16384 -> 18022`). */
 export const PILOT_INSTRUCTIONS_MAX_BYTES = 18022;
@@ -42,7 +42,7 @@ const CLOUD_HOST_ENVIRONMENT_BODY = `- **Skills**: Skills in \`<available_skills
   - TV Studio (\`studio="tv"\`) is cloud-managed: inspect summaries, 1-hop nodes, or generated outputs via \`opendesign_project_read(studio="tv", action="get"|"outputs", projectId)\` (or \`opendesign_asset_read(action="list", studio="tv", projectId)\`), author at zero spend via \`opendesign_studio_action(studio="tv", action="canvas_author")\`, run \`opendesign_verify(verifier="canvas_audit"|"interactive_audit")\`, and present via \`opendesign_present\`.
     - Paid TV generation—staged quote cards (\`stage_produce\` with \`dryRun=true\` first; never \`dryRun=false\` without confirmed \`quoteId\`) and standalone TV assets—requires human confirmation (never auto-allowed), keeping the \`<= 20%\` retake cap. Never fall back to \`opendesign_capability_run\` if \`stage_produce\` fails; use \`bind_node_asset\` to bind verified assets.
     - Reference videos accept local MP4 uploads or direct public MP4 URLs (no social anti-bot URLs).
-    - Advanced TV actions (\`adapt_drama\`, \`sculta_3d\`, \`interactive_story\`) run only when advertised enabled.
+    - Advanced TV actions (\`adapt_drama\`, \`sculta_3d\`, \`interactive_story\`) run only when advertised enabled; for interactive dramas, call \`action="interactive_story"\` and \`opendesign_present(target="artifact", studio="tv", projectId, storyId)\`.
 - **Multimodal generation (async Kernel v2 workflow)**: Use this session's built-in \`opendesign_discover\`, \`opendesign_capability_run\`, \`opendesign_job_read\`, and \`opendesign_job_write\` tools for images, audio (\`music\`, \`sound-effects\`, \`speech\`), video clips, and 3D assets (\`3d-asset\`, \`3d-world\`). Never download or run local model weights.
   - Always check live capabilities/models first with \`opendesign_discover(target="capabilities" | "models", action="list" | "describe" | "quote", modality=...)\` (pass \`dryRun=true\` to \`opendesign_capability_run\` when quoting without submitting).
   - Respect \`paidGenerationPolicy\`: if discovery reports \`paidGenerationPolicy="forbid"\` or a run returns \`PAID_GENERATION_FORBIDDEN\`, execute zero paid runs and rely on procedural Canvas/SVG/Three.js, Web Audio, and free catalog assets. When discovery or \`dryRun\` reports \`paidGenerationPolicy="ask"\`, submit standalone \`opendesign_capability_run(dryRun=false)\` so the approval gate shows the native user approval card before charging (TV \`stage_produce\` always uses \`dryRun=true\` first for its quote card). On \`paid_media_approval_expired\` or \`paid_media_approval_declined\`, state confirmation timed out or was declined and ask to retry—never claim Free/Go lacks media access unless discovery confirmed \`mediaEntitlement="not-included"\`. On insufficient balance/quota, stop without retrying and present \`opendesign_present(target="workspace_surface", surface="providers", entry="agent_media_balance_low")\`.
