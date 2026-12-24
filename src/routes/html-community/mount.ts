@@ -14,6 +14,7 @@ import type { WindowedRateLimiter } from '../../infra/request-rate-limit.ts';
 import { createCloudHtmlArtifactPublisher } from '../../services/html-community/cloud-publisher.ts';
 import { createPgHtmlCommunityStore } from '../../services/html-community/pg-store.ts';
 import { createHtmlCommunityPolicy } from '../../services/html-community/policy.ts';
+import { createHtmlExploreCatalog, type PrismHtmlEnvironment } from '../../services/html-community/prism-catalog.ts';
 import {
   extractHtmlCommunityCategoryParam,
   extractHtmlCommunityItemParam,
@@ -46,6 +47,8 @@ type HtmlMountConfig = {
   HTML_COMMUNITY_FREE_DAILY_DEPLOYS?: number;
   HTML_COMMUNITY_FREE_MAX_PUBLIC_LINKS?: number;
   HTML_COMMUNITY_AUTO_APPROVE_MIN_SCORE?: number;
+  PRISM_CONTENT_ENV?: PrismHtmlEnvironment;
+  PRISM_PUBLIC_ORIGIN?: string;
 };
 
 export function createHtmlCommunityRuntime(deps: {
@@ -79,10 +82,15 @@ export function createHtmlCommunityRuntime(deps: {
     autoApproveEnabled: deps.config.HTML_COMMUNITY_AUTO_APPROVE,
     autoApproveMinScore: deps.config.HTML_COMMUNITY_AUTO_APPROVE_MIN_SCORE,
   });
+  const catalog = createHtmlExploreCatalog({
+    prismEnv: deps.config.PRISM_CONTENT_ENV,
+    prismPublicOrigin: deps.config.PRISM_PUBLIC_ORIGIN,
+  });
   const service = new HtmlCommunityService({
     store: createPgHtmlCommunityStore(deps.db),
     publisher,
     policy,
+    catalog,
     adminToken: deps.config.OPENDESIGN_HTML_MODERATION_TOKEN || deps.config.OPENDESIGN_HTML_COMMUNITY_ADMIN_TOKEN,
   });
   const htmlAgent = enabled && deps.config.objectStorageConfigured && deps.tickets
@@ -152,10 +160,19 @@ export function mountHtmlCommunityApiRoutes(
   app.route('/internal/cms/html-explore', createHtmlCommunityCmsRoutes({ service: deps.service }));
 
   const serveHtmlSitemap = async () => {
-    const items = await deps.service.listPublicSeoItems().catch(() => {
-      // fail-open: return valid sitemap with static hub & category URLs if DB query transiently fails
-      return [];
-    });
+    let items;
+    try {
+      items = await deps.service.listPublicSeoItems();
+    } catch {
+      return new Response('HTML Explore catalog temporarily unavailable', {
+        status: 503,
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'Retry-After': '30',
+        },
+      });
+    }
     const xml = renderHtmlCommunitySitemapXml(deps.config.APP_PUBLIC_ORIGIN, items);
     return new Response(xml, {
       status: 200,
@@ -204,10 +221,13 @@ export async function applyHtmlCommunitySeoToDocument(deps: {
         .sort((a, b) => Number(b.category === seoItem.category) - Number(a.category === seoItem.category) || b.stats.likes - a.stats.likes)
         .slice(0, 6)
     : undefined;
+  const activeCategory = seoItem ? seoItem.category : categoryParam;
+  const seoOverrides = deps.service.getLocalizedSeoOverrides(htmlRoute?.locale ?? 'en', activeCategory);
   const html = injectHtmlCommunitySeo(deps.html, deps.pathname, deps.appPublicOrigin, seoItem, {
     listItems,
     relatedItems,
     notFound: missingItem,
+    ...seoOverrides,
   });
   const itemHasLocale = !seoItem || !htmlRoute || getItemIndexableLocales(seoItem).includes(htmlRoute.locale);
   const itemIndexable = !seoItem || isVisibleInPublicHtmlCommunity(seoItem);

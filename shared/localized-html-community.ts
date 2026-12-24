@@ -23,7 +23,7 @@ export type HtmlCommunityLocale = typeof HTML_COMMUNITY_LOCALES[number];
 
 const LOCALE_PATH_PREFIX: Record<HtmlCommunityLocale, string> = {
   en: '',
-  'zh-CN': '/zh-CN',
+  'zh-CN': '/zh',
   ja: '/ja',
   ko: '/ko',
   de: '/de',
@@ -177,4 +177,27 @@ export function getHtmlCommunityLocaleCopy(locale: HtmlCommunityLocale): HtmlCom
     tagsLabel: strings.tagsLabel,
     categoryPrefix: strings.categoryPrefix,
   };
+}
+
+export function localizeHtmlItemText(
+  item: { title: string; description: string; i18n?: Record<string, { title?: string; description?: string } | undefined> },
+  locale: string,
+): { title: string; description: string } {
+  if (!item.i18n) return { title: item.title, description: item.description };
+  const trimmed = locale.trim();
+  const lower = trimmed.toLowerCase();
+  const candidates: string[] = [trimmed, lower];
+  if (lower.startsWith('zh')) candidates.push('zh-CN', 'zh');
+  else if (lower.startsWith('pt')) candidates.push('pt-BR', 'pt');
+  else if (lower.includes('-')) candidates.push(lower.split('-')[0]!);
+  for (const key of candidates) {
+    const hit = item.i18n[key];
+    if (hit && (hit.title || hit.description)) {
+      return {
+        title: hit.title || item.title,
+        description: hit.description || item.description,
+      };
+    }
+  }
+  return { title: item.title, description: item.description };
 }

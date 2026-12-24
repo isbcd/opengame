@@ -17,7 +17,7 @@ const HTML_COMMUNITY_LOCALES: readonly HtmlCommunityLocale[] = [
 ];
 
 const LOCALE_PATH_PREFIX: Record<HtmlCommunityLocale, string> = {
-  en: '', 'zh-CN': '/zh-CN', ja: '/ja', ko: '/ko', de: '/de', fr: '/fr',
+  en: '', 'zh-CN': '/zh', ja: '/ja', ko: '/ko', de: '/de', fr: '/fr',
   ru: '/ru', es: '/es', 'pt-BR': '/pt-BR', it: '/it', tr: '/tr',
 };
 
@@ -152,6 +152,8 @@ export type InjectHtmlCommunitySeoOptions = {
   relatedItems?: readonly HtmlCommunityItem[];
   notFound?: boolean;
   allowIndexing?: boolean;
+  hubCopyOverride?: { seoTitle: string; seoDescription: string; heading: string; brandSuffix: string } | null;
+  categoryCopyOverride?: { label: string; seoTitle: string; seoDescription: string } | null;
 };
 
 export function injectHtmlCommunitySeo(
@@ -186,25 +188,31 @@ export function injectHtmlCommunitySeo(
 
   const localizedItem = item ? localizedItemText(item, locale) : null;
   const activeCategory: HtmlCommunityCategory | null = isDetail ? item!.category : parsed.category;
-  const activeCategoryLabel = activeCategory ? copy.categoryLabel(activeCategory) : '';
+  const activeCategoryLabel = activeCategory
+    ? (options.categoryCopyOverride?.label?.trim() || copy.categoryLabel(activeCategory))
+    : '';
+  const effectiveBrandSuffix = options.hubCopyOverride?.brandSuffix?.trim() || copy.brandSuffix;
+  const effectiveHubHeading = options.hubCopyOverride?.heading?.trim() || copy.hubHeading;
+  const effectiveHubTitle = options.hubCopyOverride?.seoTitle?.trim() || copy.hubTitle;
+  const effectiveHubDescription = options.hubCopyOverride?.seoDescription?.trim() || copy.hubDescription;
 
   const title = isNotFound
-    ? `404 — ${copy.brandSuffix}`
+    ? `404 — ${effectiveBrandSuffix}`
     : isDetail
-      ? `${localizedItem!.title} — ${copy.brandSuffix}`
+      ? `${localizedItem!.title} — ${effectiveBrandSuffix}`
       : isCategory
-        ? `${activeCategoryLabel} — ${copy.brandSuffix}`
-        : copy.hubTitle;
+        ? (options.categoryCopyOverride?.seoTitle?.trim() || `${activeCategoryLabel} — ${effectiveBrandSuffix}`)
+        : effectiveHubTitle;
 
   const description = isNotFound
-    ? copy.hubDescription
+    ? effectiveHubDescription
     : isDetail
       ? (localizedItem!.description?.trim() || copy.defaultDetailDescription(activeCategoryLabel, item!.authorName))
       : isCategory
-        ? `${activeCategoryLabel}: ${copy.hubDescription}`
-        : copy.hubDescription;
+        ? (options.categoryCopyOverride?.seoDescription?.trim() || `${activeCategoryLabel}: ${effectiveHubDescription}`)
+        : effectiveHubDescription;
 
-  const canonicalSlug = isDetail ? item!.id : null;
+  const canonicalSlug = isDetail ? (item!.slug || item!.id) : null;
   const seoLinks = isNotFound
     ? []
     : localizedHtmlCommunitySeoLinks(pathname, cleanOrigin, canonicalSlug, itemLocales);
@@ -255,9 +263,48 @@ export function injectHtmlCommunitySeo(
         isPartOf: { '@type': 'WebSite', name: 'OpenDesign', url: cleanOrigin },
       };
 
+  const detailFaqs = isDetail
+    ? (locale === 'zh-CN'
+      ? [
+          {
+            q: `如何基于「${localizedItem!.title}」进行二创？`,
+            a: '点击详情页中的「Remix」按钮，即可将该作品的交互结构与预览上下文带入 OpenDesign 工作区，继续修改样式、逻辑或导出部署。',
+          },
+          {
+            q: '如何免费托管自己的 HTML 作品？',
+            a: '在 OpenDesign 中发布你的网页、小游戏或演示文稿，即可获得独立沙盒预览链接并投稿至 OpenDesign Explore 展示。',
+          },
+        ]
+      : [
+          {
+            q: `How can I remix ${localizedItem!.title}?`,
+            a: 'Click the Remix button on the detail page to open this creation in OpenDesign, customize its layout or gameplay, and publish your own live URL.',
+          },
+          {
+            q: 'How do I host my own HTML file for free?',
+            a: 'Upload or publish any HTML project, game, or interactive deck on OpenDesign to get a sandboxed preview URL and submit it to OpenDesign Explore.',
+          },
+        ])
+    : [];
+
+  const jsonLdGraph: Array<Record<string, unknown>> = [
+    primarySchema,
+    { '@type': 'BreadcrumbList', itemListElement: breadcrumbItems },
+  ];
+  if (detailFaqs.length > 0) {
+    jsonLdGraph.push({
+      '@type': 'FAQPage',
+      mainEntity: detailFaqs.map((entry) => ({
+        '@type': 'Question',
+        name: entry.q,
+        acceptedAnswer: { '@type': 'Answer', text: entry.a },
+      })),
+    });
+  }
+
   const jsonLd: Record<string, unknown> = {
     '@context': 'https://schema.org',
-    '@graph': [primarySchema, { '@type': 'BreadcrumbList', itemListElement: breadcrumbItems }],
+    '@graph': jsonLdGraph,
   };
 
   const linkTags = seoLinks.map(({ rel, href, hreflang }) =>
@@ -300,7 +347,7 @@ export function injectHtmlCommunitySeo(
   const itemHref = (target: HtmlCommunityItem) => {
     const targetLocales = getItemIndexableLocales(target);
     const targetLocale: HtmlCommunityLocale = targetLocales.includes(locale) ? locale : 'en';
-    return localizedHtmlCommunityPath(targetLocale, target.id);
+    return localizedHtmlCommunityPath(targetLocale, target.slug || target.id);
   };
 
   const categoryNavHtml = `<nav aria-label="Categories">${HTML_COMMUNITY_CATEGORIES.map(
@@ -318,11 +365,15 @@ export function injectHtmlCommunitySeo(
       .join('')}</ul>`;
   };
 
+  const detailFaqHtml = detailFaqs.length > 0
+    ? `<section aria-label="FAQ"><dl>${detailFaqs.map((entry) => `<dt>${escapeHtml(entry.q)}</dt><dd>${escapeHtml(entry.a)}</dd>`).join('')}</dl></section>`
+    : '';
+
   const ssrSummary = isNotFound
-    ? `<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;"><h1>404 — ${escapeHtml(copy.brandSuffix)}</h1><p><a href="${escapeHtml(localizedHtmlCommunityPath(locale, null))}">${escapeHtml(copy.hubHeading)}</a></p></main>`
+    ? `<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;"><h1>404 — ${escapeHtml(effectiveBrandSuffix)}</h1><p><a href="${escapeHtml(localizedHtmlCommunityPath(locale, null))}">${escapeHtml(effectiveHubHeading)}</a></p></main>`
     : isDetail
-      ? `<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;"><nav aria-label="Breadcrumb"><a href="${escapeHtml(localizedHtmlCommunityPath(locale, null))}">${escapeHtml(copy.brandSuffix)}</a> / <a href="${escapeHtml(localizedHtmlCategoryPath(locale, item!.category))}">${escapeHtml(activeCategoryLabel)}</a></nav><h1>${escapeHtml(localizedItem!.title)}</h1><p>${escapeHtml(description)}</p><p>${escapeHtml(copy.byAuthor(item!.authorName))} · ${escapeHtml(copy.categoryPrefix)}: ${escapeHtml(activeCategoryLabel)}${item!.tags.length ? ` · ${escapeHtml(copy.tagsLabel)}: ${escapeHtml(item!.tags.join(', '))}` : ''}</p>${item!.sourceRepoUrl ? `<p>${escapeHtml(copy.openSourceRepoLabel)}: <a href="${escapeHtml(item!.sourceRepoUrl)}" rel="noopener noreferrer">${escapeHtml(item!.sourceRepoUrl)}</a>${item!.sourceLicense ? ` (${escapeHtml(item!.sourceLicense)})` : ''}</p>` : ''}${options.relatedItems?.length ? renderItemLinks(options.relatedItems, 6) : ''}</main>`
-      : `<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;"><h1>${escapeHtml(isCategory ? activeCategoryLabel : copy.hubHeading)}</h1><p>${escapeHtml(description)}</p>${categoryNavHtml}${options.listItems?.length ? renderItemLinks(options.listItems, 48) : ''}</main>`;
+      ? `<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;"><nav aria-label="Breadcrumb"><a href="${escapeHtml(localizedHtmlCommunityPath(locale, null))}">${escapeHtml(effectiveBrandSuffix)}</a> / <a href="${escapeHtml(localizedHtmlCategoryPath(locale, item!.category))}">${escapeHtml(activeCategoryLabel)}</a></nav><h1>${escapeHtml(localizedItem!.title)}</h1><p>${escapeHtml(description)}</p><p>${escapeHtml(copy.byAuthor(item!.authorName))} · ${escapeHtml(copy.categoryPrefix)}: ${escapeHtml(activeCategoryLabel)}${item!.tags.length ? ` · ${escapeHtml(copy.tagsLabel)}: ${escapeHtml(item!.tags.join(', '))}` : ''}</p>${item!.sourceRepoUrl ? `<p>${escapeHtml(copy.openSourceRepoLabel)}: <a href="${escapeHtml(item!.sourceRepoUrl)}" rel="noopener noreferrer">${escapeHtml(item!.sourceRepoUrl)}</a>${item!.sourceLicense ? ` (${escapeHtml(item!.sourceLicense)})` : ''}</p>` : ''}${detailFaqHtml}${options.relatedItems?.length ? renderItemLinks(options.relatedItems, 6) : ''}</main>`
+      : `<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;"><h1>${escapeHtml(isCategory ? activeCategoryLabel : effectiveHubHeading)}</h1><p>${escapeHtml(description)}</p>${categoryNavHtml}${options.listItems?.length ? renderItemLinks(options.listItems, 48) : ''}</main>`;
 
   // Preserve the native `.motion-loading` splash inside `#root` so JS browsers never flash
   // unstyled SEO fallback markup before React mounts, while non-JS crawlers still receive full
@@ -373,11 +424,12 @@ export function renderHtmlCommunitySitemapXml(origin: string, items: readonly Ht
     seen.add(item.id);
     const lastmod = new Date(item.updatedAt || item.publishedAt || item.createdAt || Date.now()).toISOString();
     const indexableLocales = getItemIndexableLocales(item);
-    const itemAlternates = renderAlternatesXml(cleanOrigin, indexableLocales, (l) => localizedHtmlCommunityPath(l, item.id));
+    const itemSlug = item.slug || item.id;
+    const itemAlternates = renderAlternatesXml(cleanOrigin, indexableLocales, (l) => localizedHtmlCommunityPath(l, itemSlug));
     const priority = item.moderationStatus === 'featured' ? '0.8' : '0.6';
     for (const locale of indexableLocales) {
       urls.push(
-        `  <url>\n    <loc>${escapeXml(`${cleanOrigin}${localizedHtmlCommunityPath(locale, item.id)}`)}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>${priority}</priority>\n${itemAlternates}\n  </url>`,
+        `  <url>\n    <loc>${escapeXml(`${cleanOrigin}${localizedHtmlCommunityPath(locale, itemSlug)}`)}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>${priority}</priority>\n${itemAlternates}\n  </url>`,
       );
     }
   }
