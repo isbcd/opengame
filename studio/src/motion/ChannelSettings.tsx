@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
+import { IconButton } from 'open-design-ui/icon-button';
 import type {
   ChannelCreateInput,
   ChannelCredentialsInput,
@@ -15,6 +16,8 @@ import { isPrivateAccountSignOutDispatch, subscribePrivateAccountChanged } from 
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { StudioToastViewport } from '../components/StudioToastViewport';
+import { Tooltip } from '../components/ui/Tooltip';
+import { useDialogBehavior } from '../components/ui/useDialogBehavior';
 import { useToast } from '../hooks/useToast';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { isKnownCloudGuest } from '../utils/cloudRuntime';
@@ -53,11 +56,14 @@ function extractErrorMeta(err: unknown): ErrorMeta | null {
   return { ...(code ? { code } : {}), ...(httpStatus !== undefined ? { httpStatus } : {}) };
 }
 
-export function ChannelSettings({ view = 'channels', onNavigateView, onSignIn }: ChannelSettingsProps = {}) {
+export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettingsProps = {}) {
   const { t } = useI18n();
   const toast = useToast();
   const silentSignInPending = useOdSilentSignInPending();
   const initialGuest = isKnownCloudGuest() && !isOdSilentSignInPending();
+  const [channelsModalOpen, setChannelsModalOpen] = useState(false);
+  const [selectedPlatform, setSelectedPlatform] = useState<ChannelPlatform>('feishu');
+  const channelsModalRef = useRef<HTMLDivElement | null>(null);
 
   const [channels, setChannels] = useState<ChannelSummary[]>([]);
   const [loading, setLoading] = useState(!initialGuest);
@@ -275,6 +281,7 @@ export function ChannelSettings({ view = 'channels', onNavigateView, onSignIn }:
       handleSignIn();
       return false;
     }
+    setSelectedPlatform(platform);
     setForm(createEmptyForm(platform));
     setRevealedSecrets({});
     setTestResult(null);
@@ -286,6 +293,7 @@ export function ChannelSettings({ view = 'channels', onNavigateView, onSignIn }:
   }, [authRequired, handleSignIn, silentSignInPending]);
 
   const openEditForm = useCallback((channel: ChannelSummary) => {
+    setSelectedPlatform(channel.platform);
     setForm(formFromChannel(channel));
     setRevealedSecrets({});
     setTestResult(null);
@@ -642,115 +650,149 @@ export function ChannelSettings({ view = 'channels', onNavigateView, onSignIn }:
     }
   };
 
-  if (view === 'personal-agent') {
-    return (
-      <div className="om-channels-page" data-view="personal-agent">
-        <PersonalAgentPanel
-          channels={channels}
-          onOpenChannels={() => onNavigateView?.('channels')}
-          onConnectPlatform={(platform) => {
-            if (openCreateForm(platform)) {
-              onNavigateView?.('channels');
-            }
-          }}
-        />
-        <StudioToastViewport {...toast} />
-      </div>
-    );
-  }
+  const closeChannelsModal = useCallback(() => {
+    setChannelsModalOpen(false);
+    setConfirmDeleteId(null);
+  }, []);
 
-  return (
-    <div className="om-settings-page om-channels-page" data-view="channels">
-      <header className="om-settings-row om-channels-header">
-        <div className="om-channels-header-lead">
-          <span className="om-channels-hub-badge" aria-hidden="true">
-            <ChannelsHubIcon size={20} />
-          </span>
-          <div className="om-channels-header-copy">
-            <h1 className="om-title">{t('Channels')}</h1>
-            <p className="om-muted">
-              {t('Chat with Odi directly in your messaging apps.')}
-            </p>
-          </div>
-        </div>
-        <div className="om-channels-header-actions">
-          <Button
-            variant="ghost"
-            type="button"
-            className="om-button"
-            disabled={loading}
-            onClick={() => void loadChannels()}
-          >
-            <RemixIcon name="refresh-line" size={14} />
-            <span>{t('Refresh')}</span>
-          </Button>
-        </div>
-      </header>
+  useDialogBehavior({
+    open: view === 'personal-agent' && channelsModalOpen,
+    onClose: closeChannelsModal,
+    containerRef: channelsModalRef,
+  });
 
+  const selectModalPlatform = (platform: ChannelPlatform) => {
+    setSelectedPlatform(platform);
+    if (channels.some((item) => item.platform === platform)) {
+      closeForm();
+    } else {
+      openCreateForm(platform);
+    }
+  };
+
+  const openChannelsModal = (platform?: ChannelPlatform) => {
+    if (platform && silentSignInPending) return;
+    if (platform && authRequired) {
+      handleSignIn();
+      return;
+    }
+    const target = platform ?? channels[0]?.platform ?? 'feishu';
+    selectModalPlatform(target);
+    setChannelsModalOpen(true);
+    void loadChannels({ silent: channels.length > 0 });
+  };
+
+  const selectedPlatformChannels = useMemo(
+    () => channels.filter((item) => item.platform === selectedPlatform),
+    [channels, selectedPlatform],
+  );
+
+  const renderPlatformTiles = (mode: 'modal' | 'page') => (
+    <div className="om-channel-catalog-list">
+      {CLOUD_PLATFORM_SPECS.map((spec) => {
+        const existingCount = channels.filter((item) => item.platform === spec.id).length;
+        const isConnected = existingCount > 0;
+        const isSelected = mode === 'modal'
+          ? selectedPlatform === spec.id
+          : formOpen && !form.editingId && form.platform === spec.id;
+        return (
+          <article key={spec.id} className="om-channel-catalog-card" data-platform={spec.id}>
+            <Button
+              variant="plain"
+              type="button"
+              className="om-card om-channel-catalog-tile"
+              data-interactive=""
+              data-selected={isSelected ? 'true' : undefined}
+              data-connected={isConnected ? 'true' : undefined}
+              disabled={initialAuthPending}
+              aria-label={t('Connect {name}', { name: t(spec.name) })}
+              onClick={() => (mode === 'modal' ? selectModalPlatform(spec.id) : openCreateForm(spec.id))}
+            >
+              <span className="om-channel-catalog-head">
+                <ChannelPlatformIcon platform={spec.id} size={18} badge badgeSize={32} />
+                <span className="om-channel-catalog-title">
+                  <span className="om-channel-catalog-name">{t(spec.name)}</span>
+                </span>
+              </span>
+              {isConnected ? (
+                <span className="om-channel-catalog-status" data-connected="true" aria-label={t('{count} connected', { count: existingCount })}>
+                  <RemixIcon name="check-line" size={14} />
+                  {existingCount > 1 && <span>{existingCount}</span>}
+                </span>
+              ) : (
+                <RemixIcon name="add-line" size={16} className="om-channel-catalog-plus" />
+              )}
+            </Button>
+          </article>
+        );
+      })}
+    </div>
+  );
+
+  const renderSavedCard = (channel: ChannelSummary) => (
+    <ChannelSavedCard
+      key={channel.id}
+      channel={channel}
+      busy={busyChannelId === channel.id}
+      savedTestError={savedTestErrors[channel.id] ?? null}
+      pairingsOpen={pairingsChannelId === channel.id}
+      confirmingDelete={confirmDeleteId === channel.id}
+      pairings={pairings}
+      pairingsLoading={pairingsLoading}
+      pairingsError={pairingsError}
+      decidingPairingId={decidingPairingId}
+      creatingInvite={creatingInvite}
+      lastInviteCode={lastInviteCode}
+      onToggleEnabled={handleToggleEnabled}
+      onTestSaved={handleTestSaved}
+      onTogglePairings={handleTogglePairings}
+      onOpenEdit={openEditForm}
+      onRequestDelete={setConfirmDeleteId}
+      onCancelDelete={() => setConfirmDeleteId(null)}
+      onConfirmDelete={handleConfirmDelete}
+      onCreateInvite={handleCreateInvite}
+      onDecidePairing={handleDecidePairing}
+      onCopyText={handleCopyText}
+    />
+  );
+
+  const editorElement = formOpen && (
+    <ChannelEditorForm
+      form={form}
+      setForm={setForm}
+      activeSpec={activeSpec}
+      editingChannel={editingChannel}
+      revealedSecrets={revealedSecrets}
+      setRevealedSecrets={setRevealedSecrets}
+      testingDraft={testingDraft}
+      testResult={testResult}
+      setTestResult={setTestResult}
+      saving={saving}
+      formError={formError}
+      formErrorMeta={formErrorMeta}
+      testErrorMeta={testErrorMeta}
+      setFormError={setFormError}
+      authRequired={authRequired}
+      onSignIn={handleSignIn}
+      onAuthRequired={handleAuthRequired}
+      onClose={closeForm}
+      onSave={handleSave}
+      onTestDraft={handleTestDraft}
+      onCopyText={handleCopyText}
+      onFeishuQuickConnected={handleFeishuQuickConnected}
+    />
+  );
+
+  const channelsSections = (
+    <>
       <section className="om-settings-section" aria-label={t('Add channel')}>
         <div className="om-channels-section-head">
           <h2 className="om-subtitle">{t('Add channel')}</h2>
         </div>
-        <div className="om-card om-channel-catalog-list">
-          {CLOUD_PLATFORM_SPECS.map((spec) => {
-            const existingCount = channels.filter((item) => item.platform === spec.id).length;
-            return (
-              <article key={spec.id} className="om-settings-row om-channel-catalog-card" data-platform={spec.id}>
-                <div className="om-channel-catalog-head">
-                  <ChannelPlatformIcon platform={spec.id} size={20} badge badgeSize={36} />
-                  <div className="om-channel-catalog-title">
-                    <h3>{t(spec.name)}</h3>
-                    {existingCount > 0 && (
-                      <span className="om-channel-count-meta">
-                        {t('{count} connected', { count: existingCount })}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <Button
-                  variant="ghost"
-                  type="button"
-                  className="om-button"
-                  data-primary
-                  disabled={initialAuthPending}
-                  aria-label={t('Connect {name}', { name: t(spec.name) })}
-                  onClick={() => openCreateForm(spec.id)}
-                >
-                  <RemixIcon name="add-line" size={14} />
-                  <span>{t('Connect (channel)')}</span>
-                </Button>
-              </article>
-            );
-          })}
-        </div>
+        {renderPlatformTiles('page')}
       </section>
 
-      {formOpen && (
-        <ChannelEditorForm
-          form={form}
-          setForm={setForm}
-          activeSpec={activeSpec}
-          editingChannel={editingChannel}
-          revealedSecrets={revealedSecrets}
-          setRevealedSecrets={setRevealedSecrets}
-          testingDraft={testingDraft}
-          testResult={testResult}
-          setTestResult={setTestResult}
-          saving={saving}
-          formError={formError}
-          formErrorMeta={formErrorMeta}
-          testErrorMeta={testErrorMeta}
-          setFormError={setFormError}
-          authRequired={authRequired}
-          onSignIn={handleSignIn}
-          onAuthRequired={handleAuthRequired}
-          onClose={closeForm}
-          onSave={handleSave}
-          onTestDraft={handleTestDraft}
-          onCopyText={handleCopyText}
-          onFeishuQuickConnected={handleFeishuQuickConnected}
-        />
-      )}
+      {editorElement}
 
       <section className="om-settings-section" aria-label={t('Connected')}>
         <div className="om-channels-section-head">
@@ -788,35 +830,146 @@ export function ChannelSettings({ view = 'channels', onNavigateView, onSignIn }:
           </div>
         ) : (
           <div className="om-channel-saved-list">
-            {channels.map((channel) => (
-              <ChannelSavedCard
-                key={channel.id}
-                channel={channel}
-                busy={busyChannelId === channel.id}
-                savedTestError={savedTestErrors[channel.id] ?? null}
-                pairingsOpen={pairingsChannelId === channel.id}
-                confirmingDelete={confirmDeleteId === channel.id}
-                pairings={pairings}
-                pairingsLoading={pairingsLoading}
-                pairingsError={pairingsError}
-                decidingPairingId={decidingPairingId}
-                creatingInvite={creatingInvite}
-                lastInviteCode={lastInviteCode}
-                onToggleEnabled={handleToggleEnabled}
-                onTestSaved={handleTestSaved}
-                onTogglePairings={handleTogglePairings}
-                onOpenEdit={openEditForm}
-                onRequestDelete={setConfirmDeleteId}
-                onCancelDelete={() => setConfirmDeleteId(null)}
-                onConfirmDelete={handleConfirmDelete}
-                onCreateInvite={handleCreateInvite}
-                onDecidePairing={handleDecidePairing}
-                onCopyText={handleCopyText}
-              />
-            ))}
+            {channels.map(renderSavedCard)}
           </div>
         )}
       </section>
+    </>
+  );
+
+  if (view === 'personal-agent') {
+    return (
+      <div className="om-channels-page" data-view="personal-agent">
+        <PersonalAgentPanel
+          channels={channels}
+          onOpenChannels={() => openChannelsModal()}
+          onConnectPlatform={(platform) => openChannelsModal(platform)}
+        />
+        {channelsModalOpen && (
+          <div
+            className="om-channels-modal-backdrop"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) closeChannelsModal();
+            }}
+          >
+            <div
+              ref={channelsModalRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label={t('Channels')}
+              tabIndex={-1}
+              className="om-channels-modal"
+            >
+              <header className="om-channels-modal-header">
+                <div className="om-channels-modal-title">
+                  <ChannelsHubIcon size={18} />
+                  <h2 className="om-subtitle">{t('Channels')}</h2>
+                </div>
+                <div className="om-channels-header-actions">
+                  <Tooltip label={t('Refresh')} side="bottom">
+                    <IconButton
+                      type="button"
+                      size="sm"
+                      disabled={loading}
+                      aria-label={t('Refresh')}
+                      icon={<RemixIcon name="refresh-line" size={15} className={loading ? 'om-channel-spin' : undefined} />}
+                      onClick={() => void loadChannels()}
+                    />
+                  </Tooltip>
+                  <IconButton
+                    type="button"
+                    size="sm"
+                    aria-label={t('Close')}
+                    icon={<RemixIcon name="close-line" size={16} />}
+                    onClick={closeChannelsModal}
+                  />
+                </div>
+              </header>
+              <div className="om-channels-modal-body">
+                {authRequired && (
+                  <div className="om-card om-settings-row om-channel-auth-card" role="status" data-auth-required="true">
+                    <div className="om-channel-feedback-lead">
+                      <RemixIcon name="login-box-line" size={16} />
+                      <p className="om-muted">{t('Sign in to OpenDesign to view and manage connected channels.')}</p>
+                    </div>
+                    <Button variant="ghost" type="button" className="om-button" data-primary onClick={handleSignIn}>
+                      <span>{t('Sign in with OpenDesign')}</span>
+                    </Button>
+                  </div>
+                )}
+
+                {!authRequired && loadError && (
+                  <div className="om-channel-feedback om-channel-feedback-inline" role="alert" data-tone="error">
+                    <div className="om-channel-feedback-lead">
+                      <RemixIcon name="error-warning-line" size={15} />
+                      <p>{loadError}</p>
+                    </div>
+                    <Button variant="ghost" type="button" className="om-button" onClick={() => void loadChannels()}>
+                      {t('Retry')}
+                    </Button>
+                  </div>
+                )}
+
+                <section className="om-settings-section" aria-label={t('Add channel')}>
+                  {renderPlatformTiles('modal')}
+                </section>
+
+                {editorElement}
+
+                {!formOpen && selectedPlatformChannels.length > 0 && (
+                  <div className="om-channel-saved-list">
+                    {selectedPlatformChannels.map(renderSavedCard)}
+                    <div className="om-channel-add-another-row">
+                      <Button
+                        variant="ghost"
+                        type="button"
+                        className="om-button"
+                        onClick={() => openCreateForm(selectedPlatform)}
+                      >
+                        <RemixIcon name="add-line" size={14} />
+                        <span>{t('Add another')}</span>
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+        <StudioToastViewport {...toast} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="om-settings-page om-channels-page" data-view="channels">
+      <header className="om-settings-row om-channels-header">
+        <div className="om-channels-header-lead">
+          <span className="om-channels-hub-badge" aria-hidden="true">
+            <ChannelsHubIcon size={20} />
+          </span>
+          <div className="om-channels-header-copy">
+            <h1 className="om-title">{t('Channels')}</h1>
+            <p className="om-muted">
+              {t('Chat with Odi directly in your messaging apps.')}
+            </p>
+          </div>
+        </div>
+        <div className="om-channels-header-actions">
+          <Tooltip label={t('Refresh')} side="bottom">
+            <IconButton
+              type="button"
+              size="sm"
+              disabled={loading}
+              aria-label={t('Refresh')}
+              icon={<RemixIcon name="refresh-line" size={15} className={loading ? 'om-channel-spin' : undefined} />}
+              onClick={() => void loadChannels()}
+            />
+          </Tooltip>
+        </div>
+      </header>
+
+      {channelsSections}
 
       <StudioToastViewport {...toast} />
     </div>
