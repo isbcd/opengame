@@ -1,3 +1,5 @@
+import { tvRoute } from '../../../../../../shared/tv-route.ts';
+import { isStudioEmbed, isStudioPaneEmbed } from '../../utils/studioEmbed';
 import {
   useEffect,
   useId,
@@ -933,7 +935,12 @@ export function AdaptStudio() {
       else url.searchParams.delete('session');
       if (id && runId) url.searchParams.set('run', runId);
       else url.searchParams.delete('run');
-      window.history.replaceState(null, '', url.pathname + url.search);
+      const hub = isStudioEmbed() && !isStudioPaneEmbed() && window.parent !== window;
+      window.history.replaceState(hub ? window.history.state : null, '', url.pathname + url.search);
+      if (hub) {
+        const path = tvRoute('/remake', url.searchParams).path;
+        window.parent.postMessage({ type: 'opentv:route', path }, window.location.origin);
+      }
     } catch {
       // ignore storage errors
     }
