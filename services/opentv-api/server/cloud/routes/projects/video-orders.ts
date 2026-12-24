@@ -100,7 +100,13 @@ export async function recoverCloudVideoOrder(
 
   // A late upstream success is diagnostic only. The worker owns writeback, slot release and DAG advancement.
   if (!amr) return c.json({ error: 'Video task inspection unavailable' }, 503);
-  const upstream = await amr.inspect(actor, taskId, 'video');
+  let upstream: Response;
+  try {
+    upstream = await amr.inspect(actor, taskId, 'video');
+  } catch (error) {
+    console.warn('[opentv-video-inspect]', { taskId, error: error instanceof Error ? error.name : 'unknown' });
+    return c.json({ error: 'Video task inspection failed' }, 502);
+  }
   if (!upstream.ok) {
     await upstream.body?.cancel();
     return c.json({ error: 'Video task inspection failed', upstreamHttpStatus: upstream.status }, 502);

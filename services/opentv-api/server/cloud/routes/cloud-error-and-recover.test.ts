@@ -170,6 +170,12 @@ test('OPEND-8424: POST /projects/:id/video-orders/:orderId/recover preserves wor
   }
   payload.task_id = 'another-task';
   assert.equal((await recover()).status, 502);
+  for (const error of [new DOMException('private transport details', 'TimeoutError'), new TypeError('fetch failed')]) {
+    fakeAmr.inspect = async () => { throw error; };
+    const unavailable = await recover();
+    assert.equal(unavailable.status, 502);
+    assert.deepEqual(await unavailable.json(), { error: 'Video task inspection failed' });
+  }
   currentOrder.errorCode = 'UPSTREAM_TASK_FAILED';
   assert.equal((await (await recover()).json()).status, 'failed');
   assert.deepEqual(inspected, Array(4).fill('amr-task-77'));
