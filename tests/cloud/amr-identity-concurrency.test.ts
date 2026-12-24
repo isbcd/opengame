@@ -216,10 +216,10 @@ test('all waiters observe one upstream timeout with no retry or cached failure',
   const cache = new InMemoryAuthCache();
   let calls = 0;
   const client = new AmrIdentityClient({
-    apiUrl: 'https://identity.example.test', internalToken: 'test-service', cache, timeoutMs: 5,
+    apiUrl: 'https://identity.example.test', internalToken: 'test-service', cache, timeoutMs: 200,
     logger: { warn() {} },
     async fetcher(_input, init) {
-      if (++calls === 1) await delay(1_000, undefined, { signal: init!.signal! });
+      if (++calls === 1) await delay(10_000, undefined, { signal: init!.signal! });
       return Response.json(active());
     },
   });
