@@ -374,5 +374,133 @@ test('Feishu regular group isolates root messages and preserves root session whe
   assert.equal(seenTurns[3]!.chatId, undefined, 'Message after bare /new must start a fresh session, not resurrect root chat_1');
 });
 
+test('Feishu regular group top-level commands resolve latest session and top-level /new clears prior root (OPEND-8921)', async () => {
+  const feishuChannel = makeTestChannel({
+    platform: 'feishu',
+    transport: 'feishu_ws',
+    config: normalizeChannelConfig('feishu', {
+      domain: 'feishu',
+      accessPolicy: 'allowlist',
+      allowedSenders: ['ou_tester'],
+    }),
+  });
+
+  const sessions = new Map<string, {
+    channelId: string;
+    externalThreadKey: string;
+    externalChatId: string;
+    externalSenderId: string;
+    superAgentChatId: string;
+    contextMeta?: Record<string, unknown> | null;
+  }>();
+  const seenTurns: Array<{ chatId?: string; text: string }> = [];
+  const stoppedChatIds: string[] = [];
+  const deployedTargets: string[] = [];
+  let chatCounter = 0;
+
+  const router = createChannelRouter({
+    store: {
+      getSession: async (channelId, threadKey) => sessions.get(`${channelId}:${threadKey}`) ?? null,
+      upsertSession: async (input) => {
+        sessions.set(`${input.channelId}:${input.externalThreadKey}`, input);
+        return input as never;
+      },
+      deleteSession: async (channelId, threadKey) => {
+        sessions.delete(`${channelId}:${threadKey}`);
+      },
+      recordMessage: async () => ({}) as never,
+      updateRuntimeState: async () => {},
+    } as never,
+    coordinator: createLocalChannelCoordinator(),
+    runner: {
+      runTurn: async (_owner, input) => {
+        seenTurns.push({ chatId: input.chatId, text: input.text });
+        const chatId = input.chatId ?? `chat_cmd_${++chatCounter}`;
+        return {
+          chatId,
+          state: 'idle',
+          assistantText: `ok:${chatId}`,
+          artifacts: [{ id: 'art-1', kind: 'game-project', title: 'Demo Game', projectId: 'proj_1' }],
+          approvals: [],
+        };
+      },
+      stopTurn: async (_owner, chatId) => { stoppedChatIds.push(chatId); },
+      answerApproval: async () => ({ chatId: 'c1', state: 'idle', assistantText: '', artifacts: [], approvals: [] }),
+      getChat: async (_owner, chatId) => ({
+        chatId,
+        state: 'idle',
+        assistantText: `status:${chatId}`,
+        artifacts: [{ id: 'art-1', kind: 'game-project', title: 'Demo Game', projectId: 'proj_1' }],
+        approvals: [],
+      }),
+    },
+    deploy: {
+      publishProject: async (_owner, input) => {
+        deployedTargets.push(`${input.targetKind}:${input.projectId}`);
+        return { status: 'published', url: 'https://share.example.test/p/1', targetKind: input.targetKind, projectId: input.projectId };
+      },
+      stopPublication: async (_owner, input) => ({ status: 'stopped', targetKind: input.targetKind, projectId: input.projectId }),
+      getPublicationStatus: async (_owner, input) => ({ status: 'not_published', targetKind: input.targetKind, projectId: input.projectId }),
+    },
+    publicOrigin: 'https://studio.example.test',
+  });
+  const captureAdapter = {
+    ...getChannelAdapter('feishu'),
+    sendMessage: async () => ({ messageId: 'om_bot_cmd' }),
+    updateMessage: async () => {},
+    addReaction: async () => null,
+    removeReaction: async () => {},
+  };
+
+  const makeGroupMsg = (eventId: string, messageId: string, text: string, extra: Record<string, unknown> = {}) =>
+    parseFeishuEventPayload(feishuChannel, {
+      header: { event_id: eventId, event_type: 'im.message.receive_v1' },
+      event: {
+        sender: { sender_type: 'user', sender_id: { open_id: 'ou_tester' } },
+        message: {
+          message_id: messageId,
+          chat_id: 'oc_group_cmd',
+          chat_type: 'group',
+          message_type: 'text',
+          content: JSON.stringify({ text: `@_user_1 ${text}` }),
+          mentions: [{ key: '@_user_1', id: { open_id: 'bot_1' } }],
+          ...extra,
+        },
+      },
+    }, 'bot_1')!;
+
+  // 1. Root prompt creates chat_cmd_1
+  await router.handleInbound(feishuChannel, makeGroupMsg('ev-cmd-1', 'om_root_cmd_1', 'build a puzzle game'), { adapter: captureAdapter });
+  assert.equal(seenTurns.length, 1);
+
+  // 2. Top-level /status, /stop, and /deploy (no thread_id/root_id) must resolve chat_cmd_1
+  const statusRes = await router.handleInbound(feishuChannel, makeGroupMsg('ev-cmd-status', 'om_cmd_status', '/status'), { adapter: captureAdapter });
+  assert.equal(statusRes.command, 'status');
+  assert.equal(statusRes.superAgentChatId, 'chat_cmd_1');
+
+  const stopRes = await router.handleInbound(feishuChannel, makeGroupMsg('ev-cmd-stop', 'om_cmd_stop', '/stop'), { adapter: captureAdapter });
+  assert.equal(stopRes.command, 'stop');
+  assert.deepEqual(stoppedChatIds, ['chat_cmd_1']);
+
+  const deployRes = await router.handleInbound(feishuChannel, makeGroupMsg('ev-cmd-deploy', 'om_cmd_deploy', '/deploy'), { adapter: captureAdapter });
+  assert.equal(deployRes.command, 'deploy');
+  assert.deepEqual(deployedTargets, ['game:proj_1']);
+
+  // 3. Top-level /new clears both the chat alias and prior root session so replying to om_root_cmd_1 starts fresh
+  const newRes = await router.handleInbound(feishuChannel, makeGroupMsg('ev-cmd-new', 'om_cmd_new', '/new'), { adapter: captureAdapter });
+  assert.equal(newRes.command, 'new');
+
+  await router.handleInbound(
+    feishuChannel,
+    makeGroupMsg('ev-cmd-after-new', 'om_reply_after_new', 'follow up', {
+      thread_id: 'omt_after_new',
+      root_id: 'om_root_cmd_1',
+      parent_id: 'om_root_cmd_1',
+    }),
+    { adapter: captureAdapter },
+  );
+  assert.equal(seenTurns[1]!.chatId, undefined, 'Replying to prior root after top-level /new must start a fresh session');
+});
+
 
 }

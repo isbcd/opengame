@@ -23,7 +23,10 @@ import {
   ownerOf,
   parseSlashCommand,
   parseUnpairedDmClaimCommand,
+  resetChannelSessionKeys,
+  resolveExistingChannelSession,
   sanitizeSessionContextMeta,
+  upsertSessionWithGroupAlias,
 } from './router-helpers.ts';
 import {
   PERSONAL_AGENT_SESSION_ID,
@@ -373,16 +376,8 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     const actionKind = event.interactionAction?.kind;
     const cmd = actionKind ?? parsed?.command;
     const cmdArgs = event.interactionAction?.targetId ?? parsed?.args ?? '';
-    const rawFallbackThreadKey = typeof event.contextMeta?.fallbackThreadKey === 'string'
-      ? event.contextMeta.fallbackThreadKey.trim()
-      : '';
-    const fallbackThreadKey = rawFallbackThreadKey && rawFallbackThreadKey.startsWith(`${event.chatId}:`)
-      ? rawFallbackThreadKey
-      : undefined;
-    const existingSession = (await store.getSession(channel.id, event.threadKey))
-      ?? (fallbackThreadKey && fallbackThreadKey !== event.threadKey
-        ? await store.getSession(channel.id, fallbackThreadKey)
-        : null);
+    const { session: existingSession, fallbackThreadKey, resolvedViaChatAlias } =
+      await resolveExistingChannelSession(store, channel.id, event, cmd);
 
     const isCollaborator = (channel.config.collaboratorSenders ?? []).includes(event.senderId);
     const shouldRoutePersonalAgent = Boolean(deps.personalAgent)
@@ -634,10 +629,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     let promptText = event.text.trim();
     if (cmd === 'new') {
       if (!dryRun) {
-        await store.deleteSession(channel.id, event.threadKey);
-        if (fallbackThreadKey && fallbackThreadKey !== event.threadKey) {
-          await store.deleteSession(channel.id, fallbackThreadKey);
-        }
+        await resetChannelSessionKeys(store, channel.id, event, fallbackThreadKey, existingSession, resolvedViaChatAlias);
       }
       activeChatId = undefined;
       promptText = cmdArgs.trim();
@@ -742,7 +734,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       });
       directTrackedChatId = result.chatId;
 
-      await store.upsertSession({
+      await upsertSessionWithGroupAlias(store, {
         channelId: channel.id,
         externalThreadKey: event.threadKey,
         externalChatId: event.chatId,
@@ -750,7 +742,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         externalSenderName: event.senderName ?? null,
         superAgentChatId: result.chatId,
         contextMeta: sanitizeSessionContextMeta(event.contextMeta),
-      });
+      }, event, fallbackThreadKey);
 
       const isAsyncTurnHandoff = result.state === 'running'
         && !result.assistantText.trim()

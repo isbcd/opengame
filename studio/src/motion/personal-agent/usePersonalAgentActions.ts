@@ -210,6 +210,7 @@ export function usePersonalAgentActions({
     if (!text || sending || sendingRef.current) return;
     sendingRef.current = true;
     sendEpochRef.current += 1;
+    const activeSendEpoch = sendEpochRef.current;
     setPendingBaselineCount(state?.messages.length ?? 0);
     const activeReply = overrideText ? null : replyTarget;
     setSending(true);
@@ -228,6 +229,7 @@ export function usePersonalAgentActions({
         ...(attachedTarget?.chatId ? { activeWorkerChatId: attachedTarget.chatId } : {}),
         ...(activeReply ? { replyToMessageId: activeReply.messageId } : {}),
       });
+      if (sendEpochRef.current !== activeSendEpoch) return;
       applySnapshot(res.state, {
         forceRefresh: true,
         touchedChatId: res.assistantMessage?.activeWorkerChatId ?? attachedTarget?.chatId ?? undefined,
@@ -239,6 +241,7 @@ export function usePersonalAgentActions({
       const hasFailedTool = Boolean(res.assistantMessage?.toolCalls?.some((call) => call.ok === false));
       setReaction({ mood: hasFailedTool ? 'concerned' : 'happy' });
     } catch (err) {
+      if (sendEpochRef.current !== activeSendEpoch) return;
       if (previousDraft !== null) {
         setComposerText(previousDraft);
         setCursorPos(previousDraft.length);
@@ -252,12 +255,14 @@ export function usePersonalAgentActions({
         showToast(err instanceof Error ? err.message : t('Failed to send message.'), 'error');
       }
     } finally {
-      sendingRef.current = false;
-      sendEpochRef.current += 1;
-      setPendingUserText(null);
-      setPendingReplyTo(null);
-      setPendingBaselineCount(0);
-      setSending(false);
+      if (sendEpochRef.current === activeSendEpoch) {
+        sendingRef.current = false;
+        sendEpochRef.current += 1;
+        setPendingUserText(null);
+        setPendingReplyTo(null);
+        setPendingBaselineCount(0);
+        setSending(false);
+      }
     }
   };
 

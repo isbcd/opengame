@@ -1333,6 +1333,7 @@ test('Web Odi billing preflight forwards full AMR 4-tuple and prefers OPENDESIGN
   const fullWebOwner: PersonalAgentOwner = {
     workspaceId: 'local-ws-1',
     ownerId: 'local-user-1',
+    authUserId: 'oidc-sub-web-1',
     appUserId: 'app-user-web-1',
     externalWorkspaceId: 'ext-ws-max-1',
     amrWorkspaceMemberId: 'amr-member-web-1',
@@ -1372,11 +1373,21 @@ test('Web Odi billing preflight forwards full AMR 4-tuple and prefers OPENDESIGN
   const missingWriteAccess = await resolver({
     workspaceId: 'local-ws-1',
     ownerId: 'local-user-1',
+    authUserId: 'oidc-sub-no-wa',
     appUserId: 'app-user-no-wa',
     externalWorkspaceId: 'ext-ws-no-wa',
     amrWorkspaceMemberId: 'member-no-wa',
   });
   assert.equal(missingWriteAccess?.amrWorkspaceMemberId, 'member-lookup', 'Omitting effectiveWriteAccess must not short-circuit to writable');
+  const missingAuthUserId = await resolver({
+    workspaceId: 'local-ws-1',
+    ownerId: 'local-user-1',
+    appUserId: 'app-user-no-sub',
+    externalWorkspaceId: 'ext-ws-no-sub',
+    amrWorkspaceMemberId: 'member-no-sub',
+    effectiveWriteAccess: 'writable',
+  });
+  assert.equal(missingAuthUserId?.amrWorkspaceMemberId, 'member-lookup', 'Omitting authUserId must fall back to lookupIdentity');
 
   // 2b. createOwnerPilotSession must always re-verify live AMR status rather than reusing frozen request-time effectiveWriteAccess.
   let revoked = false;
@@ -1411,14 +1422,14 @@ test('Web Odi billing preflight forwards full AMR 4-tuple and prefers OPENDESIGN
   assert.equal(await pilotSession.readIdentity(), null, 'Revoked owner must fail closed on Pilot grant renewal');
 
   // 3. createChannelsAndOdiWiring prefers OPENDESIGN_INTERNAL_API_TOKEN over OPENGAME_INTERNAL_API_TOKEN (input.internalServiceToken).
-  const wiringFetches: Array<{ url: string; token: string | null }> = [];
+  const wiringFetches: Array<{ url: string; token: string | null; velaUserId: string | null }> = [];
   const wiring = createChannelsAndOdiWiring({
     deps: {
       personalAgentStore: createMemoryPersonalAgentStore(),
       channelFetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         const headers = new Headers(init?.headers);
-        wiringFetches.push({ url, token: headers.get('x-internal-token') });
+        wiringFetches.push({ url, token: headers.get('x-internal-token'), velaUserId: headers.get('x-vela-user-id') });
         if (url.includes('billing/summary/')) {
           return new Response(JSON.stringify({ totalAvailableCreditsUsd: 50, membershipTier: 'pro' }), { status: 200 });
         }
@@ -1464,4 +1475,7 @@ test('Web Odi billing preflight forwards full AMR 4-tuple and prefers OPENDESIGN
   const billingCall = wiringFetches.find((f) => f.url.includes('billing/summary/app-user-web-1'));
   assert.ok(billingCall, 'Must call AMR internal billing summary endpoint');
   assert.equal(billingCall.token, amrToken, 'Must authenticate AMR billing preflight with OPENDESIGN_INTERNAL_API_TOKEN, not OPENGAME_INTERNAL_API_TOKEN');
+  const llmCall = wiringFetches.find((f) => f.url.includes('link.internal.test'));
+  assert.ok(llmCall, 'Must call AMR Link LLM endpoint');
+  assert.equal(llmCall.velaUserId, 'oidc-sub-web-1', 'Must forward authUserId (not local ownerId) in x-vela-user-id');
 });

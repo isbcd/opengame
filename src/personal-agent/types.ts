@@ -93,6 +93,7 @@ export type PersonalAgentOwner = {
   workspaceId: string;
   ownerId: string;
   /** Canonical AMR identity projected by Web/Odi authentication when available. */
+  authUserId?: string | null;
   appUserId?: string | null;
   externalWorkspaceId?: string | null;
   amrWorkspaceMemberId?: string | null;

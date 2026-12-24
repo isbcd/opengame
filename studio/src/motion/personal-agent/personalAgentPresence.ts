@@ -5,9 +5,10 @@ import {
   type PersonalAgentStateSnapshot,
 } from '../../../../shared/personal-agent';
 import {
+  getPrivateSwrIdentity,
   isPrivateAccountSignOutDispatch,
   subscribePrivateAccountChanged,
-  subscribePrivateCacheInvalidation,
+  subscribePrivateSwrIdentity,
 } from '../swrCache';
 
 export interface PersonalAgentPresenceSnapshot {
@@ -35,23 +36,53 @@ const DEFAULT_SNAPSHOT: PersonalAgentPresenceSnapshot = {
 let currentSnapshot: PersonalAgentPresenceSnapshot = DEFAULT_SNAPSHOT;
 const listeners = new Set<() => void>();
 let accountSubscriptionsBound = false;
+let lastObservedIdentity: string | null = getPrivateSwrIdentity();
+
+function applySnapshotIfChanged(next: PersonalAgentPresenceSnapshot): void {
+  if (snapshotsEqual(currentSnapshot, next)) return;
+  currentSnapshot = next;
+  emit();
+}
+
+function reconcilePresenceForAccountEvent(): void {
+  const signedOut = isPrivateAccountSignOutDispatch();
+  const nextIdentity = getPrivateSwrIdentity();
+  if (signedOut) {
+    lastObservedIdentity = null;
+    applySnapshotIfChanged({ ...DEFAULT_SNAPSHOT, authRequired: true });
+    return;
+  }
+  const identityChanged = nextIdentity !== lastObservedIdentity;
+  lastObservedIdentity = nextIdentity;
+  if (identityChanged || currentSnapshot.authRequired) {
+    // Only reset presence on an actual account switch or recovery from authRequired;
+    // same-account balance/plan refreshes dispatch bare account-changed events and must
+    // preserve the current Odi name and status counts.
+    applySnapshotIfChanged(DEFAULT_SNAPSHOT);
+  }
+}
 
 function ensureAccountSubscriptions(): void {
   if (accountSubscriptionsBound) return;
   accountSubscriptionsBound = true;
-  subscribePrivateAccountChanged(() => {
-    const next: PersonalAgentPresenceSnapshot = isPrivateAccountSignOutDispatch()
-      ? { ...DEFAULT_SNAPSHOT, authRequired: true }
-      : DEFAULT_SNAPSHOT;
-    if (snapshotsEqual(currentSnapshot, next)) return;
-    currentSnapshot = next;
-    emit();
+  subscribePrivateAccountChanged(reconcilePresenceForAccountEvent);
+  subscribePrivateSwrIdentity(() => {
+    const nextIdentity = getPrivateSwrIdentity();
+    if (nextIdentity === lastObservedIdentity) return;
+    lastObservedIdentity = nextIdentity;
+    if (nextIdentity === null) {
+      applySnapshotIfChanged({
+        ...DEFAULT_SNAPSHOT,
+        authRequired: isPrivateAccountSignOutDispatch(),
+      });
+      return;
+    }
+    applySnapshotIfChanged(DEFAULT_SNAPSHOT);
   });
-  subscribePrivateCacheInvalidation(() => {
-    if (snapshotsEqual(currentSnapshot, DEFAULT_SNAPSHOT)) return;
-    currentSnapshot = DEFAULT_SNAPSHOT;
-    emit();
-  });
+}
+
+if (typeof window !== 'undefined') {
+  ensureAccountSubscriptions();
 }
 
 function snapshotsEqual(
@@ -76,6 +107,11 @@ function emit(): void {
 
 function subscribe(listener: () => void): () => void {
   ensureAccountSubscriptions();
+  const currentIdentity = getPrivateSwrIdentity();
+  if (currentSnapshot.authRequired && currentIdentity !== null) {
+    lastObservedIdentity = currentIdentity;
+    currentSnapshot = DEFAULT_SNAPSHOT;
+  }
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -121,15 +157,17 @@ export function publishPersonalAgentPresence(
 }
 
 export function publishPersonalAgentAuthRequired(authRequired: boolean): void {
+  ensureAccountSubscriptions();
+  lastObservedIdentity = getPrivateSwrIdentity();
   const next: PersonalAgentPresenceSnapshot = authRequired
     ? { ...DEFAULT_SNAPSHOT, authRequired: true }
     : { ...currentSnapshot, authRequired: false };
-  if (snapshotsEqual(currentSnapshot, next)) return;
-  currentSnapshot = next;
-  emit();
+  applySnapshotIfChanged(next);
 }
 
 export function resetPersonalAgentPresenceForTests(): void {
+  ensureAccountSubscriptions();
+  lastObservedIdentity = getPrivateSwrIdentity();
   currentSnapshot = DEFAULT_SNAPSHOT;
   emit();
 }

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PersonalAgentStateSnapshot } from '../../../../shared/personal-agent';
 import { I18nProvider } from '../../i18n/I18n';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../../utils/cloudRuntime';
-import { dispatchPrivateAccountChanged } from '../swrCache';
+import { clearPrivateSwrCache, dispatchPrivateAccountChanged, setPrivateSwrIdentity } from '../swrCache';
 import {
   publishPersonalAgentAuthRequired,
   publishPersonalAgentPresence,
@@ -83,6 +83,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  clearPrivateSwrCache();
   resetPersonalAgentPresenceForTests();
   setCachedCloudDisklessMode(false);
   setCloudAuthHint('unknown');
@@ -125,12 +126,20 @@ describe('SidebarOdiNav signed-out indicator (OPEND-8930)', () => {
     // Once signed in and snapshot is published, the ready dot returns.
     await act(async () => {
       setCloudAuthHint('authenticated');
+      setPrivateSwrIdentity({ userId: 'user-alice', workspaceId: 'ws-alice' });
       const customSnap = makeSnapshot();
       customSnap.profile.name = 'Alice Odi';
       publishPersonalAgentPresence(customSnap, []);
     });
     expect(btn!.getAttribute('data-odi-status')).toBe('ready');
     expect(container.querySelector('.om-app-sidebar-odi-dot')).not.toBeNull();
+    expect(btn!.textContent).toContain('Alice Odi');
+
+    // Same-account balance/plan refresh (bare account-changed without sign-out or identity switch) preserves presence.
+    await act(async () => {
+      dispatchPrivateAccountChanged(false);
+    });
+    expect(btn!.getAttribute('data-odi-status')).toBe('ready');
     expect(btn!.textContent).toContain('Alice Odi');
 
     // Explicit sign-out while PersonalAgentPanel is unmounted clears prior user's name and hides the green dot.
@@ -149,6 +158,35 @@ describe('SidebarOdiNav signed-out indicator (OPEND-8930)', () => {
       dispatchPrivateAccountChanged(false);
     });
     expect(btn!.getAttribute('data-odi-status')).toBe('ready');
+    expect(container.querySelector('.om-app-sidebar-odi-dot')).not.toBeNull();
+  });
+
+  it('reconciles authRequired when sign-in completes while SidebarOdiNav is unmounted', async () => {
+    act(() => root.unmount());
+    setCachedCloudDisklessMode(false);
+    setCloudAuthHint('unknown');
+    publishPersonalAgentAuthRequired(true);
+
+    // User signs in before the mobile sidebar drawer mounts.
+    setCloudAuthHint('authenticated');
+    setPrivateSwrIdentity({ userId: 'user-bob', workspaceId: 'ws-bob' });
+
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <SidebarOdiNav
+            odiActive={false}
+            conversations={[]}
+            openSettings={() => {}}
+            navigateAndClose={(fn) => fn()}
+            scheduleCloseFlyout={() => {}}
+          />
+        </I18nProvider>,
+      );
+    });
+    const btn = container.querySelector<HTMLButtonElement>('.om-app-sidebar-odi');
+    expect(btn?.getAttribute('data-odi-status')).toBe('ready');
     expect(container.querySelector('.om-app-sidebar-odi-dot')).not.toBeNull();
   });
 });

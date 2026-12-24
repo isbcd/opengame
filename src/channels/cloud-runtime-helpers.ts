@@ -15,6 +15,7 @@ const PA_MODEL_ENV = ['OPEN', 'MOTION_PERSONAL_AGENT_MODEL'].join('');
 export const CHANNEL_PILOT_SESSION_PREFIX = 'channel:';
 
 export type ResolvedOwnerAmrIdentity = {
+  authUserId?: string;
   appUserId: string;
   externalWorkspaceId: string;
   amrWorkspaceMemberId: string;
@@ -49,16 +50,18 @@ export function createOwnerAmrIdentityResolver(
     if (!amrIdentity) return null;
     if (authMode && authMode !== 'oidc') return null;
 
-    // Web/Odi auth already projects the canonical AMR 4-tuple onto AuthContext.
-    // Reuse it directly only when complete (including amrWorkspaceMemberId and
+    // Web/Odi auth already projects the canonical AMR 4-tuple + authUserId onto AuthContext.
+    // Reuse it directly only when complete (including authUserId, amrWorkspaceMemberId, and
     // server-verified effectiveWriteAccess); otherwise fall back to live lookupIdentity.
     if (
-      owner.appUserId?.trim()
+      owner.authUserId?.trim()
+      && owner.appUserId?.trim()
       && owner.externalWorkspaceId?.trim()
       && owner.amrWorkspaceMemberId?.trim()
       && owner.effectiveWriteAccess !== undefined
     ) {
       return {
+        authUserId: owner.authUserId.trim(),
         appUserId: owner.appUserId.trim(),
         externalWorkspaceId: owner.externalWorkspaceId.trim(),
         amrWorkspaceMemberId: owner.amrWorkspaceMemberId.trim(),
@@ -84,6 +87,7 @@ export function createOwnerAmrIdentityResolver(
     }
 
     return {
+      authUserId: lookup.data.authUserId || membership.user.oidcSub,
       appUserId: lookup.data.appUserId,
       externalWorkspaceId: ws.workspaceId,
       amrWorkspaceMemberId: ws.workspaceMemberId,

@@ -30,6 +30,7 @@ import { DEFAULT_CLOUD_LLM_MODEL, discoverDefaultPilotModel } from './llm-client
 export { DEFAULT_CLOUD_LLM_MODEL, discoverDefaultPilotModel, resetDefaultPilotModelCacheForTests } from './llm-client-helpers.ts';
 
 export type HttpLlmOwnerIdentity = {
+  authUserId?: string;
   appUserId: string;
   externalWorkspaceId: string;
   amrWorkspaceMemberId: string;
@@ -367,7 +368,7 @@ function buildOpenAiHeaders(
           amrWorkspaceRole: ownerIdentity.amrWorkspaceRole,
           amrWorkspaceLifecycleState: ownerIdentity.amrWorkspaceLifecycleState,
           appUserId: ownerIdentity.appUserId,
-          externalUserId: owner.ownerId,
+          externalUserId: ownerIdentity.authUserId || owner.ownerId,
         },
         { 'x-request-id': requestId },
       );
