@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
-import { isTvCanvasArtifact } from '../../../shared/tv-studio-host';
+import { isTvStudioArtifact } from '../../../shared/tv-studio-host';
 import type { Translate } from '../i18n/I18n';
 
 const PRIMARY_PROJECT_ARTIFACT_KINDS = new Set<SuperAgentArtifact['kind']>([
@@ -9,20 +9,10 @@ const PRIMARY_PROJECT_ARTIFACT_KINDS = new Set<SuperAgentArtifact['kind']>([
   'motion-project',
 ]);
 
-const TV_INTERACTIVE_PATH_RE = /^\/opentv-app\/projects\/[^/?#]+\/interactive(?:\/|$)/;
-
 export function isTvDeliverableArtifact(
   artifact?: Partial<Pick<SuperAgentArtifact, 'kind' | 'url'>> | null,
 ): boolean {
-  if (!artifact || artifact.kind !== 'web' || !artifact.url) return false;
-  if (isTvCanvasArtifact(artifact)) return true;
-  if (TV_INTERACTIVE_PATH_RE.test(artifact.url)) return true;
-  try {
-    return TV_INTERACTIVE_PATH_RE.test(new URL(artifact.url).pathname);
-  } catch {
-    // fail-open: invalid URL strings cannot match TV interactive routes
-    return false;
-  }
+  return isTvStudioArtifact(artifact);
 }
 
 /**

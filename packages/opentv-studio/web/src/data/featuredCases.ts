@@ -7,7 +7,11 @@ import type {
   WorkflowTemplateLocalization,
 } from '@shared/types';
 import { resolveTemplateLocalization } from '@shared/prism-templates';
-import { sanitizeTemplateDisplayText } from '../components/home/templateHelpers';
+import {
+  sanitizeTemplateBeats,
+  sanitizeTemplateDisplayText,
+  sanitizeTemplateTags,
+} from '../components/home/templateHelpers';
 import { cyberChangan, neonRain } from '@/data/examplePreviews';
 import { featuredWallCopy } from '@/i18n/home-locales';
 import type { Locale } from '@/i18n/locale';
@@ -59,11 +63,11 @@ export function resolveFeaturedCaseCopy(item: FeaturedCanvasCase, locale: Locale
     subtitle: sanitizeTemplateDisplayText(loc?.description) || sanitizeTemplateDisplayText(zh ? item.subtitleZh : item.subtitleEn),
     badge: sanitizeTemplateDisplayText(loc?.badge) || sanitizeTemplateDisplayText(zh ? item.badgeZh : item.badgeEn),
     posterTag: sanitizeTemplateDisplayText(loc?.posterTag) || sanitizeTemplateDisplayText(zh ? item.posterTagZh : item.posterTagEn),
-    tags: loc?.tags?.length ? loc.tags : item.tags,
-    durationLabel: loc?.durationLabel?.trim() || item.durationLabel,
-    episodesLabel: loc?.episodesLabel?.trim() || item.episodesLabel,
-    creationPrompt: loc?.creationPrompt?.trim() || item.creationPrompt,
-    beats: loc?.beats?.length ? loc.beats : item.beats,
+    tags: sanitizeTemplateTags(loc?.tags) ?? sanitizeTemplateTags(item.tags),
+    durationLabel: sanitizeTemplateDisplayText(loc?.durationLabel) || sanitizeTemplateDisplayText(item.durationLabel) || undefined,
+    episodesLabel: sanitizeTemplateDisplayText(loc?.episodesLabel) || sanitizeTemplateDisplayText(item.episodesLabel) || undefined,
+    creationPrompt: sanitizeTemplateDisplayText(loc?.creationPrompt) || sanitizeTemplateDisplayText(item.creationPrompt) || undefined,
+    beats: sanitizeTemplateBeats(loc?.beats) ?? sanitizeTemplateBeats(item.beats),
   };
 }
 

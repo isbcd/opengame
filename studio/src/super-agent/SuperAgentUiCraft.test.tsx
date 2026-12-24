@@ -206,11 +206,25 @@ describe('selectPrimaryDeliverableArtifact', () => {
       title: '《金銮惊变》',
       url: 'https://open-design.example/opentv-app/projects/proj-2/interactive/canvas-2?story=story-1',
     });
+    const tvInteractiveQueryOnly = makeArtifact({
+      id: 'tv-interactive:proj-ig:story-1',
+      kind: 'web',
+      title: '《最后一通外卖》',
+      url: '/opentv-app/projects/proj-ig/interactive?cloud=1&embed=studio&story=story-1',
+    });
+    const tvInteractiveAbsoluteQueryOnly = makeArtifact({
+      id: 'tv-interactive:proj-ig2:story-2',
+      kind: 'web',
+      title: '《夜班电梯》',
+      url: 'https://open-design.example/opentv-app/projects/proj-ig2/interactive?cloud=1&embed=studio&story=story-2',
+    });
     const img = makeArtifact({ id: 'asset:img-1', kind: 'asset-image', title: 'Anchor', assetId: 'img-1' });
     const web = makeArtifact({ id: 'web:docs', kind: 'web', title: 'Docs', url: 'https://example.com' });
 
     expect(selectPrimaryDeliverableArtifact([tvCanvas, img, web])).toEqual(tvCanvas);
     expect(selectPrimaryDeliverableArtifact([tvInteractive, web])).toEqual(tvInteractive);
+    expect(selectPrimaryDeliverableArtifact([tvInteractiveQueryOnly, web])).toEqual(tvInteractiveQueryOnly);
+    expect(selectPrimaryDeliverableArtifact([tvInteractiveAbsoluteQueryOnly, web])).toEqual(tvInteractiveAbsoluteQueryOnly);
 
     const tZh = (msg: string, vals?: Record<string, string | number>) => translate('zh-CN', msg, vals);
     const tEn = (msg: string, vals?: Record<string, string | number>) => translate('en', msg, vals);
