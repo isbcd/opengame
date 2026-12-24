@@ -415,9 +415,7 @@ import { createArchivesRouter, emitMotionArchiveExportFinished } from '../routes
 import { mountCloudBridgeRoutes } from '../routes/cloud-bridge.ts';
 import { createAssetRoutes } from '../routes/assets.ts';
 import { injectServerProductLibraryMeta, mountStudioProductRoutes } from '../routes/studio-products.ts';
-import { mountWorkflowAppRoutes } from '../routes/workflow-apps.ts';
-import { assetVersions } from '../db/schema/blobs-assets.ts';
-import { workspaceBlobKey } from '../infra/storage.ts';
+import { mountWorkflowAppsApi } from '../services/workflow-app-runtime.ts';
 import { createCatalogRoutes } from '../routes/catalog.ts';
 import { createExportRoutes } from '../routes/exports.ts';
 import { createModelRoutes, type MediaJobPort, type MediaJobSubmissionContext } from '../routes/models.ts';
@@ -5098,83 +5096,12 @@ export function createApiApp(deps: CreateApiAppDeps): {
       ? deps.resolveActiveAgentTurn(auth, projectId)
       : findActiveMotionAgentTurn(db, auth.workspaceId, projectId);
 
-  app.route(
-    '/',
-    createProjectsRouter({
-      workspace,
-      files,
-      history,
-      assetNames,
-      workRounds,
-      archives,
-      catalog,
-      exports: exportsService,
-      resolveActiveAgentTurn,
-      authStore,
-      cloudTracking,
-      workUsableMilestones,
-    }),
-  );
+  app.route('/', createProjectsRouter({ workspace, files, history, assetNames, workRounds, archives, catalog, exports: exportsService, resolveActiveAgentTurn, authStore, cloudTracking, workUsableMilestones }));
   app.route('/', createSessionsRouter({ workspace, catalog, exports: exportsService, cloudTracking, workUsableMilestones }));
   app.route('/', createArchivesRouter({ archives, cloudTracking, workUsableMilestones }));
   app.route('/motion-api/assets', createAssetRoutes({ assetService: assets }));
   mountStudioProductRoutes(app, { config, authenticate: authWithWelcome, db });
-  const workflowAppsRuntime = mountWorkflowAppRoutes(app, {
-    authenticate: authWithWelcome,
-    db,
-    mediaJobs,
-    listModels: (auth) => gateway.listMediaModels(gatewayCallContextFromAuth(auth)),
-    storage,
-    logger,
-    startBackgroundLoop: Boolean(deps.startWorkflowAppRunner),
-    readAssetBytes: async ({ auth, workspaceId, assetId, versionId }) => {
-      const readCtx: AuthContext = auth ?? {
-        userId: 'system',
-        workspaceId,
-        workspaceType: 'personal',
-        role: 'editor',
-        authMode: 'oidc',
-        scopes: ['assets:read'],
-        authMethod: 'session_cookie',
-        entry: 'web',
-      };
-      try {
-        const opened = await assets.openAssetVersionFile(
-          readCtx,
-          { assetId, versionId },
-          { allowTrash: true, moveToShelf: false, maxBytes: 256 * 1024 * 1024 },
-        );
-        const chunks: Buffer[] = [];
-        for await (const chunk of opened.body) {
-          chunks.push(Buffer.from(chunk));
-        }
-        return Buffer.concat(chunks);
-      } catch (error) {
-        logger.warn('Workflow app AssetLibraryService read failed; falling back to direct workspace blob lookup', {
-          workspaceId,
-          assetId,
-          versionId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-        const [row] = await db
-          .select({ sha256: assetVersions.sha256, sizeBytes: assetVersions.sizeBytes })
-          .from(assetVersions)
-          .where(
-            and(
-              eq(assetVersions.workspaceId, workspaceId),
-              eq(assetVersions.assetId, assetId),
-              eq(assetVersions.id, versionId),
-            ),
-          )
-          .limit(1);
-        if (!row?.sha256) return null;
-        return storage.getObjectBuffer(
-          workspaceBlobKey(workspaceId, row.sha256),
-          Math.max(64 * 1024 * 1024, Number(row.sizeBytes ?? 0)),
-        );
-      }
-    },
-  });
+  const workflowAppsRuntime = mountWorkflowAppsApi(app, { authenticate: authWithWelcome, db, assets, mediaJobs, listModels: (auth) => gateway.listMediaModels(gatewayCallContextFromAuth(auth)), storage, logger, startBackgroundLoop: Boolean(deps.startWorkflowAppRunner) });
   app.route('/', createLibraryUsageRoutes({ db, guard: assets.libraryQuota, auth: authWithWelcome }));
   app.route('/motion-api', createExportRoutes({ exportService: exportsService }));
   app.route(

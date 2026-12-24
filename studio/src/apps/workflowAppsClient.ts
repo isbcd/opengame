@@ -2,17 +2,14 @@ import {
   workflowAppsApiPath,
   type CloneVariantsInput,
   type CreateWorkflowAppBatchInput,
-  type CreateWorkflowAppInput,
-  type DramaAdCostEstimate,
   type WorkflowAppBootstrapInfo,
   type WorkflowAppDefinition,
   type WorkflowAppQueueScope,
-  type WorkflowAppRunMode,
   type WorkflowAppRunRecord,
 } from '../../../shared/workflow-apps';
 import { studioApiFetch } from '../utils/studioApiFetch';
 
-export class WorkflowAppHttpError extends Error {
+class WorkflowAppHttpError extends Error {
   readonly status: number;
   readonly code?: string;
 
@@ -54,8 +51,8 @@ async function requestJson<T>(suffix = '', init: RequestInit = {}): Promise<T> {
 }
 
 export async function listWorkflowApps(): Promise<WorkflowAppDefinition[]> {
-  const data = await requestJson<{ apps: WorkflowAppDefinition[] }>('');
-  return data.apps;
+  const data = await requestJson<{ apps?: WorkflowAppDefinition[] }>('');
+  return Array.isArray(data.apps) ? data.apps : [];
 }
 
 export async function getWorkflowAppBootstrap(slug: string): Promise<WorkflowAppBootstrapInfo> {
@@ -65,36 +62,16 @@ export async function getWorkflowAppBootstrap(slug: string): Promise<WorkflowApp
   return data.bootstrap;
 }
 
-export async function estimateWorkflowAppCost(
-  slug: string,
-  input: { modelPresetId?: string; mode: WorkflowAppRunMode; count: number },
-): Promise<DramaAdCostEstimate> {
-  const data = await requestJson<{ estimate: DramaAdCostEstimate }>(`/${encodeURIComponent(slug)}/estimate`, {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-  return data.estimate;
-}
-
-export async function publishWorkflowApp(
-  input: CreateWorkflowAppInput,
-): Promise<{ app: WorkflowAppDefinition; sharePath: string }> {
-  return requestJson<{ app: WorkflowAppDefinition; sharePath: string }>('', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-}
-
 export async function listWorkflowAppRuns(
   slug: string,
   options: { limit?: number; scope?: WorkflowAppQueueScope } = {},
 ): Promise<WorkflowAppRunRecord[]> {
   const limit = options.limit ?? 50;
   const scope = options.scope ?? 'team';
-  const data = await requestJson<{ runs: WorkflowAppRunRecord[] }>(
+  const data = await requestJson<{ runs?: WorkflowAppRunRecord[] }>(
     `/${encodeURIComponent(slug)}/runs?limit=${encodeURIComponent(String(limit))}&scope=${encodeURIComponent(scope)}`,
   );
-  return data.runs;
+  return Array.isArray(data.runs) ? data.runs : [];
 }
 
 export async function submitWorkflowAppBatch(

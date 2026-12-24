@@ -11,6 +11,7 @@ import {
 } from '../../../shared/workflow-apps';
 import { I18nProvider } from '../i18n/I18n';
 import { invalidateGatewayCache } from '../motion/gatewayClient';
+import { dispatchPrivateAccountChanged } from '../motion/swrCache';
 import { WorkflowAppPage } from './WorkflowAppPage';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -237,6 +238,7 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
       requests.mockClear();
       await act(async () => { await vi.advanceTimersByTimeAsync(2200); });
       expect(requests).toHaveBeenCalledWith(expect.stringContaining(`${dramaRunsPath}?`), expect.anything());
+      expect(requests).not.toHaveBeenCalledWith(workflowAppsApiPath('/drama-ad/bootstrap'), expect.anything());
     };
     expect(queue()).toBeNull();
     expect(stage()).toBeNull();
@@ -486,5 +488,142 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
       deliveryTab!.click();
     });
     expect(stage()!.querySelector('.od-wa-cinema-viewport img')).toBeNull();
+  });
+
+  it('auto-clears the 401 login banner and reloads bootstrap + runs after silent sign-in', async () => {
+    let authenticated = false;
+    const sampleRun = makeSampleRun();
+    const bootstrapPath = workflowAppsApiPath('/drama-ad/bootstrap');
+    const requests = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url === workflowAppsApiPath() && method === 'GET') {
+        return Response.json({ apps: BUILTIN_WORKFLOW_APPS });
+      }
+      if (url === bootstrapPath && method === 'GET') {
+        if (!authenticated) {
+          return Response.json({ code: 'UNAUTHORIZED', error: 'Sign in required' }, { status: 401 });
+        }
+        return Response.json({
+          bootstrap: {
+            workspaceId: 'ws-1',
+            userId: 'user-1',
+            role: 'owner',
+            concurrencyLimit: 4,
+            activeRuns: 0,
+            todayCompleted: 2,
+            modelPresets: DRAMA_AD_MODEL_PRESETS,
+          },
+        });
+      }
+      if (url.startsWith(`${dramaRunsPath}?`) && method === 'GET') {
+        if (!authenticated) {
+          return Response.json({ code: 'UNAUTHORIZED', error: 'Sign in required' }, { status: 401 });
+        }
+        return Response.json({ runs: [sampleRun] });
+      }
+      return Response.json({}, { status: 200 });
+    });
+    vi.stubGlobal('fetch', requests);
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <WorkflowAppPage slug="drama-ad" />
+        </I18nProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+
+    expect(container.querySelector('.od-wa-notice-auth')?.textContent).toContain('Sign in to OpenDesign');
+
+    authenticated = true;
+    requests.mockClear();
+    await act(async () => {
+      dispatchPrivateAccountChanged(false);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    expect(container.querySelector('.od-wa-notice-auth')).toBeNull();
+    expect(requests).toHaveBeenCalledWith(bootstrapPath, expect.anything());
+    expect(requests).toHaveBeenCalledWith(expect.stringContaining(`${dramaRunsPath}?`), expect.anything());
+    expect(container.querySelector('.od-wa-slot-pill')?.textContent).toContain('0/4');
+    await act(async () => button('24h Queue').click());
+    expect(queue()?.textContent).toContain('Alien & Crispy Yam Chips');
+  });
+
+  it('populates pricing comparison rows from live catalog, labels close as Close, and uses layout-agnostic queue empty copy', async () => {
+    const bootstrapPath = workflowAppsApiPath('/drama-ad/bootstrap');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url === workflowAppsApiPath() && method === 'GET') {
+          return Response.json({ apps: BUILTIN_WORKFLOW_APPS });
+        }
+        if (url === bootstrapPath && method === 'GET') {
+          return Response.json({
+            bootstrap: {
+              workspaceId: 'ws-1',
+              userId: 'user-1',
+              role: 'owner',
+              concurrencyLimit: 3,
+              activeRuns: 0,
+              todayCompleted: 0,
+              modelPresets: DRAMA_AD_MODEL_PRESETS,
+            },
+          });
+        }
+        if (url.startsWith(`${dramaRunsPath}?`) && method === 'GET') {
+          return Response.json({ runs: [] });
+        }
+        if (url.includes('/models/capabilities') || url.includes('/models/status')) {
+          return Response.json({
+            providers: [{ id: 'opendesign', label: 'OpenDesign', enabled: true, configured: true, available: true, credentialSource: 'environment', verification: 'verified', reason: 'Ready', plan: 'pro', mediaEntitlement: 'included' }],
+            agents: [],
+            routes: {},
+            capabilities: [],
+          });
+        }
+        if ((url.includes('/models/catalog') || /\/models(?:\?|$)/.test(url)) && method === 'GET') {
+          return Response.json({
+            mode: 'opendesign',
+            models: [
+              { id: 'opendesign:magi-2', provider: 'opendesign', modelId: 'magi-2', label: 'Magi 2 Live', modality: 'video', source: 'live', mode: 'text-to-video', recommendedCapabilities: ['high_quality'] },
+              { id: 'opendesign:wan-2.7', provider: 'opendesign', modelId: 'wan-2.7', label: 'Wan 2.7 Live', modality: 'video', source: 'live', mode: 'text-to-video', description: 'Balanced cinematic motion' },
+            ],
+          });
+        }
+        return Response.json({}, { status: 200 });
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <WorkflowAppPage slug="drama-ad" />
+        </I18nProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    await act(async () => button('24h Queue').click());
+    const emptyText = queue()?.textContent ?? '';
+    expect(emptyText).toContain('Add or import scripts in Script Intake to queue a 24h cloud batch.');
+    expect(emptyText).not.toContain('on the left');
+
+    await act(async () => button('Compare pricing').click());
+    const dialog = document.querySelector('[aria-label="Compare pricing"]')!;
+    expect(dialog).toBeTruthy();
+    expect(dialog.textContent).toContain('Magi 2 Live');
+    expect(dialog.textContent).toContain('Wan 2.7 Live');
+    expect(dialog.textContent).toContain('Balanced cinematic motion');
+    const footerBtn = dialog.querySelector('.od-wa-modal-ft button')!;
+    expect(footerBtn.textContent?.trim()).toBe('Close');
   });
 });

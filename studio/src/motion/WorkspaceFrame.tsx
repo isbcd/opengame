@@ -1229,17 +1229,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const desktopShell = !hostChrome && !narrow;
   const isMediaToolPage = !navSettings && !navPage.designScene && !navPage.specialty && !navPage.cinemaLanding
     && (Boolean(navPage.soundTab) || Boolean(navPage.studio?.scene.modality));
-  const isExploreBrowseTemplateLibrary = navTemplatesPage
-    && !navPage.motion
-    && !navPage.superAgent
-    && !navPage.specialty
-    && !navPage.designScene
-    && !navPage.cinemaLanding
-    && !navPage.scenario
-    && !navPage.scenarioHub
-    && !navPage.workflowApps
-    && !navPage.assets
-    && !navSettings;
+  const isExploreBrowseTemplateLibrary = navTemplatesPage && !(
+    navPage.motion || navPage.superAgent || navPage.specialty || navPage.designScene
+    || navPage.cinemaLanding || navPage.scenario || navPage.scenarioHub || navPage.workflowApps
+    || navPage.assets || navSettings
+  );
   const isBrowseFullWidth = !navPage.workspaceRail && (isExploreBrowseTemplateLibrary
     || (!navTemplatesPage
       && ((navPage.explore && !navSettings)
@@ -1567,7 +1561,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     </div>
     </Dialog.Root>
     <OverlayLayer {...overlaySharedProps} placement="portal" />
-    {!editorRoute && !hostChrome && !helpInDrawer && <HelpMenu />}
+    {!editorRoute && !hostChrome && !helpInDrawer && !navPage.workflowApps && <HelpMenu />}
     {cloudWeb && <EntitlementModalHost />}
     <MonetizationGateModal />
     {magi2Activated && (

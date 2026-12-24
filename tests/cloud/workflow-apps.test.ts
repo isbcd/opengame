@@ -11,12 +11,22 @@ import { workflowAppsApiPath } from '../../shared/workflow-apps.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
 import type { MediaJobPort } from '../../src/routes/models.ts';
-import { createWorkflowAppRoutes } from '../../src/routes/workflow-apps.ts';
+import { createWorkflowAppRoutes, sanitizeZipFolderName } from '../../src/routes/workflow-apps.ts';
 import {
   WorkflowAppRunner,
+  buildActorSnapshotFromAuth,
+  buildInitialWorkflowRunState,
   createFfmpegWorkflowAppStitcher,
   hasLocalFfmpegBinary,
 } from '../../src/services/workflow-app-runner.ts';
+import {
+  buildFfmpegConcatCopyArgs,
+  buildFfmpegNormalizeConcatArgs,
+  buildFfmpegSingleClipArgs,
+  buildFfmpegSubtitleBurnArgs,
+  buildFfprobeClipArgs,
+  buildStitchSubprocessEnv,
+} from '../../src/services/workflow-app-stitcher.ts';
 import { createMemoryWorkflowAppsStore } from '../../src/services/workflow-apps-store.ts';
 
 const execFileAsync = promisify(execFile);
@@ -155,17 +165,22 @@ function mountTestApp(options: {
   authByHeader?: Record<string, AuthContext>;
   defaultAuth: AuthContext;
   pollsBeforeComplete?: number;
+  concurrencyLimit?: number;
+  readAssetBytes?: (input: { assetId: string; versionId: string }) => Promise<Buffer | null>;
 }) {
   const store = createMemoryWorkflowAppsStore();
   const media = createFakeMediaJobs(options.pollsBeforeComplete ?? 1);
   const memStorage = createMemoryStorage();
-  const readAssetBytes = async ({ assetId }: { assetId: string }) => Buffer.from(`mp4-bytes-${assetId}`);
+  const concurrencyLimit = options.concurrencyLimit ?? 3;
+  const readAssetBytes =
+    options.readAssetBytes ?? (async ({ assetId }: { assetId: string }) => Buffer.from(`mp4-bytes-${assetId}`));
 
   const runner = new WorkflowAppRunner({
     store,
     mediaJobs: media.port,
     storage: memStorage.storage,
     readAssetBytes,
+    concurrencyLimit,
     stitcher: {
       async stitchDramaAd({ workspaceId, runId, clips }) {
         const cleanStorageKey = `workspaces/${workspaceId}/workflow-apps/${runId}/clean.mp4`;
@@ -193,7 +208,7 @@ function mountTestApp(options: {
       runner,
       storage: memStorage.storage,
       readAssetBytes,
-      concurrencyLimit: 3,
+      concurrencyLimit,
       getAuth: (c) => {
         const key = c.req.header('x-test-actor');
         if (key && options.authByHeader?.[key]) return options.authByHeader[key];
@@ -476,6 +491,23 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
         },
       },
       storage: memStorage.storage,
+      readAssetBytes: async ({ assetId }) => Buffer.from(`clip-${assetId}`),
+      stitcher: {
+        async stitchDramaAd({ workspaceId, runId, clips }) {
+          const cleanStorageKey = `workspaces/${workspaceId}/workflow-apps/${runId}/clean.mp4`;
+          const finalStorageKey = `workspaces/${workspaceId}/workflow-apps/${runId}/final.mp4`;
+          const cleanBuf = Buffer.concat(clips.map((c) => c.buffer));
+          await memStorage.storage.putObject(cleanStorageKey, cleanBuf, 'video/mp4', cleanBuf.byteLength);
+          await memStorage.storage.putObject(finalStorageKey, cleanBuf, 'video/mp4', cleanBuf.byteLength);
+          return {
+            cleanStorageKey,
+            cleanBytes: cleanBuf.byteLength,
+            finalStorageKey,
+            finalBytes: cleanBuf.byteLength,
+            usedFfmpeg: true,
+          };
+        },
+      },
       onlySteps: ['stitch'],
     });
 
@@ -598,5 +630,425 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
+  });
+
+  it('requires media:generate scope on billable/generation routes while allowing read and non-billing app creation', async () => {
+    const fullAuth = makeAuth();
+    const noMediaGenAuth = makeAuth({ scopes: ['assets:read', 'assets:write'] });
+    const { app, runner } = mountTestApp({
+      defaultAuth: fullAuth,
+      authByHeader: { 'no-media': noMediaGenAuth },
+      pollsBeforeComplete: 0,
+    });
+
+    // Read-only and non-billing app definition publish still succeed without media:generate.
+    assert.equal(
+      (await app.request(workflowAppsApiPath('/drama-ad/runs'), { headers: { 'x-test-actor': 'no-media' } })).status,
+      200,
+    );
+    const createAppRes = await app.request(workflowAppsApiPath(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-actor': 'no-media' },
+      body: JSON.stringify({
+        slug: 'scope-test-app',
+        name: 'Scope Test App',
+        config: { steps: [{ id: 's1', label: 'Poster', kind: 'image', promptTemplate: 'Test' }] },
+      }),
+    });
+    assert.equal(createAppRes.status, 201);
+
+    // Create a run with full scopes so we can test confirm / reroll / retry-stitch / clone / cancel scope checks.
+    const submitFull = await app.request(workflowAppsApiPath('/drama-ad/runs'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'confirm_turnaround',
+        items: [{ title: 'Scope Run', script: 'A: Hi\nB: Yo' }],
+      }),
+    });
+    assert.equal(submitFull.status, 201);
+    const { runs } = (await submitFull.json()) as { runs: Array<{ runId: string }> };
+    const runId = runs[0].runId;
+    assert.equal(await runner.tickOnce(), true);
+    assert.equal(await runner.tickOnce(), true);
+
+    const billableRequests: Array<[string, Record<string, unknown>]> = [
+      ['/drama-ad/runs', { mode: 'auto', items: [{ title: 'Blocked', script: 'A: Hi' }] }],
+      ['/drama-ad/runs/approve-batch', {}],
+      [`/drama-ad/runs/${runId}/confirm`, {}],
+      [`/drama-ad/runs/${runId}/reroll-cast`, { adjustPrompt: 'Brighter' }],
+      [`/drama-ad/runs/${runId}/shots/1/reroll`, { adjustPrompt: 'Closer' }],
+      [`/drama-ad/runs/${runId}/retry-stitch`, {}],
+      [`/drama-ad/runs/${runId}/clone-variants`, { count: 1 }],
+      [`/drama-ad/runs/${runId}/cancel`, {}],
+    ];
+    for (const [suffix, body] of billableRequests) {
+      const res = await app.request(workflowAppsApiPath(suffix), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-test-actor': 'no-media' },
+        body: JSON.stringify(body),
+      });
+      assert.equal(res.status, 403, `Expected 403 without media:generate on POST ${suffix}`);
+      const payload = (await res.json()) as { code?: string };
+      assert.equal(payload.code, 'INSUFFICIENT_SCOPE');
+    }
+  });
+
+  it('fails stitch explicitly when clip bytes are missing or non-video instead of stitching placeholders', async () => {
+    const auth = makeAuth();
+    const { app, runner } = mountTestApp({
+      defaultAuth: auth,
+      pollsBeforeComplete: 0,
+      readAssetBytes: async () => null,
+    });
+
+    const submitRes = await app.request(workflowAppsApiPath('/drama-ad/runs'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'auto',
+        items: [{ title: 'Missing Bytes Run', script: 'A: Hello\nB: World' }],
+      }),
+    });
+    assert.equal(submitRes.status, 201);
+    const { runs } = (await submitRes.json()) as { runs: Array<{ runId: string }> };
+    const runId = runs[0].runId;
+
+    assert.equal(await runner.tickOnce(), true); // plan
+    assert.equal(await runner.tickOnce(), true); // turnaround
+    assert.equal(await runner.tickOnce(), true); // shots
+    assert.equal(await runner.tickOnce(), true); // stitch -> fails on null bytes!
+
+    const res = await app.request(workflowAppsApiPath(`/drama-ad/runs/${runId}`));
+    const { run } = (await res.json()) as { run: { status: string; errorMessage: string | null } };
+    assert.equal(run.status, 'failed');
+    assert.match(run.errorMessage ?? '', /Missing or unreadable video clip bytes/);
+
+    // Direct FFmpeg stitcher must also reject synthetic non-video bytes explicitly.
+    const realStitcher = createFfmpegWorkflowAppStitcher();
+    await assert.rejects(
+      realStitcher.stitchDramaAd({
+        workspaceId: auth.workspaceId,
+        runId: 'run_bad_bytes',
+        clips: [{ index: 1, buffer: Buffer.from('synthetic-clip-shot_01') }],
+        srt: '',
+      }),
+      /not a recognized video container/,
+    );
+  });
+
+  it('enforces multi-replica lease fencing, lease renewal, and reroll fence protection', async () => {
+    const auth = makeAuth();
+    const store = createMemoryWorkflowAppsStore();
+    const appDef = (await store.getApp('drama-ad', auth.workspaceId))!;
+    const [created] = await store.createRuns(
+      { workspaceId: auth.workspaceId, userId: auth.userId },
+      [
+        {
+          batchId: 'batch_fence',
+          appSlug: 'drama-ad',
+          title: 'Fence Run',
+          mode: 'auto',
+          input: { title: 'Fence Run', script: 'A: Test' },
+          state: buildInitialWorkflowRunState(appDef, 'auto'),
+          actorSnapshot: buildActorSnapshotFromAuth(auth),
+        },
+      ],
+    );
+
+    const claim1 = await store.claimNextRunnableRun('worker-1', 60_000);
+    assert.ok(claim1);
+    assert.equal(claim1.run.runId, created.runId);
+    assert.equal(await store.renewRunLease(auth.workspaceId, created.runId, 'worker-1', 90_000), true);
+    assert.equal(await store.renewRunLease(auth.workspaceId, created.runId, 'worker-2', 90_000), false);
+
+    // Wrong lease owner cannot overwrite progress.
+    const rejected = await store.updateRunProgress(auth.workspaceId, created.runId, {
+      currentStep: 'clobbered',
+      expectedLeaseOwner: 'worker-2',
+      releaseLease: true,
+    });
+    assert.equal(rejected, null);
+
+    // Reroll clears lease_owner so an in-flight worker-1 is fenced out and cannot clobber the reroll!
+    const rerolled = await store.rerollTurnaround(
+      { workspaceId: auth.workspaceId, userId: auth.userId },
+      'drama-ad',
+      created.runId,
+      'Change outfit',
+    );
+    assert.ok(rerolled);
+    assert.equal(rerolled.currentStep, 'turnaround');
+    assert.equal(await store.renewRunLease(auth.workspaceId, created.runId, 'worker-1', 90_000), false);
+    const staleWrite = await store.updateRunProgress(auth.workspaceId, created.runId, {
+      status: 'failed',
+      errorMessage: 'stale worker write',
+      expectedLeaseOwner: 'worker-1',
+      releaseLease: true,
+    });
+    assert.equal(staleWrite, null);
+
+    const fresh = await store.getRun({ workspaceId: auth.workspaceId, userId: auth.userId }, 'drama-ad', created.runId);
+    assert.equal(fresh?.status, 'running');
+    assert.equal(fresh?.currentStep, 'turnaround');
+    assert.equal(fresh?.errorMessage, null);
+  });
+
+  it('builds FFmpeg and FFprobe args with -protocol_whitelist file and strips secrets from subprocess env', () => {
+    const ffprobeArgs = buildFfprobeClipArgs('/tmp/clip.mp4');
+    const singleArgs = buildFfmpegSingleClipArgs('/tmp/clip.mp4', '/tmp/clean.mp4');
+    const concatCopyArgs = buildFfmpegConcatCopyArgs('/tmp/concat.txt', '/tmp/clean.mp4');
+    const normalizeArgs = buildFfmpegNormalizeConcatArgs(
+      ['/tmp/a.mp4', '/tmp/b.mp4'],
+      [
+        { width: 720, height: 1280, durationSec: 5, hasAudio: true },
+        { width: 720, height: 1280, durationSec: 5, hasAudio: false },
+      ],
+      '/tmp/clean.mp4',
+    );
+    const subArgs = buildFfmpegSubtitleBurnArgs('/tmp/clean.mp4', '/tmp/subs.srt', '/tmp/final.mp4');
+
+    for (const args of [ffprobeArgs, singleArgs, concatCopyArgs, normalizeArgs, subArgs]) {
+      const idx = args.indexOf('-protocol_whitelist');
+      assert.ok(idx >= 0, `Expected -protocol_whitelist in ${JSON.stringify(args)}`);
+      assert.equal(args[idx + 1], 'file');
+    }
+
+    const strippedEnv = buildStitchSubprocessEnv('/tmp/wf-stitch-test', {
+      PATH: '/usr/bin:/bin',
+      DATABASE_URL: 'postgres://secret',
+      AWS_SECRET_ACCESS_KEY: 'super-secret',
+      S3_SECRET_ACCESS_KEY: 's3-secret',
+      SESSION_SECRET: 'cookie-secret',
+      OPENAI_API_KEY: 'sk-secret',
+      OPENDESIGN_API_KEY: 'od-secret',
+    });
+    assert.equal(strippedEnv.DATABASE_URL, undefined);
+    assert.equal(strippedEnv.AWS_SECRET_ACCESS_KEY, undefined);
+    assert.equal(strippedEnv.S3_SECRET_ACCESS_KEY, undefined);
+    assert.equal(strippedEnv.SESSION_SECRET, undefined);
+    assert.equal(strippedEnv.OPENAI_API_KEY, undefined);
+    assert.equal(strippedEnv.OPENDESIGN_API_KEY, undefined);
+    assert.equal(strippedEnv.PATH, '/usr/bin:/bin');
+  });
+
+  it('aborts remaining shot submissions and cancels orphaned media job on concurrent cancel race', async () => {
+    const auth = makeAuth();
+    const store = createMemoryWorkflowAppsStore();
+    const baseMedia = createFakeMediaJobs(0);
+    let videoSubmissions = 0;
+    let targetRunId = '';
+
+    const racingMediaJobs: Pick<MediaJobPort, 'submitGeneration' | 'getJob' | 'cancelJob'> = {
+      async submitGeneration(actor, input) {
+        const res = await baseMedia.port.submitGeneration(actor, input);
+        if (input.modality === 'video') {
+          videoSubmissions += 1;
+          if (videoSubmissions === 2) {
+            // Simulate user cancelling the run while shot #2's submitGeneration is in flight!
+            await store.cancelRun({ workspaceId: auth.workspaceId, userId: auth.userId }, 'drama-ad', targetRunId);
+          }
+        }
+        return res;
+      },
+      getJob: baseMedia.port.getJob,
+      cancelJob: baseMedia.port.cancelJob,
+    };
+
+    const runner = new WorkflowAppRunner({
+      store,
+      mediaJobs: racingMediaJobs,
+      readAssetBytes: async () => Buffer.from('bytes'),
+    });
+
+    const appDef = (await store.getApp('drama-ad', auth.workspaceId))!;
+    const [created] = await store.createRuns(
+      { workspaceId: auth.workspaceId, userId: auth.userId },
+      [
+        {
+          batchId: 'batch_race',
+          appSlug: 'drama-ad',
+          title: 'Cancel Race',
+          mode: 'auto',
+          input: { title: 'Cancel Race', script: 'A: One\nB: Two\nA: Three' },
+          state: buildInitialWorkflowRunState(appDef, 'auto'),
+          actorSnapshot: buildActorSnapshotFromAuth(auth),
+        },
+      ],
+    );
+    targetRunId = created.runId;
+
+    assert.equal(await runner.tickOnce(), true); // plan
+    assert.equal(await runner.tickOnce(), true); // turnaround
+    assert.equal(await runner.tickOnce(), true); // shots -> cancelled during shot #2 submit!
+
+    // Must stop after shot #2 (never submit shots #3..#6) AND immediately cancel shot #2's orphaned job!
+    assert.equal(videoSubmissions, 2);
+    assert.equal(baseMedia.cancelledJobIds.length, 1);
+    const finalRun = await store.getRun({ workspaceId: auth.workspaceId, userId: auth.userId }, 'drama-ad', targetRunId);
+    assert.equal(finalRun?.status, 'cancelled');
+  });
+
+  it('enforces per-workspace concurrencyLimit and leaves excess batch runs queued until a slot frees up', async () => {
+    const auth = makeAuth();
+    const { app, store, runner } = mountTestApp({
+      defaultAuth: auth,
+      pollsBeforeComplete: 1,
+      concurrencyLimit: 2,
+    });
+
+    const submitRes = await app.request(workflowAppsApiPath('/drama-ad/runs'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'confirm_turnaround',
+        items: [
+          { title: 'Batch 1', script: 'A: One' },
+          { title: 'Batch 2', script: 'A: Two' },
+          { title: 'Batch 3', script: 'A: Three' },
+          { title: 'Batch 4', script: 'A: Four' },
+        ],
+      }),
+    });
+    assert.equal(submitRes.status, 201);
+
+    // First 2 ticks claim Batch 1 & Batch 2 (plan stage -> both become running).
+    assert.equal(await runner.tickOnce(), true);
+    assert.equal(await runner.tickOnce(), true);
+
+    const afterTwo = await store.listRuns({ workspaceId: auth.workspaceId, userId: auth.userId }, 'drama-ad');
+    assert.equal(afterTwo.filter((r) => r.status === 'running').length, 2);
+    assert.equal(afterTwo.filter((r) => r.status === 'queued').length, 2);
+
+    // Bootstrap reports exact active running count (2) vs concurrencyLimit (2), NOT queued runs!
+    const bootJson = (await (await app.request(workflowAppsApiPath('/drama-ad/bootstrap'))).json()) as {
+      bootstrap: { activeRuns: number; concurrencyLimit: number };
+    };
+    assert.equal(bootJson.bootstrap.activeRuns, 2);
+    assert.equal(bootJson.bootstrap.concurrencyLimit, 2);
+
+    // Next 2 ticks advance Batch 1 & Batch 2 to turnaround submit (pollDelay=2500ms); Batch 3 & 4 MUST remain queued!
+    assert.equal(await runner.tickOnce(), true);
+    assert.equal(await runner.tickOnce(), true);
+    assert.equal(await runner.tickOnce(), false);
+
+    const stillCapped = await store.listRuns({ workspaceId: auth.workspaceId, userId: auth.userId }, 'drama-ad');
+    assert.equal(stillCapped.filter((r) => r.status === 'running').length, 2);
+    assert.equal(stillCapped.filter((r) => r.status === 'queued').length, 2);
+
+    // Cancel one active run -> frees a slot -> next tick claims Batch 3!
+    const runningRun = stillCapped.find((r) => r.status === 'running')!;
+    await store.cancelRun({ workspaceId: auth.workspaceId, userId: auth.userId }, 'drama-ad', runningRun.runId);
+    assert.equal(await runner.tickOnce(), true);
+
+    const afterFreeSlot = await store.listRuns({ workspaceId: auth.workspaceId, userId: auth.userId }, 'drama-ad');
+    assert.equal(afterFreeSlot.filter((r) => r.status === 'running').length, 2);
+    assert.equal(afterFreeSlot.filter((r) => r.status === 'queued').length, 1);
+  });
+
+  it('prevents ZIP directory traversal when run title contains dot-segments or path separators', async () => {
+    assert.equal(sanitizeZipFolderName('..'), 'pkg');
+    assert.equal(sanitizeZipFolderName('.'), 'pkg');
+    assert.equal(sanitizeZipFolderName('../evil'), 'evil');
+    assert.equal(sanitizeZipFolderName('..\\..\\etc\\passwd'), 'etc_passwd');
+
+    const auth = makeAuth();
+    const { app, runner } = mountTestApp({ defaultAuth: auth, pollsBeforeComplete: 0 });
+
+    for (const maliciousTitle of ['..', '../evil']) {
+      const submitRes = await app.request(workflowAppsApiPath('/drama-ad/runs'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'auto',
+          items: [{ title: maliciousTitle, script: 'A: Hi\nB: Safe zip' }],
+        }),
+      });
+      assert.equal(submitRes.status, 201);
+      const { runs } = (await submitRes.json()) as { runs: Array<{ runId: string }> };
+      const runId = runs[0].runId;
+      while (await runner.tickOnce()) {
+        // advance to completion
+      }
+
+      const zipRes = await app.request(workflowAppsApiPath(`/drama-ad/runs/${runId}/export.zip?include=subs,plan`));
+      assert.equal(zipRes.status, 200);
+      const zipBuf = Buffer.from(await zipRes.arrayBuffer());
+      // Parse actual local file header entry names from the STORE ZIP.
+      const entryNames: string[] = [];
+      let offset = 0;
+      while (offset + 30 <= zipBuf.length && zipBuf.readUInt32LE(offset) === 0x04034b50) {
+        const compSize = zipBuf.readUInt32LE(offset + 18);
+        const nameLen = zipBuf.readUInt16LE(offset + 26);
+        const extraLen = zipBuf.readUInt16LE(offset + 28);
+        const nameStart = offset + 30;
+        entryNames.push(zipBuf.subarray(nameStart, nameStart + nameLen).toString('utf8'));
+        offset = nameStart + nameLen + extraLen + compSize;
+      }
+      assert.ok(entryNames.length >= 2, `Expected ZIP entries for title "${maliciousTitle}"`);
+      const expectedPrefix = maliciousTitle === '..' ? 'pkg/' : 'evil/';
+      for (const entryName of entryNames) {
+        assert.equal(entryName.includes('..'), false, `ZIP entry "${entryName}" must not contain ".."`);
+        assert.equal(entryName.startsWith('/'), false, `ZIP entry "${entryName}" must not be absolute`);
+        assert.equal(entryName.startsWith(expectedPrefix), true, `Expected "${entryName}" to start with "${expectedPrefix}"`);
+      }
+    }
+  });
+
+  it('rejects unsupported llm and stitch steps at validation time and fails them explicitly at runtime', async () => {
+    const auth = makeAuth();
+    const { app, store, runner } = mountTestApp({ defaultAuth: auth, pollsBeforeComplete: 0 });
+
+    for (const badKind of ['llm', 'stitch'] as const) {
+      const res = await app.request(workflowAppsApiPath(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slug: `bad-${badKind}-app`,
+          name: `Bad ${badKind} App`,
+          orchestratorKind: 'atomic_chain',
+          config: {
+            steps: [{ id: 'step1', label: 'Unsupported', kind: badKind, promptTemplate: 'Test' }],
+          },
+        }),
+      });
+      assert.equal(res.status, 400, `Expected HTTP 400 for unsupported step kind "${badKind}"`);
+    }
+
+    // Even if a persisted app definition somehow contains an unsupported llm/stitch step, runtime MUST fail explicitly!
+    const createdApp = await store.createApp(
+      { workspaceId: auth.workspaceId, userId: auth.userId },
+      {
+        slug: 'legacy-llm-step-app',
+        name: 'Legacy LLM Step App',
+        orchestratorKind: 'atomic_chain',
+        config: {
+          steps: [{ id: 'legacy_llm', label: 'Legacy LLM', kind: 'llm', promptTemplate: 'Hello' }],
+        },
+      },
+    );
+    const [run] = await store.createRuns(
+      { workspaceId: auth.workspaceId, userId: auth.userId },
+      [
+        {
+          batchId: 'batch_bad_step',
+          appSlug: createdApp.slug,
+          title: 'Legacy Step Run',
+          mode: 'auto',
+          input: { title: 'Legacy Step Run' },
+          state: buildInitialWorkflowRunState(createdApp, 'auto'),
+          actorSnapshot: buildActorSnapshotFromAuth(auth),
+        },
+      ],
+    );
+
+    assert.equal(await runner.tickOnce(), true);
+    const after = await store.getRun(
+      { workspaceId: auth.workspaceId, userId: auth.userId },
+      createdApp.slug,
+      run.runId,
+    );
+    assert.equal(after?.status, 'failed');
+    assert.match(after?.errorMessage ?? '', /Unsupported atomic_chain step kind "llm"/);
   });
 });

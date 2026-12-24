@@ -22,34 +22,24 @@ export function workflowAssetContentPath(assetId: string, versionId: string, dow
   return download ? `${base}?download=1` : base;
 }
 
-export const WORKFLOW_APP_LIMITS = {
-  maxBatchItems: 60,
-  maxTitleChars: 200,
-  maxScriptChars: 30_000,
-  maxNoteChars: 4_000,
-  maxSlugChars: 80,
-  maxRunsListed: 100,
-  maxCustomSteps: 12,
-  maxCustomFields: 20,
-  maxCloneVariants: 10,
-} as const;
+const MAX_BATCH_ITEMS = 60;
 
-export const WORKFLOW_APP_UI_MODES = ['drama_ad_workbench', 'schema_form', 'design_share'] as const;
+const WORKFLOW_APP_UI_MODES = ['drama_ad_workbench', 'schema_form', 'design_share'] as const;
 export type WorkflowAppUiMode = (typeof WORKFLOW_APP_UI_MODES)[number];
 
-export const WORKFLOW_APP_ORCHESTRATOR_KINDS = ['drama_ad', 'atomic_chain'] as const;
+const WORKFLOW_APP_ORCHESTRATOR_KINDS = ['drama_ad', 'atomic_chain'] as const;
 export type WorkflowAppOrchestratorKind = (typeof WORKFLOW_APP_ORCHESTRATOR_KINDS)[number];
 
-export const WORKFLOW_APP_VISIBILITIES = ['unlisted_link', 'public', 'workspace'] as const;
+const WORKFLOW_APP_VISIBILITIES = ['unlisted_link', 'public', 'workspace'] as const;
 export type WorkflowAppVisibility = (typeof WORKFLOW_APP_VISIBILITIES)[number];
 
-export const WORKFLOW_APP_RUN_MODES = ['auto', 'confirm_turnaround'] as const;
+const WORKFLOW_APP_RUN_MODES = ['auto', 'confirm_turnaround'] as const;
 export type WorkflowAppRunMode = (typeof WORKFLOW_APP_RUN_MODES)[number];
 
-export const WORKFLOW_APP_QUEUE_SCOPES = ['team', 'mine'] as const;
+const WORKFLOW_APP_QUEUE_SCOPES = ['team', 'mine'] as const;
 export type WorkflowAppQueueScope = (typeof WORKFLOW_APP_QUEUE_SCOPES)[number];
 
-export const WORKFLOW_APP_RUN_STATUSES = [
+const WORKFLOW_APP_RUN_STATUSES = [
   'queued',
   'running',
   'awaiting_confirmation',
@@ -59,7 +49,7 @@ export const WORKFLOW_APP_RUN_STATUSES = [
 ] as const;
 export type WorkflowAppRunStatus = (typeof WORKFLOW_APP_RUN_STATUSES)[number];
 
-export const WORKFLOW_APP_STEP_STATUSES = [
+const WORKFLOW_APP_STEP_STATUSES = [
   'pending',
   'running',
   'awaiting_confirmation',
@@ -145,7 +135,7 @@ export function estimateDramaAdCost(input: {
   readonly count: number;
 }): DramaAdCostEstimate {
   const preset = findDramaAdModelPreset(input.modelPresetId);
-  const count = Math.max(0, Math.min(WORKFLOW_APP_LIMITS.maxBatchItems, Math.floor(input.count)));
+  const count = Math.max(0, Math.min(MAX_BATCH_ITEMS, Math.floor(input.count)));
   const stageNowUsd =
     input.mode === 'confirm_turnaround'
       ? Number((count * preset.castUsd).toFixed(2))
@@ -436,21 +426,7 @@ export interface CloneVariantsInput {
   readonly mode?: WorkflowAppRunMode;
 }
 
-const SLUG_REGEX = /^[a-z0-9][a-z0-9-]{1,79}$/;
-
-export function normalizeWorkflowAppSlug(raw: string): string | null {
-  const cleaned = raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, WORKFLOW_APP_LIMITS.maxSlugChars);
-  if (!cleaned || !SLUG_REGEX.test(cleaned)) return null;
-  return cleaned;
-}
-
-export const DEFAULT_DRAMA_AD_SAMPLE_SCRIPT = `Girl: Hey, what are you doing? I just bought those!
+const DEFAULT_DRAMA_AD_SAMPLE_SCRIPT = `Girl: Hey, what are you doing? I just bought those!
 
 Alien: Upgrading your Earth rations. Crispy Yam Chips, 4 bags for $9.90.
 
@@ -466,40 +442,7 @@ Girl: Hey! That was my last bag!
 
 Narrator: Baked crispy yam chips, light crunch in every bite, 4 bags for $9.90 today.`;
 
-export const DRAMA_AD_SAMPLE_SCRIPTS: readonly { readonly id: string; readonly title: string; readonly script: string }[] = [
-  {
-    id: 'sample_alien_yam',
-    title: 'Alien & Crispy Yam Chips',
-    script: DEFAULT_DRAMA_AD_SAMPLE_SCRIPT,
-  },
-  {
-    id: 'sample_night_stall',
-    title: 'Midnight Stall Non-Stick Wok',
-    script: `Office Worker: Boss, why does your egg slide off with zero oil?
-Stall Auntie: Because this cast-iron honeycomb wok never sticks even on dry heat!
-Office Worker: Wait, no chemical coating?
-Stall Auntie: Pure nitrided iron, metal spatula safe, factory direct $29.90 tonight.
-Office Worker: Pack two for me before my roommate steals one!`,
-  },
-  {
-    id: 'sample_office_coffee',
-    title: 'Pantry Cold-Brew Freeze-Dried Coffee',
-    script: `Colleague: Three seconds in ice water and it already smells like a cafe?
-Designer: Zero bitterness freeze-dried Arabica, $0.60 per cup.
-Colleague: Let me try one sip... wait, it actually has cocoa crema!
-Designer: Box of 24 cups is $14.90 today, grab yours from the link below.`,
-  },
-  {
-    id: 'sample_moon_skillet',
-    title: 'Moon Base Frying Pan Challenge',
-    script: `Astronaut: Even in low gravity I refuse to eat soggy scrambled eggs.
-Commander: Try this titanium lightweight skillet, heats evenly in 15 seconds.
-Astronaut: Look at that golden sear, wipes clean with one paper towel!
-Narrator: Lightweight titanium skillet, dishwasher safe, $34.90 limited batch.`,
-  },
-];
-
-export const DEFAULT_DRAMA_AD_CONFIG: WorkflowAppDramaAdConfig = {
+const DEFAULT_DRAMA_AD_CONFIG: WorkflowAppDramaAdConfig = {
   llmModel: 'deepseek-v3',
   imageModel: 'seedream-5.0-flash',
   videoModel: 'doubao-seedance-2-6-261215',
@@ -672,17 +615,6 @@ export const BUILTIN_WORKFLOW_APPS: readonly WorkflowAppDefinition[] = [
   },
 ];
 
-export function findBuiltInWorkflowApp(slug: string): WorkflowAppDefinition | undefined {
-  return BUILTIN_WORKFLOW_APPS.find((app) => app.slug === slug);
-}
-
 export function isWorkflowAppRunTerminal(status: WorkflowAppRunStatus): boolean {
   return status === 'succeeded' || status === 'failed' || status === 'cancelled';
-}
-
-export function renderPromptTemplate(template: string, values: Record<string, string | undefined>): string {
-  return template.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_match, key: string) => {
-    const val = values[key];
-    return typeof val === 'string' ? val.trim() : '';
-  });
 }

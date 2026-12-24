@@ -239,6 +239,12 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(document.querySelector('.om-app-sidebar-drawer .om-app-sidebar-foot')?.textContent).toContain('Help');
   });
 
+  it.each([1440, 390] as const)('hides the floating Help widget on workflow apps pages at %d px so footers stay unobstructed', async width => {
+    vi.stubGlobal('innerWidth', width);
+    await mountApp('/apps/drama-ad');
+    expect(document.querySelector('[data-testid="floating-help-widget"]')).toBeNull();
+  });
+
   it('keeps hosted OpenGame creation available alongside external media MCP setup', async () => {
     vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
     setCloudFeatureOverridesForTest({ gameStudio: true, localAgents: true });
