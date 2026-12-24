@@ -381,12 +381,12 @@
 
 .om-html-mcp-dialog {
   position: fixed;
-  top: 50%;
+  top: calc(50% + var(--om-desktop-safe-top, 0px) / 2);
   left: 50%;
   transform: translate(-50%, -50%);
   z-index: 60;
   width: min(620px, calc(100vw - var(--motion-space-32)));
-  max-height: min(82vh, calc(100vh - var(--motion-space-48)));
+  max-height: min(82dvh, calc(100dvh - var(--om-desktop-safe-top, 0px) - var(--motion-space-48)));
   display: flex;
   flex-direction: column;
   gap: var(--motion-space-12);
