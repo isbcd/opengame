@@ -230,9 +230,10 @@ test('loadPrismChannelSetupGuide falls back to seed guides on 404 or network err
   assert.deepEqual(zhFeishu.guide.modes.map((m) => m.id), ['console', 'cli']);
   assert.equal(zhFeishu.guide.modes[0].steps.length, 5);
   assert.equal(zhFeishu.guide.modes[1].steps.length, 4);
-  assert.match(zhFeishu.guide.summary, /https:\/\/open\.feishu\.cn\/app/);
+  assert.match(zhFeishu.guide.summary, /\{\{consoleUrl\}\}/);
   assert.match(zhFeishu.guide.summary, /企业自建应用/);
-  assert.match(zhFeishu.guide.modes[0].steps[0].description, /https:\/\/open\.feishu\.cn\/app/);
+  assert.match(zhFeishu.guide.pitfallCallout ?? '', /\{\{consoleUrl\}\}/);
+  assert.match(zhFeishu.guide.modes[0].steps[0].description, /\{\{consoleUrl\}\}/);
   assert.match(zhFeishu.guide.modes[0].steps[0].note ?? '', /客服邮箱/);
   assert.match(zhFeishu.guide.modes[0].steps[4].note ?? '', /im\.message\.receive_v1/);
   assert.match(zhFeishu.guide.modes[0].steps[4].note ?? '', /card\.action\.trigger/);
@@ -255,7 +256,8 @@ test('loadPrismChannelSetupGuide falls back to seed guides on 404 or network err
   assert.equal(enFeishu.locale, 'en-US');
   assert.ok(enFeishu.guide);
   assert.deepEqual(enFeishu.guide.modes.map((m) => m.id), ['console', 'cli']);
-  assert.match(enFeishu.guide.modes[0].steps[0].description, /https:\/\/open\.feishu\.cn\/app/);
+  assert.match(enFeishu.guide.summary, /\{\{consoleUrl\}\}/);
+  assert.match(enFeishu.guide.modes[0].steps[0].description, /\{\{consoleUrl\}\}/);
   assert.match(enFeishu.guide.modes[0].steps[0].description, /Enterprise Self-Built App/);
   assert.match(enFeishu.guide.modes[0].steps[0].note ?? '', /privacy policy/i);
   assert.match(enFeishu.guide.modes[0].steps[4].note ?? '', /empty event list/i);

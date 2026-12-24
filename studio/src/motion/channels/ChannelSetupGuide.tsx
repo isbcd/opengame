@@ -11,6 +11,7 @@ import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { gatewayRequest } from '../gatewayClient';
 import { subscribePrivateAccountChanged } from '../swrCache';
+import { resolveConsoleLink } from './channelSettingsConfig';
 
 export type ChannelSetupGuideProps = {
   platform: ChannelPlatform;
@@ -21,17 +22,37 @@ export type ChannelSetupGuideProps = {
   onCopyText: (text: string, feedback: string) => Promise<void>;
 };
 
-const FEISHU_CONSOLE_URL_RE = /(https:\/\/open\.(?:feishu\.cn|larksuite\.com)\/app\b)/g;
+const CONSOLE_URL_TOKEN = '{{consoleUrl}}';
+
+function escapeRegExpLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 function adaptGuideCopyForDomain(
   text: string,
   platform: ChannelPlatform,
   feishuDomain?: FeishuRegistrationDomain,
 ): string {
+  const consoleUrl = resolveConsoleLink(platform, feishuDomain).url;
+  let adapted = text.split(CONSOLE_URL_TOKEN).join(consoleUrl);
   if (platform === 'feishu' && feishuDomain === 'lark') {
-    return text.replace(/https:\/\/open\.feishu\.cn\/app\b/g, 'https://open.larksuite.com/app');
+    const feishuConsoleUrl = resolveConsoleLink('feishu', 'feishu').url;
+    adapted = adapted.split(feishuConsoleUrl).join(consoleUrl);
   }
-  return text;
+  return adapted;
+}
+
+function buildConsoleUrlPattern(
+  platform: ChannelPlatform,
+  feishuDomain?: FeishuRegistrationDomain,
+): RegExp {
+  const urls = new Set<string>([resolveConsoleLink(platform, feishuDomain).url]);
+  if (platform === 'feishu') {
+    urls.add(resolveConsoleLink('feishu', 'feishu').url);
+    urls.add(resolveConsoleLink('feishu', 'lark').url);
+  }
+  const alternation = Array.from(urls).map(escapeRegExpLiteral).join('|');
+  return new RegExp(`(${alternation}(?![\\w]))`, 'g');
 }
 
 function renderGuideTextWithLinks(
@@ -40,7 +61,7 @@ function renderGuideTextWithLinks(
   feishuDomain?: FeishuRegistrationDomain,
 ): ReactNode {
   const adapted = adaptGuideCopyForDomain(raw, platform, feishuDomain);
-  const parts = adapted.split(FEISHU_CONSOLE_URL_RE);
+  const parts = adapted.split(buildConsoleUrlPattern(platform, feishuDomain));
   if (parts.length === 1) return adapted;
   return parts.map((part, idx) =>
     idx % 2 === 1 ? (

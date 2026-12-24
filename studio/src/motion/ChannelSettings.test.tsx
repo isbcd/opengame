@@ -1401,4 +1401,88 @@ describe('ChannelSettings pure-cloud channel management', () => {
       vi.useRealTimers();
     }
   });
+  it('expands {{consoleUrl}} and adapts live CMS console links as clickable external links for Feishu and Lark', async () => {
+    const seedGuides = (await import('../../../shared/prism-channel-guides-seed.json')).default;
+    const seedGuide = seedGuides['zh-CN'].feishu;
+    const liveCmsConsoleUrl = `${FEISHU_OPEN_ORIGIN}/app`;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+          return jsonResponse({ channels: [] });
+        }
+        if (url.includes(apiUrl('channels/setup-guide')) && method === 'GET') {
+          return jsonResponse({
+            platform: 'feishu',
+            locale: 'zh-CN',
+            resourceId: 'ada78771-216b-4f24-b793-d447137a382c',
+            source: 'seed-fallback',
+            guide: {
+              ...seedGuide,
+              summary: `${seedGuide.summary} 实时 CMS 控制台：${liveCmsConsoleUrl}`,
+            },
+          });
+        }
+        return jsonResponse({});
+      }),
+    );
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ChannelSettings />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+    const feishuCard = container.querySelector('.om-channel-catalog-card[data-platform="feishu"]');
+    expect(feishuCard).not.toBeNull();
+    await act(async () => {
+      (feishuCard!.querySelector('button') as HTMLButtonElement).click();
+    });
+    const manualToggle = container.querySelector<HTMLButtonElement>('.om-channel-disclosure-toggle');
+    expect(manualToggle).not.toBeNull();
+    await act(async () => {
+      manualToggle!.click();
+    });
+    await flushMicrotasks();
+    const guideToggle = container.querySelector<HTMLButtonElement>('.om-channel-guide-toggle');
+    expect(guideToggle).not.toBeNull();
+    await act(async () => {
+      guideToggle!.click();
+    });
+    await flushMicrotasks();
+    const summaryLinks = () =>
+      Array.from(container.querySelectorAll<HTMLAnchorElement>('.om-channel-guide-summary a.om-channel-external-link'));
+    expect(summaryLinks().map((link) => link.getAttribute('href'))).toEqual([
+      `${FEISHU_OPEN_ORIGIN}/app`,
+      `${FEISHU_OPEN_ORIGIN}/app`,
+    ]);
+    for (const link of summaryLinks()) {
+      expect(link.getAttribute('target')).toBe('_blank');
+      expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    }
+    expect(container.querySelector('.om-channel-guide-summary')?.textContent).not.toContain('{{consoleUrl}}');
+    const editor = container.querySelector('.om-channel-editor')!;
+    const larkRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((btn) =>
+      btn.textContent?.includes('Lark'),
+    );
+    expect(larkRadio).toBeDefined();
+    await act(async () => {
+      larkRadio!.click();
+    });
+    await flushMicrotasks();
+    expect(summaryLinks().map((link) => link.getAttribute('href'))).toEqual([
+      `${LARK_OPEN_ORIGIN}/app`,
+      `${LARK_OPEN_ORIGIN}/app`,
+    ]);
+    for (const link of summaryLinks()) {
+      expect(link.getAttribute('target')).toBe('_blank');
+      expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    }
+    expect(container.querySelector('.om-channel-guide-callout a.om-channel-external-link')?.getAttribute('href')).toBe(
+      `${LARK_OPEN_ORIGIN}/app`,
+    );
+  });
 });

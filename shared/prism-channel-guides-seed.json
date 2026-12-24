@@ -2,24 +2,24 @@
   "zh-CN": {
     "feishu": {
       "title": "飞书 / Lark 手动配置步骤",
-      "summary": "无需公网服务器，也无需创建商业/商店应用。直接打开 https://open.feishu.cn/app 创建「企业自建应用」即可完成配置。",
-      "pitfallCallout": "重要顺序：① 先在 https://open.feishu.cn/app 创建「企业自建应用」（切勿选商业/商店应用，无需填写客服邮箱/隐私政策/服务条款），开启「机器人」能力、批量导入 5 项必备权限并发布 1.0.0；② 再回本页填入 App ID / Secret 点击「测试连接 → 保存并连接」先建立长连接；③ 最后回飞书「事件与回调」选择长连接并务必添加 im.message.receive_v1 与 card.action.trigger（仅切长连接但列表为空会收不到任何消息）；④ 发布 1.0.1 给指定成员（多人测试需加入可用范围）。",
+      "summary": "无需公网服务器，也无需创建商业/商店应用。直接打开 {{consoleUrl}} 创建「企业自建应用」即可完成配置。",
+      "pitfallCallout": "重要顺序：① 先在 {{consoleUrl}} 创建「企业自建应用」（切勿选商业/商店应用，无需填写客服邮箱/隐私政策/服务条款），开启「机器人」能力、批量导入 5 项必备权限并发布 1.0.0；② 再回本页填入 App ID / Secret 点击「测试连接 → 保存并连接」先建立长连接；③ 最后回飞书「事件与回调」选择长连接并务必添加 im.message.receive_v1 与 card.action.trigger（仅切长连接但列表为空会收不到任何消息）；④ 发布 1.0.1 给指定成员（多人测试需加入可用范围）。",
       "modes": [
         {
           "id": "console",
           "label": "网页后台（图文）",
           "badge": "推荐",
-          "intro": "按以下 5 步在企业自建应用控制台（https://open.feishu.cn/app）创建应用、导入权限并开启长连接。",
+          "intro": "按以下 5 步在企业自建应用控制台（{{consoleUrl}}）创建应用、导入权限并开启长连接。",
           "steps": [
             {
               "stepNumber": 1,
               "title": "在企业自建应用控制台创建应用并复制密钥",
-              "description": "直接访问 https://open.feishu.cn/app 点击「创建企业自建应用」，进入「凭证与基础信息」复制 App ID 与 App Secret 填入下方表单。切勿选择商业应用/商店应用。",
+              "description": "直接访问 {{consoleUrl}} 点击「创建企业自建应用」，进入「凭证与基础信息」复制 App ID 与 App Secret 填入下方表单。切勿选择商业应用/商店应用。",
               "note": "仅需创建「企业自建应用」，无需填写客服邮箱、隐私政策或服务条款；请勿将 App Secret 发到群聊或提交到代码仓库，保存后会自动加密存储。",
               "imageUrl": "https://r.open-design.ai/files/0bdf787f236410f4b0e6fb122f86f1e96632808797b44c9117726a35b11d1d67",
               "imageAlt": "飞书开放平台凭证与基础信息页面截图",
               "checklist": [
-                "从 https://open.feishu.cn/app 创建「企业自建应用」（非商店/商业应用）",
+                "从 {{consoleUrl}} 创建「企业自建应用」（非商店/商业应用）",
                 "已记录 App ID（cli_ 开头）与 App Secret"
               ]
             },
@@ -314,24 +314,24 @@
   "en-US": {
     "feishu": {
       "title": "Feishu / Lark Bot Setup Guide",
-      "summary": "Connect an Enterprise Self-Built App directly from https://open.feishu.cn/app via cloud WebSocket long connection—no public IP, webhook URL, or Marketplace/Store app review required.",
-      "pitfallCallout": "Critical order: (1) Create an Enterprise Self-Built App at https://open.feishu.cn/app (do NOT create a Store/Marketplace app—no support email, privacy policy, or terms of service are needed), enable Bot capability, import the 5 required scopes, and publish 1.0.0; (2) Return here and click Test connection -> Save so OpenDesign establishes the WebSocket first; (3) In Events & Callbacks, choose Long Connection and explicitly add im.message.receive_v1 and card.action.trigger (switching to Long Connection with an empty event list delivers zero messages); (4) Publish 1.0.1 and include any teammates in the availability scope.",
+      "summary": "Connect an Enterprise Self-Built App directly from {{consoleUrl}} via cloud WebSocket long connection—no public IP, webhook URL, or Marketplace/Store app review required.",
+      "pitfallCallout": "Critical order: (1) Create an Enterprise Self-Built App at {{consoleUrl}} (do NOT create a Store/Marketplace app—no support email, privacy policy, or terms of service are needed), enable Bot capability, import the 5 required scopes, and publish 1.0.0; (2) Return here and click Test connection -> Save so OpenDesign establishes the WebSocket first; (3) In Events & Callbacks, choose Long Connection and explicitly add im.message.receive_v1 and card.action.trigger (switching to Long Connection with an empty event list delivers zero messages); (4) Publish 1.0.1 and include any teammates in the availability scope.",
       "modes": [
         {
           "id": "console",
           "label": "Web Console (Visual)",
           "badge": "Recommended",
-          "intro": "Follow these 5 steps in the Self-Built App console (https://open.feishu.cn/app) to create your app, import permissions, and complete the long-connection handshake.",
+          "intro": "Follow these 5 steps in the Self-Built App console ({{consoleUrl}}) to create your app, import permissions, and complete the long-connection handshake.",
           "steps": [
             {
               "stepNumber": 1,
               "title": "Create an Enterprise Self-Built App and copy credentials",
-              "description": "Open https://open.feishu.cn/app and click Create Custom App (Enterprise Self-Built App). Open Credentials & Basic Info and copy App ID and App Secret into the form below. Do not create a Store/Marketplace app.",
+              "description": "Open {{consoleUrl}} and click Create Custom App (Enterprise Self-Built App). Open Credentials & Basic Info and copy App ID and App Secret into the form below. Do not create a Store/Marketplace app.",
               "note": "An Enterprise Self-Built App does not require a support email, privacy policy URL, or terms of service. Never paste App Secret into group chats or commit it to Git; saved secrets are encrypted at rest.",
               "imageUrl": "https://r.open-design.ai/files/0bdf787f236410f4b0e6fb122f86f1e96632808797b44c9117726a35b11d1d67",
               "imageAlt": "Feishu developer console credentials and basic info screenshot",
               "checklist": [
-                "Created an Enterprise Self-Built App at https://open.feishu.cn/app (not a Store/Marketplace app)",
+                "Created an Enterprise Self-Built App at {{consoleUrl}} (not a Store/Marketplace app)",
                 "Copied App ID (starts with cli_) and App Secret"
               ]
             },
