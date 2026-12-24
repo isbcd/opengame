@@ -403,7 +403,7 @@ describe('TV adaptation routing', () => {
   const analysis = (order: string): SuperAgentMessage => ({
     id: 'a', role: 'tool', text: '', createdAt: 0,
     toolEvent: {
-      callId: 'a', tool: 'mcp__opendesign__opendesign_studio_action', label: '', status: 'completed',
+      callId: 'a', tool: 'mcp__opendesign__opendesign_studio_action', label: '', status: 'completed', startedAt: 0,
       outputPreview: JSON.stringify({
         studio: 'tv', action: 'adapt_drama', analysisId: 'analysis', runId: 'run', phase: 'analysis',
         status: 'succeeded', directionOrder: order, analysis: { logline: 'story'.repeat(750) },
@@ -483,6 +483,15 @@ describe('TV adaptation routing', () => {
     for (const patch of [{ kind: 'other' }, { jobId: 'bad id' }, { runId: '' }, { background: false }]) {
       previous.toolEvent!.outputPreview = JSON.stringify({ ...pending, ...patch });
       assert.doesNotMatch(adaptationTurnGuidance('tv', [previous, turn], turn)!, /"subAction":"status"|bad id/);
+    }
+  });
+
+  it('ignores old tool messages without a tool name or a text preview', () => {
+    const turn = user('第二个');
+    for (const invalid of [{ tool: undefined }, { outputPreview: {} }]) {
+      const previous = analysis('a,b');
+      Object.assign(previous.toolEvent!, invalid);
+      assert.equal(adaptationTurnGuidance('super-agent', [previous, turn], turn), undefined);
     }
   });
 

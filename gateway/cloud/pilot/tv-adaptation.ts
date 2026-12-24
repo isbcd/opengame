@@ -27,9 +27,10 @@ function lastResult(messages: readonly SuperAgentMessage[], current: SuperAgentM
     const message = messages[i];
     if (message.role === 'user') break;
     const event = message.toolEvent;
-    if (!event || !['opendesign_studio_action', 'adapt_drama'].includes(normalizeOpenMotionToolName(event.tool))) continue;
-    if (event.status !== 'completed') return;
-    const result = parseTvAdaptationPreview(event.outputPreview?.trim() ?? '');
+    if (typeof event?.tool !== 'string' ||
+        !['opendesign_studio_action', 'adapt_drama'].includes(normalizeOpenMotionToolName(event.tool))) continue;
+    if (event.status !== 'completed' || typeof event.outputPreview !== 'string') return;
+    const result = parseTvAdaptationPreview(event.outputPreview.trim());
     if (result?.studio === 'tv' && result.action === 'adapt_drama') return result;
     return;
   }

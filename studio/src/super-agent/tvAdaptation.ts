@@ -84,11 +84,10 @@ export function requestsTvEpisodeEstimate(
   if (user?.role !== 'user') return false;
   const selection = parseTvAdaptationSelection(user.hiddenInstructions);
   if (selection?.subAction === 'build_workflow') {
-    return workItems.some(({ toolEvent: event }) => {
-      if (event?.status !== 'completed' ||
-          !['opendesign_studio_action', 'adapt_drama'].includes(normalizeOpenMotionToolName(event.tool))) return false;
-      const result = preview(event.outputPreview?.trim() ?? '');
-      return result?.studio === 'tv' && result.action === 'adapt_drama' && result.subAction === 'build_workflow' &&
+    return workItems.some(message => {
+      if (message.toolEvent?.status !== 'completed') return false;
+      const result = adaptationResult(message);
+      return result?.subAction === 'build_workflow' &&
         result.status === 'succeeded' && result.analysisId === selection.analysisId && result.runId === selection.runId &&
         result.projectId === canvas.projectId && result.canvasId === canvas.canvasId;
     });
@@ -101,9 +100,11 @@ export function requestsTvEpisodeEstimate(
 }
 
 function adaptationResult({ toolEvent: event }: SuperAgentMessage) {
-  if (!event || !['completed', 'failed'].includes(event.status) ||
+  // Historical events in other studios can lack a tool name or a text preview.
+  if (typeof event?.tool !== 'string' || typeof event.outputPreview !== 'string' ||
+      !['completed', 'failed'].includes(event.status) ||
       !['opendesign_studio_action', 'adapt_drama'].includes(normalizeOpenMotionToolName(event.tool))) return;
-  const data = preview(event.outputPreview?.trim() ?? '');
+  const data = preview(event.outputPreview.trim());
   if (data?.studio === 'tv' && data.action === 'adapt_drama') return data;
 }
 
