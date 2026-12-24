@@ -445,7 +445,7 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       const gameId = annotation.artifactKind === 'game-project' ? annotation.projectId : undefined;
       const designProjectId = annotation.artifactKind === 'design-project' ? annotation.projectId?.trim() || undefined : undefined;
       // Motion annotations were accepted before they carried the project; one without a valid project ID still goes.
-      const motion = annotation.artifactKind === 'motion-project' && isUuid(annotation.projectId) ? annotation.projectId : undefined;
+      const motion = motionAttachmentProjectId(attachment);
       if (gameId && !(await sources.hasGame(gameId))) {
         throw new CloudTurnError(404, 'annotation_game_not_found', PILOT_ATTACHMENT_MESSAGES.gameNotFound);
       }
@@ -710,6 +710,14 @@ export async function preparePilotAttachments(
   };
 }
 
+// Legacy annotations can describe a selection without identifying a project.
+function motionAttachmentProjectId(item: SuperAgentResourceAttachment) {
+  const id = item.kind === 'motion-project' ? item.id
+    : item.kind === 'browser-annotation' && item.annotation?.artifactKind === 'motion-project' ? item.annotation.projectId
+    : undefined;
+  return isUuid(id) ? id : undefined;
+}
+
 /** An explicit attachment or annotation takes precedence over the open project in every studio. */
 export function attachedProjectTarget(attachments: readonly SuperAgentResourceAttachment[] | undefined) {
   if (!attachments) return undefined;
@@ -717,7 +725,8 @@ export function attachedProjectTarget(attachments: readonly SuperAgentResourceAt
     const item = attachments[index];
     if (item.kind === 'game-project' && item.id) return { studio: 'game', projectId: item.id } as const;
     if (item.kind === 'design-project' && item.id) return { studio: 'design', projectId: item.id } as const;
-    if (item.kind === 'motion-project' && item.id) return { studio: 'motion', projectId: item.id } as const;
+    const motion = motionAttachmentProjectId(item);
+    if (motion) return { studio: 'motion', projectId: motion } as const;
     if (item.kind === 'tv-project' && typeof item.id === 'string' && /^[\w-]{1,128}$/.test(item.id.trim())) {
       return { studio: 'tv', projectId: item.id.trim() } as const;
     }
@@ -725,7 +734,6 @@ export function attachedProjectTarget(attachments: readonly SuperAgentResourceAt
       const { artifactKind, projectId } = item.annotation;
       if (artifactKind === 'game-project') return { studio: 'game', projectId } as const;
       if (artifactKind === 'design-project') return { studio: 'design', projectId } as const;
-      if (artifactKind === 'motion-project') return { studio: 'motion', projectId } as const;
     }
   }
 }
@@ -735,11 +743,8 @@ export function attachedProjectTarget(attachments: readonly SuperAgentResourceAt
  * annotations, in order and without repeats. IDs that are not Motion project IDs are left out.
  */
 export function attachedMotionProjectIds(attachments: readonly SuperAgentResourceAttachment[] | undefined): string[] {
-  const ids = (attachments ?? []).flatMap(attachment =>
-    attachment.kind === 'motion-project' ? [attachment.id]
-      : attachment.kind === 'browser-annotation' && attachment.annotation?.artifactKind === 'motion-project' ? [attachment.annotation.projectId]
-        : []);
-  return [...new Set(ids.filter(isUuid))];
+  const ids = (attachments ?? []).map(motionAttachmentProjectId);
+  return [...new Set(ids.filter(id => id !== undefined))];
 }
 
 /**

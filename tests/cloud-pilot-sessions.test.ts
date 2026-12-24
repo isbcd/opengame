@@ -789,7 +789,12 @@ describe('Pilot session management', () => {
       for (const kind of ['motion-project', 'motion-export'] as const) {
         chat.activeArtifactId = kind;
         chat.artifacts.push({ id: kind, kind, projectId, title: 'Promo', createdAt: 1, updatedAt: 1 });
-        const session = await sessions.ensureSession(userTurn(chat, kind, 'Edit this'));
+        const turn = userTurn(chat, kind, 'Edit this');
+        if (kind === 'motion-export') chat.messages.at(-1)!.attachments = [{
+          id: 'note', kind: 'browser-annotation', title: 'Old annotation',
+          annotation: { mode: 'motion-selection', pageUrl: '/editor', artifactKind: 'motion-project', projectId: 'project' },
+        }];
+        const session = await sessions.ensureSession(turn);
         assert.equal(session.sessionId, first.sessionId);
         assert.deepEqual(session.projects.filter(p => p.studio === 'motion').map(p => [p.projectId, p.access]), [[projectId, 'rw']]);
       }
