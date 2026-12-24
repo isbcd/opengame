@@ -548,6 +548,11 @@ it.each(['prefill switch', 'queue switch', 'auto once', 'auto conflict', 'manual
     const workspace = crypto.randomUUID();
     const prompt = 'Homepage text';
     const previous = location.href;
+    // IndexedDB settles outside React. Flush its tasks before inspecting composer state.
+    const waitForHandoff = (check: () => void) => vi.waitFor(async () => {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); });
+      check();
+    }, { interval: 1 });
     const editor = () => harness.container.querySelector('.om-sa-composer-editor')?.textContent;
     const bind = (userId: string) => {
       bindChatAccount({ state: 'signed-in', userId, activeWorkspace: { id: workspace } } as Parameters<typeof bindChatAccount>[0]);
@@ -559,7 +564,7 @@ it.each(['prefill switch', 'queue switch', 'auto once', 'auto conflict', 'manual
     history.replaceState(null, '', '/agent?home_handoff=' + id);
     onTestFinished(() => {
       bindChatAccount(null);
-      setPrivateSwrIdentity(null);
+      act(() => { setPrivateSwrIdentity(null); });
       storage.clear();
       history.replaceState(null, '', previous);
     });
@@ -599,24 +604,24 @@ it.each(['prefill switch', 'queue switch', 'auto once', 'auto conflict', 'manual
     };
     await harness.render();
     if (!autoSend) {
-      await vi.waitFor(() => expect(editor()).toBe(prompt));
+      await waitForHandoff(() => expect(editor()).toBe(prompt));
       if (scenario === 'prefill switch') {
         await act(async () => bind('second'));
-        await vi.waitFor(() => expect(editor()).toBe(''));
+        await waitForHandoff(() => expect(editor()).toBe(''));
       } else {
         bindChatAccount({ state: 'signed-in', userId: 'second', activeWorkspace: { id: workspace } } as Parameters<typeof bindChatAccount>[0]);
       }
       await act(async () => harness.container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
     }
     if (['prefill switch', 'queue switch', 'retry draft'].includes(scenario)) {
-      await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+      await waitForHandoff(() => expect(outcomes).toHaveLength(1));
       expect(outcomes[0]).toMatchObject({ reason_code: scenario === 'retry draft' ? 'kept_existing' :
         scenario === 'queue switch' ? 'owner_mismatch' : 'ok', auto_send: 'skipped' });
       expect(editor()).toBe(scenario === 'retry draft' ? 'Workspace retry' : '');
       expect(writes).toHaveLength(0);
       return;
     }
-    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    await waitForHandoff(() => expect(writes).toHaveLength(1));
     expect(writes[0].get('x-studio-draft-user-id')).toBe('first');
     expect(writes[0].get('x-studio-draft-workspace-id')).toBe(workspace);
     expect(harness.createBodies[0]).toMatchObject({ requestId: id, turn: { text: prompt } });
@@ -625,7 +630,7 @@ it.each(['prefill switch', 'queue switch', 'auto once', 'auto conflict', 'manual
     await act(async () => harness.createDeferred!.resolve(conflict
       ? Response.json({ code: 'DRAFT_OWNER_MISMATCH', current: { user: 'second', workspace, label: 'Second' } }, { status: 409 })
       : Response.json({ conversation: harness.createdChat(harness.createBodies[0] as Record<string, unknown>), turnStarted: true })));
-    await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+    await waitForHandoff(() => expect(outcomes).toHaveLength(1));
     expect(outcomes[0]).toMatchObject({ reason_code: 'ok', auto_send: !autoSend ? 'skipped' : conflict ? 'failed' : 'sent' });
     await harness.render();
     expect(writes).toHaveLength(1);
@@ -636,7 +641,7 @@ it.each(['prefill switch', 'queue switch', 'auto once', 'auto conflict', 'manual
     if (scenario === 'auto once') {
       history.replaceState(null, '', '/agent?home_handoff=' + id);
       await harness.render({ reload: true });
-      await vi.waitFor(() => expect(location.search).toBe(''));
+      await waitForHandoff(() => expect(location.search).toBe(''));
       expect(editor()).toBe('');
       expect(writes).toHaveLength(1);
       expect(outcomes).toHaveLength(1);
