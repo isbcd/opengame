@@ -83,7 +83,6 @@
 [data-motion-studio] .om-asset-filmstrip .om-asset-tile:has(.om-asset-open[aria-current="true"]) { outline: 1px solid var(--od-border-selected); outline-offset: -1px; }
 [data-motion-studio] .om-asset-filmstrip .om-asset-tile-caption strong { font-size: var(--od-text-sm); font-weight: var(--od-weight-medium); }
 [data-motion-studio] .om-asset-starter-action { font-size: var(--od-text-sm); color: var(--od-muted); }
-[data-motion-studio] .om-asset-welcome h2 { font-size: var(--od-text-heading); }
 [data-motion-studio] .om-asset-viewer-stage > .om-asset-preview { background: transparent; }
 .om-asset-pagination { display: flex; justify-content: center; align-items: center; gap: var(--od-space-16); margin-block: var(--od-space-24); }
 

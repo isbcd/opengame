@@ -144,6 +144,7 @@
     "References stay linked to their versions": "引用始终关联所选版本",
     "Start with a few words. Make it your own.": "从几句话开始，创造你的想象。",
     "Submitting your idea…": "正在提交创意…",
+    "Upload media or generate images, video, and audio": "上传素材，或生成图片、视频和音频",
     "Autosaved to library · Billed to your account": "自动存入资产库，按已配置的账号计费",
     "AN IDEA. A CONVERSATION. A CREATION.": "灵感 · 对话 · 创作",
     "A creative partner,\nfrom the first spark.": "从一个念头，\n到无限可能。",
@@ -866,6 +867,7 @@
     "References stay linked to their versions": "参照は選択したバージョンに紐づいたまま保持されます",
     "Start with a few words. Make it your own.": "まずは数語から。あなただけの作品に。",
     "Submitting your idea…": "アイデアを送信中…",
+    "Upload media or generate images, video, and audio": "素材をアップロード、または画像・動画・音声を生成",
     "Autosaved to library · Billed to your account": "ライブラリに自動保存・設定済みアカウントに課金",
     "AN IDEA. A CONVERSATION. A CREATION.": "ひらめき・対話・創造",
     "A creative partner,\nfrom the first spark.": "最初のひらめきから、\nともに創るパートナー。",
@@ -1060,6 +1062,7 @@
     "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "現在の OpenDesign プランにはこのモデルは含まれていません（マルチモーダルには Plus 以上が必要です）。別のモデルを選ぶか、{url} でアップグレードしてください。"
   },
   "ko": {
+    "Upload media or generate images, video, and audio": "미디어를 업로드하거나 이미지, 동영상, 오디오를 생성하세요",
     "Autosaved to library · Billed to your account": "라이브러리에 자동 저장 · 설정한 계정으로 청구",
     "Your creative tasks will appear here.": "생성한 작업이 여기에 표시됩니다.",
     "Follows first frame": "첫 프레임에 맞춤",
@@ -1258,6 +1261,7 @@
     "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "현재 OpenDesign 플랜에는 이 모델이 포함되어 있지 않습니다(멀티모달은 Plus 이상 필요). 다른 모델을 선택하거나 {url} 에서 업그레이드하세요."
   },
   "de": {
+    "Upload media or generate images, video, and audio": "Medien hochladen oder Bilder, Videos und Audio erstellen",
     "Autosaved to library · Billed to your account": "Automatisch in der Bibliothek gespeichert · Abrechnung über dein Konto",
     "Your creative tasks will appear here.": "Deine kreativen Aufgaben erscheinen hier.",
     "Follows first frame": "Wie das erste Bild",
@@ -1456,6 +1460,7 @@
     "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Dein OpenDesign-Tarif enthält dieses Modell nicht (Multimodal erfordert Plus oder höher). Wähle ein anderes Modell oder upgrade unter {url}."
   },
   "fr": {
+    "Upload media or generate images, video, and audio": "Importez des médias ou générez des images, vidéos et sons",
     "Autosaved to library · Billed to your account": "Enregistrement auto dans la bibliothèque · Facturation sur votre compte",
     "Your creative tasks will appear here.": "Vos tâches de création apparaîtront ici.",
     "Follows first frame": "Selon la première image",
@@ -1654,6 +1659,7 @@
     "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Votre forfait OpenDesign n’inclut pas ce modèle (le multimodal nécessite Plus ou supérieur). Choisissez un autre modèle ou mettez à niveau sur {url}."
   },
   "ru": {
+    "Upload media or generate images, video, and audio": "Загрузите файлы или создайте изображения, видео и аудио",
     "Autosaved to library · Billed to your account": "Автосохранение в библиотеке · Оплата с вашего аккаунта",
     "Your creative tasks will appear here.": "Здесь появятся ваши творческие задачи.",
     "Follows first frame": "По первому кадру",
@@ -1852,6 +1858,7 @@
     "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Ваш тариф OpenDesign не включает эту модель (для мультимодальности требуется Plus или выше). Выберите другую модель или обновите тариф на {url}."
   },
   "es": {
+    "Upload media or generate images, video, and audio": "Sube archivos o genera imágenes, vídeos y audio",
     "Autosaved to library · Billed to your account": "Guardado automático en la biblioteca · Cargo a tu cuenta",
     "Your creative tasks will appear here.": "Aquí aparecerán tus tareas creativas.",
     "Follows first frame": "Según el primer fotograma",
@@ -2050,6 +2057,7 @@
     "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Tu plan de OpenDesign no incluye este modelo (la generación multimodal requiere Plus o superior). Elige otro modelo o mejora tu plan en {url}."
   },
   "pt-BR": {
+    "Upload media or generate images, video, and audio": "Envie arquivos ou gere imagens, vídeos e áudio",
     "Autosaved to library · Billed to your account": "Salvo automaticamente na biblioteca · Cobrança na sua conta",
     "Your creative tasks will appear here.": "Suas tarefas criativas aparecerão aqui.",
     "Follows first frame": "Conforme o primeiro quadro",
@@ -2260,6 +2268,7 @@
     "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Seu plano do OpenDesign não inclui este modelo (multimodal exige Plus ou superior). Escolha outro modelo ou faça upgrade em {url}."
   },
   "it": {
+    "Upload media or generate images, video, and audio": "Carica file o genera immagini, video e audio",
     "Autosaved to library · Billed to your account": "Salvataggio automatico in libreria · Addebito sul tuo account",
     "Your creative tasks will appear here.": "Qui vedrai le tue attività creative.",
     "Follows first frame": "Come il primo fotogramma",
@@ -2458,6 +2467,7 @@
     "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at {url}.": "Il tuo piano OpenDesign non include questo modello (il multimodale richiede Plus o superiore). Scegli un altro modello o aggiorna su {url}."
   },
   "tr": {
+    "Upload media or generate images, video, and audio": "Medya yükleyin veya görsel, video ve ses üretin",
     "Autosaved to library · Billed to your account": "Kitaplığa otomatik kaydedilir · Ücret hesabınıza yansıtılır",
     "Your creative tasks will appear here.": "Yaratıcı görevleriniz burada görünecek.",
     "Follows first frame": "İlk kareye göre",
