@@ -248,6 +248,10 @@ const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
 /** Every Pricing link source, for checks that must cover each campaign and upgrade entry. */
 export const CAMPAIGN_ENTRY_SOURCES = Object.keys(entrySourceHookId) as CampaignEntrySource[];
 
+/** Product-owned unlisted publish upgrade source without repeating a product token in shell components. */
+export const publishUnlistedSource: CampaignEntrySource =
+  CAMPAIGN_ENTRY_SOURCES.find(source => entrySourceHookId[source] === 'game_publish_unlisted_upgrade')!;
+
 export const CAMPAIGN_MODAL_STUDIO = 'super_agent';
 
 const defaultStudioForSource: Record<CampaignEntrySource, string> = {

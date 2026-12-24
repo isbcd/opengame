@@ -13,7 +13,6 @@ import {
 } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { classifyAudioKind, type AudioKind } from '../../../shared/audio-kind';
-import type { GenerationJob } from '../../../shared/gateway';
 import type { SuperAgentArtifact, SuperAgentLiveMediaJob } from '../../../shared/super-agent';
 import { Skeleton } from '../components/ui/Skeleton';
 import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
@@ -21,7 +20,6 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { ModelAssetPreview } from '../motion/ModelAssetPreview';
 import { ConcurrencyQueueUpgradeBar } from '../motion/monetization/ConcurrencyQueueUpgradeBar';
-import { FailureCardGateButton } from '../motion/monetization/FailureCardGateButton';
 import { useModelThumbnail } from '../motion/modelThumbnail';
 import { deterministicWaveform, resampleWaveform } from '../motion/soundPresets';
 import {
@@ -30,9 +28,11 @@ import {
   safeFilenameSlug,
   triggerFetchDownload,
 } from './ArtifactDeliverableCard';
+import { LiveMediaFailureGateButton } from './LiveMediaFailureGateButton';
 import { ParticleMatrixAudioCanvas, ParticleMatrixVisualCanvas } from './MediaLoadingParticles';
 import { formatAudioClock, useInlineAudioPlayer } from './MediaPreviewLightbox';
 import {
+  formatLiveMediaElapsed,
   formatLiveMediaStageLabel,
   isRemoteReadyLiveJob,
   resolveFrozenRemoteElapsedMs,
@@ -94,14 +94,6 @@ export function formatSupportingAudioClock(seconds: number, subSecondMode = fals
     return `${Math.max(0, seconds).toFixed(1)}s`;
   }
   return formatAudioClock(seconds);
-}
-
-function formatLiveMediaElapsed(ms: number): string {
-  const totalSec = Math.max(0, Math.floor(ms / 1000));
-  if (totalSec < 60) return `${totalSec}s`;
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  return `${mins}m ${String(secs).padStart(2, '0')}s`;
 }
 
 function useLiveMediaElapsedMs(startedAt: number | undefined, active: boolean): number {
@@ -569,36 +561,6 @@ function VisualAssetCard({
   );
 }
 
-function liveMediaJobToFailureGateJob(job: SuperAgentLiveMediaJob): GenerationJob | null {
-  if (job.state !== 'failed' || job.superseded) return null;
-  const error = job.errorSummary?.trim();
-  if (!error) return null;
-  const modality: GenerationJob['modality'] =
-    job.modality === 'video' ? 'video' : job.modality === 'audio' ? 'audio' : 'image';
-  return {
-    id: job.id,
-    state: 'failed',
-    modality,
-    error,
-    prompt: '',
-    parameters: {},
-    requestHash: '',
-    phase: 'failed',
-    assets: [],
-    createdAt: job.startedAt,
-    updatedAt: job.updatedAt,
-    model: {
-      id: job.capabilityId ?? 'opendesign',
-      provider: 'opendesign',
-      label: job.title,
-      modality,
-      modelId: job.capabilityId ?? 'opendesign',
-      source: 'live',
-      mode: modality === 'video' ? 'text-to-video' : modality === 'audio' ? 'text-to-audio' : 'text-to-image',
-    },
-  };
-}
-
 function LiveVisualJobCard({
   job,
   mediaHeight,
@@ -620,7 +582,6 @@ function LiveVisualJobCard({
   const badge = visualBadgeSpec(visualModality, t);
   const ratio = visualModality === 'video' ? 16 / 9 : 1;
   const cardWidth = Math.max(MIN_RAIL_CARD_WIDTH, Math.round(mediaHeight * ratio));
-  const failureJob = liveMediaJobToFailureGateJob(job);
 
   return (
     <div
@@ -709,15 +670,7 @@ function LiveVisualJobCard({
 
       <div className="om-sa-visual-card-foot">
         <strong className="om-sa-visual-card-title">{job.title}</strong>
-        {failureJob && (
-          <FailureCardGateButton
-            job={failureJob}
-            pageName="creative_studio"
-            studioId={studioId}
-            fallbackModality={visualModality === 'video' ? 'video' : 'image'}
-            className="om-sa-live-failure-gate-btn"
-          />
-        )}
+        <LiveMediaFailureGateButton job={job} studioId={studioId} fallbackModality={visualModality === 'video' ? 'video' : 'image'} />
       </div>
     </div>
   );
@@ -922,7 +875,6 @@ function LiveAudioJobRow({ job, studioId }: { job: SuperAgentLiveMediaJob; studi
   const hasRealProgress = isActiveLoading && typeof job.progress === 'number' && job.progress > 0 && job.progress < 100;
   const stageText = formatLiveMediaStageLabel(t, job, false);
   const kindKey = audioKindLabelKey(inferAudioKindFromCapability(job.capabilityId));
-  const failureJob = liveMediaJobToFailureGateJob(job);
 
   return (
     <div
@@ -978,15 +930,7 @@ function LiveAudioJobRow({ job, studioId }: { job: SuperAgentLiveMediaJob; studi
         </span>
       ) : null}
 
-      {failureJob && (
-        <FailureCardGateButton
-          job={failureJob}
-          pageName="creative_studio"
-          studioId={studioId}
-          fallbackModality="audio"
-          className="om-sa-live-failure-gate-btn"
-        />
-      )}
+      <LiveMediaFailureGateButton job={job} studioId={studioId} fallbackModality="audio" />
 
       {hasRealProgress && (
         <span className="om-sa-live-media-progress om-sa-live-media-progress--thin" aria-hidden="true">

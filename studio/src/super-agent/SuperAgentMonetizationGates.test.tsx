@@ -190,8 +190,10 @@ describe('Super Agent P0 monetization gates', () => {
       );
     });
 
-    const trigger = container.querySelector<HTMLButtonElement>('.om-image-settings-trigger');
-    expect(trigger).not.toBeNull();
+    const trigger = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-composer-top-pill')].find(
+      btn => btn.textContent?.includes('Nano Banana 2'),
+    );
+    expect(trigger).toBeDefined();
 
     await act(async () => {
       trigger!.click();

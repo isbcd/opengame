@@ -14,12 +14,12 @@ import type { WebPublishTargetKind } from '../../../shared/web-publish';
 import { Popover } from '../components/ui/Popover';
 import { WebPublishPopover } from '../components/WebPublishPopover';
 import { resolveRemixOutputRevision } from '../motion/game/gameSkins';
-import { FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
 import { designClient } from '../design/designClient';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { modelDisplayLabel } from '../motion/generationLabels';
-import { isMediaArtifact } from './assetPresentation';
+import { isMediaArtifact, mediaDownloadExtension } from './assetPresentation';
+import { DeliverableExportUpsell } from './DeliverableExportUpsell';
 import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import { buildGamePublishOpenInput, resolveGameCloudTarget, resolvePublishableGameId } from './gamePublish/gamePublishEntry';
 import { gamePublishActions, useGamePublishSession } from './gamePublish/gamePublishStore';
@@ -300,13 +300,6 @@ function resolveMediaDownloadUrl(artifact: SuperAgentArtifact, cloud = false): s
     return artifact.downloadUrl || (artifact.url ? appendDownloadParam(artifact.url) : undefined);
   }
   return undefined;
-}
-
-function mediaDownloadExtension(kind: SuperAgentArtifact['kind']): string {
-  if (kind === 'motion-export' || kind === 'asset-video') return 'mp4';
-  if (kind === 'asset-audio') return 'mp3';
-  if (kind === 'asset-3d') return 'glb';
-  return 'png';
 }
 
 export function safeFilenameSlug(title: string, fallback: string): string {
@@ -1031,20 +1024,7 @@ export function ArtifactDeliverableCard({
         )}
       </div>
 
-      {exported && (
-        <FirstExportUpsellBar
-          studioId={
-            artifact.kind === 'game-project'
-              ? 'game'
-              : artifact.kind === 'motion-project' || artifact.kind === 'motion-export' || artifact.kind === 'asset-video' || artifact.kind === 'asset-audio'
-                ? 'motion'
-                : artifact.kind === 'design-project' || artifact.kind === 'brand-kit' || artifact.kind === 'web' || artifact.kind === 'asset-image'
-                  ? 'design'
-                  : 'super_agent'
-          }
-          pageName="creative_studio"
-        />
-      )}
+      {exported && <DeliverableExportUpsell artifact={artifact} />}
 
       {lightboxMedia && (
         <MediaPreviewLightbox

@@ -3,7 +3,7 @@ import { Button } from 'open-design-ui/button';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
+import { DeliverableExportUpsell } from './DeliverableExportUpsell';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import {
   ArtifactDeliverableCard,
@@ -374,20 +374,7 @@ function DeliverableKitBundleCard({
           })}
         </div>
       </section>
-      {exported && (
-        <FirstExportUpsellBar
-          studioId={
-            listedDeliverables.some(item => item.kind === 'game-project')
-              ? 'game'
-              : listedDeliverables.some(item => item.kind === 'design-project' || item.kind === 'web')
-                ? 'design'
-                : listedDeliverables.some(item => item.kind === 'motion-project' || item.kind === 'motion-export')
-                  ? 'motion'
-                  : 'super_agent'
-          }
-          pageName="creative_studio"
-        />
-      )}
+      {exported && <DeliverableExportUpsell artifacts={listedDeliverables} />}
     </div>
   );
 }

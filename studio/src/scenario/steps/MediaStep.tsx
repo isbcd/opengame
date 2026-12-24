@@ -1,9 +1,9 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { assetDownloadUrl, assetMediaUrl, assetUploadAccept, type AssetReference, type LibraryAsset } from '../../../../shared/asset-library';
-import { modelReferenceLimit, type GenerationJob } from '../../../../shared/gateway';
+import { modelReferenceLimit } from '../../../../shared/gateway';
 import { usesInputImageRatio, type GenerationOption } from '../../../../shared/generation-options';
-import { durationKeys, pickMinimalFields, workflowMusicDurationField } from './mediaStepParams';
+import { durationKeys, findUpstreamScript, pickMinimalFields, secondsDurationField, workflowMusicDurationField } from './mediaStepParams';
 import type { PoolItem, ScenarioRun, StepIteration } from '../../../../shared/scenario-runs';
 import { prepareScenarioMediaParameters } from '../../../../shared/scenario-media-parameters';
 import { resolveScenarioStepPrompt } from '../../../../shared/scenario-prompts';
@@ -21,9 +21,7 @@ import { needsImage, sceneDestination, studioScenes } from '../../motion/creativ
 import { DurationControl } from '../../motion/GenerationParameters';
 import { providerDisplayName } from '../../motion/imageMenuModels';
 import { ConcurrencyQueueUpgradeBar } from '../../motion/monetization/ConcurrencyQueueUpgradeBar';
-import { FailureCardGateButton } from '../../motion/monetization/FailureCardGateButton';
-import { FirstExportUpsellBar } from '../../motion/monetization/FirstExportUpsellBar';
-import { handleMonetizationGateError } from '../../motion/monetization/monetizationGateBus';
+import { handleMediaStepGateError, MediaStepExportUpsell, MediaStepFailureGateButton } from './MediaStepMonetization';
 import { useMediaCatalog } from '../../motion/useMediaCatalog';
 import { ScenarioApiError } from '../scenarioClient';
 import type { StepProps } from '../stepContract';
@@ -53,28 +51,6 @@ function AudioPreviewCard({ src }: { src: string }) {
     );
   }
   return <AssetAudioPreview src={src} onError={() => setFailed(true)} />;
-}
-
-function findUpstreamScript(run: ScenarioRun | null): string {
-  if (!run) return '';
-  for (const stepState of Object.values(run.steps)) {
-    const active = stepState.iterations.find(iter => iter.id === stepState.activeIterationId);
-    const activeScript = active?.outputs.find((out): out is { type: 'script'; text: string } => out.type === 'script');
-    if (activeScript?.text.trim()) return activeScript.text;
-    for (let i = stepState.iterations.length - 1; i >= 0; i -= 1) {
-      const out = stepState.iterations[i].outputs.find((item): item is { type: 'script'; text: string } => item.type === 'script');
-      if (out?.text.trim()) return out.text;
-    }
-  }
-  return '';
-}
-
-function secondsDurationField(field: GenerationOption): GenerationOption | undefined {
-  if (!durationKeys.has(field.key)) return;
-  if (field.kind === 'choice' && field.choices?.every(choice => typeof choice.value === 'number')) return field;
-  if (field.kind !== 'number' || field.min === undefined || field.max === undefined || field.max <= field.min) return;
-  if (field.key !== 'music_length_ms') return field;
-  return { ...field, min: field.min / 1000, max: field.max / 1000, step: (field.step ?? 1000) / 1000 };
 }
 
 export function MediaStep(props: StepProps) {
@@ -313,14 +289,7 @@ export function MediaStep(props: StepProps) {
       });
       toast.showToast(t('Generation started'), 'info', 'feedback');
     } catch (error) {
-      if (handleMonetizationGateError(error, {
-        pageName: 'creative_studio',
-        studioId: 'ads',
-        modality,
-        provider: selectedModel?.provider,
-      })) {
-        return;
-      }
+      if (handleMediaStepGateError(error, modality, selectedModel?.provider)) return;
       if (error instanceof ScenarioApiError && error.code === 'PROVIDER_UNAVAILABLE') {
         setProviderUnavailable(true);
         toast.showToast(t('No configured model provider is available for this step.'), 'error', 'feedback');
@@ -981,37 +950,11 @@ export function MediaStep(props: StepProps) {
                 )}
                 {activeIteration.job.state === 'failed' && (
                   <>
-                    <FailureCardGateButton
-                      job={{
-                        id: activeIteration.job.jobId ?? activeIteration.id,
-                        state: 'failed',
-                        modality: activeIteration.job.modality,
-                        error: activeIteration.job.error,
-                        prompt: activeIteration.prompt ?? '',
-                        parameters: {},
-                        requestHash: '',
-                        phase: activeIteration.job.phase ?? 'failed',
-                        assets: [],
-                        createdAt: activeIteration.createdAt,
-                        updatedAt: activeIteration.createdAt,
-                        model: {
-                          id: activeIteration.job.model,
-                          provider: availableModels.find(m => m.id === activeIteration.job?.model)?.provider ?? 'opendesign',
-                          label: activeJobModelLabel,
-                          modality: activeIteration.job.modality,
-                          modelId: activeIteration.job.model,
-                          source: 'live',
-                          mode: activeIteration.job.modality === 'video'
-                            ? 'text-to-video'
-                            : activeIteration.job.modality === 'audio'
-                              ? 'text-to-audio'
-                              : 'text-to-image',
-                        },
-                      } satisfies GenerationJob}
-                      pageName="creative_studio"
-                      studioId="ads"
+                    <MediaStepFailureGateButton
+                      iteration={activeIteration}
+                      availableModels={availableModels}
+                      modelLabel={activeJobModelLabel}
                       fallbackModality={modality}
-                      className="om-step-failure-gate-btn"
                     />
                     <Button
                       variant={showLimitHint && !switchedModel ? 'secondary' : 'ghost'}
@@ -1097,9 +1040,7 @@ export function MediaStep(props: StepProps) {
           ) : (
             <p className="om-step-muted">{t('No media outputs attached to this version yet.')}</p>
           )}
-          {downloadedOutput && (
-            <FirstExportUpsellBar studioId="motion" pageName="creative_studio" />
-          )}
+          {downloadedOutput && <MediaStepExportUpsell />}
         </section>
         );
         return renderOutputPanel
