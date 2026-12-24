@@ -2,6 +2,7 @@
 // infer uncertainty from arbitrary provider text or from a confirmed task failure.
 const unconfirmed = new Set([
   'generation_result_unconfirmed', 'request_state_unknown', 'order_not_found_upstream',
+  'upstream_request_state_unknown', 'upstream_idempotency_key_reused',
   'upstream_timeout', 'upstream_request_failed', 'upstream_task_timeout', 'text_completion_timeout',
   'invalid_upstream_response', 'invalid_upstream_task', 'invalid_upstream_status', 'generation_persist_failed',
 ]);

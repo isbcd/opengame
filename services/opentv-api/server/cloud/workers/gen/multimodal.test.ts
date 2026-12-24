@@ -1094,7 +1094,7 @@ describe('OPEND-8361 generation recovery', () => {
     const order = {
       workspaceId: 'ws', memberId: 'member', role: 'member', job_id: 'job', run_id: 'run', node_id: 'node',
       order_seq: '1', idempotency_key: 'key', request_body_sha256: digest('{}'), task_id: null as string | null,
-      status: 'queued', modality, uncertain_ms: 0, quote_id: null, execution_id: null, upstream_phase: null as string | null,
+      status: 'queued', modality, uncertain_ms: 0, quote_id: null, execution_id: null,
     };
     const plan: Plan = { sessionHash: 'hash', steps: [{ nodeId: 'node', body: '{}', parents: [], modality }] };
     const outputs: string[] = [];
@@ -1108,7 +1108,10 @@ describe('OPEND-8361 generation recovery', () => {
           return { rows: [], rowCount: 0 };
         }
         if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j') || sql.includes('WITH due AS')) {
-          return { rows: [{ ...order }], rowCount: 1 };
+          return { rows: [{ ...order, prior_error_code: job.errorCode }], rowCount: 1 };
+        }
+        if (sql.includes('INSERT INTO tv_video_orders') || sql.includes('SELECT count(*)::int AS attempts')) {
+          assert.fail('unexpected attempt to rotate the idempotency key');
         }
         if (sql.includes('AND node_id=ANY')) return { rows: [], rowCount: 0 };
         if (sql.includes('SELECT auth_user_id,app_user_id')) return { rows: [{ auth_user_id: 'user', app_user_id: 'app' }] };
@@ -1119,11 +1122,11 @@ describe('OPEND-8361 generation recovery', () => {
           order.status = 'submitting';
         }
         if (sql.includes('UPDATE tv_video_orders SET status=$2, task_id=$3')) {
-          Object.assign(order, { status: args[1], task_id: args[2], upstream_phase: args[3] });
+          Object.assign(order, { status: args[1], task_id: args[2] });
         }
         if (sql.includes('UPDATE tv_video_orders o SET task_id=$2')) {
-          Object.assign(order, { task_id: args[1], status: args[2], upstream_phase: args[4] });
-          job.status = 'running';
+          Object.assign(order, { task_id: args[1], status: args[2] });
+          Object.assign(job, { status: 'running', errorCode: null, errorMessage: null });
         }
         if (sql.includes('UPDATE tv_jobs SET status=$3, error_code')) {
           Object.assign(job, { status: args[2], errorCode: args[3], errorMessage: args[4] });
@@ -1151,15 +1154,17 @@ describe('OPEND-8361 generation recovery', () => {
     } as unknown as Transport;
     const services = { bus, media: {} } as Services;
     const calls: string[] = [];
+    const requests: Array<[string | undefined, string | null]> = [];
     const api = (reply: () => Response) => ({
-      ...createAmr({ AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'token' }, async input => {
+      ...createAmr({ AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'token' }, async (input, init) => {
+        requests.push([init?.method, new Headers(init?.headers).get('idempotency-key')]);
         calls.push(String(input));
         return reply();
       }),
       membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
     });
     return {
-      job, order, outputs, calls, bus, canvas, db, plan, ticket, services,
+      job, order, outputs, calls, requests, bus, canvas, db, plan, ticket, services,
       send: (reply: () => Response) => dispatch(db, api(reply), services, ticket),
       inspect: (reply: () => Response) => inspectDue(db, api(reply), services),
       advance: () => advance(db, bus, 'ws', 'run'),
@@ -1882,9 +1887,13 @@ describe('OPEND-8361 generation recovery', () => {
     for (const [status, payload, expectedTask] of [
       [409, { error: 'request_state_unknown', task_id: 'vwt_top' }, 'vwt_top'],
       [409, { error: { code: 'request_state_unknown', task_id: 'vwt_nested' } }, 'vwt_nested'],
-      [409, { error: { code: 'request_state_unknown' } }, null],
+      [409, { error: 'request_state_unknown' }, null],
+      [409, { error: 'request_state_unknown', original_task_id: 'vwt_original' }, 'vwt_original'],
       [200, { status: 'running', phase: 'needs_reconciliation', task_id: 'vwt_poll' }, 'vwt_poll'],
       [200, { status: 'queued', phase: 'needs_reconciliation' }, 'vwt_poll'],
+      [200, { status: 'queued', phase: 'needs_reconciliation', task_id: '   ' }, 'vwt_poll'],
+      [200, { status: 'running', phase: 'needs_reconciliation', task_id: ' vwt_poll ' }, 'vwt_poll'],
+      [200, { status: 'running', phase: 'needs_reconciliation', task_id: 'vwt_other' }, 'vwt_poll'],
     ] as const) {
       const f = fixture('video');
       const released: string[] = [];
@@ -1900,11 +1909,11 @@ describe('OPEND-8361 generation recovery', () => {
         await f.inspect(() => Response.json(payload));
       }
       assert.equal(f.job.status, 'failed');
-      assert.equal(f.job.errorCode, 'request_state_unknown');
+      assert.equal(f.job.errorCode, 'UPSTREAM_REQUEST_STATE_UNKNOWN');
       assert.match(String(f.job.errorMessage), /not resubmitted.*original task/);
       assert.equal(f.order.status, 'failed');
       assert.equal(f.order.task_id, expectedTask);
-      assert.equal(f.order.upstream_phase, 'needs_reconciliation');
+      if ('task_id' in payload && payload.task_id === 'vwt_other') assert.match(String(f.job.errorMessage), /did not match/);
       assert.deepEqual(released, ['job']);
       assert.ok(events.includes('run:completed'));
       assert.equal(await f.inspect(() => assert.fail('unexpected inspection')), 0);
@@ -1912,16 +1921,52 @@ describe('OPEND-8361 generation recovery', () => {
     }
   });
 
-  it('polls an in_progress conflict by the existing task ID', async () => {
-    const f = fixture('video');
-    await f.send(() => Response.json({ error: 'in_progress', task_id: 'vwt_existing' }, { status: 409 }));
-    assert.equal(f.job.status, 'running');
-    assert.equal(f.order.task_id, 'vwt_existing');
-    await f.inspect(() => Response.json({ status: 'running', phase: 'processing' }));
-    assert.equal(f.order.upstream_phase, 'processing');
-    assert.equal(f.job.status, 'running');
-    assert.equal(f.calls.length, 2);
-    assert.match(f.calls[1], /\/videos\/tasks\/vwt_existing$/);
+  it('keeps pending AMR submissions on the original key across missing and delayed receipts', async () => {
+    for (const error of ['request_in_progress', 'output_recovery_pending']) {
+      const f = fixture('video');
+      await f.send(() => Response.json({ error }, { status: 409, headers: { 'Retry-After': '1' } }));
+      assert.equal(f.job.status, 'submitting');
+      assert.equal(f.job.errorCode, error);
+      await f.inspect(() => Response.json({ error: 'video_submission_not_found' }, { status: 404 }));
+      await f.inspect(() => Response.json({ error: 'video_submission_pending' }, { status: 409 }));
+      assert.equal(f.job.status, 'submitting');
+      await f.inspect(() => Response.json({ task_id: 'vwt_existing', status: 'queued' }));
+      assert.equal(f.job.status, 'running');
+      assert.equal(f.order.task_id, 'vwt_existing');
+      await f.inspect(() => Response.json({ task_id: ' vwt_existing ', status: 'running' }));
+      assert.equal(f.job.errorCode, null);
+      assert.deepEqual(f.requests, [['POST', 'key'], ['GET', 'key'], ['GET', 'key'], ['GET', 'key'], ['GET', null]]);
+      assert.match(f.calls[4], /\/videos\/tasks\/vwt_existing$/);
+    }
+  });
+
+  it('fails closed on a reused key and retains the original task only for inspection', async () => {
+    for (const [fields, expectedId] of [
+      [{ original_task_id: ' vwt_original ' }, 'vwt_original'],
+      [{ task_id: 'vwt_legacy' }, 'vwt_legacy'],
+      [{ original_task_id: '..' }, null],
+      [{}, null],
+    ] as const) {
+      const f = fixture('video');
+      await f.send(() => Response.json({ error: 'idempotency_key_reused', ...fields }, { status: 409 }));
+      assert.equal(f.job.status, 'failed');
+      assert.equal(f.job.errorCode, 'UPSTREAM_IDEMPOTENCY_KEY_REUSED');
+      assert.equal(f.order.task_id, expectedId);
+      assert.equal(await f.inspect(() => assert.fail('unexpected receipt lookup')), 0);
+      assert.deepEqual(f.requests, [['POST', 'key']]);
+    }
+  });
+
+  it('settles legacy unresolved conflicts without looking up a potentially stale receipt', async () => {
+    for (const errorCode of ['idempotency_key_reused', 'request_state_unknown']) {
+      const f = fixture('video');
+      f.order.status = 'submitting';
+      Object.assign(f.job, { status: 'submitting', errorCode });
+      await f.inspect(() => assert.fail('unexpected lookup'));
+      assert.equal(f.job.status, 'failed');
+      assert.equal(f.job.errorCode, 'UPSTREAM_' + errorCode.toUpperCase());
+      assert.equal(f.calls.length, 0);
+    }
   });
 
   it('settles a confirmed video cancellation and still inspects rejected cancellations', async () => {
@@ -1933,7 +1978,34 @@ describe('OPEND-8361 generation recovery', () => {
       await f.inspect(() => Response.json({ status: 'running', phase: 'needs_reconciliation' }));
       assert.equal(f.calls.length, outcome === 'cancelled' ? 0 : 1);
       assert.equal(f.job.status, outcome === 'cancelled' ? 'cancelled' : 'failed');
-      assert.equal(f.job.errorCode, outcome === 'cancelled' ? null : 'request_state_unknown');
+      assert.equal(f.job.errorCode, outcome === 'cancelled' ? null : 'UPSTREAM_REQUEST_STATE_UNKNOWN');
+    }
+  });
+
+  it('saves paid video results when DELETE returns 404 or 409', async t => {
+    t.mock.method(console, 'warn', () => {});
+    for (const status of [404, 409]) {
+      const f = fixture('video');
+      f.job.status = f.order.status = 'cancelling';
+      f.order.task_id = 'vwt_paid';
+      const saved: string[] = [];
+      const deleted: string[] = [];
+      f.services.media = createMedia(
+        { AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'token' }, {} as Storage,
+        async (url, init) => {
+          deleted.push(`${init?.method} ${url}`);
+          return Response.json({ error: status === 404 ? 'video_task_not_found' : 'video_task_not_queued' }, { status });
+        },
+      );
+      f.services.media.save = async (_actor, id) => {
+        saved.push(id);
+        return { sha: 'a'.repeat(64), size: 123 };
+      };
+      await f.inspect(() => Response.json({ task_id: 'vwt_paid', status: 'succeeded' }));
+      assert.deepEqual(deleted, ['DELETE https://amr.test/api/v1/media/videos/tasks/vwt_paid']);
+      assert.deepEqual(saved, ['vwt_paid']);
+      assert.equal(f.job.status, 'succeeded');
+      assert.equal(f.order.status, 'succeeded');
     }
   });
 
@@ -1965,7 +2037,7 @@ describe('OPEND-8361 generation recovery', () => {
     }
   });
 
-  it('uses the submitted body SHA for lost receipts and respects a legacy unknown submission', async () => {
+  it('uses the submitted body SHA for lost receipts and expires without resubmitting', async () => {
     const redisStore = new Map<string, string>();
     const receiptUrls: string[] = [];
     const fReceipt = fixture('video');
@@ -2052,9 +2124,7 @@ describe('OPEND-8361 generation recovery', () => {
     assert.equal(fReceipt.job.errorCode, 'UPSTREAM_REQUEST_FAILED');
     assert.notEqual(digest(submittedBodyText), fReceipt.order.request_body_sha256, 'runtime body includes uploaded image');
 
-    // Orders from older workers may still be awaiting a receipt for request_state_unknown.
-    Object.assign(fReceipt.job, { errorCode: 'request_state_unknown' });
-    fReceipt.order.uncertain_ms = 50_000;
+    fReceipt.order.uncertain_ms = 16 * 60_000;
     await inspectDue(dbReceipt, apiReceipt, servicesReceipt);
     assert.equal(callIdx, 1);
     assert.ok(
@@ -2062,7 +2132,7 @@ describe('OPEND-8361 generation recovery', () => {
       `receipt must query submitted body SHA ${digest(submittedBodyText)}, got ${receiptUrls[0]}`,
     );
     assert.equal(fReceipt.job.status, 'failed');
-    assert.equal(fReceipt.job.errorCode, 'video_submission_not_found');
+    assert.equal(fReceipt.job.errorCode, 'GENERATION_RESULT_UNCONFIRMED');
   });
 
   it('adapts mixed roles once on a pre-billing video rejection', async () => {

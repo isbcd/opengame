@@ -116,10 +116,12 @@ export const jobDiagnosticView = `SELECT j.job_id AS id, j.run_id AS "runId", r.
   r.canvas_id AS "canvasId", j.node_id AS "nodeId", j.status,
   j.error_code AS "errorCode", j.error_message AS "errorMessage",
   r.created_at AS "createdAt", r.created_at AS "runCreatedAt",
-  lo.task_id AS "upstreamTaskId", COALESCE(lo.upstream_phase, lo.status) AS "upstreamStatus"
+  lo.task_id AS "upstreamTaskId",
+  CASE WHEN j.status = 'failed' AND j.error_code IN ('UPSTREAM_REQUEST_STATE_UNKNOWN', 'request_state_unknown')
+    THEN 'needs_reconciliation' ELSE lo.status END AS "upstreamStatus"
   FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
   LEFT JOIN LATERAL (
-    SELECT o.task_id, o.status, o.upstream_phase FROM tv_video_orders o
+    SELECT o.task_id, o.status FROM tv_video_orders o
     WHERE o.workspace_id = j.workspace_id AND o.job_id = j.job_id
     ORDER BY o.order_seq DESC LIMIT 1
   ) lo ON true
