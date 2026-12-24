@@ -29,6 +29,7 @@ import {
   CLOUD_PLATFORM_BY_ID,
   CLOUD_PLATFORM_SPECS,
   createEmptyForm,
+  formatChannelTestSuccessMessage,
   formFromChannel,
   isChannelAuthRequiredError,
   isSupportedPlatform,
@@ -355,7 +356,7 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       if (!mountedRef.current) return;
       setTestResult(result);
       if (result.ok) {
-        toast.showToast(result.message || t('Connection verified'), 'info');
+        toast.showToast(formatChannelTestSuccessMessage(result, t), 'info');
       } else if (result.errorCode) {
         setTestErrorMeta({ code: result.errorCode });
       }
@@ -494,7 +495,7 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       }
       toast.showToast(
         result.ok
-          ? (result.message || t('Connection verified'))
+          ? formatChannelTestSuccessMessage(result, t)
           : (result.error || result.message || t('Connection test failed.')),
         result.ok ? 'info' : 'error',
       );

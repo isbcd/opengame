@@ -1,3 +1,4 @@
+import type { AmrWorkspaceRole, EffectiveWriteAccess } from '../contracts/auth.ts';
 import {
   CHANNEL_PLATFORM_CATALOG,
   CHANNEL_PLATFORMS,
@@ -66,8 +67,13 @@ export function isChannelTransport(value: unknown): value is ChannelTransport {
 export type ChannelOwner = {
   workspaceId: string;
   ownerId: string;
+  authUserId?: string | null;
   appUserId?: string | null;
   externalWorkspaceId?: string | null;
+  amrWorkspaceMemberId?: string | null;
+  amrWorkspaceRole?: AmrWorkspaceRole | null;
+  amrWorkspaceLifecycleState?: string | null;
+  effectiveWriteAccess?: EffectiveWriteAccess;
 };
 
 export type StoredChannelRecord = {
@@ -157,6 +163,8 @@ export type OutboundChannelMessage = {
   chatId: string;
   threadId?: string;
   replyToMessageId?: string;
+  progressMessageId?: string;
+  workingReactionHandle?: ChannelReactionHandle;
   title?: string;
   subtitle?: string;
   statusLabel?: string;
@@ -381,6 +389,8 @@ export type ChannelTurnInboundContext = {
   threadKey: string;
   threadId?: string;
   messageId?: string;
+  progressMessageId?: string;
+  workingReactionHandle?: ChannelReactionHandle;
   senderId: string;
   senderName?: string;
   chatType: 'dm' | 'group';

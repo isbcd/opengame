@@ -201,28 +201,44 @@ export function parseFeishuEventPayload(
       ? mentions.some((m) => m.id?.open_id === botOpenId)
       : mentions.length > 0);
   const threadId = message.thread_id || message.root_id || message.parent_id || undefined;
+  // Isolate regular-group root messages by message_id so distinct threads never overwrite
+  // one another; when a reply enters a Feishu thread (omt_*) with root_id pointing back to
+  // the original root message, preserve fallbackThreadKey so the router finds the root session.
+  const threadKey = chatType === 'group'
+    ? `${message.chat_id}:${threadId ?? message.message_id}`
+    : (threadId ? `${message.chat_id}:${threadId}` : message.chat_id);
+  const fallbackRootId = chatType === 'group' && message.thread_id
+    ? (message.root_id || message.parent_id)
+    : undefined;
+  const fallbackThreadKey = fallbackRootId && fallbackRootId !== message.thread_id
+    ? `${message.chat_id}:${fallbackRootId}`
+    : undefined;
   const senderId = sender?.sender_id?.open_id || sender?.sender_id?.user_id || sender?.sender_id?.union_id || 'unknown';
   const isNonTextAttachment = message.message_type === 'image' || message.message_type === 'file';
   const isZhChannel = channel.config.domain !== 'lark';
   const syntheticPlaceholder = isZhChannel
     ? CHANNEL_STATIC_COPY.feishuImageUnsupported
     : CHANNEL_STATIC_COPY.feishuFileUnsupported;
+  const contextMeta: Record<string, unknown> = {
+    ...(isNonTextAttachment
+      ? { nonTextAttachment: true, ...(!text ? { syntheticAttachmentPlaceholder: true } : {}) }
+      : {}),
+    ...(fallbackThreadKey ? { fallbackThreadKey } : {}),
+  };
 
   return {
     channelId: channel.id,
     platform: 'feishu',
     eventId: header.event_id || message.message_id,
     chatId: message.chat_id,
-    threadKey: threadId ? `${message.chat_id}:${threadId}` : message.chat_id,
+    threadKey,
     threadId,
     messageId: message.message_id,
     senderId,
     chatType,
     isMentioned,
     text: text || syntheticPlaceholder,
-    ...(isNonTextAttachment
-      ? { contextMeta: { nonTextAttachment: true, ...(!text ? { syntheticAttachmentPlaceholder: true } : {}) } }
-      : {}),
+    ...(Object.keys(contextMeta).length > 0 ? { contextMeta } : {}),
   };
 }
 

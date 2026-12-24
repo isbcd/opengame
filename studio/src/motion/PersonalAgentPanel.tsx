@@ -10,9 +10,19 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { useI18n } from '../i18n/I18n';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
+import { publicUrl } from '../utils/publicBase';
+import { buildLoginUrl } from './accountLogin';
+import { currentReturnToPath } from './authRecoveryStore';
 import { gatewayRequest, type CloudApiError } from './gatewayClient';
 import { isOdSilentSignInPending, useOdSilentSignInPending } from './odSilentSignIn';
-import { subscribePrivateAccountChanged } from './swrCache';
+import {
+  getPrivateSwrIdentity,
+  isPrivateAccountSignOutDispatch,
+  subscribePrivateAccountChanged,
+  subscribePrivateSwrIdentity,
+} from './swrCache';
 import { PersonalAgentChatStream } from './personal-agent/PersonalAgentChatStream';
 import { PersonalAgentDock } from './personal-agent/PersonalAgentDock';
 import { PersonalAgentDrawer, type DrawerTab } from './personal-agent/PersonalAgentDrawer';
@@ -24,7 +34,10 @@ import {
   type AlertItem,
   type AttachedTarget,
 } from './personal-agent/personalAgentHelpers';
-import { publishPersonalAgentPresence } from './personal-agent/personalAgentPresence';
+import {
+  publishPersonalAgentAuthRequired,
+  publishPersonalAgentPresence,
+} from './personal-agent/personalAgentPresence';
 import { usePersonalAgentActions } from './personal-agent/usePersonalAgentActions';
 import { usePersonalAgentPalette } from './personal-agent/usePersonalAgentPalette';
 import './personalAgent.css';
@@ -33,12 +46,14 @@ export type PersonalAgentPanelProps = {
   channels?: ChannelSummary[];
   onOpenChannels?: () => void;
   onConnectPlatform?: (platform: ChannelPlatform) => void;
+  onSignIn?: () => void;
 };
 
 export function PersonalAgentPanel({
   channels = [],
   onOpenChannels,
   onConnectPlatform,
+  onSignIn,
 }: PersonalAgentPanelProps = {}) {
   const { t, locale } = useI18n();
   const odiRequest = useCallback(
@@ -108,6 +123,10 @@ export function PersonalAgentPanel({
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const sendingRef = useRef(false);
   const sendEpochRef = useRef(0);
+  const accountEpochRef = useRef(0);
+  const lastAccountIdentityRef = useRef<string | null>(getPrivateSwrIdentity());
+  const authRequiredRef = useRef(authRequired);
+  authRequiredRef.current = authRequired;
   const previousState = useRef<PersonalAgentStateSnapshot | null>(null);
   const skipNextAutoScrollRef = useRef(false);
 
@@ -138,8 +157,12 @@ export function PersonalAgentPanel({
   }, [state]);
 
   useEffect(() => {
-    if (state) publishPersonalAgentPresence(state, channels);
-  }, [state, channels]);
+    if (authRequired) {
+      publishPersonalAgentAuthRequired(true);
+    } else if (state) {
+      publishPersonalAgentPresence(state, channels);
+    }
+  }, [authRequired, state, channels]);
 
   const enabledChannels = useMemo(
     () => channels.filter((c) => c.enabled),
@@ -165,6 +188,7 @@ export function PersonalAgentPanel({
   const loadState = useCallback(async (quiet = false) => {
     if (quiet && sendingRef.current) return;
     const requestEpoch = sendEpochRef.current;
+    const accountEpoch = accountEpochRef.current;
     if (!quiet) {
       setLoading(true);
       setError(null);
@@ -173,6 +197,7 @@ export function PersonalAgentPanel({
       const data = await odiRequest<PersonalAgentStateSnapshot>('personal-agent', 'GET', undefined, {
         suppressAuthRecovery: true,
       });
+      if (accountEpoch !== accountEpochRef.current) return;
       if (quiet && (sendingRef.current || requestEpoch !== sendEpochRef.current)) return;
       if (!data || !data.profile || !Array.isArray(data.messages)) {
         if (!quiet) setError(t('Could not load Personal Agent.'));
@@ -183,6 +208,7 @@ export function PersonalAgentPanel({
       setAuthRequired(false);
       setError(null);
     } catch (err) {
+      if (accountEpoch !== accountEpochRef.current) return;
       const apiErr = err as CloudApiError;
       if (apiErr.status === 401) {
         if (isOdSilentSignInPending()) {
@@ -194,7 +220,11 @@ export function PersonalAgentPanel({
         setError(apiErr.message || t('Could not load Personal Agent.'));
       }
     } finally {
-      if (!quiet && !(deferredForSilentAuthRef.current && isOdSilentSignInPending())) {
+      if (
+        accountEpoch === accountEpochRef.current
+        && !quiet
+        && !(deferredForSilentAuthRef.current && isOdSilentSignInPending())
+      ) {
         setLoading(false);
       }
     }
@@ -214,10 +244,55 @@ export function PersonalAgentPanel({
   }, [loadState, silentSignInPending]);
 
   useEffect(() => {
-    return subscribePrivateAccountChanged(() => {
+    const handleAccountBoundary = () => {
+      const signedOut = isPrivateAccountSignOutDispatch();
+      const nextIdentity = getPrivateSwrIdentity();
+      const identityChanged = nextIdentity !== lastAccountIdentityRef.current;
+      lastAccountIdentityRef.current = nextIdentity;
+
+      if (!signedOut && !identityChanged) {
+        // Same-account balance/plan updates fire bare account-changed events; preserve
+        // archived history and composer reply/attachment context unless recovering from 401.
+        if (authRequiredRef.current) {
+          accountEpochRef.current += 1;
+          sendEpochRef.current += 1;
+          deferredForSilentAuthRef.current = false;
+          setAuthRequired(false);
+          void loadState(false);
+        }
+        return;
+      }
+
+      accountEpochRef.current += 1;
+      sendEpochRef.current += 1;
+      sendingRef.current = false;
       deferredForSilentAuthRef.current = false;
+      setSending(false);
+      setPendingUserText(null);
+      setPendingReplyTo(null);
+      setPendingBaselineCount(0);
+      setArchivedPrefix([]);
+      setArchivedHasMore(null);
+      setReplyTarget(null);
+      setAttachedTarget(null);
+      if (signedOut) {
+        setState(null);
+        setAuthRequired(true);
+        setError(null);
+        setLoading(false);
+        return;
+      }
+      setState(null);
+      setAuthRequired(false);
       void loadState(false);
-    });
+    };
+
+    const unsubAccount = subscribePrivateAccountChanged(handleAccountBoundary);
+    const unsubIdentity = subscribePrivateSwrIdentity(handleAccountBoundary);
+    return () => {
+      unsubAccount();
+      unsubIdentity();
+    };
   }, [loadState]);
 
   const hasActiveBackgroundWork = useMemo(
@@ -249,19 +324,46 @@ export function PersonalAgentPanel({
     el.scrollTop = el.scrollHeight;
   }, [state?.messages?.length, pendingUserText, sending]);
 
+  const handleSignIn = useCallback(() => {
+    if (onSignIn) {
+      onSignIn();
+      return;
+    }
+    if (typeof window === 'undefined') return;
+    const returnTo = currentReturnToPath();
+    const loginUrl = buildLoginUrl(returnTo);
+    if (isDesktopApp()) {
+      void startDesktopBrowserLogin({ loginUrl, returnTo });
+      return;
+    }
+    window.location.assign(publicUrl(loginUrl));
+  }, [onSignIn]);
+
   const openDrawerTo = (tab: DrawerTab) => {
+    if (authRequired) {
+      handleSignIn();
+      return;
+    }
     setDrawerTab(tab);
     setDrawerOpen(true);
   };
 
   const handlePickPlatform = (platform: ChannelPlatform) => {
     setChannelMenuOpen(false);
+    if (authRequired) {
+      handleSignIn();
+      return;
+    }
     if (onConnectPlatform) onConnectPlatform(platform);
     else onOpenChannels?.();
   };
 
   const handleManageChannels = () => {
     setChannelMenuOpen(false);
+    if (authRequired) {
+      handleSignIn();
+      return;
+    }
     onOpenChannels?.();
   };
 
@@ -312,10 +414,18 @@ export function PersonalAgentPanel({
     handleManageChannels,
   });
 
+  const handleGatedSend = useCallback(async (overrideText?: string) => {
+    if (authRequired) {
+      handleSignIn();
+      return;
+    }
+    await actions.handleSend(overrideText);
+  }, [authRequired, handleSignIn, actions]);
+
   const { activeTrigger, paletteResult, openTriggerButton } = usePersonalAgentPalette({
     composerText,
     cursorPos,
-    paletteDismissed,
+    paletteDismissed: paletteDismissed || authRequired,
     composerRef,
     state,
     connectedPlatforms,
@@ -327,7 +437,7 @@ export function PersonalAgentPanel({
     setAttachedTarget,
     setAlertsOpen,
     setScheduleComposerOpen,
-    handleSend: actions.handleSend,
+    handleSend: handleGatedSend,
     handlePickPlatform,
     handleManageChannels,
     openDrawerTo,
@@ -366,6 +476,8 @@ export function PersonalAgentPanel({
   }, [state]);
 
   const isPaused = Boolean(state?.profile.paused);
+  const cloudDiskless = useCloudDisklessMode();
+  const showProactiveUpdatesToggle = !cloudDiskless;
   const sessions = state?.sessions ?? [];
   const approval = activeSession?.pendingApprovalCount ? activeSession : sessions.find((s) => s.pendingApprovalCount > 0);
   const waiting = activeSession?.state === 'waiting' ? activeSession : sessions.find((s) => s.state === 'waiting');
@@ -432,7 +544,15 @@ export function PersonalAgentPanel({
           pendingApprovalTotal={pendingApprovalTotal}
           error={error}
           onAvatarActivate={handleAvatarActivate}
-          onToggleDrawer={() => setDrawerOpen((prev) => !prev)}
+          authRequired={authRequired}
+          onSignIn={handleSignIn}
+          onToggleDrawer={() => {
+            if (authRequired) {
+              handleSignIn();
+              return;
+            }
+            setDrawerOpen((prev) => !prev);
+          }}
           onManageChannels={handleManageChannels}
           onAlertsOpenChange={setAlertsOpen}
           onRefresh={() => void loadState(false)}
@@ -471,7 +591,7 @@ export function PersonalAgentPanel({
           onReplyMessage={actions.handleReplyMessage}
           onJumpToMessage={(id) => void actions.handleJumpToMessage(id)}
           onReuseMessage={actions.handleReuseMessage}
-          onResendMessage={(text) => void actions.handleSend(text)}
+          onResendMessage={(text) => void handleGatedSend(text)}
           onSaveMessageToMemory={(item) => void actions.handleSaveMessageToMemory(item)}
           onActionButton={actions.handleActionButton}
           onCopyLink={actions.handleCopyLink}
@@ -479,6 +599,8 @@ export function PersonalAgentPanel({
 
         <PersonalAgentDock
             composerRef={composerRef}
+            authRequired={authRequired}
+            onSignIn={handleSignIn}
             isEmpty={isEmptyThread}
             composerFocused={composerFocused}
             showChannelBanner={false}
@@ -519,9 +641,9 @@ export function PersonalAgentPanel({
             connectedPlatforms={connectedPlatforms}
             onPickPlatform={handlePickPlatform}
             onManageChannels={handleManageChannels}
-          sending={sending}
-          onSend={() => void actions.handleSend()}
-        />
+            sending={sending}
+            onSend={() => void handleGatedSend()}
+          />
       </div>
 
       {drawerOpen && (
@@ -534,6 +656,8 @@ export function PersonalAgentPanel({
           <PersonalAgentDrawer
             displayName={displayName}
             isPaused={isPaused}
+            proactivePushEnabled={!isPaused && state?.profile.proactivePushEnabled !== false}
+            showProactiveUpdates={showProactiveUpdatesToggle}
             drawerTab={drawerTab}
             onChangeTab={setDrawerTab}
             onClose={() => setDrawerOpen(false)}
@@ -543,7 +667,8 @@ export function PersonalAgentPanel({
             nameDraft={nameDraft}
             onNameDraftChange={setNameDraft}
             onRenameCommit={() => void actions.handleRenameCommit()}
-            onTogglePaused={(paused) => void actions.handleTogglePaused(paused)}
+            onToggleProactivePush={(enabled) => void actions.handleToggleProactivePush(enabled)}
+            onResumePaused={() => void actions.handleResumePaused()}
             onSavePersona={actions.handleSavePersona}
             onChatToAdjustPersona={actions.handleChatToAdjustPersona}
             onSessionAction={(chatId, action) => void actions.handleSessionAction(chatId, action)}

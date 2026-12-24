@@ -38,6 +38,8 @@ export type { DrawerTab } from './drawerHelpers';
 export type PersonalAgentDrawerProps = {
   displayName: string;
   isPaused: boolean;
+  proactivePushEnabled: boolean;
+  showProactiveUpdates: boolean;
   drawerTab: DrawerTab;
   onChangeTab: (tab: DrawerTab) => void;
   onClose: () => void;
@@ -47,7 +49,8 @@ export type PersonalAgentDrawerProps = {
   nameDraft: string;
   onNameDraftChange: (value: string) => void;
   onRenameCommit: () => void;
-  onTogglePaused: (paused: boolean) => void;
+  onToggleProactivePush: (enabled: boolean) => void;
+  onResumePaused?: () => void;
   onSavePersona: (persona: string) => Promise<void>;
   onChatToAdjustPersona: () => void;
   onSessionAction: (chatId: string, action: PersonalAgentSessionAction) => void;
@@ -76,6 +79,8 @@ export type PersonalAgentDrawerProps = {
 export function PersonalAgentDrawer({
   displayName,
   isPaused,
+  proactivePushEnabled,
+  showProactiveUpdates,
   drawerTab,
   onChangeTab,
   onClose,
@@ -85,7 +90,8 @@ export function PersonalAgentDrawer({
   nameDraft,
   onNameDraftChange,
   onRenameCommit,
-  onTogglePaused,
+  onToggleProactivePush,
+  onResumePaused,
   onSavePersona,
   onChatToAdjustPersona,
   onSessionAction,
@@ -404,6 +410,25 @@ export function PersonalAgentDrawer({
 
       {drawerTab === 'customize' && (
         <div className="om-pa-drawer-body">
+          {isPaused && onResumePaused && (
+            <div className="om-pa-setting-card" data-paused-card="true">
+              <div className="om-pa-setting-row">
+                <span className="om-pa-setting-label om-pa-ch-row-lead">
+                  <span className="om-pa-state-dot" data-state="idle" aria-hidden="true" />
+                  <span>{t('Paused')}</span>
+                </span>
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-pa-action-btn"
+                  onClick={onResumePaused}
+                >
+                  {t('Resume')}
+                </Button>
+              </div>
+            </div>
+          )}
+
           {/* Warm Persona card editable directly or via chat */}
           <div className="om-pa-setting-card om-pa-persona-card">
             <div className="om-pa-setting-row">
@@ -471,16 +496,18 @@ export function PersonalAgentDrawer({
             />
           </div>
 
-          <div className="om-pa-setting-card">
-            <div className="om-pa-setting-row">
-              <span className="om-pa-setting-label">{t('Proactive updates')}</span>
-              <Toggle
-                label={t('Proactive updates')}
-                checked={!isPaused}
-                onChange={(checked) => onTogglePaused(!checked)}
-              />
+          {showProactiveUpdates && (
+            <div className="om-pa-setting-card">
+              <div className="om-pa-setting-row">
+                <span className="om-pa-setting-label">{t('Proactive updates')}</span>
+                <Toggle
+                  label={t('Proactive updates')}
+                  checked={proactivePushEnabled}
+                  onChange={onToggleProactivePush}
+                />
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="om-pa-setting-card">
             <span className="om-pa-setting-label">{t('Connected messaging apps')}</span>
