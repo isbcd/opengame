@@ -238,3 +238,18 @@ test('listWorkspaces marks control key rejected on 401 only and preserves signed
   );
   assert.equal((await account.summary()).state, 'reauth-required');
 });
+
+test('summary exposes valid https profile user image and omits unsafe URLs', async t => {
+  const { account, saveProfile } = await setup(t);
+  await saveProfile({ user: { id: 'quota-user', name: 'Ava', image: '  https://cdn.example.com/ava.png  ' } });
+  const withImage = await account.summary();
+  assert.equal(withImage.user?.image, 'https://cdn.example.com/ava.png');
+
+  await saveProfile({ user: { id: 'quota-user', name: 'Ava', image: 'javascript:alert(1)' } });
+  const unsafe = await account.summary();
+  assert.equal(unsafe.user?.image, undefined);
+
+  await saveProfile({ user: { id: 'quota-user', name: 'Ava', image: 'http://insecure.example.com/ava.png' } });
+  const insecure = await account.summary();
+  assert.equal(insecure.user?.image, undefined);
+});

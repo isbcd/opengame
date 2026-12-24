@@ -4,6 +4,9 @@ import type { AdsStudioDraft } from '../scenario/ScenarioHub';
 import { usePrivateCacheEpoch } from '../utils/cloudRuntime';
 import { ShortDramaPreview } from './ShortDramaPreview';
 import type { GameCard } from '../../../shared/game-contract';
+import type { HtmlCommunityItem } from '../../../shared/html-community';
+import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { creativeStudios, type CreativeStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
 import type { ScenarioId } from '../../../shared/scenarios';
 import { findScenarioRouting } from '../motion/routingMeta';
@@ -35,12 +38,14 @@ import {
   LazyCreativeWorkspace,
   LazyDesignProjectEditor, LazyDesignScenePage,
   LazyExploreStudios,
+  LazyHtmlCommunityPage,
   LazySuperAgentWorkspace,
   LazyMcpConnectionPage,
   LazyModelHub, LazyModelOverview,
   LazyMotionStudioPage,
   LazyNotFoundPage,
   LazyPluginsPage,
+  LazyProfilePage,
   LazyScenarioHub, LazyScenarioWorkspace,
   LazySettingsCenter,
   LazySkillsPage,
@@ -62,6 +67,97 @@ function RouteLoadingFallback() {
 /** Non-settings routes recover through the generic page boundary; Settings keeps its own. */
 function RouteSurface({ children }: { children: ReactNode }) {
   return <RouteErrorBoundary>{children}</RouteErrorBoundary>;
+}
+
+function buildHtmlRemixHandoff(item: HtmlCommunityItem, locale: string): SuperAgentHandoffPayload {
+  const target = item.remixTarget;
+  const mode: NonNullable<SuperAgentHandoffPayload['mode']> =
+    target?.mode === 'game' || item.category === 'games'
+      ? 'game'
+      : target?.mode === 'motion' || item.category === 'motion-3d'
+        ? 'motion'
+        : target?.mode === 'deck' || item.category === 'decks-reports'
+          ? 'deck'
+          : 'design';
+  const zh = locale.toLowerCase().startsWith('zh');
+  const localizedTitle = (zh ? item.i18n?.['zh-CN']?.title : undefined) || item.title;
+  const localizedDesc = (zh ? item.i18n?.['zh-CN']?.description : undefined) || item.description;
+  const rawPreviewHref = item.previewUrl || item.shareUrl || undefined;
+  const previewHref =
+    rawPreviewHref && rawPreviewHref.startsWith('/') && typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin}${rawPreviewHref}`
+      : rawPreviewHref;
+
+  const attachmentKind: SuperAgentResourceAttachment['kind'] =
+    item.sourceKind === 'game-template' || mode === 'game'
+      ? 'game-project'
+      : item.sourceKind === 'motion-template' || mode === 'motion'
+        ? 'motion-template'
+        : 'design-template';
+
+  const attachment: SuperAgentResourceAttachment = {
+    id: target?.templateId || item.id,
+    kind: attachmentKind,
+    title: localizedTitle,
+    ...(item.authorName ? { subtitle: item.authorName } : {}),
+    ...(item.coverUrl || previewHref ? { previewUrl: item.coverUrl || previewHref } : {}),
+    ...(item.tags.length > 0 ? { tags: item.tags.slice(0, 6) } : {}),
+  };
+
+  const prompt = zh
+    ? `基于「${localizedTitle}」进行 Remix 二创，保留核心交互与风格，并按以下想法调整：`
+    : `Remix "${localizedTitle}" — keep its core structure and customize it as follows:`;
+
+  const hiddenLines = [
+    `Remix reference HTML Community item: "${item.title}" (id="${item.id}", category="${item.category}", sourceKind="${item.sourceKind}").`,
+    target?.templateId ? `Template ID: "${target.templateId}".` : '',
+    previewHref ? `Reference preview URL: ${previewHref}` : '',
+    localizedDesc ? `Reference summary: ${localizedDesc}` : '',
+    item.tags.length > 0 ? `Tags: ${item.tags.join(', ')}` : '',
+    target?.prompt ? `Base remix brief: ${target.prompt}` : '',
+    'Help the user remix and customize this template cleanly into a new editable artifact and present it in the Artifact Viewer.',
+  ].filter(Boolean);
+
+  return {
+    prompt,
+    hiddenInstructions: hiddenLines.join('\n'),
+    attachments: [attachment],
+    ...(previewHref
+      ? {
+          initialArtifact: {
+            kind: 'web',
+            title: localizedTitle,
+            ...(item.authorName ? { subtitle: item.authorName } : {}),
+            url: previewHref,
+            previewUrl: previewHref,
+          },
+        }
+      : {}),
+    title: `Remix · ${localizedTitle}`,
+    mode,
+    newChat: true,
+    autoSend: false,
+    interactionTrack: 'direct',
+    supportsChoiceCard: false,
+  };
+}
+
+function runSmoothRouteTransition(fn: () => void) {
+  const reduced = typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const doc = typeof document !== 'undefined'
+    ? (document as Document & { startViewTransition?: (cb: () => void) => unknown })
+    : null;
+  if (!reduced && typeof doc?.startViewTransition === 'function') {
+    try {
+      doc.startViewTransition(fn);
+      return;
+    } catch {
+      // Fallback to direct state transition.
+    }
+  }
+  fn();
 }
 
 export type RouteViewportProps = {
@@ -111,6 +207,7 @@ export type RouteViewportProps = {
   returnToExplore: () => void;
   returnToSuperAgent: () => void;
   selectAssetRoute: (assetId: string | null, assetVersion: string | null) => void;
+  onNotify?: (message: string, variant?: 'info' | 'error') => void;
 };
 
 export function RouteViewport({
@@ -160,6 +257,7 @@ export function RouteViewport({
   returnToExplore,
   returnToSuperAgent,
   selectAssetRoute,
+  onNotify,
 }: RouteViewportProps) {
   const gameStudioEnabled = useCloudFeatureEnabled('gameStudio');
   const externalAgentSetup = useExternalAgentSetupAvailable();
@@ -323,6 +421,56 @@ export function RouteViewport({
           />
         </RouteSurface>
       </KeepAliveSlot>
+
+      {page.htmlCommunity && !templatesPage && !settings && (
+        <div className="om-explore-host om-route-surface">
+          <RouteSurface>
+            <LazyHtmlCommunityPage
+              initialItemId={page.htmlCommunityItem}
+              initialTopic={page.htmlCommunityTopic}
+              onItemRouteChange={itemId => navigatePage({ htmlCommunity: true, htmlCommunityItem: itemId }, true)}
+              onRemixItem={item => {
+                const handoff = buildHtmlRemixHandoff(item, locale);
+                queueSuperAgentHandoff(handoff);
+                runSmoothRouteTransition(() => {
+                  navigatePage(
+                    { superAgent: true, superAgentChat: null, superAgentMode: handoff.mode, templates: false },
+                    false,
+                    'from-page',
+                  );
+                });
+              }}
+              onOpenProfile={() => navigatePage({ profile: true, profileTab: 'links', settings: null, templates: false })}
+              onOpenMcp={() => openMcp(undefined, undefined, true)}
+              onNotify={onNotify}
+            />
+          </RouteSurface>
+        </div>
+      )}
+
+      {page.profile && !templatesPage && !settings && (
+        <div className="om-explore-host om-route-surface">
+          <RouteSurface>
+            <LazyProfilePage
+              initialTab={page.profileTab}
+              onTabChange={profileTab => navigatePage({ profileTab }, true)}
+              onOpenHtmlCommunity={(topicTag?: string) => navigatePage({ htmlCommunity: true, htmlCommunityItem: null, htmlCommunityTopic: topicTag ?? null, settings: null, templates: false })}
+              onRemixItem={item => {
+                const handoff = buildHtmlRemixHandoff(item, locale);
+                queueSuperAgentHandoff(handoff);
+                runSmoothRouteTransition(() => {
+                  navigatePage(
+                    { superAgent: true, superAgentChat: null, superAgentMode: handoff.mode, templates: false },
+                    false,
+                    'from-page',
+                  );
+                });
+              }}
+              onNotify={onNotify}
+            />
+          </RouteSurface>
+        </div>
+      )}
 
       {((workflowsEnabled && page.scenarioHub) || adsStudioActive) && !templatesPage && !settings && (
         <div className="om-explore-host om-route-surface">

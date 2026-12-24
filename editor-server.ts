@@ -100,7 +100,15 @@ export function injectRuntimeProduct(html: string, product: ProductId): string {
 }
 
 /** Serves the application bundle, design assets and local game preview clips. */
-export async function serveEditorFile(url: URL, res: ServerResponse, req?: IncomingMessage): Promise<boolean> {
+export async function serveEditorFile(
+  url: URL,
+  res: ServerResponse,
+  req?: IncomingMessage,
+  options?: {
+    transformStudioHtml?: (html: string) => Promise<string> | string;
+    etagSuffix?: string;
+  },
+): Promise<boolean> {
   let relative: string;
   const designFile = resolveDesignSystemFile(url.pathname);
   if (isSpaRoutePath(url.pathname)) relative = 'studio/build/index.html';
@@ -133,7 +141,8 @@ export async function serveEditorFile(url: URL, res: ServerResponse, req?: Incom
     const isStudioIndex = relative === 'studio/build/index.html';
     const runtimeProduct = isStudioIndex ? currentProductId() : undefined;
     const requestCountry = isStudioIndex ? detectRequestCountry(req) : undefined;
-    const etag = `W/"${info.size.toString(16)}-${Math.trunc(info.mtimeMs).toString(16)}${runtimeProduct ? `-${runtimeProduct}` : ''}${requestCountry ? `-${requestCountry}` : ''}"`;
+    const etagSuffix = isStudioIndex && options?.etagSuffix ? `-${options.etagSuffix}` : '';
+    const etag = `W/"${info.size.toString(16)}-${Math.trunc(info.mtimeMs).toString(16)}${runtimeProduct ? `-${runtimeProduct}` : ''}${requestCountry ? `-${requestCountry}` : ''}${etagSuffix}"`;
     const cacheControl = resolveCacheControl(url.pathname, designFile);
     const varyHeader = isStudioIndex ? studioCountryVary : 'Accept-Encoding';
     const baseHeaders: Record<string, string | number> = {
@@ -158,8 +167,11 @@ export async function serveEditorFile(url: URL, res: ServerResponse, req?: Incom
 
     const loadPayload = async (): Promise<Buffer> => {
       const raw = await readFile(fullPath);
-      if (!runtimeProduct && !requestCountry) return raw;
+      if (!runtimeProduct && !requestCountry && !(isStudioIndex && options?.transformStudioHtml)) return raw;
       let html = raw.toString('utf8');
+      if (isStudioIndex && options?.transformStudioHtml) {
+        html = await options.transformStudioHtml(html);
+      }
       if (runtimeProduct) html = injectRuntimeProduct(html, runtimeProduct);
       if (requestCountry) html = injectRuntimeCountry(html, requestCountry);
       return Buffer.from(html, 'utf8');

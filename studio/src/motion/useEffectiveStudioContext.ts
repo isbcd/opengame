@@ -76,7 +76,7 @@ export function useEffectiveStudioContext({
   soundTab,
   activeChatIntent,
 }: {
-  currentPage: 'explore' | 'mcp' | 'plugins' | 'agent' | null;
+  currentPage: 'explore' | 'html-community' | 'profile' | 'mcp' | 'plugins' | 'agent' | null;
   activeChatId?: string | null;
   specialty?: { id: string } | null;
   motionActive?: boolean;

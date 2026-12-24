@@ -346,7 +346,7 @@ export const SiteFooter = memo(function SiteFooter({
           <div className="om-capability-section">
             <h3>{t('Workspace')}</h3>
             <div className="om-capability-list">
-              {gamesEnabled && <Button variant="plain" className="om-nav-item" onClick={() => { track('open_studio', { navTarget: 'community' }); openCommunityPage(); }}>{t('Community', undefined, 'home nav')}</Button>}
+              {gamesEnabled && <Button variant="plain" className="om-nav-item" onClick={() => { track('open_studio', { navTarget: 'community' }); openCommunityPage(); }}>{t('News', undefined, 'home nav')}</Button>}
               <Button variant="plain" className="om-nav-item" onClick={event => { track('template_library'); openLibrary?.(event.currentTarget); }}>{t('Template library')}</Button>
               {onBrandKit && <Button variant="plain" className="om-nav-item" onClick={() => { track('open_brand_kit'); onBrandKit(); }}>{t('Brand Kit')}</Button>}
               <Button variant="plain" className="om-nav-item" onClick={() => { track('open_assets'); openAssets?.(); }}>{t('Workspace assets')}</Button>

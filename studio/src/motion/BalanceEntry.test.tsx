@@ -6,7 +6,7 @@ import { studioEvents } from '../../../tracking/events.ts';
 import { validProperties } from '../../../tracking/core.ts';
 import { Menu } from '../components/ui/Menu';
 import { I18nProvider } from '../i18n/I18n';
-import { BalanceMenuItem, BalanceRing, formatBalance, planLabel, quotaShare } from './BalanceEntry';
+import { AccountAvatar, BalanceMenuItem, BalanceRing, formatBalance, planLabel, quotaShare } from './BalanceEntry';
 import { trackMotion } from './tracking';
 import { trackV2ElementClicked } from './trackingV2';
 import { clearActiveTemplateAttribution, rememberActiveTemplateAttribution } from './entitlementAttribution';
@@ -110,4 +110,20 @@ it('names the plan under the account name', () => {
   expect(planLabel('free', t)).toBe('免费版');
   expect(planLabel('plus', t)).toBe('Plus 套餐');
   expect(planLabel('Pro', t)).toBe('Pro 套餐');
+});
+
+it('renders a valid https account avatar image and falls back to initial on error or unsafe URL', () => {
+  act(() => root.render(<AccountAvatar initial="A" image="https://cdn.example.com/avatar.jpg" share={0.8} />));
+  const img = container.querySelector('img') as HTMLImageElement | null;
+  expect(img).not.toBeNull();
+  expect(img!.getAttribute('src')).toBe('https://cdn.example.com/avatar.jpg');
+  expect(img!.getAttribute('referrerpolicy')).toBe('no-referrer');
+
+  act(() => { img!.dispatchEvent(new Event('error')); });
+  expect(container.querySelector('img')).toBeNull();
+  expect(container.textContent).toBe('A');
+
+  act(() => root.render(<AccountAvatar initial="B" image="http://insecure.example.com/avatar.jpg" share={null} />));
+  expect(container.querySelector('img')).toBeNull();
+  expect(container.textContent).toBe('B');
 });

@@ -83,6 +83,8 @@ async function resolvable(candidates: string[]): Promise<Set<string>> {
     "../motion/PluginsPage.css",
     "../motion/McpClientGrid.css",
     "../motion/nanoBananaHub.css",
+    "../motion/html-community/htmlCommunity.css",
+    "../motion/profile/profile.css",
     "../motion/siteFooter.css",
   ];
   const css = compiled.build(candidates) + hostStyles.map(file => readFileSync(path.join(STYLES_DIR, file), "utf8")).join("\n");

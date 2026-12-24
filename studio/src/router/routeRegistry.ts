@@ -8,6 +8,8 @@ export type WorkspaceRouteId =
   | 'templates'
   | 'not-found'
   | 'explore'
+  | 'html-community'
+  | 'profile'
   | 'agent'
   | 'mcp'
   | 'brand-kit'
@@ -129,6 +131,20 @@ export const workspaceRouteRegistry: readonly WorkspaceRouteDefinition[] = [
     standalone: true,
     trackingPage: 'explore',
     matches: page => page.explore,
+  },
+  {
+    id: 'html-community',
+    keepAlive: false,
+    standalone: true,
+    trackingPage: 'explore',
+    matches: page => Boolean(page.htmlCommunity),
+  },
+  {
+    id: 'profile',
+    keepAlive: false,
+    standalone: true,
+    trackingPage: 'explore',
+    matches: page => Boolean(page.profile),
   },
   {
     id: 'agent',
@@ -294,6 +310,8 @@ export function resolveNavTrackingPage(
 
 export function isWorkspacePageOpen(page: WorkspacePage, templatesPage: boolean): boolean {
   return templatesPage
+    || Boolean(page.htmlCommunity)
+    || Boolean(page.profile)
     || page.superAgent
     || page.notFound
     || page.motion
@@ -316,6 +334,8 @@ export function isWorkspacePageOpen(page: WorkspacePage, templatesPage: boolean)
 export function resolveRouteArrival(page: WorkspacePage, templatesPage: boolean): string | null {
   if (templatesPage) return null;
   if (page.explore) return 'explore';
+  if (page.htmlCommunity) return 'html-community';
+  if (page.profile) return 'profile';
   if (page.motion) return 'motion';
   if (page.designScene && page.designScene !== 'projects' && !page.designProject) return 'design';
   if (page.cinemaLanding) return 'cinema';

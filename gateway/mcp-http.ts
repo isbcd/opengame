@@ -24,7 +24,7 @@ import { allowedHosts, deploymentMode, resolvePublicOrigin } from './agent-runti
 import { readSettings, writeSettings } from './settings-storage.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 
-const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_BODY_BYTES = 20 * 1024 * 1024;
 const MAX_SESSIONS = 128;
 const SESSION_TTL_MS = 30 * 60_000;
 const VALID_MCP_TOKEN = /^om_mcp_[a-f0-9]{16,128}$/;
@@ -115,6 +115,7 @@ function requiresAdmin(tool: McpScopedTool, rawArgs?: unknown): boolean {
   const params = (args.params ?? {}) as Record<string, unknown>;
   switch (tool.name) {
     case 'opendesign_publish':
+      return args.action !== 'list' && args.action !== 'status' && args.action !== 'deploy_status';
     case 'openmotion_game_publish':
     case 'openmotion_game_wechat':
     case 'opendesign_automation':

@@ -152,17 +152,22 @@ export function I18nProvider({ children, initialLocale, initialRouteLocale }: {
   useEffect(() => {
     document.documentElement.lang = locale;
     syncDesktopLocale(locale);
-    const metadata = pageMetadata(locale, cloudDiskless);
-    document.title = metadata.title;
-    for (const attribute of ['name', 'property'] as const) {
-      for (const [key, value] of Object.entries(metadata[attribute])) {
-        let element = document.head.querySelector<HTMLMetaElement>(`meta[${attribute}="${key}"]`);
-        if (!element) {
-          element = document.createElement('meta');
-          element.setAttribute(attribute, key);
-          document.head.append(element);
+    const isHtmlCommunityRoute =
+      typeof window !== 'undefined'
+      && (window.location.pathname === '/html' || window.location.pathname.startsWith('/html/'));
+    if (!isHtmlCommunityRoute) {
+      const metadata = pageMetadata(locale, cloudDiskless);
+      document.title = metadata.title;
+      for (const attribute of ['name', 'property'] as const) {
+        for (const [key, value] of Object.entries(metadata[attribute])) {
+          let element = document.head.querySelector<HTMLMetaElement>(`meta[${attribute}="${key}"]`);
+          if (!element) {
+            element = document.createElement('meta');
+            element.setAttribute(attribute, key);
+            document.head.append(element);
+          }
+          element.content = value;
         }
-        element.content = value;
       }
     }
     const onStorage = (event: StorageEvent) => {

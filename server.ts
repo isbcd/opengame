@@ -20,6 +20,14 @@ import { triggersFor } from './gateway/triggers.ts';
 import { wechatMinigameFor } from './gateway/wechat-minigame.ts';
 import { closeWebPublishFor, webPublishFor } from './gateway/web-publish.ts';
 import { closeDesignDeployFor } from './gateway/design-deploy.ts';
+import { closeHtmlCommunityFor, htmlCommunityFor, htmlCommunityHttp } from './gateway/html-community.ts';
+import {
+  extractHtmlCommunityItemParam,
+  injectHtmlCommunitySeo,
+  isHtmlCommunitySeoPath,
+  renderHtmlCommunityRobotsTxt,
+  renderHtmlCommunitySitemapXml,
+} from './gateway/html-community-seo.ts';
 import { AdaptivePoller } from './shared/lifecycle.ts';
 import { mapWebPublishError, resolveWebPublishTarget } from './gateway/web-publish-ops.ts';
 import { webPublishTargetKinds, type WebPublishMode, type WebPublishTargetKind } from './shared/web-publish.ts';
@@ -1059,6 +1067,16 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         return res.end(result.data);
       }
       return json(res, result.status, result.data);
+    }
+    if (url.pathname === '/api/html-community' || url.pathname.startsWith('/api/html-community/')) {
+      const rootStore = store.workspaceStore ?? store;
+      const acct = gatewayFor(store, context.tracking).account;
+      const publishService = webPublishFor(rootStore.directory, acct);
+      const handled = await htmlCommunityHttp(req, res, url, rootStore.directory, originUrl, input, {
+        accountSummary: () => acct.summary().catch(() => null),
+        webPublishService: publishService,
+      });
+      if (handled) return;
     }
     if (motionRequest && (url.pathname === '/api/web-publish' || url.pathname.startsWith('/api/web-publish/'))) {
       const rootStore = store.workspaceStore ?? store;
@@ -2304,6 +2322,31 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       return await proxyStudio(req, res, url, context.studio.url, disposition);
     }
     if (req.method !== 'GET') return json(res, 405, { error: '不支持此操作' });
+    if (url.pathname === '/robots.txt') {
+      const body = renderHtmlCommunityRobotsTxt(`${proto}://${host || 'localhost'}`);
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' });
+      res.end(body);
+      return;
+    }
+    if (url.pathname === '/sitemap.xml') {
+      const items = await htmlCommunityFor((store.workspaceStore ?? store).directory).listPublicItemsForSeo().catch(() => []);
+      const body = renderHtmlCommunitySitemapXml(`${proto}://${host || 'localhost'}`, items);
+      res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=600' });
+      res.end(body);
+      return;
+    }
+    if (isHtmlCommunitySeoPath(url.pathname)) {
+      const reqOrigin = `${proto}://${host || 'localhost'}`;
+      const itemParam = extractHtmlCommunityItemParam(url.pathname);
+      const seoItem = itemParam
+        ? await htmlCommunityFor((store.workspaceStore ?? store).directory).findItemForSeo(itemParam).catch(() => null)
+        : null;
+      const etagSuffix = Buffer.from(`${url.pathname}:${seoItem?.updatedAt ?? 0}`).toString('base64url').slice(0, 24);
+      if (await serveEditorFile(url, res, req, {
+        etagSuffix,
+        transformStudioHtml: html => injectHtmlCommunitySeo(html, url.pathname, reqOrigin, seoItem),
+      })) return;
+    }
     if (await serveEditorFile(url, res, req)) return;
     return json(res, 404, { error: 'Not found' });
   } catch (error) {
@@ -2649,6 +2692,7 @@ export async function startServer(store = sharedStore, port = runtimeEnv.number(
       closeLocalAgentsFor(rootDir);
       closeWebPublishFor(rootDir);
       closeDesignDeployFor(rootDir);
+      closeHtmlCommunityFor(rootDir);
       server.close();
       server.closeAllConnections();
       localGamePreview?.close();

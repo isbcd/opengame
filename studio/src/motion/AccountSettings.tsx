@@ -1071,6 +1071,7 @@ export function AccountSettings({ subscription = false, openProviders, openFreeI
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const visit = useMemo(() => createOfferVisit({ settingsSection: subscription ? 'subscription' : 'account' }), [subscription]);
   const [refreshing, setRefreshing] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const signedIn = state.account?.state === 'signed-in';
   async function refreshUsage() {
     tracking.reportSettingsClick('account', 'refresh_billing');
@@ -1078,6 +1079,10 @@ export function AccountSettings({ subscription = false, openProviders, openFreeI
     try { await refreshBilling(); } finally { setRefreshing(false); }
   }
   const account = state.account as CloudAccountSummary | null;
+  const avatarSrc = signedIn && typeof account?.user?.image === 'string' && /^https:\/\/[^\s]+$/i.test(account.user.image.trim())
+    ? account.user.image.trim()
+    : null;
+  useEffect(() => { setAvatarFailed(false); }, [avatarSrc]);
   const plan = upgradePlan(account);
   const name = account?.user?.name?.trim(), email = account?.user?.email, named = Boolean(name) && name!.toLowerCase() !== email?.toLowerCase();
   const showGuestAvatar = !signedIn;
@@ -1099,7 +1104,19 @@ export function AccountSettings({ subscription = false, openProviders, openFreeI
     )}
     {state.error ? <SettingsError retry={() => void state.refresh(true)} /> : !account ? <SettingsLoading /> : <>
       <div className="om-account-identity">
-        <span className={showGuestAvatar ? 'om-avatar om-account-guest-avatar' : 'om-avatar'}><RemixIcon name="user-3-line" size={showGuestAvatar ? 26 : 36} /></span>
+        <span className={showGuestAvatar ? 'om-avatar om-account-guest-avatar' : 'om-avatar'}>
+          {avatarSrc && !avatarFailed ? (
+            <img
+              src={avatarSrc}
+              alt=""
+              className="om-account-identity-photo"
+              referrerPolicy="no-referrer"
+              onError={() => setAvatarFailed(true)}
+            />
+          ) : (
+            <RemixIcon name="user-3-line" size={showGuestAvatar ? 26 : 36} />
+          )}
+        </span>
         <h1 className="om-title">{subscription ? t('Subscription & usage') : named ? name : email || t('Your OpenDesign account')}</h1>
         <p className="om-muted">{(subscription || named) && email ? email : t('Your creative workspace, connected.')}</p>
       </div>
