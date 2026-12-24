@@ -16,7 +16,7 @@ import { landingSubmissionGuard, useLandingHomeHandoff } from './useLandingHomeH
 
 describe('useLandingHomeHandoff', () => {
   afterEach(() => { setPrivateSwrIdentity(null); });
-  it.each(['quota', 'readback', 'retyped'])('warns once per failed save and retries the same editor value after %s', async scenario => {
+  it.each(['quota', 'readback', 'retyped'])('keeps save retries scoped to the original draft on %s', async scenario => {
     const id = 'h-model-1';
     const record = { id, ownerKind: 'authenticated', ownerAccountId: 'first', prompt: 'original', files: [], media: {} };
     mocks.readLandingHomeHandoff.mockResolvedValue(record);
@@ -28,7 +28,14 @@ describe('useLandingHomeHandoff', () => {
     const storage = safeSessionStorage()!;
     const key = 'om:studio:landing-draft:v1';
     const edit = { requestId: id, prompt: 'new content', attachments: [], busy: false, occupied: true };
-    if (scenario === 'retyped') controls.onEdit?.({ ...edit, prompt: '', occupied: false });
+    if (scenario === 'retyped') {
+      const detach = vi.fn();
+      controls.onEdit?.({ ...edit, prompt: '', occupied: false, detach });
+      controls.onEdit?.(edit);
+      expect(detach).toHaveBeenCalledTimes(1);
+      expect(storage.getItem(key)).toBeNull();
+      return;
+    }
     vi.stubGlobal('sessionStorage', { getItem: () => '{}', setItem: () => {
       if (scenario !== 'readback') throw new Error('full');
     } });

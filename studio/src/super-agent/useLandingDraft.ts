@@ -19,6 +19,7 @@ export type LandingEditor = {
   attachments: NonNullable<SuperAgentHandoffPayload['attachments']>;
   busy: boolean;
   occupied: boolean;
+  detach?: () => void;
   hasLandingInput?: () => boolean;
 };
 type StoredDraft = {
@@ -100,9 +101,9 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
   useEffect(() => subscribePrivateStorageInvalidation(leaving => { if (leaving) leave(); }), [leave]);
 
   const failed = useRef(false);
-  const persist = useCallback((draft: StoredDraft, temporary = false) => {
+  const persist = useCallback((draft: StoredDraft, { temporary = false, submitting = false } = {}) => {
     const saved = !temporary && saveDraft(draft);
-    if (!saved && !failed.current) latest.current.onNotice?.('Your prompt was not saved. Copy it before leaving this page.');
+    if (!saved && (submitting || !failed.current)) latest.current.onNotice?.('Your prompt was not saved. Copy it before leaving this page.');
     failed.current = !saved;
     return saved;
   }, []);
@@ -127,7 +128,7 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
       const id = same ? prior.id : prior ? crypto.randomUUID() : draft.payload.requestId;
       draft.submitted = { id, prompt, files };
       draft.payload = { ...draft.payload, prompt, attachments };
-      return persist(draft) && id;
+      return persist(draft, { submitting: true }) && id;
     },
   }), [clear, persist]);
 
@@ -214,7 +215,7 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     };
     payload[landingRequest] = actions(draft);
     current.current = draft;
-    return persist(draft, temporary);
+    return persist(draft, { temporary });
   }, [actions, persist]);
 
   const onEditor = useCallback((state: LandingEditor) => {
@@ -223,15 +224,16 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     if (!draft || state.busy || !state.requestId || draft.payload.requestId !== state.requestId) return;
     // A retained upload source still has the original text and files. Save even an empty edit until it retires.
     if (!state.prompt && !state.attachments.length && !draft.pendingUploads) {
-      removeDraft(state.requestId);
-      draft.payload = { requestId: state.requestId, prompt: '', autoSend: false, newChat: true };
+      clear(state.requestId);
+      state.detach?.();
+      latest.current.consumeSource?.(state.requestId);
       return;
     }
     const { prompt, attachments } = state;
     if (!failed.current && draft.payload.prompt === prompt && draft.payload.attachments === attachments) return true;
     draft.payload = { ...draft.payload, prompt, attachments };
     return persist(draft);
-  }, [persist]);
+  }, [clear, persist]);
 
   return { remember, clear, onEditor, keepExisting, sourceId };
 }

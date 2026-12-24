@@ -31,6 +31,55 @@ const landingOptions = {
   engine: 'codex',
 };
 
+it('explains each blocked Send and detaches a cleared homepage draft even when storage stays full', async () => {
+  const owner = { appUserId: 'a', userId: 'u', workspaceId: 'w' };
+  const notice = vi.fn();
+  const consumeSource = vi.fn();
+  const hook = createRoot(document.createElement('div'));
+  let draft!: ReturnType<typeof useLandingDraft>;
+  function Hook() {
+    draft = useLandingDraft({ active: false, cloudGuest: false, cloudAccountEpoch: 1, chatId: null,
+      onNotice: notice, consumeSource, applyPendingHandoff: vi.fn() }, async () => owner);
+    return null;
+  }
+  const storage = safeSessionStorage()!;
+  const original = storage.setItem.bind(storage);
+  const save = vi.spyOn(storage, 'setItem').mockImplementation((key, value) => {
+    if (key === 'om:studio:landing-draft:v1') throw new Error('full');
+    original(key, value);
+  });
+  try {
+    await act(async () => hook.render(<Hook />));
+    const entry: LandingEntry = { prompt: 'Homepage text', requestId: 'landing', autoSend: false, hiddenInstructions: 'Old instructions' };
+    expect(draft.remember(owner, entry, false, [], [])).toBe(false);
+    const first = renderForSubmit({ ...landingOptions, onSendResult: true,
+      draftSeed: buildHandoffDraftSeed(1, entry), onLandingEditor: draft.onEditor });
+    await flush();
+    const editor = getNearestEditorFromDOMNode(container!.querySelector('.om-sa-composer-editor')!)!;
+    expect(notice).toHaveBeenCalledTimes(1);
+    for (let click = 0; click < 2; click++) {
+      notice.mockClear();
+      await clickSend();
+      expect(first.sends).toHaveLength(0);
+      expect.soft(notice).toHaveBeenCalledExactlyOnceWith('Your prompt was not saved. Copy it before leaving this page.');
+      expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toContain(entry.prompt);
+    }
+    await act(async () => editor.update(() => { $getRoot().clear(); }));
+    await flush();
+    await act(async () => editor.update(() => { $getRoot().selectEnd().insertText('Unrelated prompt'); }));
+    await flush();
+    await clickSend();
+    expect.soft(consumeSource).toHaveBeenCalledExactlyOnceWith('landing');
+    expect(first.sends).toHaveLength(1);
+    expect(first.sends[0].text).toBe('Unrelated prompt');
+    expect(first.sends[0].meta?.requestId).toBeUndefined();
+    expect(first.sends[0].meta?.hiddenInstructions).toBeUndefined();
+  } finally {
+    save.mockRestore();
+    await act(async () => hook.unmount());
+  }
+});
+
 it('prepares only once on double click and keeps the ID on retry', async () => {
   setCachedCloudDisklessMode(true);
   try {

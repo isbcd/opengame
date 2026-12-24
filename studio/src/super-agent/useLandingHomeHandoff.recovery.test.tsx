@@ -55,11 +55,11 @@ describe('useLandingHomeHandoff', () => {
       mocks.holdSuperAgentHandoff.mockClear();
       await render(2);
       if (scenario === 'legacy') expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: 'legacy' }));
-      else if (['cleared', 'sent', 'confirmed', 'different user', 'different workspace', 'logout', 'unknown'].includes(scenario)) {
+      else if (['cleared', 'retyped', 'sent', 'confirmed', 'different user', 'different workspace', 'logout', 'unknown'].includes(scenario)) {
         expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
         expect(storage.getItem(key) !== null).toBe(scenario === 'unknown');
       } else expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-        prompt: ['edited', 'retyped'].includes(scenario) ? ' edited ' : prompt, autoSend: false,
+        prompt: scenario === 'edited' ? ' edited ' : prompt, autoSend: false,
       }));
     },
   );

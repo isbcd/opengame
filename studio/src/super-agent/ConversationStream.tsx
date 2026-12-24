@@ -1328,6 +1328,7 @@ export function ConversationStream({
   useLayoutEffect(() => {
     if (active && !chat && prevScopeKeyRef.current === effectiveScopeKey) onLandingEditor?.({
       requestId: pendingDraftRequestIdRef.current?.requestId, prompt: text, attachments, hasLandingInput,
+      detach: () => { pendingDraftRequestIdRef.current = null; pendingHiddenInstructionsRef.current = pendingContextTagsRef.current = undefined; },
       busy: uploading || submittingRef.current || sending, occupied: Boolean(text || hasDraft || attachments.length || uploading || inlineMentions.length),
     });
   });
@@ -2254,8 +2255,7 @@ export function ConversationStream({
       // A built-in template owns its retries from this click, including any restored editor snapshot.
       if (canScaffoldGame && isLocalTemplateRemix && activeModeOptions.gameTemplate?.source === 'template' && submittedDraftRequest?.consumeLanding) {
         if (!submittedDraftRequest.consumeLanding()) return;
-        draftSnapshot.request = null;
-        pendingDraftRequestIdRef.current = null;
+        draftSnapshot.request = pendingDraftRequestIdRef.current = null;
       }
       if (scaffold) {
         const selectedTemplate = selectedGameTemplate;
