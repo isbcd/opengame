@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { preparePilotAttachments } from '../gateway/cloud/pilot/attachments.ts';
-import { buildPilotInput } from '../gateway/cloud/pilot/input.ts';
+import { preparePilotAttachments } from '../../gateway/cloud/pilot/attachments.ts';
+import { buildPilotInput } from '../../gateway/cloud/pilot/input.ts';
 import {
   buildPilotWorkflowContext,
   buildPilotWorkflowTemplateContext,
   WORKFLOW_CONTEXT_MAX_BYTES,
   WORKFLOW_CONTEXT_TAG,
-} from '../gateway/cloud/pilot/workflow-context.ts';
-import { validateWorkflowAttachments } from '../gateway/cloud/scenario-runs.ts';
-import { ScenarioRuns } from '../gateway/scenario-runs.ts';
-import { findScenario } from '../shared/scenarios.ts';
-import type { ScenarioRecordStore } from '../src/contracts/scenario-store.ts';
+} from '../../gateway/cloud/pilot/workflow-context.ts';
+import { validateWorkflowAttachments } from '../../gateway/cloud/scenario-runs.ts';
+import { ScenarioRuns } from '../../gateway/scenario-runs.ts';
+import { findScenario } from '../../shared/scenarios.ts';
+import type { ScenarioRecordStore } from '../../src/contracts/scenario-store.ts';
 
 function memoryScenarioStore(): ScenarioRecordStore {
   const runs = new Map<string, Record<string, unknown>>();
