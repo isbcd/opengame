@@ -1389,6 +1389,7 @@ export function ConversationStream({
         mode: 'guest',
         hookId,
         entryId,
+        ...(pickerEntryId ? { signInClickTracked: true } : {}),
         ...(pickerEntryId || mediaDraft ? { preferPopup: true } : {}),
         returnTo: currentReturnToPath(),
         ...(studioId ? { attribution: { studioId } } : {}),

@@ -687,7 +687,7 @@ export function SuperAgentWorkspace({
   const { data: runtimesDir, error: runtimesError, loading: runtimesLoading, refresh: refreshRuntimes } = useAgentRuntimes();
   const isCloudOnly = cloud || !externalAgentSetup || runtimesDir?.deploymentMode === 'cloud';
   const launchHostAgent = useLaunchHostAgent();
-  const agents = agentDir?.agents ?? [];
+  const agents = useMemo(() => agentDir?.agents ?? [], [agentDir?.agents]);
 
   const availableRuntimes = useMemo<AgentRuntimeInfo[]>(
     () => buildAvailableRuntimes({
@@ -1781,7 +1781,7 @@ export function SuperAgentWorkspace({
     markMaterializedInPlace(conversation.id);
     onChatIdChange(conversation.id, true);
     return conversation;
-  }, [selection.runtimeId, selection.engine, turnModel, permissionMode, applyChatSnapshot, onChatIdChange, upsertGlobalConversation, setConversations]);
+  }, [selection.runtimeId, selection.engine, requestedCreateModel, permissionMode, applyChatSnapshot, onChatIdChange, upsertGlobalConversation, setConversations]);
 
   const applyPendingHandoff = useCallback(() => {
     if (!active) return;

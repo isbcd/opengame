@@ -6,7 +6,7 @@ import { closeGuestPrompt, readGuestPrompt, subscribeGuestPrompt, type ActiveGue
 import { useGameHost } from "./host/context";
 import { useI18n } from "./host/i18n";
 import { send } from "./host/tracking/reporting";
-import { getV2ActivePageContext, trackV2ElementClicked } from "./host/tracking/trackingV2";
+import { getV2ActivePageContext, trackV2ElementClicked, trackV2ElementViewed } from "./host/tracking/trackingV2";
 
 type Modal = typeof import("./GuestSignInModal").GuestSignInModal;
 
@@ -47,7 +47,7 @@ export function preloadGuestSignInModal(): Promise<void> {
   );
 }
 
-export function trackGuestSignInStart(prompt: ActiveGuestPrompt): void {
+export function trackGuestSignInStart(prompt: ActiveGuestPrompt, isRetry = false): void {
   const { hookId, entryId, attribution } = prompt;
   const fields = {
     ...(attribution?.gateReason && { gate_reason: attribution.gateReason }),
@@ -63,7 +63,25 @@ export function trackGuestSignInStart(prompt: ActiveGuestPrompt): void {
   } as const;
   const studio = { studio: attribution?.studioId ?? "game" };
   send("ui_click", { page_name: "studio", area: "entitlement_modal", element: "sign_in", hook_id: hookId, entry_id: entryId, ...fields });
-  trackV2ElementClicked({ ...v2, element: "sign_in" }, studio);
+  if (isRetry || !prompt.signInClickTracked) {
+    trackV2ElementClicked({ ...v2, element: "sign_in" }, studio);
+  }
+}
+
+export function trackGuestSignInDismiss(prompt: ActiveGuestPrompt, method: "close_button" | "escape_key"): void {
+  const page = getV2ActivePageContext();
+  trackV2ElementClicked(
+    {
+      page: page?.page ?? "studio",
+      ...(page?.scene ? { scene: page.scene } : {}),
+      area: "entitlement_gate",
+      element: "dismiss",
+      option_value: method,
+      hook_id: normalizeHookId(prompt.hookId),
+      entry_id: prompt.entryId,
+    },
+    { studio: prompt.attribution?.studioId ?? "game" },
+  );
 }
 
 interface ActiveAttemptState {
@@ -83,6 +101,7 @@ export function GuestSignInLayer() {
   const mountedRef = useRef(true);
   const activeRef = useRef<ActiveAttemptState | null>(null);
   activeRef.current = active;
+  const viewedPromptIdRef = useRef<number | null>(null);
   const attemptSeqRef = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
   const cancellationRef = useRef<(() => Promise<void>) | null>(null);
@@ -115,7 +134,8 @@ export function GuestSignInLayer() {
     }
   };
 
-  const cancelRedirect = async (prompt: ActiveGuestPrompt) => {
+  const cancelRedirect = async (prompt: ActiveGuestPrompt, dismissMethod?: "close_button" | "escape_key") => {
+    if (dismissMethod) trackGuestSignInDismiss(prompt, dismissMethod);
     attemptSeqRef.current += 1;
     const controller = controllerRef.current;
     controllerRef.current = null;
@@ -131,7 +151,7 @@ export function GuestSignInLayer() {
     }
   };
 
-  const startPromptAttempt = (prompt: ActiveGuestPrompt, fromEffect: boolean) => {
+  const startPromptAttempt = (prompt: ActiveGuestPrompt, fromEffect: boolean, isRetry = false) => {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -143,7 +163,26 @@ export function GuestSignInLayer() {
       && attemptSeqRef.current === seq
       && !controller.signal.aborted;
 
-    trackGuestSignInStart(prompt);
+    if (viewedPromptIdRef.current !== prompt.id) {
+      viewedPromptIdRef.current = prompt.id;
+      const page = getV2ActivePageContext();
+      trackV2ElementViewed(
+        {
+          page: page?.page ?? "studio",
+          ...(page?.scene ? { scene: page.scene } : {}),
+          area: "entitlement_gate",
+          element: "gate",
+          hook_id: normalizeHookId(prompt.hookId),
+          entry_id: prompt.entryId,
+        },
+        {
+          studio: prompt.attribution?.studioId ?? "game",
+          viewKey: `entitlement_promo_modal:${prompt.entryId}`,
+        },
+      );
+    }
+
+    trackGuestSignInStart(prompt, isRetry);
 
     const pendingState: ActiveAttemptState = { prompt, status: "pending", attemptSeq: seq };
     activeRef.current = pendingState;
@@ -253,8 +292,9 @@ export function GuestSignInLayer() {
       if (event.key !== "Escape") return;
       event.preventDefault();
       if (isRedirecting) {
-        void cancelRedirect(currentPrompt);
+        void cancelRedirect(currentPrompt, "escape_key");
       } else {
+        trackGuestSignInDismiss(currentPrompt, "escape_key");
         dismissPrompt(currentPrompt);
       }
     };
@@ -269,8 +309,8 @@ export function GuestSignInLayer() {
   const managed: ManagedGuestSignIn = {
     status: active.status,
     attemptSeq: active.attemptSeq,
-    retry: () => startPromptAttempt(active.prompt, false),
-    cancelRedirect: () => cancelRedirect(active.prompt),
+    retry: () => startPromptAttempt(active.prompt, false, true),
+    cancelRedirect: () => cancelRedirect(active.prompt, "close_button"),
     dismiss: () => dismissPrompt(active.prompt),
   };
 
@@ -290,7 +330,7 @@ export function GuestSignInLayer() {
       <div className="motion-loading" data-full-page data-fixed role="status" aria-live="polite">
         <OpenDesignLoadingMark height={32} className="motion-loading-mark" />
         <span className="motion-loading-label">{t("Connecting…")}</span>
-        <button type="button" className="om-button" onClick={() => void cancelRedirect(active.prompt)}>
+        <button type="button" className="om-button" onClick={() => void cancelRedirect(active.prompt, "close_button")}>
           {t("Cancel")}
         </button>
       </div>

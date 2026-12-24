@@ -45,14 +45,14 @@ export function reportAdsRecreateModalShown(templateId: string): void {
     element: 'modal',
     ...slugField('template_id', templateId),
   });
-  const workId = sanitizeV2EntityId(templateId);
+  const validTemplateId = sanitizeV2EntityId(templateId);
   trackV2ElementViewed({
     page: 'template_detail',
     area: 'template_detail',
     element: 'detail',
-    ...(workId ? { work_id: workId } : {}),
+    ...(validTemplateId ? { template_id: validTemplateId } : {}),
   }, {
-    viewKey: `ads_recreate:${workId ?? 'default'}`,
+    viewKey: `ads_recreate:${validTemplateId ?? 'default'}`,
     studio: 'motion',
   });
 }
@@ -123,18 +123,66 @@ export function reportAdsClick(
     ...(templateAction ? { template_action: templateAction } : {}),
     ...(promptEdited === undefined ? {} : { prompt_edited: promptEdited }),
   });
-  const v2Area = area === 'ads_recreate' ? 'template_detail' : area === 'ads_templates' ? 'template_library' : 'studio_toolbar';
-  const v2Element = sanitizeSnakeEnum(element) ?? 'other';
-  const workId = sanitizeV2EntityId(templateId);
+  const v2Area =
+    area === 'ads_recreate'
+      ? 'template_detail'
+      : area === 'ads_templates'
+        ? 'template_library'
+        : area === 'ads_hero'
+          ? 'composer'
+          : 'studio_toolbar';
+  const v2Element =
+    area === 'ads_recreate' && element === 'open_studio'
+      ? 'recreate_template'
+      : (sanitizeSnakeEnum(element) ?? 'other');
+  const validTemplateId = sanitizeV2EntityId(templateId);
   const optionValue = sanitizeSnakeEnum(resolvedFilter ?? templateAction ?? sceneId);
+  const v2Position = position === undefined ? undefined : Math.max(0, Math.floor(position)) + 1;
   trackV2ElementClicked({
     page: area === 'ads_recreate' ? 'template_detail' : 'studio',
     area: v2Area,
     element: v2Element,
-    ...(workId ? { work_id: workId } : {}),
+    ...(validTemplateId ? { template_id: validTemplateId } : {}),
     ...(optionValue ? { option_value: optionValue } : {}),
-    ...(position === undefined ? {} : { position: Math.max(0, Math.floor(position)) }),
+    ...(v2Position === undefined ? {} : { position: v2Position }),
   }, { studio: 'motion' });
+}
+
+/** Direct v2 interaction helper for Marketing Studio hero composer controls. */
+export function reportAdsComposerV2Click(
+  element: 'filter' | 'upload_asset' | 'dismiss',
+  optionValue?: string,
+): void {
+  const option = sanitizeSnakeEnum(optionValue);
+  trackV2ElementClicked(
+    {
+      page: 'studio',
+      area: 'composer',
+      element,
+      ...(option ? { option_value: option } : {}),
+    },
+    { studio: 'motion' },
+  );
+}
+
+/** Direct v2 interaction helper for Marketing Studio template recreate dialog controls. */
+export function reportAdsRecreateV2Click(
+  templateId: string,
+  element: 'upload_asset' | 'dismiss' | 'toggle_instruction' | 'copy_brief' | 'open_template',
+  optionValue?: string,
+): void {
+  const validTemplateId = sanitizeV2EntityId(templateId);
+  const option = sanitizeSnakeEnum(optionValue);
+  trackV2ElementClicked(
+    {
+      page: 'template_detail',
+      area: 'template_detail',
+      element,
+      ...(validTemplateId ? { template_id: validTemplateId } : {}),
+      ...(option ? { option_value: option } : {}),
+    },
+    { studio: 'motion' },
+  );
 }
 
 /** Observed reference upload outcome in Ads Studio recreate modal or 3-step workbench. */

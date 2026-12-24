@@ -408,6 +408,7 @@ export function ScenarioHub({
 
     reportAdsClick('ads_hero', 'try_prompt', {
       sceneId: targetId,
+      filterValue: activeHeroChannel.id,
       promptEdited: Boolean(trimmed || hasPhoto),
     });
 
@@ -799,10 +800,12 @@ export function ScenarioHub({
               activeHeroStyle={activeHeroStyle}
               onSelectStyleIdx={setHeroStyleIdx}
               onAgentSelectionChange={handleHeroAgentSelectionChange}
-              onGuestModelPick={() => {
+              onGuestModelPick={entryId => {
                 chrome?.startGuestSignIn?.({
                   action: 'create_brief',
                   hookId: 'model_picker_upgrade',
+                  entryId,
+                  signInClickTracked: true,
                 });
               }}
               heroSubmitting={heroSubmitting}

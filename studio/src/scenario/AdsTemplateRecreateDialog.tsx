@@ -8,7 +8,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { uploadLibraryAsset } from '../motion/assetClient';
 import '../motion/sceneDiscovery.css';
-import { reportAdsClick, reportAdsRecreateModalShown } from './adsTracking';
+import { reportAdsClick, reportAdsRecreateModalShown, reportAdsRecreateV2Click } from './adsTracking';
 import { formatKitStyleTitle } from './adsKitStyleCatalog';
 import type { CuratedAdTemplate } from './curatedAdTemplates';
 import { MARKETPLACE_TEMPLATE_IDS } from './marketplaceImageTemplates';
@@ -70,7 +70,11 @@ export function AdsTemplateRecreateDialog({
   const isZh = locale.toLowerCase().startsWith('zh');
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const shownTemplateRef = useRef<string | null>(null);
-  useDialogBehavior({ open: true, containerRef: dialogRef, onClose });
+  const closeWithReason = (method: 'close_button' | 'backdrop' | 'escape_key') => {
+    reportAdsRecreateV2Click(template.id, 'dismiss', method);
+    onClose();
+  };
+  useDialogBehavior({ open: true, containerRef: dialogRef, onClose: () => closeWithReason('escape_key') });
   const isVideoTemplate = Boolean(template.previewVideo);
   const localizedTitle = t(template.titleEn);
   const kitStyleTitle = (isVideoTemplate || MARKETPLACE_TEMPLATE_IDS.has(template.id))
@@ -172,18 +176,21 @@ export function AdsTemplateRecreateDialog({
       if (isEditing) return;
       if (event.key === 'ArrowLeft') {
         event.preventDefault();
+        reportAdsRecreateV2Click(template.id, 'open_template', 'prev');
         onStep?.(-1);
       } else if (event.key === 'ArrowRight') {
         event.preventDefault();
+        reportAdsRecreateV2Click(template.id, 'open_template', 'next');
         onStep?.(1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [canCycle, onStep]);
+  }, [canCycle, onStep, template.id]);
 
   const handleCopyPrompt = () => {
     if (!promptText.trim()) return;
+    reportAdsRecreateV2Click(template.id, 'copy_brief');
     void navigator.clipboard?.writeText(promptText).then(() => {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
@@ -240,7 +247,7 @@ export function AdsTemplateRecreateDialog({
       aria-modal="true"
       aria-label={t('Style reference: {title}', { title: kitStyleTitle })}
       onClick={event => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) closeWithReason('backdrop');
       }}
     >
       <div className="om-hub-lightbox-shell">
@@ -250,7 +257,10 @@ export function AdsTemplateRecreateDialog({
             variant="plain"
             className="om-hub-lightbox-nav"
             aria-label={t('Previous showcase')}
-            onClick={() => onStep?.(-1)}
+            onClick={() => {
+              reportAdsRecreateV2Click(template.id, 'open_template', 'prev');
+              onStep?.(-1);
+            }}
           >
             <RemixIcon name="arrow-left-s-line" size={22} />
           </Button>
@@ -301,7 +311,10 @@ export function AdsTemplateRecreateDialog({
                       variant="plain"
                       className="om-hub-lightbox-close"
                       aria-label={t('Previous showcase')}
-                      onClick={() => onStep?.(-1)}
+                      onClick={() => {
+                        reportAdsRecreateV2Click(template.id, 'open_template', 'prev');
+                        onStep?.(-1);
+                      }}
                     >
                       <RemixIcon name="arrow-left-s-line" size={18} />
                     </Button>
@@ -310,7 +323,10 @@ export function AdsTemplateRecreateDialog({
                       variant="plain"
                       className="om-hub-lightbox-close"
                       aria-label={t('Next showcase')}
-                      onClick={() => onStep?.(1)}
+                      onClick={() => {
+                        reportAdsRecreateV2Click(template.id, 'open_template', 'next');
+                        onStep?.(1);
+                      }}
                     >
                       <RemixIcon name="arrow-right-s-line" size={18} />
                     </Button>
@@ -321,7 +337,7 @@ export function AdsTemplateRecreateDialog({
                   variant="plain"
                   className="om-hub-lightbox-close"
                   aria-label={t('Close')}
-                  onClick={onClose}
+                  onClick={() => closeWithReason('close_button')}
                 >
                   <RemixIcon name="close-line" size={18} />
                 </Button>
@@ -379,7 +395,10 @@ export function AdsTemplateRecreateDialog({
                     variant="plain"
                     className="om-ads-lightbox-upload-remove"
                     aria-label={t('Remove product photo')}
-                    onClick={() => setProductPhoto(null)}
+                    onClick={() => {
+                      reportAdsRecreateV2Click(template.id, 'dismiss', 'product_photo');
+                      setProductPhoto(null);
+                    }}
                   >
                     <RemixIcon name="close-line" size={14} aria-hidden="true" />
                   </Button>
@@ -389,7 +408,10 @@ export function AdsTemplateRecreateDialog({
                   type="button"
                   variant="plain"
                   className="om-ads-lightbox-upload-trigger"
-                  onClick={() => productInputRef.current?.click()}
+                  onClick={() => {
+                    reportAdsRecreateV2Click(template.id, 'upload_asset');
+                    productInputRef.current?.click();
+                  }}
                 >
                   <span className="om-ads-lightbox-upload-icon" aria-hidden="true">
                     <RemixIcon name="image-line" size={16} />
@@ -416,7 +438,11 @@ export function AdsTemplateRecreateDialog({
                   variant="plain"
                   className="om-ads-lightbox-prompt-toggle"
                   aria-expanded={promptExpanded}
-                  onClick={() => setPromptExpanded(prev => !prev)}
+                  onClick={() => {
+                    const next = !promptExpanded;
+                    reportAdsRecreateV2Click(template.id, 'toggle_instruction', next ? 'on' : 'off');
+                    setPromptExpanded(next);
+                  }}
                 >
                   <span>{t('Prompt')}</span>
                   <RemixIcon
@@ -532,7 +558,10 @@ export function AdsTemplateRecreateDialog({
             variant="plain"
             className="om-hub-lightbox-nav"
             aria-label={t('Next showcase')}
-            onClick={() => onStep?.(1)}
+            onClick={() => {
+              reportAdsRecreateV2Click(template.id, 'open_template', 'next');
+              onStep?.(1);
+            }}
           >
             <RemixIcon name="arrow-right-s-line" size={22} />
           </Button>
