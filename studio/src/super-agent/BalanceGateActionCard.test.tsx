@@ -398,8 +398,8 @@ describe('BalanceGateActionCard anchor attribution and paid-tier routing', () =>
     },
   );
 
-  it('pauses recovery polling while the checkout tab is hidden and resumes on visibility return', async () => {
-    bindChatAccount({ state: 'signed-in', userId: 'owner', activeWorkspace: { id: 'workspace' } } as Parameters<typeof bindChatAccount>[0]);
+  it.each([true, false])('pauses recovery polling while the checkout tab is hidden and resumes on visibility return (known owner: %s)', async known => {
+    if (known) bindChatAccount({ state: 'signed-in', userId: 'owner', activeWorkspace: { id: 'workspace' } } as Parameters<typeof bindChatAccount>[0]);
     setCachedCloudDisklessMode(true);
     setHostedSubscriptionAccount({
       state: 'signed-in',
@@ -408,7 +408,7 @@ describe('BalanceGateActionCard anchor attribution and paid-tier routing', () =>
       consoleUrl: 'https://open-design.ai/console',
     });
     const mockGateway = vi.mocked(gatewayClient.gatewayRequest);
-    mockGateway.mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '0.02' });
+    mockGateway.mockResolvedValue({ state: 'signed-in', userId: 'owner', activeWorkspace: { id: 'workspace' }, plan: 'free', balance: '0.02' });
     const onResume = vi.fn(async () => {});
     const saRouteCtx = {
       arrival: { page: 'chat' as const, studio: 'super_agent' as const, workType: 'none' as const },
@@ -424,7 +424,7 @@ describe('BalanceGateActionCard anchor attribution and paid-tier routing', () =>
         <V2RouteContext.Provider value={saRouteCtx}>
           <GateActionCard
             card={{ id: 'e07-hidden-poll', kind: 'top_up', entry: 'agent_media_balance_low' }}
-            handoffKey="chat-sa:hidden-poll"
+            handoffKey={`chat-sa:hidden-poll:${known}`}
             onResume={onResume}
           />
         </V2RouteContext.Provider>,
@@ -439,6 +439,10 @@ describe('BalanceGateActionCard anchor attribution and paid-tier routing', () =>
       await act(async () => {
         anchor.click();
       });
+
+      // A cold click resolves its owner before checkout. This is independent of polling.
+      expect(mockGateway.mock.calls).toEqual(known ? [] : [['account/summary']]);
+      mockGateway.mockClear();
 
       // Advancing well past POLL_INTERVAL_MS while hidden must issue zero background refresh calls.
       await act(async () => {
