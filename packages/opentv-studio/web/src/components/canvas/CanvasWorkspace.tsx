@@ -88,6 +88,7 @@ import { buildWorkspacePath } from '@/router/paths';
 import { confirmCanvasLeave, isCanvasDraftChecking, previewDefaultNodeAspectRatio, useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
 import { useElementViewed } from '@/tracking/useElementViewed';
+import { getMaterialPresetPromptSnippet } from '@shared/material-presets';
 import { OPENTV_ASSET_MIME, OPENTV_NODE_TYPE_MIME, OPENTV_PRESET_MIME } from '@/utils/canvasDrop';
 import { isCrossStudioAsset } from '@shared/workspace-assets';
 import { displayNodeLabel } from '@/utils/nodeVisuals';
@@ -131,6 +132,8 @@ import { MediaLightbox } from './MediaLightbox';
 import { MultiSelectBar } from './MultiSelectBar';
 import { PortalContainer } from '@/productRoot';
 import { canDeleteCanvasSelection, guardCanvasDeletion } from './canvasDeletion';
+import { getScriptToAnchorViolation } from './canvasGuardrails';
+import { useI18n } from '@/store/useI18n';
 import { SaveSubgraphDialog } from './SaveSubgraphDialog';
 import { RunReviewDialog } from './RunReviewDialog';
 import { resolveUnsupportedMediaFallback, templateReferenceCount } from '@shared/account-models';
@@ -283,6 +286,7 @@ const CanvasInner: React.FC = () => {
   const lastRemoteCanvasSyncKey = useAppStore((s) => s.lastRemoteCanvasSyncKey);
   const jobs = useAppStore((s) => s.jobs);
   const activeEntities = useAppStore((s) => s.getActiveProject()?.entities);
+  const { canvasAudit } = useI18n();
   const canvasMediaHealth = useAppStore((s) =>
     activeProjectId && activeCanvasId
       ? s.canvasMediaHealth[`${activeProjectId}:${activeCanvasId}`]
@@ -798,6 +802,7 @@ const CanvasInner: React.FC = () => {
       }
 
       const badge = getEdgeSemanticBadge(e, nodesById, isZh);
+      const anchorViolation = getScriptToAnchorViolation(srcNode, tgtNode, canvas, activeEntities);
       const isSelected = selectedEdgeIds.includes(e.id);
       const isAnimated = Boolean(e.animated) || runningIds.has(e.source) || runningIds.has(e.target);
       const isFlowing =
@@ -806,6 +811,9 @@ const CanvasInner: React.FC = () => {
         selectedNodeIds.includes(e.source) ||
         selectedNodeIds.includes(e.target) ||
         recentEdgeIds.has(e.id);
+      const edgeLabelText = anchorViolation
+        ? canvasAudit.pollutedEdgeLabel
+        : (e.label ?? badge.label);
       result.push({
         id: e.id,
         type: 'semantic',
@@ -820,12 +828,25 @@ const CanvasInner: React.FC = () => {
           channel: badge.channel,
           semanticLabel: e.label ?? badge.label,
           flowing: isFlowing,
+          ...(anchorViolation
+            ? {
+                warningTone: 'danger' as const,
+                warningLabel: canvasAudit.pollutedEdgeLabel,
+                warningTooltip: canvasAudit.pollutedEdgeTooltip,
+              }
+            : {}),
+          disconnectLabel: edgeLabelText
+            ? canvasAudit.disconnectEdgeAria(edgeLabelText)
+            : canvasAudit.disconnectEdgeFallbackAria,
           onDelete: handleDeleteSingleEdge,
         },
       });
     }
     return result;
   }, [
+    canvas,
+    activeEntities,
+    canvasAudit,
     canvasEdges,
     nodesById,
     isZh,
@@ -954,9 +975,12 @@ const CanvasInner: React.FC = () => {
       const src = nodesById.get(connection.source);
       const tgt = nodesById.get(connection.target);
       if (!src || !tgt) return false;
+      if (getScriptToAnchorViolation(src, tgt, canvas, activeEntities)) {
+        return false;
+      }
       return canNodesConnect(src.type, tgt.type, canvasPortMode(tgt));
     },
-    [nodesById],
+    [nodesById, canvas, activeEntities],
   );
 
   const handleConnect = useCallback(
@@ -1022,15 +1046,26 @@ const CanvasInner: React.FC = () => {
           ? rawFromHandleId
           : undefined;
       const dropNodeEl = targetEl.closest('.react-flow__node') as HTMLElement | null;
-      if (dropNodeEl && !targetEl.closest('.react-flow__handle')) {
+      const droppedOnHandle = Boolean(targetEl.closest('.react-flow__handle'));
+      if (dropNodeEl) {
         const dropNodeId = dropNodeEl.getAttribute('data-id');
         if (dropNodeId && dropNodeId !== connectionState.fromNode.id) {
-          if (connectionState.fromHandle?.type === 'target') {
-            connectNodes(dropNodeId, connectionState.fromNode.id, undefined, semanticFromHandleId);
-          } else {
-            connectNodes(connectionState.fromNode.id, dropNodeId, semanticFromHandleId, undefined);
+          const fromIsTarget = connectionState.fromHandle?.type === 'target';
+          const srcId = fromIsTarget ? dropNodeId : connectionState.fromNode.id;
+          const tgtId = fromIsTarget ? connectionState.fromNode.id : dropNodeId;
+          const srcNode = nodesById.get(srcId);
+          const tgtNode = nodesById.get(tgtId);
+          const isAnchorViolation = Boolean(
+            getScriptToAnchorViolation(srcNode, tgtNode, canvas, activeEntities),
+          );
+          if (!droppedOnHandle || isAnchorViolation) {
+            if (fromIsTarget) {
+              connectNodes(dropNodeId, connectionState.fromNode.id, undefined, semanticFromHandleId);
+            } else {
+              connectNodes(connectionState.fromNode.id, dropNodeId, semanticFromHandleId, undefined);
+            }
+            return;
           }
-          return;
         }
       }
       if (
@@ -1109,7 +1144,7 @@ const CanvasInner: React.FC = () => {
         draftLine,
       });
     },
-    [nodesById, reactFlow, connectNodes],
+    [nodesById, reactFlow, connectNodes, canvas, activeEntities],
   );
 
   const handlePortQuickAdd = useCallback(
@@ -1554,6 +1589,8 @@ const CanvasInner: React.FC = () => {
       if (rawPreset) {
         try {
           const preset = JSON.parse(rawPreset) as MaterialPreset;
+          const localizedSnippet = getMaterialPresetPromptSnippet(preset, locale);
+          const localizedName = isZh ? preset.name : preset.nameEn;
           const targetType: NodeType = preset.category === 'character' ? 'image' : 'text';
           const position = computeDropPositions(flowPos, 1)[0];
           addNode(targetType, {
@@ -1561,12 +1598,10 @@ const CanvasInner: React.FC = () => {
             data: {
               label:
                 preset.category === 'character'
-                  ? `${isZh ? '角色' : 'Character'}: ${preset.name}`
-                  : isZh
-                    ? preset.name
-                    : preset.nameEn,
-              prompt: preset.promptSnippet,
-              ...(targetType === 'text' ? { outputText: preset.promptSnippet, status: 'completed' } : {}),
+                  ? `${isZh ? '角色' : 'Character'}: ${localizedName}`
+                  : localizedName,
+              prompt: localizedSnippet,
+              ...(targetType === 'text' ? { outputText: localizedSnippet, status: 'completed' } : {}),
               aspectRatio: preset.aspectHint ?? '9:16',
               presets: addNodeStylePreset(undefined, preset.category, preset.id).presets,
             },

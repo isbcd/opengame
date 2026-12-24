@@ -401,8 +401,9 @@ export interface ExecuteCloudQuoteRunDeps {
     approve: (card: CloudQuoteCard) => Promise<boolean>,
   ) => Promise<{ executedRunId: string } | undefined>;
   listJobs: (projectId: string) => Promise<WorkflowJob[]>;
-  confirmCloudRun: (runId: string) => void;
-  applyJobList: (jobs: WorkflowJob[]) => void;
+  confirmCloudRun?: (runId: string) => void;
+  updateJob: (job: WorkflowJob) => void;
+  replaceJobsSnapshot?: (projectId: string, jobs: WorkflowJob[]) => void;
   createBatchId?: () => string;
 }
 
@@ -435,14 +436,17 @@ export async function executeCloudQuoteRun(
 
   const { projectId, id: canvasId } = canvas;
   const targetSet = new Set(plan.targetIds);
+  const targetEditorIds = new Set(
+    canvas.nodes.filter((n) => n.type === 'editor' && targetSet.has(n.id)).map((n) => n.id),
+  );
   const active = () =>
-    deps.getJobs().some(
-      (j) =>
-        j.projectId === projectId &&
-        j.canvasId === canvasId &&
-        (!targetSet.size || (j.nodeId ? targetSet.has(j.nodeId) : true)) &&
-        !j.finishedAt,
-    );
+    deps.getJobs().some((j) => {
+      if (j.projectId !== projectId || j.canvasId !== canvasId || j.finishedAt) return false;
+      if (!targetSet.size) return true;
+      if (j.nodeId) return targetSet.has(j.nodeId);
+      // Canvas-level jobs (no nodeId, e.g. stitch) only block targeted runs if this batch includes an editor node.
+      return j.kind === 'stitch' && targetEditorIds.size > 0;
+    });
   if (active()) return;
 
   let confirmDispatched = false;
@@ -489,7 +493,14 @@ export async function executeCloudQuoteRun(
     if (deps.signal.aborted) return;
     if (confirmDispatched && !isDefinitePreChargeConfirmRejection(error)) {
       try {
-        deps.applyJobList(await deps.listJobs(projectId));
+        const refreshed = await deps.listJobs(projectId);
+        if (deps.replaceJobsSnapshot) {
+          deps.replaceJobsSnapshot(projectId, refreshed);
+        } else {
+          for (const job of refreshed) {
+            deps.updateJob(job);
+          }
+        }
       } catch {
         // fail-open: SSE or manual refresh can still reconcile job state
       }
@@ -522,8 +533,15 @@ export async function executeCloudQuoteRun(
 
   if (run && !deps.signal.aborted) {
     try {
-      deps.confirmCloudRun(run.executedRunId);
-      deps.applyJobList(await deps.listJobs(projectId));
+      deps.confirmCloudRun?.(run.executedRunId);
+      const refreshed = await deps.listJobs(projectId);
+      if (deps.replaceJobsSnapshot) {
+        deps.replaceJobsSnapshot(projectId, refreshed);
+      } else {
+        for (const job of refreshed) {
+          deps.updateJob(job);
+        }
+      }
     } catch {
       // fail-open: run was already confirmed; surface check-Jobs guidance instead of a retryable quote failure
       if (!deps.signal.aborted) {

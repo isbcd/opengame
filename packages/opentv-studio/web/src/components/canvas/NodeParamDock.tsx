@@ -1,7 +1,7 @@
 import { cloudNodeBusy, isCloud } from '@/api/cloud';
 import { FrameInput, FrameConflict, useRunInput } from './RunInput';
 import { connectedSources, timelineSources } from '@shared/stitch-sources';
-import { countEditorSubtitles } from '@/utils/editorSubtitles';
+import { countReconciledEditorSubtitles, reconcileSavedEditorTimeline } from '../workbenches/videoeditor/timelineUtils';
 import { timelineStitchOptions } from '../workbenches/videoeditor/timelinePreflight';
 import { connectedStitchHint, StitchNotice } from '../common/StitchNotice';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
@@ -22,6 +22,7 @@ import {
 } from '@/utils/nodeParamVisibility';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiAiGenerate3dLine from 'open-design-ui/icons/ai-generate-3d-line';
+import RiAlertLine from 'open-design-ui/icons/alert-line';
 import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
 import RiAtLine from 'open-design-ui/icons/at-line';
 import RiBox3Line from 'open-design-ui/icons/box-3-line';
@@ -66,7 +67,11 @@ import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
-import { OFFICIAL_MATERIAL_PRESETS } from '@shared/material-presets';
+import {
+  getMaterialPresetAllSnippets,
+  getMaterialPresetPromptSnippet,
+  OFFICIAL_MATERIAL_PRESETS,
+} from '@shared/material-presets';
 import { findImageScenario, type ImageScenarioPreset } from '@shared/image-scenarios';
 import { getModelPresentation } from '@shared/model-presentation';
 import {
@@ -163,6 +168,11 @@ import {
   type IncompatibleModelEntry,
 } from './DockModelPickerContent';
 import { ImageSpecPopoverContent, VideoSpecPopoverContent } from './DockSpecControls';
+import {
+  detectAspectRatioMismatch,
+  resolveCanvasTargetAspectRatio,
+  resolveEffectiveNodeAspectRatio,
+} from './canvasGuardrails';
 import { DockPortraitHint } from './DockPortraitHint';
 import { RatioGlyph } from './RatioGlyph';
 import { useDockCostLabel } from './useDockCostLabel';
@@ -389,6 +399,23 @@ interface NodeParamDockProps {
   embedded?: boolean;
 }
 
+const TTS_EMOTION_OPTIONS = [
+  { value: 'neutral', zh: '自然', en: 'Neutral' },
+  { value: 'warm', zh: '温暖', en: 'Warm' },
+  { value: 'solemn', zh: '沉稳', en: 'Solemn' },
+  { value: 'tense', zh: '紧张', en: 'Tense' },
+  { value: 'sad', zh: '悲伤', en: 'Sad' },
+  { value: 'angry', zh: '愤怒', en: 'Angry' },
+  { value: 'excited', zh: '激昂', en: 'Excited' },
+] as const;
+
+const TTS_SPEED_OPTIONS = [
+  { value: 0.8, label: '0.8x' },
+  { value: 1.0, label: '1.0x' },
+  { value: 1.15, label: '1.15x' },
+  { value: 1.3, label: '1.3x' },
+] as const;
+
 function SpeechVoicePicker({ state, data, isZh, apply, cancel }: {
   state: ReturnType<typeof speechVoiceState>;
   data: CanvasNode['data'];
@@ -397,6 +424,12 @@ function SpeechVoicePicker({ state, data, isZh, apply, cancel }: {
   cancel: () => void;
 }) {
   const [draft, setDraft] = useState<string>();
+  const [emotionDraft, setEmotionDraft] = useState<string>(
+    typeof data.emotion === 'string' && data.emotion.trim() ? data.emotion.trim() : 'neutral',
+  );
+  const [speedDraft, setSpeedDraft] = useState<number>(
+    typeof data.speed === 'number' && Number.isFinite(data.speed) ? data.speed : 1.0,
+  );
   const [refreshing, setRefreshing] = useState(false);
   const { voice, voices, requested, blocked, source } = state;
   const selected = draft ?? voice;
@@ -405,6 +438,13 @@ function SpeechVoicePicker({ state, data, isZh, apply, cancel }: {
   const sample = selected && data.takeHistory?.findLast(take =>
     take.voiceId === selected && take.modelId === data.model && take.providerId === data.providerId,
   )?.outputAssets?.find(asset => asset.kind === 'audio' && asset.role === 'voiceover');
+  const currentEmotion = typeof data.emotion === 'string' && data.emotion.trim() ? data.emotion.trim() : 'neutral';
+  const currentSpeed = typeof data.speed === 'number' && Number.isFinite(data.speed) ? data.speed : 1.0;
+  const prosodyChanged = emotionDraft !== currentEmotion || Math.abs(speedDraft - currentSpeed) > 0.001;
+  const canConfirm = Boolean(
+    (draft?.trim() && (state.acceptsVoiceId || voices.includes(draft)))
+    || (prosodyChanged && (Boolean(selected) || !blocked)),
+  );
   return (
     <div className="otv-form-stack" style={{ gap: 'var(--od-space-8)', overflowWrap: 'anywhere' }}>
       <strong>{isZh ? '本镜音色' : 'Voice for this shot'}</strong>
@@ -427,9 +467,43 @@ function SpeechVoicePicker({ state, data, isZh, apply, cancel }: {
           ))}
         </div>
       )}
+      <div className="otv-form-stack" style={{ gap: 'var(--od-space-4)' }}>
+        <span className="otv-subtle">{isZh ? '情绪表达 (emotion)' : 'Emotion'}</span>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--od-space-4)' }}>
+          {TTS_EMOTION_OPTIONS.map(opt => (
+            <Button
+              key={opt.value}
+              type="button"
+              variant="plain"
+              aria-pressed={emotionDraft === opt.value}
+              className={cn('otv-chip', emotionDraft === opt.value && 'active')}
+              onClick={() => setEmotionDraft(opt.value)}
+            >
+              {isZh ? opt.zh : opt.en}
+            </Button>
+          ))}
+        </div>
+      </div>
+      <div className="otv-form-stack" style={{ gap: 'var(--od-space-4)' }}>
+        <span className="otv-subtle">{isZh ? '语速 (speed)' : 'Speed'}</span>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--od-space-4)' }}>
+          {TTS_SPEED_OPTIONS.map(opt => (
+            <Button
+              key={opt.value}
+              type="button"
+              variant="plain"
+              aria-pressed={Math.abs(speedDraft - opt.value) < 0.01}
+              className={cn('otv-chip', Math.abs(speedDraft - opt.value) < 0.01 && 'active')}
+              onClick={() => setSpeedDraft(opt.value)}
+            >
+              {opt.label}
+            </Button>
+          ))}
+        </div>
+      </div>
       {blocked && state.canUseBuiltIn && (
         <Button type="button" size="xs" variant="primary"
-          onClick={() => apply({ voiceId: '', speakerVoice: '', voiceSource: 'built-in' })}>
+          onClick={() => apply({ voiceId: '', speakerVoice: '', voiceSource: 'built-in', emotion: emotionDraft, speed: speedDraft })}>
           {isZh ? '本镜使用内置音色' : 'Use built-in voice for this shot'}
         </Button>
       )}
@@ -460,13 +534,17 @@ function SpeechVoicePicker({ state, data, isZh, apply, cancel }: {
           {isZh ? '恢复原模型' : 'Restore model'} · {speechVoiceLabel(previous.voiceId, isZh)}
         </Button>
       )}
-      {(voices.length > 0 || state.acceptsVoiceId) && (
+      {(voices.length > 0 || state.acceptsVoiceId || prosodyChanged) && (
         <>
           <span className="otv-subtle">{isZh ? '只改本镜，确认后不会自动生成。' : 'Only this shot changes. Generating is a separate step.'}</span>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--od-space-4)' }}>
             <Button type="button" size="xs" variant="plain" onClick={cancel}>{isZh ? '取消' : 'Cancel'}</Button>
-            <Button type="button" size="xs" variant="primary" disabled={!draft?.trim() || (!state.acceptsVoiceId && !voices.includes(draft))}
-              onClick={() => apply({ voiceId: draft, speakerVoice: draft })}>
+            <Button type="button" size="xs" variant="primary" disabled={!canConfirm}
+              onClick={() => apply({
+                ...(draft?.trim() ? { voiceId: draft.trim(), speakerVoice: draft.trim() } : {}),
+                emotion: emotionDraft,
+                speed: speedDraft,
+              })}>
               {isZh ? '确认音色' : 'Confirm voice'}
             </Button>
           </div>
@@ -887,6 +965,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const userPresets = useAppStore((s) => s.userPresets);
   const projectAssets = useAppStore((s) => s.projectAssets);
   const activeCanvasId = useAppStore((s) => s.activeCanvasId);
+  const activeProjectAspectRatio = useAppStore((s) => s.getActiveProject()?.aspectRatio);
   const activeProjectEntities = useAppStore((s) => s.getActiveProject()?.entities);
   const canvasMediaHealth = useAppStore((s) =>
     activeProjectId && activeCanvasId
@@ -1426,20 +1505,28 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
       preset.id,
     );
     const presetById = new Map(allPresets.map((p) => [p.id, p]));
-    const targetSnippet = preset.promptSnippet.trim();
+    const targetSnippet = getMaterialPresetPromptSnippet(preset, locale);
+    const targetVariants = getMaterialPresetAllSnippets(preset);
+    const targetVariantSet = new Set(targetVariants);
     const selectedSnippets = (presets: typeof node.data.presets) =>
       getAllSelectedPresetIds(presets)
-        .map((id) => presetById.get(id)?.promptSnippet.trim())
-        .filter((s): s is string => typeof s === 'string' && s.length > 0 && s !== targetSnippet);
+        .flatMap((id) => {
+          const item = presetById.get(id);
+          return item ? getMaterialPresetAllSnippets(item) : [];
+        })
+        .filter((s) => s.length > 0 && !targetVariantSet.has(s));
     let nextPrompt = node.data.prompt ?? '';
     if (selected) {
-      nextPrompt = appendPresetPromptSnippet(nextPrompt, preset.promptSnippet, selectedSnippets(node.data.presets));
+      nextPrompt = appendPresetPromptSnippet(nextPrompt, targetSnippet, selectedSnippets(node.data.presets));
     } else {
-      const stillReferenced = getAllSelectedPresetIds(nextPresets).some(
-        (id) => presetById.get(id)?.promptSnippet.trim() === targetSnippet,
-      );
+      const stillReferenced = getAllSelectedPresetIds(nextPresets).some((id) => {
+        const item = presetById.get(id);
+        return item ? getMaterialPresetAllSnippets(item).some((s) => targetVariantSet.has(s)) : false;
+      });
       if (!stillReferenced) {
-        nextPrompt = removePresetPromptSnippet(nextPrompt, preset.promptSnippet, selectedSnippets(nextPresets));
+        for (const variant of targetVariants) {
+          nextPrompt = removePresetPromptSnippet(nextPrompt, variant, selectedSnippets(nextPresets));
+        }
       }
     }
 
@@ -1466,14 +1553,20 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     const presetById = new Map(allPresets.map((p) => [p.id, p]));
     const remainingSnippets = new Set(
       getAllSelectedPresetIds(nextPresets)
-        .map((id) => presetById.get(id)?.promptSnippet.trim())
-        .filter((s): s is string => Boolean(s)),
+        .flatMap((id) => {
+          const item = presetById.get(id);
+          return item ? getMaterialPresetAllSnippets(item) : [];
+        })
+        .filter(Boolean),
     );
     const snippetsToRemove = Array.from(
       new Set(
         removedIds
-          .map((id) => presetById.get(id)?.promptSnippet.trim())
-          .filter((s): s is string => typeof s === 'string' && s.length > 0 && !remainingSnippets.has(s)),
+          .flatMap((id) => {
+            const item = presetById.get(id);
+            return item ? getMaterialPresetAllSnippets(item) : [];
+          })
+          .filter((s) => s.length > 0 && !remainingSnippets.has(s)),
       ),
     ).sort((a, b) => b.length - a.length);
 
@@ -1590,7 +1683,10 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     }
   };
 
-  const editorTimeline = node.type === 'editor' ? node.data.editorTimeline : undefined;
+  const editorTimeline =
+    node.type === 'editor' && node.data.editorTimeline
+      ? reconcileSavedEditorTimeline(node.data.editorTimeline, node, canvas)
+      : undefined;
   const editorPlan = node.type !== 'editor' ? undefined
     : editorTimeline ? timelineSources(editorTimeline) : connectedSources(canvas, node.id);
   const handleRun = () => {
@@ -1693,7 +1789,22 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     : followsFirstFrame
       ? { label: translations.workspace.matchFirstFrame, hint: translations.workspace.firstFrameRatioHint }
       : undefined;
-  const aspectLabel = aspectLock?.label ?? node.data.aspectRatio ?? '9:16';
+  const canvasTargetAspect = resolveCanvasTargetAspectRatio(canvas, activeProjectAspectRatio);
+  const effectiveAspect = resolveEffectiveNodeAspectRatio(
+    node.data,
+    canvasTargetAspect,
+    activeProjectAspectRatio,
+  );
+  const nodeOutputAsset = node.data.outputAssets?.[0] ?? output;
+  const aspectMismatch =
+    (node.type === 'image' || node.type === 'video') && !aspectLock
+      ? detectAspectRatioMismatch({
+          targetRatio: effectiveAspect.targetRatio,
+          width: nodeOutputAsset?.width,
+          height: nodeOutputAsset?.height,
+        })
+      : null;
+  const aspectLabel = aspectLock?.label ?? effectiveAspect.targetRatio;
   const assets = activeProjectId ? projectAssets[activeProjectId] ?? [] : [];
   const filteredRefAssets = useMemo(
     () =>
@@ -2427,7 +2538,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   if (editorPlan) {
     const ar = editorTimeline?.aspectRatio ?? node.data.aspectRatio ?? '9:16';
     const res = (editorTimeline?.resolution ?? node.data.resolution ?? '720p').toUpperCase();
-    const subCount = countEditorSubtitles(node.data);
+    const subCount = countReconciledEditorSubtitles(node, canvas);
     const editorStitchBusy =
       isRunning ||
       stitching ||
@@ -3734,13 +3845,30 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 ref={triggerRefHandlers.params}
                 type="button"
                 variant="plain"
-                className="otv-dock-inline-btn"
+                className={`otv-dock-inline-btn${aspectMismatch ? ' has-aspect-warning' : ''}`}
                 aria-expanded={openPop?.kind === 'params'}
+                title={
+                  aspectMismatch
+                    ? translations.canvasAudit.aspectMismatchTooltip(
+                        aspectMismatch.actual,
+                        aspectMismatch.expected,
+                        aspectMismatch.width,
+                        aspectMismatch.height,
+                      )
+                    : undefined
+                }
                 onClick={() =>
                   setOpenPop((prev) => (prev?.kind === 'params' ? null : { kind: 'params' }))
                 }
                 data-testid="dock-params-btn"
               >
+                {aspectMismatch && (
+                  <RiAlertLine
+                    size={12}
+                    className="otv-dock-aspect-warn-icon"
+                    aria-hidden="true"
+                  />
+                )}
                 {node.type === 'image' || node.type === 'video' ? (
                   <RatioGlyph ratio={String(aspectLabel)} size={12} />
                 ) : isTextOnlyNode ? (
@@ -3834,6 +3962,10 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                           onSelectTake={handleSelectTake}
                           allowedAspectRatios={allowedAspectRatios}
                           aspectLock={aspectLock}
+                          effectiveAspectRatio={effectiveAspect.targetRatio}
+                          aspectSource={effectiveAspect.source}
+                          canvasTargetAspect={canvasTargetAspect}
+                          aspectMismatch={aspectMismatch}
                           allowedResolutions={allowedResolutions}
                           scaleOptions={scaleOptions}
                           invalidUpscale={Boolean(invalidUpscale)}
@@ -3865,6 +3997,10 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                           onSelectTake={handleSelectTake}
                           allowedAspectRatios={allowedAspectRatios}
                           aspectLock={aspectLock}
+                          effectiveAspectRatio={effectiveAspect.targetRatio}
+                          aspectSource={effectiveAspect.source}
+                          canvasTargetAspect={canvasTargetAspect}
+                          aspectMismatch={aspectMismatch}
                           allowedResolutions={allowedResolutions}
                           scaleOptions={scaleOptions}
                           invalidUpscale={Boolean(invalidUpscale)}

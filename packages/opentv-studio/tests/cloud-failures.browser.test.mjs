@@ -70,7 +70,7 @@ async function feedback(page) {
   await page.waitForTimeout(350);
   return page.evaluate(() => ({
     messages: window.store.getState().toasts.map(item => item.message),
-    strip: document.querySelector('.otv-node-error-strip')?.textContent ?? '',
+    strip: document.querySelector('.otv-node-error-summary')?.textContent ?? '',
   }));
 }
 
@@ -82,6 +82,8 @@ for (const [locale, expected] of [['en-US', 'Generation failed. Please try again
       window.send({ errorCode: 'PRIVATE_CODE', errorMessage: '内部记录 incident-123 invalid API key FFmpeg' });
     }, locale);
     assert.deepEqual(await feedback(page), { messages: [expected], strip: expected });
+    assert.equal(await page.getByTestId('node-retry-btn-n').count(), 1);
+    assert.doesNotMatch(await page.locator('.otv-node-error-strip').innerText(), /incident-123|PRIVATE_CODE/);
   });
 }
 

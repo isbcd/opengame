@@ -50,7 +50,7 @@ import {
   type PilotContextProject, type PilotGame,
 } from './input.ts';
 import { TURN_CONTEXT_MAX_REFERENCES } from '../../../shared/agent-turn-context.ts';
-import { parseTvCanvasArtifactUrl } from '../../../shared/tv-studio-host.ts';
+import { parseTvStudioArtifactUrl } from '../../../shared/tv-studio-host.ts';
 import type { TvCanvasSummaryInput } from './tv-canvas-summary.ts';
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
 import { ATTACHMENTS_MOUNT, isPilotModelUnavailableCode, PilotSessionError, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
@@ -1267,7 +1267,7 @@ export async function runPilotTurn(
     const chatProjectHint = (record: ChatProjectRecord): Omit<PilotContextProject, 'record'> => {
       if (record.studio === 'tv') {
         const artifact = chat.artifacts.findLast(item =>
-          item.kind === 'web' && parseTvCanvasArtifactUrl(item.url)?.projectId === record.projectId);
+          item.kind === 'web' && parseTvStudioArtifactUrl(item.url)?.projectId === record.projectId);
         const attachment = chat.messages.flatMap(message => message.attachments ?? [])
           .findLast(item => item.kind === 'tv-project' && item.id === record.projectId);
         const title = artifact?.title || attachment?.title;
@@ -1339,12 +1339,12 @@ export async function runPilotTurn(
           const activeArtifact = chat.activeArtifactId
             ? chat.artifacts.find(item => item.id === chat.activeArtifactId)
             : undefined;
-          const activeTarget = activeArtifact?.kind === 'web' ? parseTvCanvasArtifactUrl(activeArtifact.url) : null;
+          const activeTarget = activeArtifact?.kind === 'web' ? parseTvStudioArtifactUrl(activeArtifact.url) : null;
           const matchedCanvasId =
             (activeTarget?.projectId === tvProjectId ? activeTarget.canvasId : undefined)
             ?? chat.artifacts
-              .map(item => (item.kind === 'web' ? parseTvCanvasArtifactUrl(item.url) : null))
-              .findLast(target => target?.projectId === tvProjectId)?.canvasId;
+              .map(item => (item.kind === 'web' ? parseTvStudioArtifactUrl(item.url) : null))
+              .findLast(target => target?.projectId === tvProjectId && target.canvasId)?.canvasId;
           activeTvCanvas = {
             projectId: tvProjectId,
             ...(matchedCanvasId ? { canvasId: matchedCanvasId } : {}),
@@ -1359,7 +1359,7 @@ export async function runPilotTurn(
       }
       if (!activeRecord && chat.activeArtifactId) {
         const activeArtifact = chat.artifacts.find(item => item.id === chat.activeArtifactId);
-        const tvTarget = activeArtifact?.kind === 'web' ? parseTvCanvasArtifactUrl(activeArtifact.url) : null;
+        const tvTarget = activeArtifact?.kind === 'web' ? parseTvStudioArtifactUrl(activeArtifact.url) : null;
         if (tvTarget && /^[\w-]{1,128}$/.test(tvTarget.projectId)) {
           activeRecord = {
             studio: 'tv',
@@ -1369,7 +1369,7 @@ export async function runPilotTurn(
           };
           activeTvCanvas = {
             projectId: tvTarget.projectId,
-            canvasId: tvTarget.canvasId,
+            ...(tvTarget.canvasId ? { canvasId: tvTarget.canvasId } : {}),
           };
         } else {
           const activeStudio = activeArtifact?.kind === 'game-project'

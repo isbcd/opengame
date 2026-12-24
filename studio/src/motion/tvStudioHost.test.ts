@@ -1,18 +1,28 @@
 import { describe, expect, it } from 'vitest';
+import { spaPathnameToSearch } from '../../../shared/spa-routes';
 import {
   buildTvCanvasArtifactUrl,
+  buildTvInteractiveArtifactUrl,
   formatTvCanvasNodesContext,
   isAllowedTvHandoffFile,
   isRemoteWebArtifact,
   isTvCanvasArtifact,
+  isTvInteractiveArtifact,
+  isTvProjectArtifactId,
+  isTvStudioArtifact,
   parseTvCanvasAttachMessage,
+  parseTvInteractiveArtifactUrl,
+  parseTvStudioArtifactUrl,
   parseTvStudioCanvasSubPath,
+  parseTvStudioWorkspaceSubPath,
   parseTvSuperAgentLaunchMessage,
   tightenHandoffPermissionMode,
   TV_HANDOFF_MAX_TOTAL_BYTES,
   TV_HANDOFF_UPLOAD_TIMEOUT_MS,
   tvCanvasEmbedPath,
+  tvInteractiveEmbedPath,
 } from '../../../shared/tv-studio-host';
+import { workspacePageHref } from './workspacePageRouting';
 
 describe('tvStudioHost', () => {
   it('builds and recognizes TV canvas artifact URLs', () => {
@@ -142,5 +152,71 @@ describe('tvStudioHost', () => {
       projectId: 'proj-2',
       canvasId: 'canvas-9',
     });
+  });
+
+  it('builds, parses, sanitizes, and routes TV interactive story artifact URLs safely', () => {
+    const url = buildTvInteractiveArtifactUrl('proj-ig', {
+      storyId: 'story_01',
+      canvasId: 'canvas-2',
+      mode: 'play',
+      workspaceId: 'ws-7',
+      revision: 'rev-1',
+    });
+    expect(tvInteractiveEmbedPath(url)).toBe(
+      '/opentv-app/projects/proj-ig/interactive/canvas-2?cloud=1&embed=studio&story=story_01&mode=play&workspaceId=ws-7&rev=rev-1',
+    );
+    expect(isTvInteractiveArtifact({ kind: 'web', url })).toBe(true);
+    expect(isTvStudioArtifact({ kind: 'web', url })).toBe(true);
+    expect(isTvCanvasArtifact({ kind: 'web', url })).toBe(false);
+    expect(isRemoteWebArtifact({ kind: 'web', url })).toBe(false);
+    expect(parseTvInteractiveArtifactUrl(url)).toEqual({
+      projectId: 'proj-ig',
+      canvasId: 'canvas-2',
+      storyId: 'story_01',
+      mode: 'play',
+    });
+    expect(parseTvStudioArtifactUrl(url)).toEqual({
+      kind: 'interactive',
+      projectId: 'proj-ig',
+      canvasId: 'canvas-2',
+      storyId: 'story_01',
+      mode: 'play',
+    });
+    expect(isTvProjectArtifactId('tv-interactive:proj-ig:story_01', 'proj-ig')).toBe(true);
+    expect(isTvProjectArtifactId('tv:proj-ig:canvas-2', 'proj-ig')).toBe(true);
+    expect(isTvProjectArtifactId('tv-interactive:other:story_01', 'proj-ig')).toBe(false);
+
+    // Strips untrusted query params & hash while rejecting traversal, invalid storyId, and unsafe protocols
+    expect(
+      tvInteractiveEmbedPath('/opentv-app/projects/proj-ig/interactive?story=story_01&evil=1&mode=split#frag'),
+    ).toBe('/opentv-app/projects/proj-ig/interactive?story=story_01&mode=split');
+    expect(tvInteractiveEmbedPath('javascript:/opentv-app/projects/proj-ig/interactive?story=story_01')).toBeNull();
+    expect(tvInteractiveEmbedPath('/opentv-app/projects/../escape/interactive?story=story_01')).toBeNull();
+    expect(tvInteractiveEmbedPath('/opentv-app/projects/proj-ig/interactive?story=../bad')).toBeNull();
+    expect(tvInteractiveEmbedPath('/opentv-app/projects/proj-ig/interactive?story=ab')).toBeNull();
+
+    // Workspace subPath parsing for interactive routes vs canvas routes
+    expect(parseTvStudioWorkspaceSubPath('/projects/proj-ig/interactive/c-1?story=story_01&mode=play')).toEqual({
+      kind: 'interactive',
+      projectId: 'proj-ig',
+      canvasId: 'c-1',
+      storyId: 'story_01',
+      mode: 'play',
+    });
+    expect(parseTvStudioCanvasSubPath('/projects/proj-ig/interactive?story=story_01')).toBeNull();
+
+    // SPA route round-trip preserves story & mode cleanly without %3F percent-encoding
+    const search = spaPathnameToSearch('/studios/tv/projects/proj-ig/interactive', '?story=story_01&mode=play');
+    const qs = new URLSearchParams(search);
+    expect(qs.get('tvPath')).toBe('/projects/proj-ig/interactive?story=story_01&mode=play');
+    const href = workspacePageHref('https://example.test/studios/tv', {
+      tvPath: '/projects/proj-ig/interactive?story=story_01&mode=play',
+    });
+    expect(href).toBe('/studios/tv/projects/proj-ig/interactive?story=story_01&mode=play');
+    expect(href).not.toContain('%3F');
+    const leftTv = workspacePageHref('https://example.test/studios/tv/projects/proj-ig/interactive?story=story_01&mode=play', {
+      superAgent: true,
+    });
+    expect(leftTv).toBe('/agent');
   });
 });

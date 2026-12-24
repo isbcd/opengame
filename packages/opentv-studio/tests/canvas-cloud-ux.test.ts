@@ -430,7 +430,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
           throw new ApiError('HTTP 503', 503);
         },
         confirmCloudRun: (runId) => requests1.push(runId),
-        applyJobList: () => {},
+        updateJob: () => {},
         createBatchId: () => 'batch-1',
       },
       { nodeIds: ['vid-1'] },
@@ -499,7 +499,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
           },
         ],
         confirmCloudRun: (runId) => requests2.push(runId),
-        applyJobList: (jobs) => reconciledJobs.push(...jobs),
+        updateJob: (job) => reconciledJobs.push(job),
         createBatchId: () => 'batch-2',
       },
       { nodeIds: ['vid-1'] },
@@ -557,7 +557,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
           assert.fail('listJobs must not run on definite 402 rejection');
         },
         confirmCloudRun: () => assert.fail('Only an acknowledged run may be marked confirmed'),
-        applyJobList: () => {},
+        updateJob: () => {},
         createBatchId: () => 'batch-3',
       },
       { nodeIds: ['vid-1'] },
@@ -595,7 +595,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
         },
         listJobs: async () => [],
         confirmCloudRun: () => assert.fail('Only an acknowledged run may be marked confirmed'),
-        applyJobList: () => {},
+        updateJob: () => {},
       },
       { nodeIds: ['ed-orphan'] },
     );
@@ -629,7 +629,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
         },
         listJobs: async () => [],
         confirmCloudRun: () => assert.fail('Only an acknowledged run may be marked confirmed'),
-        applyJobList: () => {},
+        updateJob: () => {},
       },
       { nodeIds: ['vid-1'] },
     );

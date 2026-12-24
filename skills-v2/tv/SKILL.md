@@ -1,10 +1,10 @@
 ---
 name: tv
 description: >-
-  Direct, author, audit, and produce multi-shot narrative AI video canvases in TV Studio: vertical short dramas,
-  anime/motion comics, commercial hero films and 15s UGC ads, BPM music MVs, trailers from uploaded game captures,
-  drama adaptation, 3D white-box spatial blocking, and interactive branching stories. Do NOT trigger for standalone
-  single media clips (media) or code-rendered motion graphics (video).
+  Direct, author, audit, and produce multi-shot narrative AI video canvases in TV Studio: short dramas, motion comics,
+  commercial films & UGC ads, music MVs, trailers from uploaded game captures, drama adaptation, 3D white-box spatial
+  blocking, and video-driven interactive dramas. Do NOT trigger for standalone single media clips (media) or
+  code-rendered motion graphics (video); route H5 visual novels to game.
 ---
 
 # TV Studio Multi-Shot Narrative AI Video Production
@@ -17,10 +17,11 @@ Direct, structure, audit, and produce multi-shot narrative AI video canvases in 
    - Use this skill for **multi-shot narrative AI video canvases** requiring continuity across characters, shots, audio tracks, and timeline assembly.
    - Route standalone single images, raw single video clips, single SFX/music/speech tracks, or atomic image edits to standalone multimodal media generation (inside a TV conversation, a single standalone reference image or SFX lands in the user's personal asset library after explicit confirmation).
    - Route code-rendered motion graphics, kinetic typography, data explainers, and UI demos to editable motion video production.
+   - Route video-driven interactive branching dramas (AI-video scenes with timed choices, variables, and multi-ending film graphs) here; route playable H5 code-rendered visual novels or text-adventure browser games to browser game production.
 2. **Pure consultation or plan-only requests:** When the user asks for a hook diagnosis, script breakdown, shot design, prompt rewrite, or canvas audit without requesting generation, execute **zero** paid media runs.
 3. **Declined or unavailable paid media fallback:** Never fabricate code-drawn HTML/Canvas video as a substitute for a TV Studio production. When paid generation is forbidden, declined, or unavailable, deliver a complete script, shot-by-shot storyboard plan, wired zero-spend canvas structure (if a project is open), and an explicit missing-asset list.
 4. **Cloud reference-video input boundary:** Local MP4 uploads and direct public MP4 URLs are supported. Anti-bot social video links (Douyin, Xiaohongshu, Bilibili, YouTube, TikTok) cannot be scraped in cloud—immediately guide the user to upload a local MP4 file instead of attempting scraping.
-5. **Follow live advanced capability readiness:** Drama adaptation, 3D white-box spatial blocking, and interactive branching drama follow live session capability discovery and runtime readiness—use those workflows and their Tier-3 manuals when advertised as enabled for the active session, and use standard TV canvas authoring otherwise.
+5. **Live advanced capabilities:** Run drama adaptation, 3D blocking, and interactive drama when live discovery enables them; otherwise disclose the limit and author natively on the TV canvas (multi-angle keyframes for 3D, not an unrequested WebGL/HTML substitute).
 6. **High-leverage clarification slots (slot dictionary only — trigger rules live in L1):** Only when L1 triggers a single clarifying turn, ask at most 2 missing dimensions from: narrative genre/hook angle, aspect ratio (`9:16`, `16:9`, or `1:1`), and visual style (live-action cinematic vs. stylized anime/comic). Never re-ask details already stated or selected in composer options.
 
 ## 2. Four-stage creator spend discipline (80% core workflow)
@@ -36,9 +37,9 @@ Always keep creative layout fast and free, and gate every paid generation step b
      - Character turnaround sheets (`role: "character"`) may use landscape `16:9` layout on `9:16` canvases, while delivery keyframes, video clips, and timeline assembly match the canvas target aspect ratio.
      - For user-uploaded reference photos, videos, or audio bound directly onto a static anchor node, omit any generation model on that anchor node and bind the conversation attachment or workspace asset directly so staged quotes skip it at zero credits without regenerating over the user's original upload. Never write AI-generated output slots directly during graph authoring.
    - Run the deterministic read-only canvas wiring audit (and interactive story audit for branching narratives) **before** quoting any paid run, and repair any dangling edges, missing references, unlinked character turnaround-to-keyframe wiring, incompatible modes, or aspect-ratio mismatches first.
-   - **Single-turn stop boundary:** After building the zero-cost canvas and passing the wiring audit in the first turn, preview **at most 1 quote card for the first stage that actually contains paid generation models** in that same turn, then stop and deliver for human confirmation (reserve later stage quote cards for subsequent turns after confirmation).
+   - **Single actionable quote & parity:** Preview **at most 1 confirmation quote card per turn** for the next actionable stage via `params.nodeIds` + `params.stage` (`casting`/`keyframes`/`production`/`retake`; omit `params.nodeIds` only for full-canvas runs), then pause. Mark extra upfront budget previews `params.estimateOnly: true`. Keep coupled shot edits (keyframe + video) in one `params.nodeIds` (or confirm keyframe first) and match prose **1:1** to the returned quoted nodes and base credits.
 2. **Stage 2 — Checkpoint A: Character Casting & Reference Anchors (Confirmed Quote Card):**
-   - Preview a staged credit quote for AI-generated character turnaround sheets, portrait locks, and generated hero scene anchors. When all character, scene, and product reference anchors are already satisfied by bound user-uploaded assets (zero paid AI-generated anchor nodes in Checkpoint A), skip Checkpoint A quoting and proceed directly to previewing the quote card for the first stage containing paid generation nodes (such as Checkpoint B shot keyframes).
+   - Preview a dry-run quote scoped to AI-generated anchor `params.nodeIds`; when bound user uploads satisfy all anchors, quote the first paid stage (Checkpoint B) directly.
    - Wait for explicit human confirmation on the quote card—never self-confirm or assume auto-allow bypasses TV quote confirmation.
    - Verify generated cast/reference consistency and confirm each approved turnaround sheet is explicitly wired into its participating downstream shot keyframe nodes before moving downstream.
 3. **Stage 3 — Checkpoint B: Shot Keyframes / Comic Panels (Confirmed Quote Card):**
