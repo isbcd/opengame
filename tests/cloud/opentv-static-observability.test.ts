@@ -586,6 +586,8 @@ test('cloudSentry prioritizes errorSampleRate, captures fatal render crashes at 
     '11111111-2222-4333-8444-555555555555';
   manyDebugIds['renderRow@https://apps.open-design.ai/opentv-app/assets/SafariChunk-77.js:1:1'] =
     '22222222-3333-4444-8555-666666666666';
+  manyDebugIds['@https://apps.open-design.ai/opentv-app/assets/FirefoxAnon-88.js:12:4'] =
+    '33333333-4444-4555-8666-777777777777';
   (globalThis as { _sentryDebugIds?: Record<string, string> })._sentryDebugIds = manyDebugIds;
   try {
     const reporter = createCloudSentryReporter(
@@ -628,6 +630,13 @@ test('cloudSentry prioritizes errorSampleRate, captures fatal render crashes at 
       'https://apps.open-design.ai/opentv-app/assets/CanvasSubBar-lazy99.js:10:2';
     assert.equal(reporter.capture(safariCrash, { kind: 'react_uncaught' }), true);
     assert.equal(capturedBodies.length, 2);
+
+    // 3. Anonymous Firefox frame on line 0 (empty function before @) -> kept as '<anonymous>'.
+    const firefoxAnonCrash = new Error('firefox anonymous crash');
+    firefoxAnonCrash.stack =
+      '@https://apps.open-design.ai/opentv-app/assets/FirefoxAnon-88.js:12:4';
+    assert.equal(reporter.capture(firefoxAnonCrash, { kind: 'route_boundary' }), true);
+    assert.equal(capturedBodies.length, 3);
 
     const v8Payload = JSON.parse(capturedBodies[0].split('\n')[2]) as {
       release?: string;
@@ -679,6 +688,30 @@ test('cloudSentry prioritizes errorSampleRate, captures fatal render crashes at 
           type: 'sourcemap',
           code_file: 'https://apps.open-design.ai/opentv-app/assets/SafariChunk-77.js',
           debug_id: '22222222-3333-4444-8555-666666666666',
+        },
+      ],
+    });
+
+    const firefoxAnonPayload = JSON.parse(capturedBodies[2].split('\n')[2]) as {
+      exception: { values: Array<{ stacktrace?: { frames: Array<Record<string, unknown>> } }> };
+      debug_meta?: { images: Array<{ type: string; code_file: string; debug_id: string }> };
+    };
+    assert.deepEqual(firefoxAnonPayload.exception.values[0].stacktrace?.frames, [
+      {
+        function: '<anonymous>',
+        filename: 'https://apps.open-design.ai/opentv-app/assets/FirefoxAnon-88.js',
+        abs_path: 'https://apps.open-design.ai/opentv-app/assets/FirefoxAnon-88.js',
+        lineno: 12,
+        colno: 4,
+        in_app: true,
+      },
+    ]);
+    assert.deepEqual(firefoxAnonPayload.debug_meta, {
+      images: [
+        {
+          type: 'sourcemap',
+          code_file: 'https://apps.open-design.ai/opentv-app/assets/FirefoxAnon-88.js',
+          debug_id: '33333333-4444-4555-8666-777777777777',
         },
       ],
     });

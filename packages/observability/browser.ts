@@ -611,6 +611,18 @@ export function captureStudioRenderCrash(
   return site;
 }
 
+/**
+ * Intentionally reports through `sdk.captureReactException` with SDK-level
+ * `options.sampleRate` (`config.errorSampleRate`) rather than bypassing sampling
+ * like `captureStudioRenderCrash`: all Studio routes and sections are already
+ * covered by privacy-isolated `captureStudioRenderCrash`
+ * (`RouteErrorBoundary` / `SettingsSurfaceBoundary` / `SectionErrorBoundary`),
+ * which reports at 100% whenever `errorSampleRate > 0`. Keeping this boundary on
+ * `captureReactException` preserves the full React `componentStack`, scope and
+ * breadcrumbs, and SDK-level `sampleRate` quota protection (notably for noisy
+ * `ReactRootRecoverable` hydration/transition loops), while preserving the
+ * existing `sdk.init({ sampleRate: config.errorSampleRate })` contract.
+ */
 export function captureReactBoundaryError(
   error: Error,
   info: Pick<ErrorInfo, 'componentStack'>,

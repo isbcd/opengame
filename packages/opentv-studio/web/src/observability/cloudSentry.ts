@@ -365,7 +365,7 @@ function defaultIsDnt(): boolean {
 
 const V8_STACK_FRAME_RE = /^at\s+(?:(.+?)\s+\()?(.+?):(\d+):(\d+)\)?$/;
 const GECKO_WEBKIT_STACK_FRAME_RE =
-  /^(?:(.+?)@)?((?:https?|chrome-extension|moz-extension|safari-extension|safari-web-extension):\/\/.+?|\/.+?):(\d+):(\d+)$/;
+  /^(?:([^@]*)@)?((?:https?|chrome-extension|moz-extension|safari-extension|safari-web-extension):\/\/.+?|\/.+?):(\d+):(\d+)$/;
 
 interface CloudSentryStackFrame {
   readonly function: string;
