@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { HtmlCommunityItem } from '../../shared/html-community.ts';
+import { HtmlCommunityService } from '../../src/services/html-community/service.ts';
+import { createInMemoryHtmlCommunityStore } from './html-community-test-store.ts';
+import { createPgHtmlCommunityStore } from '../../src/services/html-community/pg-store.ts';
 import { injectHtmlCommunitySeo } from '../../src/services/html-community/seo.ts';
 import {
   applySeoEnrichmentToItem,
@@ -145,9 +148,6 @@ describe('UGC HTML LLM SEO auto-tagging & enrichment', () => {
   });
 });
 
-import { HtmlCommunityService } from '../../src/services/html-community/service.ts';
-import { createInMemoryHtmlCommunityStore } from './html-community-test-store.ts';
-
 async function seoFixture(item = sampleItem(), fetchImpl?: typeof fetch, reserve = async () => true) {
   const store = createInMemoryHtmlCommunityStore();
   await store.upsertSubmission({ ...item, snapshotRevision: 'revision', entryPath: 'index.html' });
@@ -193,8 +193,6 @@ it('writes only the SEO draft for a matching submission version', async () => {
   assert.ok(saved?.seoEnrichment);
   assert.deepEqual({ ...saved, seoEnrichment: undefined }, { ...original, seoEnrichment: undefined });
 });
-
-import { createPgHtmlCommunityStore } from '../../src/services/html-community/pg-store.ts';
 
 it('binds only the draft column in the database update', async () => {
   const db = {
@@ -393,5 +391,44 @@ it('bounds retries and selects the configured route for each attempt', async () 
     assert.deepEqual(attempts, ['primary/first', status === 429 ? 'primary/first' : 'secondary/second']);
     assert.deepEqual(waits, status === 429 ? [2000] : []);
     assert.equal(result.enrichment.source, 'heuristic');
+  }
+});
+
+it('requires an explicit moderation decision regardless of source', async () => {
+  let calls = 0;
+  const { run } = await seoFixture({ ...sampleItem(), sourceKind: 'curated-game', moderationStatus: 'pending' }, async () => {
+    calls++;
+    return completion();
+  });
+  await run();
+  assert.equal(calls, 0);
+});
+
+it('retains the completed content hash after a deterministic fallback', async () => {
+  let calls = 0;
+  const { run } = await seoFixture(sampleItem(), async () => {
+    calls++;
+    return completion(draftFields, 'length');
+  });
+  await run();
+  await run();
+  assert.equal(calls, 1);
+});
+
+it('honors configured output modes and rate limit wait bounds', async () => {
+  for (const format of ['json_object', 'off'] as const) {
+    let calls = 0;
+    const result = await enrichHtmlSubmissionSeo(sampleItem(), {
+      ...serviceConfig(async (_, init) => {
+        calls++;
+        const request = JSON.parse(String(init?.body));
+        assert.equal(request.response_format?.type, format === 'off' ? undefined : format);
+        return Response.json({ error: { code: 'rate_limit_exceeded' } }, { status: 429, headers: { 'Retry-After': '90' } });
+      }),
+      format,
+      delay: async () => assert.fail('Unexpected delay'),
+    });
+    assert.equal(calls, 1);
+    assert.equal(result.enrichment.failureReason, 'rate_limit');
   }
 });

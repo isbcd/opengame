@@ -1,4 +1,3 @@
-import { warnSeo } from './seo-client.ts';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { HtmlBundleOptimizationSummary } from '../../../shared/html-bundle-treeshake.ts';
 import {
@@ -32,6 +31,7 @@ import {
 } from '../../../shared/html-community-ranking.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
 import { createHtmlCommunityPolicy, HtmlCommunityError } from './policy.ts';
+import { warnSeo } from './seo-client.ts';
 import {
   applySeoEnrichmentToItem,
   enrichHtmlSubmissionSeo,
@@ -57,6 +57,10 @@ export { HtmlCommunityError, type UploadAndDeployInput };
 
 const STATEFUL_TOGGLE_ACTIONS = new Set<HtmlUserEngagementAction>(['like', 'bookmark', 'reaction', 'not_interested']);
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+function acceptsSeoDraft(item: HtmlCommunityItem): boolean {
+  return item.visibility === 'public' && (item.moderationStatus === 'approved' || item.moderationStatus === 'featured');
+}
 
 function canViewItem(item: HtmlCommunityItem, viewer: HtmlCloudViewer): boolean {
   if (item.moderationStatus === 'taken_down') return false;
@@ -350,7 +354,7 @@ export class HtmlCommunityService {
     item: HtmlCommunityItem,
     htmlSource?: string | null,
   ): Promise<HtmlCommunityItem> {
-    if (!isVisibleInPublicHtmlCommunity(item)) return item;
+    if (!acceptsSeoDraft(item)) return item;
     let resolvedHtml = htmlSource ?? null;
     if (!resolvedHtml && item.snapshotRevision && item.entryPath) {
       const buf = await this.publisher
@@ -362,7 +366,7 @@ export class HtmlCommunityService {
     if (!current || current.id !== item.id) {
       throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
     }
-    if (!isVisibleInPublicHtmlCommunity(current) || current.updatedAt !== item.updatedAt ||
+    if (!acceptsSeoDraft(current) || current.updatedAt !== item.updatedAt ||
         current.snapshotRevision !== item.snapshotRevision || current.moderationStatus !== item.moderationStatus) return current;
     const hash = createHash('sha256').update(JSON.stringify([
       item.title, item.description, item.category, item.tags, item.authorName, resolvedHtml,
@@ -384,14 +388,16 @@ export class HtmlCommunityService {
           denied = true;
           if (!item.authorId || !await this.seoLlmConfig?.reserve?.(item.authorId, item.id, hash, retry)) return false;
           const fresh = await this.store.getSubmission(item.id);
-          denied = !fresh || fresh.id !== item.id || !isVisibleInPublicHtmlCommunity(fresh) ||
+          denied = !fresh || fresh.id !== item.id || !acceptsSeoDraft(fresh) ||
             fresh.updatedAt !== item.updatedAt || fresh.snapshotRevision !== item.snapshotRevision;
           return !denied;
         },
       },
     );
     if (denied) return current;
-    if (result.enrichment.source === 'llm') result.enrichment.contentHash = hash;
+    if (result.enrichment.source === 'llm' || result.enrichment.failureReason) {
+      result.enrichment.contentHash = hash;
+    }
     const saved = await this.store.updateSeoDraft(item, applySeoEnrichmentToItem(item, result).seoEnrichment!);
     if (saved) return saved;
     const latest = await this.store.getSubmission(item.id);
@@ -871,7 +877,7 @@ export class HtmlCommunityService {
       updatedAt: now,
     };
     await this.store.upsertSubmission(updated);
-    if (isVisibleInPublicHtmlCommunity(updated) && !isVisibleInPublicHtmlCommunity(existing)) {
+    if (acceptsSeoDraft(updated) && !acceptsSeoDraft(existing)) {
       this.scheduleSeoEnrichment(updated);
     }
     await this.store.appendModerationLog({ itemId: existing.id, decision: input.decision, reason: updated.moderationReason ?? null, actorId: input.actorId });
