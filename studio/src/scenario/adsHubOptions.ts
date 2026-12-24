@@ -105,6 +105,54 @@ export function resolveDefaultHeroChannelIndex(
   return 0;
 }
 
+export type FullKitStyleActionMode =
+  | 'all-channel'
+  | 'guest-hero-fallback'
+  | 'upgrade-hero-fallback'
+  | 'balance-hero-fallback';
+
+export type FullKitFallbackNotice = {
+  messageKey: string;
+  actionKey: 'signin' | 'upgrade' | 'topup';
+  actionLabelKey: string;
+  actionKind: 'guest-signin' | 'subscription';
+};
+
+export const FULL_KIT_FALLBACK_NOTICE: Record<
+  Exclude<FullKitStyleActionMode, 'all-channel'>,
+  FullKitFallbackNotice
+> = {
+  'guest-hero-fallback': {
+    messageKey: 'Style applied in Hero Visual mode — sign in to unlock full 6-piece kits',
+    actionKey: 'signin',
+    actionLabelKey: 'Sign in',
+    actionKind: 'guest-signin',
+  },
+  'balance-hero-fallback': {
+    messageKey: 'Style applied in Hero Visual mode — add credits to build a full 6-piece kit',
+    actionKey: 'topup',
+    actionLabelKey: 'Top up',
+    actionKind: 'subscription',
+  },
+  'upgrade-hero-fallback': {
+    messageKey: 'Style applied in Hero Visual mode — upgrade to build a full 6-piece kit',
+    actionKey: 'upgrade',
+    actionLabelKey: 'Upgrade',
+    actionKind: 'subscription',
+  },
+};
+
+export function resolveFullKitStyleActionMode(options: {
+  cloudGuest: boolean;
+  plan?: string | null;
+  hasBalance?: boolean | null;
+}): FullKitStyleActionMode {
+  if (options.cloudGuest) return 'guest-hero-fallback';
+  if (!isPaidMarketingPlan(options.plan)) return 'upgrade-hero-fallback';
+  if (options.hasBalance === false) return 'balance-hero-fallback';
+  return 'all-channel';
+}
+
 export const HERO_STYLE_OPTIONS: readonly HeroStyleOption[] = [
   {
     id: 'auto',

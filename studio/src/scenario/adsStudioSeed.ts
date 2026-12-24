@@ -2,22 +2,32 @@ import type { AssetReference } from '../../../shared/asset-library';
 import type { ScenarioId } from '../../../shared/scenarios';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 
-const MARKETING_STUDIO_USED_KEY = 'om.marketingStudio.used.v1';
+const MARKETING_STUDIO_USED_PREFIX = 'om.marketingStudio.used.v2:';
 
-export function hasUsedMarketingStudio(): boolean {
-  if (typeof window === 'undefined') return false;
+export function resolveMarketingStudioAccountKey(
+  account: { state?: string; userId?: string; appUserId?: string | null; user?: { email?: string } } | null | undefined,
+  cloudGuest: boolean,
+): string | null {
+  if (cloudGuest || !account) return null;
+  if (account.state && account.state !== 'signed-in') return null;
+  const raw = account.userId?.trim() || account.appUserId?.trim() || account.user?.email?.trim();
+  return raw ? raw.toLowerCase() : null;
+}
+
+export function hasUsedMarketingStudio(accountKey: string | null | undefined): boolean {
+  if (typeof window === 'undefined' || !accountKey) return false;
   try {
-    return safeLocalStorage()?.getItem(MARKETING_STUDIO_USED_KEY) === '1';
+    return safeLocalStorage()?.getItem(`${MARKETING_STUDIO_USED_PREFIX}${accountKey}`) === '1';
   } catch {
     // fail-open: localStorage may be unavailable in restricted contexts
     return false;
   }
 }
 
-export function markMarketingStudioUsed(): void {
-  if (typeof window === 'undefined') return;
+export function markMarketingStudioUsed(accountKey: string | null | undefined): void {
+  if (typeof window === 'undefined' || !accountKey) return;
   try {
-    safeLocalStorage()?.setItem(MARKETING_STUDIO_USED_KEY, '1');
+    safeLocalStorage()?.setItem(`${MARKETING_STUDIO_USED_PREFIX}${accountKey}`, '1');
   } catch {
     // fail-open: localStorage may be unavailable or full
   }

@@ -46,6 +46,7 @@ export function StudioLauncherModelPicker({
   );
   const [browsingEngine, setBrowsingEngine] = useState<SuperAgentEngine>(selection.engine);
   const userPickedRef = useRef(false);
+  const [userPicked, setUserPicked] = useState(false);
   const [lastCloudModel, setLastCloudModel] = useState<string | null | undefined>(undefined);
   const lastCloudModelRequestedRef = useRef(false);
   const lastCloudModelEpochRef = useRef(cloudAccountEpoch);
@@ -71,6 +72,7 @@ export function StudioLauncherModelPicker({
     lastCloudModelEpochRef.current = cloudAccountEpoch;
     lastCloudModelRequestedRef.current = false;
     userPickedRef.current = false;
+    setUserPicked(false);
     setLastCloudModel(undefined);
   }, [cloudAccountEpoch]);
 
@@ -215,15 +217,16 @@ export function StudioLauncherModelPicker({
   const noRunnableAgent = !cloud && Boolean(agentDir) && runnableCount === 0;
 
   useEffect(() => {
-    if (!runtimesDir && !agentDir) {
+    if (!userPicked) {
       onSelectionChange(null);
       return;
     }
     onSelectionChange(selection);
-  }, [runtimesDir, agentDir, selection, onSelectionChange]);
+  }, [userPicked, selection, onSelectionChange]);
 
   const handleChangeSelection = useCallback((next: AgentSelection) => {
     userPickedRef.current = true;
+    setUserPicked(true);
     const isPilotPick = (next.runtimeId ?? selection.runtimeId) === PILOT_RUNTIME_ID && next.model !== 'default';
     if (isPilotPick && next.model !== lastCloudModel) {
       setLastCloudModel(next.model);

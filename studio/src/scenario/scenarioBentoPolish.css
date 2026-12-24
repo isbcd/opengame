@@ -69,6 +69,30 @@
   background: color-mix(in srgb, var(--motion-strong) 5.5%, transparent);
 }
 
+.om-ads-lightbox-upload[data-error="true"] {
+  border-color: color-mix(in srgb, var(--motion-danger) 42%, transparent);
+  background: color-mix(in srgb, var(--motion-danger) 6%, transparent);
+}
+
+.om-ads-lightbox-upload-error {
+  color: var(--motion-danger) !important;
+}
+
+.om-ads-lightbox-upload-retry {
+  height: 24px !important;
+  padding: 0 8px !important;
+  border-radius: var(--motion-radius-full) !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  color: var(--motion-danger) !important;
+  background: color-mix(in srgb, var(--motion-danger) 10%, transparent) !important;
+  flex-shrink: 0;
+}
+
+.om-ads-lightbox-upload-retry:hover {
+  background: color-mix(in srgb, var(--motion-danger) 16%, transparent) !important;
+}
+
 .om-ads-lightbox-upload-trigger,
 .om-ads-lightbox-upload-filled {
   width: 100%;

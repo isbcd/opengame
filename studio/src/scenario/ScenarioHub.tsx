@@ -31,10 +31,12 @@ import { AdsHeroComposer, type HeroAgentSelection, type HeroPhotoState } from '.
 import { AdsHeroKitStage } from './AdsHeroKitStage';
 import { AdsHubCampaignMenu } from './AdsHubCampaignMenu';
 import {
+  FULL_KIT_FALLBACK_NOTICE,
   HERO_CHANNEL_OPTIONS,
   HERO_STYLE_OPTIONS,
   isPaidMarketingPlan,
   resolveDefaultHeroChannelIndex,
+  resolveFullKitStyleActionMode,
   resolveHeroSubmitLabelKey,
   resolveSkippedStepsForChannel,
   sanitizePhotoTitle,
@@ -44,6 +46,7 @@ import {
   consumeAdsHeroGuestDraft,
   hasUsedMarketingStudio,
   markMarketingStudioUsed,
+  resolveMarketingStudioAccountKey,
   saveAdsHeroGuestDraft,
   setAdsStudioSeed,
   writeSavedOutputsPanelPref,
@@ -177,19 +180,29 @@ export function ScenarioHub({
     if (draft) draft.brief.current = { heroUrl, agentFollowUp: '', verticalTrack, scene };
   }, [draft, heroUrl, verticalTrack, scene]);
 
+  const marketingAccountKey = useMemo(
+    () => resolveMarketingStudioAccountKey(account, cloudGuest),
+    [account, cloudGuest],
+  );
+  const canMarkUsed = !cloudGuest && Boolean(account) && (!account?.state || account.state === 'signed-in');
   const [heroRecreateTarget, setHeroRecreateTarget] = useState<CuratedAdTemplate | null>(null);
   const [activeHeroCaseId, setActiveHeroCaseId] = useState<string>('white-musk');
-  const [hasUsedBefore, setHasUsedBefore] = useState(() => hasUsedMarketingStudio());
+  const [hasUsedBefore, setHasUsedBefore] = useState(() => hasUsedMarketingStudio(marketingAccountKey));
+  const markAuthenticatedStudioUse = useCallback(() => {
+    if (!canMarkUsed) return;
+    markMarketingStudioUsed(marketingAccountKey);
+    setHasUsedBefore(true);
+  }, [canMarkUsed, marketingAccountKey]);
   const handleHistoryDetected = useCallback((hasHistory: boolean) => {
     if (!hasHistory) return;
-    markMarketingStudioUsed();
-    setHasUsedBefore(true);
-  }, []);
+    markAuthenticatedStudioUse();
+  }, [markAuthenticatedStudioUse]);
   const [heroChannelIdx, setHeroChannelIdx] = useState(() =>
     resolveDefaultHeroChannelIndex(account?.plan ?? null, account?.hasBalance ?? null, hasUsedBefore),
   );
   const channelTouchedRef = useRef(false);
   const heroAgentSelectionRef = useRef<HeroAgentSelection | null>(null);
+  const prevAccountEpochRef = useRef(accountEpoch);
   const handleHeroAgentSelectionChange = useCallback((next: HeroAgentSelection | null) => {
     heroAgentSelectionRef.current = next;
   }, []);
@@ -198,6 +211,15 @@ export function ScenarioHub({
   const [styleAppliedSeq, setStyleAppliedSeq] = useState(0);
   const [styleJustApplied, setStyleJustApplied] = useState(false);
   const stylePulseTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (prevAccountEpochRef.current !== accountEpoch) {
+      prevAccountEpochRef.current = accountEpoch;
+      channelTouchedRef.current = false;
+      heroAgentSelectionRef.current = null;
+    }
+    setHasUsedBefore(hasUsedMarketingStudio(marketingAccountKey));
+  }, [accountEpoch, marketingAccountKey]);
 
   useEffect(() => {
     if (channelTouchedRef.current) return;
@@ -588,8 +610,7 @@ export function ScenarioHub({
           ...(heroAgentSelectionRef.current ? { agentSelection: heroAgentSelectionRef.current } : {}),
         };
 
-        markMarketingStudioUsed();
-        setHasUsedBefore(true);
+        markAuthenticatedStudioUse();
         chrome.openInSuperAgent(payload);
         if (overrideBrief === undefined) {
           setHeroUrl('');
@@ -614,13 +635,16 @@ export function ScenarioHub({
       batchCount: activeHeroChannel.batchCount,
       commerceGoal: activeHeroChannel.commerceGoal,
       preferredSourceMode: hasPhoto && !urlPart ? 'upload' : 'url',
-      customProductPreview: heroPhoto?.previewUrl ?? null,
+      customProductPreview: heroPhoto?.uploaded
+        ? assetMediaUrl(heroPhoto.uploaded.reference.assetId, heroPhoto.uploaded.reference.versionId)
+        : null,
       uploadedReference: heroPhoto?.uploaded ?? null,
       sourceTemplateTitle: t('Marketing Studio Quick Start'),
-      sourceTemplatePoster: heroPhoto?.previewUrl ?? curatedAdArtwork.ambrePerfumeImg,
+      sourceTemplatePoster: heroPhoto?.uploaded
+        ? assetMediaUrl(heroPhoto.uploaded.reference.assetId, heroPhoto.uploaded.reference.versionId)
+        : curatedAdArtwork.ambrePerfumeImg,
     });
-    markMarketingStudioUsed();
-    setHasUsedBefore(true);
+    markAuthenticatedStudioUse();
     onOpenScenario(targetId);
   };
 
@@ -658,29 +682,47 @@ export function ScenarioHub({
   const applyTemplateStyleToComposer = useCallback((
     template: CuratedAdTemplate,
     uploadedRef?: UploadedSeedReference | null,
-    customPreview?: string | null,
+    _customPreview?: string | null,
   ) => {
     setHeroRecreateTarget(null);
     setHeroStyleTemplate(template);
     if (uploadedRef) {
       setHeroPhoto({
-        previewUrl: customPreview || assetMediaUrl(uploadedRef.reference.assetId, uploadedRef.reference.versionId),
+        previewUrl: assetMediaUrl(uploadedRef.reference.assetId, uploadedRef.reference.versionId),
         uploaded: uploadedRef,
         uploading: false,
         name: uploadedRef.name,
       });
     }
-    const allChannelIdx = HERO_CHANNEL_OPTIONS.findIndex(opt => opt.id === 'all-channel');
-    if (allChannelIdx >= 0 && isPaidPlan) {
-      channelTouchedRef.current = true;
-      setHeroChannelIdx(allChannelIdx);
+    const kitActionMode = resolveFullKitStyleActionMode({
+      cloudGuest,
+      plan: account?.plan ?? null,
+      hasBalance: account?.hasBalance ?? null,
+    });
+    if (kitActionMode === 'all-channel') {
+      const allChannelIdx = HERO_CHANNEL_OPTIONS.findIndex(opt => opt.id === 'all-channel');
+      if (allChannelIdx >= 0) {
+        channelTouchedRef.current = true;
+        setHeroChannelIdx(allChannelIdx);
+      }
+    } else {
+      const notice = FULL_KIT_FALLBACK_NOTICE[kitActionMode];
+      const onAction = notice.actionKind === 'guest-signin'
+        ? (chrome?.startGuestSignIn ? () => chrome.startGuestSignIn?.({ action: 'use_template', templateId: template.id }) : undefined)
+        : (chrome?.openSubscriptionSettings ? () => chrome.openSubscriptionSettings?.() : undefined);
+      toast.showToast(
+        t(notice.messageKey),
+        'info',
+        'feedback',
+        onAction ? { key: `ads-kit-${notice.actionKey}`, label: t(notice.actionLabelKey), onClick: onAction } : undefined,
+      );
     }
     triggerComposerPulse();
     hubScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     window.setTimeout(() => {
       heroInputRef.current?.focus();
     }, 220);
-  }, [isPaidPlan, triggerComposerPulse]);
+  }, [account?.hasBalance, account?.plan, chrome, cloudGuest, t, toast, triggerComposerPulse]);
 
   const handleHeroUpgradeToKit = (_scenarioId: ScenarioId, payload: RecreateSinglePayload) => {
     applyTemplateStyleToComposer(payload.template, payload.uploadedReference, payload.customProductPreview);

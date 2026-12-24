@@ -1741,5 +1741,11 @@
   "Social Carousel": "SNSカルーセル",
   "ZIP Pack": "ZIP一括パック",
   "Expand to 6-piece kit": "残り5点へ拡張",
-  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "「{title}」のビジュアル方向性を維持したまま、全6点のマーケティングキット（9:16 TikTokリール、EC商品詳細ページ、SNSカルーセル3枚、ZIPパッケージ）へ拡張してください。最初のメイン画像はそのまま維持してください。"
+  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "「{title}」のビジュアル方向性を維持したまま、全6点のマーケティングキット（9:16 TikTokリール、EC商品詳細ページ、SNSカルーセル3枚、ZIPパッケージ）へ拡張してください。最初のメイン画像はそのまま維持してください。",
+  "Style applied in Hero Visual mode — sign in to unlock full 6-piece kits": "ヒーロービジュアルモードでスタイルを適用しました — サインインして6点セットを解放",
+  "Style applied in Hero Visual mode — add credits to build a full 6-piece kit": "ヒーロービジュアルモードでスタイルを適用しました — クレジットを追加して6点セットを作成",
+  "Style applied in Hero Visual mode — upgrade to build a full 6-piece kit": "ヒーロービジュアルモードでスタイルを適用しました — アップグレードして6点セットを作成",
+  "Sign in": "サインイン",
+  "Top up": "チャージ",
+  "Upgrade": "アップグレード"
 }
