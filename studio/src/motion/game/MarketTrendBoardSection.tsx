@@ -1,6 +1,5 @@
 import { useTrialPlayIntent } from './useTrialPlayIntent';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GameCard } from '../../../../shared/game-contract';
@@ -303,14 +302,15 @@ export function MarketTrendBoardSection({
             className="om-trend-board-search"
             prefix={<RiSearchLine size={14} className="text-text-muted" />}
             suffix={query ? (
-              <IconButton
+              <Button
                 variant="plain"
                 type="button"
                 className="om-trend-board-search-clear"
                 aria-label={t('Clear')}
                 onClick={() => setQuery('')}
-                icon={<RiCloseLine size={12} />}
-              />
+              >
+                <RiCloseLine size={12} />
+              </Button>
             ) : undefined}
             value={query}
             placeholder={t('Search games, platforms, or genres')}

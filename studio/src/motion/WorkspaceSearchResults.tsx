@@ -1,7 +1,6 @@
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { type LibraryAsset } from '../../../shared/asset-library';
@@ -1568,7 +1567,7 @@ export default function WorkspaceSearchResults({
               />
               <div className="om-command-header-actions">
                 {input && (
-                  <IconButton
+                  <Button
                     type="button"
                     variant="ghost"
                     size="xs" className="size-ctl-sm"

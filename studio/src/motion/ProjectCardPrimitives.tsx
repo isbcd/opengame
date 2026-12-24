@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Modal } from 'open-design-ui/modal';
 import { useEffect, useState } from 'react';
@@ -216,16 +215,15 @@ export function ProjectCardMoreMenu({
       aria-label={t('More actions')}
       className="om-selection-panel om-menu-panel"
       trigger={
-        <IconButton
+        <Button
           size="sm"
           variant="plain"
           type="button"
           disabled={callbacks?.busy}
           className={variant === 'list' ? 'om-asset-list-menu-btn' : 'om-project-card-more'}
           aria-label={t('More actions')}
-          icon={<RiMoreLine size={16} />}
           onClick={event => event.stopPropagation()}
-        />
+><RiMoreLine size={16} /></Button>
       }
     >
       {showToggle && (

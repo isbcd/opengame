@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { InputNumber } from 'open-design-ui/input-number';
 import { Slider } from 'open-design-ui/slider';
@@ -183,7 +182,7 @@ export function SoundParameters({
                 </Button>
                 {previewSource && (
                   <Tooltip label={previewLabel}>
-                    <IconButton
+                    <Button
                       type="button"
                       variant="plain"
                       className="om-sound-voice-preview"
@@ -193,14 +192,13 @@ export function SoundParameters({
                       aria-pressed={isPlaying}
                       disabled={disabled}
                       onClick={() => voicePreview?.toggle(model, voice)}
-                      icon={
-                        <RemixIcon
+                    >
+                      <RemixIcon
                           name={isLoading ? 'loader-4-line' : isPlaying ? 'pause-fill' : 'play-fill'}
                           size={13}
                           className={isLoading ? 'animate-spin motion-reduce:animate-none' : !isPlaying ? 'om-sound-play-glyph' : undefined}
                         />
-                      }
-                    />
+                    </Button>
                   </Tooltip>
                 )}
               </div>
@@ -237,7 +235,7 @@ export function SoundParameters({
                 <label className="om-sound-field-label" htmlFor={`${idPrefix}-custom-voice`}>
                   {t('Custom voice ID')}
                 </label>
-                <IconButton
+                <Button
                   type="button"
                   variant="plain"
                   className="om-nav-item om-sound-reset-icon"
@@ -248,8 +246,9 @@ export function SoundParameters({
                     setCustomVoiceInput('');
                     if (isCustomVoice) setField(field, undefined);
                   }}
-                  icon={<RiCloseLine size={13} />}
-                />
+                >
+                  <RiCloseLine size={13} />
+                </Button>
               </div>
               <Input
                 id={`${idPrefix}-custom-voice`}

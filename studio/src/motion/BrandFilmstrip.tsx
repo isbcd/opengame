@@ -1,4 +1,3 @@
-import { IconButton } from 'open-design-ui/icon-button';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
@@ -72,7 +71,7 @@ export function BrandFilmstrip({ brand, items, selectedId, progress, playing, re
   return <section className={styles.filmstrip} aria-label={t('Brand filmstrip')}>
     <header className={styles.reelHeading}>
       <div><RiFilmLine size={18} className="motion-icon" /><h2>{t('Work timeline')}</h2><span>{t('{count} works', { count: items.length })}</span></div>
-      <div className={styles.reelControls}><span>{t('Drag to browse · Select to watch')}</span><IconButton size="xs" variant="ghost" className="om-button om-icon-button" aria-label={t('Browse earlier works')} disabled={edges.start} onClick={() => page(-1)} icon={<RiArrowLeftLine size={16} className="motion-icon" />} /><IconButton size="xs" variant="ghost" className="om-button om-icon-button" aria-label={t('Browse later works')} disabled={edges.end} onClick={() => page(1)} icon={<RiArrowRightLine size={16} className="motion-icon" />} /></div>
+      <div className={styles.reelControls}><span>{t('Drag to browse · Select to watch')}</span><Button size="xs" variant="ghost" className="om-button om-icon-button" aria-label={t('Browse earlier works')} disabled={edges.start} onClick={() => page(-1)} icon={<RiArrowLeftLine size={16} className="motion-icon" />} /><Button size="xs" variant="ghost" className="om-button om-icon-button" aria-label={t('Browse later works')} disabled={edges.end} onClick={() => page(1)} icon={<RiArrowRightLine size={16} className="motion-icon" />} /></div>
     </header>
     <ol ref={rail} className={styles.reelRail} data-dragging={dragging || undefined} onScroll={measure}
       onDragStart={event => event.preventDefault()}

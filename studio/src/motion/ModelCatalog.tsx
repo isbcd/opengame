@@ -1,5 +1,4 @@
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
 import { Input } from "open-design-ui/input";
 import { Tooltip } from "../components/ui/Tooltip";
 import { useState, type ReactNode } from 'react';
@@ -55,8 +54,8 @@ export function ModelCatalog({ models, defaultIds, render }: { models: Directory
         <div className="om-model-search-row">
           <Input size="default" type="search" prefix={<RiSearchLine size={15} className="text-text-muted" />} aria-label={t('Search models')} placeholder={t('Search models…')} value={query} onValueChange={setQuery} />
           {hasNamedGroups && <div className="om-model-filter-controls">
-            <Tooltip label={t('Group models')} wrap><IconButton size="xs" variant="ghost" className="om-button om-icon-button" aria-label={t('Group models')} aria-pressed={grouped} onClick={() => setGrouped(value => !value)} icon={(grouped ? <RiFolderOpenLine size={15} /> : <RiFolderLine size={15} />)} /></Tooltip>
-            {showGroups && <Tooltip label={t(allCollapsed ? 'Expand all groups' : 'Collapse all groups')} wrap><IconButton size="xs" variant="ghost" className="om-button om-icon-button" aria-label={t(allCollapsed ? 'Expand all groups' : 'Collapse all groups')} onClick={() => setCollapsed(allCollapsed ? [] : groupKeys)} icon={(allCollapsed ? <RiArrowRightSLine size={16} /> : <RiArrowDownSLine size={16} />)} /></Tooltip>}
+            <Tooltip label={t('Group models')} wrap><Button size="xs" variant="ghost" className="om-button om-icon-button" aria-label={t('Group models')} aria-pressed={grouped} onClick={() => setGrouped(value => !value)} icon={(grouped ? <RiFolderOpenLine size={15} /> : <RiFolderLine size={15} />)} /></Tooltip>
+            {showGroups && <Tooltip label={t(allCollapsed ? 'Expand all groups' : 'Collapse all groups')} wrap><Button size="xs" variant="ghost" className="om-button om-icon-button" aria-label={t(allCollapsed ? 'Expand all groups' : 'Collapse all groups')} onClick={() => setCollapsed(allCollapsed ? [] : groupKeys)} icon={(allCollapsed ? <RiArrowRightSLine size={16} /> : <RiArrowDownSLine size={16} />)} /></Tooltip>}
           </div>}
         </div>
       </div>

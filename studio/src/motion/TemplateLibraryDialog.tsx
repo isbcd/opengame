@@ -4,7 +4,6 @@ import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
 import '../../../packages/design-system/studio/discovery.css';
 import '../../../packages/design-system/studio/media-detail.css';
 import { withTemplateAttribution } from '../../../shared/template-prompts';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { CategoryStrip } from './CategoryStrip';
 import { TemplateIndustryMenu } from './TemplateIndustryMenu';
@@ -706,7 +705,7 @@ export function TemplateLibraryDialog(props: Props) {
   const closeLabel = t(props.creators ? 'Close' : 'Close template library');
   const searchActions = <div className="om-control-row om-gallery-header-actions">
     {useInlineSearch && searchField}
-    <Tooltip label={closeLabel}><IconButton size="xs" variant="ghost" ref={libraryClose} className="om-button om-icon-button" disabled={props.busy} onClick={props.onClose} aria-label={closeLabel} icon={<RiCloseLine size={16} className="motion-icon" />} /></Tooltip>
+    <Tooltip label={closeLabel}><Button size="xs" variant="ghost" ref={libraryClose} className="om-button om-icon-button" disabled={props.busy} onClick={props.onClose} aria-label={closeLabel} icon={<RiCloseLine size={16} className="motion-icon" />} /></Tooltip>
   </div>;
   const gallery = !detailOnly && <>
     {!blackFriday && !props.creators && <div className={styles.stickyHeader}>
@@ -826,10 +825,10 @@ export function TemplateLibraryDialog(props: Props) {
         </div>
         <div ref={detailInfo} className={styles.detailInfo}>
           <div className={styles.detailNav}>
-            <Tooltip withinDialog wrap label={t('Close template preview')}><IconButton variant="plain" className={styles.iconButton} autoFocus={!handoffPreview} onClick={closeDetail} aria-label={t('Close template preview')} icon={<RiCloseLine size={20} className="motion-icon" />} /></Tooltip>
+            <Tooltip withinDialog wrap label={t('Close template preview')}><Button variant="plain" className={styles.iconButton} autoFocus={!handoffPreview} onClick={closeDetail} aria-label={t('Close template preview')}><RiCloseLine size={20} className="motion-icon" /></Button></Tooltip>
             <span className={styles.detailCount}>{previewIndex >= 0 ? `${previewIndex + 1} / ${galleryItems.length}` : t('Related templates')}</span>
-            <Tooltip withinDialog wrap label={t('Previous template')}><IconButton variant="plain" className={styles.iconButton} disabled={galleryItems.length < 2} onClick={() => navigate(-1)} aria-label={t('Previous template')} icon={<RiArrowLeftLine size={18} className="motion-icon" />} /></Tooltip>
-            <Tooltip withinDialog wrap label={t('Next template')}><IconButton variant="plain" className={styles.iconButton} disabled={galleryItems.length < 2} onClick={() => navigate(1)} aria-label={t('Next template')} icon={<RiArrowRightLine size={18} className="motion-icon" />} /></Tooltip>
+            <Tooltip withinDialog wrap label={t('Previous template')}><Button variant="plain" className={styles.iconButton} disabled={galleryItems.length < 2} onClick={() => navigate(-1)} aria-label={t('Previous template')}><RiArrowLeftLine size={18} className="motion-icon" /></Button></Tooltip>
+            <Tooltip withinDialog wrap label={t('Next template')}><Button variant="plain" className={styles.iconButton} disabled={galleryItems.length < 2} onClick={() => navigate(1)} aria-label={t('Next template')}><RiArrowRightLine size={18} className="motion-icon" /></Button></Tooltip>
           </div>
           <div ref={reviewBody} className={styles.detailBody}>
             <h2 ref={detailTitle} tabIndex={handoffPreview ? -1 : undefined} className="om-media-detail-title">{preview.title}</h2>
@@ -863,7 +862,7 @@ export function TemplateLibraryDialog(props: Props) {
               {chrome?.openInSuperAgent && <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => { tracking.reportTemplateSuperAgentClicked(preview, detailView.current); openLatest.current = false; detail.current?.close(); dialog.current?.close(); chrome.openInSuperAgent!(buildSuperAgentHandoff({ kind: 'motion-template', id: preview.id, title: preview.title, subtitle: preview.subtitle || preview.collection, previewUrl: preview.posterUrl, workflow: templateWorkflow(preview), tags: preview.tags }, { hiddenInstructions: prompt || undefined, locale, autoSend: false })); }}><RiSparklingLine size={16} />{t('Run in Super Agent')}</Button>}
               {externalAgentSetup && <div className={styles.recreateActions}>
                 <Button size="sm" variant="ghost" className="om-button h-auto" data-primary={!isEditableTemplate(preview) || undefined} disabled={!prompt} onClick={() => void copy()}>{t(cloudWeb ? 'Copy for local Agent' : 'Recreate template')}<RiSparklingLine size={16} className="motion-icon" /></Button>
-                <Tooltip withinDialog wrap label={t('Recreate and submit')}><IconButton variant="plain" className={`om-button ${styles.submitTemplate}`} disabled={!prompt} onClick={() => void copy(true)} aria-label={t('Recreate and submit')} icon={<RiGitBranchLine size={17} className="motion-icon" />} /></Tooltip>
+                <Tooltip withinDialog wrap label={t('Recreate and submit')}><Button variant="plain" className={`om-button ${styles.submitTemplate}`} disabled={!prompt} onClick={() => void copy(true)} aria-label={t('Recreate and submit')}><RiGitBranchLine size={17} className="motion-icon" /></Button></Tooltip>
               </div>}
               {externalAgentSetup && copiedHandoff && <TemplateCopiedHandoffCard mode={cloudWeb ? 'cloud' : 'local'} onOpenConnections={chrome ? () => { closeDetail(); chrome.openConnections('home_composer'); } : undefined} onDismiss={() => setCopiedHandoff(false)} />}
               {chrome && <TemplateAiMediaPrepStrip pageName="studio" templateId={preview.id} onGenerate={() => { closeDetail(); chrome.openAssets(); }} />}
@@ -894,7 +893,7 @@ export function TemplateLibraryDialog(props: Props) {
                 {externalAgentSetup && <div className={styles.recreateActions}>
                   <Button size="sm" variant="ghost" className="om-button h-auto" data-primary={!isEditableTemplate(preview) || undefined} disabled={!prompt} onClick={() => void copy()}>{t(cloudWeb ? 'Copy for local Agent' : 'Recreate this template')}<RiSparklingLine size={16} className="motion-icon" /></Button>
                   <Tooltip withinDialog wrap label={t('Contribute a template')} description={t('Copy contribution instructions for source, a preview and credits.')}>
-                    <IconButton variant="plain" className={`om-button ${styles.submitTemplate}`} disabled={!prompt} aria-label={t('Copy contribution brief')} onClick={() => void copy(true)} icon={<RiGitBranchLine size={17} className="motion-icon" />} />
+                    <Button variant="plain" className={`om-button ${styles.submitTemplate}`} disabled={!prompt} aria-label={t('Copy contribution brief')} onClick={() => void copy(true)}><RiGitBranchLine size={17} className="motion-icon" /></Button>
                   </Tooltip>
                 </div>}
                 {chrome && <TemplateAiMediaPrepStrip pageName="studio" templateId={preview.id} onGenerate={() => { closeDetail(); chrome.openAssets(); }} />}

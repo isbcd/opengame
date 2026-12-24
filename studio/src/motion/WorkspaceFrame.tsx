@@ -15,7 +15,7 @@ import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { parseProjectIdFromHash } from '../utils/projectRouting';
 import type { WorkspaceRoute } from './workspaceRouting';
 import isMobile from 'ismobilejs';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import type { SkillCategory } from './skillCategories';
 import { useProjectArchives } from './ProjectArchives';
 import type { GalleryTemplate } from '../../../shared/catalog';
@@ -1490,7 +1490,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
               <RiInformationLine size={16} />
               <span title={t(notice)}>{t(notice)}</span>
             </div>
-            <IconButton type="button" variant="ghost" size="xs" className="size-ctl-sm" aria-label={t('Dismiss notice')}
+            <Button type="button" variant="ghost" size="xs" className="size-ctl-sm" aria-label={t('Dismiss notice')}
               onClick={dismissNotice} icon={<RiCloseLine size={14} />} />
           </div>
         ) : <ErrorNotice key={noticeKey} message={notice} onDismiss={dismissNotice} />)}
@@ -1599,5 +1599,5 @@ export function WorkspaceMenuButton() {
   const visible = sidebarOpen && !navigationCollapsed;
   // Collapsing the docked navigation is a toggle, not a dismiss, so the icon-only
   // control keeps its tooltip in both states like the app-sidebar toggle.
-  return <Tooltip label={t(visible ? 'Collapse project list' : 'Open project list')} wrap><IconButton variant="plain" className="motion-icon-button motion-workspace-menu" onClick={event => { if (!visible) trackStudioClick('header', 'open_project_drawer', workspace.status?.projectId, clickMethod(event)); toggleSidebar(); }} aria-expanded={visible} aria-label={t(visible ? 'Collapse project list' : 'Open project list')} icon={<RiSideBarLine size={16} className="motion-icon" />} /></Tooltip>;
+  return <Tooltip label={t(visible ? 'Collapse project list' : 'Open project list')} wrap><Button variant="plain" className="motion-icon-button motion-workspace-menu" onClick={event => { if (!visible) trackStudioClick('header', 'open_project_drawer', workspace.status?.projectId, clickMethod(event)); toggleSidebar(); }} aria-expanded={visible} aria-label={t(visible ? 'Collapse project list' : 'Open project list')}><RiSideBarLine size={16} className="motion-icon" /></Button></Tooltip>;
 }

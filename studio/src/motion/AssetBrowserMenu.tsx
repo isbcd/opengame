@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import type { ReactNode } from 'react';
 import { assetSourceLabel, assetVersion, type AssetVersion, type LibraryAsset } from '../../../shared/asset-library';
@@ -178,15 +177,14 @@ export function AssetCardActionMenu({
       aria-label={t('More actions')}
       className="om-selection-panel om-menu-panel"
       trigger={
-        <IconButton
+        <Button
           size="sm"
           variant="plain"
           type="button"
           className={triggerClassName}
           aria-label={t('More actions')}
-          icon={<RiMoreLine size={15} />}
           onClick={event => event.stopPropagation()}
-        />
+><RiMoreLine size={15} /></Button>
       }
     >
       {!isTrashed ? (

@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useRef, useState } from 'react';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
@@ -146,7 +145,7 @@ export function McpHeroShowcaseStage({
               {currentText.prompt}
             </span>
             <Tooltip label={t(copied ? 'Copied' : 'Copy prompt')}>
-              <IconButton size="xs"
+              <Button variant="ghost" size="xs"
                 type="button"
                 className="om-mcp-stage-prompt-copy"
                 aria-label={t('Copy prompt')}

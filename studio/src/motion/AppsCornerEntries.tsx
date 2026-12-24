@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
@@ -111,7 +110,7 @@ export function HelpMenu({ inDrawer = false }: { inDrawer?: boolean }) {
             <span className="om-app-sidebar-item-label">{t('Help')}</span>
           </Button>
         ) : (
-          <IconButton size="xs"
+          <Button size="xs"
             variant="ghost"
             type="button"
             className={styles.floatingHelpFab}

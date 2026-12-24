@@ -27,7 +27,6 @@ import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
 import { Avatar } from 'open-design-ui/avatar';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import * as tracking from './pageTracking';
 import type { StudioDestination } from './creativeStudios';
@@ -1176,7 +1175,7 @@ export function AccountSettings({ subscription = false, openProviders, openFreeI
           </Button>
         </SubscriptionGuide>} />}
       {subscription ? <>
-        <section className="om-settings-section"><div className="om-settings-row"><h2 className="om-subtitle">{t('Subscription & usage')}</h2>{signedIn && <Tooltip label={t('Refresh account')} wrap><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Refresh account')} disabled={refreshing} aria-busy={refreshing} onClick={() => void refreshUsage()} icon={(refreshing ? <RiLoader4Line size={17} className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} /> : <RiRefreshLine size={17} className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} />)} /></Tooltip>}</div>
+        <section className="om-settings-section"><div className="om-settings-row"><h2 className="om-subtitle">{t('Subscription & usage')}</h2>{signedIn && <Tooltip label={t('Refresh account')} wrap><Button size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Refresh account')} disabled={refreshing} aria-busy={refreshing} onClick={() => void refreshUsage()} icon={(refreshing ? <RiLoader4Line size={17} className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} /> : <RiRefreshLine size={17} className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} />)} /></Tooltip>}</div>
           {billingRestricted && (
             <div className="om-card om-settings-row" role="status" data-testid="subscription-billing-permission-notice">
               <p className="om-muted" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -1341,7 +1340,7 @@ function WorkspaceTokens({ showToast }: { showToast: ShowToast }) {
           <p className="om-muted">{t('Use a Bearer token to connect external MCP Agents or evaluation runners when OAuth 2.1 is unavailable.')}</p>
         </div>
         <Tooltip label={t('Refresh tokens')} wrap>
-          <IconButton size="xs"
+          <Button size="xs"
             variant="ghost"
             className="motion-icon-button"
             aria-label={t('Refresh tokens')}
@@ -1359,7 +1358,7 @@ function WorkspaceTokens({ showToast }: { showToast: ShowToast }) {
               <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => void copyCreatedToken()}>
                 <RiFileCopyLine size={15} />{t('Copy token')}
               </Button>
-              <IconButton size="xs"
+              <Button size="xs"
                 variant="ghost"
                 className="motion-icon-button"
                 aria-label={t('Dismiss')}

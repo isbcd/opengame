@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { preconnect } from 'react-dom';
@@ -404,13 +403,14 @@ export function FableModelHubView({
               className="om-search-field"
               prefix={<RiSearchLine size={16} className="text-text-muted" />}
               suffix={query ? (
-                <IconButton
+                <Button
                   variant="plain"
                   type="button"
                   aria-label={t('Clear')}
                   onClick={() => setQuery('')}
-                  icon={<RiCloseLine size={13} />}
-                />
+                >
+                  <RiCloseLine size={13} />
+                </Button>
               ) : (
                 <kbd>{searchShortcut}</kbd>
               )}

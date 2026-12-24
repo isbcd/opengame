@@ -2,7 +2,6 @@ import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Modal } from 'open-design-ui/modal';
 import { Tooltip } from '../components/ui/Tooltip';
@@ -306,7 +305,7 @@ export function FeedbackPopover({
               <span className={styles.pillLabel}>{copy.pillLabel}</span>
             </Button>
           ) : (
-            <IconButton size="xs"
+            <Button size="xs"
               variant="ghost"
               type="button"
               className={`motion-icon-button ${styles.trigger}`}

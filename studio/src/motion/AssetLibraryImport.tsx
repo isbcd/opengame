@@ -7,7 +7,7 @@ import { useI18n } from '../i18n/I18n';
 import { useToast } from '../hooks/useToast';
 import { useMountEffect } from '../hooks/useMountEffect';
 import { StudioToastViewport } from '../components/StudioToastViewport';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { RiFolderOpenLine, RiLoader4Line, RiUpload2Line } from 'open-design-ui/icons';
 
@@ -107,7 +107,7 @@ function ProjectAssetImportMenu({ projectId, importing, onUpload, onImported }: 
 
   return <>
     <Menu tooltip={t(pending ? 'Importing…' : 'Import media')} modal={false} align="end" aria-label={t('Import media')} className="om-menu-panel" trigger={
-      <IconButton size="xs" type="button" className="shrink-0" disabled={pending || chrome?.switchingDisabled} aria-busy={pending} aria-label={t(pending ? 'Importing…' : 'Import media')}
+      <Button variant="ghost" size="xs" type="button" className="shrink-0" disabled={pending || chrome?.switchingDisabled} aria-busy={pending} aria-label={t(pending ? 'Importing…' : 'Import media')}
         icon={(pending ? <RiLoader4Line size={16} className={pending ? 'animate-spin motion-reduce:animate-none' : undefined} /> : <RiUpload2Line size={16} className={pending ? 'animate-spin motion-reduce:animate-none' : undefined} />)} />
     }>
       <MenuItem onClick={onUpload}><span className="om-menu-label"><RiUpload2Line size={16} />{t('Upload from computer')}</span></MenuItem>

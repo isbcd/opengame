@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import type { LibraryAsset } from '../../../shared/asset-library';
 import { resumableJob, type GenerationJob } from '../../../shared/gateway';
@@ -179,7 +178,7 @@ export function AssetsLibraryHeader({
         )}
         {localGuestEntry && (
           <Tooltip label={t('Trash')}>
-            <IconButton size="xs"
+            <Button size="xs"
               variant="ghost"
               aria-label={t('Trash')}
               icon={<RiDeleteBinLine size={16} />}
@@ -241,14 +240,13 @@ export function AssetsInviteBanner({
       <Button variant="plain" className="om-asset-invite-pill-action" onClick={onInvite}>
         {t('Invite')}
       </Button>
-      <IconButton
+      <Button
         size="sm"
         variant="plain"
         className="om-asset-invite-pill-close"
         aria-label={t('Close')}
-        icon={<RiCloseLine size={14} />}
         onClick={onDismiss}
-      />
+><RiCloseLine size={14} /></Button>
     </div>
   );
 }

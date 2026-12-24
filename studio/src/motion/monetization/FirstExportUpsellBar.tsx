@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { planMediaEntitlement } from '../../../../shared/account-plan';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import type { CreativePage } from '../exploreTracking';
@@ -234,14 +233,15 @@ export function FirstExportUpsellBar({
           <RiSparklingLine size={13} />
           {t('Upgrade to Plus')}
         </Button>
-        <IconButton
+        <Button
           size="sm"
           variant="plain"
           type="button"
           aria-label={t('Dismiss')}
           onClick={handleDismiss}
-          icon={<RiCloseLine size={14} />}
-        />
+        >
+          <RiCloseLine size={14} />
+        </Button>
       </div>
     </div>
   );

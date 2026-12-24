@@ -1,4 +1,3 @@
-import { IconButton } from 'open-design-ui/icon-button';
 import { Button } from 'open-design-ui/button';
 import type { ReactNode } from 'react';
 import { GallerySearchField } from '../components/ui/GallerySearchField';
@@ -30,8 +29,8 @@ export function GalleryFilterPopover({ groups, open, onOpenChange, draft, onChan
 }) {
   const { t } = useI18n();
   return <Popover tooltip={t('Filters')} modal={false} open={open} onOpenChange={onOpenChange} container={null} align="end" aria-label={t('Filters')} className="om-selection-panel om-gallery-filter"
-    trigger={<IconButton variant="plain" className="om-button om-icon-button om-gallery-filter-trigger" aria-label={t('Filters')} icon={<><RiEqualizerLine size={16} className="motion-icon" />{active && <span className="om-status-dot" aria-hidden="true" />}</>} />}>
-    <header className="om-gallery-filter-header"><strong>{t('Filters')}</strong>{extra && <Button variant="plain" role="checkbox" aria-checked={extra.checked} className="om-gallery-filter-extra" onClick={() => extra.onChange(!extra.checked)}>{t(extra.label)}<span className="om-gallery-choice-check" aria-hidden="true">{extra.checked && <RiCheckLine size={12} className="motion-icon" />}</span></Button>}<Tooltip label={t('Close filters')}><IconButton size="xs" variant="ghost" className="om-button om-icon-button" onClick={() => onOpenChange(false)} aria-label={t('Close filters')} icon={<RiCloseLine size={17} className="motion-icon" />} /></Tooltip></header>
+    trigger={<Button variant="plain" className="om-button om-icon-button om-gallery-filter-trigger" aria-label={t('Filters')}><RiEqualizerLine size={16} className="motion-icon" />{active && <span className="om-status-dot" aria-hidden="true" />}</Button>}>
+    <header className="om-gallery-filter-header"><strong>{t('Filters')}</strong>{extra && <Button variant="plain" role="checkbox" aria-checked={extra.checked} className="om-gallery-filter-extra" onClick={() => extra.onChange(!extra.checked)}>{t(extra.label)}<span className="om-gallery-choice-check" aria-hidden="true">{extra.checked && <RiCheckLine size={12} className="motion-icon" />}</span></Button>}<Tooltip label={t('Close filters')}><Button size="xs" variant="ghost" className="om-button om-icon-button" onClick={() => onOpenChange(false)} aria-label={t('Close filters')} icon={<RiCloseLine size={17} className="motion-icon" />} /></Tooltip></header>
     <Tabs value={tab} onValueChange={value => { onTabChange(String(value)); onQueryChange(''); }} orientation="vertical" className="om-gallery-filter-body">
       <TabsList className="om-gallery-filter-tabs" aria-label={t('Filter categories')}>
         {groups.map(group => <Tab key={group.key} value={group.key} className="om-gallery-filter-tab" aria-label={t(group.label)}><span>{t(group.label)}</span>{Boolean(draft[group.key]?.length) && <span>{draft[group.key]!.length}</span>}</Tab>)}

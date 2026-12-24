@@ -1,6 +1,5 @@
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { CategoryStrip } from './CategoryStrip';
 import { SkillSubmissionLink } from './SkillSubmissionLink';
@@ -274,7 +273,7 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
           <div className="om-skills-heading-actions">
             <SkillSubmissionLink />
             {onClose && <Tooltip label={t('Close')}>
-              <IconButton size="xs" type="button" variant="ghost" className="om-button om-icon-button" onClick={onClose} aria-label={t('Close')} icon={<RiCloseLine size={16} className="motion-icon" />} />
+              <Button size="xs" type="button" variant="ghost" className="om-button om-icon-button" onClick={onClose} aria-label={t('Close')} icon={<RiCloseLine size={16} className="motion-icon" />} />
             </Tooltip>}
           </div>
           <p>{t('Pick a skill, fill in the brief and copy the instruction. Your Agent builds an editable project in OpenMotion.')}</p>
@@ -299,7 +298,7 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
     <Collapsible.Panel render={<aside />} className="om-skill-detail om-surface-divider om-detail-reveal" data-instant={instantDetail}
       inert={!selected} aria-hidden={!selected || undefined} aria-label={selected ? displayName(selected) : undefined}>
       <RetainedDetailContent>{selected ? <>
-      <header className="om-skill-detail-header"><h2 className="om-subtitle">{displayName(selected)}</h2><IconButton size="xs" variant="ghost" ref={detailClose} className="motion-icon-button" aria-label={t('Close skill')} onClick={closeDetail} icon={<RiCloseLine size={18} />} /></header>
+      <header className="om-skill-detail-header"><h2 className="om-subtitle">{displayName(selected)}</h2><Button size="xs" variant="ghost" ref={detailClose} className="motion-icon-button" aria-label={t('Close skill')} onClick={closeDetail} icon={<RiCloseLine size={18} />} /></header>
       <SkillMedia key={selected.id} skill={selected} large />
       <div className="om-skill-summary">
         <p className="om-muted">{t(selected.useWhen)}</p>
@@ -309,7 +308,7 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
         <label><span className="om-subtitle">{t('Your brief')}</span><span className="om-field"><textarea ref={briefInput} rows={2} maxLength={500} value={parameters.subject} placeholder={t(selected.example)} onChange={event => updateBrief({ ...parameters, subject: event.target.value })} /></span></label>
         {studio && <fieldset><legend className="om-subtitle">{t('Reference asset')}</legend><div className="om-specialty-actions">
           <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => setPicking(true)}><RiFolderOpenLine size={15} />{parameters.reference?.label ?? t('Choose an asset')}</Button>
-          {parameters.reference && <IconButton variant="plain" className="om-nav-item" aria-label={t('Remove reference: {name}', { name: parameters.reference.label })} onClick={() => updateBrief({ ...parameters, reference: undefined })} icon={<RiCloseLine size={15} />} />}
+          {parameters.reference && <Button variant="plain" className="om-nav-item" aria-label={t('Remove reference: {name}', { name: parameters.reference.label })} onClick={() => updateBrief({ ...parameters, reference: undefined })}><RiCloseLine size={15} /></Button>}
         </div></fieldset>}
         <details className="om-skill-options" onToggle={event => tracking.reportSkillDetailClick(selected, 'toggle_options', detailView.current, undefined, event.currentTarget.open)}>
           <summary className="om-subtitle">{t('Customize options (optional)')}</summary>

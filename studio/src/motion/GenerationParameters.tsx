@@ -2,7 +2,6 @@ import { applyImageProfileDefaults, defaultProfileResolution } from './generatio
 import { applyVideoDisplayedDefaults, isValidDraftOptionValue } from './videoSubmissionDefaults';
 import { RatioGlyph } from './RatioGlyph';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { InputNumber } from 'open-design-ui/input-number';
 import { Slider } from 'open-design-ui/slider';
@@ -607,9 +606,8 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
     const inlineDuration = isVideoStrip && field.key === 'duration' && field.kind === 'number';
     const heading = <>
       <label className="om-label" htmlFor={`generation-${field.key}`}>{t(field.label)}{field.required ? ' *' : ''}</label>
-      {Object.hasOwn(draft.values, field.key) && <IconButton variant="plain" className="om-nav-item"
-        aria-label={t('Reset {name}', { name: t(field.label) })} onClick={() => set(field, undefined)}
-        icon={<RiRefreshLine size={14} />} />}
+      {Object.hasOwn(draft.values, field.key) && <Button variant="plain" className="om-nav-item"
+        aria-label={t('Reset {name}', { name: t(field.label) })} onClick={() => set(field, undefined)}><RiRefreshLine size={14} /></Button>}
     </>;
     return <div className="om-generation-field" key={field.key}>
       {!inlineDuration && <div className="om-creation-row">{heading}</div>}
@@ -689,11 +687,11 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
               {modelLocked && <RiLockLine className="shrink-0" size={12} />}
             </span>
             <div className="om-video-batch-stepper shrink-0">
-              <IconButton variant="plain" className="om-dock-stepper-btn" aria-label={t('Previous')} disabled={videoBatchVal <= 1}
-                onClick={() => setVideoBatch(videoBatchVal - 1)} icon={<span aria-hidden="true">−</span>} />
+              <Button variant="plain" className="om-dock-stepper-btn" aria-label={t('Previous')} disabled={videoBatchVal <= 1}
+                onClick={() => setVideoBatch(videoBatchVal - 1)}><span aria-hidden="true">−</span></Button>
               <span className="om-dock-stepper-val">{videoBatchVal}/{videoBatchMax}</span>
-              <IconButton variant="plain" className="om-dock-stepper-btn" aria-label={t('Next')} disabled={videoBatchVal >= videoBatchMax}
-                onClick={() => setVideoBatch(videoBatchVal + 1)} icon={<RiAddLine size={12} />} />
+              <Button variant="plain" className="om-dock-stepper-btn" aria-label={t('Next')} disabled={videoBatchVal >= videoBatchMax}
+                onClick={() => setVideoBatch(videoBatchVal + 1)}><RiAddLine size={12} /></Button>
             </div>
           </div>
         )}

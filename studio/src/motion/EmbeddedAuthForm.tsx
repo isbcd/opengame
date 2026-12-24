@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { AuthProviderIcon } from '../../../packages/design-system/react/AuthProviderIcon';
 import { authCaptureAttributes } from '../../../packages/observability/auth-privacy';
@@ -210,7 +209,7 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
             type={visible ? 'text' : 'password'} autoComplete={profile ? 'new-password' : 'current-password'}
             required minLength={profile ? 8 : 1} maxLength={128} disabled={locked} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined}
             value={password} onChange={event => { setErrorCode(''); setPassword(event.target.value); }}
-            suffix={<IconButton size="xs" type="button" variant="ghost" aria-label={t(visible ? 'Hide password' : 'Show password')}
+            suffix={<Button size="xs" type="button" variant="ghost" aria-label={t(visible ? 'Hide password' : 'Show password')}
               icon={visible ? <RiEyeOffLine size={16} /> : <RiEyeLine size={16} />} onClick={() => setVisible(!visible)} />} />
         </div>
       </>}

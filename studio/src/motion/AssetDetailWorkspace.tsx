@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Modal } from 'open-design-ui/modal';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -113,18 +112,17 @@ function AssetVersionItem({
         {preview}<span ref={details}>{children}</span>{selected && <RiCheckLine size={14} />}
       </Button>
       {onDelete && (
-        <IconButton
+        <Button
           size="sm"
           variant="plain"
           type="button"
           className="om-asset-version-delete"
           aria-label={deleteLabel ?? 'Delete version'}
-          icon={<RiDeleteBinLine size={13} />}
           onClick={event => {
             event.stopPropagation();
             onDelete();
           }}
-        />
+><RiDeleteBinLine size={13} /></Button>
       )}
     </div>
   );

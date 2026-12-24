@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Modal } from 'open-design-ui/modal';
 import { DEFAULT_DESKTOP_DOWNLOAD_URL } from '../../../shared/desktop-builtin-rules';
 import type { DesktopUpdateState } from '../../../shared/platform-host';
@@ -439,14 +438,15 @@ export function DesktopUpdatePrompt() {
                     : t('A newer desktop version is ready to download.')}
               </span>
             </div>
-            <IconButton
+            <Button
               variant="plain"
               type="button"
               className="motion-icon-button"
               aria-label={t('Later')}
               onClick={() => setDismissedKey(currentDismissKey)}
-              icon={<RiCloseLine size={16} />}
-            />
+            >
+              <RiCloseLine size={16} />
+            </Button>
           </div>
 
           {state.status === 'downloading' && (

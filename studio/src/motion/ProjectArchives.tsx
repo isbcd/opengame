@@ -1,4 +1,3 @@
-import { IconButton } from 'open-design-ui/icon-button';
 import * as tracking from './pageTracking';
 import { useRef, useState } from 'react';
 import { trackV2ElementClicked } from './trackingV2';
@@ -272,7 +271,7 @@ export function useProjectArchives(
           {tab === 'projects' && <div className="om-settings-actions">
             <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={locked} onClick={() => { tracking.reportProjectsClick('import_projects'); chooseImport(); }}><RiUpload2Line size={16} />{t(busy === 'import' ? 'Importing…' : 'Import projects')}</Button>
             <Popover modal={false} align="end" aria-label={t('Import help')} className="om-project-import-help"
-              trigger={<IconButton size="xs" variant="ghost" type="button" className="motion-icon-button" aria-label={t('Import help')} icon={<RiQuestionLine size={18} />} />}>
+              trigger={<Button size="xs" variant="ghost" type="button" className="motion-icon-button" aria-label={t('Import help')} icon={<RiQuestionLine size={18} />} />}>
               <h3 className="om-subtitle">{t('Start with a HyperFrames project')}</h3>
               <p className="om-muted">{t('Zip your HyperFrames project folder with its source and local assets, then choose Import projects to continue editing in OpenMotion.')}</p>
               <p className="om-muted">{t('OpenMotion or HyperFrames ZIP · Up to 500 MB. Local assets are included; linked online resources still need the internet.')}</p>
@@ -336,7 +335,7 @@ export function ProjectArchiveMenu({ projectId, title, trashed = false, archives
   const { t } = useI18n();
   const trigger = useRef<HTMLButtonElement>(null);
   const revealLabel = /Mac/i.test(navigator.platform) ? 'Reveal in Finder' : /Win/i.test(navigator.platform) ? 'Show in File Explorer' : 'Show in file manager';
-  return <Menu modal={false} align="end" presentation="panel" aria-label={t('Actions for {title}', { title })} trigger={<IconButton variant="plain" ref={trigger} type="button" className="motion-icon-button om-nav-row-action" disabled={archives.locked} aria-label={t('Actions for {title}', { title })} icon={<RiMore2Line size={16} />} />}>
+  return <Menu modal={false} align="end" presentation="panel" aria-label={t('Actions for {title}', { title })} trigger={<Button variant="plain" ref={trigger} type="button" className="motion-icon-button om-nav-row-action" disabled={archives.locked} aria-label={t('Actions for {title}', { title })}><RiMore2Line size={16} /></Button>}>
     {trashed ? <>
       <MenuItem icon={<RiHistoryLine size={14} />} onClick={() => void archives.projectAction('restore', projectId, title)}>{t('Restore project')}</MenuItem>
       <MenuItem icon={<RiDeleteBinLine size={14} />} tone="danger" onClick={() => void archives.projectAction('delete', projectId, title, trigger.current)}>{t('Delete permanently')}</MenuItem>

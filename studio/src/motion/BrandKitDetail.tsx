@@ -1,4 +1,3 @@
-import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
 import { Input } from "open-design-ui/input";
 import { Modal } from "open-design-ui/modal";
@@ -59,15 +58,15 @@ export const BrandKitDetail = memo(function BrandKitDetail({ kit, busy, onAction
             </div>
             <aside className="om-media-detail-info">
               <div className="om-media-detail-nav">
-                <IconButton variant="plain" ref={close} className="om-gallery-round-button" aria-label={t("Close Brand Kit preview")} onClick={onClose} icon={<RiCloseLine size={20} />} />
+                <Button variant="plain" ref={close} className="om-gallery-round-button" aria-label={t("Close Brand Kit preview")} onClick={onClose}><RiCloseLine size={20} /></Button>
                 <span className="om-result-count">{position} / {total}</span>
-                <IconButton variant="plain" className="om-gallery-round-button" aria-label={t("Previous Brand Kit")} disabled={busy || total < 2} onClick={() => onNavigate(-1)} icon={<RiArrowLeftLine size={18} />} />
-                <IconButton variant="plain" className="om-gallery-round-button" aria-label={t("Next Brand Kit")} disabled={busy || total < 2} onClick={() => onNavigate(1)} icon={<RiArrowRightLine size={18} />} />
+                <Button variant="plain" className="om-gallery-round-button" aria-label={t("Previous Brand Kit")} disabled={busy || total < 2} onClick={() => onNavigate(-1)}><RiArrowLeftLine size={18} /></Button>
+                <Button variant="plain" className="om-gallery-round-button" aria-label={t("Next Brand Kit")} disabled={busy || total < 2} onClick={() => onNavigate(1)}><RiArrowRightLine size={18} /></Button>
               </div>
               <div className="om-media-detail-body om-brand-detail-body">
                 <header className="om-brand-heading">
                   <h1 className="om-media-detail-title">{kit.name}</h1>
-                  {!processing && <Menu modal={false} align="end" className="om-selection-panel om-menu-panel" aria-label={t("Brand Kit actions")} trigger={<IconButton variant="plain" className="om-gallery-round-button" disabled={busy} aria-label={t("Brand Kit actions")} icon={<RiMoreLine size={18} />} />}>
+                  {!processing && <Menu modal={false} align="end" className="om-selection-panel om-menu-panel" aria-label={t("Brand Kit actions")} trigger={<Button variant="plain" className="om-gallery-round-button" disabled={busy} aria-label={t("Brand Kit actions")}><RiMoreLine size={18} /></Button>}>
                     {ready && <MenuItem onClick={() => setEditing(true)}>{t("Edit brand styles")}</MenuItem>}
                     {ready && !kit.catalogId && <MenuItem onClick={() => void onAction("rescan", { rescan: true }).catch(() => {})}>{t("Scan website again")}</MenuItem>}
                     <MenuItem onClick={() => setDeleting(true)}>{t("Delete Brand Kit")}</MenuItem>
