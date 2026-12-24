@@ -51,7 +51,7 @@ import {
   findBlockedSocialUrlInText,
   findForbiddenTvOutputSlotWrites,
   inspectTvReferenceUrl,
-  isTvAdaptPlatformHost,
+  isTvAdaptPlatformPage,
   isTvAdvancedActionEnabled,
   isTvAdvancedActionId,
   TV_CANVAS_SUMMARY_MAX_BYTES,
@@ -2252,9 +2252,7 @@ export async function dispatchPilotTvTool(
         const platformSource = pilotIdentity && subAction === 'analyze' && url
           && !url.port && /^https?:$/.test(url.protocol)
           && !/\.(mp4|mov|webm|m4v|mkv)$/i.test(url.pathname)
-          && (isTvAdaptPlatformHost(url.hostname)
-            || (/(^|\.)(x|twitter)\.com$/i.test(url.hostname)
-              && /^\/(?:[a-z0-9_]+|i\/web)\/status(?:es)?\/\d+(?:\/|$)/i.test(url.pathname)));
+          && isTvAdaptPlatformPage(url);
         const checked = platformSource ? otherFields : input;
         assertValidTvUrlFields(checked, { videoOnly: true });
         assertValidTvUrlFields(rawArgs, { videoOnly: true });

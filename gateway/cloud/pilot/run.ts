@@ -32,7 +32,7 @@ import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts
 import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
 import { withPilotFailureReason, type PilotTurnFailure } from './failure-reason.ts';
 import { formatTvGuardNotice, isTvGuardStopReason, type TvGuardNoticeKind, type TvGuardStopReason } from './tv-policy.ts';
-import { evaluateBlockedSocialVideoTurn, type BlockedSocialVideoTurnAttachment } from './social-url-guard.ts';
+import { evaluateBlockedSocialVideoTurn, type BlockedSocialVideoTurnAttachment, type BlockedSocialVideoTurnMatch } from './social-url-guard.ts';
 import type { PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
 import type { PilotTurnTokenIssuer } from '../../../src/auth/pilot-turn-grants.ts';
 import { pilotTurnIdentity, type PilotTurnTokenAccess } from './turn-identity.ts';
@@ -1157,18 +1157,21 @@ export async function runPilotTurn(
       isTvConversation: isTvPilotConversation(chat),
       tvHandoff: turnUserMessage?.hiddenInstructions,
     });
-    if (blockedSocial) {
+    const showBlocked = async (blocked: BlockedSocialVideoTurnMatch): Promise<PilotTurnOutcome> => {
       log('intercepted blocked social video link before Pilot dispatch', {
-        chatId: chat.id, requestId, platform: blockedSocial.platform, code: blockedSocial.code,
+        chatId: chat.id, requestId, platform: blocked.platform, code: blocked.code,
       });
       await deps.onEvent?.({
         type: 'message.complete',
         messageId: `tv-social-url-guard:${requestId}`,
-        text: blockedSocial.message,
+        text: blocked.message,
       });
       await deps.persist();
       return { state: 'idle' };
-    }
+    };
+    // A blocked turn needs no Pilot client unless there is an input to settle.
+    const earlier = chat.remote?.activeInput;
+    if (blockedSocial && !earlier) return await showBlocked(blockedSocial);
 
     let client: PilotInputClient;
     try {
@@ -1180,20 +1183,19 @@ export async function runPilotTurn(
 
     // An earlier input is still recorded: its turn was shown as stopped or failed, so it must not keep
     // running. Cancel it and wait for Pilot's answer before sending the next one.
-    const earlier = chat.remote?.activeInput;
     const sameInput = earlier && (earlier.requestId === requestId || earlier.originalRequestId === originalRequestId);
     if (sameInput) {
       requestId = earlier.requestId;
       if (earlier.needsSessionSummary) summarySessionId = earlier.sessionId;
     }
-    if (earlier && !sameInput) {
+    if (earlier && (!sameInput || blockedSocial)) {
       earlier.stopRequested = true;
       await deps.persist();
       const settled = await settlePilotInput(client, earlier, { signal, waitMs: deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS });
       checkStopped();
       if (settled.kind === 'unreachable') return withPilotFailureReason({ state: 'failed', error: PILOT_MESSAGES.unavailable }, 'pilot_unavailable');
       if (settled.kind === 'running') return { state: 'failed', error: PILOT_MESSAGES.previousTurnRunning };
-      deps.onEarlierInputSettled?.(settled.kind === 'failed'
+      if (!sameInput) deps.onEarlierInputSettled?.(settled.kind === 'failed'
         ? failedTurn(pilotFailureMessage(settled.reason), settled.reason)
         : { state: settled.kind === 'completed' ? 'idle' : 'cancelled' });
       // An input Pilot does not hold has no events to step over.
@@ -1201,6 +1203,8 @@ export async function runPilotTurn(
         ? undefined
         : await endCursor(client, chat, earlier, settled.kind === 'completed' ? settled.finalCursor : null, signal));
     }
+
+    if (blockedSocial) return await showBlocked(blockedSocial);
 
     // Reuse the stored policy for the same input; never loosen it. A stricter policy
     // replaces the input after cancellation rather than mutating its idempotent payload.

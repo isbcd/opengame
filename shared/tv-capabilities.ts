@@ -283,6 +283,14 @@ export function isTvAdaptPlatformHost(hostname: string): boolean {
   return BLOCKED_SOCIAL_HOSTS.some(entry => matchesHost(host, entry.pages));
 }
 
+// X and Twitter only support status pages. Do not allow an entire host
+// through the social URL guard just because a single post can be imported.
+export function isTvAdaptPlatformPage(url: URL): boolean {
+  return isTvAdaptPlatformHost(url.hostname)
+    || (/(^|\.)(x|twitter)\.com$/i.test(url.hostname)
+      && /^\/(?:[a-z0-9_]+|i\/web)\/status(?:es)?\/\d+(?:\/|$)/i.test(url.pathname));
+}
+
 const DIRECT_MEDIA_EXTENSIONS = new Set([
   '.mp4',
   '.mov',

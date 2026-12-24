@@ -1,3 +1,4 @@
+import { apiPath } from '../../../shared/public-base';
 import { normalizeOpenMotionToolName, type SuperAgentMessage } from '../../../shared/super-agent';
 import { tvAdaptationJobPhase as phaseForJob, parseTvAdaptationPreview as preview, parseTvAdaptationSelection } from '../../../shared/tv-adaptation-handoff';
 
@@ -156,7 +157,7 @@ export async function readTvAdaptation(
   ref: Reference, jobId: string | undefined, workspaceId: string, signal: AbortSignal,
 ): Promise<{ story: Story } | { failure: Failure } | 'pending'> {
   const read = async (path: string) => {
-    const response = await fetch('/api/opentv/' + path, {
+    const response = await fetch(apiPath('/api/opentv/' + path), {
       method: 'GET', credentials: 'include', signal, cache: 'no-store', headers: { 'x-od-workspace-id': workspaceId },
     });
     if (!response.ok) throw new Error('Adaptation read failed');

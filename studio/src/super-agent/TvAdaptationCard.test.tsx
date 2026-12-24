@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
 import type { SuperAgentMessage } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
 import { extractTurnTvAdaptations, latestBackgroundAdaptation } from './tvAdaptation';
@@ -173,13 +174,25 @@ describe('TV adaptation in Super Agent', () => {
     expect(container.querySelector('button')).toBeNull();
   });
 
-  it('checks a paused job, reads its completed session once and never retries an inaccessible video', async () => {
+  it('checks a paused job, reads its completed session once and never retries an inaccessible video', async ({ onTestFinished }) => {
+    document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
+      origin: 'https://example.org', pagePrefix: '/studio', apiPrefix: '/studio/_api/site',
+      authPrefix: '/studio/_api/game', assetPrefix: '/studio/assets',
+    }));
+    resetPublicBaseCache();
+    onTestFinished(() => {
+      document.querySelector('meta[name="od-public-base"]')?.remove();
+      resetPublicBaseCache();
+    });
     const pending = { ...envelope, subAction: 'status', jobId: 'job-1', status: 'running' };
     const snapshot = { id: pending.jobId, projectId: 'adapt-studio', nodeId: 'adapt_analyze' };
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ ...snapshot, status: 'succeeded' }))
       .mockResolvedValueOnce(Response.json(session));
     await render(pending);
-    expect(fetchSpy.mock.calls[0][0]).toBe('/api/opentv/generation/jobs/job-1');
+    expect(fetchSpy.mock.calls.map(([url]) => url)).toEqual([
+      '/studio/_api/site/api/opentv/generation/jobs/job-1',
+      '/studio/_api/site/api/opentv/remake/adapt/analysis-1?runId=run-1',
+    ]);
     expect(container.textContent).toContain('Sisters');
     await render({ ...pending, status: 'failed', error: { code: 'VIDEO_RESTRICTED' } });
     expect(container.textContent).toContain('Attach a video file');

@@ -703,6 +703,30 @@ test('settling a recorded input: cancel first when stop was requested, then repo
   assert.deepEqual(await settlePilotInput(pilot as any, record, { signal }), { kind: 'unreachable' });
 });
 
+test('pilot turn: blocked links settle recorded inputs before showing upload guidance without a new send', async () => {
+  const blocked = { ...input, mode: 'tv' as const, text: '帮我改编短剧 https://v.douyin.com/abc123/' };
+  for (const requestId of [earlierRecord().requestId, sendId]) {
+    const record = { ...earlierRecord(), requestId };
+    const { chat, pilot, shown, deps } = turnSetup(chatRecord({ remote: { activeInput: record } }));
+    pilot.inputs.set(requestId, { state: 'processing', reason: null, finalCursor: null });
+    const settled: string[] = [];
+    deps.onEarlierInputSettled = outcome => settled.push(outcome.state);
+    assert.deepEqual(await runPilotTurn({ chat }, blocked, deps), { state: 'idle' });
+    assert.equal(pilot.inputs.get(requestId)?.state, 'cancelled');
+    assert.equal(chat.remote?.activeInput, undefined);
+    assert.deepEqual(settled, requestId === sendId ? [] : ['cancelled']);
+    assert.deepEqual(pilot.sent, []);
+    assert.ok(shown.some(event => event.type === 'message.complete' && /mp4/i.test(event.text)));
+  }
+
+  const { chat, pilot, shown, deps } = turnSetup(chatRecord({ remote: { activeInput: earlierRecord() } }));
+  pilot.reachable = false;
+  assert.deepEqual(await runPilotTurn({ chat }, blocked, deps), { state: 'failed', error: PILOT_MESSAGES.unavailable });
+  assert.equal(chat.remote?.activeInput?.stopRequested, true);
+  assert.deepEqual(pilot.sent, []);
+  assert.deepEqual(shown, []);
+});
+
 test('pilot turn: an earlier input still recorded is cancelled before the next one is sent', async () => {
   const { chat, pilot, deps } = turnSetup(chatRecord({ remote: { activeInput: earlierRecord() } }));
   pilot.inputs.set('og-turn:chat-1:req-1', { state: 'processing', reason: null, finalCursor: null });

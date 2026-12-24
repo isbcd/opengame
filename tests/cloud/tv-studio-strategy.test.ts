@@ -433,6 +433,8 @@ describe('TV adaptation routing', () => {
       for (const text of ['做一支音乐 MV', '换话题。写一首诗', '复刻这张图片的构图', '重试图片生成，别动剧本',
         '不要改编，写原创短剧', '帮我复刻这个商品海报', '继续制作一个游戏', 'Retry the image generation',
         '重试，刚才的图片生成失败了', '继续，给我做个新页面', '复刻这个短剧的海报', '复刻这个视频里的小游戏',
+        '帮我复刻 https://x.com/example', '帮我复刻 https://twitter.com/i/web/status/no-id',
+        '帮我复刻 https://x.com.example.org/example/status/123',
         '复刻这个网站 https://example.com', '帮我复刻这个图片 https://example.com/image.jpg', '第二个，帮我做个游戏',
         '不要改编这个剧本，换个话题。', '不要用刚才的剧本了，换个故事做短剧',
         '不要用刚才的剧本', '别沿用上一版剧本', 'Discard the previous script']) {
@@ -442,6 +444,7 @@ describe('TV adaptation routing', () => {
       }
       for (const turn of [
         user('另一个故事 B，请改编成短剧。'), user('把这个游戏剧情改编成短剧'),
+        user('帮我复刻 https://x.com/example/status/123'), user('帮我复刻 https://twitter.com/i/web/status/123?s=20'),
         user('帮我复刻 https://www.bilibili.com/video/BV1vLtj65EvB'), user('帮我复刻 https://example.com/b.mp4'),
         { ...user('帮我改编这个'), attachments: [{ id: 'new', kind: 'file' as const, title: 'new.mp4', mimeType: 'video/mp4' }] },
       ]) {

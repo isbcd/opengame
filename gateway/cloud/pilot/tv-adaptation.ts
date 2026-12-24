@@ -1,5 +1,5 @@
 import { VIDEO_EXT } from '../../../shared/asset-names.ts';
-import { isTvAdaptPlatformHost } from '../../../shared/tv-capabilities.ts';
+import { isTvAdaptPlatformPage } from '../../../shared/tv-capabilities.ts';
 import { buildTvCanvasArtifactUrl } from '../../../shared/tv-studio-host.ts';
 import { detectIntentFromPrompt, normalizeOpenMotionToolName, type SuperAgentMessage } from '../../../shared/super-agent.ts';
 import { parseTvAdaptationPreview, pendingTvAdaptation, TV_BACKGROUND_GUIDANCE, tvAdaptationGuidance, tvAdaptationSelection } from '../../../shared/tv-adaptation-handoff.ts';
@@ -106,7 +106,7 @@ export function adaptationTurnGuidance(
   }
   if (!requested) return;
   const url = link && URL.parse(link);
-  const videoSource = (url && (VIDEO_EXT.test(url.pathname) || isTvAdaptPlatformHost(url.hostname))) ||
+  const videoSource = (url && (VIDEO_EXT.test(url.pathname) || isTvAdaptPlatformPage(url))) ||
     current.attachments?.some(a => a.modality === 'video' || a.mimeType?.startsWith('video/') || VIDEO_EXT.test(a.title));
   if (videoSource || /短[剧劇片]|[剧劇]本|故事|[剧劇]情|视频|影片|電影|电影|\b(?:film|drama|story|script|video|episode)\b|ドラマ|드라마/iu.test(text)) {
     return 'If the user asks to turn a supplied story, script or video into a short drama, start with opendesign_studio_action(studio="tv", action="adapt_drama", params.subAction="analyze"). Use storyText for a written source, videoUrl for a link, uploadId for an attachment. Omit targetDurationSec unless the user specified output seconds. ' + TV_BACKGROUND_GUIDANCE + ' On success the card lists directions. Show relationships, then ask the user to choose from the card without repeating or reordering choices. Skip template selection and project creation. Do not apply this to original briefs, other media, questions or negated requests.';
