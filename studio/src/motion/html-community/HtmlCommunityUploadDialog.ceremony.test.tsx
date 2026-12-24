@@ -132,6 +132,27 @@ describe('HtmlCommunityUploadDialog ceremony and launch choreography', () => {
     expect(creations.size).toBe(2);
   });
 
+  it('shows available upload sources and describes private access for the owner', async () => {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<I18nProvider locale="en">
+        <HtmlCommunityUploadDialog open onClose={() => {}} onUploaded={() => {}} onOpenProfile={() => {}} />
+      </I18nProvider>);
+    });
+    const click = async (label: string) => {
+      const button = Array.from(document.body.querySelectorAll('button')).find(btn => btn.textContent?.includes(label));
+      expect(button, label).toBeDefined();
+      await act(async () => { button!.click(); });
+    };
+    expect(document.body.textContent).not.toContain('My Projects');
+    await click('Paste HTML');
+    await click('Load sample page');
+    await click('Continue to Publish');
+    await click('Private · Only you');
+    expect(document.body.textContent).toContain('Only you can view this creation.');
+    expect(document.body.textContent).toContain('Private hosting is included in Plus.');
+  });
+
   it('declines legacy local previews before sending a request', async () => {
     const send = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected request'));
     await expect(htmlCommunityClient.uploadAndDeploy({ allowLocalFallback: true, htmlContent: '<main>Preview</main>' }))

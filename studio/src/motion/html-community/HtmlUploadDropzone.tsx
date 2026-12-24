@@ -55,7 +55,6 @@ const ALT_SOURCE_CHIPS: ReadonlyArray<{
   label: string;
 }> = [
   { tab: 'paste', icon: 'code-s-slash-line', label: 'Paste HTML' },
-  { tab: 'project', icon: 'apps-2-line', label: 'My Projects' },
   { tab: 'mcp', icon: 'plug-line', label: 'Agent MCP & CLI' },
 ];
 

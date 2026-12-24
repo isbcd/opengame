@@ -788,3 +788,14 @@ test('encoded uploads report the request limit before processing oversized conte
   assert.equal(result.status, 413);
   assert.match((await result.json()).error.message, /32 MiB/);
 });
+
+test('private creation details open only for the signed-in owner', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const { submission } = await h.service.uploadAndDeploy(owner, { ...bundle, visibility: 'private' });
+  const url = apiUrl(`html-community/items/${submission.id}`);
+  const open = (userId: string) => h.app.request(url, { headers: { authorization: 'session', 'x-test-user': userId } });
+  assert.equal((await open(owner.userId)).status, 200);
+  assert.equal((await open(freeOwner.userId)).status, 404);
+  assert.equal((await h.app.request(url)).status, 404);
+});
