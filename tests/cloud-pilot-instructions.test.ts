@@ -236,8 +236,9 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     assert.ok(PILOT_INSTRUCTIONS_VERSION >= 41);
     assert.match(l2, /<opendesign_turn_attachments>/);
     assert.match(l2, /\/workspace\/refs\/_attachments/);
-    assert.match(l2, /opendesign_discover/);
-    assert.match(l2, /opendesign_capability_run/);
+    const discovery = l2.match(/opendesign_discover\(([^)]*)\)/)?.[1] ?? '';
+    assert.match(discovery, /"models"/);
+    assert.match(discovery, /"describe"/);
   });
 
   it('guides models to submit dryRun=false for native approval cards when paidGenerationPolicy="ask" (OPEND-6604)', () => {
