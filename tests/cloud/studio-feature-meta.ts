@@ -2,15 +2,12 @@ import assert from 'node:assert/strict';
 import { apiUrl } from '../../shared/api-paths.ts';
 import type { createApiFixture } from './api-integration.test.ts';
 
-const defaultEnabled = true;
-
 export async function assertStudioFeatureMeta(spaHtml: string, fixture: typeof createApiFixture) {
   assert.doesNotMatch(spaHtml, /cloud-features|data-game-shell/);
   assert.doesNotMatch(spaHtml, /data-html-community-(enabled|disabled)/);
-  for (const value of [undefined, '', 'invalid', 'false']) {
-    const community = fixture({ config: value === undefined ? {} : { HTML_COMMUNITY_ENABLED: value } });
-    if (value === undefined && defaultEnabled) await assertEnabled(community);
-    else await assertHidden(community);
+  await assertEnabled(fixture({ config: {} }));
+  for (const value of ['', 'invalid', 'false']) {
+    await assertHidden(fixture({ config: { HTML_COMMUNITY_ENABLED: value } }));
   }
   await assertEnabled(fixture({ config: { HTML_COMMUNITY_ENABLED: 'true' } }));
 
@@ -23,8 +20,7 @@ export async function assertStudioFeatureMeta(spaHtml: string, fixture: typeof c
 async function assertEnabled(enabled: ReturnType<typeof createApiFixture>) {
   const enabledHtml = await (await enabled.app.request('/editor/client-route')).text();
   assert.doesNotMatch(enabledHtml, /data-html-community-disabled/);
-  if (defaultEnabled) assert.match(enabledHtml, /<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query">/);
-  else assert.match(enabledHtml, /data-html-community-enabled="1"/);
+  assert.match(enabledHtml, /<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query">/);
   assert.equal((await enabled.app.request('/html')).status, 301);
   assert.equal((await enabled.app.request(apiUrl('html-community/workspace-projects'))).status, 200);
   for (const path of ['/html-explore', '/profile', '/zh/html-explore', '/sitemap-html-explore.xml', '/html-explore/sitemap.xml']) {
@@ -34,8 +30,7 @@ async function assertEnabled(enabled: ReturnType<typeof createApiFixture>) {
 
 async function assertHidden(withoutCommunity: ReturnType<typeof createApiFixture>) {
   const withoutCommunityHtml = await (await withoutCommunity.app.request('/editor/client-route')).text();
-  if (defaultEnabled) assert.match(withoutCommunityHtml, /data-html-community-disabled="1"/);
-  else assert.match(withoutCommunityHtml, /<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query">/);
+  assert.match(withoutCommunityHtml, /data-html-community-disabled="1"/);
   assert.doesNotMatch(withoutCommunityHtml, /data-html-community-enabled/);
   for (const path of ['/html-explore', '/profile', '/profile/links', '/html', '/zh/html-explore/orbit', '/ja/html',
     '/?page=html', '/?page=profile', '/sitemap-html-explore.xml', '/html-explore/sitemap.xml', apiUrl('html-community/feed'), apiUrl('html-community/workspace-projects')]) {

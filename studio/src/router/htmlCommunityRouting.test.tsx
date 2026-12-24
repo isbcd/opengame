@@ -4,14 +4,13 @@ import { expect, it, vi } from 'vitest';
 import { readWorkspacePage } from '../motion/workspacePageRouting';
 import { createAppRouteObjects } from './createAppRouter';
 
-const defaultEnabled = true;
-
-it.each([true, false, undefined])('matches direct community destinations when enabled is %s', setting => {
-  const enabled = setting ?? defaultEnabled;
+it.each([
+  [true, true], [false, false], [undefined, true],
+] as const)('matches direct community destinations when enabled is %s', (setting, enabled) => {
   const runtime = document.createElement('meta');
   runtime.content = 'cloud-diskless';
-  if (enabled === false) runtime.dataset.htmlCommunityDisabled = '1';
-  if (enabled === false) vi.stubEnv('HTML_COMMUNITY_ENABLED', 'true');
+  if (setting === false) runtime.dataset.htmlCommunityDisabled = '1';
+  vi.stubEnv('HTML_COMMUNITY_ENABLED', setting === undefined ? undefined : String(!setting));
   if (setting !== undefined) document.head.append(runtime);
   const fetchSpy = vi.spyOn(globalThis, 'fetch');
   try {
@@ -37,7 +36,7 @@ it.each([true, false, undefined])('matches direct community destinations when en
 });
 
 it.each([
-  [undefined, defaultEnabled], ['', false], ['invalid', false], ['false', false], ['true', true], [' ON ', true],
+  [undefined, true], ['', false], ['invalid', false], ['false', false], ['true', true], [' ON ', true],
 ] as const)('uses the standalone build flag %s only without a runtime setting', (value, enabled) => {
   vi.stubEnv('HTML_COMMUNITY_ENABLED', value);
   try {

@@ -16,6 +16,18 @@ export class HtmlCommunityError extends Error {
   }
 }
 
+export function linkPreflight(now: number): HtmlCommunityItem['preflight'] {
+  // A link has no complete bundle manifest. Never attest to a previous upload's checks.
+  return {
+    ok: false,
+    warnings: ['Review the submitted links manually or upload the complete bundle for automated checks.'],
+    autoScore: 0,
+    checkedAt: now,
+    fileCount: 0,
+    totalBytes: 0,
+  };
+}
+
 export function needsManualReview(item: HtmlCommunityItem): boolean {
   return item.preflight?.ok === false && item.moderationStatus !== 'approved' && item.moderationStatus !== 'featured';
 }

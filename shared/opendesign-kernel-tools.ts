@@ -2,8 +2,7 @@
  * OpenDesign Kernel v2 (Arm B) MCP tool definitions (15 constant O(1) base tools + optional extensions).
  * Browser-safe: zero Node built-in imports.
  */
-import { runtimeEnv } from './runtime-env.ts';
-import { htmlCommunityEnabled } from './html-community-feature.ts';
+import { communityToolOptions } from './html-community-kernel.ts';
 import { inlineVideoUri } from './inline-video.ts';
 import { providerSetupEntries } from './workspace-url.ts';
 import { designScenarios, normalizeDesignScenario } from './design-project.ts';
@@ -95,8 +94,7 @@ const compactSimStep = obj({
   action: { type: 'object', additionalProperties: true },
 }, ['fromTick', 'toTick', 'action']);
 
-const community = htmlCommunityEnabled(runtimeEnv.source.HTML_COMMUNITY_ENABLED);
-
+const community = communityToolOptions();
 export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
   // 1. Meta-discovery & workspace health
   {
@@ -131,11 +129,10 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
   {
     name: 'opendesign_catalog',
     title: 'OpenDesign · Catalog',
-    description:
-      'Search by kind/studio; get original-game facts via templates with referencePath="original". List game 2D/3D/textures/audio assets. Read workflows at opendesign://workflow/*. Cite community sourceUrl, treat earnings as claims, keep art original.' + (community ? ' Use kind=html_community for HTML Explore.' : ''),
+    description: community.catalogDescription,
     inputSchema: obj(
       {
-        kind: { enum: ['templates', 'skills', 'design_systems', ...Object.keys(gameAssetCatalogDimensions), 'workflows', 'community', ...(community ? ['html_community'] : [])] },
+        kind: { enum: ['templates', 'skills', 'design_systems', ...Object.keys(gameAssetCatalogDimensions), 'workflows', 'community', ...community.targets] },
         action: { enum: ['list', 'search', 'get'] },
         studio: studioEnum,
         id: { type: 'string', minLength: 1, maxLength: 256 },
@@ -480,12 +477,11 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
   {
     name: 'opendesign_publish',
     title: 'OpenDesign · Publish',
-    description:
-      'Publish or share deliverables online. REDLINE: never auto-publish during drafting; validate first. target=cloud_web publishes/updates/checks/unpublishes/lists live HTTPS OpenDesign Cloud links (studio+projectId, or html via params.targetKind/sourcePath) — call whenever asked to share with teammates/friends or get an online play link (if approval is required, surface approvalUrl and retry with params.approvalId after Studio approval; if signed out, surface settingsHandoff; never tell users to self-host). target=local_market publishes locally when asked. target=wechat_minigame manages WeChat Mini Game (check status first; .key stays in Studio\'s Publish → WeChat Mini Game panel—NEVER ask for key text/paths; set_appid for AppID; confirm only for account/testers/category/review/filing/release; on uncertain upload call confirm_upload(present), blocked unless confirmMissing=true).' + (community ? ' For HTML Explore, use cloud MCP with target=html_community to list or check status. Ask for Studio approval before publishing, submitting or withdrawing a work.' : ''),
+    description: community.publishDescription,
     inputSchema: obj(
       {
-        target: { enum: ['cloud_web', 'local_market', 'wechat_minigame', ...(community ? ['html_community'] : [])] },
-        action: { enum: ['publish', 'deploy', 'deploy_status', 'unpublish', 'list', 'status', 'set_appid', 'confirm', 'confirm_upload', 'ip_check', 'preview', 'upload', ...(community ? ['submit', 'withdraw'] : [])] },
+        target: { enum: ['cloud_web', 'local_market', 'wechat_minigame', ...community.targets] },
+        action: { enum: ['publish', 'deploy', 'deploy_status', 'unpublish', 'list', 'status', 'set_appid', 'confirm', 'confirm_upload', 'ip_check', 'preview', 'upload', ...community.actions] },
         studio: studioEnum,
         projectId: idStr,
         requestId: reqId,
