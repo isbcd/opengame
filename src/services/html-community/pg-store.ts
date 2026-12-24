@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, ne, sql } from 'drizzle-orm';
 import {
   HTML_PROFILE_COVER_PRESETS,
   type HtmlCommunityItem,
@@ -220,11 +220,16 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
       return bySlug ? rowToItem(bySlug) : null;
     },
 
-    async getSeoContentHash(id) {
+    async listSeoReviews(limit, offset) {
       const table = htmlCommunitySubmissions;
-      const [row] = await exec.select({ hash: sql<string | null>`${table.seoEnrichmentJson}->>'contentHash'` })
-        .from(table).where(eq(table.id, id)).limit(1);
-      return row?.hash ?? null;
+      const rows = await exec.select().from(table)
+        .where(and(
+          eq(table.visibility, 'public'),
+          inArray(table.moderationStatus, ['approved', 'featured']),
+          sql`${table.seoEnrichmentJson}->'review'->>'status' = 'pending'`,
+        ))
+        .orderBy(asc(table.updatedAt), asc(table.id)).limit(limit).offset(offset);
+      return rows.map(rowToItem);
     },
 
     async updateSeoDraft(expected, draft) {
@@ -233,6 +238,7 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
         .set(asUpdate(table, { seoEnrichmentJson: draft }))
         .where(and(
           eq(table.id, expected.id),
+          expected.seoEnrichment ? eq(table.seoEnrichmentJson, expected.seoEnrichment) : isNull(table.seoEnrichmentJson),
           eq(table.updatedAt, new Date(expected.updatedAt)),
           sql`${table.snapshotRevision} is not distinct from ${expected.snapshotRevision ?? null}`,
           eq(table.visibility, expected.visibility),
@@ -312,7 +318,8 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
             entryPath: payload.entryPath,
             webPublishJson: payload.webPublishJson,
             preflightJson: payload.preflightJson,
-            i18nJson: payload.i18nJson,
+            seoEnrichmentJson: null,
+            i18nJson: payload.i18nJson ?? htmlCommunitySubmissions.i18nJson,
             updatedAt: payload.updatedAt,
             publishedAt: payload.publishedAt,
           }),

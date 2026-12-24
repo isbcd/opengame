@@ -4,7 +4,8 @@ import type { HtmlCommunityItem } from '../../shared/html-community.ts';
 import { HtmlCommunityService } from '../../src/services/html-community/service.ts';
 import { createInMemoryHtmlCommunityStore } from './html-community-test-store.ts';
 import { createPgHtmlCommunityStore } from '../../src/services/html-community/pg-store.ts';
-import { injectHtmlCommunitySeo } from '../../src/services/html-community/seo.ts';
+import { createHtmlCommunityCmsRoutes } from '../../src/routes/html-community/cms-admin.ts';
+import { injectHtmlCommunitySeo, renderHtmlCommunitySitemapXml } from '../../src/services/html-community/seo.ts';
 import {
   applySeoEnrichmentToItem,
   enrichHtmlSubmissionSeo,
@@ -573,4 +574,73 @@ it('applies text checks and a minimum content threshold to fixed rules', async (
     await f.run();
     assert.equal((await f.store.getSubmission(f.item.id))?.seoEnrichment?.review?.status, expected);
   }
+});
+
+async function pendingReview() {
+  const f = await seoFixture(sampleItem(), async () => completion({ ...publicDraft, moderationHint: 'review' }));
+  await f.run();
+  const cms = createHtmlCommunityCmsRoutes({ service: f.service });
+  const headers = { 'x-html-community-admin-token': f.item.id, 'Content-Type': 'application/json' };
+  const queue = async () => {
+    const res = await cms.request('/seo/queue', { headers });
+    assert.equal(res.status, 200);
+    return (await res.json() as { items: { id: string; version: string; digest: string; reasons: string[]; draft: typeof publicDraft }[] }).items;
+  };
+  const decide = (entry: { version: string; digest: string }, decision = 'approved') =>
+    cms.request('/items/' + f.item.id + '/seo-review', {
+      method: 'POST', headers, body: JSON.stringify({ version: entry.version, digest: entry.digest, decision }),
+    });
+  return { ...f, cms, queue, decide };
+}
+
+it('authenticates the review queue and binds each decision to one pending draft', async () => {
+  for (const decision of ['approved', 'rejected']) {
+    const f = await pendingReview();
+    assert.equal((await f.cms.request('/seo/queue')).status, 403);
+    const [entry] = await f.queue();
+    assert.equal(entry?.draft.seoDescription, publicDraft.seoDescription);
+    assert.deepEqual(entry?.reasons, ['review']);
+    assert.equal((await f.decide(entry!, decision)).status, 200);
+    assert.equal((await f.decide(entry!)).status, 409);
+    assert.equal((await f.queue()).length, 0);
+    const found = await f.service.findSeoItem(f.item.id);
+    assert.equal(found?.description, decision === 'approved' ? publicDraft.seoDescription : '');
+    assert.equal(found?.moderationStatus, 'approved');
+  }
+});
+
+it('invalidates decisions on changes to the submission or the reviewed text', async () => {
+  for (const patch of [{ title: 'Revised' }, { updatedAt: 200 }, { snapshotRevision: 'next' },
+    { visibility: 'private' }, { visibility: 'unlisted' }, { moderationStatus: 'taken_down' }] as const) {
+    const f = await pendingReview();
+    const [entry] = await f.queue();
+    assert.equal((await f.decide(entry!)).status, 200);
+    const current = (await f.store.getSubmission(f.item.id))!;
+    await f.store.upsertSubmission({ ...current, ...patch });
+    const found = await f.service.findSeoItem(f.item.id);
+    assert.equal(found?.seoDisplay, undefined);
+    const corpus = await f.service.listPublicSeoItems();
+    assert.equal(corpus.find(item => item.id === f.item.id)?.seoDisplay, undefined);
+    const sitemap = renderHtmlCommunitySitemapXml('https://example.org', corpus);
+    assert.ok(!sitemap.includes('/zh/html-explore/' + current.slug));
+    assert.equal((await f.decide(entry!)).status, 409);
+  }
+  const f = await pendingReview();
+  const [entry] = await f.queue();
+  const current = (await f.store.getSubmission(f.item.id))!;
+  await f.store.updateSeoDraft(current, { ...current.seoEnrichment!, seoOverview: 'Another overview' });
+  assert.equal((await f.decide(entry!)).status, 409);
+  assert.equal((await f.queue()).length, 0);
+});
+
+it('does not overwrite a newer draft between review and save', async () => {
+  const f = await pendingReview();
+  const [entry] = await f.queue();
+  const update = f.store.updateSeoDraft;
+  f.store.updateSeoDraft = async (item, draft) => {
+    await update(item, { ...item.seoEnrichment!, seoOverview: 'A different explanation' });
+    return update(item, draft);
+  };
+  assert.equal((await f.decide(entry!)).status, 409);
+  assert.equal((await f.service.findSeoItem(f.item.id))?.seoDisplay, undefined);
 });

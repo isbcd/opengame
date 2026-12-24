@@ -5,6 +5,12 @@ import type { HtmlCommunityModerationStatus } from '../../../shared/html-communi
 import { HTML_COMMUNITY_MODERATION_STATUSES } from '../../services/html-community/helpers.ts';
 import { HtmlCommunityError, type HtmlCommunityService } from '../../services/html-community/service.ts';
 
+const seoReviewSchema = z.object({
+  version: z.string().length(64),
+  digest: z.string().length(64),
+  decision: z.enum(['approved', 'rejected']),
+});
+
 const moderateBodySchema = z.object({
   decision: z.enum(['approved', 'featured', 'rejected', 'pending', 'taken_down']),
   reason: z.string().trim().max(500).nullish(),
@@ -50,6 +56,28 @@ async function readJsonBody(c: Context, fallback: unknown = null): Promise<unkno
  */
 export function createHtmlCommunityCmsRoutes(deps: { service: HtmlCommunityService }) {
   const app = new Hono();
+
+  app.get('/seo/queue', async c => {
+    try {
+      const offset = z.coerce.number().int().nonnegative().max(2_000_000_000).catch(0).parse(c.req.query('offset'));
+      c.header('Cache-Control', 'no-store');
+      return c.json(await deps.service.listSeoReviews(extractAdminToken(c), offset));
+    } catch (err) {
+      return handleCmsError(c, err);
+    }
+  });
+
+  app.post('/items/:id/seo-review', bodyLimit({ maxSize: 4096 }), async c => {
+    try {
+      const parsed = seoReviewSchema.safeParse(await readJsonBody(c));
+      if (!parsed.success) return c.json({ error: { code: 'INVALID_ARGUMENT' } }, 400);
+      return c.json(await deps.service.reviewSeoDraft({
+        ...parsed.data, id: c.req.param('id'), providedToken: extractAdminToken(c),
+      }));
+    } catch (err) {
+      return handleCmsError(c, err);
+    }
+  });
 
   app.get('/queue', async (c) => {
     try {

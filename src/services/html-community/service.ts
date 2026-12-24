@@ -31,7 +31,7 @@ import {
 } from '../../../shared/html-community-ranking.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
 import { createHtmlCommunityPolicy, HtmlCommunityError } from './policy.ts';
-import { acceptsSeoDraft, displayHtmlItem, stageSeoDraft } from './seo-review.ts';
+import { acceptsSeoDraft, currentSeoDraft, displayHtmlItem, stageSeoDraft } from './seo-review.ts';
 import { warnSeo } from './seo-client.ts';
 import {
   applySeoEnrichmentToItem,
@@ -368,7 +368,7 @@ export class HtmlCommunityService {
     const hash = createHash('sha256').update(JSON.stringify([
       item.title, item.description, item.category, item.tags, resolvedHtml,
     ])).digest('hex');
-    if (await this.store.getSeoContentHash(item.id) === hash) return current;
+    if (current.seoEnrichment?.contentHash === hash) return current;
     let denied = false;
     const result = await enrichHtmlSubmissionSeo(
       {
@@ -392,9 +392,7 @@ export class HtmlCommunityService {
       },
     );
     if (denied) return current;
-    if (result.enrichment.source === 'llm' || result.enrichment.failureReason) {
-      result.enrichment.contentHash = hash;
-    }
+    result.enrichment.contentHash = hash;
     const draft = stageSeoDraft(item, applySeoEnrichmentToItem(item, result).seoEnrichment!);
     const saved = await this.store.updateSeoDraft(item, draft);
     if (saved) return saved;
@@ -403,6 +401,38 @@ export class HtmlCommunityService {
       throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
     }
     return latest;
+  }
+
+  async listSeoReviews(providedToken: string | undefined, offset = 0) {
+    this.assertAdminToken(providedToken);
+    const rows = await this.store.listSeoReviews(51, offset);
+    const items = rows.slice(0, 50).flatMap(item => {
+      const current = currentSeoDraft(item);
+      if (current?.review.status !== 'pending') return [];
+      const { version, digest, reasons } = current.review;
+      const { seoTitle, seoDescription, seoOverview, suggestedTags, suggestedCategory, faqs, suggestedTranslations } = current.fields;
+      return [{
+        id: item.id, title: item.title, version, digest, reasons,
+        draft: { seoTitle, seoDescription, seoOverview, suggestedCategory, suggestedTags, faqs, suggestedTranslations },
+      }];
+    });
+    return { items, nextOffset: rows.length > 50 ? offset + 50 : null };
+  }
+
+  async reviewSeoDraft(input: {
+    providedToken?: string; id: string; version: string; digest: string; decision: 'approved' | 'rejected';
+  }) {
+    this.assertAdminToken(input.providedToken);
+    const item = await this.store.getSubmission(input.id);
+    const current = item && currentSeoDraft(item);
+    const stale = () => new HtmlCommunityError(409, 'STALE_REVIEW', 'Refresh the review queue');
+    if (!item || item.id !== input.id || !current || current.review.version !== input.version ||
+        current.review.digest !== input.digest || current.review.status !== 'pending') throw stale();
+    const saved = await this.store.updateSeoDraft(item, {
+      ...current.fields, review: { ...current.review, status: input.decision },
+    });
+    if (!saved) throw stale();
+    return { id: item.id, decision: input.decision };
   }
 
   async enrichSubmissionSeo(options: {
@@ -577,6 +607,7 @@ export class HtmlCommunityService {
       updatedAt: Date.now(),
     };
     await this.store.upsertSubmission(updated);
+    if (acceptsSeoDraft(updated)) this.scheduleSeoEnrichment({ ...updated, seoEnrichment: undefined });
     return { submission: displayHtmlItem(updated) };
   }
 
@@ -875,8 +906,8 @@ export class HtmlCommunityService {
       updatedAt: now,
     };
     await this.store.upsertSubmission(updated);
-    if (acceptsSeoDraft(updated) && !acceptsSeoDraft(existing)) {
-      this.scheduleSeoEnrichment(updated);
+    if (acceptsSeoDraft(updated)) {
+      this.scheduleSeoEnrichment({ ...updated, seoEnrichment: undefined });
     }
     await this.store.appendModerationLog({ itemId: existing.id, decision: input.decision, reason: updated.moderationReason ?? null, actorId: input.actorId });
     return { submission: displayHtmlItem(updated) };

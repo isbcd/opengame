@@ -42,12 +42,14 @@ export function createInMemoryHtmlCommunityStore(): HtmlCommunityStorePort {
     async getSubmissionsByIds(ids) {
       return ids.map((id) => submissions.get(id)).filter((item): item is HtmlCommunityItem => Boolean(item));
     },
-    async getSeoContentHash(id) {
-      return submissions.get(id)?.seoEnrichment?.contentHash ?? null;
+    async listSeoReviews(limit, offset) {
+      return [...submissions.values()].filter(item => isVisibleInPublicHtmlCommunity(item) &&
+        item.seoEnrichment?.review?.status === 'pending').slice(offset, offset + limit);
     },
     async updateSeoDraft(expected, draft) {
       const current = submissions.get(expected.id);
-      if (!current || current.updatedAt !== expected.updatedAt ||
+      if (!current || JSON.stringify(current.seoEnrichment) !== JSON.stringify(expected.seoEnrichment) ||
+          current.updatedAt !== expected.updatedAt ||
           current.snapshotRevision !== expected.snapshotRevision ||
           current.visibility !== expected.visibility || current.moderationStatus !== expected.moderationStatus) return null;
       const saved = { ...current, seoEnrichment: draft };
