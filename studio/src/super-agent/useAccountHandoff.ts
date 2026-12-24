@@ -1,3 +1,5 @@
+import type { ChatSubmission } from '../../../shared/chat-submission';
+import { captureChatSubmission } from '../motion/chatOwner';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import type { SuperAgentActionCard } from '../../../shared/super-agent';
@@ -11,7 +13,7 @@ import { reportEntitlementRefresh } from '../motion/pageTracking';
 import { notifyProvidersChanged } from '../motion/useProviderDirectory';
 import { accountHandoffReducer, planMediaEntitlement, type AccountHandoffState } from './accountHandoff';
 
-export type AccountHandoffResume = (card: SuperAgentActionCard, account: { plan?: string; key: string }) => void | Promise<unknown>;
+export type AccountHandoffResume = (card: SuperAgentActionCard, account: { plan?: string; key: string; submission?: ChatSubmission }) => void | Promise<unknown>;
 // Allow the full 15-minute device authorization window, matching the gateway's backstop.
 const LOGIN_TIMEOUT = 16 * 60_000;
 const UPGRADE_TIMEOUT = 20 * 60_000;
@@ -19,7 +21,7 @@ const UPGRADE_TIMEOUT = 20 * 60_000;
 // The conversation stream unmounts while the preview is expanded. In-flight handoffs live here, keyed by
 // chat + turn + card (gateway card ids repeat across turns and chats), so a remounted card picks up its
 // pending request, polling and deadline instead of falling back to idle; resumes stay once per key.
-type HandoffSession = { state: AccountHandoffState; entryId: string; deadline: number; plansEntryId: string | null };
+type HandoffSession = { submission?: ChatSubmission; state: AccountHandoffState; entryId: string; deadline: number; plansEntryId: string | null };
 
 /**
  * Same touchpoint hook ids as the commercialization gates (#24), so one funnel covers these cards. Publish sign-in
@@ -65,6 +67,7 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
   const deadline = useRef(0);
   const key = useRef(handoffKey);
   key.current = handoffKey;
+  const submission = useRef<ChatSubmission | undefined>(undefined);
   const resume = useRef(onResume);
   resume.current = onResume;
   const polling = useRef<object | null>(null);
@@ -79,7 +82,7 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
       entryId.current = newCampaignEntryId();
       setEntryIdState(entryId.current);
     }
-    if (persisted(next)) sessions.set(key.current, { state: next, entryId: entryId.current, deadline: deadline.current, plansEntryId: plansEntryId.current });
+    if (persisted(next)) sessions.set(key.current, { submission: submission.current, state: next, entryId: entryId.current, deadline: deadline.current, plansEntryId: plansEntryId.current });
     else sessions.delete(key.current);
   }, []);
   const isCurrent = useCallback((run: number) => !lifetime?.aborted && mounted.current && generation.current === run, [lifetime]);
@@ -126,6 +129,7 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
     mounted.current = true;
     const run = ++generation.current;
     const saved = sessions.get(handoffKey);
+    submission.current = saved?.submission;
     if (saved) {
       entryId.current = saved.entryId;
       deadline.current = saved.deadline;
@@ -160,6 +164,7 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
   const start = useCallback(async (target: SuperAgentActionCard = card) => {
     if (!mounted.current || !['idle', 'failed'].includes(current.current.status)) return;
     const previous = current.current;
+    if (target.kind === 'sign_in' || target.kind === 'web_publish_sign_in') submission.current ??= captureChatSubmission();
     const reopenPlans = previous.status === 'failed' && previous.phase === 'upgrade';
     const run = ++generation.current;
     polling.current = null;
@@ -250,11 +255,12 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
     if (state.status !== 'resuming' || (lifetime && current.current !== state)) return;
     const run = generation.current;
     const resumeKey = key.current;
+    const draft = submission.current;
     let runOnce = resumeRuns.get(resumeKey);
     if (!runOnce) {
       // Reserved before the callback runs (Strict Mode, remounts). It still runs if this mount goes away first;
       // the workspace's stable requestId keeps a re-send idempotent.
-      runOnce = Promise.resolve().then(() => lifetime?.aborted ? undefined : resume.current?.(card, { plan: state.plan, key: resumeKey })).then(() => undefined);
+      runOnce = Promise.resolve().then(() => lifetime?.aborted ? undefined : resume.current?.(card, { plan: state.plan, key: resumeKey, ...(draft && { submission: draft }) })).then(() => undefined);
       resumeRuns.set(resumeKey, runOnce);
       runOnce.catch(() => { if (resumeRuns.get(resumeKey) === runOnce) resumeRuns.delete(resumeKey); });
     }

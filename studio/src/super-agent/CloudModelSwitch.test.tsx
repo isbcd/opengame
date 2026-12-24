@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { apiUrl } from '../../../shared/api-paths';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import { SUPER_AGENT_API, type SuperAgentChat } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
@@ -155,6 +156,9 @@ async function mountCloudWorkspace(options: {
       const body = JSON.parse(String(init?.body ?? '{}'));
       if (options.onTurn) return await options.onTurn(body);
       return Response.json({ conversation: { ...options.chat, state: 'running', updatedAt: options.chat.updatedAt + 10 } });
+    }
+    if (url.startsWith(apiUrl('account/summary'))) {
+      return Response.json({ authenticated: true, user: { id: 'first' }, activeWorkspace: { id: 'shared' } });
     }
     if (url === '/motion-api/settings/account' || url === '/cloud-api/settings/account') {
       return Response.json({ state: 'signed-in' });

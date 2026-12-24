@@ -47,6 +47,9 @@ export type LandingEntry = SuperAgentHandoffPayload & { [landingCommit]?: (occup
 
 export type SuperAgentDraftSeed = {
   landing?: { accept: (occupied: boolean) => boolean; attachments: SuperAgentResourceAttachment[] };
+  homepage?: boolean;
+  restoreOnly?: boolean;
+  submission?: SuperAgentHandoffPayload['submission'];
   id: number;
   text: string;
   requestId?: string;
@@ -68,6 +71,8 @@ export function buildHandoffDraftSeed(
     id,
     text: payload.prompt,
     ...(payload[landingCommit] ? { landing: { accept: payload[landingCommit], attachments: payload.attachments ?? [] } } : {}),
+    ...(landingCommit in payload || silentLandingRestore in payload ? { homepage: true } : {}),
+    submission: payload.submission,
     ...(payload.requestId ? { requestId: payload.requestId } : {}),
     ...(includeGameBrief && payload.gameBriefRequestId ? { gameBriefRequestId: payload.gameBriefRequestId } : {}),
     ...(payload.hiddenInstructions ? { hiddenInstructions: payload.hiddenInstructions } : {}),

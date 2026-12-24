@@ -38,6 +38,9 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { AcceptedChatOutsideScope } from '../utils/chatResponseScope';
+import { chatConflict } from '../utils/chatConflict';
+import type { ChatSubmission } from '../../../shared/chat-submission';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
 import { startBackgroundSuperAgentTask } from '../super-agent/backgroundSuperAgentTask';
 import { buildScenarioHandoffPromptAndTitle } from './scenarioLaunch';
@@ -610,7 +613,7 @@ export function ScenarioWorkspace({
       : null;
 
   const handleRunInSuperAgent = useCallback(
-    async (idea?: string): Promise<{ chatId: string; runId: string | null } | null> => {
+    async (idea?: string, submission?: ChatSubmission): Promise<{ chatId: string; runId: string | null } | null> => {
       if (agentIntegrationBlocked) return null;
       let ensuredRun: ScenarioRun;
       try {
@@ -633,23 +636,19 @@ export function ScenarioWorkspace({
       );
       try {
         const started = await startBackgroundSuperAgentTask(
-          { ...payload, title: taskTitle },
+          { ...payload, title: taskTitle, submission },
           { cloudMode: integration?.deployment?.type === 'cloud' },
         );
         if (started.ok) return { chatId: started.chat.id, runId: ensuredRun?.id ?? null };
-        chrome?.openInSuperAgent?.(payload);
+        chrome?.openInSuperAgent?.({ ...payload, submission });
         return null;
       } catch (error) {
-        toast.showToast(error instanceof Error && error.message ? error.message : t('Could not start Super Agent'), 'error', 'feedback');
+        if (error instanceof AcceptedChatOutsideScope) return null;
+        toast.showToast(chatConflict(error, t) ?? (error instanceof Error && error.message ? t(error.message) : t('Could not start Super Agent')), 'error', 'feedback');
         return null;
       }
     },
     [agentIntegrationBlocked, chrome, ensureRun, integration, locale, scenario, t, toast],
-  );
-
-  const handleCopyAgentHandoff = useCallback(
-    () => handleCopyAgentPrompt(),
-    [handleCopyAgentPrompt],
   );
 
   const {
@@ -1149,7 +1148,7 @@ export function ScenarioWorkspace({
           poolCount={poolItems.length}
           onTogglePool={togglePoolOpen}
           onTogglePoolCollapsed={togglePoolCollapsed}
-          onCopyAgentHandoff={() => void handleCopyAgentHandoff()}
+          onCopyAgentHandoff={() => void handleCopyAgentPrompt()}
           onExportBundle={() => void handleExportBundle()}
           onViewOutputs={handleViewOutputs}
           lifecycleStatus={syncedLifecycle}

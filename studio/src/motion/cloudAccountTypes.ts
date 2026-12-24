@@ -74,3 +74,9 @@ export interface CloudSummaryApiResponse {
   error?: string;
   errorCode?: AccountSummary['errorCode'];
 }
+
+export type CloudSummaryEpochStamp = {
+  accountEpoch: number;
+  billingEpoch: number;
+  isBilling: boolean;
+};

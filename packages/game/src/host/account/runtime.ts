@@ -7,6 +7,7 @@ import type { GameAccount } from './session.ts';
 
 // The mounted gateway does not serve model catalog requests.
 export const modelCatalogAvailable = false;
+export const captureChatSubmission = () => gameAccount().captureChatSubmission();
 
 // Shell session IDs cannot verify ownership of a Studio landing draft.
 export async function readHostedAccountSummary(

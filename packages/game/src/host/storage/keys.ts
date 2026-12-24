@@ -1,4 +1,5 @@
 import { isStorageKey } from "@opendesignai/contracts";
+import { workspaceRetryKey } from "../../../../../shared/chat-submission.ts";
 import { sha256Bytes } from "../../../../../tracking/v2/sha256.ts";
 import type { Area, GameHost } from "../types.ts";
 import manifest from "./manifest.json" with { type: "json" };
@@ -12,6 +13,7 @@ export const gameStorageConfig = {
 };
 const rules = [
   ...gameStorageConfig.legacyKeys,
+  { legacy: workspaceRetryKey, key: "agent.workspace-retry", area: "session" },
   // Motion owns these migration claims. Game still needs its own runtime keys.
   { legacy: "om-game-sidebar", key: "sidebar", area: "local" },
   { legacy: "om-game-instructions", key: "instructions", area: "local" },
