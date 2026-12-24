@@ -1756,7 +1756,7 @@ export function SuperAgentWorkspace({
     const scopeKeyAtRequest = composerScopeRef.current.key;
     const runtimeId = init?.selectionOverride ? init.selectionOverride.runtimeId : selection.runtimeId;
     const engine = init?.selectionOverride ? init.selectionOverride.engine : selection.engine;
-    const baseCreateModel = init?.selectionOverride ? init.selectionOverride.model : (requestedCreateModel ?? 'default');
+    const baseCreateModel = init?.selectionOverride ? init.selectionOverride.model : turnModel;
     const createModel = resolveCreateModel(baseCreateModel, init?.turn?.model);
     const { conversation } = await createSuperAgentChat({
       ...(runtimeId ? { runtimeId } : {}),
