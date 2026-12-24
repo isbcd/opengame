@@ -273,7 +273,6 @@ export function PersonalAgentSchedulesView({
           </div>
         ) : visibleSchedules.length === 0 ? (
           <div className="om-pa-view-empty">
-            <RemixIcon name="time-line" size={20} />
             <p>{t('No follow-ups here yet')}</p>
             <Button variant="plain" type="button" className="om-pa-action-btn" onClick={() => setFilterTab('suggested')}>
               {t('Suggested')}

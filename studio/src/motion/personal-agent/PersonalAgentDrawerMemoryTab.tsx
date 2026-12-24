@@ -317,9 +317,6 @@ export function PersonalAgentDrawerMemoryTab({
       <div className="om-pa-list">
         {(state?.memories ?? []).length === 0 ? (
           <div className="om-pa-drawer-empty">
-            <span className="om-pa-drawer-empty-icon" aria-hidden="true">
-              <RemixIcon name="brain-line" size={16} />
-            </span>
             <p className="om-pa-muted-empty">{t('No saved notes yet')}</p>
           </div>
         ) : (
