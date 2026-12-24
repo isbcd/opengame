@@ -620,6 +620,7 @@ function useStudioLandingHomeHandoff({
     clear(requestId);
     if (pendingManual.current !== requestId) return;
     pendingManual.current = null;
+    landingTerminal(requestId).consumed();
     const url = currentGameUrl();
     if (url.searchParams.get('home_handoff') === requestId) replaceGameUrl(withoutSuperAgentPromptLink(url.href));
     await deleteLandingHomeHandoff(requestId);
