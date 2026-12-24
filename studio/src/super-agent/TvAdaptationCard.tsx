@@ -2,6 +2,8 @@ import { parseTvAdaptationSelection, tvAdaptationSelection } from '../../../shar
 import { Button } from 'open-design-ui/button';
 import { useEffect, useRef, useState } from 'react';
 import { readValidTvWorkspaceId } from '../../../shared/tv-studio-host';
+import { useToast } from '../hooks/useToast';
+import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useI18n } from '../i18n/I18n';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { uploadAdaptationSource } from './tvAdaptationApi';
@@ -23,28 +25,29 @@ function UploadReplacement({ workspaceId, onContinue, sourceSelection }: {
   const { t } = useI18n();
   const input = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
-  const [state, setState] = useState<'idle' | 'uploading' | 'invalid' | 'failed'>('idle');
+  const toast = useToast();
+  const [uploading, setUploading] = useState(false);
   useEffect(() => () => active.current?.abort(), []);
   async function send(file: File) {
     if (active.current) return;
     if (!/\.(mp4|mov|webm|m4v|mkv)$/i.test(file.name) || !file.size || file.size > 500 * 1024 ** 2) {
-      setState('invalid');
+      toast.showToast(t('Choose a video file up to 500 MiB.'), 'error', 'feedback');
       return;
     }
     const controller = new AbortController();
     active.current = controller;
-    setState('uploading');
+    setUploading(true);
     try {
       const blobSha256 = await uploadAdaptationSource(file, workspaceId, controller.signal);
       if (controller.signal.aborted) return;
-      setState('idle');
       const previous = parseTvAdaptationSelection(sourceSelection);
       const aspectRatio = previous?.subAction === 'analyze' ? previous.aspectRatio : undefined;
       onContinue(t('Continue the adaptation with this video and my earlier requirements.'),
         tvAdaptationSelection({ subAction: 'analyze', blobSha256, aspectRatio }));
     } catch {
-      if (!controller.signal.aborted) setState('failed');
+      if (!controller.signal.aborted) toast.showToast(t('Could not upload file'), 'error', 'feedback');
     } finally {
+      if (!controller.signal.aborted) setUploading(false);
       active.current = null;
     }
   }
@@ -56,11 +59,10 @@ function UploadReplacement({ workspaceId, onContinue, sourceSelection }: {
         if (file) void send(file);
       }} />
       <Button type="button" variant="plain" className="om-sa-approval-btn"
-        disabled={state === 'uploading'} onClick={() => input.current?.click()}>
-        {state === 'uploading' ? t('Uploading…') : t('Upload video and continue')}
+        disabled={uploading} onClick={() => input.current?.click()}>
+        {uploading ? t('Uploading…') : t('Upload video and continue')}
       </Button>
-      {state === 'invalid' && <span role="alert">{t('Choose a video file up to 500 MiB.')}</span>}
-      {state === 'failed' && <span role="alert">{t('Could not upload file')}</span>}
+      <StudioToastViewport {...toast} />
     </div>
   );
 }

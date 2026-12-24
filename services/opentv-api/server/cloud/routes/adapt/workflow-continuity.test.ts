@@ -64,14 +64,14 @@ it('keeps an opened parcel open across a reaction cut and a single-shot revision
   ], shots: [
     { index: 1, durationSec: 5, sceneId: 'shop', motionPrompt: 'Lin opens the parcel.' },
     { index: 2, durationSec: 5, sceneId: 'shop', handoff: 'reverse' as const,
-      visualPrompt: 'open parcel on the counter', motionPrompt: 'Jo reads the letter.' },
+      visualPrompt: 'warm sidelight, open parcel on the oak counter', motionPrompt: 'Jo reads the letter.' },
   ] };
   const graph = shootingGraph(draft, draft.shots, 'video-model', '16:9');
   const script = productionScript.parse({ ...draft, projectId: 'p', canvasId: 'c', runId: 'r' });
   assert.match(graph.nodes[0].data.prompt, /sealed parcel/);
   for (const prompt of [graph.nodes[1].data.prompt, orderedShots(script, graph)[1].prompt,
     stagedPrompt(draft, [draft.shots[0], { ...draft.shots[1], motionPrompt: 'Jo gasps.' }], 1)]) {
-    assert.match(prompt, /workshop.*open parcel/s);
+    assert.match(prompt, /workshop.*warm sidelight, open parcel on the oak counter/s);
     assert.doesNotMatch(prompt, /sealed parcel|Lin walks in/);
   }
 });

@@ -243,7 +243,10 @@ describe('TV adaptation in Super Agent', () => {
         input.dispatchEvent(new Event('change', { bubbles: true }));
         if (name === 'clip.mp4') await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
       });
-      expect(container.querySelector('[role=alert]')).toBeTruthy();
+      expect(container.querySelector('[role=alert]')).toBeNull();
+      expect(document.querySelector('.hf-toast-viewport')?.textContent).toContain(
+        name === 'image.jpg' ? 'Choose a video file up to 500 MiB.' : 'Could not upload file');
+      expect(container.querySelector('button:disabled')).toBeNull();
     }
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(onContinue).not.toHaveBeenCalled();
