@@ -112,7 +112,8 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
   const [recovery, setRecovery] = useState(0);
   const recoverPending = useCallback((id: string) => {
     const saved = !window.opener && readDraft();
-    if (!saved || !saved.pendingUploads || saved.payload.requestId !== id) return false;
+    // A reload can follow upload expiry. A still-mounted queued submission must expire normally.
+    if (!saved || saved.payload.requestId !== id || (current.current && !saved.pendingUploads)) return false;
     // Reuse the normal account-checked restore after the expired link has been removed.
     setRecovery(value => value + 1);
     return true;

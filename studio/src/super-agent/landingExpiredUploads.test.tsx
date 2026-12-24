@@ -123,3 +123,83 @@ it.each(['expired link', 'clear and retype', 'homepage resubmit', 'missing', 'un
     }
   },
 );
+
+it.each(['released', 'unconfirmed', 'account changed', 'workspace changed', 'no session', 'sent', 'cleared'])(
+  'restores only a matching live session on the first refresh of a stale homepage link after %s', async scenario => {
+    const old = window.location.href;
+    const storage = safeSessionStorage()!;
+    const root = createRoot(document.createElement('div'));
+    const controls = {} as HandoffHarnessControls;
+    const notice = vi.fn();
+    const apply = vi.fn(() => consumeSuperAgentHandoff() as LandingEntry);
+    const mount = async (visit: number) => {
+      apply.mockClear();
+      await act(async () => root.render(<LandingHarness key={visit} controls={controls} onNotice={notice} applyPendingHandoff={apply} />));
+    };
+    try {
+      vi.stubGlobal('indexedDB', new IDBFactory());
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+      setCachedCloudDisklessMode(true);
+      const account = { state: 'signed-in', userId: 'A', appUserId: 'app-A', activeWorkspace: { id: workspace } };
+      const read = vi.spyOn(accounts, 'readHostedAccountSummary').mockImplementation(async () =>
+        account as Awaited<ReturnType<typeof accounts.readHostedAccountSummary>>);
+      const upload = vi.spyOn(client, 'uploadSuperAgentFile').mockResolvedValueOnce(file).mockRejectedValue(new Error('offline'));
+      storage.clear();
+      consumeSuperAgentHandoff();
+      const consumed = scenario === 'sent' || scenario === 'cleared';
+      const id = consumed ? 'new' : 'stale';
+      const href = '/agent?home_handoff=' + id;
+      window.history.replaceState({}, '', href);
+      await seed(id);
+      await mount(1);
+      await vi.waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+      const actions = buildHandoffDraftSeed(1, apply.mock.results[0].value);
+      expect(actions.landing!.accept(false)).toBe(true);
+      if (consumed) {
+        if (scenario === 'sent') {
+          expect(actions.prepareLanding!(id, [])).toBe(id);
+          await controls.onSent!(id);
+        } else controls.onEdit!({ requestId: id, prompt: '', attachments: [], busy: false, occupied: false });
+        expect(storage.getItem(key)).toBeNull();
+        window.history.replaceState({}, '', href);
+      } else {
+        controls.onEdit!({ requestId: id, prompt: 'edited', attachments: [file], busy: false, occupied: true });
+        const now = Date.now;
+        vi.spyOn(Date, 'now').mockImplementation(() => now() + 15 * 60_000 + 50);
+        expect(actions.prepareLanding!('edited', [file])).toBe(false);
+        await vi.waitFor(() => expect(notice).toHaveBeenCalledWith(reattach));
+        expect(JSON.parse(storage.getItem(key)!).pendingUploads).toBe(false);
+        if (scenario === 'unconfirmed') expect(actions.prepareLanding!('edited', [file])).toBe(id);
+        if (scenario === 'account changed') account.appUserId = 'app-B';
+        if (scenario === 'workspace changed') account.activeWorkspace.id = 'other';
+        if (scenario === 'no session') storage.removeItem(key);
+      }
+      expect(window.location.pathname + window.location.search).toBe(href);
+      notice.mockClear();
+      upload.mockClear();
+      read.mockClear();
+      await mount(2);
+      await vi.waitFor(() => expect(window.location.search).toBe(''));
+      await flush();
+      if (scenario === 'released' || scenario === 'unconfirmed') {
+        expect(apply).toHaveBeenCalledTimes(1);
+        const entry = apply.mock.results[0].value;
+        expect(entry).toMatchObject({ prompt: 'edited', attachments: [file], requestId: id, autoSend: false });
+        expect(notice).not.toHaveBeenCalled();
+        expect(buildHandoffDraftSeed(2, entry).prepareLanding!('edited', [file])).toBe(id);
+      } else {
+        expect(apply).not.toHaveBeenCalled();
+        if (scenario === 'no session') expect(notice).toHaveBeenCalledWith('Your prompt was not found. Paste it here or resubmit it from the homepage.');
+        if (scenario.endsWith('changed')) expect(read).toHaveBeenCalled();
+      }
+      expect(upload).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      setCachedCloudDisklessMode(null);
+      storage.clear();
+      window.history.replaceState({}, '', old);
+    }
+  },
+);
