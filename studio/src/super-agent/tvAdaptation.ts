@@ -1,4 +1,6 @@
 import { apiPath } from '../../../shared/public-base';
+import { uploadCloudBlob } from '../../../packages/opentv-shared/cloud-upload';
+import { workspaceHeader } from '../../../packages/opentv-shared/cloud-contracts';
 import { normalizeOpenMotionToolName, type SuperAgentMessage } from '../../../shared/super-agent';
 import { tvAdaptationJobPhase as phaseForJob, parseTvAdaptationPreview as preview, parseTvAdaptationSelection } from '../../../shared/tv-adaptation-handoff';
 
@@ -11,17 +13,40 @@ const id = (value: unknown) => /^[\w-]{1,128}$/.test(text(value)) ? text(value) 
 
 type Phase = 'analysis' | 'draft';
 type Reference = { analysisId: string; runId: string; phase: Phase; revision?: number };
-type Failure = 'truncated' | 'upload' | 'failed' | 'cancelled' | 'durationUnsupported' | 'durationMismatch' | 'dialogueTiming';
+type Failure = 'truncated' | 'upload' | 'restricted' | 'failed' | 'cancelled' | 'durationUnsupported' | 'durationMismatch' | 'dialogueTiming';
 
 function failure(data: Row): Failure {
   if (data.status === 'cancelled') return 'cancelled';
   const code = text(data.errorCode ?? record(data.error)?.code);
+  if (code === 'VIDEO_RESTRICTED' || code === 'VIDEO_LOGIN_REQUIRED') return 'restricted';
   if (code === 'ADAPT_OUTPUT_TRUNCATED') return 'truncated';
   if (code === 'ADAPT_DIALOGUE_TIMING_CONFLICT') return 'dialogueTiming';
   if (code === 'ADAPT_TARGET_DURATION_UNSUPPORTED') return 'durationUnsupported';
   if (code === 'ADAPT_TARGET_DURATION_MISMATCH') return 'durationMismatch';
-  return /^VIDEO_(RESTRICTED|LOGIN_REQUIRED|GONE|RATE_LIMITED|NETWORK_ERROR|UNSUPPORTED|FORMAT_UNAVAILABLE)$/.test(code)
+  return code === 'DOWNLOAD_TIMEOUT' || /^VIDEO_(GONE|RATE_LIMITED|NETWORK_ERROR|UNSUPPORTED|FORMAT_UNAVAILABLE)$/.test(code)
     ? 'upload' : 'failed';
+}
+
+export async function uploadAdaptationSource(file: File, workspaceId: string, signal: AbortSignal) {
+  const result = await uploadCloudBlob(async (path, init) => {
+    const response = await fetch(apiPath('/api/opentv' + path), {
+      ...init, credentials: 'include', redirect: 'error',
+      headers: { 'content-type': 'application/json', [workspaceHeader]: workspaceId },
+    });
+    if (!response.ok) throw new Error('TV upload failed');
+    return response.json();
+  }, async (url, body, signal) => {
+    if (new URL(url).protocol !== 'https:') throw new Error('Invalid upload URL');
+    const response = await fetch(url, {
+      method: 'PUT', body, signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+    });
+    const etag = response.headers.get('etag');
+    if (!response.ok || !etag) throw new Error('TV upload failed');
+    return etag;
+  }, signal, file);
+  signal.throwIfAborted();
+  if (!/^[a-f0-9]{64}$/.test(result.blobSha256)) throw new Error('Invalid TV upload');
+  return result.blobSha256;
 }
 
 /** Only use sourced edges and known endpoints. Never invent connections from cast order. */

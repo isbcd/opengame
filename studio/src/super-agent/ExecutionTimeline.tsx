@@ -2959,6 +2959,7 @@ export function ExecutionTimeline({
                       <TvAdaptationCard
                         key={card.analysisId + '/' + card.runId + '/' + card.phase}
                         card={card}
+                        sourceSelection={turn.user?.hiddenInstructions}
                         poll={current && (card.background === true || (!busy && !sending))}
                         disabled={busy || sending || continueDisabled || Boolean(chat.approvals?.length)}
                         onContinue={current && !hasChoice ? onContinueTvWorkflow : undefined}
