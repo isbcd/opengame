@@ -1,4 +1,5 @@
-import type { ChatSubmission } from '../../../shared/chat-submission';
+import { manualSubmission, type ChatSubmission } from '../../../shared/chat-submission';
+import { clearCardRetry, hasCardRetry } from '../utils/chatConflict';
 import { captureChatSubmission } from '../motion/chatOwner';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AccountSummary } from '../../../shared/provider-directory';
@@ -95,8 +96,10 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
   ), [readAccount, signInOnly]);
   const notify = useCallback(() => {
     notifyProvidersChanged();
-    notifyAccountChanged();
-  }, []);
+    // A hosted read already publishes identity changes. A second notification
+    // would invalidate the same chat and clear the user's unrelated draft.
+    if (!cloud || !submission.current?.binding.owner) notifyAccountChanged();
+  }, [cloud]);
 
   // Confirms the local sign-in, then lets the reducer pick resume / plans / polling. The login POST is
   // idempotent, so a remounted card whose start step was cut short simply runs it again with the same entryId.
@@ -152,6 +155,11 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
     // A restored card never resumes by itself. Its initial read only changes the idle CTA.
     void readAccount().then(summary => {
       if (summary && isCurrent(run) && current.current.status === 'idle') {
+        if (hasCardRetry(handoffKey)) {
+          submission.current = captureChatSubmission();
+          transition({ status: 'failed', reason: 'continue_failed', plan: summary.plan });
+          return;
+        }
         if (signInOnly) { setAlreadySignedIn(summary.state === 'signed-in'); return; }
         const signedIn = summary.state === 'signed-in' && !summary.billingUnavailable;
         setAlreadySignedIn(signedIn && planMediaEntitlement(summary.plan) === 'included');
@@ -159,12 +167,18 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
       }
     }).catch(() => {});
     return () => { mounted.current = false; generation.current++; };
-  }, [handoffKey, isCurrent, readAccount, runStart, signInOnly]);
+  }, [handoffKey, isCurrent, readAccount, runStart, signInOnly, transition]);
 
   const start = useCallback(async (target: SuperAgentActionCard = card) => {
     if (!mounted.current || !['idle', 'failed'].includes(current.current.status)) return;
     const previous = current.current;
-    if (target.kind === 'sign_in' || target.kind === 'web_publish_sign_in') submission.current ??= captureChatSubmission();
+    if (previous.status === 'failed' && previous.reason === 'continue_failed' && submission.current) {
+      const draft = submission.current;
+      submission.current = draft.retry ? manualSubmission(draft) : captureChatSubmission();
+      transition({ status: 'resuming', plan: previous.plan });
+      return;
+    }
+    submission.current ??= captureChatSubmission();
     const reopenPlans = previous.status === 'failed' && previous.phase === 'upgrade';
     const run = ++generation.current;
     polling.current = null;
@@ -212,6 +226,7 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
     if (lifetime?.aborted || !mounted.current || !(status === 'opening_plan' || status === 'idle' || upgradeFailed)) return;
     ++generation.current;
     polling.current = null;
+    submission.current ??= captureChatSubmission();
     deadline.current = Date.now() + UPGRADE_TIMEOUT;
     plansEntryId.current = entryId.current;
     attempts.current++;
@@ -265,10 +280,11 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
       runOnce.catch(() => { if (resumeRuns.get(resumeKey) === runOnce) resumeRuns.delete(resumeKey); });
     }
     runOnce.then(() => {
+      clearCardRetry(resumeKey);
       if (isCurrent(run)) transition({ status: 'done' });
     }, error => {
       // Signed in fine; only the follow-up send failed. Retry re-sends the same continuation.
-      if (isCurrent(run)) transition({ status: 'failed', reason: 'continue_failed', message: error instanceof Error ? error.message : undefined });
+      if (isCurrent(run)) transition({ status: 'failed', reason: 'continue_failed', plan: state.plan, message: error instanceof Error ? error.message : undefined });
     });
   }, [state, card, isCurrent, lifetime, transition]);
 

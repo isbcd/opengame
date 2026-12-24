@@ -1,3 +1,8 @@
+import * as entitlements from '../../motion/entitlementModalBus';
+import { getMonetizationGateSnapshot, closeMonetizationGate } from '../../motion/monetization/monetizationGateBus';
+import { resetAccountHandoffSessions } from '../useAccountHandoff';
+import { readStorage } from '../../gameHostBoundary/storage';
+import { workspaceRetryKey } from '../../../../shared/chat-submission';
 import * as skins from '../../motion/game/gameSkins';
 import { act } from 'react';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -19,6 +24,105 @@ export function registerChatSubmissionTests(
     onChatIdChange: unknown;
   },
 ) {
+  for (const kind of ['sign_in', 'web_publish_sign_in', 'top_up', 'upgrade_tier', 'concurrency_limit', 'billing_attention'] as const) {
+    it.each(['account', 'workspace'])('retries ' + kind + ' on its card after %s conflict without editing the composer', async change => {
+      const harness = setup();
+      const chat = harness.handoffChat;
+      const card = { id: kind + change, kind, entry: 'agent_media_signed_out' as const, provider: 'account' as const,
+        ...(kind === 'web_publish_sign_in' && { targetKind: 'game' as const, targetId: 'game-id' }) };
+      chat.messages = [
+        { id: 'prompt', role: 'user', text: 'Make the original', createdAt: 1000 },
+        { id: 'blocked', role: 'tool', text: 'Blocked', createdAt: 1001, toolEvent: {
+          callId: 'blocked', tool: 'openmotion_media', label: 'Generate image', status: 'completed', actionCard: card,
+        } },
+        { id: 'explain', role: 'assistant', text: 'Continue when ready.', createdAt: 1002 },
+      ];
+      const localGate = kind === 'top_up' ? vi.spyOn(entitlements, 'useCloudWebMode').mockReturnValue(false) : undefined;
+      const bind = (userId: string, id: string) => bindChatAccount({
+        state: 'signed-in', userId, activeWorkspace: { id },
+      } as Parameters<typeof bindChatAccount>[0]);
+      setCachedCloudDisklessMode(true);
+      bind('first', 'shared');
+      onTestFinished(() => {
+        localGate?.mockRestore();
+        closeMonetizationGate();
+        bindChatAccount(null);
+        setPrivateSwrIdentity(null);
+        setCachedCloudDisklessMode(null);
+      });
+      const current = change === 'account' ? { user: 'second', workspace: 'shared', label: 'Second' }
+        : { user: 'first', workspace: 'next', label: 'First' };
+      let account = { user: 'first', workspace: 'shared' };
+      const conflict = Promise.withResolvers<void>();
+      const posts: Array<{ user: string | null; workspace: string | null; body: Record<string, unknown> }> = [];
+      const fallback = globalThis.fetch;
+      globalThis.fetch = async (input, init) => {
+        const path = SUPER_AGENT_API + '/chats/' + chat.id;
+        if (String(input) === path) return Response.json({ conversation: chat });
+        if (String(input).includes('/settings/account')) return Response.json({ state: 'signed-in', plan: 'plus', consoleUrl: '' });
+        if (String(input).includes('/account/summary')) return Response.json({ authenticated: true, user: { id: account.user }, activeWorkspace: { id: account.workspace }, billing: { plan: 'plus' } });
+        if (String(input) === path + '/turn' && init?.method === 'POST') {
+          const headers = new Headers(init.headers);
+          const user = headers.get('x-studio-draft-user-id');
+          const workspace = headers.get('x-studio-draft-workspace-id');
+          posts.push({ user, workspace, body: JSON.parse(String(init.body)) });
+          if (user === current.user && workspace === current.workspace) return Response.json({ conversation: chat });
+          await conflict.promise;
+          return Response.json({ current, code: change === 'account' ? 'DRAFT_OWNER_MISMATCH' : 'DRAFT_WORKSPACE_MISMATCH' }, { status: 409 });
+        }
+        return fallback(input, init);
+      };
+      const container = getContainer();
+      const button = () => container.querySelector<HTMLButtonElement>(`.om-sa-action-card[data-kind="${kind}"] [data-primary]`)!;
+      await harness.render(chat.id);
+      await vi.waitFor(() => expect(button()).toBeTruthy());
+      const draft = () => act(async () => queueSuperAgentHandoff({
+        prompt: 'Unsent work', newChat: false, autoSend: false,
+        attachments: [{ id: 'private', kind: 'asset', title: 'keep.png', modality: 'image', versionId: 'v1' }],
+      }));
+      if (change === 'account') await draft();
+      const checkDraft = () => {
+        expect(getComposerEditor(container).textContent).toBe(change === 'account' ? 'Unsent work' : '');
+        if (change === 'account') expect(container.textContent).toContain('keep.png');
+        expect(readStorage('session', workspaceRetryKey) ?? '').not.toContain('please ');
+      };
+      checkDraft();
+      await act(async () => button().click());
+      const recovered = getMonetizationGateSnapshot()?.onRecovered;
+      if (recovered) bind(current.user, current.workspace);
+      let pending: Promise<unknown> | undefined;
+      await act(async () => { if (recovered) pending = Promise.resolve(recovered()); });
+      await vi.waitFor(() => expect(posts).toHaveLength(1));
+      await act(async () => {
+        conflict.resolve();
+        if (pending) await expect(pending).rejects.toThrow();
+      });
+      expect(posts[0]).toMatchObject({ user: 'first', workspace: 'shared', body: { attachments: [] } });
+      expect(posts[0].body.hiddenInstructions).toBeTruthy();
+      if (kind === 'web_publish_sign_in') expect(posts[0].body.hiddenInstructions).toContain('target: game game-id');
+      checkDraft();
+      if (recovered) {
+        await act(async () => { await expect(Promise.resolve(recovered())).rejects.toThrow(); });
+        expect(posts).toHaveLength(1);
+      }
+      if (change === 'workspace') {
+        await harness.unmount();
+        resetAccountHandoffSessions();
+        account = current;
+        bind(current.user, current.workspace);
+        setPrivateSwrIdentity({ userId: current.user, workspaceId: current.workspace });
+        await harness.render(chat.id);
+      }
+      await vi.waitFor(() => expect(button()?.textContent).toContain('Retry'));
+      await act(async () => { const retry = button(); retry.click(); retry.click(); });
+      await vi.waitFor(() => expect(posts).toHaveLength(2));
+      const { requestId, ...body } = posts[0].body;
+      expect(posts[1]).toMatchObject({ user: current.user, workspace: current.workspace, body });
+      if (change === 'account') expect(posts[1].body.requestId).toBe(requestId);
+      checkDraft();
+    });
+  }
+
   it('keeps the click owner and prompt when the account changes while waiting for a save', async () => {
     const harness = setup();
     const gameId = 'pending-copy';
@@ -38,10 +142,12 @@ export function registerChatSubmissionTests(
     onTestFinished(() => { skins.clearAgentEdit(gameId); bindChatAccount(null); setCachedCloudDisklessMode(null); });
     const fallback = globalThis.fetch;
     const writes: string[][] = [];
+    const targets: unknown[] = [];
     globalThis.fetch = async (input, init) => {
       const path = SUPER_AGENT_API + '/chats/' + chat.id;
       if (String(input) === path) return Response.json({ conversation: chat });
       if (String(input) === path + '/turn' && init?.method === 'POST') {
+        targets.push(JSON.parse(String(init.body)).attachments);
         writes.push([new Headers(init.headers).get('x-studio-draft-user-id')!, JSON.parse(String(init.body)).text]);
         if (writes.length > 1) return Response.json({ conversation: chat });
         return Response.json({ code: 'DRAFT_OWNER_MISMATCH', current: {
@@ -67,6 +173,8 @@ export function registerChatSubmissionTests(
     expect(document.body.textContent).toContain('Second');
     await act(async () => getContainer().querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
     await vi.waitFor(() => expect(writes).toEqual([['first', next], ['second', next]]));
+    expect(targets[0]).toHaveLength(1);
+    expect(targets[1]).toEqual(targets[0]);
   });
 
   it.each(['account', 'workspace'])('keeps the brief when the %s changes during chat creation', async change => {
@@ -89,6 +197,7 @@ export function registerChatSubmissionTests(
       if (init?.method === 'POST' && String(input).startsWith(SUPER_AGENT_API + '/chats')) {
         const headers = new Headers(init.headers);
         const body = JSON.parse(String(init.body));
+        if (writes.length && change === 'account') retryTurn = body.turn ?? body;
         writes.push([headers.get('x-studio-draft-user-id')!, headers.get('x-studio-draft-workspace-id')!, (body.turn ?? body).text]);
         if (writes.length > 1) return Response.json({ conversation: harness.handoffChat, turnStarted: true });
       }
@@ -98,8 +207,10 @@ export function registerChatSubmissionTests(
     setCachedCloudDisklessMode(true);
     bind('first', 'shared');
     setPrivateSwrIdentity({ userId: 'first', workspaceId: 'shared' });
+    let retryTurn: unknown;
     const prompt = 'Keep this brief';
-    queueSuperAgentHandoff({ autoSend: true, prompt, requestId: 'stable' });
+    queueSuperAgentHandoff({ autoSend: true, prompt, requestId: 'stable', hiddenInstructions: 'Keep the brief',
+      attachments: [{ id: 'source', kind: 'asset', title: 'source.png', modality: 'image', versionId: 'v1' }] });
     await harness.render(null);
     await vi.waitFor(() => expect(harness.createStarted()).toBe(true));
     bind(current.user, current.workspace);
@@ -119,6 +230,7 @@ export function registerChatSubmissionTests(
     await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
     await vi.waitFor(() => expect(writes).toHaveLength(2));
     expect(writes[1]).toEqual([current.user, current.workspace, prompt]);
+    if (change === 'account') expect(retryTurn).toMatchObject({ hiddenInstructions: 'Keep the brief', attachments: [{ id: 'source' }] });
     expect(harness.onChatIdChange).toHaveBeenCalledTimes(1);
   });
 }

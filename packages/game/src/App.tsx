@@ -14,7 +14,6 @@ import { GameHostProvider } from "./host/context";
 import type { BoundGameHost } from "./host/types";
 import { createGameAccount } from "./host/account/session";
 import { createPopupSignIn } from "./host/account/popup";
-import { workspaceRetryKey } from "../../../shared/chat-submission";
 import { createGameStorage, gameStorageConfig } from "./host/storage";
 import { hasWorkspaceIntent, restoreDraft } from "./host/account/draft";
 import { createGameTracking } from "./host/tracking";
@@ -197,7 +196,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     const initialRedirect = initialPath && legacyGameRedirect(initialPath, current.search, current.hash);
     // A bookmark that leaves the mount does not need the workspace chunk.
     const home = (initialRedirect && "shell" in initialRedirect) || (initialPath === "/" && !current.search &&
-      !hasWorkspaceIntent() && !storage.read("session", workspaceRetryKey) && !gameStorageConfig.legacyKeys.some(({ area, key, legacy }) =>
+      !hasWorkspaceIntent() && !gameStorageConfig.legacyKeys.some(({ area, key, legacy }) =>
         key === "community.open-target" && storage.read(area, legacy)));
     const Surface = home ? (await import("./GameHome")).GameHome : (await loadWorkspace()).GameWorkspace;
     signal.throwIfAborted();

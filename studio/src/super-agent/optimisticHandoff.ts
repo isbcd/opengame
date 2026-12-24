@@ -49,6 +49,7 @@ export type SuperAgentDraftSeed = {
   landing?: { accept: (occupied: boolean) => boolean; attachments: SuperAgentResourceAttachment[] };
   homepage?: boolean;
   restoreOnly?: boolean;
+  attachments?: SuperAgentResourceAttachment[];
   submission?: SuperAgentHandoffPayload['submission'];
   id: number;
   text: string;

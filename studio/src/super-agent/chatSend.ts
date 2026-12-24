@@ -19,6 +19,8 @@ export type ChatSend = (
   text: string,
   meta?: {
     submission?: ChatSubmission;
+    continuationKey?: string;
+    gamePrompt?: boolean;
     segments?: SuperAgentPromptSegment[];
     hiddenInstructions?: string;
     contextTags?: SuperAgentContextTag[];

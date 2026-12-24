@@ -741,7 +741,6 @@ export function ConversationStream({
       activeUploadIdRef.current = null;
     };
   }, []);
-
   const hasLandingInput = useCallback(() => Boolean(activeUploadIdRef.current !== null || pendingSampleUploadRef.current ||
     attachmentsRef.current.length || composerRef.current?.hasLiveInput()), []);
   useEffect(() => {
@@ -750,6 +749,7 @@ export function ConversationStream({
     if (draftSeed.restoreOnly && hasLandingInput()) return;
     if (draftSeed.landing && !draftSeed.landing.accept(hasLandingInput())) return;
     if (draftSeed.landing) onAttachmentsChange(draftSeed.landing.attachments);
+    else if (draftSeed.attachments) onAttachmentsChange(draftSeed.attachments);
     draftSubmission.current = draftSeed.submission;
     invalidatePendingUploads();
     pendingDraftRequestIdRef.current = draftSeed.requestId ? { text: draftSeed.text, requestId: draftSeed.requestId } : null;
