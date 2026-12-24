@@ -182,7 +182,7 @@ for (const hint of ['clean', 'review', 'thin']) {
     const response = Promise.withResolvers<Response>();
     const h = await pgReview(t, true, {
       enabled: true, model: 'fixture', apiKey: crypto.randomUUID(), baseUrl: 'https://example.invalid/internal/v1',
-      reserve: async () => true, fetchImpl: () => response.promise,
+      reserve: async () => true, fetchImpl: async () => (await response.promise).clone(),
     });
     const released = Promise.withResolvers<void>();
     const finish = h.store.finishReviewScreening;

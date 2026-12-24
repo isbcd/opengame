@@ -34,7 +34,13 @@ export function makeAuth(overrides: Partial<AuthContext> = {}): AuthContext {
 export async function createHarness(options?: {
   reviewConfig?: import('../../src/services/html-community/reviewer-preview.ts').ReviewConfig;
   store?: ReturnType<typeof createInMemoryHtmlCommunityStore>;
-  seoLlmConfig?: HtmlSeoLlmConfig; billing?: { plan: string; unavailable?: boolean }; autoApproveEnabled?: boolean; freeDailyDeployLimit?: number; freeMaxPublicLinks?: number; freeMaxBundleBytes?: number }) {
+  seoLlmConfig?: HtmlSeoLlmConfig;
+  billing?: { plan: string; unavailable?: boolean };
+  autoApproveEnabled?: boolean;
+  freeDailyDeployLimit?: number;
+  freeMaxPublicLinks?: number;
+  freeMaxBundleBytes?: number;
+}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'html-explore-cloud-'));
   const shareOrigin = 'https://share.open-design.ai';
   const appOrigin = 'https://open-design.ai';
