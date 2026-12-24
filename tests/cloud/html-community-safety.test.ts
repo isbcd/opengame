@@ -116,3 +116,22 @@ test('text rules inspect both boundary sizes and retained text formats', () => {
   });
   assert.deepEqual(inspected, files.map(file => file.path));
 });
+
+test('form destination policy applies to scripts and preserves local forms', () => {
+  const check = (script: string) => runHtmlSafetyChecks({
+    entryPath: 'index.html',
+    files: [{ path: 'index.html', bytes: encode(
+      `<!doctype html><html><body><form id="survey"><input name="answer"></form><script>${script}</script></body></html>`,
+    ) }],
+  }).preflight;
+  for (const statement of [
+    'survey.action = "https://example.org/results";',
+    'survey.setAttribute("action", "https://example.org/results");',
+  ]) {
+    assert.equal(check(statement).blockers?.length, 1);
+  }
+  assert.equal(check('survey.action = "./results";').ok, true);
+  const pending = check('survey.action = destination;');
+  assert.equal(pending.ok, false);
+  assert.equal(pending.blockers, undefined);
+});
