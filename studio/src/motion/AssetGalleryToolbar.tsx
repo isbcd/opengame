@@ -1,11 +1,12 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Menu, MenuGroup, MenuGroupLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { preloadWorkspacePage } from '../router/lazyPages';
 import { assetKinds, useAssetSourceOptions, type AssetKind, type useAssetBrowser } from './AssetBrowser';
 import { DESIGN_SCENARIO_FILTERS, type AssetLibraryViewMode, type AssetVisibilityFilter } from './StudioProjectsSection';
+import { RiArrowDownSLine, RiCheckboxCircleLine, RiDeleteBinLine, RiLayoutGridLine, RiMenuLine, RiMore2Line, RiSearchLine } from 'open-design-ui/icons';
 
 /**
  * Library toolbar (3 strictly orthogonal dimensions):
@@ -27,6 +28,8 @@ export function AssetGalleryToolbar({
   onMotion,
   games = false,
   onGames,
+  tv = false,
+  onTv,
   brandKits = false,
   onBrandKits,
   visibilityFilter = 'all',
@@ -48,6 +51,9 @@ export function AssetGalleryToolbar({
   /** The Games category (games made in Game Studio) is shown when onGames is provided. */
   games?: boolean;
   onGames?: () => void;
+  /** The TV category (projects and media made in TV Studio) is shown when onTv is provided. */
+  tv?: boolean;
+  onTv?: () => void;
   /** The Brand Kit category is shown when onBrandKits is provided. */
   brandKits?: boolean;
   onBrandKits?: () => void;
@@ -59,7 +65,8 @@ export function AssetGalleryToolbar({
   selecting?: boolean;
   onToggleSelecting?: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
   const { kind, query, setQuery, submitQuery, source, setSource, sort, setSort } = browser;
   const sources = useAssetSourceOptions().filter(item => item.value !== 'game');
   const sorts = [
@@ -67,7 +74,8 @@ export function AssetGalleryToolbar({
     { value: 'oldest', label: t('Oldest first') },
     { value: 'name', label: t('Name') },
   ];
-  const inExternalSection = design || motion || games || brandKits;
+  const inProjectTab = design || motion || games || tv;
+  const inExternalSection = inProjectTab || brandKits;
   const isMediaKindTab = !inExternalSection && (kind === 'image' || kind === 'video' || kind === 'audio');
   const allKindItem = assetKinds.find(item => item.id === 'all');
   const mediaKindItems = assetKinds.filter(item => item.id !== 'all');
@@ -81,7 +89,9 @@ export function AssetGalleryToolbar({
       ? t('Search Motion projects')
       : games
         ? t('Search games')
-        : t('Search library assets');
+        : tv
+          ? t('Search Short Drama projects')
+          : t('Search library assets');
 
   return <div className="om-asset-gallery-toolbar">
     <div className="om-asset-gallery-browse">
@@ -127,6 +137,16 @@ export function AssetGalleryToolbar({
             {t('Games')}
           </Button>
         )}
+        {onTv && (
+          <Button
+            variant="plain"
+            className="om-nav-item"
+            aria-current={tv ? 'page' : undefined}
+            onClick={onTv}
+          >
+            {t('Short Drama')}
+          </Button>
+        )}
         {mediaKindItems.map(item => (
           <Button
             variant="plain"
@@ -154,12 +174,15 @@ export function AssetGalleryToolbar({
     </div>
     <div className="om-asset-gallery-tools">
       {!hideSearch && (
-        <label className="om-field om-asset-search"><RemixIcon name="search-line" size={16} /><input
+        <Input
+          size="default"
           type="search"
+          className="om-asset-search"
+          prefix={<RiSearchLine size={15} className="text-text-muted" />}
           aria-label={searchPlaceholder}
           placeholder={searchPlaceholder}
           value={query}
-          onChange={event => setQuery(event.currentTarget.value)}
+          onValueChange={setQuery}
           onBlur={event => setQuery(event.currentTarget.value)}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
@@ -168,7 +191,7 @@ export function AssetGalleryToolbar({
             }
           }}
           maxLength={200}
-        /></label>
+        />
       )}
       {design && onDesignScenarioFilterChange && (
         <Menu
@@ -176,9 +199,9 @@ export function AssetGalleryToolbar({
           align="end"
           aria-label={t('Design type')}
           trigger={
-            <Button variant="secondary" size="md" className="om-asset-type-filter-btn">
+            <Button variant="secondary" size="sm" className="om-asset-type-filter-btn">
               {activeDesignSubLabel}
-              <RemixIcon name="arrow-down-s-line" size={14} />
+              <RiArrowDownSLine size={14} />
             </Button>
           }
         >
@@ -201,9 +224,9 @@ export function AssetGalleryToolbar({
           align="end"
           aria-label={t('Source')}
           trigger={
-            <Button variant="secondary" size="md" className="om-asset-type-filter-btn" aria-label={t('Source')}>
+            <Button variant="secondary" size="sm" className="om-asset-type-filter-btn" aria-label={t('Source')}>
               {sources.find(item => item.value === source)?.label ?? sources[0]?.label}
-              <RemixIcon name="arrow-down-s-line" size={14} />
+              <RiArrowDownSLine size={14} />
             </Button>
           }
         >
@@ -212,19 +235,19 @@ export function AssetGalleryToolbar({
           </MenuRadioGroup>
         </Menu>
       )}
-      {design && onVisibilityFilterChange && (
+      {inProjectTab && onVisibilityFilterChange && (
         <Menu
           modal={false}
           align="end"
           aria-label={t('Visibility')}
           trigger={
-            <Button variant="ghost" size="md" className="om-asset-type-filter-btn" aria-label={t('Visibility')}>
+            <Button variant="ghost" size="sm" className="om-asset-type-filter-btn" aria-label={t('Visibility')}>
               {visibilityFilter === 'team'
                 ? t('Team shared')
                 : visibilityFilter === 'private'
                   ? t('Private')
                   : t('All scope')}
-              <RemixIcon name="arrow-down-s-line" size={14} />
+              <RiArrowDownSLine size={14} />
             </Button>
           }
         >
@@ -237,11 +260,11 @@ export function AssetGalleryToolbar({
       )}
       {onToggleSelecting && !inExternalSection && (
         <Button
-          size="md"
+          size="sm"
           variant={selecting ? 'secondary' : 'ghost'}
           className="om-asset-toolbar-select-btn"
           aria-pressed={selecting}
-          icon={<RemixIcon name="checkbox-circle-line" size={15} />}
+          icon={<RiCheckboxCircleLine size={15} />}
           onClick={onToggleSelecting}
         >
           {t('Select')}
@@ -255,10 +278,10 @@ export function AssetGalleryToolbar({
           className="om-selection-panel om-menu-panel"
           trigger={
             <IconButton
-              size="md"
+              size="xs"
               variant="ghost"
               aria-label={t('Sort')}
-              icon={<RemixIcon name="more-2-line" size={16} />}
+              icon={<RiMore2Line size={16} />}
             />
           }
         >
@@ -279,10 +302,10 @@ export function AssetGalleryToolbar({
                 <MenuGroupLabel>{t('View')}</MenuGroupLabel>
                 <MenuRadioGroup value={viewMode} onValueChange={value => onViewModeChange(value as AssetLibraryViewMode)}>
                   <MenuRadioItem value="grid" closeOnClick>
-                    <span className="om-menu-label"><RemixIcon name="layout-grid-line" size={15} />{t('Grid view')}</span>
+                    <span className="om-menu-label"><RiLayoutGridLine size={15} />{t('Grid view')}</span>
                   </MenuRadioItem>
                   <MenuRadioItem value="list" closeOnClick>
-                    <span className="om-menu-label"><RemixIcon name="menu-line" size={15} />{t('List view')}</span>
+                    <span className="om-menu-label"><RiMenuLine size={15} />{t('List view')}</span>
                   </MenuRadioItem>
                 </MenuRadioGroup>
               </MenuGroup>
@@ -291,12 +314,12 @@ export function AssetGalleryToolbar({
         </Menu>
       )}
       <Button
-        size="md"
+        size="sm"
         variant={kind === 'trash' && !inExternalSection ? 'secondary' : 'ghost'}
         className="om-asset-trash-btn"
         aria-label={t('Trash')}
         aria-pressed={kind === 'trash' && !inExternalSection}
-        icon={<RemixIcon name="delete-bin-line" size={15} />}
+        icon={<RiDeleteBinLine size={15} />}
         onClick={() => onKindChange('trash')}
       >
         {t('Trash')}

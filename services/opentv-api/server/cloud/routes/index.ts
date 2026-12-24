@@ -1,3 +1,4 @@
+import { publicSite } from '../public-site.ts';
 import { production } from './adapt/production.ts';
 import { directorAvailable } from './adapt/worker.ts';
 import { readFile } from 'node:fs/promises';
@@ -30,6 +31,7 @@ import { createCachedCatalogLoader } from '../pilot/catalog-guard.ts';
 import type { Storage } from '../storage/index.ts';
 import { transport, type Transport } from '../workers/gen/queue.ts';
 import { projects } from './projects/index.ts';
+import { createOpenTvPresenceStore } from '../collab/presence.ts';
 import { assets } from './assets/index.ts';
 import { classifyCloudRouteError, handleCloudRouteError } from './error-handler.ts';
 import { generation } from './generation/index.ts';
@@ -65,6 +67,7 @@ export function cloudApp(
   redisProbe?: { ping(): Promise<string> },
   monitor?: CloudMonitor,
   upstreamFetch?: typeof fetch,
+  shutdownSignal?: AbortSignal,
 ) {
   const app = new Hono<CloudEnv>();
   const activeMonitor =
@@ -74,6 +77,7 @@ export function cloudApp(
     ...(upstreamFetch ? { fetchImpl: upstreamFetch } : {}),
   });
   const publicUrl = new URL(env.APP_PUBLIC_ORIGIN!);
+  const site = publicSite(env);
   const previewUrl = new URL(env.INTERACTIVE_PREVIEW_PUBLIC_ORIGIN!);
   const previewHost = hostname(previewUrl);
   if (hostname(publicUrl) === previewHost || previewUrl.protocol !== 'https:') {
@@ -92,7 +96,7 @@ export function cloudApp(
         createOpengameSessionResolver({
           baseUrl: opengameInternalBaseUrl,
           serviceToken: sessionResolveToken,
-          allowedOrigins: [publicUrl.origin],
+          allowedOrigins: site.allowedOrigins,
           sessionSecretKey: env.SESSION_SECRET,
           amr,
           fetchImpl: tracedFetch,
@@ -144,6 +148,9 @@ export function cloudApp(
   // Handshake-aligned probes (`/api/health/live`, `/api/health/ready`) + legacy `/api/opentv/health/*`.
   const liveHandler = (c: { text: (s: string) => Response }) => c.text('ok');
   const readyHandler = async (c: { text: (s: string) => Response; json: (body: unknown, status: 503) => Response }) => {
+    if (shutdownSignal?.aborted) {
+      return c.json({ error: 'Shutting down' }, 503);
+    }
     try {
       await db.query('SELECT 1 FROM tv_auth_sessions LIMIT 0');
       if ((env.REDIS_URL || redisProbe) && await redisProbe?.ping() !== 'PONG') {
@@ -190,7 +197,7 @@ export function cloudApp(
   // Contract ②: Internal SuperAgent -> opentv-api routes (isolated from browser CSRF/session middleware).
   if (env.OPENTV_SUPERAGENT_SERVICE_TOKEN) {
     const pricing = env.AMR_API_INTERNAL_URL && env.AMR_INTERNAL_TOKEN
-      ? media(env, tracedFetch, activeMonitor, 'internal_pilot')
+      ? wrapCachedCatalogMedia(media(env, tracedFetch, activeMonitor, 'internal_pilot'))
       : undefined;
     const cachedCatalogLoader = pricing
       ? createCachedCatalogLoader((actor) =>
@@ -214,6 +221,7 @@ export function cloudApp(
         storage,
         ...(pricing
           ? {
+              media: pricing,
               estimateNodeCredits: async (node, actor) => {
                 const liveCatalog = cachedCatalogLoader
                   ? await cachedCatalogLoader(actor).catch(() => undefined)
@@ -247,7 +255,8 @@ export function cloudApp(
 
   app.use(`${cloudPrefix}/mcp`, accountMcp('external_mcp', (c) => c.req.method === 'POST'));
   app.use(`${cloudPrefix}/pilot/sessions/:session/turns`, accountMcp('internal_pilot', (c) => c.req.method === 'POST'));
-  app.use(standaloneApiPrefix + '/*', guardApiRequests(true, [publicUrl.origin]));
+  app.use(standaloneApiPrefix + '/*', guardApiRequests(true, site.allowedOrigins));
+  app.use(cloudPrefix + '/*', site.project);
   app.get(cloudPrefix + '/health/live', liveHandler);
   app.get(cloudPrefix + '/health/ready', readyHandler);
   const standaloneOidcConfigured = Boolean(env.OIDC_ISSUER || env.OIDC_CLIENT_ID || env.OIDC_CALLBACK_URL);
@@ -319,15 +328,24 @@ export function cloudApp(
       signedIn: true,
       workspaceId: actor.workspaceId,
       accountScope: actor.workspaceId,
+      workspaceType: actor.workspaceType ?? 'personal',
+      workspaceRole: actor.role,
+      writable: actor.writable,
+      effectiveWriteAccess: actor.writable ? 'writable' : 'read_only',
+      userId: actor.memberId,
+      ...(actor.displayName ? { displayName: actor.displayName } : {}),
+      ...(actor.avatarUrl ? { avatarUrl: actor.avatarUrl } : {}),
     });
   });
 
+  const presence = createOpenTvPresenceStore(env);
+  process.once('SIGTERM', () => presence.close());
   const adaptRoutes = adapt(db, undefined, production(db, amr, env), directorAvailable(env),
     env.OPENTV_ADAPT_PLATFORM_IMPORT === '1');
   app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin));
-  app.route(cloudPrefix + '/projects', projects(db, tracedFetch, cloudMedia, { storage, env, amr }));
+  app.route(cloudPrefix + '/projects', projects(db, tracedFetch, cloudMedia, { storage, env, amr, presence }));
   app.route(cloudPrefix + '/assets', assets(db, storage));
-  app.route(cloudPrefix + '/generation', generation(db, undefined, { media: cloudMedia }));
+  app.route(cloudPrefix + '/generation', generation(db, undefined, { media: cloudMedia, shutdownSignal }));
   app.route(cloudPrefix + '/materials', materials(db));
   app.route(cloudPrefix + '/adapt', adaptRoutes);
   app.route(cloudPrefix + '/remake', adaptRoutes);

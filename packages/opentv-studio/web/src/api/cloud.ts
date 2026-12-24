@@ -1,3 +1,4 @@
+import { apiPath } from '../../../../../shared/public-base.ts';
 import { cloudFeatures } from '../../../../../packages/opentv-shared/cloud-features.ts';
 import { workspaceHeader } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { WorkflowJob } from '../../../../../packages/opentv-shared/types.ts';
@@ -26,9 +27,23 @@ export function subscribeWorkspace(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
+const SIGNED_ASSET_STORAGE_PREFIX = 'opentv.signedAssets.v1:';
+
+function clearWorkspaceSignedCache(workspaceId: string | undefined) {
+  if (!workspaceId || typeof globalThis.sessionStorage === 'undefined') return;
+  try {
+    globalThis.sessionStorage.removeItem(SIGNED_ASSET_STORAGE_PREFIX + workspaceId);
+  } catch {
+    // fail-open: storage may be unavailable in restricted contexts
+  }
+}
+
 // An empty workspace means cloud sign-in is required. Never fall back to local APIs.
 export function switchWorkspace(id?: string) {
   const previous = scope;
+  if (previous?.id && previous.id !== id) {
+    clearWorkspaceSignedCache(previous.id);
+  }
   scope = id === undefined ? undefined : { generation: ++generation, id, controller: new AbortController() };
   previous?.controller.abort();
   abortJobRequests();
@@ -49,7 +64,7 @@ export function scopedRequest(init: RequestInit = {}) {
 
 export function loginPath(location: URL, workspaceId: string) {
   const returnTo = location.pathname + location.search + location.hash;
-  return '/auth/login?' + new URLSearchParams({ returnTo, workspaceId });
+  return apiPath('/auth/login?') + new URLSearchParams({ returnTo, workspaceId });
 }
 
 export function standaloneWorkspace(location: URL, storage: Storage) {

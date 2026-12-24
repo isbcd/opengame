@@ -162,12 +162,33 @@ export function normalizeCanonicalNodeType(rawType: unknown, data: Record<string
   return mapped ?? 'text';
 }
 
+export function normalizePositiveDurationSeconds(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return Math.max(1, Math.round(value));
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return Math.max(1, Math.round(parsed));
+      }
+    }
+  }
+  return undefined;
+}
+
 export function normalizeNodeDataFields(
   rawData: Record<string, unknown>,
   nodeId: string,
   nodeType?: string,
 ): Record<string, unknown> {
   const data: Record<string, unknown> = { ...rawData };
+  for (const [key, val] of Object.entries(data)) {
+    if (val === null) {
+      delete data[key];
+    }
+  }
   if (typeof data.label !== 'string' || !data.label.trim()) {
     const alias = [data.title, data.name].find(v => typeof v === 'string' && v.trim()) as string | undefined;
     if (alias) {
@@ -188,13 +209,15 @@ export function normalizeNodeDataFields(
   if ((typeof data.model !== 'string' || !data.model.trim()) && typeof data.modelId === 'string' && data.modelId.trim()) {
     data.model = data.modelId.trim();
   }
-  if (
-    typeof data.durationSec !== 'number'
-    && typeof data.duration === 'number'
-    && Number.isFinite(data.duration)
-    && data.duration > 0
-  ) {
-    data.durationSec = Math.max(1, Math.round(data.duration));
+  const normalizedDurationSec = normalizePositiveDurationSeconds(data.durationSec);
+  const normalizedDurationAlias = normalizePositiveDurationSeconds(data.duration);
+  if (normalizedDurationSec !== undefined) {
+    data.durationSec = normalizedDurationSec;
+  } else if (data.durationSec === undefined && normalizedDurationAlias !== undefined) {
+    data.durationSec = normalizedDurationAlias;
+  }
+  if (normalizedDurationAlias !== undefined) {
+    data.duration = normalizedDurationAlias;
   }
   return data;
 }
@@ -242,6 +265,9 @@ function preprocessAuthorNode(rawNode: unknown): unknown {
   if (next.type !== undefined && typeof next.type !== 'string') {
     delete next.type;
   }
+  if (next.position === null) {
+    delete next.position;
+  }
   return next;
 }
 
@@ -273,6 +299,11 @@ function preprocessAuthorEdge(rawEdge: unknown): unknown {
     ...(sourceHandle !== undefined ? { sourceHandle } : {}),
     ...(targetHandle !== undefined ? { targetHandle } : {}),
   };
+  for (const optionalKey of ['id', 'sourceHandle', 'targetHandle', 'label']) {
+    if (cleaned[optionalKey] === null) {
+      delete cleaned[optionalKey];
+    }
+  }
   for (const aliasKey of ['from', 'fromNodeId', 'fromId', 'sourceNodeId', 'to', 'toNodeId', 'toId', 'targetNodeId', 'fromHandle', 'toHandle']) {
     delete cleaned[aliasKey];
   }
@@ -282,11 +313,25 @@ function preprocessAuthorEdge(rawEdge: unknown): unknown {
 function preprocessAuthorGraph(rawGraph: unknown): unknown {
   if (!rawGraph || typeof rawGraph !== 'object' || Array.isArray(rawGraph)) return rawGraph;
   const rec = rawGraph as Record<string, unknown>;
-  return {
+  const cleaned: Record<string, unknown> = {
     ...rec,
     ...(Array.isArray(rec.nodes) ? { nodes: rec.nodes.map(preprocessAuthorNode) } : {}),
     ...(Array.isArray(rec.edges) ? { edges: rec.edges.map(preprocessAuthorEdge) } : {}),
   };
+  for (const optionalKey of ['aspectRatio', 'targetDurationSec', 'maxDurationSec', 'consistencyLock']) {
+    if (cleaned[optionalKey] === null) {
+      delete cleaned[optionalKey];
+    }
+  }
+  const normTargetDur = normalizePositiveDurationSeconds(cleaned.targetDurationSec);
+  if (typeof cleaned.targetDurationSec === 'string' && normTargetDur !== undefined) {
+    cleaned.targetDurationSec = normTargetDur;
+  }
+  const normMaxDur = normalizePositiveDurationSeconds(cleaned.maxDurationSec);
+  if (typeof cleaned.maxDurationSec === 'string' && normMaxDur !== undefined) {
+    cleaned.maxDurationSec = normMaxDur;
+  }
+  return cleaned;
 }
 
 function preprocessAuthorOperation(rawOp: unknown): unknown {
@@ -509,6 +554,10 @@ export function assignDefaultDagPositions<
  */
 export function normalizeAuthorGraph(graph: TvCanvasGraphDocument): TvCanvasGraphDocument {
   const firstLastFrameVideoIds = new Set<string>();
+  const canvasAspectRatio =
+    typeof graph.aspectRatio === 'string' && graph.aspectRatio.trim()
+      ? graph.aspectRatio.trim()
+      : undefined;
   const nodes = graph.nodes.map(node => {
     const labeled = ensureNodeLabel(node);
     const data = { ...labeled.data };
@@ -520,10 +569,18 @@ export function normalizeAuthorGraph(graph: TvCanvasGraphDocument): TvCanvasGrap
       if (typeof data.imageMode === 'string' && data.imageMode.trim().toLowerCase() === 'image-edit') {
         data.imageMode = 'image-to-image';
       }
+      // Inherit canvas aspect ratio onto image nodes that omit an explicit ratio (OPEND-8741).
+      if (canvasAspectRatio && (typeof data.aspectRatio !== 'string' || !data.aspectRatio.trim())) {
+        data.aspectRatio = canvasAspectRatio;
+      }
     } else if (type === 'video') {
       const mode = String(data.mode ?? data.videoMode ?? '').trim().toLowerCase();
       if (FIRST_LAST_FRAME_MODES.has(mode)) {
         firstLastFrameVideoIds.add(labeled.id);
+      }
+      // Inherit canvas aspect ratio onto video nodes that omit an explicit ratio (OPEND-8741).
+      if (canvasAspectRatio && (typeof data.aspectRatio !== 'string' || !data.aspectRatio.trim())) {
+        data.aspectRatio = canvasAspectRatio;
       }
     }
     return { ...labeled, data };

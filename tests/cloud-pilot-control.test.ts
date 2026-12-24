@@ -5446,3 +5446,220 @@ test('OPEND-6402: queued cloud messages follow the latest switched model across 
     assert.equal(afterQ3.queuedMessages?.length ?? 0, 0);
   });
 }));
+
+test('OPEND-8648: isSilentEmptyCappedPilotTurn catches 32k-token silent blank turns without affecting normal or mock idle turns', async () => {
+  const { isSilentEmptyCappedPilotTurn } = await import('../gateway/super-agent.ts');
+  const u1 = { id: 'u-1', role: 'user' as const, text: 'Build a 3D WebGL tourbillon', createdAt: 1 };
+
+  // Model exhausted 32,000 output tokens in hidden reasoning with zero assistant text, tools, or artifacts -> true
+  assert.equal(
+    isSilentEmptyCappedPilotTurn({ messages: [u1], lastTurnUsage: { inputTokens: 12362, outputTokens: 32000, totalTokens: 48458 } }, 'u-1', new Set()),
+    true,
+  );
+  // Mock / zero-usage empty completion -> false
+  assert.equal(
+    isSilentEmptyCappedPilotTurn({ messages: [u1], lastTurnUsage: undefined }, 'u-1', new Set()),
+    false,
+  );
+  // Non-empty assistant reply -> false
+  assert.equal(
+    isSilentEmptyCappedPilotTurn(
+      { messages: [u1, { id: 'a-1', role: 'assistant', text: 'Done', createdAt: 2 }], lastTurnUsage: { outputTokens: 32000 } },
+      'u-1',
+      new Set(),
+    ),
+    false,
+  );
+  // Tool call happened -> false
+  assert.equal(
+    isSilentEmptyCappedPilotTurn(
+      { messages: [u1, { id: 't-1', role: 'tool', text: 'write', createdAt: 2 }], lastTurnUsage: { outputTokens: 32000 } },
+      'u-1',
+      new Set(),
+    ),
+    false,
+  );
+  // Artifact produced -> false
+  assert.equal(
+    isSilentEmptyCappedPilotTurn(
+      { messages: [u1], lastTurnUsage: { outputTokens: 32000 } },
+      'u-1',
+      new Set(['design:p1']),
+    ),
+    false,
+  );
+});
+
+test('OPEND-8706: classifySilentPilotIdleFailure turns interrupted mid-write turns into retryable failures without affecting recovered turns', async () => {
+  const { classifySilentPilotIdleFailure, isInterruptedPilotWriteTurn } = await import('../gateway/super-agent.ts');
+  const u1 = { id: 'u-1', role: 'user' as const, text: 'Build a multi-file dashboard prototype', createdAt: 1 };
+  const created = {
+    id: 't-create',
+    role: 'tool' as const,
+    text: 'opendesign_project_write',
+    createdAt: 2,
+    toolEvent: { id: 'tc-1', tool: 'opendesign_project_write', label: 'Create project', status: 'completed' as const, startedAt: 2, finishedAt: 3 },
+  };
+  const runningWrite = {
+    id: 't-write',
+    role: 'tool' as const,
+    text: 'write',
+    createdAt: 4,
+    toolEvent: { id: 'tc-2', tool: 'write', label: 'Write index.html', status: 'running' as const, startedAt: 4 },
+  };
+
+  // Truncated mid-write ending abruptly at tail -> retryable WRITE_TRUNCATED_EMPTY_TURN
+  const truncated = classifySilentPilotIdleFailure({ messages: [u1, created, runningWrite], lastTurnUsage: undefined }, 'u-1', new Set(['design:p1']));
+  assert.equal(truncated?.terminalCode, 'WRITE_TRUNCATED_EMPTY_TURN');
+  assert.equal(truncated?.reason, 'write_truncated_turn');
+  assert.match(truncated?.error ?? '', /Click Retry/);
+
+  // Model recovered later in the same turn with a completed present + assistant reply -> stays idle
+  const recovered = classifySilentPilotIdleFailure(
+    {
+      messages: [
+        u1,
+        created,
+        runningWrite,
+        {
+          id: 't-present',
+          role: 'tool' as const,
+          text: 'opendesign_present',
+          createdAt: 5,
+          toolEvent: { id: 'tc-3', tool: 'opendesign_present', label: 'Present', status: 'completed' as const, startedAt: 5, finishedAt: 6 },
+        },
+        { id: 'a-1', role: 'assistant' as const, text: 'Rebuilt and live in preview.', createdAt: 7 },
+      ],
+      lastTurnUsage: undefined,
+    },
+    'u-1',
+    new Set(['design:p1']),
+  );
+  assert.equal(recovered, undefined);
+
+  // Completed write + assistant reply (normal turn) -> false
+  assert.equal(
+    isInterruptedPilotWriteTurn(
+      {
+        messages: [
+          u1,
+          { ...runningWrite, toolEvent: { ...runningWrite.toolEvent, status: 'completed' as const, finishedAt: 5 } },
+          { id: 'a-2', role: 'assistant' as const, text: 'Done.', createdAt: 6 },
+        ],
+      },
+      'u-1',
+    ),
+    false,
+  );
+
+  // Prior turn's unsettled write does not poison a fresh clean turn -> false
+  const u2 = { id: 'u-2', role: 'user' as const, text: 'Just answer a quick question', createdAt: 10 };
+  assert.equal(
+    isInterruptedPilotWriteTurn(
+      { messages: [u1, runningWrite, u2, { id: 'a-3', role: 'assistant' as const, text: 'Sure!', createdAt: 11 }] },
+      'u-2',
+    ),
+    false,
+  );
+
+  // Truncated empty-args write that Pilot settled as `failed` at turn tail with no assistant reply -> retryable WRITE_TRUNCATED_EMPTY_TURN
+  const failedTruncatedWrite = {
+    id: 't-write-failed',
+    role: 'tool' as const,
+    text: 'write',
+    createdAt: 5,
+    toolEvent: {
+      id: 'tc-4',
+      tool: 'write',
+      label: 'Write file',
+      status: 'failed' as const,
+      inputPreview: '{}',
+      startedAt: 5,
+      finishedAt: 6,
+    },
+  };
+  const failedAtTail = classifySilentPilotIdleFailure(
+    { messages: [u1, created, failedTruncatedWrite], lastTurnUsage: undefined },
+    'u-1',
+    new Set(['design:p1']),
+  );
+  assert.equal(failedAtTail?.terminalCode, 'WRITE_TRUNCATED_EMPTY_TURN');
+
+  // Policy-blocked write (read-only project) is NOT misclassified as truncated write -> false
+  const blockedWrite = {
+    ...failedTruncatedWrite,
+    toolEvent: { ...failedTruncatedWrite.toolEvent, status: 'blocked' as const },
+  };
+  assert.equal(
+    isInterruptedPilotWriteTurn({ messages: [u1, created, blockedWrite] }, 'u-1'),
+    false,
+  );
+
+  // Failed write followed by an assistant explanation -> stays idle (false)
+  assert.equal(
+    isInterruptedPilotWriteTurn(
+      { messages: [u1, created, failedTruncatedWrite, { id: 'a-4', role: 'assistant' as const, text: 'Could not write because path was invalid.', createdAt: 7 }] },
+      'u-1',
+    ),
+    false,
+  );
+});
+
+test('OPEND-8724: refreshDesignArtifactPreviewUrls re-signs expired om_dpt_ tokens on read and strips stale tokens without signer', async () => {
+  const { refreshDesignArtifactPreviewUrls } = await import('../gateway/super-agent.ts');
+  const makeToken = (iatSec: number, expSec: number, sig: string) =>
+    `om_dpt_${Buffer.from(JSON.stringify({ typ: 'om_design_preview', iat: iatSec, exp: expSec })).toString('base64url')}.${sig}`;
+
+  const nowMs = Date.UTC(2026, 11, 23, 12, 0, 0);
+  const nowSec = Math.floor(nowMs / 1000);
+  const projectId = 'cb02aaf6-648a-5198-819c-a149f809bc04';
+  const expiredTok = makeToken(nowSec - 18_000, nowSec - 14_400, 'expiredsig');
+  const freshTok = makeToken(nowSec, nowSec + 3600, 'freshsig');
+  const freshBase = `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${freshTok}/`;
+
+  // 1. Expired persisted om_dpt_ token is re-signed in place (preserving entry + rev)
+  const expiredChat = {
+    artifacts: [
+      {
+        id: `design:${projectId}`,
+        kind: 'design-project' as const,
+        title: 'Kai Wen Portfolio',
+        projectId,
+        entry: 'index.html',
+        revision: '1',
+        url: `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${expiredTok}/index.html?rev=1`,
+        createdAt: 1,
+        updatedAt: 2,
+      },
+    ],
+  };
+  const refreshed = refreshDesignArtifactPreviewUrls(expiredChat, () => freshBase, nowMs);
+  assert.equal(refreshed, true);
+  assert.equal(expiredChat.artifacts[0].url, `${freshBase}index.html?rev=1`);
+
+  // 2. Still-valid token (>5 min left) stays untouched when forceRefresh is false, and rotates when forceRefresh is true
+  const validTok = makeToken(nowSec - 600, nowSec + 3000, 'validsig');
+  const validUrl = `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${validTok}/index.html?rev=2`;
+  const validChat = {
+    artifacts: [
+      { ...expiredChat.artifacts[0], revision: '2', url: validUrl },
+    ],
+  };
+  assert.equal(refreshDesignArtifactPreviewUrls(validChat, () => freshBase, nowMs), false);
+  assert.equal(validChat.artifacts[0].url, validUrl);
+  assert.equal(refreshDesignArtifactPreviewUrls(validChat, () => freshBase, nowMs, { forceRefresh: true }), true);
+  assert.equal(validChat.artifacts[0].url, `${freshBase}index.html?rev=2`);
+
+  // 3. Without a cloud signer, expired om_dpt_ token is stripped back to local raw route (never serves dead token)
+  const localChat = {
+    artifacts: [
+      {
+        ...expiredChat.artifacts[0],
+        url: `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${expiredTok}/index.html?rev=1`,
+      },
+    ],
+  };
+  assert.equal(refreshDesignArtifactPreviewUrls(localChat, () => undefined, nowMs), true);
+  assert.equal(localChat.artifacts[0].url, `/motion-api/design/raw/${projectId}/index.html?rev=1`);
+  assert.doesNotMatch(localChat.artifacts[0].url ?? '', /om_dpt_/);
+});

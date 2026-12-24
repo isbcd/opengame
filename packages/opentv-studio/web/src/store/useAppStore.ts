@@ -252,7 +252,7 @@ function mergeAgentSnapshot<Item extends AgentSession | AgentTaskSummary>(
   }
   for (const deleted of previous.keys()) merged.delete(deleted);
   return [...merged.values()].sort((first, second) => Number(!!second.pinned) - Number(!!first.pinned)
-    || second.updatedAt.localeCompare(first.updatedAt));
+    || (second.updatedAt ?? '').localeCompare(first.updatedAt ?? ''));
 }
 
 const STORAGE_THEME = 'theme';
@@ -760,6 +760,8 @@ export interface AppState extends ConfirmationState {
   projectAssets: Record<string, AssetItem[]>;
   canvasMediaHealth: Record<string, MediaHealthMap>;
   allAssets: AssetItem[];
+  allAssetsLoading: boolean;
+  allAssetsLoaded: boolean;
   userPresets: MaterialPreset[];
 
   providers: ProviderConfig[];
@@ -781,6 +783,8 @@ export interface AppState extends ConfirmationState {
   canLogin: boolean;
   canLogout: boolean;
   modelDefaults: Record<string, string>;
+  cloudAgentModels: Array<{ id: string; label: string; provider?: string }>;
+  cloudDefaultAgentModelId: string | null;
   localAgents: LocalAgentInfo[];
   allLocalAgents: LocalAgentInfo[];
   customAgents: LocalAgentInfo[];
@@ -1132,6 +1136,14 @@ interface StoreHost {
 export const canOpenExport = (state: AppState) => Boolean(state.getActiveCanvas()?.nodes.length);
 export const showPricing = (state: AppState) => !isCloud() && (state.standalone
   ? state.runtimeConfig.featureFlags.pricingPageEnabled : state.billing.available);
+export function isCloudWorkspaceReadOnly(accountStatus: AccountStatus | null | undefined): boolean {
+  if (!isCloud()) return false;
+  if (accountStatus?.writable === false) return true;
+  if (accountStatus?.effectiveWriteAccess === 'read_only') return true;
+  if ((accountStatus?.workspaceRole ?? '').trim().toLowerCase() === 'viewer') return true;
+  return false;
+}
+
 export const showAccountAction = (state: AppState) => state.accountStatus?.signedIn ? state.canLogout : state.canLogin;
 export const planLabel = (state: AppState) =>
   state.standalone ? state.accountStatus?.plan ?? state.accountStatus?.billing?.planTier
@@ -1247,6 +1259,7 @@ function createAppStore(
   let accountLifetime = new AbortController();
   let setupLifetime = new AbortController();
   const sessionLoadSeq = new Map<string, number>();
+  let allAssetsSeq = 0;
 
   function bumpSessionLoadSeq(key: string): number {
     const next = (sessionLoadSeq.get(key) ?? 0) + 1;
@@ -1660,16 +1673,31 @@ function createAppStore(
     store.setState(state => {
       if (expired) return { jobs: state.jobs.filter(j => j.id !== job.id) };
       const previous = state.jobs.find(j => j.id === job.id);
+      const terminal =
+        job.status === 'completed'
+        || job.status === 'error'
+        || job.status === 'cancelled'
+        || job.status === 'waiting';
+      const nowIso = new Date().toISOString();
+      const normalized: WorkflowJob = {
+        ...job,
+        startedAt: typeof job.startedAt === 'string' && job.startedAt
+          ? job.startedAt
+          : (previous?.startedAt || nowIso),
+        ...(job.finishedAt || terminal
+          ? { finishedAt: job.finishedAt || previous?.finishedAt || nowIso }
+          : {}),
+      };
       if (previous) {
-        const hasSeq = typeof job.seq === 'number' && typeof previous.seq === 'number';
+        const hasSeq = typeof normalized.seq === 'number' && typeof previous.seq === 'number';
         if (hasSeq) {
-          if (job.seq! < previous.seq!) return state;
-          if (previous.finishedAt && !job.finishedAt) return state;
+          if (normalized.seq! < previous.seq!) return state;
+          if (previous.finishedAt && !normalized.finishedAt) return state;
         } else {
-          if (previous.finishedAt || (previous.progress > job.progress && !job.finishedAt)) return state;
+          if (previous.finishedAt || (previous.progress > normalized.progress && !normalized.finishedAt)) return state;
         }
       }
-      const combined = [job, ...state.jobs.filter(j => j.id !== job.id)];
+      const combined = [normalized, ...state.jobs.filter(j => j.id !== normalized.id)];
       const active = combined.filter(j => !j.finishedAt);
       const finished = combined.filter(j => Boolean(j.finishedAt)).slice(0, 30);
       return { jobs: [...active, ...finished] };
@@ -1754,6 +1782,8 @@ function createAppStore(
   projectAssets: {},
   canvasMediaHealth: {},
   allAssets: [],
+  allAssetsLoading: false,
+  allAssetsLoaded: false,
   userPresets: readStoredPresets(preferences),
 
   providers: [],
@@ -1770,6 +1800,8 @@ function createAppStore(
   canLogout: true,
   billing: { available: false },
   modelDefaults: {},
+  cloudAgentModels: [],
+  cloudDefaultAgentModelId: null,
   localAgents: [],
   allLocalAgents: [],
   customAgents: [],
@@ -1839,8 +1871,56 @@ function createAppStore(
         } else {
           // The features request has already verified the OIDC cookie and membership.
           const wsId = cloudScope()?.id;
-          set({ accountStatus: { mode: 'opendesign', signedIn: true, connectorInstalled: false,
-            workspaceId: wsId, accountScope: wsId, checkedAt: new Date().toISOString() }, canLogin: false, canLogout: false });
+          set((state) => ({
+            accountStatus: {
+              mode: 'opendesign',
+              signedIn: true,
+              connectorInstalled: false,
+              workspaceId: wsId,
+              accountScope: wsId,
+              ...(state.accountStatus?.workspaceId === wsId && state.accountStatus?.effectiveWriteAccess
+                ? {
+                    effectiveWriteAccess: state.accountStatus.effectiveWriteAccess,
+                    writable: state.accountStatus.writable,
+                  }
+                : {}),
+              checkedAt: new Date().toISOString(),
+            },
+            canLogin: false,
+            canLogout: false,
+          }));
+          void api.getAccountStatus().then((live) => {
+            if (signal.aborted || !live) return;
+            set((state) => {
+              const prev = state.accountStatus;
+              const nextWritable =
+                typeof live.writable === 'boolean'
+                  ? live.writable
+                  : live.effectiveWriteAccess
+                    ? live.effectiveWriteAccess === 'writable'
+                    : prev?.writable;
+              const nextEffectiveWriteAccess =
+                live.effectiveWriteAccess ??
+                (typeof nextWritable === 'boolean' ? (nextWritable ? 'writable' : 'read_only') : prev?.effectiveWriteAccess);
+              return {
+                accountStatus: {
+                  ...prev,
+                  ...live,
+                  mode: live.mode ?? prev?.mode ?? 'opendesign',
+                  signedIn: live.signedIn ?? true,
+                  connectorInstalled: live.connectorInstalled ?? prev?.connectorInstalled ?? false,
+                  workspaceId: live.workspaceId ?? prev?.workspaceId ?? wsId,
+                  accountScope: live.accountScope ?? live.workspaceId ?? prev?.accountScope ?? wsId,
+                  ...(nextWritable !== undefined ? { writable: nextWritable } : {}),
+                  ...(nextEffectiveWriteAccess ? { effectiveWriteAccess: nextEffectiveWriteAccess } : {}),
+                  checkedAt: new Date().toISOString(),
+                },
+              };
+            });
+          }).catch((error) => {
+            // fail-open for status hydration: server write routes still enforce 403 read_only
+            console.warn('[opentv] Failed to hydrate cloud account write access', error);
+          });
         }
         if (!mountedBuild) {
           void initWebTracking({
@@ -3846,11 +3926,27 @@ function createAppStore(
   },
 
   refreshAllAssets: async () => {
+    const seq = ++allAssetsSeq;
+    set({ allAssetsLoading: true });
     try {
       const assets = await api.listAssets();
-      set({ allAssets: assets });
-    } catch {
-      // fallback: aggregate across known projects
+      if (!signal.aborted && seq === allAssetsSeq) {
+        set({ allAssets: assets, allAssetsLoading: false, allAssetsLoaded: true });
+      }
+    } catch (err) {
+      if (signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        if (!signal.aborted && seq === allAssetsSeq) {
+          set({ allAssetsLoading: false });
+        }
+        return;
+      }
+      if (isCloud()) {
+        if (!signal.aborted && seq === allAssetsSeq) {
+          set({ allAssetsLoading: false });
+        }
+        return;
+      }
+      // fallback: aggregate across known local projects
       const { projects } = get();
       const collected: AssetItem[] = [];
       for (const proj of projects.slice(0, 12)) {
@@ -3861,7 +3957,9 @@ function createAppStore(
           // ignore
         }
       }
-      set({ allAssets: collected });
+      if (!signal.aborted && seq === allAssetsSeq) {
+        set({ allAssets: collected, allAssetsLoading: false, allAssetsLoaded: true });
+      }
     }
   },
 
@@ -5085,6 +5183,23 @@ function createAppStore(
       return;
     }
     if (event.type === 'connected') {
+      const graceful = event.payload?.graceful === true;
+      if (graceful) {
+        if (!state.activeProjectId) return;
+        const projectId = state.activeProjectId;
+        const hasActiveJobs = state.jobs.some(job => job.projectId === projectId && !job.finishedAt);
+        if (!hasActiveJobs) return;
+        const previous = new Set(state.jobs.filter(job => job.projectId === projectId));
+        void api.listJobs(projectId).then(jobs => {
+          if (get().activeProjectId !== projectId) return;
+          const ids = new Set(jobs.map(job => job.id));
+          set(current => ({ jobs: current.jobs.filter(job => !previous.has(job) || ids.has(job.id)) }));
+          for (const job of jobs.reverse()) updateJob(job);
+        }).catch(() => {
+          // fail-open: SSE continues streaming live job progress updates
+        });
+        return;
+      }
       void state.loadAgentTasks();
       if (!state.activeProjectId) return;
       void state.loadSessions(state.activeProjectId);

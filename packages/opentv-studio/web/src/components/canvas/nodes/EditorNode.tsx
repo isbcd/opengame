@@ -22,7 +22,9 @@ import { connectedStitchHint } from '@/components/common/StitchNotice';
 import { buildInitialTimelineFromCanvas } from '@/components/workbenches/videoeditor/timelineUtils';
 import { useAppStore } from '@/store/useAppStore';
 import { displayNodeLabel, openMediaLightbox, resolveMediaStageLayout } from '@/utils/nodeVisuals';
+import { countReconciledEditorSubtitles, reconcileSavedEditorTimeline } from '@/components/workbenches/videoeditor/timelineUtils';
 import { ReviewCaptions } from '../ReviewCaptions';
+import { isEditorNodeStitching } from './editorStitchState';
 import { NodeFrame } from './NodeFrame';
 
 type EditorQuickTemplate = 'montage' | 'talking-head' | 'drama-batch';
@@ -45,18 +47,22 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const [playing, setPlaying] = useState(false);
   const [naturalDims, setNaturalDims] = useState<{ url: string; width: number; height: number } | null>(null);
 
-  const isRunning = nodeData.status === 'running' || nodeData.status === 'queued';
+  const isRunning = useAppStore((s) =>
+    isEditorNodeStitching(nodeData.status, s.jobs, activeProjectId, canvas?.id, id),
+  );
 
   const { exportTask } = useI18n();
   const plan = connectedSources(canvas, id);
   const { sources: visualAssets, audioAssets } = plan;
   const videoAssets = visualAssets.filter(a => a.kind === 'video');
   const imageAssets = visualAssets.filter(a => a.kind === 'image');
-  const savedTimeline = nodeData.editorTimeline;
+  const savedTimeline = nodeData.editorTimeline
+    ? reconcileSavedEditorTimeline(nodeData.editorTimeline, { id, data: nodeData }, canvas)
+    : undefined;
   const saved = savedTimeline && timelineSources(savedTimeline);
   const timelineVideoCount = saved?.clips.length ?? 0;
   const timelineAudioCount = savedTimeline?.clips.filter(c => c.track !== 'video').length ?? 0;
-  const timelineSubtitleCount = savedTimeline?.subtitles.length ?? 0;
+  const subtitleCount = countReconciledEditorSubtitles({ id, data: nodeData }, canvas);
   const hasRenderableClips = !(saved ?? plan).blocked;
   const blockedReason = saved ? exportTask.timeline : connectedStitchHint(exportTask, visualAssets.length, plan.missingNodes.length);
 
@@ -100,15 +106,15 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   });
   const trackSummary = savedTimeline
     ? isZh
-      ? `${timelineVideoCount} 画面 · ${timelineAudioCount} 音轨 · ${timelineSubtitleCount} 字幕`
-      : `${timelineVideoCount} visual · ${timelineAudioCount} audio · ${timelineSubtitleCount} subs`
+      ? `${timelineVideoCount} 画面 · ${timelineAudioCount} 音轨 · ${subtitleCount} 字幕`
+      : `${timelineVideoCount} visual · ${timelineAudioCount} audio · ${subtitleCount} subs`
     : visualAssets.length === 0 && audioAssets.length === 0
       ? isZh
         ? '连接视频、图片或音频节点，或进入工作台编排'
         : 'Connect video/image/audio nodes or open workbench'
       : isZh
-        ? `${videoAssets.length} 视频 · ${imageAssets.length} 图片 · ${audioAssets.length} 音轨`
-        : `${videoAssets.length} video · ${imageAssets.length} image · ${audioAssets.length} audio`;
+        ? `${videoAssets.length} 视频 · ${imageAssets.length} 图片 · ${audioAssets.length} 音轨${subtitleCount > 0 ? ` · ${subtitleCount} 字幕` : ''}`
+        : `${videoAssets.length} video · ${imageAssets.length} image · ${audioAssets.length} audio${subtitleCount > 0 ? ` · ${subtitleCount} subs` : ''}`;
 
   const [checkingSources, setCheckingSources] = useState(false);
   const sourceCheck = useRef<AbortController | null>(null);
@@ -371,6 +377,7 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
               variant="primary"
               size="sm"
               data-testid="open-video-editor-btn"
+              title={isRunning ? (isZh ? '当前正在合成中，可进入查看进度' : 'Stitching in progress') : undefined}
               icon={<RiTimelineView size={13} aria-hidden="true" />}
               onClick={handleOpenWorkbench}
             >
@@ -383,11 +390,28 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
               size="sm"
               loading={isRunning || checkingSources}
               disabled={isRunning || checkingSources || !hasRenderableClips}
-              title={hasRenderableClips ? undefined : blockedReason}
-              icon={isRunning ? undefined : <RiMovie2Line size={12} aria-hidden="true" />}
+              aria-busy={isRunning || checkingSources || undefined}
+              title={
+                isRunning
+                  ? isZh
+                    ? '正在合成成片…'
+                    : 'Stitching video…'
+                  : hasRenderableClips
+                    ? undefined
+                    : blockedReason
+              }
+              icon={isRunning || checkingSources ? undefined : <RiMovie2Line size={12} aria-hidden="true" />}
               onClick={handleStitch}
             >
-              <span>{isZh ? '快速合成' : 'Quick Stitch'}</span>
+              <span>
+                {isRunning
+                  ? isZh
+                    ? '合成中…'
+                    : 'Stitching…'
+                  : isZh
+                    ? '快速合成'
+                    : 'Quick Stitch'}
+              </span>
             </Button>
           </div>
         </div>

@@ -1,4 +1,5 @@
-import { isCloud } from '@/api/cloud';
+import { cloudEnabled, isCloud } from '@/api/cloud';
+import { resolveMultiCanvasUiState } from './multiCanvasPolicy';
 import { postSuperAgentHandoff } from '../home/cloudLaunch';
 import { isStudioEmbed, isStudioPaneEmbed } from '@/utils/studioEmbed';
 import { ExportJobActions, exportStage } from '../common/ExportJobActions';
@@ -24,6 +25,7 @@ import RiBookmark2Line from 'open-design-ui/icons/bookmark-2-line';
 import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
 import RiMoreLine from 'open-design-ui/icons/more-line';
 import RiPencilLine from 'open-design-ui/icons/pencil-line';
+import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiShareLine from 'open-design-ui/icons/share-line';
 import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
 import RiStopFill from 'open-design-ui/icons/stop-fill';
@@ -35,7 +37,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from 'open-design-ui/popover';
 import { useLocation, useNavigate } from 'react-router';
 import { buildWorkspacePath, parseWorkspacePath } from '../../router/paths';
-import { canOpenExport, confirmCanvasLeave, useAppStore, useCanvasSaveStatus } from '../../store/useAppStore';
+import { canOpenExport, confirmCanvasLeave, isCloudWorkspaceReadOnly, useAppStore, useCanvasSaveStatus } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 import { trackUiClick } from '../../tracking/tracert';
 import { useElementViewed } from '../../tracking/useElementViewed';
@@ -44,6 +46,7 @@ import { ConfirmDialog } from '../common/ConfirmDialog';
 import { OpenTvMark } from '../common/OpenTvMark';
 import { SelectDropdown } from '../common/SelectDropdown';
 import { RenameCanvasDialog } from './RenameCanvasDialog';
+import { TvProjectCollabControls } from './TvProjectCollabControls';
 import { LazyStyle } from '../common/LazyStyle';
 import canvasSubbarCss from './canvas-subbar.css?inline';
 
@@ -81,6 +84,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
   const project = useAppStore((s) => s.getActiveProject());
   const activeProjectId = project?.id;
   const createProject = useAppStore((s) => s.createProject);
+  const workspaceReadOnly = useAppStore((s) => isCloudWorkspaceReadOnly(s.accountStatus));
   const activeCanvasId = useAppStore((s) => s.activeCanvasId);
   const exportEnabled = useAppStore(canOpenExport);
   const loadedCanvases = useAppStore((s) => s.canvases);
@@ -99,6 +103,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
 
   const createCanvas = useAppStore((s) => s.createCanvas);
   const deleteCanvas = useAppStore((s) => s.deleteCanvas);
+  const multiCanvasEnabled = cloudEnabled('MultiCanvas');
   const undo = useAppStore((s) => s.undo);
   const redo = useAppStore((s) => s.redo);
   const cancelJob = useAppStore((s) => s.cancelJob);
@@ -279,20 +284,21 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
   );
   const activeWorkflowIdSet = new Set(activeWorkflowJobs.map((j) => j.id));
   const nonPinnedJobs = jobs.filter((j) => !activeWorkflowIdSet.has(j.id));
+  const compareIso = (a?: string | null, b?: string | null) => (a ?? '').localeCompare(b ?? '');
   const activeRunningJobs = nonPinnedJobs
     .filter((j) => j.status === 'running')
-    .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    .sort((a, b) => compareIso(a.startedAt, b.startedAt));
   const activeQueuedJobs = nonPinnedJobs
     .filter((j) => j.status === 'queued')
     .sort((a, b) => {
       const aAhead = typeof a.queueAhead === 'number' ? a.queueAhead : Number.MAX_SAFE_INTEGER;
       const bAhead = typeof b.queueAhead === 'number' ? b.queueAhead : Number.MAX_SAFE_INTEGER;
       if (aAhead !== bAhead) return aAhead - bAhead;
-      return a.startedAt.localeCompare(b.startedAt);
+      return compareIso(a.startedAt, b.startedAt);
     });
   const terminalJobs = nonPinnedJobs
     .filter((j) => j.status !== 'running' && j.status !== 'queued')
-    .sort((a, b) => (b.finishedAt ?? b.startedAt).localeCompare(a.finishedAt ?? a.startedAt));
+    .sort((a, b) => compareIso(b.finishedAt ?? b.startedAt, a.finishedAt ?? a.startedAt));
   const activeDisplayJobs = [...activeRunningJobs, ...activeQueuedJobs];
   const visibleJobs = [
     ...activeDisplayJobs,
@@ -304,6 +310,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
   const jobsTitle = totalRunningCount ? `${jobsLabel} (${totalRunningCount})` : jobsLabel;
   const anyPopoverOpen = canvasMenuOpen || jobsMenuOpen || saveTemplateOpen;
 
+  const paneEmbed = isStudioPaneEmbed();
   const showSyncInMore = moreMenuWidth <= SUBBAR_BP.COMPACT_ACTIONS && saveStatus !== 'error';
   const showUndoRedoInMore = moreMenuWidth <= SUBBAR_BP.COLLAPSE_UTILITIES;
   const showJobsInMore = moreMenuWidth <= SUBBAR_BP.ULTRA_NARROW && totalRunningCount === 0;
@@ -320,7 +327,20 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
       <div className="otv-row2-inner">
       <LazyStyle id="canvas-subbar" css={canvasSubbarCss} />
       <div className="otv-row2-left">
-        {isCloud() && !isStudioPaneEmbed() && (
+        {paneEmbed && (
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="sm"
+            title={t.app.refresh}
+            aria-label={t.app.refresh}
+            icon={<RiRefreshLine size={14} aria-hidden="true" />}
+            onClick={async () => {
+              if (await confirmCanvasLeave()) window.location.reload();
+            }}
+          />
+        )}
+        {isCloud() && !paneEmbed && (
           <Button
             type="button"
             variant="ghost"
@@ -349,7 +369,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
         </div>
         )}
 
-        {hostChrome && (
+        {hostChrome && !paneEmbed && (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-4)' }}>
             <SelectDropdown
               size="xs"
@@ -371,11 +391,12 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
               type="button"
               variant="ghost"
               size="xs"
+              disabled={workspaceReadOnly}
               title={copy.newProject}
               aria-label={copy.newProject}
               icon={<RiAddLine size={13} aria-hidden="true" />}
               onClick={async () => {
-                if (!await confirmCanvasLeave()) return;
+                if (workspaceReadOnly || !await confirmCanvasLeave()) return;
                 trackUiClick('project_create', 'create_blank', { trigger: 'host_subbar' });
                 const created = await createProject({
                   name: copy.projectName(projects.length + 1),
@@ -388,159 +409,172 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
           </div>
         )}
 
-        {currentCanvas && (
-          <div className="otv-current-canvas" title={currentCanvas.name}>
-            <RiArtboard2Line size={14} aria-hidden="true" />
-            <span className="otv-tab-label">{currentCanvas.name}</span>
-          </div>
-        )}
-        <Button
-          type="button"
-          variant="plain"
-          size="xs"
-          className="otv-canvas-action"
-          icon={<RiAddLine size={16} aria-hidden="true" />}
-          aria-label={t.workspace.addCanvas}
-          data-testid="add-canvas-btn"
-          loading={creatingCanvas}
-          onClick={async () => {
-            setCanvasMenuOpen(false);
-            trackUiClick('canvas_header', 'create_canvas', {
-              work_id: project.id,
-              trigger: 'header_bar',
-            });
-            setCreatingCanvas(true);
-            try {
-              const created = await createCanvas(project.id);
-              if (created) void navigate(buildWorkspacePath(project.id, viewMode, created.id) + suffix);
-            } finally {
-              setCreatingCanvas(false);
-            }
-          }}
-        />
-        <Popover
-          open={canvasMenuOpen}
-          onOpenChange={(nextOpen) => {
-            if (nextOpen) {
-              trackUiClick('canvas_header', 'open_canvas_switcher', { work_id: project.id });
-            }
-            setCanvasMenuOpen(nextOpen);
-          }}
-        >
-          <PopoverTrigger
-            render={
-              <Button
-                ref={switcherBtnRef}
-                type="button"
-                variant="plain"
-                size="xs"
-                className="otv-canvas-action"
-                aria-label={copy.switchCanvas}
-                data-icon-tooltip={copy.canvasCount(canvases.length)}
-                data-canvas-count={canvases.length}
-                icon={<RiListUnordered size={16} aria-hidden="true" />}
-                data-testid="canvas-switcher-btn"
-              />
-            }
-          />
-          <PopoverContent
-            placement="bottom-end"
-            arrow={false}
-            sideOffset={6}
-            container={row2El}
-            positionerClassName="otv-od-positioner"
-            className="otv-popover otv-canvas-switcher-popover"
-            data-testid="canvas-switcher-popover"
-          >
-            <PopoverTitle className="otv-canvas-switcher-title">
-              {copy.allCanvases}
-            </PopoverTitle>
-            {canvases.map((c, idx) => {
-              const isActive = c.id === activeCanvasId;
-              const liveDoc = loadedCanvases[`${project.id}:${c.id}`];
-              const displayNodeCount = liveDoc ? liveDoc.nodes.length : (c.nodeCount ?? 0);
-              const hasDuplicateName = (canvasNameCounts.get(c.name) ?? 0) > 1;
-              const positionIndex = idx + 1;
-              const deleteAria = hasDuplicateName
-                ? cd.deleteButtonDuplicateAria
-                    .replace('{n}', String(positionIndex))
-                    .replace('{name}', c.name)
-                : cd.deleteButtonAria.replace('{name}', c.name);
-              return (
-                <div key={c.id} className={cn('otv-form-row otv-canvas-switcher-row', isActive && 'active')}>
-                  <Button
-                    type="button"
-                    variant="plain"
-                    className="otv-canvas-switcher-item"
-                    aria-current={isActive ? 'page' : undefined}
-                    title={c.name}
-                    data-testid={`canvas-menu-item-${c.id}`}
-                    onClick={() => {
-                      setCanvasMenuOpen(false);
-                      if (!isActive) {
-                        trackUiClick('canvas_header', 'switch_canvas', {
-                          work_id: project.id,
-                          trigger: 'switcher_menu',
-                        });
-                      }
-                      void navigate(buildWorkspacePath(project.id, viewMode, c.id) + suffix);
-                    }}
-                  >
-                    <span className="otv-canvas-switcher-name-group">
-                      <RiArtboard2Line size={14} aria-hidden="true" />
-                      <span className="otv-tab-label">{c.name}</span>
-                      {hasDuplicateName && (
-                        <span className="otv-canvas-switcher-ordinal">#{positionIndex}</span>
-                      )}
-                    </span>
-                    <span className="otv-canvas-switcher-count">{displayNodeCount}</span>
-                  </Button>
-                  <IconButton
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    title={copy.renameCanvas}
-                    aria-label={copy.renameLabel(positionIndex, c.name)}
-                    data-testid={`rename-canvas-btn-${c.id}`}
-                    icon={<RiPencilLine size={13} aria-hidden="true" />}
-                    onClick={() => {
-                      setCanvasMenuOpen(false);
-                      setRenameTarget({ projectId: project.id, id: c.id });
-                    }}
-                  />
-                  {canvases.length > 1 && (
-                    <IconButton
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => {
-                        setCanvasMenuOpen(false);
-                        setDeleteError(null);
-                        setPendingDelete({
-                          projectId: project.id,
-                          canvasId: c.id,
-                          name: c.name,
-                          positionIndex,
-                          nodeCount: displayNodeCount,
-                          isActive,
-                          hasDuplicateName,
-                        });
-                      }}
-                      title={deleteAria}
-                      aria-label={deleteAria}
-                      data-testid={`delete-canvas-btn-${c.id}`}
-                      icon={<RiDeleteBinLine size={13} aria-hidden="true" />}
-                    />
-                  )}
+        {(() => {
+          const { canCreateCanvas, showCanvasSwitcher } = resolveMultiCanvasUiState(multiCanvasEnabled, canvases.length);
+          return (
+            <>
+              {showCanvasSwitcher && currentCanvas && (
+                <div className="otv-current-canvas" title={currentCanvas.name}>
+                  <RiArtboard2Line size={14} aria-hidden="true" />
+                  <span className="otv-tab-label">{currentCanvas.name}</span>
                 </div>
-              );
-            })}
-          </PopoverContent>
-        </Popover>
+              )}
+              {canCreateCanvas && (
+                <Button
+                  type="button"
+                  variant="plain"
+                  size="xs"
+                  className="otv-canvas-action"
+                  icon={<RiAddLine size={16} aria-hidden="true" />}
+                  aria-label={t.workspace.addCanvas}
+                  data-testid="add-canvas-btn"
+                  disabled={workspaceReadOnly}
+                  loading={creatingCanvas}
+                  onClick={async () => {
+                    if (workspaceReadOnly) return;
+                    setCanvasMenuOpen(false);
+                    trackUiClick('canvas_header', 'create_canvas', {
+                      work_id: project.id,
+                      trigger: 'header_bar',
+                    });
+                    setCreatingCanvas(true);
+                    try {
+                      const created = await createCanvas(project.id);
+                      if (created) void navigate(buildWorkspacePath(project.id, viewMode, created.id) + suffix);
+                    } finally {
+                      setCreatingCanvas(false);
+                    }
+                  }}
+                />
+              )}
+              {showCanvasSwitcher && (
+                <Popover
+                  open={canvasMenuOpen}
+                  onOpenChange={(nextOpen) => {
+                    if (nextOpen) {
+                      trackUiClick('canvas_header', 'open_canvas_switcher', { work_id: project.id });
+                    }
+                    setCanvasMenuOpen(nextOpen);
+                  }}
+                >
+                  <PopoverTrigger
+                    render={
+                      <Button
+                        ref={switcherBtnRef}
+                        type="button"
+                        variant="plain"
+                        size="xs"
+                        className="otv-canvas-action"
+                        aria-label={copy.switchCanvas}
+                        data-icon-tooltip={copy.canvasCount(canvases.length)}
+                        data-canvas-count={canvases.length}
+                        icon={<RiListUnordered size={16} aria-hidden="true" />}
+                        data-testid="canvas-switcher-btn"
+                      />
+                    }
+                  />
+                  <PopoverContent
+                    placement="bottom-end"
+                    arrow={false}
+                    sideOffset={6}
+                    container={row2El}
+                    positionerClassName="otv-od-positioner"
+                    className="otv-popover otv-canvas-switcher-popover"
+                    data-testid="canvas-switcher-popover"
+                  >
+                    <PopoverTitle className="otv-canvas-switcher-title">
+                      {copy.allCanvases}
+                    </PopoverTitle>
+                    {canvases.map((c, idx) => {
+                      const isActive = c.id === activeCanvasId;
+                      const liveDoc = loadedCanvases[`${project.id}:${c.id}`];
+                      const displayNodeCount = liveDoc ? liveDoc.nodes.length : (c.nodeCount ?? 0);
+                      const hasDuplicateName = (canvasNameCounts.get(c.name) ?? 0) > 1;
+                      const positionIndex = idx + 1;
+                      const deleteAria = hasDuplicateName
+                        ? cd.deleteButtonDuplicateAria
+                            .replace('{n}', String(positionIndex))
+                            .replace('{name}', c.name)
+                        : cd.deleteButtonAria.replace('{name}', c.name);
+                      return (
+                        <div key={c.id} className={cn('otv-form-row otv-canvas-switcher-row', isActive && 'active')}>
+                          <Button
+                            type="button"
+                            variant="plain"
+                            className="otv-canvas-switcher-item"
+                            aria-current={isActive ? 'page' : undefined}
+                            title={c.name}
+                            data-testid={`canvas-menu-item-${c.id}`}
+                            onClick={() => {
+                              setCanvasMenuOpen(false);
+                              if (!isActive) {
+                                trackUiClick('canvas_header', 'switch_canvas', {
+                                  work_id: project.id,
+                                  trigger: 'switcher_menu',
+                                });
+                              }
+                              void navigate(buildWorkspacePath(project.id, viewMode, c.id) + suffix);
+                            }}
+                          >
+                            <span className="otv-canvas-switcher-name-group">
+                              <RiArtboard2Line size={14} aria-hidden="true" />
+                              <span className="otv-tab-label">{c.name}</span>
+                              {hasDuplicateName && (
+                                <span className="otv-canvas-switcher-ordinal">#{positionIndex}</span>
+                              )}
+                            </span>
+                            <span className="otv-canvas-switcher-count">{displayNodeCount}</span>
+                          </Button>
+                          <IconButton
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            title={copy.renameCanvas}
+                            aria-label={copy.renameLabel(positionIndex, c.name)}
+                            data-testid={`rename-canvas-btn-${c.id}`}
+                            icon={<RiPencilLine size={13} aria-hidden="true" />}
+                            onClick={() => {
+                              setCanvasMenuOpen(false);
+                              setRenameTarget({ projectId: project.id, id: c.id });
+                            }}
+                          />
+                          {canvases.length > 1 && (
+                            <IconButton
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => {
+                                setCanvasMenuOpen(false);
+                                setDeleteError(null);
+                                setPendingDelete({
+                                  projectId: project.id,
+                                  canvasId: c.id,
+                                  name: c.name,
+                                  positionIndex,
+                                  nodeCount: displayNodeCount,
+                                  isActive,
+                                  hasDuplicateName,
+                                });
+                              }}
+                              title={deleteAria}
+                              aria-label={deleteAria}
+                              data-testid={`delete-canvas-btn-${c.id}`}
+                              icon={<RiDeleteBinLine size={13} aria-hidden="true" />}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </PopoverContent>
+                </Popover>
+              )}
+            </>
+          );
+        })()}
       </div>
 
       <div className="otv-row2-right">
-        {isCloud() && isStudioEmbed() && !isStudioPaneEmbed() && typeof window !== 'undefined' && window.self !== window.top && activeCanvasId && (
+        {isCloud() && isStudioEmbed() && !paneEmbed && typeof window !== 'undefined' && window.self !== window.top && activeCanvasId && (
           <Button
             type="button"
             variant="ghost"
@@ -1031,6 +1065,8 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
             </div>
           </PopoverContent>
         </Popover>
+
+        <TvProjectCollabControls project={project} isZh={isZh} />
 
         {!hostChrome && (
           <Button

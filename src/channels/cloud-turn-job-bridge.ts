@@ -479,7 +479,9 @@ export function createTurnJobConsumerHandler(deps: TurnJobConsumerDeps): (job: C
           }
           let result: ChannelSuperAgentTurnResult;
           try {
-            result = await waitForTerminalTurn(payload.owner, initial, () => turnJobs.heartbeat?.(job.id));
+            result = await waitForTerminalTurn(payload.owner, initial, async () => {
+              await turnJobs.heartbeat?.(job.id);
+            });
           } finally {
             clearInterval(heartbeatTimer);
           }

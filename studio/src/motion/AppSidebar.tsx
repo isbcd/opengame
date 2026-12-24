@@ -1,7 +1,8 @@
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Component, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { Component, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffectiveStudioContext } from './useEffectiveStudioContext';
 import { createPortal } from 'react-dom';
 import type { Modality } from '../../../shared/gateway';
 import type { ScenarioId } from '../../../shared/scenarios';
@@ -56,6 +57,7 @@ import { WorkspaceSearchTrigger } from './WorkspaceSearchTrigger';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
 import './appSidebar.css';
 import './appSidebarMotion.css';
+import { RiArrowDownSLine, RiArrowRightSLine, RiArrowRightUpLine, RiBox3Line, RiCheckboxBlankLine, RiCloseLine, RiDeleteBinLine, RiEditLine, RiEyeOffLine, RiGamepadLine, RiMore2Line, RiPlugLine, RiPokerDiamondsFill, RiPokerDiamondsLine, RiPuzzleLine, RiSideBarLine, RiStackLine, RiSubtractLine } from 'open-design-ui/icons';
 
 type SidebarFlyoutId = 'agent' | 'image' | 'video' | 'audio' | 'studios' | 'mcp';
 
@@ -307,20 +309,20 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
                 size="sm"
                 className="om-sa-chat-more"
                 aria-label={t('External game actions')}
-                icon={<RemixIcon name="more-2-line" size={14} />}
+                icon={<RiMore2Line size={14} />}
               />
             }
           >
             <MenuItem onClick={() => onSelectExternalGame?.(item.projectId)}>
               <span className="om-menu-label">
-                <RemixIcon name="gamepad-line" size={15} />
+                <RiGamepadLine size={15} />
                 {t('Open preview')}
               </span>
             </MenuItem>
             <MenuSeparator />
             <MenuItem onClick={() => void handleDismissExternal(item)}>
               <span className="om-menu-label">
-                <RemixIcon name="eye-off-line" size={15} />
+                <RiEyeOffLine size={15} />
                 {t('Hide from Tasks')}
               </span>
             </MenuItem>
@@ -413,13 +415,13 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
               size="sm"
               className="om-sa-chat-more"
               aria-label={t('Conversation actions')}
-              icon={<RemixIcon name="more-2-line" size={14} />}
+              icon={<RiMore2Line size={14} />}
             />
           }
         >
           <MenuItem onClick={() => void handleTogglePin(item.id, !item.pinned)}>
             <span className="om-menu-label">
-              <RemixIcon name={item.pinned ? 'poker-diamonds-fill' : 'poker-diamonds-line'} size={15} />
+              {item.pinned ? <RiPokerDiamondsFill size={15} /> : <RiPokerDiamondsLine size={15} />}
               {t(item.pinned ? 'Unpin conversation' : 'Pin conversation')}
             </span>
           </MenuItem>
@@ -430,14 +432,14 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
             }}
           >
             <span className="om-menu-label">
-              <RemixIcon name="edit-line" size={15} />
+              <RiEditLine size={15} />
               {t('Rename')}
             </span>
           </MenuItem>
           <MenuSeparator />
           <MenuItem onClick={() => setPendingDeleteTask({ id: item.id, title: item.title })}>
             <span className="om-menu-label om-sa-danger-label">
-              <RemixIcon name="delete-bin-line" size={15} />
+              <RiDeleteBinLine size={15} />
               {t('Delete conversation')}
             </span>
           </MenuItem>
@@ -484,10 +486,10 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
               {t('Delete "{title}"? This cannot be undone.', { title: pendingDeleteTask.title })}
             </p>
             <div className="om-asset-action-dialog-foot">
-              <Button type="button" variant="ghost" disabled={deletingTask} onClick={() => setPendingDeleteTask(null)}>
+              <Button size="sm" type="button" variant="ghost" disabled={deletingTask} onClick={() => setPendingDeleteTask(null)}>
                 {t('Cancel')}
               </Button>
-              <Button
+              <Button size="sm"
                 type="button"
                 variant="danger"
                 loading={deletingTask}
@@ -521,7 +523,9 @@ export type AppNavigationProps = {
   specialty: TechniqueStudio | null;
   motionActive: boolean;
   designActive?: boolean;
+  onOpenShortDrama?: () => void;
   cinemaActive?: boolean;
+  shortDramaActive?: boolean;
   scenarioActive?: ScenarioId | 'hub' | null;
   settings: SettingsSection | null;
   odiActive?: boolean;
@@ -566,7 +570,7 @@ export function DesktopWindowControls({ floating = false }: { floating?: boolean
         className="om-nav-item"
         aria-label={t('Minimize window')}
         onClick={() => void desktopBridge.windowMinimize()}
-        icon={<RemixIcon name="subtract-line" size={14} />}
+        icon={<RiSubtractLine size={14} />}
       />
       <IconButton
         variant="plain"
@@ -574,7 +578,7 @@ export function DesktopWindowControls({ floating = false }: { floating?: boolean
         className="om-nav-item"
         aria-label={t(desktopChrome!.maximized ? 'Restore window' : 'Maximize window')}
         onClick={() => void desktopBridge.windowToggleMaximize()}
-        icon={<RemixIcon name="checkbox-blank-line" size={12} />}
+        icon={<RiCheckboxBlankLine size={12} />}
       />
       <IconButton
         variant="plain"
@@ -582,7 +586,7 @@ export function DesktopWindowControls({ floating = false }: { floating?: boolean
         className="om-nav-item om-desktop-window-close"
         aria-label={t('Close window')}
         onClick={() => void desktopBridge.windowClose()}
-        icon={<RemixIcon name="close-line" size={14} />}
+        icon={<RiCloseLine size={14} />}
       />
     </div>
   ) : null;
@@ -592,123 +596,6 @@ export function DesktopWindowControls({ floating = false }: { floating?: boolean
       {controls}
     </div>
   ) : controls;
-}
-
-export type ActiveStudioContext = 'game' | 'motion' | 'design' | 'tv' | 'ads' | null;
-
-let rememberedStudioContext: ActiveStudioContext = null;
-const studioContextListeners = new Set<() => void>();
-
-function setRememberedStudioContext(next: ActiveStudioContext) {
-  if (rememberedStudioContext === next) return;
-  rememberedStudioContext = next;
-  for (const listener of studioContextListeners) listener();
-}
-
-function subscribeRememberedStudioContext(listener: () => void) {
-  studioContextListeners.add(listener);
-  return () => { studioContextListeners.delete(listener); };
-}
-
-function getRememberedStudioContext() {
-  return rememberedStudioContext;
-}
-
-/**
- * Resolves which primary vertical studio owns the current view or active task,
- * so both the persistent top bar highlight and the left rail's "Create" action
- * stay anchored to the user's current studio context.
- */
-export function resolveActiveStudioContext({
-  specialty,
-  motionActive,
-  designActive,
-  scenarioActive,
-  activeChatIntent,
-}: {
-  specialty?: { id: string } | null;
-  motionActive?: boolean;
-  designActive?: boolean;
-  scenarioActive?: ScenarioId | 'hub' | null;
-  activeChatIntent?: string | null;
-}): ActiveStudioContext {
-  if (specialty?.id === 'game') return 'game';
-  if (specialty?.id === 'tv') return 'tv';
-  if (specialty?.id === 'ads') return 'ads';
-  if (motionActive) return 'motion';
-  if (designActive) return 'design';
-  if (scenarioActive) return 'ads';
-  if (activeChatIntent === 'game') return 'game';
-  if (
-    activeChatIntent === 'design'
-    || activeChatIntent === 'website'
-    || activeChatIntent === 'slides'
-    || activeChatIntent === 'document'
-    || activeChatIntent === 'poster'
-  ) return 'design';
-  if (activeChatIntent === 'video') return 'motion';
-  return null;
-}
-
-/**
- * Keeps the user's active vertical studio context sticky across workspace utility views
- * like Library (`库`) and Settings, and clears it when explicitly navigating to Explore,
- * MCP, media tools, or general Agent.
- */
-export function useEffectiveStudioContext({
-  currentPage,
-  activeChatId,
-  specialty,
-  motionActive,
-  designActive,
-  cinemaActive,
-  scenarioActive,
-  destination,
-  soundTab,
-  activeChatIntent,
-}: {
-  currentPage: 'explore' | 'mcp' | 'plugins' | 'agent' | null;
-  activeChatId?: string | null;
-  specialty?: { id: string } | null;
-  motionActive?: boolean;
-  designActive?: boolean;
-  cinemaActive?: boolean;
-  scenarioActive?: ScenarioId | 'hub' | null;
-  destination?: StudioDestination | null;
-  soundTab?: SoundTabId | null;
-  activeChatIntent?: string | null;
-}): ActiveStudioContext {
-  const remembered = useSyncExternalStore(
-    subscribeRememberedStudioContext,
-    getRememberedStudioContext,
-    () => null,
-  );
-  const direct = resolveActiveStudioContext({
-    specialty,
-    motionActive,
-    designActive,
-    scenarioActive,
-    activeChatIntent,
-  });
-  const onExplicitNonStudio =
-    currentPage === 'explore'
-    || currentPage === 'mcp'
-    || currentPage === 'plugins'
-    || Boolean(cinemaActive)
-    || Boolean(specialty && specialty.id !== 'game' && specialty.id !== 'tv' && specialty.id !== 'ads')
-    || Boolean(soundTab)
-    || Boolean(destination)
-    || (currentPage === 'agent' && !activeChatId && !designActive)
-    || (currentPage === 'agent' && Boolean(activeChatId) && Boolean(activeChatIntent) && !direct);
-
-  useEffect(() => {
-    if (direct) setRememberedStudioContext(direct);
-    else if (onExplicitNonStudio) setRememberedStudioContext(null);
-  }, [direct, onExplicitNonStudio]);
-
-  if (direct) return direct;
-  if (onExplicitNonStudio) return null;
-  return remembered;
 }
 
 function SidebarHoverIcon({ name, filled = false }: { name: string; filled?: boolean }) {
@@ -731,10 +618,12 @@ export function AppSidebar({
   motionActive,
   designActive,
   cinemaActive,
+  shortDramaActive,
   scenarioActive,
   settings,
   odiActive = false,
   trackingPage,
+  onOpenShortDrama,
   onNewTask, loginBonus,
   onOpenOdi,
   onOpenAgentStart,
@@ -924,6 +813,7 @@ export function AppSidebar({
     motionActive,
     designActive,
     cinemaActive,
+    shortDramaActive,
     scenarioActive,
     destination,
     soundTab,
@@ -1014,6 +904,21 @@ export function AppSidebar({
     onAfterNavigate?.();
   };
 
+  const shortDramaEntry = onOpenShortDrama && (
+    <Button
+      variant="plain"
+      type="button"
+      className="om-app-sidebar-item"
+      data-active={shortDramaActive || undefined}
+      aria-current={shortDramaActive ? 'page' : undefined}
+      onPointerEnter={() => scheduleCloseFlyout(70)}
+      onClick={() => navigateAndClose(onOpenShortDrama)}
+    >
+      <SidebarHoverIcon name="drama-slate-line" filled={shortDramaActive} />
+      <span className="om-app-sidebar-item-label">{t('Short Drama Studio')}</span>
+    </Button>
+  );
+
   const mediaStudios = creativeStudios.filter((studio): studio is MediaStudio => studio.surface === 'media');
   const threeDStudio = creativeStudios.find(studio => studio.id === '3d');
   const orderedStudios = SIDEBAR_STUDIO_ORDER
@@ -1053,13 +958,13 @@ export function AppSidebar({
   const isStudioActive = (studio: CreativeStudio) => {
     if (studio.surface === 'editor') return motionActive;
     if (studio.id === 'design' && designActive) return true;
-    if (studio.id === 'cinema' && cinemaActive) return true;
+    if ((studio.id === 'cinema' && cinemaActive) || (studio.id === 'tv' && shortDramaActive)) return true;
     if (studio.id === 'ads' && Boolean(scenarioActive) && !designActive && !motionActive) return true;
     if (studio.id === 'game' && activeExternalMirrorId) return false;
     return (studio.id === destination?.studio.id && !destination?.landing && !destination?.mediaTab) || studio.id === specialty?.id;
   };
 
-  const workspacePrimaryStudios = (['game', 'ads', 'motion', 'design', 'tv'] as const)
+  const workspacePrimaryStudios = (['ads', 'motion', 'design', 'tv', 'game'] as const)
     .filter(id => (gamesEnabled || id !== 'game') && (openAdsEnabled || id !== 'ads') && (designEnabled || id !== 'design'))
     .map(id => creativeStudios.find(studio => studio.id === id))
     .filter((studio): studio is CreativeStudio => Boolean(studio));
@@ -1083,7 +988,7 @@ export function AppSidebar({
     if (isNewTaskActive || activeChatId || assetsOpen || settings || currentPage === 'mcp' || currentPage === 'plugins') return false;
     if (studio.id === 'game') return activeStudioContext === 'game' || Boolean(activeGameId && specialty?.id === 'game');
     if (studio.id === 'ads' || studio.id === 'motion' || studio.id === 'design') return activeStudioContext === studio.id;
-    if (studio.id === 'tv') return activeStudioContext === 'tv' || specialty?.id === 'tv';
+    if (studio.id === 'tv') return activeStudioContext === 'tv' || specialty?.id === 'tv' || Boolean(shortDramaActive);
     return isStudioActive(studio);
   };
 
@@ -1294,7 +1199,7 @@ export function AppSidebar({
         navigateAndClose(() => onOpenPage('mcp'));
       }}
     >
-      <span className="om-app-sidebar-item-icon" aria-hidden="true"><RemixIcon name="plug-line" size={16} /></span>
+      <span className="om-app-sidebar-item-icon" aria-hidden="true"><RiPlugLine size={16} /></span>
       <span className="om-app-sidebar-item-label">MCP</span>
     </Button>
   );
@@ -1356,7 +1261,7 @@ export function AppSidebar({
               {...searchNavigation}
             />
             <Tooltip label={t('Collapse sidebar')} side="bottom">
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 type="button"
                 className="motion-icon-button"
@@ -1375,7 +1280,7 @@ export function AppSidebar({
                   closeFlyoutNow();
                   onCollapse();
                 }}
-                icon={<RemixIcon name="side-bar-line" size={16} />}
+                icon={<RiSideBarLine size={16} />}
               />
             </Tooltip>
           </div>
@@ -1422,7 +1327,7 @@ export function AppSidebar({
               {...searchNavigation}
             />
             <Tooltip label={t('Collapse sidebar')} side="bottom">
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 type="button"
                 className="motion-icon-button"
@@ -1441,7 +1346,7 @@ export function AppSidebar({
                   closeFlyoutNow();
                   onCollapse();
                 }}
-                icon={<RemixIcon name="side-bar-line" size={16} />}
+                icon={<RiSideBarLine size={16} />}
               />
             </Tooltip>
           </div>
@@ -1513,7 +1418,7 @@ export function AppSidebar({
                 aria-controls={openFlyout === 'agent' ? 'om-sidebar-flyout-agent' : undefined}
                 onClick={event => toggleFlyoutClick('agent', event.currentTarget.parentElement, event.currentTarget, event.detail === 0)}
               >
-                <RemixIcon name="arrow-right-s-line" size={14} />
+                <RiArrowRightSLine size={14} />
               </Button>
             )}
           </div>
@@ -1619,6 +1524,7 @@ export function AppSidebar({
                   </Button>
                 );
               })}
+              {!workspacePrimaryStudios.some(studio => studio.id === 'tv') && shortDramaEntry}
             </div>
           )}
 
@@ -1694,7 +1600,7 @@ export function AppSidebar({
                       onFocus={() => preloadSidebarFlyoutMenu(kind)}
                       onClick={event => toggleFlyoutClick(kind, event.currentTarget.parentElement, event.currentTarget, event.detail === 0)}
                     >
-                      <RemixIcon name="arrow-right-s-line" size={14} />
+                      <RiArrowRightSLine size={14} />
                     </Button>
                   )}
                 </div>
@@ -1719,7 +1625,7 @@ export function AppSidebar({
                 }}
               >
                 <span className="om-app-sidebar-item-icon" aria-hidden="true">
-                  <RemixIcon name="box-3-line" size={16} />
+                  <RiBox3Line size={16} />
                 </span>
                 <span className="om-app-sidebar-item-label">3D</span>
               </Button>
@@ -1738,15 +1644,10 @@ export function AppSidebar({
                 onClick={toggleStudios}
               >
                 <span className="om-app-sidebar-item-icon" aria-hidden="true">
-                  <RemixIcon name="stack-line" size={16} />
+                  <RiStackLine size={16} />
                 </span>
                 <span className="om-app-sidebar-item-label">{t('Studios')}</span>
-                <RemixIcon
-                  name="arrow-down-s-line"
-                  size={14}
-                  className="om-app-sidebar-chevron"
-                  data-expanded={studiosExpanded || undefined}
-                />
+                <RiArrowDownSLine size={14} className="om-app-sidebar-chevron" data-expanded={studiosExpanded || undefined} />
               </Button>
             ) : (
               <div
@@ -1762,7 +1663,7 @@ export function AppSidebar({
                   onClick={toggleStudios}
                 >
                   <span className="om-app-sidebar-item-icon" aria-hidden="true">
-                    <RemixIcon name="stack-line" size={16} />
+                    <RiStackLine size={16} />
                   </span>
                   <span className="om-app-sidebar-item-label">{t('Studios')}</span>
                 </Button>
@@ -1775,7 +1676,7 @@ export function AppSidebar({
                   aria-controls={openFlyout === 'studios' ? 'om-sidebar-flyout-studios' : undefined}
                   onClick={event => toggleFlyoutClick('studios', event.currentTarget.parentElement, event.currentTarget, event.detail === 0)}
                 >
-                  <RemixIcon name="arrow-right-s-line" size={14} />
+                  <RiArrowRightSLine size={14} />
                 </Button>
               </div>
             )}
@@ -1820,6 +1721,8 @@ export function AppSidebar({
               </div>
             )}
 
+            {!orderedStudios.some(studio => studio.id === 'tv') && shortDramaEntry}
+
             <div
               className="om-app-sidebar-split"
               data-active={currentPage === 'mcp' || undefined}
@@ -1837,7 +1740,7 @@ export function AppSidebar({
                   aria-controls={openFlyout === 'mcp' ? 'om-sidebar-flyout-mcp' : undefined}
                   onClick={event => toggleFlyoutClick('mcp', event.currentTarget.parentElement, event.currentTarget, event.detail === 0)}
                 >
-                  <RemixIcon name="arrow-right-s-line" size={14} />
+                  <RiArrowRightSLine size={14} />
                 </Button>
               )}
             </div>
@@ -1855,7 +1758,7 @@ export function AppSidebar({
               }}
             >
               <span className="om-app-sidebar-item-icon" aria-hidden="true">
-                <RemixIcon name="puzzle-line" size={16} />
+                <RiPuzzleLine size={16} />
               </span>
               <span className="om-app-sidebar-item-label">{t('Plugins')}</span>
             </Button>
@@ -1906,7 +1809,7 @@ export function AppSidebar({
                   </span>
                   <span className="om-app-sidebar-item-label" lang="en">{link.label}</span>
                   <span className="om-app-sidebar-external-arrow" aria-hidden="true">
-                    <RemixIcon name="arrow-right-up-line" size={12} />
+                    <RiArrowRightUpLine size={12} />
                   </span>
                   <span className="sr-only" id={hintId}>{hint}</span>
                 </a>
@@ -1974,6 +1877,7 @@ export function AppCollapsedTopBar({
   motionActive,
   designActive,
   cinemaActive,
+  shortDramaActive,
   scenarioActive,
   soundTab,
   destination,
@@ -1990,6 +1894,7 @@ export function AppCollapsedTopBar({
   | 'motionActive'
   | 'designActive'
   | 'cinemaActive'
+  | 'shortDramaActive'
   | 'scenarioActive'
   | 'soundTab'
   | 'onOpenPage'
@@ -2038,13 +1943,14 @@ export function AppCollapsedTopBar({
     motionActive,
     designActive,
     cinemaActive,
+    shortDramaActive,
     scenarioActive,
     destination,
     soundTab,
     activeChatIntent,
   });
   const studioTitles: Record<string, string> = {
-    game: 'Game Studio', motion: 'Motion Studio', design: 'Design Studio', tv: 'TV Studio', ads: 'Marketing Studio',
+    game: 'Game Studio', motion: 'Motion Studio', design: 'Design Studio', tv: 'Short Drama Studio', ads: 'Marketing Studio',
   };
   const effectiveTitle = pageTitle ?? (underTopNav
     ? t((activeStudioContext && studioTitles[activeStudioContext]) || 'Workspace')
@@ -2052,7 +1958,7 @@ export function AppCollapsedTopBar({
 
   const expandButton = (
     <Tooltip label={t('Open sidebar')} side="bottom">
-      <IconButton
+      <IconButton size="xs"
         variant="ghost"
         type="button"
         className="motion-icon-button"
@@ -2070,7 +1976,7 @@ export function AppCollapsedTopBar({
           );
           onExpand();
         }}
-        icon={<RemixIcon name="side-bar-line" size={16} />}
+        icon={<RiSideBarLine size={16} />}
       />
     </Tooltip>
   );

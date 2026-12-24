@@ -22,6 +22,7 @@ const VALID_DEFAULT_MODEL_REGEX = /^(?:opendesign:)?[a-zA-Z0-9][a-zA-Z0-9._/-]{0
 export interface MediaJobSubmissionContext {
   readonly entrySurface?: MediaGenerationEntrySurface;
   readonly hostContext?: HostContext;
+  readonly isSynthetic?: boolean;
 }
 
 export interface MediaJobPort {
@@ -178,7 +179,8 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
         const billing = await deps.gateway.getBillingSummary(ctx, { refresh }).catch(() => null);
         const plan = billing?.plan?.trim().toLowerCase();
         const isNonEntitled =
-          billing?.mediaEntitlement === 'not-included' || plan === 'free' || plan === 'go';
+          (billing?.mediaEntitlement === 'not-included' || plan === 'free' || plan === 'go')
+          && !(plan === 'free' && billing?.hasWalletBalance === true);
         if (isNonEntitled) {
           const previewModels = buildOpenDesignPreviewModels();
           if (liveModels.length === 0) {
@@ -232,6 +234,7 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
             plan: billing.plan,
             mediaEntitlement: billing.mediaEntitlement,
             ...(billing.hasBalance !== undefined ? { hasBalance: billing.hasBalance } : {}),
+            ...(billing.hasWalletBalance !== undefined ? { hasWalletBalance: billing.hasWalletBalance } : {}),
             ...(billing.unavailable ? { unavailable: true } : {}),
             ...(billing.signupGrantUsage ? { signupGrantUsage: billing.signupGrantUsage } : {}),
             ...(billing.signupGrant !== undefined ? { signupGrant: billing.signupGrant } : {}),
@@ -336,6 +339,7 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
       const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
       const result = await deps.mediaJobs.submitGeneration(auth, body, {
         entrySurface: auth.entry === 'web' ? 'studio' : 'unknown',
+        ...(c.get('isSynthetic') ? { isSynthetic: true } : {}),
       });
       return c.json(result, 202);
     } catch (error) {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button } from 'open-design-ui-tabs/button';
+import { Button } from 'open-design-ui/button';
 import {
   RiCloseLine,
   RiDeleteBinLine,
@@ -7,7 +7,7 @@ import {
   RiFileCodeLine,
   RiFileTextLine,
   RiImageLine,
-} from 'open-design-ui-tabs/icons';
+} from 'open-design-ui/icons';
 import { wrapMarkdownDocument } from '../../artifacts/markdown';
 import { useI18n } from '../../i18n';
 import type {
@@ -417,8 +417,10 @@ export function CloudDesignFilesView({
                     onChange={() => togglePath(file.path)}
                   />
                 </label>
-                <button
+                <Button
                   type="button"
+                  variant="plain"
+                  data-variant="plain"
                   className={styles.designFileOpen}
                   aria-label={copy.openFile(file.path)}
                   onClick={() => onOpenFile(file.path)}
@@ -452,7 +454,7 @@ export function CloudDesignFilesView({
                       {updatedLabel && <span> · {updatedLabel}</span>}
                     </div>
                   </div>
-                </button>
+                </Button>
               </article>
             );
           })}

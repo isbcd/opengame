@@ -6,12 +6,12 @@ import { resumableJob, type GenerationJob } from '../../../shared/gateway';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { AssetGenerationCard } from './AssetCreationVisuals';
 import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
 import { SettingsDialog } from './settingsPrimitives';
 import type { useAssetBrowser } from './AssetBrowser';
 import type { useAssetsLibraryActions } from './useAssetsLibraryActions';
+import { RiArrowDownSLine, RiArrowGoBackLine, RiArrowLeftLine, RiCheckboxCircleLine, RiCloseLine, RiDeleteBinLine, RiGroupLine, RiLink, RiSearchLine, RiUpload2Line } from 'open-design-ui/icons';
 
 type LibraryActions = ReturnType<typeof useAssetsLibraryActions>;
 
@@ -103,6 +103,7 @@ export function AssetsLibraryHeader({
   designView,
   motionView,
   gamesView,
+  tvView = false,
   browser,
   taskControls,
   onOpenTrash,
@@ -121,6 +122,7 @@ export function AssetsLibraryHeader({
   designView: boolean;
   motionView: boolean;
   gamesView: boolean;
+  tvView?: boolean;
   browser: ReturnType<typeof useAssetBrowser>;
   taskControls?: ReactNode;
   onOpenTrash: () => void;
@@ -128,14 +130,17 @@ export function AssetsLibraryHeader({
   onUploadLocal: () => void;
   onOpenImportUrl: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
   const searchLabel = designView
     ? t('Search design projects')
     : motionView
       ? t('Search Motion projects')
       : gamesView
         ? t('Search games')
-        : t('Search library assets');
+        : tvView
+          ? t('Search Short Drama projects')
+          : t('Search library assets');
 
   return (
     <header className="om-assets-heading">
@@ -144,7 +149,7 @@ export function AssetsLibraryHeader({
           <h1 className="om-title">{t(kind === 'trash' ? 'Trash' : 'Workspace assets')}</h1>
           {isTeamWorkspace && activeWorkspaceName && (
             <span className="om-asset-workspace-pill">
-              <RemixIcon name="group-line" size={13} />
+              <RiGroupLine size={13} />
               {activeWorkspaceName}
             </span>
           )}
@@ -154,7 +159,7 @@ export function AssetsLibraryHeader({
       <div className="om-asset-actions">
         {!signedOutLibrary && !localGuestEntry && (
           <label className="om-field om-asset-search om-asset-header-search">
-            <RemixIcon name="search-line" size={16} />
+            <RiSearchLine size={16} />
             <input
               type="search"
               aria-label={searchLabel}
@@ -164,7 +169,7 @@ export function AssetsLibraryHeader({
               onBlur={event => browser.setQuery(event.currentTarget.value)}
               onKeyDown={event => {
                 if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                  if (designView || motionView || gamesView) browser.setQuery(event.currentTarget.value);
+                  if (designView || motionView || gamesView || tvView) browser.setQuery(event.currentTarget.value);
                   else browser.submitQuery(event.currentTarget.value);
                 }
               }}
@@ -174,18 +179,18 @@ export function AssetsLibraryHeader({
         )}
         {localGuestEntry && (
           <Tooltip label={t('Trash')}>
-            <IconButton
+            <IconButton size="xs"
               variant="ghost"
               aria-label={t('Trash')}
-              icon={<RemixIcon name="delete-bin-line" size={16} />}
+              icon={<RiDeleteBinLine size={16} />}
               onClick={onOpenTrash}
             />
           </Tooltip>
         )}
         {taskControls}
         {!workspaceReadOnly && (hostedGuest ? (
-          <Button variant="ghost" className="om-button h-auto" disabled={uploading} onClick={onGuestUpload}>
-            <RemixIcon name="upload-2-line" size={16} />
+          <Button size="sm" variant="ghost" className="om-button h-auto" disabled={uploading} onClick={onGuestUpload}>
+            <RiUpload2Line size={16} />
             {t(uploading ? 'Uploading…' : 'Upload')}
           </Button>
         ) : (
@@ -193,22 +198,22 @@ export function AssetsLibraryHeader({
             align="end"
             aria-label={t('Upload')}
             trigger={
-              <Button variant="ghost" className="om-button h-auto" disabled={uploading}>
-                <RemixIcon name="upload-2-line" size={16} />
+              <Button size="sm" variant="ghost" className="om-button h-auto" disabled={uploading}>
+                <RiUpload2Line size={16} />
                 {t(uploading ? 'Uploading…' : 'Upload')}
-                <RemixIcon name="arrow-down-s-line" size={14} />
+                <RiArrowDownSLine size={14} />
               </Button>
             }
           >
             <MenuItem onClick={onUploadLocal}>
               <span className="om-menu-label">
-                <RemixIcon name="upload-2-line" size={14} />
+                <RiUpload2Line size={14} />
                 {t('Upload local files')}
               </span>
             </MenuItem>
             <MenuItem onClick={onOpenImportUrl}>
               <span className="om-menu-label">
-                <RemixIcon name="link" size={14} />
+                <RiLink size={14} />
                 {t('Import from URL')}
               </span>
             </MenuItem>
@@ -230,7 +235,7 @@ export function AssetsInviteBanner({
   return (
     <div className="om-asset-invite-pill" role="region" aria-label={t('Invite teammates')}>
       <span className="om-asset-invite-pill-copy">
-        <RemixIcon name="group-line" size={14} />
+        <RiGroupLine size={14} />
         {t('Invite teammates for free to review designs & brainstorm')}
       </span>
       <Button variant="plain" className="om-asset-invite-pill-action" onClick={onInvite}>
@@ -241,7 +246,7 @@ export function AssetsInviteBanner({
         variant="plain"
         className="om-asset-invite-pill-close"
         aria-label={t('Close')}
-        icon={<RemixIcon name="close-line" size={14} />}
+        icon={<RiCloseLine size={14} />}
         onClick={onDismiss}
       />
     </div>
@@ -274,22 +279,22 @@ export function AssetsBulkActionBar({
     >
       <div className="om-asset-trash-bulkbar-group">
         {kind === 'trash' && (
-          <Button variant="ghost" className="om-button h-auto" onClick={onExitTrash}>
-            <RemixIcon name="arrow-left-line" size={15} />
+          <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onExitTrash}>
+            <RiArrowLeftLine size={15} />
             {t('Back to assets')}
           </Button>
         )}
         {!workspaceReadOnly && visibleAssets.length > 0 && (!bulkSelecting ? (
-          <Button variant="ghost" className="om-button h-auto" onClick={() => actions.setBulkSelecting(true)}>
-            <RemixIcon name="checkbox-circle-line" size={15} />
+          <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => actions.setBulkSelecting(true)}>
+            <RiCheckboxCircleLine size={15} />
             {t('Select')}
           </Button>
         ) : (
           <>
-            <Button variant="ghost" className="om-button h-auto" onClick={() => { actions.setBulkSelecting(false); actions.setBulkSelectedIds([]); }}>
+            <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => { actions.setBulkSelecting(false); actions.setBulkSelectedIds([]); }}>
               {t('Cancel')}
             </Button>
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button h-auto"
               onClick={() => actions.setBulkSelectedIds(bulkSelectedIds.length === visibleAssets.length ? [] : visibleAssets.map(item => item.id))}
@@ -303,43 +308,43 @@ export function AssetsBulkActionBar({
       {!workspaceReadOnly && (
         <div className="om-asset-trash-bulkbar-group">
           {kind !== 'trash' && bulkSelecting && (
-            <Button
+            <Button size="sm"
               variant="danger"
               className="om-button h-auto"
               loading={bulkActionBusy}
               disabled={bulkSelectedIds.length === 0}
               onClick={() => actions.setTrashingBulk(true)}
             >
-              <RemixIcon name="delete-bin-line" size={15} />
+              <RiDeleteBinLine size={15} />
               {t('Move to trash ({count})', { count: bulkSelectedIds.length })}
             </Button>
           )}
           {kind === 'trash' && bulkSelecting && visibleAssets.length > 0 && (
             <>
-              <Button
+              <Button size="sm"
                 variant="secondary"
                 className="om-button h-auto"
                 loading={bulkActionBusy}
                 disabled={bulkSelectedIds.length === 0}
                 onClick={() => void actions.runBulkTrashOrRestore(false)}
               >
-                <RemixIcon name="arrow-go-back-line" size={15} />
+                <RiArrowGoBackLine size={15} />
                 {t('Restore ({count})', { count: bulkSelectedIds.length })}
               </Button>
-              <Button
+              <Button size="sm"
                 variant="danger"
                 className="om-button h-auto"
                 disabled={bulkSelectedIds.length === 0}
                 onClick={() => actions.setBulkDeleteMode('selected')}
               >
-                <RemixIcon name="delete-bin-line" size={15} />
+                <RiDeleteBinLine size={15} />
                 {t('Delete selected ({count})', { count: bulkSelectedIds.length })}
               </Button>
             </>
           )}
           {kind === 'trash' && visibleAssets.length > 0 && (
-            <Button variant="danger" className="om-button h-auto" onClick={() => actions.setBulkDeleteMode('all')}>
-              <RemixIcon name="delete-bin-line" size={15} />
+            <Button size="sm" variant="danger" className="om-button h-auto" onClick={() => actions.setBulkDeleteMode('all')}>
+              <RiDeleteBinLine size={15} />
               {t('Empty trash')}
             </Button>
           )}
@@ -386,8 +391,8 @@ export function AssetsLibraryDialogs({
               />
             </label>
             <div className="om-asset-action-dialog-foot">
-              <Button type="button" variant="ghost" onClick={() => actions.setRenamingAsset(null)}>{t('Cancel')}</Button>
-              <Button type="submit" variant="primary" disabled={!renameDraft.trim()}>{t('Save')}</Button>
+              <Button size="sm" type="button" variant="ghost" onClick={() => actions.setRenamingAsset(null)}>{t('Cancel')}</Button>
+              <Button size="sm" type="submit" variant="primary" disabled={!renameDraft.trim()}>{t('Save')}</Button>
             </div>
           </form>
         </SettingsDialog>
@@ -397,8 +402,8 @@ export function AssetsLibraryDialogs({
           <div className="om-asset-action-dialog">
             <p className="om-muted">{t('Move "{name}" to trash? You can restore it later from Trash.', { name: trashingAsset.name })}</p>
             <div className="om-asset-action-dialog-foot">
-              <Button type="button" variant="ghost" disabled={trashingBusy} onClick={() => actions.setTrashingAsset(null)}>{t('Cancel')}</Button>
-              <Button type="button" variant="danger" loading={trashingBusy} onClick={() => void actions.confirmMoveSingleToTrash()}>
+              <Button size="sm" type="button" variant="ghost" disabled={trashingBusy} onClick={() => actions.setTrashingAsset(null)}>{t('Cancel')}</Button>
+              <Button size="sm" type="button" variant="danger" loading={trashingBusy} onClick={() => void actions.confirmMoveSingleToTrash()}>
                 {t('Move to trash')}
               </Button>
             </div>
@@ -410,8 +415,8 @@ export function AssetsLibraryDialogs({
           <div className="om-asset-action-dialog">
             <p className="om-muted">{t('Move {count} selected assets to trash? You can restore them later from Trash.', { count: bulkSelectedIds.length })}</p>
             <div className="om-asset-action-dialog-foot">
-              <Button type="button" variant="ghost" disabled={bulkActionBusy} onClick={() => actions.setTrashingBulk(false)}>{t('Cancel')}</Button>
-              <Button
+              <Button size="sm" type="button" variant="ghost" disabled={bulkActionBusy} onClick={() => actions.setTrashingBulk(false)}>{t('Cancel')}</Button>
+              <Button size="sm"
                 type="button"
                 variant="danger"
                 loading={bulkActionBusy}
@@ -428,8 +433,8 @@ export function AssetsLibraryDialogs({
           <div className="om-asset-action-dialog">
             <p className="om-muted">{t('Permanently delete "{name}"? This action cannot be undone.', { name: deletingAsset.name })}</p>
             <div className="om-asset-action-dialog-foot">
-              <Button type="button" variant="ghost" disabled={deletingBusy} onClick={() => actions.setDeletingAsset(null)}>{t('Cancel')}</Button>
-              <Button type="button" variant="danger" loading={deletingBusy} onClick={() => void actions.confirmPermanentDelete()}>
+              <Button size="sm" type="button" variant="ghost" disabled={deletingBusy} onClick={() => actions.setDeletingAsset(null)}>{t('Cancel')}</Button>
+              <Button size="sm" type="button" variant="danger" loading={deletingBusy} onClick={() => void actions.confirmPermanentDelete()}>
                 {t('Delete permanently')}
               </Button>
             </div>
@@ -472,8 +477,8 @@ export function AssetsLibraryDialogs({
             </label>
             {importUrlError && <p className="om-asset-action-dialog-error" role="alert">{importUrlError}</p>}
             <div className="om-asset-action-dialog-foot">
-              <Button type="button" variant="ghost" disabled={importUrlBusy} onClick={() => { actions.setImportUrlOpen(false); actions.setImportUrlError(null); }}>{t('Cancel')}</Button>
-              <Button type="submit" variant="primary" loading={importUrlBusy} disabled={!importUrlValue.trim()}>
+              <Button size="sm" type="button" variant="ghost" disabled={importUrlBusy} onClick={() => { actions.setImportUrlOpen(false); actions.setImportUrlError(null); }}>{t('Cancel')}</Button>
+              <Button size="sm" type="submit" variant="primary" loading={importUrlBusy} disabled={!importUrlValue.trim()}>
                 {t('Import')}
               </Button>
             </div>
@@ -492,8 +497,8 @@ export function AssetsLibraryDialogs({
                 : t('Permanently delete {count} selected assets? This action cannot be undone.', { count: bulkSelectedIds.length })}
             </p>
             <div className="om-asset-action-dialog-foot">
-              <Button type="button" variant="ghost" disabled={bulkDeleting} onClick={() => actions.setBulkDeleteMode(null)}>{t('Cancel')}</Button>
-              <Button type="button" variant="danger" loading={bulkDeleting} onClick={() => void actions.confirmBulkPermanentDelete()}>
+              <Button size="sm" type="button" variant="ghost" disabled={bulkDeleting} onClick={() => actions.setBulkDeleteMode(null)}>{t('Cancel')}</Button>
+              <Button size="sm" type="button" variant="danger" loading={bulkDeleting} onClick={() => void actions.confirmBulkPermanentDelete()}>
                 {bulkDeleteMode === 'all' ? t('Empty trash') : t('Delete permanently')}
               </Button>
             </div>

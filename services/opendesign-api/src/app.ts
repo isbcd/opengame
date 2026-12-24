@@ -25,6 +25,7 @@ import { handleProjectExport } from './export/http.js';
 import { AuthError } from './auth/common.js';
 import type { IdentityResolver } from './auth/identity-resolver.js';
 import type { platformBoundary, RequestAuth } from './auth/platform.js';
+import { postgresSessions } from './auth/session.js';
 import { authRoutes, type BrowserWorkspaceLookup } from './auth/routes.js';
 import { createSuperAgentInternalHandler } from './internal/superagent-http.js';
 import { readiness, version, type Probes } from './health.js';
@@ -38,6 +39,7 @@ import {
 } from './observability/lens.js';
 
 export interface DesignRuntime extends CatalogDeps {
+  sessionDb?: TransactionalDb;
   db: TransactionalDb;
   presence?: PresenceStore | undefined;
   devBootstrap?: boolean;
@@ -55,6 +57,7 @@ export interface DesignRuntime extends CatalogDeps {
   archiveStorage?: ArchiveDependencies['storage'];
   archiveQuotas?: Partial<ArchiveQuotas>;
   appPublicOrigin?: string;
+  mergedOrigins?: readonly string[];
   sharePublicOrigin?: string;
   shareAuth?: ShareAuthService;
   shareWebDistDir?: string;
@@ -338,7 +341,7 @@ export function createApp(
   const standalone = mounted || design?.identityResolver ? undefined : authArg !== undefined
     ? authArg
     : process.env.AUTH_MODE === 'oidc'
-      ? authRoutes(process.env, undefined, {
+      ? authRoutes(process.env, postgresSessions(process.env, design?.sessionDb), {
         ...(design?.integration),
         ...(design && { pilotEnabled: !!design.pilotRuns }),
         fetcher: obs.createFetch({ spanNamePrefix: 'amr', ...(amrOrigin && { targets: [`${amrOrigin}/`] }) }),
@@ -346,7 +349,13 @@ export function createApp(
       : undefined;
   const superAgentToken = appOptions?.superAgentServiceToken ?? design?.superAgentServiceToken;
   const handleSuperAgentInternal = !mounted && design && superAgentToken
-    ? createSuperAgentInternalHandler({ db: design.db, shelf: design.shelf, serviceToken: superAgentToken })
+    ? createSuperAgentInternalHandler({
+        db: design.db,
+        shelf: design.shelf,
+        serviceToken: superAgentToken,
+        ...(design.presence && { presence: design.presence }),
+        metrics: obs.metrics,
+      })
     : undefined;
   const mcpPath = design?.identityResolver ? '/api/design/mcp' : '/mcp';
   const mcp = design?.mcp && createMcpHttp(design.mcp, design.appPublicOrigin, mcpPath);
@@ -396,7 +405,8 @@ export function createApp(
           res.once('close', () => { if (!res.writableFinished) controller.abort(); });
           try {
             const asset = await design.integration.preview.verify(path.slice('/private/'.length));
-            await serveSnapshotFile(req, res, design.shelf, asset, new URL(design.appPublicOrigin).origin, controller.signal);
+            await serveSnapshotFile(req, res, design.shelf, asset,
+              [new URL(design.appPublicOrigin).origin, ...(design.mergedOrigins ?? [])].join(' '), controller.signal);
           } catch (error) {
             if (controller.signal.aborted) return;
             if (res.headersSent) {
@@ -416,6 +426,7 @@ export function createApp(
             previewPublicOrigin: origin,
             sharePublicOrigin: shareShellOrigin ?? undefined,
             appPublicOrigin: design.appPublicOrigin,
+            metrics: obs.metrics,
           });
           return;
         }
@@ -434,6 +445,7 @@ export function createApp(
           shareShellOrigin,
           previewPublicOrigin: previewOrigin,
           ...(design.shareWebDistDir && { distDir: design.shareWebDistDir }),
+          metrics: obs.metrics,
         });
         return;
       }
@@ -593,6 +605,7 @@ export function createApp(
               await dispatchMcpManagement(req, url, { design, auth: resolver ?? auth, readJsonBody, send })) return;
           const run = await dispatchPilot(req, url, {
             auth, service: design.pilotRuns, appPublicOrigin: mounted?.origin ?? design.appPublicOrigin, readJsonBody,
+            ...(!mounted && design.mergedOrigins && { mergedOrigins: design.mergedOrigins }),
           });
           if (run) return send(200, run);
           const issuePreview = /^\/api\/design\/projects\/([^/]+)\/preview-token$/.exec(path);
@@ -659,7 +672,7 @@ export function createApp(
           if (/^\/api\/design\/projects\/[^/]+\/export$/.test(path) && get) {
             const workspaceId = resolveWorkspaceId(url, req);
             if (await handleProjectExport(req, res, {
-              workspaceId, authorizeDesign: authorize, db: design.db, shelf: design.shelf,
+              workspaceId, authorizeDesign: authorize, db: design.db, shelf: design.shelf, metrics: obs.metrics,
             })) return;
           }
 
@@ -690,6 +703,20 @@ export function createApp(
                 total += chunk.length;
                 if (total > 16 * 1024 * 1024) {
                   req.resume();
+                  const op = path.endsWith('/snapshot')
+                    ? 'snapshot'
+                    : path.endsWith('/agent-changes')
+                      ? 'agent_change'
+                      : path.endsWith('/restore')
+                        ? 'restore'
+                        : null;
+                  if (op) {
+                    obs.metrics.recordProjectSave({
+                      operation: op,
+                      outcome: 'client_error',
+                      failureCode: 'payload_too_large',
+                    });
+                  }
                   throw new CloudError('PAYLOAD_TOO_LARGE', 'Snapshot request too large');
                 }
                 chunks.push(chunk);
@@ -702,7 +729,10 @@ export function createApp(
               ),
               ...(chunks.length > 0 && { body: Buffer.concat(chunks) }),
             });
-            const webRes = await handleWriteRequest({ db: design.db, authorize, shelf: design.shelf, presence: design.presence }, webReq);
+            const webRes = await handleWriteRequest(
+              { db: design.db, authorize, shelf: design.shelf, presence: design.presence, metrics: obs.metrics },
+              webReq,
+            );
             await sendWebResponse(res, webRes);
             return;
           }

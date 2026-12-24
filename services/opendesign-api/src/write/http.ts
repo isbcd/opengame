@@ -1,5 +1,6 @@
 import { ExternalMcpError } from '../contracts/external-mcp.js';
 import { CloudError } from '../contracts/errors.js';
+import { classifyProjectSaveError, type ProjectSaveOperation } from '../observability/metrics.js';
 import { getProjectPollingState, recordAgentChange, restoreVersion, saveSnapshot, type WriteDeps } from './index.js';
 
 function invalid(): never {
@@ -93,12 +94,40 @@ async function dispatch(deps: WriteDeps, request: Request) {
   });
 }
 
+function resolveSaveOperation(request: Request): ProjectSaveOperation | null {
+  try {
+    const url = new URL(request.url);
+    const match = /^\/api\/design\/projects\/[^/]+\/(snapshot|versions\/[^/]+\/restore|agent-changes)$/.exec(url.pathname);
+    if (!match || request.method !== 'POST') return null;
+    if (match[1] === 'snapshot') return 'snapshot';
+    if (match[1] === 'agent-changes') return 'agent_change';
+    return 'restore';
+  } catch {
+    return null;
+  }
+}
+
 // Mount after preview isolation and session resolution, with request-scoped authorization.
 export async function handleWriteRequest(deps: WriteDeps, request: Request): Promise<Response> {
   const headers = { 'Cache-Control': 'no-store' };
+  const operation = resolveSaveOperation(request);
   try {
-    return Response.json(await dispatch(deps, request), { headers });
+    const data = await dispatch(deps, request);
+    if (operation) {
+      deps.metrics?.recordProjectSave({ operation, outcome: 'success', failureCode: 'none' });
+    }
+    return Response.json(data, { headers });
   } catch (error) {
+    if (operation) {
+      const classified = classifyProjectSaveError(error);
+      if (classified) {
+        deps.metrics?.recordProjectSave({
+          operation,
+          outcome: classified.outcome,
+          failureCode: classified.failureCode,
+        });
+      }
+    }
     if (error instanceof ExternalMcpError) {
       const { code, message, retryable, retryAfterMs } = error.failure.error;
       if (code === 'PROJECT_BUSY' || code === 'REQUEST_CONFLICT' || code === 'RECONCILIATION_REQUIRED') {

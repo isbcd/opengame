@@ -1,3 +1,4 @@
+import { isCloud } from '@/api/cloud';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import RiArrowLeftSLine from 'open-design-ui/icons/arrow-left-s-line';
@@ -21,7 +22,9 @@ export function RecentProjects({ projects }: { projects: ProjectMetadata[] }) {
       name: project.name,
       updatedAt: project.updatedAt,
       sources: covers.get(project.id)!,
-      to: buildWorkspacePath(project.id, 'canvas', project.activeCanvasId ?? project.canvases?.[0]?.id),
+      to: isCloud()
+        ? buildWorkspacePath(project.id, 'canvas')
+        : buildWorkspacePath(project.id, 'canvas', project.activeCanvasId ?? project.canvases?.[0]?.id),
     }))} />
   );
 }
@@ -31,12 +34,17 @@ type RecentItem = {
   name: string;
   updatedAt: string;
   sources: string[];
+  actions?: React.ReactNode;
 } & (
   | { to: string }
   | { onOpen: () => void; details: string; disabled: boolean; loading: boolean; testId: string }
 );
 
-export function RecentProjectTrack({ items }: { items: RecentItem[] }) {
+export function RecentProjectTrack({ items, expanded, label }: {
+  items: RecentItem[];
+  expanded?: boolean;
+  label?: string;
+}) {
   const t = useI18n();
   const locale = useAppStore((s) => s.locale);
   const date = useMemo(() => new Intl.DateTimeFormat(locale, {
@@ -47,6 +55,7 @@ export function RecentProjectTrack({ items }: { items: RecentItem[] }) {
 
   useEffect(() => {
     const el = track.current!;
+    if (expanded) return;
     const update = () => {
       const left = el.scrollLeft > 1;
       const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
@@ -61,7 +70,7 @@ export function RecentProjectTrack({ items }: { items: RecentItem[] }) {
       observer?.disconnect();
       el.removeEventListener('scroll', update);
     };
-  }, [items.length]);
+  }, [items.length, expanded]);
 
   function scroll(direction: number) {
     const el = track.current!;
@@ -74,8 +83,8 @@ export function RecentProjectTrack({ items }: { items: RecentItem[] }) {
   }
 
   return (
-    <div className="otv-recent-projects" role="group" aria-label={t.home.recentProjects}>
-      <div className="otv-recent-track" ref={track} data-fade-right={edges.right || undefined}>
+    <div className="otv-recent-projects" role="group" aria-label={label ?? t.home.recentProjects} data-expanded={expanded || undefined}>
+      <div className="otv-recent-track" ref={track} data-fade-right={!expanded && edges.right || undefined}>
         {items.map(item => {
           const updated = Date.parse(item.updatedAt);
           const timestamp = Number.isFinite(updated) ? date.format(updated) : '';
@@ -89,7 +98,7 @@ export function RecentProjectTrack({ items }: { items: RecentItem[] }) {
               </span>
             </>
           );
-          return 'to' in item ? (
+          const card = 'to' in item ? (
             <Link key={item.id} className="otv-recent-project" to={item.to} title={item.name} aria-label={label}>
               {content}
             </Link>
@@ -109,13 +118,19 @@ export function RecentProjectTrack({ items }: { items: RecentItem[] }) {
               {content}
             </Button>
           );
+          return item.actions ? (
+            <div key={item.id} className="otv-recent-with-actions">
+              {card}
+              {item.actions}
+            </div>
+          ) : card;
         })}
       </div>
-      {edges.left && (
+      {!expanded && edges.left && (
         <IconButton type="button" variant="plain" className="otv-recent-arrow is-left"
           aria-label={t.home.scrollLeft} icon={<RiArrowLeftSLine size={16} />} onClick={() => scroll(-1)} />
       )}
-      {edges.right && (
+      {!expanded && edges.right && (
         <IconButton type="button" variant="plain" className="otv-recent-arrow is-right"
           aria-label={t.home.scrollRight} icon={<RiArrowRightSLine size={16} />} onClick={() => scroll(1)} />
       )}

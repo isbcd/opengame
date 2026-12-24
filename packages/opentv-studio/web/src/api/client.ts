@@ -1,3 +1,4 @@
+import { apiPath } from '../../../../../shared/public-base.ts';
 import type { CreateSessionInput, UpdateAgentSessionPatch } from '@shared/agent-session-utils';
 import type { Locale } from '../i18n/locale';
 import type { McpConfigResponse, McpCheckResponse, McpSetupResponse, McpUninstallResponse, McpSyncResponse } from './mcpTypes';
@@ -5,11 +6,11 @@ export type * from './mcpTypes';
 import type { StitchOptions } from './stitch-options';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
 import type { RunConfirmation, RunReview } from '@shared/run-review';
-import { quoteBatch, workflowJob, type JobRow } from './cloudJobs';
+import { normalizeCloudStitchJob, pollCloudStitch, quoteBatch, workflowJob, type JobRow } from './cloudJobs';
 import { cloudEnabled, cloudSignal, isCloud } from './cloud';
 import { canvasBase } from '../store/canvasBase';
 import { canvasDocument, createdProject, projectDocument, writeCloudCanvas, type CanvasRow } from './cloudCanvas';
-import { assetItem, cloudAssetId, signAssets, signedUrl, signCanvases, upload, type AssetRow } from './cloudAssets';
+import { assetItem, cloudAssetId, seedSignedAssetUrls, signAssets, signedUrl, signCanvases, upload, type AssetRow } from './cloudAssets';
 import {
   exportTvAssetToWorkspaceLibrary,
   importWorkspaceAssetToProject,
@@ -309,6 +310,38 @@ export const api = {
     return unwrap<ProjectMetadata>(data, 'project');
   },
 
+  async updateProjectVisibility(
+    projectId: string,
+    visibility: 'private' | 'team',
+  ): Promise<ProjectMetadata> {
+    const data = await request<{ project?: ProjectMetadata }>(
+      `/projects/${encodeURIComponent(projectId)}/visibility`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ visibility }),
+      },
+    );
+    const project = data?.project;
+    return project ? projectDocument(project) : ({ id: projectId, visibility } as ProjectMetadata);
+  },
+
+  async heartbeatProjectPresence(
+    projectId: string,
+  ): Promise<{
+    selfUserId?: string;
+    viewers: Array<{
+      userId: string;
+      displayName: string;
+      avatarUrl?: string | null;
+      role?: 'owner' | 'admin' | 'editor' | 'member' | 'viewer';
+    }>;
+  }> {
+    return request(`/projects/${encodeURIComponent(projectId)}/presence`, {
+      method: 'POST',
+      body: '{}',
+    });
+  },
+
   async deleteProject(projectId: string): Promise<void> {
     await request(`/projects/${encodeURIComponent(projectId)}`, { method: 'DELETE' });
   },
@@ -498,13 +531,16 @@ export const api = {
     if (isCloud()) {
       const rows = unwrap<AssetRow[]>(data, 'assets');
       const signal = cloudSignal();
-      const groups = new Map<string, string[]>();
-      for (const row of rows) {
-        const ids = groups.get(row.projectId) ?? [];
-        ids.push(row.assetId);
-        groups.set(row.projectId, ids);
+      const unsigned = seedSignedAssetUrls(rows);
+      if (unsigned.length > 0) {
+        const groups = new Map<string, string[]>();
+        for (const row of unsigned) {
+          const ids = groups.get(row.projectId) ?? [];
+          ids.push(row.assetId);
+          groups.set(row.projectId, ids);
+        }
+        await Promise.allSettled([...groups].map(([project, ids]) => signAssets(request, project, ids)));
       }
-      await Promise.allSettled([...groups].map(([project, ids]) => signAssets(request, project, ids)));
       signal?.throwIfAborted();
       const items = rows.map(row => assetItem(row));
       return kind ? items.filter(item => item.kind === kind) : items;
@@ -592,10 +628,20 @@ export const api = {
     );
   },
 
+  async readComposerAsset(asset: AssetItem, signal: AbortSignal): Promise<File> {
+    const { url } = await api.resolveAssetDownloadUrl(asset.projectId, asset, asset.name);
+    if (!url) throw new Error('Missing asset URL');
+    // Signed storage URLs must not receive workspace authentication headers.
+    const response = await fetch(url, { signal, credentials: 'same-origin' });
+    if (!response.ok) throw new Error('Asset download failed');
+    const blob = await response.blob();
+    return new File([blob], asset.name, { type: blob.type, lastModified: 0 });
+  },
+
   getAssetFileUrl(projectId: string | null | undefined, asset: Parameters<typeof buildAssetUrl>[1]) {
     if (typeof asset === 'object' && asset && 'crossStudio' in asset && isCrossStudioAsset(asset as AssetItem)) {
       const origin = (asset as AssetItem).crossStudio!;
-      return origin.thumbnailUrl || origin.fileUrl;
+      return apiPath(origin.thumbnailUrl || origin.fileUrl);
     }
     if (isCloud()) {
       const ref = typeof asset === 'string' ? { relativePath: asset } : asset;
@@ -710,52 +756,35 @@ export const api = {
     const headers = locale ? { 'Accept-Language': locale } : undefined;
     if (isCloud()) {
       const scope = cloudSignal();
-      const submitted = await request<{ jobId: string; status: string; nodeId?: string }>(
+      const submitted = await request<{ jobId: string; status: string; nodeId?: string; startedAt?: string }>(
         `/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/stitch`,
         { method: 'POST', headers, body: JSON.stringify(opts ?? {}) },
       );
-      const makeJob = (status: WorkflowJob['status'], progress: number, error?: string): WorkflowJob => ({
+      const startedAt = typeof submitted.startedAt === 'string' && submitted.startedAt.trim()
+        ? submitted.startedAt
+        : new Date().toISOString();
+      const nodeId = submitted.nodeId ?? opts?.nodeId;
+      const initialJob = normalizeCloudStitchJob({
         id: submitted.jobId,
         projectId,
         canvasId,
-        nodeId: submitted.nodeId ?? opts?.nodeId,
+        nodeId,
         kind: 'stitch',
-        status,
-        progress,
-        error,
-        startedAt: new Date().toISOString(),
-      });
-      const initialJob = makeJob('queued', 10);
+        status: 'queued',
+        progress: 10,
+      }, { startedAt, nodeId }, startedAt);
       onSubmitted?.(initialJob);
       reportJob?.(initialJob);
 
       const statusPath = `/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/stitch/${encodeURIComponent(submitted.jobId)}`;
-      const deadline = Date.now() + 10 * 60_000;
-      while (Date.now() < deadline) {
-        scope?.throwIfAborted();
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(resolve, 1200);
-          scope?.addEventListener('abort', () => {
-            clearTimeout(timer);
-            reject(scope.reason);
-          }, { once: true });
-        });
-        const snap = await request<{ job: WorkflowJob; asset?: AssetItem }>(statusPath, { cache: 'no-store' });
-        reportJob?.(snap.job);
-        if (snap.job.status === 'completed') {
-          if (snap.asset) {
-            await signAssets(request, projectId, [snap.asset.id], true).catch(() => {});
-          }
-          return { job: snap.job, asset: snap.asset };
-        }
-        if (snap.job.status === 'error') {
-          throw new ApiError(snap.job.error || 'Cloud stitch job failed', 500, snap);
-        }
-        if (snap.job.status === 'cancelled') {
-          throw new JobCancelledError(snap.job.error || 'Export cancelled');
-        }
+      const finished = await pollCloudStitch(request, statusPath, initialJob, {
+        signal: scope,
+        reportJob,
+      });
+      if (finished.asset) {
+        await signAssets(request, projectId, [finished.asset.id], true).catch(() => {});
       }
-      throw new ApiError('Cloud stitch timed out', 504);
+      return finished;
     }
     return requestJob(`/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/stitch`, {
       method: 'POST',
@@ -1712,7 +1741,7 @@ export const api = {
   },
 };
 
-export type ProductionModel = { model: string; label: string; resolution: string; durations: number[]; ratios: string[] };
+export type ProductionModel = { castReferenceLimit?: number; model: string; label: string; resolution: string; durations: number[]; ratios: string[] };
 export type ProductionSnapshot = {
   projectId: string; videoModel?: string; busy: boolean; film?: { asset?: string; status: string };
   reviewEnabled?: boolean; review?: FilmReview; previousFilm?: string;
@@ -1720,10 +1749,11 @@ export type ProductionSnapshot = {
 };
 type StoredReview = NonNullable<CanvasNodeData['adaptFilmReview']>;
 export type FilmReview = Pick<StoredReview, 'status'> & {
+  reason?: import('@shared/remake-types').FilmReviewFailure;
   issues: Array<StoredReview['issues'][number] & { shotNumber: number }>;
 };
-export type FilmBatch = { model: string; batchId: string; preview: boolean; retake?: { nodeId: string; asset: string } };
-export type FilmQuote = FilmBatch & { expiresAt: number; quoteId: string; credits: string; count: number; estimated: boolean };
+export type FilmBatch = { useCastReferences?: boolean; model: string; batchId: string; preview: boolean; retake?: { nodeId: string; asset: string } };
+export type FilmQuote = FilmBatch & { referencedShots?: number; referenceImages?: number; expiresAt: number; quoteId: string; credits: string; count: number; estimated: boolean };
 export function cloudProduction(source: string, run: string) {
   const base = '/remake/adapt/' + encodeURIComponent(source) + '/' + encodeURIComponent(run) + '/production';
   const post = (body: unknown) => ({ method: 'POST', body: JSON.stringify(body) });
@@ -1731,10 +1761,10 @@ export function cloudProduction(source: string, run: string) {
     read: () => request<ProductionSnapshot>(base, { cache: 'no-store' }),
     models: () => request<{ models: ProductionModel[] }>(base + '/models'),
     quote: async (batch: FilmBatch): Promise<FilmQuote> => ({
-      ...batch, ...await request<Pick<FilmQuote, 'credits'|'count'|'estimated'|'quoteId'|'expiresAt'>>(base + '/quote', post(batch)),
+      ...batch, ...await request<Pick<FilmQuote, 'credits'|'count'|'estimated'|'quoteId'|'expiresAt'|'referencedShots'|'referenceImages'>>(base + '/quote', post(batch)),
     }),
-    confirm: ({ model, batchId, preview, retake, quoteId, expiresAt, estimated }: FilmQuote) =>
-      request(base + '/quote', post({ model, batchId, preview, retake, quoteId, expiresAt, acceptEstimate: estimated })),
+    confirm: ({ model, batchId, preview, retake, quoteId, expiresAt, estimated, useCastReferences }: FilmQuote) =>
+      request(base + '/quote', post({ model, batchId, preview, retake, quoteId, expiresAt, acceptEstimate: estimated, useCastReferences })),
     stitch: () => request(base + '/stitch', post({})),
     review: (asset: string) => request<FilmReview>(base + '/review', post({ asset })),
     signVideos: (project: string, ids: string[]) => signAssets(request, project, ids),

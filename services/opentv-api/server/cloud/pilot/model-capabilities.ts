@@ -393,8 +393,7 @@ export function parseAmrUnsupportedProfileError(errorMessage: string): CloudImag
  * Returns `null` if the error is not a profile error or no better published profile exists.
  */
 export function adaptImageBodyFromAmrProfileError(bodyStr: string, errorMessage: string): string | null {
-  const supported = parseAmrUnsupportedProfileError(errorMessage);
-  if (!supported.length) return null;
+  if (!errorMessage.trim()) return null;
   let parsed: Record<string, unknown>;
   try {
     const raw = JSON.parse(bodyStr);
@@ -403,22 +402,47 @@ export function adaptImageBodyFromAmrProfileError(bodyStr: string, errorMessage:
   } catch {
     return null;
   }
-  const currentOutput = isRecord(parsed.output) ? parsed.output : {};
-  const reqRatio = typeof currentOutput.aspect_ratio === 'string' && currentOutput.aspect_ratio.trim()
-    ? currentOutput.aspect_ratio.trim()
-    : '9:16';
-  const reqRes = typeof currentOutput.resolution === 'string' && currentOutput.resolution.trim()
-    ? currentOutput.resolution.trim()
-    : undefined;
-  const picked = pickBestImageOutputProfile(reqRatio, reqRes, supported);
-  if (!picked) return null;
-  if (picked.aspect_ratio === currentOutput.aspect_ratio && picked.resolution === currentOutput.resolution) {
-    return null;
+
+  const supported = parseAmrUnsupportedProfileError(errorMessage);
+  if (supported.length > 0) {
+    const currentOutput = isRecord(parsed.output) ? parsed.output : {};
+    const reqRatio = typeof currentOutput.aspect_ratio === 'string' && currentOutput.aspect_ratio.trim()
+      ? currentOutput.aspect_ratio.trim()
+      : '9:16';
+    const reqRes = typeof currentOutput.resolution === 'string' && currentOutput.resolution.trim()
+      ? currentOutput.resolution.trim()
+      : undefined;
+    const picked = pickBestImageOutputProfile(reqRatio, reqRes, supported);
+    if (
+      picked
+      && (picked.aspect_ratio !== currentOutput.aspect_ratio || picked.resolution !== currentOutput.resolution)
+    ) {
+      return JSON.stringify({
+        ...parsed,
+        output: { aspect_ratio: picked.aspect_ratio, resolution: picked.resolution },
+      });
+    }
   }
-  return JSON.stringify({
-    ...parsed,
-    output: { aspect_ratio: picked.aspect_ratio, resolution: picked.resolution },
-  });
+
+  // Dynamic pre-billing recovery for image input count limits or models that disallow edits.
+  if (Array.isArray(parsed.images) && parsed.images.length > 0) {
+    if (/does not support.*edit|edits?.*(?:not supported|unsupported|disabled)/i.test(errorMessage)) {
+      const next = { ...parsed };
+      delete next.images;
+      return JSON.stringify(next);
+    }
+    const limitMatch = /(?:at most|max(?:imum)?|up to|limit(?:ed)? to|max_input_images\s*[:=]?)\s*(\d+)\s*(?:input\s*)?images?/i.exec(errorMessage);
+    if (limitMatch) {
+      const limit = Number(limitMatch[1]);
+      if (Number.isInteger(limit) && limit >= 1 && parsed.images.length > limit) {
+        return JSON.stringify({
+          ...parsed,
+          images: parsed.images.slice(0, limit),
+        });
+      }
+    }
+  }
+  return null;
 }
 
 /**

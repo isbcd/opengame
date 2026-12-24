@@ -8,12 +8,12 @@ import { IconButton, Tooltip } from '../components/ui';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useIntegrationInfo } from './useIntegrationInfo';
 import { useMotionHistoryOperation } from './MotionHistoryState';
 import { getSuperAgentMotionEmbedConfig, requestMotionAttachToSuperAgent } from './superAgentMotionBridge';
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
 import { SettingsError, SettingsLoading } from './settingsPrimitives';
+import { RiArrowRightUpLine, RiCloseLine, RiSparklingLine } from 'open-design-ui/icons';
 
 export function ProjectAgentAction() {
   const externalAgentSetup = useExternalAgentSetupAvailable();
@@ -103,7 +103,7 @@ export function ProjectAgentAction() {
         aria-label={t('Ask Agent')}
         onClick={() => void handleOpenInAgent()}
       >
-        <RemixIcon name="sparkling-line" size={13} />
+        <RiSparklingLine size={13} />
         <span>{t('Ask Agent')}</span>
       </Button>
     </Tooltip>
@@ -117,7 +117,7 @@ export function ProjectAgentAction() {
     setOpen(next);
   }}>
     <Tooltip label={t('MCP')}>
-      <Popover.Trigger render={<Button ref={trigger} className="motion-project-agent-trigger"
+      <Popover.Trigger render={<Button size="sm" ref={trigger} className="motion-project-agent-trigger"
         aria-label={t('MCP')}>
         {t('MCP')}
       </Button>} />
@@ -129,7 +129,7 @@ export function ProjectAgentAction() {
           onKeyDown={event => event.stopPropagation()}>
           <div className="flex items-center justify-between gap-3 px-4 pt-3">
             <Popover.Title className="text-step-14 font-semibold text-text-1">{t('MCP')}</Popover.Title>
-            <Popover.Close render={<IconButton aria-label={t('Close')} icon={<RemixIcon name="close-line" size={16} />} />} />
+            <Popover.Close render={<IconButton size="xs" aria-label={t('Close')} icon={<RiCloseLine size={16} />} />} />
           </div>
           {hasOpened && <ProjectAgentContent key={`${currentProject}:${canCopy}`} projectId={currentProject} canCopy={canCopy} onClose={() => setOpen(false)} onCopyFailure={() => setOpen(true)} />}
         </Popover.Popup>
@@ -184,8 +184,8 @@ function ProjectAgentContent({ projectId, canCopy, onClose, onCopyFailure }: { p
       </div>}
       <div className="flex flex-col items-start gap-1">
         <p className="text-step-12 leading-relaxed text-text-2">{t('Copy the instruction to another conversation to continue editing this project.')}</p>
-        <Button variant="ghost" size="sm" className="-ml-1 px-1 font-normal underline underline-offset-2" onClick={() => { onClose(); openConnections('project_agent'); }}>
-          {t('Connection help')}<RemixIcon name="arrow-right-up-line" size={12} />
+        <Button variant="ghost" size="xs" className="-ml-1 px-1 font-normal underline underline-offset-2" onClick={() => { onClose(); openConnections('project_agent'); }}>
+          {t('Connection help')}<RiArrowRightUpLine size={12} />
         </Button>
       </div>
       {failed ? <SettingsError retry={retry} /> : !info ? <SettingsLoading /> : null}
@@ -193,7 +193,7 @@ function ProjectAgentContent({ projectId, canCopy, onClose, onCopyFailure }: { p
         readOnly value={manualCopy} onFocus={event => event.currentTarget.select()} />}
     </div>
     <div className="motion-project-handoff-actions flex items-center gap-2 border-t border-border px-4 py-3">
-      <Button variant="primary" size="sm" className="motion-project-handoff-button" disabled={!canCopy || !info} loading={copying} onClick={() => void copy()}>
+      <Button variant="primary" size="xs" className="motion-project-handoff-button" disabled={!canCopy || !info} loading={copying} onClick={() => void copy()}>
         {t(copying ? 'Saving…' : 'Copy instruction')}
       </Button>
     </div>

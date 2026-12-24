@@ -10,7 +10,7 @@ import { markCanvasPendingTemplateLayout } from '@/components/canvas/useTemplate
 import { TemplatePreviewCanvas } from '@/components/templates/TemplatePreviewCanvas';
 import templatePreviewCss from '@/components/templates/template-preview.css?inline';
 import { buildWorkspacePath } from '@/router/paths';
-import { useAppStore } from '@/store/useAppStore';
+import { isCloudWorkspaceReadOnly, useAppStore } from '@/store/useAppStore';
 
 export function TemplatePreviewPage() {
   const { templateId } = useParams<{ templateId: string }>();
@@ -70,7 +70,9 @@ export function TemplatePreviewPage() {
     }
   }, [navigate]);
 
-  const canFork = (accountStatus?.workspaceRole ?? '').toLowerCase() !== 'viewer';
+  const canFork =
+    (accountStatus?.workspaceRole ?? '').toLowerCase() !== 'viewer' &&
+    !isCloudWorkspaceReadOnly(accountStatus);
 
   const handleFork = useCallback(async () => {
     if (!preview || forking || !canFork) return;
@@ -145,6 +147,40 @@ export function TemplatePreviewPage() {
               <RiRefreshLine size={14} aria-hidden="true" />
               {zh ? '重试' : 'Retry'}
             </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const totalPreviewNodes = preview.canvases.reduce((sum, c) => sum + c.nodes.length, 0);
+  if (preview.hasCanvas === false || totalPreviewNodes === 0) {
+    return (
+      <div className="otv-tpl-preview-shell" data-testid="template-preview-empty">
+        <LazyStyle id="template-preview-styles" css={templatePreviewCss} />
+        <div className="otv-tpl-preview-state">
+          <p>
+            {zh
+              ? `「${preview.template.name}」暂未包含可预览的画布工作流，可直接返回模板库或一键做同款。`
+              : `"${preview.template.name}" does not include a previewable canvas graph yet. Return to Templates or remix it directly.`}
+          </p>
+          <div className="otv-tpl-preview-state-actions">
+            <Button type="button" variant="secondary" size="sm" onClick={handleBack}>
+              <RiArrowLeftLine size={14} aria-hidden="true" />
+              {zh ? '返回模板库' : 'Back to Templates'}
+            </Button>
+            {canFork && (
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                loading={forking}
+                disabled={forking}
+                onClick={() => void handleFork()}
+              >
+                {zh ? '一键做同款' : 'Remix Template'}
+              </Button>
+            )}
           </div>
         </div>
       </div>

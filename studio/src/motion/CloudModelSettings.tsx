@@ -1,3 +1,4 @@
+import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
 import { useState, type MouseEvent } from 'react';
 import type { DirectoryModel, ProviderConnection } from '../../../shared/provider-directory';
@@ -18,6 +19,7 @@ import { buildLoginUrl, useAccountSummary } from './AccountSettings';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { isDesktopApp } from '../utils/platformHost';
+import { RiCheckLine, RiExternalLinkLine, RiLockLine, RiLoginBoxLine, RiRefreshLine, RiSparklingFill, RiSparklingLine } from 'open-design-ui/icons';
 
 export function CloudModelSettings({
   onClose,
@@ -94,27 +96,31 @@ export function CloudModelSettings({
             </div>
             <div className="om-settings-actions">
               {openAccount && (
-                <Button variant="ghost" className="om-button h-auto" onClick={openAccount}>
+                <Button size="sm" variant="ghost" className="om-button h-auto" onClick={openAccount}>
                   {t('Manage account')}
                 </Button>
               )}
-              <Button variant="ghost" className="om-button h-auto" data-primary disabled={busy} onClick={() => void syncCatalog()}>
-                <RemixIcon name="refresh-line" size={15} />
+              <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={busy} onClick={() => void syncCatalog()}>
+                <RiRefreshLine size={15} />
                 {t(busy ? 'Working…' : 'Sync models')}
               </Button>
             </div>
           </header>
 
           {isMockGateway && (
-            <section className="om-card om-card-stack" role="status" data-mock-gateway="true">
-              <div className="om-settings-row">
-                <h2 className="om-subtitle">{t('Local Mock Models')}</h2>
-                <span className="om-badge" data-active="true">MODEL_GATEWAY_MODE=mock</span>
-              </div>
-              <p className="om-muted">
-                {t('Media generation returns deterministic local fixture assets (PNG image, MP4 video, WAV audio) without external API calls or billing. Configure MODEL_GATEWAY_MODE=opendesign with platform credentials for live models.')}
-              </p>
-            </section>
+            <Alert
+              variant="neutral"
+              role="status"
+              data-mock-gateway="true"
+              className="w-full"
+              title={
+                <span className="inline-flex items-center gap-2">
+                  <span>{t('Local Mock Models')}</span>
+                  <span className="om-badge" data-active="true">MODEL_GATEWAY_MODE=mock</span>
+                </span>
+              }
+              description={t('Media generation returns deterministic local fixture assets (PNG image, MP4 video, WAV audio) without external API calls or billing. Configure MODEL_GATEWAY_MODE=opendesign with platform credentials for live models.')}
+            />
           )}
 
           <GatewayStatusCard provider={provider} data={data} openAccount={models.length > 0 ? openAccount : undefined} />
@@ -143,7 +149,7 @@ export function CloudModelSettings({
           </section>
 
           {onClose && (
-            <Button variant="ghost" className="om-button h-auto" onClick={onClose}>
+            <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onClose}>
               {t('Back to editor')}
             </Button>
           )}
@@ -183,11 +189,11 @@ export function ModelSettingsSignInGuide({ openAccount }: { openAccount?: () => 
   };
   return (
     <div className="om-empty om-asset-empty" data-guest-auth-guide="true">
-      <RemixIcon name="lock-line" size={32} />
+      <RiLockLine size={32} />
       <h2 className="om-subtitle">{t('Sign in with OpenDesign to continue.')}</h2>
       <p className="om-muted">{t('Sign in with OpenDesign to access your cloud workspace, personal access tokens, and unified image, video, speech and music generation.')}</p>
-      <Button variant="ghost" className="om-button h-auto" data-primary onClick={startSignIn}>
-        <RemixIcon name="login-box-line" size={16} />
+      <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={startSignIn}>
+        <RiLoginBoxLine size={16} />
         {t('Sign in with OpenDesign')}
       </Button>
     </div>
@@ -216,7 +222,7 @@ function GatewayStatusCard({
           {billing?.plan && <span className="om-badge">{billing.plan}</span>}
         </div>
         {openAccount && !provider.available && (
-          <Button variant="ghost" className="om-button h-auto" data-primary onClick={openAccount}>
+          <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={openAccount}>
             {t('Check account & plan')}
           </Button>
         )}
@@ -260,7 +266,7 @@ function EmptyModelCatalogCard({
       </ul>
       {offer && (
         <p className="om-account-offer">
-          <RemixIcon name="sparkling-fill" size={15} />
+          <RiSparklingFill size={15} />
           <strong>{t(offer.title)}</strong>
           {offer.detail && <span>{t(offer.detail)}</span>}
         </p>
@@ -278,10 +284,10 @@ function EmptyModelCatalogCard({
           onClick={openUpgrade}
           onAuxClick={event => { if (event.button === 1) openUpgrade(event); }}
         >
-          <RemixIcon name="sparkling-line" size={16} />{t('Upgrade to Plus')}<RemixIcon name="external-link-line" size={15} />
+          <RiSparklingLine size={16} />{t('Upgrade to Plus')}<RiExternalLinkLine size={15} />
         </a>
         {openAccount && (
-          <Button variant="ghost" className="om-button h-auto" onClick={openAccount}>
+          <Button size="sm" variant="ghost" className="om-button h-auto" onClick={openAccount}>
             {t('Check account & plan')}
           </Button>
         )}
@@ -321,7 +327,7 @@ function ModelRow({
       </div>
       <span className="om-badge om-model-kind-badge">{modelKindLabel(model.kind, t, locale)}</span>
       {canSetDefault && (
-        <Button
+        <Button size="sm"
           variant="ghost"
           className="om-button h-auto om-model-default-button"
           data-active={selected || undefined}
@@ -330,7 +336,7 @@ function ModelRow({
           aria-label={t('Use {model} as default', { model: displayLabel })}
           onClick={() => onSelect(selected)}
         >
-          {selected ? <><RemixIcon name="check-line" size={14} />{t('Default')}</> : t('Use model')}
+          {selected ? <><RiCheckLine size={14} />{t('Default')}</> : t('Use model')}
         </Button>
       )}
     </div>

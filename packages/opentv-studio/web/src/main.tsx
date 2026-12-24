@@ -53,6 +53,9 @@ if (studioEmbed) {
       theme?: unknown;
       locale?: unknown;
       workspaceId?: unknown;
+      effectiveWriteAccess?: unknown;
+      agentModels?: unknown;
+      defaultAgentModelId?: unknown;
       projectId?: unknown;
       canvasId?: unknown;
       nodeIds?: unknown;
@@ -84,7 +87,71 @@ if (studioEmbed) {
         switchWorkspace(data.workspaceId);
       }
     }
+    if (
+      data.effectiveWriteAccess === 'writable' ||
+      data.effectiveWriteAccess === 'read_only' ||
+      data.effectiveWriteAccess === 'unknown'
+    ) {
+      const effectiveWriteAccess = data.effectiveWriteAccess;
+      const writable = effectiveWriteAccess === 'writable';
+      useAppStore.setState((state) => {
+        const current = state.accountStatus;
+        if (!current) {
+          const wsId =
+            typeof data.workspaceId === 'string' && /^[\w-]+$/.test(data.workspaceId)
+              ? data.workspaceId
+              : cloudScope()?.id;
+          return {
+            accountStatus: {
+              mode: 'opendesign',
+              signedIn: true,
+              connectorInstalled: false,
+              workspaceId: wsId,
+              accountScope: wsId,
+              writable,
+              effectiveWriteAccess,
+              checkedAt: new Date().toISOString(),
+            },
+          };
+        }
+        if (current.effectiveWriteAccess === effectiveWriteAccess && current.writable === writable) {
+          return state;
+        }
+        return {
+          accountStatus: {
+            ...current,
+            writable,
+            effectiveWriteAccess,
+          },
+        };
+      });
+    }
+    if (Array.isArray(data.agentModels)) {
+      const parsedModels: Array<{ id: string; label: string; provider?: string }> = [];
+      const seen = new Set<string>();
+      for (const item of data.agentModels) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as { id?: unknown; label?: unknown; provider?: unknown };
+        const id = typeof rec.id === 'string' ? rec.id.trim() : '';
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const label = typeof rec.label === 'string' && rec.label.trim() ? rec.label.trim() : id;
+        const provider = typeof rec.provider === 'string' && rec.provider.trim() ? rec.provider.trim() : undefined;
+        parsedModels.push({ id, label, ...(provider ? { provider } : {}) });
+      }
+      const defaultId =
+        typeof data.defaultAgentModelId === 'string' && data.defaultAgentModelId.trim()
+          ? data.defaultAgentModelId.trim()
+          : parsedModels[0]?.id ?? null;
+      useAppStore.setState({
+        cloudAgentModels: parsedModels,
+        cloudDefaultAgentModelId: defaultId,
+      });
+    }
   });
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: 'opentv:host-ready' }, window.location.origin);
+  }
 } else {
   initializeStore(prefs);
 }

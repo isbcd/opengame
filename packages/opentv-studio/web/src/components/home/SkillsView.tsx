@@ -924,6 +924,7 @@ export function SkillsView() {
             <div className="otv-skills-field">
               <span className="otv-skills-field-label">{isZh ? '分类' : 'Category'}</span>
               <SelectDropdown
+                size="md"
                 value={importCategory}
                 options={categoryOptions}
                 ariaLabel={isZh ? '分类' : 'Category'}

@@ -32,18 +32,24 @@ export function resolveNodeOutputAssetId(nodeData: Record<string, unknown> | und
     for (const item of list) {
       if (!item || typeof item !== 'object') continue;
       const rec = item as Record<string, unknown>;
-      const rawId = typeof rec.id === 'string' && rec.id.trim()
-        ? rec.id.trim()
-        : typeof rec.relativePath === 'string' && rec.relativePath.trim()
-          ? rec.relativePath.trim()
-          : typeof rec.name === 'string' && rec.name.trim()
-            ? rec.name.trim()
-            : '';
+      const rawId = typeof rec.relativePath === 'string' && rec.relativePath.trim() && rec.relativePath.includes('/')
+        ? rec.relativePath.trim().replace(/\\/g, '/')
+        : typeof rec.id === 'string' && rec.id.trim()
+          ? rec.id.trim().replace(/\\/g, '/')
+          : typeof rec.relativePath === 'string' && rec.relativePath.trim()
+            ? rec.relativePath.trim().replace(/\\/g, '/')
+            : typeof rec.name === 'string' && rec.name.trim()
+              ? rec.name.trim().replace(/\\/g, '/')
+              : '';
       if (!rawId) continue;
       const base = rawId.split('/').pop() ?? rawId;
       const extMatch = /\.([a-z0-9]+)$/i.exec(base);
       const ext = extMatch?.[1]?.toLowerCase() ?? '';
-      const assetId = base.replace(/\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)$/i, '');
+      // Preserve directory-prefixed relative paths (e.g. "assets/hero.png") stored in tv_project_assets;
+      // strip file extension for bare UUID generated asset IDs.
+      const assetId = rawId.includes('/')
+        ? rawId
+        : base.replace(/\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)$/i, '');
       if (!assetId) continue;
       const kind = typeof rec.kind === 'string' ? rec.kind.toLowerCase() : undefined;
       const contentType = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg'
@@ -74,6 +80,8 @@ export function resolveNodeOutputAssetId(nodeData: Record<string, unknown> | und
     const fromTake = pickFromAssets(take?.outputAssets);
     if (fromTake) return fromTake;
   }
+  const fromInput = pickFromAssets(nodeData.inputAssets);
+  if (fromInput) return fromInput;
   return null;
 }
 
@@ -165,14 +173,18 @@ export function media(env: NodeJS.ProcessEnv, store: Storage, request = fetch, e
       return { sha, size: bytes.byteLength };
     },
     async readAsset(db, workspaceId, projectId, assetId) {
-      const normalized = assetId.replace(/\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)$/i, '');
+      const extRe = /\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)$/i;
+      const normalized = assetId.replace(extRe, '');
+      const leaf = assetId.split('/').pop() ?? assetId;
+      const leafNormalized = leaf.replace(extRe, '');
+      const candidates = [...new Set([assetId, normalized, leaf, leafNormalized].filter(Boolean))];
       const { rows } = await db.query<{ s3_key: string | null; blob_sha256: string | null; remote_cdn_url: string | null }>(
         `SELECT b.s3_key, a.blob_sha256, a.remote_cdn_url
          FROM tv_project_assets a
          LEFT JOIN tv_workspace_blobs b ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
-         WHERE a.workspace_id = $1 AND a.project_id = $2 AND (a.asset_id = $3 OR a.asset_id = $4)
+         WHERE a.workspace_id = $1 AND a.project_id = $2 AND a.asset_id = ANY($3::text[])
          LIMIT 1`,
-        [workspaceId, projectId, assetId, normalized],
+        [workspaceId, projectId, candidates],
       );
       if (!rows.length) return null;
       const row = rows[0];
@@ -241,7 +253,7 @@ export async function writeTake(
     WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 AND n.item->>'id'=$4 FOR UPDATE OF c
   )
   UPDATE tv_canvases c SET graph=jsonb_set(c.graph, ARRAY['nodes',t.idx,'data'],
-    t.data || jsonb_build_object('takes', t.history || $5::jsonb, 'takeHistory', t.history || $5::jsonb)
+    (t.data - 'errorCode' - 'errorMessage') || jsonb_build_object('takes', t.history || $5::jsonb, 'takeHistory', t.history || $5::jsonb)
     || CASE WHEN $6::bigint >= COALESCE((t.data->>'activeOrderSeq')::bigint,0) THEN
        jsonb_build_object('activeOrderSeq',$6::bigint,'activeTakeIndex',jsonb_array_length(t.history),
          'outputAssets',$5::jsonb->'outputAssets','lastJobId',$7::text,'status','completed')
@@ -268,9 +280,50 @@ export async function writeTextTake(
     WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 AND n.item->>'id'=$4 FOR UPDATE OF c
   )
   UPDATE tv_canvases c SET graph=jsonb_set(c.graph, ARRAY['nodes',t.idx,'data'],
-    t.data || jsonb_build_object('outputText', $5::text, 'activeOrderSeq', $6::bigint, 'lastJobId', $7::text, 'status', 'completed'))
+    (t.data - 'errorCode' - 'errorMessage') || jsonb_build_object('outputText', $5::text, 'activeOrderSeq', $6::bigint, 'lastJobId', $7::text, 'status', 'completed'))
     FROM target t WHERE c.workspace_id=$1 AND c.project_id=$2 AND c.canvas_id=$3`,
     [ws, project, canvas, node, outputText, seq, job]);
   if (updated.rowCount !== 1) throw new Error('Text completion target no longer exists');
   return { projectId: project, canvasId: canvas };
+}
+
+/**
+ * Persists a terminal job failure (`status='error'`, `errorCode`, `errorMessage`, `lastJobId`)
+ * back onto the node in `tv_canvases.graph` so failed or timed-out jobs NEVER silently revert
+ * to blank `idle` nodes without an error reason (OPEND-8748).
+ */
+export async function writeNodeFailure(
+  cx: PoolClient,
+  ws: string,
+  job: string,
+  errorCode: string | null,
+  errorMessage: string | null,
+): Promise<{ projectId: string; canvasId: string } | undefined> {
+  const { rows: [row] } = await cx.query<{ project_id: string; canvas_id: string; node_id: string }>(
+    `SELECT r.project_id, r.canvas_id, j.node_id
+     FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
+     WHERE j.workspace_id=$1 AND j.job_id=$2`,
+    [ws, job],
+  );
+  if (!row) return undefined;
+  const { project_id: project, canvas_id: canvas, node_id: node } = row;
+  const code = (errorCode || 'GENERATION_FAILED').slice(0, 80);
+  const message = (errorMessage || 'Generation failed.').slice(0, 500);
+  const updated = await cx.query(
+    `WITH target AS (
+       SELECT (n.idx-1)::text AS idx, n.item->'data' AS data
+       FROM tv_canvases c, jsonb_array_elements(c.graph->'nodes') WITH ORDINALITY n(item,idx)
+       WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 AND n.item->>'id'=$4 FOR UPDATE OF c
+     )
+     UPDATE tv_canvases c SET graph=jsonb_set(c.graph, ARRAY['nodes',t.idx,'data'],
+       t.data || jsonb_build_object(
+         'status', 'error',
+         'errorCode', $5::text,
+         'errorMessage', $6::text,
+         'lastJobId', $7::text
+       ))
+     FROM target t WHERE c.workspace_id=$1 AND c.project_id=$2 AND c.canvas_id=$3`,
+    [ws, project, canvas, node, code, message, job],
+  );
+  return updated.rowCount ? { projectId: project, canvasId: canvas } : undefined;
 }

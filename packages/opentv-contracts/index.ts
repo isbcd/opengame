@@ -31,6 +31,8 @@ export interface TvSessionResolveIdentity {
   authenticated: boolean;
   authUserId: string;
   appUserId: string;
+  displayName?: string;
+  avatarUrl?: string | null;
   activeWorkspaceId?: string;
   workspaces: TvSessionResolveWorkspace[];
   frozen?: boolean;
@@ -127,6 +129,35 @@ export interface TvInternalCanvasRecord {
   pendingQuoteId?: string;
   activeJobs?: number;
   embedPath: string;
+}
+
+export interface TvInternalNodeOutputAsset {
+  assetId: string;
+  kind: 'image' | 'video' | 'audio' | string;
+  name?: string;
+  relativePath?: string;
+  url?: string;
+  sizeBytes?: number;
+}
+
+export interface TvInternalNodeOutputSummary {
+  nodeId: string;
+  label?: string;
+  type: string;
+  status: string;
+  model?: string;
+  aspectRatio?: string;
+  errorCode?: string;
+  errorMessage?: string;
+  outputText?: string;
+  assets: TvInternalNodeOutputAsset[];
+}
+
+export interface TvInternalCanvasOutputsResponse {
+  projectId: string;
+  canvasId: string;
+  revision: string;
+  outputs: TvInternalNodeOutputSummary[];
 }
 
 export interface TvInternalAuthorOperation {
@@ -240,6 +271,13 @@ export interface TvInternalQuoteCard {
   pricedNodeIds?: string[];
   pricedNodeLabels?: Record<string, string>;
   totalCanvasNodeCount?: number;
+  /** Count of billable media nodes on the canvas that are neither in this batch nor already completed/running (OPEND-8762). */
+  remainingUnfinishedNodeCount?: number;
+  activeNodeIds?: string[];
+  completedNodeIds?: string[];
+  alreadyCovered?: boolean;
+  skippedActiveNodeIds?: string[];
+  skippedCompletedNodeIds?: string[];
   expiresAt?: string;
 }
 
@@ -270,6 +308,47 @@ export interface TvInternalProduceResponse {
   retake?: boolean;
 }
 
+/** 0-credit internal editor auto-edit & direct FFmpeg stitch contract (OPEND-8745). */
+export interface TvInternalEditorStitchRequest {
+  requestId?: string;
+  workspaceId: string;
+  memberId?: string;
+  role?: string;
+  projectId: string;
+  canvasId?: string;
+  nodeId?: string;
+  expectedRevision?: string;
+  editorTimeline?: Record<string, unknown>;
+  packaging?: Record<string, unknown>;
+  subtitles?: Array<{
+    startSec?: number;
+    endSec?: number;
+    start?: number;
+    end?: number;
+    text: string;
+    speaker?: string;
+    color?: string;
+    tag?: string;
+    style?: string;
+  }>;
+  subtitlesSrt?: string;
+  burnSubtitles?: boolean;
+  keepClipAudio?: boolean;
+  fps?: number;
+}
+
+export interface TvInternalEditorStitchResponse {
+  jobId: string;
+  runId: string;
+  projectId: string;
+  canvasId: string;
+  nodeId: string;
+  revision: string;
+  status: 'queued';
+  zeroCredit: true;
+  embedPath: string;
+}
+
 export interface TvInternalJobRecord {
   jobId: string;
   runId: string;
@@ -293,19 +372,49 @@ export interface TvInternalInteractiveScene {
   role?: 'start' | 'main' | 'branch' | 'converge' | 'ending';
   nextNodeId?: string | null;
   timeoutTargetNodeId?: string | null;
+  media?: {
+    kind?: string;
+    durationMs?: number;
+    assetPath?: string;
+    sourceCanvasId?: string;
+    sourceCanvasNodeId?: string;
+    placeholderConfirmed?: boolean;
+  };
   choiceTrigger?: {
     mode?: string;
+    triggerAtMs?: number;
+    countdownMs?: number;
     timeoutChoiceId?: string;
     timeoutTargetNodeId?: string | null;
+  };
+  branchInteraction?: {
+    mode?: string;
+    actor?: { startX?: number; startY?: number };
+    dropTarget?: { xPct?: number; yPct?: number; radiusPct?: number };
+    zones?: Array<{ choiceId?: string; xPct?: number; yPct?: number; radiusPct?: number }>;
   };
   choices?: TvInternalInteractiveSceneChoice[];
   events?: Array<{
     id?: string;
+    kind?: string;
+    triggerAtMs?: number;
+    endAtMs?: number;
     targetNodeId?: string | null;
     successTargetNodeId?: string | null;
     failTargetNodeId?: string | null;
-    branches?: Array<{ id?: string; targetNodeId: string | null }>;
-    hotspot?: { targetNodeId?: string | null };
+    branches?: Array<{
+      id?: string;
+      targetNodeId: string | null;
+      isFallback?: boolean;
+      condition?: { mode?: string; clauses?: unknown[] } | null;
+    }>;
+    hotspot?: {
+      xPct?: number;
+      yPct?: number;
+      widthPct?: number;
+      heightPct?: number;
+      targetNodeId?: string | null;
+    };
     qte?: { successTargetNodeId?: string | null; failTargetNodeId?: string | null };
   }>;
   ending?: { id?: string; title?: string; kind?: string };
@@ -315,16 +424,47 @@ export interface TvInternalInteractiveStoryGraph {
   id: string;
   projectId: string;
   title?: string;
+  revision?: string;
+  sourceCanvasId?: string;
+  updatedAt?: string;
   startNodeId: string;
   nodes: TvInternalInteractiveScene[];
 }
 
 /** Thin-adapter iframe postMessage contract between `studio/` and `packages/opentv-studio/`. */
+export interface TvStudioHostAgentModel {
+  id: string;
+  label: string;
+  provider?: string;
+}
+
+export type TvStudioHostLocale =
+  | 'zh-CN'
+  | 'en'
+  | 'de'
+  | 'es'
+  | 'fr'
+  | 'it'
+  | 'ja'
+  | 'ko'
+  | 'pt-BR'
+  | 'ru'
+  | 'tr';
+
 export interface TvStudioHostSyncMessage {
   type: 'opentv:host-sync';
   theme: 'light' | 'dark';
-  locale: 'zh-CN' | 'en';
+  locale: TvStudioHostLocale;
   workspaceId?: string;
+  agentModels?: TvStudioHostAgentModel[];
+  defaultAgentModelId?: string;
+}
+
+export interface TvStudioRefreshInteractiveMessage {
+  type: 'opentv:refresh-interactive';
+  projectId?: string;
+  storyId?: string;
+  revision?: string;
 }
 
 export interface TvStudioAuthRequiredMessage {
@@ -351,6 +491,7 @@ export interface TvStudioSuperAgentLaunchMessage {
   aspectRatio?: string;
   executionMode?: 'auto' | 'plan' | 'canvas';
   permissionMode?: 'on-request' | 'auto';
+  modelId?: string;
 }
 
 export type TvStudioEmbedMessage =

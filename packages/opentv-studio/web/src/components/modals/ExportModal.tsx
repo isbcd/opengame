@@ -13,7 +13,7 @@ import RiFilmLine from 'open-design-ui/icons/film-line';
 import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
 import { Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigger } from 'open-design-ui/popover';
 import { Dialog } from '@base-ui/react/dialog';
-import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
+import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import type { AssetItem, AssetRef, ProjectArchiveMode } from '@shared/types';
@@ -164,7 +164,7 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
   const url = (asset: AssetRef) => api.getAssetFileUrl(project.id, asset);
   const allAssets = projectAssets[project.id] ?? [];
   const videos = allAssets.filter(a => a.kind === 'video')
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
   const finished = videos.filter(a => a.category === 'final' || a.role === 'final');
   const originals = videos.filter(a => a.category !== 'final' && a.role !== 'final');
   const groups = [
@@ -216,7 +216,7 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
   const destinationPicker = (editors.length > 0 || !local) && (
     <div className="otv-export-row">
       <span>{zh ? '导出位置' : 'Destination'}</span>
-      <SelectDropdown value={destination} disabled={busy} onValueChange={setDestination}
+      <SelectDropdown size="md" value={destination} disabled={busy} onValueChange={setDestination}
         ariaLabel={zh ? '导出位置' : 'Destination'} testId="export-destination" options={[
           { value: 'local', label: zh ? '本地下载' : 'Local download' },
           ...editors.map(n => ({ value: n.id, label: (zh ? '画布 · ' : 'Canvas · ') + displayNodeLabel(n.data) })),
@@ -294,17 +294,18 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
                           ? (zh ? '已请求下载' : 'Download requested')
                           : (zh ? `已更新画布节点「${editorLabel}」` : `Updated canvas node “${editorLabel}”`)}</span>
                         <span className="otv-muted">MP4 · {result.width} × {result.height} · 24 fps</span>
-                        <button
+                        <Button
                           type="button"
-                          className={buttonClasses('secondary', buttonSizes.sm)}
-                          data-odui-component="link-button"
+                          variant="secondary"
+                          size="sm"
+                          icon={<RiDownload2Line size={14} aria-hidden="true" />}
                           data-testid="export-download"
                           onClick={() => void downloadProjectAsset(project.id, result, local ? file : result.name)}
                         >
-                          <RiDownload2Line size={14} aria-hidden="true" /> {local
+                          {local
                             ? (zh ? '重新下载' : 'Download again')
                             : (zh ? '下载 MP4' : 'Download MP4')}
-                        </button>
+                        </Button>
                         {showFirstExportUpgrade && (
                           <div
                             className="otv-card otv-card-pad"
@@ -372,6 +373,7 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
                         <div className="otv-export-row">
                           <span>{zh ? '分辨率' : 'Resolution'}</span>
                           <SelectDropdown
+                            size="md"
                             value={ratio}
                             disabled={busy}
                             onValueChange={(value) => {

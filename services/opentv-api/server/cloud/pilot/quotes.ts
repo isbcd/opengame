@@ -11,7 +11,7 @@ import {
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { CanvasEdge, CanvasNode } from '../../../../../packages/opentv-shared/types.ts';
 import { digest, type Amr } from '../auth/amr.ts';
-import { InvalidGraph, isRenderableEditorNode, isSpeechNode, orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
+import { InvalidGraph, extractUpstreamPromptText, isRenderableEditorNode, isSpeechNode, orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
 import { advance, type Transport } from '../workers/gen/queue.ts';
 import { checkTvProjectAccess, tvProjectWritableSql } from '../routes/projects/common.ts';
 import { cookieHash, Denied, id, revision, router, sameSecret, transaction, verifyWriter } from './access.ts';
@@ -34,17 +34,165 @@ const retake = batch.extend({ requestId: id, targetNodeId: id });
 const quotePath = '/projects/:project/quote-confirmations';
 
 const GENERATABLE_QUOTED_NODE_TYPES = new Set(['video', 'image', 'audio', 'text', 'script']);
-const NON_BILLABLE_QUOTED_NODE_TYPES = new Set(['editor', 'director', 'note', 'comment', 'group']);
+const NON_BILLABLE_QUOTED_NODE_TYPES = new Set(['editor', 'director', 'note', 'comment', 'group', 'stage3d']);
+
+export function isStaticMediaAnchorNode(node: { type?: unknown; data?: Record<string, unknown> }): boolean {
+  if (typeof node.data?.model === 'string' && node.data.model.trim().length > 0) return false;
+  const rawKind = String(node.type ?? node.data?.nodeType ?? '').trim().toLowerCase();
+  if (rawKind !== 'image' && rawKind !== 'video' && rawKind !== 'audio') return false;
+  return Array.isArray(node.data?.outputAssets) && node.data.outputAssets.length > 0;
+}
 
 export function isNonBillableQuotedNode(node: { type?: unknown; data?: Record<string, unknown> }): boolean {
   const rawKind = String(node.type ?? node.data?.nodeType ?? '').trim().toLowerCase();
-  return rawKind.length > 0 && NON_BILLABLE_QUOTED_NODE_TYPES.has(rawKind);
+  return (rawKind.length > 0 && NON_BILLABLE_QUOTED_NODE_TYPES.has(rawKind)) || isStaticMediaAnchorNode(node);
 }
 
 export function hasPricedModel(node: { type?: unknown; data?: Record<string, unknown> }): boolean {
   if (typeof node.data?.model !== 'string' || node.data.model.trim().length === 0) return false;
   const rawKind = String(node.type ?? node.data?.nodeType ?? '').trim().toLowerCase();
   return !rawKind || GENERATABLE_QUOTED_NODE_TYPES.has(rawKind);
+}
+
+const EDITOR_MEDIA_ANCESTOR_KINDS = new Set(['image', 'video', 'audio']);
+
+export function isCanvasNodeCompleted(node: { type?: unknown; data?: Record<string, unknown> }): boolean {
+  const data = node.data;
+  if (!data || data.stale === true) return false;
+  if (data.status === 'running' || data.status === 'queued' || data.status === 'error') return false;
+  if (data.status === 'completed') return true;
+  if (Array.isArray(data.outputAssets) && data.outputAssets.length > 0) return true;
+  return false;
+}
+
+/**
+ * Classifies `selectedIds` into currently in-flight (`activeNodeIds`), already completed
+ * non-stale (`completedNodeIds`), and still unfinished (`unfinishedNodeIds`) sets so
+ * dry-run quotes can avoid double-billing overlap (OPEND-8697).
+ */
+export function classifyNodeOverlap<T extends { id: string; type?: unknown; data?: Record<string, unknown> }>(
+  nodes: readonly T[],
+  selectedIds: ReadonlySet<string>,
+  activeJobNodeIds: ReadonlySet<string>,
+): {
+  activeNodeIds: string[];
+  completedNodeIds: string[];
+  unfinishedNodeIds: string[];
+} {
+  const activeNodeIds: string[] = [];
+  const completedNodeIds: string[] = [];
+  const unfinishedNodeIds: string[] = [];
+  for (const node of nodes) {
+    if (!selectedIds.has(node.id)) continue;
+    const status = typeof node.data?.status === 'string' ? node.data.status : '';
+    if (activeJobNodeIds.has(node.id) || status === 'running' || status === 'queued') {
+      activeNodeIds.push(node.id);
+    } else if (isCanvasNodeCompleted(node)) {
+      completedNodeIds.push(node.id);
+    } else {
+      unfinishedNodeIds.push(node.id);
+    }
+  }
+  return { activeNodeIds, completedNodeIds, unfinishedNodeIds };
+}
+
+/**
+ * Counts billable media nodes on the canvas that are neither included in `quotedIds`
+ * nor already completed / actively running / queued (OPEND-8762).
+ */
+export function countRemainingUnfinishedPricedNodes<
+  T extends { id: string; type?: unknown; data?: Record<string, unknown> },
+>(
+  nodes: readonly T[],
+  quotedIds: ReadonlySet<string>,
+  activeJobNodeIds: ReadonlySet<string>,
+): number {
+  let remaining = 0;
+  for (const node of nodes) {
+    if (!hasPricedModel(node)) continue;
+    if (quotedIds.has(node.id)) continue;
+    const status = typeof node.data?.status === 'string' ? node.data.status : '';
+    if (activeJobNodeIds.has(node.id) || status === 'running' || status === 'queued') continue;
+    if (isCanvasNodeCompleted(node)) continue;
+    remaining += 1;
+  }
+  return remaining;
+}
+
+export async function findActiveCanvasJobNodeIds(
+  db: Pool,
+  workspaceId: string,
+  projectId: string,
+  canvasId: string,
+): Promise<Set<string>> {
+  try {
+    const res = await db.query<{ node_id: string }>(
+      `SELECT DISTINCT j.node_id
+       FROM tv_jobs j
+       JOIN tv_dag_runs r ON r.workspace_id = j.workspace_id AND r.run_id = j.run_id
+       WHERE r.workspace_id = $1 AND r.project_id = $2 AND r.canvas_id = $3
+         AND j.status IN ('queued', 'running')`,
+      [workspaceId, projectId, canvasId],
+    );
+    const out = new Set<string>();
+    for (const row of res?.rows ?? []) {
+      if (typeof row?.node_id === 'string' && row.node_id) out.add(row.node_id);
+    }
+    return out;
+  } catch {
+    return new Set<string>();
+  }
+}
+
+/**
+ * Finds renderable `editor` nodes whose upstream media dependencies are all either already
+ * completed (non-stale) or included in `quotedNodeIds` (with at least one upstream media
+ * dependency produced by this batch). Aligns final-stage `stage_produce` batches with
+ * full-canvas runs so the final stitch runs automatically without a manual click (OPEND-8699).
+ */
+export function findAutoReadyEditorNodeIds(
+  graph: { nodes: readonly CanvasNode[]; edges?: readonly CanvasEdge[] },
+  quotedNodeIds: ReadonlySet<string>,
+  renderableEditorIds: ReadonlySet<string>,
+): string[] {
+  if (renderableEditorIds.size === 0 || quotedNodeIds.size === 0) return [];
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+  const incoming = new Map<string, string[]>();
+  for (const edge of graph.edges ?? []) {
+    if (!edge?.source || !edge?.target) continue;
+    const list = incoming.get(edge.target);
+    if (list) list.push(edge.source);
+    else incoming.set(edge.target, [edge.source]);
+  }
+  const autoReady: string[] = [];
+  for (const editorId of renderableEditorIds) {
+    if (quotedNodeIds.has(editorId)) continue;
+    const visited = new Set<string>([editorId]);
+    const queue = [...(incoming.get(editorId) ?? [])];
+    const mediaAncestors: CanvasNode[] = [];
+    while (queue.length > 0) {
+      const currId = queue.shift()!;
+      if (visited.has(currId)) continue;
+      visited.add(currId);
+      const currNode = byId.get(currId);
+      if (!currNode) continue;
+      const rawKind = String(currNode.type ?? (currNode.data as Record<string, unknown> | undefined)?.nodeType ?? '')
+        .trim()
+        .toLowerCase();
+      if (EDITOR_MEDIA_ANCESTOR_KINDS.has(rawKind) && hasPricedModel(currNode)) {
+        mediaAncestors.push(currNode);
+      }
+      for (const prev of incoming.get(currId) ?? []) {
+        if (!visited.has(prev)) queue.push(prev);
+      }
+    }
+    if (mediaAncestors.length === 0) continue;
+    if (!mediaAncestors.some((n) => quotedNodeIds.has(n.id))) continue;
+    if (mediaAncestors.every((n) => quotedNodeIds.has(n.id) || isCanvasNodeCompleted(n))) {
+      autoReady.push(editorId);
+    }
+  }
+  return autoReady;
 }
 
 export function canonicalQuoteNodeScope(
@@ -227,6 +375,7 @@ export function buildQuoteDisplayMetadata(
 export function selectQuotedNodes<T extends { id: string; data: Record<string, unknown> }>(
   nodes: readonly T[],
   nodeScope?: string,
+  renderableEditorIds?: ReadonlySet<string>,
 ): T[] {
   const scopedIds = parseQuoteNodeScope(nodeScope);
   if (scopedIds) {
@@ -251,7 +400,7 @@ export function selectQuotedNodes<T extends { id: string; data: Record<string, u
       const found = byId.get(requestedId);
       if (!found) {
         missingNodeIds.push(requestedId);
-      } else if (!hasPricedModel(found)) {
+      } else if (!hasPricedModel(found) && !renderableEditorIds?.has(requestedId)) {
         unpricedNodeIds.push(requestedId);
       }
     }
@@ -339,7 +488,7 @@ export function resolveQuoteBatchSelection<T extends { id: string; type?: unknow
 
   if (remainingIds.length === 0 && skippedNonBillableIds.length > 0) {
     throw new Denied(400, 'INVALID_BATCH', {
-      detail: `INVALID_BATCH: node(s) ${skippedNonBillableIds.join(', ')} are non-billable structural/editor nodes and do not require a media quote (omit them from nodeIds or run stitch directly).`,
+      detail: `INVALID_BATCH: node(s) ${skippedNonBillableIds.join(', ')} are non-billable structural/editor or already-bound static asset nodes and do not require a media quote (omit them from nodeIds or run stitch directly).`,
       unpricedNodeIds: skippedNonBillableIds,
     });
   }
@@ -373,6 +522,141 @@ export function signQuoteCard(
 export type QuoteMediaEstimator = Pick<Media, 'estimate'> &
   Partial<Pick<Media, 'prepareEstimate' | 'estimateUnit' | 'catalog'>>;
 
+/**
+ * Resolves upstream text/script/director prompt content for audio nodes that do not
+ * carry their own inline `dialogueText`/`prompt`/`text`. Shared between quote preview
+ * (`routes/internal.ts`) and quote confirm (`pilot/quotes.ts`) so both compute identical
+ * TTS unit prices and HMAC quote IDs (OPEND-8758).
+ */
+export function resolveAudioEstimateTextForGraph(
+  graph: {
+    nodes: readonly { id: string; type?: string; data?: Record<string, unknown> }[];
+    edges?: readonly { source?: string; target?: string }[];
+  },
+  item: { id: string; type?: string; data?: Record<string, unknown> },
+): string | undefined {
+  const rawKind = String(item.type ?? item.data?.nodeType ?? '').trim().toLowerCase();
+  if (rawKind !== 'audio') return undefined;
+  const own = [item.data?.dialogueText, item.data?.prompt, item.data?.text]
+    .find((v): v is string => typeof v === 'string' && v.trim().length > 0);
+  if (own) return undefined;
+  const graphNodesById = new Map(graph.nodes.map((n) => [n.id, n]));
+  const parts: string[] = [];
+  for (const edge of graph.edges ?? []) {
+    if (edge?.target !== item.id || !edge.source) continue;
+    const src = graphNodesById.get(edge.source);
+    if (!src) continue;
+    const srcKind = String(src.type ?? (src.data as Record<string, unknown> | undefined)?.nodeType ?? '').trim().toLowerCase();
+    if (srcKind !== 'text' && srcKind !== 'script' && srcKind !== 'director') continue;
+    const text = extractUpstreamPromptText((src.data ?? {}) as Record<string, unknown>);
+    if (text) parts.push(text);
+  }
+  return parts.length > 0 ? parts.join('\n') : undefined;
+}
+
+/**
+ * Single source of truth for pricing a selected batch of canvas nodes using AMR `Media`.
+ * Used identically by both `POST /api/internal/opentv/projects/:id/quotes/preview` and
+ * `POST /api/opentv/projects/:id/quote-confirmations/:quote/confirm` so preview and confirm
+ * never drift on legacy template model mapping, upstream TTS text, or live catalog retries
+ * (OPEND-8758).
+ */
+export async function priceSelectedCanvasNodes<
+  T extends { id: string; type?: string; data: Record<string, unknown> },
+>(
+  graph: {
+    nodes: readonly { id: string; type?: string; data?: Record<string, unknown> }[];
+    edges?: readonly { source?: string; target?: string }[];
+  },
+  rawSelected: readonly T[],
+  media: QuoteMediaEstimator,
+  actor: WorkspaceActor,
+): Promise<{ costs: Map<string, bigint>; baseline: bigint; pricedSelected: T[] }> {
+  const needsLegacyResolution = rawSelected.some(
+    (item) => typeof item.data?.model === 'string' && resolveKnownLegacyTemplateModelSlug(item.data.model) !== undefined,
+  );
+  let liveCatalog: CloudCatalogModelEntry[] | undefined;
+  let catalogLoaded = false;
+  const loadLiveCatalog = async (): Promise<CloudCatalogModelEntry[] | undefined> => {
+    if (catalogLoaded) return liveCatalog;
+    catalogLoaded = true;
+    if (typeof media.catalog === 'function') {
+      liveCatalog = await media.catalog(actor).catch(() => undefined);
+    }
+    return liveCatalog;
+  };
+  if (needsLegacyResolution) {
+    await loadLiveCatalog();
+  }
+  const pricedSelected = needsLegacyResolution
+    ? rawSelected.map((item) => {
+        if (typeof item.data?.model !== 'string') return item;
+        const mapped = resolveKnownLegacyTemplateModelSlug(item.data.model, liveCatalog);
+        return mapped ? { ...item, data: { ...item.data, model: `opendesign:${mapped}` } } : item;
+      })
+    : [...rawSelected];
+  const catalogForNode = (item: { type?: string; data?: Record<string, unknown> }) => {
+    const rawModel = typeof item.data?.model === 'string' ? item.data.model : '';
+    if (!rawModel || !liveCatalog?.length) return undefined;
+    const bare = normalizeCloudMediaModel(rawModel);
+    const mod = item.type === 'image' || item.type === 'video' || item.type === 'audio' ? item.type : undefined;
+    return findCatalogModel(liveCatalog, bare, mod);
+  };
+  const pricing = await priceNodesWithDedup(pricedSelected, {
+    getCacheKey: (item) => {
+      const upstreamText = resolveAudioEstimateTextForGraph(graph, item);
+      const payload = {
+        ...item.data,
+        ...(item.type ? { nodeType: item.type } : {}),
+        ...(upstreamText ? { prompt: upstreamText } : {}),
+      };
+      const catalogEntry = catalogForNode(item);
+      const prepared =
+        typeof media.prepareEstimate === 'function'
+          ? media.prepareEstimate(payload, catalogEntry)
+          : prepareMediaEstimateSpec(payload, process.env, catalogEntry);
+      return {
+        key: prepared.cacheKey,
+        batchCount: prepared.batchCount,
+        zeroCost: prepared.modality === 'text',
+      };
+    },
+    estimateUnit: async (item) => {
+      const upstreamText = resolveAudioEstimateTextForGraph(graph, item);
+      const unitPayload = {
+        ...item.data,
+        ...(item.type ? { nodeType: item.type } : {}),
+        ...(upstreamText ? { prompt: upstreamText } : {}),
+        batchCount: 1,
+      };
+      const callEstimate = (entry?: CloudCatalogModelEntry) =>
+        typeof media.estimateUnit === 'function'
+          ? media.estimateUnit(actor, unitPayload, entry)
+          : media.estimate(actor, unitPayload, entry);
+      const initialEntry = catalogForNode(item);
+      try {
+        return await callEstimate(initialEntry);
+      } catch (err) {
+        if (
+          !initialEntry &&
+          typeof media.catalog === 'function' &&
+          err instanceof Denied &&
+          err.status !== 402 &&
+          err.status !== 403
+        ) {
+          await loadLiveCatalog();
+          const resolvedEntry = catalogForNode(item);
+          if (resolvedEntry?.capabilities) {
+            return await callEstimate(resolvedEntry);
+          }
+        }
+        throw err;
+      }
+    },
+  });
+  return { ...pricing, pricedSelected };
+}
+
 async function price(
   db: Pool,
   media: QuoteMediaEstimator,
@@ -398,104 +682,80 @@ async function price(
   const renderableEditorIds = new Set(
     fullGraph.nodes.filter((n) => isRenderableEditorNode(fullGraph, n)).map((n) => n.id),
   );
-  const isSingleEditorTarget =
-    typeof input.nodeId === 'string' && !input.nodeIds && renderableEditorIds.has(input.nodeId);
-  const batchSelection = isSingleEditorTarget
-    ? {
-        nodeScope: input.nodeId,
-        selected: nodes.filter((n) => n.id === input.nodeId),
-        skippedNonBillableIds: [] as string[],
-      }
+  const allPricedIds = new Set(nodes.filter(hasPricedModel).map((n) => n.id));
+  const hasConflictingScope =
+    input.nodeId !== undefined &&
+    input.nodeIds !== undefined &&
+    !(input.nodeIds.length === 1 && input.nodeIds[0] === input.nodeId);
+  const requestedIds =
+    input.nodeIds !== undefined
+      ? input.nodeIds
+      : input.nodeId !== undefined
+        ? [input.nodeId]
+        : undefined;
+  const isFullCanvasEditorsOnly =
+    !requestedIds &&
+    allPricedIds.size === 0 &&
+    renderableEditorIds.size > 0 &&
+    renderableEditorIds.size <= TV_QUOTE_MAX_NODES;
+  const isExplicitEditorsOnly =
+    !hasConflictingScope &&
+    requestedIds !== undefined &&
+    requestedIds.length > 0 &&
+    requestedIds.length <= TV_QUOTE_MAX_NODES &&
+    requestedIds.every((requestedId) => renderableEditorIds.has(requestedId));
+  const isEditorOnlyBatch = isFullCanvasEditorsOnly || isExplicitEditorsOnly;
+
+  const batchSelection = isEditorOnlyBatch
+    ? (() => {
+        const allRunnableScopeIds = new Set([...allPricedIds, ...renderableEditorIds]);
+        const editorScope = isFullCanvasEditorsOnly
+          ? undefined
+          : canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allRunnableScopeIds);
+        const editorSelected = editorScope
+          ? selectQuotedNodes(nodes, editorScope, renderableEditorIds)
+          : nodes.filter((n) => renderableEditorIds.has(n.id));
+        if (!editorScope && new Set(editorSelected.map((n) => n.id)).size !== editorSelected.length) {
+          throw new Denied(400, 'INVALID_BATCH', {
+            detail: 'INVALID_BATCH: Duplicate node IDs found in canvas batch.',
+          });
+        }
+        return {
+          nodeScope: editorScope,
+          selected: editorSelected,
+          skippedNonBillableIds: [] as string[],
+        };
+      })()
     : resolveQuoteBatchSelection(nodes, { nodeId: input.nodeId, nodeIds: input.nodeIds });
   const nodeScope = batchSelection.nodeScope;
   const rawSelected = batchSelection.selected;
   const skippedNonBillableIds = batchSelection.skippedNonBillableIds;
-  const needsLegacyResolution =
-    !isSingleEditorTarget &&
-    rawSelected.some(
-      (item) => typeof item.data?.model === 'string' && resolveKnownLegacyTemplateModelSlug(item.data.model) !== undefined,
-    );
-  let liveCatalog: CloudCatalogModelEntry[] | undefined;
-  let catalogLoaded = false;
-  const loadLiveCatalog = async (): Promise<CloudCatalogModelEntry[] | undefined> => {
-    if (catalogLoaded) return liveCatalog;
-    catalogLoaded = true;
-    if (typeof media.catalog === 'function') {
-      liveCatalog = await media.catalog(actor).catch(() => undefined);
-    }
-    return liveCatalog;
-  };
-  if (needsLegacyResolution) {
-    await loadLiveCatalog();
-  }
-  const selected = needsLegacyResolution
-    ? rawSelected.map((item) => {
-        if (typeof item.data?.model !== 'string') return item;
-        const mapped = resolveKnownLegacyTemplateModelSlug(item.data.model, liveCatalog);
-        return mapped ? { ...item, data: { ...item.data, model: `opendesign:${mapped}` } } : item;
-      })
-    : rawSelected;
-  const catalogForNode = (item: { type?: string; data?: Record<string, unknown> }) => {
-    const rawModel = typeof item.data?.model === 'string' ? item.data.model : '';
-    if (!rawModel || !liveCatalog?.length) return undefined;
-    const bare = normalizeCloudMediaModel(rawModel);
-    const mod = item.type === 'image' || item.type === 'video' || item.type === 'audio' ? item.type : undefined;
-    return findCatalogModel(liveCatalog, bare, mod);
-  };
-  const pricing = isSingleEditorTarget
+  const pricing = isEditorOnlyBatch
     ? {
-        costs: new Map<string, bigint>(selected.map((item) => [item.id, 0n])),
+        costs: new Map<string, bigint>(rawSelected.map((item) => [item.id, 0n])),
         baseline: 0n,
+        pricedSelected: [...rawSelected],
       }
-    : await priceNodesWithDedup(selected, {
-        getCacheKey: (item) => {
-          const payload = {
-            ...item.data,
-            ...(item.type ? { nodeType: item.type } : {}),
-          };
-          const catalogEntry = catalogForNode(item);
-          const prepared =
-            typeof media.prepareEstimate === 'function'
-              ? media.prepareEstimate(payload, catalogEntry)
-              : prepareMediaEstimateSpec(payload, process.env, catalogEntry);
-          return {
-            key: prepared.cacheKey,
-            batchCount: prepared.batchCount,
-            zeroCost: prepared.modality === 'text',
-          };
-        },
-        estimateUnit: async (item) => {
-          const unitPayload = {
-            ...item.data,
-            ...(item.type ? { nodeType: item.type } : {}),
-            batchCount: 1,
-          };
-          const callEstimate = (entry?: CloudCatalogModelEntry) =>
-            typeof media.estimateUnit === 'function'
-              ? media.estimateUnit(actor, unitPayload, entry)
-              : media.estimate(actor, unitPayload, entry);
-          const initialEntry = catalogForNode(item);
-          try {
-            return await callEstimate(initialEntry);
-          } catch (err) {
-            // If AMR rejected default resolution/profile (e.g. 480p-only or 2K-only dynamic model)
-            // and we haven't consulted live catalog capabilities yet, load once and retry with
-            // published model capabilities.
-            if (!initialEntry && typeof media.catalog === 'function' && err instanceof Denied && err.status !== 402 && err.status !== 403) {
-              await loadLiveCatalog();
-              const resolvedEntry = catalogForNode(item);
-              if (resolvedEntry?.capabilities) {
-                return await callEstimate(resolvedEntry);
-              }
-            }
-            throw err;
-          }
-        },
-      });
-  const { costs, baseline } = pricing;
+    : await priceSelectedCanvasNodes(fullGraph, rawSelected, media, actor);
+  const { costs, baseline, pricedSelected } = pricing;
+  const autoReadyEditors = nodeScope
+    ? findAutoReadyEditorNodeIds(fullGraph, new Set(costs.keys()), renderableEditorIds)
+    : [];
   const extraEditorNodeIds = !nodeScope
     ? [...renderableEditorIds].filter((editorId) => !costs.has(editorId))
-    : skippedNonBillableIds.filter((editorId) => renderableEditorIds.has(editorId) && !costs.has(editorId));
+    : [
+        ...new Set([
+          ...skippedNonBillableIds.filter((editorId) => renderableEditorIds.has(editorId) && !costs.has(editorId)),
+          ...autoReadyEditors,
+        ]),
+      ];
+  const activeJobNodeIds = await findActiveCanvasJobNodeIds(db, actor.workspaceId, project, input.canvasId);
+  const overlap = classifyNodeOverlap(nodes, new Set(costs.keys()), activeJobNodeIds);
+  const remainingUnfinishedNodeCount = countRemainingUnfinishedPricedNodes(
+    nodes,
+    new Set(costs.keys()),
+    activeJobNodeIds,
+  );
   const inputFingerprint = fingerprint(
     project,
     {
@@ -508,7 +768,7 @@ async function price(
   );
   const signature = signQuoteCard(secret, actor, inputFingerprint, costs);
   const scopedIds = parseQuoteNodeScope(nodeScope);
-  const displayMeta = buildQuoteDisplayMetadata(nodes, selected);
+  const displayMeta = buildQuoteDisplayMetadata(nodes, pricedSelected);
   const card = {
     quoteId: inputFingerprint + signature,
     inputFingerprint,
@@ -521,7 +781,10 @@ async function price(
     ...(scopedIds && scopedIds.length > 1 ? { nodeIds: scopedIds } : {}),
     pricedNodeIds: [...costs.keys()],
     totalCanvasNodeCount: displayMeta.totalCanvasNodeCount,
+    remainingUnfinishedNodeCount,
     ...(displayMeta.pricedNodeLabels ? { pricedNodeLabels: displayMeta.pricedNodeLabels } : {}),
+    ...(overlap.activeNodeIds.length > 0 ? { activeNodeIds: overlap.activeNodeIds } : {}),
+    ...(overlap.completedNodeIds.length > 0 ? { completedNodeIds: overlap.completedNodeIds } : {}),
   };
   return { card, costs, extraEditorNodeIds, graphText: canvas.graph as string, nodeScope };
 }
@@ -587,18 +850,36 @@ async function stageOrders(
   for (const step of steps) {
     const jobIds = byNode.get(step.nodeId);
     if (!jobIds?.length) continue;
-    for (const jobId of jobIds) {
+    for (let idx = 0; idx < jobIds.length; idx++) {
+      const jobId = jobIds[idx]!;
       const orderSeq = String(++seq);
-      const res = await client.query(
+      const retryReason = idx > 0 ? 'user_confirmed_regenerate' : null;
+      const bodyDigest = digest(step.body);
+      const key = orderKey(actor.workspaceId, jobId, orderSeq);
+      let res = await client.query(
         `INSERT INTO tv_video_orders(workspace_id,project_id,canvas_id,node_id,job_id,order_seq,
-           idempotency_key,request_body_sha256,quote_id,execution_id,batch_id,modality,status,inspect_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',now())
+           idempotency_key,request_body_sha256,quote_id,execution_id,batch_id,modality,retry_reason,status,inspect_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'queued',now())
          ON CONFLICT DO NOTHING`,
         [
           actor.workspaceId, project, input.canvasId, step.nodeId, jobId, orderSeq,
-          orderKey(actor.workspaceId, jobId, orderSeq), digest(step.body), quote, runId, input.batchId, step.modality ?? 'video',
+          key, bodyDigest, quote, runId, input.batchId, step.modality ?? 'video', retryReason,
         ],
       );
+      // If a separate earlier run still holds an active order on the same (node_id, request_body_sha256),
+      // this newly confirmed quote/retake must still stage its own order instead of leaving an orphan queued job.
+      if (!res.rowCount && retryReason === null) {
+        res = await client.query(
+          `INSERT INTO tv_video_orders(workspace_id,project_id,canvas_id,node_id,job_id,order_seq,
+             idempotency_key,request_body_sha256,quote_id,execution_id,batch_id,modality,retry_reason,status,inspect_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'user_confirmed_regenerate','queued',now())
+           ON CONFLICT DO NOTHING`,
+          [
+            actor.workspaceId, project, input.canvasId, step.nodeId, jobId, orderSeq,
+            key, bodyDigest, quote, runId, input.batchId, step.modality ?? 'video',
+          ],
+        );
+      }
       if (res.rowCount) inserted = true;
     }
   }

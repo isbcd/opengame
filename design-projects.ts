@@ -50,6 +50,7 @@ import {
 } from './shared/design-system-audit.ts';
 import { DesignDeployService, designDeployFor } from './gateway/design-deploy.ts';
 import { getCloudTrackingBridge } from './gateway/cloud-tracking-context.ts';
+import { runTrackedDesignExport } from './gateway/design-export-tracking.ts';
 import { designScenarioToV2WorkType } from './shared/cloud-tracking-bridge.ts';
 export { designScenarioToV2WorkType };
 import { requireLocalPublishApproval, requireLocalPublishIdentity } from './gateway/publish-approval.ts';
@@ -659,6 +660,7 @@ export { designPreviewHeaders } from './shared/design-catalog-http.ts';
 export type DesignErrorCode =
   | 'INVALID_ARGUMENT'
   | 'NOT_FOUND'
+  | 'FORBIDDEN'
   | 'VERSION_CONFLICT'
   | 'COMMENT_CONFLICT'
   | 'UNSUPPORTED'
@@ -677,11 +679,12 @@ export class DesignError extends Error {
     this.code = code;
     this.status = status ?? (
       code === 'NOT_FOUND' ? 404
-        : code === 'VERSION_CONFLICT' || code === 'COMMENT_CONFLICT' || code === 'DEPLOY_CONFLICT' ? 409
-          : code === 'AUTH_REQUIRED' ? 401
-            : code === 'UNSUPPORTED' ? 501
-              : code === 'DEPLOY_FAILED' ? 502
-                : 400
+        : code === 'FORBIDDEN' ? 403
+          : code === 'VERSION_CONFLICT' || code === 'COMMENT_CONFLICT' || code === 'DEPLOY_CONFLICT' ? 409
+            : code === 'AUTH_REQUIRED' ? 401
+              : code === 'UNSUPPORTED' ? 501
+                : code === 'DEPLOY_FAILED' ? 502
+                  : 400
     );
   }
 }
@@ -1747,6 +1750,20 @@ export class DesignProjects {
     return this.local;
   }
 
+  /**
+   * Signs a fresh cloud preview base URL for `projectId` when cloud preview signing is configured,
+   * or returns undefined on desktop or when `projectId` cannot carry a signed preview token (OPEND-8724).
+   */
+  signPreviewBase(projectId: string): string | undefined {
+    if (!this.previewBase) return undefined;
+    try {
+      return this.previewBase(projectId);
+    } catch {
+      // fail-open: non-UUID or unsignable project ids fall back to local raw route without crashing chat reads
+      return undefined;
+    }
+  }
+
   /** Refuses work that needs the person's own computer, which the cloud API cannot do. */
   private requireLocal(what: string): void {
     if (!this.local) throw new DesignError('UNSUPPORTED', `${what} is not available in the cloud yet`, 501);
@@ -2065,6 +2082,35 @@ export class DesignProjects {
       await this.records.save(stored);
       return this.hydrate(stored, origin);
     }));
+  }
+
+  async updateVisibility(id: string, visibility: unknown, origin = ''): Promise<DesignProjectDetail> {
+    const pid = validateId(id);
+    if (visibility !== 'private' && visibility !== 'team') {
+      throw new DesignError('INVALID_ARGUMENT', 'visibility must be "private" or "team"');
+    }
+    return this.lock(async () => {
+      if (this.records.updateVisibility) {
+        try {
+          const updated = await this.records.updateVisibility(pid, visibility);
+          if (!updated) throw new DesignError('NOT_FOUND', `Design project ${pid} not found`);
+          return this.hydrate(updated, origin);
+        } catch (error) {
+          if (error instanceof DesignError) throw error;
+          const status = Number((error as { status?: unknown })?.status);
+          const message = error instanceof Error ? error.message : 'Failed to update visibility';
+          if (status === 403) throw new DesignError('FORBIDDEN', message, 403);
+          if (status === 404) throw new DesignError('NOT_FOUND', message, 404);
+          if (status === 400) throw new DesignError('INVALID_ARGUMENT', message, 400);
+          throw error;
+        }
+      }
+      const stored = await this.stored(pid, { trashed: false });
+      stored.visibility = visibility;
+      stored.updatedAt = Date.now();
+      await this.records.save(stored);
+      return this.hydrate(stored, origin);
+    });
   }
 
   async duplicate(id: string, input: { title?: string; requestId: string }, origin = ''): Promise<DesignProjectDetail> {
@@ -2924,6 +2970,7 @@ export class DesignProjects {
     mime: string;
     data: Buffer;
     projectRevision: string;
+    scenario: DesignScenarioId;
     blockedExternalResources?: string[];
     blockedExternalResourceCount?: number;
     blockedExternalCountIsLowerBound?: boolean;
@@ -2949,11 +2996,11 @@ export class DesignProjects {
         }
         entries.push({ name: '.open-design/project.json', data: Buffer.from(JSON.stringify(buildOpenDesignProjectJson(stored), null, 2), 'utf8') });
       }
-      return { filename: `${slug}${input.format === 'open-design' ? '-opendesign' : ''}.zip`, mime: 'application/zip', data: zip(entries), projectRevision };
+      return { filename: `${slug}${input.format === 'open-design' ? '-opendesign' : ''}.zip`, mime: 'application/zip', data: zip(entries), projectRevision, scenario: stored.scenario };
     }
 
     if (input.format === 'html') {
-      return { filename: `${slug}.html`, mime: 'text/html; charset=utf-8', data: Buffer.from(this.inlineHtml(entry, files), 'utf8'), projectRevision };
+      return { filename: `${slug}.html`, mime: 'text/html; charset=utf-8', data: Buffer.from(this.inlineHtml(entry, files), 'utf8'), projectRevision, scenario: stored.scenario };
     }
 
     // PDF, PNG and PPTX render in a headless browser, which only the desktop has; in the cloud the Agent makes them.
@@ -3051,14 +3098,14 @@ export class DesignProjects {
 
             if (input.format === 'png') {
               const buf = Buffer.from(await page.screenshot({ type: 'png', fullPage: !isDeck }));
-              return { filename: `${slug}.png`, mime: 'image/png', data: buf, projectRevision, ...diagnostics() };
+              return { filename: `${slug}.png`, mime: 'image/png', data: buf, projectRevision, scenario: stored.scenario, ...diagnostics() };
             }
 
             if (input.format === 'pdf') {
               const pdf = Buffer.from(await page.pdf(isDeck
                 ? { width: '1920px', height: '1080px', printBackground: true, margin: { top: 0, right: 0, bottom: 0, left: 0 } }
                 : { format: 'A4', printBackground: true, preferCSSPageSize: true }));
-              return { filename: `${slug}.pdf`, mime: 'application/pdf', data: pdf, projectRevision, ...diagnostics() };
+              return { filename: `${slug}.pdf`, mime: 'application/pdf', data: pdf, projectRevision, scenario: stored.scenario, ...diagnostics() };
             }
 
             // PPTX: capture every slide (via OD deck protocol or slide elements) + speaker notes.
@@ -3098,6 +3145,7 @@ export class DesignProjects {
               mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
               data: Buffer.from(out),
               projectRevision,
+              scenario: stored.scenario,
               ...diagnostics(),
             };
           } finally {
@@ -4472,6 +4520,13 @@ export async function designHttp(
   };
   const sendError = (error: unknown) => {
     if (error instanceof DesignError) return sendJson(error.status, { error: { code: error.code, message: error.message.replace(/^[A-Z_]+:\s*/, '') } });
+    const status = Number((error as { status?: unknown })?.status);
+    if (status === 403 || status === 404 || status === 400 || status === 409) {
+      const code = typeof (error as { code?: unknown })?.code === 'string'
+        ? (error as { code: string }).code
+        : status === 403 ? 'FORBIDDEN' : status === 404 ? 'NOT_FOUND' : status === 409 ? 'VERSION_CONFLICT' : 'INVALID_ARGUMENT';
+      return sendJson(status, { error: { code, message: (error as Error)?.message ?? 'Request failed' } });
+    }
     return sendJson(500, { error: { code: 'INVALID_ARGUMENT', message: (error as Error)?.message ?? 'Internal error' } });
   };
   const sendPreviewPreflight = () => {
@@ -4557,6 +4612,12 @@ export async function designHttp(
 
     const projState = /^projects\/([^/]+)\/state$/.exec(sub);
     if (projState && req.method === 'GET') return sendJson(200, await service.state(projState[1]));
+
+    const projVisibility = /^projects\/([^/]+)\/visibility$/.exec(sub);
+    if (projVisibility && req.method === 'PATCH') {
+      const body = await input(req, 8 * 1024);
+      return sendJson(200, { project: await service.updateVisibility(projVisibility[1], body?.visibility, origin) });
+    }
 
     const projAction = /^projects\/([^/]+)\/(duplicate|trash|restore|open-in|reveal)$/.exec(sub);
     if (projAction && req.method === 'POST') {
@@ -4645,12 +4706,9 @@ export async function designHttp(
     const exportMatch = /^projects\/([^/]+)\/export$/.exec(sub);
     if (exportMatch && req.method === 'POST') {
       const body = await input(req, 32 * 1024);
-      const result = await service.exportProject(exportMatch[1], body ?? {});
-      const kept = service.keepsEditorExports
-        ? await service.saveExportRecord(exportMatch[1], result, {
-          format: body?.format, versionId: body?.versionId, projectRevision: result.projectRevision, filePath: body?.filePath,
-        })
-        : null;
+      const { exported: result, saved: kept } = await runTrackedDesignExport(
+        dataDirectory, service, exportMatch[1], body ?? {}, service.keepsEditorExports,
+      );
       res.writeHead(200, {
         'Content-Type': result.mime,
         ...(kept ? { 'X-OpenMotion-Export-Id': kept.exportId } : {}),
@@ -4916,14 +4974,10 @@ export async function dispatchDesignTool(
       }
       case 'export': {
         if (!args.projectId || !args.format) throw new DesignError('INVALID_ARGUMENT', 'projectId and format are required');
-        const exported = await service.exportProject(args.projectId, { format: args.format, versionId: args.versionId, filePath: args.filePath });
-        const saved = await service.saveExportRecord(args.projectId, exported, {
-          format: args.format,
-          versionId: args.versionId,
-          projectRevision: exported.projectRevision,
-          filePath: args.filePath,
+        const { exported, saved } = await runTrackedDesignExport(dataDirectory, service, args.projectId, {
+          format: args.format, versionId: args.versionId, filePath: args.filePath,
           outputPath: typeof args.outputPath === 'string' && args.outputPath.trim() ? args.outputPath : undefined,
-        });
+        }, true);
         return {
           projectId: args.projectId,
           exportId: saved.exportId,

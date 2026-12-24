@@ -31,6 +31,9 @@ import {
   type TvInternalAuthorResponse,
   type TvInternalBindNodeAssetRequest,
   type TvInternalBindNodeAssetResponse,
+  type TvInternalCanvasOutputsResponse,
+  type TvInternalEditorStitchRequest,
+  type TvInternalEditorStitchResponse,
   type TvInternalIngestProjectAssetResponse,
   type TvInternalInteractiveStoryGraph,
   type TvInternalJobRecord,
@@ -56,6 +59,10 @@ import {
   type TvCanvasSummaryFields,
 } from '../../shared/tv-capabilities.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
+import {
+  buildTvInteractiveEmbedPath,
+  readValidTvInteractiveStoryId,
+} from '../../shared/tv-studio-host.ts';
 import {
   assertWorkspaceWritable,
   hasMinRole,
@@ -112,6 +119,11 @@ export interface PilotTvPort {
   listProjects(actor: PilotTvActor, options?: { limit?: number; cursor?: string }): Promise<{ projects: TvInternalProjectListItem[]; nextCursor?: string | null }>;
   listTemplates?(actor: PilotTvActor, options?: { locale?: string; query?: string }): Promise<TvInternalTemplateListResponse>;
   getCanvas(actor: PilotTvActor, input: { projectId: string; canvasId?: string }): Promise<TvInternalCanvasRecord>;
+  /** Read generated canvas node media outputs with signed URLs for SuperAgent review (OPEND-8746). */
+  getCanvasOutputs?(
+    actor: PilotTvActor,
+    input: { projectId: string; canvasId?: string; nodeIds?: string[] },
+  ): Promise<TvInternalCanvasOutputsResponse>;
   createProject(
     actor: PilotTvActor,
     input: {
@@ -148,6 +160,8 @@ export interface PilotTvPort {
   getQuoteStatus(actor: PilotTvActor, input: { projectId: string; quoteId: string }): Promise<TvInternalQuoteCard | null>;
   /** Paid production dispatch (ONLY callable after human confirmation + fingerprint + retake cap verification). */
   executeStageProduce(actor: PilotTvActor, input: TvInternalProduceRequest): Promise<TvInternalProduceResponse>;
+  /** 0-credit local FFmpeg editor timeline save & direct render dispatch (OPEND-8745). */
+  stitchEditor?(actor: PilotTvActor, input: TvInternalEditorStitchRequest): Promise<TvInternalEditorStitchResponse>;
   adaptDrama?(actor: PilotTvActor, input: { projectId?: string; subAction: string; params: Args }): Promise<Args>;
   sculta3d?(actor: PilotTvActor, input: { projectId?: string; subAction: string; params: Args }): Promise<Args>;
   interactiveStory?(actor: PilotTvActor, input: { projectId: string; subAction: string; params: Args }): Promise<Args>;
@@ -211,11 +225,20 @@ export function canonicalQuoteNodeScope(
 }
 
 const GENERATABLE_QUOTED_TV_NODE_TYPES = new Set(['video', 'image', 'audio', 'text', 'script']);
+const NON_BILLABLE_QUOTED_TV_NODE_TYPES = new Set(['editor', 'director', 'note', 'comment', 'group', 'stage3d']);
 
 function isGeneratablePricedTvNode(node: TvCanvasGraphNode): boolean {
   if (typeof node.data?.model !== 'string' || node.data.model.trim().length === 0) return false;
   const rawKind = String(node.type ?? node.data?.nodeType ?? '').trim().toLowerCase();
   return !rawKind || GENERATABLE_QUOTED_TV_NODE_TYPES.has(rawKind);
+}
+
+function isNonBillableQuotedTvNode(node: TvCanvasGraphNode): boolean {
+  const rawKind = String(node.type ?? node.data?.nodeType ?? '').trim().toLowerCase();
+  if (rawKind.length > 0 && NON_BILLABLE_QUOTED_TV_NODE_TYPES.has(rawKind)) return true;
+  if (typeof node.data?.model === 'string' && node.data.model.trim().length > 0) return false;
+  if (rawKind !== 'image' && rawKind !== 'video' && rawKind !== 'audio') return false;
+  return Array.isArray(node.data?.outputAssets) && node.data.outputAssets.length > 0;
 }
 
 /**
@@ -419,6 +442,11 @@ export function buildTvOneHopNeighborhood(record: TvInternalCanvasRecord, nodeId
   };
 }
 
+function compactNodeSummaryItem(node: TvCanvasGraphNode) {
+  const { promptPreview: _omit, ...summaryFields } = compactNodePreview(node);
+  return summaryFields;
+}
+
 function buildTvSummaryView(record: TvInternalCanvasRecord): Args {
   const nodes = Array.isArray(record.graph?.nodes) ? record.graph.nodes : [];
   const edges = Array.isArray(record.graph?.edges) ? record.graph.edges : [];
@@ -434,7 +462,7 @@ function buildTvSummaryView(record: TvInternalCanvasRecord): Args {
     compactSummary,
     compactSummaryBytes,
     summary,
-    nodeIndex: nodes.map(compactNodePreview),
+    nodeIndex: nodes.map(compactNodeSummaryItem),
     edgeCount: edges.length,
   };
 }
@@ -636,6 +664,18 @@ export interface DispatchPilotTvOptions {
     sizeBytes: number;
     bytes: Buffer;
   }>;
+  /** Optional conversation-scoped upload reader for binding active chat attachments (`uploadId`) directly to TV nodes (OPEND-8595). */
+  readonly readChatUploadBytes?: (
+    auth: AuthContext,
+    input: { uploadId: string; maxBytes?: number },
+  ) => Promise<{
+    uploadId: string;
+    filename: string;
+    mimeType: string;
+    sha256?: string;
+    sizeBytes: number;
+    bytes: Buffer;
+  }>;
 }
 
 const BRIDGEABLE_ASSET_UUID_RE =
@@ -646,12 +686,24 @@ function extractBridgeableWorkspaceAssetUuid(rawAssetId: string): string | null 
   return match ? match[1].toLowerCase() : null;
 }
 
+const PRESERVE_NULL_BILLING_GUARD_KEYS: ReadonlySet<string> = new Set([
+  'dryRun',
+  ...CONFIRMATION_BYPASS_KEYS,
+]);
+
 /**
  * Normalizes ergonomic TV Kernel v2 arguments before strict JSON Schema validation
- * (e.g. stringified `params`, numeric `expectedRevision` / `batchId`).
+ * (e.g. stringified `params`, numeric `expectedRevision` / `batchId`, harmless optional `null` fields).
+ * Preserves `null` on billing/confirmation guard keys (`dryRun` and `CONFIRMATION_BYPASS_KEYS`) so
+ * `{ dryRun: null, quoteId }` fails schema validation rather than defaulting into live paid execution.
  */
 export function normalizeTvKernelArgs(rawArgs: Args): Args {
   const next: Args = { ...rawArgs };
+  for (const [key, val] of Object.entries(next)) {
+    if (val === null && key !== 'action' && key !== 'studio' && key !== 'verifier' && !PRESERVE_NULL_BILLING_GUARD_KEYS.has(key)) {
+      delete next[key];
+    }
+  }
   if (typeof next.expectedRevision === 'number' && Number.isFinite(next.expectedRevision)) {
     next.expectedRevision = String(Math.trunc(next.expectedRevision));
   }
@@ -667,6 +719,11 @@ export function normalizeTvKernelArgs(rawArgs: Args): Args {
     }
   }
   if (paramsObj) {
+    for (const [key, val] of Object.entries(paramsObj)) {
+      if (val === null && !PRESERVE_NULL_BILLING_GUARD_KEYS.has(key)) {
+        delete paramsObj[key];
+      }
+    }
     if (typeof paramsObj.expectedRevision === 'number' && Number.isFinite(paramsObj.expectedRevision)) {
       paramsObj.expectedRevision = String(Math.trunc(paramsObj.expectedRevision));
     }
@@ -730,6 +787,45 @@ export async function dispatchPilotTvTool(
             compactSummary,
             compactSummaryBytes,
             summary,
+          },
+        };
+      }
+      if (action === 'outputs' || action === 'read_outputs') {
+        if (port.getCanvasOutputs) {
+          const outputs = await port.getCanvasOutputs(actor, {
+            projectId,
+            ...(canvasId ? { canvasId } : {}),
+            ...(nodeId ? { nodeIds: [nodeId] } : {}),
+          });
+          return {
+            workId: outputs.projectId,
+            result: { studio: 'tv', ...outputs },
+          };
+        }
+        const fallbackOutputs = (record.graph?.nodes ?? [])
+          .filter(n => !nodeId || n.id === nodeId)
+          .map(n => {
+            const d = (n.data && typeof n.data === 'object' ? n.data : {}) as Record<string, unknown>;
+            const rawAssets = Array.isArray(d.outputAssets) ? d.outputAssets : [];
+            return {
+              nodeId: n.id,
+              ...(typeof d.label === 'string' ? { label: d.label } : {}),
+              type: String(n.type ?? d.nodeType ?? 'node'),
+              status: typeof d.status === 'string' ? d.status : 'idle',
+              ...(typeof d.errorCode === 'string' ? { errorCode: d.errorCode } : {}),
+              ...(typeof d.errorMessage === 'string' ? { errorMessage: d.errorMessage } : {}),
+              assets: rawAssets,
+            };
+          })
+          .filter(entry => Boolean(nodeId) || entry.assets.length > 0 || entry.status === 'error');
+        return {
+          workId: record.projectId,
+          result: {
+            studio: 'tv',
+            projectId: record.projectId,
+            canvasId: record.canvasId,
+            revision: record.revision,
+            outputs: fallbackOutputs,
           },
         };
       }
@@ -1149,12 +1245,15 @@ export async function dispatchPilotTvTool(
         const rawNodeId = typeof params.nodeId === 'string' ? params.nodeId.trim() : '';
         if (!rawNodeId) missingFields.push('params.nodeId');
         const rawAssetId = typeof params.assetId === 'string' ? params.assetId.trim() : '';
+        const rawUploadId = typeof params.uploadId === 'string' ? params.uploadId.trim() : '';
         const rawBlobSha256 = typeof params.blobSha256 === 'string' ? params.blobSha256.trim() : '';
-        if (!rawAssetId && !rawBlobSha256) missingFields.push('params.assetId or params.blobSha256');
+        if (!rawAssetId && !rawUploadId && !rawBlobSha256) {
+          missingFields.push('params.assetId, params.uploadId, or params.blobSha256');
+        }
         if (missingFields.length > 0) {
           throw new ToolInputError(
             `Missing required bind_node_asset field(s): ${missingFields.join(', ')}.`,
-            missingFields[0].replace(/^params\./, ''),
+            missingFields[0].replace(/^params\./, '').split(',')[0].trim(),
             'missing',
           );
         }
@@ -1165,10 +1264,11 @@ export async function dispatchPilotTvTool(
             'invalid_format',
           );
         }
-        if (rawAssetId && isUnsafeExternalAssetRef(rawAssetId)) {
+        const unsafeRef = [rawAssetId, rawUploadId].find(ref => ref && isUnsafeExternalAssetRef(ref));
+        if (unsafeRef) {
           throw new CloudError(
             'INVALID_ARGUMENT',
-            'TV_UNVERIFIED_EXTERNAL_ASSET_FORBIDDEN: Only verified workspace assets (assetId or blobSha256) may be bound to a canvas node; external URLs and arbitrary paths are rejected.',
+            'TV_UNVERIFIED_EXTERNAL_ASSET_FORBIDDEN: Only verified workspace assets (assetId, uploadId, or blobSha256) may be bound to a canvas node; external URLs and arbitrary paths are rejected.',
             {
               status: 400,
               applied: false,
@@ -1226,50 +1326,100 @@ export async function dispatchPilotTvTool(
           ...(rawKind ? { kind: rawKind as 'image' | 'video' | 'audio' } : {}),
           ...(name ? { name } : {}),
         };
-        let bound: TvInternalBindNodeAssetResponse;
-        try {
-          bound = await port.bindNodeAsset(actor, bindPayload);
-        } catch (error) {
-          const isOpenTvAssetNotFound =
-            error instanceof CloudError
-            && error.status === 404
-            && error.details?.legacyCode === 'WORKSPACE_ASSET_NOT_FOUND';
-          const candidateUuid = rawAssetId ? extractBridgeableWorkspaceAssetUuid(rawAssetId) : null;
-          if (
-            !isOpenTvAssetNotFound
-            || !candidateUuid
-            || rawBlobSha256
-            || !options?.readWorkspaceAssetBytes
-            || !port.ingestProjectAsset
-          ) {
-            throw error;
+
+        const ingestAndBindBytes = async (sourceAsset: {
+          bytes: Buffer;
+          filename: string;
+          mimeType: string;
+          sha256?: string;
+        }): Promise<TvInternalBindNodeAssetResponse> => {
+          if (!port.ingestProjectAsset || !port.bindNodeAsset) {
+            throw new CloudError('SERVICE_UNAVAILABLE', 'TV asset ingestion service is unavailable.', { status: 503, applied: false });
           }
-          // Cross-studio bridge (OPEND-8555): resolve verified OpenGame workspace/upload library asset
-          // under the same authenticated workspace, ingest into OpenTV content-addressed storage, then bind.
-          requireTvScopes(auth, ['assets:read', 'projects:write']);
-          let libraryAsset: Awaited<ReturnType<NonNullable<DispatchPilotTvOptions['readWorkspaceAssetBytes']>>>;
-          try {
-            libraryAsset = await options.readWorkspaceAssetBytes(auth, { assetId: candidateUuid });
-          } catch (readErr) {
-            if (readErr instanceof CloudError && readErr.status === 404) {
-              throw error;
-            }
-            throw readErr;
-          }
+          const expectedSha256 =
+            sourceAsset.sha256 && TV_ASSET_SHA256_RE.test(sourceAsset.sha256)
+              ? sourceAsset.sha256.toLowerCase()
+              : createHash('sha256').update(sourceAsset.bytes).digest('hex');
           const ingested = await port.ingestProjectAsset(actor, {
             projectId,
-            bytes: libraryAsset.bytes,
-            filename: libraryAsset.filename,
-            mimeType: libraryAsset.mimeType,
-            expectedSha256: libraryAsset.sha256,
+            bytes: sourceAsset.bytes,
+            filename: sourceAsset.filename,
+            mimeType: sourceAsset.mimeType,
+            expectedSha256,
           });
-          bound = await port.bindNodeAsset(actor, {
+          return port.bindNodeAsset(actor, {
             ...bindPayload,
             assetId: ingested.assetId,
             blobSha256: undefined,
             sourceProjectId: undefined,
-            name: name ?? libraryAsset.filename,
+            name: name ?? sourceAsset.filename,
           });
+        };
+
+        let bound: TvInternalBindNodeAssetResponse;
+        if (rawUploadId && !rawAssetId && !rawBlobSha256) {
+          requireTvScopes(auth, ['assets:read', 'projects:write']);
+          if (auth.authMethod !== 'pilot_turn' || !auth.pilotTurn?.chatId?.trim()) {
+            throw new CloudError(
+              'FORBIDDEN',
+              'params.uploadId can only be bound inside an active Pilot conversation.',
+              { status: 403, applied: false },
+            );
+          }
+          if (!options?.readChatUploadBytes || !port.ingestProjectAsset) {
+            throw new CloudError('SERVICE_UNAVAILABLE', 'Chat upload binding bridge is unavailable.', { status: 503, applied: false });
+          }
+          const chatUpload = await options.readChatUploadBytes(auth, { uploadId: rawUploadId });
+          bound = await ingestAndBindBytes(chatUpload);
+        } else {
+          try {
+            bound = await port.bindNodeAsset(actor, bindPayload);
+          } catch (error) {
+            const isOpenTvAssetNotFound =
+              error instanceof CloudError
+              && error.status === 404
+              && error.details?.legacyCode === 'WORKSPACE_ASSET_NOT_FOUND';
+            const candidateUuid = rawAssetId ? extractBridgeableWorkspaceAssetUuid(rawAssetId) : null;
+            if (
+              !isOpenTvAssetNotFound
+              || !candidateUuid
+              || rawBlobSha256
+              || !port.ingestProjectAsset
+              || (!options?.readWorkspaceAssetBytes && !options?.readChatUploadBytes)
+            ) {
+              throw error;
+            }
+            requireTvScopes(auth, ['assets:read', 'projects:write']);
+            let resolvedMedia: { bytes: Buffer; filename: string; mimeType: string; sha256?: string } | undefined;
+            if (options?.readWorkspaceAssetBytes) {
+              try {
+                resolvedMedia = await options.readWorkspaceAssetBytes(auth, { assetId: candidateUuid });
+              } catch (readErr) {
+                if (!(readErr instanceof CloudError && readErr.status === 404)) {
+                  throw readErr;
+                }
+              }
+            }
+            if (
+              !resolvedMedia
+              && options?.readChatUploadBytes
+              && auth.authMethod === 'pilot_turn'
+              && auth.pilotTurn?.chatId?.trim()
+            ) {
+              try {
+                resolvedMedia = await options.readChatUploadBytes(auth, { uploadId: candidateUuid });
+              } catch (uploadErr) {
+                if (uploadErr instanceof CloudError && uploadErr.status === 404) {
+                  throw error;
+                }
+                throw uploadErr;
+              }
+            }
+            if (!resolvedMedia) {
+              throw error;
+            }
+            bound = await ingestAndBindBytes(resolvedMedia);
+          }
         }
         return {
           workId: bound.projectId,
@@ -1424,6 +1574,63 @@ export async function dispatchPilotTvTool(
           );
         }
 
+        const isExplicitStitchAction =
+          !isDryRun
+          && (subAction === 'stitch' || params.stitchOnly === true || stage === 'stitch');
+
+        const dispatchZeroCreditEditorStitch = async (targetEditorNodeId?: string) => {
+          requireTvScopes(auth, ['projects:write']);
+          const port = requireTvPort(tvPort);
+          if (!port.stitchEditor) {
+            throw new CloudError('SERVICE_UNAVAILABLE', 'TV zero-credit editor stitch service is unavailable.', {
+              status: 503,
+              applied: false,
+            });
+          }
+          const editorTimeline = isPlainRecord(params.editorTimeline)
+            ? params.editorTimeline
+            : isPlainRecord(params.timeline)
+              ? params.timeline
+              : undefined;
+          const packaging = isPlainRecord(params.packaging) ? params.packaging : undefined;
+          const hasExplicitRev =
+            (typeof params.expectedRevision === 'string' && params.expectedRevision.trim().length > 0)
+            || (typeof params.expectedRevision === 'number' && Number.isFinite(params.expectedRevision));
+          const stitchRes = await port.stitchEditor(actor, {
+            ...(requestId ? { requestId } : {}),
+            workspaceId: actor.workspaceId,
+            memberId: actor.memberId,
+            role: actor.role,
+            projectId,
+            ...(canvasId ? { canvasId } : {}),
+            ...(targetEditorNodeId ?? nodeId ? { nodeId: targetEditorNodeId ?? nodeId } : {}),
+            ...(hasExplicitRev ? { expectedRevision: assertTvRevision(params.expectedRevision) } : {}),
+            ...(editorTimeline ? { editorTimeline } : {}),
+            ...(packaging ? { packaging } : {}),
+            ...(Array.isArray(params.subtitles) ? { subtitles: params.subtitles as TvInternalEditorStitchRequest['subtitles'] } : {}),
+            ...(typeof params.subtitlesSrt === 'string' ? { subtitlesSrt: params.subtitlesSrt } : {}),
+            ...(typeof params.burnSubtitles === 'boolean' ? { burnSubtitles: params.burnSubtitles } : {}),
+            ...(typeof params.keepClipAudio === 'boolean' ? { keepClipAudio: params.keepClipAudio } : {}),
+            ...(typeof params.fps === 'number' && Number.isFinite(params.fps) ? { fps: params.fps } : {}),
+          });
+          return {
+            workId: projectId,
+            result: {
+              ...stitchRes,
+              studio: 'tv',
+              action: 'stage_produce',
+              subAction: 'stitch',
+              zeroCredit: true,
+              confirmationRequired: false,
+              embedPath: stitchRes.embedPath || buildTvEmbedPath(stitchRes.projectId, stitchRes.canvasId),
+            },
+          };
+        };
+
+        if (isExplicitStitchAction) {
+          return dispatchZeroCreditEditorStitch(nodeId ?? (nodeIds?.length === 1 ? nodeIds[0] : undefined));
+        }
+
         if (isDryRun) {
           // Quote preview is read-only and MUST NEVER dispatch or queue any paid job.
           requireTvScopes(auth, ['projects:read']);
@@ -1432,10 +1639,43 @@ export async function dispatchPilotTvTool(
             (typeof params.expectedRevision === 'string' && params.expectedRevision.trim().length > 0)
             || (typeof params.expectedRevision === 'number' && Number.isFinite(params.expectedRevision));
           let expectedRevision = hasExplicitRev ? assertTvRevision(params.expectedRevision) : '';
-          if (!canvasId || !expectedRevision) {
-            const liveCanvas = await port.getCanvas(actor, { projectId, ...(canvasId ? { canvasId } : {}) });
-            if (!canvasId) canvasId = liveCanvas.canvasId;
-            if (!expectedRevision) expectedRevision = assertTvRevision(liveCanvas.revision);
+          let dryRunCanvas: TvInternalCanvasRecord | undefined;
+          if (!canvasId || !expectedRevision || stage === 'stitch' || nodeId || nodeIds) {
+            dryRunCanvas = await port.getCanvas(actor, { projectId, ...(canvasId ? { canvasId } : {}) });
+            if (!canvasId) canvasId = dryRunCanvas.canvasId;
+            if (!expectedRevision) expectedRevision = assertTvRevision(dryRunCanvas.revision);
+          }
+          // 0-credit editor-only quote preview: inform caller directly instead of failing INVALID_BATCH (OPEND-8745).
+          const dryRunTargetIds = nodeIds ?? (nodeId ? [nodeId] : undefined);
+          const dryRunNodesById = new Map((dryRunCanvas?.graph?.nodes ?? []).map(n => [n.id, n]));
+          const targetsAreEditorOnly =
+            stage === 'stitch'
+            || (Boolean(dryRunTargetIds?.length) && dryRunTargetIds!.every(id => {
+              const target = dryRunNodesById.get(id);
+              const kind = target ? nodeType(target) : '';
+              return kind === 'editor' || kind === 'stitch';
+            }));
+          if (targetsAreEditorOnly) {
+            const editorNodeId =
+              dryRunTargetIds?.[0]
+              ?? (dryRunCanvas?.graph?.nodes ?? []).find(n => {
+                const k = nodeType(n);
+                return k === 'editor' || k === 'stitch';
+              })?.id;
+            return {
+              workId: projectId,
+              result: {
+                studio: 'tv',
+                action: 'stage_produce',
+                dryRun: true,
+                zeroCredit: true,
+                confirmationRequired: false,
+                queuedJobs: 0,
+                ...(editorNodeId ? { nodeId: editorNodeId } : {}),
+                advisory:
+                  'Editor stitching uses local FFmpeg at 0 credits and requires no human quote confirmation. Call stage_produce with params.subAction="stitch" (optionally with editorTimeline, packaging, and subtitles) to render directly.',
+              },
+            };
           }
           const quote = await port.previewQuote(actor, {
             workspaceId: actor.workspaceId,
@@ -1448,18 +1688,47 @@ export async function dispatchPilotTvTool(
             ...(nodeId ? { nodeId } : {}),
             ...(nodeIds ? { nodeIds } : {}),
           });
+          const estimateOnly = params.estimateOnly === true;
+          const alreadyCovered = quote.alreadyCovered === true;
+          const confirmationRequired = !estimateOnly && !alreadyCovered;
+          const activeCount = quote.activeNodeIds?.length ?? 0;
+          const completedCount = quote.completedNodeIds?.length ?? 0;
+          const advisory = alreadyCovered
+            ? `All ${quote.pricedNodeIds?.length ?? 0} quoted node(s) are already covered (${activeCount} running/queued, ${completedCount} completed). No confirmation card was emitted; do NOT ask the user to confirm again.`
+            : estimateOnly
+              ? 'Read-only credit estimate (estimateOnly=true). No confirmation card was emitted.'
+              : undefined;
           return {
             workId: projectId,
             result: {
               studio: 'tv',
               action: 'stage_produce',
               dryRun: true,
-              confirmationRequired: true,
+              confirmationRequired,
+              ...(alreadyCovered ? { alreadyCovered: true } : {}),
+              ...(estimateOnly ? { estimateOnly: true } : {}),
+              ...(advisory ? { advisory } : {}),
               queuedJobs: 0,
               retakeCapPercent: 100 / TV_RETAKE_CAP_DIVISOR,
               quote,
             },
           };
+        }
+
+        const quoteId = typeof params.quoteId === 'string' ? params.quoteId.trim() : '';
+        // If caller targeted ONLY an editor node without quoteId, auto-route to 0-credit direct stitch (OPEND-8745).
+        if (!quoteId && (nodeId || (nodeIds && nodeIds.length === 1))) {
+          const candidateId = nodeId ?? nodeIds![0];
+          const port = requireTvPort(tvPort);
+          if (port.stitchEditor) {
+            const liveCanvas = await port.getCanvas(actor, { projectId, ...(canvasId ? { canvasId } : {}) });
+            const target = (liveCanvas.graph?.nodes ?? []).find(n => n.id === candidateId);
+            const targetKind = target ? nodeType(target) : '';
+            if (targetKind === 'editor' || targetKind === 'stitch') {
+              if (!canvasId) canvasId = liveCanvas.canvasId;
+              return dispatchZeroCreditEditorStitch(candidateId);
+            }
+          }
         }
 
         const expectedRevision = assertTvRevision(params.expectedRevision);
@@ -1472,7 +1741,6 @@ export async function dispatchPilotTvTool(
         if (!requestId) {
           throw new ToolInputError('requestId is required for paid stage_produce execution.', 'requestId', 'missing');
         }
-        const quoteId = typeof params.quoteId === 'string' ? params.quoteId.trim() : '';
         if (!quoteId) {
           throw new CloudError(
             'FORBIDDEN',
@@ -1553,9 +1821,21 @@ export async function dispatchPilotTvTool(
           );
         }
 
-        const allPricedIds = (liveCanvas.graph?.nodes ?? [])
+        const canvasNodes = liveCanvas.graph?.nodes ?? [];
+        const nodeById = new Map(canvasNodes.map(n => [n.id, n]));
+        const allPricedIds = canvasNodes
           .filter(isGeneratablePricedTvNode)
           .map(n => n.id);
+        const filteredExecutionNodeIds =
+          nodeIds !== undefined
+            ? (() => {
+                const remaining = nodeIds.filter(id => {
+                  const found = nodeById.get(id);
+                  return !(found && isNonBillableQuotedTvNode(found));
+                });
+                return remaining.length > 0 ? remaining : nodeIds;
+              })()
+            : undefined;
         // For retakes against a confirmed batch or subset quote, bind the fingerprint to the confirmed quote scope
         // (supports both decoded `liveQuote.nodeIds` and legacy `"subset:..."` in `liveQuote.nodeId`).
         const confirmedQuoteScope =
@@ -1564,7 +1844,7 @@ export async function dispatchPilotTvTool(
             : liveQuote.nodeId;
         const quoteScope = isRetake
           ? confirmedQuoteScope
-          : canonicalQuoteNodeScope(nodeId, nodeIds, allPricedIds);
+          : canonicalQuoteNodeScope(nodeId, filteredExecutionNodeIds, allPricedIds);
         const expectedFingerprint = computeTvQuoteFingerprint({
           projectId,
           canvasId,
@@ -1647,8 +1927,8 @@ export async function dispatchPilotTvTool(
         const produceNodeIds =
           quoteScope?.startsWith(TV_QUOTE_SUBSET_PREFIX)
             ? parseQuoteNodeScopeIds(quoteScope)
-            : !isRetake && nodeIds && nodeIds.length > 0
-              ? nodeIds
+            : !produceNodeId && !isRetake && filteredExecutionNodeIds && filteredExecutionNodeIds.length > 0
+              ? filteredExecutionNodeIds
               : undefined;
 
         const executed = await port.executeStageProduce(actor, {
@@ -1814,9 +2094,39 @@ export async function dispatchPilotTvTool(
             ? { ...baseParams, canvasId: rawArgs.canvasId.trim() }
             : baseParams;
         const storyResult = await port.interactiveStory(actor, { projectId, subAction, params: forwardedParams });
+        const rawStoryId =
+          typeof storyResult.storyId === 'string' && storyResult.storyId.trim()
+            ? storyResult.storyId.trim()
+            : isPlainRecord(storyResult.story) && typeof storyResult.story.id === 'string' && storyResult.story.id.trim()
+              ? storyResult.story.id.trim()
+              : undefined;
+        const validStoryId = readValidTvInteractiveStoryId(rawStoryId);
+        const storyCanvasId =
+          typeof storyResult.canvasId === 'string' && storyResult.canvasId.trim()
+            ? storyResult.canvasId.trim()
+            : isPlainRecord(storyResult.story) && typeof storyResult.story.sourceCanvasId === 'string' && storyResult.story.sourceCanvasId.trim()
+              ? storyResult.story.sourceCanvasId.trim()
+              : undefined;
+        const storyRevision =
+          isPlainRecord(storyResult.story) && typeof storyResult.story.revision === 'string' && storyResult.story.revision.trim()
+            ? storyResult.story.revision.trim()
+            : undefined;
+        const embedPath = validStoryId
+          ? buildTvInteractiveEmbedPath(projectId, {
+              storyId: validStoryId,
+              ...(storyCanvasId ? { canvasId: storyCanvasId } : {}),
+              ...(storyRevision ? { revision: storyRevision } : {}),
+            })
+          : undefined;
         return {
           workId: projectId,
-          result: { studio: 'tv', action: 'interactive_story', subAction, ...storyResult },
+          result: {
+            studio: 'tv',
+            action: 'interactive_story',
+            subAction,
+            ...storyResult,
+            ...(embedPath ? { embedPath } : {}),
+          },
         };
       }
 
@@ -1988,6 +2298,16 @@ export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvP
       if (input.canvasId) qs.set('canvasId', input.canvasId);
       return requestJson('GET', `/projects/${encodeURIComponent(input.projectId)}/canvas?${qs.toString()}`, actor);
     },
+    getCanvasOutputs: (actor, input) => {
+      const qs = new URLSearchParams({ workspaceId: actor.workspaceId });
+      if (input.canvasId) qs.set('canvasId', input.canvasId);
+      if (input.nodeIds?.length) qs.set('nodeIds', input.nodeIds.join(','));
+      return requestJson<TvInternalCanvasOutputsResponse>(
+        'GET',
+        `/projects/${encodeURIComponent(input.projectId)}/canvas/outputs?${qs.toString()}`,
+        actor,
+      );
+    },
     createProject: (actor, input) =>
       requestJson('POST', '/canvases', actor, {
         requestId: input.requestId,
@@ -2070,6 +2390,8 @@ export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvP
     },
     executeStageProduce: (actor, input) =>
       requestJson('POST', `/projects/${encodeURIComponent(input.projectId)}/produce`, actor, input),
+    stitchEditor: (actor, input) =>
+      requestJson('POST', `/projects/${encodeURIComponent(input.projectId)}/canvas/stitch`, actor, input),
     adaptDrama: (actor, input) => {
       const subPath = input.projectId
         ? `/projects/${encodeURIComponent(input.projectId)}/adapt`

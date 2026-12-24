@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, useState } from 'react';
+import { act, StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { OPENTV_WORKSPACE_HEADER } from '../../../packages/opentv-contracts';
@@ -67,7 +67,7 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
         const now = Date.now();
         createdConversation = {
           id: 'sa-tv-chat-1',
-          title: body.title ?? 'TV Studio',
+          title: body.title ?? 'Short Drama Studio',
           intent: body.intent ?? 'tv',
           state: 'idle',
           messages: [],
@@ -134,6 +134,7 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
     await vi.waitFor(() => {
       const iframe = container.querySelector<HTMLIFrameElement>('.om-sa-iframe-frame iframe');
       expect(iframe?.src).toContain('/opentv-app/projects/tv-proj-1/canvas/tv-canvas-1');
+      expect(document.querySelector('.om-sa-viewer-toolbar')).toBeNull();
       expect(iframe?.src).toContain('pane=1');
     });
 
@@ -347,6 +348,98 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
     });
   });
 
+  it('survives StrictMode remount and concurrent chat refresh while resolving activeCanvasId on direct reload (OPEND-8409)', async () => {
+    const now = Date.now();
+    const makeConversation = (updatedAt: number) => ({
+      id: 'sa-reload-race-1',
+      title: 'Race Multi-Canvas Drama',
+      intent: 'tv',
+      engine: 'pilot',
+      model: 'gemini-3.8-flash',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: now,
+      updatedAt,
+      messages: [],
+      approvals: [],
+      activeArtifactId: 'tv:tv-proj-race:tv-canvas-1',
+      artifacts: [
+        {
+          id: 'tv:tv-proj-race:tv-canvas-1',
+          kind: 'web',
+          title: 'Race Multi-Canvas Drama',
+          // Intentionally omit workspaceId in stored URL to verify fallback to activeWorkspace header
+          url: '/opentv-app/projects/tv-proj-race/canvas/tv-canvas-1?cloud=1&embed=studio',
+          updatedAt,
+        },
+      ],
+    });
+
+    let releaseOverview!: () => void;
+    const overviewGate = new Promise<void>(resolve => {
+      releaseOverview = resolve;
+    });
+    let chatGetCount = 0;
+
+    const { container, root } = mountTvCompanionTest(async (url, init) => {
+      if (url.pathname === '/api/opentv/projects/tv-proj-race') {
+        const wsHeader = new Headers(init?.headers).get(OPENTV_WORKSPACE_HEADER);
+        if (wsHeader !== 'ws-1') {
+          return new Response(JSON.stringify({ error: 'not found in personal workspace' }), { status: 404 });
+        }
+        await overviewGate;
+        return Response.json({
+          project: { id: 'tv-proj-race', name: 'Race Multi-Canvas Drama', activeCanvasId: 'tv-canvas-2' },
+        });
+      }
+      if (url.pathname.endsWith('/super-agent/chats/sa-reload-race-1')) {
+        chatGetCount += 1;
+        return Response.json({ conversation: makeConversation(now + chatGetCount * 1000) });
+      }
+      if (url.pathname.endsWith('/super-agent/chats')) {
+        return Response.json({ conversations: [{ ...makeConversation(now), artifactCount: 1 }], externalTasks: [] });
+      }
+      return Response.json({});
+    });
+
+    await act(async () => {
+      await preloadArtifactBrowserPane();
+      root.render(
+        <StrictMode>
+          <I18nProvider initialLocale="en">
+            <SuperAgentWorkspace
+              active
+              chatId="sa-reload-race-1"
+              requestedMode={null}
+              requestedTvCanvas={null}
+              onChatIdChange={vi.fn()}
+              onOpenDesignProject={vi.fn()}
+              onOpenMotionProject={vi.fn()}
+              onOpenAsset={vi.fn()}
+              onOpenBrandKit={vi.fn()}
+              onOpenAgentSettings={vi.fn()}
+              onOpenMcp={vi.fn()}
+            />
+          </I18nProvider>
+        </StrictMode>,
+      );
+    });
+
+    // Wait for initial render + StrictMode effect churn while overview fetch is still pending, then resolve overview.
+    await vi.waitFor(() => {
+      expect(container.querySelector<HTMLIFrameElement>('.om-sa-iframe-frame iframe')).not.toBeNull();
+    });
+    await act(async () => {
+      releaseOverview();
+    });
+
+    await vi.waitFor(() => {
+      const iframe = container.querySelector<HTMLIFrameElement>('.om-sa-iframe-frame iframe');
+      expect(iframe?.src).toContain('/opentv-app/projects/tv-proj-race/canvas/tv-canvas-2');
+      expect(iframe?.src).not.toContain('tv-canvas-1');
+    });
+  });
+
   it('clears the TV companion loading state when chat creation fails so fallback preview stays usable', async () => {
     const onChatIdChange = vi.fn();
     const { container, root } = mountTvCompanionTest(async (url, init) => {
@@ -515,5 +608,252 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
       } as PointerEventInit));
     });
     expect(viewerSlot.style.width).toBe('820px');
+  });
+
+  it('re-syncs server-persisted activeCanvasId when switching away and returning to a TV chat in SPA mode (OPEND-8409)', async () => {
+    const now = Date.now();
+    let serverActiveCanvasId = 'tv-canvas-1';
+    const tvChat = {
+      id: 'sa-spa-tv-1',
+      title: 'SPA Multi-Canvas Drama',
+      intent: 'tv',
+      engine: 'pilot',
+      model: 'gemini-3.8-flash',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+      approvals: [],
+      activeArtifactId: 'tv:tv-proj-spa:tv-canvas-1',
+      artifacts: [
+        {
+          id: 'tv:tv-proj-spa:tv-canvas-1',
+          kind: 'web',
+          title: 'SPA Multi-Canvas Drama',
+          url: '/opentv-app/projects/tv-proj-spa/canvas/tv-canvas-1?cloud=1&embed=studio&workspaceId=ws-1',
+          updatedAt: now,
+        },
+      ],
+    };
+    const otherChat = {
+      id: 'sa-spa-other',
+      title: 'Other Chat',
+      intent: 'general',
+      engine: 'pilot',
+      model: 'gemini-3.8-flash',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+      approvals: [],
+      artifacts: [],
+    };
+
+    const { container, root } = mountTvCompanionTest(async (url) => {
+      if (url.pathname === '/api/opentv/projects/tv-proj-spa') {
+        return Response.json({
+          project: { id: 'tv-proj-spa', name: 'SPA Multi-Canvas Drama', activeCanvasId: serverActiveCanvasId },
+        });
+      }
+      if (url.pathname.endsWith('/super-agent/chats/sa-spa-tv-1')) {
+        return Response.json({ conversation: tvChat });
+      }
+      if (url.pathname.endsWith('/super-agent/chats/sa-spa-other')) {
+        return Response.json({ conversation: otherChat });
+      }
+      if (url.pathname.endsWith('/super-agent/chats')) {
+        return Response.json({
+          conversations: [
+            { ...tvChat, artifactCount: 1 },
+            { ...otherChat, artifactCount: 0 },
+          ],
+          externalTasks: [],
+        });
+      }
+      return Response.json({});
+    });
+
+    const renderChat = async (activeChatId: string) => {
+      await act(async () => {
+        await preloadArtifactBrowserPane();
+        root.render(
+          <I18nProvider initialLocale="en">
+            <SuperAgentWorkspace
+              active
+              chatId={activeChatId}
+              requestedMode={null}
+              requestedTvCanvas={null}
+              onChatIdChange={vi.fn()}
+              onOpenDesignProject={vi.fn()}
+              onOpenMotionProject={vi.fn()}
+              onOpenAsset={vi.fn()}
+              onOpenBrandKit={vi.fn()}
+              onOpenAgentSettings={vi.fn()}
+              onOpenMcp={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+    };
+
+    await renderChat('sa-spa-tv-1');
+    await vi.waitFor(() => {
+      const iframe = container.querySelector<HTMLIFrameElement>('.om-sa-iframe-frame iframe');
+      expect(iframe?.src).toContain('/opentv-app/projects/tv-proj-spa/canvas/tv-canvas-1');
+    });
+
+    // User switches to Canvas 2 inside the TV iframe, then navigates to another chat and back in SPA mode
+    serverActiveCanvasId = 'tv-canvas-2';
+    await renderChat('sa-spa-other');
+    await renderChat('sa-spa-tv-1');
+
+    await vi.waitFor(() => {
+      const iframe = container.querySelector<HTMLIFrameElement>('.om-sa-iframe-frame iframe');
+      expect(iframe?.src).toContain('/opentv-app/projects/tv-proj-spa/canvas/tv-canvas-2');
+    });
+  });
+
+  it('opens TV interactive stories in SuperAgent companion without requiring a canvasId and upserts onto linked chats', async () => {
+    const now = Date.now();
+    const createdRequests: Array<Record<string, unknown>> = [];
+    const createdChat = {
+      id: 'sa-tv-ig-1',
+      title: 'Midnight Elevator',
+      intent: 'tv',
+      engine: 'pilot',
+      model: 'gemini-3.8-flash',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+      approvals: [],
+      artifacts: [
+        {
+          id: 'tv-interactive:tv-proj-ig:story-1',
+          kind: 'web',
+          title: 'Midnight Elevator',
+          subtitle: 'TV Interactive Story',
+          projectId: 'tv-proj-ig',
+          url: '/opentv-app/projects/tv-proj-ig/interactive?cloud=1&embed=studio&story=story-1&mode=play&workspaceId=ws-1',
+          createdAt: now,
+          updatedAt: now,
+          presentedAt: now,
+        },
+      ],
+    };
+
+    const { container, root } = mountTvCompanionTest(async (url, init) => {
+      if (url.pathname === '/api/opentv/projects/tv-proj-ig') {
+        return Response.json({
+          project: { id: 'tv-proj-ig', name: 'Midnight Elevator' },
+        });
+      }
+      if (url.pathname.endsWith('/super-agent/chats') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+        createdRequests.push(body);
+        return Response.json({ conversation: createdChat }, { status: 201 });
+      }
+      if (url.pathname.endsWith('/super-agent/chats')) {
+        return Response.json({ conversations: [], externalTasks: [] });
+      }
+      if (url.pathname.endsWith('/super-agent/chats/sa-tv-ig-1')) {
+        return Response.json({ conversation: createdChat });
+      }
+      return Response.json({});
+    });
+
+    await act(async () => {
+      await preloadArtifactBrowserPane();
+      root.render(
+        <I18nProvider initialLocale="en">
+          <SuperAgentWorkspace
+            active
+            chatId={null}
+            requestedMode="tv"
+            requestedTvCanvas={{
+              kind: 'interactive',
+              projectId: 'tv-proj-ig',
+              storyId: 'story-1',
+              mode: 'play',
+              workspaceId: 'ws-1',
+            }}
+            onChatIdChange={vi.fn()}
+            onOpenDesignProject={vi.fn()}
+            onOpenMotionProject={vi.fn()}
+            onOpenAsset={vi.fn()}
+            onOpenBrandKit={vi.fn()}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    await vi.waitFor(() => {
+      const iframe = container.querySelector<HTMLIFrameElement>('.om-sa-iframe-frame iframe');
+      expect(iframe?.src).toContain('/opentv-app/projects/tv-proj-ig/interactive?');
+      expect(iframe?.src).toContain('story=story-1');
+      expect(iframe?.src).toContain('mode=play');
+      expect(iframe?.src).toContain('pane=1');
+    });
+    // Interactive studio artifact hides the generic web address bar
+    expect(container.querySelector('.om-sa-address-form')).toBeNull();
+    expect(createdRequests.length).toBe(1);
+    expect((createdRequests[0].initialArtifact as { id?: string })?.id).toBe('tv-interactive:tv-proj-ig:story-1');
+  });
+
+  it('clears the interactive TV companion loading state when chat creation fails so fallback preview stays usable', async () => {
+    const onChatIdChange = vi.fn();
+    const { container, root } = mountTvCompanionTest(async (url, init) => {
+      if (url.pathname === '/api/opentv/projects/tv-proj-ig-err') {
+        return Response.json({ project: { id: 'tv-proj-ig-err', name: 'Offline Interactive Story' } });
+      }
+      if (url.pathname.endsWith('/super-agent/chats') && (!init?.method || init.method === 'GET')) {
+        return Response.json({ conversations: [], externalTasks: [] });
+      }
+      if (url.pathname.endsWith('/super-agent/chats') && init?.method === 'POST') {
+        return new Response(JSON.stringify({ error: 'temporary failure' }), { status: 500 });
+      }
+      return Response.json({});
+    });
+
+    await act(async () => {
+      await preloadArtifactBrowserPane();
+      root.render(
+        <I18nProvider initialLocale="en">
+          <SuperAgentWorkspace
+            active
+            chatId={null}
+            requestedMode="tv"
+            requestedTvCanvas={{
+              kind: 'interactive',
+              projectId: 'tv-proj-ig-err',
+              storyId: 'story-err',
+              mode: 'play',
+              workspaceId: 'ws-1',
+            }}
+            onChatIdChange={onChatIdChange}
+            onOpenDesignProject={vi.fn()}
+            onOpenMotionProject={vi.fn()}
+            onOpenAsset={vi.fn()}
+            onOpenBrandKit={vi.fn()}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('.om-sa-loading')).toBeNull();
+      const iframe = container.querySelector<HTMLIFrameElement>('.om-sa-iframe-frame iframe');
+      expect(iframe?.src).toContain('/opentv-app/projects/tv-proj-ig-err/interactive?');
+      expect(iframe?.src).toContain('story=story-err');
+      expect(iframe?.src).toContain('mode=play');
+    });
+    expect(onChatIdChange).not.toHaveBeenCalled();
   });
 });

@@ -405,7 +405,7 @@ export function StoryNodeInspector(props: StoryNodeInspectorProps) {
   const current = disabled(tab) ? 'basic' : tab;
   return <aside className="otv-ig-side" data-testid="story-inspector">
     <header className="otv-ig-actions">
-      <Button size="xs" icon={<RiPlayLine />} onClick={() => props.onPlayFromNode(node.id)}>{copy.playHere}</Button>
+      <Button size="sm" icon={<RiPlayLine />} onClick={() => props.onPlayFromNode(node.id)}>{copy.playHere}</Button>
       <IconButton variant="ghost" size="xs" icon={<RiFileCopyLine />} aria-label={copy.duplicateScene}
         onClick={() => props.onDuplicateNode(node.id)} />
       <RemoveItem label={copy.deleteScene} remove={() => props.onDeleteNode(node.id)} />

@@ -1,12 +1,13 @@
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
+import { Divider } from 'open-design-ui/divider';
 import { creativeStudios, type CreativeStudio, type MediaStudio } from '../../../shared/studio-catalog';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { brand } from '../../../packages/design-system/index.js';
-import { RemixIcon } from '../icons/RemixIcons';
 import { usesHostedStudioAccount, useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useI18n } from '../i18n/I18n';
-import { DesktopWindowControls, useEffectiveStudioContext, type AppNavigationProps } from './AppSidebar';
+import { useEffectiveStudioContext } from './useEffectiveStudioContext';
+import { DesktopWindowControls, type AppNavigationProps } from './AppSidebar';
 import { useOptionalAgentTasks } from '../super-agent/AgentTasksContext';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { TopBarRouterLink } from './AppsCornerEntries';
@@ -31,6 +32,7 @@ import { workspacePageHref } from './workspacePageRouting';
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
 import { WorkspaceSearchTrigger } from './WorkspaceSearchTrigger';
 import './homeLanding.css';
+import { RiArrowDownSLine } from 'open-design-ui/icons';
 
 /**
  * The Community path. Built from the Explore link so it keeps what every workspace link keeps (embedding
@@ -293,7 +295,7 @@ export function HomeTopNav({
         <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onExplore ? 'page' : undefined} onClick={() => { click('nav_explore', 'explore'); onOpenPage('explore'); }}>
           {t('Explore')}
         </Button>
-        <span className="om-home-topnav-divider" aria-hidden="true" />
+        <Divider orientation="vertical" className="om-home-topnav-divider h-3.5" aria-hidden="true" />
         {primary.map(studio => (
           <Button
             key={studio.id}
@@ -308,7 +310,7 @@ export function HomeTopNav({
             {t(studio.title)}
           </Button>
         ))}
-        <span className="om-home-topnav-divider" aria-hidden="true" />
+        <Divider orientation="vertical" className="om-home-topnav-divider h-3.5" aria-hidden="true" />
         {hostedAccount && defaultSignupGrantImageModel(signupOffer) ? (
           <Popover align="start" openOnHover open={imageMenuOpen} onOpenChange={setImageMenuOpen}
             aria-label={t('Image')}
@@ -336,12 +338,12 @@ export function HomeTopNav({
             {t('Audio')}
           </Button>
         )}
-        <span className="om-home-topnav-divider" aria-hidden="true" />
+        <Divider orientation="vertical" className="om-home-topnav-divider h-3.5" aria-hidden="true" />
         {compactNav ? (
           <Popover open={moreOpen} onOpenChange={setMoreOpen} align="end" aria-label={t('More')}
             trigger={<Button variant="plain" type="button" className="om-home-topnav-link om-home-topnav-more"
               aria-current={onCommunityActive || onMcpActive || onPluginsActive ? 'page' : undefined}>
-              {t('More')}<RemixIcon name="arrow-down-s-line" size={14} />
+              {t('More')}<RiArrowDownSLine size={14} />
             </Button>}>
             <div className="om-home-topnav-more-links">{secondaryLinks}</div>
           </Popover>

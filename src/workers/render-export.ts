@@ -2,10 +2,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
 import { access, mkdir, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
+import { createRenderRoot, isRenderScratchDir, removeScratch } from './render-scratch.ts';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import sharp from 'sharp';
 import {
   CANVAS_DIMENSIONS,
@@ -80,6 +81,19 @@ import {
   processBakeCatalogFilmstripsJob,
   type BakeCatalogFilmstripsDeps,
 } from './catalog-filmstrip-bake.ts';
+import {
+  computeQueueWaitSeconds,
+  isJobInputSynthetic,
+  motionExportCancelOutcome,
+  normalizeMotionExportCancelReason,
+  normalizeStabilitySurface,
+  recordMotionExportOutcome,
+  recordMotionRenderQueueWait,
+  resolvePersistedCancelReason,
+  type MotionExportCancelReason,
+  type MotionExportOutcome,
+  type StabilitySurface,
+} from '../observability/metrics.ts';
 
 const HYDRATION_CONCURRENCY = 8;
 const HYDRATION_LARGE_FILE_BYTES = 10 * 1024 * 1024;
@@ -224,6 +238,7 @@ export interface RenderExportDeps {
   readonly eventBus: Pick<RedisEventBus, 'publish' | 'subscribe' | 'publishRenderWorkerHealth'>;
   readonly logger: Logger;
   readonly workerId: string;
+  readonly surface?: StabilitySurface;
   readonly cloudTracking?: CloudTrackingHandle;
   readonly workUsableMilestones?: WorkUsableMilestoneService;
   readonly runtimeRoot?: string;
@@ -576,34 +591,23 @@ export function startRenderHealthHeartbeat(options: {
 }
 
 const TRAILER_TEMP_PREFIXES = ['opengame-revision-', 'openmotion-game-chrome-'];
-const TRAILER_TEMP_MAX_AGE_MS = 60 * 60_000;
+const SHARED_TEMP_MAX_AGE_MS = 60 * 60_000;
 
-/**
- * Remove stale ephemeral `/tmp/om-render-*`, `/tmp/om-thumb-*` and `/tmp/om-filmstrip-*` folders, and the game copies
- * and browser profiles of game trailer recordings (`opengame-revision-*`, `openmotion-game-chrome-*`, once an hour old),
- * left by hard OOM kills.
- */
-export async function sweepStaleRenderTempDirs(tmpBaseDir = os.tmpdir(), logger?: Logger): Promise<number> {
+/** Sweep before starting the consumer. Shared local directories may still belong to other processes. */
+export async function sweepStaleRenderTempDirs(tmpBaseDir = os.tmpdir(), logger?: Logger, exclusive = false): Promise<number> {
   let removed = 0;
   try {
     const entries = await readdir(tmpBaseDir, { withFileTypes: true });
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
-      if (
-        !entry.name.startsWith('om-render-') &&
-        !entry.name.startsWith('om-thumb-') &&
-        !entry.name.startsWith('om-filmstrip-') &&
-        !TRAILER_TEMP_PREFIXES.some((prefix) => entry.name.startsWith(prefix))
-      ) {
-        continue;
-      }
-      // These names are also used by the api and the desktop; on a shared machine only long-abandoned ones go.
-      if (TRAILER_TEMP_PREFIXES.some((prefix) => entry.name.startsWith(prefix))) {
+      const shared = isRenderScratchDir(entry.name) || TRAILER_TEMP_PREFIXES.some(prefix => entry.name.startsWith(prefix)) ||
+        /^(?:openmotion-trailer-frames|trailer-cover)-[a-zA-Z0-9]{6}$/.test(entry.name);
+      if (!shared && !/^om-(?:render|thumb|filmstrip)-/.test(entry.name)) continue;
+      if (!exclusive && shared) {
         const modified = await stat(path.join(tmpBaseDir, entry.name)).then((info) => info.mtimeMs).catch(() => Date.now());
-        if (Date.now() - modified < TRAILER_TEMP_MAX_AGE_MS) continue;
+        if (Date.now() - modified < SHARED_TEMP_MAX_AGE_MS) continue;
       }
-      await rm(path.join(tmpBaseDir, entry.name), { recursive: true, force: true }).catch(() => {});
-      removed += 1;
+      if (await removeScratch(path.join(tmpBaseDir, entry.name), logger)) removed += 1;
     }
   } catch (error) {
     logger?.warn('Failed to sweep stale render temp dirs', { tmpBaseDir, error });
@@ -1250,12 +1254,12 @@ async function verifyContainerHeader(filePath: string, format: string): Promise<
  * Execute an `export_render` job on `worker-render` (`attempts: 1`):
  * 1. Acquire fencing `claim_token` on `jobs` (`state = 'queued' -> 'running'`).
  * 2. Subscribe to `om:cancel:{jobId}` for immediate subprocess tree termination.
- * 3. Hydrate frozen `project_version_files` into `/tmp/om-render-<jobId>` + inject Studio parity scripts.
+ * 3. Hydrate frozen `project_version_files` into `om-render-<random>` + inject Studio parity scripts.
  * 4. Spawn `hyperframes render` with strictly stripped allowlist env (`buildRenderSubprocessEnv`).
  * 5. Run `verify-export` technical validation on MP4 outputs.
  * 6. Upload MP4 + `render.log` to `exportKey(wid, jobId, name)`, update PG `jobs` checking `claim_token`
  *    (or delete uploaded MP4 and finalize `cancelled` if cancelled mid-flight), publish `om:job:{jobId}`.
- * 7. UNCONDITIONALLY wipe `/tmp/om-render-<jobId>` in `finally`!
+ * 7. UNCONDITIONALLY wipe `om-render-<random>` in `finally`!
  */
 export async function processExportRenderJob(
   deps: RenderExportDeps,
@@ -1264,30 +1268,34 @@ export async function processExportRenderJob(
   const { jobId, workspaceId, projectId, versionId, format } = payload;
   const compositionPath = payload.compositionPath ?? 'index.html';
   const runtimeRoot = deps.runtimeRoot ?? pluginRoot;
-  const renderRootDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-render-${jobId}`);
-  const projectDir = path.join(renderRootDir, 'project');
-  const ephemeralHomeDir = path.join(renderRootDir, 'home');
-  const ephemeralTmpDir = path.join(renderRootDir, 'tmp');
-  const outputDir = path.join(renderRootDir, 'out');
+  let cleanupDir: string | undefined;
   const safeOutputName =
     path
       .basename(payload.outputName)
       .replace(/[^a-zA-Z0-9._-]/g, '_')
       .replace(/\.{2,}/g, '.')
       .replace(/^\.+|\.+$/g, '') || `export.${format}`;
-  const outputFilePath = path.join(outputDir, safeOutputName);
 
   const claimToken = randomUUID();
   const abortController = new AbortController();
   const startedMs = Date.now();
+  const surface = normalizeStabilitySurface(deps.surface);
   let unsubscribeCancel: (() => Promise<void>) | null = null;
   let claimed = false;
+  let isSynthetic = payload.isSynthetic === true;
+  let cancelReason: MotionExportCancelReason = 'user_cancelled';
+  let outcomeRecorded = false;
   let failureStage = 'hydrating';
   let failureCode = 'EXPORT_HYDRATION_FAILED';
   let uploadedOutputKey: string | null = null;
   let actorUserId: string | undefined = payload.userId;
   let exportRoute: 'mcp' | 'studio' = payload.exportRoute ?? 'studio';
   let telemetryEmitted = false;
+  const recordTerminalOutcomeOnce = (outcome: MotionExportOutcome) => {
+    if (outcomeRecorded) return;
+    outcomeRecorded = true;
+    recordMotionExportOutcome({ outcome, surface, synthetic: isSynthetic });
+  };
   // The hyperframes failure diagnostic and bounded raw output of a failed render, kept untruncated
   // for telemetry classification; the persisted error message keeps only its tail.
   let renderFailure: { diagnostic?: RenderFailureDiagnostic; message: string; rootDirs: string[] } | undefined;
@@ -1512,6 +1520,15 @@ export async function processExportRenderJob(
     claimed = true;
     const claimedRow = claimedRows[0];
     const claimedInput = (claimedRow.inputPayload ?? {}) as Record<string, unknown>;
+    isSynthetic = isSynthetic || isJobInputSynthetic(claimedInput);
+    const queueWaitSeconds = computeQueueWaitSeconds(claimedRow.createdAt, claimedRow.startedAt ?? now);
+    if (queueWaitSeconds !== null) {
+      recordMotionRenderQueueWait({
+        waitSeconds: queueWaitSeconds,
+        surface,
+        synthetic: isSynthetic,
+      });
+    }
     if (!actorUserId) {
       if (typeof claimedInput.accountId === 'string') {
         actorUserId = claimedInput.accountId;
@@ -1524,13 +1541,23 @@ export async function processExportRenderJob(
     }
 
     // 2. Listen for Redis cancellation signals immediately after claiming.
-    unsubscribeCancel = await deps.eventBus.subscribe(cancelChannel(jobId), () => {
+    unsubscribeCancel = await deps.eventBus.subscribe(cancelChannel(jobId), (event) => {
+      if (event && typeof event === 'object' && 'cancelReason' in event) {
+        cancelReason = normalizeMotionExportCancelReason((event as { cancelReason?: unknown }).cancelReason);
+      }
       abortController.abort(new Error('COMMAND_CANCELLED'));
     });
 
     await publishProgress('running', 'hydrating', 5);
 
-    // 3. Hydrate frozen project_version_files into ephemeral /tmp/om-render-<jobId>.
+    // 3. Allocate only after claiming so failures use the normal terminal path.
+    const renderRootDir = await createRenderRoot(deps.tmpBaseDir ?? os.tmpdir(), 'render');
+    cleanupDir = renderRootDir;
+    const projectDir = path.join(renderRootDir, 'project');
+    const ephemeralHomeDir = path.join(renderRootDir, 'home');
+    const ephemeralTmpDir = path.join(renderRootDir, 'tmp');
+    const outputDir = path.join(renderRootDir, 'out');
+    const outputFilePath = path.join(outputDir, safeOutputName);
     await Promise.all([
       mkdir(projectDir, { recursive: true, mode: 0o700 }),
       mkdir(ephemeralHomeDir, { recursive: true, mode: 0o700 }),
@@ -1584,6 +1611,7 @@ export async function processExportRenderJob(
     const renderEnv = buildRenderSubprocessEnv({
       ephemeralHomeDir,
       ephemeralTmpDir,
+      fontCacheDir: path.join(ephemeralHomeDir, 'fonts'),
       sourceEnv: deps.sourceEnv,
     });
     assertRenderSubprocessEnvClean(renderEnv);
@@ -1825,7 +1853,7 @@ export async function processExportRenderJob(
       // Job was cancelled while uploading; delete uploaded artifact and transition cleanly to cancelled.
       await deps.storage.deleteObject(outputKey).catch(() => {});
       uploadedOutputKey = null;
-      await deps.db
+      const cancelledRows = await deps.db
         .update(jobs)
         .set(
           asUpdate(jobs, {
@@ -1842,7 +1870,12 @@ export async function processExportRenderJob(
             eq(jobs.claimToken, claimToken),
             eq(jobs.state, 'cancelling'),
           ),
-        );
+        )
+        .returning({ id: jobs.id, resultJson: jobs.resultJson });
+      if (!Array.isArray(cancelledRows) || cancelledRows.length > 0) {
+        const effectiveReason = resolvePersistedCancelReason(cancelledRows[0]?.resultJson, cancelReason);
+        recordTerminalOutcomeOnce(motionExportCancelOutcome(effectiveReason));
+      }
       await publishProgress('cancelled', 'cancelled', 0);
       await emitExportTerminalTelemetry({
         jobState: 'cancelled',
@@ -1852,6 +1885,8 @@ export async function processExportRenderJob(
       });
       return { jobId, state: 'cancelled' };
     }
+
+    recordTerminalOutcomeOnce('completed');
 
     // The video is also saved to the asset library by the media worker unless the caller explicitly skips it
     // (for example, internal game trailer renders). A failed enqueue leaves the export complete with archive=null so
@@ -1891,8 +1926,10 @@ export async function processExportRenderJob(
 
       const failNow = new Date();
       if (isCancelled) {
+        let finalizedCancel = false;
+        let persistedCancelResult: unknown;
         try {
-          await deps.db
+          const cancelledRows = await deps.db
             .update(jobs)
             .set(
               asUpdate(jobs, {
@@ -1902,9 +1939,23 @@ export async function processExportRenderJob(
                 updatedAt: failNow,
               }),
             )
-            .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.claimToken, claimToken)));
+            .where(
+              and(
+                eq(jobs.id, jobId),
+                eq(jobs.workspaceId, workspaceId),
+                eq(jobs.claimToken, claimToken),
+                inArray(jobs.state, ['running', 'cancelling']),
+              ),
+            )
+            .returning({ id: jobs.id, resultJson: jobs.resultJson });
+          finalizedCancel = !Array.isArray(cancelledRows) || cancelledRows.length > 0;
+          persistedCancelResult = Array.isArray(cancelledRows) ? cancelledRows[0]?.resultJson : undefined;
         } catch {
           // Best-effort terminal persistence during error handling.
+        }
+        if (finalizedCancel) {
+          const effectiveReason = resolvePersistedCancelReason(persistedCancelResult, cancelReason);
+          recordTerminalOutcomeOnce(motionExportCancelOutcome(effectiveReason));
         }
         await publishProgress('cancelled', 'cancelled', 0);
         await emitExportTerminalTelemetry({
@@ -1915,8 +1966,11 @@ export async function processExportRenderJob(
         });
       } else {
         const errorMessage = error instanceof Error ? error.message : 'Export render failed';
+        let finalizedFail = false;
+        let finalizedCancelOnFailure = false;
+        let persistedCancelResultOnFailure: unknown;
         try {
-          await deps.db
+          const failedRows = await deps.db
             .update(jobs)
             .set(
               asUpdate(jobs, {
@@ -1929,23 +1983,74 @@ export async function processExportRenderJob(
                 updatedAt: failNow,
               }),
             )
-            .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.claimToken, claimToken)));
+            .where(
+              and(
+                eq(jobs.id, jobId),
+                eq(jobs.workspaceId, workspaceId),
+                eq(jobs.claimToken, claimToken),
+                eq(jobs.state, 'running'),
+              ),
+            )
+            .returning({ id: jobs.id });
+          finalizedFail = !Array.isArray(failedRows) || failedRows.length > 0;
+          if (!finalizedFail) {
+            // If the API already persisted `cancelling` while the Redis cancel event was dropped or
+            // delayed, finalize as `cancelled` instead of overwriting the user's cancellation.
+            const cancelledRows = await deps.db
+              .update(jobs)
+              .set(
+                asUpdate(jobs, {
+                  state: 'cancelled',
+                  stage: 'cancelled',
+                  terminalAt: failNow,
+                  updatedAt: failNow,
+                }),
+              )
+              .where(
+                and(
+                  eq(jobs.id, jobId),
+                  eq(jobs.workspaceId, workspaceId),
+                  eq(jobs.claimToken, claimToken),
+                  eq(jobs.state, 'cancelling'),
+                ),
+              )
+              .returning({ id: jobs.id, resultJson: jobs.resultJson });
+            finalizedCancelOnFailure = Array.isArray(cancelledRows) && cancelledRows.length > 0;
+            persistedCancelResultOnFailure = finalizedCancelOnFailure ? cancelledRows[0]?.resultJson : undefined;
+          }
         } catch {
           // Best-effort terminal persistence during error handling.
         }
-        await publishProgress('failed', 'failed', 0, {
-          errorCode: failureCode,
-          errorMessage,
-        });
-        await emitExportTerminalTelemetry({
-          jobState: 'failed',
-          terminalAt: failNow,
-          durationMs: Math.max(0, Date.now() - startedMs),
-          technicalCheck: failureStage === 'verification' ? 'failed' : 'unknown',
-          failureStage,
-          errorCode: failureCode,
-          renderFailure,
-        });
+        if (finalizedCancelOnFailure) {
+          const effectiveReason = resolvePersistedCancelReason(persistedCancelResultOnFailure, cancelReason);
+          recordTerminalOutcomeOnce(motionExportCancelOutcome(effectiveReason));
+          await publishProgress('cancelled', 'cancelled', 0);
+          await emitExportTerminalTelemetry({
+            jobState: 'cancelled',
+            terminalAt: failNow,
+            durationMs: Math.max(0, Date.now() - startedMs),
+            technicalCheck: 'unknown',
+          });
+        } else {
+          if (finalizedFail) {
+            const terminalOutcome: MotionExportOutcome =
+              errCode === 'COMMAND_TIMEOUT' || failureCode.toUpperCase().includes('TIMEOUT') ? 'timeout' : 'failed';
+            recordTerminalOutcomeOnce(terminalOutcome);
+          }
+          await publishProgress('failed', 'failed', 0, {
+            errorCode: failureCode,
+            errorMessage,
+          });
+          await emitExportTerminalTelemetry({
+            jobState: 'failed',
+            terminalAt: failNow,
+            durationMs: Math.max(0, Date.now() - startedMs),
+            technicalCheck: failureStage === 'verification' ? 'failed' : 'unknown',
+            failureStage,
+            errorCode: failureCode,
+            renderFailure,
+          });
+        }
       }
     }
     throw error;
@@ -1953,8 +2058,7 @@ export async function processExportRenderJob(
     if (unsubscribeCancel) {
       await unsubscribeCancel().catch(() => {});
     }
-    // CRITICAL INVARIANT: ALWAYS wipe ephemeral /tmp/om-render-<jobId> on success, failure, or cancellation!
-    await rm(renderRootDir, { recursive: true, force: true }).catch(() => {});
+    if (cleanupDir) await rm(cleanupDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
@@ -2012,7 +2116,7 @@ async function defaultRenderCompositionThumbnail(params: {
 
 /**
  * Execute a `render_thumbnail` job on `worker-render`:
- * Hydrates snapshot into ephemeral `/tmp/om-thumb-<uuid>`, injects Studio parity scripts,
+ * Hydrates snapshot into ephemeral `om-thumb-<random>`, injects Studio parity scripts,
  * renders PNG via strictly stripped env, uploads to `compThumbnailKey(wid, projectId, cacheKey)`,
  * and ALWAYS wipes `/tmp` in `finally`.
  */
@@ -2020,7 +2124,7 @@ export async function processRenderThumbnailJob(
   deps: RenderExportDeps,
   payload: RenderExportPayloadMap['render_thumbnail'],
 ): Promise<{ key: string; bytes: number }> {
-  const thumbRootDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-thumb-${randomUUID()}`);
+  const thumbRootDir = await createRenderRoot(deps.tmpBaseDir ?? os.tmpdir(), 'thumb');
   const projectDir = path.join(thumbRootDir, 'project');
   const ephemeralHomeDir = path.join(thumbRootDir, 'home');
   const ephemeralTmpDir = path.join(thumbRootDir, 'tmp');
@@ -2087,6 +2191,7 @@ export async function processRenderThumbnailJob(
     const renderEnv = buildRenderSubprocessEnv({
       ephemeralHomeDir,
       ephemeralTmpDir,
+      fontCacheDir: path.join(ephemeralHomeDir, 'fonts'),
       sourceEnv: deps.sourceEnv,
     });
     assertRenderSubprocessEnvClean(renderEnv);
@@ -2119,7 +2224,6 @@ export async function processRenderThumbnailJob(
     await deps.storage.putObject(destKey, pngBytes, 'image/png', pngBytes.byteLength);
     return { key: destKey, bytes: pngBytes.byteLength };
   } finally {
-    // CRITICAL INVARIANT: ALWAYS wipe ephemeral /tmp/om-thumb-* directory!
     await rm(thumbRootDir, { recursive: true, force: true }).catch(() => {});
   }
 }
@@ -2155,4 +2259,114 @@ export async function processRenderExportQueueJob<K extends RenderExportJobName>
     return processGameTrailerRecordJob(deps, payload as RenderExportPayloadMap['game_trailer_record']);
   }
   throw new Error(`Unknown render-export job: ${String(name)}`);
+}
+
+/**
+ * Reconciles an `export_render` job that BullMQ permanently failed after worker loss / stall
+ * (`maxStalledCount` exceeded). Uses atomic CAS updates (`running -> failed`, `cancelling -> cancelled`)
+ * so normal worker finalization or Studio orphan reconciliation never double-counts outcomes.
+ */
+export async function reconcileStalledExportRenderFailure(params: {
+  readonly db: Database;
+  readonly eventBus?: Pick<RedisEventBus, 'publish'>;
+  readonly jobId: string;
+  readonly workspaceId: string;
+  readonly projectId?: string | null;
+  readonly surface?: StabilitySurface;
+  readonly isSynthetic?: boolean;
+}): Promise<'failed' | 'cancelled' | 'noop'> {
+  const surface = normalizeStabilitySurface(params.surface);
+  const now = new Date();
+
+  const failedRows = await params.db
+    .update(jobs)
+    .set(
+      asUpdate(jobs, {
+        state: 'failed',
+        stage: 'failed',
+        failureStage: 'render',
+        errorCode: 'EXPORT_WORKER_LOST',
+        errorMessage: 'Render worker disconnected before finishing the export.',
+        terminalAt: now,
+        updatedAt: now,
+      }),
+    )
+    .where(
+      and(
+        eq(jobs.id, params.jobId),
+        eq(jobs.workspaceId, params.workspaceId),
+        eq(jobs.kind, 'export_render'),
+        eq(jobs.state, 'running'),
+      ),
+    )
+    .returning({ id: jobs.id, projectId: jobs.projectId, inputPayload: jobs.inputPayload });
+
+  if (failedRows.length > 0) {
+    const synthetic = params.isSynthetic === true || isJobInputSynthetic(failedRows[0]?.inputPayload);
+    recordMotionExportOutcome({ outcome: 'failed', surface, synthetic });
+    if (params.eventBus) {
+      await params.eventBus
+        .publish(jobChannel(params.jobId), {
+          jobId: params.jobId,
+          workspaceId: params.workspaceId,
+          projectId: failedRows[0]?.projectId ?? params.projectId ?? undefined,
+          kind: 'export_render',
+          state: 'failed',
+          stage: 'failed',
+          progress: 0,
+          errorCode: 'EXPORT_WORKER_LOST',
+          errorMessage: 'Render worker disconnected before finishing the export.',
+          ts: now.getTime(),
+        } satisfies JobProgressEvent)
+        .catch(() => {
+          // fail-open: progress event publication after terminal DB write is best-effort
+        });
+    }
+    return 'failed';
+  }
+
+  const cancelledRows = await params.db
+    .update(jobs)
+    .set(
+      asUpdate(jobs, {
+        state: 'cancelled',
+        stage: 'cancelled',
+        terminalAt: now,
+        updatedAt: now,
+      }),
+    )
+    .where(
+      and(
+        eq(jobs.id, params.jobId),
+        eq(jobs.workspaceId, params.workspaceId),
+        eq(jobs.kind, 'export_render'),
+        eq(jobs.state, 'cancelling'),
+      ),
+    )
+    .returning({ id: jobs.id, projectId: jobs.projectId, inputPayload: jobs.inputPayload, resultJson: jobs.resultJson });
+
+  if (cancelledRows.length > 0) {
+    const synthetic = params.isSynthetic === true || isJobInputSynthetic(cancelledRows[0]?.inputPayload);
+    const reason = resolvePersistedCancelReason(cancelledRows[0]?.resultJson, 'user_cancelled');
+    recordMotionExportOutcome({ outcome: motionExportCancelOutcome(reason), surface, synthetic });
+    if (params.eventBus) {
+      await params.eventBus
+        .publish(jobChannel(params.jobId), {
+          jobId: params.jobId,
+          workspaceId: params.workspaceId,
+          projectId: cancelledRows[0]?.projectId ?? params.projectId ?? undefined,
+          kind: 'export_render',
+          state: 'cancelled',
+          stage: 'cancelled',
+          progress: 0,
+          ts: now.getTime(),
+        } satisfies JobProgressEvent)
+        .catch(() => {
+          // fail-open: progress event publication after terminal DB write is best-effort
+        });
+    }
+    return 'cancelled';
+  }
+
+  return 'noop';
 }

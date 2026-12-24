@@ -38,7 +38,7 @@ const DEFAULT_RESOLVE_TIMEOUT_MS = 5_000;
 export function verifySameOriginCsrf(c: Context, allowedOrigins: readonly string[]): boolean {
   if (SAFE_METHODS.has(c.req.method.toUpperCase())) return true;
   const origin = c.req.header('origin');
-  if (origin) return allowedOrigins.includes(origin);
+  if (origin !== undefined) return allowedOrigins.includes(origin);
   const referer = c.req.header('referer');
   if (!referer) return false;
   try {
@@ -111,11 +111,25 @@ function normalizeResolvedIdentity(payload: unknown): NormalizedIdentityResult |
       frozen,
     });
   }
+  const displayName =
+    typeof user?.displayName === 'string' && user.displayName.trim()
+      ? user.displayName.trim()
+      : typeof candidate.displayName === 'string' && candidate.displayName.trim()
+        ? candidate.displayName.trim()
+        : undefined;
+  const avatarUrl =
+    typeof user?.avatarUrl === 'string' && user.avatarUrl.trim()
+      ? user.avatarUrl.trim()
+      : typeof candidate.avatarUrl === 'string' && candidate.avatarUrl.trim()
+        ? candidate.avatarUrl.trim()
+        : null;
   return {
     identity: {
       authenticated: true,
       authUserId,
       appUserId,
+      ...(displayName ? { displayName } : {}),
+      ...(avatarUrl ? { avatarUrl } : {}),
       activeWorkspaceId: typeof candidate.activeWorkspaceId === 'string' ? candidate.activeWorkspaceId : workspaces[0]?.workspaceId,
       workspaces,
       frozen: candidate.frozen === true,
@@ -243,6 +257,8 @@ export function createOpengameSessionResolver(options: {
             memberId: matched.memberId ?? identity.appUserId,
             role: matched.role ?? 'member',
             writable,
+            ...(identity.displayName ? { displayName: identity.displayName } : {}),
+            ...(identity.avatarUrl !== undefined ? { avatarUrl: identity.avatarUrl } : {}),
           },
           authUserId: identity.authUserId,
           ...(sessionSecret ? { sessionSecret } : {}),
@@ -258,6 +274,8 @@ export function createOpengameSessionResolver(options: {
         actor: {
           ...actor,
           writable: actor.writable && !identity.frozen,
+          ...(identity.displayName ? { displayName: identity.displayName } : {}),
+          ...(identity.avatarUrl !== undefined ? { avatarUrl: identity.avatarUrl } : {}),
         },
         authUserId: identity.authUserId,
         ...(sessionSecret ? { sessionSecret } : {}),

@@ -18,6 +18,8 @@ import { usePlayerStore } from '../player/store/playerStore';
 import { workspacePresentation } from '../../../shared/workspace-url';
 import { WorkspaceProject } from './WorkspaceProject';
 import { ProjectAgentAction } from './ProjectAgentAction';
+import { useArtifactViewActive } from './ArtifactViewState';
+import { ProjectPresenceBar, ProjectVisibilityControl } from './ProjectCollabControls';
 import { getSuperAgentMotionEmbedConfig, SA_MOTION_TOOLBAR_EVENT, type MotionToolbarHost } from './superAgentMotionBridge';
 import { WorkspaceSaveStatus } from './WorkspaceSaveStatus';
 import {
@@ -25,6 +27,8 @@ import {
   setObservabilityContext,
 } from '@openmotion/observability/browser';
 import { trackMotion } from './tracking';
+import { trackV2WorkLoadFinished } from './trackingV2';
+import { sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { installEditorTracking, openTemplateFields, projectFields, projectScaleFields, setProjectTemplate } from './editorTracking';
 import { OpenMotionAgentTools } from './OpenMotionAgentTools';
 import { bindThumbnailPageLifecycle } from '../player/lib/thumbnailPageLifecycle';
@@ -58,7 +62,7 @@ export function MotionEditorFrame({ children }: { children: ReactNode }) {
     if (chrome?.settingsOpen) usePlayerStore.getState().requestPlayback(false);
   }, [chrome?.settingsOpen]);
   const saving = useSyncExternalStore(subscribeStudioEditSaving, isStudioEditSaving, isStudioEditSaving);
-  const load = useRef({ id: crypto.randomUUID(), sent: false });
+  const load = useRef({ id: crypto.randomUUID(), started: performance.now(), sent: false });
   // The workspace catalogue already says which template a project came from; exports are attributed to it.
   const templateId = chrome?.workspace.projects.find(project => project.id === projectId)?.templateId;
   useEffect(() => { setProjectTemplate(templateId); return () => setProjectTemplate(undefined); }, [templateId]);
@@ -69,7 +73,7 @@ export function MotionEditorFrame({ children }: { children: ReactNode }) {
     setProjectTemplate(templateId);
     // Whatever is in memory right now; the timeline and file tree are usually still loading, so `unknown`.
     const player = usePlayerStore.getState();
-    const loadDurationMs = Math.min(86_400_000, Math.round(performance.now()));
+    const loadDurationMs = Math.min(86_400_000, Math.max(0, Math.round(performance.now() - load.current.started)));
     const embedded = workspacePresentation(location.search).embedded;
     const project = projectFields(projectId);
     recordPerformanceMetric('openmotion.studio.load_ms', loadDurationMs, {
@@ -82,6 +86,20 @@ export function MotionEditorFrame({ children }: { children: ReactNode }) {
     void trackMotion('studio_load_result', { load_id: load.current.id, outcome: 'success',
       embedded, duration_ms: loadDurationMs, ...project,
       ...projectScaleFields(player.timelineReady ? player.elements.length : undefined), ...openTemplateFields() });
+    const v2WorkId = sanitizeV2EntityId(projectId);
+    if (v2WorkId) {
+      trackV2WorkLoadFinished(
+        {
+          load_id: load.current.id,
+          work_id: v2WorkId,
+          load_scene: 'studio_preview',
+          is_owner_view: true,
+          outcome: 'success',
+          duration_ms: loadDurationMs,
+        },
+        { studio: 'motion', workType: 'motion', traceId: load.current.id },
+      );
+    }
   }, []);
   // Cloud server-side exports run asynchronously on worker-render against an immutable frozen
   // snapshot, so keep autosave and project switching available unless an in-tab browser-local
@@ -164,6 +182,52 @@ function WorkspaceHeaderActions() {
   return <>{chrome?.projectNavigation}<WorkspaceSaveStatus /></>;
 }
 
+function WorkspaceCollabActions() {
+  const chrome = useOptionalWorkspaceChrome();
+  const active = useArtifactViewActive();
+  const [busy, setBusy] = useState(false);
+  const [optimisticVisibility, setOptimisticVisibility] = useState<'private' | 'team' | null>(null);
+  const project = chrome?.workspace.projects.find(item => item.id === chrome.workspace.status?.projectId);
+  useEffect(() => {
+    setOptimisticVisibility(null);
+  }, [project?.id, project?.visibility]);
+  if (!project || !active) return null;
+  const effectiveVisibility = optimisticVisibility ?? project.visibility;
+  return (
+    <div className="om-motion-collab-group">
+      <ProjectPresenceBar
+        kind="motion"
+        projectId={project.id}
+        visibility={effectiveVisibility}
+        enabled={active}
+      />
+      <ProjectVisibilityControl
+        visibility={effectiveVisibility}
+        isOwner={project.isOwner !== false}
+        busy={busy}
+        onChangeVisibility={async (next) => {
+          if (busy) return;
+          setBusy(true);
+          try {
+            const res = await fetch(`/motion-api/projects/${encodeURIComponent(project.id)}/visibility`, {
+              method: 'PATCH',
+              credentials: 'include',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ visibility: next }),
+            });
+            if (res.ok) {
+              setOptimisticVisibility(next);
+              chrome?.workspace.refreshCatalog();
+            }
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    </div>
+  );
+}
+
 const ViewerHasLayoutMenu = createContext(false);
 
 function WorkspaceLayoutMenu() {
@@ -204,7 +268,7 @@ export const motionEditorHost: StudioHost = {
   projectLabel: <WorkspaceProject />,
   communityAction: <></>,
   historyActions: <WorkspaceHistoryActions />,
-  previewAction: <></>,
+  previewAction: <WorkspaceCollabActions />,
   windowMenu: <WorkspaceLayoutMenu />,
   projectAction: <ProjectAgentAction />,
   themeToggle: false,

@@ -1,4 +1,4 @@
-@import 'open-design-ui-tabs/styles.css';
+@import 'open-design-ui/styles.css';
 
 /* Scope OpenDesign cloud studio dark & light surface tokens to the OpenDesign mount container
    so they blend seamlessly inside OpenGame's dark shell without mutating host globals. */

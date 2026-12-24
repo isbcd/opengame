@@ -1,3 +1,4 @@
+import { readPublicBase } from '../../../shared/public-base';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Button } from 'open-design-ui/button';
 import { OpenDesignToolbarProvider } from './openDesignToolbar';
@@ -292,7 +293,7 @@ export default function OpenDesignStudioSurface({
     return {
       embedded,
       theme,
-      apiPrefix: '',
+      apiPrefix: readPublicBase()?.apiPrefix ?? '',
       assetPrefix: '/',
       snapshot: makeSnapshot,
       subscribe: () => () => {},
@@ -460,7 +461,7 @@ export default function OpenDesignStudioSurface({
               ? '当前为只读预览模式，登录后可创建、编辑、协作和公开分享设计项目。'
               : 'Browsing in read-only mode. Sign in to create, edit, collaborate, and share design projects.'}
           </span>
-          <Button size="sm" variant="primary" onClick={() => hostBridge.signIn()}>
+          <Button size="xs" variant="primary" onClick={() => hostBridge.signIn()}>
             {t('Sign in')}
           </Button>
         </div>
@@ -472,7 +473,7 @@ export default function OpenDesignStudioSurface({
               ? 'OpenDesign 云端会话加载失败，请重试。'
               : 'Could not load OpenDesign cloud session.'}
           </span>
-          <Button size="sm" variant="secondary" onClick={() => void refresh()}>
+          <Button size="xs" variant="secondary" onClick={() => void refresh()}>
             {t('Retry')}
           </Button>
         </div>

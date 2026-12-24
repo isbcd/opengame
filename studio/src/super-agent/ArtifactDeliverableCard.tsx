@@ -1,3 +1,4 @@
+import { apiPath } from '../../../shared/public-base';
 import { downloadGameFile } from './gameDownload';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { gamePortalRoot } from '../gameHostBoundary/chrome';
@@ -6,35 +7,70 @@ import { gameFetch, gameResourceUrl } from '../gameHostBoundary/api';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Slider } from 'open-design-ui/slider';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  DESIGN_PREVIEW_TOKEN_PREFIX,
+  RiArrowDownSLine,
+  RiArrowRightSLine,
+  RiArrowRightUpLine,
+  RiDownload2Line,
+  RiExternalLinkLine,
+  RiFilePdfLine,
+  RiFilePptLine,
+  RiFolderOpenLine,
+  RiGlobalLine,
+  RiLink,
+  RiLoader4Line,
+  RiPaletteLine,
+  RiPlayFill,
+  RiPrinterLine,
+  RiShareForwardLine,
+  RiUpload2Line,
+} from 'open-design-ui/icons';
+import {
+  DESIGN_PREVIEW_RENEW_MARGIN_MS,
   designPreviewHref,
+  designPreviewRenewAfterMs,
   designRoutes,
+  parseDesignPreviewTokenClaims,
   type DesignExportFormat,
 } from '../../../shared/design-project';
 import { gameGenreLabels, type GameGenre } from '../../../shared/game-contract';
 import { isPlayableAdArtifact, type SuperAgentArtifact } from '../../../shared/super-agent';
 import type { WebPublishTargetKind } from '../../../shared/web-publish';
 import { Menu, MenuItem } from '../components/ui/Menu';
+import { Tooltip } from '../components/ui/Tooltip';
 import { WebPublishPopover } from '../components/WebPublishPopover';
 import { resolveRemixOutputRevision } from '../motion/game/gameSkins';
 import { designClient } from '../design/designClient';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
+import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { modelDisplayLabel } from '../motion/generationLabels';
+import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from '../motion/swrCache';
 import { isMediaArtifact } from './assetPresentation';
 import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import { buildGamePublishOpenInput, resolveGameCloudTarget, resolvePublishableGameId } from './gamePublish/gamePublishEntry';
 import { gamePublishActions, useGamePublishSession } from './gamePublish/gamePublishStore';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
-import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import { isKnownCloudGuest, useCloudDisklessMode } from '../utils/cloudRuntime';
 import { apiUrl } from '../../../shared/api-paths';
+import { assetImageCoverCandidateUrls, isUncommittedMidTurnPilotMedia } from './imagePreviewReadiness';
 import {
   createDesignCloudClient,
   resolveDesignCloudRuntime,
 } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
+import {
+  cloudExportMenuItems,
+  type CloudExportFormat,
+  type CloudExportItem,
+} from '../../../packages/opendesign-studio/src/runtime/cloud-export-menu';
+import {
+  detectCloudDesignDeckHtml,
+  exportCloudDesignAsBrowserPdf,
+  exportCloudDesignAsBrowserPptx,
+  exportCloudDesignAsPrintPdf,
+} from '../opendesign/cloudExportBridge';
 import {
   formatAudioClock,
   isInlineAudioArtifact,
@@ -395,8 +431,32 @@ const WEB_EXPORT_OPTIONS: { format: DesignExportFormat; label: string; icon: str
   { format: 'open-design', label: 'OpenDesign ZIP', icon: 'layout-line' },
 ];
 
-// PDF, PNG and PPTX render via a local headless browser and return HTTP 501 in cloud mode (design-projects.ts).
+// PDF, PNG and PPTX render via a local headless browser and return HTTP 501 in legacy cloud mode (design-projects.ts).
+// OpenDesign Cloud (`opendesignCloudEnabled`) uses the pure-browser export pipeline from `packages/opendesign-studio`.
 const CLOUD_SUPPORTED_DESIGN_EXPORT_FORMATS = new Set<DesignExportFormat>(['html', 'zip', 'open-design']);
+
+const CLOUD_DESIGN_EXPORT_ICONS: Record<CloudExportFormat, typeof RiGlobalLine> = {
+  html: RiGlobalLine,
+  zip: RiDownload2Line,
+  pdf: RiFilePdfLine,
+  'print-pdf': RiPrinterLine,
+  pptx: RiFilePptLine,
+};
+
+const CLOUD_DESIGN_EXPORT_LABELS: Record<CloudExportFormat, string> = {
+  html: 'Export HTML',
+  zip: 'Export ZIP',
+  pdf: 'Export PDF',
+  'print-pdf': 'Print / Vector PDF',
+  pptx: 'Export PPTX',
+};
+
+function cloudDesignExportItemHint(item: CloudExportItem): string | undefined {
+  if (item.disabledReason === 'deck-only') return 'Available for slide decks only';
+  if (item.disabledReason === 'html-only') return 'Available for HTML and Markdown files only';
+  if (item.format === 'print-pdf') return 'Selectable text, external fonts & full CSS';
+  return undefined;
+}
 
 export type ArtifactDeliverableCardProps = {
   artifact: SuperAgentArtifact;
@@ -415,20 +475,36 @@ export type ArtifactDeliverableCardProps = {
   onOpenInBrandKit?: (kitId?: string) => void;
 };
 
-const cachedCloudDesignPreviewUrls = new Map<string, { previewBase: string; entry: string; expiresAt: number }>();
+const DESIGN_PREVIEW_FALLBACK_RENEW_MS = 45 * 60_000;
+const DESIGN_PREVIEW_MIN_RENEW_MS = 60_000;
+const DESIGN_PREVIEW_POLL_INTERVAL_MS = 60_000;
+const MAX_DESIGN_PREVIEW_AUTH_RETRIES = 2;
+/** A new expiry at least this long after the last recovery starts a fresh retry-burst budget. */
+const DESIGN_PREVIEW_AUTH_RETRY_WINDOW_MS = 5 * 60_000;
 
-function parseSignedPreviewExpMs(url?: string | null): number | null {
-  const segment = url?.match(/\/~t\/([^/?#]+)\//)?.[1];
-  if (!segment) return null;
-  try {
-    const token = decodeURIComponent(segment);
-    if (!token.startsWith(DESIGN_PREVIEW_TOKEN_PREFIX)) return null;
-    const payload = token.slice(DESIGN_PREVIEW_TOKEN_PREFIX.length).split('.')[0]!.replace(/-/g, '+').replace(/_/g, '/');
-    const claims = JSON.parse(atob(payload + '='.repeat((4 - (payload.length % 4)) % 4))) as { exp?: unknown };
-    return typeof claims.exp === 'number' && Number.isFinite(claims.exp) ? claims.exp * 1000 : null;
-  } catch {
-    return null;
-  }
+type CachedCloudDesignPreview = {
+  previewBase: string;
+  entry: string;
+  /** Local clock timestamp when the server freshly minted `previewBase` in this browser session. */
+  receivedAt: number;
+  /** Duration after `receivedAt` before renewing (derived from `exp - iat` minus margin, clock-skew safe). */
+  renewAfterMs: number;
+};
+
+const cachedCloudDesignPreviewUrls = new Map<string, CachedCloudDesignPreview>();
+let designPreviewCacheInvalidationBound = false;
+
+function ensureDesignPreviewCacheInvalidation(): void {
+  if (designPreviewCacheInvalidationBound) return;
+  designPreviewCacheInvalidationBound = true;
+  subscribePrivateCacheInvalidation(() => {
+    cachedCloudDesignPreviewUrls.clear();
+  });
+}
+
+/** Clears the module-level cloud design preview cache (test-only helper). */
+export function clearCachedCloudDesignPreviewUrlsForTest(): void {
+  cachedCloudDesignPreviewUrls.clear();
 }
 
 function appendPreviewRev(baseUrl: string, revision?: string): string {
@@ -438,58 +514,269 @@ function appendPreviewRev(baseUrl: string, revision?: string): string {
   return `${clean}${clean.includes('?') ? '&' : '?'}rev=${encodeURIComponent(revision)}`;
 }
 
+type ResolvedDesignPreviewState = {
+  url: string;
+  receivedAt: number;
+  renewAfterMs: number;
+};
+
+type PreviewResolutionState = {
+  scopeKey: string;
+  preview: ResolvedDesignPreviewState | null;
+  stopPolling: boolean;
+};
+
+function isPreviewEntryFresh(entry: ResolvedDesignPreviewState | null, now = Date.now()): boolean {
+  return Boolean(entry && now - entry.receivedAt < entry.renewAfterMs);
+}
+
+function isPermanentDesignPreviewError(error: unknown): boolean {
+  const status = error && typeof error === 'object' && 'status' in error
+    ? Number((error as { status?: unknown }).status)
+    : NaN;
+  return status === 401 || status === 403 || status === 404;
+}
+
 function useDesignArtifactPreviewUrl(
   artifact: SuperAgentArtifact,
   enabled: boolean,
   cloud: boolean,
-): string | null {
+): { url: string | null; onAuthExpired: () => void } {
+  ensureDesignPreviewCacheInvalidation();
+  const [cacheEpoch, setCacheEpoch] = useState(() => getPrivateCacheEpoch());
   const projectId = artifact.kind === 'design-project' ? artifact.projectId : undefined;
   const entry = artifact.entry || 'index.html';
   const revision = artifact.revision || (artifact.updatedAt ? String(artifact.updatedAt) : undefined);
+  const scopeKey = enabled && projectId
+    ? `${cloud ? 'cloud' : 'local'}:${cacheEpoch}:${projectId}:${entry}:${revision ?? ''}`
+    : '';
 
-  const computeSync = (): string | null => {
-    if (!enabled || !projectId) return null;
+  const rejectedUrlsRef = useRef<Set<string>>(new Set());
+  const authRetryStateRef = useRef({ count: 0, lastAttemptAt: 0 });
+  const inFlightRef = useRef<{ scopeKey: string; promise: Promise<void> } | null>(null);
+  const mountedRef = useRef(true);
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
+  const artifactUrlRef = useRef(artifact.url);
+  artifactUrlRef.current = artifact.url;
+
+  const computeSync = useCallback((now = Date.now()): ResolvedDesignPreviewState | null => {
+    if (!enabled || !projectId || !scopeKey) return null;
     if (!cloud) {
-      return appendPreviewRev(designRoutes.raw(projectId, entry), revision);
+      return {
+        url: appendPreviewRev(designRoutes.raw(projectId, entry), revision),
+        receivedAt: now,
+        renewAfterMs: Number.POSITIVE_INFINITY,
+      };
     }
-    const expMs = parseSignedPreviewExpMs(artifact.url);
-    if (artifact.url && expMs && expMs > Date.now() + 30_000) {
-      return appendPreviewRev(artifact.url, revision);
-    }
+    if (isKnownCloudGuest()) return null;
     const cached = cachedCloudDesignPreviewUrls.get(projectId);
-    if (cached && cached.expiresAt > Date.now() + 30_000) {
-      return appendPreviewRev(`${cached.previewBase}${entry || cached.entry}`, revision);
+    if (cached && now - cached.receivedAt < cached.renewAfterMs) {
+      const candidateUrl = appendPreviewRev(`${cached.previewBase}${entry || cached.entry}`, revision);
+      if (!rejectedUrlsRef.current.has(candidateUrl)) {
+        return {
+          url: candidateUrl,
+          receivedAt: cached.receivedAt,
+          renewAfterMs: cached.renewAfterMs,
+        };
+      }
+    }
+    if (artifact.url && !rejectedUrlsRef.current.has(artifact.url)) {
+      const claims = parseDesignPreviewTokenClaims(artifact.url);
+      const expMs = claims ? claims.exp * 1000 : null;
+      if (expMs !== null && expMs > now + DESIGN_PREVIEW_RENEW_MARGIN_MS) {
+        const candidateUrl = appendPreviewRev(artifact.url, revision);
+        if (!rejectedUrlsRef.current.has(candidateUrl)) {
+          const lifetimeRenewMs = designPreviewRenewAfterMs(artifact.url) ?? DESIGN_PREVIEW_FALLBACK_RENEW_MS;
+          const remainingRenewMs = expMs - now - DESIGN_PREVIEW_RENEW_MARGIN_MS;
+          return {
+            url: candidateUrl,
+            receivedAt: now,
+            renewAfterMs: Math.max(Math.min(lifetimeRenewMs, remainingRenewMs), DESIGN_PREVIEW_MIN_RENEW_MS),
+          };
+        }
+      }
     }
     return null;
-  };
+  }, [enabled, projectId, scopeKey, cloud, artifact.url, entry, revision]);
 
-  const [resolvedUrl, setResolvedUrl] = useState<string | null>(computeSync);
+  const [resolution, setResolution] = useState<PreviewResolutionState>(() => ({
+    scopeKey,
+    preview: computeSync(),
+    stopPolling: false,
+  }));
+  const resolutionRef = useRef(resolution);
+  resolutionRef.current = resolution;
+
+  const commitResolution = useCallback((next: PreviewResolutionState) => {
+    resolutionRef.current = next;
+    setResolution(next);
+  }, []);
 
   useEffect(() => {
-    const sync = computeSync();
-    setResolvedUrl(sync);
-    if (!enabled || !projectId || !cloud || sync) return;
-    let cancelled = false;
-    void designClient.getProject(projectId)
-      .then(res => {
-        if (cancelled || !res?.project) return;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const fetchFreshPreview = useCallback(async (
+    expectedScopeKey: string,
+    options: { rethrowTransient?: boolean; resetAuthRetries?: boolean } = {},
+  ) => {
+    if (!enabled || !projectId || !cloud || !expectedScopeKey) return;
+    if (isKnownCloudGuest()) {
+      if (resolutionRef.current.scopeKey === expectedScopeKey) {
+        commitResolution({ scopeKey: expectedScopeKey, preview: null, stopPolling: true });
+      }
+      return;
+    }
+    if (inFlightRef.current?.scopeKey === expectedScopeKey) {
+      return inFlightRef.current.promise;
+    }
+    let transientError: unknown = null;
+    let succeeded = false;
+    const run = (async () => {
+      try {
+        const res = await designClient.getProject(projectId);
+        // Check active scope BEFORE writing the module cache so an in-flight response from a
+        // previous account/workspace or project cannot poison the new scope.
+        if (!mountedRef.current || scopeKeyRef.current !== expectedScopeKey || !res?.project) return;
         const nextHref = designPreviewHref(res.project, entry || res.project.entry || 'index.html');
         if (!nextHref) return;
-        const expMs = parseSignedPreviewExpMs(res.project.previewBase ?? nextHref) ?? (Date.now() + 45 * 60_000);
+        const receivedAt = Date.now();
+        const renewAfterMs = designPreviewRenewAfterMs(res.project.previewBase ?? nextHref) ?? DESIGN_PREVIEW_FALLBACK_RENEW_MS;
         if (res.project.previewBase) {
           cachedCloudDesignPreviewUrls.set(projectId, {
             previewBase: res.project.previewBase,
             entry: res.project.entry || 'index.html',
-            expiresAt: expMs,
+            receivedAt,
+            renewAfterMs,
           });
         }
-        setResolvedUrl(appendPreviewRev(nextHref, res.project.revision || revision));
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [enabled, projectId, cloud, artifact.url, entry, revision]);
+        const nextUrl = appendPreviewRev(nextHref, res.project.revision || revision);
+        rejectedUrlsRef.current.delete(nextUrl);
+        commitResolution({
+          scopeKey: expectedScopeKey,
+          preview: {
+            url: nextUrl,
+            receivedAt,
+            renewAfterMs,
+          },
+          stopPolling: false,
+        });
+        succeeded = true;
+      } catch (error) {
+        if (!mountedRef.current || scopeKeyRef.current !== expectedScopeKey) return;
+        if (isPermanentDesignPreviewError(error)) {
+          commitResolution({ scopeKey: expectedScopeKey, preview: null, stopPolling: true });
+          return;
+        }
+        // fail-open: transient errors keep card compact without mounting an expired URL; polling applies backoff
+        transientError = error;
+      }
+    })();
+    inFlightRef.current = { scopeKey: expectedScopeKey, promise: run };
+    try {
+      await run;
+    } finally {
+      if (inFlightRef.current?.promise === run) inFlightRef.current = null;
+    }
+    // Only a scheduled proactive renewal clears the burst budget; reactive recoveries keep counting
+    // so a preview host that rejects every newly minted token cannot trigger an infinite retry loop.
+    if (succeeded && options.resetAuthRetries) {
+      authRetryStateRef.current = { count: 0, lastAttemptAt: 0 };
+    }
+    if (options.rethrowTransient && transientError) {
+      throw transientError;
+    }
+  }, [enabled, projectId, cloud, entry, revision, commitResolution]);
 
-  return resolvedUrl;
+  useEffect(() => {
+    authRetryStateRef.current = { count: 0, lastAttemptAt: 0 };
+    const sync = computeSync();
+    const guest = cloud && isKnownCloudGuest();
+    commitResolution({ scopeKey, preview: sync, stopPolling: guest });
+    if (!enabled || !projectId || !cloud || sync || guest) return;
+    void fetchFreshPreview(scopeKey);
+  }, [enabled, projectId, cloud, scopeKey, computeSync, commitResolution, fetchFreshPreview]);
+
+  useEffect(() => {
+    if (!enabled || !cloud) return;
+    return subscribePrivateCacheInvalidation(() => {
+      // Reject the pre-switch artifact URL so an old-workspace token is never resurrected synchronously.
+      const prevArtifactUrl = artifactUrlRef.current;
+      rejectedUrlsRef.current = prevArtifactUrl ? new Set([prevArtifactUrl]) : new Set();
+      authRetryStateRef.current = { count: 0, lastAttemptAt: 0 };
+      setCacheEpoch(prev => Math.max(prev + 1, getPrivateCacheEpoch()));
+    });
+  }, [enabled, cloud]);
+
+  const pollingEnabled = Boolean(
+    enabled
+    && projectId
+    && cloud
+    && scopeKey
+    && !resolution.stopPolling
+    && !isKnownCloudGuest(),
+  );
+
+  useVisibilityPolling(
+    async () => {
+      if (!enabled || !projectId || !cloud || !scopeKey) return;
+      const current = resolutionRef.current;
+      if (current.scopeKey === scopeKey && isPreviewEntryFresh(current.preview)) return;
+      cachedCloudDesignPreviewUrls.delete(projectId);
+      if (current.scopeKey === scopeKey && !isPreviewEntryFresh(current.preview)) {
+        commitResolution({ ...current, preview: null });
+      }
+      await fetchFreshPreview(scopeKey, { rethrowTransient: true, resetAuthRetries: true });
+    },
+    {
+      enabled: pollingEnabled,
+      intervalMs: DESIGN_PREVIEW_POLL_INTERVAL_MS,
+      immediate: false,
+      resetKey: scopeKey,
+    },
+  );
+
+  const handleAuthExpired = useCallback(() => {
+    if (!enabled || !projectId || !cloud || !scopeKey) return;
+    const currentUrl = resolutionRef.current.scopeKey === scopeKey ? resolutionRef.current.preview?.url : undefined;
+    if (currentUrl) rejectedUrlsRef.current.add(currentUrl);
+    if (artifactUrlRef.current) rejectedUrlsRef.current.add(artifactUrlRef.current);
+    cachedCloudDesignPreviewUrls.delete(projectId);
+    const now = Date.now();
+    if (
+      authRetryStateRef.current.count > 0
+      && now - authRetryStateRef.current.lastAttemptAt >= DESIGN_PREVIEW_AUTH_RETRY_WINDOW_MS
+    ) {
+      // The previous token stayed healthy long enough to be a new expiry cycle, not a tight failure burst.
+      authRetryStateRef.current = { count: 0, lastAttemptAt: 0 };
+    }
+    if (authRetryStateRef.current.count >= MAX_DESIGN_PREVIEW_AUTH_RETRIES) {
+      commitResolution({ scopeKey, preview: null, stopPolling: true });
+      return;
+    }
+    authRetryStateRef.current = {
+      count: authRetryStateRef.current.count + 1,
+      lastAttemptAt: now,
+    };
+    commitResolution({ scopeKey, preview: null, stopPolling: false });
+    void fetchFreshPreview(scopeKey);
+  }, [enabled, projectId, cloud, scopeKey, commitResolution, fetchFreshPreview]);
+
+  // Never render a stale URL from a previous scope, and never fall back to computeSync() once
+  // the current scope has already expired or been invalidated (prevents clock-skew resurrection).
+  const activeUrl = !scopeKey
+    ? null
+    : !cloud
+      ? appendPreviewRev(designRoutes.raw(projectId!, entry), revision)
+      : resolution.scopeKey === scopeKey
+        ? (isPreviewEntryFresh(resolution.preview) ? resolution.preview!.url : null)
+        : (computeSync()?.url ?? null);
+
+  return { url: activeUrl, onAuthExpired: handleAuthExpired };
 }
 
 /**
@@ -543,13 +830,10 @@ function buildCoverCandidates(artifact: SuperAgentArtifact): string[] {
   }
 
   if (artifact.kind === 'asset-image') {
-    pushUnique(artifact.previewUrl || artifact.url);
+    for (const url of assetImageCoverCandidateUrls(artifact)) pushUnique(url);
     return candidates;
   }
-
-  if (artifact.previewUrl) {
-    pushUnique(artifact.previewUrl);
-  }
+  if (artifact.previewUrl) pushUnique(artifact.previewUrl);
   return candidates;
 }
 
@@ -579,13 +863,30 @@ export function ArtifactDeliverableCard({
 }: ArtifactDeliverableCardProps) {
   const { t } = useI18n();
   const [exportBusy, setExportBusy] = useState(false);
+  const [cloudExportProgress, setCloudExportProgress] = useState<{ done: number; total: number } | null>(null);
+  const [cloudDeckDetected, setCloudDeckDetected] = useState<boolean | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
+  const deckDetectAbortRef = useRef<AbortController | null>(null);
   const [shareBusy, setShareBusy] = useState(false);
   const [coverIdx, setCoverIdx] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
   useEffect(() => {
     setCoverIdx(0);
-  }, [artifact.id, artifact.revision, artifact.previewUrl, artifact.url]);
+  }, [artifact.id, artifact.revision, artifact.previewUrl, artifact.url, generating]);
+
+  useEffect(() => {
+    setCloudDeckDetected(null);
+    deckDetectAbortRef.current?.abort();
+    deckDetectAbortRef.current = null;
+  }, [artifact.projectId, artifact.entry, artifact.revision]);
+
+  useEffect(() => () => {
+    exportAbortRef.current?.abort();
+    exportAbortRef.current = null;
+    deckDetectAbortRef.current?.abort();
+    deckDetectAbortRef.current = null;
+  }, []);
 
   const meta = artifactDeliverableMeta(artifact);
   const isHero = layout === 'hero';
@@ -630,14 +931,14 @@ export function ArtifactDeliverableCard({
     onOpenArtifactId(artifact.id);
   };
 
-  const coverCandidates = buildCoverCandidates(artifact);
-  const thumbUrl = unfinishedGame ? null : coverCandidates[coverIdx] ?? null;
-  const designStageUrl = useDesignArtifactPreviewUrl(
+  const uncommittedMidTurnMedia = isUncommittedMidTurnPilotMedia(artifact, generating);
+  const thumbUrl = unfinishedGame || uncommittedMidTurnMedia ? null : buildCoverCandidates(artifact)[coverIdx] ?? null;
+  const { url: designStageUrl, onAuthExpired: handleDesignPreviewAuthExpired } = useDesignArtifactPreviewUrl(
     artifact,
     isHero && artifact.kind === 'design-project',
     cloud,
   );
-  const stageVideoUrl = !thumbUrl && !designStageUrl && (artifact.kind === 'motion-export' || artifact.kind === 'asset-video')
+  const stageVideoUrl = !uncommittedMidTurnMedia && !thumbUrl && !designStageUrl && (artifact.kind === 'motion-export' || artifact.kind === 'asset-video')
     ? (artifact.kind === 'motion-export' && cloud
         ? resolveMotionExportPlayUrl(artifact, true)
         : gameResourceUrl((artifact.url || artifact.downloadUrl || '').replace(/^\/api\//, '/motion-api/'))) || null
@@ -680,6 +981,67 @@ export function ArtifactDeliverableCard({
     ? baseDesignExportOptions.filter(option => CLOUD_SUPPORTED_DESIGN_EXPORT_FORMATS.has(option.format))
     : baseDesignExportOptions;
 
+  const designEntryPath = artifact.entry || 'index.html';
+  const designEntryIsHtml = /\.html?$/i.test(designEntryPath);
+  const designEntryIsMarkdown = /\.(?:md|markdown)$/i.test(designEntryPath);
+  const cloudDesignIsDeck = cloudDeckDetected ?? (artifact.scenario === 'deck');
+  const cloudDesignExportItems = opendesignCloudEnabled && artifact.kind === 'design-project'
+    ? cloudExportMenuItems(
+        { canExport: true },
+        {
+          isHtml: designEntryIsHtml,
+          isMarkdown: designEntryIsMarkdown,
+          isDeck: cloudDesignIsDeck,
+        },
+      ).filter(item => item.visible)
+    : null;
+
+  const handleDesignExportMenuOpenChange = useCallback((open: boolean) => {
+    if (!open) {
+      deckDetectAbortRef.current?.abort();
+      deckDetectAbortRef.current = null;
+      return;
+    }
+    if (
+      !opendesignCloudEnabled
+      || artifact.kind !== 'design-project'
+      || !artifact.projectId
+      || !designEntryIsHtml
+      || artifact.scenario === 'deck'
+      || cloudDeckDetected !== null
+    ) {
+      return;
+    }
+    deckDetectAbortRef.current?.abort();
+    const abort = new AbortController();
+    deckDetectAbortRef.current = abort;
+    const projectId = artifact.projectId;
+    void (async () => {
+      try {
+        const runtime = await resolveDesignCloudRuntime();
+        if (abort.signal.aborted || !runtime?.workspaceId) return;
+        const client = createDesignCloudClient(runtime.workspaceId, undefined, runtime.workspaceMemberId);
+        const html = await client.readProjectFileText(projectId, designEntryPath, { signal: abort.signal });
+        const detected = await detectCloudDesignDeckHtml(html);
+        if (!abort.signal.aborted) {
+          setCloudDeckDetected(detected);
+        }
+      } catch {
+        if (!abort.signal.aborted) {
+          setCloudDeckDetected(false);
+        }
+      }
+    })();
+  }, [
+    artifact.kind,
+    artifact.projectId,
+    artifact.scenario,
+    cloudDeckDetected,
+    designEntryIsHtml,
+    designEntryPath,
+    opendesignCloudEnabled,
+  ]);
+
   const handleToggleGamePublish = () => {
     if (!publishGameId) return;
     if (publishPanelOpen) {
@@ -711,31 +1073,103 @@ export function ArtifactDeliverableCard({
     }
   };
 
-  const handleDesignExport = async (format: DesignExportFormat) => {
+  const handleCloudDesignExport = async (format: CloudExportFormat) => {
     if (!artifact.projectId || exportBusy) return;
+    // Open the print window synchronously inside the click gesture so browsers do not block it across awaits.
+    let printWindow: Window | null = null;
+    if (format === 'print-pdf') {
+      printWindow = window.open('', '_blank');
+      if (!printWindow) {
+        onNotify?.(t('Popup blocked by browser. Allow pop-ups for this site and try again.'), 'error');
+        return;
+      }
+    }
+    let printWindowHandedOff = false;
     setExportBusy(true);
     try {
-      if (opendesignCloudEnabled) {
-        const runtime = await resolveDesignCloudRuntime();
-        if (!runtime?.workspaceId) {
-          throw new Error(t('Sign in to export this project'));
-        }
-        const cloudFormat = format === 'html' ? 'html' : 'zip';
+      const runtime = await resolveDesignCloudRuntime();
+      if (!runtime?.workspaceId) {
+        throw new Error(t('Sign in to export this project'));
+      }
+      if (format === 'html' || format === 'zip') {
         const params = new URLSearchParams({
-          format: cloudFormat,
+          format,
           workspaceId: runtime.workspaceId,
           ...(runtime.workspaceMemberId ? { workspaceMemberId: runtime.workspaceMemberId } : {}),
           ...(artifact.entry ? { filePath: artifact.entry } : {}),
         });
-        const ext = cloudFormat === 'html' ? 'html' : 'zip';
-        const fallback = `${safeFilenameSlug(artifact.title, artifact.projectId)}.${ext}`;
+        const fallback = `${safeFilenameSlug(artifact.title, artifact.projectId)}.${format}`;
         const filename = await triggerFetchDownload(
-          `/api/design/projects/${encodeURIComponent(artifact.projectId)}/export?${params.toString()}`,
+          apiPath(`/api/design/projects/${encodeURIComponent(artifact.projectId)}/export?${params.toString()}`),
           fallback,
         );
         onNotify?.(t('Exported {name}', { name: filename }), 'info');
         return;
       }
+      const client = createDesignCloudClient(runtime.workspaceId, undefined, runtime.workspaceMemberId);
+      if (format === 'print-pdf') {
+        printWindowHandedOff = true;
+        const result = await exportCloudDesignAsPrintPdf({
+          client,
+          projectId: artifact.projectId,
+          filePath: designEntryPath,
+          fallbackTitle: artifact.title,
+          targetWindow: printWindow,
+        });
+        if (!result.ok) {
+          onNotify?.(t('Popup blocked by browser. Allow pop-ups for this site and try again.'), 'error');
+        }
+        return;
+      }
+      exportAbortRef.current?.abort();
+      const abortController = new AbortController();
+      exportAbortRef.current = abortController;
+      setCloudExportProgress({ done: 0, total: 1 });
+      try {
+        const exportOpts = {
+          client,
+          projectId: artifact.projectId,
+          filePath: designEntryPath,
+          fallbackTitle: artifact.title,
+          signal: abortController.signal,
+          onProgress: ({ done, total }: { done: number; total: number }) => {
+            setCloudExportProgress({ done, total });
+          },
+        };
+        const filename = format === 'pdf'
+          ? await exportCloudDesignAsBrowserPdf(exportOpts)
+          : await exportCloudDesignAsBrowserPptx(exportOpts);
+        onNotify?.(t('Exported {name}', { name: filename }), 'info');
+      } finally {
+        if (exportAbortRef.current === abortController) {
+          exportAbortRef.current = null;
+        }
+        setCloudExportProgress(null);
+      }
+    } catch (error) {
+      if (printWindow && !printWindowHandedOff) {
+        try {
+          printWindow.close();
+        } catch {
+          // Ignore close failure.
+        }
+      }
+      if (error instanceof Error && error.name === 'AbortError') return;
+      onNotify?.(error instanceof Error ? error.message : t('Export failed'), 'error');
+    } finally {
+      setExportBusy(false);
+    }
+  };
+
+  const handleDesignExport = async (format: DesignExportFormat) => {
+    if (!artifact.projectId || exportBusy) return;
+    if (opendesignCloudEnabled) {
+      const cloudFormat: CloudExportFormat = format === 'html' || format === 'pdf' || format === 'pptx' ? format : 'zip';
+      await handleCloudDesignExport(cloudFormat);
+      return;
+    }
+    setExportBusy(true);
+    try {
       const filename = await designClient.downloadExport(artifact.projectId, {
         format,
         filePath: artifact.entry ?? null,
@@ -849,6 +1283,10 @@ export function ArtifactDeliverableCard({
     </div>
   ) : null;
 
+  const exportTriggerLabel = exportBusy && cloudExportProgress && cloudExportProgress.total > 1
+    ? `${Math.min(cloudExportProgress.done + 1, cloudExportProgress.total)}/${cloudExportProgress.total}`
+    : t('Export');
+
   const designExportMenu = embeddedEditors && artifact.kind === 'design-project' && artifact.projectId ? (
     <Menu
       presentation="panel"
@@ -856,6 +1294,7 @@ export function ArtifactDeliverableCard({
       side={hasDesignStageOverlayActions ? 'bottom' : 'top'}
       align="end"
       aria-label={t('Export formats')}
+      onOpenChange={handleDesignExportMenuOpenChange}
       trigger={
         <Button
           variant="plain"
@@ -863,13 +1302,33 @@ export function ArtifactDeliverableCard({
           className={hasDesignStageOverlayActions ? 'om-sa-deliverable-btn om-sa-deliverable-stage-btn' : 'om-sa-deliverable-btn'}
           disabled={exportBusy || generating}
         >
-          <RemixIcon name={exportBusy ? 'loader-4-line' : 'download-2-line'} size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />
-          <span>{t('Export')}</span>
-          <RemixIcon name="arrow-down-s-line" size={12} />
+          {exportBusy ? <RiLoader4Line size={13} className="om-sa-deliverable-spin" /> : <RiDownload2Line size={13} />}
+          <span>{exportTriggerLabel}</span>
+          <RiArrowDownSLine size={12} />
         </Button>
       }
     >
-      {designExportOptions.map(option => (
+      {cloudDesignExportItems ? cloudDesignExportItems.map(item => {
+        const Icon = CLOUD_DESIGN_EXPORT_ICONS[item.format];
+        const hint = cloudDesignExportItemHint(item);
+        const menuItem = (
+          <MenuItem
+            key={item.format}
+            icon={<Icon size={14} />}
+            data-testid={`card-cloud-export-${item.format}`}
+            disabled={!item.enabled || exportBusy}
+            className={hint ? 'data-[disabled]:pointer-events-auto' : undefined}
+            onClick={() => void handleCloudDesignExport(item.format)}
+          >
+            {t(CLOUD_DESIGN_EXPORT_LABELS[item.format])}
+          </MenuItem>
+        );
+        return hint ? (
+          <Tooltip key={item.format} label={t(hint)} side="left" wrap>
+            {menuItem}
+          </Tooltip>
+        ) : menuItem;
+      }) : designExportOptions.map(option => (
         <MenuItem
           key={option.format}
           icon={<RemixIcon name={option.icon} size={14} />}
@@ -890,7 +1349,7 @@ export function ArtifactDeliverableCard({
         disabled={shareBusy || generating}
         onClick={() => void handleCloudDesignQuickShare()}
       >
-        <RemixIcon name={shareBusy ? 'loader-4-line' : 'share-forward-line'} size={13} className={shareBusy ? 'om-sa-deliverable-spin' : undefined} />
+        {shareBusy ? <RiLoader4Line size={13} className={shareBusy ? 'om-sa-deliverable-spin' : undefined} /> : <RiShareForwardLine size={13} className={shareBusy ? 'om-sa-deliverable-spin' : undefined} />}
         <span>{t('Share')}</span>
       </Button>
     ) : cloudTarget ? (
@@ -941,7 +1400,7 @@ export function ArtifactDeliverableCard({
           aria-pressed={publishPanelOpen}
           onClick={handleToggleGamePublish}
         >
-          <RemixIcon name="upload-2-line" size={13} />
+          <RiUpload2Line size={13} />
           <span>{t('Publish')}</span>
         </Button>
       )}
@@ -978,7 +1437,7 @@ export function ArtifactDeliverableCard({
           disabled={exportBusy}
           onClick={() => void handleGameExport()}
         >
-          <RemixIcon name={exportBusy ? 'loader-4-line' : 'download-2-line'} size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />
+          {exportBusy ? <RiLoader4Line size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} /> : <RiDownload2Line size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />}
           <span>{t('Export ZIP')}</span>
         </Button>
       )}
@@ -993,7 +1452,7 @@ export function ArtifactDeliverableCard({
           disabled={exportBusy}
           onClick={() => handleDownloadMediaArtifact(artifact)}
         >
-          <RemixIcon name={exportBusy ? 'loader-4-line' : 'download-2-line'} size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />
+          {exportBusy ? <RiLoader4Line size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} /> : <RiDownload2Line size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />}
           <span>{t('Download')}</span>
         </Button>
       )}
@@ -1005,7 +1464,7 @@ export function ArtifactDeliverableCard({
           className="om-sa-deliverable-btn"
           onClick={() => onOpenInAssets(artifact.assetId!, artifact.versionId)}
         >
-          <RemixIcon name="folder-open-line" size={13} />
+          <RiFolderOpenLine size={13} />
           <span>{t('Open in Assets')}</span>
         </Button>
       )}
@@ -1023,7 +1482,7 @@ export function ArtifactDeliverableCard({
             )
           }
         >
-          <RemixIcon name={exportBusy ? 'loader-4-line' : 'download-2-line'} size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />
+          {exportBusy ? <RiLoader4Line size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} /> : <RiDownload2Line size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />}
           <span>{t('Export ZIP')}</span>
         </Button>
       )}
@@ -1035,7 +1494,7 @@ export function ArtifactDeliverableCard({
           className="om-sa-deliverable-btn"
           onClick={() => onOpenInBrandKit(artifact.kitId)}
         >
-          <RemixIcon name="palette-line" size={13} />
+          <RiPaletteLine size={13} />
           <span>{t('Open in Brand Kit')}</span>
         </Button>
       )}
@@ -1047,7 +1506,7 @@ export function ArtifactDeliverableCard({
           className="om-sa-deliverable-btn"
           onClick={() => onCopyText(artifact.url!)}
         >
-          <RemixIcon name="link" size={13} />
+          <RiLink size={13} />
           <span>{t('Copy link')}</span>
         </Button>
       )}
@@ -1059,7 +1518,7 @@ export function ArtifactDeliverableCard({
           className="om-sa-deliverable-btn"
           onClick={() => window.open(artifact.url!, '_blank', 'noopener,noreferrer')}
         >
-          <RemixIcon name="external-link-line" size={13} />
+          <RiExternalLinkLine size={13} />
           <span>{t('Open in browser')}</span>
         </Button>
       )}
@@ -1139,6 +1598,7 @@ export function ArtifactDeliverableCard({
                     title={artifact.title}
                     viewport={{ width: 1280, height: 720 }}
                     className="om-sa-deliverable-design-thumb"
+                    onAuthExpired={handleDesignPreviewAuthExpired}
                   />
                 ) : stageVideoUrl ? (
                   <video
@@ -1152,13 +1612,13 @@ export function ArtifactDeliverableCard({
                 <span className="om-sa-deliverable-stage-scrim" aria-hidden="true" />
                 {isPlayableStage && !showViewerActiveState && (
                   <span className="om-sa-deliverable-stage-play" aria-hidden="true">
-                    <RemixIcon name="play-fill" size={20} />
+                    <RiPlayFill size={20} />
                   </span>
                 )}
               </Button>
               {generating && (
                 <span className="om-sa-deliverable-stage-live-badge" role="status">
-                  <RemixIcon name="loader-4-line" size={12} className="om-sa-deliverable-spin" />
+                  <RiLoader4Line size={12} className="om-sa-deliverable-spin" />
                   <span>{t('Generating…')}</span>
                 </span>
               )}
@@ -1216,7 +1676,7 @@ export function ArtifactDeliverableCard({
               </span>
               {!usesInlinePreview && (
                 <span className="om-sa-deliverable-open-cue" aria-hidden="true">
-                  <RemixIcon name={isExternalWebUrl ? 'arrow-right-up-line' : 'arrow-right-s-line'} size={16} />
+                  {isExternalWebUrl ? <RiArrowRightUpLine size={16} /> : <RiArrowRightSLine size={16} />}
                 </span>
               )}
             </Button>
