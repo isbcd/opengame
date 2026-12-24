@@ -116,8 +116,8 @@ function ProjectAssetImportMenu({ projectId, importing, onUpload, onImported }: 
         <TooltipContent positionerClassName="z-200">{t(pending ? 'Importing…' : 'Import media')}</TooltipContent>
       </Tooltip>
       <DropdownContent data-odui-surface="studio" positionerClassName="z-200" align="end" aria-label={t('Import media')}>
-      <DropdownItem onClick={onUpload}><span className="inline-flex items-center gap-2"><RiUpload2Line size={16} />{t('Upload from computer')}</span></DropdownItem>
-      {chrome && onImported && <DropdownItem onClick={() => setOpen(true)}><span className="inline-flex items-center gap-2"><RiFolderOpenLine size={16} />{t('Import from asset library')}</span></DropdownItem>}
+      <DropdownItem icon={<RiUpload2Line />} onClick={onUpload}>{t('Upload from computer')}</DropdownItem>
+      {chrome && onImported && <DropdownItem icon={<RiFolderOpenLine />} onClick={() => setOpen(true)}>{t('Import from asset library')}</DropdownItem>}
     </DropdownContent>
     </Dropdown>
     {open && chrome && <AssetPicker title="Import from asset library" confirmLabel="Import selected version" busyLabel="Importing…" busy={busy} onClose={() => { if (!working.current) setOpen(false); }} onPick={reference => { void importReference(reference); }} />}

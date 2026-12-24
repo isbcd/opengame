@@ -127,12 +127,15 @@ export function GenerationModelPickers({ models, preferred, modelHeading, disabl
   models: Model[]; preferred?: Model; modelHeading: ReactNode; disabled: boolean; onChoose: (id: string) => void; signupOffer?: SignupGrantOffer;
 }) {
   const { t } = useI18n();
+  const showProvider = models.some(model => model.provider !== models[0]?.provider);
+  const showMode = models.some(model => model.mode !== models[0]?.mode);
   return <div className="om-generation-pickers">
     <div className="om-generation-picker">
       {modelHeading}
-      <AssetChoice label={t('Generation model')} disabled={disabled} value={preferred?.id ?? ''} onCommit={onChoose}
-        options={models.map(model => ({ value: model.id, label: grantBadgeLabel(model, signupOffer) ? `${model.label} · ${t('Free', undefined, 'signup grant')}` : model.label, description: model.provider + ' · ' + model.mode,
-          icon: <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} /> }))} />
+      <AssetChoice label={t('Generation model')} popupClassName="w-(--anchor-width)" disabled={disabled} value={preferred?.id ?? ''} onCommit={onChoose}
+        options={models.map(model => ({ value: model.id, label: grantBadgeLabel(model, signupOffer) ? `${model.label} · ${t('Free', undefined, 'signup grant')}` : model.label,
+          description: [showProvider && model.provider, showMode && model.mode].filter(Boolean).join(' · '),
+          icon: <ModelAvatar size={16} name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} /> }))} />
     </div>
   </div>;
 }
@@ -314,7 +317,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
   const currentReady = Boolean(currentProvider && providerReady(providers, currentProvider));
   const providerPicker = currentProvider && <Popover open={open === 'provider'} onOpenChange={openChange('provider')}>
     <Tooltip disabled={!providerName(currentProvider)}><TooltipTrigger render={<PopoverTrigger render={trigger(t('Provider'), <>
-      <ProviderAvatar name={providerName(currentProvider)} provider={{ id: currentProvider, custom: selected?.source === 'custom' }} />
+      <ProviderAvatar size={16} name={providerName(currentProvider)} provider={{ id: currentProvider, custom: selected?.source === 'custom' }} />
       <span className="om-picker-trigger-label" data-placeholder={!currentReady || undefined}>{providerName(currentProvider)}</span>
       {layout === 'dock' && currentReady && <span className="om-hero-ready-dot" aria-hidden="true" />}
       {signInStatus && <span className="om-asset-tag">{signInStatus}</span>}
@@ -481,7 +484,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
 
   const modelPicker = <Popover open={open === 'model'} onOpenChange={openChange('model')}>
     <Tooltip disabled={!selected}><TooltipTrigger render={<PopoverTrigger render={trigger(t('Generation model'), selected ? <>
-      <ModelAvatar name={label(selected)} modelId={selected.modelId} provider={{ id: selected.provider, custom: selected.source === 'custom' }} />
+      <ModelAvatar size={16} name={label(selected)} modelId={selected.modelId} provider={{ id: selected.provider, custom: selected.source === 'custom' }} />
       <span className="om-picker-trigger-label">{label(selected)}</span>{accountBadge}
     </> : <span className="om-picker-trigger-label" data-placeholder>{t('Choose model')}</span>, accountLabel, 'model')} />} /><TooltipContent positionerClassName="z-200">{selected ? label(selected) : undefined}</TooltipContent></Tooltip>
     <PopoverContent data-odui-surface="studio" positionerClassName="z-200" side={popoverSide} align="start" aria-label={t('Generation model')} className={popupClass}>

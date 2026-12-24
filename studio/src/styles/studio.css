@@ -6,6 +6,11 @@
 @import "open-design-ui/tokens.css";
 @import "./shellPrimitives.css";
 
+/* The Studio palette reset clears ODUI's border utility from the Tailwind theme. */
+@theme inline {
+  --color-outline-border: var(--od-outline-border);
+}
+
 /* Explicit sources: Studio TypeScript, shared controls and the shell HTML. Automatic
  * detection would walk up to the repo root and scan `data/projects`, gitignored user content. */
 @source "../**/*.{ts,tsx}";

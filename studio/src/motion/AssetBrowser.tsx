@@ -330,8 +330,8 @@ function UploadPickerFilters({ browser, imageOnly, setKind }: {
       <DropdownGroup>
         <DropdownGroupLabel>{t('Sort')}</DropdownGroupLabel>
         <DropdownRadioGroup value={browser.sort} onValueChange={value => browser.setSort(String(value))}>
-          {sorts.map(item => <DropdownRadioItem value={item.value} key={item.value} closeOnClick>
-            <span><item.Icon size={15} />{t(item.label)}</span>
+          {sorts.map(item => <DropdownRadioItem value={item.value} key={item.value} icon={<item.Icon />} closeOnClick>
+            {t(item.label)}
           </DropdownRadioItem>)}
         </DropdownRadioGroup>
       </DropdownGroup>
@@ -341,8 +341,8 @@ function UploadPickerFilters({ browser, imageOnly, setKind }: {
           const kind = kinds.find(item => item.id === value);
           if (kind) setKind(kind.id);
         }}>
-          {kinds.map(item => <DropdownRadioItem value={item.id} key={item.id} closeOnClick>
-            <span><item.Icon size={15} />{t(item.label)}</span>
+          {kinds.map(item => <DropdownRadioItem value={item.id} key={item.id} icon={<item.Icon />} closeOnClick>
+            {t(item.label)}
           </DropdownRadioItem>)}
         </DropdownRadioGroup>
       </DropdownGroup>

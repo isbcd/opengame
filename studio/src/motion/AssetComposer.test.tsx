@@ -661,22 +661,22 @@ it('renders quick parameter cards, slider duration ticks, resolution pills, and 
 });
 
 it('hides reference controls when unsupported and clears image references when switching to audio', async () => {
-  const imageModel = model;
   const audioModel: Model = { id: 'codex:audio', provider: 'codex', modelId: 'audio', label: 'Audio', modality: 'audio', source: 'builtin', mode: 'text-to-audio' };
-  loadGateway.mockResolvedValue({ models: [imageModel, audioModel], status: { providers: [{ id: 'codex', available: true }], routes: {} } });
+  loadGateway.mockResolvedValue({ models: [model, audioModel], status: { providers: [{ id: 'codex', available: true }], routes: {} } });
   let latest!: AssetDraft, update!: ComponentProps<typeof AssetComposer>['setDraft'];
   function Harness() {
-    const [draft, setDraft] = useState<AssetDraft>({ modality: 'image', model: imageModel.id, prompt: 'Keep going', references: [{ name: 'Still', reference: { assetId: 'a', versionId: 'v1' } }] });
+    const [draft, setDraft] = useState<AssetDraft>({ modality: 'image', model: model.id, prompt: 'Keep going', references: [{ name: 'Still', reference: { assetId: 'a', versionId: 'v1' } }] });
     latest = draft; update = setDraft;
     return <AssetComposer {...props} draft={draft} setDraft={setDraft} />;
   }
   await act(async () => root.render(<Harness />));
-  // Reference control is visible while a reference is attached even if the image model does not support references.
-  expect(container.querySelector('.om-creation-reference')).not.toBeNull();
+  const footer = container.querySelector('.om-creation-prompt-footer')!;
+  expect(footer.querySelector('.om-creation-reference')).not.toBeNull();
+  expect(footer.textContent).toContain('10 / 20k');
   await act(async () => update(current => ({ ...current, references: [] })));
   expect(container.querySelector('.om-creation-reference')).toBeNull();
 
-  // Re-attach an image reference and switch media type to audio: references are cleared.
+  expect(container.querySelector('.om-creation-billing + .om-creation-action .om-creation-submit-button')).not.toBeNull();
   await act(async () => update(current => ({ ...current, references: [{ name: 'Still', reference: { assetId: 'a', versionId: 'v1' } }] })));
   await act(async () => container.querySelectorAll<HTMLButtonElement>('.om-creation-types button')[2].click());
   expect(latest.modality).toBe('audio');
@@ -1260,7 +1260,7 @@ it.each([
       expect(container.querySelector('[data-generation-offer]')).toBeNull();
       await render(state, featureModels().accountGpt.id);
     }
-    expect(container.querySelector('.om-creation-prompt-footer, .om-creation-save-note, .om-creation-billing')).toBeNull();
+    expect(container.querySelector('.om-creation-prompt-footer, .om-creation-actions, .om-creation-billing')).toBeNull();
     expect(picker('Provider').querySelector('.om-picker-trigger-label')?.textContent).toBe('OpenDesign');
     expect(picker('Generation model').textContent).toMatch(
       state === 'guest' ? /Plus and above/ : modality === 'image' ? /(Plus|Pro \/ Max)/ : /Requires upgrade to Plus/,
