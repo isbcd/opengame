@@ -2,6 +2,7 @@ import { useV2RouteContext } from '../router/V2RouteContext';
 import { reportEntitlementPrimaryClick } from './entitlementPrimaryClick';
 import { newCampaignEntryId } from './campaignAttribution';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { authCaptureAttributes } from '../../../packages/observability/auth-privacy';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
@@ -10,6 +11,7 @@ import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, useAccountSummary } from './AccountSettings';
 import { cancelAuthPendingIntent, clearGuestStudioAutoSubmit, currentReturnToPath, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 import { EmbeddedAuthForm, type EmbeddedAuthFormProps } from './EmbeddedAuthForm';
+import { stopExploreClarityForSignIn } from './exploreClarity';
 import { SignInShowcase } from './SignInShowcase';
 import { showcaseQuery } from './signInShowcaseLoader';
 import { useShownStudioTheme } from '../utils/studioTheme';
@@ -84,6 +86,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const theme = useShownStudioTheme();
   const { account, error: accountError } = useAccountSummary({ enabled: !hostedPopupApi });
   const dialog = useRef<HTMLDialogElement>(null);
+  const recordingBlocked = useRef(false);
   const [showcaseVisible, setShowcaseVisible] = useState(() => window.matchMedia?.(showcaseQuery).matches ?? false);
   useEffect(() => {
     const query = window.matchMedia?.(showcaseQuery);
@@ -92,7 +95,9 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
   }, []);
-  const [configuration, setConfiguration] = useState<Begin | null>(null);
+  const [configuration, updateConfiguration] = useState<Begin | null>(null);
+  // A configuration request may complete after a failed page-cache restore.
+  const setConfiguration = (next: Begin | null) => updateConfiguration(recordingBlocked.current ? null : next);
   const [failed, setFailed] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
   const [attemptVersion, setAttemptVersion] = useState(0);
@@ -131,13 +136,23 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const saveForRedirect = useRef<() => void>(() => {});
   const supportsFedCM = !hostedPopupApi && typeof window !== 'undefined' && 'IdentityCredential' in window;
   useLayoutEffect(() => {
-    if (props.open && !dialog.current?.open) dialog.current?.showModal();
+    if (!props.open) return;
+    const checkRecording = () => {
+      if (stopExploreClarityForSignIn()) return;
+      recordingBlocked.current = true;
+      setConfiguration(null);
+      setFailed(true);
+    };
+    checkRecording();
+    if (!dialog.current?.open) dialog.current?.showModal();
+    window.addEventListener('pageshow', checkRecording);
+    return () => window.removeEventListener('pageshow', checkRecording);
   }, [props.open]);
   useEffect(() => {
     setEmailExpired(false);
     if (!props.open) { interactionOwner.current = 'guest'; setSavedEmail(''); return; }
     setConfiguration(null);
-    setFailed(false);
+    setFailed(recordingBlocked.current);
     setGoogleError(false);
     setGoogleReady(false);
     setEmailStarted(false);
@@ -145,6 +160,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     let disposed = false;
     closed.current = false;
     committed.current = false;
+    if (recordingBlocked.current) return;
     activeId.current = null;
     googleChallenge.current = null;
     clearGuestStudioAutoSubmit();
@@ -278,7 +294,8 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   return <dialog ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme}
     {...directCaptureAttributes}
     data-challenge-required={configuration?.embeddedEmailEnabled && configuration.turnstile.enabled ? true : undefined} aria-label={t('Welcome to OpenDesign')}
-    onCancel={event => { event.preventDefault(); close(); }}>
+    onCancel={event => { event.preventDefault(); close(); }}
+    {...authCaptureAttributes}>
     <div className="om-embedded-auth-layout">
       <IconButton type="button" variant="ghost" className="om-embedded-auth-close" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={close} />
       <div className="om-embedded-auth-form-pane">
