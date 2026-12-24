@@ -1,4 +1,3 @@
-import { isNonContentPolicyFault } from '../../../../packages/opentv-shared/content-policy.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -18,8 +17,11 @@ import {
 import * as prometheus from 'prom-client';
 import type { ZodError } from 'zod';
 import { OPENTV_INTERNAL_PREFIX, OPENTV_PREVIEW_PREFIX } from '../../../../packages/opentv-contracts/index.ts';
+import { isContentPolicyCode } from '../../../../packages/opentv-shared/content-policy.ts';
 import { cloudPrefix } from '../../../../packages/opentv-shared/cloud-contracts.ts';
 import { setActiveTraceContextProvider, type ExternalTraceContext } from '../providers/amr-request.ts';
+
+export { isContentPolicyCode };
 
 export type OpenTvServiceRole = 'api' | 'worker-gen' | 'worker-media';
 export type OpenTvSurface = 'cloud' | 'desktop';
@@ -44,11 +46,6 @@ const ALLOWED_FAILURE_CODES = new Set<string>([
   'quote_required', 'not_found', 'conflict', 'rate_limited', 'timeout',
   'upstream_error', 'service_unavailable', 'other',
 ]);
-// Underscore is a valid token boundary so prefixed codes like `input_moderation_blocked`,
-// `output_policy_violation` and `output_nsfw` match. Concatenated provider codes
-// (`InputImageSensitiveContentDetected`, `DataInspectionFailed`) are matched unanchored.
-const CONTENT_POLICY_CODE_RE =
-  /(?:^|[^a-z0-9])(?:content_policy[a-z0-9_]*|policy_(?:violation|rejected|blocked)|(?:content_)?safety(?:_[a-z0-9_]+)*|content_filter[a-z0-9_]*|moderation[a-z0-9_]*|(?:unsafe|sensitive|prohibited)_?content[a-z0-9_]*|(?:input|output)_content_(?:rejected|blocked)|nsfw[a-z0-9_]*|cyber_policy)(?:$|[^a-z0-9])|sensitivecontentdetected|datainspectionfailed/;
 const CLOUD_SEGMENTS = new Set([
   'projects', 'assets', 'generation', 'materials', 'adapt', 'remake',
   '3d', 'quotes', 'interactive', 'pilot', 'models', 'features', 'account',
@@ -149,13 +146,6 @@ export function sanitizeTraceCarrier(
     ...(isSynthetic ? { is_synthetic: true } : {}),
     ...(callerSource ? { caller_source: callerSource } : {}),
   };
-}
-
-export function isContentPolicyCode(raw?: string | null): boolean {
-  if (!raw) return false;
-  const normalized = raw.trim().toLowerCase().replace(/-/g, '_');
-  if (!normalized || isNonContentPolicyFault(normalized)) return false;
-  return CONTENT_POLICY_CODE_RE.test(normalized);
 }
 
 export function extractErrorCodeFromJson(body: unknown): string | undefined {

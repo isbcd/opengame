@@ -1,3 +1,4 @@
+import { cloudErrorCode, failureMessage, nodeActionCode, nodeKey } from '@/store/cloudFailures';
 import { quoteSpecCode } from '@shared/quote-spec';
 import { failureGuide, localizeWorkflowSummary, warningCount } from '@/i18n/workflow-failure';
 import { cloudEnabled, cloudNodeBusy, isCloud } from '@/api/cloud';
@@ -80,10 +81,24 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   children,
 }) => {
   const safeData = (data && typeof data === 'object' ? data : {}) as CanvasNodeData;
+  const outcome = useAppStore(s => s.cloudOutcomes.get(nodeKey(s.activeProjectId, s.activeCanvasId, id)));
+  const locale = useAppStore((s) => s.locale);
+  // The graph can lag a retry or arrive before the first job snapshot.
+  const cloud = isCloud();
+  const latest = outcome ?? safeData;
+  const failure = cloud && latest.status === 'error' ? latest : undefined;
+  const cloudError = failure && failureMessage(failure, locale);
   data = safeData;
+  if (failure) {
+    data = { ...safeData, status: 'error', errorCode: nodeActionCode(failure), errorMessage: cloudError };
+  } else if (cloud && (safeData.status === 'error' || safeData.errorCode || safeData.errorMessage)) {
+    const status = outcome?.status;
+    data = { ...safeData, errorCode: undefined, errorMessage: undefined,
+      status: safeData.status !== 'error' ? safeData.status
+        : status === 'running' || status === 'queued' || status === 'completed' ? status : 'idle' };
+  }
   const displayLabel = displayNodeLabel(data);
   const errorNumber = useAppStore(s => s.workflowErrors?.numbers.get(id));
-  const locale = useAppStore((s) => s.locale);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const activeCanvas = useAppStore((s) =>
     s.activeProjectId && s.activeCanvasId
@@ -225,18 +240,19 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   const tierFailure = effectiveErrorCode === 'tier_limit_exceeded';
   const currentPlan = useAppStore(s => tierFailure && s.accountStatus?.signedIn ? planLabel(s) : undefined);
   const showTierUpgrade = currentPlan && !isPaidMultimodalPlan(currentPlan);
-  const errorMessage = tierFailure
+  const errorMessage = cloudError ?? (tierFailure
     ? membership[locale].tierFailure
     : nodeTaskState.failedJob
       ? nodeTaskState.errorMessage
-      : mediaLimitMessage(effectiveErrorCode, isZh) ?? sanitizeUserErrorMessage(data.errorMessage, isZh);
+      : mediaLimitMessage(effectiveErrorCode, isZh) ?? sanitizeUserErrorMessage(data.errorMessage, isZh));
   const failedJob = nodeTaskState.failedJob;
   const failureDetail = failedJob
     ? failedJob.errorMessage || failedJob.error || failedJob.message || ''
     : errorMessage ?? '';
-  const failureCode = failedJob?.errorCode ?? effectiveErrorCode;
+  const failureCode = failure?.errorCode ?? failedJob?.errorCode ?? effectiveErrorCode;
   const rejectedInput = isError && (nodeType === 'video' || nodeType === 'image') &&
-    isContentSafetyError(failureDetail, failureCode);
+    (failure ? cloudErrorCode(failure) === 'input_policy_rejected'
+      : isContentSafetyError(failureDetail, failureCode));
   const hasOpenOrder = useAppStore(s => rejectedInput && nodeType === 'video' &&
     s.getActiveProject()?.videoOrders?.some(order => order.canvasId === s.activeCanvasId &&
       order.nodeId === id && (order.status === 'pending' || order.status === 'succeeded')));
@@ -647,13 +663,14 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         const isOtherWorkspaceTierFailure =
           effectiveErrorCode === 'tier_limit_exceeded' && !showTierUpgrade && Boolean(errorMessage);
         const mediaLimitErr = isOtherWorkspaceTierFailure ? undefined : mediaLimitMessage(effectiveErrorCode, isZh);
-        const quoteError = failureCode === quoteSpecCode ? t.quoteSpec(failureDetail) : undefined;
-        const displayError =
+        const quoteDetail = failure && (!outcome || outcome.id === safeData.lastJobId) ? safeData.errorMessage : failureDetail;
+        const quoteError = failureCode === quoteSpecCode ? t.quoteSpec(quoteDetail ?? '') : undefined;
+        const displayError = quoteError ?? cloudError ?? (
           effectiveErrorCode === 'auth_expired'
             ? errorSummary
             : isOtherWorkspaceTierFailure
               ? errorMessage
-              : quoteError ?? (failedJob && !rejectedInput
+              : failedJob && !rejectedInput
                 ? errorSummary
                 : mediaLimitErr ??
                   formatUserError(failureDetail || errorSummary, locale, {

@@ -6,6 +6,7 @@
  * the studio-agnostic Pilot event stream translator (`gateway/cloud/pilot/events.ts`).
  */
 
+import { publicFailureCode } from '../../../packages/opentv-contracts/text-sanitize.ts';
 import { isSfxModelText } from '../../../shared/audio-kind.ts';
 import { defaultCapabilities } from '../../../shared/capability-registry.ts';
 
@@ -67,6 +68,25 @@ function hasKnownNonFailedState(rawState: unknown): boolean {
 
 export function normalizePilotToolName(name: string): string {
   return name.trim().toLowerCase().replace(/^mcp__(?:(?!__).)+__/, '');
+}
+
+// Canvas outputs are diagnostic input to Pilot. Only the code belongs in a
+// conversation card, including previews persisted before this projection.
+export function tvDisplayOutput(tool: string, text: string, tvInput = false): string {
+  if (!text.includes('errorMessage') && !text.includes('errorCode')) return text;
+  const name = normalizePilotToolName(tool);
+  if (!name.startsWith('tv_') && (!name.startsWith('opendesign_') ||
+      (!tvInput && !/"studio"\s*:\s*"tv"/.test(text)))) return text;
+  try {
+    const output = JSON.parse(text, (key, value) => {
+      if (key === 'errorMessage') return undefined;
+      return key === 'errorCode' && value != null ? publicFailureCode(value) : value;
+    });
+    return JSON.stringify(output);
+  } catch {
+    // Truncated JSON can end midway through a provider message.
+    return '';
+  }
 }
 
 export function isTvScopedToolCall(

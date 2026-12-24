@@ -226,7 +226,12 @@ export function FeaturedTemplateWall({
 
   useEffect(() => {
     const tplParam = new URLSearchParams(location.search).get('template');
-    if (!tplParam || handledQueryTemplateRef.current === tplParam) return;
+    if (handledQueryTemplateRef.current === tplParam) return;
+    if (isStudioEmbed() && handledQueryTemplateRef.current) {
+      handledQueryTemplateRef.current = null;
+      setPreviewId(null);
+    }
+    if (!tplParam) return;
     const found =
       featuredItems.find((item) => item.id === tplParam || item.serverTemplateId === tplParam) ??
       FEATURED_CANVAS_CASES.find((item) => item.id === tplParam || item.serverTemplateId === tplParam);
@@ -597,7 +602,14 @@ export function FeaturedTemplateWall({
         allItems={featuredItems}
         busy={busy}
         openingCaseId={openingCaseId}
-        onClose={() => setPreviewId(null)}
+        onClose={() => {
+          setPreviewId(null);
+          if (isStudioEmbed() && handledQueryTemplateRef.current) {
+            const params = new URLSearchParams(location.search);
+            params.delete('template');
+            void navigate({ search: params.toString() }, { replace: true });
+          }
+        }}
         onSelect={(next) => setPreviewId(next.id)}
         onSelectCategory={(nextCat) => setCategory(nextCat)}
         onRemix={(target) => void onOpenCanvas(target, 'detail_modal')}
