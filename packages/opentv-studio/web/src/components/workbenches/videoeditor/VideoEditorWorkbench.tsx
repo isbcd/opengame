@@ -40,6 +40,7 @@ import {
   buildInitialTimelineFromCanvas,
   clampNum,
   computeActualContentEndSec,
+  computeExportSignature,
   createDurationReconciler,
   DEFAULT_AUDIO_DURATION_SEC,
   DEFAULT_IMAGE_DURATION_SEC,
@@ -52,6 +53,7 @@ import {
   reconcileSavedEditorTimeline,
   resolveAudioTrackKind,
   resolveMediaTrack,
+  resolveReusableExportAsset,
   type MediaTarget,
   roundSec,
   sortNodesLeftToRight,
@@ -112,40 +114,6 @@ function isEditableTarget(target: EventTarget | null): boolean {
     tag === 'SELECT' ||
     target.isContentEditable
   );
-}
-
-/** Stable JSON signature of every timeline field that affects rendered output. */
-function computeExportSignature(t: EditorTimelineState): string {
-  return JSON.stringify({
-    aspectRatio: t.aspectRatio,
-    resolution: t.resolution,
-    fps: t.fps,
-    keepClipAudio: t.keepClipAudio,
-    burnSubtitles: t.burnSubtitles,
-    defaultSubtitleStyle: t.defaultSubtitleStyle,
-    packaging: t.packaging,
-    clips: t.clips.map((c) => ({
-      id: c.id,
-      track: c.track,
-      kind: c.kind,
-      assetPath: c.assetPath,
-      sourceProjectId: c.sourceProjectId,
-      startSec: c.startSec,
-      durationSec: c.durationSec,
-      trimStartSec: c.trimStartSec,
-      trimEndSec: c.trimEndSec,
-      speed: c.speed,
-      volume: c.volume,
-      muted: c.muted,
-      brightness: c.brightness,
-      contrast: c.contrast,
-      saturation: c.saturation,
-      filterPreset: c.filterPreset,
-      transitionIn: c.transitionIn,
-      transitionDurationSec: c.transitionDurationSec,
-    })),
-    subtitles: t.subtitles,
-  });
 }
 
 function sanitizeDownloadFilename(label: string, fallback?: string): string {
@@ -238,7 +206,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
 
   const [editorRoot, setEditorRoot] = useState<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const lastRenderedSignatureRef = useRef<string | null>(null);
+  const lastRenderedSignatureRef = useRef<string | null>(timeline.lastRenderedSignature ?? null);
 
   // Hydrate assets when opening
   useEffect(() => {
@@ -816,9 +784,56 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     });
     setPlaying(false);
     setCheckingSources(true);
+
+    // Fast-path: if timeline signature matches the last persisted render, verify the
+    // previous export with a single HEAD request and reuse it without re-stitching.
+    const reusableAsset = resolveReusableExportAsset(timeline, currentSignature, latestRender, editorNode, nodeTitle);
+    let workingTimeline = timeline;
+    if (reusableAsset && activeProjectId) {
+      let reusableCheck: 'exists' | 'missing' | 'transient_error' = 'transient_error';
+      try {
+        reusableCheck = (await api.assetFileExists(activeProjectId, reusableAsset.relativePath, AbortSignal.timeout(15_000)))
+          ? 'exists'
+          : 'missing';
+      } catch {
+        reusableCheck = 'transient_error';
+      }
+      const targetAfterReuseCheck = useAppStore.getState();
+      if (targetAfterReuseCheck.activeProjectId !== activeProjectId || targetAfterReuseCheck.activeCanvasId !== canvas?.id) {
+        setCheckingSources(false);
+        return;
+      }
+      const stillMatchesAfterHead = computeExportSignature(timelineRef.current) === currentSignature;
+      if (reusableCheck === 'exists' && stillMatchesAfterHead) {
+        setCheckingSources(false);
+        const filename = sanitizeDownloadFilename(nodeTitle, reusableAsset.name);
+        void downloadProjectAsset(activeProjectId, reusableAsset, filename);
+        pushToast(exportTask.reusedDownload, 'success');
+        return;
+      }
+      if (reusableCheck === 'missing' && stillMatchesAfterHead) {
+        // Previous final asset explicitly returned 403/404: clear stale render pointer and re-stitch.
+        const cleared: EditorTimelineState = {
+          ...timelineRef.current,
+          lastRenderedAssetPath: undefined,
+          lastRenderedSignature: undefined,
+        };
+        workingTimeline = cleared;
+        lastRenderedSignatureRef.current = null;
+        setLatestRender(null);
+        timelineRef.current = cleared;
+        setTimeline(cleared);
+        persistTimelineToNode(cleared);
+      } else {
+        // Timeline changed during HEAD check or HEAD hit a transient error: re-stitch current timeline without clearing valid pointers.
+        workingTimeline = timelineRef.current;
+      }
+    }
+    const exportSignature = computeExportSignature(workingTimeline);
+
     let affected: EditorTimelineClip[];
     try {
-      const checked = await checkTimelineSources(activeProjectId, timeline, AbortSignal.timeout(60_000));
+      const checked = await checkTimelineSources(activeProjectId, workingTimeline, AbortSignal.timeout(60_000));
       affected = checked.affected;
       setMissingSources(checked.missing);
     } catch (error) {
@@ -835,13 +850,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
       const first = affected[0];
       setSelection({ kind: 'clip', id: first.id });
       playhead.setState(first.startSec);
-      pushToast(missingClipMessage(affected, timeline.fps, isZh), 'error');
-      return;
-    }
-    if (lastRenderedSignatureRef.current === currentSignature && latestDownloadUrl && latestAssetRef && activeProjectId) {
-      const filename = sanitizeDownloadFilename(nodeTitle, latestAssetRef.name);
-      void downloadProjectAsset(activeProjectId, latestAssetRef, filename);
-      pushToast(isZh ? '已开始下载成片' : 'Download started', 'success');
+      pushToast(missingClipMessage(affected, workingTimeline.fps, isZh), 'error');
       return;
     }
 
@@ -849,20 +858,42 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     setSubmitting(true);
     try {
       const asset = await stitchCanvas({
-        ...timelineStitchOptions(effectiveNodeId, timeline),
+        ...timelineStitchOptions(effectiveNodeId, workingTimeline),
         silentToast: true, downloadName: sanitizeDownloadFilename(nodeTitle),
       }, j => setJobId(j.id));
 
       if (asset) {
-        // A background export may finish after another workbench or canvas was opened.
+        // Persist render pointer/signature even when background export completes after closing the modal,
+        // only when the node's timeline has not diverged from the exported signature.
         const current = useAppStore.getState();
-        if (current.modal === modal && current.activeProjectId === activeProjectId && current.activeCanvasId === canvas?.id) {
-          lastRenderedSignatureRef.current = currentSignature;
-          setLatestRender(asset);
-          const updatedTimeline = { ...timelineRef.current, lastRenderedAssetPath: asset.relativePath };
-          timelineRef.current = updatedTimeline;
-          setTimeline(updatedTimeline);
-          persistTimelineToNode(updatedTimeline);
+        if (current.activeProjectId === activeProjectId && current.activeCanvasId === canvas?.id) {
+          if (current.modal === modal) {
+            const unchanged = computeExportSignature(timelineRef.current) === exportSignature;
+            setLatestRender(asset);
+            if (unchanged) {
+              lastRenderedSignatureRef.current = exportSignature;
+              const updatedTimeline: EditorTimelineState = {
+                ...timelineRef.current,
+                lastRenderedAssetPath: asset.relativePath,
+                lastRenderedSignature: exportSignature,
+              };
+              timelineRef.current = updatedTimeline;
+              setTimeline(updatedTimeline);
+              persistTimelineToNode(updatedTimeline);
+            }
+          } else if (effectiveNodeId) {
+            const currentNode = current.getActiveCanvas()?.nodes.find(n => n.id === effectiveNodeId);
+            const savedTimeline = currentNode?.data.editorTimeline ?? workingTimeline;
+            if (computeExportSignature(savedTimeline) === exportSignature) {
+              current.updateNode(effectiveNodeId, {
+                editorTimeline: {
+                  ...savedTimeline,
+                  lastRenderedAssetPath: asset.relativePath,
+                  lastRenderedSignature: exportSignature,
+                },
+              });
+            }
+          }
         }
 
         if (activeProjectId) {
