@@ -147,7 +147,7 @@ export function ModelPickerRow({
           </span>
         )}
         <span className="om-sa-model-copy">
-          <strong className="om-sa-model-name">{label}</strong>
+          <strong>{label}</strong>
         </span>
         {trailing}
         {showCheck && active && !locked && (

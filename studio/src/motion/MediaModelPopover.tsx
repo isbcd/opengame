@@ -138,7 +138,7 @@ export function MediaModelPopover({
         : cn('om-sa-mode-popover om-sa-mode-model-popover om-sa-model-popover', parameterStyle && 'om-parameter-popover')}
       trigger={trigger ?? defaultTrigger}
     >
-      <div className="om-sa-model-popover-shell om-sa-media-picker-shell">
+      <div>
         <div className="om-sa-model-col">
           {dock?.search ?? <ModelPickerSearch value={search} onChange={setSearch} />}
 

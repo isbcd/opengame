@@ -502,7 +502,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
     : providerModels;
 
   const renderModelListBody = () => (
-    <div className="om-sa-model-popover-shell">
+    <div>
       <div className="om-sa-model-col">
         {providerModels.length > 0 && <ModelPickerSearch value={query} onChange={setQuery} />}
         <div className="om-sa-model-list om-picker-list" role="listbox" aria-label={t('Generation model')}>
