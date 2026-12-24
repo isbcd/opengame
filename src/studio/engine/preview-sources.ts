@@ -10,6 +10,15 @@ export function previewSizeError(): CloudError {
   return new CloudError('ASSET_TOO_LARGE', 'This page exceeds the 192 MiB preview limit.', { status: 413 });
 }
 
+// Count each mount and stylesheet import, even when they share one source blob.
+export function previewInlineBudget() {
+  let remaining = MAX_PREVIEW_SOURCE_BYTES;
+  return (text: string) => {
+    remaining -= Buffer.byteLength(text);
+    if (remaining < 0) throw previewSizeError();
+  };
+}
+
 // A discovery pass can stop before script compilation and font fetching.
 const discovering = new WeakSet<VirtualProjectReader>();
 export function hasPendingPreviewSources(reader: VirtualProjectReader) {

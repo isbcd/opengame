@@ -1,6 +1,6 @@
 import { collectSceneScripts, createScriptMerger, versionLargeScript } from './preview-scripts.ts';
 import { compactScriptBodies } from './preview-script-bodies.ts';
-import { hasPendingPreviewSources, MAX_PREVIEW_SOURCE_BYTES, previewSizeError } from './preview-sources.ts';
+import { hasPendingPreviewSources, previewInlineBudget } from './preview-sources.ts';
 import { isRelativeUrl, withRootPathsRelative } from './preview-root-paths.ts';
 import { formatFileVersion } from '../etag.ts';
 import { standaloneHtmlSources } from './standalone-html-sources.ts';
@@ -326,15 +326,6 @@ function rebaseCssUrlsVirtual(css: string, cssFileDir: string): string {
   });
 }
 
-// Count each mount and stylesheet import, even when they share one source blob.
-function previewInlineBudget() {
-  let remaining = MAX_PREVIEW_SOURCE_BYTES;
-  return (text: string) => {
-    remaining -= Buffer.byteLength(text);
-    if (remaining < 0) throw previewSizeError();
-  };
-}
-
 function inlineCssVirtual(
   project: VirtualProjectReader,
   css: string,
@@ -560,9 +551,9 @@ function injectGsapCdnFallback(html: string, baseUrl: string): string {
   return injectTagsAtHeadStart(html, script);
 }
 
-function injectMotionPathPluginIfNeeded(html: string, baseUrl: string, scripts?: ReturnType<typeof compactScriptBodies>): string {
-  if (!htmlUsesMotionPath(html) && !scripts?.some(htmlUsesMotionPath)) return html;
-  if (htmlHasMotionPathPlugin(html) || scripts?.some(htmlHasMotionPathPlugin)) return html;
+function injectMotionPathPluginIfNeeded(html: string, baseUrl: string, scripts: ReturnType<typeof compactScriptBodies>): string {
+  if (!htmlUsesMotionPath(html) && !scripts.some(htmlUsesMotionPath)) return html;
+  if (htmlHasMotionPathPlugin(html) || scripts.some(htmlHasMotionPathPlugin)) return html;
   const pluginUrl = baseUrl.startsWith('/')
     ? `${resolveGsapDistUrl(baseUrl)}MotionPathPlugin.min.js`
     : motionPathPluginUrl(undefined, baseUrl);
@@ -725,7 +716,7 @@ async function applyStudioPreviewAugmentations(
     `<meta name="${GSAP_BASE_URL_META}" content="${escapeGsapUrl(options.gsapBaseUrl)}">`,
   );
   out = injectProjectSignature(out, project.revision);
-  if (!scripts?.some(source => source.includes(GSAP_FALLBACK_ATTR))) out = injectGsapCdnFallback(out, options.gsapBaseUrl);
+  if (!scripts.some(source => source.includes(GSAP_FALLBACK_ATTR))) out = injectGsapCdnFallback(out, options.gsapBaseUrl);
 
   // 4. Studio motion manifest (.hyperframes/studio-motion.json)
   const motionManifest = project.readText(STUDIO_MOTION_PATH) ?? '';
@@ -734,7 +725,7 @@ async function applyStudioPreviewAugmentations(
       activeCompositionPath,
     });
     if (motionScript) {
-      if (!htmlHasGsapCore(out) && !scripts?.some(htmlHasGsapCore)) {
+      if (!htmlHasGsapCore(out) && !scripts.some(htmlHasGsapCore)) {
         out =
           insertBeforeCloseTag(out, 'head', `${gsapScriptTag('gsap.min.js', options.gsapBaseUrl)}\n`) ??
           `${gsapScriptTag('gsap.min.js', options.gsapBaseUrl)}\n${out}`;
@@ -742,7 +733,7 @@ async function applyStudioPreviewAugmentations(
       try {
         const parsed = JSON.parse(motionManifest) as { motions?: Array<{ customEase?: unknown }> };
         const hasCustomEase = Array.isArray(parsed.motions) && parsed.motions.some((m) => Boolean(m?.customEase));
-        if (hasCustomEase && !htmlHasCustomEase(out) && !scripts?.some(htmlHasCustomEase)) {
+        if (hasCustomEase && !htmlHasCustomEase(out) && !scripts.some(htmlHasCustomEase)) {
           out =
             insertBeforeCloseTag(out, 'head', `${gsapScriptTag('CustomEase.min.js', options.gsapBaseUrl)}\n`) ?? out;
         }
@@ -1121,6 +1112,8 @@ export async function buildSubCompositionHtmlInMemory(
   }
   if (hasPendingPreviewSources(project)) return null;
   if (headChanged) headContent = scriptsDoc.head.innerHTML;
+  // Only the inherited and authored head suppresses the default GSAP tag. Snapshot it
+  // before deferring body scripts, which may insert a fallback into the DOM head.
   const hasGsap = htmlHasGsapCore(headContent);
   const scripts = compactScriptBodies(scriptsDoc, baseHref, options.apiPrefix);
   if (scripts.headChanged) headContent = scriptsDoc.head.innerHTML;

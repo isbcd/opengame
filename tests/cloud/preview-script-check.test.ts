@@ -70,7 +70,7 @@ it('hashes original scene and shared script bytes while keeping large bodies out
 
 it('compacts large inline JSON and counts every restored occurrence against the output limit', async () => {
   const { compactScriptBodies } = await import('../../src/studio/engine/preview-script-bodies.ts');
-  const data = JSON.stringify({ title: '星', value: 'x'.repeat(limit) });
+  const data = JSON.stringify({ title: String.fromCodePoint(0x661f), value: 'x'.repeat(limit) });
   const doc = parseHTMLContent('<script type="application/json">' + data + '</script>');
   const original = doc.toString();
   const scripts = compactScriptBodies(doc, '/preview/');
@@ -78,4 +78,12 @@ it('compacts large inline JSON and counts every restored occurrence against the 
   assert.ok(shell.length < 4096);
   assert.ok(scripts.restore(shell) === original);
   assert.throws(() => scripts.restore(shell.repeat(48)), { status: 413 });
+});
+
+it('checks UTF-8 output size even without a compacted body', async () => {
+  const { compactScriptBodies } = await import('../../src/studio/engine/preview-script-bodies.ts');
+  const scripts = compactScriptBodies(parseHTMLContent('<script type="application/json">{}</script>'), '/');
+  const { MAX_PREVIEW_SOURCE_BYTES } = await import('../../src/studio/engine/preview-sources.ts');
+  const oversized = String.fromCodePoint(0x661f).repeat(MAX_PREVIEW_SOURCE_BYTES / 3 + 1);
+  assert.throws(() => scripts.restore(oversized), { status: 413 });
 });

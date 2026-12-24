@@ -182,22 +182,38 @@ export function registerPreviewMemoryCases(createEnv: typeof createStudioTestEnv
     for (const kib of [1, 2100]) {
       it(`keeps standalone ${mode} scripts in order with ${kib} KiB each in the inherited head and body`, async () => {
         const head = padding(kib) + 'window.gsap={};window.first=true;';
-        const body = padding(kib) + 'window.last={motionPath:{},title:"星"};';
+        const body = padding(kib) + 'window.last={motionPath:{},title:"sample"};';
         const project = fixture({
-          'index.html': `<html><head><script>${head}</script></head><body></body></html>`,
+          'index.html': `<html><head><meta name='author' content='sample'><script>${head}</script></head><body></body></html>`,
           'clip.html': `<template><div data-composition-id="clip">Clip</div><script>${body}</script></template>`,
         });
         const html = await buildSubCompositionHtmlInMemory(project, 'clip.html', {
           capture: mode !== 'preview', cacheProjectScripts: mode !== 'export', skipDeterministicFonts: true,
-          gsapBaseUrl: '/api/vendor/gsap/', baseHref: mode === 'export' ? '/preview/' : undefined,
+          gsapBaseUrl: '/vendor/gsap/', baseHref: mode === 'export' ? '/preview/' : undefined,
         });
-        assert.ok(html?.includes(head) && html.includes(body));
+        assert.ok(html && html.includes(head) && html.includes(body));
+        assert.ok(html.includes('<meta name="author" content="sample">'));
         assert.ok(html.indexOf(head) < html.indexOf('</head>') && html.indexOf(body) > html.indexOf('<body>'));
         assert.ok(html.includes('text/hf-after-fonts') && html.includes('MotionPathPlugin.min.js'));
         assert.ok(!html.includes('gsap.min.js') && !html.includes('hf-scene-parts'));
       });
     }
   }
+
+  it('merges a standalone import map and restores large data blocks after path rewriting', async () => {
+    const data = JSON.stringify({ title: String.fromCodePoint(0x661f), value: 'x'.repeat(4 * 1024 * 1024) });
+    const imports = JSON.stringify({ imports: { clip: '/clip.js' }, padding: 'p'.repeat(4096) });
+    const project = fixture({
+      'index.html': `<html><head><script type="importmap">${imports}</script></head><body></body></html>`,
+      'clip.html': `<div data-composition-id="clip"></div><script type="application/json">${data}</script>`,
+    });
+    const html = await buildSubCompositionHtmlInMemory(project, 'clip.html', {
+      baseHref: '/preview/', skipDeterministicFonts: true,
+    });
+    assert.ok(html && html.includes(data));
+    const map = parseHTMLContent(html).querySelector('script[type="importmap"]')!;
+    assert.equal(JSON.parse(map.textContent!).imports.clip, '/preview/clip.js');
+  });
 
   it('hydrates two hundred scripts in one batch of dependencies without rebuilding per file', async () => {
     const sources: Record<string, string> = { 'index.html': '<html><body>' };
