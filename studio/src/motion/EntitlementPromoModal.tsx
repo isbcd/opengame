@@ -126,6 +126,11 @@ function DirectEntitlementHandoff({
         entryId,
         ...(attribution?.studioId ? { studioId: attribution.studioId } : {}),
         ...(attribution?.modality ? { modality: attribution.modality } : {}),
+        ...(attribution?.gameId ? { gameId: attribution.gameId } : {}),
+        ...(attribution?.templateId ? { templateId: attribution.templateId } : {}),
+        ...(attribution?.hubId ? { hubId: attribution.hubId } : {}),
+        ...(attribution?.skillId ? { skillId: attribution.skillId } : {}),
+        ...(attribution?.subGate ? { subGate: attribution.subGate } : {}),
       });
       onClose();
       return;
@@ -265,7 +270,7 @@ function DirectEntitlementHandoff({
     <>
       <StudioToastViewport toasts={toast.toasts} dismissToast={toast.dismissToast} />
       {redirecting && (
-        <div className="motion-loading" data-full-page role="status" aria-live="polite">
+        <div className="motion-loading" data-full-page data-fixed role="status" aria-live="polite">
           <span className="motion-loading-mark" role="progressbar" aria-label={t('Continuing to sign in…')} />
           <span className="motion-loading-label">{t('Continuing to sign in…')}</span>
           <Button

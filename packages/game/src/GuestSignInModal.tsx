@@ -90,7 +90,7 @@ export function GuestSignInModal({ prompt, onClose }: { prompt: ActiveGuestPromp
     <>
       <StudioToastViewport toasts={toast.toasts} dismissToast={toast.dismissToast} />
       {redirecting && (
-        <div className="motion-loading" data-full-page role="status" aria-live="polite">
+        <div className="motion-loading" data-full-page data-fixed role="status" aria-live="polite">
           <span className="motion-loading-mark" role="progressbar" aria-label={t("Continuing to sign in…")} />
           <span className="motion-loading-label">{t("Continuing to sign in…")}</span>
           <button

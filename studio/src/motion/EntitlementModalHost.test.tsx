@@ -187,7 +187,7 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
     expect(isEntitlementModalOpen()).toBe(true);
 
     act(() => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      document.querySelector<HTMLButtonElement>('.motion-loading button')?.click();
     });
 
     expect(isEntitlementModalOpen()).toBe(false);
