@@ -122,7 +122,7 @@ import type { AccountHandoffResume } from './useAccountHandoff';
 import type { SuperAgentTurnFeedbackSubmit } from './ExecutionTimeline';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import { loadApprovalCardComponent, loadExecutionTimelineComponent } from './executionTimelinePreload';
-import { buildOptimisticDisplayChat, type SuperAgentDraftSeed, type SuperAgentPendingSubmission } from './optimisticHandoff';
+import { buildOptimisticDisplayChat, draftAttachments, prepareDraftTurn, type SuperAgentDraftSeed, type SuperAgentPendingSubmission } from './optimisticHandoff';
 
 const LazyExecutionTimeline = preloadableLazyWithChunkReload(loadExecutionTimelineComponent);
 const LazyApprovalCard = preloadableLazyWithChunkReload(loadApprovalCardComponent);
@@ -2103,11 +2103,8 @@ export function ConversationStream({
         }
       }
       const resources = (activeModeId === 'design' || isHomeComposer) ? keepLatestDesignTemplate(mergedAttachments) : mergedAttachments;
-      if (submittedDraftRequest?.prepare && resources.length > MAX_TURN_ATTACHMENTS) {
-        onError(t('Limit of {max} files reached', { max: MAX_TURN_ATTACHMENTS }));
-        return;
-      }
-      let cappedAttachments = resources.slice(0, MAX_TURN_ATTACHMENTS);
+      let cappedAttachments = draftAttachments(submittedDraftRequest, resources, MAX_TURN_ATTACHMENTS, t, onError);
+      if (!cappedAttachments) return;
       const draftSnapshot = {
         request: submittedDraftRequest,
         scopeKey: scopeAtStart,
@@ -2752,10 +2749,8 @@ export function ConversationStream({
         }
         activeChoiceCardDraftRef.current = null;
       }
-      const prepared = submittedDraftRequest?.prepare?.(snapText, outgoingAttachments);
-      if (prepared === false) return;
-      const matchedDraftRequestId = prepared ?? (submittedDraftRequest?.text.trim() === snapText.trim() ? submittedDraftRequest.requestId : undefined);
-      const effectiveRequestId = prepared ?? cloudGameFirstSendId ?? matchedDraftRequestId;
+      const effectiveRequestId = prepareDraftTurn(submittedDraftRequest, snapText, outgoingAttachments, cloudGameFirstSendId);
+      if (effectiveRequestId === false) return;
       const effectiveFollowUp = isRunning ? (overrideBehavior ?? followUpBehavior) : undefined;
       const isImmediateTurn = effectiveFollowUp !== 'queue';
       const optimisticId = `optimistic-${Date.now()}`;

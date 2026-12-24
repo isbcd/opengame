@@ -47,6 +47,26 @@ export const landingRequest = Symbol('prepare landing request');
 type PrepareLanding = (
   prompt: string, attachments: SuperAgentResourceAttachment[], game?: { key: string; id: string },
 ) => string | false;
+type DraftRequest = { text: string; requestId: string; prepare?: PrepareLanding };
+
+export function draftAttachments(
+  request: DraftRequest | null, files: SuperAgentResourceAttachment[], limit: number,
+  t: import('../i18n/I18n').Translate, onError: (message: string) => void,
+) {
+  if (request?.prepare && files.length > limit) {
+    onError(t('Limit of {max} files reached', { max: limit }));
+    return null;
+  }
+  return files.slice(0, limit);
+}
+
+export function prepareDraftTurn(
+  request: DraftRequest | null, text: string, files: SuperAgentResourceAttachment[], gameId?: string,
+) {
+  return request?.prepare?.(text, files) ?? gameId ??
+    (request?.text.trim() === text.trim() ? request.requestId : undefined);
+}
+
 export type LandingEntry = SuperAgentHandoffPayload & {
   [landingCommit]?: (occupied: boolean) => boolean;
   [landingRequest]?: PrepareLanding;
