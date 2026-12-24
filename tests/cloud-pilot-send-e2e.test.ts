@@ -193,6 +193,8 @@ test('Pilot reasoning crosses the SDK and chat patches, then survives reload ahe
         m.role === 'reasoning' && m.status === 'streaming' && m.text === 'Check files')));
       const { messages } = await reader.get(id);
       assert.deepEqual(messages.map(m => m.role), ['user', 'reasoning', 'assistant', 'tool', 'reasoning', 'assistant']);
+      assert.ok(finished.lastTurnDurationMs);
+      assert.equal(messages[0].durationMs, finished.lastTurnDurationMs);
       const steps = messages.filter(m => m.role === 'reasoning');
       assert.deepEqual(steps.map(m => m.text), ['Check files.', 'Verify']);
       assert.ok(steps.every(m => m.status === 'completed'));
@@ -201,6 +203,34 @@ test('Pilot reasoning crosses the SDK and chat patches, then survives reload ahe
   } finally {
     await service.close();
     await reader.close();
+    restore();
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
+test('a Pilot write without a result never becomes a confirmed file change at turn end', () => fixture(async store => {
+  const service = new SuperAgentConversations(store);
+  const pilot = startPilot(async () => ({}), () => true, mountsOf, () => [
+    { type: 'assistant', text: 'Prepare the page', calls: [
+      { id: 'no-result', name: 'write', arguments: { path: 'index.html', content: 'hello' } },
+    ], usage: { input: 1, output: 1, total: 2, cost: 0 }, outcome: 'toolUse' },
+  ]);
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  const restore = configurePilot(pilot.server);
+  try {
+    const { id } = await service.create({});
+    await service.start(id, { requestId: 'missing-result', text: 'Create a page' }, {
+      origin: 'http://127.0.0.1:4173', phase1: () => { throw new Error('not used'); },
+      pilotAccess: testPilotAccess(createPilotClient()!),
+    });
+    const finished = await service.waitForChat(id);
+    const event = finished.messages.find(m => m.id === 'tool:no-result')?.toolEvent;
+    assert.equal(event?.status, 'failed');
+    assert.equal(event.label, 'Tool result unavailable');
+    assert.equal(event.fileOp, undefined);
+    assert.equal(event.files, undefined);
+  } finally {
+    await service.close();
     restore();
     await new Promise<void>(resolve => pilot.server.close(() => resolve()));
   }

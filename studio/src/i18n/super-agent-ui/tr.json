@@ -1666,6 +1666,8 @@
   "Create a 15-second video. Introduce monthly revenue and conversion in editorial type. Raise the bars, trace the trend and label each value. (Motion starter)": "15 saniyelik bir video hazırla. Aylık geliri ve dönüşümü dergi tarzında sun. Sütunları yükselt, eğilimi çiz ve değerleri etiketle.",
   "Executing": "Çalışıyor",
   "Reading project files…": "Proje dosyaları okunuyor…",
-  "Files read: {count}": "Okunan dosya: {count}",
-  "Files updated: {count}": "Güncellenen dosya: {count}"
+  "Finished thinking": "Düşünme tamamlandı",
+  "Wrote {target}": "{target} yazıldı",
+  "Command failed": "Komut başarısız oldu",
+  "Tool result unavailable": "Araç sonucu alınamadı"
 }

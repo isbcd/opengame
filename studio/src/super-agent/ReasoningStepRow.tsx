@@ -10,7 +10,6 @@ export function ReasoningStepRow({
   message,
   isStreaming: isStreamingProp,
   isPilot,
-  expandedInHistory = false,
   onCopyText,
   onOpenWebUrl,
   onOpenFilePath,
@@ -18,7 +17,6 @@ export function ReasoningStepRow({
   message: SuperAgentMessage;
   isStreaming?: boolean;
   isPilot: boolean;
-  expandedInHistory?: boolean;
   onCopyText?: (text: string) => void;
   onOpenWebUrl?: (url: string) => void;
   onOpenFilePath?: (filePath: string, label?: string) => void;
@@ -30,9 +28,8 @@ export function ReasoningStepRow({
   const liveElapsedMs = useLiveElapsedMs(message.createdAt, showStepTimer);
   const hasBody = Boolean(message.text?.trim());
   const live = isPilot && isStreaming;
-  const inline = isPilot && !isStreaming && expandedInHistory;
   const bodyId = useId();
-  const expanded = hasBody && (inline || (userExpanded ?? isStreaming));
+  const expanded = hasBody && (userExpanded ?? isStreaming);
   const bodyRef = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   useEffect(() => {
@@ -46,13 +43,13 @@ export function ReasoningStepRow({
     }
     if (follow.current) body.scrollTop = body.scrollHeight;
   }, [expanded, isStreaming, isPilot, message.text]);
-  const durationLabel = !isStreaming && message.durationMs !== undefined
+  const durationLabel = !isStreaming && message.durationMs !== undefined && (!isPilot || message.durationMs > 0)
     ? t('Thought for {duration}', { duration: formatElapsedDuration(message.durationMs) })
     : isStreaming
       ? (liveElapsedMs >= 1000
           ? `${t('Thinking…')} · ${formatElapsedDuration(liveElapsedMs)}`
           : t('Thinking…'))
-      : t('Reasoning');
+      : isPilot ? t('Finished thinking') : t('Reasoning');
 
   const headerContent = (
     <>
@@ -77,7 +74,7 @@ export function ReasoningStepRow({
 
   return (
     <div className="om-sa-reasoning-row" data-live={live || undefined} data-open={expanded || undefined}>
-      {!inline && (hasBody ? (
+      {hasBody ? (
         <Button
           variant="plain"
           type="button"
@@ -92,7 +89,7 @@ export function ReasoningStepRow({
         <div className="om-sa-reasoning-trigger" data-static="true">
           {headerContent}
         </div>
-      ))}
+      )}
       {expanded && message.text && (
         <div
           id={bodyId}

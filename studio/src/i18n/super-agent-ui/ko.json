@@ -1666,6 +1666,8 @@
   "Create a 15-second video. Introduce monthly revenue and conversion in editorial type. Raise the bars, trace the trend and label each value. (Motion starter)": "15초 영상을 제작하세요. 월 매출과 전환율을 잡지 스타일로 소개하세요. 막대를 올리고 추세선을 그려 수치를 표시하세요.",
   "Executing": "실행 중",
   "Reading project files…": "프로젝트 파일 읽는 중…",
-  "Files read: {count}": "파일 {count}개 읽음",
-  "Files updated: {count}": "파일 {count}개 업데이트함"
+  "Finished thinking": "생각 완료",
+  "Wrote {target}": "{target}에 기록함",
+  "Command failed": "명령 실행 실패",
+  "Tool result unavailable": "도구 결과를 받지 못했습니다"
 }

@@ -1671,6 +1671,8 @@
   "Create a 15-second video. Introduce monthly revenue and conversion in editorial type. Raise the bars, trace the trend and label each value. (Motion starter)": "Создай ролик длиной 15 с. Покажи месячную выручку и конверсию в журнальном стиле. Подними столбцы, проведи линию тренда и подпиши значения.",
   "Executing": "Выполняется",
   "Reading project files…": "Читаем файлы проекта…",
-  "Files read: {count}": "Прочитано файлов: {count}",
-  "Files updated: {count}": "Обновлено файлов: {count}"
+  "Finished thinking": "Обдумано",
+  "Wrote {target}": "Записан файл {target}",
+  "Command failed": "Ошибка выполнения команды",
+  "Tool result unavailable": "Результат инструмента не получен"
 }

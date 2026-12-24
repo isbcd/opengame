@@ -1672,6 +1672,8 @@
   "Create a 15-second video. Introduce monthly revenue and conversion in editorial type. Raise the bars, trace the trend and label each value. (Motion starter)": "Crea un video di 15 secondi. Presenta ricavi mensili e conversioni in stile editoriale. Alza le barre, traccia la tendenza e indica i valori.",
   "Executing": "In esecuzione",
   "Reading project files…": "Lettura dei file di progetto…",
-  "Files read: {count}": "File letti: {count}",
-  "Files updated: {count}": "File aggiornati: {count}"
+  "Finished thinking": "Ragionamento completato",
+  "Wrote {target}": "Scritto {target}",
+  "Command failed": "Comando non riuscito",
+  "Tool result unavailable": "Risultato dello strumento non disponibile"
 }

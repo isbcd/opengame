@@ -98,49 +98,60 @@ describe('Pilot execution timeline', () => {
       { id: 't', role: 'tool', text: 'read', createdAt: now + 2200,
         toolEvent: { callId: 'c', tool: 'read', label: 'Read', category: 'file_read', status: 'completed', summary: 'index.html', durationMs: 320, startedAt: now + 2200 } });
     await show();
-    expect(thought()).toBeNull();
+    expect(thought().getAttribute('aria-expanded')).toBe('false');
     expect(container.querySelector('.om-sa-reasoning-body')).toBeNull();
-    expect(container.textContent).not.toContain('Build the dial');
-    expect(container.textContent).not.toContain('index.html');
-    const history = container.querySelector<HTMLButtonElement>('.om-sa-pilot-history button')!;
-    await act(async () => history.click());
+    const items = () => container!.querySelector('.om-sa-work-items')!;
+    expect(items().textContent).toMatch(/2.1s.*Build the dial.*index.html.*320ms/);
+    const previous = thought();
+    await act(async () => previous.click());
     expect(container.querySelector('.om-sa-reasoning-body')?.textContent).toContain('Plan for the timer layout');
-    const files = container.querySelector<HTMLButtonElement>('.om-sa-pilot-history button:last-child')!;
-    await act(async () => files.click());
-    expect(container.textContent).toMatch(/index.html.*320ms/);
     chat.messages.push({ id: 't2', role: 'tool', text: 'read', createdAt: now + 2600,
       toolEvent: { callId: 'c2', tool: 'read', label: 'Read', category: 'file_read', status: 'running', startedAt: now + 2600 } });
     chat.turnActivity!.phase = 'tool';
     await show();
-    expect(container.querySelector('.om-sa-pilot-current')?.textContent).toContain('Reading project files');
+    expect(items().textContent).toMatch(/index.html.*Reading project files/);
+    expect(items().querySelector('.om-sa-live-reply-phase')).toBeNull();
     chat.messages[4]!.toolEvent!.status = 'completed';
     chat.turnActivity!.phase = 'thinking';
     chat.messages.push({ id: 'n', role: 'assistant', phase: 'commentary', text: 'Check the dial', createdAt: now + 2700 });
     await show();
-    expect(container.querySelector('.om-sa-pilot-current')?.textContent).toBe('Check the dial');
+    expect(items().textContent).toContain('Check the dial');
     chat.messages.push({ id: 'r2', role: 'reasoning', text: 'Second thought', status: 'streaming', createdAt: now + 2800 });
     await show();
-    expect(thought().getAttribute('aria-expanded')).toBe('true');
-    expect(container.querySelector('.om-sa-pilot-current .om-sa-reasoning-body')?.textContent).toBe('Second thought');
-    expect(container.querySelectorAll('.om-sa-pilot-history button').length).toBeLessThanOrEqual(3);
+    expect(thought()).toBe(previous);
+    expect(previous.getAttribute('aria-expanded')).toBe('true');
+    expect(items().querySelectorAll('.om-sa-reasoning-trigger')).toHaveLength(2);
+    expect(items().textContent).toMatch(/Plan for the timer layout.*Build the dial.*index.html.*Check the dial.*Second thought/);
+    expect(items().querySelector('.om-sa-reasoning-body[data-live]')?.textContent).toBe('Second thought');
+    await act(async () => previous.click());
+    expect(items().querySelectorAll('.om-sa-reasoning-body')).toHaveLength(1);
     chat.turnActivity!.plan = [{ status: 'in_progress', content: 'Review spacing' }];
     await show();
-    expect(container.querySelector('.om-sa-pilot-current')?.textContent).toMatch(/Review spacing.*Second thought/);
+    expect(items().textContent?.match(/Review spacing/g)).toHaveLength(1);
     chat.messages[6]!.status = 'completed';
+    chat.messages[6]!.durationMs = 0;
+    chat.messages[0]!.durationMs = 8000;
+    chat.messages.push({ id: 'w', role: 'tool', text: 'write', createdAt: now + 2900,
+      toolEvent: { callId: 'w', tool: 'write', label: 'Created index.html', category: 'file_write',
+        fileOp: { action: 'create', path: 'index.html' }, status: 'completed', startedAt: now + 2900 } });
     chat.state = 'idle';
     chat.turnActivity = undefined;
     chat.messages.push({ id: 'a', role: 'assistant', text: 'Done', createdAt: now + 3000 });
     await show();
     expect(summary().getAttribute('aria-expanded')).toBe('false');
     expect(summary().textContent).toContain('Completed');
+    chat.messages.push({ id: 'followup', role: 'user', text: 'Change the title', createdAt: now + 9000 });
+    await show();
+    expect(summary().textContent).toMatch(/8 sec/);
     expect(container.textContent).toContain('Done');
     await act(async () => summary().click());
     expect(container.querySelectorAll('.om-sa-reasoning-trigger')).toHaveLength(2);
+    expect(items().textContent).toMatch(/Finished thinking.*Wrote index.html/);
     await act(async () => thought().click());
     expect(container.querySelector('.om-sa-reasoning-body')?.textContent).toContain('Plan for the timer layout');
   });
 
-  it('opens unlabeled Pilot chats with a collapsible creator digest and hides raw JSON or redundant Kernel v2 enum summaries (OPEND-6920)', async () => {
+  it('keeps failed Pilot work accessible after a manual collapse and hides raw JSON or redundant Kernel v2 enum summaries (OPEND-6920)', async () => {
     const now = Date.now();
     const chat: SuperAgentChat = {
       id: 'chat-pilot-digest-clean',
@@ -198,6 +209,12 @@ describe('Pilot execution timeline', () => {
           },
         },
         {
+          id: 'tool:check', role: 'tool', text: 'bash', createdAt: now - 9500,
+          toolEvent: { callId: 'check', tool: 'bash', label: 'Executed command', category: 'command',
+            command: 'ls', status: 'failed', summary: 'shell-output-raw', outputPreview: 'shell-output-raw',
+            startedAt: now - 9500, durationMs: 218 },
+        },
+        {
           id: 'tool:c3',
           role: 'tool',
           text: 'generate_media',
@@ -234,16 +251,12 @@ describe('Pilot execution timeline', () => {
     );
 
     expect(container!.querySelector('.om-sa-work-items')).toBeTruthy();
-    // A manual collapse still offers the creator digest before intent classification.
     await act(async () => {
       container!.querySelector<HTMLButtonElement>('.om-sa-work-summary-btn')!.click();
     });
     expect(container!.querySelector('.om-sa-work-items')).toBeNull();
-    const digest = container!.querySelector('.om-sa-live-digest');
-    expect(digest).not.toBeNull();
-    expect(digest!.textContent).toContain('已创建交互式游戏项目');
-    expect(digest!.textContent).toContain('已更新游戏阶段状态');
-    expect(digest!.textContent).toContain('正在思考…');
+    expect(container!.querySelector('.om-sa-live-digest')).toBeNull();
+    expect(container!.querySelector('.om-sa-work-pill')).toBeTruthy();
 
     // Expanding L2 hides legacy raw JSON and redundant Kernel v2 action summaries, while preserving bracketed errors
     await act(async () => {
@@ -254,5 +267,10 @@ describe('Pilot execution timeline', () => {
     expect(expanded!.textContent).not.toContain('legacy-raw-json');
     expect(expanded!.textContent).not.toContain('set_status');
     expect(expanded!.textContent).toContain('[media_error:quota] Out of credit');
+    expect(expanded!.textContent).toContain('命令执行失败');
+    expect(expanded!.textContent).not.toContain('shell-output-raw');
+    const command = expanded!.querySelector<HTMLElement>('[data-category="command"]')!.closest('button')!;
+    await act(async () => command.click());
+    expect(expanded!.querySelector('.om-sa-tool-body')?.textContent).toContain('shell-output-raw');
   });
 });

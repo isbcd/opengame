@@ -3021,7 +3021,7 @@ describe('failed turn recovery cards', () => {
     const text = container.textContent ?? '';
     expect(text).toContain('已调用多模态生成');
     expect(text).toContain('已等待后台任务完成');
-    expect(text).toContain('已创建 config.js');
+    expect(text).toContain('已写入 config.js');
     expect(text).toContain('已在无头浏览器试玩测试游戏');
     expect(text).toContain('已准备实时预览');
     expect(text).not.toContain('Ran multimodal capability');
@@ -3197,11 +3197,11 @@ describe('failed turn recovery cards', () => {
     expect(cmdGroup?.textContent).toContain('2 commands');
 
     // Individual sandbox file rows stay collapsed until clicked.
-    expect(fileGroup?.textContent).not.toContain('Created config.js');
+    expect(fileGroup?.textContent).not.toContain('Wrote config.js');
     await act(async () => {
       fileGroup!.querySelector<HTMLButtonElement>('.om-sa-prep-group-trigger')!.click();
     });
-    expect(fileGroup?.textContent).toContain('Created config.js');
+    expect(fileGroup?.textContent).toContain('Wrote config.js');
     expect(fileGroup?.textContent).toContain('Edited main.js');
     expect(fileGroup?.textContent).toContain('Edited style.css');
 

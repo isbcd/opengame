@@ -13128,6 +13128,7 @@ export class SuperAgentConversations {
     }
     active.chat.turnActivity = undefined;
     for (const msg of active.chat.messages) {
+      if (active.runtimeId === PILOT_RUNTIME_ID && msg.id === active.turnUserMessageId) msg.durationMs = active.chat.lastTurnDurationMs;
       if (msg.status === 'streaming') {
         msg.status = 'completed';
         if (msg.role === 'reasoning' && msg.durationMs === undefined) {
@@ -13138,9 +13139,12 @@ export class SuperAgentConversations {
         msg.text = this.sanitizeAssistantTextForChat(active.chat, msg.text).slice(0, 100_000);
       }
       if (msg.role === 'tool' && msg.toolEvent?.status === 'running') {
-        msg.toolEvent = {
-          ...msg.toolEvent,
-          status: error ? 'failed' : 'completed',
+        // A Pilot draft announces an intended call. Only tool.finished confirms its effect.
+        const missing = active.runtimeId === PILOT_RUNTIME_ID;
+        if (missing) msg.text = 'Tool result unavailable';
+        msg.toolEvent = { ...msg.toolEvent,
+          ...(missing ? { label: msg.text, fileOp: undefined, files: undefined, summary: undefined } : {}),
+          status: missing || error ? 'failed' : 'completed',
           finishedAt,
           durationMs: Math.max(0, finishedAt - msg.toolEvent.startedAt),
         };
@@ -13217,7 +13221,8 @@ export class SuperAgentConversations {
       const toolMessagesInTurn = turnMessages.filter(m => m.role === 'tool');
       turnToolCallCount = toolMessagesInTurn.length;
       turnToolFailureCount = toolMessagesInTurn.filter(m => m.toolEvent?.status === 'failed').length;
-      const toolFiles = collectToolChangedFiles(turnMessages);
+      const toolFiles = collectToolChangedFiles(active.runtimeId === PILOT_RUNTIME_ID
+        ? toolMessagesInTurn.filter(m => m.toolEvent?.status === 'completed') : turnMessages);
       const merged = mergeTurnChangedFiles(snapshotFiles, toolFiles);
       turnChangedFileCount = merged.length;
       if (merged.length > 0) {

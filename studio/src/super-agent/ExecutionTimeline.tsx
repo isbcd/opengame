@@ -69,7 +69,7 @@ import { FilesChangedCard, UnifiedDiffView } from './ChangedFilesTree';
 import { InlineMentionChip } from './MentionNode';
 import { ResourceThumbImage, resourceIcon, resourceImagePreviewUrl, resourceKey } from './ResourcePickerDialog';
 import { ReasoningStepRow } from './ReasoningStepRow';
-import { PilotLiveProgress, PilotSummary } from './PilotProgress';
+import { PilotSummary } from './PilotProgress';
 import { formatElapsedDuration, useLiveElapsedMs } from './executionTime';
 export { formatElapsedDuration } from './executionTime';
 import { SimpleMarkdown } from './SimpleMarkdown';
@@ -371,7 +371,9 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
       : rawActionCards;
     const turnId = group.user?.id ?? `turn-${idx}`;
     const persistedFiles = chat.turnChangedFiles?.[turnId];
-    const changedFiles = persistedFiles?.length ? persistedFiles : collectTurnFiles(workItems);
+    const changedFiles = persistedFiles?.length ? persistedFiles : collectTurnFiles(
+      chat.engine === 'pilot' ? workItems.filter(m => m.toolEvent?.status === 'completed') : workItems,
+    );
     const hasRunning = workItems.some(
       m => m.status === 'streaming' || m.toolEvent?.status === 'running',
     );
@@ -407,6 +409,8 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
     let durationMs: number | undefined;
     if (idx === rawTurns.length - 1 && chat.lastTurnDurationMs !== undefined) {
       durationMs = chat.lastTurnDurationMs;
+    } else if (chat.engine === 'pilot' && group.user?.durationMs !== undefined) {
+      durationMs = group.user.durationMs;
     } else if (group.user && group.rest.length > 0) {
       const last = group.rest[group.rest.length - 1];
       const endTs = last.toolEvent?.finishedAt ?? last.createdAt;
@@ -1108,17 +1112,26 @@ function ToolStepRow({
   const displayDurationMs = hideSubSecondDuration && rawDurationMs !== undefined && rawDurationMs < 1000
     ? undefined
     : rawDurationMs;
-  const labelText = failedValidation && !selfHealed
-    ? t('Game validation failed')
-    : isMemoryProbe
-      ? t('Checked workspace memory')
-      : localizeToolLabel(ev.label || message.text, t);
+  const pilotCommand = isPilot && ev.category === 'command';
+  const labelText = (() => {
+    if (isPilot && isRunning) {
+      return ev.category === 'file_read' ? t('Reading project files…') : presentProgressiveToolStatus(t, ev.tool, ev);
+    }
+    if (failedValidation && !selfHealed) return t('Game validation failed');
+    if (pilotCommand && status === 'failed' && ev.outputPreview) return t('Command failed');
+    if (isPilot && fileOp && ev.status === 'failed') return t('Failed') + ' · ' + fileOp.path;
+    // A write can replace an existing file. Only the workspace knows whether it was new.
+    if (isPilot && ev.category === 'file_write' && ev.status === 'completed' && ev.label?.startsWith('Created ')) {
+      return t('Wrote {target}', { target: ev.label.slice('Created '.length) });
+    }
+    return isMemoryProbe ? t('Checked workspace memory') : localizeToolLabel(ev.label || message.text, t);
+  })();
+  const hideDetails = isPilot && (isRunning || pilotCommand || (fileOp && status === 'completed'));
   const detail = selfHealed
     ? t('Adjusted parameters and retried automatically')
     : ev.status === 'blocked' && ev.summary ? t(ev.summary)
-      : isPilot && status === 'completed' && (fileOp || ev.category === 'command') ? ''
-        : formatToolSummaryDetail(ev, t, { isConsumerCreativeTurn });
-  const showExitPill = ev.exitCode !== undefined && !(isMemoryProbe && ev.exitCode === 0);
+      : hideDetails ? '' : formatToolSummaryDetail(ev, t, { isConsumerCreativeTurn });
+  const showExitPill = ev.exitCode !== undefined && !((isPilot || isMemoryProbe) && ev.exitCode === 0);
 
   const headerContent = (
     <>
@@ -1134,7 +1147,7 @@ function ToolStepRow({
         <span className="om-sa-tool-summary" title={detail}>{detail}</span>
       )}
       <span className="om-sa-step-trail">
-        {fileOp && (fileOp.addedLines !== undefined || fileOp.removedLines !== undefined) && (
+        {fileOp && (!isPilot || ev.status === 'completed') && (fileOp.addedLines !== undefined || fileOp.removedLines !== undefined) && (
           <span className="om-sa-diff-badges">
             {fileOp.addedLines !== undefined && fileOp.addedLines > 0 && (
               <span className="om-sa-diff-add">+{fileOp.addedLines}</span>
@@ -1408,7 +1421,6 @@ function WorkLogSection({
   const effectiveActivity = activity ?? chat.turnActivity;
   const isRunning = (isActiveTurn && !hasPendingApproval) || turn.hasRunning;
   const isPilot = chat.engine === 'pilot';
-  const pilotLive = isPilot && isActiveTurn && !hasPendingApproval && !hideInlineStatus;
   const showIndividualSteps = isPilot && isRunning;
   const shouldAutoExpand = isConsumerCreativeTurn && !isPilot
     ? (!isRunning && !isTurnFinished)
@@ -1460,6 +1472,10 @@ function WorkLogSection({
   const phase = sending && chat.state !== 'running' && chat.state !== 'waiting'
     ? 'connecting'
     : (chat.turnActivity?.phase ?? 'thinking');
+  const lastEntry = turn.timelineEntries.at(-1);
+  const showPilotStatus = isPilot && showInlineLive && !hasActiveWorkItem
+    && !turn.assistantItems.length && !plan.some(item => item.status === 'in_progress')
+    && !(lastEntry?.role === 'assistant' && (phase === 'streaming' || lastEntry.phase !== 'commentary'));
   const statusText = resolveLiveTurnStatusText(t, { chat, sending, engineLabel });
   const phaseIcon = phase === 'streaming'
     ? 'edit-line'
@@ -1469,7 +1485,7 @@ function WorkLogSection({
   const spinningIcon = phaseIcon === 'loader-4-line';
 
   const showConsumerLiveDigest = isConsumerCreativeTurn
-    && (!isPilot || turn.hasFailure)
+    && !isPilot
     && !expanded
     && isActiveTurn
     && turn.assistantItems.length === 0
@@ -1576,7 +1592,7 @@ function WorkLogSection({
           {!isPilot && stepMeta && isRunning && (
             <span className="om-sa-work-summary-meta">{stepMeta}</span>
           )}
-          {!isRunning && !isTurnFinished && turn.hasFailure && (
+          {turn.hasFailure && (isPilot ? !expanded : !isRunning && !isTurnFinished) && (
             <span className="om-sa-work-pill" data-tone="danger">
               {t('Needs attention')}
             </span>
@@ -1832,8 +1848,7 @@ function WorkLogSection({
                     key={item.id}
                     message={item}
                     isPilot={isPilot}
-                    expandedInHistory={pilotLive}
-                    isStreaming={(!isPilot || pilotLive) && item.id === activeReasoningId && item.status === 'streaming'}
+                    isStreaming={(!isPilot || showInlineLive) && item.id === activeReasoningId && item.status === 'streaming'}
                     onCopyText={onCopyText}
                     onOpenWebUrl={onOpenWebUrl}
                     onOpenFilePath={onOpenFilePath}
@@ -1856,21 +1871,13 @@ function WorkLogSection({
               }
               i += 1;
             }
-            // Pilot keeps one row per entry so the same ordered details can be reopened while work continues.
-            if (pilotLive) {
-              return (
-                <PilotLiveProgress
-                  entries={entries}
-                  rows={rendered}
-                  selfHealedIds={selfHealedIds}
-                  activeReasoningId={activeReasoningId}
-                  status={resolveConsumerLiveActivity(t, { chat, turn, sending, engineLabel }).text}
-                  activity={effectiveActivity}
-                />
-              );
-            }
             return rendered;
           })()}
+          {showPilotStatus && (
+            <div className="om-sa-live-reply-phase" role="status">
+              {resolveConsumerLiveActivity(t, { chat, turn, sending, engineLabel }).text}
+            </div>
+          )}
           {!isPilot && showInlineLive && !hasActiveWorkItem && (
             <div className="om-sa-live-reply-phase" role="status" aria-live="polite">
               <span className="om-sa-live-reply-icon" data-spinning={spinningIcon || undefined} aria-hidden="true">
