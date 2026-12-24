@@ -5,7 +5,9 @@ import {
   AMR_VERIFIED_SPEECH_VOICES,
   getAmrVerifiedSpeechVoices,
   getAmrVideoAudioFallback,
-  isAmrFirstFrameRatioModel,
+  hasGenerationImage,
+  usesInputImageRatio,
+  type GenerationImageInput,
 } from './amr-media-contract.ts';
 import type { ParameterTier, StandardParameterKey } from '../packages/multimodal-models/src/schema.ts';
 import {
@@ -167,13 +169,7 @@ export function sanitizeSpeechVoiceParameters(
   return rest;
 }
 
-/** Cloud models that derive first-frame video geometry from the input image (`shared/amr-media-contract.ts`). */
-export function usesInputImageRatio(model: Model, hasInputImage: boolean, parameters: Record<string, unknown> = {}): boolean {
-  const images = { ...model.defaults, ...parameters }.images;
-  const frameImage = Array.isArray(images) && images.some(image => image && typeof image === 'object' && (image.role === 'first_frame' || image.role === 'last_frame'));
-  return (hasInputImage || frameImage) && model.modality === 'video' && ['opendesign', 'account'].includes(model.provider)
-    && isAmrFirstFrameRatioModel(model.modelId);
-}
+export { hasGenerationImage, usesInputImageRatio, type GenerationImageInput };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const isOpenDesignMedia = (model: Model) => ['opendesign', 'account'].includes(model.provider);
@@ -187,7 +183,7 @@ function publishedStrings(raw: unknown, fallbackFirst = false): { values: string
   const rawDefault = typeof envelope?.default === 'string' ? envelope.default.trim() : undefined;
   const fallback = rawDefault && values.includes(rawDefault)
     ? rawDefault
-    : fallbackFirst && Array.isArray(raw) ? values[0] : undefined;
+    : fallbackFirst ? values[0] : undefined;
   return { values, ...(fallback !== undefined ? { default: fallback } : {}) };
 }
 
@@ -203,7 +199,7 @@ function publishedDurations(raw: unknown): { values: number[]; default?: number;
     ? envelope.default
     : typeof envelope?.default === 'number' && envelope.default <= 0
       ? (unique.includes(5) ? 5 : unique[0])
-      : Array.isArray(raw) ? unique[0] : undefined;
+      : unique[0];
   const values = unique.sort((a, b) => a - b);
   const contiguous = values.length > 4 && values.every((v, i) => v === values[0] + i);
   return { values, ...(fallback !== undefined ? { default: fallback } : {}), contiguous };
@@ -259,7 +255,7 @@ function publishedImageProfiles(model: Model, isEdit = false): PublishedImagePro
 
 /** Only allow duration=-1 when the backend explicitly advertises `supports_auto_duration: true`.
  * Raw `-1` values leaked into `capabilities.durations` (e.g. happywan) are rejected by AMR's positive-int validator. */
-function supportsAutoVideoDuration(model: Model): boolean {
+export function supportsAutoVideoDuration(model: Model): boolean {
   return model.modality === 'video' && model.nativeOptions?.supports_auto_duration === true;
 }
 
@@ -562,9 +558,10 @@ function assertOpenDesignImageParameters(
 
 /** Resolve defaults without carrying a text-to-video ratio into a first-frame request,
  * and complete published OpenDesign image (aspect_ratio, resolution) output profile pairs. */
-export function resolveGenerationParameters(model: Model, parameters: Record<string, unknown>, hasInputImage = false): Record<string, unknown> {
+export function resolveGenerationParameters(model: Model, parameters: Record<string, unknown>, input: GenerationImageInput = false): Record<string, unknown> {
+  const hasInputImage = hasGenerationImage(input);
   const resolved = { ...modelDefaults(model), ...parameters };
-  if (usesInputImageRatio(model, hasInputImage, parameters)) {
+  if (usesInputImageRatio(model, input, parameters)) {
     // An explicit fixed ratio is a conflicting instruction, not a default to silently replace.
     if (parameters.ratio !== undefined && parameters.ratio !== 'adaptive') throw new Error('First-frame video follows the input image ratio. Remove parameters.ratio or set it to "adaptive".');
     if (resolved.ratio !== 'adaptive') delete resolved.ratio;

@@ -1,4 +1,49 @@
+import { classifyAudioKind } from '../../shared/audio-kind.ts';
+import type { AuthContext } from '../contracts/auth.ts';
 import type { jobs } from '../db/schema/jobs.ts';
+import type { Model, Modality } from '../../shared/gateway.ts';
+import { buildCloudBalanceLowGuidance, isInsufficientBalanceError } from '../services/media-balance-circuit.ts';
+
+export function resolveGenerationModeAndModel(input: {
+  modality: Modality;
+  requestedMode: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech';
+  modelId: string;
+  matchedCatalogModel?: Model;
+}): {
+  mode: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech';
+  modelForValidation: Model;
+} {
+  const { modality, requestedMode, modelId, matchedCatalogModel } = input;
+  const resolvedAudioKind =
+    modality === 'audio'
+      ? matchedCatalogModel
+        ? classifyAudioKind(
+            modelId,
+            matchedCatalogModel.mode,
+            undefined,
+            matchedCatalogModel.label,
+            matchedCatalogModel.audioKind,
+          )
+        : classifyAudioKind(modelId, requestedMode)
+      : undefined;
+  const mode =
+    modality === 'audio' && requestedMode === 'text-to-audio' && resolvedAudioKind === 'speech'
+      ? 'text-to-speech'
+      : requestedMode;
+  const modelForValidation: Model = matchedCatalogModel ?? {
+    id: `opendesign:${modelId}`,
+    provider: 'opendesign',
+    modelId,
+    label: modelId,
+    modality,
+    mode,
+    ...(resolvedAudioKind === 'speech' || resolvedAudioKind === 'sfx' || resolvedAudioKind === 'music'
+      ? { audioKind: resolvedAudioKind }
+      : {}),
+    source: 'live',
+  };
+  return { mode, modelForValidation };
+}
 
 export const serializeJob = (row: typeof jobs.$inferSelect): Record<string, unknown> => {
   const input = (row.inputPayload ?? {}) as Record<string, unknown>;
@@ -32,6 +77,14 @@ export const serializeJob = (row: typeof jobs.$inferSelect): Record<string, unkn
       : typeof result.assetId === 'string' && typeof result.versionId === 'string'
         ? [{ assetId: result.assetId, versionId: result.versionId }]
         : [];
+  const balanceLowGuidance =
+    row.state === 'failed' && isInsufficientBalanceError(row.errorCode)
+      ? buildCloudBalanceLowGuidance({
+          modality,
+          studioId: typeof input.studio === 'string' ? input.studio : undefined,
+          entrySurface: input.caller === 'external_client' ? 'mcp_assets_use' : 'studio',
+        })
+      : null;
   return {
     id: row.id,
     jobId: row.id,
@@ -86,9 +139,32 @@ export const serializeJob = (row: typeof jobs.$inferSelect): Record<string, unkn
     ...(typeof result.versionId === 'string' ? { versionId: result.versionId } : {}),
     ...(row.errorCode ? { errorCode: row.errorCode } : {}),
     ...(row.errorMessage ? { error: row.errorMessage } : {}),
+    ...(balanceLowGuidance
+      ? {
+          retryable: false,
+          topupUrl: balanceLowGuidance.topupUrl,
+          topup: balanceLowGuidance.topup,
+          guidance: balanceLowGuidance.instruction,
+        }
+      : {}),
     createdAt: row.createdAt.getTime(),
     updatedAt: row.updatedAt.getTime(),
     ...(row.startedAt ? { startedAt: row.startedAt.getTime() } : {}),
     ...(row.terminalAt ? { terminalAt: row.terminalAt.toISOString() } : {}),
   };
 };
+
+// Studio may first see a short-lived external job after it has already failed.
+// Derive ownership on the server so the browser never needs the submitting account ID.
+export function serializeListedJob(
+  row: typeof jobs.$inferSelect,
+  auth: Pick<AuthContext, 'entry' | 'workspaceId' | 'userId' | 'appUserId'>,
+): Record<string, unknown> {
+  const job = serializeJob(row);
+  if (auth.entry !== 'web' || row.inputPayload?.caller !== 'external_client') return job;
+  const actor = auth.appUserId ?? auth.userId;
+  return {
+    ...job,
+    ownExternalMcpJob: Boolean(actor) && row.workspaceId === auth.workspaceId && row.inputPayload.accountId === actor,
+  };
+}

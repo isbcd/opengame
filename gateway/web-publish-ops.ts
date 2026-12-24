@@ -600,6 +600,10 @@ export async function webPublishOperation(
   }
 
   if (command === 'unpublish') {
+    const isValidDesignId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    if (targetKind === 'design' && targetId && !isValidDesignId.test(targetId)) {
+      throw new Error('INVALID_ARGUMENT: targetId must be a UUID for design unpublish');
+    }
     const storedEntry = targetId && targetKind !== 'html'
       ? await service.findStoredEntryPath(targetKind, targetId, filePath)
       : undefined;

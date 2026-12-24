@@ -1,13 +1,12 @@
+import { FeaturedModelPreview, SeedanceCover } from './FeaturedModelPreview';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { Button } from 'open-design-ui/button';
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { useNearViewport } from '../hooks/useNearViewport';
+import { useEffect, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { currentProductId } from '../../../shared/product-identity';
 import { isKnownCloudGuest, useCloudDisklessMode } from '../utils/cloudRuntime';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { releaseMediaElement } from '../utils/releaseMediaElement';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { send, slugField } from './reporting';
@@ -93,31 +92,6 @@ function AgentCard({ cloudMode, onSubmit }: { cloudMode: boolean; onSubmit: (han
   );
 }
 
-function FeaturedModelPreview({ active, poster, src, posterClassName, videoClassName, eager }: {
-  active: boolean;
-  poster: string;
-  src: string;
-  posterClassName: string;
-  videoClassName: string;
-  eager?: boolean;
-}) {
-  const [posterElement, setPosterElement] = useState<HTMLImageElement | null>(null);
-  const inView = useNearViewport(posterElement, '0px');
-  const playing = active && inView;
-  const videoRef = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!playing || !video) return;
-    video.src = src;
-    return () => releaseMediaElement(video);
-  }, [playing, src]);
-
-  return <>
-    <img ref={setPosterElement} className={posterClassName} src={poster} alt="" loading={eager ? 'eager' : 'lazy'} />
-    {playing && <video ref={videoRef} className={videoClassName} poster={poster} autoPlay loop muted playsInline preload="metadata" aria-hidden="true" />}
-  </>;
-}
-
 function NanoBananaFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; active: boolean; onOpen: () => void }) {
   return (
     <div
@@ -185,16 +159,10 @@ function SeedanceFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; 
       aria-label={hub.title}
       onClick={onOpen}
     >
-      <FeaturedModelPreview active={active} eager={isSeedance26}
+      <SeedanceCover active={active} eager={isSeedance26}
         poster={isSeedance26 ? hub.poster : SEEDANCE_CARD_POSTER}
         src={isSeedance26 ? seedance26PreviewVideo : seedancePreviewVideo}
-        posterClassName="om-home-seedance-art" videoClassName="om-home-seedance-video" />
-      <span className="om-home-seedance-lockup" aria-hidden="true">
-        <span className="om-home-seedance-brand">
-          <BrandLogo variant="editor" compact />
-        </span>
-        <img className="om-home-seedance-wordmark" src={isSeedance26 ? seedance26Wordmark : seedanceWordmark} alt="" />
-      </span>
+        wordmark={isSeedance26 ? seedance26Wordmark : seedanceWordmark} />
     </Button>
   );
 }
@@ -222,14 +190,13 @@ function ModelHubCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; active: 
 }
 
 /** The landscape home page: the Agent entry (when the Year-End hero is not rendered above it), the model hubs, optional editorial slot, then the model grid. */
-export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, active, onExpireCampaign, onMarkGridCheckoutReturn, onOpenModelHub, onOpenAgent, onOpenModel, afterModelsSlot }: {
+export function HomeLanding({ showCampaignHero, modelsFirst = false, active, onExpireCampaign, onMarkGridCheckoutReturn, onOpenModelHub, onOpenAgent, onOpenModel, afterModelsSlot }: {
   /** Whether an active campaign card should appear beside the model grid. */
   showCampaignHero: boolean;
-  /** When Explore renders the full-bleed Year-End arcade hero above HomeLanding, omit the duplicate top hero row. */
-  heroRenderedExternally?: boolean;
+  /** Start with the featured model rail instead of the agent composer. */
+  modelsFirst?: boolean;
   active: boolean;
   onExpireCampaign: () => void;
-  onMarkHeroCheckoutReturn?: (entryId: string) => void;
   onMarkGridCheckoutReturn?: (entryId: string) => void;
   onOpenModelHub: (id: string) => void;
   onOpenAgent: () => void;
@@ -291,7 +258,7 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
 
   return (
     <div className="om-home-landing">
-      {!heroRenderedExternally && showAgent && <div className="om-home-row om-home-row-hero">
+      {!modelsFirst && showAgent && <div className="om-home-row om-home-row-hero">
         <AgentCard cloudMode={cloudMode} onSubmit={handoff => {
           // nav_target must be a hyphenated slug: an event with an invalid field is dropped whole.
           trackV2ElementClicked(

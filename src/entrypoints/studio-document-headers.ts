@@ -1,6 +1,33 @@
 import { prismGuideFiles } from '../../shared/template-motion-guide-document.ts';
+import { embeddedAuthConfigured } from '../auth/embedded-auth.ts';
+import type { AppConfig } from '../infra/config.ts';
 import { STUDIO_CSP_REPORT_PATH } from '../routes/csp-report.ts';
-import { DEFAULT_EMBEDDABLE_GAME_FRAME_ORIGINS, parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
+import { DEFAULT_EMBEDDABLE_GAME_FRAME_ORIGINS, normalizeStrictHttpsCspOrigin, parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
+
+function studioCspEnforced(config: AppConfig, publicOrigin: string): boolean {
+  return config.STUDIO_CSP_ENFORCE_ORIGIN
+    ? config.STUDIO_CSP_ENFORCE_ORIGIN === publicOrigin
+    : config.STUDIO_CSP_ENFORCE === true;
+}
+
+export function studioDocumentPolicies(config: AppConfig, options: Parameters<typeof buildStudioDocumentSecurityHeaders>[0]) {
+  const common = {
+    ...options,
+    embeddedAuth: embeddedAuthConfigured(config),
+    // Silent OIDC login can run independently of embedded auth, including in report-only mode.
+    oidcIssuer: config.AUTH_MODE === 'oidc' ? config.OIDC_ISSUER : null,
+  };
+  const policies = (enforce: boolean) => ({
+    standard: buildStudioDocumentSecurityHeaders({ ...common, enforce }),
+    embedded: buildStudioDocumentSecurityHeaders({ ...common, enforce, allowSameOriginEmbed: true }),
+  });
+  const enforcing = policies(true);
+  const reporting = policies(false);
+  return (publicOrigin: string, allowSameOriginEmbed: boolean) => {
+    const selected = studioCspEnforced(config, publicOrigin) ? enforcing : reporting;
+    return allowSameOriginEmbed ? selected.embedded : selected.standard;
+  };
+}
 
 export function normalizeCspOrigin(raw: string | null | undefined): string | null {
   const trimmed = raw?.trim();
@@ -20,8 +47,8 @@ export function normalizeCspOrigin(raw: string | null | undefined): string | nul
  * and Studio's embedded game/preview frames. Enforces the `identity-credentials-get`
  * Permissions-Policy and `Cross-Origin-Opener-Policy: same-origin-allow-popups` (never
  * `same-origin`). The document CSP `frame-src` allowlist merges `'self'`, `blob:`, GIS,
- * `previewOrigin`, server-derived embeddable game origins (embeddable community games plus
- * approved external playable H5 embed hosts), and validated HTTPS origins from
+ * the OIDC issuer for silent sign-in, the AMR API for post-sign-in session sync, `previewOrigin`,
+ * server-derived embeddable game origins (community games and approved H5 hosts), and validated HTTPS origins from
  * `STUDIO_CSP_EXTRA_FRAME_ORIGINS` so new embeddable partners can be onboarded via server
  * config without a frontend or desktop release. Framing is denied by default (`'none'` /
  * `DENY`) and relaxed to same-origin (`'self'` / `SAMEORIGIN`) only when
@@ -34,6 +61,9 @@ export function buildStudioDocumentSecurityHeaders(
     previewOrigin?: string | null;
     storagePublicOrigin?: string | null;
     extraFrameOrigins?: string | readonly string[] | null;
+    oidcIssuer?: string | null;
+    /** AMR API origin framed by the post-sign-in AMR session sync iframe (`/auth/amr-session/sync`). */
+    amrSessionSyncOrigin?: string | null;
     enforce?: boolean;
     embeddedAuth?: boolean;
     allowSameOriginEmbed?: boolean;
@@ -43,6 +73,7 @@ export function buildStudioDocumentSecurityHeaders(
   const preview = normalizeCspOrigin(options.previewOrigin) ?? '';
   const storageOrigin = normalizeCspOrigin(options.storagePublicOrigin) ?? '';
   const extraFrames = parseStudioCspExtraFrameOrigins(options.extraFrameOrigins).origins;
+  const amrSessionSyncOrigin = normalizeCspOrigin(options.amrSessionSyncOrigin) ?? '';
   const challengeOrigin = options.embeddedAuth && options.enforce ? 'https://challenges.cloudflare.com' : '';
   const uniqueSources = (sources: string[]) => [...new Set(sources.filter(Boolean))].join(' ');
   const scriptSrc = uniqueSources([
@@ -60,11 +91,13 @@ export function buildStudioDocumentSecurityHeaders(
     'blob:',
     'https://accounts.google.com/gsi/',
     challengeOrigin,
+    normalizeStrictHttpsCspOrigin(normalizeCspOrigin(options.oidcIssuer)) ?? '',
     preview,
     // A published guide can fall back to sandboxed navigation when CORS blocks reads.
     prismGuideFiles,
     ...DEFAULT_EMBEDDABLE_GAME_FRAME_ORIGINS,
     ...extraFrames,
+    amrSessionSyncOrigin,
   ]);
   const connectSrc = uniqueSources([
     "'self'",

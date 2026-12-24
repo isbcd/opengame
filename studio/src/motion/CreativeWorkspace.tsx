@@ -1,12 +1,14 @@
 import '../../../packages/design-system/studio/mcp.css';
 import './assets.css';
+import { CategoryStrip } from './CategoryStrip';
+import { MediaTabsHost } from './MediaTabsHost';
 import './sceneDiscovery.css';
 import { StudioComingSoon } from './StudioComingSoon';
 import { studioComingSoon } from './creativeStudios';
 import { Button } from 'open-design-ui/button';
 import { createPortal } from 'react-dom';
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { WorkspaceResourceActions } from './WorkspaceResourceActions';
@@ -22,16 +24,20 @@ import { isFeatureScene, mediaEditorDestination, mediaLabels, scenesForStudio, s
 import { DesignSceneTabs, type DesignTabId } from '../design/scenes/DesignSceneTabs';
 import { SoundSceneTabs } from './SoundSceneTabs';
 import { findSoundTab, isSfxModel, type SoundLiveTabId, type SoundTabId } from './soundTabs';
-import { readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
+import { clearGuestStudioAutoSubmit, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
 import { applyStudioUrlPrefill, clearStudioUrlPrefillParams, readStudioUrlPrefill } from './studioUrlPrefill';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import type { MediaShowcaseHubId } from './mediaHubTargets';
 import type { StudioRouteTab } from './workspacePageRouting';
 
+export type StudioMediaCatalog = Omit<ReturnType<typeof useMediaCatalog>, 'settled'> & {
+  settled?: boolean;
+};
+
 export type StudioCreation = {
   guestPreview?: boolean;
   destination: StudioDestination;
-  catalog: ReturnType<typeof useMediaCatalog>;
+  catalog: StudioMediaCatalog;
   initialDraft?: AssetDraft;
   draftKey?: string;
   initialTab?: StudioRouteTab | null;
@@ -66,6 +72,7 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
   skill: string | null; onCollection: (studio: TechniqueStudio, replace?: boolean) => void; onExplore: () => void; drafts: RefObject<Map<string, AssetDraft>>; destination: StudioDestination | null; active: boolean; visit: number; onNavigate: (next: StudioDestination, nextSoundTab?: SoundTabId | null, replace?: boolean) => void; hasProject: boolean;
 }) {
   const { t, locale } = useI18n();
+  const mediaHost = useContext(MediaTabsHost);
   const soundEffectsEnabled = useCloudFeatureEnabled('soundEffects');
   const landingTabsRef = useRef<HTMLElement>(null);
   const [sceneTabsHost, setSceneTabsHost] = useState<HTMLDivElement | null>(null);
@@ -75,7 +82,9 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
   const guestPreview = Boolean(useOptionalWorkspaceChrome()?.guestMode);
   const liveCatalog = useMediaCatalog(active && Boolean(destination) && !comingSoon && !guestPreview,
     destination?.studio.id === 'design' || destination?.studio.id === 'cinema');
-  const catalog = guestPreview ? { ...liveCatalog, failed: false, catalog: guestMediaCatalog } : liveCatalog;
+  const catalog: StudioMediaCatalog = guestPreview
+    ? { ...liveCatalog, failed: false, settled: true, catalog: guestMediaCatalog }
+    : liveCatalog;
   const landingSceneId = destination?.landing ? destination.scene.id : null;
   useEffect(() => {
     if (!landingSceneId) return;
@@ -98,6 +107,12 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
   const urlPrefill = active && destination && !destination.home && typeof window !== 'undefined'
     ? readStudioUrlPrefill(new URLSearchParams(window.location.search), destination.scene.modality)
     : null;
+  // Revoke the previous intent before the composer's passive sign-in effect can run.
+  useLayoutEffect(() => {
+    if (active && draftKey && (urlPrefill || new URLSearchParams(window.location.search).has('remix'))) {
+      clearGuestStudioAutoSubmit(draftKey);
+    }
+  });
   const baseInitialDraft: AssetDraft | undefined = storedDraft
     ? (cinemaTemplate && !storedDraft.preferredModel
       ? { ...storedDraft, preferredModel: cinemaTemplate.model.id }
@@ -195,28 +210,30 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
     item.id === scene.id || (isVideoStudio && item.id === 'text-to-video' && scene.id === 'image-to-video');
   const heading = destination.landing ? scene.label : destination.mediaTab ? mediaLabels[scene.modality] : studio.title;
   const imageDockTabs = isImageStudio ? (
-    <nav ref={landingTabsRef} className="om-dock-scene-tabs" aria-label={t('Scenes')}>
-      {scenesForStudio(studio).map(item => (
-        <Button
-          variant="plain"
-          className="om-nav-item om-dock-scene-tab"
-          key={item.id}
-          aria-current={item.id === scene.id ? 'page' : undefined}
-          onClick={() => {
-            if (item.id === scene.id) return;
-            const next = destination.landing
-              ? mediaEditorDestination(item, !isFeatureScene(item) && pinned && supportsScene(pinned, item) ? pinned.id : null)
-              : { studio, scene: item, model: pinned && supportsScene(pinned, item) ? pinned.id : null };
-            reportCreativeClick('creative_studio', 'studio_bar', 'scene_tab', destinationTarget(next));
-            onNavigate(next);
-          }}
-        >
-          <RemixIcon name={item.icon} size={14} />
-          <span>{t(item.label)}</span>
-        </Button>
-      ))}
-      {!destination.landing && onSelectDesignScene && <DesignSceneTabs activeTab={null} onSelectDesignScene={onSelectDesignScene} />}
-    </nav>
+    <CategoryStrip label="Scenes" selection={scene.id} plainArrows>
+      <nav ref={landingTabsRef} className="om-dock-scene-tabs" aria-label={t('Scenes')}>
+        {scenesForStudio(studio).map(item => (
+          <Button
+            variant="plain"
+            className="om-nav-item om-dock-scene-tab"
+            key={item.id}
+            aria-current={item.id === scene.id ? 'page' : undefined}
+            onClick={() => {
+              if (item.id === scene.id) return;
+              const next = destination.landing
+                ? mediaEditorDestination(item, !isFeatureScene(item) && pinned && supportsScene(pinned, item) ? pinned.id : null)
+                : { studio, scene: item, model: pinned && supportsScene(pinned, item) ? pinned.id : null };
+              reportCreativeClick('creative_studio', 'studio_bar', 'scene_tab', destinationTarget(next));
+              onNavigate(next);
+            }}
+          >
+            <RemixIcon name={item.icon} size={14} />
+            <span>{t(item.label)}</span>
+          </Button>
+        ))}
+        {!destination.landing && onSelectDesignScene && <DesignSceneTabs activeTab={null} onSelectDesignScene={onSelectDesignScene} />}
+      </nav>
+    </CategoryStrip>
   ) : undefined;
   const landingSceneTabs = destination.landing && !isImageStudio ? (
     <nav ref={landingTabsRef} className="om-asset-tabs" aria-label={t('Scenes')}>{barScenes.map(item => <Button variant="plain" className={showImageBar ? 'om-nav-item om-image-scene-tab' : showVideoBar ? 'om-nav-item om-video-scene-tab' : 'om-nav-item'} key={item.id}
@@ -231,21 +248,31 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
         {t(item.label)}
       </Button>)}</nav>
   ) : null;
+  const sceneTabs = showVideoBar ? (
+    <CategoryStrip label="Scenes" selection={scene.id} plainArrows>{landingSceneTabs}</CategoryStrip>
+  ) : landingSceneTabs;
+  const soundTabs = showSoundBar && activeSoundTab && selectSoundTab ? (
+    <CategoryStrip label="Scenes" selection={activeSoundTab} plainArrows>
+      <nav className="om-asset-tabs om-sound-studio-tabs" aria-label={t('Scenes')}>
+        <SoundSceneTabs activeTab={activeSoundTab} capabilities={catalog.catalog?.capabilities} onSelectTab={tabId => selectSoundTab(tabId)} />
+      </nav>
+    </CategoryStrip>
+  ) : null;
+  const headerTabs = active && mediaHost && (showVideoBar ? sceneTabs : soundTabs);
+  const renderedTabs = headerTabs && mediaHost
+    ? createPortal(<div className="om-studio-bar">{headerTabs}</div>, mediaHost)
+    : panelTabsHost ? createPortal(sceneTabs, panelTabsHost) : sceneTabs ?? soundTabs;
   const showTopStudioBar = (!isImageStudio && !panelTabsHost) || Boolean(onBackToExplore || onOpenBrandKit);
   return <div className="om-assets-host om-creative-workspace">
     {!destination.home && <>
     {breadcrumb}
-    <header className="om-studio-bar" data-sound-bar={showSoundBar || undefined} data-image-bar={showImageBar || undefined} data-video-bar={showVideoBar || undefined} data-image-dock-bar={isImageStudio || undefined} data-empty={!showTopStudioBar || undefined}>
+    <header className="om-studio-bar" data-sound-bar={showSoundBar || undefined} data-image-bar={showImageBar || undefined} data-video-bar={showVideoBar || undefined} data-image-dock-bar={isImageStudio || undefined} data-empty={!showTopStudioBar || (!!headerTabs && !onOpenBrandKit && !(showVideoBar && onBackToExplore)) || undefined}>
       {!showSoundBar && !showVideoBar && onBackToExplore && <BackToExploreButton onClick={onBackToExplore} />}
       <h1 className={hideHeading ? 'sr-only' : 'om-subtitle'}>
         {!hideHeading && <span className="om-studio-heading-icon" data-tone={destination.landing ? scene.modality : studioIconTone(studio)}><RemixIcon name={destination.landing ? scene.icon : studio.icon} size={18} /></span>}
         {t(heading)}
       </h1>
-      {isImageStudio ? null : destination.landing ? (panelTabsHost ? createPortal(landingSceneTabs, panelTabsHost) : landingSceneTabs) : isSoundStudio && activeSoundTab && selectSoundTab ? (
-        <nav className="om-asset-tabs om-sound-studio-tabs" aria-label={t('Scenes')}>
-          <SoundSceneTabs activeTab={activeSoundTab} capabilities={catalog.catalog?.capabilities} onSelectTab={tabId => selectSoundTab(tabId)} />
-        </nav>
-      ) : <nav className="om-asset-tabs" aria-label={t('Scenes')}>{barScenes.map(item => <Button variant="plain" className="om-nav-item" key={item.id}
+      {isImageStudio ? null : destination.landing || soundTabs ? renderedTabs : <nav className="om-asset-tabs" aria-label={t('Scenes')}>{barScenes.map(item => <Button variant="plain" className="om-nav-item" key={item.id}
         aria-current={isBarSceneActive(item) ? 'page' : undefined} onClick={() => {
         if (isBarSceneActive(item)) return;
         const next = { studio, scene: item, model: pinned && supportsScene(pinned, item) ? pinned.id : null };

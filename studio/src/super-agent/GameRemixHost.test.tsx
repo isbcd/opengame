@@ -4,14 +4,14 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameCard } from '../../../shared/game-contract';
 import { I18nProvider } from '../i18n/I18n';
-import { gameApi, resolveGameFrameUrl } from '../motion/game/gameCatalog';
+import { gameApi, resolveGameFrameUrl } from '../motion/game/gameCatalogRuntime';
 import { defaultSelection, finishAgentEdit, resetGameSkinsForTest, resolveRemixOutputRevision, startAgentEdit } from '../motion/game/gameSkins';
 import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { GameRemixFrame, GameRemixHost } from './GameRemixHost';
 
-vi.mock('../motion/game/gameCatalog', async importOriginal => ({
-  ...(await importOriginal<typeof import('../motion/game/gameCatalog')>()),
+vi.mock('../motion/game/gameCatalogRuntime', async importOriginal => ({
+  ...(await importOriginal<typeof import('../motion/game/gameCatalogRuntime')>()),
   resolveGameFrameUrl: vi.fn(async () => 'about:blank'),
 }));
 vi.mock('../motion/game/gameTracking', () => ({

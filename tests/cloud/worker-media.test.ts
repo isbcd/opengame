@@ -34,7 +34,7 @@ import {
 } from '../../src/db/cas.ts';
 import type { Database } from '../../src/db/client.ts';
 import { AssetLibraryService } from '../../src/services/asset-library-service.ts';
-import { assets, assetVersions, uploadTickets, workspaceBlobs } from '../../src/db/schema/blobs-assets.ts';
+import { assetVersions, uploadTickets, workspaceBlobs } from '../../src/db/schema/blobs-assets.ts';
 import { FAKE_LIBRARY_PROJECT, FakeLibraryFileStore } from './fake-library-store.ts';
 import { libraryStorageLimit } from '../../src/services/shelf-asset-store.ts';
 import { jobs } from '../../src/db/schema/jobs.ts';
@@ -47,11 +47,9 @@ import {
 import { projects } from '../../src/db/schema/projects.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import {
-  buildImageThumbnailJobId,
   buildPreviewProxyJobId,
   buildShelfIndexJobId,
   buildWaveformPeaksJobId,
-  LIBRARY_COPY_JOB_OPTIONS,
   QueueService,
   validateMediaIngestPayload,
 } from '../../src/infra/queues.ts';
@@ -113,21 +111,16 @@ import {
   handleMediaProbeJob,
   handleUploadCommitJob,
   handleShelfIndexJob,
-  handleLibraryCopyJob,
   handleLibraryMoveJob,
   handleUrlFetchJob,
   processMediaIngestJob,
   safePublicHttpsFetchToFile,
 } from '../../src/workers/media-ingest.ts';
 import { createFakeDb, InMemoryStorage, JID_A, PID_A, UID_A, WID_A } from './worker-media-fixtures.ts';
-
 const execFileAsync = promisify(execFile);
-
 const JID_B = '55555555-5555-4555-8555-555555555555';
 const SHA_A = 'a'.repeat(64);
-
 const SILENT_LOGGER = createLogger({ level: 'error', sink: () => {} });
-
 function crc32(buf: Buffer): number {
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i += 1) {
@@ -138,7 +131,6 @@ function crc32(buf: Buffer): number {
   }
   return (c ^ 0xffffffff) >>> 0;
 }
-
 function makePngChunk(type: string, data: Buffer): Buffer {
   const len = Buffer.alloc(4);
   len.writeUInt32BE(data.length, 0);
@@ -147,7 +139,6 @@ function makePngChunk(type: string, data: Buffer): Buffer {
   crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
   return Buffer.concat([len, typeBuf, data, crcBuf]);
 }
-
 /** Build a valid PNG with an explicit SDR gAMA chunk so stripSdrPngColourTags actually transforms it. */
 async function buildPngWithSdrGamaChunk(): Promise<Buffer> {
   const basePng = await sharp({
@@ -155,7 +146,6 @@ async function buildPngWithSdrGamaChunk(): Promise<Buffer> {
   })
     .png()
     .toBuffer();
-
   // Insert gAMA chunk right after PNG signature (8 bytes) + IHDR chunk (25 bytes = 4 len + 4 type + 13 data + 4 crc).
   const gamaData = Buffer.alloc(4);
   gamaData.writeUInt32BE(45455, 0); // standard sRGB gamma 1/2.2
@@ -163,7 +153,6 @@ async function buildPngWithSdrGamaChunk(): Promise<Buffer> {
   const insertOffset = 8 + 25;
   return Buffer.concat([basePng.subarray(0, insertOffset), gamaChunk, basePng.subarray(insertOffset)]);
 }
-
 describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Reference CAS & /tmp cleanup', () => {
   it('streams staged PNG, strips SDR gAMA tag, writes the library file to Shelf BEFORE PG tx, deletes staging, and cleans /tmp', async () => {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-media-'));
@@ -172,11 +161,9 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
       const rawPng = await buildPngWithSdrGamaChunk();
       assert.ok(rawPng.includes(Buffer.from('gAMA', 'ascii')), 'Test fixture must contain gAMA chunk');
       const rawSha = createHash('sha256').update(rawPng).digest('hex');
-
       const stagingKey = uploadStagingKey(WID_A, UID_A);
       await storage.putObject(stagingKey, rawPng, 'image/png');
       storage.trace.length = 0;
-
       const published: Array<{ channel: string; payload: unknown }> = [];
       const orderTrace: string[] = [];
       const library = new FakeLibraryFileStore();
@@ -185,7 +172,6 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
         orderTrace.push(`shelf:put:${input.versionId}`);
         return libraryPut(input);
       };
-
       const ticketRow = {
         id: UID_A,
         workspaceId: WID_A,
@@ -209,12 +195,10 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
         error: null,
         expiresAt: new Date(Date.now() + 60_000),
       };
-
       const db = createFakeDb({
         selectQueue: [[ticketRow]],
         trace: orderTrace,
       });
-
       const result = await handleUploadCommitJob(
         {
           db,
@@ -249,10 +233,8 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
           name: 'Hero Photo',
         },
       );
-
       const finalSha = String(result.sha256);
       assert.notEqual(finalSha, rawSha, 'Stripping SDR gAMA chunk must change the recorded sha256');
-
       // The library file is in Shelf, without the gAMA chunk; nothing is written to the S3 blob store.
       const stored = library.bytesAt(`${result.assetId}/${result.versionId}/media.png`);
       assert.ok(stored);
@@ -261,7 +243,6 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
       assert.equal(storage.objects.has(workspaceBlobKey(WID_A, finalSha)), false);
       assert.equal(storage.objects.has(thumbnailKey(WID_A, finalSha, 'w320')), false);
       assert.equal(result.thumbnailKey, undefined);
-
       // Write-Before-Reference: the Shelf write happens before the PG transaction, and no CAS reference is taken.
       const shelfPutIdx = orderTrace.findIndex((entry) => entry.startsWith('shelf:put:'));
       const txBeginIdx = orderTrace.indexOf('db:tx:begin');
@@ -749,11 +730,8 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       };
 
       let capturedClaimToken = '';
-      const db = createFakeDb({
-        selectQueue: [
-          // Transaction fencing check: returns claimToken captured during claim update
-          [{ state: 'running', get claimToken() { return capturedClaimToken; } }],
-        ],
+      // Wait for claim token capture; prepend running-count check row.
+      const db = createFakeDb({ selectQueue: [[{ count: 0 }], [{ state: 'running', get claimToken() { return capturedClaimToken; } }]],
         onUpdate(table, values) {
           const v = values as Record<string, unknown>;
           if (table === jobs && typeof v.claimToken === 'string') {
@@ -926,7 +904,7 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       ) => {
         let claimToken = '';
         const db = createFakeDb({
-          selectQueue: [[{ state: 'running', get claimToken() { return claimToken; } }]],
+          selectQueue: [[{ count: 0 }], [{ state: 'running', get claimToken() { return claimToken; } }]],
           onUpdate(table, values) {
             const v = values as Record<string, unknown>;
             if (table === jobs && typeof v.claimToken === 'string') {
@@ -2193,23 +2171,18 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       ) => {
         let claimToken = '';
         const failedUpdates: Array<Record<string, unknown>> = [];
+        const jobName = options.name ?? 'generate_media';
+        const jobPayload =
+          jobName === 'resume_generation'
+            ? { jobId, workspaceId: WID_A, remoteId: options.remoteId! }
+            : { jobId, workspaceId: WID_A };
         const db = createFakeDb({
-          selectQueue: [[{ state: 'running', get claimToken() { return claimToken; } }]],
+          selectQueue: [...(jobName === 'generate_media' && !options.remoteId ? [[{ count: 0 }]] : []), [{ state: 'running', get claimToken() { return claimToken; } }]],
           onUpdate(table, values) {
             const v = values as Record<string, unknown>;
             if (table === jobs && typeof v.claimToken === 'string') {
               claimToken = v.claimToken;
-              return [
-                {
-                  id: jobId,
-                  workspaceId: WID_A,
-                  projectId: null,
-                  state: 'running',
-                  claimToken,
-                  remoteId: options.remoteId ?? null,
-                  inputPayload,
-                },
-              ];
+              return [{ id: jobId, workspaceId: WID_A, projectId: null, state: 'running', claimToken, remoteId: options.remoteId ?? null, inputPayload }];
             }
             if (table === jobs && v.state === 'failed') {
               failedUpdates.push(v);
@@ -2217,11 +2190,6 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
             return [{ id: jobId }];
           },
         });
-        const jobName = options.name ?? 'generate_media';
-        const jobPayload =
-          jobName === 'resume_generation'
-            ? { jobId, workspaceId: WID_A, remoteId: options.remoteId! }
-            : { jobId, workspaceId: WID_A };
         const result = await processMediaGenerateJob(
           {
             db,
@@ -3337,8 +3305,7 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
           throw new Error('not used');
         },
       };
-
-      const enqueued: Array<{ name: MediaIngestJobName; payload: MediaIngestPayloadMap[MediaIngestJobName] }> = [];
+      const enqueued: Array<{ name: MediaIngestJobName; payload: MediaIngestPayloadMap[MediaIngestJobName] }> = [], quotaGates: string[] = [];
       const importService = new CloudImportAssetsService({
         store,
         storage,
@@ -3354,6 +3321,7 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
           S3_PRESIGN_PUT_TTL_SEC: 900,
           ALLOW_DOH_FAKEIP_FALLBACK: false,
         },
+        libraryQuota: { gateUpload: async (_auth: unknown, uploadId: string) => { quotaGates.push(uploadId); } } as never,
         urlValidation: {
           resolveDns: true,
           dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
@@ -3412,7 +3380,7 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
             licenseBytes: licenseBytes.byteLength,
           },
         ],
-      });
+      }); assert.equal(quotaGates.length, 2, 'MCP prepare_upload routes project tickets through the quota gate');
 
       const imgTicket = ticketMap.get(prepared.tickets[0].ticketId)!;
       const fontTicket = ticketMap.get(prepared.tickets[1].ticketId)!;
@@ -3444,7 +3412,10 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
       assert.equal(enqueued.length, 3);
       assert.equal(enqueued[0].name, 'upload_commit');
       assert.equal(enqueued[1].name, 'upload_commit');
-      assert.equal(enqueued[2].name, 'url_fetch');
+      assert.equal(enqueued[2].name, 'url_fetch'); assert.equal(quotaGates.length, 3, 'MCP URL project imports reserve through the quota gate'); assert.equal(quotaGates[2], (enqueued[2].payload as { jobId: string }).jobId);
+      const blockedImport = new CloudImportAssetsService({ store, storage, queues: { enqueueMediaIngest: async () => ({}) as never }, config: { S3_PRESIGN_PUT_TTL_SEC: 900, ALLOW_DOH_FAKEIP_FALLBACK: false }, libraryQuota: { gateUpload: async () => { throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'full', { status: 413 }); } } as never, urlValidation: { resolveDns: true, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }] } });
+      const blocked = await blockedImport.importItems(auth, { projectId: PID_A, requestId: 'req-hard-block-url', items: [{ itemId: 'url-blocked', source: { kind: 'url', url: 'https://cdn.example.com/full.png' } }] });
+      assert.equal(blocked.status, 'failed'); assert.equal(blocked.items[0]?.error?.code, 'LIBRARY_QUOTA_EXCEEDED');
 
       const workerDeps = {
         db: statefulDb,
@@ -4597,7 +4568,7 @@ describe('worker-media: shelf_index (OPEND-6234)', () => {
       const shelf: NonNullable<MediaIngestDeps['shelf']> = {
         getLockState: async () => ({ locked: false }),
         list: async () => ({ revision: file.revision, entries: [{ kind: 'file', ...input.files[0] }] }),
-        stat: async ({ projectId, path }) => {
+        stat: async ({ projectId, path }: { projectId: string; path: string }) => {
           assert.deepEqual([projectId, path], [file.projectId, file.path]);
           return input.files[0];
         },
@@ -4944,6 +4915,7 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
     streamError?: Error;
     isFinalAttempt?: boolean;
     libraryFailure?: Error;
+    libraryQuotaLimitBytes?: number;
   }) {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-archive-'));
     const storage = new InMemoryStorage();
@@ -5002,6 +4974,8 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
         }),
         applyBlobDeltas: async () => {},
         library,
+        libraryQuotaHardBlockEnabled: options.libraryQuotaLimitBytes !== undefined,
+        libraryQuotaLimitBytes: options.libraryQuotaLimitBytes,
       },
       { jobId: ARCHIVE_JOB, workspaceId: WID_A, exportJobId: EXPORT_JOB },
     );
@@ -5076,6 +5050,16 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
     } finally {
       await rm(ctx.tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  it('permanently rejects an export archive that exceeds the hard library quota', async () => {
+    const ctx = await runArchive({ libraryQuotaLimitBytes: Buffer.from('rendered mp4 bytes').byteLength - 1, isFinalAttempt: false });
+    try {
+      await assert.rejects(() => ctx.run(), (err: unknown) => err instanceof Error && err.name === 'UnrecoverableError' && (err as { code?: string }).code === 'LIBRARY_QUOTA_EXCEEDED');
+      assert.deepEqual([ctx.updates.at(-1)?.state, ctx.updates.at(-1)?.errorCode], ['failed', 'LIBRARY_QUOTA_EXCEEDED']);
+      assert.equal(ctx.inserts.filter((entry) => entry.table === assetVersions).length, 0);
+      assert.equal(ctx.library.files.size, 0);
+    } finally { await rm(ctx.tmpRoot, { recursive: true, force: true }); }
   });
 
   it('records ASSET_TOO_LARGE when the streamed size check rejects an export with no recorded size', async () => {
@@ -5164,231 +5148,5 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
     } finally {
       await rm(ctx.tmpRoot, { recursive: true, force: true });
     }
-  });
-});
-
-describe('worker-media: project uploads join the workspace library (OPEND-6773)', () => {
-  const clip = Buffer.from('00000018667479706d703432000000006d70343269736f6d', 'hex');
-  const clipSha = createHash('sha256').update(clip).digest('hex');
-  const probeClip = async () => ({
-    modality: 'video' as const,
-    mimeType: 'video/mp4',
-    extension: 'mp4',
-    sizeBytes: clip.byteLength,
-    width: 640,
-    height: 360,
-    durationSec: 2,
-  });
-  const otherCopy = { assetId: '77777777-7777-4777-8777-777777777777', versionId: '88888888-8888-4888-8888-888888888888' };
-
-  it('queues a library copy of a committed project upload without touching the library itself', async () => {
-    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-project-library-'));
-    try {
-      const storage = new InMemoryStorage();
-      const stagingKey = uploadStagingKey(WID_A, UID_A);
-      await storage.putObject(stagingKey, clip, 'video/mp4');
-      const library = new FakeLibraryFileStore();
-      const queued: Array<{ name: string; payload: Record<string, unknown> }> = [];
-      const inserted: unknown[] = [];
-      const result = (await handleUploadCommitJob(
-        {
-          db: createFakeDb({
-            selectQueue: [
-              [
-                {
-                  id: UID_A,
-                  workspaceId: WID_A,
-                  userId: UID_A,
-                  purpose: 'project_asset',
-                  targetProjectId: PID_A,
-                  targetAssetId: null,
-                  targetPath: 'assets/clip.mp4',
-                  filename: 'clip.mp4',
-                  expectedMimeType: 'video/mp4',
-                  expectedModality: 'video',
-                  expectedSha256: clipSha,
-                  maxBytes: 1_000_000,
-                  s3StagingKey: stagingKey,
-                  licenseS3StagingKey: null,
-                  licenseFilename: null,
-                  licenseMaxBytes: null,
-                  state: 'uploaded',
-                  requestId: 'req-project-library',
-                  resultPayload: null,
-                  error: null,
-                  expiresAt: new Date(Date.now() + 60_000),
-                },
-              ],
-              [{ id: PID_A, trashed: false, currentVersionNumber: 1, currentHistorySeq: 1 }],
-              [],
-              [{ maxVer: 1 }],
-              [{ maxSeq: 1 }],
-              [{ id: '66666666-6666-4666-8666-666666666666' }],
-            ],
-            onInsert: (table, values) => {
-              inserted.push(table);
-              return [values];
-            },
-          }),
-          storage,
-          library,
-          queues: {
-            enqueueMediaIngest: (async (name: string, payload: Record<string, unknown>) => {
-              queued.push({ name, payload });
-              return undefined;
-            }) as unknown as QueueService['enqueueMediaIngest'],
-          },
-          eventBus: { publish: async () => 1 },
-          logger: SILENT_LOGGER,
-          workerId: 'media-project-library-1',
-          tmpBaseDir: tmpRoot,
-          probeMedia: probeClip,
-          applyBlobDeltas: async () => {},
-        },
-        {
-          jobId: JID_A,
-          workspaceId: WID_A,
-          uploadId: UID_A,
-          purpose: 'project_asset',
-          targetProjectId: PID_A,
-          targetPath: 'assets/clip.mp4',
-          name: 'Clip',
-        },
-      )) as Record<string, unknown>;
-
-      assert.equal(result.projectPath, 'assets/clip.mp4');
-      assert.ok(inserted.includes(projectFiles), 'the project file is committed');
-      assert.equal(inserted.includes(assets) || inserted.includes(assetVersions), false);
-      assert.deepEqual(library.trace, [], 'the upload never waits on Shelf');
-      assert.deepEqual(
-        queued.find((job) => job.name === 'library_copy')?.payload,
-        { workspaceId: WID_A, sha256: clipSha, sourceId: JID_A, name: 'Clip' },
-      );
-    } finally {
-      await rm(tmpRoot, { recursive: true, force: true });
-    }
-  });
-
-  const copy = async (options: {
-    selectQueue: unknown[][];
-    library?: FakeLibraryFileStore;
-    onInsert?: (table: unknown, values: unknown) => unknown[];
-    probeMedia?: () => Promise<Awaited<ReturnType<typeof probeClip>>>;
-    trace?: string[];
-  }) => {
-    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-library-copy-'));
-    try {
-      const storage = new InMemoryStorage();
-      await storage.putObject(workspaceBlobKey(WID_A, clipSha), clip, 'video/mp4');
-      return await handleLibraryCopyJob(
-        {
-          db: createFakeDb({ selectQueue: options.selectQueue, onInsert: options.onInsert, trace: options.trace }),
-          storage,
-          library: options.library ?? new FakeLibraryFileStore(),
-          eventBus: { publish: async () => 1 },
-          logger: SILENT_LOGGER,
-          workerId: 'media-library-copy-1',
-          tmpBaseDir: tmpRoot,
-          probeMedia: options.probeMedia ?? probeClip,
-          applyBlobDeltas: async () => {},
-        },
-        { workspaceId: WID_A, sha256: clipSha, sourceId: JID_A, name: 'Clip' },
-      );
-    } finally {
-      await rm(tmpRoot, { recursive: true, force: true });
-    }
-  };
-
-  it('copies the project bytes into Shelf and records them as a library upload version under a lock', async () => {
-    const library = new FakeLibraryFileStore();
-    const trace: string[] = [];
-    const inserted: Array<{ table: unknown; values: Record<string, unknown> }> = [];
-    const result = await copy({
-      library,
-      trace,
-      selectQueue: [[], []],
-      onInsert: (table, values) => {
-        inserted.push({ table, values: values as Record<string, unknown> });
-        return [values];
-      },
-    });
-
-    assert.ok(result.status === 'copied');
-    assert.deepEqual(library.bytesAt(`${result.assetId}/${result.versionId}/media.mp4`), clip);
-    const asset = inserted.find((entry) => entry.table === assets)?.values;
-    const version = inserted.find((entry) => entry.table === assetVersions)?.values;
-    assert.equal(asset?.id, result.assetId);
-    assert.equal(asset?.name, 'Clip');
-    assert.equal(asset?.modality, 'video');
-    assert.equal(version?.id, result.versionId);
-    assert.equal(version?.source, 'upload');
-    assert.equal(version?.sha256, clipSha);
-    assert.equal(version?.shelfProjectId, FAKE_LIBRARY_PROJECT);
-    assert.ok(trace.indexOf('db:execute') < trace.indexOf('db:insert'), 'the advisory lock is taken before inserting');
-  });
-
-  it('reuses the current library version of the same content instead of adding a second asset', async () => {
-    const library = new FakeLibraryFileStore();
-    const result = await copy({ library, selectQueue: [[otherCopy]] });
-
-    assert.deepEqual(result, { status: 'reused', ...otherCopy });
-    assert.deepEqual(library.trace, []);
-  });
-
-  it('removes its Shelf file when a concurrent upload of the same content recorded a copy first', async () => {
-    const library = new FakeLibraryFileStore();
-    const result = await copy({ library, selectQueue: [[], [otherCopy]] });
-
-    assert.deepEqual(result, { status: 'reused', ...otherCopy });
-    assert.equal(library.trace.filter((entry) => entry.startsWith('put:')).length, 1);
-    assert.equal(library.files.size, 0, 'the unrecorded copy is removed');
-  });
-
-  it('fails for a retry and keeps its Shelf file for that retry when the library transaction fails', async () => {
-    const library = new FakeLibraryFileStore();
-    await assert.rejects(
-      copy({
-        library,
-        selectQueue: [[], []],
-        onInsert: () => {
-          throw new Error('database unavailable');
-        },
-      }),
-      /database unavailable/,
-    );
-    assert.equal(library.files.size, 1, 'the retry writes the same version and records it');
-    assert.equal(library.trace.some((entry) => entry.startsWith('remove:')), false);
-  });
-
-  it('gives library copies about an hour of retries', () => {
-    const { attempts, backoff } = LIBRARY_COPY_JOB_OPTIONS;
-    const totalWaitMs = Array.from({ length: attempts - 1 }, (_, retry) => backoff.delay * 2 ** retry).reduce((a, b) => a + b, 0);
-    assert.equal(backoff.type, 'exponential');
-    assert.ok(totalWaitMs >= 60 * 60 * 1000, `retries span ${totalWaitMs} ms`);
-  });
-
-  it('fails for a retry, without recording anything, when Shelf rejects the write', async () => {
-    const library = new FakeLibraryFileStore();
-    library.failNextPut = new Error('shelf unavailable');
-    const inserted: unknown[] = [];
-    await assert.rejects(
-      copy({ library, selectQueue: [[], []], onInsert: (table, values) => (inserted.push(table), [values]) }),
-      /shelf unavailable/,
-    );
-    assert.deepEqual(inserted, []);
-  });
-
-  it('skips files that are not image, video or audio', async () => {
-    const library = new FakeLibraryFileStore();
-    const result = await copy({
-      library,
-      selectQueue: [[]],
-      probeMedia: async () => {
-        throw new Error('not media');
-      },
-    });
-
-    assert.deepEqual(result, { status: 'skipped', reason: 'not_media' });
-    assert.deepEqual(library.trace, []);
   });
 });

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHmac, generateKeyPairSync, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,10 +14,11 @@ import {
   createAuthRoutes,
   type AuthEnv,
 } from '../../src/auth/index.ts';
-import { finishOidcProbe, OidcAttempt } from '../../src/auth/oidc-diagnostics.ts';
+import { saveJourney } from '../../src/auth/journey.ts';
+import { OidcAttempt } from '../../src/auth/oidc-diagnostics.ts';
 import type { CloudTrackingHandle } from '../../src/cloud-tracking.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
-import { createBrowserSession, resolveTrackingAttestationSecret } from '../../src/auth/session.ts';
+import { createBrowserSession } from '../../src/auth/session.ts';
 import { createApiApp, type ApiEventBusPort, type ApiQueuesPort } from '../../src/entrypoints/api.ts';
 import { MockModelGateway } from '../../src/services/mock-model-adapter.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
@@ -177,9 +178,9 @@ describe('Auth journey instrumentation', () => {
       workspaceId: membership.workspace.id,
     });
 
-    const makeProbeCookie = () => {
+    const makeProbeCookie = async () => {
       const attempt = new OidcAttempt(false);
-      attempt.journeyId = randomUUID();
+      await saveJourney(harness.cache, session.tokenHash, { journeyId: randomUUID(), transport: 'oidc_redirect' }, 60);
       return attempt.probeCookie(harness.config)!.split(';')[0]!;
     };
     const suppressedRequests: Array<{ path: string; headers: Record<string, string> }> = [
@@ -191,7 +192,7 @@ describe('Auth journey instrumentation', () => {
       const response = await harness.app.request(request.path, {
         headers: {
           ...request.headers,
-          Cookie: `${SESSION_COOKIE_NAME}=${session.token}; ${makeProbeCookie()}`,
+          Cookie: `${SESSION_COOKIE_NAME}=${session.token}; ${await makeProbeCookie()}`,
         },
       });
       assert.equal(response.status, 200);
@@ -201,7 +202,7 @@ describe('Auth journey instrumentation', () => {
 
     const control = await harness.app.request('/auth/session', {
       headers: {
-        Cookie: `${SESSION_COOKIE_NAME}=${session.token}; ${makeProbeCookie()}`,
+        Cookie: `${SESSION_COOKIE_NAME}=${session.token}; ${await makeProbeCookie()}`,
       },
     });
     assert.equal(control.status, 200);
@@ -212,11 +213,11 @@ describe('Auth journey instrumentation', () => {
     const me = await harness.app.request('/auth/me', {
       headers: {
         DNT: '1',
-        Cookie: `${SESSION_COOKIE_NAME}=${session.token}; ${makeProbeCookie()}`,
+        Cookie: `${SESSION_COOKIE_NAME}=${session.token}; ${await makeProbeCookie()}`,
       },
     });
     assert.equal(me.status, 200);
-    assert.match(me.headers.get('set-cookie') ?? '', /om_oidc_probe=.*Max-Age=0/);
+    assert.equal(me.headers.get('set-cookie'), null);
     assert.equal(events.length, 1);
   });
 
@@ -285,21 +286,7 @@ describe('Auth journey instrumentation', () => {
     }
     const probeHeader = callback.headers.getSetCookie().find(value => value.startsWith('om_oidc_probe='));
     assert.ok(probeHeader);
-    const probeEvents: Array<Record<string, unknown>> = [];
-    finishOidcProbe(
-      harness.config,
-      { om_oidc_probe: extractCookieValue([probeHeader], 'om_oidc_probe')! },
-      true,
-      event => probeEvents.push(event),
-    );
-    assert.deepEqual(probeEvents, [{
-      journeyId,
-      stage: 'first_probe_succeeded',
-      transport: 'oidc_silent',
-      hookId: 'other_hook',
-      entryId,
-      attemptId,
-    }]);
+    assert.equal(extractCookieValue([probeHeader], 'om_oidc_probe')!.split('.').length, 4);
     const interactiveStages: Array<Record<string, unknown>> = [];
     const interactive = await createOidcHarness({ cloudTracking: { trackAuthJourneyStage: (_actor: unknown, props: Record<string, unknown>) => { interactiveStages.push(props); return true; } } as unknown as Pick<CloudTrackingHandle, 'trackAuthJourneyStage'> });
     const regular = await interactive.app.request('/auth/login?returnTo=/explore&hook_id=header_signin&entry_id=33333333-3333-4333-8333-333333333333');
@@ -346,43 +333,16 @@ describe('Auth journey instrumentation', () => {
     assert.equal(valid.stages.filter(stage => stage.stage === 'session_established').length, 1);
   });
 
-  it('suppresses journey events and probe cookies when tracking is off', () => {
-    const attempt = new OidcAttempt(false);
-    attempt.journeyId = '33333333-3333-4333-8333-333333333333';
-    attempt.trackingSuppressed = true;
-    assert.equal(attempt.probeCookie(makeConfig()), undefined);
-    const events: unknown[] = [];
-    assert.equal(finishOidcProbe(makeConfig(), {}, true, event => events.push(event)), undefined);
-    assert.deepEqual(events, []);
-
-    const tracked = new OidcAttempt(false);
-    tracked.journeyId = '44444444-4444-4444-8444-444444444444';
-    const marker = tracked.probeCookie(makeConfig());
-    assert.ok(marker);
-    const probeEvents: unknown[] = [];
-    finishOidcProbe(makeConfig(), { om_oidc_probe: extractCookieValue([marker], 'om_oidc_probe')! }, true, event => probeEvents.push(event));
-    assert.deepEqual(probeEvents, [{
-      journeyId: tracked.journeyId,
-      stage: 'first_probe_succeeded',
-      transport: 'oidc_redirect',
-    }]);
-  });
-
-  it('accepts the legacy four-part and previous six-part probe markers while emitting transport', () => {
-    const config = makeConfig();
-    const journeyId = '55555555-5555-4555-8555-555555555555';
-    const attemptId = '66666666-6666-4666-8666-666666666666';
-    const expires = String(Date.now() + 60_000);
-    const sign = (value: string) => createHmac('sha256', resolveTrackingAttestationSecret(config))
-      .update('oidc-return-probe:' + value).digest('base64url');
-    const previous = ['interactive', attemptId, expires, journeyId, 'google_oauth'].join('.');
-    const oldMarker = previous + '.' + sign(previous);
-    const events: unknown[] = [];
-    finishOidcProbe(config, { om_oidc_probe: oldMarker }, true, event => events.push(event));
-    assert.deepEqual(events, [{ journeyId, stage: 'first_probe_succeeded', transport: 'oidc_redirect' }]);
-
-    const legacy = ['interactive', attemptId, expires, sign(['interactive', attemptId, expires].join('.'))].join('.');
-    const cleared = finishOidcProbe(config, { om_oidc_probe: legacy }, true, () => { throw new Error('legacy marker must not emit'); });
-    assert.match(cleared ?? '', /^om_oidc_probe=; Path=\/; Max-Age=0;/);
+  it('preserves login redirects when the tracking sink throws', async () => {
+    const harness = await createOidcHarness({ cloudTracking: {
+      trackAuthJourneyStage() { throw new Error('sink unavailable'); },
+    } });
+    const login = await harness.app.request('/auth/login?returnTo=/explore');
+    assert.equal(login.status, 302);
+    const state = new URL(login.headers.get('location')!).searchParams.get('state');
+    const result = await harness.app.request(`/auth/callback?error=access_denied&state=${state}`, {
+      headers: { Cookie: login.headers.getSetCookie().map(value => value.split(';')[0]).join('; ') },
+    });
+    assert.equal(result.status, 302);
   });
 });

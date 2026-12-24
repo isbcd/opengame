@@ -547,7 +547,7 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
 
   function isNonTransparentColor(color) {
     if (!color || color === 'transparent') return false;
-    var m = /^rgba\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+\s*,\s*([\d.]+)\s*\)$/i.exec(String(color).trim());
+    var m = /^rgba\\(\\s*[\\d.]+\\s*,\\s*[\\d.]+\\s*,\\s*[\\d.]+\\s*,\\s*([\\d.]+)\\s*\\)$/i.exec(String(color).trim());
     if (m && parseFloat(m[1]) <= 0.001) return false;
     return true;
   }
@@ -767,9 +767,9 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
                 var stroke = (scs && scs.stroke && scs.stroke !== 'none' && isNonTransparentColor(scs.stroke)) ? scs.stroke : '';
                 if (shapeTag === 'text') {
                   var svgTxt = String(shape.textContent || '').replace(/\\s+/g, ' ').trim();
-                  if (svgTxt) {
+                  if (svgTxt && fill) {
                     ctx.font = ((parseFloat(scs && scs.fontSize) || 14) + 'px sans-serif');
-                    ctx.fillStyle = fill || (scs && isNonTransparentColor(scs.color) ? scs.color : '#ffffff');
+                    ctx.fillStyle = fill;
                     ctx.textBaseline = 'middle';
                     ctx.textAlign = 'left';
                     ctx.fillText(svgTxt.slice(0, 120), sr.left, sr.top + sr.height / 2, Math.max(8, sr.width));
@@ -791,15 +791,14 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
               }
             }
 
-            if (tag !== 'SVG') {
+            if (tag !== 'SVG' && isNonTransparentColor(cs.color)) {
               var fontSize = parseFloat(cs.fontSize) || 14;
               var fontStyle = cs.fontStyle && cs.fontStyle !== 'normal' ? cs.fontStyle + ' ' : '';
               var fontWeight = cs.fontWeight && cs.fontWeight !== 'normal' && cs.fontWeight !== '400' ? cs.fontWeight + ' ' : '';
               var fontFamily = cs.fontFamily || 'sans-serif';
-              var textColor = isNonTransparentColor(cs.color) ? cs.color : '#111111';
               var align = cs.textAlign || 'left';
               ctx.font = fontStyle + fontWeight + fontSize + 'px ' + fontFamily;
-              ctx.fillStyle = textColor;
+              ctx.fillStyle = cs.color;
               ctx.textBaseline = 'middle';
 
               for (var ni = 0; ni < el.childNodes.length; ni++) {
