@@ -50,8 +50,8 @@ export function TvAdaptationCard({ card, disabled, poll = true, onContinue }: Pr
   }, [key, shouldRead, workspaceId, analysisId, runId, phase, revision, jobId]);
 
   const resolved = needsRead ? loaded?.key === key ? loaded.result : undefined : card;
-  if (jobId && !poll && !resolved) return null;
-  if (resolved === 'unavailable' || (needsRead && !workspaceId && (account || error))) {
+  if (jobId && !poll && !resolved && !onContinue) return null;
+  if (resolved === 'unavailable' || (shouldRead && !workspaceId && (account || error))) {
     return (
       <div className="om-sa-tv-adaptation" role="status">
         {t('Could not load this adaptation.')}
@@ -62,7 +62,8 @@ export function TvAdaptationCard({ card, disabled, poll = true, onContinue }: Pr
     );
   }
   if (!resolved) {
-    return <p className="om-sa-approval-summary" role="status">{jobId ? t('Working on your adaptation…') : t('Loading…')}</p>;
+    const progress = phase === 'draft' ? t('Writing the script and planning shots…') : t('Analyzing the story and characters…');
+    return <p className="om-sa-approval-summary" role="status">{jobId ? progress : t('Loading…')}</p>;
   }
   if ('failure' in resolved && resolved.failure) {
     return (

@@ -1,3 +1,4 @@
+import { fromPublic } from '../../../../shared/public-base.ts';
 import { cloudScope, isCloud, standaloneWorkspace, switchWorkspace } from './api/cloud';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -27,7 +28,7 @@ installVitePreloadErrorHandler();
 const initialUrl = new URL(window.location.href);
 // A top-level TV bookmark is redirected to the authenticated host. Do not
 // persist a workspace supplied by its query before the host has loaded.
-const directAdaptation = window.self === window.top && /^\/opentv-app\/remake\/?$/.test(initialUrl.pathname);
+const directAdaptation = window.self === window.top && /^\/opentv-app\/remake\/?$/.test(fromPublic(initialUrl.pathname));
 const initialWorkspace = directAdaptation ? '' : standaloneWorkspace(initialUrl, tabStorage());
 const studioEmbed = isStudioEmbed();
 switchWorkspace(initialWorkspace);
@@ -57,6 +58,8 @@ if (studioEmbed) {
       locale?: unknown;
       workspaceId?: unknown;
       effectiveWriteAccess?: unknown;
+      agentModels?: unknown;
+      defaultAgentModelId?: unknown;
       projectId?: unknown;
       canvasId?: unknown;
       nodeIds?: unknown;
@@ -127,7 +130,32 @@ if (studioEmbed) {
         };
       });
     }
+    if (Array.isArray(data.agentModels)) {
+      const parsedModels: Array<{ id: string; label: string; provider?: string }> = [];
+      const seen = new Set<string>();
+      for (const item of data.agentModels) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as { id?: unknown; label?: unknown; provider?: unknown };
+        const id = typeof rec.id === 'string' ? rec.id.trim() : '';
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const label = typeof rec.label === 'string' && rec.label.trim() ? rec.label.trim() : id;
+        const provider = typeof rec.provider === 'string' && rec.provider.trim() ? rec.provider.trim() : undefined;
+        parsedModels.push({ id, label, ...(provider ? { provider } : {}) });
+      }
+      const defaultId =
+        typeof data.defaultAgentModelId === 'string' && data.defaultAgentModelId.trim()
+          ? data.defaultAgentModelId.trim()
+          : parsedModels[0]?.id ?? null;
+      useAppStore.setState({
+        cloudAgentModels: parsedModels,
+        cloudDefaultAgentModelId: defaultId,
+      });
+    }
   });
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: 'opentv:host-ready' }, window.location.origin);
+  }
 } else {
   initializeStore(prefs);
 }

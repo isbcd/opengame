@@ -1,3 +1,4 @@
+import { projectMediaUrl } from '../../public-site.ts';
 import { randomUUID } from 'node:crypto';
 import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -9,7 +10,7 @@ import { resolveSessionSecret, type CloudEnv } from '../../auth/session.ts';
 import { file } from '../assets/media.ts';
 import { body, digest, name, router, transaction } from '../projects/common.ts';
 import { failed, reserve, type Enqueue, type Ticket } from './jobs.ts';
-import { addRun, binding, draftSchema, initial, isUnfinishedImport, mediaUrl, reference, samples, save, scriptOptions, session, sessions, source, validDraft } from './store.ts';
+import { type Draft, addRun, binding, draftSchema, initial, isUnfinishedImport, mediaUrl, reference, samples, save, scriptOptions, session, sessions, source, validDraft } from './store.ts';
 import { startQueue } from './worker.ts';
 import type { production } from './production.ts';
 import { build } from './workflow.ts';
@@ -37,6 +38,22 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
   directorAvailable = false, platformImport = false) {
   const app = router();
   const studio = router();
+  const prefix = (c: Context<CloudEnv>) => c.get('publicPagePrefix') ?? '';
+  function mapDraft(c: Context<CloudEnv>, draft: Draft, inbound = false) {
+    if (!prefix(c) || !draft.characters) return draft;
+    return { ...draft, characters: draft.characters.map(member => member.photoUrl
+      ? { ...member, photoUrl: projectMediaUrl(member.photoUrl, prefix(c), inbound) }
+      : member) };
+  }
+  function publicDetail(c: Context<CloudEnv>, detail: NonNullable<Awaited<ReturnType<typeof session>>>['detail']) {
+    const { analysis, draft } = detail;
+    return {
+      ...detail, draft: draft && mapDraft(c, draft),
+      analysis: { ...analysis, directorAvailable, ...(typeof analysis.contactSheetUrl === 'string' && {
+        contactSheetUrl: projectMediaUrl(analysis.contactSheetUrl, prefix(c)),
+      }) },
+    };
+  }
   const ws = (c: Context<CloudEnv>) => c.get('actor').workspaceId;
   const authorization = (c: Context<CloudEnv>) => c.get('adaptPilot') ?? resolveSessionSecret(c)!;
   // Do not share a pending import or its cached result across workspace members.
@@ -66,7 +83,7 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
 
   function accepted(c: Context<CloudEnv>, ticket: Pick<Ticket, 'jobId' | 'analysisId' | 'runId' | 'kind'> & { input?: Ticket['input'] }) {
     const { jobId, analysisId, runId, kind } = ticket;
-    const statusUrl = cloudPrefix + '/generation/jobs/' + jobId;
+    const statusUrl = prefix(c) + cloudPrefix + '/generation/jobs/' + jobId;
     c.header('Location', statusUrl);
     return c.json({ jobId, dagRunId: jobId, statusUrl, status: 'queued', kind, analysisId, runId,
       targetDurationSec: ticket.input?.targetDurationSec,
@@ -92,7 +109,7 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
         AND ($3::text IS NULL OR material_id=$3) ORDER BY name,material_id`,
       [ws(c), c.req.query('q') ?? '', c.req.query('itemId') ?? null]);
     const items = rows.map(item => ({ ...item, kind: 'character', source: 'user', prompt: '', materialId: item.id,
-      imageUrl: cloudPrefix + '/remake/library/' + encodeURIComponent(item.id) + '/image' }));
+      imageUrl: prefix(c) + cloudPrefix + '/remake/library/' + encodeURIComponent(item.id) + '/image' }));
     return c.json({ items, total: items.length });
   });
   app.get('/library/:itemId/image', async c => {
@@ -161,7 +178,9 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
       await tx.query(`INSERT INTO tv_adapt_sources(workspace_id,source_id,blob_sha256,source_kind,source_key,source_text)
         VALUES ($1,$2,$3,$4,$5,$6)`, [workspace, analysisId, ref.sha, ref.kind, ref.key, JSON.stringify(doc)]);
       const ticket = await reserve(tx, actor, authorization(c), { kind: 'adapt_analyze', analysisId,
-        input: { locale: input.locale, startSec: input.startSec, endSec: input.endSec, targetDurationSec: input.targetDurationSec }, ref: { sha: ref.sha, videoUrl: ref.videoUrl } });
+        input: { locale: input.locale, startSec: input.startSec, endSec: input.endSec,
+          targetDurationSec: input.targetDurationSec, aspectRatio: input.aspectRatio },
+        ref: { sha: ref.sha, videoUrl: ref.videoUrl } });
       doc.analysisJobId = ticket.jobId;
       ticket.runId = await addRun(tx, workspace, doc, undefined, input.targetDurationSec);
       return { ticket };
@@ -170,7 +189,7 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
     if (result === 'forbidden') return c.json({ error: 'forbidden' }, 403);
     if (result === 'pending_target') return c.json({ error: 'analysis_in_progress' }, 409);
     if (result.pending) return accepted(c, result.pending);
-    if (result.cached) return c.json({ ...result.cached, analysis: { ...result.cached.analysis, directorAvailable }, reused: true });
+    if (result.cached) return c.json({ ...publicDetail(c, result.cached), reused: true });
     return submit(c, result.ticket);
   });
 
@@ -179,7 +198,7 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
     if (state && isUnfinishedImport(state.row.status)) {
       return c.json({ code: 'ADAPT_ANALYSIS_FAILED' }, 409);
     }
-    return state ? c.json({ ...state.detail, analysis: { ...state.detail.analysis, directorAvailable } }) : c.notFound();
+    return state ? c.json(publicDetail(c, state.detail)) : c.notFound();
   });
   studio.get('/:analysisId/runs/:runId/proposals/:jobId', async c => {
     const { analysisId, runId, jobId } = c.req.param();
@@ -195,11 +214,11 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
     if (state.access !== 'writable') return c.json({ error: 'forbidden' }, 403);
     if (!state.detail.draft) return c.json({ error: 'draft_required' }, 409);
     const id = await addRun(tx, ws(c), state.doc, state.detail.draft);
-    return c.json({ runId: id, draft: state.doc.runs[id].draft }, 201);
+    return c.json({ runId: id, draft: mapDraft(c, state.doc.runs[id].draft!) }, 201);
   }));
   studio.patch('/:analysisId/draft', async c => {
     const analysisId = c.req.param('analysisId');
-    const input = await body(c, draftSchema);
+    const input = mapDraft(c, await body(c, draftSchema), true);
     return transaction(db, async tx => {
       const state = await session(tx, ws(c), analysisId, input.runId, true, c.get('actor'));
       if (!state) return c.notFound();
@@ -226,7 +245,7 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
       doc.runs[runId] = { draft };
       await save(tx, ws(c), doc);
       await tx.query("UPDATE tv_adapt_runs SET status='drafted' WHERE workspace_id=$1 AND run_id=$2", [ws(c), runId]);
-      return c.json({ draft });
+      return c.json({ draft: mapDraft(c, draft) });
     });
   });
   studio.get('/:analysisId/media/:filename', async c => {
@@ -249,7 +268,7 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
       if (!bound.rowCount) return c.notFound();
       state.doc.media[itemId] = blobSha256;
       await save(tx, ws(c), state.doc);
-      return c.json({ photoUrl: mediaUrl(id, itemId), libraryItemId: itemId }, 201);
+      return c.json({ photoUrl: prefix(c) + mediaUrl(id, itemId), libraryItemId: itemId }, 201);
     });
   });
 
@@ -308,6 +327,7 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
         const retryFailedRun = pending && writing && ['failed','cancelled'].includes(state.row.status);
         if (!retryFailedRun && isUnfinishedImport(state.row.status)) return 'conflict' as const;
         if ('draft' in input && input.draft) {
+          input.draft = mapDraft(c, input.draft, true);
           if (!await validDraft(tx, ws(c), doc, runId, input.draft)) return;
           if (input.draft.revision !== undefined && input.draft.revision !== detail.draft?.revision) return 'conflict';
         }
@@ -351,7 +371,7 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
         return c.json({ error: 'stale_draft', code: 'stale_draft' }, 409);
       }
       if (c.get('adaptPilot') && input.draft !== undefined) return c.json({ error: 'saved_draft_required' }, 400);
-      const saved = input.draft ?? detail.draft;
+      const saved = input.draft ? mapDraft(c, input.draft, true) : detail.draft;
       if (!saved?.shots?.length) return c.json({ error: 'draft_required' }, 409);
       const target = detail.targetDurationSec ?? saved.targetDurationSec ?? input.targetDurationSec;
       const allowed = detail.draft?.allowedTakeSeconds;

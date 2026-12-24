@@ -1,3 +1,4 @@
+import { toPublic } from '../../../../../shared/public-base.ts';
 import { useSyncExternalStore } from 'react';
 import { cloudScope, subscribeWorkspace, isCloud } from '../api/cloud';
 import { CloudGate } from './CloudGate';
@@ -65,7 +66,7 @@ export function RootLayout() {
   // The host reopens this route inside its frame and supplies its active workspace.
   const openHost = !!scope && window.self === window.top && pathToHomeTab(pathname) === 'remake';
   useEffect(() => {
-    if (openHost) window.location.replace('/studios/tv' + studioRoutePath(pathname, search));
+    if (openHost) window.location.replace(toPublic('/studios/tv' + studioRoutePath(pathname, search)));
   }, [openHost, pathname, search]);
   if (openHost) return null;
   return scope ? <CloudGate key={scope.generation}><StudioLayout /></CloudGate> : <StudioLayout />;

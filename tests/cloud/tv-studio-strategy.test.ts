@@ -316,6 +316,28 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.match(castingMd, /`ref_image`/);
     assert.match(shortComicMd, /`ref_image`/);
 
+    // Cross-studio interactive branching drama boundary (TV video interactive drama vs Game H5 visual novel)
+    const [gameMd, interactiveMd] = await Promise.all([
+      readFile(path.join(REPO_ROOT, 'skills-v2/game/SKILL.md'), 'utf8'),
+      readFile(path.join(refsDir, 'interactive-drama.md'), 'utf8'),
+    ]);
+    const gameDesc = frontMatterValue(gameMd, 'description');
+    const tvDesc = frontMatterValue(entry, 'description');
+    assert.ok(gameDesc.length <= 450, `game description ${gameDesc.length} chars > 450`);
+    assert.ok(tvDesc.length <= 450, `tv description ${tvDesc.length} chars > 450`);
+    assert.match(gameDesc, /video-driven interactive branching dramas, use tv/i);
+    assert.match(tvDesc, /route H5 visual novels to game/i);
+    assert.match(interactiveMd, /0-to-1 creative blueprint/i);
+    assert.match(interactiveMd, /right-pane/i);
+    assert.match(interactiveMd, /missing_start_scene/);
+    assert.match(interactiveMd, /timing_out_of_bounds/);
+    assert.match(interactiveMd, /invalid_interaction/);
+
+    // L2 cloud instructions guide interactive_story authoring + storyId presentation within byte cap
+    const instructions = buildPilotInstructions();
+    assert.match(instructions, /action="interactive_story"/);
+    assert.match(instructions, /opendesign_present\(target="artifact", studio="tv", projectId, storyId\)/);
+
     // Full skills-v2 validator passes end-to-end
     await checkSkillsV2({ quiet: true });
   });
@@ -344,6 +366,17 @@ describe('TV adaptation routing', () => {
       }
     }
     assert.equal(adaptationTurnGuidance('motion', [source], source), undefined);
+  });
+
+  it('recovers the direction order after both Pilot and the gateway truncate a long analysis', () => {
+    const previous = analysis('s9,s7,s1');
+    const event = previous.toolEvent!;
+    const prefix = 'Warning: truncated output (original token count: 5280)\nTotal output lines: 1\n\n';
+    event.outputPreview = prefix + event.outputPreview;
+    const turn = user('第二个');
+    assert.match(adaptationTurnGuidance('tv', [previous, turn], turn)!, /"suggestionId":"s7"/);
+    event.outputPreview = 'not a tool envelope\n' + event.outputPreview;
+    assert.equal(adaptationTurnGuidance('tv', [previous, turn], turn), undefined);
   });
 
   it('anchors a typed choice to the card despite a clipped result and a conflicting assistant reply', () => {

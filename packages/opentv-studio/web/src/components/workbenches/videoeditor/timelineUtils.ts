@@ -1,4 +1,5 @@
 import { buildAssetUrl, isExternalAssetUrl, localAssetLocation, timelineThumbnailUrl } from '../../../../../../../packages/opentv-shared/asset-urls.ts';
+import { extractNodeSubtitleCues } from '../../../utils/editorSubtitles.ts';
 import type {
   AspectRatio,
   AssetRef,
@@ -26,8 +27,11 @@ export function resolveMediaTrack(
 ): EditorTrackKind {
   if (asset.kind !== 'audio') return 'video';
   if (target === 'audio-vo') return target;
-  if (hint === 'audio-sfx' || asset.role === 'sfx') return 'audio-sfx';
-  if (target === 'audio-bgm' || hint === 'audio-bgm' || asset.role === 'bgm') return 'audio-bgm';
+  const normalizedRole = typeof asset.role === 'string' ? asset.role.trim().toLowerCase() : '';
+  if (hint === 'audio-sfx' || normalizedRole === 'sfx') return 'audio-sfx';
+  if (target === 'audio-bgm' || hint === 'audio-bgm' || normalizedRole === 'bgm' || normalizedRole === 'music') {
+    return 'audio-bgm';
+  }
   return 'audio-vo';
 }
 
@@ -97,21 +101,39 @@ export function sortNodesLeftToRight(nodes: CanvasNode[]): CanvasNode[] {
   });
 }
 
-function resolveAudioTrackKind(
-  node: CanvasNode,
-  asset?: AssetRef,
+const MUSIC_MODEL_RE = /(?:^|[-_/:])(?:music|suno|udio)(?:[-_/.]|$)/i;
+const SFX_MODEL_RE = /sfx|sound[-_]?effect/i;
+
+export function resolveAudioTrackKind(
+  node: Pick<CanvasNode, 'data'>,
+  asset?: Pick<AssetRef, 'role'>,
 ): Exclude<EditorTrackKind, 'video'> {
+  const data = (node.data ?? {}) as Record<string, unknown>;
+  const trackKind = typeof data.audioTrackKind === 'string' ? data.audioTrackKind.trim().toLowerCase() : '';
+  const nodeRole = typeof data.role === 'string' ? data.role.trim().toLowerCase() : '';
+  const assetRole = typeof asset?.role === 'string' ? asset.role.trim().toLowerCase() : '';
+  const mode = typeof data.mode === 'string' ? data.mode.trim().toLowerCase() : '';
+  const model = typeof data.model === 'string' ? data.model.trim() : '';
+
   if (
-    node.data.audioTrackKind === 'bgm' ||
-    asset?.role === 'bgm' ||
-    node.data.mode === 'text-to-music'
+    trackKind === 'bgm' ||
+    trackKind === 'music' ||
+    nodeRole === 'bgm' ||
+    nodeRole === 'music' ||
+    assetRole === 'bgm' ||
+    assetRole === 'music' ||
+    mode === 'text-to-music' ||
+    (model && MUSIC_MODEL_RE.test(model))
   ) {
     return 'audio-bgm';
   }
   if (
-    node.data.audioTrackKind === 'sfx' ||
-    asset?.role === 'sfx' ||
-    node.data.mode === 'text-to-sfx'
+    trackKind === 'sfx' ||
+    nodeRole === 'sfx' ||
+    assetRole === 'sfx' ||
+    mode === 'text-to-sfx' ||
+    mode === 'sfx' ||
+    (model && SFX_MODEL_RE.test(model))
   ) {
     return 'audio-sfx';
   }
@@ -135,8 +157,53 @@ function getNodeAudioAssets(node: CanvasNode): AssetRef[] {
   return (node.data.outputAssets ?? []).filter((a) => a.kind === 'audio');
 }
 
+/**
+ * Finds a static image keyframe/poster associated with a video node (either attached in
+ * `inputAssets` or produced by a directly connected upstream `image`/`stage3d` node) so the
+ * video editor media bin and preview monitor avoid black boxes while `<video>` metadata loads
+ * (OPEND-8704).
+ */
+export function findUpstreamPosterAsset(
+  canvas: Pick<CanvasDocument, 'nodes' | 'edges'> | null | undefined,
+  nodeId: string | undefined,
+): AssetRef | undefined {
+  if (!canvas?.nodes?.length || !nodeId) return undefined;
+  const node = canvas.nodes.find((n) => n.id === nodeId);
+  if (!node) return undefined;
+  const directInputImage = (node.data.inputAssets ?? []).find(
+    (a) => a.kind === 'image' && Boolean(a.relativePath || a.url),
+  );
+  if (directInputImage) return directInputImage;
+
+  const edges = canvas.edges ?? [];
+  const nodeById = new Map(canvas.nodes.map((n) => [n.id, n]));
+  for (const edge of edges) {
+    if (edge.target !== nodeId) continue;
+    const src = nodeById.get(edge.source);
+    if (!src || (src.type !== 'image' && src.type !== 'stage3d')) continue;
+    const img = (src.data.outputAssets ?? []).find(
+      (a) => a.kind === 'image' && Boolean(a.relativePath || a.url),
+    );
+    if (img) return img;
+  }
+  return undefined;
+}
+
+const BGM_LABEL_RE = /(?:^|[\s·_-])(?:bgm|background\s*music)(?:$|[\s·_-])|配乐|背景音乐/i;
+
+function readVoDialogueText(node: Pick<CanvasNode, 'data'>): string {
+  const data = (node.data ?? {}) as Record<string, unknown>;
+  for (const candidate of [data.dialogueText, data.text, data.prompt]) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+  return '';
+}
+
 export function importSubtitlesFromCanvas(
-  canvas?: Pick<CanvasDocument, 'nodes'> | null,
+  canvas?: Pick<CanvasDocument, 'nodes' | 'edges'> | null,
+  existingClips?: readonly EditorTimelineClip[],
 ): EditorSubtitleItem[] {
   if (!canvas?.nodes?.length) return [];
   const scriptNodes = sortNodesLeftToRight(
@@ -163,7 +230,107 @@ export function importSubtitlesFromCanvas(
       cursor = roundSec(cursor + dur);
     }
   }
+  if (subtitles.length > 0) return subtitles;
+
+  // Fallback (OPEND-8699): derive timed subtitles from voiceover audio nodes (aligned to
+  // existing A1 voiceover clip timing when available, or sequential audio durations).
+  const voNodes = sortNodesLeftToRight(
+    canvas.nodes.filter((n) => n.type === 'audio' && resolveAudioTrackKind(n) === 'audio-vo'),
+  );
+  if (voNodes.length === 0) return [];
+  const voClipByNodeId = new Map<string, EditorTimelineClip>();
+  for (const clip of existingClips ?? []) {
+    if (clip.track === 'audio-vo' && clip.sourceNodeId && !voClipByNodeId.has(clip.sourceNodeId)) {
+      voClipByNodeId.set(clip.sourceNodeId, clip);
+    }
+  }
+
+  let voCursor = 0;
+  for (const node of voNodes) {
+    const dialogue = readVoDialogueText(node);
+    const matchedClip = voClipByNodeId.get(node.id);
+    const assetDur = getNodeAudioAssets(node)[0]?.durationSec;
+    const dur = Math.max(
+      0.5,
+      matchedClip?.durationSec
+        ?? (assetDur && assetDur > 0 ? assetDur : undefined)
+        ?? (node.data.durationSec && node.data.durationSec > 0 ? node.data.durationSec : DEFAULT_AUDIO_DURATION_SEC),
+    );
+    const startSec = matchedClip ? matchedClip.startSec : voCursor;
+    if (dialogue.length > 0) {
+      subtitles.push({
+        id: `sub-vo-${node.id}`,
+        startSec: roundSec(startSec),
+        endSec: roundSec(startSec + Math.max(0.5, dur - 0.1)),
+        text: dialogue,
+      });
+    }
+    voCursor = roundSec(startSec + dur);
+  }
   return subtitles;
+}
+
+/**
+ * Reconciles legacy persisted `editorTimeline` payloads when reopening older projects:
+ * - OPEND-8708: moves misclassified BGM clips from `audio-vo` (A1) onto `audio-bgm` (A2) starting
+ *   at 0s so background music plays concurrently instead of extending total timeline duration.
+ * - OPEND-8699: hydrates empty `subtitles` from `editorNode.data` or upstream canvas script/VO nodes.
+ */
+export function reconcileSavedEditorTimeline(
+  saved: EditorTimelineState,
+  editorNode?: Pick<CanvasNode, 'id' | 'data'> | null,
+  canvas?: Pick<CanvasDocument, 'nodes' | 'edges'> | null,
+): EditorTimelineState {
+  const nodeById = new Map((canvas?.nodes ?? []).map((n) => [n.id, n]));
+  const hasExplicitBgmTrack = saved.clips.some((c) => c.track === 'audio-bgm');
+
+  let bgmCursor = 0;
+  let clipsChanged = false;
+  const reconciledClips = saved.clips.map((clip) => {
+    if (clip.track !== 'audio-vo' || clip.kind !== 'audio') return clip;
+    const sourceNode = clip.sourceNodeId ? nodeById.get(clip.sourceNodeId) : undefined;
+    const shouldBeBgm = sourceNode
+      ? resolveAudioTrackKind(sourceNode) === 'audio-bgm'
+      : !hasExplicitBgmTrack && BGM_LABEL_RE.test(clip.label ?? '');
+    if (!shouldBeBgm) return clip;
+    clipsChanged = true;
+    const startSec = roundSec(bgmCursor);
+    bgmCursor = roundSec(bgmCursor + clip.durationSec);
+    return {
+      ...clip,
+      track: 'audio-bgm' as const,
+      startSec,
+      volume: clip.volume === 1 ? 0.25 : clip.volume,
+    };
+  });
+
+  let subtitles = saved.subtitles ?? [];
+  let subtitlesChanged = false;
+  if (subtitles.length === 0) {
+    const fromNode = extractNodeSubtitleCues(editorNode?.data);
+    const hydrated = fromNode.length > 0 ? fromNode : importSubtitlesFromCanvas(canvas, reconciledClips);
+    if (hydrated.length > 0) {
+      subtitles = hydrated;
+      subtitlesChanged = true;
+    }
+  }
+
+  if (!clipsChanged && !subtitlesChanged) return saved;
+  return {
+    ...saved,
+    clips: reconciledClips,
+    subtitles,
+    ...(subtitlesChanged ? { burnSubtitles: true } : {}),
+  };
+}
+
+export function countReconciledEditorSubtitles(
+  editorNode?: Pick<CanvasNode, 'id' | 'data'> | null,
+  canvas?: Pick<CanvasDocument, 'nodes' | 'edges'> | null,
+): number {
+  const direct = extractNodeSubtitleCues(editorNode?.data);
+  if (direct.length > 0) return direct.length;
+  return importSubtitlesFromCanvas(canvas, editorNode?.data.editorTimeline?.clips).length;
 }
 
 // A probe can finish after preview metadata or a manual edit. Only resize an
@@ -368,7 +535,8 @@ export function buildInitialTimelineFromCanvas(
     }
   }
 
-  const subtitles = importSubtitlesFromCanvas(canvas);
+  const nodeSubtitles = extractNodeSubtitleCues(editorNode?.data);
+  const subtitles = nodeSubtitles.length > 0 ? nodeSubtitles : importSubtitlesFromCanvas(canvas, clips);
   const lastRendered = editorNode?.data.outputAssets?.find((a) => a.kind === 'video');
 
   return {

@@ -4,7 +4,7 @@ import dns from 'node:dns/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { it } from 'node:test';
 import type { Pool } from 'pg';
-import { INTERNAL_SERVICE_TOKEN_HEADER } from '../../../../../../packages/opentv-contracts/index.ts';
+import { INTERNAL_SERVICE_TOKEN_HEADER, type TvCanvasGraphDocument } from '../../../../../../packages/opentv-contracts/index.ts';
 import type { Storage } from '../../storage/index.ts';
 import { internalSuperAgentRoutes } from '../internal.ts';
 import { MAX_INTERNAL_ASSET_INGEST_BYTES } from '../projects/bind-asset.ts';
@@ -23,12 +23,16 @@ function setup(platform = false) {
   const actor = { workspaceId: 'ws', workspaceType: 'team' as const, memberId: 'alice',
     appUserId: 'app-alice', role: 'member', writable: true };
   const tickets: Ticket[] = [];
+  const graphs: TvCanvasGraphDocument[] = [];
   const blobs = new Set<string>();
   const grants = new Map<string, string[]>();
   const jobs = new Map<string, { status: string; node_id: string; member: string; error_code?: string; error_message?: string }>();
   const sources = new Map<string, { source_id: string; source_text: string; run_id: string; status: string }>();
   const query = async (sql: string, args: string[] = []) => {
     const [, id] = args;
+    if (sql.includes('INSERT INTO tv_canvases(workspace_id,project_id,canvas_id,graph)')) {
+      graphs.push(args[3] as unknown as TvCanvasGraphDocument);
+    }
     if (sql.includes('INSERT INTO tv_projects(') && sql.includes('RETURNING')) {
       return { rows: [{ id }] };
     }
@@ -86,7 +90,7 @@ function setup(platform = false) {
     authorize: async () => actor, generate: async () => result,
     media: async () => assert.fail('unexpected download'), cast: async () => assert.fail('unexpected cast generation'),
   });
-  return { db, post, ingest, actor, tickets, jobs, grants, blobs, complete };
+  return { db, post, ingest, actor, tickets, jobs, grants, blobs, complete, graphs };
 }
 
 it('requires the internal token, verified turn and exact live workspace actor before any job or upload', async () => {
@@ -198,6 +202,50 @@ it('registers only verified video bytes without a project, then accepts only a r
   assert.deepEqual(await uploaded.json(), { blobSha256 });
   assert.equal((await post('analyze', { blobSha256 })).status, 202);
   assert.equal(tickets[0].ref?.sha, blobSha256);
+});
+
+it('isolates output ratios for the same clip and carries each choice through the draft and canvas', async () => {
+  const { db, actor, ingest, post, tickets, complete, graphs } = setup();
+  const clip = await (await ingest('0000ftypisom')).json();
+  const originals = [];
+  for (const aspectRatio of ['16:9', '1:1', '9:16', undefined]) {
+    const input = { ...clip, aspectRatio };
+    const response = await post('analyze', input);
+    assert.equal(response.status, 202, 'a different output ratio must not resume a previous cut');
+    const job = await response.json();
+    assert.equal((await (await post('analyze', input)).json()).jobId, job.jobId);
+    const expected = aspectRatio ?? '9:16';
+    await execute(db, tickets.at(-1)!, {
+      authorize: async () => actor,
+      media: async () => ({ source: { blobSha256: clip.blobSha256, contentType: 'video/mp4',
+        sizeBytes: 12, width: 540, height: 960, duration: 5 } }),
+      generate: async (_ticket, _actor, data) => {
+        assert.equal((data as { analysis: { aspectRatio: string } }).analysis.aspectRatio, expected);
+        return { suggestions: [], beats: [{ startSec: 0, endSec: 5 }], aspectRatio: '1:1' };
+      },
+      cast: async () => assert.fail('unexpected cast generation'),
+    });
+    const analyzed = await (await post('status', job)).json();
+    assert.equal(analyzed.analysis.aspectRatio, expected);
+    assert.equal(analyzed.analysis.evidence.sourceAspectRatio, '9:16');
+    const ids = { analysisId: job.analysisId, runId: job.runId };
+    await post('draft_script', ids);
+    await complete(tickets.at(-1)!, { shots: [{ index: 1, durationSec: 5, motionPrompt: 'Turn the key.' }] });
+    const { draft } = await (await post('get', ids)).json();
+    assert.equal(draft.aspectRatio, expected);
+    const built = await (await post('build_workflow', { ...ids, expectedDraftRevision: draft.revision })).json();
+    assert.equal(built.workflow.aspectRatio, expected);
+    assert.equal(graphs.at(-1)?.aspectRatio, expected);
+    assert.equal(graphs.at(-1)?.nodes[0].data.aspectRatio, expected);
+    originals.push({ input, expected, ids });
+  }
+  for (const { input, expected, ids } of originals) {
+    const reused = await (await post('analyze', input)).json();
+    assert.equal(reused.analysisId, ids.analysisId);
+    assert.equal(reused.draft.aspectRatio, expected);
+  }
+  assert.equal(tickets.length, 8);
+  assert.equal(graphs.length, 4);
 });
 
 it('rechecks revoked write access before sending a queued clip for media processing', async () => {
@@ -371,6 +419,43 @@ it('rejects invalid edited timing and edited model durations before saving a tar
     }
   }
   assert.equal((await (await post('get', bound)).json()).draft.revision, 1);
+});
+
+it('checks the reviewed Pilot duration and resolves prefixed cast media before building from a merged-site browser', async () => {
+  const { actor, db, post, tickets, complete } = setup();
+  const { analysisId, runId } = await (await post('analyze', { storyText: 'A visitor' })).json();
+  const bound = { analysisId, runId };
+  await complete(tickets[0], { suggestions: [] });
+  await post('draft_script', { ...bound, targetDurationSec: 30 });
+  await complete(tickets[1], scriptResult(15, 15));
+
+  const browser = router();
+  browser.use('*', async (c, next) => {
+    c.set('actor', actor);
+    c.set('sessionSecret', 'browser-test');
+    c.set('publicPagePrefix', '/studio');
+    await next();
+  });
+  browser.route('/', adapt(db, async () => assert.fail('unexpected job')));
+  const canonical = '/api/opentv/remake/library/cast-actor/image';
+  const build = (revision: number, photoUrl: string, shots = scriptResult(15, 15).shots) =>
+    browser.request('/adapt/build-workflow', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...bound, expectedDraftRevision: revision,
+        draft: { ...bound, revision, characters: [{ libraryItemId: 'cast-actor', photoUrl }], shots } }),
+    });
+  const prefixed = '/studio' + canonical;
+  assert.equal((await build(2, prefixed)).status, 409);
+  assert.equal((await build(1, prefixed, scriptResult(10, 10).shots)).status, 409);
+  assert.equal((await build(1, '/elsewhere' + canonical)).status, 404);
+  const response = await build(1, prefixed);
+  assert.equal(response.status, 201);
+  const { workflow } = await response.json();
+  assert.equal(workflow.targetDurationSec, 30);
+  assert.equal(workflow.videoModel, 'fixed-model');
+  assert.equal(workflow.characters[0].photoUrl, canonical);
+  assert.equal((await (await post('get', bound)).json()).draft.characters[0].photoUrl, canonical);
+  assert.equal((await (await browser.request('/adapt/' + analysisId)).json()).draft.characters[0].photoUrl, prefixed);
 });
 
 it('isolates replacement directions, new versions and late results even for the same runtime', async () => {

@@ -161,6 +161,7 @@ async function complete(tx: PoolClient, ticket: Ticket, result: Record<string, u
     if (detail.workflow) throw new Error('Workflow already built');
     checkScriptRequest(doc, ticket);
     const draft = draftSchema.parse({ ...result, analysisId, runId,
+      aspectRatio: ticket.input.aspectRatio ?? doc.analysis.aspectRatio,
       targetDurationSec: ticket.input.targetDurationSec, revision: (revision ?? 0) + 1 });
     if (!fitsDuration(draft.shots, draft.targetDurationSec, draft.allowedTakeSeconds)) throw new Error(durationMismatch);
     if (!draft.shots?.length || !await validDraft(tx, ws, doc, runId, draft)) throw new Error('Invalid generated draft');
@@ -221,7 +222,7 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
         const current = await session(tx, ws, analysisId!, runId, true);
         if (!current) throw new Error('Missing source');
         Object.assign(current.doc.media, await attachMedia(tx, ticket, outputs));
-        if (clock?.aspectRatio) {
+        if (clock?.aspectRatio && !ticket.input.aspectRatio) {
           current.doc.analysis.aspectRatio = clock.aspectRatio;
           state!.doc.analysis.aspectRatio = clock.aspectRatio;
         }
@@ -246,7 +247,7 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
       const audioSent = video && hasAudio;
       result.durationSec = durationSec;
       result.evidence = {
-        version: 2, sourceDurationSec, ranges: [{ startSec, endSec }],
+        version: 2, sourceDurationSec, sourceAspectRatio: clock.aspectRatio, ranges: [{ startSec, endSec }],
         coverageMode: result.coverageMode, videoReader: video ? result.modelUsed : undefined,
         audioSent, audioFallback: audioSent ? undefined : hasAudio ? result.audioFallback ?? 'unavailable' : 'no-track',
         reviewCount: 0, captionCount: 0, frameCount: video ? 0 : clock.frameTimes?.length ?? 0,

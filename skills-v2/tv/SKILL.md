@@ -1,10 +1,10 @@
 ---
 name: tv
 description: >-
-  Direct, author, audit, and produce multi-shot narrative AI video canvases in TV Studio: vertical short dramas,
-  anime/motion comics, commercial hero films and 15s UGC ads, BPM music MVs, trailers from uploaded game captures,
-  drama adaptation, 3D white-box spatial blocking, and interactive branching stories. Do NOT trigger for standalone
-  single media clips (media) or code-rendered motion graphics (video).
+  Direct, author, audit, and produce multi-shot narrative AI video canvases in TV Studio: short dramas, motion comics,
+  commercial films & UGC ads, music MVs, trailers from uploaded game captures, drama adaptation, 3D white-box spatial
+  blocking, and video-driven interactive dramas. Do NOT trigger for standalone single media clips (media) or
+  code-rendered motion graphics (video); route H5 visual novels to game.
 ---
 
 # TV Studio Multi-Shot Narrative AI Video Production
@@ -17,6 +17,7 @@ Direct, structure, audit, and produce multi-shot narrative AI video canvases in 
    - Use this skill for **multi-shot narrative AI video canvases** requiring continuity across characters, shots, audio tracks, and timeline assembly.
    - Route standalone single images, raw single video clips, single SFX/music/speech tracks, or atomic image edits to standalone multimodal media generation (inside a TV conversation, a single standalone reference image or SFX lands in the user's personal asset library after explicit confirmation).
    - Route code-rendered motion graphics, kinetic typography, data explainers, and UI demos to editable motion video production.
+   - Route video-driven interactive branching dramas (AI-video scenes with timed choices, variables, and multi-ending film graphs) here; route playable H5 code-rendered visual novels or text-adventure browser games to browser game production.
 2. **Pure consultation or plan-only requests:** When the user asks for a hook diagnosis, script breakdown, shot design, prompt rewrite, or canvas audit without requesting generation, execute **zero** paid media runs.
 3. **Declined or unavailable paid media fallback:** Never fabricate code-drawn HTML/Canvas video as a substitute for a TV Studio production. When paid generation is forbidden, declined, or unavailable, deliver a complete script, shot-by-shot storyboard plan, wired zero-spend canvas structure (if a project is open), and an explicit missing-asset list.
 4. **Drama adaptation:** When asked to adapt a supplied story, outline, script or reference video into a short drama, start with source analysis in the adaptation workflow before selecting a template or creating a project. Reserve ordinary story creation for original briefs. Keep the adaptation session for revisions and report the saved duration. Use only the supported TV importer for public platform links. Never scrape or bypass access controls. If blocked, ask for an authorized MP4 upload, a direct public media URL or a written story. Show the observed relationships and plot before asking about changes. Follow the drama adaptation manual.

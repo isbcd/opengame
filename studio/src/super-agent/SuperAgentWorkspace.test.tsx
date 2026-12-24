@@ -1247,7 +1247,7 @@ it('keeps background task status in one slot and shows a dot only for an unread 
     const row = pinnedRow();
     const status = row.lastElementChild!;
     expect(status.matches('.om-sa-chat-status[data-state="running"]')).toBe(true);
-    expect(status.querySelector('[data-remix-icon="loader-4-line"]')).toBeTruthy();
+    expect(status.querySelector('[data-odui-icon="loader-4-line"]')).toBeTruthy();
     expect(row.querySelector('.om-sa-chat-dot')).toBeNull();
     expect(row.querySelector('.om-sa-chat-count')).toBeNull();
 
@@ -1753,7 +1753,7 @@ it('displays active conversation, tool steps, approvals, and multi-tab Artifact 
   expect(viewer.querySelector('.om-sa-image-checkerboard img')?.getAttribute('src')).toContain('/motion-api/assets/asset-img-1');
   expect(workspace.getAttribute('data-stage-viewer')).toBe('true');
 
-  // Reopening on the image starts a balanced split, even with a design tab available.
+  // Reopening on the image uses the standard chat minimum, even with a design tab available.
   await act(async () => viewerToggle.click());
   expect(container.querySelector('.om-sa-viewer')).toBeNull();
   await act(async () => viewerToggle.click());
@@ -2025,7 +2025,11 @@ it('clamps Artifact Viewer width against docked sidebar and center stream across
   expect(clampSuperAgentViewerWidth(560, 1280, 240)).toBe(560);
   expect(clampSuperAgentViewerWidth(200, 1280, 240)).toBe(320);
 
-  // 1000px mid-width screen with drawer sidebar (0 docked width): 72% cap = min(719, 699) = 699
+  // Wide screens still leave only the minimum chat width until the user drags.
+  expect(clampSuperAgentViewerWidth(Infinity, 1600, 0)).toBe(1299);
+  expect(clampSuperAgentViewerWidth(Infinity, 1600, 0, 320)).toBe(1279);
+  expect(clampSuperAgentViewerWidth(950, 1600, 0, 320)).toBe(950);
+
   expect(clampSuperAgentViewerWidth(900, 1000, 0)).toBe(699);
 
   // Tight split (< 620 available) falls back to 55% proportional split without overflowing
@@ -2691,7 +2695,7 @@ it('enters the requested Coding mode and renders sidebar/header intent icons', a
 
   const iconForTask = (title: string) => [...container.querySelectorAll('.om-sa-chat-row-btn')]
     .find(row => row.querySelector('.om-sa-chat-title')?.textContent === title)
-    ?.querySelector('.om-sa-chat-icon svg')?.getAttribute('data-remix-icon');
+    ?.querySelector('.om-sa-chat-icon svg')?.getAttribute('data-odui-icon');
   expect(iconForTask('Landing Prototype')).toBe('layout-line');
   expect(iconForTask('Mobile prototype')).toBe('smartphone-line');
   expect(iconForTask('Editable document')).toBe('file-text-line');
@@ -3536,7 +3540,7 @@ it('auto-sends queued game handoffs from Game Studio, renders gamepad-line icon,
 
   // The sidebar identifies game conversations; the header title is an icon-free rename button.
   const sidebarIconSvg = document.querySelector('.om-sa-chat-icon[data-intent="game"] svg');
-  expect(sidebarIconSvg?.getAttribute('data-remix-icon')).toBe('gamepad-line');
+  expect(sidebarIconSvg?.getAttribute('data-odui-icon')).toBe('gamepad-line');
   const headerTitle = container.querySelector<HTMLButtonElement>('.om-sa-stream-title')!;
   expect(headerTitle.querySelector('svg')).toBeNull();
   expect(headerTitle.title).toBe('Rename conversation');
@@ -3576,7 +3580,7 @@ it('auto-sends queued game handoffs from Game Studio, renders gamepad-line icon,
   expect(menuBtn).toBeTruthy();
   const annotateButton = viewer.querySelector('.om-sa-viewer-toolbar button[aria-label="Annotate"]');
   expect(annotateButton?.textContent).toBe('');
-  expect(annotateButton?.querySelector('svg')?.getAttribute('data-remix-icon')).toBe('pen-nib-line');
+  expect(annotateButton?.querySelector('svg')?.getAttribute('data-odui-icon')).toBe('pen-nib-line');
   expect(viewer.querySelector('.om-sa-viewer-toolbar button[aria-label="Capture screenshot to chat"]')).toBeNull();
   await act(async () => menuBtn.click());
   await flush();
@@ -4869,7 +4873,7 @@ it.each([
 ])('opens an Agent catalog named $title, fills the draft and returns from the acquired $filePath', async ({ title, catalogDimension, suffix, filePath, locale }) => {
   await ensureLocaleLoaded(locale);
   const zh = locale === 'zh-CN';
-  const expandViewer = zh ? '最大化查看器' : 'Expand viewer';
+  const expandViewer = zh ? '全屏' : 'Expand viewer';
   const chatId = 'efefefef-aaaa-bbbb-cccc-222222222222';
   const catalog: SuperAgentArtifact = { id: 'model-catalog', kind: 'model-catalog', title, catalogDimension, catalogQuery: 'fern', presentedAt: 4000, createdAt: 4000, updatedAt: 4000 };
   const sourceItem = { id: 'kenney:nature-kit', title: 'Nature Kit', provider: 'kenney', sourceUrl: 'https://kenney.nl/assets/nature-kit', license: 'CC0', downloadable: Boolean(catalogDimension) };
@@ -4908,6 +4912,9 @@ it.each([
   }
   await act(async () => container.querySelector<HTMLButtonElement>(`button[aria-label="${expandViewer}"]`)!.click());
   expect(container.querySelector('[data-viewer-expanded]')).toBeTruthy();
+  const exitLabel = zh ? '退出全屏' : 'Exit fullscreen';
+  expect(container.querySelector(`button[aria-label="${exitLabel}"]`)).toBeTruthy();
+  expect(container.querySelector('.om-sa-close-viewer')).toBeNull();
   const ask = [...item.querySelectorAll('button')].find(button => button.textContent === (zh ? '带入对话使用' : 'Use in chat'))!;
   actionPosts.length = 0;
   await act(async () => ask.click());
@@ -5719,7 +5726,7 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   await flush();
   const remixChip = container.querySelector('.om-sa-composer-chips .om-sa-game-remix-chip');
   expect(remixChip?.textContent).toContain('The Little Prince: Star Journey');
-  expect(remixChip?.querySelector('.om-sa-chip-main [data-remix-icon="gamepad-line"]')).toBeTruthy();
+  expect(remixChip?.querySelector('.om-sa-chip-main [data-odui-icon="gamepad-line"]')).toBeTruthy();
   expect(remixChip?.querySelector('img')).toBeNull();
   // Single chip relies on its own × remove button without a redundant Clear button
   expect(container.querySelector('.om-sa-composer-chips .om-sa-chip-clear')).toBeNull();

@@ -45,6 +45,7 @@ export async function launchCloudPrompt(options: {
   aspectRatio?: string;
   executionMode?: string;
   permissionMode?: SuperAgentPermissionMode;
+  modelId?: string;
   createProject: (input: {
     name: string;
     aspectRatio?: AspectRatio;
@@ -80,6 +81,7 @@ export async function launchCloudPrompt(options: {
       aspectRatio: options.aspectRatio,
       executionMode: mapExecutionModeForSuperAgent(options.executionMode),
       permissionMode: options.permissionMode,
+      ...(options.modelId ? { modelId: options.modelId } : {}),
     });
     // Adaptations require the host. Never fall back to a blank project or
     // clear another workspace's draft when an upload / ACK races a switch.

@@ -1,8 +1,11 @@
 /** Transport only structured TV selections through the existing per-turn handoff.
  * Cloud Pilot intentionally ignores arbitrary client-authored hidden instructions. */
 type Source = { analysisId?: string; runId?: string; blobSha256?: string; list?: boolean };
+const validRatio = (ratio: unknown): ratio is '9:16' | '16:9' | '1:1' =>
+  ratio === '9:16' || ratio === '16:9' || ratio === '1:1';
+
 type Selection =
-  | { subAction: 'analyze'; blobSha256?: string }
+  | { subAction: 'analyze'; blobSha256?: string; aspectRatio?: '9:16' | '16:9' | '1:1' }
   | { subAction: 'list' }
   | { subAction: 'get'; analysisId: string; runId?: string }
   | { subAction: 'draft_script'; analysisId: string; runId: string; suggestionId: string }
@@ -14,21 +17,23 @@ export function tvAdaptationSelection(selection: Selection): string {
   return PREFIX + JSON.stringify(selection);
 }
 
-export function tvAdaptationHandoff(source?: Source): string {
-  if (source?.blobSha256) return tvAdaptationSelection({ subAction: 'analyze', blobSha256: source.blobSha256 });
+export function tvAdaptationHandoff(source?: Source, aspectRatio?: string): string {
+  const ratio = validRatio(aspectRatio) ? { aspectRatio } : {};
+  if (source?.blobSha256) return tvAdaptationSelection({ subAction: 'analyze', blobSha256: source.blobSha256, ...ratio });
   if (source?.analysisId) return tvAdaptationSelection({ subAction: 'get', analysisId: source.analysisId, runId: source.runId });
-  return tvAdaptationSelection({ subAction: source?.list ? 'list' : 'analyze' });
+  return tvAdaptationSelection(source?.list ? { subAction: 'list' } : { subAction: 'analyze', ...ratio });
 }
 
 export function parseTvAdaptationSelection(value?: string): Selection | undefined {
   if (!value?.startsWith(PREFIX) || value.length > 1024) return;
   const id = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,128}$/.test(v);
   try {
-    const { subAction, analysisId, runId, suggestionId, expectedDraftRevision, blobSha256 } = JSON.parse(value.slice(PREFIX.length));
+    const { subAction, analysisId, runId, suggestionId, expectedDraftRevision, blobSha256, aspectRatio } = JSON.parse(value.slice(PREFIX.length));
     if (subAction === 'list') return { subAction };
     if (subAction === 'analyze') {
-      if (blobSha256 === undefined) return { subAction };
-      if (typeof blobSha256 === 'string' && /^[a-f0-9]{64}$/.test(blobSha256)) return { subAction, blobSha256 };
+      const ratio = validRatio(aspectRatio) ? { aspectRatio } : {};
+      if (blobSha256 === undefined) return { subAction, ...ratio };
+      if (typeof blobSha256 === 'string' && /^[a-f0-9]{64}$/.test(blobSha256)) return { subAction, blobSha256, ...ratio };
       return;
     }
     if (!id(analysisId)) return;
@@ -48,7 +53,7 @@ export function tvAdaptationGuidance(value?: string): string | undefined {
   const params = parseTvAdaptationSelection(value);
   if (!params) return;
   const task = {
-    analyze: 'Use exactly one source. Prefer the supplied blobSha256, otherwise pass the user’s link as videoUrl, attachment as uploadId or story as storyText. If unavailable request a video upload. Pass an explicit episode length as targetDurationSec. The card already shows the saved directions. Briefly describe the conflict and relationships, then ask the user to choose from the card. Never list alternatives, renumber the suggestions or select a default.',
+    analyze: 'Use exactly one source. Prefer the supplied blobSha256, otherwise pass the user’s link as videoUrl, attachment as uploadId or story as storyText. For a platform link use only the TV importer. If unavailable ask for an MP4 upload and stop. Never scrape or try other tools. Omit targetDurationSec unless the user asked for an output length. The inline card following your reply shows relationships, beats and saved directions. In at most three sentences, describe the central conflict and key relationship, then invite a choice. Do not repeat the timeline or refer to a sidebar. Never list alternatives, renumber the suggestions or select a default.',
     list: 'Show saved adaptations in this workspace and let the user select one. Do not start analysis.',
     get: 'Resume this version. Present an existing TV canvas if available, otherwise show the current breakdown or script.',
     draft_script: 'Use targetDurationSec for a requested episode duration. Show only the saved shots and savedDurationSec for review. Stop before building the canvas or producing media.',
@@ -69,6 +74,9 @@ export function parseTvAdaptationPreview(raw: string): Record<string, unknown> |
   if (!raw.includes('"adapt_drama"')) return;
   try {
     if (raw.endsWith('…')) {
+      // Pilot can truncate a large tool result before the gateway clips the
+      // preview. Accept its exact preamble only, never scan for nested JSON.
+      raw = raw.replace(/^Warning: truncated output \(original token count: \d+\)\r?\nTotal output lines: \d+\r?\n\r?\n(?=\{)/, '');
       const boundary = raw.search(/,\s*"\w+"\s*:\s*[\[{]/);
       if (boundary < 0) return;
       return record(JSON.parse(raw.slice(0, boundary) + '}'));

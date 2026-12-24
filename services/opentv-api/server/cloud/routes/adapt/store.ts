@@ -57,7 +57,11 @@ export async function source(input: z.infer<typeof reference>, platformScope?: s
     }
   }
   const kind = sha ? 'upload' : sample ? 'sample' : url ? 'direct_url' : 'story_text';
-  const key = scope + hash(JSON.stringify([kind, sha ?? sample?.id ?? url ?? input.storyText, input.startSec ?? 0, input.endSec]));
+  // Keep legacy automatic keys intact. Even a 9:16 choice is distinct from
+  // auto, since the source may turn out to be landscape after probing.
+  const fingerprint = [kind, sha ?? sample?.id ?? url ?? input.storyText, input.startSec ?? 0, input.endSec];
+  if (input.aspectRatio) fingerprint.push(input.aspectRatio);
+  const key = scope + hash(JSON.stringify(fingerprint));
   return { kind, key, sha, videoUrl: url ?? sample?.videoUrl, storyText: input.storyText,
     title: input.title ?? sample?.title ?? (url ? linkLabel(url) : input.storyText?.split(/\r?\n/, 1)[0]?.slice(0, 48) || 'AdaptStudio'), aspectRatio: input.aspectRatio ?? sample?.aspectRatio ?? '9:16' as const };
 }

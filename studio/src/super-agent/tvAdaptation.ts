@@ -32,10 +32,16 @@ function story(data: Row, ref: Reference) {
   } else if (source.id !== ref.analysisId) return;
   const cast = rows(source.characters).map(c => ({ id: text(c.id), name: text(c.name), role: text(c.archetype || c.role) }))
     .filter(c => c.id && c.name);
-  const names = new Map(cast.map(c => [c.id, c.name]));
+  // Model output can use a bare ID, an exact name, or an ID and name
+  // together. Discard ambiguous names and inconsistent pairs.
+  function endpoint(value: unknown) {
+    const key = text(value).replace(/\s+/gu, ' ');
+    const matches = cast.filter(c => key === c.id || key === c.name || key === c.id + ' ' + c.name);
+    return matches.length === 1 ? matches[0].name : undefined;
+  }
   const edges = draft ? [] : rows(source.relationships).flatMap(edge => {
-    const from = names.get(text(edge.from));
-    const to = names.get(text(edge.to));
+    const from = endpoint(edge.from);
+    const to = endpoint(edge.to);
     const label = text(edge.label) || text(edge.relation);
     return from && to && from !== to && label ? [{ from, to, label, tension: text(edge.tension) }] : [];
   });

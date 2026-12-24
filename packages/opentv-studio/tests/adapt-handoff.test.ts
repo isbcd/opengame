@@ -10,6 +10,8 @@ const intent: AdaptationIntent = {
   multipleVideos: 'Only one source video.',
   invalidVideo: 'Invalid source.',
   uploadError: 'Upload failed.',
+  scriptLabel: 'Source script',
+  invalidSource: 'Select one source.',
 };
 const noUpload = async () => assert.fail('No video should be uploaded');
 
@@ -52,6 +54,21 @@ describe('embedded drama adaptation', () => {
     await assert.rejects(prepareAdaptation(intent, '', [source], async () => {
       throw new Error('aborted');
     }), /aborted/);
+  });
+
+  it('sends imported script text, user direction and the selected ratio to the host without another upload', async () => {
+    const story = 'A mystery unfolds on the final train before the storm.';
+    const source = new File([story], 'Story.fountain');
+    const image = new File(['photo'], 'Station.webp');
+    const prepared = await prepareAdaptation(intent, 'Change the ending.', [source, image], noUpload);
+    const message = buildSuperAgentMessage({ ...prepared, aspectRatio: '16:9', intent: 'adapt_drama', autoSend: true });
+    assert.equal(message.prompt, [intent.introduction, 'Change the ending.', intent.scriptLabel, story].join('\n'));
+    assert.equal(message.aspectRatio, '16:9');
+    assert.deepEqual(message.files, [image]);
+    assert.equal(message.adaptation, undefined);
+    await assert.rejects(prepareAdaptation(intent, '', [new File(['x'], 'story.md')], noUpload), /Select one/);
+    await assert.rejects(prepareAdaptation(intent, '', [new File(['x'.repeat(15001)], 'story.txt')], noUpload), /Select one/);
+    await assert.rejects(prepareAdaptation(intent, 'https://youtu.be/example', [new File(['x'], 'video.mp4')], noUpload), /Select one/);
   });
 
   it('round-trips only validated legacy IDs between the host and composer', async () => {

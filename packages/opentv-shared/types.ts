@@ -504,6 +504,10 @@ export interface WorkflowTemplateLocalization {
   badge?: string;
   posterTag?: string;
   tags?: string[];
+  durationLabel?: string;
+  episodesLabel?: string;
+  creationPrompt?: string;
+  beats?: TemplateBeat[];
 }
 
 export interface WorkflowTemplate {
@@ -581,6 +585,7 @@ export interface TemplatePreviewMetadata {
 export interface TemplatePreviewResponse {
   template: TemplatePreviewMetadata;
   canvases: TemplatePreviewCanvas[];
+  hasCanvas?: boolean;
   readOnly: true;
 }
 
@@ -1097,6 +1102,7 @@ export interface MaterialPreset {
   nameEn: string;
   description: string;
   promptSnippet: string;
+  promptSnippetZh?: string;
   tags: string[];
   source: 'official' | 'user';
   aspectHint?: AspectRatio;

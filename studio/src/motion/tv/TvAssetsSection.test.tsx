@@ -78,6 +78,13 @@ describe('TvAssetsSection (OPEND-8412)', () => {
         createdAt: '2026-12-23T04:10:00.000Z',
       },
       {
+        assetId: 'script-1',
+        projectId: 'proj-private-2',
+        name: 'pilot.fountain',
+        kind: 'script',
+        canvasId: 'canvas-1',
+      },
+      {
         assetId: 'aud-1',
         projectId: 'proj-private-2',
         projectName: 'Private Comic Draft',
@@ -112,11 +119,22 @@ describe('TvAssetsSection (OPEND-8412)', () => {
     expect(container.textContent).toContain('opening-cut.mp4');
     expect(container.textContent).toContain('voiceover.mp3');
 
+    expect(container.textContent).toContain('pilot.fountain');
+    const scriptsBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(btn =>
+      btn.textContent?.startsWith('Short Drama script'),
+    )!;
+    await act(async () => scriptsBtn.click());
+    expect(container.textContent).toContain('pilot.fountain');
+    expect(container.textContent).not.toContain('opening-cut.mp4');
+    expect(container.textContent).not.toContain('hero-shot.png');
+    expect(container.textContent).not.toContain('voiceover.mp3');
+
     // Sub-filter: Videos only
     const videosBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(btn =>
       btn.textContent?.startsWith('Videos'),
     )!;
     await act(async () => videosBtn.click());
+    expect(container.textContent).not.toContain('pilot.fountain');
     expect(container.textContent).toContain('opening-cut.mp4');
     expect(container.textContent).not.toContain('hero-shot.png');
     expect(container.textContent).not.toContain('voiceover.mp3');
@@ -147,7 +165,7 @@ describe('TvAssetsSection (OPEND-8412)', () => {
       root.render(<TvProjectsRow data={sampleData} isTeamWorkspace onViewAll={onViewAll} />);
     });
 
-    expect(container.textContent).toContain('TV projects');
+    expect(container.textContent).toContain('Short Drama projects');
     expect(container.textContent).toContain('Cyber Neon Drama');
     const coverImg = container.querySelector<HTMLImageElement>('img.om-asset-tv-thumb');
     expect(coverImg?.getAttribute('src')).toBe('https://cdn.example.test/hero-shot.png');

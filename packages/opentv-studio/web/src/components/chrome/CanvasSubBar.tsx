@@ -25,6 +25,7 @@ import RiBookmark2Line from 'open-design-ui/icons/bookmark-2-line';
 import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
 import RiMoreLine from 'open-design-ui/icons/more-line';
 import RiPencilLine from 'open-design-ui/icons/pencil-line';
+import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiShareLine from 'open-design-ui/icons/share-line';
 import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
 import RiStopFill from 'open-design-ui/icons/stop-fill';
@@ -283,20 +284,21 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
   );
   const activeWorkflowIdSet = new Set(activeWorkflowJobs.map((j) => j.id));
   const nonPinnedJobs = jobs.filter((j) => !activeWorkflowIdSet.has(j.id));
+  const compareIso = (a?: string | null, b?: string | null) => (a ?? '').localeCompare(b ?? '');
   const activeRunningJobs = nonPinnedJobs
     .filter((j) => j.status === 'running')
-    .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    .sort((a, b) => compareIso(a.startedAt, b.startedAt));
   const activeQueuedJobs = nonPinnedJobs
     .filter((j) => j.status === 'queued')
     .sort((a, b) => {
       const aAhead = typeof a.queueAhead === 'number' ? a.queueAhead : Number.MAX_SAFE_INTEGER;
       const bAhead = typeof b.queueAhead === 'number' ? b.queueAhead : Number.MAX_SAFE_INTEGER;
       if (aAhead !== bAhead) return aAhead - bAhead;
-      return a.startedAt.localeCompare(b.startedAt);
+      return compareIso(a.startedAt, b.startedAt);
     });
   const terminalJobs = nonPinnedJobs
     .filter((j) => j.status !== 'running' && j.status !== 'queued')
-    .sort((a, b) => (b.finishedAt ?? b.startedAt).localeCompare(a.finishedAt ?? a.startedAt));
+    .sort((a, b) => compareIso(b.finishedAt ?? b.startedAt, a.finishedAt ?? a.startedAt));
   const activeDisplayJobs = [...activeRunningJobs, ...activeQueuedJobs];
   const visibleJobs = [
     ...activeDisplayJobs,
@@ -308,6 +310,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
   const jobsTitle = totalRunningCount ? `${jobsLabel} (${totalRunningCount})` : jobsLabel;
   const anyPopoverOpen = canvasMenuOpen || jobsMenuOpen || saveTemplateOpen;
 
+  const paneEmbed = isStudioPaneEmbed();
   const showSyncInMore = moreMenuWidth <= SUBBAR_BP.COMPACT_ACTIONS && saveStatus !== 'error';
   const showUndoRedoInMore = moreMenuWidth <= SUBBAR_BP.COLLAPSE_UTILITIES;
   const showJobsInMore = moreMenuWidth <= SUBBAR_BP.ULTRA_NARROW && totalRunningCount === 0;
@@ -324,7 +327,20 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
       <div className="otv-row2-inner">
       <LazyStyle id="canvas-subbar" css={canvasSubbarCss} />
       <div className="otv-row2-left">
-        {isCloud() && !isStudioPaneEmbed() && (
+        {paneEmbed && (
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="sm"
+            title={t.app.refresh}
+            aria-label={t.app.refresh}
+            icon={<RiRefreshLine size={14} aria-hidden="true" />}
+            onClick={async () => {
+              if (await confirmCanvasLeave()) window.location.reload();
+            }}
+          />
+        )}
+        {isCloud() && !paneEmbed && (
           <Button
             type="button"
             variant="ghost"
@@ -353,7 +369,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
         </div>
         )}
 
-        {hostChrome && (
+        {hostChrome && !paneEmbed && (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-4)' }}>
             <SelectDropdown
               size="xs"
@@ -558,7 +574,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
       </div>
 
       <div className="otv-row2-right">
-        {isCloud() && isStudioEmbed() && !isStudioPaneEmbed() && typeof window !== 'undefined' && window.self !== window.top && activeCanvasId && (
+        {isCloud() && isStudioEmbed() && !paneEmbed && typeof window !== 'undefined' && window.self !== window.top && activeCanvasId && (
           <Button
             type="button"
             variant="ghost"

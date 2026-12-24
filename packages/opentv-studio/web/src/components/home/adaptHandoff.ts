@@ -1,5 +1,6 @@
 import { getFileVisualKind } from '../../utils/composerFiles.ts';
-import { validateVideo } from '../remake/adapt-input.ts';
+import { isScript } from './homeAdapt.ts';
+import { extractFirstUrl, storyLimits, validateVideo } from '../remake/adapt-input.ts';
 import type { AdaptationTarget } from '../../router/paths.ts';
 import type { SuperAgentHandoffPayload } from './superAgentHandoff.ts';
 
@@ -10,6 +11,8 @@ export interface AdaptationIntent {
   multipleVideos: string;
   invalidVideo: string;
   uploadError: string;
+  scriptLabel: string;
+  invalidSource: string;
 }
 
 export function isSourceVideo(file: File): boolean {
@@ -29,6 +32,20 @@ export async function prepareAdaptation(
   const adaptation: NonNullable<SuperAgentHandoffPayload['adaptation']> = { ...intent.target };
   if (intent.list) adaptation.list = true;
   const source = videos[0];
+  const scripts = files.filter(isScript);
+  const hasUrl = !!extractFirstUrl(prompt);
+  if ((source && hasUrl) || (prompt.match(/https?:\/\//gi)?.length ?? 0) > 1 || (intent.target && source)) {
+    throw new Error(intent.invalidSource);
+  }
+  // Only a primary script is inlined. Notes alongside a video stay attachments.
+  const script = !intent.target && !source && !hasUrl ? scripts[0] : undefined;
+  let scriptBody: string | undefined;
+  if (script) {
+    if (scripts.length !== 1 || script.size > 1024 * 1024) throw new Error(intent.invalidSource);
+    const story = (await script.text()).trim();
+    if (story.length < storyLimits.min || story.length > storyLimits.max) throw new Error(intent.invalidSource);
+    scriptBody = [intent.scriptLabel, story].join('\n');
+  }
   if (source) {
     if (validateVideo(source)) throw new Error(intent.invalidVideo);
     const { blobSha256 } = await upload(source);
@@ -36,8 +53,8 @@ export async function prepareAdaptation(
     adaptation.blobSha256 = blobSha256;
   }
   return {
-    prompt: [intent.introduction, prompt.trim()].filter(Boolean).join('\n'),
-    files: files.filter(file => file !== source),
+    prompt: [intent.introduction, prompt.trim(), scriptBody].filter(Boolean).join('\n'),
+    files: files.filter(file => file !== source && file !== script),
     ...(source || intent.target || intent.list ? { adaptation } : {}),
   };
 }

@@ -91,6 +91,31 @@ describe('TV adaptation in Super Agent', () => {
     expect(container.textContent).toContain('Sisters');
   });
 
+  it('matches qualified cast references and rejects ambiguous or inconsistent endpoints', async () => {
+    await render({ ...envelope, analysis: {
+      ...analysis,
+      characters: [...analysis.characters, { id: 'p4', name: 'Bob' }],
+      relationships: [
+        { from: 'p2 Ivy', to: 'p1  June', label: 'Sisters' },
+        { from: 'June', to: 'p3', label: 'Colleagues' },
+        { from: 'Bob', to: 'June', label: 'Ambiguous' },
+        { from: 'p1 Ivy', to: 'p3', label: 'Inconsistent' },
+      ],
+    } });
+    expect(Array.from(container.querySelectorAll('.om-sa-tv-relationship'), el => el.textContent))
+      .toEqual(['IvySistersJune', 'JuneColleaguesBob']);
+  });
+
+  it('resolves a double-clipped analysis from the session even after advancing to another turn', async () => {
+    const prefix = 'Warning: truncated output (original token count: 5280)\nTotal output lines: 1\n\n';
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(session));
+    await render(prefix + clipped(), false, false);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('Sisters');
+    expect(container.querySelector('button')).toBeNull();
+    expect(extractTurnTvAdaptations([event(prefix + '{"wrapper":' + clipped())])).toEqual([]);
+  });
+
   it('rehydrates a clipped analysis with workspace and run scope without upgrading it into a later draft', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(session));
     await render(clipped());
@@ -159,6 +184,18 @@ describe('TV adaptation in Super Agent', () => {
     expect(extractTurnTvAdaptations([event(pending), event({ ...envelope, analysis })])).toHaveLength(1);
   });
 
+  it('shows the active stage while the Agent polls without starting a second poll', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const pending = { ...envelope, jobId: 'job-1', status: 'running' };
+    await render(pending, true, false);
+    expect(container.textContent).toContain('Analyzing the story and characters');
+    await render({ ...pending, phase: 'draft' }, true, false);
+    expect(container.textContent).toContain('Writing the script and planning shots');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    await render(pending, false, false);
+    expect(container.textContent).toBe('');
+  });
+
   it('polls only when idle and stops after hydration, then reads the next draft revision separately', async () => {
     vi.useFakeTimers();
     const pending = { ...envelope, subAction: 'status', phase: undefined, kind: 'adapt_replan', jobId: 'job-2', status: 'running' };
@@ -172,7 +209,7 @@ describe('TV adaptation in Super Agent', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     await render(pending);
     expect(fetchSpy).toHaveBeenCalledOnce();
-    expect(container.textContent).toContain('Working on your adaptation');
+    expect(container.textContent).toContain('Writing the script and planning shots');
     await act(() => vi.advanceTimersByTimeAsync(6000));
     expect(container.textContent).toContain('The forged letter');
     container.querySelector('button')!.click();

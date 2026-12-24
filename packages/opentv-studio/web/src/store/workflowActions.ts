@@ -4,12 +4,14 @@ import type { StoreApi } from 'zustand';
 import { isWorkflowSource } from '@shared/node-validation';
 import { mediaLimitMessage } from '@shared/media-limit';
 import type { RunConfirmation } from '@shared/run-review';
+import { connectedSources, timelineSources } from '@shared/stitch-sources';
 import type { CanvasDocument, CanvasNodeData, ModelDescriptor, WorkflowJob } from '@shared/types';
 import type { ExpectedVideoSpecs, WorkflowScope } from '@shared/workflow-scope';
 import { isCloud } from '../api/cloud';
 import { api, ApiError, JobCancelledError } from '../api/client';
 import { selectTextModels } from '../platform/models';
 import { trackUiClick } from '../tracking/tracert';
+import { resolveCloudSelectionBatch } from './cloudBatchSelection';
 import { runInputTarget } from './runInputTarget';
 import type { WorkflowErrors } from './runPreflight';
 import { canvasKey, linkBilling, type AppState } from './useAppStore';
@@ -27,7 +29,51 @@ export interface WorkflowActionContext {
   workspaceFailure: (code: string | undefined, message: string) => string | undefined;
 }
 
+import { executeCloudQuoteRun, resolveCloudQuoteScope } from './cloudQuotePlan';
+
 const requestingQuote = new WeakSet<WorkflowActionContext>();
+
+async function stitchSingleEditor(
+  canvas: CanvasDocument,
+  state: AppState,
+  editorId: string,
+): Promise<boolean> {
+  // OPEND-8702: Pure 0-credit FFmpeg editor nodes must never pop up a paid quote confirmation
+  // modal or fail on quote expectedRevision 409; route directly through the stitch endpoint.
+  const targetNode = canvas.nodes.find((n) => n.id === editorId);
+  if (!targetNode || targetNode.type !== 'editor') return false;
+  const savedTimeline = targetNode.data.editorTimeline;
+  const plan = savedTimeline ? timelineSources(savedTimeline) : connectedSources(canvas, editorId);
+  if (plan.blocked) {
+    const exportCopy = getTranslations(state.locale).exportTask;
+    const { connectedStitchHint } = await import('../components/common/StitchNotice');
+    const reason = savedTimeline
+      ? exportCopy.timeline
+      : connectedStitchHint(
+          exportCopy,
+          'sources' in plan ? plan.sources.length : 0,
+          'missingNodes' in plan ? plan.missingNodes.length : 0,
+        );
+    state.pushToast(reason, 'warning');
+    return true;
+  }
+  if (savedTimeline) {
+    const [{ timelineStitchOptions }, { reconcileSavedEditorTimeline }] = await Promise.all([
+      import('../components/workbenches/videoeditor/timelinePreflight'),
+      import('../components/workbenches/videoeditor/timelineUtils'),
+    ]);
+    const reconciled = reconcileSavedEditorTimeline(savedTimeline, targetNode, canvas);
+    await state.stitchCanvas(timelineStitchOptions(editorId, reconciled));
+  } else {
+    const connected = connectedSources(canvas, editorId);
+    await state.stitchCanvas({
+      nodeId: editorId,
+      clipPaths: connected.sources.map((a) => a.relativePath),
+      audioPaths: connected.audioAssets.map((a) => a.relativePath),
+    });
+  }
+  return true;
+}
 
 async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overrides?: Record<string, unknown>) {
   const get = ctx.store.getState;
@@ -35,106 +81,89 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
   const copy = getTranslations(state.locale).cloud;
   const canvas = state.getActiveCanvas();
   if (!canvas || ctx.signal.aborted || requestingQuote.has(ctx)) return;
-  if ('nodeIds' in scope && scope.nodeIds.length !== 1) {
-    state.pushToast(copy.selection, 'warning');
-    return;
+  const singleNodeId = 'nodeIds' in scope && scope.nodeIds.length === 1 ? scope.nodeIds[0] : undefined;
+  let validationTargetIds: string[] = [];
+  let validationTrigger: 'run_node' | 'run_workflow' = 'run_node';
+  if ('nodeIds' in scope) {
+    const resolved = resolveCloudSelectionBatch(canvas.nodes, scope.nodeIds);
+    if (resolved.kind === 'single-editor') {
+      if (await stitchSingleEditor(canvas, state, resolved.editorId)) return;
+    } else if (resolved.kind === 'quote') {
+      validationTargetIds = resolved.billableNodeIds;
+      validationTrigger = resolved.quoteNodeIds.length > 1 ? 'run_workflow' : 'run_node';
+    }
+  } else {
+    const initialPlan = resolveCloudQuoteScope(canvas, scope);
+    if (initialPlan.kind === 'ready' && initialPlan.nodeId) {
+      if (await stitchSingleEditor(canvas, state, initialPlan.nodeId)) return;
+    }
   }
-  const nodeId = 'nodeIds' in scope ? scope.nodeIds[0] : undefined;
-  if ('nodeIds' in scope && (!nodeId || !canvas.nodes.some(n => n.id === nodeId))) return;
-  if (nodeId) {
-    const targetNode = canvas.nodes.find(n => n.id === nodeId);
-    if (targetNode && targetNode.type !== 'editor') {
+  requestingQuote.add(ctx);
+  try {
+    if (validationTargetIds.length > 0) {
       const { validateCanvasNodeInputs } = await import('./runPreflight');
-      if (!ctx.stillOnCanvas(canvas)) return;
+      if (ctx.signal.aborted || !ctx.stillOnCanvas(canvas)) return;
       const latest = get();
       const latestCanvas = latest.getActiveCanvas();
-      const latestNode = latestCanvas?.nodes.find(n => n.id === nodeId);
-      if (latestCanvas && latestNode) {
-        const validationIssue = validateCanvasNodeInputs(latestCanvas, latestNode, {
-          overrides,
-          locale: latest.locale,
-          entities: latest.getActiveProject()?.entities,
-          models: latest.models,
-          mediaHealth: latest.canvasMediaHealth[canvasKey(latestCanvas.projectId, latestCanvas.id)],
-        });
-        if (validationIssue && validationIssue.code !== 'image_reference_model_conflict') {
-          trackUiClick('canvas_run', 'run_blocked', {
-            option_value: validationIssue.code || 'validation',
-            trigger: 'run_node',
-            work_id: latestCanvas.projectId,
+      if (latestCanvas) {
+        for (const targetId of validationTargetIds) {
+          const latestNode = latestCanvas.nodes.find((n) => n.id === targetId);
+          if (!latestNode || latestNode.type === 'editor') continue;
+          const validationIssue = validateCanvasNodeInputs(latestCanvas, latestNode, {
+            overrides: targetId === singleNodeId ? overrides : undefined,
+            locale: latest.locale,
+            entities: latest.getActiveProject()?.entities,
+            models: latest.models,
+            mediaHealth: latest.canvasMediaHealth[canvasKey(latestCanvas.projectId, latestCanvas.id)],
           });
-          if (runInputTarget(validationIssue.code)) {
-            ctx.store.setState({
-              focusNodeId: nodeId,
-              runInputFocus: { canvas: latestCanvas, nodeId, code: validationIssue.code },
+          if (validationIssue && validationIssue.code !== 'image_reference_model_conflict') {
+            trackUiClick('canvas_run', 'run_blocked', {
+              option_value: validationIssue.code || 'validation',
+              trigger: validationTrigger,
+              work_id: latestCanvas.projectId,
             });
+            if (runInputTarget(validationIssue.code)) {
+              ctx.store.setState({
+                focusNodeId: targetId,
+                runInputFocus: { canvas: latestCanvas, nodeId: targetId, code: validationIssue.code },
+              });
+            }
+            latest.pushToast(validationIssue.message, 'warning');
+            return;
           }
-          latest.pushToast(validationIssue.message, 'warning');
-          return;
         }
       }
     }
-  }
-  if (!nodeId) {
-    const pricedNodes = canvas.nodes.filter(
-      n => typeof n.data?.model === 'string' && n.data.model.trim().length > 0 && ['image', 'video', 'audio', 'text', 'script'].includes(n.type),
+    await executeCloudQuoteRun(
+      {
+        locale: state.locale,
+        copy,
+        signal: ctx.signal,
+        getCanvas: () => get().getActiveCanvas(),
+        getJobs: () => get().jobs,
+        stillOnCanvas: ctx.stillOnCanvas,
+        hasUnsavedChanges: () => ctx.hasUnsavedChanges(),
+        requestConfirmation: state.requestConfirmation,
+        pushToast: state.pushToast,
+        applyOverrides:
+          overrides && Object.keys(overrides).length > 0
+            ? async (doc, targetNodeId) => {
+                const { applyNodeOverrides } = await import('./runPreflight');
+                if (!ctx.stillOnCanvas(doc)) return false;
+                const node = doc.nodes.find((n) => n.id === targetNodeId);
+                if (node) state.updateNode(targetNodeId, applyNodeOverrides(node, overrides).data);
+                return true;
+              }
+            : undefined,
+        prepareCanvas: (projectId, canvasId) => ctx.prepareCanvas(projectId, canvasId, 'run'),
+        refreshRemoteCanvas: ctx.refreshRemoteCanvas,
+        quoteBatch: (projectId, batch, signal, approve) =>
+          api.quoteBatch(projectId, batch, signal, approve),
+        listJobs: (projectId) => api.listJobs(projectId),
+        updateJob: (job) => ctx.updateJob(job),
+      },
+      scope,
     );
-    if (pricedNodes.length === 0) {
-      state.pushToast(
-        state.locale === 'zh-CN'
-          ? '当前画布暂无可运行的生成节点，请先添加并配置模型后再试。'
-          : 'No runnable generation nodes on this canvas yet. Add nodes with models first.',
-        'warning',
-      );
-      return;
-    }
-    if (pricedNodes.every(n => n.data?.status === 'completed')) {
-      const confirmMsg =
-        state.locale === 'zh-CN'
-          ? `当前画布全部 ${pricedNodes.length} 个生成节点均已完成，确认要全部重新生成并获取报价吗？`
-          : `All ${pricedNodes.length} generation nodes on this canvas are already completed. Regenerate all and request a quote?`;
-      if (!await state.requestConfirmation(confirmMsg)) return;
-      if (ctx.signal.aborted || !ctx.stillOnCanvas(canvas)) return;
-    }
-  }
-  const { projectId, id: canvasId } = canvas;
-  const active = () => get().jobs.some(j => j.projectId === projectId && j.canvasId === canvasId &&
-    (!nodeId || j.nodeId === nodeId) && !j.finishedAt);
-  if (active()) return;
-  requestingQuote.add(ctx);
-  try {
-    if (nodeId && overrides && Object.keys(overrides).length) {
-      const { applyNodeOverrides } = await import('./runPreflight');
-      if (!ctx.stillOnCanvas(canvas)) return;
-      const node = canvas.nodes.find(n => n.id === nodeId)!;
-      state.updateNode(nodeId, applyNodeOverrides(node, overrides).data);
-    }
-    const expectedRevision = await ctx.prepareCanvas(projectId, canvasId, 'run');
-    if (!expectedRevision || ctx.signal.aborted) return;
-    const current = get().getActiveCanvas();
-    const batch = { canvasId, expectedRevision, batchId: crypto.randomUUID(), nodeId };
-    const run = await api.quoteBatch(projectId, batch, ctx.signal, async card => {
-      if (!ctx.stillOnCanvas(current) || active()) return false;
-      if (!await state.requestConfirmation(copy.quote(card.baselineCost, card.retakeCap))) return false;
-      if (!ctx.stillOnCanvas(current) || active() || ctx.hasUnsavedChanges()) {
-        state.pushToast(copy.changed, 'warning');
-        return false;
-      }
-      return true;
-    });
-    if (run && !ctx.signal.aborted) {
-      for (const job of await api.listJobs(projectId)) ctx.updateJob(job);
-    }
-  } catch (error) {
-    if (!ctx.signal.aborted) {
-      const message =
-        error instanceof ApiError && error.status === 409
-          ? copy.changed
-          : error instanceof ApiError && error.message.trim()
-            ? error.message.trim()
-            : copy.failed;
-      state.pushToast(message, 'error');
-    }
   } finally {
     requestingQuote.delete(ctx);
   }

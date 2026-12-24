@@ -87,6 +87,62 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     }
   });
 
+  it('keeps the refreshed quote through timeline updates and only runs the new price on explicit approval', async () => {
+    const freshId = 'e'.repeat(128);
+    const confirmCalls: string[] = [];
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (init?.method === 'GET' && url.includes('/quotes/')) return new Response('', { status: 404 });
+      if (url.endsWith('/canvases/canvas-tv-1')) return json({ revision: '19', graph: { nodes: [
+        { id: 'char_luli', type: 'image', data: { status: 'idle' } },
+        { id: 'char_suyao', type: 'image', data: { status: 'idle' } },
+      ] } });
+      if (init?.method === 'POST' && url.endsWith('/quote-confirmations')) {
+        return json({
+          ...JSON.parse(String(init.body)), quoteId: freshId, baselineCost: '4600', retakeCap: '788',
+          pricedNodeIds: ['char_luli', 'char_suyao'], totalCanvasNodeCount: 6, remainingUnfinishedNodeCount: 0,
+        });
+      }
+      if (init?.method === 'POST' && url.endsWith('/confirm')) {
+        confirmCalls.push(url);
+        return json({ executedRunId: 'run-42' });
+      }
+      return new Response('', { status: 404 });
+    });
+    const renderTurn = () => act(async () => {
+      root.render(<I18nProvider initialLocale="en">
+        <TvStageQuoteCard card={makeCard()} isLatest onContinueTvWorkflow={vi.fn()} />
+      </I18nProvider>);
+    });
+    const button = (label: string) => [...container.querySelectorAll('button')].find(b => b.textContent?.includes(label));
+    await renderTurn();
+    expect(button('Refresh quote')).toBeDefined();
+    expect(button('Confirm & run')).toBeUndefined();
+    await act(async () => { button('Refresh quote')!.click(); });
+    await renderTurn();
+    expect(container.textContent).toContain('Base estimate of 4,600 credits, plus up to 788 credits for retakes.');
+    expect(container.textContent).not.toContain('2,352');
+    expect(container.textContent).not.toContain('Other nodes will wait');
+    expect(confirmCalls).toEqual([]);
+    await act(async () => { button('Confirm & run')!.click(); });
+    await renderTurn();
+    expect(confirmCalls).toEqual([`/api/opentv/projects/proj-tv-1/quote-confirmations/${freshId}/confirm`]);
+    expect(container.textContent).toContain('All remaining workflow nodes on this canvas are now running or completed.');
+    expect(button('Confirm & run')).toBeUndefined();
+    expect(button('Continue remaining nodes')).toBeUndefined();
+  });
+
+  it('never asks for confirmation on a quote already covered at parse time', async () => {
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="en"><TvStageQuoteCard card={makeCard({
+        canConfirmInChat: false, allCovered: true, activeNodeIds: ['char_luli'], completedNodeIds: ['char_suyao'],
+      })} /></I18nProvider>);
+    });
+    expect(container.querySelector('[data-tv-quote-state="covered"]')).toBeTruthy();
+    expect(container.textContent).not.toMatch(/Confirm & run|Open canvas to confirm|Overlap warning/);
+  });
+
   it('confirms a TV stage quote against same-origin /confirm and focuses confirmed nodes on canvas', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -259,7 +315,12 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     });
 
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('expired');
-    expect((confirmBtn as HTMLButtonElement).disabled).toBe(true);
+    // OPEND-8758: 409 conflict replaces the primary action with a live 1-click "Refresh quote" button.
+    const refreshBtn = [...container.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Refresh quote'),
+    );
+    expect(refreshBtn).toBeDefined();
+    expect((refreshBtn as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('displays human-readable node labels, partial-stage scope ratio, and offers one-click continuation after confirming a partial stage', async () => {
