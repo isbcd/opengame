@@ -58,7 +58,7 @@ export function McpManualConfiguration({ host, value, onCopy, children, streamab
         <h2 className="om-mcp-manual-title">{t(instruction)}</h2>
         <Button
           type="button"
-          variant="secondary"
+          variant="primary" data-tone="brand"
           aria-label={t('Copy configuration')}
           disabled={!value}
           onClick={() => void copyConfiguration()}

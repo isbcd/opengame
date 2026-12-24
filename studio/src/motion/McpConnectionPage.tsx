@@ -389,7 +389,7 @@ export function McpConnectionPage({
         <div className="om-mcp-entitlement-strip">
           <span className="om-mcp-entitlement-dot" aria-hidden="true" />
           <span>{entitlementBefore}<strong>{t('available models and usage')}</strong>{entitlementAfter}</span>
-          <Button variant="ghost" className="om-mcp-entitlement-cta" onClick={() => {
+          <Button variant="plain" className="om-mcp-entitlement-cta font-medium text-(--od-accent) hover:underline" onClick={() => {
             click('mcp_resources', 'sign_in');
             if (cloudWeb && !isDesktopApp() && hasEntitlementModalListeners()) {
               openEntitlementModal({ mode: 'guest', hookId: 'mcp_oauth' });

@@ -61,3 +61,34 @@ async function verifyAlignment(list, tab) {
     assert.ok(Math.abs(actual[key] - target[key]) <= 1, `${key}: indicator ${actual[key]}, tab ${target[key]}`);
   }
 }
+
+test('MCP carousel navigation clears the previews and guest sign-in stays inline', async t => {
+  const browser = await chromium.launch({ channel: existsSync(chromium.executablePath()) ? undefined : 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'zh-CN', reducedMotion: 'reduce' });
+  const url = new URL('/mcp-setup', process.argv[2] ?? 'http://127.0.0.1:5173');
+  await page.goto(url.href, { waitUntil: 'domcontentloaded' });
+  const rows = page.locator('.om-mcp-carousel-viewport');
+  await rows.first().waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [1672, 1024, 981]) {
+    await page.setViewportSize({ width, height: 844 });
+    const bounds = await rows.evaluateAll(viewports => viewports.map(row => {
+      const rect = name => row.querySelector('.om-mcp-carousel-' + name).getBoundingClientRect();
+      const prev = rect('nav-prev'), next = rect('nav-next'), card = rect('card');
+      return [prev.left - Math.max(0, rect('peek-prev').right), card.left - prev.right,
+        next.left - card.right, Math.min(innerWidth, rect('peek-next').left) - next.right];
+    }));
+    assert.equal(bounds.length, 3);
+    for (const gaps of bounds) assert.ok(gaps.every(gap => gap > 0), width + 'px carousel gaps ' + gaps);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  const strip = page.locator('.om-mcp-entitlement-strip');
+  if (await strip.isVisible()) {
+    const centers = await strip.evaluate(el => [...el.children].map(child => {
+      const { top, height } = child.getBoundingClientRect();
+      return top + height / 2;
+    }));
+    assert.ok(Math.max(...centers) - Math.min(...centers) < 1);
+  }
+});

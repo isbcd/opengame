@@ -1,15 +1,12 @@
 @import "tailwindcss" source(none);
 /* Supply the new tab tokens below the existing Studio and ODUI theme overrides. */
 @import "open-design-ui-tabs/tokens.css" layer(theme);
+/* Clear the default palette before either semantic theme registers its colors. */
+@import "../../../packages/design-system/studio/palette-reset.css";
 @import "open-design-ui-studio/theme.css";
-@import "../../../packages/design-system/tailwind.css";
+@import "../../../packages/design-system/studio/theme.css";
 @import "open-design-ui/tokens.css";
 @import "./shellPrimitives.css";
-
-/* The Studio palette reset clears ODUI's border utility from the Tailwind theme. */
-@theme inline {
-  --color-outline-border: var(--od-outline-border);
-}
 
 /* Explicit sources: Studio TypeScript, shared controls and the shell HTML. Automatic
  * detection would walk up to the repo root and scan `data/projects`, gitignored user content. */
@@ -67,12 +64,4 @@ body {
    * which is itself programmatically scrollable.
    */
   overflow: clip;
-}
-
-/* Reserve native title-bar space and keep child menus above Studio dialogs. */
-[data-slot="modal-backdrop"]:has(~ .om-studio-modal) { z-index: 150; }
-[data-slot="modal-panel"].om-studio-modal {
-  z-index: 151;
-  top: calc(50% + var(--om-desktop-safe-top, 0px) / 2);
-  max-height: calc(100dvh - var(--om-desktop-safe-top, 0px) - var(--od-space-32));
 }

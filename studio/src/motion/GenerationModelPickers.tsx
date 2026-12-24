@@ -127,14 +127,14 @@ export function GenerationModelPickers({ models, preferred, modelHeading, disabl
   models: Model[]; preferred?: Model; modelHeading: ReactNode; disabled: boolean; onChoose: (id: string) => void; signupOffer?: SignupGrantOffer;
 }) {
   const { t } = useI18n();
-  const showProvider = models.some(model => model.provider !== models[0]?.provider);
-  const showMode = models.some(model => model.mode !== models[0]?.mode);
+  const metadata = (model: Model) => [model.provider, model.mode].filter(Boolean).join(' · ');
+  const common = models.length && models.every(model => metadata(model) === metadata(models[0])) ? metadata(models[0]) : undefined;
   return <div className="om-generation-pickers">
     <div className="om-generation-picker">
       {modelHeading}
-      <AssetChoice label={t('Generation model')} popupClassName="w-(--anchor-width)" disabled={disabled} value={preferred?.id ?? ''} onCommit={onChoose}
+      <AssetChoice fullWidth groupLabel={common} label={t('Generation model')} popupClassName="w-(--anchor-width)" disabled={disabled} value={preferred?.id ?? ''} onCommit={onChoose}
         options={models.map(model => ({ value: model.id, label: grantBadgeLabel(model, signupOffer) ? `${model.label} · ${t('Free', undefined, 'signup grant')}` : model.label,
-          description: [showProvider && model.provider, showMode && model.mode].filter(Boolean).join(' · '),
+          description: common ? undefined : metadata(model),
           icon: <ModelAvatar size={16} name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} /> }))} />
     </div>
   </div>;

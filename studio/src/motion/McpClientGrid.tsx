@@ -1,5 +1,5 @@
 import clientCopy from './mcpClientDescriptions.json';
-import { Button } from 'open-design-ui-studio/button';
+import { Button, buttonClasses, buttonSizes } from 'open-design-ui-studio/button';
 import { useI18n } from '../i18n/I18n';
 import { McpClientAvatar } from './McpClientAvatar';
 import type { McpClient, mcpClients } from './mcpClients';
@@ -22,14 +22,14 @@ export function McpClientGrid({ supportedClients, isHttpTransport, onSelect }: {
         return (
           <Button
             key={client.id}
-            variant="ghost"
+            variant="outline"
             type="button"
-            className="om-plugins-mcp-card h-auto"
+            className="om-plugins-mcp-card h-auto rounded-(--od-radius-xl)"
             data-interactive
             data-client-id={client.id}
             onClick={event => onSelect(client.id, event.currentTarget)}
           >
-            <McpClientAvatar size={40} client={client} />
+            <McpClientAvatar onLightTile size={48} client={client} />
             <div className="om-plugins-mcp-card-body">
               <div className="om-plugins-mcp-card-title">
                 <strong>{t(client.name)}</strong>
@@ -37,7 +37,7 @@ export function McpClientGrid({ supportedClients, isHttpTransport, onSelect }: {
               </div>
               <p className="om-plugins-mcp-card-desc" title={t(summary)}>{t(summary)}</p>
             </div>
-            <span className="om-plugins-mcp-card-cta">
+            <span className={buttonClasses('primary', buttonSizes.md, 'om-plugins-mcp-card-cta')}>
               {t('Connect')}
             </span>
           </Button>

@@ -24,10 +24,13 @@ async function openModels(second: Model) {
   return { items: [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')], onChoose, close };
 }
 
-it('uses ODUI icon slots and omits repeated model metadata in the library menu', async () => {
+it('aligns the library picker to the start and shows shared model metadata once', async () => {
   const second = { ...image, id: 'opendesign:seedream', label: 'seedream', modelId: 'seedream' };
   const { items, onChoose, close } = await openModels(second);
   try {
+    const trigger = document.querySelector('button[aria-label="Generation model"]')!;
+    expect(trigger.classList.contains('justify-start')).toBe(true);
+    expect(document.querySelector('[role="menu"]')?.textContent?.match(/opendesign · text-to-image/g)).toHaveLength(1);
     expect(items.map(item => item.textContent)).toEqual([image.label, second.label]);
     for (const item of items) expect(item.querySelector(':scope > [data-slot="dropdown-item-icon"]')).toBeTruthy();
     expect(items[0].getAttribute('aria-checked')).toBe('true');
