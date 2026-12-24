@@ -415,7 +415,7 @@ export function workspacePageHref(
   } else if (page.explore) {
     url.pathname = '/explore';
   } else if (page.htmlCommunity) {
-    url.pathname = page.htmlCommunityItem ? `/html/${encodeURIComponent(page.htmlCommunityItem)}` : '/html';
+    url.pathname = page.htmlCommunityItem ? `/html-explore/${encodeURIComponent(page.htmlCommunityItem)}` : '/html-explore';
     if (page.htmlCommunityTopic) url.searchParams.set('topic', page.htmlCommunityTopic);
   } else if (page.profile) {
     url.pathname = page.profileTab ? `/profile/${encodeURIComponent(page.profileTab)}` : '/profile';

@@ -31,10 +31,10 @@ const SAMPLE_SHELL = `<!doctype html>
   </body>
 </html>`;
 
-test('injectHtmlCommunitySeo outputs indexable metadata, JSON-LD, and crawlable SSR summary for /html and /html/:slug', async () => {
-  const hubHtml = injectHtmlCommunitySeo(SAMPLE_SHELL, '/html', 'https://open-design.ai');
+test('injectHtmlCommunitySeo outputs indexable metadata, JSON-LD, and crawlable SSR summary for /html-explore and /html-explore/:slug', async () => {
+  const hubHtml = injectHtmlCommunitySeo(SAMPLE_SHELL, '/html-explore', 'https://open-design.ai');
   assert.match(hubHtml, /<meta name="robots" content="index, follow" \/>/);
-  assert.match(hubHtml, /<link rel="canonical" href="https:\/\/open-design\.ai\/html" \/>/);
+  assert.match(hubHtml, /<link rel="canonical" href="https:\/\/open-design\.ai\/html-explore" \/>/);
   assert.match(hubHtml, /"@type":"CollectionPage"/);
   assert.match(hubHtml, /data-seo-ssr="true"/);
 
@@ -45,21 +45,21 @@ test('injectHtmlCommunitySeo outputs indexable metadata, JSON-LD, and crawlable 
   assert.equal(oss.sourceLicense, 'MIT');
   assert.match(oss.coverUrl ?? '', /^https:\/\/opengraph\.githubassets\.com\/1\/PavelDoGreat\/WebGL-Fluid-Simulation$/);
 
-  const detailHtml = injectHtmlCommunitySeo(SAMPLE_SHELL, '/html/oss-webgl-fluid-simulation', 'https://open-design.ai', oss);
+  const detailHtml = injectHtmlCommunitySeo(SAMPLE_SHELL, '/html-explore/oss-webgl-fluid-simulation', 'https://open-design.ai', oss);
   assert.match(detailHtml, /<title>WebGL Fluid Simulation — OpenDesign HTML Community<\/title>/);
   assert.match(detailHtml, /"codeRepository":"https:\/\/github\.com\/PavelDoGreat\/WebGL-Fluid-Simulation"/);
   assert.match(detailHtml, /Open-source repository:/);
 });
 
-test('robots.txt and sitemap.xml include /html and public creations while excluding private items', async () => {
+test('robots.txt and sitemap.xml include /html-explore and public creations while excluding private items', async () => {
   const robots = renderHtmlCommunityRobotsTxt('https://open-design.ai');
-  assert.match(robots, /Allow: \/html/);
+  assert.match(robots, /Allow: \/html-explore/);
   assert.match(robots, /Sitemap: https:\/\/open-design\.ai\/sitemap\.xml/);
 
   const catalog = await loadSeededHtmlCommunityCatalog();
   const xml = renderHtmlCommunitySitemapXml('https://open-design.ai', catalog);
-  assert.match(xml, /<loc>https:\/\/open-design\.ai\/html<\/loc>/);
-  assert.match(xml, /<loc>https:\/\/open-design\.ai\/html\/oss-excalidraw-whiteboard<\/loc>/);
+  assert.match(xml, /<loc>https:\/\/open-design\.ai\/html-explore<\/loc>/);
+  assert.match(xml, /<loc>https:\/\/open-design\.ai\/html-explore\/oss-excalidraw-whiteboard<\/loc>/);
 });
 
 test('runHtmlModerationPreflight flags thin HTML, suspicious mining scripts, and credential forms', () => {

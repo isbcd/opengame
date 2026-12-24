@@ -43,12 +43,12 @@ function serializeJsonLd(data: Record<string, unknown>): string {
 
 export function isHtmlCommunitySeoPath(pathname: string): boolean {
   const normalized = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
-  return normalized === '/html' || normalized.startsWith('/html/');
+  return normalized === '/html-explore' || normalized.startsWith('/html-explore/');
 }
 
 export function extractHtmlCommunityItemParam(pathname: string): string | null {
   const normalized = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
-  const match = /^\/html\/([^/]+)$/.exec(normalized);
+  const match = /^\/html-explore\/([^/]+)$/.exec(normalized);
   if (!match) return null;
   try {
     return decodeURIComponent(match[1]);
@@ -75,8 +75,8 @@ export function injectHtmlCommunitySeo(
       || `Interactive ${categoryLabel(item!.category)} created by ${item!.authorName}. Preview live, leave review pins, or remix with OpenDesign.`)
     : HUB_DESCRIPTION;
   const canonicalPath = isDetail
-    ? `/html/${encodeURIComponent(item!.id)}`
-    : (normalizedPath === '/html' ? '/html' : normalizedPath);
+    ? `/html-explore/${encodeURIComponent(item!.id)}`
+    : (normalizedPath === '/html-explore' ? '/html-explore' : normalizedPath);
   const canonicalUrl = `${cleanOrigin}${canonicalPath}`;
   const ogImage = resolveAbsoluteUrl(item?.coverUrl, cleanOrigin);
   const ogType = isDetail ? 'article' : 'website';
@@ -185,8 +185,8 @@ export function renderHtmlCommunityRobotsTxt(origin: string): string {
   const cleanOrigin = origin.replace(/\/+$/, '');
   return [
     'User-agent: *',
-    'Allow: /html',
-    'Allow: /html/',
+    'Allow: /html-explore',
+    'Allow: /html-explore/',
     'Disallow: /api/',
     'Disallow: /motion-api/',
     'Disallow: /design-api/',
@@ -202,7 +202,7 @@ export function renderHtmlCommunitySitemapXml(origin: string, items: readonly Ht
   const cleanOrigin = origin.replace(/\/+$/, '');
   const nowIso = new Date().toISOString();
   const urls: string[] = [
-    `  <url>\n    <loc>${escapeXml(`${cleanOrigin}/html`)}</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>1.0</priority>\n  </url>`,
+    `  <url>\n    <loc>${escapeXml(`${cleanOrigin}/html-explore`)}</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>1.0</priority>\n  </url>`,
   ];
 
   const seen = new Set<string>();
@@ -211,7 +211,7 @@ export function renderHtmlCommunitySitemapXml(origin: string, items: readonly Ht
     if (item.visibility === 'private') continue;
     seen.add(item.id);
     const lastmod = new Date(item.updatedAt || item.publishedAt || item.createdAt || Date.now()).toISOString();
-    const loc = `${cleanOrigin}/html/${encodeURIComponent(item.id)}`;
+    const loc = `${cleanOrigin}/html-explore/${encodeURIComponent(item.id)}`;
     urls.push(
       `  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>${item.moderationStatus === 'featured' ? '0.8' : '0.6'}</priority>\n  </url>`,
     );
