@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { request } from 'node:http';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,7 +9,11 @@ import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { createZipArchive, readZipEntries } from '../../shared/browser-zip.ts';
-import { createPat, InMemoryAuthStore } from '../../src/auth/index.ts';
+import { testHtmlAgent } from './html-agent.fixture.ts';
+import { createHtmlAgentUploadRoutes } from '../../src/routes/html-community/agent-upload.ts';
+import { LocalPublishApprovalStore, PublishApprovals } from '../../shared/publish-approval.ts';
+import { publishApprovalRoutes } from '../../src/routes/publish-approval.ts';
+import { createPat, InMemoryAuthStore, createAuthMiddleware, createMcpBearerAuthMiddleware, createBrowserSession, SESSION_COOKIE_NAME, type AuthEnv } from '../../src/auth/index.ts';
 import { DEFAULT_PAT_SCOPES } from '../../src/contracts/auth.ts';
 import { createMcpHttpRoutes, InMemoryMcpSessionStore, McpToolDispatcher } from '../../src/mcp/index.ts';
 import { createCloudHtmlArtifactPublisher } from '../../src/services/html-community/cloud-publisher.ts';
@@ -50,6 +55,8 @@ async function connectLocal(t: TestContext) {
   const config = { ...makeConfig(), APP_PUBLIC_ORIGIN: 'http://127.0.0.1' };
   const store = new InMemoryAuthStore();
   const { user, workspace } = store.seedWorkspace({ displayName: 'Garden author' });
+  user.planTier = 'free';
+  const session = await createBrowserSession(store, { userId: user.id, workspaceId: workspace.id });
   const pat = await createPat(store, {
     authMode: 'oidc', authMethod: 'session_cookie', entry: 'web', role: 'owner',
     userId: user.id, workspaceId: workspace.id, scopes: DEFAULT_PAT_SCOPES,
@@ -61,7 +68,7 @@ async function connectLocal(t: TestContext) {
     store: createInMemoryHtmlCommunityStore(),
     publisher: createCloudHtmlArtifactPublisher({ shareOrigin, trustedOrigins: [shareOrigin], dataDir }),
   });
-  const app = new Hono();
+  const app = new Hono<AuthEnv>();
   const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
   t.after(() => { server.close(); });
   await once(server, 'listening');
@@ -69,11 +76,15 @@ async function connectLocal(t: TestContext) {
   assert.ok(address && typeof address === 'object');
   const url = new URL('/mcp', 'http://127.0.0.1:' + address.port);
   config.APP_PUBLIC_ORIGIN = url.origin;
+  const approvals = new PublishApprovals(new LocalPublishApprovalStore());
+  const { htmlAgent } = testHtmlAgent(url.origin, store, approvals);
+  app.route('/', createHtmlAgentUploadRoutes({ ...htmlAgent, authenticate: createMcpBearerAuthMiddleware({ config, store }) }));
+  app.route('/publish-approval', publishApprovalRoutes(approvals, createAuthMiddleware({ config, store }), url.origin));
   app.route('/', createMcpHttpRoutes({
-    config, dispatcher: new McpToolDispatcher(config, { htmlCommunity }),
+    config, dispatcher: new McpToolDispatcher(config, { htmlCommunity, htmlAgent }),
     sessionStore: new InMemoryMcpSessionStore(), auth: { config, store },
   }));
-  assert.equal((await fetch(url, { method: 'POST' })).status, 401);
+  assert.equal((await app.request(url, { method: 'POST' })).status, 401);
   const client = new Client({ name: 'local-acceptance', version: '1' });
   t.after(() => client.close());
   const authorization = 'Bearer ' + pat.token;
@@ -81,7 +92,17 @@ async function connectLocal(t: TestContext) {
     requestInit: { headers: { authorization } },
   }));
   const name = 'opendesign_publish';
-  return { client, name, url, authorization };
+  const approve = async (approvalUrl: unknown) => {
+    assert.ok(typeof approvalUrl === 'string' && new URL(approvalUrl).origin === url.origin);
+    const cookie = SESSION_COOKIE_NAME + '=' + session.token;
+    assert.equal((await app.request(approvalUrl, { headers: { authorization } })).status, 401);
+    assert.equal((await app.request(approvalUrl, { headers: { cookie } })).status, 200);
+    const confirmation = await app.request(approvalUrl, { method: 'POST', body: new URLSearchParams({ decision: 'approve' }),
+      headers: { cookie, Origin: url.origin, 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document',
+        'Sec-Fetch-User': '?1', 'Sec-Fetch-Site': 'same-origin' } });
+    assert.equal(confirmation.status, 200);
+  };
+  return { client, name, url, authorization, approve };
 }
 
 test('A standard HTTP client can initialize a local cloud session', async t => {
@@ -99,12 +120,12 @@ test('A standard HTTP client can discover and list HTML publications locally', a
 
 for (const kind of ['single', 'directory', 'near-limit'] as const) {
   test('Local HTML approval handoff for ' + kind, async t => {
-    const { client, name, url, authorization } = await connectLocal(t);
+    const { client, name, url, authorization, approve } = await connectLocal(t);
     const call = async (action: string, params: Record<string, unknown>, approvalId?: string) => {
       const result = await client.callTool({
         name, arguments: { target: 'html_community', action, params, approvalId },
       });
-      if (action === 'publish') {
+      if (['publish', 'submit', 'withdraw'].includes(action) && result.isError) {
         assert.equal(result.isError, true);
         assert.equal(payload(result.structuredContent).code, 'PUBLISH_APPROVAL_REQUIRED');
       } else {
@@ -124,11 +145,17 @@ for (const kind of ['single', 'directory', 'near-limit'] as const) {
     const endpoint = new URL(upload.uploadUrl, url);
     assert.equal(endpoint.origin, url.origin);
     assert.equal(upload.method, 'PUT');
-    const response = await fetch(endpoint, {
-      method: upload.method, body: new Uint8Array(bytes), redirect: 'error',
-      headers: { authorization, 'content-type': single ? 'text/html' : 'application/zip' },
+    const response = await new Promise<number | undefined>((resolve, reject) => {
+      const req = request(endpoint, {
+        method: 'PUT', headers: { authorization, 'content-type': single ? 'text/html' : 'application/zip' },
+      }, res => {
+        res.resume();
+        resolve(res.statusCode);
+      });
+      req.on('error', reject);
+      req.end(bytes);
     });
-    assert.ok(response.ok);
+    assert.equal(response, 201);
     const params = { uploadId: upload.uploadId, title: 'Garden' };
     const pending = await call('publish', params);
     assert.equal(pending.code, 'PUBLISH_APPROVAL_REQUIRED');
@@ -140,5 +167,24 @@ for (const kind of ['single', 'directory', 'near-limit'] as const) {
     const retry = await call('publish', params, pending.approvalId);
     assert.equal(retry.applied, false);
     assert.deepEqual((await call('list', {})).publications, []);
+    await approve(pending.approvalUrl);
+    const published = payload((await call('publish', params, pending.approvalId)).submission);
+    assert.equal(published.visibility, 'unlisted');
+    assert.equal(payload(published.webPublish).fileCount, single ? 1 : 2);
+    const selection = { submissionId: published.id };
+    for (const action of ['submit', 'withdraw']) {
+      const decision = await call(action, selection);
+      assert.equal(decision.applied, false);
+      await approve(decision.approvalUrl);
+      assert.ok(typeof decision.approvalId === 'string');
+      const result = await call(action, selection, decision.approvalId);
+      const expected = action === 'submit' ? 'public' : 'unlisted';
+      assert.equal(payload(result.submission).visibility, expected);
+      assert.equal(payload((await call('status', selection)).submission).visibility, expected);
+    }
+    const excess = await client.callTool({ name, arguments: { target: 'html_community', action: 'prepare_upload',
+      params: { kind: 'zip', filename: 'garden.zip', sizeBytes: limit + 1 } } });
+    assert.equal(excess.isError, true);
+    assert.equal(payload(payload(excess.structuredContent).error).status, 413);
   });
 }

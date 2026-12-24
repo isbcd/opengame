@@ -1,8 +1,9 @@
+import { apiUrl } from '../../shared/api-paths.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import { Hono } from 'hono';
-import { createHtmlAgentRuntime } from '../../src/routes/html-community/mount.ts';
+import { testHtmlAgent } from './html-agent.fixture.ts';
 import { createHtmlAgentUploadRoutes } from '../../src/routes/html-community/agent-upload.ts';
 import { LocalPublishApprovalStore, PublishApprovals } from '../../shared/publish-approval.ts';
 import { createAuthMiddleware, createMcpBearerAuthMiddleware, createBrowserSession, createPat, InMemoryAuthStore, SESSION_COOKIE_NAME, type AuthEnv } from '../../src/auth/index.ts';
@@ -46,25 +47,7 @@ async function setup(t: TestContext, paid = false, enabled = true, product = 'op
   const authDeps = { config, store: authStore };
   const authenticate = createAuthMiddleware(authDeps);
   const app = new Hono<AuthEnv>();
-  const records = new Map<string, string>();
-  const objects = new Map<string, Buffer>();
-  const htmlAgent = createHtmlAgentRuntime({
-    origin, policy: createHtmlCommunityPolicy(), authStore, publishApprovals: approvals, limiter,
-    storage: {
-      async putObject(key, data) { objects.set(key, Buffer.from(data as Uint8Array)); },
-      async getObjectBuffer(key) { return objects.get(key)!; },
-      async deleteObject(key) { objects.delete(key); },
-    },
-    tickets: {
-      async set(key, value) { records.set(key, value); },
-      async get(key) { return records.get(key) ?? null; },
-      async getdel(key) {
-        const value = records.get(key);
-        records.delete(key);
-        return value ?? null;
-      },
-    },
-  });
+  const { htmlAgent, objects } = testHtmlAgent(origin, authStore, approvals);
   const dispatcher = new McpToolDispatcher(config, { htmlCommunity: service, htmlAgent, publishApprovals: approvals });
   app.route('/', createHtmlAgentUploadRoutes({ ...htmlAgent, authenticate: createMcpBearerAuthMiddleware(authDeps) }));
   app.route('/', createMcpHttpRoutes({ config, dispatcher, auth: authDeps, sessionStore: new InMemoryMcpSessionStore() }));
@@ -79,7 +62,7 @@ async function setup(t: TestContext, paid = false, enabled = true, product = 'op
     assert.equal(await approvals.decide(id, { user: user.id, workspace: workspace.id }, true), true);
   };
   const cookie = SESSION_COOKIE_NAME + '=' + browser.token;
-  const studio = () => app.request(origin + '/motion-api/html-community/upload-deploy', { method: 'POST',
+  const studio = () => app.request(origin + apiUrl('html-community/upload-deploy'), { method: 'POST',
     headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },
     body: JSON.stringify({ htmlContent: html.toString(), visibility: 'unlisted' }) });
   const stage = async () => {
@@ -91,7 +74,7 @@ async function setup(t: TestContext, paid = false, enabled = true, product = 'op
   return { app, auth, invoke, approve, store, publish, studio, cookie, pat, service, approvals, stage, objects };
 }
 
-for (const product of ['openmotion', 'opengame']) for (const enabled of [true, false]) {
+for (const [product, restricted] of [['openmotion', false], ['opengame', true]] as const) for (const enabled of [true, false]) {
 test(product + ' HTML discovery, workflow and calls follow the feature flag ' + enabled, async t => {
   const h = await setup(t, false, enabled, product);
   const rpc = async (method: string, params: object, session?: string) => {
@@ -109,7 +92,7 @@ test(product + ' HTML discovery, workflow and calls follow the feature flag ' + 
   if (!enabled) {
     assert.equal(call.result.structuredContent.error.status, 404);
     assert.doesNotMatch(init.result.instructions, /html_community/);
-    if (product === 'opengame') assert.equal(init.result.capabilities.resources, undefined);
+    if (restricted) assert.equal(init.result.capabilities.resources, undefined);
     else assert.ok(!(await rpc('resources/list', {}, init.id)).result.resources.some((r: { uri: string }) => r.uri.includes('html-community')));
     assert.equal((await rpc('resources/read', { uri: 'opendesign://workflow/html-community/start' }, init.id)).result, undefined);
     return;
@@ -157,7 +140,7 @@ test('the upload ticket follows the current account plan', async t => {
 
 test('Studio submission endpoints only accept browser actors', async t => {
   const h = await setup(t);
-  const response = await h.app.request(origin + '/motion-api/html-community/upload-deploy', { method: 'POST',
+  const response = await h.app.request(origin + apiUrl('html-community/upload-deploy'), { method: 'POST',
     headers: { Authorization: 'Bearer ' + h.pat.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ htmlContent: html.toString() }) });
   assert.equal(response.status, 403);
   assert.equal(h.publish.mock.callCount(), 0);

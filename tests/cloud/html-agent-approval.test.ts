@@ -1,3 +1,4 @@
+import { runtimeEnv } from '../../shared/runtime-env.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -198,8 +199,8 @@ test('HTML confirmation shows the work, action and audience in each Studio local
   }
 });
 
-test('HTML requests are consumed once across two approval stores', { skip: !process.env.OPENMOTION_TEST_REDIS_URL }, async () => {
-  const one = new Redis(process.env.OPENMOTION_TEST_REDIS_URL!);
+test('HTML requests are consumed once across two approval stores', { skip: !runtimeEnv.get('testRedisUrl') }, async () => {
+  const one = new Redis(runtimeEnv.get('testRedisUrl')!);
   const two = one.duplicate();
   try {
     const a = harness(new PublishApprovals(new RedisPublishApprovalStore(one)));

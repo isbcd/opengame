@@ -153,6 +153,8 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
     : [];
 
   const htmlAgent = options.dispatcher.supportsHtmlAgent;
+  const allowResources = !options.hostedOpenGame || htmlAgent;
+  const htmlOnly = options.hostedOpenGame && htmlAgent;
   const registry = createToolRegistry(cloudPhase1Tools(options.publicOrigin), 'phase1-cloud', [
     ...(options.dispatcher.supportsWechatPublish ? [wechatGameTool] : []),
     ...(options.dispatcher.supportsGameCustomize ? [gameCustomizeTool] : []),
@@ -191,7 +193,7 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
     {
       capabilities: {
         tools: {},
-        ...(options.hostedOpenGame && !htmlAgent ? {} : { resources: {} }),
+        ...(allowResources ? { resources: {} } : {}),
       },
       instructions,
     },
@@ -284,19 +286,19 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
     return result;
   });
 
-  if (options.hostedOpenGame && !htmlAgent) return server;
+  if (!allowResources) return server;
 
   server.setRequestHandler('resources/list', async () => {
     return {
       resources: [
-        ...(options.hostedOpenGame ? [] : listCloudMcpResources({ templatePresentation })),
+        ...(htmlOnly ? [] : listCloudMcpResources({ templatePresentation })),
         ...(htmlAgent ? [htmlWorkflow] : []),
       ],
     };
   });
 
   server.setRequestHandler('resources/read', async (request) => {
-    if (request.params.uri === htmlWorkflow.uri ? !htmlAgent : options.hostedOpenGame) {
+    if (request.params.uri === htmlWorkflow.uri ? !htmlAgent : htmlOnly) {
       throw new CloudError('NOT_FOUND', 'Unknown resource.', { status: 404 });
     }
     const content = await readCloudMcpResource(request.params.uri, {
