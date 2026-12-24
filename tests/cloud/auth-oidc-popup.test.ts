@@ -945,7 +945,12 @@ it('keeps the hosted window sessionless and only lets the same account complete 
   }
 });
 
-it('closes a confirmed Studio popup without creating a session on a disabled instance', async () => {
+it('closes a confirmed Studio popup without creating a session or reporting a failure on a disabled instance', async t => {
+  const failures: string[] = [];
+  t.mock.method(process.stderr, 'write', (line: string) => {
+    if (line.includes('oidc_client_failure')) failures.push(JSON.parse(line).reason);
+    return true;
+  });
   const site = 'https://studio.example.test';
   const gateway = { host: 'gateway.example.test', 'x-od-public-origin': site };
   const { app, store, startLogin } = await createOidcHarness({ gateway, configOverrides: {
@@ -964,4 +969,10 @@ it('closes a confirmed Studio popup without creating a session on a disabled ins
   assert.match(html, /status: "error"/);
   assert.match(html, /window\.close\(\)/);
   assert.doesNotMatch(html, /status: "success"/);
+  assert.deepEqual(failures, []);
+  const next = await startLogin('/auth/login?popup=1&prompt=none&popup_id=studio_pending');
+  await app.request('/auth/callback?code=fixture&state=' + next.state, {
+    headers: { ...gateway, cookie: 'om_oidc_tx=wrong' },
+  });
+  assert.deepEqual(failures, ['binding_failed']);
 });
