@@ -107,6 +107,8 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     assert.match(l2, /opendesign_discover/);
     assert.match(l2, /opendesign_capability_run/);
     assert.match(l2, /opendesign_job_read\(action="wait_all"/);
+    assert.match(l2, /mode="any"/);
+    assert.match(l2, /mode="all"/);
     assert.match(l2, /opendesign_job_write/);
     assert.match(l2, /paidGenerationPolicy="forbid"/);
     assert.match(l2, /dryRun=true/);
@@ -127,7 +129,6 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     );
     assert.match(remixRef, /4 MiB/);
     assert.match(remixRef, /assets\/remix\//);
-    assert.match(remixRef, /wait_all/);
     assert.match(remixRef, /must start with `ai-`.*1–76.*Invalid drawn theme/);
     assert.match(remixRef, /a second time.*shelfRevision/s);
     assert.match(remixRef, /remix\.themeAi\.parts/);
