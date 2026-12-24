@@ -16,6 +16,7 @@ import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewedWithEn
 import { resolveTieredUpsellAudience, type UpgradeTargetTier } from './InlineUpgradeStrip';
 import { openBalanceGate } from './monetizationGateBus';
 import { resolveAccountStorageKey, resolveMonthlyToAnnualPlan } from './highArpuUpsell';
+import './monetizationGate.css';
 import './wave2Upsell.css';
 
 const DISMISSED_KEY_PREFIX = 'opengame.first-export-upsell.dismissed.v1:';
@@ -319,7 +320,7 @@ export function FirstExportUpsellBar({
 
   return (
     <div
-      className={className ? `om-first-export-upsell-bar ${className}` : 'om-first-export-upsell-bar'}
+      className={['om-first-export-upsell-bar', className].filter(Boolean).join(' ')}
       role="status"
       data-testid="first-export-upsell-bar"
       data-target-plan={targetTier}

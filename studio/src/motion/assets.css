@@ -3912,11 +3912,13 @@ video.om-step-output-art {
   flex: 1;
 }
 
-/* Video modes leave the side panel on narrow screens. Reserve the header
-   above those modes instead of adding an inset inside the gallery. */
-.om-app-stage-body .om-creative-workspace:has(> .om-studio-bar[data-video-bar]:not([data-empty])) {
+/* Video modes leave the side panel on narrow screens, and image-dock studios
+   can show a visible top bar (such as Back to Explore or Brand Kit). Reserve
+   the stage inset above those bars instead of adding an inset inside the gallery. */
+.om-app-stage-body .om-creative-workspace:has(> .om-studio-bar:is([data-video-bar], [data-image-dock-bar]):not([data-empty])) {
+  box-sizing: border-box;
   padding-block-start: var(--stage-inset, 0px);
 }
-.om-app-stage-body .om-creative-workspace:has(> .om-studio-bar[data-video-bar]:not([data-empty])) .om-assets-page[data-create-video-layout] .om-assets-library {
+.om-app-stage-body .om-creative-workspace:has(> .om-studio-bar:is([data-video-bar], [data-image-dock-bar]):not([data-empty])) .om-assets-page:is([data-create-video-layout], [data-image-dock="true"]) .om-assets-library {
   padding-block-start: 0;
 }

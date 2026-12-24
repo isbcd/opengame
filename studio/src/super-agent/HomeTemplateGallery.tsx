@@ -6,6 +6,7 @@ import { Tab, TabPanel, Tabs, TabsList } from 'open-design-ui-tabs/tabs';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import type { DesignTemplateSummary } from '../../../shared/design-project';
 import type { GameCard } from '../../../shared/game-contract';
+import { applyGameGalleryDisplayPolicy } from '../../../shared/template-display-policy';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
 import { SearchInput } from '../components/ui/SearchInput';
@@ -58,11 +59,12 @@ type Filter = 'recommended' | Category;
 const extra = new Set<Category>(['document', 'webgl']);
 const batch = 24;
 
-// A fixed two-row selection from Explore's “Play Hot Games, Remix in 1 Click” rail.
-// The live gallery is paginated and its first page does not contain all of these picks.
+// A fixed two-row landscape (16:9 / 4:3 safe) selection blending top-converting official anchors
+// with fresh, high-craft English key art across distinct genres. Keeps home cards free of cropped
+// portrait covers, low-visual screenshots, and locale-mismatched artwork.
 const featuredGames = [
-  'plants-vs-zombies', 'fire-water-duo', 'big-hero-squad', 'dream-kitchen-chef',
-  'hoop-dunk-master', 'gold-miner', 'fruit-slash-frenzy', 'billiards-3d-pro',
+  'plants-vs-zombies', 'boba-tea-adventure', 'assault-duel-combat', 'zuma-marble-blast',
+  'dream-kitchen-chef', 'heroes-tactics-war', 'bear-dash-runner', 'billiards-3d-pro',
 ].flatMap(id => {
   const game = bundledGames.find(item => item.id === id);
   return game ? [{ ...game, cover: 'cover.webp' }] : [];
@@ -385,8 +387,9 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
 
   function group(id: Category): Group {
     if (id === 'game') {
-      const list = !browseGames ? featuredGames : cloud ? games.page.games : [...communityGames, ...localGames].filter(game =>
-        matches(localizedGameTitle(game, locale), game.external?.author, t(genreLabels[game.genre])));
+      const list = !browseGames ? featuredGames : cloud ? games.page.games
+        : (needle ? [...communityGames, ...localGames] : applyGameGalleryDisplayPolicy([...communityGames, ...localGames], locale)).filter(game =>
+            matches(localizedGameTitle(game, locale), game.external?.author, t(genreLabels[game.genre])));
       return {
         count: list.length, pending: games.pending,
         retry: games.error ? games.fetchPage : undefined,
