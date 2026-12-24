@@ -23,8 +23,8 @@ const origin = 'http://127.0.0.1:4173';
 const html = Buffer.from('<!doctype html><html><head><title>Orbit</title></head><body><h1>Orbit</h1></body></html>');
 const target = 'html_community';
 
-async function setup(t: TestContext, paid = false, enabled = true, product = 'openmotion', billingPlan?: string, configured = false) {
-  const config = parseConfig({ APP_PRODUCT: product, HTML_COMMUNITY_ENABLED: String(enabled), APP_PUBLIC_ORIGIN: origin, AUTH_MODE: 'oidc', OIDC_ISSUER: origin, OIDC_CLIENT_ID: 'test', SESSION_SECRET: randomUUID(),
+async function setup(t: TestContext, paid = false, enabled: boolean | null | string = true, product = 'openmotion', billingPlan?: string, configured = false) {
+  const config = parseConfig({ APP_PRODUCT: product, ...(enabled === null ? {} : { HTML_COMMUNITY_ENABLED: String(enabled) }), APP_PUBLIC_ORIGIN: origin, AUTH_MODE: 'oidc', OIDC_ISSUER: origin, OIDC_CLIENT_ID: 'test', SESSION_SECRET: randomUUID(),
     DATABASE_URL: 'postgres://localhost/test', REDIS_URL: 'redis://localhost', PAT_AUTH_ENABLED: 'true', MODEL_GATEWAY_MODE: 'mock' });
   const authStore = new InMemoryAuthStore();
   const { user, workspace } = authStore.seedWorkspace({ displayName: 'Creator' });
@@ -81,9 +81,10 @@ async function setup(t: TestContext, paid = false, enabled = true, product = 'op
   return { adminToken, request, reserve, app, auth, invoke, approve, store, publish, studio, cookie, pat, service, approvals, stage, objects };
 }
 
-for (const [product, restricted] of [['openmotion', false], ['opengame', true]] as const) for (const enabled of [true, false]) {
-test(product + ' HTML discovery, workflow and calls follow the feature flag ' + enabled, async t => {
-  const h = await setup(t, false, enabled, product);
+for (const [product, restricted] of [['openmotion', false], ['opengame', true]] as const) for (const flag of [true, false, null, '', 'invalid']) {
+test(product + ' HTML discovery, workflow and calls follow the feature flag ' + JSON.stringify(flag), async t => {
+  const enabled = flag === true || flag === null;
+  const h = await setup(t, false, flag, product);
   const rpc = async (method: string, params: object, session?: string) => {
     const response = await h.app.request(origin + '/mcp', { method: 'POST', headers: {
       Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json', Host: new URL(origin).host,

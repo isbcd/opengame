@@ -642,7 +642,7 @@ for (const action of ['create', 'deploy', 'settings', 'submit', 'daily']) {
     const results = await Promise.allSettled([publish(0), publish(1)]);
     assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
     const rejected = results.find(r => r.status === 'rejected');
-    assert.equal(rejected?.reason.code, daily ? 'DAILY_DEPLOY_QUOTA_EXCEEDED' : 'PUBLIC_LINK_QUOTA_EXCEEDED');
+    assert.deepEqual([rejected?.reason.code, rejected?.reason.details?.limit], [daily ? 'DAILY_DEPLOY_QUOTA_EXCEEDED' : 'PUBLIC_LINK_QUOTA_EXCEEDED', 1]);
     const saved = await h.store.listAuthorSubmissions(freeOwner.userId);
     assert.equal(saved.filter(item => daily || item.visibility === 'public').length, 1);
     assert.equal((await h.service.uploadAndDeploy(owner, bundle)).submission.visibility, 'public');
@@ -798,4 +798,59 @@ test('private creation details open only for the signed-in owner', async t => {
   assert.equal((await open(owner.userId)).status, 200);
   assert.equal((await open(freeOwner.userId)).status, 404);
   assert.equal((await h.app.request(url)).status, 404);
+});
+
+test('profile submissions keep the hosted snapshot available throughout review and withdrawal', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const { submission } = await h.service.uploadAndDeploy(freeOwner, {
+    ...bundle, visibility: 'unlisted', showShareShell: false,
+  });
+  const { id, title, shareUrl, category, tags } = submission;
+  const headers = { 'content-type': 'application/json', 'x-test-user': freeOwner.userId };
+  const submit = () => h.app.request(apiUrl('html-community/submissions'), {
+    method: 'POST', headers, body: JSON.stringify({ submissionId: id, title, shareUrl, category, tags }),
+  });
+  const withdraw = () => h.app.request(apiUrl(`html-community/submissions/${id}/withdraw`), { method: 'POST', headers });
+  const open = async () => {
+    const response = await h.app.request(shareUrl);
+    return response.status === 302 ? h.app.request(response.headers.get('location')!) : response;
+  };
+  const check = async (pending: boolean) => {
+    const response = await open();
+    assert.equal(response.status, 200);
+    assert.match(await response.text(), /Solar Orbit/);
+    const stored = await h.store.getSubmission(id);
+    assert.equal(stored?.visibility, pending ? 'public' : 'unlisted');
+    assert.equal(stored?.moderationStatus, pending ? 'pending' : 'none');
+    assert.deepEqual(stored?.preflight, submission.preflight);
+    assert.equal(stored?.snapshotRevision, submission.snapshotRevision);
+    assert.equal(stored?.entryPath, submission.entryPath);
+    const feed = await h.service.getFeed({ ...freeOwner, userId: null, signedIn: false }, { query: title });
+    assert.ok(!feed.items.some(item => item.id === id));
+  };
+  await check(false);
+  assert.equal((await submit()).status, 201);
+  await check(true);
+  assert.equal((await withdraw()).status, 200);
+  await check(false);
+  assert.equal((await submit()).status, 201);
+  await check(true);
+  await h.service.moderateSubmission({ actorId: 'reviewer', providedToken: h.adminToken, itemId: id, decision: 'taken_down' });
+  assert.equal((await submit()).status, 410);
+  assert.equal((await withdraw()).status, 410);
+  assert.equal((await open()).status, 410);
+});
+
+test('new links and changed destinations still need a manual review', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const { submission } = await h.service.uploadAndDeploy(freeOwner, { ...bundle, visibility: 'unlisted' });
+  const shareUrl = `${h.shareOrigin}/share/html/other/`;
+  for (const submissionId of [undefined, submission.id]) {
+    const linked = await h.service.createSubmission(freeOwner, { submissionId, title: 'Orbit', shareUrl });
+    assert.equal(linked.submission.preflight?.ok, false);
+    assert.equal(linked.submission.moderationStatus, 'pending');
+    assert.equal(await h.service.getSnapshotAccess(linked.submission.id), null);
+  }
 });

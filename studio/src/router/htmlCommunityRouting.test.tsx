@@ -4,10 +4,15 @@ import { expect, it, vi } from 'vitest';
 import { readWorkspacePage } from '../motion/workspacePageRouting';
 import { createAppRouteObjects } from './createAppRouter';
 
-it.each([true, false])('matches direct community destinations when enabled is %s', enabled => {
+const defaultEnabled = true;
+
+it.each([true, false, undefined])('matches direct community destinations when enabled is %s', setting => {
+  const enabled = setting ?? defaultEnabled;
   const runtime = document.createElement('meta');
-  runtime.dataset.htmlCommunityDisabled = enabled ? '0' : '1';
-  document.head.append(runtime);
+  runtime.content = 'cloud-diskless';
+  if (enabled === false) runtime.dataset.htmlCommunityDisabled = '1';
+  if (enabled === false) vi.stubEnv('HTML_COMMUNITY_ENABLED', 'true');
+  if (setting !== undefined) document.head.append(runtime);
   const fetchSpy = vi.spyOn(globalThis, 'fetch');
   try {
     const routes = createAppRouteObjects(null);
@@ -17,7 +22,7 @@ it.each([true, false])('matches direct community destinations when enabled is %s
       expect(matched?.id, path).toBe(enabled ? id : 'not-found');
       const page = readWorkspacePage('', '', path);
       expect(page.notFound, path).toBe(!enabled);
-      expect(Boolean(page.htmlCommunity || page.profile)).toBe(enabled);
+      expect(Boolean(page.htmlCommunity || page.profile)).toBe(Boolean(enabled));
     }
     expect(readWorkspacePage('?page=profile', '', '/').notFound).toBe(!enabled);
     expect(readWorkspacePage('?page=html', '', '/').notFound).toBe(!enabled);
@@ -27,5 +32,17 @@ it.each([true, false])('matches direct community destinations when enabled is %s
   } finally {
     fetchSpy.mockRestore();
     runtime.remove();
+    vi.unstubAllEnvs();
+  }
+});
+
+it.each([
+  [undefined, defaultEnabled], ['', false], ['invalid', false], ['false', false], ['true', true], [' ON ', true],
+] as const)('uses the standalone build flag %s only without a runtime setting', (value, enabled) => {
+  vi.stubEnv('HTML_COMMUNITY_ENABLED', value);
+  try {
+    expect(readWorkspacePage('', '', '/html-explore').notFound).toBe(!enabled);
+  } finally {
+    vi.unstubAllEnvs();
   }
 });
