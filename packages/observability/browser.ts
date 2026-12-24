@@ -560,10 +560,12 @@ async function sendRenderCrash(event: SentryTypes.ErrorEvent): Promise<void> {
     const client = renderCrashClient;
     if (!client) return;
     const options = client.getOptions();
-    // Apply the same error sampleRate as Sentry's _processEvent before charging Lens's quota.
+    // Fatal React render-boundary crashes capture at 100% whenever error reporting is enabled
+    // (unified with OpenTV cloudSentry), while preserving errorSampleRate <= 0 as a hard kill-switch
+    // and still enforcing Lens consent + session error quota via beforeSend.
     const rawSampleRate = options.sampleRate ?? activeConfig?.errorSampleRate;
-    if (typeof rawSampleRate === 'number' && Number.isFinite(rawSampleRate)) {
-      if (rawSampleRate <= 0 || (rawSampleRate < 1 && Math.random() >= rawSampleRate)) return;
+    if (typeof rawSampleRate === 'number' && Number.isFinite(rawSampleRate) && rawSampleRate <= 0) {
+      return;
     }
     // Sentry 11 runs beforeSend in captureEvent, upstream of sendEvent.
     // Apply Lens consent and quota once, then send only the prepared event
