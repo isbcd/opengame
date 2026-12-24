@@ -1,5 +1,6 @@
 {
   "zh-CN": {
+    "Sign-in failed. Choose another sign-in method or try again.": "这次登录没成功，请换一种方式，或再试一次",
     "Verification is unavailable. Try again or use another sign-in method.": "暂时无法完成验证，请重试或选择其他登录方式。",
     "Go to sign-in page": "去登录页",
     "Check your internet connection and try again.": "请检查网络连接后重试。",
@@ -79,6 +80,7 @@
     "Free starter credits for new accounts": "新账号可获免费初始积分"
   },
   "ja": {
+    "Sign-in failed. Choose another sign-in method or try again.": "ログインできませんでした。別の方法でログインするか、もう一度お試しください。",
     "Verification is unavailable. Try again or use another sign-in method.": "現在、認証できません。再試行するか、別のログイン方法を選んでください。",
     "Go to sign-in page": "ログインページへ",
     "Check your internet connection and try again.": "インターネット接続を確認して、もう一度お試しください。",
@@ -158,6 +160,7 @@
     "Free starter credits for new accounts": "新規アカウントに無料クレジットを付与"
   },
   "ko": {
+    "Sign-in failed. Choose another sign-in method or try again.": "로그인하지 못했습니다. 다른 로그인 방법을 선택하거나 다시 시도해 주세요.",
     "Verification is unavailable. Try again or use another sign-in method.": "지금은 인증할 수 없습니다. 다시 시도하거나 다른 로그인 방법을 선택하세요.",
     "Go to sign-in page": "로그인 페이지로 이동",
     "Check your internet connection and try again.": "인터넷 연결을 확인하고 다시 시도하세요.",
@@ -237,6 +240,7 @@
     "Free starter credits for new accounts": "신규 계정에 무료 크레딧 제공"
   },
   "de": {
+    "Sign-in failed. Choose another sign-in method or try again.": "Anmeldung fehlgeschlagen. Wähle eine andere Anmeldemethode oder versuche es erneut.",
     "Verification is unavailable. Try again or use another sign-in method.": "Die Überprüfung ist nicht verfügbar. Versuche es erneut oder wähle eine andere Anmeldemethode.",
     "Go to sign-in page": "Zur Anmeldeseite",
     "Check your internet connection and try again.": "Prüfe deine Internetverbindung und versuche es erneut.",
@@ -316,6 +320,7 @@
     "Free starter credits for new accounts": "Kostenloses Startguthaben für neue Konten"
   },
   "fr": {
+    "Sign-in failed. Choose another sign-in method or try again.": "La connexion a échoué. Choisissez un autre mode de connexion ou réessayez.",
     "Verification is unavailable. Try again or use another sign-in method.": "Vérification indisponible. Réessayez ou choisissez un autre mode de connexion.",
     "Go to sign-in page": "Aller à la page de connexion",
     "Check your internet connection and try again.": "Vérifiez votre connexion Internet et réessayez.",
@@ -395,6 +400,7 @@
     "Free starter credits for new accounts": "Crédits de départ gratuits pour les nouveaux comptes"
   },
   "ru": {
+    "Sign-in failed. Choose another sign-in method or try again.": "Не удалось войти. Выберите другой способ входа или повторите попытку.",
     "Verification is unavailable. Try again or use another sign-in method.": "Проверка недоступна. Повторите попытку или выберите другой способ входа.",
     "Go to sign-in page": "На страницу входа",
     "Check your internet connection and try again.": "Проверьте подключение к интернету и повторите попытку.",
@@ -474,6 +480,7 @@
     "Free starter credits for new accounts": "Бесплатные стартовые кредиты для новых аккаунтов"
   },
   "es": {
+    "Sign-in failed. Choose another sign-in method or try again.": "No se pudo iniciar sesión. Elige otro método de inicio de sesión o inténtalo de nuevo.",
     "Verification is unavailable. Try again or use another sign-in method.": "La verificación no está disponible. Inténtalo de nuevo o elige otro método de inicio de sesión.",
     "Go to sign-in page": "Ir a la página de inicio de sesión",
     "Check your internet connection and try again.": "Comprueba tu conexión a Internet e inténtalo de nuevo.",
@@ -553,6 +560,7 @@
     "Free starter credits for new accounts": "Créditos iniciales gratis para cuentas nuevas"
   },
   "pt-BR": {
+    "Sign-in failed. Choose another sign-in method or try again.": "Não foi possível entrar. Escolha outra forma de entrar ou tente novamente.",
     "Verification is unavailable. Try again or use another sign-in method.": "A verificação está indisponível. Tente novamente ou escolha outra forma de entrar.",
     "Go to sign-in page": "Ir para a página de login",
     "Check your internet connection and try again.": "Verifique sua conexão com a internet e tente novamente.",
@@ -632,6 +640,7 @@
     "Free starter credits for new accounts": "Créditos iniciais gratuitos para novas contas"
   },
   "it": {
+    "Sign-in failed. Choose another sign-in method or try again.": "Accesso non riuscito. Scegli un altro metodo di accesso o riprova.",
     "Verification is unavailable. Try again or use another sign-in method.": "Verifica non disponibile. Riprova o scegli un altro metodo di accesso.",
     "Go to sign-in page": "Vai alla pagina di accesso",
     "Check your internet connection and try again.": "Controlla la connessione a Internet e riprova.",
@@ -711,6 +720,7 @@
     "Free starter credits for new accounts": "Crediti iniziali gratuiti per i nuovi account"
   },
   "tr": {
+    "Sign-in failed. Choose another sign-in method or try again.": "Giriş yapılamadı. Başka bir giriş yöntemi seçin veya tekrar deneyin.",
     "Verification is unavailable. Try again or use another sign-in method.": "Doğrulama şu anda kullanılamıyor. Tekrar deneyin veya başka bir giriş yöntemi seçin.",
     "Go to sign-in page": "Giriş sayfasına git",
     "Check your internet connection and try again.": "İnternet bağlantınızı kontrol edip tekrar deneyin.",

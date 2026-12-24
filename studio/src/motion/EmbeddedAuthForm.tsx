@@ -31,6 +31,7 @@ export type EmbeddedAuthFormProps = {
   theme: 'light' | 'dark';
   compact: boolean;
   expired?: boolean;
+  providerFailed?: boolean;
   initialEmail?: string;
   onEmailStart?: (email: string) => void;
   hostedRecoveryNotice?: string;
@@ -86,6 +87,8 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
   const errorId = useId();
   const error = errorCode && t((!english ? recoveryLabels[errorCode] : undefined) ?? messages[errorCode]
     ?? 'Sign-in failed. Please try again or choose another sign-in method.');
+  const message = error || (props.providerFailed && t('Sign-in failed. Choose another sign-in method or try again.'));
+  const alert = message && <p id={errorId} role="alert"><span>{message}</span></p>;
   const showForgotPassword = step === 'password' && errorCode === 'INVALID_EMAIL_OR_PASSWORD'
     && Boolean(props.providers.forgotPasswordUrl);
   const [restart, setRestart] = useState(Boolean(props.expired));
@@ -216,6 +219,7 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
       </div>
       {emailEnabled && <div className="om-auth-divider">{t('or')}</div>}
     </>}
+    {!emailEnabled && alert}
     {emailEnabled && <form method={direct ? 'post' : undefined} onSubmit={onSubmit}>
       {initial ? <>
         {!props.expired && <div className="om-auth-offer">{english
@@ -253,7 +257,7 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
       {turnstile.enabled && turnstile.siteKey && !profile && !busy && !restart && !paused &&
         <EmbeddedTurnstile onUnavailable={direct ? pauseChallenge : undefined} siteKey={turnstile.siteKey} resetKey={revision} theme={props.theme}
           appearance={initial ? 'always' : 'interaction-only'} onTokenChange={setToken} />}
-      {error && <p id={errorId} role="alert"><span>{error}</span></p>}
+      {alert}
       {showForgotPassword && <div className="om-auth-recovery-actions">
         <a className="om-auth-recovery" href={props.providers.forgotPasswordUrl}
           target="_blank" rel="noopener noreferrer" aria-description={t('Opens provider page')}

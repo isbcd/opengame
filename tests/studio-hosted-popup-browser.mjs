@@ -95,8 +95,8 @@ async function run(browser, scenario) {
   }, { endpoint: scenario === 'summary-redirect' ? '/account/summary' : '/sign-in/social', simulateRedirect });
   const errors = [], requests = [];
   if (scenario === 'dnt') await page.addInitScript(() => Object.defineProperty(navigator, 'doNotTrack', { value: '1' }));
-  const decline = { cancel: 'access_denied', 'provider-failure': 'failed', 'cancel-old': 'user_cancelled_authorize' }[scenario];
-  const provider = { 'provider-failure': 'github', 'cancel-old': 'apple' }[scenario] ??
+  let decline = { cancel: 'access_denied', 'provider-failure': 'failed', 'cancel-old': 'user_cancelled_authorize' }[scenario];
+  let provider = { 'provider-failure': 'github', 'cancel-old': 'apple' }[scenario] ??
     (Object.hasOwn(providerOrigins, scenario) ? scenario : 'google');
   let redirects = 0, callback, errorCallback, ready = false, resolutions = 0, exchanges = 0, dismissals = 0;
   page.on('pageerror', error => errors.push(error.name));
@@ -238,7 +238,17 @@ async function run(browser, scenario) {
         assert.equal(await page.evaluate(() => !!(window.completed || window.replayed)), false);
         assert.deepEqual([ready, redirects, resolutions, exchanges], [false, 0, 0, 0]);
         assert.deepEqual(errors, []);
-        return;
+        const alert = page.getByRole('alert');
+        if (scenario !== 'provider-failure') {
+          assert.equal(await alert.count(), 0);
+          return;
+        }
+        await alert.waitFor();
+        assert.equal(await alert.innerText(), 'Sign-in failed. Choose another sign-in method or try again.');
+        decline = undefined;
+        provider = 'google';
+        await page.locator('[data-auth-provider=google]').click();
+        await alert.waitFor({ state: 'detached' });
       }
       if (scenario === 'another-tab') {
         const popup = await popupOpened;
@@ -261,6 +271,7 @@ async function run(browser, scenario) {
         assert.equal(redirects, 0);
         assert.equal(exchanges, 0);
         if (scenario === 'closed') {
+          assert.equal(await page.getByRole('alert').count(), 0);
           assert.equal(await page.locator('textarea').inputValue(), 'my draft');
           assert.deepEqual(errors, []);
           return;

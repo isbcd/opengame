@@ -12,6 +12,7 @@ import {
 export type AuthPopupOutcome =
   | { readonly kind: 'success'; readonly verifiedViaSession?: boolean }
   | { readonly kind: 'cancelled' }
+  | { readonly kind: 'provider-error' }
   | { readonly kind: 'error' }
   | { readonly kind: 'closed' }
   | { readonly kind: 'blocked' }
@@ -211,7 +212,7 @@ export function openAuthPopup(
   const handleSignal = (raw: unknown) => {
     if (!isAuthPopupResultMessage(raw)) return;
     if (!matchesAttempt(raw)) return;
-    finish({ kind: raw.status === 'provider-error' ? 'cancelled' : raw.status }, true);
+    finish({ kind: raw.status }, true);
   };
 
   const onMessage = (event: MessageEvent) => {

@@ -16,7 +16,7 @@ interface Options {
   workType?: string;
   onEmailExpired?: () => void;
   onExchanging?: () => void;
-  disconnect: () => void;
+  disconnect: (providerFailed: boolean) => void;
   beforeRedirect: () => void;
   complete: (result: { method: 'provider' } | { method: 'email'; ownerEpoch?: number }) => void;
   cancel: () => void;
@@ -140,10 +140,10 @@ export function beginStudioLogin(options: Options) {
     callback.searchParams.set('prompt', 'none');
     const ready = async () => owns() && await providerClient.ready(id) && owns();
     let disconnected = false;
-    const unlock = () => {
+    const unlock = (providerFailed = false) => {
       if (!owns()) return;
       waitingForProvider = false;
-      options.disconnect();
+      options.disconnect(providerFailed);
     };
     try {
       const outcome = await openAuthPopup(callback.href, {
@@ -153,6 +153,7 @@ export function beginStudioLogin(options: Options) {
         onPopupDisconnected: () => { disconnected = true; unlock(); },
       });
       if (!owns()) return;
+      if (outcome.kind === 'provider-error') return unlock(true);
       if (outcome.kind === 'cancelled' || outcome.kind === 'closed' || (outcome.kind === 'timeout' && disconnected)) {
         unlock();
         return;

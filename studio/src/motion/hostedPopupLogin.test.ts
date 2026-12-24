@@ -224,7 +224,7 @@ it('lets the user change providers after denial, keeping the entry but issuing a
     await result;
   }
   expect(ids.size).toBe(2);
-  expect(options.disconnect).toHaveBeenCalledTimes(2);
+  expect(options.disconnect.mock.calls).toEqual([[false], [true]]);
   expect(window.location.assign).not.toHaveBeenCalled();
   expect(odSilentSignInFrame.run).not.toHaveBeenCalled();
 });

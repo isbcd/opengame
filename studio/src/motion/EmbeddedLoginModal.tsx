@@ -98,6 +98,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const [configuration, updateConfiguration] = useState<Begin | null>(null);
   // A configuration request may complete after a failed page-cache restore.
   const setConfiguration = (next: Begin | null) => updateConfiguration(recordingBlocked.current ? null : next);
+  const [providerFailed, setProviderFailed] = useState(false);
   const [failed, setFailed] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
   const [attemptVersion, setAttemptVersion] = useState(0);
@@ -150,6 +151,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   }, [props.open]);
   useEffect(() => {
     setEmailExpired(false);
+    setProviderFailed(false);
     if (!props.open) { interactionOwner.current = 'guest'; setSavedEmail(''); return; }
     setConfiguration(null);
     setFailed(recordingBlocked.current);
@@ -172,7 +174,10 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         onExchanging: () => setRedirecting(true),
         beforeRedirect: () => { setRedirecting(true); saveForRedirect.current(); },
         cancel: () => latest.current.onClose(),
-        disconnect: () => setRedirecting(false),
+        disconnect: failed => {
+          setProviderFailed(failed);
+          setRedirecting(false);
+        },
         complete: async result => {
           if (closed.current || committed.current) return;
           committed.current = true;
@@ -314,7 +319,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           <Button variant="primary" type="button" onClick={hosted}>{t('Continue on OpenDesign')}</Button>
         </>}
         {configuration && !redirecting && <EmbeddedAuthForm key={emailExpired ? 'expired' : attemptVersion}
-          expired={emailExpired} initialEmail={savedEmail} locale={locale} providers={{
+          expired={emailExpired} providerFailed={providerFailed} initialEmail={savedEmail} locale={locale} providers={{
           ...configuration,
           // Match hosted provider order without hiding or inventing configured methods.
           providers: (['google', 'github', 'apple', 'email'] as const).filter(provider =>
@@ -323,6 +328,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           theme={theme} compact={!showcaseVisible}
           onAuthenticated={direct?.finish ?? authenticated}
           onEmailStart={direct ? address => {
+            setProviderFailed(false);
             if (isGameInteraction(props.pendingRedirectDraft)) {
               if (interactionOwner.current === 'guest') interactionOwner.current = direct.signal;
               else if (savedEmail.toLowerCase() !== address.toLowerCase()) interactionOwner.current = null;
@@ -332,6 +338,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
             reportPrimaryClick();
           } : undefined}
           onProvider={direct ? provider => {
+            setProviderFailed(false);
             if (interactionOwner.current !== 'guest') cancelInteraction();
             reportPrimaryClick();
             setRedirecting(true);
