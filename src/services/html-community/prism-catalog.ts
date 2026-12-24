@@ -71,6 +71,7 @@ const safeOptionalHttpsUrl = z.string().max(1024).refine(
 
 const PRISM_SOURCE_KINDS = [
   'game-template',
+  'curated-game',
   'design-template',
   'motion-template',
   'open-source',
