@@ -573,15 +573,49 @@ describe('HTML Community 11-locale SEO URLs, hreflang, and sitemap', () => {
     assert.throws(() => parsePrismHtmlCommunityPublication(samplePub, 'prod'), /environment mismatch/i);
 
     let requestedUrl = '';
+    let fetchCalls = 0;
+    let statusToReturn = 200;
     const loader = createPrismHtmlCommunityCatalogLoader('dev', {
+      cacheTtlMs: 5,
+      failureBackoffMs: 20,
       fetchImpl: (async (input: string | URL | Request) => {
         requestedUrl = String(input);
+        fetchCalls += 1;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        if (statusToReturn !== 200) {
+          return new Response('upstream error', { status: statusToReturn });
+        }
         return new Response(JSON.stringify(samplePub), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }) as typeof fetch,
     });
-    const loaded = await loader();
+    // Concurrent cold-start calls must coalesce into a single upstream fetch.
+    const [loaded1, loaded2] = await Promise.all([loader(), loader()]);
+    assert.equal(fetchCalls, 1);
     assert.match(requestedUrl, /^https:\/\/r\.powerformer\.net\/resources\/be62e358-5715-4cd3-ae05-c1108f7a1ca7\/channels\/default\/main\.json$/);
-    assert.equal(loaded.length, 1);
-    assert.equal(loaded[0]?.i18n?.['zh-CN']?.description, '快节奏六边形 HTML5 益智小游戏');
+    assert.equal(loaded1.length, 1);
+    assert.equal(loaded2[0]?.i18n?.['zh-CN']?.description, '快节奏六边形 HTML5 益智小游戏');
+
+    // After TTL expiry, an HTTP 503 must preserve last-known-good cached items (not fall back to seed).
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    statusToReturn = 503;
+    const stale = await loader();
+    assert.equal(stale.length, 1);
+    assert.equal(stale[0]?.id, 'oss-hextris');
+
+    // Intentionally empty validated publication must be honored rather than resurrecting seeded items.
+    const emptyLoader = createPrismHtmlCommunityCatalogLoader('dev', {
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            ...samplePub,
+            content: {
+              en: { ...samplePub.content.en, items: [] },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )) as typeof fetch,
+    });
+    const emptyItems = await emptyLoader();
+    assert.equal(emptyItems.length, 0);
   });
 });

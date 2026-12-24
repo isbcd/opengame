@@ -5935,9 +5935,18 @@ export function createApiApp(deps: CreateApiAppDeps): {
         const itemParam = extractHtmlCommunityItemParam(pathname);
         const categoryParam = extractHtmlCommunityCategoryParam(pathname);
         const htmlRoute = parseLocalizedHtmlCommunityPath(pathname);
-        const seoItem = itemParam
-          ? await htmlCommunityService.findSeoItem(itemParam).catch(() => null)
-          : null;
+        let seoItem = null;
+        if (itemParam) {
+          try {
+            seoItem = await htmlCommunityService.findSeoItem(itemParam);
+          } catch {
+            // Operational failure (e.g. DB outage) must return retryable 503 rather than false 404/noindex.
+            return c.text('Service temporarily unavailable', 503, {
+              'Retry-After': '30',
+              'Cache-Control': 'no-store',
+            });
+          }
+        }
         const missingItem = Boolean(itemParam && !seoItem);
         if (missingItem) {
           notFoundRoute = true;

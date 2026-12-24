@@ -161,11 +161,13 @@ export function parsePrismHtmlCommunityPublication(
 }
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
+const FAILURE_BACKOFF_MS = 15 * 1000;
 
 /**
- * Builds a cached Prism catalog loader for `HtmlCommunityCloudService`.
- * Never falls back from `prod` to `dev`; when the requested environment has no publication yet
- * or is temporarily unreachable, falls back to the bundled seeded catalog.
+ * Builds a single-flight cached Prism catalog loader for `HtmlCommunityCloudService`.
+ * Never falls back from `prod` to `dev`; preserves the last-known-good publication across
+ * transient HTTP/network failures with bounded retry backoff, and honors intentionally empty
+ * validated publications.
  */
 export function createPrismHtmlCommunityCatalogLoader(
   environment: PrismHtmlEnvironment,
@@ -173,31 +175,49 @@ export function createPrismHtmlCommunityCatalogLoader(
     fetchImpl?: typeof fetch;
     resourceId?: string;
     cacheTtlMs?: number;
+    failureBackoffMs?: number;
   } = {},
 ): () => Promise<HtmlCommunityItem[]> {
   const fetchFn = options.fetchImpl ?? fetch;
   const resourceId = options.resourceId ?? HTML_COMMUNITY_PRISM_RESOURCE_ID;
   const ttlMs = options.cacheTtlMs ?? CACHE_TTL_MS;
+  const backoffMs = options.failureBackoffMs ?? FAILURE_BACKOFF_MS;
   let cached: { expiresAt: number; items: HtmlCommunityItem[] } | null = null;
+  let nextRetryAt = 0;
+  let inFlight: Promise<HtmlCommunityItem[]> | null = null;
 
-  return async () => {
+  return () => {
     const now = Date.now();
     if (cached && cached.expiresAt > now) {
-      return cached.items;
+      return Promise.resolve(cached.items);
     }
+    if (now < nextRetryAt) {
+      return cached ? Promise.resolve(cached.items) : loadSeededHtmlCommunityCatalog();
+    }
+    if (inFlight) {
+      return inFlight;
+    }
+
     const url = prismCatalogUrl(environment, resourceId);
-    try {
-      const response = await fetchFn(url, { headers: { Accept: 'application/json' } });
-      if (response.ok) {
-        const parsed = parsePrismHtmlCommunityPublication(await response.json(), environment);
-        if (parsed.items.length > 0) {
-          cached = { expiresAt: now + ttlMs, items: parsed.items };
-          return parsed.items;
+    inFlight = (async () => {
+      try {
+        const response = await fetchFn(url, { headers: { Accept: 'application/json' } });
+        if (!response.ok) {
+          throw new Error(`Prism HTML Community HTTP ${response.status}`);
         }
+        const parsed = parsePrismHtmlCommunityPublication(await response.json(), environment);
+        cached = { expiresAt: Date.now() + ttlMs, items: parsed.items };
+        nextRetryAt = 0;
+        return parsed.items;
+      } catch {
+        nextRetryAt = Date.now() + backoffMs;
+        if (cached) return cached.items;
+        return loadSeededHtmlCommunityCatalog();
+      } finally {
+        inFlight = null;
       }
-    } catch {
-      if (cached) return cached.items;
-    }
-    return loadSeededHtmlCommunityCatalog();
+    })();
+
+    return inFlight;
   };
 }
