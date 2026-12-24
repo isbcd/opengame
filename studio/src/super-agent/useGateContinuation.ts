@@ -17,6 +17,7 @@ export function useGateContinuation(card: SuperAgentActionCard, key: string, res
   // A gate can report recovery repeatedly (focus, polling or a modal). Only the
   // explicit retry controls may adopt the account offered by a conflict.
   function begin() {
+    if (attempt.current?.key === key && (attempt.current.pending || attempt.current.failed)) return;
     if (resume) attempt.current = { key, submission: captureChatSubmission() };
   }
   async function run(manual = false) {
@@ -42,7 +43,7 @@ export function useGateContinuation(card: SuperAgentActionCard, key: string, res
   }
   const retry = resume && retryable ? () => {
     if (attempt.current?.key !== key) begin();
-    void run(true).catch(() => { /* The workspace already reported the failure. */ });
+    void run(true).catch(() => { /* fail-open: The workspace already reported the failure. */ });
   } : undefined;
   return {
     recovered: recovered.has(key), begin, retry,

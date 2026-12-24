@@ -68,7 +68,7 @@ export async function createGameStorage(
       const pair = JSON.parse(owner);
       if (Array.isArray(pair) && typeof pair[0] === "string") return { user: pair[0], workspace: pair[1] };
     } catch {
-      // An opaque owner cannot authorize a draft.
+      // fail-open: An opaque owner cannot authorize a draft.
     }
   };
   let user = identity()?.user;

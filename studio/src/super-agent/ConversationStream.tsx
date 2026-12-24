@@ -747,6 +747,7 @@ export function ConversationStream({
     if (!draftSeed || appliedDraftSeedRef.current === draftSeed.id) return;
     appliedDraftSeedRef.current = draftSeed.id;
     if (draftSeed.restoreOnly && (composerRef.current?.getSnapshot().text || attachmentsRef.current.length)) return;
+    if (draftSeed.attachments) onAttachmentsChange(draftSeed.attachments);
     draftSubmission.current = draftSeed.submission;
     invalidatePendingUploads();
     pendingDraftRequestIdRef.current = draftSeed.requestId ? { text: draftSeed.text, requestId: draftSeed.requestId } : null;
@@ -773,7 +774,7 @@ export function ConversationStream({
     }
     if (draftSeed.remix) triggerRemixAttention();
     requestAnimationFrame(() => composerRef.current?.focus());
-  }, [draftSeed, chat?.messages.length, enterMode, invalidatePendingUploads, resetModeOptions, triggerRemixAttention]);
+  }, [draftSeed, onAttachmentsChange, chat?.messages.length, enterMode, invalidatePendingUploads, resetModeOptions, triggerRemixAttention]);
 
   // Runs after the `draftSeed` effect so a handoff switching chats in the same commit keeps its
   // seeded prompt and attachments, while any ordinary task switch cancels in-flight uploads and

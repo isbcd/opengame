@@ -27,6 +27,7 @@ export function hasCardRetry(card: string) {
     const saved = parseWorkspaceRetry(readStorage('session', workspaceRetryKey));
     return saved?.card === card && getPrivateSwrIdentity() === `${saved.user}:${saved.workspace}` && matchesAuthReturnPath(saved.route);
   } catch {
+    // fail-open: Storage is optional. The live card can still retry.
     return false;
   }
 }

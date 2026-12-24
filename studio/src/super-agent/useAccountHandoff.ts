@@ -165,7 +165,7 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
       }
     }).catch(() => {});
     return () => { mounted.current = false; generation.current++; };
-  }, [handoffKey, isCurrent, readAccount, runStart, signInOnly]);
+  }, [handoffKey, isCurrent, readAccount, runStart, signInOnly, transition]);
 
   const start = useCallback(async (target: SuperAgentActionCard = card) => {
     if (!mounted.current || !['idle', 'failed'].includes(current.current.status)) return;

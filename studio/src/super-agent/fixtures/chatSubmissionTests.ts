@@ -25,7 +25,7 @@ export function registerChatSubmissionTests(
   },
 ) {
   for (const kind of ['sign_in', 'web_publish_sign_in', 'top_up', 'upgrade_tier', 'concurrency_limit', 'billing_attention'] as const) {
-    it.each(['account', 'workspace'])('retries ' + kind + ' on its card after a %s conflict without editing the composer', async change => {
+    it.each(['account', 'workspace'])('retries ' + kind + ' on its card after %s conflict without editing the composer', async change => {
       const harness = setup();
       const chat = harness.handoffChat;
       const card = { id: kind + change, kind, entry: 'agent_media_signed_out' as const, provider: 'account' as const,
@@ -89,7 +89,7 @@ export function registerChatSubmissionTests(
       const recovered = getMonetizationGateSnapshot()?.onRecovered;
       if (recovered) {
         bind(current.user, current.workspace);
-        await act(async () => { await Promise.resolve(recovered()).catch(() => {}); });
+        await act(async () => { await expect(Promise.resolve(recovered())).rejects.toThrow(); });
       }
       await vi.waitFor(() => expect(posts).toHaveLength(1));
       expect(posts[0]).toMatchObject({ user: 'first', workspace: 'shared', body: { attachments: [] } });
@@ -97,7 +97,7 @@ export function registerChatSubmissionTests(
       if (kind === 'web_publish_sign_in') expect(posts[0].body.hiddenInstructions).toContain('target: game game-id');
       checkDraft();
       if (recovered) {
-        await act(async () => { await Promise.resolve(recovered()).catch(() => {}); });
+        await act(async () => { await expect(Promise.resolve(recovered())).rejects.toThrow(); });
         expect(posts).toHaveLength(1);
       }
       if (change === 'workspace') {
@@ -137,10 +137,12 @@ export function registerChatSubmissionTests(
     onTestFinished(() => { skins.clearAgentEdit(gameId); bindChatAccount(null); setCachedCloudDisklessMode(null); });
     const fallback = globalThis.fetch;
     const writes: string[][] = [];
+    const targets: unknown[] = [];
     globalThis.fetch = async (input, init) => {
       const path = SUPER_AGENT_API + '/chats/' + chat.id;
       if (String(input) === path) return Response.json({ conversation: chat });
       if (String(input) === path + '/turn' && init?.method === 'POST') {
+        targets.push(JSON.parse(String(init.body)).attachments);
         writes.push([new Headers(init.headers).get('x-studio-draft-user-id')!, JSON.parse(String(init.body)).text]);
         if (writes.length > 1) return Response.json({ conversation: chat });
         return Response.json({ code: 'DRAFT_OWNER_MISMATCH', current: {
@@ -166,6 +168,8 @@ export function registerChatSubmissionTests(
     expect(document.body.textContent).toContain('Second');
     await act(async () => getContainer().querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
     await vi.waitFor(() => expect(writes).toEqual([['first', next], ['second', next]]));
+    expect(targets[0]).toHaveLength(1);
+    expect(targets[1]).toEqual(targets[0]);
   });
 
   it.each(['account', 'workspace'])('keeps the brief when the %s changes during chat creation', async change => {
@@ -188,6 +192,7 @@ export function registerChatSubmissionTests(
       if (init?.method === 'POST' && String(input).startsWith(SUPER_AGENT_API + '/chats')) {
         const headers = new Headers(init.headers);
         const body = JSON.parse(String(init.body));
+        if (writes.length && change === 'account') retryTurn = body.turn ?? body;
         writes.push([headers.get('x-studio-draft-user-id')!, headers.get('x-studio-draft-workspace-id')!, (body.turn ?? body).text]);
         if (writes.length > 1) return Response.json({ conversation: harness.handoffChat, turnStarted: true });
       }
@@ -197,8 +202,10 @@ export function registerChatSubmissionTests(
     setCachedCloudDisklessMode(true);
     bind('first', 'shared');
     setPrivateSwrIdentity({ userId: 'first', workspaceId: 'shared' });
+    let retryTurn: unknown;
     const prompt = 'Keep this brief';
-    queueSuperAgentHandoff({ autoSend: true, prompt, requestId: 'stable' });
+    queueSuperAgentHandoff({ autoSend: true, prompt, requestId: 'stable', hiddenInstructions: 'Keep the brief',
+      attachments: [{ id: 'source', kind: 'asset', title: 'source.png', modality: 'image', versionId: 'v1' }] });
     await harness.render(null);
     await vi.waitFor(() => expect(harness.createStarted()).toBe(true));
     bind(current.user, current.workspace);
@@ -218,6 +225,7 @@ export function registerChatSubmissionTests(
     await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
     await vi.waitFor(() => expect(writes).toHaveLength(2));
     expect(writes[1]).toEqual([current.user, current.workspace, prompt]);
+    if (change === 'account') expect(retryTurn).toMatchObject({ hiddenInstructions: 'Keep the brief', attachments: [{ id: 'source' }] });
     expect(harness.onChatIdChange).toHaveBeenCalledTimes(1);
   });
 }
