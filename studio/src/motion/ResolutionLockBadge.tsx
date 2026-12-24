@@ -29,7 +29,7 @@ export function isResolutionLockedForComposer(
     ? (imageResolutionCap(account, bareModelId) ?? (!accountNotIncluded && accountPlan ? imageResolutionCapForPlan(accountPlan, bareModelId) : undefined))
     : undefined;
   if (imageCap) return exceedsResolutionCap(value, imageCap);
-  return highResLockedForPlan && /^(2k|4k|2160p|1440p)$/i.test(value.trim());
+  return highResLockedForPlan && /^(2k|4k|8k|2160p|1440p)$/i.test(value.trim());
 }
 
 function lockedTierLabel(fieldKey: string, val: unknown): string | null {

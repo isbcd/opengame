@@ -7,6 +7,8 @@ import { cn } from '../components/ui/cn';
 import { Popover } from '../components/ui/Popover';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { ModelPickerRow, ModelPickerTierTag, ModelPickerUpgradeBar, resolutionLockedTier } from '../motion/ModelPickerMenu';
+import { useBlackFridayActive } from '../motion/campaignAttribution';
 import {
   applyModelParamChange,
   effectiveFieldValue,
@@ -40,6 +42,8 @@ export function ModelParameterPills({
   popoverClassName = 'om-sa-ssot-popover',
   openMenu,
   disabled,
+  isLockedResolution,
+  onLockedResolutionClick,
   onOpenMenuChange,
   onChange,
 }: {
@@ -52,10 +56,13 @@ export function ModelParameterPills({
   popoverClassName?: string;
   openMenu: string | null;
   disabled?: boolean;
+  isLockedResolution?: (value: string) => boolean;
+  onLockedResolutionClick?: (value: string, label: string, entryId?: string) => void;
   onOpenMenuChange: (menu: ModelParamMenuKey | null) => void;
   onChange: (nextValues: Record<string, unknown>, chosenField?: string) => void;
 }) {
   const { t } = useI18n();
+  const campaign = useBlackFridayActive();
   const inline = Boolean(inlineParameters);
 
   const {
@@ -147,6 +154,63 @@ export function ModelParameterPills({
         ? [{ value: undefined, label: t('Smart') }, ...visibleChoices.filter(choice => choice !== defaultChoice)]
         : visibleChoices;
       const selectedValue = currentVal === defaultChoice?.value ? undefined : currentVal;
+      const isResolutionField = field.standardKey === 'resolution' || field.key === 'resolution';
+      const lockedResChoices = isResolutionField && isLockedResolution
+        ? choices.filter(o => o.value !== undefined && isLockedResolution(String(o.value)))
+        : [];
+      if (isResolutionField && lockedResChoices.length > 0) {
+        const lockedLabels = lockedResChoices
+          .map(o => formatResolutionLabel(formatParamDisplayValue(field, o.value, t)))
+          .join(' / ');
+        const firstLockedValue = String(lockedResChoices[0].value);
+        return (
+          <div key={field.key} className="om-sa-mode-field">
+            {renderHeader}
+            <div
+              className="om-sa-model-list om-sa-resolution-list"
+              role="listbox"
+              aria-label={t(field.label)}
+            >
+              {choices.map(option => {
+                const isSmart = option.value === undefined;
+                const activeOption = selectedValue === option.value;
+                const rawVal = option.value !== undefined ? String(option.value) : '';
+                const isLocked = Boolean(rawVal && isLockedResolution?.(rawVal));
+                const displayLabel = isSmart ? option.label
+                  : option.value === -1 ? t('Auto') : formatResolutionLabel(formatParamDisplayValue(field, option.value, t));
+                const lockedTier = isLocked ? resolutionLockedTier(rawVal) : null;
+                return (
+                  <ModelPickerRow
+                    key={String(option.value)}
+                    label={displayLabel}
+                    active={activeOption && !isLocked}
+                    locked={isLocked}
+                    trailing={lockedTier ? <ModelPickerTierTag tone="locked" tier={lockedTier.tier} label={lockedTier.label} /> : undefined}
+                    onSelect={() => {
+                      if (isLocked) {
+                        onLockedResolutionClick?.(rawVal, displayLabel);
+                        return;
+                      }
+                      updateField(field, option.value);
+                      if (options?.autoClose) onOpenMenuChange(null);
+                    }}
+                  />
+                );
+              })}
+            </div>
+            {onLockedResolutionClick && (
+              <div className="om-sa-resolution-yearend-wrap">
+                <ModelPickerUpgradeBar
+                  copy={campaign
+                    ? t('Year-End 60% off · Unlock {res}', { res: lockedLabels })
+                    : t('Upgrade to Pro to unlock {res}', { res: lockedLabels })}
+                  onClick={() => onLockedResolutionClick(firstLockedValue, lockedLabels)}
+                />
+              </div>
+            )}
+          </div>
+        );
+      }
 
       return (
         <div key={field.key} className="om-sa-mode-field">

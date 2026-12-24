@@ -10,15 +10,24 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { campaignPricingUrl, campaignRechargeUrl, useBlackFridayActive } from '../motion/campaignAttribution';
 import { markExternalCheckoutPending, useCloudWebMode } from '../motion/entitlementModalBus';
-import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
+import { closeMonetizationGate, openBalanceGate } from '../motion/monetization/monetizationGateBus';
 import { reportEntitlementGateClick } from '../motion/pageTracking';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 import { isUltraPlanTier } from '../motion/yearEndFlagships';
 import { yearEndFields } from '../motion/yearEndTracking';
+import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { useCloudBalanceRecovery } from './useCloudBalanceRecovery';
 import './balanceGateActionCard.css';
 
-export type ResolvedGateStudio = 'game' | 'motion' | 'design' | 'super_agent';
+export type ResolvedGateStudio = 'game' | 'motion' | 'design' | 'tv' | 'super_agent';
+
+export interface BalanceGateTeamMemberNotice {
+  workspaceName?: string | null;
+  checking?: boolean;
+  onCheckBalance: () => void;
+  noticeTestId?: string;
+  checkButtonTestId?: string;
+}
 
 export interface BalanceGateActionCardProps {
   descriptionId: string;
@@ -28,6 +37,16 @@ export interface BalanceGateActionCardProps {
   account: AccountSummary | null | undefined;
   onRotateEntryId: () => void;
   onRecovered?: () => void | Promise<unknown>;
+  /** Force direct checkout links instead of opening a stacked monetization modal (used by Cloud-native cards such as OpenTV). */
+  directLinks?: boolean;
+  /** Optional status hint displayed on the left side of the footer (e.g. while checking balance). */
+  footHint?: string | null;
+  /** Optional callback fired when a direct checkout link is clicked so callers can arm custom balance polling. */
+  onCheckoutOpened?: (clickedEntryId: string) => void;
+  /** Optional extra data-* attributes attached to the card root element. */
+  rootAttributes?: Record<string, string | undefined>;
+  /** Non-owner team workspace notice: suppresses checkout CTAs and shows Contact-owner + Check balance. */
+  teamMember?: BalanceGateTeamMemberNotice;
 }
 
 /**
@@ -44,9 +63,15 @@ export function BalanceGateActionCard({
   account,
   onRotateEntryId,
   onRecovered,
+  directLinks,
+  footHint,
+  onCheckoutOpened,
+  rootAttributes,
+  teamMember,
 }: BalanceGateActionCardProps) {
   const { locale, t } = useI18n();
   const cloud = useCloudWebMode();
+  const useDirectLinks = directLinks ?? cloud;
   const campaign = useBlackFridayActive();
 
   const isSignedInWithBilling = account?.state === 'signed-in' && !account.billingUnavailable;
@@ -68,10 +93,11 @@ export function BalanceGateActionCard({
     ? quotaShare(account.quota)
     : null;
 
-  const title = t('Credits required to continue');
-  const description = t(
-    'Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.',
-  );
+  const isTeamMember = Boolean(teamMember);
+  const title = isTeamMember ? t('Workspace credits depleted') : t('Credits required to continue');
+  const description = isTeamMember
+    ? t('This team workspace is out of credits. Contact the workspace owner to top up credits, then click Check balance to continue.')
+    : t('Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.');
 
   const v2HookId = normalizeHookId(hookId) ?? 'insufficient_balance_gate';
   const checkoutPendingHookId = isEntitlementHookId(hookId) ? hookId : 'failure_card_topup';
@@ -154,7 +180,7 @@ export function BalanceGateActionCard({
 
   function handleMorePlansAnchor(event: MouseEvent<HTMLAnchorElement>) {
     const clickedId = entryId;
-    event.currentTarget.href = campaignPricingUrl(locale, 'balance_gate', clickedId, {
+    const targetHref = campaignPricingUrl(locale, 'balance_gate', clickedId, {
       hookId,
       studioId: resolvedStudio,
       modality: 'all',
@@ -163,9 +189,16 @@ export function BalanceGateActionCard({
       ...(billingCycle ? { billingCycle } : {}),
       persistAuthContext: true,
     });
+    event.currentTarget.href = targetHref;
     reportClick('upgrade', 'more_plans', clickedId, plansTarget);
+    closeMonetizationGate();
+    if (event.type !== 'auxclick' && isDesktopApp()) {
+      event.preventDefault();
+      void openExternalUrl(targetHref).catch(() => {});
+    }
     markExternalCheckoutPending(checkoutPendingHookId, clickedId, { studioId: resolvedStudio, userPlan: signedInPlan });
     armRecovery();
+    onCheckoutOpened?.(clickedId);
     scheduleRotateEntryId();
   }
 
@@ -187,16 +220,23 @@ export function BalanceGateActionCard({
 
   function handleTopUpAnchor(event: MouseEvent<HTMLAnchorElement>) {
     const clickedId = entryId;
-    event.currentTarget.href = campaignRechargeUrl('balance_gate', clickedId, {
+    const targetHref = campaignRechargeUrl('balance_gate', clickedId, {
       hookId,
       studioId: resolvedStudio,
       modality: 'all',
       placementId: topUpPlacementId,
       persistAuthContext: true,
     });
+    event.currentTarget.href = targetHref;
     reportClick('recharge', 'topup', clickedId);
+    closeMonetizationGate();
+    if (event.type !== 'auxclick' && isDesktopApp()) {
+      event.preventDefault();
+      void openExternalUrl(targetHref).catch(() => {});
+    }
     markExternalCheckoutPending(checkoutPendingHookId, clickedId, { studioId: resolvedStudio, userPlan: signedInPlan });
     armRecovery();
+    onCheckoutOpened?.(clickedId);
     scheduleRotateEntryId();
   }
 
@@ -239,7 +279,7 @@ export function BalanceGateActionCard({
       ? 'om-sa-deliverable-btn om-sa-action-card-btn'
       : 'om-sa-action-card-ghost om-sa-action-card-btn';
     const content = isPrimary ? <span>{label}</span> : label;
-    if (cloud) {
+    if (useDirectLinks) {
       return (
         <a
           className={className}
@@ -293,11 +333,13 @@ export function BalanceGateActionCard({
     <div
       className="om-sa-action-card om-sa-action-card-structured"
       data-kind="top_up"
-      data-paid="true"
+      data-paid={isTeamMember ? undefined : 'true'}
+      data-role-notice={isTeamMember ? 'team-member' : undefined}
       data-audience={audience}
       data-studio={resolvedStudio}
       role="group"
       aria-label={title}
+      {...rootAttributes}
     >
       <div className="om-sa-action-card-head">
         <div className="om-sa-action-card-title">
@@ -313,6 +355,16 @@ export function BalanceGateActionCard({
 
       <div className="om-sa-action-card-body om-sa-action-card-copy">
         <p id={descriptionId}>{description}</p>
+        {teamMember && (
+          <div className="om-mg-status" data-tone="warn" role="status" data-testid={teamMember.noticeTestId ?? 'gate-action-contact-owner'}>
+            <RemixIcon name="information-line" size={14} />
+            <span>
+              {teamMember.workspaceName
+                ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: teamMember.workspaceName })
+                : t('Only the workspace owner can top up credits or update billing.')}
+            </span>
+          </div>
+        )}
         {hasMetrics && (
           <div className="om-sa-action-card-kv-list">
             {balanceText && (
@@ -329,20 +381,33 @@ export function BalanceGateActionCard({
             )}
           </div>
         )}
-        {showCampaignPromo && (
+        {!isTeamMember && showCampaignPromo && (
           <div className="om-sa-action-card-promo">
             <span className="om-sa-action-card-promo-copy">
               <RemixIcon name="flashlight-fill" size={12} />
-              <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
+              <span>{t('Year-End 60% off · 10 flagship models up to 365 days unlimited')}</span>
             </span>
             <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
           </div>
         )}
       </div>
 
-      <div className="om-sa-action-card-foot">
+      <div className="om-sa-action-card-foot" data-has-hint={footHint ? 'true' : undefined}>
+        {footHint && <span className="om-sa-action-card-hint">{footHint}</span>}
         <div className="om-sa-action-card-actions">
-          {upgradePrimary ? (
+          {teamMember ? (
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-action-card-ghost om-sa-action-card-btn"
+              data-testid={teamMember.checkButtonTestId ?? 'gate-action-check-balance'}
+              disabled={teamMember.checking}
+              aria-describedby={descriptionId}
+              onClick={teamMember.onCheckBalance}
+            >
+              <span>{teamMember.checking ? t('Checking balance…') : t('Check balance')}</span>
+            </Button>
+          ) : upgradePrimary ? (
             <>
               {topUpCta(false)}
               {plansCta(true)}

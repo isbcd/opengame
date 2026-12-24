@@ -1672,10 +1672,10 @@ it.each(['motion', 'media'] as const)('keeps the %s dropdown limited to video mo
 
   await act(async () => modelTrigger().click());
   const options = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-mode-model-row')];
-  expect(options.map(option => option.querySelector('strong')?.textContent)).toEqual(['Auto (Recommended)', 'Alternate Video', 'Fixture Video']);
-  expect(options[0].getAttribute('aria-selected')).toBe('true');
+  expect(options.map(option => option.querySelector('strong')?.textContent)).toEqual(['Alternate Video', 'Fixture Video']);
+  expect(options[1].getAttribute('aria-selected')).toBe('true');
 
-  await act(async () => options[1].click());
+  await act(async () => options[0].click());
   expect(label()).toBe('Alternate Video');
   expect(bar.textContent).toContain('5s');
 

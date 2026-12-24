@@ -2,7 +2,7 @@ import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { assetDownloadUrl, assetMediaUrl, assetUploadAccept, type AssetReference, type LibraryAsset } from '../../../../shared/asset-library';
 import { modelReferenceLimit } from '../../../../shared/gateway';
-import { usesInputImageRatio, type GenerationOption } from '../../../../shared/generation-options';
+import { formatResolutionLabel, usesInputImageRatio, type GenerationOption } from '../../../../shared/generation-options';
 import { durationKeys, pickMinimalFields, workflowMusicDurationField } from './mediaStepParams';
 import type { PoolItem, ScenarioRun, StepIteration } from '../../../../shared/scenario-runs';
 import { prepareScenarioMediaParameters } from '../../../../shared/scenario-media-parameters';
@@ -10,6 +10,7 @@ import { resolveScenarioStepPrompt } from '../../../../shared/scenario-prompts';
 import { MenuItem, Select, Tab, TabPanel, Tabs, TabsList } from '../../components/ui';
 import { FilterChip } from '../../components/ui/FilterChip';
 import { FieldTextarea } from '../../components/ui/FormField';
+import { Popover } from '../../components/ui/Popover';
 import { Skeleton } from '../../components/ui/Skeleton';
 import { assetUploadFormatsHint, assetUploadMessage, recordAssetUploadFailure, type AssetUploadSummary } from '../../i18n/assetUploadMessages';
 import { useI18n } from '../../i18n/I18n';
@@ -19,7 +20,9 @@ import { AssetPicker } from '../../motion/AssetBrowser';
 import { uploadLibraryAsset } from '../../motion/assetClient';
 import { needsImage, sceneDestination, studioScenes } from '../../motion/creativeStudios';
 import { DurationControl } from '../../motion/GenerationParameters';
-import { providerDisplayName } from '../../motion/imageMenuModels';
+import { MediaModelPopover } from '../../motion/MediaModelPopover';
+import { ModelPickerRow, ModelPickerTierTag, ModelPickerUpgradeBar, resolutionLockedTier, useMediaModelTierGate } from '../../motion/ModelPickerMenu';
+import { useBlackFridayActive } from '../../motion/campaignAttribution';
 import { ConcurrencyQueueUpgradeBar } from '../../motion/monetization/ConcurrencyQueueUpgradeBar';
 import { useMediaCatalog } from '../../motion/useMediaCatalog';
 import { ScenarioApiError } from '../scenarioClient';
@@ -37,7 +40,7 @@ import {
   selectScenarioModels,
   triggerUrlDownload,
 } from './stepUtils';
-import { RiDownload2Line, RiErrorWarningLine, RiExternalLinkLine, RiFolderOpenLine, RiLoader4Line, RiMovieLine, RiPlugLine, RiSparklingLine, RiStopFill, RiUpload2Line } from 'open-design-ui/icons';
+import { RiArrowDownSLine, RiDownload2Line, RiErrorWarningLine, RiExternalLinkLine, RiFolderOpenLine, RiLoader4Line, RiMovieLine, RiPlugLine, RiSparklingLine, RiStopFill, RiUpload2Line } from 'open-design-ui/icons';
 
 function AudioPreviewCard({ src }: { src: string }) {
   const { t } = useI18n();
@@ -161,6 +164,15 @@ export function MediaStep(props: StepProps) {
   );
 
   const [selectedModelId, setSelectedModelId] = useState(defaultModelId);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [resolutionMenuOpen, setResolutionMenuOpen] = useState(false);
+  const campaign = useBlackFridayActive();
+  const tierGate = useMediaModelTierGate({
+    providers: catalog?.status.providers ?? [],
+    studioId: 'ads',
+    modality,
+    open: modelMenuOpen || resolutionMenuOpen,
+  });
   useEffect(() => {
     if (!userSelectedModelRef.current || !availableModels.some(m => m.id === selectedModelId)) {
       setSelectedModelId(defaultModelId);
@@ -744,18 +756,37 @@ export function MediaStep(props: StepProps) {
             <div className="om-step-gen-selects">
               <div className="om-step-param-field">
                 <span className="om-step-field-label">{t('Model')}</span>
-                <Select
-                  appearance="boxed"
-                  label={t('Model')}
-                  value={selectedModel?.id ?? ''}
-                  options={availableModels.map(m => ({
-                    value: m.id,
-                    label: m.label,
-                    description: providerDisplayName(m.provider, catalog?.status.providers ?? []),
-                  }))}
-                  onCommit={next => {
-                    userSelectedModelRef.current = true;
-                    setSelectedModelId(next);
+                <MediaModelPopover
+                  open={modelMenuOpen}
+                  onOpenChange={setModelMenuOpen}
+                  title={t('Model')}
+                  modality={modality}
+                  list={availableModels}
+                  providers={catalog?.status.providers ?? []}
+                  selectedModel={selectedModel}
+                  showAuto={false}
+                  fallbackLabel={t('Choose model')}
+                  side="bottom"
+                  triggerRole="combobox"
+                  triggerAriaLabel={t('Model')}
+                  studioId="ads"
+                  dock={{
+                    label: model => model.label,
+                    total: availableModels.length,
+                    filtering: false,
+                    tier: model => tierGate.resolveTier(model),
+                  }}
+                  onSelect={(next, model) => {
+                    tierGate.handleSelectModel(
+                      next,
+                      model,
+                      availableModels,
+                      id => {
+                        userSelectedModelRef.current = true;
+                        setSelectedModelId(id);
+                      },
+                      () => setModelMenuOpen(false),
+                    );
                   }}
                 />
               </div>
@@ -781,6 +812,81 @@ export function MediaStep(props: StepProps) {
                 }
                 if (field.kind === 'choice' && field.choices) {
                   const val = String(params[field.key] ?? field.default ?? field.choices[0]?.value ?? '');
+                  const isResolutionField = field.standardKey === 'resolution' || field.key === 'resolution';
+                  const lockedResChoices = isResolutionField
+                    ? field.choices.filter(ch => tierGate.isLockedResolution(selectedModel, String(ch.value)))
+                    : [];
+                  if (isResolutionField && lockedResChoices.length > 0) {
+                    const activeChoice = field.choices.find(ch => String(ch.value) === val);
+                    const triggerLabel = formatResolutionLabel(activeChoice?.label ?? val);
+                    const lockedLabels = lockedResChoices.map(ch => formatResolutionLabel(ch.label)).join(' / ');
+                    const firstLockedVal = String(lockedResChoices[0].value);
+                    return (
+                      <div key={field.key} className="om-step-param-field">
+                        <span className="om-step-field-label">{t(field.label)}</span>
+                        <Popover
+                          open={resolutionMenuOpen}
+                          onOpenChange={setResolutionMenuOpen}
+                          side="bottom"
+                          align="start"
+                          aria-label={t(field.label)}
+                          className="om-sa-mode-popover om-parameter-popover"
+                          trigger={
+                            <Button
+                              variant="plain"
+                              type="button"
+                              className="om-sa-composer-top-pill"
+                              data-open={resolutionMenuOpen || undefined}
+                              aria-label={t(field.label)}
+                            >
+                              <span className="om-sa-composer-top-pill-label">{triggerLabel}</span>
+                              <RiArrowDownSLine size={14} className="om-sa-pill-chevron" />
+                            </Button>
+                          }
+                        >
+                          <div className="om-sa-mode-menu">
+                            <div className="om-sa-model-list om-sa-resolution-list" role="listbox" aria-label={t(field.label)}>
+                              {field.choices.map(ch => {
+                                const rawVal = String(ch.value);
+                                const locked = tierGate.isLockedResolution(selectedModel, rawVal);
+                                const activeOption = !locked && val === rawVal;
+                                const displayLabel = formatResolutionLabel(ch.label);
+                                const lockedTier = locked ? resolutionLockedTier(rawVal) : null;
+                                return (
+                                  <ModelPickerRow
+                                    key={rawVal}
+                                    label={displayLabel}
+                                    active={activeOption}
+                                    locked={locked}
+                                    trailing={lockedTier ? <ModelPickerTierTag tone="locked" tier={lockedTier.tier} label={lockedTier.label} className="om-picker-lock-badge" /> : undefined}
+                                    onSelect={() => {
+                                      setResolutionMenuOpen(false);
+                                      if (locked) {
+                                        tierGate.handleLockedResolutionClick(rawVal, displayLabel);
+                                        return;
+                                      }
+                                      setParamOverrides(prev => ({ ...prev, [field.key]: ch.value }));
+                                    }}
+                                  />
+                                );
+                              })}
+                            </div>
+                            <div className="om-sa-resolution-yearend-wrap">
+                              <ModelPickerUpgradeBar
+                                copy={campaign
+                                  ? t('Year-End 60% off · Unlock {res}', { res: lockedLabels })
+                                  : t('Upgrade to Pro to unlock {res}', { res: lockedLabels })}
+                                onClick={() => {
+                                  setResolutionMenuOpen(false);
+                                  tierGate.handleLockedResolutionClick(firstLockedVal, lockedLabels);
+                                }}
+                              />
+                            </div>
+                          </div>
+                        </Popover>
+                      </div>
+                    );
+                  }
                   return (
                     <div key={field.key} className="om-step-param-field">
                       <span className="om-step-field-label">{t(field.label)}</span>

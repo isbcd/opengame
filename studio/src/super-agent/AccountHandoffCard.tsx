@@ -29,7 +29,7 @@ export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpe
   copy?: { title?: string; description?: string };
   /** Unique per chat + turn; gateway card ids repeat across turns and chats. */
   handoffKey?: string;
-  studioId?: 'game' | 'motion' | 'design' | 'super_agent';
+  studioId?: 'game' | 'motion' | 'design' | 'tv' | 'super_agent';
   onResume?: AccountHandoffResume;
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
 }) {
@@ -147,17 +147,25 @@ export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpe
       notifyUpgradePlansOpened({ hookId: attribution.hookId, entryId: attribution.entryId, studioId: attribution.studioId });
     });
   }, [state.status, entryId, pricingUrl, openPlans, billingAvailable, resolvedStudio]);
-  let title = t(publish ? 'Sign in to publish online' : signIn ? 'Sign in with OpenDesign' : 'Upgrade to OpenDesign Plus');
-  let description = t(publish
-    ? "Sign in with OpenDesign to get a shareable web link. I'll publish again automatically once you're signed in."
+  let title = t(publish
+    ? (cloud ? 'Session expired — sign in to publish' : 'Sign in to publish online')
     : signIn
-      ? "Sign in to generate AI images, video, music and voice. I'll continue automatically once you're signed in."
+      ? (cloud ? 'Session expired' : 'Sign in with OpenDesign')
+      : 'Upgrade to OpenDesign Plus');
+  let description = t(publish
+    ? (cloud
+      ? "Your OpenDesign session expired. Sign in again and I'll publish automatically."
+      : "Sign in with OpenDesign to get a shareable web link. I'll publish again automatically once you're signed in.")
+    : signIn
+      ? (cloud
+        ? "Your OpenDesign session expired. Sign in again and I'll continue this task automatically."
+        : "Sign in to generate AI images, video, music and voice. I'll continue automatically once you're signed in.")
       : card.kind === 'upgrade_go'
         ? "Go plan does not include AI media generation. Upgrade to Plus and I'll continue automatically."
         : "Free plan does not include AI media generation. Upgrade to Plus and I'll continue automatically.");
   if (copy?.title) title = copy.title;
   if (copy?.description) description = copy.description;
-  let label = publish ? t('Sign in & publish') : signIn ? t('Sign in & continue') : upgradeLabel;
+  let label = publish ? t('Sign in & publish') : signIn ? t(cloud ? 'Sign in & resume' : 'Sign in & continue') : upgradeLabel;
   let action = () => { track(signIn ? 'start_sign_in' : 'open_pricing', beginAttempt()); void start(card); };
   const retryAction = () => { track(signIn ? 'start_sign_in' : 'open_pricing', beginAttempt()); void retry(); };
   let secondary: 'cancel' | 'refresh' | 'settings' | undefined;
@@ -243,7 +251,7 @@ export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpe
           : publish
             ? t('Free')
             : signIn && !isPaidCard
-              ? ''
+              ? (cloud ? t('Action needed') : '')
               : campaign
                 ? t('60% OFF')
                 : card.kind === 'upgrade_go'
@@ -373,7 +381,7 @@ export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpe
               <div className="om-sa-action-card-promo">
                 <span className="om-sa-action-card-promo-copy">
                   <RiFlashlightFill size={12} />
-                  <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
+                  <span>{t('Year-End 60% off · 10 flagship models up to 365 days unlimited')}</span>
                 </span>
                 <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
               </div>

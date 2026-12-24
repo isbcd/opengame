@@ -497,7 +497,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     const dialog = document.querySelector('[data-testid="balance-gate-dialog"]')!;
     expect(dialog).not.toBeNull();
     expect(dialog.textContent).toContain('Upgrade to Plus');
-    expect(dialog.textContent).toContain('Upgrade to Plus to generate 3D assets, game art, SFX, music, and video.');
+    expect(dialog.textContent).toContain('Upgrade to Plus to generate images, video, 3D assets, SFX, and music across all studios.');
     expect(dialog.textContent).not.toContain('Credits required to continue');
     expect(dialog.textContent).not.toContain('depleted');
     const cta = dialog.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;

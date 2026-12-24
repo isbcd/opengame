@@ -19,6 +19,8 @@ import { TimelineMediaActionError, timelineMediaActionOutcome } from '../utils/t
 import { handleMonetizationGateError } from './monetization/monetizationGateBus';
 import { FailureCardGateButton } from './monetization/FailureCardGateButton';
 import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
+import { MediaModelPopover } from './MediaModelPopover';
+import { useMediaModelTierGate } from './ModelPickerMenu';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
@@ -83,7 +85,13 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   const [data, setData] = useState<{ status: GatewayStatus; models: Model[] } | null>(null);
   const [projectId, setProjectId] = useState('');
   const [kind, setKind] = useState<Kind>(request.modality === 'audio' ? 'music' : request.modality ?? 'image');
-  const [prompt, setPrompt] = useState(request.prompt ?? ''), [selected, setSelected] = useState('');
+  const [prompt, setPrompt] = useState(request.prompt ?? ''), [selected, setSelected] = useState(''), [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const tierGate = useMediaModelTierGate({
+    providers: data?.status.providers ?? [],
+    studioId: 'motion',
+    modality: kind === 'music' || kind === 'voice' ? 'audio' : kind,
+    open: modelMenuOpen,
+  });
   const [ratio, setRatio] = useState('16:9'), [count, setCount] = useState(1);
   const [start, setStart] = useState(request.placement?.start ?? 0), [duration, setDuration] = useState(request.placement?.duration ?? (request.modality === 'video' ? 5 : 3));
   const [ratioTouched, setRatioTouched] = useState(false), [durationTouched, setDurationTouched] = useState(false);
@@ -323,9 +331,35 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
     <header><strong id="media-generator-title">{t(editing ? 'Edit image' : 'Generate media')}</strong><div className="motion-media-row">{modelProvidersEnabled && <Button variant="plain" onClick={onSettings}>{t('Model settings')}</Button>}<IconButton variant="plain" className="motion-media-close" aria-label={t('Close media generator')} onClick={onClose} icon="×" /></div></header>
     {editing ? <div className="motion-media-reference">{request.target && <img alt={t('Reference image')} src={`/api/projects/${encodeURIComponent(request.target.projectId)}/preview/${request.selection!.path}`} />}<span>{request.selection!.label}<small>{t('Uses the original image as a reference. Choose a result to replace it.')}</small></span></div> : <div className="motion-media-tabs">{(['image', 'video', 'music', 'voice'] as Kind[]).map(value => <Button variant="plain" key={value} aria-pressed={kind === value} onClick={() => { setKind(value); setSelected(''); setRatioTouched(false); setDurationTouched(false); if (value === 'video' && duration < 4) setDuration(5); }}>{t({ image: 'Image', video: 'Video', music: 'Music', voice: 'Voice' }[value])}</Button>)}</div>}
     <textarea autoFocus aria-label={t('Describe your media')} placeholder={t(editing ? 'Describe how to change this image…' : 'Describe what goes here…')} maxLength={20000} value={prompt} onChange={event => setPrompt(event.target.value)} rows={3} />
-    <div className="motion-media-columns"><label>{t('Model')}<select value={model?.id ?? ''} onChange={event => { setSelected(event.target.value); setRatioTouched(false); setDurationTouched(false); }} aria-label={t('Generation model')}>
-      {!model && <option value="">{t('Choose a model')}</option>}{choices.map(m => <option key={m.id} value={m.id}>{m.label} · {m.provider}{available(m) ? '' : ` · ${t('Unavailable')}`}</option>)}
-    </select></label>{mediaKind !== 'audio' && <label>{t('Shape')}<select disabled={!supportsShape || Boolean(controls.ratioOverridden)} title={controls.ratioOverridden ? t('Overridden by advanced parameters (JSON)') : supportsShape ? undefined : t('Set model-specific options in advanced parameters')} value={controls.ratio} onChange={event => { setRatio(event.target.value); setRatioTouched(true); }}>{controls.ratioOptions.map(option => <option key={option} value={option}>{option}</option>)}</select></label>}
+    <div className="motion-media-columns"><div className="om-step-param-field"><span className="om-step-field-label">{t('Model')}</span><MediaModelPopover
+      open={modelMenuOpen}
+      onOpenChange={setModelMenuOpen}
+      title={t('Generation model')}
+      modality={mediaKind}
+      list={choices}
+      providers={data?.status.providers ?? []}
+      selectedModel={model}
+      showAuto={false}
+      fallbackLabel={t('Choose a model')}
+      side="bottom"
+      studioId="motion"
+      dock={{
+        label: item => item.label,
+        total: choices.length,
+        filtering: false,
+        tier: item => tierGate.resolveTier(item),
+      }}
+      onSelect={(id, nextModel) => {
+        tierGate.handleSelectModel(
+          id,
+          nextModel,
+          choices,
+          chosenId => { setSelected(chosenId); setRatioTouched(false); setDurationTouched(false); },
+          () => setModelMenuOpen(false),
+        );
+      }}
+      onOpenModelSettings={modelProvidersEnabled ? onSettings : undefined}
+    /></div>{mediaKind !== 'audio' && <label>{t('Shape')}<select disabled={!supportsShape || Boolean(controls.ratioOverridden)} title={controls.ratioOverridden ? t('Overridden by advanced parameters (JSON)') : supportsShape ? undefined : t('Set model-specific options in advanced parameters')} value={controls.ratio} onChange={event => { setRatio(event.target.value); setRatioTouched(true); }}>{controls.ratioOptions.map(option => <option key={option} value={option}>{option}</option>)}</select></label>}
     <label>{t('How many')}<select value={count} onChange={event => setCount(Number(event.target.value))}>{[1, 2, 3, 4].map(n => <option key={n}>{n}</option>)}</select></label></div>
     <div className="motion-media-columns motion-media-placement"><label>{t('Start (seconds)')}<input type="number" disabled={editing} min={0} max={36000} step={0.1} value={start} onChange={event => setStart(Math.max(0, Number(event.target.value)))} /></label><label>{t('Duration (seconds)')}{controls.durationChoices ? <select disabled={editing || Boolean(controls.durationOverridden)} title={controls.durationOverridden ? t('Overridden by advanced parameters (JSON)') : undefined} value={String(controls.duration)} onChange={event => { setDuration(Number(event.target.value)); setDurationTouched(true); }}>{controls.durationChoices.map(value => <option key={value} value={String(value)}>{value}s</option>)}</select> : <input type="number" disabled={editing || Boolean(controls.durationOverridden)} title={controls.durationOverridden ? t('Overridden by advanced parameters (JSON)') : undefined} min={controls.durationMin ?? 0.1} max={controls.durationMax ?? 600} step={controls.durationStep ?? 0.1} value={placementDuration} onChange={event => { setDuration(Math.max(0.1, Number(event.target.value))); setDurationTouched(true); }} />}</label></div>
     <details><summary>{t('Advanced parameters (JSON)')}</summary><textarea aria-label={t('Advanced parameters (JSON)')} value={params} rows={2} spellCheck={false} onChange={event => setParams(event.target.value)} /></details>

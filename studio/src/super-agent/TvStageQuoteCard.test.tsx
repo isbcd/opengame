@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-import { I18nProvider } from '../i18n/I18n';
+import { ensureLocaleNamespaces, I18nProvider } from '../i18n/I18n';
 import * as accountSettings from '../motion/AccountSettings';
 import { setHostedSubscriptionAccount } from '../motion/accountOffer';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
@@ -375,12 +375,12 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     );
 
     const links = [...e07Card!.querySelectorAll<HTMLAnchorElement>('a')];
-    const morePlansLink = links.find((a) => a.textContent?.includes('More plans'));
-    const topUpLink = links.find((a) => a.textContent?.includes('Top up credits'));
+    const morePlansLink = links.find((a) => a.getAttribute('data-cta') === 'more_plans');
+    const topUpLink = links.find((a) => a.getAttribute('data-cta') === 'top_up_credits');
     expect(morePlansLink).toBeTruthy();
     expect(topUpLink).toBeTruthy();
-    expect(morePlansLink!.href).toContain('od_placement_id=e07_more_plans');
-    expect(topUpLink!.href).toContain('od_placement_id=e07_topup');
+    expect(morePlansLink!.href).toContain('od_placement_id=cloud_web__balance_gate__tv__all__e07_more_plans');
+    expect(topUpLink!.href).toContain('od_placement_id=cloud_web__balance_gate__tv__all__e07_topup');
 
     await act(async () => {
       topUpLink!.addEventListener('click', (e) => e.preventDefault(), { once: true });
@@ -591,6 +591,7 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     expect(container.textContent).toContain('+ up to 20% / 72 credits separate retake reserve');
     expect(container.textContent).not.toContain('includes up to');
 
+    await ensureLocaleNamespaces('zh-CN', ['super-agent']);
     await act(async () => {
       root.render(
         <I18nProvider key="zh-CN" initialLocale="zh-CN">

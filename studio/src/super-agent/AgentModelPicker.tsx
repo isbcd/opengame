@@ -13,7 +13,6 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { formatReasoningLabel, matchSupportedReasoning, resolveReasoningForModel } from './agentModelReasoning';
 import { chatModelPreviews } from './chatModelPreviews';
 import './chatModelPreviews.css';
-import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { useAccountSummary } from '../motion/AccountSettings';
@@ -24,6 +23,7 @@ import { pickerPricingHref } from './pickerPricingHref';
 import { routeUpgradeClick } from '../motion/upgradeRouting';
 import { isUltraPlanTier } from '../motion/yearEndFlagships';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndClickV2, reportYearEndView, reportYearEndViewV2, yearEndExposureKey, yearEndFields } from '../motion/yearEndTracking';
+import { ModelPickerRow, ModelPickerSearch, ModelPickerTierTag, ModelPickerYearEndBar, openModelPickerPricing } from '../motion/ModelPickerMenu';
 import { ModelAvatar, ProviderAvatar } from '../motion/settingsPrimitives';
 import type { AgentSelection } from './ConversationStream';
 import { RiArrowDownSLine, RiArrowRightUpLine, RiBookmarkFill, RiBookmarkLine, RiCheckLine, RiCloseLine, RiCloudLine, RiComputerLine, RiFlashlightFill, RiInformationFill, RiLink, RiLoader4Line, RiLockLine, RiPlugLine, RiRefreshLine, RiRobotLine, RiSearchLine, RiSparklingFill } from 'open-design-ui/icons';
@@ -123,7 +123,7 @@ export function AgentModelPicker({
   compact = false,
   side = 'top',
 }: {
-  studioId?: 'super_agent' | 'game' | 'motion' | 'design';
+  studioId?: 'super_agent' | 'game' | 'motion' | 'design' | 'tv';
   open: boolean;
   onOpenChange: (next: boolean) => void;
   disabled?: boolean;
@@ -194,7 +194,7 @@ export function AgentModelPicker({
   // The cloud offers one runtime with one Agent, so only its models are shown (OPEND-5964).
   const externalAgentSetup = useExternalAgentSetupAvailable();
   const cloud = activeRuntime?.id === PILOT_RUNTIME_ID || !externalAgentSetup;
-  const route = useV2RouteContext({ page: 'chat', studio: studioId });
+  const route = useV2RouteContext({ page: 'chat', studio: studioId === 'tv' ? 'super_agent' : studioId });
   const locked = activeRuntime?.id === PILOT_RUNTIME_ID ? chatModelPreviews(activeAgent, Boolean(onGuestPick)) : [];
   const openGate = (plan: 'go' | 'plus' | 'pro') => {
     const entryId = newCampaignEntryId();
@@ -204,9 +204,12 @@ export function AgentModelPicker({
     }, { studio: studioId });
     onOpenChange(false);
     if (onGuestPick) return onGuestPick(entryId);
-    openBalanceGate({
-      reason: 'plan_not_included', requiredPlan: plan, hookId: 'model_picker_upgrade',
-      studioId, entryId, modality: 'all', onRecovered: onRefreshRuntimes,
+    openModelPickerPricing({
+      locale,
+      entryId,
+      studioId,
+      modality: 'all',
+      recommendedPlan: plan === 'pro' ? 'pro' : 'plus',
     });
   };
   const cloudHasResolvedModel = Boolean(selectedModelMeta || (selection.model && selection.model !== 'default'));
@@ -535,29 +538,11 @@ export function AgentModelPicker({
 
           {/* Middle column: Search + Model list */}
           <div className="om-sa-model-col">
-            <div className="om-sa-model-search">
-              <RiSearchLine size={14} />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={search}
-                aria-label={t('Search models…')}
-                placeholder={t('Search models…')}
-                onChange={event => setSearch(event.target.value)}
-              />
-              {search && (
-                <IconButton
-                  variant="plain"
-                  className="om-sa-model-search-clear"
-                  aria-label={t('Clear')}
-                  onClick={() => {
-                    setSearch('');
-                    searchInputRef.current?.focus();
-                  }}
-                  icon={<RiCloseLine size={12} />}
-                />
-              )}
-            </div>
+            <ModelPickerSearch
+              value={search}
+              onChange={setSearch}
+              inputRef={searchInputRef}
+            />
 
             {isFavoritesTab ? (
               <div className="om-sa-model-list" role="listbox" aria-label={t('Favorites')}>
@@ -838,19 +823,21 @@ export function AgentModelPicker({
                       })}
 
                       {previews?.map(model => (
-                        <div className="om-sa-model-row" key={model.id} data-locked>
-                          <Button variant="plain" type="button" role="option" aria-selected={false}
-                            className="om-sa-model-row-main" onClick={() => openGate(model.minPlan)}>
-                            <span className="om-sa-model-avatar" aria-hidden="true">
-                              <ModelAvatar name={model.label} modelId={model.id} provider={providerRef} preferMark />
-                            </span>
-                            <span className="om-sa-model-option-text"><strong>{model.label}</strong></span>
-                            <span className="om-sa-model-tag">
-                              <RiLockLine size={11} />
-                              {model.minPlan === 'go' ? 'Go' : model.minPlan === 'plus' ? 'Plus' : 'Pro'}
-                            </span>
-                          </Button>
-                        </div>
+                        <ModelPickerRow
+                          key={model.id}
+                          avatar={<ModelAvatar name={model.label} modelId={model.id} provider={providerRef} preferMark />}
+                          label={model.label}
+                          locked
+                          showCheck={false}
+                          trailing={(
+                            <ModelPickerTierTag
+                              tone="locked"
+                              tier={model.minPlan}
+                              label={model.minPlan === 'go' ? 'Go' : model.minPlan === 'plus' ? 'Plus' : 'Pro'}
+                            />
+                          )}
+                          onSelect={() => openGate(model.minPlan)}
+                        />
                       ))}
                       {query && !showDefaultRow && !previews?.length && filteredModels.length === 0 && (
                         <div className="om-sa-model-unavailable">
@@ -904,50 +891,13 @@ export function AgentModelPicker({
             <span className="om-sa-model-yearend-cta">{t('Upgrade')}</span>
           </Button>
         ) : null}
-        {campaign && !isUltra && (() => {
-          const yearEndSource = productCampaignSource('header_pricing');
-          const pricingHref = (persistAuthContext = false) => pickerPricingHref({
-            locale, source: yearEndSource, entryId: campaignEntryId, studioId, account, cloudWeb, persistAuthContext,
-          });
-          const openYearEndBar = (event: MouseEvent<HTMLAnchorElement>) => {
-            const clickedId = campaignEntryId;
-            const method = interactionMethod(event);
-            event.currentTarget.href = pricingHref(cloudWeb);
-            // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
-            if (cloudWeb) markExternalCheckoutPending('header_pricing', clickedId, { studioId });
-            else markYearEndCheckoutReturn(clickedId);
-            reportYearEndClickV2('agent_picker_bar', 'chat', clickedId, { studio: studioId });
-            const report = (destination: 'amr_plans' | 'landing_pricing' | 'sign_in') => reportYearEndClick('creative_studio', 'model_picker', 'open_pricing', {
-              ...yearEndAgent, hook_id: 'header_pricing', entry_id: clickedId, destination, interaction_method: method, studio_id: studioId,
-            });
-            // Cloud Web opens Pricing in a new tab from the link itself.
-            if (cloudWeb) report('landing_pricing');
-            else routeUpgradeClick(event, yearEndSource, clickedId, { context: { studioId, modality: 'all' }, report });
-            onOpenChange(false);
-            window.setTimeout(() => setCampaignEntryId(newCampaignEntryId()), 0);
-          };
-          return (
-            <a
-              className="om-sa-model-yearend-bar"
-              href={pricingHref()}
-              {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
-              onClick={openYearEndBar}
-              onAuxClick={(event: MouseEvent<HTMLAnchorElement>) => {
-                if (event.button !== 1) return;
-                openYearEndBar(event);
-              }}
-            >
-              {/* Only while open: the closing popover keeps its content mounted while the entry already rotates. */}
-              {open && <YearEndExposure exposureKey={yearEndExposureKey(yearEndAgent, `agent_picker|${campaignEntryId}`)} report={() => {
-                reportYearEndView('creative_studio', 'model_picker', 'upgrade', { ...yearEndAgent, hook_id: 'header_pricing', entry_id: campaignEntryId, studio_id: studioId });
-                reportYearEndViewV2('agent_picker_bar', 'chat', campaignEntryId, { studio: studioId });
-              }} />}
-              <RiFlashlightFill size={11} />
-              <span className="om-sa-model-yearend-copy">{t('Year-End: 10 flagships up to 365d unlimited · Up to 60% off')}</span>
-              <span className="om-sa-model-yearend-cta">{t('Upgrade')}</span>
-            </a>
-          );
-        })()}
+        <ModelPickerYearEndBar
+          open={open}
+          surface="agent"
+          studioId={studioId}
+          account={account}
+          onClose={() => onOpenChange(false)}
+        />
 
         {!cloud && <div className="om-sa-model-menu-foot">
           <Button

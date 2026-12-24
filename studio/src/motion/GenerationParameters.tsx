@@ -8,6 +8,7 @@ import { useEffect, useId, useState, type ReactNode } from 'react';
 import { modelReferenceLimit, type Model } from '../../../shared/gateway';
 import { compatibleImageResolutions, formatResolutionLabel, generationOptions, hasGenerationImage, type GenerationImageInput, resolveGenerationParameters, resolveSpeechVoice, usesInputImageRatio, validateGenerationOptions, videoAudioAlwaysOn, type GenerationOption } from '../../../shared/generation-options';
 import type { ImageDockSettings } from './MediaModelPopover';
+import { ModelPickerRow, ModelPickerTierTag, ModelPickerUpgradeBar, resolutionLockedTier } from './ModelPickerMenu';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { cn } from '../components/ui/cn';
 import { FieldTrigger } from '../components/ui/FormField';
@@ -420,10 +421,15 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
     const yearEnd = yearEndFields('ye_08', { campaign, targetTier: 'pro', fallbackPlan: peekCachedGateway()?.status.providers.find(provider => provider.id === 'account')?.plan });
     const modality = model.modality === 'image' || model.modality === 'video' || model.modality === 'audio' ? { modality: model.modality } : {};
     return (
-      <Button
-        variant="plain"
-        type="button"
-        className="om-resolution-yearend-hint"
+      <ModelPickerUpgradeBar
+        className="om-sa-resolution-yearend-wrap"
+        copy={t('Year-End 60% off · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })}
+        exposure={openPopover !== null ? (
+          <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `resolution_hint|${resolutionHintEntryId}`)} report={() => {
+            reportYearEndView('creative_studio', 'generation_params', 'upgrade', { ...yearEnd, hook_id: 'studio_res_gate', entry_id: resolutionHintEntryId, ...modality });
+            reportYearEndViewV2('resolution_hint', 'studio', resolutionHintEntryId);
+          }} />
+        ) : undefined}
         onClick={event => {
           reportYearEndClick('creative_studio', 'generation_params', 'open_upgrade', { ...yearEnd, hook_id: 'studio_res_gate', entry_id: resolutionHintEntryId, interaction_method: interactionMethod(event), ...modality });
           reportYearEndClickV2('resolution_hint', 'studio', resolutionHintEntryId);
@@ -431,31 +437,57 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
           onLockedResolutionClick(String(highestLocked.value), formatResolutionLabel(highestLocked.label), resolutionHintEntryId);
           window.setTimeout(() => setResolutionHintEntryId(newCampaignEntryId()), 0);
         }}
-      >
-        {/* Only while its popover is open: during the closing transition the hint stays mounted while the entry rotates. */}
-        {openPopover !== null && <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `resolution_hint|${resolutionHintEntryId}`)} report={() => {
-          reportYearEndView('creative_studio', 'generation_params', 'upgrade', { ...yearEnd, hook_id: 'studio_res_gate', entry_id: resolutionHintEntryId, ...modality });
-          reportYearEndViewV2('resolution_hint', 'studio', resolutionHintEntryId);
-        }} />}
-        <RiFlashlightFill size={11} />
-        <span className="om-resolution-yearend-hint-text">
-          {t('Year-End 60% off · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })}
-        </span>
-        <span className="om-resolution-yearend-hint-cta">{t('Upgrade')}</span>
-      </Button>
+      />
+    );
+  };
+
+  const renderResolutionList = (field: GenerationOption, options: ReadonlyArray<{ value: string | number | boolean; label: string }>, closeOnPick = false) => {
+    const current = value(field);
+    return (
+      <>
+        <div className="om-sa-model-list om-sa-resolution-list om-parameter-choices" role="listbox" aria-label={t(field.label)}>
+          {options.map(option => {
+            const locked = lockedChoice(field, option.value);
+            const active = !locked && current === option.value;
+            const displayLabel = t(formatResolutionLabel(option.label));
+            const lockedTier = locked ? resolutionLockedTier(String(option.value)) : null;
+            return (
+              <ModelPickerRow
+                key={String(option.value)}
+                active={active}
+                selected={active}
+                locked={locked}
+                disabled={constraints[field.key] !== undefined && constraints[field.key] !== option.value}
+                label={displayLabel}
+                trailing={lockedTier ? (
+                  <ModelPickerTierTag
+                    tone="locked"
+                    tier={lockedTier.tier}
+                    label={lockedTier.label}
+                    className="om-picker-lock-badge"
+                  />
+                ) : undefined}
+                onSelect={() => set(field, option.value, closeOnPick)}
+              />
+            );
+          })}
+        </div>
+        {renderLockedResolutionHint(field, options)}
+      </>
     );
   };
 
   const renderVerticalChoices = (field: GenerationOption) => {
     const current = value(field);
     const list = choicesFor(field);
+    if (field.key === 'resolution') return renderResolutionList(field, list, true);
     return (
       <>
         <div className="om-vertical-menu" role="group" aria-label={t(field.label)}>
           {list.map(option => {
             const locked = lockedChoice(field, option.value);
             const active = !locked && current === option.value;
-            const displayLabel = t(field.key === 'resolution' ? formatResolutionLabel(option.label) : option.label);
+            const displayLabel = t(option.label);
             return (
               <Button
                 variant="plain"
@@ -479,6 +511,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
 
   const renderChoicePills = (field: GenerationOption, closeOnPick = false) => {
     const options = choicesFor(field);
+    if (field.key === 'resolution') return renderResolutionList(field, options, closeOnPick);
     return (
       <>
         <div className={pillGroupClass} role="group" aria-label={t(field.label)}>

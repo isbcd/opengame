@@ -366,7 +366,7 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
     );
 
     const billingBtn = Array.from(container!.querySelectorAll<HTMLButtonElement>('button'))
-      .find(b => b.textContent?.includes('View billing') || b.textContent?.includes('Open billing') || b.textContent?.includes('Manage'));
+      .find(b => b.textContent?.includes('Update payment') || b.textContent?.includes('Open billing') || b.textContent?.includes('Manage'));
     expect(billingBtn).toBeDefined();
     await act(async () => {
       billingBtn!.click();

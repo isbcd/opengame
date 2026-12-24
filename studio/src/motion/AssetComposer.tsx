@@ -67,7 +67,8 @@ import { hubIdForModelSpec, isModelHubId, matchesModelHubText, modelHubLatestMod
 import { registeredProvider } from '../../../shared/provider-registry';
 import { ProviderSetupNotice } from './ProviderSetupNotice';
 import { setPendingAttribution } from './entitlementAttribution';
-import { detectMonetizationGateFromError, handleMonetizationGateError, openBalanceGate, openResolutionGate } from './monetization/monetizationGateBus';
+import { detectMonetizationGateFromError, handleMonetizationGateError, openResolutionGate } from './monetization/monetizationGateBus';
+import { openModelPickerPricing } from './ModelPickerMenu';
 import { newCampaignEntryId } from './campaignAttribution';
 import { saveUpgradeIntent } from './upgradeIntent';
 import { useV2RouteContext } from '../router/V2RouteContext';
@@ -1023,18 +1024,17 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       });
       return;
     }
-    openBalanceGate({
-      reason: 'plan_not_included',
-      requiredPlan: openDesignImageModelTier(lockedModel) === 'pro' ? 'pro' : 'plus',
-      pageName: trackingPage,
+    openModelPickerPricing({
+      locale,
+      entryId,
       studioId: effectiveStudioId,
       modality: draft.modality,
-      entryId,
-      hookId: 'model_picker_upgrade',
+      recommendedPlan: openDesignImageModelTier(lockedModel) === 'pro' ? 'pro' : 'plus',
+      account,
     });
   };
   const renderModelPicker = (imageDock?: ComponentProps<typeof CreationModelPicker>['imageDock']) => studio?.guestPreview && !imageDock
-    ? <GenerationModelPickers signupOffer={guestOffer} models={compatible} preferred={preferred} modelHeading={studioModelHeading} disabled={!compatible.length} onChoose={chooseModel} />
+    ? <GenerationModelPickers signupOffer={guestOffer} models={compatible} providers={gateway?.status.providers} preferred={preferred} modelHeading={studioModelHeading} disabled={!compatible.length} guestLocked={hostedGuest} onLockedModelClick={openLockedModel} onChoose={chooseModel} />
     : hostedGuest && cloudMediaLocked && !studio?.guestPreview ? null
     : gateway && !failed && (!cloudModelsUnavailable || previewCatalog || studio?.guestPreview) && (studio ? compatible.length > 0 : choices.length > 0) ? (studio
     ? <CreationModelPicker signupOffer={guestOffer ?? activeGrant} imageDock={imageDock} models={compatible} providers={gateway.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}

@@ -2,8 +2,9 @@ import { modeToSuperAgentIntent, type SuperAgentChat, type SuperAgentModeId } fr
 
 export function resolveLiveMediaStudioId(
   chat: Pick<SuperAgentChat, 'projectKind' | 'intent'>,
-): 'game' | 'motion' | 'design' | 'super_agent' {
+): 'game' | 'motion' | 'design' | 'tv' | 'super_agent' {
   if (chat.projectKind === 'game' || chat.intent === 'game') return 'game';
+  if (chat.intent === 'tv') return 'tv';
   if (chat.projectKind === 'motion' || chat.intent === 'video' || chat.intent === 'audio') return 'motion';
   if (
     chat.projectKind === 'design'

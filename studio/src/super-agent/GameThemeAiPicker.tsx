@@ -18,6 +18,8 @@ import { HeroDrawError } from '../motion/game/heroDrawing';
 import { composeThemeThumb, drawTheme, THEME_AI_SECONDS, ThemeDrawError, themeName, type ThemeProgress } from '../motion/game/themeDrawing';
 import { reportGameRemixClick, reportGameRemixResult } from '../motion/game/gameTracking';
 import { detectMonetizationGateFromError } from '../motion/monetization/monetizationGateBus';
+import { newCampaignEntryId } from '../motion/campaignAttribution';
+import { openEntitlementModal, useCloudWebMode } from '../motion/entitlementModalBus';
 import { RemixGateCard, remixDrawGate, type RemixGate } from './GameRemixGate';
 import { RiCheckLine, RiCloseLine, RiErrorWarningLine, RiInformationLine, RiLoader4Line, RiRefreshLine, RiSparklingFill } from 'open-design-ui/icons';
 
@@ -39,6 +41,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
   onAskAgent?: (description: string) => void;
 }) {
   const { t } = useI18n();
+  const cloudWeb = useCloudWebMode();
   const parts = template.themeAi?.parts ?? [];
   const [open, setOpen] = useState(false);
   const [prompt, setPrompt] = useState('');
@@ -114,6 +117,16 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
     if (stale()) return;
     if (setup.gate) {
       setDrawing('idle');
+      if (setup.gate === 'sign_in' && cloudWeb) {
+        openEntitlementModal({
+          mode: 'guest',
+          hookId: 'studio_generate',
+          entryId: newCampaignEntryId(),
+          preferPopup: true,
+          attribution: { studioId: 'game', modality: 'image' },
+        });
+        return;
+      }
       setGateRound(`${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
       setGate(setup.gate);
       setOpen(true);
