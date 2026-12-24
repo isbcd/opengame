@@ -61,7 +61,6 @@ describe.each(['', '/studio'])('guest sign-in under "%s"', prefix => {
         act(() => root!.render(<EntitlementModalHost />));
         act(() => openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' }));
         history.replaceState(null, '', prefix + '/agent');
-        await act(async () => { document.querySelector<HTMLButtonElement>('.om-epm-cta')!.click(); });
         expect(assign).toHaveBeenCalledOnce();
         const login = new URL(String(assign.mock.calls[0]![0]), location.origin);
         expect(login.pathname).toBe(prefix + '/auth/login');
@@ -165,8 +164,10 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
     expect(validProperties(omEvents, 'entitlement_refresh_result', payload)).toBe(true);
   });
 
-  it('mounts synchronously on click after preload and toggles the global open-state signal', async () => {
+  it('starts guest sign-in directly without rendering the retired .om-epm-modal marketing wall', async () => {
     await preloadEntitlementPromoModal();
+    const assign = vi.fn();
+    vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign } as Location);
 
     const host = document.createElement('div');
     document.body.appendChild(host);
@@ -176,23 +177,23 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
     expect(isEntitlementModalOpen()).toBe(false);
     expect(document.querySelector('.om-epm-modal')).toBeNull();
 
-    // Synchronous mount in a single act() commit without Suspense deferral.
+    // Synchronous handoff in a single act() commit without rendering the retired promo wall.
     act(() => {
       openEntitlementModal({ mode: 'guest', hookId: 'assets_empty' });
     });
 
-    expect(document.querySelector('.om-epm-modal')).not.toBeNull();
+    expect(document.querySelector('.om-epm-modal')).toBeNull();
+    expect(assign).toHaveBeenCalledWith(expect.stringContaining('/auth/login?'));
     expect(isEntitlementModalOpen()).toBe(true);
 
     act(() => {
-      document.querySelector<HTMLButtonElement>('.om-epm-close')?.click();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     });
 
-    expect(document.querySelector('.om-epm-modal')).toBeNull();
     expect(isEntitlementModalOpen()).toBe(false);
   });
 
-  it('deduplicates self-initiated v2 modal exposures, propagates adopted entry_id to EntitlementPromoModal clicks, and honors caller entryId', async () => {
+  it('deduplicates self-initiated v2 exposures and delegates mode="upgrade" without rendering .om-epm-modal', async () => {
     await preloadEntitlementPromoModal();
     const sent: Array<{ event_name: string; properties: Record<string, unknown> }> = [];
     vi.stubGlobal(
@@ -238,14 +239,14 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
         );
       });
 
-      // 1. First self-initiated open emits 1 element_viewed with canonical page/scene.
+      // 1. First self-initiated open emits 1 element_viewed with canonical page/scene and no retired modal.
       act(() => {
         openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate' });
       });
       await flushTrackingV2();
+      expect(document.querySelector('.om-epm-modal')).toBeNull();
       const firstViews = sent.filter(e => e.event_name === 'element_viewed');
       expect(firstViews).toHaveLength(1);
-      const firstEntryId = firstViews[0]!.properties.entry_id as string;
       expect(firstViews[0]!.properties).toMatchObject({
         page: 'home',
         scene: 'my_works',
@@ -254,33 +255,12 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
         hook_id: 'free_limit_gate',
       });
 
-      // Close and reopen self-initiated modal in same visit: 0 duplicate views, dismiss click adopts firstEntryId.
-      act(() => {
-        document.querySelector<HTMLButtonElement>('.om-epm-close')?.click();
-      });
+      // Reopening self-initiated modal in same visit emits 0 duplicate views.
       act(() => {
         openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate' });
       });
-      act(() => {
-        document.querySelector<HTMLButtonElement>('.om-epm-close')?.click();
-      });
       await flushTrackingV2();
-
       expect(sent.filter(e => e.event_name === 'element_viewed')).toHaveLength(1);
-      const clicks = sent.filter(e => e.event_name === 'element_clicked');
-      expect(clicks).toHaveLength(2);
-      expect(clicks[0]!.properties).toMatchObject({
-        page: 'home',
-        scene: 'my_works',
-        element: 'dismiss',
-        entry_id: firstEntryId,
-      });
-      expect(clicks[1]!.properties).toMatchObject({
-        page: 'home',
-        scene: 'my_works',
-        element: 'dismiss',
-        entry_id: firstEntryId,
-      });
 
       // 2. Caller-seeded entryId gets its own namespaced viewKey and preserves callerEntryId.
       const callerEntryId = '77777777-8888-4999-8aaa-bbbbbbbbbbbb';
