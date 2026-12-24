@@ -1,11 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type RefObject } from 'react';
-import {
-  findScenario,
-  scenarioConcisePrompt,
-  type ScenarioCategory,
-  type ScenarioId,
-} from '../../../shared/scenarios';
-import type { ScenarioRun } from '../../../shared/scenario-runs';
+import type { ScenarioId, ScenarioCategory } from '../../../shared/scenarios';
+import { findScenario, scenarioConcisePrompt } from '../../../shared/scenarios';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { activeSignupGrant } from '../../../shared/signup-grant';
 import { buildSuperAgentHandoff, type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
@@ -31,6 +26,7 @@ import { AdsHeroComposer, type HeroAgentSelection, type HeroPhotoState } from '.
 import { AdsHeroKitStage } from './AdsHeroKitStage';
 import { AdsHubCampaignMenu } from './AdsHubCampaignMenu';
 import {
+  buildAdsHeroGuidanceLines,
   FULL_KIT_FALLBACK_NOTICE,
   HERO_CHANNEL_OPTIONS,
   HERO_STYLE_OPTIONS,
@@ -49,17 +45,17 @@ import {
   resolveMarketingStudioAccountKey,
   saveAdsHeroGuestDraft,
   setAdsStudioSeed,
-  writeSavedOutputsPanelPref,
   type UploadedSeedReference,
 } from './adsStudioSeed';
+import { provisionBoundAdsHeroRun } from './adsHeroRunProvision';
 import {
   AdsTemplateCollection,
   type AdsVerticalTrack,
 } from './AdsTemplateCollection';
 import { AdsTemplateRecreateDialog, type AdsTemplateDraft, type RecreateSinglePayload } from './AdsTemplateRecreateDialog';
+import { findCuratedAdTemplateById } from './adsTemplateLayout';
 import { reportAdsClick, reportAdsHubPageView } from './adsTracking';
 import { curatedAdArtwork, type CuratedAdTemplate } from './curatedAdTemplates';
-import { scenarioClient } from './scenarioClient';
 import type { StudioSceneId } from './scenarioStudios';
 import '../../../packages/design-system/studio/discovery.css';
 import '../motion/sceneDiscovery.css';
@@ -246,6 +242,30 @@ export function ScenarioHub({
   const activeHeroChannel = HERO_CHANNEL_OPTIONS[heroChannelIdx] ?? HERO_CHANNEL_OPTIONS[0];
   const activeHeroStyle = HERO_STYLE_OPTIONS[heroStyleIdx] ?? HERO_STYLE_OPTIONS[0];
 
+  const latestHeroDraftRef = useRef({
+    heroUrl,
+    channelId: activeHeroChannel.id,
+    styleId: activeHeroStyle.id,
+    styleTemplateId: heroStyleTemplate?.id,
+  });
+  latestHeroDraftRef.current = {
+    heroUrl,
+    channelId: activeHeroChannel.id,
+    styleId: activeHeroStyle.id,
+    styleTemplateId: heroStyleTemplate?.id,
+  };
+
+  const persistGuestHeroDraft = useCallback((override?: { heroUrl?: string; styleTemplateId?: string }) => {
+    const current = latestHeroDraftRef.current;
+    const resolvedStyleTemplateId = override?.styleTemplateId ?? current.styleTemplateId;
+    saveAdsHeroGuestDraft({
+      heroUrl: (override?.heroUrl ?? current.heroUrl).trim(),
+      channelId: current.channelId,
+      styleId: current.styleId,
+      ...(resolvedStyleTemplateId ? { styleTemplateId: resolvedStyleTemplateId } : {}),
+    });
+  }, []);
+
   const triggerComposerPulse = useCallback(() => {
     setStyleAppliedSeq(prev => prev + 1);
     setStyleJustApplied(true);
@@ -270,6 +290,10 @@ export function ScenarioHub({
     }
     const stIdx = HERO_STYLE_OPTIONS.findIndex(opt => opt.id === restored.styleId);
     if (stIdx >= 0) setHeroStyleIdx(stIdx);
+    if (restored.styleTemplateId) {
+      const matchedTemplate = findCuratedAdTemplateById(restored.styleTemplateId);
+      if (matchedTemplate) setHeroStyleTemplate(matchedTemplate);
+    }
     triggerComposerPulse();
     toast.showToast(
       t('Restored your product brief — click send to start generating'),
@@ -426,74 +450,20 @@ export function ScenarioHub({
 
         const skippedSteps = resolveSkippedStepsForChannel(activeHeroChannel.id, targetId);
 
-        let ensuredRun: ScenarioRun | null = null;
-        if (workflowsEnabled && !cloudGuest && scenarioDef) {
-          try {
-            const briefPayload: Record<string, string | string[]> = {
+        const ensuredRun = workflowsEnabled && !cloudGuest && scenarioDef
+          ? await provisionBoundAdsHeroRun({
+              requestToken,
+              targetId,
+              chatTitle,
               idea: ideaPart || visiblePrompt,
               aspect: activeHeroChannel.aspect,
-              language: locale,
-              ...(urlPart ? { pageUrl: urlPart } : {}),
-              ...(activeHeroStyle.id !== 'auto'
-                ? { visualStyle: `${activeStyleLabel} — ${activeStyleSub}` }
-                : {}),
-            };
-            const created = await scenarioClient.create({
-              requestId: `ads-hub-create-${requestToken}`,
-              scenarioId: targetId,
-              title: chatTitle,
-              brief: briefPayload,
               locale,
-            });
-            ensuredRun = created.run;
-          } catch (err) {
-            console.warn('[marketing-studio] scenarioClient.create failed; launching Super Agent without bound run', err);
-            ensuredRun = null;
-          }
-
-          if (heroPhoto?.uploaded && ensuredRun) {
-            try {
-              const added = await scenarioClient.addPool({
-                runId: ensuredRun.id,
-                expectedRevision: ensuredRun.revision,
-                requestId: `ads-hub-pool-${requestToken}`,
-                items: [{
-                  ref: {
-                    type: 'asset',
-                    assetId: heroPhoto.uploaded.reference.assetId,
-                    versionId: heroPhoto.uploaded.reference.versionId,
-                  },
-                  label: heroPhoto.uploaded.name,
-                  tags: ['product', 'product-photo'],
-                  source: 'upload',
-                }],
-              });
-              ensuredRun = added.run;
-            } catch (err) {
-              console.warn('[marketing-studio] scenarioClient.addPool failed; keeping created run', err);
-            }
-          }
-
-          for (const stepId of skippedSteps) {
-            if (!ensuredRun || !ensuredRun.steps[stepId]) continue;
-            try {
-              const updated = await scenarioClient.updateStep({
-                runId: ensuredRun.id,
-                expectedRevision: ensuredRun.revision,
-                requestId: `ads-hub-skip-${stepId}-${requestToken}`,
-                stepId,
-                status: 'skipped',
-              });
-              ensuredRun = updated.run;
-            } catch (err) {
-              console.warn(`[marketing-studio] scenarioClient.updateStep(${stepId}) failed; keeping created run`, err);
-            }
-          }
-
-          if (ensuredRun) {
-            writeSavedOutputsPanelPref(ensuredRun.id, true);
-          }
-        }
+              urlPart,
+              visualStyle: activeHeroStyle.id !== 'auto' ? `${activeStyleLabel} — ${activeStyleSub}` : undefined,
+              uploadedPhoto: heroPhoto?.uploaded ?? null,
+              skippedSteps,
+            })
+          : null;
 
         const extraAttachments: SuperAgentResourceAttachment[] = [];
         if (heroPhoto?.uploaded) {
@@ -545,30 +515,27 @@ export function ScenarioHub({
         const baseWorkflowInstructions = scenarioDef
           ? scenarioConcisePrompt(scenarioDef, ensuredRun, { customPrompt: visiblePrompt, locale })
           : '';
-        const adsGuidanceLines = [
-          isQuickHero
-            ? '[Marketing Studio Fast-Start Directives (Phase 1 · Hero Visual)]'
-            : '[Marketing Studio Quick-Start Directives]',
-          `- Distribution channel pack: ${activeChannelLabel} (${activeChannelSub}; primary aspect: ${activeHeroChannel.aspect}).`,
-          isQuickHero
-            ? '- Fast-Start scope & budget: Generate ONE publication-ready hero visual poster (image) plus a concise headline and 3 selling-point bullets within 60–90 seconds (aim for <= 8 tool calls). Do NOT build landing pages, multi-scene videos, or ZIP bundles in this turn. Once delivered, the user can expand this hero visual into a full 6-piece kit with one click.'
+        const adsGuidanceLines = buildAdsHeroGuidanceLines({
+          isQuickHero,
+          activeChannelLabel,
+          activeChannelSub,
+          aspect: activeHeroChannel.aspect,
+          signupGrantImageModels,
+          preferStarterCreditModel: !isPaidPlan || account?.hasBalance === false,
+          styleRefTitle,
+          styleRefPrompt,
+          activeStyleId: activeHeroStyle.id,
+          activeStyleLabel,
+          activeStyleSub,
+          urlPart,
+          uploadedPhoto: heroPhoto?.uploaded
+            ? {
+                assetId: heroPhoto.uploaded.reference.assetId,
+                versionId: heroPhoto.uploaded.reference.versionId,
+                name: heroPhoto.uploaded.name,
+              }
             : null,
-          isQuickHero && signupGrantImageModels.length > 0 && (!isPaidPlan || account?.hasBalance === false)
-            ? `- Free starter credit image model preference: This user relies on the free signup credit. Prefer one of the signup-grant eligible image models (${signupGrantImageModels.join(', ')}) with its allowed default quality/size for the hero visual poster; do NOT invoke paid flagship image or video models unless the user upgrades.`
-            : null,
-          styleRefTitle
-            ? `- Selected template visual direction: "${styleRefTitle}"${styleRefPrompt ? ` — ${styleRefPrompt}` : ''}. Match its art direction, lighting, typography hierarchy, and pacing while featuring the user's actual product.`
-            : activeHeroStyle.id === 'auto'
-              ? '- Visual style direction: Auto-match palette, lighting, and typography to the product category and brand tone.'
-              : `- Visual style direction: ${activeStyleLabel} — ${activeStyleSub}.`,
-          urlPart
-            ? `- Product URL guidance: Inspect ${urlPart} using available web/browser tools to ground the exact product name, appearance, selling points, price, and official product photos (import useful product photos into the asset library for visual consistency). If the site hits an anti-bot wall, login wall, or CAPTCHA, do not fabricate product details — stop concisely and ask the user for a product screenshot or photo.`
-            : null,
-          heroPhoto?.uploaded
-            ? `- Product reference locked: assetId="${heroPhoto.uploaded.reference.assetId}", versionId="${heroPhoto.uploaded.reference.versionId}" ("${heroPhoto.uploaded.name}"). Preserve exact product shape, color, packaging, and branding across every generated image and video.`
-            : null,
-          '- Execution: Proceed directly with the active pipeline steps (respecting any skipped steps) and write deliverables back to the workflow asset pool when a runId is bound. Do not ask redundant intake-form questions.',
-        ].filter(Boolean).join('\n');
+        });
 
         const hiddenInstructions = [baseWorkflowInstructions, adsGuidanceLines]
           .filter(Boolean)
@@ -582,6 +549,7 @@ export function ScenarioHub({
                 title: t(scenarioDef.title),
                 subtitle: t(scenarioDef.subtitle),
                 category: scenarioDef.category,
+                workflowChannel: activeHeroChannel.id,
                 ...(ensuredRun ? { runId: ensuredRun.id } : {}),
                 ...(extraAttachments.length > 0 ? { attachments: extraAttachments } : {}),
               },
@@ -710,7 +678,12 @@ export function ScenarioHub({
       setHeroChannelIdx(0);
       const notice = FULL_KIT_FALLBACK_NOTICE[kitActionMode];
       const onAction = notice.actionKind === 'guest-signin'
-        ? (chrome?.startGuestSignIn ? () => chrome.startGuestSignIn?.({ action: 'use_template', templateId: template.id }) : undefined)
+        ? (chrome?.startGuestSignIn
+            ? () => {
+                persistGuestHeroDraft({ styleTemplateId: template.id });
+                chrome.startGuestSignIn?.({ action: 'use_template', templateId: template.id });
+              }
+            : undefined)
         : (chrome?.openSubscriptionSettings ? () => chrome.openSubscriptionSettings?.() : undefined);
       toast.showToast(
         t(notice.messageKey),
@@ -724,7 +697,7 @@ export function ScenarioHub({
     window.setTimeout(() => {
       heroInputRef.current?.focus();
     }, 220);
-  }, [account?.hasBalance, account?.plan, chrome, cloudGuest, t, toast, triggerComposerPulse]);
+  }, [account?.hasBalance, account?.plan, chrome, cloudGuest, persistGuestHeroDraft, t, toast, triggerComposerPulse]);
 
   const handleHeroUpgradeToKit = (_scenarioId: ScenarioId, payload: RecreateSinglePayload) => {
     applyTemplateStyleToComposer(payload.template, payload.uploadedReference, payload.customProductPreview);
@@ -801,6 +774,7 @@ export function ScenarioHub({
               onSelectStyleIdx={setHeroStyleIdx}
               onAgentSelectionChange={handleHeroAgentSelectionChange}
               onGuestModelPick={entryId => {
+                persistGuestHeroDraft();
                 chrome?.startGuestSignIn?.({
                   action: 'create_brief',
                   hookId: 'model_picker_upgrade',

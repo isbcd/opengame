@@ -222,3 +222,44 @@ export function resolveHeroSubmitLabelKey(channelId: AdsChannelPackId): string {
   if (channelId === 'social-seed') return 'Generate social pack';
   return 'Generate kit';
 }
+
+export function buildAdsHeroGuidanceLines(options: {
+  isQuickHero: boolean;
+  activeChannelLabel: string;
+  activeChannelSub: string;
+  aspect: string;
+  signupGrantImageModels: readonly string[];
+  preferStarterCreditModel: boolean;
+  styleRefTitle: string | null;
+  styleRefPrompt: string | null;
+  activeStyleId: string;
+  activeStyleLabel: string;
+  activeStyleSub: string;
+  urlPart?: string;
+  uploadedPhoto?: { assetId: string; versionId: string; name: string } | null;
+}): string {
+  return [
+    options.isQuickHero
+      ? '[Marketing Studio Fast-Start Directives (Phase 1 · Hero Visual)]'
+      : '[Marketing Studio Quick-Start Directives]',
+    `- Distribution channel pack: ${options.activeChannelLabel} (${options.activeChannelSub}; primary aspect: ${options.aspect}).`,
+    options.isQuickHero
+      ? '- Fast-Start scope & budget: Generate ONE publication-ready hero visual poster (image) plus a concise headline and 3 selling-point bullets within 60–90 seconds (aim for <= 8 tool calls). Do NOT build landing pages, multi-scene videos, or ZIP bundles in this turn. Once delivered, the user can expand this hero visual into a full 6-piece kit with one click.'
+      : null,
+    options.isQuickHero && options.signupGrantImageModels.length > 0 && options.preferStarterCreditModel
+      ? `- Free starter credit image model preference: This user relies on the free signup credit. Prefer one of the signup-grant eligible image models (${options.signupGrantImageModels.join(', ')}) with its allowed default quality/size for the hero visual poster; do NOT invoke paid flagship image or video models unless the user upgrades.`
+      : null,
+    options.styleRefTitle
+      ? `- Selected template visual direction: "${options.styleRefTitle}"${options.styleRefPrompt ? ` — ${options.styleRefPrompt}` : ''}. Match its art direction, lighting, typography hierarchy, and pacing while featuring the user's actual product.`
+      : options.activeStyleId === 'auto'
+        ? '- Visual style direction: Auto-match palette, lighting, and typography to the product category and brand tone.'
+        : `- Visual style direction: ${options.activeStyleLabel} — ${options.activeStyleSub}.`,
+    options.urlPart
+      ? `- Product URL guidance: Inspect ${options.urlPart} using available web/browser tools to ground the exact product name, appearance, selling points, price, and official product photos (import useful product photos into the asset library for visual consistency). If the site hits an anti-bot wall, login wall, or CAPTCHA, do not fabricate product details — stop concisely and ask the user for a product screenshot or photo.`
+      : null,
+    options.uploadedPhoto
+      ? `- Product reference locked: assetId="${options.uploadedPhoto.assetId}", versionId="${options.uploadedPhoto.versionId}" ("${options.uploadedPhoto.name}"). Preserve exact product shape, color, packaging, and branding across every generated image and video.`
+      : null,
+    '- Execution: Proceed directly with the active pipeline steps (respecting any skipped steps) and write deliverables back to the workflow asset pool when a runId is bound. Do not ask redundant intake-form questions.',
+  ].filter(Boolean).join('\n');
+}
