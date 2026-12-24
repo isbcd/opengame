@@ -2330,7 +2330,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       res.end(body);
       return;
     }
-    if (url.pathname === '/sitemap.xml' || url.pathname === '/html/sitemap.xml' || url.pathname === '/sitemap-html-community.xml') {
+    if (url.pathname === '/sitemap.xml' || url.pathname === '/html-explore/sitemap.xml' || url.pathname === '/sitemap-html-community.xml') {
       const items = await htmlCommunityFor((store.workspaceStore ?? store).directory).listPublicItemsForSeo().catch(() => []);
       const body = renderHtmlCommunitySitemapXml(`${proto}://${host || 'localhost'}`, items);
       res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=600' });

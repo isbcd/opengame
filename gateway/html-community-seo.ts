@@ -314,11 +314,11 @@ export function injectHtmlCommunitySeo(
 export function renderHtmlCommunityRobotsTxt(origin: string): string {
   const cleanOrigin = origin.replace(/\/+$/, '');
   const allowLines = [
-    'Allow: /html',
-    'Allow: /html/',
+    'Allow: /html-explore',
+    'Allow: /html-explore/',
     ...HTML_COMMUNITY_LOCALES.filter((l) => l !== 'en').flatMap((locale) => [
-      `Allow: /${locale}/html`,
-      `Allow: /${locale}/html/`,
+      `Allow: /${locale}/html-explore`,
+      `Allow: /${locale}/html-explore/`,
     ]),
   ];
   return [
@@ -330,7 +330,7 @@ export function renderHtmlCommunityRobotsTxt(origin: string): string {
     'Disallow: /settings',
     'Disallow: /mcp',
     '',
-    `Sitemap: ${cleanOrigin}/html/sitemap.xml`,
+    `Sitemap: ${cleanOrigin}/html-explore/sitemap.xml`,
     '',
   ].join('\n');
 }
