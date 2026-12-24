@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { safeSessionStorage } from '../utils/safeStorage';
 import { buildHandoffDraftSeed, type LandingEntry } from './optimisticHandoff';
 import { flush, LandingHarness, type HandoffHarnessControls } from './landingHandoff.testHarness';
@@ -120,7 +121,8 @@ it('rejects a different Studio user even when the app account and workspace matc
 it.each(['same tab', 'reload', 'incomplete'])('retries only inconclusive first guest account reads on %s', async scenario => {
   const { IDBFactory } = await import('fake-indexeddb');
   const actual = await vi.importActual<typeof import('./landingHomeHandoff')>('./landingHomeHandoff');
-  const { mount, storage, controls, notice, close } = setup();
+  const { mount, storage, controls, notice, close, workspace } = setup();
+  setPrivateSwrIdentity({ userId: 'A', workspaceId: workspace });
   try {
     vi.stubGlobal('indexedDB', new IDBFactory());
     const id = 'homepage';
@@ -153,8 +155,14 @@ it.each(['same tab', 'reload', 'incomplete'])('retries only inconclusive first g
     } else {
       expect(mocks.claim).not.toHaveBeenCalled();
       expect(mocks.hold).not.toHaveBeenCalled();
-      if (scenario === 'reload') await mount(2);
-      else await act(async () => controls.setEpoch(2));
+      if (scenario === 'reload') {
+        await mount(2);
+        await vi.waitFor(() => expect(notice).toHaveBeenCalledWith(expect.stringContaining('verify your account')));
+        expect(mocks.claim).not.toHaveBeenCalled();
+        expect(mocks.hold).not.toHaveBeenCalled();
+        return;
+      }
+      await act(async () => controls.setEpoch(2));
       await vi.waitFor(() => expect(mocks.hold).toHaveBeenCalledTimes(1));
       expect(mocks.claim).toHaveBeenCalledExactlyOnceWith(id, expect.any(String),
         expect.objectContaining({ userId: 'A', appUserId: 'app-A' }), false);
@@ -162,7 +170,7 @@ it.each(['same tab', 'reload', 'incomplete'])('retries only inconclusive first g
       expect(notice).not.toHaveBeenCalled();
     }
     expect(mocks.remove).not.toHaveBeenCalled();
-  } finally { await close(); }
+  } finally { await close(); setPrivateSwrIdentity(null); }
 });
 
 it('ignores unrelated completions and consumes only the active landing draft on a template click', async () => {

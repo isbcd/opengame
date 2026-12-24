@@ -28,6 +28,7 @@ import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAg
 import { landingTerminal } from './landingTerminal';
 import { landingCommit, type LandingEntry } from './optimisticHandoff';
 import { pageOwnerChanged, transferFailed, useLandingDraft } from './useLandingDraft';
+import { startGuestRead } from './landingGuestRetry';
 import { uploadSuperAgentFile } from './superAgentClient';
 
 // Object spread keeps this guard through queueing. JSON serialization never carries it.
@@ -170,6 +171,10 @@ function useStudioLandingHomeHandoff({
     if (latestTerminal.current?.id !== id) latestTerminal.current = { id, event: landingTerminal(id) };
     return latestTerminal.current.event;
   }, []);
+  const guestRead = useRef<ReturnType<typeof startGuestRead>>(null);
+  useEffect(() => {
+    if (cloudGuest && guestRead.current) guestRead.current.interrupted = true;
+  }, [cloudGuest]);
   const consumingLandingHandoffRef = useRef<string | null>(null);
   const retryQueuedRef = useRef(false);
   const [retryTick, setRetryTick] = useState(0);
@@ -272,6 +277,12 @@ function useStudioLandingHomeHandoff({
       const current = owner && refresh ? await readHostedAccountIdentity() : owner;
       if (!stillHere()) return 'left';
       if (current === 'signed-out' || current === 'incomplete' || (owner && !current?.workspaceId) || epoch !== latestRef.current.cloudAccountEpoch) return 'wait';
+      if (guestRead.current?.id === handoffId && !guestRead.current.matches(current)) {
+        event.report('read_failed');
+        latestRef.current.onNotice?.(accountUnverified);
+        completed.current = handoffId;
+        return 'stop';
+      }
       if (!sameHostedAccountIdentity(owner, current) || (owner && pageOwnerChanged(owner))) {
         stopForOwner(handoffId, urlHref);
         return 'stop';
@@ -313,6 +324,11 @@ function useStudioLandingHomeHandoff({
     };
     payload[landingCommit] = occupied => {
       // After submission, any new input belongs to the next turn. Even a failed request must not replace it.
+      if (guestRead.current?.id === handoffId && !guestRead.current.matches(owner)) {
+        clear(handoffId);
+        latestRef.current.onNotice?.(accountUnverified);
+        return false;
+      }
       if (owner && pageOwnerChanged(owner)) {
         if (!submitted) stopForOwner(handoffId, urlHref);
         return false;
@@ -321,6 +337,7 @@ function useStudioLandingHomeHandoff({
       if (occupied) return !conflict(handoffId, urlHref, owner, true, true);
       acceptModel();
       event.expectEditor();
+      if (guestRead.current?.id === handoffId) guestRead.current.release();
       if (!queued.keepFiles) { event.consumed(); retire(); }
       return true;
     };
@@ -485,9 +502,21 @@ function useStudioLandingHomeHandoff({
 
           if (peeked.ownerKind === 'unknown' && !peeked.ownerAccountId) return stopForOwner(homeHandoffId, url.href);
           const verifyOwner = tracksCloudAccountEpoch || peeked.ownerKind === 'unknown' || peeked.ownerWorkspaceId !== undefined;
+          const guest = peeked.ownerKind === 'guest';
+          const retrying = guestRead.current?.id === homeHandoffId;
+          if (guest && !retrying) {
+            guestRead.current = startGuestRead(homeHandoffId);
+            if (!guestRead.current) return explainGuestFailure();
+          }
+          const check = guest ? guestRead.current : null;
           const identity = verifyOwner ? await readHostedAccountIdentity() : null;
+          if (check && !retrying && (!verifyOwner || identity !== null)) {
+            check.release();
+            guestRead.current = null;
+          }
           if (pastLimit() || !mounted.current || currentGameUrl().href !== url.href) return;
           const prior = claimedRef.current?.id === homeHandoffId ? claimedRef.current : null;
+          if (retrying && identity !== null && (typeof identity === 'string' || !check?.matches(identity))) return explainGuestFailure();
           if (prior?.guestIdentityUncertain && !prior.owner) return explainGuestFailure();
           if (identity === 'signed-out' || (verifyOwner && identity === null)) {
             if (identity === 'signed-out') clearReadLimit();
@@ -545,6 +574,7 @@ function useStudioLandingHomeHandoff({
             completed.current = homeHandoffId;
             return;
           }
+          if (retrying && !check?.matches(owner)) return explainGuestFailure();
           if (bindOnly || claimed.status === 'bound') {
             if (peeked.ownerKind === 'guest' && identity === 'incomplete') return explainGuestFailure();
             if (incomplete || retryQueuedRef.current) unavailable = true;
@@ -593,12 +623,14 @@ function useStudioLandingHomeHandoff({
           if (owner) {
             const accountAfterUpload = await readHostedAccountIdentity();
             if (pastLimit()) return;
+            if (retrying && accountAfterUpload === 'signed-out') return explainGuestFailure();
             if (accountAfterUpload === 'signed-out' || accountAfterUpload === 'incomplete' || !accountAfterUpload?.workspaceId) {
               if (accountAfterUpload !== 'signed-out') readFailure = 'account';
               else clearReadLimit();
               unavailable = true;
               return;
             }
+            if (retrying && !check?.matches(accountAfterUpload)) return explainGuestFailure();
             if (!sameHostedAccountIdentity(owner, accountAfterUpload) || pageOwnerChanged(owner)) {
               stopForOwner(homeHandoffId, url.href);
               return;
