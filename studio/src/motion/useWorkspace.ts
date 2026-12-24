@@ -481,6 +481,13 @@ export function useWorkspace(
     const prepared = route.prepared;
     const epoch = getPrivateCacheEpoch();
     const ownsDraft = () => prepared && readAuthPendingDraft()?.idempotencyKey === prepared.idempotencyKey;
+    let preparedTemplateId: string | undefined;
+    const confirmPreparedOpen = (projectId?: string | null) => {
+      if (!prepared) return true;
+      if (!ownsDraft() || epoch !== getPrivateCacheEpoch() || projectId !== prepared.projectId) return false;
+      syncTemplateAttributionForProject({ templateId: preparedTemplateId });
+      return true;
+    };
     try {
       await waitForSaves();
       if (prepared) {
@@ -492,7 +499,7 @@ export function useWorkspace(
           clearAuthPendingDraft();
           return false;
         }
-        syncTemplateAttributionForProject({ templateId: project.templateId ?? prepared.templateId });
+        preparedTemplateId = project.templateId ?? prepared.templateId;
       }
       if (!path) { navigate('/'); return true; }
       if (path === '/projects' && !options?.instruction) {
@@ -513,6 +520,7 @@ export function useWorkspace(
         const href = opened.sessionId
           ? sessionHref(opened.sessionId, opened.projectId, Boolean(route.session && opened.projectId && (route.revealArtifact ?? true)))
           : projectHref(opened.projectId!);
+        if (!confirmPreparedOpen(opened.projectId)) return false;
         clearAuthPendingDraft();
         if (opened.projectId) setActiveProjectId(opened.projectId);
         navigate(href, false, resolved ?? undefined);
@@ -524,6 +532,7 @@ export function useWorkspace(
       const next = await request<WorkspaceStatus>(path, {
         method: 'POST', ...jsonBody({ expectedRevision: current.revision, expectedProjectId: current.projectId, ...options }),
       });
+      if (!confirmPreparedOpen(next.projectId)) return false;
       if (options?.instruction) { try { localStorage.removeItem('motion.home.draft.v1'); } catch {} }
       clearAuthPendingDraft();
       navigate(route.session && next.sessionId ? sessionHref(next.sessionId, next.projectId, route.revealArtifact ?? true) : projectHref(next.projectId));

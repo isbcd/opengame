@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { preloadAllWorkspacePages } from '../router/lazyPages';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
@@ -16,7 +16,7 @@ import { collectDraftCarry, decodeDraftCarry, draftCarryFragment } from '../../.
 import { safeSessionStorage } from '../utils/safeStorage';
 import { applyDraftCarry } from '../utils/draftCarry';
 import { legacyDraftHandoff } from '../../tests/legacyDraftTestHarness';
-import { clearActiveTemplateAttribution, readActiveTemplateAttribution } from './entitlementAttribution';
+import { clearActiveTemplateAttribution, readActiveTemplateAttribution, syncTemplateAttributionForProject } from './entitlementAttribution';
 import { MotionApp } from './MotionApp';
 import { setPrivateSwrIdentity } from './swrCache';
 
@@ -513,6 +513,45 @@ it.each([undefined, 'verified-template'])('attributes a prepared project with ca
   expect(projectPosts(api.calls)).toEqual([SAMPLE]);
   expect(readActiveTemplateAttribution()?.templateId).toBe(templateId ?? TEMPLATE.id);
 });
+
+for (const editorOpen of [false, true]) {
+  it.each(['success', '401', '403', '404', 'user', 'workspace', 'draft', 'wrong-project'])(
+    `preserves attribution until a prepared open succeeds (editor=${editorOpen}, %s)`, async mode => {
+      if (editorOpen) {
+        const meta = document.createElement('meta');
+        meta.name = 'openmotion-runtime';
+        meta.dataset.editorOpen = '1';
+        document.head.append(meta);
+        onTestFinished(() => meta.remove());
+      }
+      history.replaceState(null, '', '/explore');
+      saveAuthPendingDraft({ ...preparedIntent, returnTo: '/explore', autoResume: true });
+      const api = stubSignedInApi({ openErrors: Number(mode) ? [Number(mode)] : [] });
+      Object.assign(api.catalog.projects[0]!, { templateId: 'verified-template' });
+      syncTemplateAttributionForProject({ templateId: 'prior-active' });
+      const request = globalThis.fetch;
+      const opens: Array<[boolean, string | undefined]> = [];
+      vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input), location.origin);
+        const response = await request(input, init);
+        if (init?.method !== 'POST' || openedProjectId(url.pathname) !== SAMPLE) return response;
+        opens.push([url.searchParams.get('view') === 'editor', readActiveTemplateAttribution()?.templateId]);
+        if (mode === 'user' || mode === 'workspace') {
+          setPrivateSwrIdentity({ userId: mode === 'user' ? 'user-2' : 'user-1', workspaceId: mode === 'workspace' ? 'ws-2' : 'ws-1' });
+        }
+        if (mode === 'draft') saveAuthPendingDraft({ action: 'create_project', idempotencyKey: 'replacement' });
+        if (mode === 'wrong-project') return Response.json({ projectId: CREATED, revision: 'r2' });
+        return response;
+      });
+      await mountApp();
+      expect(opens).toEqual([[editorOpen, 'prior-active']]);
+      expect(projectPosts(api.calls)).toEqual([SAMPLE]);
+      expect(location.pathname).toBe(mode === 'success' ? '/editor/' + SAMPLE : '/explore');
+      expect(readActiveTemplateAttribution()?.templateId).toBe(mode === 'success' ? 'verified-template' : 'prior-active');
+      if (mode === 'draft') expect(readAuthPendingDraft()?.idempotencyKey).toBe('replacement');
+    },
+  );
+}
 
 it('checks the current workspace before opening a prepared project', async () => {
   history.replaceState(null, '', '/explore');
