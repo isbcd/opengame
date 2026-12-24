@@ -52,10 +52,14 @@ export { HtmlCommunityError, type UploadAndDeployInput };
 const STATEFUL_TOGGLE_ACTIONS = new Set<HtmlUserEngagementAction>(['like', 'bookmark', 'reaction', 'not_interested']);
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+function needsManualReview(item: HtmlCommunityItem): boolean {
+  return item.preflight?.ok === false && item.moderationStatus !== 'approved' && item.moderationStatus !== 'featured';
+}
+
 function canViewItem(item: HtmlCommunityItem, viewer: HtmlCloudViewer): boolean {
   if (item.moderationStatus === 'taken_down') return false;
   if (viewer.userId && item.authorId === viewer.userId) return true;
-  if (item.visibility === 'private' || item.moderationStatus === 'rejected') return false;
+  if (needsManualReview(item) || item.visibility === 'private' || item.moderationStatus === 'rejected') return false;
   if (item.visibility === 'public' && item.sourceKind === 'user-published') {
     return item.moderationStatus === 'approved' || item.moderationStatus === 'featured';
   }
@@ -218,6 +222,7 @@ export class HtmlCommunityService {
     if (sub.moderationStatus === 'taken_down' || sub.moderationStatus === 'rejected') {
       throw new HtmlCommunityError(410, 'PUBLICATION_TAKEN_DOWN', 'This HTML publication is no longer available.');
     }
+    if (needsManualReview(sub)) return null;
     return {
       item: sub,
       allowIndex: isVisibleInPublicHtmlCommunity(sub),
@@ -465,7 +470,7 @@ export class HtmlCommunityService {
     const nextModeration: HtmlCommunityModerationStatus =
       nextVisibility === 'public' && existing.moderationStatus === 'none'
         ? 'pending'
-        : nextVisibility !== 'public' && existing.moderationStatus === 'pending'
+        : nextVisibility !== 'public' && existing.moderationStatus === 'pending' && !needsManualReview(existing)
           ? 'none'
           : existing.moderationStatus;
 
@@ -489,7 +494,10 @@ export class HtmlCommunityService {
     if (!existing) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
     if (existing.authorId !== viewer.userId) throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can withdraw this submission');
     assertOwnerMayEdit(existing?.moderationStatus);
-    const updated: HtmlCommunityItem = { ...existing, visibility: 'unlisted', moderationStatus: 'none', updatedAt: Date.now() };
+    const updated: HtmlCommunityItem = {
+      ...existing, visibility: 'unlisted', updatedAt: Date.now(),
+      moderationStatus: needsManualReview(existing) ? 'pending' : 'none',
+    };
     await this.store.upsertSubmission(updated);
     return { submission: updated };
   }

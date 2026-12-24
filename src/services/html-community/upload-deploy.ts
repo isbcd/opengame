@@ -137,7 +137,7 @@ export async function executeUploadAndDeploy(deps: {
     entryPath: shaken.entryPath,
     files: safetyFiles,
   });
-  if (!preflight.ok) {
+  if (preflight.blockers?.length) {
     throw new HtmlCommunityError(
       400,
       'SAFETY_CHECK_FAILED',
@@ -171,7 +171,7 @@ export async function executeUploadAndDeploy(deps: {
     && !duplicate
     && deps.policy.shouldAutoApprove(finalPreflight.ok, finalPreflight.autoScore);
   const moderationStatus: HtmlCommunityModerationStatus =
-    visibility !== 'public' ? 'none' : (autoApproved ? 'approved' : 'pending');
+    autoApproved ? 'approved' : visibility === 'public' || !finalPreflight.ok ? 'pending' : 'none';
 
   const savedProfile = await deps.store.getProfile(viewer.userId);
   const tags = normalizeHtmlTags(input.tags ?? existing?.tags ?? []);

@@ -104,3 +104,15 @@ test('runHtmlSafetyChecks blocks SVG script injection and crypto miners', () => 
   });
   assert.equal(minerRes.preflight.ok, false);
 });
+
+test('text rules inspect both boundary sizes and retained text formats', () => {
+  const files = ['a.js', 'b.js', 'notes.md', 'data.csv', 'site.webmanifest', 'README'].map((path, i) => ({
+    path, bytes: encode(' '.repeat(i < 2 ? 1_500_000 + i : 32)),
+  }));
+  const inspected: string[] = [];
+  runHtmlSafetyChecks({
+    entryPath: 'index.html', files,
+    extraRules: [{ id: 'coverage', check(ctx) { inspected.push(...ctx.textFiles.keys()); return []; } }],
+  });
+  assert.deepEqual(inspected, files.map(file => file.path));
+});

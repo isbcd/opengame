@@ -41,10 +41,19 @@ interface AstNode {
   [key: string]: unknown;
 }
 
-const TEXT_SCAN_EXT_RE = /\.(?:html?|css|m?js|cjs|json|svg|xml|txt)$/i;
+// Treat retained files as text unless they have a known binary format.
+const BINARY_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif|ico|woff2?|ttf|otf|eot|mp3|wav|ogg|m4a|mp4|webm|glb|bin|wasm)$/i;
 const JS_SCAN_EXT_RE = /\.(?:m?js|cjs)$/i;
 const HTML_SCAN_EXT_RE = /\.html?$/i;
-const MAX_TEXT_SCAN_BYTES = 1_500_000;
+const MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_TEXT_BUNDLE_BYTES = 8 * 1024 * 1024;
+
+function incompleteScan(path: string): HtmlSafetyIssue {
+  return {
+    code: 'INCOMPLETE_SCAN', severity: 'warning', path,
+    message: `${path} needs manual review because automated checks could not finish.`,
+  };
+}
 
 const PASSWORD_INPUT_HTML_RE = /<input\b[^>]*\btype\s*=\s*(?:["']password["']|password(?:\s|\/|>))/i;
 const EXTERNAL_FORM_ACTION_RE = /<form\b[^>]*\baction\s*=\s*["']https?:\/\/[^"']+["']/i;
@@ -304,14 +313,24 @@ export function runHtmlSafetyChecks(input: {
   duplicateBundleDetected?: boolean;
   extraRules?: readonly HtmlSafetyRule[];
 }): { preflight: HtmlModerationPreflight; issues: HtmlSafetyIssue[] } {
-  const decoder = new TextDecoder('utf-8', { fatal: false });
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const issues: HtmlSafetyIssue[] = [];
+  let remainingBytes = MAX_TEXT_BUNDLE_BYTES;
   const textFiles = new Map<string, string>();
   let totalBytes = 0;
 
   for (const file of input.files) {
     totalBytes += file.bytes.byteLength;
-    if (TEXT_SCAN_EXT_RE.test(file.path) && file.bytes.byteLength <= MAX_TEXT_SCAN_BYTES) {
+    if (BINARY_EXT_RE.test(file.path)) continue;
+    if (file.bytes.byteLength > Math.min(remainingBytes, MAX_TEXT_FILE_BYTES)) {
+      issues.push(incompleteScan(file.path));
+      continue;
+    }
+    remainingBytes -= file.bytes.byteLength;
+    try {
       textFiles.set(file.path, decoder.decode(file.bytes));
+    } catch {
+      issues.push(incompleteScan(file.path));
     }
   }
 
@@ -327,7 +346,6 @@ export function runHtmlSafetyChecks(input: {
     ? [...DEFAULT_SAFETY_RULES, ...input.extraRules]
     : DEFAULT_SAFETY_RULES;
 
-  const issues: HtmlSafetyIssue[] = [];
   for (const rule of rules) {
     issues.push(...rule.check(ctx));
   }
@@ -341,7 +359,7 @@ export function runHtmlSafetyChecks(input: {
   return {
     issues,
     preflight: {
-      ok: blockers.length === 0,
+      ok: blockers.length === 0 && !issues.some(issue => issue.code === 'INCOMPLETE_SCAN'),
       warnings,
       ...(blockers.length > 0 ? { blockers } : {}),
       autoScore,

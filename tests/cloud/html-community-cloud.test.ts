@@ -54,7 +54,7 @@ function makeAuth(overrides: Partial<AuthContext> = {}): AuthContext {
   };
 }
 
-async function createHarness(options?: { freeDailyDeployLimit?: number; freeMaxPublicLinks?: number; freeMaxBundleBytes?: number }) {
+async function createHarness(options?: { autoApproveEnabled?: boolean; freeDailyDeployLimit?: number; freeMaxPublicLinks?: number; freeMaxBundleBytes?: number }) {
   const dir = await mkdtemp(path.join(tmpdir(), 'html-explore-cloud-'));
   const shareOrigin = 'https://share.open-design.ai';
   const appOrigin = 'https://open-design.ai';
@@ -77,7 +77,7 @@ async function createHarness(options?: { freeDailyDeployLimit?: number; freeMaxP
       freeDailyDeployLimit: options?.freeDailyDeployLimit ?? 10,
       freeMaxPublicLinks: options?.freeMaxPublicLinks ?? 30,
       freeMaxBundleBytes: options?.freeMaxBundleBytes ?? 20 * 1024 * 1024,
-      autoApproveEnabled: false,
+      autoApproveEnabled: options?.autoApproveEnabled ?? false,
     }),
     adminToken,
   });
@@ -475,4 +475,30 @@ test('private snapshots require verified access before rendering or storage read
   assert.equal((await h.service.getItem(owner, submission.id)).item.id, submission.id);
   await h.service.updateSubmissionSettings(owner, submission.id, { visibility: 'unlisted' });
   assert.equal((await h.app.request(root + '/orbit.js')).status, 200);
+});
+
+test('large optimized scripts receive a complete check or wait for editorial review', async (t) => {
+  const h = await createHarness({ autoApproveEnabled: true });
+  t.after(h.cleanup);
+  for (const size of [1_500_000, 1_500_001, 2_100_000]) {
+    const script = 'const data="' + 'a'.repeat(size - 14) + '";';
+    assert.equal(script.length, size);
+    const { submission } = await h.service.uploadAndDeploy(owner, {
+      ...bundle, files: [bundle.files[0]!, { path: 'orbit.js', text: script }],
+    });
+    assert.equal(submission.preflight?.fileCount, 2);
+    if (size <= 1_500_001) {
+      assert.equal(submission.moderationStatus, 'approved');
+      assert.equal(submission.preflight?.ok, true);
+    } else {
+      assert.equal(submission.moderationStatus, 'pending');
+      assert.equal(submission.preflight?.ok, false);
+      assert.ok(submission.preflight?.warnings.length);
+      assert.equal(await h.service.getSnapshotAccess(submission.slug!), null);
+      await h.service.moderateSubmission({
+        actorId: 'reviewer', providedToken: h.adminToken, itemId: submission.id, decision: 'approved',
+      });
+      assert.ok(await h.service.getSnapshotAccess(submission.slug!));
+    }
+  }
 });
