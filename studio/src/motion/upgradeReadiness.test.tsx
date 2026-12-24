@@ -12,7 +12,7 @@ import { BlackFridayTopBanner, resetBlackFridayImpression } from './BlackFridayT
 import { PricingEntry } from './PricingEntry';
 import { SidebarUpgradeCard } from './SidebarUpgradeCard';
 import { MonetizationGateModal } from './monetization/MonetizationGateModal';
-import { closeMonetizationGate, openConcurrencyGate } from './monetization/monetizationGateBus';
+import { closeMonetizationGate, openBalanceGate, openConcurrencyGate } from './monetization/monetizationGateBus';
 import { PRIVATE_SCOPE_STORAGE_KEY } from './privateAccountStorage';
 import { loadReportingTransport } from './reporting';
 import { trackMotion } from './tracking';
@@ -167,6 +167,33 @@ it.each([['two', 'first'], ['one', 'second']])('drops all prior links immediatel
   await resolve(summary('max', user, workspace));
   expectBound(user, workspace);
   expect(host.querySelector('[data-strategy="annual-max"]')).toBeTruthy();
+});
+
+it.each([true, false])('keeps template attribution and live binding through a media gate (billing unavailable: %s)', async unavailable => {
+  await act(async () => {
+    openBalanceGate({
+      reason: 'insufficient_balance', mediaFailure: true, studioId: 'game',
+      gameId: 'gold-miner', subGate: 'failure_topup', recommendedPlan: 'pro', billingCycle: 'yearly',
+    });
+  });
+  const cta = () => document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]');
+  expect(cta()).toBeNull();
+  await resolve(summary('free', 'live', 'workspace', unavailable));
+  const link = cta()!;
+  const checkLink = () => {
+    const params = new URL(link.href).searchParams;
+    expect(params.get('game_id')).toBe('gold-miner');
+    expect(params.get('od_placement_id')).toContain('__tpl_gold-miner__failure_topup');
+    expect(params.get('expectedAppUserId')).toBe('live');
+    expect(params.get('expectedExternalWorkspaceId')).toBe('workspace');
+    expect(params.get('billing')).toBe(unavailable ? 'plan' : 'recharge');
+    for (const key of ['plan', 'plan_id', 'interval', 'billing_interval', 'billing_cycle']) expect(params.has(key)).toBe(false);
+    if (unavailable) expect(params.has('od_campaign_id')).toBe(false);
+  };
+  checkLink();
+  link.addEventListener('click', event => event.preventDefault(), { once: true });
+  await act(async () => { link.click(); });
+  checkLink();
 });
 
 it('stamps every checkout click with the active user and workspace', async () => {
