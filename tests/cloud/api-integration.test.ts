@@ -119,6 +119,8 @@ class ApiTestPgClient {
       'project_grants',
       'community_follows',
       'community_marks',
+      'html_community_submissions',
+      'html_community_stats',
       'game_web_publications',
       'wechat_credentials',
       'wechat_publish_states',
