@@ -82,7 +82,7 @@ function CheckFilm({ review, seek, shots, disabled, saved }: {
 export function CloudProduction({ source, run, workflow, openCanvas, openDraft, aspectRatio }: {
   source: string; run: string; aspectRatio: string; workflow: AdaptWorkflowResult; openCanvas: () => void; openDraft: () => void;
 }) {
-  const { cloud: { film: t }, quoteSpec } = useI18n();
+  const { cloud: { film: t, confirmUncertain }, quoteSpec } = useI18n();
   const api = useMemo(() => cloudProduction(source, run), [source, run]);
   const [state, setState] = useState<ProductionSnapshot>();
   const [models, setModels] = useState<ProductionModel[]>([]);
@@ -289,13 +289,14 @@ export function CloudProduction({ source, run, workflow, openCanvas, openDraft, 
           <div className="adp-prod-shot-media adp-film-media">
             {shot.asset ? <video controls preload="metadata" src={url(shot.asset) || undefined} playsInline /> :
               <span className="adp-prod-shot-placeholder">{shot.status === 'idle' ? t.waiting :
-                ['failed','cancelled','skipped_upstream_failed'].includes(shot.status) ? t.retry :
+                shot.unconfirmed ? confirmUncertain : ['failed','cancelled','skipped_upstream_failed'].includes(shot.status) ? t.retry :
                   shot.status === 'queued' ? t.queued : t.running}</span>}
           </div>
           <div className="adp-prod-shot-body">
             <div className="adp-prod-shot-title">{i + 1} · {shot.title} · {shot.durationSec}s</div>
             <p className="adp-note">{workflow.shots[i]?.dialogue}</p>
-            {shot.asset && (replacing === i ? <span role="status">{t.retaking(i + 1)}</span> :
+            {shot.asset && (shot.unconfirmed ? <span role="status">{confirmUncertain}</span> :
+              replacing === i ? <span role="status">{t.retaking(i + 1)}</span> :
               ['failed','cancelled'].includes(shot.status) && <span role="status">{t.retakeFailed}</span>)}
             {shot.errorCode === quoteSpecCode && <p className="adp-prod-shot-err" role="alert">{quoteSpec(shot.errorMessage ?? '')}</p>}
             {shot.asset && (retake?.nodeId === shot.id && retake.asset === shot.asset ? <>

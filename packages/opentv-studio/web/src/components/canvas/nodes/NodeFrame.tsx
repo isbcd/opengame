@@ -88,6 +88,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   const latest = outcome ?? safeData;
   const failure = cloud && latest.status === 'error' ? latest : undefined;
   const cloudError = failure && failureMessage(failure, locale);
+  const unconfirmed = failure && cloudErrorCode(failure) === 'generation_result_unconfirmed';
   data = safeData;
   if (failure) {
     data = { ...safeData, status: 'error', errorCode: nodeActionCode(failure), errorMessage: cloudError };
@@ -471,6 +472,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         takeCount > 1 && 'otv-node-has-takes',
         errorNumber && 'preflight-error',
       )}
+      data-unconfirmed={unconfirmed || undefined}
       data-connect-target={isConnectTargetHovered ? 'true' : undefined}
       data-connect-side={connectTargetSide}
       data-node-status={nodeTaskState.effectiveStatus}
@@ -681,8 +683,9 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         <div
           role="alert"
           className="otv-node-error-strip nodrag"
+          data-variant={unconfirmed ? 'warning' : undefined}
           data-testid={`node-error-strip-${id}`}
-          title={rejectedInput ? displayError : quoteError ?? localizeWorkflowSummary(errorMessage || errorSummary, locale)}
+          title={unconfirmed ? undefined : rejectedInput ? displayError : quoteError ?? localizeWorkflowSummary(errorMessage || errorSummary, locale)}
         >
           <div className="otv-node-error-body">
             <div className="otv-node-error-row">
@@ -690,7 +693,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
                 <RiErrorWarningLine size={12} className="otv-node-error-icon" aria-hidden="true" />
                 <span className="otv-node-error-summary" data-wrap-error={quoteError || rejectedInput ? true : undefined}>{displayError}</span>
               </div>
-              {canShowQuickRetry && (
+              {!unconfirmed && canShowQuickRetry && (
                 <Button
                   type="button"
                   variant="plain"

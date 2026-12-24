@@ -109,7 +109,16 @@ it('binds the price to the reviewed take, submits once and changes films only af
     [{ assetId: 'cast-mei', role: 'reference', expectedSha256: portraitHash }]);
   assert.deepEqual(plans.get(runId)?.steps[0].quoteCapabilities?.resolutions, ['720p']);
   assert.equal((await read()).film.asset, film);
+  Object.assign(rows[0], { status: 'running', error_code: 'server_busy' });
+  assert.equal((await read()).shots[1].unconfirmed, true);
   rows[0].status = 'failed';
+  assert.equal((await read()).shots[1].unconfirmed, undefined);
+  Object.assign(rows[0], { error_code: 'UPSTREAM_TASK_TIMEOUT' });
+  const uncertain = await read();
+  assert.equal(uncertain.shots[1].unconfirmed, true);
+  assert.equal(uncertain.shots[1].asset, retake.asset);
+  assert.equal(uncertain.film.asset, film);
+  assert.deepEqual(uncertain.review, review);
   assert.equal((await quote(card, 409)).error, 'ALREADY_CONFIRMED');
   const errorMessage = 'Audio unavailable. Available options include On / Off. Adjust the settings and request a new quote.';
   Object.assign(rows[0], { error_code: 'QUOTE_SPEC_UNAVAILABLE', error_message: errorMessage });
@@ -135,6 +144,7 @@ it('binds the price to the reviewed take, submits once and changes films only af
   nodes[1].data.status = 'completed';
   nodes[1].data.outputAssets[0].id = rows[0].job_id;
   const changed = await read();
+  assert.equal(changed.shots[1].unconfirmed, undefined);
   assert.equal(changed.videoModel, 'base');
   assert.equal(changed.film, undefined);
   assert.equal(changed.previousFilm, film);

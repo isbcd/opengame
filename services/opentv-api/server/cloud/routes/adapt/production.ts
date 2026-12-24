@@ -3,6 +3,7 @@ import { Queue } from 'bullmq';
 import type { Context } from 'hono';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
+import { isUnconfirmedGeneration } from '../../../../../../packages/opentv-shared/generation-outcome.ts';
 import { digest, type Amr } from '../../auth/amr.ts';
 import type { CloudEnv } from '../../auth/session.ts';
 import { cookieHash, Denied, router, sameSecret, transaction, verifyWriter } from '../../pilot/access.ts';
@@ -99,7 +100,8 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
       j.node_id !== film?.node_id)?.job_id;
     return c.json({ projectId, busy, reviewEnabled, review, previousFilm, videoModel: script.videoModel, shots: shots.map(({ id, asset, durationSec, title }) => {
       const job = rows.find(j => j.node_id === id);
-      return { id, asset, title, durationSec, status: job?.status ?? 'idle', ...jobNotice(job) };
+      return { id, asset, title, durationSec, status: job?.status ?? 'idle', ...jobNotice(job),
+        ...(isUnconfirmedGeneration(job?.error_code, job?.status) && { unconfirmed: true }) };
     }), film: film && { status: film.status, asset: film.status === 'succeeded' ? film.job_id : undefined } });
   });
   app.post(path + '/review', async c => {
