@@ -11067,7 +11067,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
 
 /* Structured three-band layout for paid upgrade / concurrency cards (black inset card spec, full 780px width) */
 .om-sa-action-card-structured {
-  flex-direction: column;
+  flex-flow: column nowrap;
   align-items: stretch;
   gap: 0;
   padding: 0;
