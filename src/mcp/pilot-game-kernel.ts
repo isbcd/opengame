@@ -35,6 +35,7 @@ function buildScopedKernelTool(
     projectIdRequired?: boolean;
     compactParams?: boolean;
     requiredExtra?: readonly string[];
+    anyOf?: readonly Args[];
   } = {},
 ): KernelToolDefinition {
   const tool = getKernelTool(name)!;
@@ -65,6 +66,7 @@ function buildScopedKernelTool(
       type: 'object',
       properties,
       required,
+      ...(options.anyOf ? { anyOf: options.anyOf } : {}),
       additionalProperties: false,
     },
   };
@@ -142,10 +144,10 @@ export const PILOT_RESERVED_MEDIA_TOOL_NAMES: ReadonlySet<string> = new Set([
 export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   buildScopedKernelTool(
     'opendesign_catalog',
-    'Search or read templates, skills/styles, design systems, scenarios, craft references, and free 2D/3D/texture/audio game asset catalogs across Game, Design, and Motion studios. Filter by studio, query, scenario, or category; action=get returns compact metadata/summaries by default (pass referencePath to inspect a specific file, or referencePath="original" for original-game evidence).',
+    'Search or read Explore HTML creations, templates, skills/styles, design systems, scenarios, craft references, and free 2D/3D/texture/audio game asset catalogs across Game, Design, and Motion studios. Filter by studio, query, scenario, or category; action=get returns compact metadata/summaries by default (pass referencePath to inspect a specific file, or referencePath="original" for original-game evidence).',
     ['id', 'query', 'scenario', 'category', 'referencePath', 'limit', 'cursor'],
     {
-      kind: ['templates', 'skills', 'design_systems', 'scenarios', 'craft', 'models_2d', 'models_3d', 'textures', 'audio'],
+      kind: ['html_community', 'templates', 'skills', 'design_systems', 'scenarios', 'craft', 'models_2d', 'models_3d', 'textures', 'audio'],
       action: ['list', 'search', 'get'],
     },
     {
@@ -254,10 +256,31 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_publish',
-    'Publish or check publication status for a mounted game or design when explicitly requested. REDLINE: never auto-publish during drafting; validate first. target=local_market with action=publish publishes a game to its workspace market. target=cloud_web supports read-only action=status|deploy_status to inspect live HTTPS share status (creating, updating, or stopping public HTTPS links requires user confirmation in Studio\'s Publish/Share panel; WeChat Mini Game CLI is local-only and unavailable in cloud).',
+    'Use html_community list/status for account publications without a project. Use cloud_web status/deploy_status for a mounted game or design, or params.targetKind=html for HTML. Confirm HTML changes and public links in Studio. Publish a mounted game to local_market only on explicit request.',
     ['params'],
-    { target: ['local_market', 'cloud_web'], action: ['publish', 'status', 'deploy_status'] },
-    { studios: ['game', 'design'], projectIdRequired: true },
+    { target: ['local_market', 'cloud_web', 'html_community'], action: ['publish', 'status', 'deploy_status', 'list'] },
+    {
+      studios: ['game', 'design'],
+      requiredExtra: ['studio_optional'],
+      anyOf: [
+        { properties: { target: { const: 'html_community' }, action: { enum: ['list', 'status'] } } },
+        {
+          required: ['params'],
+          properties: {
+            target: { const: 'cloud_web' }, action: { enum: ['list', 'status', 'deploy_status'] },
+            params: { type: 'object', required: ['targetKind'], properties: { targetKind: { const: 'html' } }, additionalProperties: true },
+          },
+        },
+        {
+          required: ['studio', 'projectId'],
+          properties: { target: { const: 'cloud_web' }, action: { enum: ['status', 'deploy_status'] } },
+        },
+        {
+          required: ['studio', 'projectId'],
+          properties: { target: { const: 'local_market' }, studio: { const: 'game' }, action: { const: 'publish' } },
+        },
+      ],
+    },
   ),
   buildScopedKernelTool(
     'opendesign_present',
