@@ -17,7 +17,9 @@ import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
 import RiStackLine from 'open-design-ui/icons/stack-line';
 import RiSunLine from 'open-design-ui/icons/sun-line';
 import { Button } from 'open-design-ui/button';
+import { Checkbox } from 'open-design-ui/checkbox';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import type {
   AssetItem,
   AssetRef,
@@ -553,10 +555,11 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
                 gap: 'var(--od-space-8)',
               }}
             >
-              <input
+              <Input
                 type="text"
-                className="otv-input"
-                aria-label={labels.model} value={modelName}
+                size="default"
+                aria-label={labels.model}
+                value={modelName}
                 onChange={(e) => setModelName(e.target.value)}
                 placeholder={isZh ? '模型名称 (如 cyber-street)' : 'Model name'}
               />
@@ -626,23 +629,13 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
                   gap: 'var(--od-space-8)',
                 }}
               >
-                <label
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 'var(--od-space-6)',
-                    fontSize: 'var(--od-text-xs)',
-                    color: 'var(--otv-text-2)',
-                    cursor: 'pointer',
-                  }}
+                <Checkbox
+                  className="text-step-12 text-text-2"
+                  checked={drawBlueprint}
+                  onChange={(e) => setDrawBlueprint(e.target.checked)}
                 >
-                  <input
-                    type="checkbox"
-                    checked={drawBlueprint}
-                    onChange={(e) => setDrawBlueprint(e.target.checked)}
-                  />
                   <span>{isZh ? '同时导出三视图蓝图 SVG' : 'Export 3-view SVG blueprint'}</span>
-                </label>
+                </Checkbox>
 
                 <Button
                   type="button"

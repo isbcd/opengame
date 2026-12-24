@@ -99,19 +99,8 @@
 .otv-ig-share-url-input {
   flex: 1;
   min-width: 0;
-  height: 32px;
-  padding: 0 var(--od-space-10);
-  border-radius: var(--od-radius-md);
-  border: 1px solid var(--otv-border);
-  background: var(--otv-bg);
-  color: var(--otv-text-1);
   font-size: var(--od-text-xs);
   font-family: var(--od-font-mono);
-  outline: none;
-}
-
-.otv-ig-share-url-input:focus-visible {
-  border-color: var(--otv-accent);
 }
 
 .otv-ig-share-qr-row {

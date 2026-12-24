@@ -14,6 +14,7 @@ import { Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigg
 import { Modal } from 'open-design-ui/modal';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import type { AssetItem, AssetRef, ProjectArchiveMode } from '@shared/types';
 import { PortalContainer } from '../../productRoot';
@@ -382,12 +383,19 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
                         {local ? (
                           <label className="otv-export-row">
                             <span>{zh ? '文件名' : 'File name'}</span>
-                            <span className="otv-export-name">
-                              <input className="otv-input" value={name} maxLength={76} disabled={busy}
-                                ref={filenameRef} data-testid="export-filename" aria-invalid={!file}
-                                onChange={e => setName(e.target.value)} onBlur={() => setName(stem)} />
-                              <span aria-hidden="true">.mp4</span>
-                            </span>
+                            <Input
+                              size="default"
+                              className="otv-export-name-input"
+                              value={name}
+                              maxLength={76}
+                              disabled={busy}
+                              ref={filenameRef}
+                              data-testid="export-filename"
+                              aria-invalid={!file}
+                              suffix={<span className="otv-export-ext" aria-hidden="true">.mp4</span>}
+                              onChange={e => setName(e.target.value)}
+                              onBlur={() => setName(stem)}
+                            />
                           </label>
                         ) : <span className="otv-muted">{zh ? '将更新所选节点，原文件保留在项目中。' : 'Updates the selected node and keeps the original file in the project.'}</span>}
                         <div className="otv-export-row">

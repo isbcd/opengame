@@ -1,7 +1,9 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Badge } from 'open-design-ui/badge';
 import { Button } from 'open-design-ui/button';
+import { Checkbox } from 'open-design-ui/checkbox';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Modal } from 'open-design-ui/modal';
 import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiCheckboxCircleLine from 'open-design-ui/icons/checkbox-circle-line';
@@ -420,7 +422,8 @@ export function InteractiveShareModal({
                   ) : isPublished && active.url ? (
                     <div className="otv-ig-share-panel" data-testid="interactive-share-live-panel">
                       <div className="otv-ig-share-url-row">
-                        <input
+                        <Input
+                          size="default"
                           className="otv-ig-share-url-input"
                           readOnly
                           value={active.url}
@@ -634,8 +637,14 @@ export function ExportIssuesDialog({ report, zh, onFocus, onRetry, onClose }: {
           </div>
         ))}
         {canAllowPlaceholders && (
-          <label><input type="checkbox" data-testid="interactive-allow-placeholders" checked={allow}
-            onChange={event => setAllow(event.target.checked)} /> {studio.allowPlaceholders}</label>
+          <Checkbox
+            className="otv-ig-checkbox"
+            data-testid="interactive-allow-placeholders"
+            checked={allow}
+            onChange={event => setAllow(event.target.checked)}
+          >
+            {studio.allowPlaceholders}
+          </Checkbox>
         )}
         <div style={dialogRow}>
           {canAllowPlaceholders && <Button disabled={!allow} onClick={onRetry}>{studio.exportAgain}</Button>}

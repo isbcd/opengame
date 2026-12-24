@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button } from 'open-design-ui/button';
+import { Checkbox } from 'open-design-ui/checkbox';
 import { Divider } from 'open-design-ui/divider';
 import { IconButton } from 'open-design-ui/icon-button';
 import RiAddLine from 'open-design-ui/icons/add-line';
@@ -273,9 +274,15 @@ function EventFields({ story, copy, event, edit }: Fields & {
           </header>
           <StoryText label={copy.branchLabel} value={branch.label} change={label => update({ label })} />
           <Target story={story} copy={copy} value={branch.targetNodeId} change={targetNodeId => update({ targetNodeId })} />
-          <label><input type="checkbox" checked={!!branch.isFallback} onChange={input => edit({
-            branches: branches.map(item => ({ ...item, isFallback: item === branch && input.target.checked })),
-          })} /> {copy.defaultBranch}</label>
+          <Checkbox
+            className="otv-ig-checkbox"
+            checked={!!branch.isFallback}
+            onChange={input => edit({
+              branches: branches.map(item => ({ ...item, isFallback: item === branch && input.target.checked })),
+            })}
+          >
+            {copy.defaultBranch}
+          </Checkbox>
           {!branch.isFallback && <Conditions story={story} copy={copy} group={branch.condition} change={condition => update({ condition })} />}
           <Effects story={story} copy={copy} effects={branch.effects} change={effects => update({ effects })} />
         </div>;
@@ -297,8 +304,13 @@ function EventFields({ story, copy, event, edit }: Fields & {
         <StoryNumber label={copy.heightPercent} min={1} max={100 - hotspot.yPct}
           value={hotspot.heightPct} change={heightPct => update({ heightPct })} />
       </div>
-      <label><input type="checkbox" checked={!!event.pauseClip} onChange={input => edit({ pauseClip: input.target.checked })} />
-        {copy.pauseUntilClicked}</label>
+      <Checkbox
+        className="otv-ig-checkbox"
+        checked={!!event.pauseClip}
+        onChange={input => edit({ pauseClip: input.target.checked })}
+      >
+        {copy.pauseUntilClicked}
+      </Checkbox>
       <Target story={story} copy={copy} value={hotspot.targetNodeId} change={targetNodeId => update({ targetNodeId })} />
       <StoryText label={copy.hotspotFeedback} value={hotspot.feedbackText} change={feedbackText => update({ feedbackText })} />
       <Effects story={story} copy={copy} effects={hotspot.effects} change={effects => update({ effects })} />

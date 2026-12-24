@@ -104,8 +104,7 @@
   color: var(--otv-description);
 }
 
-.otv-export-row .otv-select-trigger,
-.otv-export-name .otv-input {
+.otv-export-row .otv-select-trigger {
   width: 100%;
   height: calc(var(--od-control) + var(--od-space-4));
   background: var(--otv-surface-2);
@@ -117,24 +116,13 @@
   background: var(--otv-hover);
 }
 
-.otv-export-name {
-  position: relative;
-  min-width: 0;
+.otv-export-name-input {
+  width: 100%;
+  height: calc(var(--od-control) + var(--od-space-4));
+  font-size: var(--od-text-md);
 }
 
-.otv-export-name .otv-input {
-  padding-right: var(--od-space-56);
-}
-
-.otv-export-name .otv-input:focus {
-  border-color: var(--otv-focus);
-}
-
-.otv-export-name > span {
-  position: absolute;
-  top: 50%;
-  right: var(--od-space-12);
-  transform: translateY(-50%);
+.otv-export-ext {
   color: var(--otv-description);
   pointer-events: none;
 }

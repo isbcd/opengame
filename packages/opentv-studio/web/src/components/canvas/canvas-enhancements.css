@@ -1301,34 +1301,8 @@
 }
 
 .otv-spawn-picker-search {
-  display: flex;
-  align-items: center;
-  gap: var(--od-space-6);
-  height: var(--otv-control-h);
-  padding: 0 var(--od-space-8);
   margin-bottom: var(--od-space-6);
-  border-radius: var(--otv-radius-sm);
-  background: var(--otv-composer-bg);
-  border: 1px solid var(--otv-border);
   flex-shrink: 0;
-}
-
-.otv-spawn-picker-search:focus-within {
-  border-color: var(--otv-focus);
-}
-
-.otv-spawn-picker-search input {
-  border: 0;
-  outline: none;
-  background: transparent;
-  width: 100%;
-  min-width: 0;
-  font-size: var(--od-text-xs);
-  color: var(--otv-text-1);
-}
-
-.otv-spawn-picker-search input::placeholder {
-  color: var(--otv-text-3);
 }
 
 .otv-spawn-picker-list {
@@ -1648,6 +1622,11 @@
   font-size: var(--od-text-xs);
   color: var(--otv-text-2);
   cursor: pointer;
+}
+
+.otv-director-auto-check {
+  gap: var(--od-space-6);
+  font-size: var(--od-text-xs);
 }
 
 .otv-subgraph-error {

@@ -39,6 +39,8 @@ import { Badge } from 'open-design-ui/badge';
 import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
+import { InputNumber } from 'open-design-ui/input-number';
 import { Slider } from 'open-design-ui/slider';
 import { Tabs, TabsList, TabsPanel, TabsTrigger } from 'open-design-ui/tabs';
 import type {
@@ -1422,16 +1424,15 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                   </Badge>
                 </div>
 
-                <div className="otv-d3d-search-box">
-                  <RiSearchLine size={13} aria-hidden="true" />
-                  <input
-                    type="text"
-                    className="otv-d3d-input-bare"
-                    value={hierarchySearch}
-                    onChange={(e) => setHierarchySearch(e.target.value)}
-                    placeholder={isZh ? '搜索角色、道具或机位…' : 'Search actors, props, cameras…'}
-                  />
-                </div>
+                <Input
+                  type="text"
+                  size="default"
+                  prefix={<RiSearchLine size={13} aria-hidden="true" />}
+                  value={hierarchySearch}
+                  onChange={(e) => setHierarchySearch(e.target.value)}
+                  placeholder={isZh ? '搜索角色、道具或机位…' : 'Search actors, props, cameras…'}
+                  aria-label={isZh ? '搜索角色、道具或机位' : 'Search actors, props, cameras'}
+                />
 
                 {/* Actors Group */}
                 <div className="otv-d3d-tree-group">
@@ -2301,16 +2302,29 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
 
             {/* AI Natural-Language Scene Prompt Bar */}
             <form
-              className="otv-d3d-prompt-bar"
+              className="otv-d3d-prompt-form"
               onSubmit={(e) => {
                 e.preventDefault();
                 handleBuildScenePrompt();
               }}
             >
-              <RiAiGenerate3dLine size={14} className="otv-d3d-prompt-icon" aria-hidden="true" />
-              <input
+              <Input
                 type="text"
-                className="otv-d3d-prompt-input"
+                size="large"
+                className="otv-d3d-prompt-bar"
+                prefix={<RiAiGenerate3dLine size={14} className="otv-d3d-prompt-icon" aria-hidden="true" />}
+                suffix={(
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="xs"
+                    disabled={!scenePromptText.trim()}
+                    icon={<RiAddLine size={12} aria-hidden="true" />}
+                    data-testid="d3d-scene-prompt-submit"
+                  >
+                    <span>{isZh ? '搭建' : 'Build'}</span>
+                  </Button>
+                )}
                 value={scenePromptText}
                 onChange={(e) => setScenePromptText(e.target.value)}
                 placeholder={
@@ -2318,18 +2332,9 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                     ? '描述想搭建的 3D 场景（如：赛博雨夜街头双人对峙低仰拍 / 古风亭台三人围合）…'
                     : 'Describe a 3D set (e.g. cyber neon street standoff low-angle, or interior desk dialogue)…'
                 }
+                aria-label={isZh ? '描述想搭建的 3D 场景' : 'Describe a 3D set'}
                 data-testid="d3d-scene-prompt-input"
               />
-              <Button
-                type="submit"
-                variant="primary"
-                size="xs"
-                disabled={!scenePromptText.trim()}
-                icon={<RiAddLine size={12} aria-hidden="true" />}
-                data-testid="d3d-scene-prompt-submit"
-              >
-                <span>{isZh ? '搭建' : 'Build'}</span>
-              </Button>
             </form>
           </div>
         </main>
@@ -2359,9 +2364,10 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                 <TabsPanel value="props" className="otv-d3d-tab-panel">
                   <div className="otv-d3d-field">
                     <label className="otv-d3d-label">{isZh ? '名称' : 'Name'}</label>
-                    <input
+                    <Input
                       type="text"
-                      className="otv-d3d-input"
+                      size="default"
+                      aria-label={isZh ? '名称' : 'Name'}
                       value={selectedActor.label}
                       onChange={(e) =>
                         handleUpdateActor(selectedActor.id, { label: e.target.value })
@@ -2374,22 +2380,23 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                     <span className="otv-d3d-label">{isZh ? '位置 Position (m)' : 'Position (m)'}</span>
                     <div className="otv-d3d-xyz-grid">
                       {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
-                        <div key={axis} className="otv-d3d-xyz-cell">
-                          <span className="otv-d3d-xyz-tag">{axis}</span>
-                          <input
-                            type="number"
-                            step="0.1"
-                            className="otv-d3d-num-input"
-                            value={round2(selectedActor.position[idx])}
-                            onChange={(e) => {
-                              const val = Number.parseFloat(e.target.value);
-                              if (!Number.isFinite(val)) return;
-                              const next: [number, number, number] = [...selectedActor.position];
-                              next[idx] = val;
-                              handleUpdateActor(selectedActor.id, { position: next });
-                            }}
-                          />
-                        </div>
+                        <InputNumber
+                          key={axis}
+                          size="small"
+                          controls={false}
+                          step={0.1}
+                          precision={2}
+                          prefix={<span className="otv-d3d-xyz-tag">{axis}</span>}
+                          inputClassName="otv-d3d-num-input"
+                          aria-label={`${isZh ? '位置' : 'Position'} ${axis}`}
+                          value={round2(selectedActor.position[idx])}
+                          onValueChange={(val) => {
+                            if (val === null || !Number.isFinite(val)) return;
+                            const next: [number, number, number] = [...selectedActor.position];
+                            next[idx] = val;
+                            handleUpdateActor(selectedActor.id, { position: next });
+                          }}
+                        />
                       ))}
                     </div>
                   </div>
@@ -2610,9 +2617,10 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
 
               <div className="otv-d3d-field">
                 <label className="otv-d3d-label">{isZh ? '机位名称' : 'Camera Label'}</label>
-                <input
+                <Input
                   type="text"
-                  className="otv-d3d-input"
+                  size="default"
+                  aria-label={isZh ? '机位名称' : 'Camera Label'}
                   value={selectedCamera.label}
                   onChange={(e) =>
                     handleUpdateCamera(selectedCamera.id, { label: e.target.value })
@@ -2677,22 +2685,23 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                 <span className="otv-d3d-label">{isZh ? '相机位置 XYZ' : 'Camera Position'}</span>
                 <div className="otv-d3d-xyz-grid">
                   {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
-                    <div key={axis} className="otv-d3d-xyz-cell">
-                      <span className="otv-d3d-xyz-tag">{axis}</span>
-                      <input
-                        type="number"
-                        step="0.1"
-                        className="otv-d3d-num-input"
-                        value={round2(selectedCamera.position[idx])}
-                        onChange={(e) => {
-                          const val = Number.parseFloat(e.target.value);
-                          if (!Number.isFinite(val)) return;
-                          const next: [number, number, number] = [...selectedCamera.position];
-                          next[idx] = val;
-                          handleUpdateCamera(selectedCamera.id, { position: next });
-                        }}
-                      />
-                    </div>
+                    <InputNumber
+                      key={axis}
+                      size="small"
+                      controls={false}
+                      step={0.1}
+                      precision={2}
+                      prefix={<span className="otv-d3d-xyz-tag">{axis}</span>}
+                      inputClassName="otv-d3d-num-input"
+                      aria-label={`${isZh ? '相机位置' : 'Camera Position'} ${axis}`}
+                      value={round2(selectedCamera.position[idx])}
+                      onValueChange={(val) => {
+                        if (val === null || !Number.isFinite(val)) return;
+                        const next: [number, number, number] = [...selectedCamera.position];
+                        next[idx] = val;
+                        handleUpdateCamera(selectedCamera.id, { position: next });
+                      }}
+                    />
                   ))}
                 </div>
               </div>
@@ -2701,22 +2710,23 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                 <span className="otv-d3d-label">{isZh ? '焦点目标 Target' : 'Look Target'}</span>
                 <div className="otv-d3d-xyz-grid">
                   {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
-                    <div key={axis} className="otv-d3d-xyz-cell">
-                      <span className="otv-d3d-xyz-tag">{axis}</span>
-                      <input
-                        type="number"
-                        step="0.1"
-                        className="otv-d3d-num-input"
-                        value={round2(selectedCamera.target[idx])}
-                        onChange={(e) => {
-                          const val = Number.parseFloat(e.target.value);
-                          if (!Number.isFinite(val)) return;
-                          const next: [number, number, number] = [...selectedCamera.target];
-                          next[idx] = val;
-                          handleUpdateCamera(selectedCamera.id, { target: next });
-                        }}
-                      />
-                    </div>
+                    <InputNumber
+                      key={axis}
+                      size="small"
+                      controls={false}
+                      step={0.1}
+                      precision={2}
+                      prefix={<span className="otv-d3d-xyz-tag">{axis}</span>}
+                      inputClassName="otv-d3d-num-input"
+                      aria-label={`${isZh ? '焦点目标' : 'Look Target'} ${axis}`}
+                      value={round2(selectedCamera.target[idx])}
+                      onValueChange={(val) => {
+                        if (val === null || !Number.isFinite(val)) return;
+                        const next: [number, number, number] = [...selectedCamera.target];
+                        next[idx] = val;
+                        handleUpdateCamera(selectedCamera.id, { target: next });
+                      }}
+                    />
                   ))}
                 </div>
               </div>
@@ -2790,9 +2800,10 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
 
               <div className="otv-d3d-field">
                 <label className="otv-d3d-label">{isZh ? '道具名称' : 'Prop Name'}</label>
-                <input
+                <Input
                   type="text"
-                  className="otv-d3d-input"
+                  size="default"
+                  aria-label={isZh ? '道具名称' : 'Prop Name'}
                   value={selectedProp.label}
                   onChange={(e) =>
                     handleUpdateProp(selectedProp.id, { label: e.target.value })
@@ -2804,22 +2815,23 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                 <span className="otv-d3d-label">{isZh ? '位置 Position (m)' : 'Position (m)'}</span>
                 <div className="otv-d3d-xyz-grid">
                   {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
-                    <div key={axis} className="otv-d3d-xyz-cell">
-                      <span className="otv-d3d-xyz-tag">{axis}</span>
-                      <input
-                        type="number"
-                        step="0.1"
-                        className="otv-d3d-num-input"
-                        value={round2(selectedProp.position[idx])}
-                        onChange={(e) => {
-                          const val = Number.parseFloat(e.target.value);
-                          if (!Number.isFinite(val)) return;
-                          const next: [number, number, number] = [...selectedProp.position];
-                          next[idx] = val;
-                          handleUpdateProp(selectedProp.id, { position: next });
-                        }}
-                      />
-                    </div>
+                    <InputNumber
+                      key={axis}
+                      size="small"
+                      controls={false}
+                      step={0.1}
+                      precision={2}
+                      prefix={<span className="otv-d3d-xyz-tag">{axis}</span>}
+                      inputClassName="otv-d3d-num-input"
+                      aria-label={`${isZh ? '位置' : 'Position'} ${axis}`}
+                      value={round2(selectedProp.position[idx])}
+                      onValueChange={(val) => {
+                        if (val === null || !Number.isFinite(val)) return;
+                        const next: [number, number, number] = [...selectedProp.position];
+                        next[idx] = val;
+                        handleUpdateProp(selectedProp.id, { position: next });
+                      }}
+                    />
                   ))}
                 </div>
               </div>
@@ -2828,22 +2840,23 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                 <span className="otv-d3d-label">{isZh ? '旋转 Rotation (°)' : 'Rotation (°)'}</span>
                 <div className="otv-d3d-xyz-grid">
                   {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
-                    <div key={axis} className="otv-d3d-xyz-cell">
-                      <span className="otv-d3d-xyz-tag">{axis}</span>
-                      <input
-                        type="number"
-                        step="5"
-                        className="otv-d3d-num-input"
-                        value={radToDeg(selectedProp.rotation[idx])}
-                        onChange={(e) => {
-                          const deg = Number.parseFloat(e.target.value);
-                          if (!Number.isFinite(deg)) return;
-                          const next: [number, number, number] = [...selectedProp.rotation];
-                          next[idx] = degToRad(deg);
-                          handleUpdateProp(selectedProp.id, { rotation: next });
-                        }}
-                      />
-                    </div>
+                    <InputNumber
+                      key={axis}
+                      size="small"
+                      controls={false}
+                      step={5}
+                      precision={0}
+                      prefix={<span className="otv-d3d-xyz-tag">{axis}</span>}
+                      inputClassName="otv-d3d-num-input"
+                      aria-label={`${isZh ? '旋转' : 'Rotation'} ${axis}`}
+                      value={radToDeg(selectedProp.rotation[idx])}
+                      onValueChange={(deg) => {
+                        if (deg === null || !Number.isFinite(deg)) return;
+                        const next: [number, number, number] = [...selectedProp.rotation];
+                        next[idx] = degToRad(deg);
+                        handleUpdateProp(selectedProp.id, { rotation: next });
+                      }}
+                    />
                   ))}
                 </div>
               </div>
@@ -2852,23 +2865,24 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                 <span className="otv-d3d-label">{isZh ? '缩放 Scale' : 'Scale'}</span>
                 <div className="otv-d3d-xyz-grid">
                   {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
-                    <div key={axis} className="otv-d3d-xyz-cell">
-                      <span className="otv-d3d-xyz-tag">{axis}</span>
-                      <input
-                        type="number"
-                        step="0.1"
-                        min="0.1"
-                        className="otv-d3d-num-input"
-                        value={round2(selectedProp.scale[idx])}
-                        onChange={(e) => {
-                          const val = Number.parseFloat(e.target.value);
-                          if (!Number.isFinite(val) || val <= 0.05) return;
-                          const next: [number, number, number] = [...selectedProp.scale];
-                          next[idx] = val;
-                          handleUpdateProp(selectedProp.id, { scale: next });
-                        }}
-                      />
-                    </div>
+                    <InputNumber
+                      key={axis}
+                      size="small"
+                      controls={false}
+                      step={0.1}
+                      precision={2}
+                      min={0.1}
+                      prefix={<span className="otv-d3d-xyz-tag">{axis}</span>}
+                      inputClassName="otv-d3d-num-input"
+                      aria-label={`${isZh ? '缩放' : 'Scale'} ${axis}`}
+                      value={round2(selectedProp.scale[idx])}
+                      onValueChange={(val) => {
+                        if (val === null || !Number.isFinite(val) || val <= 0.05) return;
+                        const next: [number, number, number] = [...selectedProp.scale];
+                        next[idx] = val;
+                        handleUpdateProp(selectedProp.id, { scale: next });
+                      }}
+                    />
                   ))}
                 </div>
               </div>
