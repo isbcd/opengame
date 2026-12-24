@@ -6,12 +6,12 @@ import { defineConfig } from 'vitest/config';
 
 const opentvResolveAnchor = [
   {
-    nodeModules: fileURLToPath(new URL('../../services/opentv-api/node_modules', import.meta.url)),
-    anchor: fileURLToPath(new URL('../../services/opentv-api/package.json', import.meta.url)),
-  },
-  {
     nodeModules: fileURLToPath(new URL('./node_modules', import.meta.url)),
     anchor: fileURLToPath(new URL('./package.json', import.meta.url)),
+  },
+  {
+    nodeModules: fileURLToPath(new URL('../../services/opentv-api/node_modules', import.meta.url)),
+    anchor: fileURLToPath(new URL('../../services/opentv-api/package.json', import.meta.url)),
   },
 ].find(({ nodeModules }) => existsSync(nodeModules))?.anchor;
 
