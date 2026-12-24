@@ -18,6 +18,8 @@ import { navigateInternal, type AttachedTarget } from './personalAgentHelpers';
 
 type PersonalAgentDockProps = {
   composerRef: RefObject<HTMLTextAreaElement | null>;
+  authRequired?: boolean;
+  onSignIn?: () => void;
   showChannelBanner: boolean;
   onDismissBanner: () => void;
   activeWorkerChatId: string | null;
@@ -56,6 +58,8 @@ type PersonalAgentDockProps = {
 
 export function PersonalAgentDock({
   composerRef,
+  authRequired = false,
+  onSignIn,
   showChannelBanner,
   onDismissBanner,
   activeWorkerChatId,
@@ -259,7 +263,12 @@ export function PersonalAgentDock({
             ref={composerRef}
             rows={1}
             value={composerText}
-            placeholder={t('Type / for commands & views, or @ to mention sessions and channels…')}
+            disabled={authRequired}
+            placeholder={
+              authRequired
+                ? t('Sign in to use your Personal Agent.')
+                : t('Type / for commands & views, or @ to mention sessions and channels…')
+            }
             onFocus={onComposerFocus}
             onBlur={onComposerBlur}
             onClick={(e) => onComposerCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
@@ -319,6 +328,7 @@ export function PersonalAgentDock({
                   type="button"
                   className="om-pa-trigger-key"
                   aria-label={t('Insert / command')}
+                  disabled={authRequired}
                   onClick={() => onOpenTriggerButton('/')}
                 >
                   /
@@ -334,6 +344,7 @@ export function PersonalAgentDock({
                   type="button"
                   className="om-pa-trigger-key"
                   aria-label={t('Mention @ target')}
+                  disabled={authRequired}
                   onClick={() => onOpenTriggerButton('@')}
                 >
                   @
@@ -436,19 +447,19 @@ export function PersonalAgentDock({
             </div>
 
             <Tooltip
-              label={t('Send')}
-              description={t('Enter to send · Shift+Enter for new line')}
+              label={authRequired ? t('Sign in') : t('Send')}
+              description={authRequired ? t('Sign in to use your Personal Agent.') : t('Enter to send · Shift+Enter for new line')}
               side="top"
             >
               <Button
                 variant="plain"
                 type="button"
                 className="om-pa-send-circle"
-                aria-label={t('Send')}
-                disabled={sending || !composerText.trim()}
-                onClick={onSend}
+                aria-label={authRequired ? t('Sign in') : t('Send')}
+                disabled={!authRequired && (sending || !composerText.trim())}
+                onClick={authRequired ? (onSignIn ?? onSend) : onSend}
               >
-                <RemixIcon name="arrow-up-line" size={16} />
+                <RemixIcon name={authRequired ? 'lock-line' : 'arrow-up-line'} size={16} />
               </Button>
             </Tooltip>
           </div>

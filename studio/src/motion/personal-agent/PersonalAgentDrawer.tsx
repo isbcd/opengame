@@ -34,6 +34,8 @@ export type { DrawerTab } from './drawerHelpers';
 export type PersonalAgentDrawerProps = {
   displayName: string;
   isPaused: boolean;
+  proactivePushEnabled: boolean;
+  showProactiveUpdates: boolean;
   expression: AgentExpression;
   drawerTab: DrawerTab;
   onChangeTab: (tab: DrawerTab) => void;
@@ -44,7 +46,7 @@ export type PersonalAgentDrawerProps = {
   nameDraft: string;
   onNameDraftChange: (value: string) => void;
   onRenameCommit: () => void;
-  onTogglePaused: (paused: boolean) => void;
+  onToggleProactivePush: (enabled: boolean) => void;
   onSavePersona: (persona: string) => Promise<void>;
   onChatToAdjustPersona: () => void;
   onSessionAction: (chatId: string, action: PersonalAgentSessionAction) => void;
@@ -66,6 +68,8 @@ export type PersonalAgentDrawerProps = {
 export function PersonalAgentDrawer({
   displayName,
   isPaused,
+  proactivePushEnabled,
+  showProactiveUpdates,
   expression,
   drawerTab,
   onChangeTab,
@@ -76,7 +80,7 @@ export function PersonalAgentDrawer({
   nameDraft,
   onNameDraftChange,
   onRenameCommit,
-  onTogglePaused,
+  onToggleProactivePush,
   onSavePersona,
   onChatToAdjustPersona,
   onSessionAction,
@@ -437,16 +441,18 @@ export function PersonalAgentDrawer({
             />
           </div>
 
-          <div className="om-pa-setting-card">
-            <div className="om-pa-setting-row">
-              <span className="om-pa-setting-label">{t('Proactive updates')}</span>
-              <Toggle
-                label={t('Proactive updates')}
-                checked={!isPaused}
-                onChange={(checked) => onTogglePaused(!checked)}
-              />
+          {showProactiveUpdates && (
+            <div className="om-pa-setting-card">
+              <div className="om-pa-setting-row">
+                <span className="om-pa-setting-label">{t('Proactive updates')}</span>
+                <Toggle
+                  label={t('Proactive updates')}
+                  checked={proactivePushEnabled}
+                  onChange={onToggleProactivePush}
+                />
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="om-pa-setting-card">
             <span className="om-pa-setting-label">{t('Connected messaging apps')}</span>

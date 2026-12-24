@@ -8,6 +8,7 @@ import {
   type PersonalAgentStateSnapshot,
 } from '../../../shared/personal-agent';
 import { I18nProvider } from '../i18n/I18n';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { PersonalAgentPanel } from './PersonalAgentPanel';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -149,6 +150,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  setCachedCloudDisklessMode(null);
   vi.restoreAllMocks();
 });
 
@@ -282,7 +284,8 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
 
     const profileCall = calls.find((c) => c.method === 'PATCH' && c.url.includes('/personal-agent/profile'));
     expect(profileCall).toBeDefined();
-    expect(profileCall!.body).toMatchObject({ paused: true, locale: 'zh-CN' });
+    expect(profileCall!.body).toMatchObject({ proactivePushEnabled: false, locale: 'zh-CN' });
+    expect(profileCall!.body).not.toHaveProperty('paused');
 
     // 5. Drawer -> Activity tab -> approve session action -> POST sessions/:chatId/action forwards locale.
     const activityTab = drawerTabs[0];
@@ -749,6 +752,98 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     await flushMicrotasks();
 
     expect(container.querySelector('.om-pa-error-bar')?.textContent).toContain('Sign in to use your Personal Agent.');
+  });
+
+  it('hides the Proactive updates toggle in cloud-diskless mode (OPEND-8912)', async () => {
+    setCachedCloudDisklessMode(true);
+    const snapshot = makeSnapshot();
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(snapshot)));
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <PersonalAgentPanel channels={[]} />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    const identityBtn = container.querySelector<HTMLButtonElement>('.om-pa-identity-btn');
+    expect(identityBtn).not.toBeNull();
+    await act(async () => {
+      identityBtn!.click();
+    });
+    await flushMicrotasks();
+
+    const drawerTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-drawer-tab'));
+    await act(async () => {
+      drawerTabs[3]!.click();
+    });
+    await flushMicrotasks();
+
+    expect(container.querySelector('.om-pa-setting-card [role="switch"]')).toBeNull();
+    expect(container.textContent).not.toContain('Proactive updates');
+  });
+
+  it('provides an explicit Sign in action and disables unauthenticated turn submission when signed out (OPEND-8908)', async () => {
+    const calls: RecordedFetchCall[] = [];
+    const onSignIn = vi.fn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        calls.push({ url, method, rawBody: init?.body, body: undefined });
+        return jsonResponse(
+          {
+            code: 'UNAUTHORIZED',
+            errorCode: 'auth_required',
+            error: 'Authentication required',
+          },
+          401,
+        );
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <PersonalAgentPanel channels={[]} onSignIn={onSignIn} />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    const errorBar = container.querySelector('.om-pa-error-bar');
+    expect(errorBar?.textContent).toContain('Sign in to use your Personal Agent.');
+    const signInBannerBtn = errorBar?.querySelector<HTMLButtonElement>('.om-pa-action-btn');
+    expect(signInBannerBtn?.textContent).toContain('Sign in');
+    expect(container.querySelector('.om-pa-channel-banner')).toBeNull();
+
+    const composer = container.querySelector<HTMLTextAreaElement>('.om-pa-composer textarea');
+    expect(composer?.disabled).toBe(true);
+
+    await act(async () => {
+      signInBannerBtn!.click();
+    });
+    expect(onSignIn).toHaveBeenCalledTimes(1);
+
+    const starterChip = container.querySelector<HTMLButtonElement>('.om-pa-chip-btn');
+    expect(starterChip).not.toBeNull();
+    await act(async () => {
+      starterChip!.click();
+    });
+    expect(onSignIn).toHaveBeenCalledTimes(2);
+
+    const sendBtn = container.querySelector<HTMLButtonElement>('button.om-pa-send-circle');
+    expect(sendBtn).not.toBeNull();
+    expect(sendBtn!.disabled).toBe(false);
+    await act(async () => {
+      sendBtn!.click();
+    });
+    expect(onSignIn).toHaveBeenCalledTimes(3);
+
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
   });
 
 });

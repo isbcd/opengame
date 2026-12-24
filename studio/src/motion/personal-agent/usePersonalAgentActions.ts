@@ -164,11 +164,10 @@ export function usePersonalAgentActions({
     }
   };
 
-  const handleTogglePaused = async (paused: boolean) => {
+  const handleToggleProactivePush = async (proactivePushEnabled: boolean) => {
     try {
       const next = await odiRequest<PersonalAgentStateSnapshot>('personal-agent/profile', 'PATCH', {
-        paused,
-        proactivePushEnabled: !paused,
+        proactivePushEnabled,
       });
       setState(normalizeSnapshot(next, t));
     } catch (err) {
@@ -692,7 +691,7 @@ export function usePersonalAgentActions({
 
   return {
     handleRenameCommit,
-    handleTogglePaused,
+    handleToggleProactivePush,
     handleSavePersona,
     handleChatToAdjustPersona,
     handleClearFocus,

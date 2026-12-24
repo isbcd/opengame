@@ -33,6 +33,7 @@ type PersonalAgentHeaderProps = {
   onAlertsOpenChange: (open: boolean) => void;
   onRefresh: () => void;
   onSelectMainView: (view: MainView) => void;
+  onSignIn?: () => void;
 };
 
 export function PersonalAgentHeader({
@@ -58,6 +59,7 @@ export function PersonalAgentHeader({
   onAlertsOpenChange,
   onRefresh,
   onSelectMainView,
+  onSignIn,
 }: PersonalAgentHeaderProps) {
   const { t } = useI18n();
 
@@ -264,6 +266,11 @@ export function PersonalAgentHeader({
             <RemixIcon name="lock-line" size={15} />
             <span>{t('Sign in to use your Personal Agent.')}</span>
           </span>
+          {onSignIn && (
+            <Button variant="plain" type="button" className="om-pa-action-btn" onClick={onSignIn}>
+              {t('Sign in')}
+            </Button>
+          )}
         </div>
       )}
 

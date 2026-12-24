@@ -1087,6 +1087,13 @@
   z-index: 12;
 }
 
+/* Keep the Odi dock clear of the bottom-right floating Help button on desktop viewports. */
+@media (min-width: 768px) {
+  .om-application[data-host-chrome="false"] .om-pa-canvas:not([data-drawer-open="true"]) .om-pa-dock {
+    padding-inline: var(--motion-space-64);
+  }
+}
+
 /* Dot-style dismissible floating channel onboarding banner */
 .om-pa-channel-banner {
   display: flex;
