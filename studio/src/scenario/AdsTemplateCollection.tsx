@@ -210,7 +210,6 @@ export function AdsTemplateCollection({
       ...mpProductItems,
       ...mpPromoItems,
       ...mpLandingItems,
-      ...tiktokVideoItems,
       ...sTierCuratedPool.map(toCuratedItem),
     ];
     const featuredMix = mixStage(
@@ -220,7 +219,7 @@ export function AdsTemplateCollection({
     );
 
     return {
-      all: [...ugcVideoItems, ...featuredMix],
+      all: [...ugcVideoItems, ...tiktokVideoItems, ...featuredMix],
       product: productItems,
       landing: landingItems,
       ugc: ugcItems,

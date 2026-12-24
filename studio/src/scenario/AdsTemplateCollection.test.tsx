@@ -14,6 +14,10 @@ const EXPECTED_PINNED_UGC_IDS = tiktokUgcVideoTemplates
   .filter(item => item.ugcTrack === 'ugc')
   .map(item => item.id);
 
+const EXPECTED_PINNED_TIKTOK_IDS = tiktokUgcVideoTemplates
+  .filter(item => item.ugcTrack === 'tiktok')
+  .map(item => item.id);
+
 describe('AdsTemplateCollection All tab ordering', () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -38,7 +42,7 @@ describe('AdsTemplateCollection All tab ordering', () => {
     vi.restoreAllMocks();
   });
 
-  it('pins the 5 UGC vertical video templates as Row 1 in All without duplicates', async () => {
+  it('pins UGC and TikTok vertical video templates as Rows 1-2 in All without duplicates', async () => {
     await act(async () => {
       root.render(
         <I18nProvider initialLocale="zh-CN">
@@ -48,7 +52,7 @@ describe('AdsTemplateCollection All tab ordering', () => {
     });
 
     const rows = [...container.querySelectorAll('.om-ads-justified-row')];
-    expect(rows.length).toBeGreaterThanOrEqual(2);
+    expect(rows.length).toBeGreaterThanOrEqual(3);
 
     const row1Ids = [...rows[0].querySelectorAll<HTMLElement>('[data-curated-template]')].map(
       el => el.dataset.curatedTemplate,
@@ -59,7 +63,13 @@ describe('AdsTemplateCollection All tab ordering', () => {
     const row2Ids = [...rows[1].querySelectorAll<HTMLElement>('[data-curated-template]')].map(
       el => el.dataset.curatedTemplate,
     );
-    expect(row2Ids).toEqual([
+    expect(row2Ids).toEqual(EXPECTED_PINNED_TIKTOK_IDS);
+    expect(rows[1].querySelector('.om-ads-justified-spacer')).toBeNull();
+
+    const row3Ids = [...rows[2].querySelectorAll<HTMLElement>('[data-curated-template]')].map(
+      el => el.dataset.curatedTemplate,
+    );
+    expect(row3Ids).toEqual([
       'mp-prod-coral-cleanser',
       'mp-prod-cobalt-electrolyte',
       'mp-land-barrier-pdp',
@@ -71,7 +81,7 @@ describe('AdsTemplateCollection All tab ordering', () => {
     expect(new Set(allCuratedIds).size).toBe(allCuratedIds.length);
   });
 
-  it('keeps the pinned UGC video row intact when switching to UGC and back to All', async () => {
+  it('keeps pinned UGC and TikTok rows intact when switching tabs and back to All', async () => {
     await act(async () => {
       root.render(
         <I18nProvider initialLocale="zh-CN">
@@ -83,8 +93,10 @@ describe('AdsTemplateCollection All tab ordering', () => {
     const tabButtons = [...container.querySelectorAll<HTMLButtonElement>('.om-ads-collection-tabs button')];
     const allBtn = tabButtons[0];
     const ugcBtn = tabButtons[1];
+    const tiktokBtn = tabButtons[2];
     expect(allBtn).toBeTruthy();
     expect(ugcBtn).toBeTruthy();
+    expect(tiktokBtn).toBeTruthy();
 
     await act(async () => {
       ugcBtn.click();
@@ -95,11 +107,22 @@ describe('AdsTemplateCollection All tab ordering', () => {
     expect(ugcRow1Ids).toEqual(EXPECTED_PINNED_UGC_IDS);
 
     await act(async () => {
-      allBtn.click();
+      tiktokBtn.click();
     });
-    const allRow1Ids = [
+    const tiktokRow1Ids = [
       ...container.querySelectorAll('.om-ads-justified-row')[0].querySelectorAll<HTMLElement>('[data-curated-template]'),
     ].map(el => el.dataset.curatedTemplate);
-    expect(allRow1Ids).toEqual(EXPECTED_PINNED_UGC_IDS);
+    expect(tiktokRow1Ids).toEqual(EXPECTED_PINNED_TIKTOK_IDS);
+
+    await act(async () => {
+      allBtn.click();
+    });
+    const allRows = [...container.querySelectorAll('.om-ads-justified-row')];
+    expect(
+      [...allRows[0].querySelectorAll<HTMLElement>('[data-curated-template]')].map(el => el.dataset.curatedTemplate),
+    ).toEqual(EXPECTED_PINNED_UGC_IDS);
+    expect(
+      [...allRows[1].querySelectorAll<HTMLElement>('[data-curated-template]')].map(el => el.dataset.curatedTemplate),
+    ).toEqual(EXPECTED_PINNED_TIKTOK_IDS);
   });
 });
