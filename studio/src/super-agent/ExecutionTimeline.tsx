@@ -69,6 +69,7 @@ import { FilesChangedCard, UnifiedDiffView } from './ChangedFilesTree';
 import { InlineMentionChip } from './MentionNode';
 import { ResourceThumbImage, resourceIcon, resourceImagePreviewUrl, resourceKey } from './ResourcePickerDialog';
 import { ReasoningStepRow } from './ReasoningStepRow';
+import { PilotLiveProgress, PilotSummary } from './PilotProgress';
 import { formatElapsedDuration, useLiveElapsedMs } from './executionTime';
 export { formatElapsedDuration } from './executionTime';
 import { SimpleMarkdown } from './SimpleMarkdown';
@@ -999,6 +1000,7 @@ function resolveConsumerLiveActivity(
     return { icon: 'error-warning-line', spinning: false, text: t(APPROVAL_CONNECTION_MESSAGE) };
   }
   if (phase === 'connecting') {
+    if (chat.engine === 'pilot') return { icon: 'loader-4-line', spinning: true, text: t('Connecting…') };
     return {
       icon: 'loader-4-line',
       spinning: true,
@@ -1054,7 +1056,8 @@ function resolveConsumerLiveActivity(
     return {
       icon: 'loader-4-line',
       spinning: true,
-      text: presentProgressiveToolStatus(t, activeEvent.tool, activeEvent),
+      text: chat.engine === 'pilot' && activeEvent.category === 'file_read'
+        ? t('Reading project files…') : presentProgressiveToolStatus(t, activeEvent.tool, activeEvent),
     };
   }
   if (phase === 'tool' && activity?.activeToolName) {
@@ -1073,6 +1076,7 @@ function ToolStepRow({
   suppressArtifactAction = false,
   isConsumerCreativeTurn = false,
   hideSubSecondDuration = false,
+  isPilot = false,
   onOpenArtifactId,
 }: {
   message: SuperAgentMessage;
@@ -1080,6 +1084,7 @@ function ToolStepRow({
   suppressArtifactAction?: boolean;
   isConsumerCreativeTurn?: boolean;
   hideSubSecondDuration?: boolean;
+  isPilot?: boolean;
   onOpenArtifactId: (artifactId: string) => void;
 }) {
   const { t } = useI18n();
@@ -1110,7 +1115,9 @@ function ToolStepRow({
       : localizeToolLabel(ev.label || message.text, t);
   const detail = selfHealed
     ? t('Adjusted parameters and retried automatically')
-    : ev.status === 'blocked' && ev.summary ? t(ev.summary) : formatToolSummaryDetail(ev, t, { isConsumerCreativeTurn });
+    : ev.status === 'blocked' && ev.summary ? t(ev.summary)
+      : isPilot && status === 'completed' && (fileOp || ev.category === 'command') ? ''
+        : formatToolSummaryDetail(ev, t, { isConsumerCreativeTurn });
   const showExitPill = ev.exitCode !== undefined && !(isMemoryProbe && ev.exitCode === 0);
 
   const headerContent = (
@@ -1272,7 +1279,7 @@ function CollapsibleStepsGroupRow({
   groupKind,
   items,
   selfHealedIds,
-  showShortDurations,
+  isPilot,
   isConsumerCreativeTurn = false,
   onOpenArtifactId,
 }: {
@@ -1283,13 +1290,13 @@ function CollapsibleStepsGroupRow({
   groupKind: 'prep' | 'file_edits' | 'commands';
   items: SuperAgentMessage[];
   selfHealedIds: ReadonlySet<string>;
-  showShortDurations: boolean;
+  isPilot: boolean;
   isConsumerCreativeTurn?: boolean;
   onOpenArtifactId: (artifactId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const totalMs = items.reduce((sum, item) => sum + (item.toolEvent?.durationMs ?? 0), 0);
-  const showGroupDuration = totalMs > 0 && (showShortDurations || !isConsumerCreativeTurn || totalMs >= 1000);
+  const showGroupDuration = totalMs > 0 && (isPilot || !isConsumerCreativeTurn || totalMs >= 1000);
   return (
     <div className="om-sa-prep-group" data-group-kind={groupKind} data-open={open || undefined}>
       <Button
@@ -1320,7 +1327,8 @@ function CollapsibleStepsGroupRow({
               selfHealed={selfHealedIds.has(item.id)}
               suppressArtifactAction
               isConsumerCreativeTurn={isConsumerCreativeTurn}
-              hideSubSecondDuration={isConsumerCreativeTurn && !showShortDurations}
+              isPilot={isPilot}
+              hideSubSecondDuration={isConsumerCreativeTurn && !isPilot}
               onOpenArtifactId={onOpenArtifactId}
             />
           ))}
@@ -1333,13 +1341,13 @@ function CollapsibleStepsGroupRow({
 function PrepStepsGroupRow({
   items,
   selfHealedIds,
-  showShortDurations,
+  isPilot,
   isConsumerCreativeTurn = false,
   onOpenArtifactId,
 }: {
   items: SuperAgentMessage[];
   selfHealedIds: ReadonlySet<string>;
-  showShortDurations: boolean;
+  isPilot: boolean;
   isConsumerCreativeTurn?: boolean;
   onOpenArtifactId: (artifactId: string) => void;
 }) {
@@ -1353,7 +1361,7 @@ function PrepStepsGroupRow({
       groupKind="prep"
       items={items}
       selfHealedIds={selfHealedIds}
-      showShortDurations={showShortDurations}
+      isPilot={isPilot}
       isConsumerCreativeTurn={isConsumerCreativeTurn}
       onOpenArtifactId={onOpenArtifactId}
     />
@@ -1361,6 +1369,7 @@ function PrepStepsGroupRow({
 }
 
 function WorkLogSection({
+  isLastTurn,
   turn,
   chat,
   isActiveTurn,
@@ -1377,6 +1386,7 @@ function WorkLogSection({
   onOpenWebUrl,
   onOpenFilePath,
 }: {
+  isLastTurn: boolean;
   turn: TurnGroup;
   chat: SuperAgentChat;
   isActiveTurn: boolean;
@@ -1398,6 +1408,7 @@ function WorkLogSection({
   const effectiveActivity = activity ?? chat.turnActivity;
   const isRunning = (isActiveTurn && !hasPendingApproval) || turn.hasRunning;
   const isPilot = chat.engine === 'pilot';
+  const pilotLive = isPilot && isActiveTurn && !hasPendingApproval && !hideInlineStatus;
   const showIndividualSteps = isPilot && isRunning;
   const shouldAutoExpand = isConsumerCreativeTurn && !isPilot
     ? (!isRunning && !isTurnFinished)
@@ -1458,6 +1469,7 @@ function WorkLogSection({
   const spinningIcon = phaseIcon === 'loader-4-line';
 
   const showConsumerLiveDigest = isConsumerCreativeTurn
+    && (!isPilot || turn.hasFailure)
     && !expanded
     && isActiveTurn
     && turn.assistantItems.length === 0
@@ -1533,7 +1545,7 @@ function WorkLogSection({
   })() : null;
 
   return (
-    <div className="om-sa-work-log" data-active={isActiveTurn || undefined}>
+    <div className="om-sa-work-log" data-pilot={isPilot || undefined} data-active={isActiveTurn || undefined}>
       <Button
         variant="plain"
         type="button"
@@ -1542,15 +1554,26 @@ function WorkLogSection({
         onClick={() => setUserToggled(prev => !(prev ?? shouldAutoExpand))}
       >
         <span className="om-sa-work-summary-main">
-          <span className={isRunning ? 'om-sa-work-summary-label om-sa-work-summary-timer' : 'om-sa-work-summary-label'}>
-            {summaryTitle}
-          </span>
+          {isPilot ? (
+            <PilotSummary
+              running={isRunning}
+              waiting={isActiveTurn && hasPendingApproval}
+              failed={isLastTurn && chat.state === 'failed'}
+              stopped={isLastTurn && chat.state === 'cancelled'}
+              finished={isTurnFinished}
+              duration={isRunning ? liveRunningMs : turn.durationMs}
+            />
+          ) : (
+            <span className={isRunning ? 'om-sa-work-summary-label om-sa-work-summary-timer' : 'om-sa-work-summary-label'}>
+              {summaryTitle}
+            </span>
+          )}
           <span className="om-sa-work-chevron" data-open={expanded || undefined}>
             <RemixIcon name="arrow-down-s-line" size={14} />
           </span>
         </span>
         <span className="om-sa-work-summary-right">
-          {stepMeta && isRunning && (
+          {!isPilot && stepMeta && isRunning && (
             <span className="om-sa-work-summary-meta">{stepMeta}</span>
           )}
           {!isRunning && !isTurnFinished && turn.hasFailure && (
@@ -1717,7 +1740,7 @@ function WorkLogSection({
                       key={`prep:${batch[0].id}`}
                       items={batch}
                       selfHealedIds={selfHealedIds}
-                      showShortDurations={isPilot}
+                      isPilot={isPilot}
                       isConsumerCreativeTurn={isConsumerCreativeTurn}
                       onOpenArtifactId={onOpenArtifactId}
                     />,
@@ -1756,7 +1779,7 @@ function WorkLogSection({
                       groupKind="file_edits"
                       items={batch}
                       selfHealedIds={selfHealedIds}
-                      showShortDurations={isPilot}
+                      isPilot={isPilot}
                       isConsumerCreativeTurn={isConsumerCreativeTurn}
                       onOpenArtifactId={onOpenArtifactId}
                     />,
@@ -1783,7 +1806,7 @@ function WorkLogSection({
                       groupKind="commands"
                       items={batch}
                       selfHealedIds={selfHealedIds}
-                      showShortDurations={isPilot}
+                      isPilot={isPilot}
                       isConsumerCreativeTurn={isConsumerCreativeTurn}
                       onOpenArtifactId={onOpenArtifactId}
                     />,
@@ -1809,7 +1832,8 @@ function WorkLogSection({
                     key={item.id}
                     message={item}
                     isPilot={isPilot}
-                    isStreaming={item.id === activeReasoningId && item.status === 'streaming'}
+                    expandedInHistory={pilotLive}
+                    isStreaming={(!isPilot || pilotLive) && item.id === activeReasoningId && item.status === 'streaming'}
                     onCopyText={onCopyText}
                     onOpenWebUrl={onOpenWebUrl}
                     onOpenFilePath={onOpenFilePath}
@@ -1823,6 +1847,7 @@ function WorkLogSection({
                     key={item.id}
                     message={item}
                     selfHealed={selfHealedIds.has(item.id)}
+                    isPilot={isPilot}
                     suppressArtifactAction={suppressArtifactAction}
                     isConsumerCreativeTurn={isConsumerCreativeTurn}
                     onOpenArtifactId={onOpenArtifactId}
@@ -1831,9 +1856,22 @@ function WorkLogSection({
               }
               i += 1;
             }
+            // Pilot keeps one row per entry so the same ordered details can be reopened while work continues.
+            if (pilotLive) {
+              return (
+                <PilotLiveProgress
+                  entries={entries}
+                  rows={rendered}
+                  selfHealedIds={selfHealedIds}
+                  activeReasoningId={activeReasoningId}
+                  status={resolveConsumerLiveActivity(t, { chat, turn, sending, engineLabel }).text}
+                  activity={effectiveActivity}
+                />
+              );
+            }
             return rendered;
           })()}
-          {showInlineLive && !hasActiveWorkItem && (
+          {!isPilot && showInlineLive && !hasActiveWorkItem && (
             <div className="om-sa-live-reply-phase" role="status" aria-live="polite">
               <span className="om-sa-live-reply-icon" data-spinning={spinningIcon || undefined} aria-hidden="true">
                 <RemixIcon name={phaseIcon} size={14} />
@@ -2670,6 +2708,7 @@ export function ExecutionTimeline({
             })()}
 
             <WorkLogSection
+              isLastTurn={isLastTurn}
               turn={turn}
               chat={chat}
               isActiveTurn={isActiveTurn}

@@ -10,6 +10,7 @@ export function ReasoningStepRow({
   message,
   isStreaming: isStreamingProp,
   isPilot,
+  expandedInHistory = false,
   onCopyText,
   onOpenWebUrl,
   onOpenFilePath,
@@ -17,6 +18,7 @@ export function ReasoningStepRow({
   message: SuperAgentMessage;
   isStreaming?: boolean;
   isPilot: boolean;
+  expandedInHistory?: boolean;
   onCopyText?: (text: string) => void;
   onOpenWebUrl?: (url: string) => void;
   onOpenFilePath?: (filePath: string, label?: string) => void;
@@ -24,9 +26,10 @@ export function ReasoningStepRow({
   const { t } = useI18n();
   const isStreaming = isStreamingProp ?? message.status === 'streaming';
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
-  const liveElapsedMs = useLiveElapsedMs(message.createdAt, isStreaming);
+  const liveElapsedMs = useLiveElapsedMs(message.createdAt, isStreaming && !isPilot);
   const hasBody = Boolean(message.text?.trim());
-  const expanded = hasBody && (userExpanded ?? isStreaming);
+  const inline = isPilot && (isStreaming || expandedInHistory);
+  const expanded = hasBody && (inline || (userExpanded ?? isStreaming));
   const bodyRef = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   useEffect(() => {
@@ -71,7 +74,7 @@ export function ReasoningStepRow({
 
   return (
     <div className="om-sa-reasoning-row" data-open={expanded || undefined}>
-      {hasBody ? (
+      {!inline && (hasBody ? (
         <Button
           variant="plain"
           type="button"
@@ -85,11 +88,12 @@ export function ReasoningStepRow({
         <div className="om-sa-reasoning-trigger" data-static="true">
           {headerContent}
         </div>
-      )}
+      ))}
       {expanded && message.text && (
         <div
           ref={bodyRef}
           className="om-sa-reasoning-body"
+          tabIndex={isPilot && isStreaming ? 0 : undefined}
           data-live={(isPilot && isStreaming) || undefined}
           onScroll={event => {
             const body = event.currentTarget;
