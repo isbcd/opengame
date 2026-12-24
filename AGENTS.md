@@ -286,12 +286,11 @@ Every PR is checked by `npm run security:check` (wired into `npm run check` and 
 3. **Ratchet baseline down and require regression tests.** Pre-existing L1 debt is tracked in `.security/baseline.json` (L0 rules cannot be baselined or waived). Never increase baseline counts; after fixing a tracked issue, run `npm run security:check -- --update-baseline` and add a permanent security regression test. Temporary L1 waivers require `// security-waiver: <reason> (owner: @handle, expires: YYYY-MM-DD)` and `CODEOWNERS` approval.
 
 ## Prism
-- Console: https://prism.powerformer.net
 - Workspace ID: 16ab1edf-bcc4-4220-a655-e91f2f08518a
 - Workspace name: OD Cloud
 - Use this Workspace for OpenDesign Cloud common-page CMS resources and file uploads unless the user explicitly overrides it for the task.
 - Content modules:
-  - Explore page (`explore-page`): Resource `3f10f580-fd84-4479-af00-23f140d484da` -> `studio/src/motion/explorePageClient.ts` (consumed by `ExploreStudios.tsx`, `ExploreYearEndArcadeHero.tsx`, `HomeLanding.tsx`, `ExploreBlackFridaySpotlight.tsx`, `HomeModelGrid.tsx`, `ExploreStories.tsx`, `HomeGameShelf.tsx`). All top-level sections are optional; omitting a section in Prism hides it on the frontend while keeping local offline fallbacks when Prism is unavailable.
+  - Explore page (`explore-page`): Resource `3f10f580-fd84-4479-af00-23f140d484da` -> `studio/src/motion/explorePageClient.ts` (consumed by `ExploreStudios.tsx`, `HomeLanding.tsx`, `ExploreBlackFridaySpotlight.tsx`, `HomeModelGrid.tsx`, `ExploreStories.tsx`, `HomeGameShelf.tsx`). All top-level sections are optional; omitting a section in Prism hides it on the frontend while keeping local offline fallbacks when Prism is unavailable.
   - Global top banner & campaign modal (`beam/global-placements`): Resource `f76fe5c9-8406-4024-95ed-2f512d4d11e7` -> `studio/src/motion/globalPlacementsClient.ts`.
   - Game templates (`od-motion/game-templates`): Resource `b298833a-6acd-4353-8244-1b9353648f67` -> `shared/prism-game-templates.ts`.
   - Motion templates (`od-motion/video-templates`): Resource `1500c9af-186b-457f-b74d-a58113f657d8` -> `prism-templates.ts` (`shared/template-config.json`).
