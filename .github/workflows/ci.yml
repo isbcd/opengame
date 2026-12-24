@@ -23,8 +23,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    # Fork PR safety depends on repo fork-pr-contributor-approval=all_external_contributors; the expression also keeps forks on GitHub-hosted.
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    # Fork PRs use GitHub-hosted runners and still require repository approval for all external contributors.
+    runs-on: ubuntu-24.04
     timeout-minutes: 7
     outputs:
       daily_sdk: ${{ steps.daily.outputs.trusted }}
@@ -200,9 +200,8 @@ jobs:
     environment: &ci-environment
       name: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'opengame-ci-npm' || 'opengame-ci-public' }}
       deployment: false
-    # Stays on GitHub-hosted ubuntu-24.04 until OD_CI_BLACKSMITH_WARP_ENABLED=true (after Warp allows Blacksmith egress).
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || ((vars.OD_CI_RUNNER_MODE == 'blacksmith' && vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true') && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 15 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Record job start
         id: timing
@@ -311,7 +310,7 @@ jobs:
         env: &studio-env
           APP_TELEMETRY: '0'
           NODE_COMPILE_CACHE: ${{ runner.temp }}/studio-compile-cache
-          STUDIO_MAX_WORKERS: ${{ (vars.OD_CI_RUNNER_MODE == 'blacksmith' && vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && '7' || '3' }}
+          STUDIO_MAX_WORKERS: '3'
         run: |
           # Compose spends most of the smoke check waiting for container health.
           if [[ "${{ steps.image.outcome }}" == success ]]; then
@@ -432,8 +431,8 @@ jobs:
     name: OpenTV cloud checks
     needs: policy
     if: needs.policy.outputs.opentv_only == 'true'
-    # Fork PR safety depends on repo fork-pr-contributor-approval=all_external_contributors; the expression also keeps forks on GitHub-hosted.
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    # Fork PRs use GitHub-hosted runners and still require repository approval for all external contributors.
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - name: Record job start
@@ -485,7 +484,7 @@ jobs:
     name: Game product contracts
     needs: policy
     if: needs.policy.outputs.full == 'true' && (needs.policy.outputs.game_package == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'pilot/mfe'))
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || ((vars.OD_CI_RUNNER_MODE == 'blacksmith' && vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && github.base_ref == 'pilot/mfe' && 12 || 5 }}
     environment: *ci-environment
     steps:
@@ -568,7 +567,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2]
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || ((vars.OD_CI_RUNNER_MODE == 'blacksmith' && vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true') && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 15 }}
     steps:
       - name: Record job start
@@ -610,7 +609,7 @@ jobs:
       fail-fast: false
       matrix:
         suite: ${{ fromJSON(github.event_name == 'pull_request' && '["runtime","runtime-core"]' || '["runtime","rendering","transcript","export"]') }}
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || ((vars.OD_CI_RUNNER_MODE == 'blacksmith' && vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true') && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 40 }}
     defaults:
       run:
@@ -620,7 +619,7 @@ jobs:
       HYPERFRAMES_BROWSER_PATH: /usr/bin/google-chrome
       HYPERFRAMES_FFMPEG_PATH: /usr/bin/ffmpeg
       HYPERFRAMES_FFPROBE_PATH: /usr/bin/ffprobe
-      NODE_TEST_CONCURRENCY: ${{ (vars.OD_CI_RUNNER_MODE == 'blacksmith' && vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && '8' || '4' }}
+      NODE_TEST_CONCURRENCY: '4'
     steps:
       - name: Record job start
         id: timing
@@ -879,7 +878,7 @@ jobs:
     needs: policy
     if: (needs.policy.outputs.full == 'true') && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main')))
     environment: *ci-environment
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || ((vars.OD_CI_RUNNER_MODE == 'blacksmith' && vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true') && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 20 }}
     services:
       postgres:
@@ -1014,7 +1013,7 @@ jobs:
     needs: policy
     if: needs.policy.outputs.full == 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')
     environment: *ci-environment
-    runs-on: ${{ (vars.OD_CI_RUNNER_MODE == 'blacksmith' && vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true') && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 20 }}
     steps:
       - name: Record job start
@@ -1098,8 +1097,8 @@ jobs:
     permissions:
       contents: read
       actions: read
-    # Fork PR safety depends on repo fork-pr-contributor-approval=all_external_contributors; the expression also keeps forks on GitHub-hosted.
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    # Fork PRs use GitHub-hosted runners and still require repository approval for all external contributors.
+    runs-on: ubuntu-24.04
     timeout-minutes: 7
     steps:
       - name: Checkout tracked source for draft scan

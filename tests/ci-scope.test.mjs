@@ -248,6 +248,7 @@ test('Harness verifies pull requests into main and pilot/mfe', async () => {
   const harness = await readFile(new URL('harness.yml', ciPath), 'utf8');
   assert(harness.includes('types: [opened, synchronize, reopened, ready_for_review]'));
   assert.match(jobBody(harness, 'harness-gates'), /^    if: github\.event\.pull_request\.draft != true$/m);
+  assert.match(jobBody(harness, 'harness-gates'), /^    runs-on: ubuntu-24\.04$/m);
   const ignored = [...harness.matchAll(/^      - '([^']+)'$/gm)].map(match => match[1]);
   assert(harness.includes('    paths-ignore:'));
   assert.deepEqual(ignored, [
@@ -324,7 +325,7 @@ test('CI uses the locked Studio and Game installs for the Game contract tests', 
   assert.deepEqual(uncovered, [], 'Every transitive runtime import of tests/agent-cmd-shim.test.ts must trigger windowsShim');
   assert.match(game, /^    needs: policy$/m);
   assert.ok(game.includes("\n    if: needs.policy.outputs.full == 'true' && (needs.policy.outputs.game_package == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'pilot/mfe'))\n"));
-  assert(game.includes("runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || ((vars.OD_CI_RUNNER_MODE == 'blacksmith' && vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}"));
+  assert.match(game, /^    runs-on: ubuntu-24\.04$/m);
   assert.ok(game.includes("node-version: '26.11.1'") && game.includes('persist-credentials: false'));
   assert.doesNotMatch(game, /secrets\./);
   assert(game.includes("github.base_ref == 'pilot/mfe' && 12 || 5"));
@@ -541,11 +542,11 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(fastCloudStep.includes("if: github.event_name == 'pull_request' && needs.policy.outputs.cloud_api_checks == 'true' && needs.policy.outputs.opengame_runtime == 'false'"));
   assert(fastCloudStep.includes('tests/cloud/api-integration.test.ts'));
   assert(fastCloudStep.includes('tests/cloud/tv-studio-kernel.test.ts'));
-  for (const warpLane of ['checks', 'distribution', 'cloud', 'studio']) {
-    const body = jobBody(ci, warpLane);
-    assert(body.includes("github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04'"), `${warpLane} must keep forks on ubuntu-24.04`);
-    assert(body.includes("vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true'"), `${warpLane} must gate Blacksmith on OD_CI_BLACKSMITH_WARP_ENABLED`);
+  for (const job of ['policy', 'checks', 'opentv', 'distribution', 'cloud', 'cloud-unit', 'studio']) {
+    assert.match(jobBody(ci, job), /^    runs-on: ubuntu-24\.04$/m, `${job} must use GitHub-hosted Ubuntu for all events including forks`);
   }
+  assert.match(checks, /^          STUDIO_MAX_WORKERS: '3'$/m);
+  assert.match(distribution, /^      NODE_TEST_CONCURRENCY: '4'$/m);
 
   const windowsShimJob = jobBody(ci, 'windows-shim');
   assert.match(windowsShimJob, /^    needs: policy$/m);
@@ -558,7 +559,7 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(shim.includes('node --experimental-strip-types --test tests/agent-cmd-shim.test.ts'));
 
   const gate = jobBody(ci, 'standalone');
-  assert(gate.includes("runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}"));
+  assert.match(gate, /^    runs-on: ubuntu-24\.04$/m);
   assert(!gate.includes('windows-2025'), 'standalone gate must stay on fast Linux while windows-shim runs in parallel');
   const smoke = stepBody(checks, 'Studio regression on the shared install');
   assert(stepBody(checks, 'Build standalone Chromium test image').includes('id: image'));
@@ -616,8 +617,12 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(policy.includes('node .github/scripts/ci-timing.mjs'));
   for (const job of ['checks', 'studio', 'distribution', 'cloud', 'cloud-unit']) {
     const lane = jobBody(ci, job);
-    const cap = job === 'distribution' ? 20 : 12;
-    assert(lane.includes("timeout-minutes: ${{ github.event_name == 'pull_request' && " + cap + " || "), `${job} missing ${cap}m PR timeout safety cap`);
+    if (job === 'checks') {
+      assert.match(lane, /^    timeout-minutes: 15$/m);
+    } else {
+      const cap = job === 'distribution' ? 20 : 12;
+      assert(lane.includes("timeout-minutes: ${{ github.event_name == 'pull_request' && " + cap + " || "), `${job} missing ${cap}m PR timeout safety cap`);
+    }
     assert(lane.includes("PR_BUDGET_SECONDS: '600'"), `${job} missing 600s PR budget`);
     assert(lane.includes('node .github/scripts/ci-timing.mjs'), `${job} missing ci-timing budget check`);
   }
