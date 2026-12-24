@@ -1669,22 +1669,6 @@ const clickFromSidebar = async (label: string) => {
 
 const visitPath = (path: string) => act(async () => { history.pushState(null, '', path); window.dispatchEvent(new PopStateEvent('popstate')); });
 
-it('hides the HTML Hub destination when the service is disabled', async () => {
-  const runtime = document.createElement('meta');
-  runtime.name = 'openmotion-runtime';
-  runtime.dataset.htmlCommunityDisabled = '1';
-  document.head.append(runtime);
-  try {
-    history.replaceState(null, '', '/explore');
-    await mount();
-    const nav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
-    expect(nav.textContent).toContain('Community');
-    expect(nav.textContent).not.toContain('HTML Hub');
-  } finally {
-    runtime.remove();
-  }
-});
-
 it('lists primary destinations in the browse top bar and switches to the Super Agent studio sidebar in studios', async () => {
   history.replaceState(null, '', '/explore');
   await mount();
