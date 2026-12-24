@@ -1,3 +1,4 @@
+import { isUnconfirmedGeneration } from '@shared/generation-outcome';
 import React, { useMemo, useState } from 'react';
 import RiBox3Line from 'open-design-ui/icons/box-3-line';
 import RiCheckLine from 'open-design-ui/icons/check-line';
@@ -245,6 +246,7 @@ export const TaskQueuePopover: React.FC<TaskQueuePopoverProps> = ({
 
   const formatRowMessage = (job: TaskQueueJob): string | undefined => {
     if (isSkippedUpstreamJob(job)) return tqCopy.skippedUpstream;
+    if (job.cloudStatus && isUnconfirmedGeneration(job.errorCode, job.cloudStatus)) return t.cloud.confirmUncertain;
     if ((job.kind === 'stitch' || job.kind === 'export') && job.status !== 'error') return undefined;
     if (job.status === 'queued') return formatQueuedReason(job, isZh);
     if (job.videoDispatch?.status === 'stopped') {

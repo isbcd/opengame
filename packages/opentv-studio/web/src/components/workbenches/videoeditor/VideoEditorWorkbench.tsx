@@ -123,6 +123,7 @@ function computeExportSignature(t: EditorTimelineState): string {
     keepClipAudio: t.keepClipAudio,
     burnSubtitles: t.burnSubtitles,
     defaultSubtitleStyle: t.defaultSubtitleStyle,
+    packaging: t.packaging,
     clips: t.clips.map((c) => ({
       id: c.id,
       track: c.track,
@@ -427,7 +428,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     const onKeyDown = (e: KeyboardEvent) => {
       if (showRecovery) return;
       // Focus may still be on the trigger while the portaled menu is opening.
-      if (editorRoot?.querySelector('.otv-select-trigger[aria-expanded="true"]')) return;
+      if (editorRoot?.querySelector('.otv-select-trigger[aria-expanded="true"], [aria-haspopup="dialog"][aria-expanded="true"]')) return;
       if (e.composedPath().some(el => el instanceof Element && el.matches('[role="menu"], [role="listbox"]'))) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
@@ -1390,19 +1391,23 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
 
         {/* Right Property Inspector */}
         <aside className="otv-ve-right" aria-label={isZh ? '属性检查器' : 'Inspector'}>
-          <EditorInspector
-            timeline={timeline}
-            selection={selection}
-            playhead={playhead}
-            isZh={isZh}
-            onChangeTimeline={handleChangeTimeline}
-            onApplyStyleToAll={style => {
-              const next = { ...timeline, defaultSubtitleStyle: style,
-                subtitles: timeline.subtitles.map(cue => ({ ...cue, style })) };
-              handleChangeTimeline(next);
-            }}
-            onSelect={setSelection}
-          />
+          <PortalContainer value={editorRoot ?? undefined}>
+            <EditorInspector
+              title={nodeTitle}
+              onSeek={seconds => { setPlaying(false); playhead.setState(seconds); }}
+              timeline={timeline}
+              selection={selection}
+              playhead={playhead}
+              isZh={isZh}
+              onChangeTimeline={handleChangeTimeline}
+              onApplyStyleToAll={style => {
+                const next = { ...timeline, defaultSubtitleStyle: style,
+                  subtitles: timeline.subtitles.map(cue => ({ ...cue, style })) };
+                handleChangeTimeline(next);
+              }}
+              onSelect={setSelection}
+            />
+          </PortalContainer>
         </aside>
       </div>
 

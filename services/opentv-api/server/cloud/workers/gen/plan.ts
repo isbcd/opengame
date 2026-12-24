@@ -63,6 +63,8 @@ export interface Step {
   parents: string[];
   body: string;
   modality?: StepModality;
+  // Display-only model snapshot. Never include it in the submission body.
+  quoteCapabilities?: CloudModelCapabilities;
   mode?: string;
   maxInputImages?: number;
   batchCount?: number;
@@ -240,6 +242,8 @@ function classifyMediaRole(
   const handle = normalizeHandle(rawHandle);
   const isTextTarget = targetKind === 'text' || targetKind === 'script';
   if (VIDEO_SOURCE_KINDS.has(sourceKind)) {
+    // Adapt cuts preserve DAG order without importing a different scene.
+    if (targetKind === 'video' && handle === 'adapt_sequence') return null;
     return targetKind === 'video' || isTextTarget ? 'video_ref' : null;
   }
   if (!IMAGE_SOURCE_KINDS.has(sourceKind)) return null;
@@ -714,6 +718,7 @@ export function planSteps(
         parents,
         body,
         modality: 'image',
+        ...(catalogEntry?.capabilities && { quoteCapabilities: catalogEntry.capabilities }),
         ...(maxInputImages !== undefined ? { maxInputImages } : {}),
         ...batchMeta,
         ...mediaMeta,
@@ -830,6 +835,7 @@ export function planSteps(
       parents,
       body,
       modality: 'video',
+      ...(videoCatalogEntry?.capabilities && { quoteCapabilities: videoCatalogEntry.capabilities }),
       ...(mode ? { mode } : {}),
       ...(maxInputImages !== undefined ? { maxInputImages } : {}),
       ...batchMeta,
