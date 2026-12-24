@@ -1094,7 +1094,7 @@ it('renders Super Agent empty home with the Design Studio attachment menu and ad
   expect(examples.nextElementSibling?.classList.contains('om-sa-starter-grid')).toBe(true);
   expect(container.querySelector('.om-sa-home')?.textContent).not.toContain('Explore more');
   expect(container.querySelector('.om-sa-stream > .om-sa-stream-head')).toBeTruthy();
-  expect(container.querySelector('.om-sa-stream-head [aria-label="Artifact Viewer"]')).toBeNull();
+  expect(container.querySelector('.om-sa-center-slot [aria-label="Artifact Viewer"]')).toBeNull();
   expect(container.querySelector('.om-sa-stream > .om-sa-composer-placement')).toBeNull();
   expect(container.querySelector('.om-sa-home canvas')).toBeNull();
   expect(container.querySelector('.om-sa-home')?.textContent).not.toContain('My creations');
@@ -1696,7 +1696,8 @@ it('displays active conversation, tool steps, approvals, and multi-tab Artifact 
   const viewerToggle = [...document.querySelectorAll('button')].find(
     b => b.getAttribute('aria-label') === 'Artifact Viewer',
   ) as HTMLButtonElement;
-  expect(viewerToggle).toBeTruthy();
+  expect(viewerToggle.closest('.om-sa-stream')).toBeNull();
+  expect(viewerToggle.getAttribute('aria-pressed')).toBe('false');
   await act(async () => viewerToggle.click());
   await vi.waitFor(async () => {
     await flush();
@@ -1705,6 +1706,8 @@ it('displays active conversation, tool steps, approvals, and multi-tab Artifact 
 
   const viewer = document.querySelector('.om-sa-viewer')!;
   const workspace = container.querySelector('.om-super-agent')!;
+  expect(workspace.querySelector('.om-sa-viewer-toggle')).toBe(viewerToggle);
+  expect(viewerToggle.getAttribute('aria-pressed')).toBe('true');
   expect(workspace.getAttribute('data-stage-viewer')).toBe('true');
   const iframe = viewer.querySelector('iframe');
   expect(iframe?.getAttribute('src')).toContain('/motion-api/design/raw/dproj-1/index.html');
@@ -3519,7 +3522,7 @@ it('auto-sends queued game handoffs from Game Studio, renders gamepad-line icon,
   expect(container.querySelector('.om-sa-stream-head .om-sa-model-trigger')).toBeNull();
   expect(container.querySelector('.om-sa-stream-head .om-app-agent-header-sep')).toBeNull();
   expect(container.querySelector('.om-sa-composer .om-sa-model-trigger')).toBeTruthy();
-  expect(container.querySelector('.om-sa-stream-head button[aria-label="Artifact Viewer"]')).toBeTruthy();
+  expect(container.querySelector('.om-sa-center-slot button[aria-label="Artifact Viewer"]')).toBeTruthy();
 
   // Viewer opens game iframe in portrait viewport & supports Code inspection + Open in Game Studio
   const viewer = document.querySelector('.om-sa-viewer')!;
@@ -5219,7 +5222,7 @@ it.each([false, true])('preserves the game viewer flow when play while waiting i
   expect(iframe?.getAttribute('src')).toContain(`/motion-api/games/${GAME_ID}/play/index.html`);
   expect(iframe?.getAttribute('src')).toContain('rev=rev-1');
 
-  // The conversation header toggles the viewer in the split layout.
+  // The workspace toggle stays available in the split layout.
   const closeBtn = container.querySelector<HTMLButtonElement>('.om-sa-viewer-toggle')!;
   expect(closeBtn).toBeTruthy();
   await act(async () => closeBtn.click());

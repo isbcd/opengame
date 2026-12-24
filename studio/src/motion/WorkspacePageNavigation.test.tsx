@@ -2748,6 +2748,14 @@ it.each(['video', 'game', 'design'])('keeps %s session controls inline with the 
   expect(container.querySelectorAll('.om-session-actions')).toHaveLength(1);
   expect(container.querySelector('.om-session-actions [data-layout="header"]')).not.toBeNull();
   expect(container.querySelector('.om-app-collapsed-bar')).toBeNull();
+  const viewerToggle = button('Artifact Viewer');
+  await click('Artifact Viewer');
+  await waitForMount(() => container.querySelector('.om-sa-viewer-win-actions .om-session-actions'), 'viewer account controls');
+  expect(container.querySelectorAll('.om-session-actions')).toHaveLength(1);
+  expect(button('Artifact Viewer')).toBe(viewerToggle);
+  await click('Artifact Viewer');
+  expect(container.querySelector('.om-sa-stream-head .om-session-actions')).not.toBeNull();
+  expect(container.querySelectorAll('.om-session-actions')).toHaveLength(1);
   await click('Open sidebar');
   expect(container.querySelector('.om-stage-top-right-bar')).toBeNull();
   expect(container.querySelectorAll('.om-session-actions')).toHaveLength(1);
