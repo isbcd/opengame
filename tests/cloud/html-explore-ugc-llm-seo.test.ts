@@ -158,7 +158,7 @@ async function seoFixture(item = sampleItem(), fetchImpl?: typeof fetch, reserve
     seoLlmConfig: fetchImpl ? { enabled: true, baseUrl: 'https://example.invalid/internal/v1', model: item.id, apiKey: crypto.randomUUID(), fetchImpl, reserve } : undefined,
   });
   return {
-    store, publisher, item,
+    store, publisher, item, service,
     run: () => service.enrichSubmissionSeo({ itemId: item.id, providedToken: item.id }),
   };
 }
@@ -492,4 +492,85 @@ it('uses fixed rules after one upstream failure without a fallback model', async
   });
   assert.equal(calls, 1);
   assert.equal(result.enrichment.source, 'heuristic');
+});
+
+const publicDraft = {
+  ...draftFields, seoTitle: 'Orbit atlas', seoDescription: 'Study the planets in motion.',
+  seoOverview: 'A guided tour of six planets.', moderationHint: 'clean',
+  category: 'motion-3d', tags: ['astronomy'],
+  faqs: [{ question: 'How do I rotate?', answer: 'Drag the scene.' }],
+  i18n: { 'zh-CN': { title: '行星图集', description: '观察行星的运动。' } },
+};
+const guest = { signedIn: false, userId: null, displayName: '', handle: '' };
+
+it('projects clean drafts consistently while keeping author fields and ranking intact', async () => {
+  const item = { ...sampleItem(), i18n: { 'zh-CN': { title: '作者的译文' } } };
+  const f = await seoFixture(item, async () => completion(publicDraft));
+  await f.run();
+  const found = await f.service.findSeoItem(item.id);
+  assert.equal(found?.description, publicDraft.seoDescription);
+  assert.equal(found?.title, item.title);
+  assert.equal(found?.category, 'motion-3d');
+  assert.deepEqual(found?.tags, ['space', 'astronomy']);
+  assert.equal(found?.qualityScore, item.qualityScore);
+  assert.equal(found?.i18n?.['zh-CN']?.title, '作者的译文');
+  assert.equal(found?.i18n?.['zh-CN']?.description, '观察行星的运动。');
+  assert.deepEqual(found?.seoDisplay?.faqs, publicDraft.faqs);
+  assert.doesNotMatch(JSON.stringify(found), /seoEnrichment|contentHash|moderationHint|failureReason|digest|model"/);
+  assert.equal((await f.store.getSubmission(item.id))?.description, '');
+  assert.equal((await f.store.getSubmission(item.id))?.category, 'other');
+  const feed = await f.service.getFeed(guest, { category: 'motion-3d', query: 'astronomy' });
+  assert.ok(feed.items.some(entry => entry.id === item.id));
+  assert.equal((await f.service.getItem(guest, item.id)).item.description, found.description);
+  assert.equal((await f.service.listPublicSeoItems()).find(entry => entry.id === item.id)?.category, found.category);
+});
+
+it('uses only missing fields and keeps explicit categories and descriptions', async () => {
+  const item = { ...sampleItem(), title: '', category: 'games' as const, description: 'Author copy' };
+  const f = await seoFixture(item, async () => completion(publicDraft));
+  await f.run();
+  const found = await f.service.findSeoItem(item.id);
+  assert.equal(found?.title, 'Orbit atlas');
+  assert.equal(found?.category, 'games');
+  assert.equal(found?.description, 'Author copy');
+});
+
+it('holds uncertain moderation results and invalid fields for review', async () => {
+  for (const patch of [{ moderationHint: 'review' }, { moderationHint: 'thin' }, { moderationHint: null },
+    { moderationHint: undefined }, { moderationHint: 'unknown' }, { seoTitle: 'a'.repeat(161) }]) {
+    const f = await seoFixture(sampleItem(), async () => completion({ ...publicDraft, ...patch }));
+    await f.run();
+    assert.equal((await f.service.findSeoItem(f.item.id))?.description, '');
+    assert.equal((await f.store.getSubmission(f.item.id))?.seoEnrichment?.review?.status, 'pending');
+  }
+});
+
+it('checks contact details, links, claims and identity across all draft text', async () => {
+  for (const patch of [
+    { seoTitle: 'Official support center' }, { seoDescription: 'Guaranteed returns' },
+    { seoOverview: 'Visit example.org' }, { tags: ['@team'] },
+    { faqs: [{ question: 'Where?', answer: 'hello@example.org' }] },
+    { faqs: [{ question: 'Call 202-555-0142', answer: 'Office hours' }] },
+    { i18n: { 'zh-CN': { title: '官方客服', description: '了解更多' } } },
+    { i18n: { 'zh-CN': { title: '图集', description: '保证收益' } } },
+    { seoDescription: '微信号：星球' }, { seoOverview: 'ＨＴＴＰＳ：／／example.org' },
+    { seoTitle: '官方\u200b认证' },
+  ]) {
+    const f = await seoFixture(sampleItem(), async () => completion({ ...publicDraft, ...patch }));
+    await f.run();
+    assert.equal((await f.store.getSubmission(f.item.id))?.seoEnrichment?.review?.status, 'pending');
+    assert.equal((await f.service.findSeoItem(f.item.id))?.seoDisplay, undefined);
+  }
+});
+
+it('applies text checks and a minimum content threshold to fixed rules', async () => {
+  for (const [text, expected] of [
+    ['Stars', 'pending'], ['A classroom activity about planets and their orbits.', 'automatic'],
+    ['这是一个可以观察太阳系中不同行星公转和自转的交互式科学课堂演示。', 'automatic'],
+    ['Contact the official support team for guaranteed rewards.', 'pending'],
+  ] as const) {
+    const f = await seoFixture({ ...sampleItem(), description: text });
+    await f.run();
+    assert.equal((await f.store.getSubmission(f.item.id))?.seoEnrichment?.review?.status, expected);
+  }
 });

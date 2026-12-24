@@ -31,6 +31,7 @@ import {
 } from '../../../shared/html-community-ranking.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
 import { createHtmlCommunityPolicy, HtmlCommunityError } from './policy.ts';
+import { acceptsSeoDraft, displayHtmlItem, stageSeoDraft } from './seo-review.ts';
 import { warnSeo } from './seo-client.ts';
 import {
   applySeoEnrichmentToItem,
@@ -57,10 +58,6 @@ export { HtmlCommunityError, type UploadAndDeployInput };
 
 const STATEFUL_TOGGLE_ACTIONS = new Set<HtmlUserEngagementAction>(['like', 'bookmark', 'reaction', 'not_interested']);
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-function acceptsSeoDraft(item: HtmlCommunityItem): boolean {
-  return item.visibility === 'public' && (item.moderationStatus === 'approved' || item.moderationStatus === 'featured');
-}
 
 function canViewItem(item: HtmlCommunityItem, viewer: HtmlCloudViewer): boolean {
   if (item.moderationStatus === 'taken_down') return false;
@@ -145,7 +142,7 @@ export class HtmlCommunityService {
       byId.set(item.id, { ...item, stats: mergeStats(item.stats, statsMap.get(item.id)) });
     }
     for (const sub of submissions) {
-      byId.set(sub.id, { ...sub, stats: statsMap.get(sub.id) ?? sub.stats });
+      byId.set(sub.id, { ...displayHtmlItem(sub), stats: statsMap.get(sub.id) ?? sub.stats });
     }
     return [...byId.values()];
   }
@@ -165,7 +162,7 @@ export class HtmlCommunityService {
     const sub = await store.getSubmission(idOrSlug);
     if (sub) {
       const persisted = await store.getStats(sub.id);
-      return { item: { ...sub, stats: persisted ?? sub.stats }, baseStats: emptyHtmlStats() };
+      return { item: { ...displayHtmlItem(sub), stats: persisted ?? sub.stats }, baseStats: emptyHtmlStats() };
     }
     const seeded = await this.catalog.loadCuratedItems();
     const match = seeded.find((entry) => entry.id === idOrSlug || entry.slug === idOrSlug);
@@ -240,7 +237,7 @@ export class HtmlCommunityService {
       throw new HtmlCommunityError(410, 'PUBLICATION_TAKEN_DOWN', 'This HTML publication is no longer available.');
     }
     return {
-      item: sub,
+      item: displayHtmlItem(sub),
       allowIndex: isVisibleInPublicHtmlCommunity(sub),
     };
   }
@@ -398,7 +395,8 @@ export class HtmlCommunityService {
     if (result.enrichment.source === 'llm' || result.enrichment.failureReason) {
       result.enrichment.contentHash = hash;
     }
-    const saved = await this.store.updateSeoDraft(item, applySeoEnrichmentToItem(item, result).seoEnrichment!);
+    const draft = stageSeoDraft(item, applySeoEnrichmentToItem(item, result).seoEnrichment!);
+    const saved = await this.store.updateSeoDraft(item, draft);
     if (saved) return saved;
     const latest = await this.store.getSubmission(item.id);
     if (!latest || latest.id !== item.id) {
@@ -579,7 +577,7 @@ export class HtmlCommunityService {
       updatedAt: Date.now(),
     };
     await this.store.upsertSubmission(updated);
-    return { submission: updated };
+    return { submission: displayHtmlItem(updated) };
   }
 
   async withdrawSubmission(viewer: HtmlCloudViewer, id: string): Promise<{ submission: HtmlCommunityItem }> {
@@ -589,7 +587,7 @@ export class HtmlCommunityService {
     if (existing.authorId !== viewer.userId) throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can withdraw this submission');
     const updated: HtmlCommunityItem = { ...existing, visibility: 'unlisted', moderationStatus: 'none', updatedAt: Date.now() };
     await this.store.upsertSubmission(updated);
-    return { submission: updated };
+    return { submission: displayHtmlItem(updated) };
   }
 
   async deleteSubmission(viewer: HtmlCloudViewer, id: string): Promise<{ deleted: boolean }> {
@@ -720,10 +718,10 @@ export class HtmlCommunityService {
     ];
     const statsMap = await this.store.getStatsByIds(allRelevantIds);
 
-    const publications = authorSubs.map((sub) => ({ ...sub, stats: statsMap.get(sub.id) ?? sub.stats }));
+    const publications = authorSubs.map((sub) => ({ ...displayHtmlItem(sub), stats: statsMap.get(sub.id) ?? sub.stats }));
     const itemLookup = new Map<string, HtmlCommunityItem>();
     for (const item of publications) itemLookup.set(item.id, item);
-    for (const sub of extraSubmissions) itemLookup.set(sub.id, { ...sub, stats: statsMap.get(sub.id) ?? sub.stats });
+    for (const sub of extraSubmissions) itemLookup.set(sub.id, { ...displayHtmlItem(sub), stats: statsMap.get(sub.id) ?? sub.stats });
     for (const id of referencedIds) {
       const seed = seededMap.get(id);
       if (seed && !itemLookup.has(id)) itemLookup.set(id, { ...seed, stats: mergeStats(seed.stats, statsMap.get(id)) });
@@ -881,6 +879,6 @@ export class HtmlCommunityService {
       this.scheduleSeoEnrichment(updated);
     }
     await this.store.appendModerationLog({ itemId: existing.id, decision: input.decision, reason: updated.moderationReason ?? null, actorId: input.actorId });
-    return { submission: updated };
+    return { submission: displayHtmlItem(updated) };
   }
 }

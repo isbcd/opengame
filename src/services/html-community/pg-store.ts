@@ -53,6 +53,7 @@ function rowToItem(row: typeof htmlCommunitySubmissions.$inferSelect): HtmlCommu
     entryPath: row.entryPath ?? null,
     preflight: row.preflightJson ?? undefined,
     i18n: row.i18nJson ?? undefined,
+    seoEnrichment: row.seoEnrichmentJson ?? undefined,
     allowRemix: row.allowRemix,
     remixOfId: row.remixOfId,
     qualityScore: row.qualityScore,

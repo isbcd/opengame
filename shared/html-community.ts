@@ -119,7 +119,16 @@ export type HtmlCommunitySeoFaq = {
   answer: string;
 };
 
+export type SeoReviewReason = 'review' | 'thin' | 'invalid' | 'link' | 'contact' | 'claim' | 'identity';
+
 export type HtmlCommunitySeoEnrichment = {
+  partial?: boolean;
+  review?: {
+    version: string;
+    digest: string;
+    reasons: SeoReviewReason[];
+    status: 'pending' | 'automatic' | 'approved' | 'rejected';
+  };
   seoTitle?: string;
   seoDescription?: string;
   seoOverview?: string;
@@ -166,6 +175,7 @@ export type HtmlCommunityItem = {
   entryPath?: string | null;
   preflight?: HtmlModerationPreflight;
   seoEnrichment?: HtmlCommunitySeoEnrichment | null;
+  seoDisplay?: { overview?: string; faqs?: HtmlCommunitySeoFaq[] };
   allowRemix: boolean;
   remixOfId?: string | null;
   remixTarget?: HtmlRemixTarget;

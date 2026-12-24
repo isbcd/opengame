@@ -54,6 +54,12 @@ const outputSchema = z.toJSONSchema(seoOutput, {
 delete outputSchema.$schema;
 
 function parseDraft(value: unknown) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const hint = Reflect.get(value, 'moderationHint');
+    if (hint !== 'clean' && hint !== 'thin' && hint !== 'review') {
+      value = { ...value, moderationHint: 'review' };
+    }
+  }
   const parsed = seoOutput.safeParse(value);
   if (parsed.success) return Object.values(parsed.data).some(v => v != null) ? parsed.data : null;
   if (parsed.error.issues.some(issue => issue.code !== 'too_big' && issue.code !== 'too_small')) return null;
@@ -75,7 +81,7 @@ function parseDraft(value: unknown) {
   const tags = validEntries(raw.tags, tag, 10);
   if (faqs.length) data.faqs = faqs;
   if (tags.length) data.tags = tags;
-  return Object.keys(data).length ? data : null;
+  return Object.keys(data).length ? { ...data, partial: true } : null;
 }
 
 const TECH_SIGNAL_RULES: ReadonlyArray<[string, RegExp]> = [
@@ -172,7 +178,8 @@ function buildHeuristicEnrichment(input: {
       answer: 'Click Remix on the detail page to bring this HTML creation into OpenDesign, customize its design or behavior, and publish your own hosted link.',
     },
   ];
-  const isThin = input.signals.textExcerpt.length < 24 && input.signals.techSignals.length === 0;
+  const isThin = [input.description, input.signals.textExcerpt].every(text =>
+    Array.from(text.replace(/[^\p{L}\p{N}]/gu, '')).length < 24);
   return {
     enrichment: {
       seoTitle: `${effectiveTitle} — Interactive HTML on OpenDesign Explore`.slice(0, 140),
@@ -257,7 +264,8 @@ export async function enrichHtmlSubmissionSeo(
     suggestedCategory: data.category ?? heuristic.enrichment.suggestedCategory,
     suggestedTags: suggestedTags.length > 0 ? suggestedTags : heuristic.enrichment.suggestedTags,
     techSignals: signals.techSignals,
-    moderationHint: data.moderationHint ?? heuristic.enrichment.moderationHint,
+    moderationHint: data.moderationHint ?? 'review',
+    ...('partial' in data ? { partial: true } : {}),
     source: 'llm',
     model,
     enrichedAt: Date.now(),
@@ -276,7 +284,7 @@ export function applySeoEnrichmentToItem(
     ...item,
     seoEnrichment: {
       ...result.enrichment,
-      ...(result.i18n ? { suggestedTranslations: { ...result.i18n, ...item.i18n } } : {}),
+      ...(result.i18n ? { suggestedTranslations: result.i18n } : {}),
     },
   };
 }
