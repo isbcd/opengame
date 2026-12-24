@@ -8,7 +8,7 @@ import { digest } from '../../auth/amr.ts';
 import { type CloudEnv } from '../../auth/session.ts';
 import { confirmedQuoteGraph, confirmedQuoteScope, planQuotedSteps, quoteBatchCounts, stageOrders } from '../../pilot/quotes.ts';
 import { redis, runtime } from '../../runtime.ts';
-import { advance, jobView, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
+import { advance, jobResponse, jobView, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
 import type { MediaJob } from '../../workers/media/jobs.ts';
 import { name, transaction } from '../projects/common.ts';
 import { canvas, findNode } from './canvas.ts';
@@ -87,7 +87,7 @@ async function generate(db: Pool, c: Request, bus: () => Transport, one: boolean
   });
   if (!result) return c.json({ error: 'quote_confirmation_required' }, 402);
   const jobs = result.jobs ?? await advance(db, bus(), ws, result.run);
-  return c.json({ runId: result.run, jobs }, 202);
+  return c.json({ runId: result.run, jobs: jobs.map(jobResponse) }, 202);
 }
 
 export function jobs(app: Hono<CloudEnv>, db: Pool, gen?: Transport, media?: Queue<MediaJob>) {

@@ -347,16 +347,24 @@ describe('TV Studio Deterministic Read-Only Verifiers', () => {
       `expected frame_reference_conflict on ref-only image-to-video node, got ${JSON.stringify(refOnlyI2vReport.issues)}`,
     );
 
-    // 5. Built-in short drama & motion comic templates wire lead turnaround -> keyframe cleanly and pass canvas_audit
+    // 5. All 4 built-in TV workflow templates pass canvas_audit with 0 errors and 0 warnings
     for (const rel of [
       'packages/opentv-studio/templates/workflows/tpl-short-drama-9x16/template.json',
       'packages/opentv-studio/templates/workflows/tpl-comic-changan-16x9/template.json',
+      'packages/opentv-studio/templates/workflows/tpl-ab-compare-h3-happywan/template.json',
+      'packages/opentv-studio/templates/workflows/tpl-digital-human-lipsync/template.json',
     ]) {
       const tpl = JSON.parse(await readFile(path.join(REPO_ROOT, rel), 'utf8')) as TvCanvasGraphDocument;
       const report = runTvCanvasAudit(tpl);
       assert.equal(report.passed, true, `${rel} failed canvas_audit: ${JSON.stringify(report.issues)}`);
       assert.equal(report.stats.errorCount, 0, `${rel} errorCount`);
-      assert.equal(report.stats.warningCount, 0, `${rel} warningCount`);
+      assert.equal(report.stats.warningCount, 0, `${rel} warningCount: ${JSON.stringify(report.issues)}`);
+    }
+    for (const rel of [
+      'packages/opentv-studio/templates/workflows/tpl-short-drama-9x16/template.json',
+      'packages/opentv-studio/templates/workflows/tpl-comic-changan-16x9/template.json',
+    ]) {
+      const tpl = JSON.parse(await readFile(path.join(REPO_ROOT, rel), 'utf8')) as TvCanvasGraphDocument;
       assert.ok(
         tpl.nodes.some(n => n.type === 'image' && n.data?.role === 'character'),
         `${rel} must include a lead character turnaround node`,
@@ -517,6 +525,106 @@ describe('TV Studio Deterministic Read-Only Verifiers', () => {
     assert.equal(bilingualReport.issues.filter(i => i.code === 'voiceover_language_mixed').length, 0, JSON.stringify(bilingualReport.issues));
   });
 
+  it('OPEND-8749/8750: catches script-to-anchor pollution, Chinese/universal TTS stage cues, missing delivery aspectRatio, and orphan scene anchors across genres without false positives', () => {
+    // 1. Modern urban drama: script/director -> character/scene/prop anchors (with or without own prompt) are blocking errors,
+    //    orphan scene anchor & omitted aspectRatio warn, and Chinese TTS stage directions warn while normal colon dialogue stays clean.
+    const urbanBroken = runTvCanvasAudit(
+      {
+        nodes: [
+          { id: 'scr-ep1', type: 'script', data: { label: 'Ep 1 Script', prompt: 'Boardroom confrontation over forged merger contract.' } },
+          { id: 'dir-ep1', type: 'director', data: { label: 'Director', prompt: 'Fast vertical cuts' } },
+          { id: 'char-ceo', type: 'image', data: { label: 'Lead Turnaround', role: 'character', aspectRatio: '16:9', prompt: 'Tailored charcoal suit turnaround', model: 'nano-banana-3' } },
+          { id: 'scene-lobby', type: 'image', data: { label: 'Glass Lobby', role: 'scene', aspectRatio: '9:16', model: 'nano-banana-3' } },
+          { id: 'prop-ring', type: 'image', data: { label: 'Signet Ring', role: 'prop', aspectRatio: '9:16', prompt: 'Gold signet ring on marble', model: 'nano-banana-3' } },
+          { id: 'kf-1', type: 'image', data: { label: 'Shot 1 KF', mode: 'image-to-image', prompt: 'CEO holds contract before tearing it', model: 'nano-banana-3' } },
+          { id: 'kf-auto', type: 'image', data: { label: 'Shot 2 KF', mode: 'image-to-image', aspectRatio: 'auto', prompt: 'Close-up reaction', model: 'nano-banana-3' } },
+          { id: 'vid-missing-ar', type: 'video', data: { label: 'Shot 1 Vid', mode: 'image-to-video', durationSec: 4, prompt: 'Hand tears contract', model: 'happywan-i2v' } },
+          { id: 'vid-auto-ar', type: 'video', data: { label: 'Shot 2 Vid', mode: 'image-to-video', aspectRatio: 'auto', durationSec: 4, prompt: 'Eyes widen', model: 'happywan-i2v' } },
+          { id: 'static-upload', type: 'image', data: { label: 'Uploaded Logo', outputAssets: [{ id: 'asset-u1' }] } },
+          { id: 'vo-bracket', type: 'audio', data: { label: 'VO 1', audioTrackKind: 'voiceover', dialogueText: '（低沉男声，语速缓慢）这份合同，从来就没有签字。', model: 'tts-v2' } },
+          { id: 'vo-colon', type: 'audio', data: { label: 'VO 2', audioTrackKind: 'voiceover', dialogueText: '苍老男声说书，语速缓慢：三年前那场收购案，另有隐情。', model: 'tts-v2' } },
+          { id: 'vo-colon-list', type: 'audio', data: { label: 'VO 2b', audioTrackKind: 'voiceover', dialogueText: '1. 低沉男声：门外传来一个声音，快走！', model: 'tts-v2' } },
+          { id: 'vo-period', type: 'audio', data: { label: 'VO 3', audioTrackKind: 'voiceover', dialogueText: '苍老男声说书，语速缓慢，气口留白，古韵不播音腔。风暴从今夜开始。', model: 'tts-v2' } },
+          { id: 'vo-en-cue', type: 'audio', data: { label: 'EN VO', language: 'en-US', audioTrackKind: 'voiceover', dialogueText: '[whispering, slow] Do not sign that merger.', model: 'tts-v2' } },
+          { id: 'vo-clean-colon', type: 'audio', data: { label: 'Clean Dialogue 1', audioTrackKind: 'voiceover', dialogueText: '记住我说的：天亮前别回头。', model: 'tts-v2' } },
+          { id: 'vo-clean-mention', type: 'audio', data: { label: 'Clean Dialogue 2', audioTrackKind: 'voiceover', dialogueText: '我听见门外有个男声在喊救命。快开门！', model: 'tts-v2' } },
+          { id: 'vo-clean-colon2', type: 'audio', data: { label: 'Clean Dialogue 3', audioTrackKind: 'voiceover', dialogueText: '她只留下一句话：别相信任何人。', model: 'tts-v2' } },
+          { id: 'vo-clean-reported-phone', type: 'audio', data: { label: 'Clean Dialogue 4', audioTrackKind: 'voiceover', dialogueText: '电话里那个男声说道：快走！', model: 'tts-v2' } },
+          { id: 'vo-clean-reported-door', type: 'audio', data: { label: 'Clean Dialogue 5', audioTrackKind: 'voiceover', dialogueText: '门外传来一个女声：救命啊！', model: 'tts-v2' } },
+          { id: 'bgm-en', type: 'audio', data: { label: 'Score', audioTrackKind: 'bgm', prompt: 'Narrator (deep voice): tense orchestral pulse with slow reverb', model: 'music-v2' } },
+        ],
+        edges: [
+          { id: 'e-pollute-char', source: 'scr-ep1', target: 'char-ceo' },
+          { id: 'e-pollute-scene', source: 'scr-ep1', target: 'scene-lobby' },
+          { id: 'e-pollute-prop', source: 'dir-ep1', target: 'prop-ring' },
+          { id: 'e-char-kf1', source: 'char-ceo', target: 'kf-1', targetHandle: 'ref_image' },
+          { id: 'e-char-kf2', source: 'char-ceo', target: 'kf-auto', targetHandle: 'ref_image' },
+          { id: 'e-kf1-v1', source: 'kf-1', target: 'vid-missing-ar', targetHandle: 'first_frame' },
+          { id: 'e-kf2-v2', source: 'kf-auto', target: 'vid-auto-ar', targetHandle: 'first_frame' },
+        ],
+      },
+      { targetAspectRatio: '9:16' },
+    );
+
+    assert.equal(urbanBroken.passed, false);
+    const pollutedNodes = new Set(
+      urbanBroken.issues.filter(i => i.code === 'script_anchor_pollution' && i.severity === 'error').map(i => i.nodeId),
+    );
+    assert.deepEqual([...pollutedNodes].sort(), ['char-ceo', 'prop-ring', 'scene-lobby']);
+
+    const missingArNodes = new Set(
+      urbanBroken.issues.filter(i => i.code === 'missing_node_aspect_ratio' && i.severity === 'warning').map(i => i.nodeId),
+    );
+    assert.deepEqual(
+      [...missingArNodes].sort(),
+      ['kf-1', 'kf-auto', 'vid-missing-ar'],
+      'must flag omitted aspectRatio on delivery image/video and image auto, while exempting video auto, turnarounds, and static uploads',
+    );
+
+    const orphanScenes = urbanBroken.issues.filter(i => i.code === 'unlinked_scene_reference');
+    assert.equal(orphanScenes.length, 1);
+    assert.equal(orphanScenes[0].nodeId, 'scene-lobby');
+    assert.equal(orphanScenes[0].severity, 'warning');
+
+    const stageCueNodes = new Set(
+      urbanBroken.issues.filter(i => i.code === 'voiceover_stage_direction' && i.severity === 'warning').map(i => i.nodeId),
+    );
+    assert.deepEqual(
+      [...stageCueNodes].sort(),
+      ['vo-bracket', 'vo-colon', 'vo-colon-list', 'vo-en-cue', 'vo-period'],
+      'must flag Chinese & universal stage cues on voiceover only, with 0 false positives on normal colon/narrative lines and BGM',
+    );
+
+    // 2. Cyberpunk & classical fantasy clean graphs: isolated anchors, explicit aspectRatio, wired scene + character refs, pure spoken VO -> 0 errors, 0 warnings
+    const cleanMultiGenre = runTvCanvasAudit({
+      aspectRatio: '16:9',
+      nodes: [
+        { id: 'scr-1', type: 'script', data: { label: 'Ep 1', prompt: 'Rooftop chase across rain-slicked towers.' } },
+        { id: 'char-lead', type: 'image', data: { label: 'Detective Sheet', role: 'character', aspectRatio: '16:9', prompt: 'Neutral turnaround sheet', model: 'nano-banana-3' } },
+        { id: 'scene-roof', type: 'image', data: { label: 'Rain Rooftop', role: 'scene', aspectRatio: '16:9', prompt: 'Empty wet rooftop at blue hour', model: 'nano-banana-3' } },
+        { id: 'kf-open', type: 'image', data: { label: 'Shot 1 KF', mode: 'image-to-image', aspectRatio: '16:9', prompt: 'Detective poised before vaulting rail', model: 'nano-banana-3' } },
+        { id: 'kf-cu', type: 'image', data: { label: 'Shot 2 ECU', mode: 'image-to-image', aspectRatio: '16:9', prompt: 'Tight eye close-up in rain', model: 'nano-banana-3' } },
+        { id: 'vid-1', type: 'video', data: { label: 'Shot 1', mode: 'image-to-video', aspectRatio: '16:9', durationSec: 4, generateAudio: false, prompt: 'Leaps across wet gap', model: 'happywan-i2v' } },
+        { id: 'vid-2', type: 'video', data: { label: 'Shot 2', mode: 'image-to-video', aspectRatio: 'auto', durationSec: 3, generateAudio: false, prompt: 'Pupils narrow as siren flashes', model: 'happywan-i2v' } },
+        { id: 'vo-1', type: 'audio', data: { label: 'Shot 1 Line', audioTrackKind: 'voiceover', dialogueText: '信号只剩十秒，别掉队。', model: 'tts-v2' } },
+        { id: 'ed-1', type: 'editor', data: { label: 'Ep 1 Cut', aspectRatio: '16:9', subtitles: [{ startSec: 0.4, endSec: 3.0, text: '信号只剩十秒，别掉队。' }] } },
+      ],
+      edges: [
+        { id: 'e-c-1', source: 'char-lead', target: 'kf-open', targetHandle: 'ref_image' },
+        { id: 'e-s-1', source: 'scene-roof', target: 'kf-open', targetHandle: 'ref_image' },
+        { id: 'e-c-2', source: 'char-lead', target: 'kf-cu', targetHandle: 'ref_image' },
+        { id: 'e-k1-v1', source: 'kf-open', target: 'vid-1', targetHandle: 'first_frame' },
+        { id: 'e-k2-v2', source: 'kf-cu', target: 'vid-2', targetHandle: 'first_frame' },
+        { id: 'e-v1-ed', source: 'vid-1', target: 'ed-1' },
+        { id: 'e-v2-ed', source: 'vid-2', target: 'ed-1' },
+        { id: 'e-vo-ed', source: 'vo-1', target: 'ed-1' },
+      ],
+    });
+    assert.equal(cleanMultiGenre.passed, true, JSON.stringify(cleanMultiGenre.issues));
+    assert.equal(cleanMultiGenre.stats.errorCount, 0);
+    assert.equal(cleanMultiGenre.stats.warningCount, 0, JSON.stringify(cleanMultiGenre.issues));
+  });
+
   it('interactive_audit passes a clean branching story with multiple reachable endings', () => {
     const cleanStory: TvInternalInteractiveStoryGraph = {
       id: 'story-clean',
@@ -604,5 +712,191 @@ describe('TV Studio Deterministic Read-Only Verifiers', () => {
     const emptyCodes = new Set(emptyStoryReport.issues.map(i => i.code));
     assert.ok(emptyCodes.has('missing_start_scene'));
     assert.ok(emptyCodes.has('missing_endings'));
+  });
+
+  it('interactive_audit catches out-of-bounds timing, invalid stage interaction geometry, and unguarded condition_route fallbacks', () => {
+    const defectiveStory: TvInternalInteractiveStoryGraph = {
+      id: 'story-geom-timing',
+      projectId: 'tv-1',
+      startNodeId: 's1',
+      nodes: [
+        {
+          id: 's1',
+          role: 'branch',
+          media: { durationMs: 5000 },
+          choiceTrigger: { mode: 'at_time', triggerAtMs: 6500 },
+          branchInteraction: {
+            mode: 'character_walk',
+            actor: { startX: -5, startY: 50 },
+            dropTarget: { xPct: 50, yPct: 50, radiusPct: 60 },
+            zones: [{ choiceId: 'missing-choice', xPct: 120, yPct: 50, radiusPct: 0 }],
+          },
+          choices: [{ id: 'c1', label: 'Open', targetNodeId: 'e1' }],
+          events: [
+            {
+              id: 'ev-hot',
+              kind: 'hotspot',
+              triggerAtMs: 4000,
+              endAtMs: 3000,
+              hotspot: { xPct: 10, yPct: 10, widthPct: 0, heightPct: 150, targetNodeId: 'e1' },
+            },
+            {
+              id: 'ev-cond',
+              kind: 'condition_route',
+              triggerAtMs: 7000,
+              branches: [
+                {
+                  id: 'b1',
+                  targetNodeId: 'e1',
+                  condition: { mode: 'all', clauses: [{ variableId: 'trust', op: 'gte', value: 5 }] },
+                },
+              ],
+            },
+          ],
+        },
+        { id: 'e1', role: 'ending', ending: { id: 'end-1', title: 'Resolved', kind: 'good' } },
+      ],
+    };
+
+    const defective = runTvInteractiveAudit(defectiveStory);
+    assert.equal(defective.passed, false);
+    const codes = new Set(defective.issues.map(i => i.code));
+    assert.ok(codes.has('timing_out_of_bounds'), 'must flag timing outside [0, durationMs] or endAtMs < triggerAtMs');
+    assert.ok(codes.has('invalid_interaction'), 'must flag out-of-range stage coords, invalid radius, and missing zone choiceId');
+    assert.ok(codes.has('missing_condition_fallback'), 'must warn when condition_route has no unguarded fallback branch');
+
+    const cleanStory: TvInternalInteractiveStoryGraph = {
+      id: 'story-geom-clean',
+      projectId: 'tv-1',
+      startNodeId: 's1',
+      nodes: [
+        {
+          id: 's1',
+          role: 'branch',
+          media: { durationMs: 5000 },
+          choiceTrigger: { mode: 'at_time', triggerAtMs: 4200 },
+          branchInteraction: {
+            mode: 'scene_hotspots',
+            zones: [{ choiceId: 'c1', xPct: 35, yPct: 60, radiusPct: 18 }],
+          },
+          choices: [{ id: 'c1', label: 'Open', targetNodeId: 'e1' }],
+          events: [
+            {
+              id: 'ev-hot',
+              kind: 'hotspot',
+              triggerAtMs: 1000,
+              endAtMs: 4000,
+              hotspot: { xPct: 20, yPct: 20, widthPct: 30, heightPct: 25, targetNodeId: 'e1' },
+            },
+            {
+              id: 'ev-cond',
+              kind: 'condition_route',
+              triggerAtMs: 4500,
+              branches: [
+                { id: 'b1', targetNodeId: 'e1', condition: { mode: 'all', clauses: [{ variableId: 'trust', op: 'gte', value: 5 }] } },
+                { id: 'b-fallback', targetNodeId: 'e1' },
+              ],
+            },
+          ],
+        },
+        { id: 'e1', role: 'ending', ending: { id: 'end-1', title: 'Resolved', kind: 'good' } },
+      ],
+    };
+    const clean = runTvInteractiveAudit(cleanStory);
+    assert.equal(clean.passed, true, JSON.stringify(clean.issues));
+    assert.equal(clean.issues.length, 0);
+
+    // Zone referencing a missing choiceId must still fail even when scene.choices is empty
+    const emptyChoicesZoneReport = runTvInteractiveAudit({
+      id: 'story-empty-choices-zone',
+      projectId: 'tv-1',
+      startNodeId: 's1',
+      nodes: [
+        {
+          id: 's1',
+          role: 'branch',
+          nextNodeId: 'e1',
+          choices: [],
+          branchInteraction: {
+            mode: 'scene_hotspots',
+            zones: [{ choiceId: 'c1', xPct: 35, yPct: 60, radiusPct: 18 }],
+          },
+        },
+        { id: 'e1', role: 'ending', ending: { id: 'end-1', title: 'Resolved', kind: 'good' } },
+      ],
+    });
+    assert.equal(emptyChoicesZoneReport.passed, false);
+    assert.ok(
+      emptyChoicesZoneReport.issues.some(i => i.code === 'invalid_interaction' && i.nodeId === 's1' && i.choiceId === 'c1'),
+      `expected invalid_interaction for dangling zone choiceId when scene has no choices, got ${JSON.stringify(emptyChoicesZoneReport.issues)}`,
+    );
+
+    // condition_route fallback semantics: isFallback:true with stale clauses is valid; empty 'any' clauses is NOT a fallback; empty 'all' clauses IS valid
+    const staleFallbackStoryReport = runTvInteractiveAudit({
+      id: 'story-stale-fallback',
+      projectId: 'tv-1',
+      startNodeId: 's1',
+      nodes: [
+        {
+          id: 's1',
+          role: 'branch',
+          media: { durationMs: 5000 },
+          events: [
+            {
+              id: 'ev-cond-fallback',
+              kind: 'condition_route',
+              triggerAtMs: 2000,
+              branches: [
+                { id: 'b1', targetNodeId: 'e1', condition: { mode: 'all', clauses: [{ variableId: 'trust', op: 'gte', value: 5 }] } },
+                { id: 'b-fb', targetNodeId: 'e1', isFallback: true, condition: { mode: 'all', clauses: [{ variableId: 'stale', op: 'eq', value: 1 }] } },
+              ],
+            },
+            {
+              id: 'ev-cond-empty-all',
+              kind: 'condition_route',
+              triggerAtMs: 3000,
+              branches: [
+                { id: 'b2', targetNodeId: 'e1', condition: { mode: 'all', clauses: [] } },
+              ],
+            },
+          ],
+        },
+        { id: 'e1', role: 'ending', ending: { id: 'end-1', title: 'Resolved', kind: 'good' } },
+      ],
+    });
+    assert.equal(staleFallbackStoryReport.passed, true, JSON.stringify(staleFallbackStoryReport.issues));
+    assert.equal(
+      staleFallbackStoryReport.issues.some(i => i.code === 'missing_condition_fallback'),
+      false,
+      `isFallback:true (even with stale clauses) and empty 'all' condition must not warn: ${JSON.stringify(staleFallbackStoryReport.issues)}`,
+    );
+
+    const emptyAnyConditionReport = runTvInteractiveAudit({
+      id: 'story-empty-any',
+      projectId: 'tv-1',
+      startNodeId: 's1',
+      nodes: [
+        {
+          id: 's1',
+          role: 'branch',
+          media: { durationMs: 5000 },
+          events: [
+            {
+              id: 'ev-cond-empty-any',
+              kind: 'condition_route',
+              triggerAtMs: 2000,
+              branches: [
+                { id: 'b1', targetNodeId: 'e1', condition: { mode: 'any', clauses: [] } },
+              ],
+            },
+          ],
+        },
+        { id: 'e1', role: 'ending', ending: { id: 'end-1', title: 'Resolved', kind: 'good' } },
+      ],
+    });
+    assert.ok(
+      emptyAnyConditionReport.issues.some(i => i.code === 'missing_condition_fallback' && i.nodeId === 's1'),
+      `empty 'any' condition evaluates to false and must warn missing_condition_fallback: ${JSON.stringify(emptyAnyConditionReport.issues)}`,
+    );
   });
 });

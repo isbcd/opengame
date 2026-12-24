@@ -1,9 +1,10 @@
+import { tvHostPath, tvRoute } from '../../../shared/tv-route';
 import { toPublic } from '../../../shared/public-base';
 import { useEffect, useMemo, useRef } from 'react';
 import { PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import {
   bindTvHostSync,
-  parseTvStudioCanvasSubPath,
+  parseTvStudioWorkspaceSubPath,
   parseTvSuperAgentLaunchMessage,
   readTvHostTheme,
   readValidTvWorkspaceId,
@@ -28,9 +29,7 @@ type TvStudioPageProps = {
 };
 
 function normalizeTvSubPath(raw?: string | null): string {
-  if (!raw || raw === '/') return '/';
-  const cleaned = raw.startsWith('/') ? raw : `/${raw}`;
-  return cleaned.startsWith('//') ? '/' : cleaned;
+  return tvRoute(raw).path;
 }
 
 export function TvStudioPage({
@@ -89,7 +88,7 @@ export function TvStudioPage({
 
   // Lock initial src so internal iframe navigation never reloads the OpenTV React tree.
   const initialSrc = useMemo(() => {
-    const startPath = normalizeTvSubPath(subPath);
+    const { pathname, search } = tvRoute(subPath);
     const params = new URLSearchParams({
       cloud: '1',
       embed: 'studio',
@@ -97,7 +96,8 @@ export function TvStudioPage({
       locale: toTvLocale(locale),
       ...(activeWorkspaceId ? { workspaceId: activeWorkspaceId } : {}),
     });
-    return toPublic(`/opentv-app${startPath === '/' ? '/' : startPath}?${params.toString()}`);
+    new URLSearchParams(search).forEach((value, key) => params.set(key, value));
+    return toPublic(`/opentv-app${pathname}?${params.toString()}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- initial mount URL only
   }, []);
 
@@ -132,7 +132,7 @@ export function TvStudioPage({
     const becameActive = active && !wasActiveRef.current;
     wasActiveRef.current = active;
     if (!active) {
-      if (parseTvStudioCanvasSubPath(lastReportedPathRef.current)) {
+      if (parseTvStudioWorkspaceSubPath(lastReportedPathRef.current)) {
         lastReportedPathRef.current = '/';
         frameRef.current?.contentWindow?.postMessage(
           { type: 'opentv:navigate', path: '/' },
@@ -174,7 +174,7 @@ export function TvStudioPage({
       if (payload.type === 'opentv:auth-required') {
         if (activeRef.current) {
           const sub = typeof payload.returnPath === 'string' ? normalizeTvSubPath(payload.returnPath) : '/';
-          const returnTo = sub === '/' ? '/studios/tv' : `/studios/tv${sub}`;
+          const returnTo = tvHostPath(sub);
           void navigateToHostedLogin(
             buildLoginUrl(returnTo, { hookId: 'session_expired_401' }),
             { returnTo, hookId: 'session_expired_401', entryType: 'tv' },

@@ -29,7 +29,7 @@ import { media, normalizeCloudMediaModel } from '../pilot/media.ts';
 import { findCatalogModel } from '../pilot/model-capabilities.ts';
 import { createCachedCatalogLoader } from '../pilot/catalog-guard.ts';
 import type { Storage } from '../storage/index.ts';
-import { transport, type Transport } from '../workers/gen/queue.ts';
+import { publishJobSnapshots, transport, type Transport } from '../workers/gen/queue.ts';
 import { projects } from './projects/index.ts';
 import { createOpenTvPresenceStore } from '../collab/presence.ts';
 import { assets } from './assets/index.ts';
@@ -67,6 +67,7 @@ export function cloudApp(
   redisProbe?: { ping(): Promise<string> },
   monitor?: CloudMonitor,
   upstreamFetch?: typeof fetch,
+  shutdownSignal?: AbortSignal,
 ) {
   const app = new Hono<CloudEnv>();
   const activeMonitor =
@@ -147,6 +148,9 @@ export function cloudApp(
   // Handshake-aligned probes (`/api/health/live`, `/api/health/ready`) + legacy `/api/opentv/health/*`.
   const liveHandler = (c: { text: (s: string) => Response }) => c.text('ok');
   const readyHandler = async (c: { text: (s: string) => Response; json: (body: unknown, status: 503) => Response }) => {
+    if (shutdownSignal?.aborted) {
+      return c.json({ error: 'Shutting down' }, 503);
+    }
     try {
       await db.query('SELECT 1 FROM tv_auth_sessions LIMIT 0');
       if ((env.REDIS_URL || redisProbe) && await redisProbe?.ping() !== 'PONG') {
@@ -337,11 +341,14 @@ export function cloudApp(
   const presence = createOpenTvPresenceStore(env);
   process.once('SIGTERM', () => presence.close());
   const adaptRoutes = adapt(db, undefined, production(db, amr, env), directorAvailable(env),
-    env.OPENTV_ADAPT_PLATFORM_IMPORT === '1');
+    env.OPENTV_ADAPT_PLATFORM_IMPORT === '1', async ticket => {
+      const bus = getGenBus();
+      if (bus) await publishJobSnapshots(db, bus.client, ticket.workspaceId, [ticket.jobId]);
+    });
   app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin));
   app.route(cloudPrefix + '/projects', projects(db, tracedFetch, cloudMedia, { storage, env, amr, presence }));
   app.route(cloudPrefix + '/assets', assets(db, storage));
-  app.route(cloudPrefix + '/generation', generation(db, undefined, { media: cloudMedia }));
+  app.route(cloudPrefix + '/generation', generation(db, undefined, { media: cloudMedia, shutdownSignal }));
   app.route(cloudPrefix + '/materials', materials(db));
   app.route(cloudPrefix + '/adapt', adaptRoutes);
   app.route(cloudPrefix + '/remake', adaptRoutes);

@@ -5,12 +5,19 @@ import { sanitizeSafeText } from '../../../../../../packages/opentv-contracts/te
 import { adaptErrorCode, adaptErrorKey, tryHint } from '../../adapt-errors.ts';
 import { digest } from '../../auth/amr.ts';
 import { resolveSessionSecret, type CloudEnv } from '../../auth/session.ts';
+import { Denied } from '../../pilot/access.ts';
 import type { Media } from '../../pilot/media.ts';
 import { runtime } from '../../runtime.ts';
 import { InvalidGraph } from '../../workers/gen/plan.ts';
-import { channel, jobDiagnosticView, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
+import { channel, jobResponse, jobDiagnosticView, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
 import { checkTvProjectAccess, tvProjectReadableSql } from '../projects/common.ts';
 import { cancel, start } from './runs.ts';
+
+const publicGenerationCodes = new Set([
+  'MEDIA_REQUEST_INVALID', 'MEDIA_CONFLICT', 'MEDIA_UNAVAILABLE', 'MEDIA_FORBIDDEN',
+  'MEDIA_MODEL_NOT_FOUND', 'MEDIA_RATE_LIMITED', 'MEDIA_UPSTREAM_AUTH_FAILED',
+  'MEDIA_UPSTREAM_INVALID', 'INSUFFICIENT_BALANCE', 'CONTENT_POLICY_VIOLATION',
+]);
 
 export interface GenerationRoutesOptions {
   readonly media?: Pick<Media, 'catalog'>;
@@ -18,6 +25,8 @@ export interface GenerationRoutesOptions {
   readonly sseMaxLifetimeMs?: number;
   /** Interval between SSE keepalive comments (default 15s). */
   readonly sseHeartbeatMs?: number;
+  /** Optional process shutdown signal used to flush a graceful reconnect event and close open SSE streams before SIGKILL. */
+  readonly shutdownSignal?: AbortSignal;
 }
 
 async function isTeamEventReadable(
@@ -77,21 +86,31 @@ export function generation(db: Pool, connection?: Transport, options: Generation
       });
       if (!result.jobs) return c.json(result, result.code);
       const { id: jobId, runId } = result.jobs[0];
-      return c.json({ jobId, runId, jobs: result.jobs }, 202);
+      return c.json({ jobId, runId, jobs: result.jobs.map(jobResponse) }, 202);
     } catch (error) {
       if (error instanceof SyntaxError || error instanceof InvalidGraph) {
         const message = 'Invalid generation input. / 生成参数无效。';
         return c.json({ error: message, errorCode: 'INVALID_GENERATION_INPUT', message }, 422);
       }
-      const raw = error instanceof Error ? sanitizeSafeText(error.message) : '';
+      const denied = error instanceof Denied ? error : undefined;
+      // Catalog codes can originate upstream. Never echo arbitrary codes or details.
+      const publicCode = denied && publicGenerationCodes.has(denied.message)
+        ? denied.message
+        : undefined;
+      if (denied && denied.status < 500) {
+        const message = 'Generation request rejected. / 生成请求被拒绝。';
+        return c.json({ error: message, errorCode: publicCode ?? 'GENERATION_REQUEST_REJECTED', message }, denied.status);
+      }
+      const errorCode = denied ? publicCode ?? 'MEDIA_UNAVAILABLE' : 'GENERATION_DISPATCH_FAILED';
+      const detail = denied ? errorCode : error instanceof Error ? sanitizeSafeText(error.message) : '';
       console.error('[opentv-generation-dispatch-failed]', {
         workspaceId: actor.workspaceId,
         projectId: c.req.param('project'),
         canvasId: c.req.param('canvas'),
-        ...(raw ? { detail: raw } : {}),
+        ...(detail ? { detail } : {}),
       });
       const message = 'Generation service temporarily unavailable. / 生成服务暂时不可用，请稍后重试。';
-      return c.json({ error: message, errorCode: 'GENERATION_DISPATCH_FAILED', message }, 503);
+      return c.json({ error: message, errorCode, message }, 503);
     }
   });
   app.get('/events', async c => {
@@ -102,12 +121,34 @@ export function generation(db: Pool, connection?: Transport, options: Generation
     if (project && project !== 'adapt-studio' && await checkTvProjectAccess(db, actor, project) === 'hidden') {
       return c.notFound();
     }
+    const shutdownSignal = options.shutdownSignal;
+    if (shutdownSignal?.aborted) {
+      const payload = JSON.stringify({ type: 'reconnect', reason: 'server_shutdown', retryMs: 1000 });
+      return new Response(`event: reconnect\ndata: ${payload}\nretry: 1000\n\n`, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache, no-store',
+          Connection: 'close',
+        },
+      });
+    }
     const subscriber = bus().client.duplicate();
     return streamSSE(c, async stream => {
       const { promise, resolve } = Promise.withResolvers<void>();
       let expired = false;
+      let shuttingDown = Boolean(shutdownSignal?.aborted);
       let aborted = false;
       let pending = Promise.resolve();
+      const onShutdown = () => {
+        shuttingDown = true;
+        resolve();
+      };
+      if (shuttingDown) {
+        resolve();
+      } else {
+        shutdownSignal?.addEventListener('abort', onShutdown, { once: true });
+      }
       stream.onAbort(() => {
         aborted = true;
         resolve();
@@ -119,11 +160,11 @@ export function generation(db: Pool, connection?: Transport, options: Generation
         const eventProjectId = suffix.startsWith('proj:') ? suffix.slice('proj:'.length) : null;
         if (project && eventProjectId !== project) return;
         pending = pending.then(async () => {
-          if (aborted || expired) return;
+          if (aborted || expired || shuttingDown) return;
           if (actor.workspaceType === 'team') {
             if (!eventProjectId) return;
             const readable = await isTeamEventReadable(db, actor, eventProjectId, message);
-            if (!readable || aborted || expired) return;
+            if (!readable || aborted || expired || shuttingDown) return;
           }
           await stream.writeSSE({ data: message });
         }).catch(() => {
@@ -138,18 +179,27 @@ export function generation(db: Pool, connection?: Transport, options: Generation
       }, sseMaxLifetimeMs);
       const heartbeat = setInterval(() => void stream.write(': keepalive\n\n'), sseHeartbeatMs);
       try {
-        await subscriber.psubscribe(prefix + '*');
-        await stream.write(': connected\n\n');
-        await promise;
+        if (!shuttingDown && !aborted) {
+          await subscriber.psubscribe(prefix + '*');
+        }
+        if (!shuttingDown && !aborted) {
+          await stream.write(': connected\n\n');
+          await promise;
+        }
         await pending;
-        if (expired && !aborted) {
+        if ((expired || shuttingDown) && !aborted) {
           await stream.writeSSE({
             event: 'reconnect',
-            data: JSON.stringify({ type: 'reconnect', reason: 'session_refresh', retryMs: 1000 }),
+            data: JSON.stringify({
+              type: 'reconnect',
+              reason: shuttingDown ? 'server_shutdown' : 'session_refresh',
+              retryMs: 1000,
+            }),
             retry: 1000,
           });
         }
       } finally {
+        shutdownSignal?.removeEventListener('abort', onShutdown);
         clearTimeout(expiry);
         clearInterval(heartbeat);
         subscriber.disconnect();
@@ -174,7 +224,7 @@ export function generation(db: Pool, connection?: Transport, options: Generation
       ORDER BY r.created_at DESC, j.job_id LIMIT 500`,
       [actor.workspaceId, c.req.query('projectId'), c.req.query('runId'), wsType, actor.memberId],
     );
-    return c.json(rows);
+    return c.json(rows.map(jobResponse));
   });
   app.post('/jobs/:id/cancel', async c => {
     const actor = c.get('actor');
@@ -196,7 +246,7 @@ export function generation(db: Pool, connection?: Transport, options: Generation
       if (access !== 'writable') return c.json({ error: 'forbidden' }, 403);
     }
     const job = await cancel(db, bus(), actor.workspaceId, jobId);
-    return job ? c.json(job) : c.notFound();
+    return job ? c.json(jobResponse(job)) : c.notFound();
   });
   app.get('/jobs/:id', async c => {
     const actor = c.get('actor');
@@ -220,9 +270,9 @@ export function generation(db: Pool, connection?: Transport, options: Generation
     if (job.status === 'failed' && job.projectId === 'adapt-studio' && job.nodeId.startsWith('adapt_')) {
       const persisted = adaptErrorCode(job.errorCode);
       const code = persisted ?? adaptErrorCode(await tryHint(() => bus().client.get(adaptErrorKey(ws, job.id))));
-      return c.json({ ...job, errorCode: code });
+      return c.json(jobResponse({ ...job, errorCode: code }));
     }
-    return c.json(job);
+    return c.json(jobResponse(job));
   });
   return app.get('/:id', async c => {
     const actor = c.get('actor');

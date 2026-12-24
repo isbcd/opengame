@@ -38,7 +38,7 @@ import {
   isDesignScenario,
   parseDesignPreviewTokenClaims,
 } from '../shared/design-project.ts';
-import { isTvCanvasArtifact, parseTvCanvasArtifactUrl } from '../shared/tv-studio-host.ts';
+import { isTvInteractiveArtifact, isTvStudioArtifact, parseTvStudioArtifactUrl } from '../shared/tv-studio-host.ts';
 import { computeTuningDiffs, formatTuningValue, isGameTuningFilePath, type GameTuningParam, type GameTuningPreset, type GameTuningScalar, type SuperAgentTuningCard } from '../shared/game-tuning.ts';
 import { gameTuningStoreFor } from './game-tuning.ts';
 import { localAgents, type AgentDefinition } from '../shared/local-agents.ts';
@@ -230,6 +230,7 @@ import {
   createPilotClient,
   pilotClient,
 } from './cloud/pilot/client.ts';
+import { tvDisplayOutput } from './cloud/pilot/tv-policy.ts';
 import { pilotGameAssetPlayUrl, type PilotMediaJobUpdate } from './cloud/pilot/events.ts';
 import { publishTurnAttachment, type PilotGame } from './cloud/pilot/input.ts';
 import {
@@ -439,7 +440,7 @@ type StopOptions = {
   pilotAnswered?: boolean;
   pilotFailure?: SuperAgentPilotFailure;
   pilotReason?: string;
-  pilotTerminalCode?: Extract<PilotTurnOutcome, { state: 'failed' }>['terminalCode'];
+  pilotTerminalCode?: Extract<PilotTurnOutcome, { state: 'failed' }>['terminalCode'] | SyntheticPilotIdleFailure['terminalCode'];
 };
 type ApprovalDecision =
   | { accepted: true }
@@ -2907,6 +2908,74 @@ interface StoredChatBase {
   messageIds: string[];
 }
 
+const SIGNED_DESIGN_PREVIEW_PATH_RE = /^\/motion-api\/design\/raw\/([^/]+)\/~t\/om_dpt_[^/]+\/(.*)$/;
+const CANONICAL_DESIGN_PREVIEW_PATH_RE = /^\/(?:motion-api|cloud-api|api)\/design\/raw\/[^/]+\/(.*)$/;
+
+/**
+ * Strips short-lived signed `om_dpt_` preview tokens before persisting conversation artifacts so
+ * expired credentials are never written to storage.
+ */
+function stripSignedDesignPreviewToken(url: string): string {
+  try {
+    const parsed = new URL(url, 'http://studio.local');
+    const match = SIGNED_DESIGN_PREVIEW_PATH_RE.exec(parsed.pathname);
+    if (!match) return url;
+    const cleanFilePath = match[2].replace(/^\/+/, '');
+    return `${designRoutes.raw(match[1], cleanFilePath)}${parsed.search}${parsed.hash}`;
+  } catch {
+    // fail-open: malformed artifact URL is left untouched for caller validation
+    return url;
+  }
+}
+
+function sanitizeArtifactForStorage<T>(artifact: T): T {
+  if (!artifact || typeof artifact !== 'object') return artifact;
+  const candidate = artifact as Partial<SuperAgentArtifact>;
+  if (candidate.kind !== 'design-project' || !candidate.url || !candidate.url.includes('/~t/om_dpt_')) {
+    return artifact;
+  }
+  const stripped = stripSignedDesignPreviewToken(candidate.url);
+  if (stripped === candidate.url) return artifact;
+  return { ...artifact, url: stripped };
+}
+
+function sanitizeChatArtifactsForStorage(chat: SuperAgentChat): SuperAgentChat {
+  if (!chat.artifacts.length) return chat;
+  let mutated = false;
+  const artifacts = chat.artifacts.map(artifact => {
+    const sanitized = sanitizeArtifactForStorage(artifact);
+    if (sanitized !== artifact) mutated = true;
+    return sanitized;
+  });
+  return mutated ? { ...chat, artifacts } : chat;
+}
+
+function extractDesignArtifactPreviewTarget(artifact: SuperAgentArtifact): { filePath: string; suffix: string } {
+  const fallbackFilePath = (artifact.entry || 'index.html').replace(/^\/+/, '');
+  const fallbackSuffix = artifact.revision ? `?rev=${encodeURIComponent(artifact.revision)}` : '';
+  if (!artifact.url) {
+    return { filePath: fallbackFilePath, suffix: fallbackSuffix };
+  }
+  try {
+    const parsed = new URL(artifact.url, 'http://studio.local');
+    const suffix = `${parsed.search}${parsed.hash}`;
+    const signedMatch = SIGNED_DESIGN_PREVIEW_PATH_RE.exec(parsed.pathname);
+    if (signedMatch) {
+      const cleanPath = signedMatch[2].replace(/^\/+/, '');
+      return { filePath: cleanPath || fallbackFilePath, suffix };
+    }
+    const rawMatch = CANONICAL_DESIGN_PREVIEW_PATH_RE.exec(parsed.pathname);
+    if (rawMatch) {
+      const cleanPath = rawMatch[1].replace(/^\/+/, '');
+      return { filePath: cleanPath || fallbackFilePath, suffix };
+    }
+    return { filePath: fallbackFilePath, suffix: suffix || fallbackSuffix };
+  } catch {
+    // fail-open: fall back to artifact entry/revision when legacy URL cannot be parsed
+    return { filePath: fallbackFilePath, suffix: fallbackSuffix };
+  }
+}
+
 function storedChatBase(chat: { messages: { id: string }[]; remote?: SuperAgentChat['remote'] }, version: number): StoredChatBase {
   const { messages, ...fields } = chat;
   const input = chat.remote?.activeInput;
@@ -2975,7 +3044,12 @@ function insertInOrder<T extends Item>(list: T[], added: T[], order: T[]): void 
  * Merges a list of items with IDs that `base` turned into `stored` elsewhere and into `ours` here: an item removed
  * elsewhere is removed, one added elsewhere is added, and one changed only elsewhere takes that change.
  */
-function mergeItems<T extends Item>(base: T[], stored: T[], ours: T[]): T[] {
+function mergeItems<T extends Item>(
+  base: T[],
+  stored: T[],
+  ours: T[],
+  normalize?: (item: T) => unknown,
+): T[] {
   const was = new Map(base.map(item => [item.id, item]));
   const now = new Map(stored.map(item => [item.id, item]));
   const merged: T[] = [];
@@ -2983,7 +3057,8 @@ function mergeItems<T extends Item>(base: T[], stored: T[], ours: T[]): T[] {
     const before = was.get(item.id);
     const after = now.get(item.id);
     if (before && !after) continue;
-    merged.push(before && after && !sameJson(after, before) && sameJson(item, before) ? structuredClone(after) : item);
+    const comparable = normalize ? normalize(item) : item;
+    merged.push(before && after && !sameJson(after, before) && sameJson(comparable, before) ? structuredClone(after) : item);
   }
   insertInOrder(merged, stored.filter(item => !was.has(item.id) && !merged.some(kept => kept.id === item.id)).map(item => structuredClone(item)), stored);
   return merged;
@@ -3008,11 +3083,19 @@ function mergeStoredChat(chat: SuperAgentChat, base: StoredChatBase, stored: Sto
     const now = storedFields[key];
     const ours = record[key];
     if (sameJson(now, was)) continue;
-    if (sameJson(ours, was)) {
+    const comparableOurs = key === 'artifacts' && Array.isArray(ours)
+      ? ours.map(item => sanitizeArtifactForStorage(item))
+      : ours;
+    if (sameJson(comparableOurs, was)) {
       if (now === undefined) delete record[key];
       else record[key] = structuredClone(now);
     } else if ([was, now, ours].every(value => value === undefined || isItemList(value))) {
-      const merged = mergeItems((was ?? []) as Item[], (now ?? []) as Item[], (ours ?? []) as Item[]);
+      const merged = mergeItems(
+        (was ?? []) as Item[],
+        (now ?? []) as Item[],
+        (ours ?? []) as Item[],
+        key === 'artifacts' ? item => sanitizeArtifactForStorage(item) : undefined,
+      );
       if (merged.length || ours !== undefined) record[key] = merged;
     }
   }
@@ -3696,10 +3779,11 @@ export class SuperAgentConversations {
     if (!options.created && !base) throw new Error(CHAT_SAVE_CONFLICT);
     // Mark only the storage copy and only while the same input remains. Ordinary edits preserve its marker.
     const pendingId = options.turn ? options.pendingPilotInputId : base?.pendingPilotInputId;
-    const input = chat.remote?.activeInput;
+    const sanitized = sanitizeChatArtifactsForStorage(chat);
+    const input = sanitized.remote?.activeInput;
     const stored = input && input.requestId === pendingId
-      ? { ...chat, remote: { ...chat.remote, activeInput: { ...input, turnMetricPending: true } } }
-      : chat;
+      ? { ...sanitized, remote: { ...sanitized.remote, activeInput: { ...input, turnMetricPending: true } } }
+      : sanitized;
     const version = await this.stores.chats.save(stored as unknown as StoredChat, {
       version: options.created ? null : base!.version,
       turn: options.turn,
@@ -3743,6 +3827,8 @@ export class SuperAgentConversations {
       const base = this.chatBases.get(active.chat) ?? storedChatBase(stored.chat, stored.version);
       mergeStoredChat(active.chat, base, stored.chat);
       mergeStoredChat(snapshot, base, stored.chat);
+      this.refreshDesignArtifactPreviewUrls(active.chat);
+      this.refreshDesignArtifactPreviewUrls(snapshot);
       this.chatBases.set(active.chat, storedChatBase(stored.chat, stored.version));
       this.scheduleNotify(active, true);
     }
@@ -3802,7 +3888,11 @@ export class SuperAgentConversations {
   }
 
   /** Marks a stored turn that no process runs as interrupted, and fills in what is derived from the conversation. */
-  private async prepareStoredChat(chat: SuperAgentChat, hydrateFiles: boolean): Promise<SuperAgentChat> {
+  private async prepareStoredChat(
+    chat: SuperAgentChat,
+    hydrateFiles: boolean,
+    signDesignPreviews = true,
+  ): Promise<SuperAgentChat> {
     const id = chat.id;
     if (chat.approvals?.some(item => item.singleUse)
       && (!pilotApprovalEnabled() || !chat.remote?.activeInput?.approvalUiEnabled || chat.remote.activeInput.stopRequested)) {
@@ -3825,10 +3915,9 @@ export class SuperAgentConversations {
     }
     chat.intent = inferSuperAgentIntent(chat);
     this.syncProjectDir(chat);
-    refreshDesignArtifactPreviewUrls(
-      chat,
-      projectId => designProjectsFor(this.store.directory).signPreviewBase(projectId),
-    );
+    if (signDesignPreviews) {
+      this.refreshDesignArtifactPreviewUrls(chat, { forceRefresh: true });
+    }
     if (hydrateFiles && deploymentMode() !== 'cloud') {
       const hydrated = await hydrateLegacyTurnChangedFiles(this.store.directory, chat).catch(() => undefined);
       if (hydrated) chat.turnChangedFiles = hydrated;
@@ -3837,9 +3926,17 @@ export class SuperAgentConversations {
   }
 
   private prepareLiveDisplaySnapshot(snapshot: SuperAgentChat, isLiveTurn: boolean): SuperAgentChat {
-    if (!snapshot.messages.some(msg => msg.role === 'assistant' && msg.text)) return snapshot;
+    if (!snapshot.messages.some(msg => msg.toolEvent?.outputPreview || (msg.role === 'assistant' && msg.text))) return snapshot;
     let mutated = false;
     const messages = snapshot.messages.map(msg => {
+      const card = msg.toolEvent;
+      if (card?.outputPreview) {
+        const outputPreview = tvDisplayOutput(card.tool, card.outputPreview, /"studio"\s*:\s*"tv"/.test(card.inputPreview ?? ''));
+        if (outputPreview !== card.outputPreview) {
+          mutated = true;
+          return { ...msg, toolEvent: { ...card, outputPreview } };
+        }
+      }
       if (msg.role !== 'assistant' || !msg.text) return msg;
       let sanitized = this.sanitizeAssistantTextForChat(snapshot, msg.text);
       let streamingCard = false;
@@ -3874,7 +3971,21 @@ export class SuperAgentConversations {
     }
   }
 
+  /** Re-signs cloud design preview URLs on read so persisted/legacy expired `om_dpt_` tokens are never reused. */
+  private refreshDesignArtifactPreviewUrls(
+    chat: SuperAgentChat,
+    options?: { forceRefresh?: boolean },
+  ): void {
+    refreshDesignArtifactPreviewUrls(
+      chat,
+      projectId => designProjectsFor(this.store.directory).signPreviewBase(projectId),
+      Date.now(),
+      options,
+    );
+  }
+
   private async loadSingleChat(id: string): Promise<SuperAgentChat> {
+    const isActiveInProcess = this.active.has(id);
     const chat = await this.readChat(id, true);
     const gameArtifacts = chat.artifacts.filter(artifact =>
       artifact.kind === 'game-project' && artifact.projectId,
@@ -3900,12 +4011,10 @@ export class SuperAgentConversations {
         if (previewUrl) artifact.previewUrl = previewUrl;
       }
     }
-    refreshDesignArtifactPreviewUrls(
-      chat,
-      projectId => designProjectsFor(this.store.directory).signPreviewBase(projectId),
-      Date.now(),
-      { forceRefresh: true },
-    );
+    // Stored chats were already force-refreshed in prepareStoredChat; re-sign active in-memory clones too in case a turn ran >1h.
+    if (isActiveInProcess) {
+      this.refreshDesignArtifactPreviewUrls(chat, { forceRefresh: true });
+    }
     const isLive = this.active.has(id) || chat.state === 'running' || chat.state === 'waiting';
     const display = this.prepareLiveDisplaySnapshot(chat, isLive);
     if (display !== chat) {
@@ -3921,7 +4030,7 @@ export class SuperAgentConversations {
       : await this.stores.chats.list();
     return Promise.all(stored.map(({ chat: storedChat, version }) => {
       if (this.active.has(storedChat.id)) return this.readChat(storedChat.id, false);
-      return this.prepareStoredChat(this.unpackStoredChat(storedChat, version), false);
+      return this.prepareStoredChat(this.unpackStoredChat(storedChat, version), false, false);
     }));
   }
 
@@ -3932,7 +4041,7 @@ export class SuperAgentConversations {
         const artifact = chat.artifacts.find(
           item =>
             ((item.kind === 'game-project' || item.kind === 'design-project') && item.projectId === gameId)
-            || (isTvCanvasArtifact(item) && parseTvCanvasArtifactUrl(item.url)?.projectId === gameId),
+            || (isTvStudioArtifact(item) && parseTvStudioArtifactUrl(item.url)?.projectId === gameId),
         );
         if (!artifact) return [];
         // Starting a project attaches it to the first prompt. Simply previewing it can add an artifact later.
@@ -4198,6 +4307,7 @@ export class SuperAgentConversations {
     }
     this.syncProjectDir(chat);
     await this.saveChat(chat, { created: true });
+    this.refreshDesignArtifactPreviewUrls(chat);
     return chat;
   }
 
@@ -12163,9 +12273,14 @@ export class SuperAgentConversations {
     ) {
       const candidate = value.artifact as SuperAgentArtifact;
       const existingArtifact = active.chat.artifacts.find(item => item.id === candidate.id);
-      const revisionAdvanced = candidate.kind === 'design-project'
-        && Boolean(candidate.revision)
-        && candidate.revision !== existingArtifact?.revision;
+      const revisionAdvanced = (
+        candidate.kind === 'design-project'
+        || isTvInteractiveArtifact(candidate)
+      )
+        && (
+          (Boolean(candidate.revision) && candidate.revision !== existingArtifact?.revision)
+          || (isTvInteractiveArtifact(candidate) && Boolean(candidate.url) && candidate.url !== existingArtifact?.url)
+        );
       const alreadyPresented = !revisionAdvanced && Boolean(
         active.presentedArtifactIds?.has(candidate.id)
         || (existingArtifact && existingArtifact.presentedAt !== undefined),
@@ -14291,18 +14406,11 @@ export interface SyntheticPilotIdleFailure {
 
 const PILOT_WRITE_TOOL_NAMES = new Set(['write', 'edit', 'opendesign_file_write']);
 
-function buildDesignArtifactPreviewUrl(base: string, entry: string, revision?: string): string {
-  const cleanEntry = entry.replace(/^\/+/, '') || 'index.html';
-  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
-  const href = `${normalizedBase}${cleanEntry}`;
-  return revision ? `${href}?rev=${encodeURIComponent(revision)}` : href;
-}
-
 /**
  * Keeps persisted `design-project` artifact preview URLs from serving expired 1-hour `om_dpt_`
  * tokens on chat reads or stream snapshots (OPEND-8724):
  * - When a cloud preview signer is configured, re-signs expired / near-expiry (or `forceRefresh`)
- *   design artifacts synchronously without extra DB round-trips.
+ *   design artifacts synchronously without extra DB round-trips, preserving file path, query, and hash.
  * - When no cloud signer is available, strips expired `om_dpt_` tokens back to the local raw path
  *   so stale isolated-origin URLs are never returned to clients.
  */
@@ -14315,7 +14423,6 @@ export function refreshDesignArtifactPreviewUrls(
   let mutated = false;
   for (const artifact of chat.artifacts) {
     if (artifact.kind !== 'design-project' || !artifact.projectId) continue;
-    const entry = artifact.entry || 'index.html';
     const claims = parseDesignPreviewTokenClaims(artifact.url);
     const hasSignedToken = hasDesignPreviewToken(artifact.url);
     const needsRefresh = Boolean(
@@ -14324,19 +14431,19 @@ export function refreshDesignArtifactPreviewUrls(
       || claims.exp * 1000 <= nowMs + DESIGN_PREVIEW_RENEW_MARGIN_MS,
     );
     if (!needsRefresh) continue;
+    const { filePath, suffix } = extractDesignArtifactPreviewTarget(artifact);
+    const cleanFilePath = filePath || 'index.html';
+    const resolvedSuffix = suffix || (artifact.revision ? `?rev=${encodeURIComponent(artifact.revision)}` : '');
     const freshBase = signPreviewBase(artifact.projectId);
     if (freshBase) {
-      const nextUrl = buildDesignArtifactPreviewUrl(freshBase, entry, artifact.revision);
+      const normalizedBase = freshBase.endsWith('/') ? freshBase : `${freshBase}/`;
+      const nextUrl = `${normalizedBase}${cleanFilePath}${resolvedSuffix}`;
       if (artifact.url !== nextUrl) {
         artifact.url = nextUrl;
         mutated = true;
       }
     } else if (hasSignedToken) {
-      const fallbackUrl = buildDesignArtifactPreviewUrl(
-        designRoutes.raw(artifact.projectId, ''),
-        entry,
-        artifact.revision,
-      );
+      const fallbackUrl = `${designRoutes.raw(artifact.projectId, cleanFilePath)}${resolvedSuffix}`;
       if (artifact.url !== fallbackUrl) {
         artifact.url = fallbackUrl;
         mutated = true;

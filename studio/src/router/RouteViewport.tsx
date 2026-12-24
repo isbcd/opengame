@@ -24,7 +24,7 @@ import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import {
   buildTvCanvasArtifactUrl,
   isAllowedTvHandoffFile,
-  parseTvStudioCanvasSubPath,
+  parseTvStudioWorkspaceSubPath,
   readValidTvWorkspaceId,
   TV_HANDOFF_MAX_FILES,
   TV_HANDOFF_MAX_TOTAL_BYTES,
@@ -246,21 +246,27 @@ export function RouteViewport({
   const designStudioCloudActive = Boolean(
     designStudioEnabled && opendesignCloudEnabled && page.designScene && !templatesPage && !settings,
   );
-  const tvCanvasRouteTarget = page.specialty?.id === 'tv' && !skillsOpen && !settings && !templatesPage
-    ? parseTvStudioCanvasSubPath(page.tvPath)
+  const tvWorkspaceRouteTarget = page.specialty?.id === 'tv' && !skillsOpen && !settings && !templatesPage
+    ? parseTvStudioWorkspaceSubPath(page.tvPath)
     : null;
-  const tvCanvasProjectId = tvCanvasRouteTarget?.projectId ?? null;
-  const tvCanvasId = tvCanvasRouteTarget?.canvasId ?? null;
+  const tvCanvasKind = tvWorkspaceRouteTarget?.kind ?? null;
+  const tvCanvasProjectId = tvWorkspaceRouteTarget?.projectId ?? null;
+  const tvCanvasId = tvWorkspaceRouteTarget?.canvasId ?? null;
+  const tvStoryId = tvWorkspaceRouteTarget?.kind === 'interactive' ? (tvWorkspaceRouteTarget.storyId ?? null) : null;
+  const tvInteractiveMode = tvWorkspaceRouteTarget?.kind === 'interactive' ? (tvWorkspaceRouteTarget.mode ?? null) : null;
   const tvCanvasCompanionActive = Boolean(tvCanvasProjectId);
   const requestedTvCanvas = useMemo(
     () => (tvCanvasProjectId
       ? {
+          kind: tvCanvasKind ?? ('canvas' as const),
           projectId: tvCanvasProjectId,
           ...(tvCanvasId ? { canvasId: tvCanvasId } : {}),
+          ...(tvStoryId ? { storyId: tvStoryId } : {}),
+          ...(tvInteractiveMode ? { mode: tvInteractiveMode } : {}),
           ...(activeTvWorkspaceId ? { workspaceId: activeTvWorkspaceId } : {}),
         }
       : null),
-    [tvCanvasProjectId, tvCanvasId, activeTvWorkspaceId],
+    [tvCanvasKind, tvCanvasProjectId, tvCanvasId, tvStoryId, tvInteractiveMode, activeTvWorkspaceId],
   );
   const tvStudioActive = page.specialty?.id === 'tv' && !skillsOpen && !settings && !templatesPage && !tvCanvasCompanionActive;
   tvStudioActiveRef.current = tvStudioActive;
@@ -946,6 +952,7 @@ export function RouteViewport({
                           id: `tv:${tvProjectId}:${tvCanvasId}`,
                           kind: 'web',
                           title,
+                          subtitle: 'Short Drama Studio',
                           url: buildTvCanvasArtifactUrl(tvProjectId!, tvCanvasId!, activeTvWorkspaceId),
                         },
                       }

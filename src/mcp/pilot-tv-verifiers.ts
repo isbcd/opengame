@@ -120,6 +120,14 @@ const HAN_CHAR_RE = /\p{Script=Han}/u;
 const ENGLISH_STAGE_DIRECTIVE_RE = /(?:\[|\()\s*[a-zA-Z][a-zA-Z\s,.:;'"!?-]{1,}\s*(?:\]|\))/;
 const ENGLISH_TTS_INSTRUCTION_RE = /\b(?:voiceover|narrator|dialogue|speak|read|whisper|tone|emotion|style|speed|pause|calm|angry|sad|excited)\s*[:：]/i;
 const ENGLISH_MULTIWORD_PROSE_RE = /\b(?:[a-z]{2,}|[A-Z][a-z]+|[A-Z]{4,})(?:['’][a-z]+)?(?:\s+[a-zA-Z]{2,}(?:['’][a-z]+)?){1,}\b/;
+const ZH_BRACKETED_STAGE_CUE_RE =
+  /[（([【]\s*[^）)\]】\n]{0,40}(?:男声|女声|童声|老者声?|少女声?|青年声?|播音腔|说书腔?|说书|旁白|画外音|内心独白|独白|气声|轻声|低声|颤声|哭腔|嘶哑|沙哑|低沉|苍老|语速|慢速|停顿|气口|留白|混响|压低声音|耳语)[^）)\]】\n]{0,40}[）)\]】]/;
+const ZH_COLON_STAGE_HEADER_RE =
+  /(?:^|\n)\s*(?:[-*•]\s*|\d+[.、)）]\s*)?(?![^。！？：:\n]{0,45}(?:我|你|他|她|它|这(?:个|道|阵)|那(?:个|道|阵)|一(?:个|道|阵|声)|有(?:个|一道|一阵)|某(?:个|道)|传来|传出|响起|飘来|冒出|发出|听见|听到|看见|看到|模仿|门外|窗外|屋外|电话里|耳机里|听筒里|对讲机里|身后|背后|楼上|楼下|说道|说着|说了|问道|问着|喊道|喊着|叫道|叫着|笑道|答道|回答|回应|开口|催促|提醒|警告))[^。！？：:\n]{0,10}(?:男声|女声|童声|老者声?|少女声?|青年声?|播音腔|说书腔?|语速(?:缓慢|放慢|偏慢|加快|极慢)?|气口留白|慢速朗读|配音风格|音色要求|声线|情绪指导|舞台指导|旁白|画外音|内心独白)(?![^。！？：:\n]{0,32}(?:说道|说着|说了|问道|问着|喊道|喊着|叫道|叫着|笑道|答道|回答|回应|开口|[说问喊叫笑叹答道](?=[：:])))[^。！？：:\n]{0,28}[：:]\s*\S/;
+const ZH_SENTENCE_STAGE_HEADER_RE =
+  /(?:^|\n)\s*(?![^。！？\n]{0,8}(?:我|你|他|她|它|我们|你们|他们|听见|听到|看见|觉得|记得))[^。！？\n]{0,36}(?:(?:语速(?:缓慢|放慢|偏慢|加快|极慢)|气口留白|不播音腔|播音腔|配音风格|音色要求|舞台指导|慢速朗读)|(?:男声|女声|童声|老者声?|少女声?|青年声?)[^。！？\n]{0,18}(?:说书|旁白|语速|慢速|缓慢|气口|留白|混响|低沉|苍老|沙哑|气声|播音腔)|(?:说书|旁白|低沉|苍老|沙哑|气声)[^。！？\n]{0,18}(?:男声|女声|童声|老者声?|少女声?|青年声?))[^。！？\n]{0,24}(?:[。]|\n)\s*\S/;
+const UNIVERSAL_EN_STAGE_CUE_RE =
+  /(?:^|\n)\s*(?:(?:\[|\()\s*(?:whisper(?:ing)?|calm|angry|sad|excited|slow(?:ly)?|softly|narrator|voiceover|deep\s+voice|old\s+man|young\s+woman|female\s+voice|male\s+voice|reverb|pause)[^\])\n]{0,40}(?:\]|\))|(?:voiceover|narrator|tone|emotion|style|voice|delivery)\s*(?:\([^)\n]{1,30}\))?\s*[:：])\s*\S/i;
 
 const IMAGE_MODEL_RE = /(?:nano[-_ ]?banana|gpt[-_ ]?image|seedream|imagen|ideogram|midjourney|recraft|flux[-_ ]?(?:pro|dev|schnell|kontext|2)|sdxl|dall[-_ ]?e|qwen[-_ ]?image)/i;
 const VIDEO_MODEL_RE = /(?:happywan|wan[-_ ]?2|kling|runway|gen[-_ ]?[34]|sora|veo|hailuo|magi[-_ ]?2|seedance|vidu|luma|pika|minimax[-_ ]?(?:video|h3)|flux[-_ ]?3[-_ ]?(?:flf|first|video)|pixverse)/i;
@@ -144,6 +152,8 @@ const NON_KEYFRAME_ROLE_VALUES = new Set([
   'product',
   'environment',
 ]);
+const SCENE_ANCHOR_ROLE_VALUES = new Set(['scene', 'background', 'location', 'environment']);
+const VISUAL_ANCHOR_ROLE_VALUES = new Set([...CASTING_ROLE_VALUES, ...NON_KEYFRAME_ROLE_VALUES]);
 const KEYFRAME_ROLE_VALUES = new Set(['keyframe', 'shot', 'panel', 'frame', 'storyboard']);
 const CASTING_NODE_ID_RE = /(?:^|[-_])(?:char|cast|turnaround|character[-_]?sheet)(?:[-_]|$)/i;
 const SHOT_KEYFRAME_ID_RE = /^(?:shot|kf|keyframe|panel|frame)[-_]/i;
@@ -479,13 +489,22 @@ export function runTvCanvasAudit(
     }
   }
 
-  // Classify character turnaround / casting nodes.
+  // Classify character turnaround / casting nodes and explicit scene anchors.
   const castingNodes: TvCanvasGraphNode[] = [];
   const castingNodeIds = new Set<string>();
+  const sceneAnchorNodes: TvCanvasGraphNode[] = [];
+  const sceneAnchorNodeIds = new Set<string>();
   for (const node of nodeById.values()) {
-    if (isCharacterTurnaroundNode(node, lockedCharNodeIds, directorShotImageIds, feedsTimelineOrVideoFrame(node.id))) {
+    const feedsFrame = feedsTimelineOrVideoFrame(node.id);
+    if (isCharacterTurnaroundNode(node, lockedCharNodeIds, directorShotImageIds, feedsFrame)) {
       castingNodes.push(node);
       castingNodeIds.add(node.id);
+    } else if (nodeTypeOf(node) === 'image' && !feedsFrame) {
+      const nodeData = (node.data && typeof node.data === 'object' ? node.data : {}) as Record<string, unknown>;
+      if (SCENE_ANCHOR_ROLE_VALUES.has(str(nodeData.role).toLowerCase())) {
+        sceneAnchorNodes.push(node);
+        sceneAnchorNodeIds.add(node.id);
+      }
     }
   }
 
@@ -629,6 +648,24 @@ export function runTvCanvasAudit(
 
     // 5b. Missing reference media / prompt inputs per node type & mode.
     if (type === 'image') {
+      const imageRole = str(data.role).toLowerCase();
+      const isExplicitVisualAnchor = VISUAL_ANCHOR_ROLE_VALUES.has(imageRole) || isPureTurnaroundSheet(node.id);
+      if (isExplicitVisualAnchor) {
+        const scriptOrDirectorEdges = incoming.filter(item => {
+          const srcType = nodeTypeOf(item.sourceNode);
+          return srcType === 'script' || srcType === 'director';
+        });
+        for (const polluted of scriptOrDirectorEdges) {
+          issues.push({
+            code: 'script_anchor_pollution',
+            severity: 'error',
+            nodeId: node.id,
+            ...(str(polluted.edge.id) ? { edgeId: str(polluted.edge.id) } : {}),
+            message: `Visual anchor "${node.id}" receives an incoming edge from ${nodeTypeOf(polluted.sourceNode)} node "${polluted.sourceNode.id}", which injects full script prose into the anchor prompt.`,
+            fixHint: `Disconnect "${polluted.sourceNode.id}" -> "${node.id}" and keep "${node.id}" self-contained with its own visual anchor prompt.`,
+          });
+        }
+      }
       if (mode === 'image-edit') {
         issues.push({
           code: 'non_canonical_mode',
@@ -818,6 +855,7 @@ export function runTvCanvasAudit(
         const isChineseVoiceoverTrack =
           hasHanInSpoken
           || (!explicitNonChineseNode && explicitChineseNode);
+        let flaggedVoiceoverLanguageMixed = false;
         if (
           isChineseVoiceoverTrack
           && spokenText
@@ -827,12 +865,30 @@ export function runTvCanvasAudit(
             || ENGLISH_MULTIWORD_PROSE_RE.test(spokenText)
           )
         ) {
+          flaggedVoiceoverLanguageMixed = true;
           issues.push({
             code: 'voiceover_language_mixed',
             severity: 'warning',
             nodeId: node.id,
             message: `Voiceover/TTS node "${node.id}" mixes English dialogue or stage directions into a Chinese voiceover context.`,
             fixHint: `Keep spoken text on "${node.id}" (data.dialogueText/data.prompt) in pure Chinese without English directives or mixed English lines.`,
+          });
+        }
+        if (
+          spokenText
+          && (
+            ZH_BRACKETED_STAGE_CUE_RE.test(spokenText)
+            || ZH_COLON_STAGE_HEADER_RE.test(spokenText)
+            || ZH_SENTENCE_STAGE_HEADER_RE.test(spokenText)
+            || (!flaggedVoiceoverLanguageMixed && UNIVERSAL_EN_STAGE_CUE_RE.test(spokenText))
+          )
+        ) {
+          issues.push({
+            code: 'voiceover_stage_direction',
+            severity: 'warning',
+            nodeId: node.id,
+            message: `Voiceover/TTS node "${node.id}" embeds voice, tone, or acting directions inside spoken text, which TTS models may read aloud.`,
+            fixHint: `Keep only speakable dialogue or narration in data.dialogueText/data.prompt on "${node.id}"; apply voice selection via structured voice fields only when live capability discovery exposes them.`,
           });
         }
       }
@@ -929,7 +985,7 @@ export function runTvCanvasAudit(
       });
     }
 
-    // 5d. Aspect ratio drift check (landscape turnaround sheets are reference sheets, not delivery frames).
+    // 5d. Aspect ratio drift & missing explicit aspect ratio checks (landscape turnaround sheets and static bound uploads exempt).
     if (['image', 'video', 'editor', 'stage3d'].includes(type) && !isPureTurnaroundSheet(node.id)) {
       const nodeAspect = str(data.aspectRatio);
       if (targetAspectRatio && nodeAspect && nodeAspect.toLowerCase() !== 'auto' && nodeAspect !== targetAspectRatio) {
@@ -939,6 +995,20 @@ export function runTvCanvasAudit(
           nodeId: node.id,
           message: `Node "${node.id}" aspectRatio "${nodeAspect}" drifts from canvas target "${targetAspectRatio}".`,
           fixHint: `Align "${node.id}" data.aspectRatio to "${targetAspectRatio}" before spending credits.`,
+        });
+      } else if (
+        explicitTargetRatio
+        && explicitTargetRatio.toLowerCase() !== 'auto'
+        && (type === 'image' || type === 'video')
+        && !(hasBoundOutputMedia && !modelId)
+        && (!nodeAspect || (type === 'image' && nodeAspect.toLowerCase() === 'auto'))
+      ) {
+        issues.push({
+          code: 'missing_node_aspect_ratio',
+          severity: 'warning',
+          nodeId: node.id,
+          message: `Node "${node.id}" (${type}) omits an explicit aspectRatio while the canvas targets "${explicitTargetRatio}".`,
+          fixHint: `Set data.aspectRatio="${explicitTargetRatio}" on "${node.id}" so generation does not silently fall back to a default aspect ratio.`,
         });
       }
     }
@@ -988,11 +1058,11 @@ export function runTvCanvasAudit(
     });
   }
 
-  // 7. Character turnaround -> downstream shot keyframe explicit reference wiring audit.
-  if (castingNodes.length > 0) {
-    const keyframeNodes = [...nodeById.values()].filter(node => {
+  // 7. Character turnaround & explicit scene anchor -> downstream shot keyframe reference wiring audit.
+  const collectShotKeyframes = (): TvCanvasGraphNode[] =>
+    [...nodeById.values()].filter(node => {
       if (nodeTypeOf(node) !== 'image') return false;
-      if (castingNodeIds.has(node.id)) return false;
+      if (castingNodeIds.has(node.id) || sceneAnchorNodeIds.has(node.id)) return false;
       if (normalizedModeOf(node) === 'upscale') return false;
       const data = (node.data && typeof node.data === 'object' ? node.data : {}) as Record<string, unknown>;
       const role = str(data.role).toLowerCase();
@@ -1014,6 +1084,11 @@ export function runTvCanvasAudit(
       const incoming = incomingByTarget.get(node.id) ?? [];
       return incoming.some(({ sourceNode }) => ['director', 'script'].includes(nodeTypeOf(sourceNode)));
     });
+
+  const sharedKeyframeNodes = castingNodes.length > 0 || sceneAnchorNodes.length > 0 ? collectShotKeyframes() : [];
+
+  if (castingNodes.length > 0) {
+    const keyframeNodes = sharedKeyframeNodes;
 
     if (keyframeNodes.length > 0) {
       const keyframeNodeIds = new Set(keyframeNodes.map(n => n.id));
@@ -1109,27 +1184,37 @@ export function runTvCanvasAudit(
     }
   }
 
-  // 6b. OPEND-8741: Flag direct narrative script/director edges into image nodes that already have
-  // their own prompt (e.g. character turnaround / scene anchor sheets) without an explicit `prompt` handle.
-  for (const [targetId, incoming] of incomingByTarget) {
-    const targetNode = nodeById.get(targetId);
-    if (!targetNode || nodeTypeOf(targetNode) !== 'image') continue;
-    const targetData = (targetNode.data && typeof targetNode.data === 'object' ? targetNode.data : {}) as Record<string, unknown>;
-    const hasOwnImagePrompt =
-      (typeof targetData.prompt === 'string' && targetData.prompt.trim().length > 0)
-      || (typeof targetData.text === 'string' && targetData.text.trim().length > 0);
-    if (!hasOwnImagePrompt) continue;
-    for (const { edge, sourceNode } of incoming) {
-      const srcType = nodeTypeOf(sourceNode);
-      const handle = str(edge.targetHandle).toLowerCase();
-      if ((srcType === 'script' || srcType === 'director') && handle !== 'prompt' && handle !== 'text') {
+  if (sceneAnchorNodes.length > 0 && (sharedKeyframeNodes.length > 0 || videoShotCount > 0)) {
+    const keyframeNodeIds = new Set(sharedKeyframeNodes.map(n => n.id));
+    const sceneFeedsDownstreamVisual = (anchorId: string): boolean => {
+      const visited = new Set<string>([anchorId]);
+      const queue: string[] = [anchorId];
+      while (queue.length > 0) {
+        const curId = queue.shift()!;
+        for (const { targetNode } of outgoingBySource.get(curId) ?? []) {
+          if (keyframeNodeIds.has(targetNode.id)) return true;
+          const targetType = nodeTypeOf(targetNode);
+          if (targetType === 'video') {
+            const vMode = normalizedModeOf(targetNode);
+            if (vMode === 'reference-to-video' || vMode === 'ref2v' || vMode === 'r2v') return true;
+          }
+          if (!visited.has(targetNode.id) && targetType === 'image') {
+            visited.add(targetNode.id);
+            queue.push(targetNode.id);
+          }
+        }
+      }
+      return false;
+    };
+
+    for (const sceneNode of sceneAnchorNodes) {
+      if (!sceneFeedsDownstreamVisual(sceneNode.id)) {
         issues.push({
-          code: 'script_wired_to_anchor_image',
+          code: 'unlinked_scene_reference',
           severity: 'warning',
-          nodeId: targetId,
-          edgeId: str(edge.id) || undefined,
-          message: `Script/director node "${sourceNode.id}" is wired directly into image node "${targetId}" which already defines its own visual prompt. Remove narrative script edges from character/scene anchor image nodes to avoid cross-shot prompt contamination.`,
-          fixHint: `Disconnect edge "${sourceNode.id}" -> "${targetId}" via canvas_author disconnect_nodes; keep visual anchors driven only by their own prompt and visual reference edges ("ref_image").`,
+          nodeId: sceneNode.id,
+          message: `Scene anchor "${sceneNode.id}" is not wired to any downstream shot keyframe or reference-to-video node.`,
+          fixHint: `Connect "${sceneNode.id}" to its participating shot keyframe node(s) via "ref_image" edges (mode "image-to-image") to keep location geometry and lighting consistent.`,
         });
       }
     }
@@ -1388,6 +1473,149 @@ export function runTvInteractiveAudit(story: TvInternalInteractiveStoryGraph): T
         message: `Reachable scene "${scene.id}" cannot reach any ending scene (trapped in a loop or dead branch).`,
         fixHint: `Add a choice or path from "${scene.id}" (or its branch) that leads to an ending scene.`,
       });
+    }
+
+    // 7. Timing bounds within scene media duration (when durationMs is specified).
+    const durationMs = typeof scene.media?.durationMs === 'number' && Number.isFinite(scene.media.durationMs) && scene.media.durationMs > 0
+      ? scene.media.durationMs
+      : undefined;
+    if (durationMs !== undefined) {
+      const triggerAtMs = scene.choiceTrigger?.triggerAtMs;
+      if (typeof triggerAtMs === 'number' && Number.isFinite(triggerAtMs) && (triggerAtMs < 0 || triggerAtMs > durationMs)) {
+        issues.push({
+          code: 'timing_out_of_bounds',
+          severity: 'error',
+          nodeId: scene.id,
+          message: `Scene "${scene.id}" choiceTrigger.triggerAtMs (${triggerAtMs}) is outside [0, ${durationMs}].`,
+          fixHint: `Clamp choiceTrigger.triggerAtMs on scene "${scene.id}" within [0, ${durationMs}].`,
+        });
+      }
+    }
+
+    // 8. Stage interaction coordinates & choice references.
+    const choiceIds = new Set((scene.choices ?? []).map(c => c.id).filter(Boolean));
+    const interaction = scene.branchInteraction;
+    if (interaction) {
+      const checkPct = (val: unknown, label: string) => {
+        if (typeof val === 'number' && (!Number.isFinite(val) || val < 0 || val > 100)) {
+          issues.push({
+            code: 'invalid_interaction',
+            severity: 'error',
+            nodeId: scene.id,
+            message: `Scene "${scene.id}" has out-of-range ${label} (${val}); expected 0..100.`,
+            fixHint: `Adjust ${label} on scene "${scene.id}" to stay within 0..100.`,
+          });
+        }
+      };
+      const checkRadius = (val: unknown, label: string) => {
+        if (typeof val === 'number' && (!Number.isFinite(val) || val <= 0 || val > 45)) {
+          issues.push({
+            code: 'invalid_interaction',
+            severity: 'error',
+            nodeId: scene.id,
+            message: `Scene "${scene.id}" has invalid ${label} (${val}); expected (0, 45].`,
+            fixHint: `Set ${label} on scene "${scene.id}" strictly inside (0, 45].`,
+          });
+        }
+      };
+      if (interaction.actor) {
+        checkPct(interaction.actor.startX, 'branchInteraction.actor.startX');
+        checkPct(interaction.actor.startY, 'branchInteraction.actor.startY');
+      }
+      if (interaction.dropTarget) {
+        checkPct(interaction.dropTarget.xPct, 'branchInteraction.dropTarget.xPct');
+        checkPct(interaction.dropTarget.yPct, 'branchInteraction.dropTarget.yPct');
+        checkRadius(interaction.dropTarget.radiusPct, 'branchInteraction.dropTarget.radiusPct');
+      }
+      if (Array.isArray(interaction.zones)) {
+        for (const zone of interaction.zones) {
+          if (!zone) continue;
+          checkPct(zone.xPct, 'branchInteraction.zone.xPct');
+          checkPct(zone.yPct, 'branchInteraction.zone.yPct');
+          checkRadius(zone.radiusPct, 'branchInteraction.zone.radiusPct');
+          if (zone.choiceId && !choiceIds.has(zone.choiceId)) {
+            issues.push({
+              code: 'invalid_interaction',
+              severity: 'error',
+              nodeId: scene.id,
+              choiceId: zone.choiceId,
+              message: `Scene "${scene.id}" interaction zone references missing choiceId "${zone.choiceId}".`,
+              fixHint: `Bind each interaction zone on scene "${scene.id}" to an existing choiceId.`,
+            });
+          }
+        }
+      }
+    }
+
+    // 9. Timed events: timing bounds, hotspot geometry, and condition_route fallback guard.
+    if (Array.isArray(scene.events)) {
+      for (const ev of scene.events) {
+        if (!ev) continue;
+        if (durationMs !== undefined) {
+          if (typeof ev.triggerAtMs === 'number' && Number.isFinite(ev.triggerAtMs) && (ev.triggerAtMs < 0 || ev.triggerAtMs > durationMs)) {
+            issues.push({
+              code: 'timing_out_of_bounds',
+              severity: 'error',
+              nodeId: scene.id,
+              message: `Scene "${scene.id}" event "${ev.id ?? ev.kind ?? 'event'}" triggerAtMs (${ev.triggerAtMs}) is outside [0, ${durationMs}].`,
+              fixHint: `Clamp event triggerAtMs on scene "${scene.id}" within [0, ${durationMs}].`,
+            });
+          }
+          if (
+            typeof ev.endAtMs === 'number'
+            && Number.isFinite(ev.endAtMs)
+            && (ev.endAtMs < 0 || ev.endAtMs > durationMs || (typeof ev.triggerAtMs === 'number' && ev.endAtMs < ev.triggerAtMs))
+          ) {
+            issues.push({
+              code: 'timing_out_of_bounds',
+              severity: 'error',
+              nodeId: scene.id,
+              message: `Scene "${scene.id}" event "${ev.id ?? ev.kind ?? 'event'}" endAtMs (${ev.endAtMs}) is invalid for duration ${durationMs}ms.`,
+              fixHint: `Ensure endAtMs on scene "${scene.id}" satisfies triggerAtMs <= endAtMs <= ${durationMs}.`,
+            });
+          }
+        }
+        if (ev.hotspot) {
+          const { xPct, yPct, widthPct, heightPct } = ev.hotspot;
+          const invalidRect =
+            (typeof xPct === 'number' && (!Number.isFinite(xPct) || xPct < 0 || xPct > 100))
+            || (typeof yPct === 'number' && (!Number.isFinite(yPct) || yPct < 0 || yPct > 100))
+            || (typeof widthPct === 'number' && (!Number.isFinite(widthPct) || widthPct <= 0 || widthPct > 100))
+            || (typeof heightPct === 'number' && (!Number.isFinite(heightPct) || heightPct <= 0 || heightPct > 100));
+          if (invalidRect) {
+            issues.push({
+              code: 'invalid_interaction',
+              severity: 'error',
+              nodeId: scene.id,
+              message: `Scene "${scene.id}" hotspot event "${ev.id ?? 'hotspot'}" has out-of-range coordinates or dimensions.`,
+              fixHint: `Keep hotspot xPct/yPct within 0..100 and widthPct/heightPct within (0, 100].`,
+            });
+          }
+        }
+        if (ev.kind === 'condition_route' && Array.isArray(ev.branches) && ev.branches.length > 0) {
+          // Match interactive-engine.ts: isFallback wins unconditionally, and evaluateCondition
+          // returns true for missing conditions or empty 'all' clauses, but false for empty 'any' clauses.
+          const hasFallback = ev.branches.some((branch) => {
+            if (!branch) return false;
+            if (branch.isFallback) return true;
+            if (!branch.condition) return true;
+            return (
+              branch.condition.mode !== 'any'
+              && Array.isArray(branch.condition.clauses)
+              && branch.condition.clauses.length === 0
+            );
+          });
+          if (!hasFallback) {
+            issues.push({
+              code: 'missing_condition_fallback',
+              severity: 'warning',
+              nodeId: scene.id,
+              message: `Scene "${scene.id}" condition_route event "${ev.id ?? 'condition_route'}" has no unguarded fallback branch.`,
+              fixHint: `Add a fallback branch (isFallback: true or unguarded) on scene "${scene.id}" so playback never stalls.`,
+            });
+          }
+        }
+      }
     }
   }
 
