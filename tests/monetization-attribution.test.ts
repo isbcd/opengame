@@ -919,6 +919,44 @@ test('local /api/settings/account/login and subscription routes forward hubId, s
     });
     assert.equal(invalidSubRes.status, 200);
     assert.equal(new URL((await invalidSubRes.json() as { url: string }).url).searchParams.get('billing'), 'plan');
+
+    // 5. Subscription route preserves recommendedPlan and billingCycle on local links and ignores invalid values.
+    const preselectedRes = await http(accountPaths.settingsSubscription, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        hookId: 'studio_res_gate',
+        entryId: randomUUID(),
+        studioId: 'game',
+        modality: 'video',
+        recommendedPlan: 'pro',
+        billingCycle: 'yearly',
+      }),
+    });
+    assert.equal(preselectedRes.status, 200);
+    const preselectedUrl = new URL((await preselectedRes.json() as { url: string }).url);
+    assert.equal(preselectedUrl.searchParams.get('plan'), 'pro');
+    assert.equal(preselectedUrl.searchParams.get('plan_id'), 'pro');
+    assert.equal(preselectedUrl.searchParams.get('interval'), 'yearly');
+    assert.equal(preselectedUrl.searchParams.get('billing_interval'), 'yearly');
+    assert.equal(preselectedUrl.searchParams.get('billing_cycle'), 'yearly');
+
+    const invalidPreselectedRes = await http(accountPaths.settingsSubscription, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        hookId: 'studio_res_gate',
+        recommendedPlan: 'enterprise',
+        billingCycle: 'weekly',
+      }),
+    });
+    assert.equal(invalidPreselectedRes.status, 200);
+    const invalidPreselectedUrl = new URL((await invalidPreselectedRes.json() as { url: string }).url);
+    assert.equal(invalidPreselectedUrl.searchParams.has('plan'), false);
+    assert.equal(invalidPreselectedUrl.searchParams.has('plan_id'), false);
+    assert.equal(invalidPreselectedUrl.searchParams.has('interval'), false);
+    assert.equal(invalidPreselectedUrl.searchParams.has('billing_interval'), false);
+    assert.equal(invalidPreselectedUrl.searchParams.has('billing_cycle'), false);
   } finally {
     await gateway.close();
   }

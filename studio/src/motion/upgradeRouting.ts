@@ -31,6 +31,8 @@ type PlansAttribution = {
   placementId?: string;
   campaignId?: string;
   billing?: 'plan' | 'recharge';
+  recommendedPlan?: 'plus' | 'pro' | 'max' | 'ultra';
+  billingCycle?: 'monthly' | 'yearly';
 };
 
 const SIGN_IN_POLL_MS = 1500;
@@ -63,7 +65,12 @@ async function openCloudPlansHandoff(
   const url = buildCloudSubscriptionUrl(
     attribution,
     undefined,
-    { requireAuth: true, ...(attribution.billing ? { billing: attribution.billing } : {}) },
+    {
+      requireAuth: true,
+      ...(attribution.billing ? { billing: attribution.billing } : {}),
+      ...(attribution.recommendedPlan ? { recommendedPlan: attribution.recommendedPlan } : {}),
+      ...(attribution.billingCycle ? { billingCycle: attribution.billingCycle } : {}),
+    },
   );
   if (isDesktopApp()) {
     await openExternalUrl(url);
@@ -212,7 +219,7 @@ export function routeUpgradeClick(
   options: {
     context?: Pick<
       CampaignPricingContext,
-      'studioId' | 'modality' | 'gameId' | 'templateId' | 'hubId' | 'skillId' | 'subGate' | 'placementId' | 'campaignId' | 'hookId'
+      'studioId' | 'modality' | 'gameId' | 'templateId' | 'hubId' | 'skillId' | 'subGate' | 'placementId' | 'campaignId' | 'hookId' | 'recommendedPlan' | 'billingCycle'
     >;
     /** The entry's own sign-in state when it knows it (a card shown only to signed-in accounts); otherwise the app's. */
     signedIn?: boolean;

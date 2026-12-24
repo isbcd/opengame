@@ -39,6 +39,8 @@ export type UpgradeIntentAttribution = {
   placementId?: string;
   campaignId?: string;
   billing?: 'plan' | 'recharge';
+  recommendedPlan?: 'plus' | 'pro' | 'max' | 'ultra';
+  billingCycle?: 'monthly' | 'yearly';
 };
 type StoredIntent = { attribution: UpgradeIntentAttribution; reason: UpgradeIntentReason; savedAt: number };
 

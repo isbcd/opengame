@@ -29,6 +29,8 @@ export type AccountAttribution = {
   placementId?: unknown;
   campaignId?: unknown;
   billing?: unknown;
+  recommendedPlan?: unknown;
+  billingCycle?: unknown;
   hostContext?: HostContext;
 };
 
@@ -81,6 +83,12 @@ export const validPlacementId = (value: unknown): string | undefined =>
 const validBillingMode = (value: unknown): 'plan' | 'recharge' | undefined =>
   value === 'plan' || value === 'recharge' ? value : undefined;
 
+const validRecommendedPlan = (value: unknown): 'plus' | 'pro' | 'max' | 'ultra' | undefined =>
+  value === 'plus' || value === 'pro' || value === 'max' || value === 'ultra' ? value : undefined;
+
+const validBillingCycle = (value: unknown): 'monthly' | 'yearly' | undefined =>
+  value === 'monthly' || value === 'yearly' ? value : undefined;
+
 export function pickAccountAttribution(raw: unknown): {
   loginAttribution: AccountAttribution;
   subscriptionAttribution: AccountAttribution;
@@ -103,7 +111,12 @@ export function pickAccountAttribution(raw: unknown): {
   };
   return {
     loginAttribution,
-    subscriptionAttribution: { ...loginAttribution, billing: body.billing },
+    subscriptionAttribution: {
+      ...loginAttribution,
+      billing: body.billing,
+      recommendedPlan: body.recommendedPlan,
+      billingCycle: body.billingCycle,
+    },
     trackingContext: body.trackingContext,
   };
 }
@@ -117,6 +130,8 @@ export function consoleAttributionParams(entryId: string, attribution?: AccountA
   const studioId = validStudioId(attribution?.studioId) ?? 'settings';
   const modality = validModality(attribution?.modality) ?? 'all';
   const billing = validBillingMode(attribution?.billing) ?? 'plan';
+  const recommendedPlan = validRecommendedPlan(attribution?.recommendedPlan);
+  const billingCycle = validBillingCycle(attribution?.billingCycle);
   const gameId = validEntityId(attribution?.gameId);
   const templateId = validEntityId(attribution?.templateId);
   const hubId = validEntityId(attribution?.hubId);
@@ -133,6 +148,8 @@ export function consoleAttributionParams(entryId: string, attribution?: AccountA
     od_entry_id: attributedEntryId(entryId),
     od_entry_at: new Date().toISOString(),
     od_placement_id: placementId,
+    ...(recommendedPlan ? { plan: recommendedPlan, plan_id: recommendedPlan } : {}),
+    ...(billingCycle ? { interval: billingCycle, billing_interval: billingCycle, billing_cycle: billingCycle } : {}),
     ...(campaignId ? { od_campaign_id: campaignId } : {}),
     ...(gameId ? { game_id: gameId } : {}),
     ...(templateId ? { template_id: templateId } : {}),

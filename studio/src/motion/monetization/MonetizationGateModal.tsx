@@ -552,6 +552,8 @@ export function MonetizationGateModal() {
         studioId: gate?.studioId ?? 'unknown',
         modality: gate?.modality ?? 'all',
         ...clickContextExtras,
+        ...(resolvedRecommendedPlan ? { recommendedPlan: resolvedRecommendedPlan } : {}),
+        ...(gate?.billingCycle ? { billingCycle: gate.billingCycle } : {}),
       },
       report: destination => reportEntitlementModalClick(pageName, 'open_pricing', hookId, {
         ...(gate?.studioId ? { studio_id: gate.studioId } : {}),

@@ -1019,4 +1019,55 @@ describe('OpenGame monetization attribution & gate hooks', () => {
       closeMonetizationGate();
     }
   });
+
+  it('forwards recommendedPlan and billingCycle into local settings/account/subscription POST from a paid-tier gate', async () => {
+    const { gatewayRequest } = await import('../gatewayClient');
+    const { setMotionSignedIn } = await import('../trackingContext');
+    const mockGateway = vi.mocked(gatewayRequest);
+    const prevImpl = mockGateway.getMockImplementation();
+    mockGateway.mockImplementation(async (route: string) => {
+      if (route === 'settings/account/subscription') return { url: 'https://open-design.ai/dashboard?billing=plan', opened: true };
+      return { state: 'signed-in', plan: 'free', balance: '0.00' };
+    });
+    setMotionSignedIn(true);
+    try {
+      await act(async () => {
+        root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
+      });
+      await act(async () => {
+        openMonetizationGate({
+          kind: 'plan',
+          reason: 'plan_not_included',
+          requiredPlan: 'pro',
+          billingCycle: 'yearly',
+          pageName: 'creative_studio',
+          studioId: 'motion',
+          modality: 'video',
+          hookId: 'studio_res_gate',
+          entryId: '33333333-4444-4555-8666-777777777777',
+        });
+      });
+      const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      await act(async () => {
+        cta.click();
+        await Promise.resolve();
+      });
+      expect(mockGateway).toHaveBeenCalledWith(
+        'settings/account/subscription',
+        'POST',
+        expect.objectContaining({
+          hookId: 'studio_res_gate',
+          entryId: '33333333-4444-4555-8666-777777777777',
+          studioId: 'motion',
+          modality: 'video',
+          recommendedPlan: 'pro',
+          billingCycle: 'yearly',
+        }),
+      );
+    } finally {
+      if (prevImpl) mockGateway.mockImplementation(prevImpl);
+      setMotionSignedIn(undefined);
+      closeMonetizationGate();
+    }
+  });
 });
