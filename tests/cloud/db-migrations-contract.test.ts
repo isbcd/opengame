@@ -282,6 +282,7 @@ describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
         const journalRows = () => query('SELECT id, hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id');
         try {
           const journal = JSON.parse(await readFile(JOURNAL_PATH, 'utf8'));
+          const journalTail = journal.entries.slice(-4).map((entry: { when: number }) => entry.when);
           const site = history === 'site' || history === 'unknown';
           journal.entries.length = history === 'production' ? 29 : site ? 31 : 30;
           await mkdir(path.join(folder, 'meta'));
@@ -329,7 +330,7 @@ describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
           const migrated = await journalRows();
           assert.deepEqual(migrated.slice(0, original.length), original);
           const appliedTimestamps = migrated.slice(original.length).map(row => Number(row.created_at));
-          assert.deepEqual(appliedTimestamps.slice(-4), [1798358400000, 1798444800000, 1798531200000, 1798617600000]);
+          assert.deepEqual(appliedTimestamps.slice(-4), journalTail);
           await runMigrations({ connectionString });
           assert.deepEqual(await journalRows(), migrated);
           assert.deepEqual(await products(), existing);
