@@ -98,7 +98,7 @@ const TECH_SIGNAL_RULES: ReadonlyArray<[string, RegExp]> = [
 /**
  * Extracts a safe, bounded SEO signal summary from raw user HTML (strips scripts/styles/data URIs).
  */
-export function extractHtmlSeoSignals(htmlText: string): ExtractedHtmlSeoSignals {
+function collectHtmlSeoSignals(htmlText: string): ExtractedHtmlSeoSignals {
   const safeSlice = htmlText.slice(0, 128 * 1024);
   const pending: DefaultTreeAdapterTypes.ChildNode[] = parse(safeSlice).childNodes.slice().reverse();
   const text: string[] = [];
@@ -138,8 +138,17 @@ export function extractHtmlSeoSignals(htmlText: string): ExtractedHtmlSeoSignals
 
   const textExcerpt = uncertainStyles ? '' : text.join(' ')
     .replace(/data:[a-z0-9.+-]+\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+/gi, ' ')
-    .replace(/\s+/g, ' ').trim().slice(0, 2400);
+    .replace(/\s+/g, ' ').trim();
   return { htmlTitle, metaDescription: '', textExcerpt, techSignals };
+}
+
+export function extractHtmlSeoSignals(htmlText: string): ExtractedHtmlSeoSignals {
+  const signals = collectHtmlSeoSignals(htmlText);
+  return { ...signals, textExcerpt: signals.textExcerpt.slice(0, 2400) };
+}
+
+function redactEmail(text: string): string {
+  return text.replace(/(?<![\p{L}\p{N}._%+\-])[\p{L}\p{N}._%+\-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu, '[email]');
 }
 
 function buildHeuristicEnrichment(input: {
@@ -214,8 +223,8 @@ export async function enrichHtmlSubmissionSeo(
   },
   config: HtmlSeoLlmConfig = {},
 ): Promise<HtmlSeoEnrichmentResult> {
-  const signals = extractHtmlSeoSignals(input.htmlSource ?? '');
-  const heuristic = buildHeuristicEnrichment({ ...input, signals });
+  const signals = collectHtmlSeoSignals(input.htmlSource ?? '');
+  const heuristic = buildHeuristicEnrichment({ ...input, signals: { ...signals, textExcerpt: signals.textExcerpt.slice(0, 2400) } });
 
   const systemPrompt = [
     'You are an SEO & taxonomy specialist for OpenDesign Explore (an interactive HTML community).',
@@ -232,11 +241,11 @@ export async function enrichHtmlSubmissionSeo(
   ].join('\n');
 
   const userPayload = {
-    title: input.title,
-    description: input.description,
-    userCategory: input.category,
-    userTags: input.tags,
-    textExcerpt: Array.from(signals.textExcerpt).slice(0, 1800).join(''),
+    title: redactEmail(input.title),
+    description: redactEmail(input.description),
+    userCategory: redactEmail(input.category),
+    userTags: input.tags.map(redactEmail),
+    textExcerpt: Array.from(redactEmail(signals.textExcerpt)).slice(0, 1800).join(''),
   };
 
   const reply = await requestSeoDraft(config, systemPrompt, userPayload, outputSchema);
@@ -261,7 +270,7 @@ export async function enrichHtmlSubmissionSeo(
     suggestedCategory: data.category ?? heuristic.enrichment.suggestedCategory,
     suggestedTags: suggestedTags.length > 0 ? suggestedTags : heuristic.enrichment.suggestedTags,
     techSignals: signals.techSignals,
-    moderationHint: data.moderationHint ?? 'review',
+    moderationHint: heuristic.enrichment.moderationHint === 'thin' ? 'thin' : data.moderationHint ?? 'review',
     ...('partial' in data ? { partial: true } : {}),
     source: 'llm',
     model,

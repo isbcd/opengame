@@ -156,7 +156,7 @@ describe('UGC HTML LLM SEO auto-tagging & enrichment', () => {
 async function seoFixture(item = sampleItem(), fetchImpl?: typeof fetch, reserve = async () => true) {
   const store = createInMemoryHtmlCommunityStore();
   await store.upsertSubmission({ ...item, snapshotRevision: 'revision', entryPath: 'index.html' });
-  const publisher = { readSnapshotFile: async () => Buffer.from('<p>Solar system</p>') };
+  const publisher = { readSnapshotFile: async () => Buffer.from(fetchImpl ? '<p>Explore the solar system and compare the orbits of planets.</p>' : '<p>Solar system</p>') };
   const service = new HtmlCommunityService({
     store, publisher: publisher as unknown as ConstructorParameters<typeof HtmlCommunityService>[0]['publisher'],
     adminToken: item.id,
@@ -828,4 +828,57 @@ it('keeps the configured route on failure by default', async () => {
   const result = await enrichHtmlSubmissionSeo(sampleItem(), { ...config, allowFallback: undefined });
   assert.deepEqual(attempts, ['first']);
   assert.equal(result.enrichment.source, 'heuristic');
+});
+
+it('redacts email addresses in every outgoing field before shortening the excerpt', async () => {
+  const item = {
+    ...sampleItem(),
+    title: 'Orbit title+tag@example.test',
+    description: 'Contact team@example.test for details',
+    category: 'category@example.test' as HtmlCommunityItem['category'],
+    tags: ['space', 'tag@example.test'],
+    htmlSource: '<p>Reach page@example.test ' + 'x'.repeat(1775) + ' boundary@example.test</p>',
+  };
+  const original = structuredClone(item);
+  let body = '';
+  await enrichHtmlSubmissionSeo(item, serviceConfig(async (_, init) => {
+    body = String(init?.body);
+    return completion();
+  }));
+  assert.deepEqual(item, original);
+  assert.doesNotMatch(body, /@example\.test|boundary/);
+  const data = JSON.parse(JSON.parse(body).messages[1].content);
+  assert.equal(data.title, 'Orbit [email]');
+  assert.equal(data.description, 'Contact [email] for details');
+  assert.equal(data.userCategory, '[email]');
+  assert.deepEqual(data.userTags, ['space', '[email]']);
+  assert.equal(data.textExcerpt, 'Reach [email] ' + 'x'.repeat(1775) + ' [email]');
+});
+
+it('preserves page text without email addresses', async () => {
+  const text = 'Night sky at 9:00 · 星图 — @orbit #42';
+  let body = '';
+  await enrichHtmlSubmissionSeo({ ...sampleItem(), htmlSource: '<p>' + text + '</p>' }, serviceConfig(async (_, init) => {
+    body = String(init?.body);
+    return completion();
+  }));
+  assert.equal(JSON.parse(JSON.parse(body).messages[1].content).textExcerpt, text);
+});
+
+it('holds drafts when either content check requires review', async () => {
+  const prose = 'Explore the planets and compare the lengths of their orbits.';
+  for (const [text, moderationHint, expected] of [
+    ['Orbit', 'clean', 'pending'],
+    [prose, 'clean', 'automatic'],
+    [prose, 'review', 'pending'],
+    [prose, 'thin', 'pending'],
+  ] as const) {
+    const f = await seoFixture(sampleItem(), async () => completion({ ...publicDraft, moderationHint }));
+    f.publisher.readSnapshotFile = async () => Buffer.from('<p>' + text + '</p>');
+    await f.run();
+    const draft = (await f.store.getSubmission(f.item.id))?.seoEnrichment;
+    assert.equal(draft?.source, 'llm');
+    assert.equal(draft?.review?.status, expected);
+    assert.equal(Boolean((await f.service.findSeoItem(f.item.id))?.seoDisplay), expected === 'automatic');
+  }
 });
