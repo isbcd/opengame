@@ -268,6 +268,8 @@ import {
   mountHtmlCommunityShareRoutes,
   resolveHtmlCommunityLegacyRedirect,
 } from '../routes/html-community/mount.ts';
+import { reviewerPreviewRoutes } from '../routes/html-community/reviewer-preview.ts';
+import { reviewPath, type ReviewTarget } from '../services/html-community/reviewer-preview.ts';
 import { modelPreviewExcludedOrigins, modelPreviewTickets, type ReadModelFile } from '../routes/games/model-preview.ts';
 import { createGamesRouter } from '../routes/games/index.ts';
 import {
@@ -929,6 +931,7 @@ export interface CreateApiAppDeps {
 }
 
 export interface ApiAppServices {
+  readonly createReviewerPreviewUrl?: (target: ReviewTarget) => Promise<string>;
   readonly authStore: AuthStore;
   readonly gateway: PlatformModelGateway;
   readonly catalog: CatalogService;
@@ -3572,6 +3575,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   }) : undefined);
 
   const services: ApiAppServices = {
+    createReviewerPreviewUrl: htmlCommunityService.reviewerPreview ? htmlCommunityService.createReviewerPreviewUrl : undefined,
     authStore,
     gateway,
     catalog,
@@ -3849,6 +3853,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
   if (htmlCommunityEnabled) mountHtmlCommunityShareRoutes(app, { service: htmlCommunityService, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin });
   if (publication) {
     app.route('/share/game', publicPreviewRoutes('game', publication, appOriginUrl.origin, { ...sharePreviewTrackingOptions, analyticsEndpoint: gameRuntimeAnalytics?.relayUrl }));
+  }
+
+  if (htmlCommunityEnabled && previewHostIsolationEnabled) {
+    app.route(reviewPath, reviewerPreviewRoutes(htmlCommunityService, config.TRUST_PROXY_HOPS));
   }
 
   // 0. Cookie-less Preview Subdomain Isolation Middleware (c5)

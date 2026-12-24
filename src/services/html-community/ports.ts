@@ -77,7 +77,7 @@ export interface HtmlArtifactPublisherPort {
     entryPath: string;
     files: ReadonlyMap<string, Uint8Array>;
   }): Promise<PublishedHtmlSnapshot>;
-  readSnapshotFile(snapshotRevision: string, relativePath: string): Promise<Buffer>;
+  readSnapshotFile(snapshotRevision: string, relativePath: string, maxBytes?: number): Promise<Buffer>;
   uploadProfileMedia(input: {
     userId: string;
     kind: 'avatar' | 'cover';
