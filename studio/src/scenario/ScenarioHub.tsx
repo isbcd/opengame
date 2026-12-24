@@ -1,5 +1,4 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type RefObject } from 'react';
-import { Button } from 'open-design-ui/button';
 import {
   findScenario,
   scenarioConcisePrompt,
@@ -13,13 +12,11 @@ import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../.
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { preloadSuperAgentHandoffTargets } from '../motion/superAgentHandoff';
-import { Menu, MenuGroup, MenuGroupLabel, MenuItem } from '../components/ui/Menu';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useIsKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntime';
 import { ensureActiveLocaleNamespaces, useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import type { AssetDraft } from '../motion/AssetComposer';
 import { uploadLibraryAsset } from '../motion/assetClient';
 import {
@@ -29,12 +26,9 @@ import {
 } from '../motion/creativeStudios';
 import type { SkillParameters } from '../motion/skillCatalog';
 import { useAccountSummary } from '../motion/AccountSettings';
+import { AdsHeroComposer, type HeroAgentSelection, type HeroPhotoState } from './AdsHeroComposer';
 import { AdsHeroKitStage } from './AdsHeroKitStage';
 import { AdsHubCampaignMenu } from './AdsHubCampaignMenu';
-import { loadStudioLauncherModelPicker } from '../router/pageImports';
-
-const LazyStudioLauncherModelPicker = lazy(loadStudioLauncherModelPicker);
-type HeroAgentSelection = NonNullable<SuperAgentHandoffPayload['agentSelection']>;
 import {
   HERO_CHANNEL_OPTIONS,
   HERO_STYLE_OPTIONS,
@@ -206,12 +200,7 @@ export function ScenarioHub({
   }, []);
   const [heroSubmitting, setHeroSubmitting] = useState(false);
   const [heroDragOver, setHeroDragOver] = useState(false);
-  const [heroPhoto, setHeroPhoto] = useState<{
-    previewUrl: string;
-    uploaded: UploadedSeedReference | null;
-    uploading: boolean;
-    name: string;
-  } | null>(null);
+  const [heroPhoto, setHeroPhoto] = useState<HeroPhotoState | null>(null);
   const heroPhotoInputRef = useRef<HTMLInputElement>(null);
   const heroInputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -702,256 +691,47 @@ export function ScenarioHub({
               </h1>
             </div>
 
-            <div className="om-sume-composer om-sume-composer--kit">
-              <div
-                className="om-fr-hero-command-bar om-sume-composer-panel"
-                data-drag-over={heroDragOver ? 'true' : undefined}
-                data-style-applied={styleJustApplied ? 'true' : undefined}
-                onDragOver={handleHeroDragOver}
-                onDragLeave={handleHeroDragLeave}
-                onDrop={handleHeroDrop}
-              >
-                {(heroPhoto || heroStyleTemplate) && (
-                  <div className="om-sume-composer-top">
-                    {heroPhoto && (
-                      <span className="om-sume-file-chip">
-                        <img
-                          src={heroPhoto.previewUrl}
-                          alt={heroPhoto.name}
-                          className="om-sume-file-chip-thumb"
-                          draggable={false}
-                        />
-                        <span className="om-sume-file-chip-name">{heroPhoto.name}</span>
-                        <Button
-                          variant="plain"
-                          type="button"
-                          className="om-sume-file-chip-remove"
-                          aria-label={t('Remove product photo')}
-                          onClick={() => setHeroPhoto(null)}
-                        >
-                          <RemixIcon name="close-line" size={11} aria-hidden="true" />
-                        </Button>
-                      </span>
-                    )}
-                    {heroStyleTemplate && (
-                      <span
-                        key={`${heroStyleTemplate.id}-${styleAppliedSeq}`}
-                        className="om-sume-file-chip om-sume-style-chip"
-                        data-just-applied={styleJustApplied ? 'true' : undefined}
-                      >
-                        <img
-                          src={heroStyleTemplate.poster}
-                          alt={t(heroStyleTemplate.titleEn)}
-                          className="om-sume-file-chip-thumb"
-                          draggable={false}
-                        />
-                        <span className="om-sume-file-chip-name">
-                          {t('Style · {title}', { title: t(heroStyleTemplate.titleEn) })}
-                        </span>
-                        {styleJustApplied && (
-                          <RemixIcon name="check-line" size={12} className="om-sume-style-chip-check" aria-hidden="true" />
-                        )}
-                        <Button
-                          variant="plain"
-                          type="button"
-                          className="om-sume-file-chip-remove"
-                          aria-label={t('Remove style reference')}
-                          onClick={() => {
-                            setHeroStyleTemplate(null);
-                            setStyleJustApplied(false);
-                          }}
-                        >
-                          <RemixIcon name="close-line" size={11} aria-hidden="true" />
-                        </Button>
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                <textarea
-                  ref={heroInputRef}
-                  rows={2}
-                  className="om-sume-composer-input"
-                  value={heroUrl}
-                  aria-label={t('Product URL or campaign brief')}
-                  placeholder={heroStyleTemplate
-                    ? t('Style applied — paste a product URL or upload a product photo to generate…')
-                    : t('Paste a product URL (Naver / Shopify / Amazon), or describe your product…')}
-                  onChange={event => setHeroUrl(event.target.value)}
-                  onPaste={handleHeroPaste}
-                  onKeyDown={event => {
-                    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                      event.preventDefault();
-                      void handleHeroStart();
-                    }
-                  }}
-                />
-
-                <div className="om-sume-composer-footer">
-                  <div className="om-sume-composer-controls">
-                    <Menu
-                      presentation="panel"
-                      align="start"
-                      className="om-sume-select-menu om-sume-select-menu--rich"
-                      aria-label={t('Select distribution channel')}
-                      trigger={
-                        <Button
-                          variant="plain"
-                          type="button"
-                          className="om-sume-ghost-select"
-                          data-hero-channel-select=""
-                          aria-label={t('Select distribution channel')}
-                        >
-                          <span>{t(activeHeroChannel.triggerKey)}</span>
-                          {activeHeroChannel.badgeKey ? (
-                            <span className="om-sume-ghost-select-meta">{t(activeHeroChannel.badgeKey)}</span>
-                          ) : null}
-                          <RemixIcon name="arrow-down-s-line" size={13} className="om-sume-select-caret" aria-hidden="true" />
-                        </Button>
-                      }
-                    >
-                      <MenuGroup className="om-sume-select-group">
-                        <MenuGroupLabel className="om-sume-select-group-label">{t('Single Visual')}</MenuGroupLabel>
-                        {HERO_CHANNEL_OPTIONS.filter(option => option.id === 'quick-hero').map(option => {
-                          const index = HERO_CHANNEL_OPTIONS.indexOf(option);
-                          return (
-                            <MenuItem
-                              key={option.id}
-                              className="om-sume-select-item"
-                              data-selected={index === heroChannelIdx ? 'true' : undefined}
-                              onClick={() => {
-                                channelTouchedRef.current = true;
-                                setHeroChannelIdx(index);
-                              }}
-                            >
-                              <span className="om-sume-select-item-row">
-                                <span className="om-sume-select-item-copy">
-                                  <strong>{t(option.labelKey)}</strong>
-                                  <small>{t(option.subKey)}</small>
-                                </span>
-                                {index === heroChannelIdx ? <RemixIcon name="check-line" size={13} aria-hidden="true" /> : null}
-                              </span>
-                            </MenuItem>
-                          );
-                        })}
-                      </MenuGroup>
-                      <MenuGroup className="om-sume-select-group">
-                        <MenuGroupLabel className="om-sume-select-group-label">{t('Marketing Kits')}</MenuGroupLabel>
-                        {HERO_CHANNEL_OPTIONS.filter(option => option.id !== 'quick-hero').map(option => {
-                          const index = HERO_CHANNEL_OPTIONS.indexOf(option);
-                          return (
-                            <MenuItem
-                              key={option.id}
-                              className="om-sume-select-item"
-                              data-selected={index === heroChannelIdx ? 'true' : undefined}
-                              onClick={() => {
-                                channelTouchedRef.current = true;
-                                setHeroChannelIdx(index);
-                              }}
-                            >
-                              <span className="om-sume-select-item-row">
-                                <span className="om-sume-select-item-copy">
-                                  <strong>{t(option.labelKey)}</strong>
-                                  <small>{t(option.subKey)}</small>
-                                </span>
-                                {index === heroChannelIdx ? <RemixIcon name="check-line" size={13} aria-hidden="true" /> : null}
-                              </span>
-                            </MenuItem>
-                          );
-                        })}
-                      </MenuGroup>
-                    </Menu>
-
-                    <Menu
-                      presentation="panel"
-                      align="start"
-                      className="om-sume-select-menu om-sume-select-menu--rich"
-                      aria-label={t('Switch visual style')}
-                      trigger={
-                        <Button
-                          variant="plain"
-                          type="button"
-                          className="om-sume-ghost-select"
-                          data-hero-style-select=""
-                          aria-label={t('Switch visual style')}
-                        >
-                          <span>{t(activeHeroStyle.labelKey)}</span>
-                          <RemixIcon name="arrow-down-s-line" size={13} className="om-sume-select-caret" aria-hidden="true" />
-                        </Button>
-                      }
-                    >
-                      {HERO_STYLE_OPTIONS.map((option, index) => (
-                        <MenuItem
-                          key={option.id}
-                          className="om-sume-select-item"
-                          data-selected={index === heroStyleIdx ? 'true' : undefined}
-                          onClick={() => setHeroStyleIdx(index)}
-                        >
-                          <span className="om-sume-select-item-row">
-                            <span className="om-sume-select-item-copy">
-                              <strong>{t(option.labelKey)}</strong>
-                              <small>{t(option.subKey)}</small>
-                            </span>
-                            {index === heroStyleIdx ? <RemixIcon name="check-line" size={13} aria-hidden="true" /> : null}
-                          </span>
-                        </MenuItem>
-                      ))}
-                    </Menu>
-                  </div>
-
-                  <div className="om-sume-composer-actions">
-                    <Button
-                      variant="plain"
-                      type="button"
-                      className="om-sume-tool-btn"
-                      data-filled={heroPhoto ? 'true' : undefined}
-                      aria-label={t('Product')}
-                      onClick={() => heroPhotoInputRef.current?.click()}
-                    >
-                      <RemixIcon name={heroPhoto ? 'image-line' : 'add-line'} size={14} aria-hidden="true" />
-                      <span>{t('Product')}</span>
-                    </Button>
-                    <input
-                      ref={heroPhotoInputRef}
-                      type="file"
-                      accept="image/*"
-                      hidden
-                      onChange={event => void handleHeroPhotoChange(event)}
-                    />
-                    <Suspense fallback={null}>
-                      <LazyStudioLauncherModelPicker
-                        active={active}
-                        disabled={heroSubmitting}
-                        onSelectionChange={handleHeroAgentSelectionChange}
-                        onGuestPick={() => {
-                          chrome?.startGuestSignIn?.({
-                            action: 'create_brief',
-                            hookId: 'model_picker_upgrade',
-                          });
-                        }}
-                      />
-                    </Suspense>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="primary"
-                      disabled={heroSubmitting}
-                      className="om-fr-hero-command-cta om-sume-submit-btn"
-                      aria-label={submitLabel}
-                      title={submitLabel}
-                      onClick={() => void handleHeroStart()}
-                    >
-                      <RemixIcon
-                        name={heroPhoto?.uploading || heroSubmitting ? 'loader-4-line' : 'arrow-up-line'}
-                        size={16}
-                        className="om-sume-submit-arrow"
-                        aria-hidden="true"
-                      />
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <AdsHeroComposer
+              active={active}
+              heroUrl={heroUrl}
+              onHeroUrlChange={setHeroUrl}
+              heroPhoto={heroPhoto}
+              onRemoveHeroPhoto={() => setHeroPhoto(null)}
+              heroStyleTemplate={heroStyleTemplate}
+              styleAppliedSeq={styleAppliedSeq}
+              styleJustApplied={styleJustApplied}
+              onRemoveStyleTemplate={() => {
+                setHeroStyleTemplate(null);
+                setStyleJustApplied(false);
+              }}
+              heroDragOver={heroDragOver}
+              onDragOver={handleHeroDragOver}
+              onDragLeave={handleHeroDragLeave}
+              onDrop={handleHeroDrop}
+              onPaste={handleHeroPaste}
+              onPhotoInputChange={event => void handleHeroPhotoChange(event)}
+              heroInputRef={heroInputRef}
+              heroPhotoInputRef={heroPhotoInputRef}
+              heroChannelIdx={heroChannelIdx}
+              activeHeroChannel={activeHeroChannel}
+              onSelectChannelIdx={index => {
+                channelTouchedRef.current = true;
+                setHeroChannelIdx(index);
+              }}
+              heroStyleIdx={heroStyleIdx}
+              activeHeroStyle={activeHeroStyle}
+              onSelectStyleIdx={setHeroStyleIdx}
+              onAgentSelectionChange={handleHeroAgentSelectionChange}
+              onGuestModelPick={() => {
+                chrome?.startGuestSignIn?.({
+                  action: 'create_brief',
+                  hookId: 'model_picker_upgrade',
+                });
+              }}
+              heroSubmitting={heroSubmitting}
+              submitLabel={submitLabel}
+              onSubmit={() => void handleHeroStart()}
+            />
           </div>
         </header>
 

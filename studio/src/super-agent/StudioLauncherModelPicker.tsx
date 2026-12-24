@@ -12,7 +12,7 @@ import { useCloudAccountEpoch, useIsKnownCloudGuest } from '../utils/cloudRuntim
 import { loadLastCloudModel, saveLastCloudModel } from '../utils/superAgentPreferences';
 import { AgentModelPicker, type EngineChoice } from './AgentModelPicker';
 import type { AgentSelection } from './ConversationStream';
-import { effectiveEngineForRuntime, preferredCloudModel } from './runtimeDefaultEngine';
+import { buildAvailableRuntimes, resolveRuntimeSelectionUpdate } from './runtimeDefaultEngine';
 import './superAgent.css';
 
 export type LauncherAgentSelection = NonNullable<SuperAgentHandoffPayload['agentSelection']>;
@@ -50,45 +50,19 @@ export function StudioLauncherModelPicker({
   const lastCloudModelRequestedRef = useRef(false);
   const lastCloudModelEpochRef = useRef(cloudAccountEpoch);
 
-  const availableRuntimes = useMemo<AgentRuntimeInfo[]>(() => {
-    if (runtimesDir?.runtimes) {
-      return runtimesDir.runtimes.map(rt =>
-        rt.kind === 'local-direct' && agents.length > 0
-          ? {
-              ...rt,
-              agents,
-              runnableAgentIds: agents.filter(a => a.installed && a.auth !== 'signed-out').map(a => a.id),
-            }
-          : rt,
-      );
-    }
-    if (isCloudOnly && agents.length === 0) {
-      return [
-        {
-          id: PILOT_RUNTIME_ID,
-          kind: 'remote-service',
-          name: 'Cloud',
-          status: 'offline',
-          agents: [
-            {
-              id: PILOT_AGENT_ID,
-              label: 'Cloud',
-              bin: PILOT_AGENT_ID,
-              icon: 'cloud',
-              website: '',
-              installed: false,
-              auth: 'unknown',
-              models: [],
-              supportsModelSwitch: true,
-              supportsReasoning: false,
-            },
-          ],
-          runnableAgentIds: [],
-        },
-      ];
-    }
-    return [];
-  }, [runtimesDir, agents, isCloudOnly]);
+  const availableRuntimes = useMemo<AgentRuntimeInfo[]>(
+    () => buildAvailableRuntimes({
+      runtimes: runtimesDir?.runtimes,
+      agents,
+      isCloudOnly,
+      includeLocalDirectFallback: false,
+      offlineCloudAgent: {
+        installed: false,
+        auth: 'unknown',
+      },
+    }),
+    [runtimesDir, agents, isCloudOnly],
+  );
 
   const pilotOnline = availableRuntimes.some(item => item.id === PILOT_RUNTIME_ID && item.status === 'online');
 
@@ -151,41 +125,28 @@ export function StudioLauncherModelPicker({
   // Resolve preferred online runtime + cloud model once runtimes load.
   useEffect(() => {
     if (!runtimesDir) return;
-    const online = availableRuntimes.filter(item => item.status === 'online');
-    if (!online.length) return;
-    const engineFor = (runtime: AgentRuntimeInfo) => effectiveEngineForRuntime(
-      runtime, selection.engine, agents, agentDir?.default ?? null, null, userPickedRef.current,
-    );
-    const current = selection.runtimeId ? online.find(item => item.id === selection.runtimeId) : undefined;
-    if (current?.id === PILOT_RUNTIME_ID && !userPickedRef.current && lastCloudModel !== undefined) {
-      const draftModel = preferredCloudModel(current, selection.engine, lastCloudModel);
-      if (draftModel && selection.model !== draftModel) {
-        setSelection(prev => ({ ...prev, model: draftModel }));
-        return;
-      }
-    }
-    if (current) {
-      if (current.kind === 'local-direct') return;
-      const corrected = engineFor(current);
-      if (corrected && corrected !== selection.engine) {
-        setSelection({ runtimeId: current.id, engine: corrected, model: 'default', reasoning: 'default' });
-      }
+    const update = resolveRuntimeSelectionUpdate({
+      runtimesDir,
+      availableRuntimes,
+      selection: { runtimeId: selection.runtimeId, engine: selection.engine, model: selection.model },
+      agents,
+      savedDefault: agentDir?.default ?? null,
+      hostAgent: null,
+      userPicked: userPickedRef.current,
+      lastCloudModel,
+      allowCloudDraftSync: true,
+      allowCurrentRuntimeCorrection: true,
+    });
+    if (!update) return;
+    if (update.type === 'model') {
+      setSelection(prev => ({ ...prev, model: update.model }));
       return;
     }
-    const preferred =
-      (runtimesDir.defaultRuntimeId && online.find(item => item.id === runtimesDir.defaultRuntimeId))
-      ?? (!runtimesDir.localDirectAvailable ? online.find(item => item.runnableAgentIds.length > 0) ?? online[0] : undefined);
-    if (!preferred) return;
-    if (preferred.id === PILOT_RUNTIME_ID && lastCloudModel === undefined) return;
-    const firstEngine = engineFor(preferred) ?? selection.engine;
-    const cloudDefault = preferred.id === PILOT_RUNTIME_ID
-      ? preferredCloudModel(preferred, firstEngine, lastCloudModel)
-      : undefined;
     setSelection({
-      runtimeId: preferred.id,
-      engine: firstEngine,
-      model: cloudDefault ?? 'default',
-      reasoning: 'default',
+      runtimeId: update.runtimeId,
+      engine: update.engine,
+      model: update.model,
+      reasoning: update.reasoning,
     });
   }, [runtimesDir, availableRuntimes, selection.runtimeId, selection.engine, selection.model, agentDir, agents, lastCloudModel]);
 

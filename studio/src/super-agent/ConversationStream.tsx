@@ -3,6 +3,7 @@ import { SessionActions } from '../contexts/SessionActions';
 import { ComposerAttachmentChip } from './ComposerAttachmentChip';
 import { selectPrimaryDeliverableArtifact, resolveCreationModeEntry, keepLatestDesignTemplate, gameStarterOptions, canPreScaffoldForEngine } from './composerCreation';
 export { selectPrimaryDeliverableArtifact, resolveCreationModeEntry, canPreScaffoldForEngine } from './composerCreation';
+import { buildMarketingKitExpandPrompt, DIRECT_KEEP_ATTACHMENTS_OPTS } from './marketingKitExpand';
 import { mergeSeededOptionTags } from './mergeSeededOptionTags';
 import { ComposerHandoff, useComposerHandoff } from './ComposerHandoff';
 import { gameOptionsDifferFrom } from './gameRemixOptions';
@@ -3522,21 +3523,8 @@ export function ConversationStream({
               onOpenInBrandKit={onOpenInBrandKit}
               onApprove={onApprove}
               onChooseModel={() => setModelMenuOpen(true)}
-              onContinue={() => void onSend(t('Continue from where you stopped and finish the task.'), {
-                interactionTrack: 'direct',
-                supportsChoiceCard: false,
-                keepDraftAttachments: true,
-              })}
-              onExpandMarketingKit={heroArtifact => void onSend(
-                t('Keep the visual direction of "{title}" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.', {
-                  title: heroArtifact.title,
-                }),
-                {
-                  interactionTrack: 'direct',
-                  supportsChoiceCard: false,
-                  keepDraftAttachments: true,
-                },
-              )}
+              onContinue={() => void onSend(t('Continue from where you stopped and finish the task.'), DIRECT_KEEP_ATTACHMENTS_OPTS)}
+              onExpandMarketingKit={heroArtifact => void onSend(buildMarketingKitExpandPrompt(heroArtifact.title, t), DIRECT_KEEP_ATTACHMENTS_OPTS)}
               onSubmitChoiceCard={async submission => {
                 const prevDraft = activeChoiceCardDraftRef.current;
                 activeChoiceCardDraftRef.current = null;
