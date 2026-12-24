@@ -266,7 +266,7 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
 
     // 4. Drawer -> Customize tab -> toggle Proactive updates -> PATCH profile forwards locale.
     const drawerTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-drawer-tab'));
-    const customizeTab = drawerTabs[3];
+    const customizeTab = drawerTabs[4];
     expect(customizeTab).toBeDefined();
     await act(async () => {
       customizeTab!.click();
@@ -306,21 +306,11 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     expect(sessionActionCall).toBeDefined();
     expect(sessionActionCall!.body).toMatchObject({ action: 'approve', locale: 'zh-CN' });
 
-    // 6. Switch to Follow up (schedules) view via header menu -> verify cloud Phase 2 read-only notice & POST schedules forwards locale.
-    const moreViewsBtn =
-      container.querySelector<HTMLButtonElement>('header button[aria-haspopup="menu"]')
-      ?? Array.from(container.querySelectorAll<HTMLButtonElement>('header button')).at(-1);
-    expect(moreViewsBtn).not.toBeNull();
-    expect(moreViewsBtn).toBeDefined();
+    // 6. Switch to Follow up (schedules) tab inside the Odi modal -> verify cloud Phase 2 read-only notice & POST schedules forwards locale.
+    const schedulesTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-drawer-tab'))[3];
+    expect(schedulesTab).toBeDefined();
     await act(async () => {
-      moreViewsBtn!.click();
-    });
-    await flushMicrotasks();
-
-    const menuItems = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'));
-    expect(menuItems.length).toBeGreaterThanOrEqual(4);
-    await act(async () => {
-      menuItems[2]!.click();
+      schedulesTab!.click();
     });
     await flushMicrotasks();
 
@@ -349,30 +339,6 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     const scheduleCall = calls.find((c) => c.method === 'POST' && c.url.includes('/personal-agent/schedules'));
     expect(scheduleCall).toBeDefined();
     expect(scheduleCall!.body).toMatchObject({ title: 'Daily status check', locale: 'zh-CN' });
-
-    // 7. Switch to Picked for you (briefs) view -> click Helpful -> POST briefs/:id/feedback forwards locale.
-    await act(async () => {
-      moreViewsBtn!.click();
-    });
-    await flushMicrotasks();
-    const briefsMenuItem = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'))[1];
-    await act(async () => {
-      briefsMenuItem!.click();
-    });
-    await flushMicrotasks();
-
-    const feedbackBtn = container.querySelector<HTMLButtonElement>('.om-pa-feedback-group button');
-    expect(feedbackBtn).not.toBeNull();
-    await act(async () => {
-      feedbackBtn!.click();
-    });
-    await flushMicrotasks();
-
-    const feedbackCall = calls.find(
-      (c) => c.method === 'POST' && c.url.includes('/personal-agent/briefs/brief_1/feedback'),
-    );
-    expect(feedbackCall).toBeDefined();
-    expect(feedbackCall!.body).toMatchObject({ feedback: 'up', locale: 'zh-CN' });
   });
 
   it('does not classify upstream billing/LLM 401 errors as expired user session (OPEND-8732)', async () => {
@@ -432,17 +398,16 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     });
     await flushMicrotasks();
 
-    // Open Follow up (schedules) view -> check active preset schedule & suggested presets in zh-CN.
-    const moreViewsBtn =
-      container.querySelector<HTMLButtonElement>('header button[aria-haspopup="menu"]')
-      ?? Array.from(container.querySelectorAll<HTMLButtonElement>('header button')).at(-1);
+    // Open Follow up (schedules) tab inside Odi modal -> check active preset schedule & suggested presets in zh-CN.
+    const openModalBtn = container.querySelector<HTMLButtonElement>('.om-pa-identity-btn');
+    expect(openModalBtn).not.toBeNull();
     await act(async () => {
-      moreViewsBtn!.click();
+      openModalBtn!.click();
     });
     await flushMicrotasks();
-    const menuItems = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+    const modalTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-drawer-tab'));
     await act(async () => {
-      menuItems[2]!.click();
+      modalTabs[3]!.click();
     });
     await flushMicrotasks();
 
@@ -470,15 +435,10 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     expect(container.textContent).not.toContain('Approval & publish watch');
     expect(container.textContent).not.toContain('Every Monday · 10:00');
 
-    // Open Customize drawer -> stock persona & Feishu / Lark label render in zh-CN.
-    const identityBtn = container.querySelector<HTMLButtonElement>('.om-pa-identity-btn');
-    await act(async () => {
-      identityBtn!.click();
-    });
-    await flushMicrotasks();
+    // Switch to Customize tab inside the open modal -> stock persona & Feishu / Lark label render in zh-CN.
     const drawerTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-drawer-tab'));
     await act(async () => {
-      drawerTabs[3]!.click();
+      drawerTabs[4]!.click();
     });
     await flushMicrotasks();
 
@@ -578,7 +538,7 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     await flushMicrotasks();
     const drawerTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-drawer-tab'));
     await act(async () => {
-      drawerTabs[3]!.click();
+      drawerTabs[4]!.click();
     });
     await flushMicrotasks();
 
@@ -629,7 +589,7 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     });
     await flushMicrotasks();
     await act(async () => {
-      Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-drawer-tab'))[3]!.click();
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-drawer-tab'))[4]!.click();
     });
     await flushMicrotasks();
     expect(container.querySelector('.om-pa-persona-prose')?.textContent).toBe('Custom director persona in English.');

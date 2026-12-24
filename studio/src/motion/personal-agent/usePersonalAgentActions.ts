@@ -18,12 +18,12 @@ import type {
   PersonalAgentTurnResponse,
 } from '../../../../shared/personal-agent';
 import { isUpstreamServiceAuthError } from '../authRecoveryStore';
+import type { DrawerTab } from './PersonalAgentDrawer';
 import {
   copyTextToClipboard,
   navigateInternal,
   normalizeSnapshot,
   type AttachedTarget,
-  type MainView,
 } from './personalAgentHelpers';
 
 type OdiRequestFn = <T>(
@@ -46,9 +46,8 @@ type UsePersonalAgentActionsArgs = {
   setState: Dispatch<SetStateAction<PersonalAgentStateSnapshot | null>>;
   nameDraft: string;
   setNameDraft: Dispatch<SetStateAction<string>>;
-  mainView: MainView;
-  setMainView: Dispatch<SetStateAction<MainView>>;
   setDrawerOpen: Dispatch<SetStateAction<boolean>>;
+  openDrawerTo: (tab: DrawerTab) => void;
   composerText: string;
   setComposerText: Dispatch<SetStateAction<string>>;
   setCursorPos: Dispatch<SetStateAction<number>>;
@@ -94,9 +93,8 @@ export function usePersonalAgentActions({
   setState,
   nameDraft,
   setNameDraft,
-  mainView,
-  setMainView,
   setDrawerOpen,
+  openDrawerTo,
   composerText,
   setComposerText,
   setCursorPos,
@@ -190,7 +188,6 @@ export function usePersonalAgentActions({
   };
 
   const handleChatToAdjustPersona = () => {
-    setMainView('chat');
     setDrawerOpen(false);
     setComposerText('/persona ');
     window.setTimeout(() => composerRef.current?.focus(), 0);
@@ -215,7 +212,6 @@ export function usePersonalAgentActions({
     sendEpochRef.current += 1;
     setPendingBaselineCount(state?.messages.length ?? 0);
     const activeReply = overrideText ? null : replyTarget;
-    setMainView('chat');
     setSending(true);
     setPendingUserText(text);
     setPendingReplyTo(activeReply);
@@ -287,7 +283,7 @@ export function usePersonalAgentActions({
             : t('Task pinned — your next messages will continue this task'),
           'info',
         );
-        if (mainView !== 'chat') setMainView('chat');
+        setDrawerOpen(false);
         window.setTimeout(() => composerRef.current?.focus(), 0);
       } else if (action === 'stop') {
         showToast(t('Background task stopped'), 'info');
@@ -358,7 +354,7 @@ export function usePersonalAgentActions({
       .trim()
       .slice(0, 140);
     setReplyTarget({ messageId: msg.id, role: msg.role, preview });
-    setMainView('chat');
+    setDrawerOpen(false);
     setPaletteDismissed(true);
     window.setTimeout(() => composerRef.current?.focus(), 0);
   };
@@ -393,7 +389,7 @@ export function usePersonalAgentActions({
   };
 
   const handleJumpToMessage = async (messageId: string) => {
-    setMainView('chat');
+    setDrawerOpen(false);
     const existingEl = streamRef.current?.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`);
     if (existingEl) {
       highlightMessageWhenReady(messageId);
@@ -672,7 +668,7 @@ export function usePersonalAgentActions({
     }
     if (item.actionKind === 'create_schedule') {
       setScheduleComposerOpen(true);
-      setMainView('schedules');
+      openDrawerTo('schedules');
       return;
     }
     if (item.actionKind === 'chat_prompt' && item.actionPrompt) {

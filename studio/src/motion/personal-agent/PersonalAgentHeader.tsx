@@ -1,14 +1,13 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import type { ChannelPlatform } from '../../../../shared/channels';
-import { Menu, MenuItem } from '../../components/ui/Menu';
 import { Popover } from '../../components/ui/Popover';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { ChannelPlatformIcon, ChannelsHubIcon } from '../ChannelPlatformIcon';
 import { PersonalAgentAvatar, type AgentExpression } from '../PersonalAgentAvatar';
-import { navigateInternal, type AlertItem, type MainView } from './personalAgentHelpers';
+import { navigateInternal, type AlertItem } from './personalAgentHelpers';
 
 type PersonalAgentHeaderProps = {
   displayName: string;
@@ -23,8 +22,6 @@ type PersonalAgentHeaderProps = {
   alertsOpen: boolean;
   alertItems: AlertItem[];
   pendingApprovalTotal: number;
-  activeScheduleCount: number;
-  mainView: MainView;
   error: string | null;
   onAvatarActivate: () => void;
   onIdentityToggleDrawer: () => void;
@@ -32,7 +29,6 @@ type PersonalAgentHeaderProps = {
   onManageChannels: () => void;
   onAlertsOpenChange: (open: boolean) => void;
   onRefresh: () => void;
-  onSelectMainView: (view: MainView) => void;
 };
 
 export function PersonalAgentHeader({
@@ -48,8 +44,6 @@ export function PersonalAgentHeader({
   alertsOpen,
   alertItems,
   pendingApprovalTotal,
-  activeScheduleCount,
-  mainView,
   error,
   onAvatarActivate,
   onIdentityToggleDrawer,
@@ -57,7 +51,6 @@ export function PersonalAgentHeader({
   onManageChannels,
   onAlertsOpenChange,
   onRefresh,
-  onSelectMainView,
 }: PersonalAgentHeaderProps) {
   const { t } = useI18n();
 
@@ -158,7 +151,6 @@ export function PersonalAgentHeader({
                     onClick={() => {
                       onAlertsOpenChange(false);
                       if (item.chatId) navigateInternal(`/agent/${encodeURIComponent(item.chatId)}`);
-                      else onSelectMainView('chat');
                     }}
                   >
                     <span className="om-pa-state-dot" data-state={item.isWaiting ? 'waiting' : 'connected'} aria-hidden="true" />
@@ -179,7 +171,7 @@ export function PersonalAgentHeader({
               side="bottom"
             >
               <IconButton
-                icon={<RemixIcon name="side-bar-line" size={15} />}
+                icon={<RemixIcon name="settings-3-line" size={15} />}
                 aria-label={t('Toggle sidebar')}
                 aria-pressed={drawerOpen}
                 onClick={onToggleDrawer}
@@ -189,76 +181,8 @@ export function PersonalAgentHeader({
               <span className="om-pa-corner-dot" aria-hidden="true" />
             )}
           </span>
-          <Tooltip
-            label={t('Refresh now')}
-            description={t('Sync latest tasks, memory, and channel status')}
-            side="bottom"
-          >
-            <IconButton
-              icon={<RemixIcon name="refresh-line" size={15} />}
-              aria-label={t('Refresh now')}
-              onClick={onRefresh}
-            />
-          </Tooltip>
-          <Menu
-            side="bottom"
-            align="end"
-            aria-label={t('More views')}
-            trigger={
-              <IconButton
-                icon={<RemixIcon name="more-line" size={15} />}
-                aria-label={t('More views')}
-              />
-            }
-          >
-            <MenuItem
-              icon={<RemixIcon name="chat-1-line" size={14} />}
-              onClick={() => onSelectMainView('chat')}
-            >
-              {t('Dialog')}
-            </MenuItem>
-            <MenuItem
-              icon={<RemixIcon name="sparkling-line" size={14} />}
-              onClick={() => onSelectMainView('briefs')}
-            >
-              {pendingApprovalTotal > 0 ? `${t('Picked for you')} (${pendingApprovalTotal})` : t('Picked for you')}
-            </MenuItem>
-            <MenuItem
-              icon={<RemixIcon name="time-line" size={14} />}
-              onClick={() => onSelectMainView('schedules')}
-            >
-              {activeScheduleCount > 0 ? `${t('Follow up')} (${activeScheduleCount})` : t('Follow up')}
-            </MenuItem>
-            <MenuItem
-              icon={<RemixIcon name="user-3-line" size={14} />}
-              onClick={() => onSelectMainView('about')}
-            >
-              {t('About you')}
-            </MenuItem>
-          </Menu>
         </div>
       </header>
-
-      {mainView !== 'chat' && (
-        <div className="om-pa-subview-bar">
-          <Button
-            variant="plain"
-            type="button"
-            className="om-pa-back-chat-btn"
-            onClick={() => onSelectMainView('chat')}
-          >
-            <RemixIcon name="arrow-left-line" size={14} />
-            <span>{t('Back to chat')}</span>
-          </Button>
-          <span className="om-pa-subview-title">
-            {mainView === 'briefs'
-              ? t('Picked for you')
-              : mainView === 'schedules'
-                ? t('Follow up')
-                : t('About you')}
-          </span>
-        </div>
-      )}
 
       {error && (
         <div className="om-pa-error-bar" role="alert">

@@ -11,7 +11,6 @@ import { RemixIcon } from '../../icons/RemixIcons';
 import { ChannelPlatformIcon } from '../ChannelPlatformIcon';
 import { OdiMiniIcon } from '../PersonalAgentAvatar';
 import { SettingsLoading } from '../settingsPrimitives';
-import type { DrawerTab } from './PersonalAgentDrawer';
 import { PersonalAgentMessageBubble } from './PersonalAgentMessageBubble';
 import { formatDividerTimestamp } from './drawerHelpers';
 import {
@@ -19,7 +18,6 @@ import {
   formatMessageHoverTime,
   navigateInternal,
   shouldShowTimestamp,
-  type MainView,
 } from './personalAgentHelpers';
 
 type PersonalAgentChatStreamProps = {
@@ -44,8 +42,6 @@ type PersonalAgentChatStreamProps = {
   uniqueActivePlatforms: ChannelPlatform[];
   onPickPlatform: (platform: ChannelPlatform) => void;
   onManageChannels: () => void;
-  onOpenDrawerTo: (tab: DrawerTab) => void;
-  onSelectMainView: (view: MainView) => void;
   onSetComposerText: (text: string) => void;
   onLoadOlderMessages: () => void;
   onCopyMessage: (msg: PersonalAgentMessage) => void;
@@ -82,8 +78,6 @@ export function PersonalAgentChatStream({
   uniqueActivePlatforms,
   onPickPlatform,
   onManageChannels,
-  onOpenDrawerTo: _onOpenDrawerTo,
-  onSelectMainView: _onSelectMainView,
   onSetComposerText,
   onLoadOlderMessages,
   onCopyMessage,
