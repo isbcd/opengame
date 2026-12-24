@@ -1,6 +1,8 @@
 @import './composerInput.css';
 
 .om-super-agent {
+  --sa-toggle-size: 30px;
+  --sa-toggle-space: calc(var(--sa-toggle-size) + var(--motion-space-8));
   position: relative;
   display: flex;
   flex: 1 1 auto;
@@ -654,15 +656,11 @@
 /* Center conversation stream */
 .om-sa-center-slot {
   flex: 1 1 0;
-  min-width: min(300px, 100%);
+  min-width: min(400px, 100%);
   min-height: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-}
-
-.om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-center-slot {
-  min-width: min(320px, 100%);
 }
 
 .om-sa-stream {
@@ -889,19 +887,18 @@ button.om-sa-stream-title:hover:not(:disabled) {
   flex-shrink: 0;
 }
 
-.om-sa-stream-head-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--motion-space-4);
-  flex-shrink: 0;
-}
-
-.om-sa-head-icon-btn {
+/* Keep the same focusable control outside the resizable stream. The workspace
+   anchors it even when the viewer is loading or stacked below the chat. */
+.om-sa-viewer-toggle {
+  position: absolute;
+  inset-block-start: calc((44px - var(--sa-toggle-size)) / 2);
+  inset-inline-end: var(--motion-space-10);
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: var(--sa-toggle-size);
+  height: var(--sa-toggle-size);
   padding: 0;
   border-radius: var(--motion-radius-md);
   border: 1px solid transparent;
@@ -910,8 +907,8 @@ button.om-sa-stream-title:hover:not(:disabled) {
   transition: background var(--motion-duration-fast) var(--motion-ease-out), color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-.om-sa-head-icon-btn:hover,
-.om-sa-head-icon-btn[aria-pressed='true'] {
+.om-sa-viewer-toggle:hover,
+.om-sa-viewer-toggle[aria-pressed='true'] {
   color: var(--motion-strong);
 }
 
@@ -3476,10 +3473,6 @@ button.om-sa-stream-title:hover:not(:disabled) {
   background: var(--motion-bg);
 }
 
-.om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-viewer-slot:not([style]) {
-  flex: 2.333 1 640px;
-}
-
 .om-super-agent[data-viewer-expanded] .om-sa-viewer-slot {
   flex: 1 1 100%;
   width: 100%;
@@ -3683,6 +3676,25 @@ button.om-sa-stream-title:hover:not(:disabled) {
 .om-sa-new-tab-btn:disabled {
   opacity: 0.35;
   cursor: default;
+}
+
+.om-sa-center-slot:has(.om-sa-viewer-toggle) .om-sa-stream-head-left {
+  margin-inline-end: var(--sa-toggle-space);
+}
+
+/* Only the topmost toolbar needs to leave room for the toggle. */
+@media (width > 900px) {
+  @container app-stage (width > 820px) {
+    .om-super-agent[data-viewer-open]:not([data-viewer-expanded]):has(> .om-sa-center-slot .om-sa-viewer-toggle) {
+      & .om-sa-stream-head-left {
+        margin-inline-end: 0;
+      }
+
+      & .om-sa-viewer-win-actions {
+        margin-inline-end: var(--sa-toggle-space);
+      }
+    }
+  }
 }
 
 .om-super-agent:not([data-viewer-expanded]):has(> .om-sa-center-slot .om-sa-viewer-toggle) .om-sa-close-viewer {
@@ -6309,16 +6321,14 @@ button.om-sa-stream-title:hover:not(:disabled) {
     flex-direction: column;
   }
 
-  .om-sa-center-slot,
-  .om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-center-slot {
+  .om-sa-center-slot {
     width: 100%;
     min-width: 0;
     min-height: 0;
     flex: 1 1 0;
   }
 
-  .om-sa-viewer-slot,
-  .om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-viewer-slot:not([style]) {
+  .om-sa-viewer-slot {
     min-width: 0;
     min-height: 0;
     width: 100%;
@@ -6346,16 +6356,14 @@ button.om-sa-stream-title:hover:not(:disabled) {
     flex-direction: column;
   }
 
-  .om-sa-center-slot,
-  .om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-center-slot {
+  .om-sa-center-slot {
     width: 100%;
     min-width: 0;
     min-height: 0;
     flex: 1 1 0;
   }
 
-  .om-sa-viewer-slot,
-  .om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-viewer-slot:not([style]) {
+  .om-sa-viewer-slot {
     min-width: 0;
     min-height: 0;
     width: 100%;
