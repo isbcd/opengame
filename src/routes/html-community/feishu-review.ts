@@ -14,7 +14,7 @@ const callback = z.object({
     context: z.object({ open_message_id: id, open_chat_id: id }),
     action: z.object({ tag: z.literal('button'), value: z.object({
       submissionId: id, version: z.string().regex(/^[a-f0-9]{64}$/),
-      decision: z.enum(['approved', 'rejected', 'taken_down']),
+      decision: z.enum(['approved', 'rejected', 'taken_down', 'refresh']),
     }) }),
   }),
 });
@@ -79,6 +79,7 @@ export function createFeishuReviewRoutes(config: ReviewConfig, apply: Apply) {
       const status = await Promise.race([action, new Promise<'pending'>(resolve => {
         timer = setTimeout(() => resolve('pending'), 2200);
       })]);
+      if (status === 'refresh') return c.json({ toast: { type: 'info', content: '正在刷新预览，请稍后打开原卡片' } });
       if (status === 'accepted') return c.json({ toast: { type: 'success', content: '审核已完成' } });
       if (status === 'pending') return c.json({ toast: { type: 'info', content: '处理中，请以卡片更新为准' } });
       if (status === 'processed') return c.json({ toast: { type: 'info', content: '已处理，请以首次结果为准' } });

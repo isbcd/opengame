@@ -275,3 +275,77 @@ test('disabled delivery leaves no backlog and does not require writable review t
   assert.equal((await h.pool.query('SELECT * FROM html_review_cards')).rowCount, 0);
   assert.equal(await h.next(), false);
 });
+
+test('reviewers renew an expired preview on the original message without moderating', pgOnly, async t => {
+  const { createCardSender } = await import('../../src/services/html-community/review-card.ts');
+  const { reviewerPreviewRoutes } = await import('../../src/routes/html-community/reviewer-preview.ts');
+  const { settings } = await import('./html-review.fixture.ts');
+  const h = await pgReview(t);
+  h.app.route('/html-review', reviewerPreviewRoutes(h.service, 0));
+  const send = createCardSender(settings, h.service.createReviewerPreviewUrl, h.transport);
+  const { submission } = await h.service.uploadAndDeploy(author, bundle);
+  await h.run(send);
+  const elements = (index: number) => JSON.parse(h.requests[index].content).body.elements;
+  const link = (index: number) => new URL(elements(index)[2].behaviors[0].default_url);
+  const open = (url: URL) => h.app.request(url.origin + url.pathname + '/open', {
+    headers: { authorization: 'Bearer ' + url.hash.slice(1) },
+  });
+  const old = link(0);
+  assert.equal((await open(old)).status, 200);
+  const later = Date.now() + 16 * 60_000;
+  t.mock.method(Date, 'now', () => later);
+  assert.equal((await open(old)).status, 403);
+  const renew = elements(0).find((element: { text?: { content: string } }) => element.text?.content === '刷新预览');
+  assert.ok(renew);
+  const action = renew.behaviors[0].value;
+  assert.equal(action.decision, 'refresh');
+  const message = h.messages.get(h.requests[0].uuid)!;
+  const click = (actor: string) => signed(payload(action, message, action.decision, actor));
+  assert.match(await h.post(click('visitor')), /没有审核权限/);
+  assert.equal(await h.run(send), false);
+  const request = click(reviewerA);
+  assert.match(await h.post(request), /刷新/);
+  assert.equal(await h.run(send), true);
+  assert.equal(h.requests[1].method, 'PATCH');
+  assert.equal(h.requests[1].path, '/open-apis/im/v1/messages/' + message);
+  assert.equal(h.messages.size, 1);
+  assert.ok(link(1).hash !== old.hash);
+  assert.equal((await open(link(1))).status, 200);
+  assert.equal((await open(old)).status, 403);
+  assert.equal((await h.store.getSubmission(submission.id))?.moderationStatus, 'pending');
+  assert.deepEqual(await h.logs(), []);
+  assert.match(await h.post(request), /重复/);
+  assert.equal(await h.run(send), false);
+  await h.service.withdrawSubmission(author, submission.id);
+  assert.match(await h.post(click(reviewerB)), /已过期/);
+  assert.equal(await h.run(send), true);
+  assert.equal(h.requests[2].method, 'PATCH');
+  assert.match(h.requests[2].content, /已过期/);
+  assert.ok(!h.requests[2].content.includes('open_url'));
+  assert.equal(h.messages.size, 1);
+});
+
+test('an administrator can enqueue a specific existing pending version once', pgOnly, async t => {
+  const { createHarness } = await import('./html-community.fixture.ts');
+  const h = await pgReview(t);
+  const legacy = await createHarness({ store: h.store });
+  t.after(legacy.cleanup);
+  const { submission } = await legacy.service.uploadAndDeploy(author, bundle);
+  const queue = await h.cms.request('/queue?status=pending', {
+    headers: { 'x-html-community-admin-token': h.adminToken },
+  });
+  assert.equal(queue.status, 200);
+  const { items } = await queue.json() as { items: { id: string; reviewCardVersion: string }[] };
+  const target = { submissionId: items[0].id, version: items[0].reviewCardVersion };
+  assert.deepEqual(target, { submissionId: submission.id, version: seoVersion(submission) });
+  assert.equal(await h.next(), false);
+  assert.equal((await h.retry(target, 'invalid')).status, 403);
+  assert.equal((await h.retry({ ...target, version: 'f'.repeat(64) })).status, 409);
+  assert.equal((await h.retry(target)).status, 202);
+  assert.equal(await h.next(), true);
+  assert.equal((await h.retry(target)).status, 409);
+  assert.equal(h.messages.size, 1);
+  const second = await legacy.service.uploadAndDeploy(author, { ...bundle, title: 'Planet' });
+  await legacy.service.withdrawSubmission(author, second.submission.id);
+  assert.equal((await h.retry({ submissionId: second.submission.id, version: seoVersion(second.submission) })).status, 409);
+});

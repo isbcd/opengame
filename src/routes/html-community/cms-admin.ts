@@ -1,6 +1,7 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
+import { seoVersion } from '../../services/html-community/seo-review.ts';
 import { renderSeoReviews } from './seo-review-view.ts';
 import type { HtmlCommunityModerationStatus } from '../../../shared/html-community.ts';
 import { HTML_COMMUNITY_MODERATION_STATUSES } from '../../services/html-community/helpers.ts';
@@ -131,13 +132,14 @@ export function createHtmlCommunityCmsRoutes(deps: {
           ? (rawStatus as HtmlCommunityModerationStatus)
           : undefined;
       const limit = Number.parseInt(c.req.query('limit') ?? '50', 10);
-      return c.json(
-        await deps.service.listModerationQueue({
-          providedToken: extractAdminToken(c),
-          status,
-          limit: Number.isFinite(limit) ? Math.min(200, Math.max(1, limit)) : 50,
-        }),
-      );
+      const queue = await deps.service.listModerationQueue({
+        providedToken: extractAdminToken(c),
+        status,
+        limit: Number.isFinite(limit) ? Math.min(200, Math.max(1, limit)) : 50,
+      });
+      if (!deps.retryCard || !deps.service.reviewerPreview) return c.json(queue);
+      return c.json({ ...queue, items: queue.items.map(item => item.visibility === 'public' && item.moderationStatus === 'pending'
+        ? { ...item, reviewCardVersion: seoVersion(item) } : item) });
     } catch (err) {
       return handleCmsError(c, err);
     }

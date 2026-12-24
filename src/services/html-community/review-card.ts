@@ -14,7 +14,7 @@ export type CreateReviewerPreviewUrl = (input: ReviewTarget) => Promise<string>;
 export type ReviewJob = typeof htmlReviewCards.$inferSelect;
 export type ReviewResult = NonNullable<ReviewJob['result']>;
 export type ReviewAction = ReviewTarget & {
-  actorId: string; messageId: string; decision: Exclude<ReviewResult['decision'], 'expired'>; eventId: string; nonce: string;
+  actorId: string; messageId: string; decision: Exclude<ReviewResult['decision'], 'expired'> | 'refresh'; eventId: string; nonce: string;
 };
 
 export function reviewSettings(config: ReviewConfig, logger?: Pick<Logger, 'warn'>) {
@@ -61,6 +61,8 @@ export function pendingCard(item: HtmlCommunityItem, preview: string, hint?: str
         ...(decision !== 'approved' && { confirm: { title: plain('确认' + labels[decision] + '这件作品？'), text: plain(item.title) } }),
       }],
     })) },
+    { tag: 'button', text: plain('刷新预览'),
+      behaviors: [{ type: 'callback', value: { ...target, decision: 'refresh' } }] },
   ]);
 }
 
@@ -72,19 +74,26 @@ export function resultCard(submissionId: string, result: ReviewResult) {
   ]);
 }
 
+export function isPendingTarget(item: HtmlCommunityItem | null, target: ReviewTarget): item is HtmlCommunityItem {
+  return !!item && item.id === target.submissionId && item.visibility === 'public' &&
+    item.moderationStatus === 'pending' && seoVersion(item) === target.version;
+}
+
 export type Delivery = { status: 'sent' | 'closed'; messageId?: string } | { status: 'retry'; ambiguous: boolean };
 
 export function createCardSender(settings: NonNullable<ReturnType<typeof reviewSettings>>,
   createReviewerPreviewUrl: CreateReviewerPreviewUrl, fetchImpl: typeof fetch = fetch) {
   const send = createFeishuClient(settings.appId, settings.secret, fetchImpl);
   return async (job: ReviewJob, item: HtmlCommunityItem | null): Promise<Delivery> => {
-    if (job.messageId && job.result) {
-      const content = JSON.stringify(resultCard(job.submissionId, job.result));
-      const reply = await send('/im/v1/messages/' + encodeURIComponent(job.messageId), { content }, 'PATCH');
-      return reply.error ? { status: 'retry', ambiguous: false } : { status: 'closed' };
+    const patch = async (messageId: string, content: string, status: 'sent' | 'closed'): Promise<Delivery> => {
+      const reply = await send('/im/v1/messages/' + encodeURIComponent(messageId), { content }, 'PATCH');
+      return reply.error ? { status: 'retry', ambiguous: false } : { status };
+    };
+    if (job.messageId && job.result) return patch(job.messageId, JSON.stringify(resultCard(job.submissionId, job.result)), 'closed');
+    if (!isPendingTarget(item, job)) {
+      if (!job.messageId) return { status: 'closed' };
+      return patch(job.messageId, JSON.stringify(resultCard(job.submissionId, { decision: 'expired', actorId: '', at: Date.now() })), 'closed');
     }
-    if (job.messageId || !item || item.id !== job.submissionId || item.visibility !== 'public' ||
-        item.moderationStatus !== 'pending' || seoVersion(item) !== job.version) return { status: 'closed' };
     let preview: string;
     let timeout: NodeJS.Timeout | undefined;
     try {
@@ -98,9 +107,11 @@ export function createCardSender(settings: NonNullable<ReturnType<typeof reviewS
     } finally {
       clearTimeout(timeout);
     }
+    const content = JSON.stringify(pendingCard(item, preview, job.screeningHint));
+    if (job.messageId) return patch(job.messageId, content, 'sent');
     const reply = await send('/im/v1/messages?receive_id_type=chat_id', {
       receive_id: settings.chatId, msg_type: 'interactive', uuid: job.id,
-      content: JSON.stringify(pendingCard(item, preview, job.screeningHint)),
+      content,
     });
     if (reply.error) return { status: 'retry', ambiguous: reply.ambiguous };
     const messageId = reply.data?.message_id;

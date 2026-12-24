@@ -1,9 +1,9 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Database } from '../../db/client.ts';
-import { asUpdate } from '../../db/helpers.ts';
+import { asInsert, asUpdate } from '../../db/helpers.ts';
 import { htmlReviewCards as cards, htmlReviewReceipts as receipts } from '../../db/schema/html-review.ts';
-import { createTransactionalHtmlCommunityStore } from './pg-store.ts';
-import type { ReviewAction, ReviewResult, ReviewTarget } from './review-card.ts';
+import { createPgHtmlCommunityStore, createTransactionalHtmlCommunityStore } from './pg-store.ts';
+import { isPendingTarget, type ReviewAction, type ReviewResult, type ReviewTarget } from './review-card.ts';
 import type { HtmlCommunityService } from './service.ts';
 
 export async function retryReviewCard(db: Database, target: ReviewTarget) {
@@ -11,7 +11,13 @@ export async function retryReviewCard(db: Database, target: ReviewTarget) {
     status: 'ready', attempts: 0, nextAttemptAt: sql`now()`,
   })).where(and(eq(cards.submissionId, target.submissionId), eq(cards.version, target.version),
     inArray(cards.status, ['ready', 'failed'])));
-  return Boolean(result.rowCount);
+  if (result.rowCount) return true;
+  // Only an explicit CMS request can pick up a submission saved while delivery was disabled.
+  const item = await createPgHtmlCommunityStore(db).getSubmission(target.submissionId);
+  if (!isPendingTarget(item, target) || !item.snapshotRevision || !item.entryPath || !item.preflight?.fileCount) return false;
+  const inserted = await db.insert(cards).values(asInsert(cards, target))
+    .onConflictDoNothing({ target: [cards.submissionId, cards.version] });
+  return Boolean(inserted.rowCount);
 }
 
 export async function applyReviewAction(db: Database, service: HtmlCommunityService, input: ReviewAction) {
@@ -27,14 +33,19 @@ export async function applyReviewAction(db: Database, service: HtmlCommunityServ
     const [receipt] = await tx.insert(receipts).values({ eventId: input.eventId, nonce: input.nonce })
       .onConflictDoNothing().returning();
     if (!receipt) return { status: 'replay' } as const;
-    const updated = await service.moderateReviewCard(createTransactionalHtmlCommunityStore(tx), input);
-    const result: ReviewResult = {
-      decision: updated ? input.decision : 'expired', actorId: input.actorId, at: updated?.updatedAt ?? Date.now(),
+    const store = createTransactionalHtmlCommunityStore(tx);
+    const updated = input.decision === 'refresh' ? null
+      : await service.moderateReviewCard(store, { ...input, decision: input.decision });
+    const refresh = input.decision === 'refresh' && isPendingTarget(await store.getSubmission(input.submissionId), input);
+    // A job with an existing message and no decision refreshes the original pending card.
+    const result: ReviewResult | null = refresh ? null : {
+      decision: updated && input.decision !== 'refresh' ? input.decision : 'expired',
+      actorId: input.actorId, at: updated?.updatedAt ?? Date.now(),
     };
     await tx.update(cards).set(asUpdate(cards, {
       status: 'ready', attempts: 0, nextAttemptAt: sql`now()`, result,
     })).where(eq(cards.id, row.id));
-    return { status: updated ? 'accepted' : 'expired', updated } as const;
+    return { status: refresh ? 'refresh' : updated ? 'accepted' : 'expired', updated } as const;
   });
   if (outcome.updated) service.afterModeration(outcome.updated);
   return outcome.status;
