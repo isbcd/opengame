@@ -748,10 +748,8 @@ export function ConversationStream({
     if (!draftSeed || appliedDraftSeedRef.current === draftSeed.id) return;
     appliedDraftSeedRef.current = draftSeed.id;
     if (draftSeed.restoreOnly && hasLandingInput()) return;
-    if (draftSeed.landing) {
-      if (!draftSeed.landing.accept(hasLandingInput())) return;
-      onAttachmentsChange(draftSeed.landing.attachments);
-    }
+    if (draftSeed.landing && !draftSeed.landing.accept(hasLandingInput())) return;
+    if (draftSeed.landing) onAttachmentsChange(draftSeed.landing.attachments);
     draftSubmission.current = draftSeed.submission;
     invalidatePendingUploads();
     pendingDraftRequestIdRef.current = draftSeed.requestId ? { text: draftSeed.text, requestId: draftSeed.requestId } : null;

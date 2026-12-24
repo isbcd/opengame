@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { safeSessionStorage } from '../utils/safeStorage';
 import { IDBFactory } from 'fake-indexeddb';
 import { bindChatAccount } from '../motion/chatOwner';
 import { setPrivateSwrIdentity } from '../motion/swrCache';
@@ -552,13 +553,14 @@ it.each(['prefill switch', 'queue switch', 'auto once', 'auto conflict', 'manual
       bindChatAccount({ state: 'signed-in', userId, activeWorkspace: { id: workspace } } as Parameters<typeof bindChatAccount>[0]);
       setPrivateSwrIdentity({ userId, workspaceId: workspace });
     };
-    sessionStorage.clear();
+    const storage = safeSessionStorage()!;
+    storage.clear();
     bind('first');
     history.replaceState(null, '', '/agent?home_handoff=' + id);
     onTestFinished(() => {
       bindChatAccount(null);
       setPrivateSwrIdentity(null);
-      sessionStorage.clear();
+      storage.clear();
       history.replaceState(null, '', previous);
     });
     vi.stubGlobal('indexedDB', new IDBFactory());
@@ -575,7 +577,7 @@ it.each(['prefill switch', 'queue switch', 'auto once', 'auto conflict', 'manual
       };
     });
     if (scenario === 'retry draft') {
-      sessionStorage.setItem(workspaceRetryKey, JSON.stringify({ route: location.pathname + location.search,
+      storage.setItem(workspaceRetryKey, JSON.stringify({ route: location.pathname + location.search,
         text: 'Workspace retry', user: 'first', workspace, expires: Date.now() + 60000 }));
     }
     const fallback = globalThis.fetch;
@@ -628,8 +630,8 @@ it.each(['prefill switch', 'queue switch', 'auto once', 'auto conflict', 'manual
     await harness.render();
     expect(writes).toHaveLength(1);
     expect(outcomes).toHaveLength(1);
-    expect(sessionStorage.getItem(workspaceRetryKey)).toBeNull();
-    if (!conflict) expect(sessionStorage.getItem('om:studio:landing-draft:v1')).toBeNull();
+    expect(storage.getItem(workspaceRetryKey)).toBeNull();
+    if (!conflict) expect(storage.getItem('om:studio:landing-draft:v1')).toBeNull();
     if (scenario !== 'auto once') expect(editor()).toBe('');
     if (scenario === 'auto once') {
       history.replaceState(null, '', '/agent?home_handoff=' + id);

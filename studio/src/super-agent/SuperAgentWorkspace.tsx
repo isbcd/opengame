@@ -2202,7 +2202,7 @@ export function SuperAgentWorkspace({
         if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
         return true;
       }
-      if (draftSeed?.homepage && !meta?.keepDraftAttachments && (error as { current?: unknown })?.current) {
+      if (draftSeed?.homepage && submission === draftSeed.submission && !meta?.keepDraftAttachments && (error as { current?: unknown })?.current) {
         // Do not copy a homepage draft into another owner's workspace retry slot.
         if (scopeStillOwned()) showConflict(error, submission);
         return true;
@@ -3733,25 +3733,18 @@ export function SuperAgentWorkspace({
         void createChat({
           ...(intent ? { intent } : {}), ...(payload.title ? { title: payload.title } : {}),
           initialArtifact: payload.initialArtifact,
-        }, payload.submission)
-          .then(conversation => {
-            if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);
-          })
-          .catch(() => { /* keep draft seed only */ });
+        }, payload.submission).then(conversation => {
+          if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);
+        }).catch(() => { /* keep draft seed only */ });
       }
-      if (payload.prompt.trim() || handoffAttachments.length > 0 || payload.initialArtifact) {
-        showToast(t('Loaded into Super Agent'), 'info', 'feedback');
-      }
+      if (payload.prompt.trim() || handoffAttachments.length || payload.initialArtifact) showToast(t('Loaded into Super Agent'), 'info', 'feedback');
       return;
     }
     setPendingAutoSends(current => current.map(entry => (entry.id === pendingAutoSend.id ? { ...entry, inFlight: true } : entry)));
     void (async () => {
       beginSending();
       let outcome: ((status: 'sent' | 'failed' | 'unknown') => void) | undefined;
-      // Capture the composer scope before awaiting chat creation. `applyChatSnapshot`/`onChatIdChange` skip the
-      // routed-chat check on an initial load, so a user who opens another conversation or starts a new task while
-      // creation is pending must not be dragged into the newly created chat, and a failed turn must not restore
-      // the handoff draft into that newer conversation.
+      // A late result must not replace the draft in a new chat or account.
       const { key: handoffScopeKey, route } = composerScopeRef.current;
       const scopeStillOwned = () => composerScopeRef.current.key === handoffScopeKey;
       try {
@@ -3790,10 +3783,7 @@ export function SuperAgentWorkspace({
           return;
         }
         outcome?.(error instanceof Error && 'status' in error ? 'failed' : 'unknown');
-        if (!scopeStillOwned()) {
-          if (!verify) restoreRejectedText(route, error, payload.submission, payload.prompt);
-          return;
-        }
+        if (!scopeStillOwned()) return verify ? undefined : restoreRejectedText(route, error, payload.submission, payload.prompt);
         const conflict = showConflict(error, payload.submission, verify ? undefined : payload.prompt);
         if (verify && conflict) return;
         if (existingChatId && !conflict) { showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent')); return; }
