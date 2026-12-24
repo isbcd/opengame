@@ -2057,6 +2057,16 @@ export async function dispatchPilotTvTool(
         const directionOrder = Array.isArray(suggestions) ? suggestions.map(item =>
           isPlainRecord(item) && typeof item.id === 'string' && /^[\w-]{1,128}$/.test(item.id) ? item.id : '',
         ).join(',') : undefined;
+        // Pilot clips large tool responses into plain text. Return a bounded
+        // receipt for the saved canvas so the gateway can verify both IDs.
+        // Leave get, draft review and non-Pilot API responses intact.
+        const canvasReceipt = pilotIdentity && subAction === 'build_workflow' && adapted.status === 'succeeded' &&
+          isPlainRecord(adapted.workflow) && workId && canvasId ? {
+            projectId: workId, canvasId, revision: workflow.revision,
+            adaptedTitle: typeof workflow.adaptedTitle === 'string' ? workflow.adaptedTitle.slice(0, 256) : undefined,
+            nodeCount: workflow.nodeCount, edgeCount: workflow.edgeCount, shotCount: durations.length,
+            aspectRatio: workflow.aspectRatio, videoModel: workflow.videoModel,
+          } : undefined;
         // Timeline previews are clipped. Put the identifiers before the potentially long screenplay.
         return {
           workId: workId || projectId || undefined,
@@ -2068,13 +2078,14 @@ export async function dispatchPilotTvTool(
             revision: script?.revision,
             savedDurationSec, directionOrder,
             ...(directionOrder && {
-              nextStep: 'The direction card already lists the saved options. Ask the user to choose from the card. Do not repeat, reorder, rename or add options. For a numeric reply use the corresponding suggestionId in directionOrder (one-based).',
+              nextStep: 'The direction card already lists the saved options. Honor the current user selection without asking again. For a numeric reply use the corresponding suggestionId in directionOrder (one-based). Ask for a choice only if still needed. Do not repeat, reorder, rename or add options.',
             }),
             ...(phase === 'draft' && adapted.status === 'succeeded' && {
               nextStep: 'Review the saved shots and savedDurationSec. Do not offer durations above the targetDurationSec schema maximum of 60 seconds per episode. After approval call build_workflow with expectedDraftRevision set to this revision.',
             }),
             ...(workId && canvasId ? { projectId: workId, canvasId, embedPath: buildTvEmbedPath(workId, canvasId) } : {}),
             ...adapted,
+            ...(canvasReceipt && { workflow: canvasReceipt }),
             ...(pilotIdentity && pendingTvAdaptation(adapted) && {
               background: true,
               nextStep: TV_BACKGROUND_GUIDANCE,

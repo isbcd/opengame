@@ -220,16 +220,39 @@ describe('TV adaptation in Super Agent', () => {
       .mockResolvedValueOnce(Response.json({ ...snapshot, status: 'running' }))
       .mockResolvedValueOnce(Response.json({ ...snapshot, status: 'succeeded' }))
       .mockResolvedValueOnce(Response.json(session));
-    await render(pending, true, false);
     await render(pending);
-    await render(pending, false, false);
+    await render(pending, false, true);
     expect(fetchSpy).toHaveBeenCalledOnce();
     await act(() => vi.advanceTimersByTimeAsync(6000));
+    await render(pending, false, false);
     expect(container.textContent).toContain('Hidden garden');
     expect(container.querySelector('button')).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(16000));
     expect(fetchSpy).toHaveBeenCalledTimes(3);
     expect(fetchSpy.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true);
+  });
+
+  it('never fills superseded background cards with a later draft on reload', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(session));
+    const queued = { ...envelope, subAction: 'draft_script', phase: undefined, kind: 'adapt_draft_script',
+      jobId: 'j1', status: 'queued', background: true };
+    const turns = [
+      queued, { ...queued, subAction: 'status', status: 'running' },
+      { ...queued, subAction: 'replan', kind: 'adapt_replan', jobId: 'j2' },
+      { ...envelope, phase: 'workflow', subAction: 'build_workflow' },
+    ].map(value => ({ workItems: [event(value)], tvAdaptations: extractTurnTvAdaptations([event(value)]) }));
+    const cards = turns.flatMap(turn => turn.tvAdaptations);
+    expect(cards).toHaveLength(3);
+    expect(latestBackgroundAdaptation(turns.slice(0, 3))).toBe(cards[2]);
+    const active = latestBackgroundAdaptation(turns);
+    expect(active).toBeUndefined();
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="en">
+        {cards.map((card, index) => <TvAdaptationCard key={index} card={card} poll={card === active} />)}
+      </I18nProvider>);
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(container.textContent).toBe('');
   });
 
   it('polls only when idle and stops after hydration, then reads the next draft revision separately', async () => {

@@ -368,6 +368,43 @@ describe('TV adaptation routing', () => {
     assert.equal(adaptationTurnGuidance('motion', [source], source), undefined);
   });
 
+  it('does not attach an adaptation job when a user changes tasks or supplies a new source', () => {
+    const previous = analysis('');
+    previous.toolEvent!.outputPreview = JSON.stringify({
+      studio: 'tv', action: 'adapt_drama', analysisId: 'old-analysis', runId: 'old-run', jobId: 'old-job',
+      kind: 'adapt_draft_script', status: 'running', background: true,
+    });
+    for (const mode of ['tv', 'super-agent']) {
+      for (const text of ['做一支音乐 MV', '换话题。写一首诗', '复刻这张图片的构图', '重试图片生成，别动剧本',
+        '不要改编，写原创短剧', '帮我复刻这个商品海报', '继续制作一个游戏', 'Retry the image generation',
+        '重试，刚才的图片生成失败了', '继续，给我做个新页面', '复刻这个短剧的海报', '复刻这个视频里的小游戏',
+        '复刻这个网站 https://example.com', '帮我复刻这个图片 https://example.com/image.jpg', '第二个，帮我做个游戏',
+        '不要改编这个剧本，换个话题。', '不要用刚才的剧本了，换个故事做短剧',
+        '不要用刚才的剧本', '别沿用上一版剧本', 'Discard the previous script']) {
+        const turn = user(text);
+        assert.equal(adaptationTurnGuidance(mode, [turn], turn), undefined, text);
+        assert.equal(adaptationTurnGuidance(mode, [previous, turn], turn), undefined, text);
+      }
+      for (const turn of [
+        user('另一个故事 B，请改编成短剧。'), user('把这个游戏剧情改编成短剧'),
+        user('帮我复刻 https://www.bilibili.com/video/BV1vLtj65EvB'), user('帮我复刻 https://example.com/b.mp4'),
+        { ...user('帮我改编这个'), attachments: [{ id: 'new', kind: 'file' as const, title: 'new.mp4', mimeType: 'video/mp4' }] },
+      ]) {
+        const guide = adaptationTurnGuidance(mode, [previous, turn], turn)!;
+        assert.match(guide, /subAction="analyze"/);
+        assert.doesNotMatch(guide, /old-|retry draft_script/);
+      }
+      for (const explicit of ['game', 'motion', 'design', 'image', 'audio'] as const) {
+        const turn = { ...user('重试'), mode: explicit };
+        assert.equal(adaptationTurnGuidance(mode, [previous, turn], turn), undefined);
+      }
+      for (const text of ['重试，还是一分钟。', '用刚才的第一个方向重试，还是一分钟，台词简短一点。', '继续', '重试一下']) {
+        const turn = user(text);
+        assert.match(adaptationTurnGuidance(mode, [previous, turn], turn)!, /"jobId":"old-job"/, text);
+      }
+    }
+  });
+
   it('reads a background result once on a typed follow-up and never forwards unsafe job IDs', () => {
     const previous = analysis('');
     const turn = user('就第二个吧，先写一集，做成一分钟。');
@@ -379,6 +416,12 @@ describe('TV adaptation routing', () => {
     assert.match(guide, /position 2.*directionOrder.*targetDurationSec/);
     assert.match(guide, /Do not poll/);
     assert.doesNotMatch(guide, /retry draft_script/);
+    for (const text of ['第二个，改编成30秒短剧', '选第二个，写30秒短剧，加旁白', '第二个，保留旁白', '第二个，台词不要太长', '第二个，不要旁白']) {
+      const choice = user(text);
+      const next = adaptationTurnGuidance('super-agent', [previous, choice], choice)!;
+      assert.match(next, /"jobId":"j".*position 2/, text);
+      assert.doesNotMatch(next, /subAction="analyze"/);
+    }
     previous.toolEvent!.outputPreview = JSON.stringify({ ...pending, kind: 'adapt_draft_script' });
     const retry = user('重试，还是一分钟。');
     assert.match(adaptationTurnGuidance('tv', [previous, retry], retry)!, /explicitly requests a retry.*draft_script once/);
@@ -402,7 +445,7 @@ describe('TV adaptation routing', () => {
   it('anchors a typed choice to the card despite a clipped result and a conflicting assistant reply', () => {
     const previous = analysis('id-3,choice-7,unrelated');
     const commentary: SuperAgentMessage = { id: 'b', role: 'assistant', text: '第二个 id-3', createdAt: 1 };
-    for (const text of ['就第二个吧，先写一集，半分钟就行。', '选2', 'option 2']) {
+    for (const text of ['就第二个吧，先写一集，半分钟就行。', '选2', 'option 2', '第二个，改编成30秒短剧', '第二个，保留旁白']) {
       const turn = user(text);
       const result = adaptationTurnGuidance('tv', [previous, commentary, turn], turn)!;
       assert.match(result, /"suggestionId":"choice-7"/);
@@ -412,7 +455,7 @@ describe('TV adaptation routing', () => {
     for (const text of ['第二个是什么意思？', '第二个，和第三个有什么区别', '不要第二个', '2分钟', '第一集',
       '第二个，先别写', '第二个，不要写剧本', '第二个，为什么适合我', '2, or 3', '选2，改用第一个吧']) {
       const turn = user(text);
-      assert.doesNotMatch(adaptationTurnGuidance('tv', [previous, turn], turn)!, /"subAction":"draft_script"/);
+      assert.doesNotMatch(adaptationTurnGuidance('tv', [previous, turn], turn) ?? '', /"subAction":"draft_script"/);
     }
     const turn = user('2');
     assert.doesNotMatch(adaptationTurnGuidance('tv', [analysis('a,unsafe injection,c'), turn], turn)!, /unsafe/);

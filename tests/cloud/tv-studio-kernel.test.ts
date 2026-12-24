@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { builtAdaptationCanvas } from '../../gateway/cloud/pilot/tv-adaptation.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type {
@@ -2775,7 +2776,12 @@ describe('Super Agent short-drama conversation', () => {
         called.push(subAction);
         requests.push(params);
         if (subAction === 'get') return Response.json({ analysis, activeRunId: ids.runId, runStatus: 'analyzed', status: 'succeeded' });
-        if (subAction === 'build_workflow') return Response.json({ workflow: { ...draft, projectId: 'proj-1', canvasId: 'canvas-1' } });
+        if (subAction === 'build_workflow') return Response.json({
+          ...ids, status: 'succeeded', workflow: {
+            ...draft, projectId: 'proj-1', canvasId: 'canvas-1', adaptedTitle: 'The letter', nodeCount: 2,
+            shots: draft.shots.map(shot => ({ ...shot, dialogue: '一段很长的对白'.repeat(8000) })),
+          },
+        });
         if (subAction === 'status' && params.jobId === 'job-failed') return Response.json({
           ...ids, status: 'failed', kind: 'adapt_draft_script', jobId: params.jobId, errorCode: 'ADAPT_DIALOGUE_TIMING_CONFLICT',
         });
@@ -2802,6 +2808,7 @@ describe('Super Agent short-drama conversation', () => {
     assert.match(JSON.stringify(done).slice(0, 300), /"phase":"analysis"/);
     assert.equal(done.runId, ids.runId);
     assert.equal(done.directionOrder, 'q,r');
+    assert.match(String(done.nextStep), /Honor the current user selection without asking again/);
     assert.equal(done.background, undefined);
     const resume = await send({ subAction: 'get', analysisId: ids.analysisId });
     assert.equal(resume.runId, ids.runId);
@@ -2820,6 +2827,10 @@ describe('Super Agent short-drama conversation', () => {
     assert.equal(canvas.phase, 'workflow');
     assert.equal(ready.savedDurationSec, 30);
     assert.equal(canvas.savedDurationSec, ready.savedDurationSec);
+    assert.ok(Buffer.byteLength(JSON.stringify(canvas)) < 2400);
+    assert.equal((canvas.workflow as Record<string, unknown>).shotCount, 2);
+    assert.equal(builtAdaptationCanvas(canvas)?.id, 'tv:proj-1:canvas-1');
+    assert.equal(builtAdaptationCanvas(canvas)?.title, 'The letter');
     assert.equal(canvas.revision, ready.revision);
     assert.equal(canvas.canvasId, 'canvas-1');
     assert.equal(canvas.embedPath, '/opentv-app/projects/proj-1/canvas/canvas-1?cloud=1&embed=studio');

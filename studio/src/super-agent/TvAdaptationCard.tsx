@@ -19,9 +19,9 @@ export function TvAdaptationCard({ card, disabled, poll = true, onContinue }: Pr
   const { t, formatNumber } = useI18n();
   const { analysisId, runId, phase, revision, jobId } = card;
   const needsRead = !card.story && !card.failure;
-  // Background jobs have no later tool message. Keep their read alive across
-  // turns, including while the user asks a different question.
-  const shouldRead = needsRead && (!jobId || poll || card.background === true);
+  // Only the current job may fetch a mutable session. Older cards can keep
+  // their loaded snapshot but must not replace it with a later draft.
+  const shouldRead = needsRead && (!jobId || poll);
   const { account, error } = useAccountSummary({ enabled: needsRead });
   const workspaceId = readValidTvWorkspaceId(account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id);
   const [loaded, setLoaded] = useState<{ key: string; result: ReadResult }>();
