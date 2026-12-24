@@ -132,6 +132,21 @@ describe('Studio UI layout regressions', () => {
     expect(narrowDockBlock?.[1]).toContain('width: 100%;');
   });
 
+  it('keeps the Odi dock clear of the bottom-right floating Help button on desktop viewports (OPEND-8908)', () => {
+    const css = readStudioCss('./personal-agent/personalAgentCore.css');
+    const help = readStudioCss('./AppsCornerEntries.module.css');
+    const tokens = readStudioCss('../../../packages/design-system/tokens.css');
+    const inset = Number(help.match(/\.floatingHelpRoot\s*\{[^}]*right:\s*(\d+)px/)?.[1]);
+    const size = Number(help.match(/\.floatingHelpFab\s*\{[^}]*width:\s*(\d+)px/)?.[1]);
+    const rule = css.match(
+      /@media \(min-width: 768px\)\s*\{\s*\.om-application\[data-host-chrome="false"\] \.om-pa-canvas:not\(\[data-drawer-open="true"\]\) \.om-pa-dock\s*\{([^}]+)\}/,
+    )?.[1] ?? '';
+    const space = rule.match(/padding-inline: var\((--motion-space-\d+)\)/)?.[1];
+    expect(space).toBeDefined();
+    const clearance = Number(tokens.match(new RegExp(`${space}: (\\d+)px`))?.[1]);
+    expect(clearance).toBeGreaterThan(inset + size);
+  });
+
   it('compensates the Explore arcade hero height when the campaign banner is mounted inside .om-app-shell (#986)', () => {
     const heroCss = readStudioCss('./ExploreYearEndArcadeHero.module.css');
     expect(heroCss).toContain(':global(.om-app-shell:has(> [data-bf-top-banner="true"])) .hero');
