@@ -12,6 +12,7 @@ import {
   type WorkspaceRole,
 } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
+import { protectIdentityCache } from './key-value-cache.ts';
 import type { AppConfig } from '../infra/config.ts';
 import { createLogger, type Logger } from '../infra/logger.ts';
 import {
@@ -176,6 +177,7 @@ export function mapAmrRoleToMotionRole(role: AmrWorkspaceRole): WorkspaceRole {
 
 export interface AmrIdentityClientOptions {
   apiUrl: string;
+  rejectReadRedirects?: boolean;
   internalToken: string;
   /** Dedicated internal-only AMR base URL for One Tap S2S endpoints (required for One Tap; never falls back to apiUrl). */
   oneTapApiUrl?: string;
@@ -189,14 +191,10 @@ export interface AmrIdentityClientOptions {
 }
 
 export function amrIdentityClientFromAppConfig(
-  config: Pick<
-    AppConfig,
-    | 'OPENDESIGN_API_URL'
-    | 'OPENDESIGN_INTERNAL_API_TOKEN'
-    | 'OPENDESIGN_S2S_API_KEY'
-    | 'OPENDESIGN_ONE_TAP_INTERNAL_URL'
-    | 'OPENDESIGN_ONE_TAP_INTERNAL_TOKEN'
-    | 'AMR_IDENTITY_CACHE_TTL_SEC'
+  config: Pick<AppConfig,
+    | 'OPENDESIGN_API_URL' | 'OPENDESIGN_INTERNAL_API_TOKEN' | 'OPENDESIGN_S2S_API_KEY'
+    | 'OPENDESIGN_ONE_TAP_INTERNAL_URL' | 'OPENDESIGN_ONE_TAP_INTERNAL_TOKEN'
+    | 'AMR_IDENTITY_INTERNAL_URL' | 'AMR_IDENTITY_CACHE_TTL_SEC'
   >,
   cache?: AuthKeyValueCache,
   logger?: Pick<Logger, 'warn'>,
@@ -205,7 +203,8 @@ export function amrIdentityClientFromAppConfig(
   const token = config.OPENDESIGN_INTERNAL_API_TOKEN ?? config.OPENDESIGN_S2S_API_KEY;
   if (!token) return undefined;
   return new AmrIdentityClient({
-    apiUrl: config.OPENDESIGN_API_URL,
+    apiUrl: config.AMR_IDENTITY_INTERNAL_URL ?? config.OPENDESIGN_API_URL,
+    rejectReadRedirects: Boolean(config.AMR_IDENTITY_INTERNAL_URL),
     internalToken: token,
     oneTapApiUrl: config.OPENDESIGN_ONE_TAP_INTERNAL_URL,
     oneTapInternalToken: config.OPENDESIGN_ONE_TAP_INTERNAL_TOKEN,
@@ -226,6 +225,7 @@ export function amrIdentityClientFromAppConfig(
  */
 export class AmrIdentityClient {
   private readonly apiUrl: string;
+  private readonly rejectReadRedirects: boolean;
   private readonly internalToken: string;
   private readonly oneTapApiUrl: string | undefined;
   private readonly oneTapInternalToken: string | undefined;
@@ -234,7 +234,9 @@ export class AmrIdentityClient {
   private readonly fetcher: typeof fetch;
   private readonly logger: Pick<Logger, 'warn'>;
 
-  constructor(options: AmrIdentityClientOptions) {
+  constructor(input: AmrIdentityClientOptions) {
+    const options = { ...input, cache: input.cache && protectIdentityCache(input.cache) };
+    this.rejectReadRedirects = options.rejectReadRedirects ?? false;
     this.apiUrl = options.apiUrl.replace(/\/$/, '');
     this.internalToken = options.internalToken;
     const rawOneTapUrl = options.oneTapApiUrl?.trim();
@@ -257,18 +259,15 @@ export class AmrIdentityClient {
     return Boolean(this.oneTapApiUrl && this.oneTapInternalToken);
   }
 
-  private unavailable(
-    reason: LookupFailureReason,
-    message: string,
-    context: { upstreamStatus?: number; cause?: unknown },
-  ): CloudError {
+  private unavailable(reason: LookupFailureReason, message: string, context: { upstreamStatus?: number; cause?: unknown }): CloudError {
     const diagnosticId = randomUUID();
     this.logger.warn('AMR identity lookup unavailable', {
       diagnosticId,
       reason,
       upstreamStatus: context.upstreamStatus,
     });
-    return new CloudError('AUTH_UNAVAILABLE', message, { status: 503, details: { diagnosticId }, cause: context.cause });
+    // Transport causes can include account URLs or credentials, even if toJSON omits them.
+    return new CloudError('AUTH_UNAVAILABLE', message, { status: 503, details: { diagnosticId } });
   }
 
   lookupIdentity(authUserId: string, options?: LookupOptions): Promise<AmrIdentityLookupResult> {
@@ -289,7 +288,7 @@ export class AmrIdentityClient {
     try {
       response = await this.fetcher(url.toString(), {
         method: 'GET',
-        ...(options.strictGame && { redirect: 'error' }),
+        ...((this.rejectReadRedirects || options.strictGame) && { redirect: 'error' }),
         headers: {
           'x-internal-token': this.internalToken,
           Accept: 'application/json',
@@ -749,6 +748,7 @@ export class AmrIdentityClient {
     try {
       response = await this.fetcher(url, {
         method: 'GET',
+        ...(this.rejectReadRedirects && { redirect: 'error' }),
         headers: {
           'x-internal-token': this.internalToken,
           Accept: 'application/json',

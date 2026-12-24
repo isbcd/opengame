@@ -354,6 +354,7 @@ import { cloudDataRoot, gamePlayOrigins, getConfig, isCloudBridgeEnabled, type A
 import type { NodeLensClient } from '@powerformer/lens/node';
 import { createLogger, type Logger } from '../infra/logger.ts';
 import {
+  createAmrIdentityFetch,
   createCloudNodeLens,
   lensLogContextProvider,
   lensRequestContextProvider,
@@ -3620,12 +3621,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const amrIdentity =
     deps.amrIdentity ??
     (config.AUTH_MODE === 'oidc'
-      ? amrIdentityClientFromAppConfig(
-          config,
-          authCache,
-          logger,
-          lens.createFetch({ spanNamePrefix: 'amr-identity' }),
-        )
+      ? amrIdentityClientFromAppConfig(config, authCache, logger, createAmrIdentityFetch(lens))
       : undefined);
   activeCloudBridgeAmrIdentity = amrIdentity;
   bindCloudBridgeMediaObserver({ enabled: config.MODEL_GATEWAY_MODE === 'opendesign' && config.AUTH_MODE === 'oidc', authStore, amrIdentity, gateway });

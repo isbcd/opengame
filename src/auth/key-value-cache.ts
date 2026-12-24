@@ -116,3 +116,19 @@ export function createRedisAuthCache(redis: {
     },
   };
 }
+
+// Redis errors can carry command arguments, including the entire serialized identity.
+export function protectIdentityCache(cache: AuthKeyValueCache): AuthKeyValueCache {
+  async function run<T>(command: () => Promise<T>): Promise<T> {
+    try {
+      return await command();
+    } catch {
+      throw new Error('Identity cache unavailable.');
+    }
+  }
+  return {
+    get: (...args) => run(() => cache.get(...args)),
+    set: (...args) => run(() => cache.set(...args)),
+    del: (...args) => run(() => cache.del(...args)),
+  };
+}
