@@ -11,7 +11,7 @@ import {
   useState,
 } from 'react';
 import { designRoutes } from '../../../shared/design-project';
-import { isTvCanvasArtifact, parseTvCanvasArtifactUrl, readValidTvWorkspaceId } from '../../../shared/tv-studio-host';
+import { isTvStudioArtifact, parseTvStudioArtifactUrl, readValidTvWorkspaceId } from '../../../shared/tv-studio-host';
 import { fetchTvReferenceProjects } from './useComposerResources';
 import { useAccountSummary } from '../motion/AccountSettings';
 import {
@@ -167,8 +167,8 @@ function artifactToMentionItem(artifact: SuperAgentArtifact): SuperAgentResource
       subtitle: artifact.subtitle,
     };
   }
-  if (isTvCanvasArtifact(artifact)) {
-    const parsed = parseTvCanvasArtifactUrl(artifact.url);
+  if (isTvStudioArtifact(artifact)) {
+    const parsed = parseTvStudioArtifactUrl(artifact.url);
     if (parsed?.projectId) {
       return {
         id: parsed.projectId,
