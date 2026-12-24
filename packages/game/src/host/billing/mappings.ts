@@ -15,4 +15,6 @@ export default [
     exports: ["openBalanceGate", "openConcurrencyGate", "handleMonetizationGateError", "detectMonetizationGateFromError"] },
   { from: "studio/src/motion/monetization/FirstExportUpsellBar.tsx", to: "./FirstExportUpsellBar.tsx",
     exports: ["FirstExportUpsellBar"] },
+  { from: "studio/src/motion/monetization/SignupGrantRescueHint.tsx", to: "./SignupGrantRescueHint.tsx",
+    exports: ["SignupGrantRescueHint"] },
 ] as const satisfies readonly HostMapping[];
