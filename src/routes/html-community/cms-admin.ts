@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
+import { renderSeoReviews } from './seo-review-view.ts';
 import type { HtmlCommunityModerationStatus } from '../../../shared/html-community.ts';
 import { HTML_COMMUNITY_MODERATION_STATUSES } from '../../services/html-community/helpers.ts';
 import { HtmlCommunityError, type HtmlCommunityService } from '../../services/html-community/service.ts';
@@ -61,7 +62,26 @@ export function createHtmlCommunityCmsRoutes(deps: { service: HtmlCommunityServi
     try {
       const offset = z.coerce.number().int().nonnegative().max(2_000_000_000).catch(0).parse(c.req.query('offset'));
       c.header('Cache-Control', 'no-store');
-      return c.json(await deps.service.listSeoReviews(extractAdminToken(c), offset));
+      const page = await deps.service.listSeoReviews(extractAdminToken(c), offset);
+      if (c.req.header('Accept')?.includes('text/html')) {
+        c.header('Content-Security-Policy', "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+        c.header('Referrer-Policy', 'no-referrer');
+        return c.html(renderSeoReviews(page, c.req.header('Accept-Language')));
+      }
+      return c.json(page);
+    } catch (err) {
+      return handleCmsError(c, err);
+    }
+  });
+
+  app.post('/seo/queue', bodyLimit({ maxSize: 4096 }), async c => {
+    try {
+      const providedToken = extractAdminToken(c);
+      deps.service.assertAdminToken(providedToken);
+      const parsed = seoReviewSchema.extend({ id: z.string().min(1).max(128) }).safeParse(await c.req.parseBody());
+      if (!parsed.success) return c.json({ error: { code: 'INVALID_ARGUMENT' } }, 400);
+      await deps.service.reviewSeoDraft({ ...parsed.data, providedToken });
+      return c.redirect('./queue', 303);
     } catch (err) {
       return handleCmsError(c, err);
     }

@@ -687,3 +687,31 @@ it('keeps pending copy out of rendered pages and sitemap alternates', async () =
   assert.doesNotMatch(html, /行星图集|How do I rotate|A guided tour/);
   assert.ok(!renderHtmlCommunitySitemapXml('https://example.org', [found!]).includes('/zh/html-explore/' + f.item.slug));
 });
+
+it('renders a localized text-only CMS queue and processes authenticated form decisions', async () => {
+  const f = await seoFixture(sampleItem(), async () => completion({
+    ...publicDraft, seoTitle: 'Read <notes> & examples', seoOverview: 'More at example.org',
+  }));
+  const token = crypto.randomUUID();
+  const service = new HtmlCommunityService({
+    store: f.store, publisher: f.publisher as unknown as ConstructorParameters<typeof HtmlCommunityService>[0]['publisher'],
+    adminToken: token,
+  });
+  await f.run();
+  const cms = createHtmlCommunityCmsRoutes({ service });
+  const headers = { 'x-html-community-admin-token': token, Accept: 'text/html', 'Accept-Language': 'zh-CN' };
+  const page = await cms.request('/seo/queue', { headers });
+  assert.match(page.headers.get('content-type') ?? '', /text\/html/);
+  const html = await page.text();
+  assert.ok(!html.includes(token));
+  assert.match(html, /Read &lt;notes&gt; &amp; examples/);
+  assert.match(html, /网址/);
+  assert.match(html, /行星图集/);
+  assert.doesNotMatch(html, /<notes>|<a [^>]*example.org/);
+  const draft = (await f.store.getSubmission(f.item.id))!.seoEnrichment!;
+  const body = new URLSearchParams({ id: f.item.id, version: draft.review!.version, digest: draft.review!.digest, decision: 'approved' });
+  const request = { method: 'POST', body, headers };
+  assert.equal((await cms.request('/seo/queue', { ...request, headers: {} })).status, 403);
+  assert.equal((await cms.request('/seo/queue', request)).status, 303);
+  assert.equal((await f.service.findSeoItem(f.item.id))?.seoDisplay?.overview, 'More at example.org');
+});
