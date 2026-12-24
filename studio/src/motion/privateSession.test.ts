@@ -220,9 +220,10 @@ it('rebinds workspace data without resetting an open project for the same user',
 it('rechecks the account when a cached page is restored without a focus event', async () => {
   network.mockResolvedValueOnce(me('one')).mockResolvedValueOnce(me('two'));
   await studioApiFetch(summary);
-  window.dispatchEvent(new PageTransitionEvent('pageshow'));
+  const show = (persisted: boolean) => document.body.dispatchEvent(new PageTransitionEvent('pageshow', { persisted, bubbles: true }));
+  show(false);
   expect(network).toHaveBeenCalledOnce();
-  window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  show(true);
   expect(network).toHaveBeenCalledTimes(2);
   await vi.waitFor(() => expect(readPrivateView()).toMatchObject({ owner: 'two', revision: 1 }));
 });
