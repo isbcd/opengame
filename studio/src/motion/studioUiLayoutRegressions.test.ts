@@ -115,7 +115,7 @@ describe('Studio UI layout regressions', () => {
     const inspectorDockBlock = assetsCss.match(
       /:root\[data-motion-ui\]\[data-motion-studio\] \.om-asset-inspector-pane \.om-image-dock-composer\s*\{([\s\S]*?)\}/,
     );
-    expect(inspectorDockBlock?.[1]).toContain('padding: var(--motion-space-12);');
+    expect(inspectorDockBlock?.[1]).toContain('padding: var(--od-space-12);');
     expect(inspectorDockBlock?.[1]).toContain('overflow-y: auto;');
 
     const controlsRowBlock = assetsCss.match(/\.om-dock-controls-row\s*\{([\s\S]*?)\}/);
