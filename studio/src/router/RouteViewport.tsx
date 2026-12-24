@@ -338,7 +338,7 @@ export function RouteViewport({
     ? sharedBoundaryDomain === 'game'
       ? '/studios/game'
       : sharedBoundaryDomain === 'design'
-        ? '/studios/design'
+        ? '/design'
         : sharedBoundaryDomain === 'opentv'
           ? '/studios/tv'
           : '/agent'

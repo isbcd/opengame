@@ -798,7 +798,14 @@ describe('@openmotion/observability/browser', () => {
     expect(normalizeObservabilityRoute('/models/gemini-4')).toBe('/models/:id');
     expect(normalizeObservabilityRoute('/studio/studios/secret-user-input')).toBe('/studio/studios/:id');
     expect(normalizeObservabilityRoute('/studio/studios/secret-user-input/canvas/abc')).toBe('/studio/studios/:id');
+    expect(normalizeObservabilityRoute('/studios/shorts')).toBe('/studios/shorts');
+    expect(normalizeObservabilityRoute('/studios/marketing')).toBe('/studios/marketing');
+    expect(normalizeObservabilityRoute('/studios/explainer')).toBe('/studios/explainer');
+    expect(normalizeObservabilityRoute('/studios/3d')).toBe('/studios/3d');
     expect(normalizeObservabilityRoute('/studio/design/secret-user-input')).toBe('/studio/design/:id');
+    expect(normalizeObservabilityRoute('/design/prototype')).toBe('/design/prototype');
+    expect(normalizeObservabilityRoute('/design/mobile-app')).toBe('/design/mobile-app');
+    expect(normalizeObservabilityRoute('/design/webgl')).toBe('/design/webgl');
     expect(normalizeObservabilityRoute('/studio/design/projects/secret-project')).toBe('/studio/design/projects/:id');
     expect(normalizeObservabilityRoute('/studio/design/raw/secret-project')).toBe('/studio/design/raw/:id');
     expect(normalizeObservabilityRoute('/studio/design/editor/secret-project')).toBe('/studio/design/editor/:id');

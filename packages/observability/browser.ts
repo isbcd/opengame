@@ -133,8 +133,32 @@ const PREVIEW_CREDENTIAL_RE = /(?:om_pt_[\w-]+\.[\w-]+|om_pl_[\w-]{43})/g;
 const EMAIL_SEGMENT_RE = /\/[^/?#]*(?:@|%40)[^/?#]*/gi;
 const DYNAMIC_ROUTE_SEGMENT_RE =
   /\/(projects|canvases|canvas|storyboard|interactive|stories|releases|remake|adapt|materials|jobs|sessions|nodes|assets|templates|skills|plugins|agent|super-agent|chats|runs|games|brand-kit|editor|play|versions|r|scenarios|model-hub|model-overview|models|creators|collections|auth)\/(?!:id(?:\/|$))[^/?#]+/gi;
-const KNOWN_STUDIO_ROUTE_SEGMENTS = new Set(['tv', 'game', 'design', 'motion', 'ads']);
-const KNOWN_DESIGN_ROUTE_SEGMENTS = new Set(['projects', 'raw', 'editor']);
+const KNOWN_STUDIO_ROUTE_SEGMENTS = new Set([
+  'design',
+  'motion',
+  'cinema',
+  'sound',
+  'shorts',
+  'marketing',
+  'ads',
+  'explainer',
+  '3d',
+  'game',
+  'tv',
+]);
+const KNOWN_DESIGN_ROUTE_SEGMENTS = new Set([
+  'projects',
+  'raw',
+  'editor',
+  'prototype',
+  'mobile-app',
+  'deck',
+  'document',
+  'poster',
+  'web-clone',
+  'live-artifact',
+  'webgl',
+]);
 const KNOWN_EXPLORE_SUBROUTES = new Set([
   'community',
   'product',
