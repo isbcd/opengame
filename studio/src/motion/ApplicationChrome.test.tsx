@@ -596,3 +596,12 @@ it('offers no upgrade while billing is unavailable', async () => {
   expect(document.querySelector('.om-account-upgrade')).toBeNull();
   expect(document.querySelector('[role="menu"] a[href*="pricing"]')).toBeNull();
 });
+
+it('displays the signed-in account avatar image inside the header trigger when present', async () => {
+  accountMock.account = { state: 'signed-in', plan: 'pro', user: { name: '黄巍', image: 'https://cdn.example.com/login.png' } };
+  mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+  await settle();
+  const img = document.querySelector<HTMLImageElement>('.om-account-trigger img');
+  expect(img).not.toBeNull();
+  expect(img!.getAttribute('src')).toBe('https://cdn.example.com/login.png');
+});

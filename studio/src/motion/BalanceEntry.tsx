@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import { MenuItem } from '../components/ui/Menu';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
@@ -44,11 +44,25 @@ export function BalanceRing({ share }: { share: number }) {
   </svg>;
 }
 
-/** Signed-in header avatar: a round initial concentrically framed by the remaining-credits ring. */
-export function AccountAvatar({ initial, share }: { initial?: string; share: number | null }) {
+/** Signed-in header avatar: displays the signed-in account photo when available, falling back to a round initial concentrically framed by the remaining-credits ring. */
+export function AccountAvatar({ initial, image, share }: { initial?: string; image?: string | null; share: number | null }) {
+  const src = typeof image === 'string' && /^https:\/\/[^\s]+$/i.test(image.trim()) ? image.trim() : null;
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); }, [src]);
+  const showImage = Boolean(src && !failed);
   return <>
     {share !== null && <BalanceRing share={share} />}
-    <span className={styles.face}>{initial}</span>
+    <span className={styles.face} data-has-image={showImage || undefined}>
+      {showImage ? (
+        <img
+          src={src!}
+          alt=""
+          className={styles.photo}
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+        />
+      ) : initial}
+    </span>
   </>;
 }
 

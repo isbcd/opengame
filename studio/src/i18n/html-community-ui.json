@@ -297,7 +297,13 @@
     "Deploys single HTML, folders, or ZIPs with automatic unused-file pruning": "支持单 HTML、文件夹或 ZIP 上传，自动裁剪未引用的冗余文件",
     "Supports cloud share links, profile tracking, and community submission": "支持一键云端直链分享、个人主页链接管理与社区投稿",
     "Preview full prompt": "展开查看完整提示词",
-    "Copy full prompt": "复制完整指令"
+    "Copy full prompt": "复制完整指令",
+    "Followed Creators": "已关注的创作者",
+    "No followed creators yet.": "暂未关注任何创作者。",
+    "Could not load this creation.": "无法加载该作品。",
+    "Could not post comment.": "发表评论失败。",
+    "Could not withdraw submission.": "撤回投稿失败。",
+    "Could not delete publication.": "删除发布失败。"
   },
   "ja": {
     "HTML Hub": "HTML ハブ",
@@ -597,7 +603,13 @@
     "Deploys single HTML, folders, or ZIPs with automatic unused-file pruning": "単一 HTML・フォルダ・ZIP に対応し、未使用ファイルを自動除外してデプロイします",
     "Supports cloud share links, profile tracking, and community submission": "クラウド共有リンク発行、プロフィール管理、コミュニティ投稿に対応",
     "Preview full prompt": "完全なプロンプトを表示",
-    "Copy full prompt": "完全な指示をコピー"
+    "Copy full prompt": "完全な指示をコピー",
+    "Followed Creators": "フォロー中のクリエイター",
+    "No followed creators yet.": "フォロー中のクリエイターはまだいません。",
+    "Could not load this creation.": "この作品を読み込めませんでした。",
+    "Could not post comment.": "コメントを投稿できませんでした。",
+    "Could not withdraw submission.": "投稿を取り下げられませんでした。",
+    "Could not delete publication.": "公開アイテムを削除できませんでした。"
   },
   "ko": {
     "HTML Hub": "HTML 허브",
@@ -897,7 +909,13 @@
     "Deploys single HTML, folders, or ZIPs with automatic unused-file pruning": "단일 HTML, 폴더 또는 ZIP을 미사용 파일 자동 제외와 함께 배포합니다",
     "Supports cloud share links, profile tracking, and community submission": "클라우드 공유 링크, 프로필 추적 및 커뮤니티 제출을 지원합니다",
     "Preview full prompt": "전체 프롬프트 미리보기",
-    "Copy full prompt": "전체 명령어 복사"
+    "Copy full prompt": "전체 명령어 복사",
+    "Followed Creators": "팔로우한 크리에이터",
+    "No followed creators yet.": "아직 팔로우한 크리에이터가 없습니다.",
+    "Could not load this creation.": "이 작품을 불러올 수 없습니다.",
+    "Could not post comment.": "댓글을 게시할 수 없습니다.",
+    "Could not withdraw submission.": "제출을 철회할 수 없습니다.",
+    "Could not delete publication.": "게시물을 삭제할 수 없습니다."
   },
   "de": {
     "HTML Hub": "HTML-Hub",
@@ -1197,7 +1215,13 @@
     "Deploys single HTML, folders, or ZIPs with automatic unused-file pruning": "Deployt einzelnes HTML, Ordner oder ZIPs mit automatischem Entfernen ungenutzter Dateien",
     "Supports cloud share links, profile tracking, and community submission": "Unterstützt Cloud-Share-Links, Profil-Tracking und Community-Einreichung",
     "Preview full prompt": "Vollständigen Prompt anzeigen",
-    "Copy full prompt": "Vollständigen Prompt kopieren"
+    "Copy full prompt": "Vollständigen Prompt kopieren",
+    "Followed Creators": "Gefolgte Creators",
+    "No followed creators yet.": "Noch keine Creators gefolgt.",
+    "Could not load this creation.": "Diese Kreation konnte nicht geladen werden.",
+    "Could not post comment.": "Kommentar konnte nicht gepostet werden.",
+    "Could not withdraw submission.": "Einreichung konnte nicht zurückgezogen werden.",
+    "Could not delete publication.": "Veröffentlichung konnte nicht gelöscht werden."
   },
   "fr": {
     "HTML Hub": "Hub HTML",
@@ -1497,7 +1521,13 @@
     "Deploys single HTML, folders, or ZIPs with automatic unused-file pruning": "Déploie HTML unique, dossiers ou ZIP avec élagage automatique des fichiers inutilisés",
     "Supports cloud share links, profile tracking, and community submission": "Prend en charge les liens cloud, le suivi de profil et la soumission communautaire",
     "Preview full prompt": "Aperçu de l’instruction complète",
-    "Copy full prompt": "Copier l’instruction complète"
+    "Copy full prompt": "Copier l’instruction complète",
+    "Followed Creators": "Créateurs suivis",
+    "No followed creators yet.": "Aucun créateur suivi.",
+    "Could not load this creation.": "Impossible de charger cette création.",
+    "Could not post comment.": "Impossible de publier le commentaire.",
+    "Could not withdraw submission.": "Impossible de retirer la soumission.",
+    "Could not delete publication.": "Impossible de supprimer la publication."
   },
   "ru": {
     "HTML Hub": "HTML-хаб",
@@ -1797,7 +1827,13 @@
     "Deploys single HTML, folders, or ZIPs with automatic unused-file pruning": "Разворачивает HTML, папки и ZIP с автоматическим удалением лишних файлов",
     "Supports cloud share links, profile tracking, and community submission": "Поддерживает облачные ссылки, профиль и отправку в сообщество",
     "Preview full prompt": "Показать полную инструкцию",
-    "Copy full prompt": "Копировать полную инструкцию"
+    "Copy full prompt": "Копировать полную инструкцию",
+    "Followed Creators": "Отслеживаемые авторы",
+    "No followed creators yet.": "Вы ещё не подписаны ни на одного автора.",
+    "Could not load this creation.": "Не удалось загрузить эту работу.",
+    "Could not post comment.": "Не удалось опубликовать комментарий.",
+    "Could not withdraw submission.": "Не удалось отозвать заявку.",
+    "Could not delete publication.": "Не удалось удалить публикацию."
   },
   "es": {
     "HTML Hub": "Centro HTML",
@@ -2097,7 +2133,13 @@
     "Deploys single HTML, folders, or ZIPs with automatic unused-file pruning": "Despliega HTML único, carpetas o ZIP eliminando archivos no usados",
     "Supports cloud share links, profile tracking, and community submission": "Admite enlaces cloud, perfil de publicaciones y envío a la comunidad",
     "Preview full prompt": "Ver instrucción completa",
-    "Copy full prompt": "Copiar instrucción completa"
+    "Copy full prompt": "Copiar instrucción completa",
+    "Followed Creators": "Creadores seguidos",
+    "No followed creators yet.": "Aún no sigues a ningún creador.",
+    "Could not load this creation.": "No se pudo cargar esta creación.",
+    "Could not post comment.": "No se pudo publicar el comentario.",
+    "Could not withdraw submission.": "No se pudo retirar la publicación.",
+    "Could not delete publication.": "No se pudo eliminar la publicación."
   },
   "pt-BR": {
     "HTML Hub": "Hub HTML",
@@ -2397,7 +2439,13 @@
     "Deploys single HTML, folders, or ZIPs with automatic unused-file pruning": "Publica HTML único, pastas ou ZIP removendo arquivos não usados automaticamente",
     "Supports cloud share links, profile tracking, and community submission": "Suporta links na nuvem, perfil de links e envio para a comunidade",
     "Preview full prompt": "Ver instrução completa",
-    "Copy full prompt": "Copiar instrução completa"
+    "Copy full prompt": "Copiar instrução completa",
+    "Followed Creators": "Criadores seguidos",
+    "No followed creators yet.": "Nenhum criador seguido ainda.",
+    "Could not load this creation.": "Não foi possível carregar esta criação.",
+    "Could not post comment.": "Não foi possível publicar o comentário.",
+    "Could not withdraw submission.": "Não foi possível retirar o envio.",
+    "Could not delete publication.": "Não foi possível excluir a publicação."
   },
   "it": {
     "HTML Hub": "Hub HTML",
@@ -2697,7 +2745,13 @@
     "Deploys single HTML, folders, or ZIPs with automatic unused-file pruning": "Pubblica HTML singolo, cartelle o ZIP rimuovendo i file inutilizzati",
     "Supports cloud share links, profile tracking, and community submission": "Supporta link cloud, tracciamento profilo e invio alla community",
     "Preview full prompt": "Mostra istruzione completa",
-    "Copy full prompt": "Copia istruzione completa"
+    "Copy full prompt": "Copia istruzione completa",
+    "Followed Creators": "Creator seguiti",
+    "No followed creators yet.": "Nessun creator seguito.",
+    "Could not load this creation.": "Impossibile caricare questa creazione.",
+    "Could not post comment.": "Impossibile pubblicare il commento.",
+    "Could not withdraw submission.": "Impossibile ritirare l'invio.",
+    "Could not delete publication.": "Impossibile eliminare la pubblicazione."
   },
   "tr": {
     "HTML Hub": "HTML Merkezi",
@@ -2997,6 +3051,12 @@
     "Deploys single HTML, folders, or ZIPs with automatic unused-file pruning": "Tek HTML, klasör veya ZIP’i kullanılmayan dosyaları ayıklayarak yayınlar",
     "Supports cloud share links, profile tracking, and community submission": "Bulut paylaşım bağlantıları, profil takibi ve topluluk gönderimini destekler",
     "Preview full prompt": "Tam talimatı önizle",
-    "Copy full prompt": "Tam talimatı kopyala"
+    "Copy full prompt": "Tam talimatı kopyala",
+    "Followed Creators": "Takip Edilen Üreticiler",
+    "No followed creators yet.": "Henüz takip edilen üretici yok.",
+    "Could not load this creation.": "Bu çalışma yüklenemedi.",
+    "Could not post comment.": "Yorum gönderilemedi.",
+    "Could not withdraw submission.": "Gönderim geri çekilemedi.",
+    "Could not delete publication.": "Yayın silinemedi."
   }
 }

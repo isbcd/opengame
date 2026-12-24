@@ -1146,7 +1146,7 @@ export function HtmlCommunityUploadDialog({
                         <span>{t(copied ? 'Copied' : 'Copy link')}</span>
                       </Button>
                       <a
-                        href={result.item.shareUrl}
+                        href={fullShareUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="om-html-warm-soft-btn om-html-link-anchor"

@@ -139,7 +139,7 @@ export function ApplicationAccountMenu({
   );
 
   const avatarGlyph = signedIn ? (
-    <AccountAvatar initial={avatarInitial} share={share} />
+    <AccountAvatar initial={avatarInitial} image={account?.user?.image} share={share} />
   ) : (
     <>
       <RemixIcon className="om-default-avatar-icon om-default-avatar-icon-outline" name="user-3-line" size={14} />

@@ -258,7 +258,7 @@ export function HomeTopNav({
           {t('Community', undefined, 'home nav')}
         </Button>
         <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={isOnCommunity ? 'page' : undefined} onClick={() => { click('nav_more', 'community'); writeWorkspaceHistory(communityTarget()); }}>
-          {t('Showcase', undefined, 'home nav')}
+          {t('News', undefined, 'home nav')}
         </Button>
         <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onMcp ? 'page' : undefined} onClick={() => { click('nav_mcp', 'mcp'); onOpenPage('mcp'); }}>
           MCP

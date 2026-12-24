@@ -74,6 +74,7 @@ export function HtmlCommunityDetailModal({
   onRemix,
   onItemUpdated,
   onSelectTopic,
+  onNotify,
 }: {
   itemId: string | null;
   poolItems?: readonly HtmlCommunityItem[];
@@ -83,6 +84,7 @@ export function HtmlCommunityDetailModal({
   onRemix: (item: HtmlCommunityItem) => void;
   onItemUpdated: (item: HtmlCommunityItem) => void;
   onSelectTopic: (topic: string) => void;
+  onNotify?: (message: string, variant?: 'info' | 'error') => void;
 }) {
   const { t, locale } = useI18n();
   const [internalId, setInternalId] = useState<string | null>(itemId);
@@ -102,6 +104,7 @@ export function HtmlCommunityDetailModal({
     reactions: [],
   });
   const [loading, setLoading] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [commentBody, setCommentBody] = useState('');
   const [replyTo, setReplyTo] = useState<HtmlCommunityComment | null>(null);
   const [posting, setPosting] = useState(false);
@@ -207,10 +210,12 @@ export function HtmlCommunityDetailModal({
   useEffect(() => {
     if (!activeId) {
       setItem(null);
+      setFetchError(null);
       return;
     }
     let alive = true;
     setLoading(true);
+    setFetchError(null);
     setComments([]);
     setViewer({ liked: false, bookmarked: false, reactions: [] });
     setCommentBody('');
@@ -231,6 +236,10 @@ export function HtmlCommunityDetailModal({
         setRelatedItems(res.related);
         setViewer(res.viewer);
         void htmlCommunityClient.interact(activeId, { action: 'view' }).catch(() => {});
+      })
+      .catch(err => {
+        if (!alive) return;
+        setFetchError(err instanceof Error ? err.message : t('Could not load this creation.'));
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -386,7 +395,7 @@ export function HtmlCommunityDetailModal({
     && !mediaReady
     && !loadFailed;
   const isSlowLoad = Boolean(frameIdentity) && slowFrameIdentity === frameIdentity && !mediaReady;
-  const showLoaderOverlay = (!activeItem && loading) || (Boolean(embedSrc) && loaderDismissedIdentity !== frameIdentity);
+  const showLoaderOverlay = !fetchError && ((!activeItem && loading) || (Boolean(embedSrc) && loaderDismissedIdentity !== frameIdentity));
 
   useEffect(() => {
     return () => {
@@ -515,6 +524,8 @@ export function HtmlCommunityDetailModal({
       const updated = { ...activeItem, stats: { ...activeItem.stats, comments: res.comments.length } };
       setItem(updated);
       onItemUpdated(updated);
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : t('Could not post comment.'), 'error');
     } finally {
       setPosting(false);
     }
@@ -770,6 +781,26 @@ export function HtmlCommunityDetailModal({
                         {t('Open external link')}
                       </a>
                     )}
+                  </div>
+                ) : !activeItem && fetchError ? (
+                  <div className="om-html-detail-external" role="alert">
+                    <RemixIcon name="error-warning-line" size={24} />
+                    <span>{fetchError || t('Could not load this creation.')}</span>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {canSwitch && (
+                        <Button
+                          type="button"
+                          variant="plain"
+                          className="om-html-card-primary-btn"
+                          onClick={goNext}
+                        >
+                          {t('Next item')}
+                        </Button>
+                      )}
+                      <Button type="button" variant="primary" onClick={onClose}>
+                        {t('Close')}
+                      </Button>
+                    </div>
                   </div>
                 ) : null}
 

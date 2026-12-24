@@ -492,3 +492,65 @@ test('in-place updateSubmissionId preserves shareUrl, stats, comments, bumps ver
     err => err instanceof HtmlCommunityError && err.code === 'NOT_FOUND',
   );
 });
+
+test('production cover URLs, pub-* owner getItem, submitExistingToCommunity visuals, and followedAuthors snapshot work end-to-end', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'html-comm-chain-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const webPublishService = createMockWebPublishService(dir, true);
+  const service = new HtmlCommunityService(dir, { webPublishService });
+
+  // 1. Production asset paths (/editor-assets/ & /web/catalog/) allowed; path traversal rejected
+  const prodCover = await service.updateProfile({ coverUrl: '/editor-assets/demo-cover.jpg' });
+  assert.equal(prodCover.coverUrl, '/editor-assets/demo-cover.jpg');
+  const catalogCover = await service.updateProfile({ coverUrl: '/web/catalog/covers/demo.webp' });
+  assert.equal(catalogCover.coverUrl, '/web/catalog/covers/demo.webp');
+  await assert.rejects(
+    () => service.updateProfile({ coverUrl: '/editor-assets/../secret.jpg' }),
+    err => err instanceof HtmlCommunityError && err.code === 'INVALID_MEDIA_URL',
+  );
+
+  // 2. Design publication resolves via getItem('pub-...') and keeps local preview when submitted to community
+  const designProj = await designProjectsFor(dir).create({
+    requestId: 'req-chain-deck-1',
+    scenario: 'deck',
+    title: 'Chain Audit Deck',
+  });
+  await webPublishService.publish({
+    kind: 'design',
+    id: designProj.id,
+    title: designProj.title,
+    entryPath: designProj.entry,
+    sourceRevision: designProj.revision,
+    sourcePath: designProj.path,
+  });
+
+  const ownerDetail = await service.getItem(`pub-design-${designProj.id}`);
+  assert.equal(ownerDetail.item.id, `pub-design-${designProj.id}`);
+  assert.equal(ownerDetail.item.previewUrl, `/motion-api/design/raw/${designProj.id}/${designProj.entry}`);
+
+  // Interactions & comments on pub-* items also succeed (no 404 or double-counting when DetailModal opens a pub-* item)
+  const interactedPub = await service.interact(ownerDetail.item.id, { action: 'view' });
+  assert.equal(interactedPub.item.stats.views, 1);
+  const interactedPub2 = await service.interact(ownerDetail.item.id, { action: 'view' });
+  assert.equal(interactedPub2.item.stats.views, 2);
+  assert.equal((await service.getItem(ownerDetail.item.id)).item.stats.views, 2);
+  const pubCmt = await service.addComment(ownerDetail.item.id, { body: 'Testing pub-* comment' });
+  assert.equal(pubCmt.comments.length, 1);
+
+  const submitted = await service.submitExistingToCommunity({
+    targetKind: 'design',
+    targetId: designProj.id,
+  });
+  assert.equal(submitted.moderationStatus, 'pending');
+  assert.equal(submitted.previewUrl, `/motion-api/design/raw/${designProj.id}/${designProj.entry}`);
+
+  // 3. Followed authors resolve cleanly in getUserProfileSnapshot
+  const feed = await service.feed({ limit: 3 });
+  const firstAuthor = feed.items[0]!.authorId;
+  await service.updateFollows({ authorId: firstAuthor, on: true });
+  const snap = await service.getUserProfileSnapshot();
+  const matchedAuthor = snap.followedAuthors?.find(a => a.authorId === firstAuthor);
+  assert.ok(matchedAuthor, 'Expected followed author to be resolved in profile snapshot');
+  assert.ok(matchedAuthor.authorName.length > 0);
+});

@@ -417,4 +417,59 @@ describe('HtmlCommunityDetailModal', () => {
 
     vi.useRealTimers();
   });
+
+  it('shows a graceful recovery error state when fetchItem fails on a broken deep link', async () => {
+    vi.spyOn(htmlCommunityClient, 'fetchItem').mockRejectedValueOnce(new Error('HTML item not found'));
+    vi.spyOn(htmlCommunityClient, 'fetchFeed').mockResolvedValueOnce({
+      items: [],
+      nextCursor: null,
+      total: 0,
+      sort: 'for_you',
+      categoryCounts: { all: 0, games: 0, 'web-apps': 0, 'decks-reports': 0, 'tools-dashboards': 0, 'motion-3d': 0, other: 0 },
+      hotItems7d: [],
+      hotItems30d: [],
+      hotTopics: [],
+      suggestedAuthors: [],
+      pendingModerationCount: 0,
+      viewer: {
+        viewerId: 'viewer-1',
+        likedIds: [],
+        bookmarkedIds: [],
+        reactions: {},
+        follows: { categories: [], topics: [], authors: [] },
+      },
+    });
+    const onClose = vi.fn();
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <I18nProvider locale="en">
+          <HtmlCommunityDetailModal
+            itemId="missing-deep-link"
+            poolItems={[]}
+            onClose={onClose}
+            onRemix={() => {}}
+            onItemUpdated={() => {}}
+            onSelectTopic={() => {}}
+          />
+        </I18nProvider>,
+      );
+      await flushMicrotasks();
+    });
+
+    const alertEl = document.body.querySelector('.om-html-detail-external[role="alert"]');
+    expect(alertEl).not.toBeNull();
+    expect(alertEl!.textContent).toContain('HTML item not found');
+    expect(document.body.querySelector('.om-html-detail-loader[data-detail-loader="true"]')).toBeNull();
+
+    const closeBtn = Array.from(alertEl!.querySelectorAll<HTMLButtonElement>('button')).find(
+      btn => btn.textContent === 'Close',
+    );
+    expect(closeBtn).toBeDefined();
+    await act(async () => {
+      closeBtn!.click();
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

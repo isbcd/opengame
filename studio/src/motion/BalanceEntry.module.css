@@ -26,6 +26,7 @@
   place-items: center;
   width: 20px;
   height: 20px;
+  overflow: hidden;
   border-radius: 50%;
   background: color-mix(in srgb, var(--motion-text) 14%, var(--motion-panel));
   color: var(--motion-strong);
@@ -33,6 +34,12 @@
   font-weight: var(--motion-weight-semibold);
   line-height: 1;
   transition: background var(--motion-duration-fast) var(--motion-ease-out);
+}
+.photo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 :global(.om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"])) .face {
   background: color-mix(in srgb, var(--motion-text) 18%, var(--motion-panel));

@@ -217,7 +217,7 @@ export function ProfilePage({
 }: {
   initialTab?: ProfileTabId | null;
   onTabChange?: (tab: ProfileTabId) => void;
-  onOpenHtmlCommunity: () => void;
+  onOpenHtmlCommunity: (topic?: string) => void;
   onRemixItem: (item: HtmlCommunityItem) => void;
   onNotify?: (message: string, variant?: 'info' | 'error') => void;
 }) {
@@ -389,6 +389,8 @@ export function ProfilePage({
       await htmlCommunityClient.withdrawSubmission(item.id);
       await loadProfile();
       onNotify?.(t('Withdrawn from public community feed.'), 'info');
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : t('Could not withdraw submission.'), 'error');
     } finally {
       setBusyId(null);
     }
@@ -413,16 +415,33 @@ export function ProfilePage({
       await htmlCommunityClient.deleteSubmission(item.id, true);
       await loadProfile();
       onNotify?.(t('Publication removed'), 'info');
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : t('Could not delete publication.'), 'error');
     } finally {
       setBusyId(null);
     }
   };
 
   const handleUnfollow = async (patch: { category?: HtmlCommunityCategory; topic?: string; authorId?: string; resetRecommendations?: boolean }) => {
-    const res = await htmlCommunityClient.updateFollows({ ...patch, on: false });
-    setData(prev => (prev ? { ...prev, profile: { ...prev.profile, follows: res.follows } } : prev));
-    if (patch.resetRecommendations) {
-      onNotify?.(t('Recommendation history reset'), 'info');
+    try {
+      const res = await htmlCommunityClient.updateFollows({ ...patch, on: false });
+      const resWithAuthors = res as typeof res & { followedAuthors?: HtmlUserProfileResponse['followedAuthors'] };
+      setData(prev => {
+        if (!prev) return prev;
+        const nextAuthors = patch.authorId
+          ? (prev.followedAuthors ?? []).filter(a => a.authorId !== patch.authorId)
+          : resWithAuthors.followedAuthors ?? prev.followedAuthors;
+        return {
+          ...prev,
+          profile: { ...prev.profile, follows: res.follows },
+          ...(nextAuthors ? { followedAuthors: nextAuthors } : {}),
+        };
+      });
+      if (patch.resetRecommendations) {
+        onNotify?.(t('Recommendation history reset'), 'info');
+      }
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : t('Failed to update profile'), 'error');
     }
   };
 
@@ -694,7 +713,7 @@ export function ProfilePage({
                   <span>{t('Upload & Publish HTML')}</span>
                   <span className="om-html-free-badge">{t('FREE')}</span>
                 </Button>
-                <Button type="button" size="lg" variant="plain" className="om-profile-tonal-btn" onClick={onOpenHtmlCommunity}>
+                <Button type="button" size="lg" variant="plain" className="om-profile-tonal-btn" onClick={() => onOpenHtmlCommunity()}>
                   <RemixIcon name="apps-2-fill" size={15} />
                   <span>{t('Community', undefined, 'home nav')}</span>
                 </Button>
@@ -1004,7 +1023,7 @@ export function ProfilePage({
                               {t('Share on X')}
                             </MenuItem>
                           )}
-                          {item.id.startsWith('sub-') && (
+                          {(item.id.startsWith('sub-') || item.id.startsWith('pub-')) && (
                             <MenuItem
                               icon={<RemixIcon name="eye-line" size={14} />}
                               onClick={() => setDetailId(item.id)}
@@ -1060,7 +1079,7 @@ export function ProfilePage({
               <span className="text-xs text-text-muted">
                 {t('Bookmark or like items in HTML Community to keep them here.')}
               </span>
-              <Button type="button" size="lg" variant="plain" className="om-profile-tonal-btn" onClick={onOpenHtmlCommunity}>
+              <Button type="button" size="lg" variant="plain" className="om-profile-tonal-btn" onClick={() => onOpenHtmlCommunity()}>
                 <RemixIcon name="apps-2-fill" size={15} />
                 <span>{t('Community', undefined, 'home nav')}</span>
               </Button>
@@ -1199,6 +1218,45 @@ export function ProfilePage({
                   )}
                 </div>
               </div>
+
+              <div className="om-profile-following-card">
+                <h3 className="om-profile-following-title">
+                  <RemixIcon name="group-line" size={14} />
+                  <span>{t('Followed Creators')}</span>
+                </h3>
+                <div className="om-html-topic-wrap">
+                  {(() => {
+                    const resolvedAuthors = data?.followedAuthors
+                      ?? (data?.profile.follows.authors ?? []).map(authorId => ({
+                        authorId,
+                        authorName: authorId,
+                        authorAvatar: null,
+                      }));
+                    if (resolvedAuthors.length === 0) {
+                      return <span className="text-xs text-text-muted">{t('No followed creators yet.')}</span>;
+                    }
+                    return resolvedAuthors.map(author => (
+                      <Button
+                        key={author.authorId}
+                        type="button"
+                        size="sm"
+                        variant="plain"
+                        className="om-profile-action-btn"
+                        onClick={() => void handleUnfollow({ authorId: author.authorId })}
+                      >
+                        <CreatorAvatar
+                          authorId={author.authorId}
+                          authorName={author.authorName}
+                          avatarUrl={author.authorAvatar}
+                          size="xs"
+                        />
+                        <span>{author.authorName}</span>
+                        <RemixIcon name="close-line" size={12} />
+                      </Button>
+                    ));
+                  })()}
+                </div>
+              </div>
             </div>
 
             <div className="om-profile-reset-bar">
@@ -1227,10 +1285,11 @@ export function ProfilePage({
           onClose={() => setDetailId(null)}
           onRemix={onRemixItem}
           onItemUpdated={() => { void loadProfile(); }}
-          onSelectTopic={() => {
+          onSelectTopic={tag => {
             setDetailId(null);
-            onOpenHtmlCommunity();
+            onOpenHtmlCommunity(tag);
           }}
+          onNotify={onNotify}
         />
 
         {qrItem && (

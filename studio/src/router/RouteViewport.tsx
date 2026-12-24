@@ -83,7 +83,11 @@ function buildHtmlRemixHandoff(item: HtmlCommunityItem, locale: string): SuperAg
   const zh = locale.toLowerCase().startsWith('zh');
   const localizedTitle = (zh ? item.i18n?.['zh-CN']?.title : undefined) || item.title;
   const localizedDesc = (zh ? item.i18n?.['zh-CN']?.description : undefined) || item.description;
-  const previewHref = item.previewUrl || item.shareUrl || undefined;
+  const rawPreviewHref = item.previewUrl || item.shareUrl || undefined;
+  const previewHref =
+    rawPreviewHref && rawPreviewHref.startsWith('/') && typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin}${rawPreviewHref}`
+      : rawPreviewHref;
 
   const attachmentKind: SuperAgentResourceAttachment['kind'] =
     item.sourceKind === 'game-template' || mode === 'game'
@@ -202,6 +206,7 @@ export type RouteViewportProps = {
   returnToExplore: () => void;
   returnToSuperAgent: () => void;
   selectAssetRoute: (assetId: string | null, assetVersion: string | null) => void;
+  onNotify?: (message: string, variant?: 'info' | 'error') => void;
 };
 
 export function RouteViewport({
@@ -249,6 +254,7 @@ export function RouteViewport({
   returnToExplore,
   returnToSuperAgent,
   selectAssetRoute,
+  onNotify,
 }: RouteViewportProps) {
   const { t, locale } = useI18n();
   const isZh = locale.toLowerCase().startsWith('zh');
@@ -401,6 +407,7 @@ export function RouteViewport({
           <RouteSurface>
             <LazyHtmlCommunityPage
               initialItemId={page.htmlCommunityItem}
+              initialTopic={page.htmlCommunityTopic}
               onItemRouteChange={itemId => navigatePage({ htmlCommunity: true, htmlCommunityItem: itemId }, true)}
               onRemixItem={item => {
                 const handoff = buildHtmlRemixHandoff(item, locale);
@@ -415,6 +422,7 @@ export function RouteViewport({
               }}
               onOpenProfile={() => navigatePage({ profile: true, profileTab: 'links', settings: null, templates: false })}
               onOpenMcp={() => openMcp(undefined, undefined, true)}
+              onNotify={onNotify}
             />
           </RouteSurface>
         </div>
@@ -426,7 +434,7 @@ export function RouteViewport({
             <LazyProfilePage
               initialTab={page.profileTab}
               onTabChange={profileTab => navigatePage({ profileTab }, true)}
-              onOpenHtmlCommunity={() => navigatePage({ htmlCommunity: true, htmlCommunityItem: null, settings: null, templates: false })}
+              onOpenHtmlCommunity={(topicTag?: string) => navigatePage({ htmlCommunity: true, htmlCommunityItem: null, htmlCommunityTopic: topicTag ?? null, settings: null, templates: false })}
               onRemixItem={item => {
                 const handoff = buildHtmlRemixHandoff(item, locale);
                 queueSuperAgentHandoff(handoff);
@@ -438,6 +446,7 @@ export function RouteViewport({
                   );
                 });
               }}
+              onNotify={onNotify}
             />
           </RouteSurface>
         </div>

@@ -287,6 +287,12 @@ export type HtmlUserProfileResponse = {
   publications: HtmlCommunityItem[];
   savedItems: HtmlCommunityItem[];
   likedItems: HtmlCommunityItem[];
+  followedAuthors?: Array<{
+    authorId: string;
+    authorName: string;
+    authorHandle?: string;
+    authorAvatar?: string | null;
+  }>;
 };
 
 export function isValidHtmlCategory(value: unknown): value is HtmlCommunityCategory {

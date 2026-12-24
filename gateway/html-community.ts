@@ -117,7 +117,7 @@ function normalizeProfileMediaUrl(raw: unknown): string | null | undefined {
     clean.startsWith('/motion-api/html-community/media/')
     || clean.startsWith('/motion-api/html-community/pub-asset/')
     || clean.startsWith('/motion-api/games/')
-    || ((clean.startsWith('/src/') || clean.startsWith('/assets/')) && !clean.includes('..'))
+    || ((clean.startsWith('/src/') || clean.startsWith('/assets/') || clean.startsWith('/editor-assets/') || clean.startsWith('/web/catalog/')) && !clean.includes('..'))
     || /^https:\/\/[^\s]+$/i.test(clean)
   ) {
     return clean;
@@ -985,6 +985,24 @@ export class HtmlCommunityService {
     const shareUrl = deployment?.url || existingToUpdate?.shareUrl || localPreviewUrl;
     const previewUrl = localPreviewUrl || deployment?.url || '';
 
+    let projectCoverUrl: string | null = null;
+    if (!existingToUpdate?.coverUrl && (targetKind === 'game' || targetKind === 'motion')) {
+      if (targetKind === 'game') {
+        const gameList = await new GameProjects(this.dataDirectory).catalog().then(c => c.games).catch((): GameCard[] => []);
+        const gameCard = gameList.find(g => g.id === targetId);
+        if (gameCard?.cover) {
+          projectCoverUrl = gameCard.cover.startsWith('/api/games/')
+            ? `/motion-api/games/${gameCard.cover.slice('/api/games/'.length)}`
+            : gameCard.cover;
+        }
+      } else {
+        const thumb = await this.resolveMotionThumbnailFile(targetId);
+        if (thumb) {
+          projectCoverUrl = `/motion-api/html-community/pub-asset/motion/${encodeURIComponent(targetId)}/thumb`;
+        }
+      }
+    }
+
     const item = await this.runSerialized(async () => {
       const state = await this.readState();
       const profile = await this.ensureProfile(state, viewer.viewerId, viewer.displayName);
@@ -1004,7 +1022,7 @@ export class HtmlCommunityService {
         deploymentMode: deployment ? 'cloud' : 'local_preview',
         shareUrl,
         previewUrl,
-        coverUrl: existing?.coverUrl ?? null,
+        coverUrl: existing?.coverUrl ?? projectCoverUrl ?? null,
         authorId: viewer.viewerId,
         authorName: profile.displayName || viewer.displayName || 'Creator',
         authorHandle: profile.handle,
@@ -1098,7 +1116,15 @@ export class HtmlCommunityService {
     allowRemix?: boolean;
   }): Promise<HtmlCommunitySubmissionRecord> {
     const viewer = await resolveHtmlCommunityViewer(this.dataDirectory);
-    const publications = await this.publishService.listAll().then(r => r.publications).catch(() => [] as WebPublicationRecord[]);
+    const [publications, seeded, designList, gameList] = await Promise.all([
+      this.publishService.listAll().then(r => r.publications).catch(() => [] as WebPublicationRecord[]),
+      loadSeededHtmlCommunityCatalog(),
+      designProjectsFor(this.dataDirectory).list({ trashed: false }).catch((): DesignProject[] => []),
+      new GameProjects(this.dataDirectory).catalog().then(c => c.games).catch((): GameCard[] => []),
+    ]);
+    const corpusMap = new Map(seeded.map(item => [item.id, item] as const));
+    const designMap = new Map(designList.map(d => [d.id, d] as const));
+    const gameMap = new Map(gameList.map(g => [g.id, g] as const));
 
     return this.runSerialized(async () => {
       const state = await this.readState();
@@ -1117,23 +1143,30 @@ export class HtmlCommunityService {
         if (!pub) {
           throw new HtmlCommunityError('Published item not found. Deploy to cloud first.', 404, 'NOT_FOUND');
         }
+        const visuals = await this.resolvePublicationVisuals(pub, designMap, gameMap, corpusMap);
         const id = `sub-${pub.targetKind}-${slugifyTitle(pub.targetId)}-${createHash('sha256').update(`${pub.targetKind}:${pub.targetId}`).digest('hex').slice(0, 6)}`;
         const title = input.title?.trim() || pub.name || pub.targetId;
+        const description = input.description?.trim() || visuals.description || '';
         const category = input.category && isValidHtmlCategory(input.category)
           ? input.category
-          : inferHtmlCategoryFromMetadata({ scenario: pub.targetKind, title, description: input.description, tags: input.tags });
+          : inferHtmlCategoryFromMetadata({
+              scenario: visuals.scenario || pub.targetKind,
+              title,
+              description,
+              tags: [...(input.tags ?? []), ...visuals.extraTags],
+            });
         targetRecord = {
           id,
           slug: pub.slug,
           title,
-          description: input.description?.trim() || '',
+          description,
           category,
-          tags: normalizeHtmlTags(input.tags?.length ? input.tags : [pub.targetKind, category]),
+          tags: normalizeHtmlTags(input.tags?.length ? input.tags : [pub.targetKind, category, ...visuals.extraTags]),
           sourceKind: 'user-published',
           deploymentMode: 'cloud',
           shareUrl: pub.url || '',
-          previewUrl: pub.url || '',
-          coverUrl: null,
+          previewUrl: visuals.previewUrl || pub.url || '',
+          coverUrl: visuals.coverUrl,
           authorId: viewer.viewerId,
           authorName: profile.displayName || viewer.displayName || 'Creator',
           authorHandle: profile.handle,
@@ -1410,6 +1443,111 @@ export class HtmlCommunityService {
     };
   }
 
+  private buildRawPublicationItem(
+    pub: WebPublicationRecord,
+    visuals: {
+      coverUrl: string | null;
+      previewUrl: string;
+      description: string;
+      scenario?: string;
+      extraTags: string[];
+    },
+    profile: { displayName: string; handle: string },
+    viewerId: string,
+  ): HtmlCommunityItem {
+    const category = inferHtmlCategoryFromMetadata({
+      scenario: visuals.scenario,
+      title: pub.name,
+      description: visuals.description,
+      tags: [
+        pub.targetKind,
+        ...visuals.extraTags,
+        ...pub.targetId.split(/[-_]+/),
+        ...(pub.slug ? pub.slug.split(/[-_]+/) : []),
+      ],
+    });
+    return {
+      id: `pub-${pub.targetKind}-${pub.targetId}`,
+      slug: pub.slug,
+      title: pub.name || pub.targetId,
+      description: visuals.description,
+      category,
+      tags: normalizeHtmlTags([pub.targetKind, category, ...visuals.extraTags]),
+      sourceKind: 'user-published',
+      deploymentMode: 'cloud',
+      shareUrl: pub.url || '',
+      previewUrl: visuals.previewUrl,
+      coverUrl: visuals.coverUrl,
+      authorId: viewerId,
+      authorName: profile.displayName,
+      authorHandle: profile.handle,
+      visibility: 'unlisted',
+      moderationStatus: 'none',
+      allowRemix: true,
+      remixTarget: {
+        studio: pub.targetKind === 'game' ? 'game' : pub.targetKind === 'motion' ? 'motion' : 'design',
+        mode: pub.targetKind === 'game' ? 'game' : pub.targetKind === 'motion' ? 'motion' : 'design',
+        prompt: `Create a new version inspired by "${pub.name || pub.targetId}".`,
+      },
+      qualityScore: 80,
+      createdAt: pub.publishedAt,
+      updatedAt: pub.updatedAt,
+      publishedAt: pub.publishedAt,
+      stats: {
+        views: pub.stats?.plays ?? 0,
+        plays: pub.stats?.plays ?? 0,
+        likes: 0,
+        remixes: 0,
+        comments: 0,
+        shares: 0,
+        reactions: {},
+      },
+      webPublish: {
+        targetKind: pub.targetKind,
+        targetId: pub.targetId,
+        slug: pub.slug,
+        version: pub.version,
+        status: pub.status,
+        totalBytes: pub.totalBytes,
+        fileCount: pub.fileCount,
+        cloudStats: pub.stats,
+      },
+    };
+  }
+
+  private async findOwnedPublicationItem(
+    id: string,
+    preloaded?: {
+      viewer?: { viewerId: string; displayName?: string };
+      state?: PersistedHtmlCommunityState;
+    },
+  ): Promise<HtmlCommunityItem | undefined> {
+    if (!id.startsWith('pub-')) return undefined;
+    const webPubs = await this.publishService.listAll().then(r => r.publications).catch(() => [] as WebPublicationRecord[]);
+    const pub = webPubs.find(entry => `pub-${entry.targetKind}-${entry.targetId}` === id);
+    if (!pub) return undefined;
+
+    const viewer = preloaded?.viewer ?? await resolveHtmlCommunityViewer(this.dataDirectory);
+    const state = preloaded?.state ?? await this.readState();
+    const profile = state.profiles[viewer.viewerId] ?? defaultProfile(viewer.viewerId, viewer.displayName);
+    const [corpus, designList, gameList] = await Promise.all([
+      pub.targetKind === 'design' ? this.loadMergedCorpus(state) : Promise.resolve([] as HtmlCommunityItem[]),
+      pub.targetKind === 'design'
+        ? designProjectsFor(this.dataDirectory).list({ trashed: false }).catch((): DesignProject[] => [])
+        : Promise.resolve([] as DesignProject[]),
+      pub.targetKind === 'game'
+        ? new GameProjects(this.dataDirectory).catalog().then(c => c.games).catch((): GameCard[] => [])
+        : Promise.resolve([] as GameCard[]),
+    ]);
+    const visuals = await this.resolvePublicationVisuals(
+      pub,
+      new Map(designList.map(d => [d.id, d] as const)),
+      new Map(gameList.map(g => [g.id, g] as const)),
+      new Map(corpus.map(item => [item.id, item] as const)),
+    );
+    return this.buildRawPublicationItem(pub, visuals, profile, viewer.viewerId);
+  }
+
   async getItem(id: string): Promise<{
     item: HtmlCommunityItem;
     comments: HtmlCommunityComment[];
@@ -1420,7 +1558,13 @@ export class HtmlCommunityService {
     const state = await this.readState();
     const profile = state.profiles[viewer.viewerId] ?? defaultProfile(viewer.viewerId, viewer.displayName);
     const corpus = await this.loadMergedCorpus(state);
-    const item = corpus.find(entry => entry.id === id);
+    let item = corpus.find(entry => entry.id === id);
+    if (!item && id.startsWith('pub-')) {
+      const rawPub = await this.findOwnedPublicationItem(id, { viewer, state });
+      if (rawPub) {
+        item = this.mergeStats(rawPub, state);
+      }
+    }
     if (!item) throw new HtmlCommunityError('HTML item not found', 404, 'NOT_FOUND');
 
     const canViewPrivate = item.authorId === viewer.viewerId;
@@ -1461,11 +1605,12 @@ export class HtmlCommunityService {
   }> {
     const viewer = await resolveHtmlCommunityViewer(this.dataDirectory);
     const seeded = await loadSeededHtmlCommunityCatalog();
+    const pubFallback = id.startsWith('pub-') ? await this.findOwnedPublicationItem(id) : undefined;
 
     return this.runSerialized(async () => {
       const state = await this.readState();
       const profile = await this.ensureProfile(state, viewer.viewerId, viewer.displayName);
-      const baseItem = state.submissions[id] ?? seeded.find(entry => entry.id === id);
+      const baseItem = state.submissions[id] ?? seeded.find(entry => entry.id === id) ?? pubFallback;
       if (!baseItem) throw new HtmlCommunityError('HTML item not found', 404, 'NOT_FOUND');
 
       const override = state.statsOverrides[id] ?? {
@@ -1586,11 +1731,12 @@ export class HtmlCommunityService {
     }
     const viewer = await resolveHtmlCommunityViewer(this.dataDirectory);
     const seeded = await loadSeededHtmlCommunityCatalog();
+    const pubFallback = id.startsWith('pub-') ? await this.findOwnedPublicationItem(id) : undefined;
 
     return this.runSerialized(async () => {
       const state = await this.readState();
       const profile = await this.ensureProfile(state, viewer.viewerId, viewer.displayName);
-      const baseItem = state.submissions[id] ?? seeded.find(entry => entry.id === id);
+      const baseItem = state.submissions[id] ?? seeded.find(entry => entry.id === id) ?? pubFallback;
       if (!baseItem) throw new HtmlCommunityError('HTML item not found', 404, 'NOT_FOUND');
 
       const existingComments = state.comments[id] ?? [];
@@ -1848,6 +1994,68 @@ export class HtmlCommunityService {
     };
   }
 
+  private async resolvePublicationVisuals(
+    pub: Pick<WebPublicationRecord, 'targetKind' | 'targetId' | 'url' | 'entryPath'>,
+    designMap: Map<string, DesignProject>,
+    gameMap: Map<string, GameCard>,
+    corpusMap: Map<string, HtmlCommunityItem>,
+  ): Promise<{
+    coverUrl: string | null;
+    previewUrl: string;
+    description: string;
+    scenario?: string;
+    extraTags: string[];
+  }> {
+    let coverUrl: string | null = null;
+    let previewUrl = pub.url || '';
+    let description = '';
+    let scenario: string | undefined = pub.targetKind === 'game' ? 'game' : pub.targetKind === 'motion' ? 'motion' : undefined;
+    const extraTags: string[] = [];
+
+    if (pub.targetKind === 'design') {
+      const designProj = designMap.get(pub.targetId);
+      if (designProj) {
+        previewUrl = designRoutes.raw(designProj.id, designProj.entry || pub.entryPath || 'index.html');
+        scenario = designProj.scenario;
+        extraTags.push(designProj.scenario);
+      }
+    } else if (pub.targetKind === 'game') {
+      const gameCard = gameMap.get(pub.targetId);
+      if (gameCard) {
+        if (gameCard.cover) {
+          coverUrl = gameCard.cover.startsWith('/api/games/')
+            ? `/motion-api/games/${gameCard.cover.slice('/api/games/'.length)}`
+            : gameCard.cover;
+        }
+        previewUrl = `/motion-api/games/${encodeURIComponent(gameCard.id)}/play/index.html`;
+        description = gameCard.description || '';
+        if (gameCard.genre) extraTags.push(gameCard.genre);
+        if (gameCard.style) extraTags.push(gameCard.style);
+      } else if (pub.targetId.startsWith('community-')) {
+        const curated = corpusMap.get(`curated-${pub.targetId.slice('community-'.length)}`);
+        if (curated) {
+          coverUrl = curated.coverUrl ?? null;
+          description = curated.description || '';
+          extraTags.push(...curated.tags);
+        }
+      }
+    } else if (pub.targetKind === 'motion') {
+      const thumb = await this.resolveMotionThumbnailFile(pub.targetId);
+      if (thumb) {
+        coverUrl = `/motion-api/html-community/pub-asset/motion/${encodeURIComponent(pub.targetId)}/thumb`;
+      }
+    } else if (pub.targetKind === 'html' && pub.targetId.startsWith('creator-profile-')) {
+      const profileSlug = pub.targetId.slice('creator-profile-'.length);
+      const cachedEntry = await this.readCachedProfilePreviewFile(profileSlug, 'index.html');
+      if (cachedEntry) {
+        previewUrl = `/motion-api/html-community/pub-asset/profile-cache/${encodeURIComponent(profileSlug)}/index.html`;
+      }
+      extraTags.push('profile');
+    }
+
+    return { coverUrl, previewUrl, description, scenario, extraTags };
+  }
+
   async getUserProfileSnapshot(accountSummary?: AccountSummary | null): Promise<HtmlUserProfileResponse> {
     const viewer = await resolveHtmlCommunityViewer(this.dataDirectory);
     const state = await this.readState();
@@ -1883,118 +2091,36 @@ export class HtmlCommunityService {
         continue;
       }
 
-      let coverUrl: string | null = null;
-      let previewUrl = pub.url || '';
-      let description = '';
-      let scenario: string | undefined = pub.targetKind === 'game' ? 'game' : pub.targetKind === 'motion' ? 'motion' : undefined;
-      const extraTags: string[] = [];
+      const visuals = await this.resolvePublicationVisuals(
+        pub,
+        designMap,
+        gameMap,
+        corpusMap,
+      );
 
-      if (pub.targetKind === 'design') {
-        const designProj = designMap.get(pub.targetId);
-        if (designProj) {
-          previewUrl = designRoutes.raw(designProj.id, designProj.entry || pub.entryPath || 'index.html');
-          scenario = designProj.scenario;
-          extraTags.push(designProj.scenario);
-        }
-      } else if (pub.targetKind === 'game') {
-        const gameCard = gameMap.get(pub.targetId);
-        if (gameCard) {
-          if (gameCard.cover) {
-            coverUrl = gameCard.cover.startsWith('/api/games/')
-              ? `/motion-api/games/${gameCard.cover.slice('/api/games/'.length)}`
-              : gameCard.cover;
-          }
-          previewUrl = `/motion-api/games/${encodeURIComponent(gameCard.id)}/play/index.html`;
-          description = gameCard.description || '';
-          if (gameCard.genre) extraTags.push(gameCard.genre);
-          if (gameCard.style) extraTags.push(gameCard.style);
-        } else if (pub.targetId.startsWith('community-')) {
-          const curated = corpusMap.get(`curated-${pub.targetId.slice('community-'.length)}`);
-          if (curated) {
-            coverUrl = curated.coverUrl ?? null;
-            description = curated.description || '';
-            extraTags.push(...curated.tags);
-          }
-        }
-      } else if (pub.targetKind === 'motion') {
-        const thumb = await this.resolveMotionThumbnailFile(pub.targetId);
-        if (thumb) {
-          coverUrl = `/motion-api/html-community/pub-asset/motion/${encodeURIComponent(pub.targetId)}/thumb`;
-        }
-      } else if (pub.targetKind === 'html' && pub.targetId.startsWith('creator-profile-')) {
-        const profileSlug = pub.targetId.slice('creator-profile-'.length);
-        const cachedEntry = await this.readCachedProfilePreviewFile(profileSlug, 'index.html');
-        if (cachedEntry) {
-          previewUrl = `/motion-api/html-community/pub-asset/profile-cache/${encodeURIComponent(profileSlug)}/index.html`;
-        }
-        extraTags.push('profile');
-      }
-
-      const category = inferHtmlCategoryFromMetadata({
-        scenario,
-        title: pub.name,
-        description,
-        tags: [
-          pub.targetKind,
-          ...extraTags,
-          ...pub.targetId.split(/[-_]+/),
-          ...(pub.slug ? pub.slug.split(/[-_]+/) : []),
-        ],
-      });
-
-      publications.push({
-        id: `pub-${pub.targetKind}-${pub.targetId}`,
-        slug: pub.slug,
-        title: pub.name || pub.targetId,
-        description,
-        category,
-        tags: normalizeHtmlTags([pub.targetKind, category, ...extraTags]),
-        sourceKind: 'user-published',
-        deploymentMode: 'cloud',
-        shareUrl: pub.url || '',
-        previewUrl,
-        coverUrl,
-        authorId: viewer.viewerId,
-        authorName: profile.displayName,
-        authorHandle: profile.handle,
-        visibility: 'unlisted',
-        moderationStatus: 'none',
-        allowRemix: true,
-        remixTarget: {
-          studio: pub.targetKind === 'game' ? 'game' : pub.targetKind === 'motion' ? 'motion' : 'design',
-          mode: pub.targetKind === 'game' ? 'game' : pub.targetKind === 'motion' ? 'motion' : 'design',
-          prompt: `Create a new version inspired by "${pub.name || pub.targetId}".`,
-        },
-        qualityScore: 80,
-        createdAt: pub.publishedAt,
-        updatedAt: pub.updatedAt,
-        publishedAt: pub.publishedAt,
-        stats: {
-          views: pub.stats?.plays ?? 0,
-          plays: pub.stats?.plays ?? 0,
-          likes: 0,
-          remixes: 0,
-          comments: 0,
-          shares: 0,
-          reactions: {},
-        },
-        webPublish: {
-          targetKind: pub.targetKind,
-          targetId: pub.targetId,
-          slug: pub.slug,
-          version: pub.version,
-          status: pub.status,
-          totalBytes: pub.totalBytes,
-          fileCount: pub.fileCount,
-          cloudStats: pub.stats,
-        },
-      });
+      publications.push(this.mergeStats(this.buildRawPublicationItem(pub, visuals, profile, viewer.viewerId), state));
     }
 
     publications.sort((a, b) => b.updatedAt - a.updatedAt);
 
-    const savedItems = profile.bookmarkedIds.map(id => corpusMap.get(id)).filter((x): x is HtmlCommunityItem => Boolean(x));
-    const likedItems = profile.likedIds.map(id => corpusMap.get(id)).filter((x): x is HtmlCommunityItem => Boolean(x));
+    const pubMap = new Map(publications.map(item => [item.id, item] as const));
+    const savedItems = profile.bookmarkedIds.map(id => corpusMap.get(id) ?? pubMap.get(id)).filter((x): x is HtmlCommunityItem => Boolean(x));
+    const likedItems = profile.likedIds.map(id => corpusMap.get(id) ?? pubMap.get(id)).filter((x): x is HtmlCommunityItem => Boolean(x));
+
+    const authorIndex = new Map<string, { authorId: string; authorName: string; authorHandle?: string; authorAvatar?: string | null }>();
+    for (const entry of corpus) {
+      if (!authorIndex.has(entry.authorId)) {
+        authorIndex.set(entry.authorId, {
+          authorId: entry.authorId,
+          authorName: entry.authorName,
+          authorHandle: entry.authorHandle,
+          authorAvatar: entry.authorAvatar ?? null,
+        });
+      }
+    }
+    const followedAuthors = profile.follows.authors.map(authorId =>
+      authorIndex.get(authorId) ?? { authorId, authorName: authorId, authorAvatar: null },
+    );
 
     const metrics = {
       publishedCount: publications.length,
@@ -2020,6 +2146,7 @@ export class HtmlCommunityService {
       publications,
       savedItems,
       likedItems,
+      followedAuthors,
     };
   }
 

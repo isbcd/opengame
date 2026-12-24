@@ -99,6 +99,7 @@ const REASON_META: Partial<Record<HtmlRecommendReason, { label: string; icon: st
 
 export function HtmlCommunityPage({
   initialItemId,
+  initialTopic,
   onItemRouteChange,
   onRemixItem,
   onOpenProfile,
@@ -106,6 +107,7 @@ export function HtmlCommunityPage({
   onNotify,
 }: {
   initialItemId?: string | null;
+  initialTopic?: string | null;
   onItemRouteChange?: (itemId: string | null) => void;
   onRemixItem: (item: HtmlCommunityItem) => void;
   onOpenProfile: () => void;
@@ -116,7 +118,7 @@ export function HtmlCommunityPage({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [sort, setSort] = useState<HtmlCommunitySortMode>('for_you');
   const [category, setCategory] = useState<HtmlCommunityCategory | 'all'>('all');
-  const [topic, setTopic] = useState<string>('');
+  const [topic, setTopic] = useState<string>(initialTopic ?? '');
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [feed, setFeed] = useState<HtmlCommunityFeedResponse | null>(null);
@@ -152,6 +154,12 @@ export function HtmlCommunityPage({
   useEffect(() => {
     setDetailIdState(initialItemId ?? null);
   }, [initialItemId]);
+
+  useEffect(() => {
+    if (initialTopic !== undefined) {
+      setTopic(initialTopic ?? '');
+    }
+  }, [initialTopic]);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQuery(query.trim()), 200);
@@ -1267,6 +1275,7 @@ export function HtmlCommunityPage({
             setItems(prev => prev.map(entry => (entry.id === updated.id ? mergeUpdatedItem(entry, updated) : entry)));
           }}
           onSelectTopic={tTag => setTopic(tTag)}
+          onNotify={onNotify}
         />
 
         {mcpModalOpen && (
