@@ -226,3 +226,10 @@ it('keeps only validated download diagnostics through BullMQ, durable failure an
     assert.deepEqual(await poll(), { ...job, errorCode: code, errorMessage: detail });
   }
 });
+
+it('keeps a truncated draft distinct from source analysis failure without exposing partial output', async () => {
+  const f = fixture(500);
+  f.api.generate = async () => { throw new Error('Adapt output truncated'); };
+  await assert.rejects(execute(f.db, ticket, f.api), { message: 'Adapt output truncated' });
+  assert.deepEqual(await f.poll(), { ...f.job, errorCode: 'ADAPT_OUTPUT_TRUNCATED' });
+});

@@ -253,3 +253,108 @@ it('never moves dialogue across joined camera sections or squeezes a full take t
     assert.deepEqual(calls, ['write','repair']);
   }
 });
+
+it('realigns a shared action and dialogue boundary before spending a repair call', async () => {
+  const calls: string[] = [];
+  const lines = [
+    { speakerName: '小安', text: '这封信到底是谁写的？', startSec: 0, endSec: 1 },
+    { speakerName: '小安', text: '是你？', startSec: 1, endSec: 4 },
+  ];
+  const shot = { ...take, lines, motionPrompt: '0–1秒：小安拆信。1–4秒：小安抬眼。4–5秒：小安攥紧信纸。' };
+  const result = await directDraft(context, {}, [option], 'writer', false, async phase => {
+    calls.push(phase);
+    return phase === 'write' ? { ...raw, shots: [shot] } : { edits: [] };
+  });
+  assert.deepEqual(calls, ['write', 'review']);
+  const [saved] = result.shots;
+  assert.deepEqual(saved.lines.map(l => l.text), lines.map(l => l.text));
+  const boundary = saved.lines[0].endSec;
+  assert.ok(boundary > 1 && boundary === saved.lines[1].startSec);
+  assert.equal(saved.motionPrompt, '0–' + boundary + '秒：小安拆信。' + boundary + '–4秒：小安抬眼。4–5秒：小安攥紧信纸。');
+});
+
+const rushed = { ...take, takeId: 'second', title: '质问', lines: [
+  { speakerName: '小安', text: '这些天你为什么躲着我？', startSec: 0, endSec: 1 },
+  { speakerName: '小安', text: '难道你从来没有读过这封信吗？', startSec: 1.5, endSec: 3 },
+  { speakerName: '小安', text: '等等。', startSec: 3.2, endSec: 4 },
+] };
+const patch = [{ shot: 2, line: 1, text: '干吗躲我？' }, { shot: 2, line: 2, text: '你没读过信？' }];
+
+it('repairs only overlong lines in one scoped call and sends the complete plan to review', async () => {
+  const calls: string[] = [];
+  const source = { ...raw, shots: [take, rushed] };
+  const before = structuredClone(source);
+  const result = await directDraft(context, { targetDurationSec: 10, shotCount: 2 }, [option], 'writer', false,
+    async (phase, system, user) => {
+      calls.push(phase);
+      if (phase === 'write') return source;
+      if (phase === 'repair') {
+        const { targets, affected } = JSON.parse(user);
+        assert.deepEqual(targets, [{ shot: 2, line: 1, maxUnits: 7 }, { shot: 2, line: 2, maxUnits: 10 }]);
+        assert.equal(affected.length, 1);
+        assert.doesNotMatch(user, /真有回信啊|referenceAnalysis/);
+        assert.doesNotMatch(system, /重写完整剧本/);
+        return { changes: [...patch].reverse() };
+      }
+      assert.match(user, /真有回信啊/);
+      assert.match(user, /干吗躲我/);
+      return { edits: [] };
+    });
+  assert.deepEqual(calls, ['write', 'repair', 'review']);
+  assert.deepEqual(source, before);
+  assert.deepEqual(result.shots.map(s => s.durationSec), [5, 5]);
+  assert.deepEqual(result.shots[0].lines, take.lines);
+  assert.deepEqual(result.shots[1].lines, rushed.lines.map((line, i) => ({ ...line, text: patch[i]?.text ?? line.text })));
+  assert.equal(result.shots[1].motionPrompt, rushed.motionPrompt);
+});
+
+it('rejects incomplete, duplicate, out-of-scope and unsafe patches without a second repair', async () => {
+  for (const changes of [
+    [patch[0]], [patch[0], patch[0]], [{ ...patch[0], shot: 1 }, patch[1]],
+    [{ ...patch[0], speakerName: '陌生人' }, patch[1]], [{ ...patch[0], text: '（沉默）' }, patch[1]],
+    [{ ...patch[0], text: rushed.lines[0].text }, patch[1]],
+  ]) {
+    const calls: string[] = [];
+    await assert.rejects(directDraft(context, {}, [option], 'writer', false, async phase => {
+      calls.push(phase);
+      return phase === 'write' ? { ...raw, shots: [take, rushed] } : { changes };
+    }), { message: 'ADAPT_DIALOGUE_TIMING_CONFLICT' });
+    assert.deepEqual(calls, ['write', 'repair']);
+  }
+});
+
+it('does not request text-only edits for a user replan or a take-count conflict', async () => {
+  for (const replan of [true, false]) {
+    const result = await directDraft(context, { shotCount: 1 }, [option], 'writer', replan, async (phase, system) => {
+      if (phase === 'write') return { ...raw, screenplay: 'inline', shots: replan ? [rushed] : [take, rushed] };
+      if (phase === 'repair') {
+        assert.doesNotMatch(system, /targets/);
+        return { ...raw, shots: [{ ...rushed, durationSec: 10, lines: rushed.lines.map((l, i) =>
+          ({ ...l, startSec: i * 3, endSec: i * 3 + 2.8 })) }] };
+      }
+      return { edits: [] };
+    });
+    assert.deepEqual(result.shots[0].lines.map(l => l.text), rushed.lines.map(l => l.text));
+  }
+});
+
+it('absorbs a one-unit patch overrun at a shared action cut without moving later cues', async () => {
+  const lines = [
+    { speakerName: '小安', text: '这个方案是我们团队熬了三个通宵做的。', startSec: 0.2, endSec: 1.8 },
+    { speakerName: '小林', text: '赵主管，我的名字怎么变成你的了？', startSec: 1.8, endSec: 3.2 },
+    { speakerName: '小安', text: '少插嘴。', startSec: 3.2, endSec: 4.2 },
+  ];
+  const motionPrompt = '0–1.8秒：小安指屏幕。1.8–3.2秒：小林抬头。3.2–4.2秒：小安抬手。4.2–4.5秒：停住。4.5–5秒：放下手。';
+  const changes = [{ shot: 1, line: 1, text: '这方案，我带队熬的。' }, { shot: 1, line: 2, text: '赵主管，名字怎么成你的？' }];
+  const write = (motionPrompt: string) => directDraft(context, {}, [option], 'writer', false, async phase =>
+    phase === 'write' ? { ...raw, shots: [{ ...take, lines, motionPrompt }] } : phase === 'repair' ? { changes } : { edits: [] });
+  const [shot] = (await write(motionPrompt)).shots;
+  assert.equal(shot.lines[0].endSec, 1.533);
+  assert.equal(shot.lines[1].startSec, 1.533);
+  assert.equal(shot.motionPrompt, motionPrompt.replaceAll('1.8', '1.533'));
+  assert.deepEqual(shot.lines[2], lines[2]);
+  for (const ambiguous of [motionPrompt.replaceAll('1.8', '1.9'), motionPrompt.replace('0–1.8秒', '0–1.7秒'),
+    motionPrompt.replace('0–1.8秒：小安指屏幕。', '0–1.6秒：停。1.6–1.8秒：小安指屏幕。')]) {
+    await assert.rejects(write(ambiguous), { message: 'ADAPT_DIALOGUE_TIMING_CONFLICT' });
+  }
+});

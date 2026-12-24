@@ -68,7 +68,7 @@ import { PreviewLink, PreviewLinkContext } from './PreviewLink';
 import { taptapStoreImages } from './gamePublish/taptapStoreImages';
 import { InlineTuningCard } from './InlineTuningCard';
 import { TvAdaptationCard } from './TvAdaptationCard';
-import { extractTurnTvAdaptations, type TvAdaptation } from './tvAdaptation';
+import { extractTurnTvAdaptations, latestBackgroundAdaptation, type TvAdaptation } from './tvAdaptation';
 import { TvStageQuoteCard, type TvStageQuoteFocusPayload } from './TvStageQuoteCard';
 import {
   collectExecutedTvQuoteIds,
@@ -2665,6 +2665,7 @@ export function ExecutionTimeline({
   };
   const isChatActive = busy || sending;
   const turns = useMemo(() => groupMessagesIntoTurns(chat, isChatActive), [chat, isChatActive]);
+  const pendingAdaptation = useMemo(() => latestBackgroundAdaptation(turns), [turns]);
   const latestTuningCardId = useMemo(() => {
     for (let i = turns.length - 1; i >= 0; i--) {
       const cards = turns[i]!.tuningCards;
@@ -2952,7 +2953,7 @@ export function ExecutionTimeline({
                   })}
 
                   {turn.tvAdaptations.map((card, index) => {
-                    const current = isLastTurn && index === turn.tvAdaptations.length - 1;
+                    const current = card === pendingAdaptation || (isLastTurn && index === turn.tvAdaptations.length - 1);
                     const hasChoice = turn.hasStreamingChoiceCard || turn.assistantItems.some(item => item.choiceCard);
                     return (
                       <TvAdaptationCard

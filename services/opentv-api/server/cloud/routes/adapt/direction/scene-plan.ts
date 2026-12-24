@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { episodeLimitWarning, runtimeSec } from '../../../../../../../packages/opentv-shared/adapt-timing.ts';
-import { dialogueSections, dialogueText, prepareSceneDialogue } from '../../../../../../../packages/opentv-shared/scene-dialogue.ts';
+import { dialogueSections, dialogueText, lineProblem, prepareSceneDialogue, speechUnits } from '../../../../../../../packages/opentv-shared/scene-dialogue.ts';
 import copy from './scene-plan-copy.json' with { type: 'json' };
 import { motionAtCut } from './continuity.ts';
 import { loadCreativeSopBundle } from './creative-sop.ts';
-import { alignRehearsal, cleanScreenplay, rehearseScene, speechTail, sceneDialogueProblem, sceneWritingDirection } from './scene-writing.ts';
+import { alignRehearsal, cleanScreenplay, rehearseScene, speechLimit, speechTail, sceneDialogueProblem, sceneWritingDirection } from './scene-writing.ts';
 
 export { sceneDialogueProblem };
 
@@ -167,6 +167,10 @@ export function parseScenes(data: unknown, times: number[], options: { alignTimi
   if (overrun) return { error: overrun };
   if (new Set(characters.map(c => c.id)).size !== characters.length ||
       new Set(scenes.map(s => s.id)).size !== scenes.length) return { error: '角色或场景编号重复。' };
+  // Accumulate only addressable, overlong lines. Structural faults, stage
+  // cues and legacy transcript bindings still require the full repair pass.
+  const shorten: { shot: number; line: number; maxUnits: number }[] = [];
+  let timingError: string | undefined;
   // The writer has one repair pass. Include casting and timing faults together.
   const castIssue = assignments?.some(changes => changes.length)
     ? bindActors(characters, shots, assignments, bound.perTake) : undefined;
@@ -180,9 +184,20 @@ export function parseScenes(data: unknown, times: number[], options: { alignTimi
     const issue = sceneDialogueProblem(rehearsal.lines, shot.durationSec);
     if (issue) {
       const aligned = options.alignTiming && alignRehearsal({ ...rehearsal, durationSec: shot.durationSec });
-      if (!aligned) return { error: at + issue + (rehearsal.feedback ?? '') };
-      Object.assign(shot, aligned);
-      continue;
+      if (aligned) {
+        Object.assign(shot, aligned);
+        continue;
+      }
+      const error = at + issue + (rehearsal.feedback ?? '');
+      if (!bound.perTake || castIssue || lineProblem(shot.lines, shot.durationSec) ||
+          rehearsal.lines.length !== shot.lines.length ||
+          rehearsal.lines.some((line, j) => line.text !== shot.lines[j].text)) return { error };
+      timingError ??= error;
+      for (const [j, line] of shot.lines.entries()) {
+        if (speechUnits(line.text) > speechLimit(line)) {
+          shorten.push({ shot: i + 1, line: j + 1, maxUnits: Math.floor(speechLimit(line)) });
+        }
+      }
     }
     shot.lines = rehearsal.lines;
     shot.motionPrompt = rehearsal.motionPrompt;
@@ -219,6 +234,7 @@ export function parseScenes(data: unknown, times: number[], options: { alignTimi
       return { error: (castIssue ?? '') + timing, timingConflict: !castIssue && crowded.length > 0 };
     }
   }
+  if (timingError) return { error: timingError, timingConflict: true, shorten, takeCount: grouped.length };
   return { value: { ...plan, shots: grouped.map(s => ({ ...s, dialogue: dialogueText(s.lines) })) } };
 }
 

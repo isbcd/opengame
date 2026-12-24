@@ -24,9 +24,24 @@ export function tvAdaptationHandoff(source?: Source, aspectRatio?: string): stri
   return tvAdaptationSelection(source?.list ? { subAction: 'list' } : { subAction: 'analyze', ...ratio });
 }
 
+const id = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,128}$/.test(v);
+
+export function tvAdaptationJobPhase(kind: unknown) {
+  if (kind === 'adapt_draft_script' || kind === 'adapt_replan') return 'draft';
+  if (kind === 'adapt_analyze' || kind === 'adapt_regenerate_suggestions') return 'analysis';
+}
+
+// Only hand off jobs the card can track using its authenticated read endpoints.
+export function pendingTvAdaptation(data: Record<string, unknown>) {
+  const { jobId, analysisId, runId, kind, status } = data;
+  if ((status === 'queued' || status === 'running') && tvAdaptationJobPhase(kind) &&
+      id(jobId) && id(analysisId) && id(runId)) return { jobId, analysisId, runId };
+}
+
+export const TV_BACKGROUND_GUIDANCE = 'When background=true, end this turn immediately with one short acknowledgement that the result will appear in chat. Do not poll, resubmit, use more tools, ask for choices or claim completion. The card tracks the job automatically.';
+
 export function parseTvAdaptationSelection(value?: string): Selection | undefined {
   if (!value?.startsWith(PREFIX) || value.length > 1024) return;
-  const id = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,128}$/.test(v);
   try {
     const { subAction, analysisId, runId, suggestionId, expectedDraftRevision, blobSha256, aspectRatio } = JSON.parse(value.slice(PREFIX.length));
     if (subAction === 'list') return { subAction };
@@ -62,7 +77,7 @@ export function tvAdaptationGuidance(value?: string): string | undefined {
   return [
     'Use opendesign_studio_action with studio=tv, action=adapt_drama and params=' + JSON.stringify(params) + '.',
     task,
-    'Poll queued jobs via status with jobId, analysisId, runId and waitMs=10000. Never resubmit a pending job.',
+    TV_BACKGROUND_GUIDANCE,
   ].join(' ');
 }
 

@@ -74,7 +74,7 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.match(l2, /run independent read-only lookups.*in parallel/i);
     assert.match(l2, /action="bind_node_asset".*uploadId/i);
     assert.match(l2, /adapt_drama.*analyze first.*videoUrl for platform links.*Never scrape.*blocked ask for an MP4/i);
-    assert.match(l2, /Poll status.*relationships.*draft_script.*approval build_workflow.*analysisId\/runId/i);
+    assert.match(l2, /background=true.*without polling.*relationships.*draft_script.*approval build_workflow.*analysisId\/runId/i);
     assert.match(l2, /direct public MP4 URLs/);
     assert.match(l2, /Advanced TV actions \(`adapt_drama`, `sculta_3d`, `interactive_story`\) follow live capability discovery and runtime readiness/);
 
@@ -366,6 +366,26 @@ describe('TV adaptation routing', () => {
       }
     }
     assert.equal(adaptationTurnGuidance('motion', [source], source), undefined);
+  });
+
+  it('reads a background result once on a typed follow-up and never forwards unsafe job IDs', () => {
+    const previous = analysis('');
+    const turn = user('就第二个吧，先写一集，做成一分钟。');
+    const pending = { studio: 'tv', action: 'adapt_drama', analysisId: 'a', runId: 'r', jobId: 'j',
+      kind: 'adapt_analyze', status: 'queued', background: true };
+    previous.toolEvent!.outputPreview = JSON.stringify(pending);
+    const guide = adaptationTurnGuidance('tv', [previous, turn], turn)!;
+    assert.match(guide, /"subAction":"status","jobId":"j","analysisId":"a","runId":"r"/);
+    assert.match(guide, /position 2.*directionOrder.*targetDurationSec/);
+    assert.match(guide, /Do not poll/);
+    assert.doesNotMatch(guide, /retry draft_script/);
+    previous.toolEvent!.outputPreview = JSON.stringify({ ...pending, kind: 'adapt_draft_script' });
+    const retry = user('重试，还是一分钟。');
+    assert.match(adaptationTurnGuidance('tv', [previous, retry], retry)!, /explicitly requests a retry.*draft_script once/);
+    for (const patch of [{ kind: 'other' }, { jobId: 'bad id' }, { runId: '' }, { background: false }]) {
+      previous.toolEvent!.outputPreview = JSON.stringify({ ...pending, ...patch });
+      assert.doesNotMatch(adaptationTurnGuidance('tv', [previous, turn], turn)!, /"subAction":"status"|bad id/);
+    }
   });
 
   it('recovers the direction order after both Pilot and the gateway truncate a long analysis', () => {

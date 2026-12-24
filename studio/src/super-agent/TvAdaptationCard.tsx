@@ -19,7 +19,9 @@ export function TvAdaptationCard({ card, disabled, poll = true, onContinue }: Pr
   const { t, formatNumber } = useI18n();
   const { analysisId, runId, phase, revision, jobId } = card;
   const needsRead = !card.story && !card.failure;
-  const shouldRead = needsRead && (!jobId || poll);
+  // Background jobs have no later tool message. Keep their read alive across
+  // turns, including while the user asks a different question.
+  const shouldRead = needsRead && (!jobId || poll || card.background === true);
   const { account, error } = useAccountSummary({ enabled: needsRead });
   const workspaceId = readValidTvWorkspaceId(account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id);
   const [loaded, setLoaded] = useState<{ key: string; result: ReadResult }>();
@@ -50,7 +52,7 @@ export function TvAdaptationCard({ card, disabled, poll = true, onContinue }: Pr
   }, [key, shouldRead, workspaceId, analysisId, runId, phase, revision, jobId]);
 
   const resolved = needsRead ? loaded?.key === key ? loaded.result : undefined : card;
-  if (jobId && !poll && !resolved && !onContinue) return null;
+  if (jobId && !shouldRead && !resolved && !onContinue) return null;
   if (resolved === 'unavailable' || (shouldRead && !workspaceId && (account || error))) {
     return (
       <div className="om-sa-tv-adaptation" role="status">
@@ -72,7 +74,8 @@ export function TvAdaptationCard({ card, disabled, poll = true, onContinue }: Pr
           upload: t('I couldn’t open the link. Attach a video file to continue.'),
           cancelled: t('Cancelled'),
           durationUnsupported: t('This model cannot fit the requested duration. Choose a different duration or model.'),
-          dialogueTiming: t('A line finishes too close to a cut. Ask me to shorten the dialogue or adjust the timing.'),
+          truncated: t('The model stopped before finishing. Ask me to retry with a more concise result.'),
+          dialogueTiming: t('There isn’t enough time for the dialogue in this shot. Ask me to shorten the lines or adjust the timing.'),
           durationMismatch: t('The script did not match the requested duration. Ask me to try again.'),
           failed: t('Adaptation failed. Ask me to try again.'),
         }[resolved.failure]}

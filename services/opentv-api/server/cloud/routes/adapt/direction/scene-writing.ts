@@ -25,13 +25,17 @@ export function speechTail(lines: SceneLine[]) {
   return enters ? 1 : 0.8;
 }
 
+export function speechLimit(line: SceneLine) {
+  return 6 * (line.endSec - line.startSec) + 1;
+}
+
 // Timed exchanges have an actual speech window for every line. Use the same
 // feasibility check in the writer and the director instead of estimating twice.
 export function sceneDialogueProblem(lines: SceneLine[], durationSec: number) {
   const issue = lineProblem(lines, durationSec);
   if (issue) return issue;
   for (const [j, l] of lines.entries()) {
-    if (speechUnits(l.text) > 6 * (l.endSec - l.startSec) + 1) {
+    if (speechUnits(l.text) > speechLimit(l)) {
       return `第${j + 1}句台词过长，请先给原句留足发声时间，必要时拆到相邻镜头，保留原意与口吻。`;
     }
   }
@@ -128,12 +132,14 @@ export function rehearsalSummary(shots: TimedScene[]): string {
   return pacing.length ? `试排（发音单位/秒）${pacing.join('。')}。语速上限不是目标。动作可与对白同时发生。` : '';
 }
 
-// Last writer pass only. Move a shared dialogue/action boundary together.
+// Move a shared dialogue/action boundary together before requesting a rewrite.
 // Keep silence, speakers and words intact. Reject unclear or conflicting
 // clocks instead of applying trial timings to the audio track in isolation.
 export function alignRehearsal(shot: StagedScene) {
   const { lines, durationSec, motionPrompt } = shot;
   if (lineProblem(lines, durationSec) || !sceneDialogueProblem(lines, durationSec)) return;
+  const adjacent = alignAdjacent(shot);
+  if (adjacent) return adjacent;
   const trial = prepareSceneDialogue(dialogueText(lines), [], durationSec);
   if (!trial.ok || trial.lines.length !== lines.length) return;
   const total = (list: SceneLine[]) => list.reduce((sum, l) => sum + (l.endSec - l.startSec), 0);
@@ -152,14 +158,44 @@ export function alignRehearsal(shot: StagedScene) {
     adjusted.push({ ...old, startSec, endSec });
   }
   if (sceneDialogueProblem(adjusted, durationSec)) return;
-  // Each timed action must use known boundaries, with no extra point cues.
+  return alignActions(motionPrompt, durationSec, adjusted, anchors);
+}
+
+// A small overrun can borrow time from an immediately adjacent reply.
+// Move only an explicit shared action cut, never silence or an unrelated cue.
+function alignAdjacent({ lines, motionPrompt, durationSec }: StagedScene) {
+  for (let i = 1; i < lines.length; i++) {
+    const left = lines[i - 1], right = lines[i];
+    if (left.endSec !== right.startSec) continue;
+    const a = speechUnits(left.text), b = speechUnits(right.text);
+    if (!a || !b || (a <= speechLimit(left) && b <= speechLimit(right))) continue;
+    const boundary = +(left.startSec + (right.endSec - left.startSec) * a / (a + b)).toFixed(3);
+    if (Math.abs(boundary - left.endSec) > 0.4) continue;
+    const adjusted = lines.slice();
+    adjusted[i - 1] = { ...left, endSec: boundary };
+    adjusted[i] = { ...right, startSec: boundary };
+    if (sceneDialogueProblem(adjusted, durationSec)) continue;
+    const result = alignActions(motionPrompt, durationSec, adjusted, new Map([[left.endSec, boundary]]), left.endSec);
+    if (result) return result;
+  }
+}
+
+function alignActions(motionPrompt: string, durationSec: number, adjusted: SceneLine[],
+  anchors: Map<number, number>, sharedBoundary?: number) {
+  // A full retime requires all action boundaries to be mapped. A local
+  // edit leaves all other ranges fixed and rejects crossing a camera cut.
   const marker = /(?:^|(?<=[。！？；;\n]))\s*(?:第\s*)?(\d+(?:\.\d+)?)(\s*(?:秒|s)?\s*[-–—~～到至]\s*)(\d+(?:\.\d+)?)\s*(?:秒|s)(?=[：:，,\s])/gu;
   const ranges = [...motionPrompt.matchAll(marker)];
   if (!ranges.length || ranges[0].index !== 0 || /\d\s*(?:秒|s\b|[:：]\d|[-–—~～到至]\s*\d)/u.test(motionPrompt.replace(marker, ''))) return;
+  if (sharedBoundary !== undefined && !ranges.some(([, a]) => Number(a) === sharedBoundary)) return;
   let cursor = 0;
   for (const [, a, , b] of ranges) {
     const start = Number(a), end = Number(b);
-    if (start !== cursor || end <= start || !anchors.has(end)) return;
+    if (sharedBoundary !== undefined) {
+      if (!anchors.has(start)) anchors.set(start, start);
+      if (!anchors.has(end)) anchors.set(end, end);
+    }
+    if (start !== cursor || end <= start || !anchors.has(end) || anchors.get(start)! >= anchors.get(end)!) return;
     cursor = end;
   }
   if (cursor !== durationSec) return;

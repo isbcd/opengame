@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { MAX_EPISODE_SEC } from '../../../../../../../packages/opentv-shared/adapt-timing.ts';
 import { continuousTakes, parseScenes, scenePrompt, sceneRepair } from './scene-plan.ts';
 import { directWithTools, inlineDraft, type DirectorRequest } from './director.ts';
+import { repairDialogue } from './dialogue-repair.ts';
 import { reviewScript } from './script-review.ts';
 import { durationMismatch, durationPlan, durationTarget, durationUnsupported, fitsDuration } from './duration.ts';
 import type { videoOptions } from '../shots.ts';
@@ -52,6 +53,7 @@ export async function directDraft(context: object, input: Record<string, unknown
   const system = [
     scenePrompt(times, ratio, replan ? 'replan' : 'draft', target),
     '所选方向和用户指定风格优先。保持同一场戏的外貌、位置、持物和动作连续。以自然对白、真实反应和具体选择推动故事，短故事演完就收。',
+    ...(target && target > 30 && !replan ? ['紧凑输出 JSON。每段只写一遍动作和反应，外观、机位和动作各归其字段，避免在多处重复。每秒预留约四到五个汉字，短句优先，写足结尾和最后一个动作。'] : []),
     '按日常对话速度试读。先安排台词和对手当下的反应，能边说边做就同时发生。不要为等切镜把称呼和回答断成两句。沉默只留给观众正在看到的新信息。收尾反应一落即切，不要重复转身、擦桌、凝视等动作拖时。',
     target && budget
       ? '用户指定全片严格合计 ' + target + ' 秒。优先按 ' + budget.map((sec, i) => 't' + (i + 1) + '=' + sec + '秒').join('，') +
@@ -63,20 +65,24 @@ export async function directDraft(context: object, input: Record<string, unknown
     ...(count ? ['合并同号后必须正好有 ' + count + ' 个拍摄组。'] : []),
     ...(replan ? ['保留用户已编辑的剧情、角色编号、台词与顺序，仅重新安排时长、动作和镜头。'] : []),
   ].join('\n');
-  const check = (data: unknown, repair: boolean) => {
-    const result = parseScenes(data, times, { alignTiming: repair, targetDurationSec: target });
-    if (result.value && count && result.value.shots.length !== count) return { error: '拍摄组数量应为' + count, durationMismatch: !!target };
+  const check = (data: unknown) => {
+    const result = parseScenes(data, times, { alignTiming: true, targetDurationSec: target });
+    const takeCount = result.value?.shots.length ?? result.takeCount;
+    if (count && takeCount !== undefined && takeCount !== count) return { error: '拍摄组数量应为' + count, durationMismatch: !!target };
     return result;
   };
   const prepare = (data: Record<string, unknown>) => replan ? data : inlineDraft(data);
   let raw = prepare(await ask('write', system, user));
-  let plan = check(raw, false);
-  if (!plan.value) {
+  let plan = check(raw);
+  if (!replan && 'shorten' in plan && plan.shorten?.length) {
+    raw = await repairDialogue(raw, plan.shorten, (system, user) => ask('repair', system, user));
+    plan = check(raw);
+  } else if (!plan.value) {
     const repair = sceneRepair(plan.error!, times) + (target && budget
       ? '请重写完整剧本，严格采用 ' + budget.join('+') + '=' + target + ' 秒，每个加数单独一个 takeId，逐段重写动作、对白、起止时间。'
       : '');
     raw = prepare(await ask('repair', system + '\n' + repair, user + '\n初稿\n' + JSON.stringify(raw)));
-    plan = check(raw, true);
+    plan = check(raw);
   }
   if (!plan.value) {
     if ('timingConflict' in plan && plan.timingConflict) throw new Error('ADAPT_DIALOGUE_TIMING_CONFLICT');
@@ -85,7 +91,7 @@ export async function directDraft(context: object, input: Record<string, unknown
   // Creative changes are allowed only before the user's first edit. Both
   // paths finish with the same independent review and validation.
   const directed = director && !replan && raw.screenplay === 'inline'
-    ? await directWithTools(raw, plan.value, direction, data => check(data, true), director)
+    ? await directWithTools(raw, plan.value, direction, check, director)
     : undefined;
   const chosen = directed?.plan ?? plan.value;
   const { adaptedTitle, logline } = chosen;

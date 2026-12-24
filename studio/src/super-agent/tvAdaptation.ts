@@ -1,5 +1,5 @@
 import { normalizeOpenMotionToolName, type SuperAgentMessage } from '../../../shared/super-agent';
-import { parseTvAdaptationPreview as preview, parseTvAdaptationSelection } from '../../../shared/tv-adaptation-handoff';
+import { tvAdaptationJobPhase as phaseForJob, parseTvAdaptationPreview as preview, parseTvAdaptationSelection } from '../../../shared/tv-adaptation-handoff';
 
 type Row = Record<string, unknown>;
 const record = (value: unknown): Row | undefined =>
@@ -10,11 +10,12 @@ const id = (value: unknown) => /^[\w-]{1,128}$/.test(text(value)) ? text(value) 
 
 type Phase = 'analysis' | 'draft';
 type Reference = { analysisId: string; runId: string; phase: Phase; revision?: number };
-type Failure = 'upload' | 'failed' | 'cancelled' | 'durationUnsupported' | 'durationMismatch' | 'dialogueTiming';
+type Failure = 'truncated' | 'upload' | 'failed' | 'cancelled' | 'durationUnsupported' | 'durationMismatch' | 'dialogueTiming';
 
 function failure(data: Row): Failure {
   if (data.status === 'cancelled') return 'cancelled';
   const code = text(data.errorCode ?? record(data.error)?.code);
+  if (code === 'ADAPT_OUTPUT_TRUNCATED') return 'truncated';
   if (code === 'ADAPT_DIALOGUE_TIMING_CONFLICT') return 'dialogueTiming';
   if (code === 'ADAPT_TARGET_DURATION_UNSUPPORTED') return 'durationUnsupported';
   if (code === 'ADAPT_TARGET_DURATION_MISMATCH') return 'durationMismatch';
@@ -72,12 +73,7 @@ function story(data: Row, ref: Reference) {
 }
 
 type Story = NonNullable<ReturnType<typeof story>>;
-export type TvAdaptation = Reference & { story?: Story; jobId?: string; failure?: Failure };
-
-function phaseForJob(kind: unknown): Phase | undefined {
-  if (kind === 'adapt_draft_script' || kind === 'adapt_replan') return 'draft';
-  if (kind === 'adapt_analyze' || kind === 'adapt_regenerate_suggestions') return 'analysis';
-}
+export type TvAdaptation = Reference & { story?: Story; jobId?: string; background?: boolean; failure?: Failure };
 
 /** Only the current user turn can request the full episode. Never infer it from an assistant's reply. */
 export function requestsTvEpisodeEstimate(
@@ -104,13 +100,32 @@ export function requestsTvEpisodeEstimate(
     && !/镜|片段|部分|只|单独|不是|不要|不用|别算|\b(?:shot[s]?|only|just|not|instead|part|except)\b/i.test(query);
 }
 
+function adaptationResult({ toolEvent: event }: SuperAgentMessage) {
+  if (!event || !['completed', 'failed'].includes(event.status) ||
+      !['opendesign_studio_action', 'adapt_drama'].includes(normalizeOpenMotionToolName(event.tool))) return;
+  const data = preview(event.outputPreview?.trim() ?? '');
+  if (data?.studio === 'tv' && data.action === 'adapt_drama') return data;
+}
+
+// An unrelated chat turn must not strand the card. A later adaptation
+// (including a canvas build, which has no card) supersedes its controls.
+export function latestBackgroundAdaptation(turns: readonly {
+  tvAdaptations: TvAdaptation[]; workItems: SuperAgentMessage[];
+}[]) {
+  if (!turns.some(turn => turn.tvAdaptations.some(card => card.background))) return;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const turn = turns[i]!;
+    const card = turn.tvAdaptations.at(-1);
+    if (card) return card.background ? card : undefined;
+    if (turn.workItems.some(adaptationResult)) return;
+  }
+}
+
 export function extractTurnTvAdaptations(messages: readonly SuperAgentMessage[]): TvAdaptation[] {
   const cards = new Map<string, TvAdaptation>();
-  for (const { toolEvent: event } of messages) {
-    if (!event || !['completed', 'failed'].includes(event.status) ||
-        !['opendesign_studio_action', 'adapt_drama'].includes(normalizeOpenMotionToolName(event.tool))) continue;
-    const data = preview(event.outputPreview?.trim() ?? '');
-    if (data?.studio !== 'tv' || data.action !== 'adapt_drama') continue;
+  for (const message of messages) {
+    const data = adaptationResult(message);
+    if (!data) continue;
     const analysisId = id(data.analysisId);
     const runId = id(data.runId);
     if (!analysisId || !runId) continue;
@@ -123,10 +138,10 @@ export function extractTurnTvAdaptations(messages: readonly SuperAgentMessage[])
     if (phase !== 'analysis' && phase !== 'draft') continue;
     const revision = typeof data.revision === 'number' && Number.isSafeInteger(data.revision) ? data.revision : undefined;
     const ref = { analysisId, runId, phase, revision } satisfies Reference;
-    if (event.status === 'failed' || data.status === 'failed' || data.status === 'cancelled') {
+    if (message.toolEvent?.status === 'failed' || data.status === 'failed' || data.status === 'cancelled') {
       cards.set(scope, { ...ref, failure: failure(data) });
     } else if (data.status === 'queued' || data.status === 'running') {
-      if (id(data.jobId)) cards.set(scope, { ...ref, jobId: id(data.jobId) });
+      if (id(data.jobId)) cards.set(scope, { ...ref, jobId: id(data.jobId), ...(data.background === true && { background: true }) });
     } else if (data.status === 'succeeded') {
       const result = story(data, ref);
       if (result || data.phase === phase) cards.set(scope, { ...ref, story: result });
