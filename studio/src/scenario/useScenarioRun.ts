@@ -1,3 +1,4 @@
+import { guardPoolWrite } from './poolUploadScope';
 import { isDeferredP2Error } from '../motion/p2Deferred';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -317,31 +318,31 @@ export function useScenarioRun({
     };
   }, [applyRun, reloadToken, resumeLatest, runId, scenarioId]);
 
-  const ensureRun = useCallback(async (): Promise<ScenarioRun> => {
+  const ensureRun = useCallback(async (checkPoolWrite?: () => void): Promise<ScenarioRun> => {
     if (runRef.current && runRef.current.scenarioId === scenarioId) {
       return runRef.current;
     }
     if (ensurePromiseRef.current) {
       return ensurePromiseRef.current;
     }
-    const promise = (async () => {
-      beginBusy('ensure-run');
-      try {
-        const res = await scenarioClient.create({
-          requestId: createRequestIdRef.current,
-          scenarioId,
-          locale,
-        });
-        applyRun(res.run, false);
-        onRunCreatedRef.current(res.run.id, true);
-        return res.run;
-      } finally {
-        ensurePromiseRef.current = null;
-        endBusy('ensure-run');
-      }
-    })();
-    ensurePromiseRef.current = promise;
-    return promise;
+    beginBusy('ensure-run');
+    try {
+      // A brief save can share creation with an upload that gets cancelled on navigation.
+      const creation = scenarioClient.create({
+        requestId: createRequestIdRef.current,
+        scenarioId,
+        locale,
+      }).then(result => result.run);
+      ensurePromiseRef.current = creation;
+      const created = await creation;
+      checkPoolWrite?.();
+      applyRun(created, false);
+      onRunCreatedRef.current(created.id, true);
+      return created;
+    } finally {
+      ensurePromiseRef.current = null;
+      endBusy('ensure-run');
+    }
   }, [applyRun, beginBusy, endBusy, locale, scenarioId]);
 
   const refresh = useCallback((options?: { throwOnError?: boolean }): Promise<void> => {
@@ -374,9 +375,12 @@ export function useScenarioRun({
       command: ScenarioCommand,
       args: Record<string, unknown> = {},
     ): Promise<T> => {
+      const checkPoolWrite = command === 'add_pool' ? guardPoolWrite(mountedRef) : undefined;
       beginBusy(intent);
       try {
-        const current = await ensureRun();
+        checkPoolWrite?.();
+        const current = await ensureRun(checkPoolWrite);
+        checkPoolWrite?.();
         const signature = stableArgsSignature(command, args);
         let requestId = typeof args.requestId === 'string' && args.requestId ? args.requestId : '';
         if (!requestId) {
@@ -399,6 +403,7 @@ export function useScenarioRun({
         }
 
         const result = await scenarioRequest<T>(command, payload);
+        checkPoolWrite?.();
         intentRequestsRef.current.delete(intent);
         if (result && typeof result === 'object' && 'run' in result) {
           const nextRun = (result as { run?: ScenarioRun }).run;
@@ -408,6 +413,7 @@ export function useScenarioRun({
         }
         return result;
       } catch (err) {
+        checkPoolWrite?.();
         if (err instanceof ScenarioApiError && err.code === 'SCENARIO_CONFLICT') {
           const current = runRef.current;
           if (current) {

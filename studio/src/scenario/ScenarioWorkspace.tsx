@@ -1,3 +1,4 @@
+import { PoolUploadScope } from './poolUploadScope';
 import { buildScenarioRunProgress, type ScenarioLifecycleStatus } from '../../../shared/scenario-delivery';
 import { peekAdsStudioSeed, writeSavedOutputsPanelPref } from './adsStudioSeed';
 import {
@@ -128,18 +129,15 @@ function StepIterationsBridge({
 }
 
 export function ScenarioWorkspace({
-  scenarioId,
-  designEntry = false,
-  runId,
-  stepId,
+  scenarioId, designEntry = false,
+  runId, stepId,
   mode: routedMode,
   active,
   onRoute,
   onExplore,
   onOpenHub,
   breadcrumb,
-  onOpenDesignProject,
-  onOpenMotionProject,
+  onOpenDesignProject, onOpenMotionProject,
   onOpenModelHub,
   onOpenBlackFriday,
   onOpenTemplateLibrary,
@@ -1110,6 +1108,7 @@ export function ScenarioWorkspace({
       : workspaceProgress.hasActivity;
 
   return (
+    <PoolUploadScope>
     <section
       ref={workspaceRef}
       className="om-scenario-workspace"
@@ -1722,5 +1721,6 @@ export function ScenarioWorkspace({
 
       <StudioToastViewport {...toast} />
     </section>
+    </PoolUploadScope>
   );
 }
