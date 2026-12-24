@@ -11,10 +11,8 @@ import type {
   ChannelUpdateInput,
 } from '../../../shared/channels';
 import { gatewayRequest, type CloudApiError } from './gatewayClient';
-import { buildLoginUrl } from './AccountSettings';
-import { currentReturnToPath } from './authRecoveryStore';
 import { isOdSilentSignInPending, useOdSilentSignInPending } from './odSilentSignIn';
-import { subscribePrivateAccountChanged } from './swrCache';
+import { isPrivateAccountSignOutDispatch, subscribePrivateAccountChanged } from './swrCache';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { StudioToastViewport } from '../components/StudioToastViewport';
@@ -22,8 +20,7 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useDialogBehavior } from '../components/ui/useDialogBehavior';
 import { useToast } from '../hooks/useToast';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
-import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
-import { publicUrl } from '../utils/publicBase';
+import { isKnownCloudGuest } from '../utils/cloudRuntime';
 import { ChannelPlatformIcon, ChannelsHubIcon } from './ChannelPlatformIcon';
 import { PersonalAgentPanel } from './PersonalAgentPanel';
 import { ChannelEditorForm } from './channels/ChannelEditorForm';
@@ -34,7 +31,9 @@ import {
   createEmptyForm,
   formatChannelTestSuccessMessage,
   formFromChannel,
+  isChannelAuthRequiredError,
   isSupportedPlatform,
+  startChannelSignIn,
   type ChannelFormState,
   type ChannelsListResponse,
   type PairingsResponse,
@@ -44,6 +43,7 @@ import './channelSettings.css';
 export type ChannelSettingsProps = {
   view?: 'channels' | 'personal-agent';
   onNavigateView?: (nextView: 'channels' | 'personal-agent') => void;
+  onSignIn?: () => void;
 };
 
 type ErrorMeta = { code?: string; httpStatus?: number };
@@ -57,20 +57,19 @@ function extractErrorMeta(err: unknown): ErrorMeta | null {
   return { ...(code ? { code } : {}), ...(httpStatus !== undefined ? { httpStatus } : {}) };
 }
 
-export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}) {
+export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettingsProps = {}) {
   const { t } = useI18n();
   const toast = useToast();
   const silentSignInPending = useOdSilentSignInPending();
-  const prevSilentSignInPendingRef = useRef(silentSignInPending);
-  const lastLoadStatusRef = useRef<number | null>(null);
+  const initialGuest = isKnownCloudGuest() && !isOdSilentSignInPending();
   const [channelsModalOpen, setChannelsModalOpen] = useState(false);
   const [selectedPlatform, setSelectedPlatform] = useState<ChannelPlatform>('feishu');
   const channelsModalRef = useRef<HTMLDivElement | null>(null);
 
   const [channels, setChannels] = useState<ChannelSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialGuest);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [loadAuthRequired, setLoadAuthRequired] = useState(false);
+  const [authRequired, setAuthRequired] = useState(initialGuest);
 
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<ChannelFormState>(() => createEmptyForm('feishu'));
@@ -97,99 +96,156 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
   const [lastInviteCode, setLastInviteCode] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const editingIdRef = useRef<string | undefined>(form.editingId);
+  editingIdRef.current = form.editingId;
+
+  const abortInflightLoad = useCallback(() => {
+    loadSeqRef.current += 1;
+    if (loadAbortRef.current) {
+      loadAbortRef.current.abort();
+      loadAbortRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      abortInflightLoad();
     };
+  }, [abortInflightLoad]);
+
+  const handleSignIn = useCallback(() => {
+    startChannelSignIn(onSignIn);
+  }, [onSignIn]);
+
+  const handleAuthRequired = useCallback(() => {
+    setAuthRequired(true);
+    setChannels([]);
+    setLoadError(null);
+    setFormError(null);
+    setFormErrorMeta(null);
+    setTestResult(null);
+    setTestErrorMeta(null);
+    setSavedTestErrors({});
+    setBusyChannelId(null);
+    setConfirmDeleteId(null);
+    setPairingsChannelId(null);
+    setPairings([]);
+    setPairingsError(null);
+    setDecidingPairingId(null);
+    setCreatingInvite(false);
+    setLastInviteCode(null);
   }, []);
 
   const loadChannels = useCallback(
     async (opts?: { silent?: boolean; signal?: AbortSignal; throwOnError?: boolean }) => {
+      abortInflightLoad();
+      const seq = loadSeqRef.current;
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
+      const onExternalAbort = () => controller.abort();
+      if (opts?.signal) {
+        if (opts.signal.aborted) {
+          controller.abort();
+          return;
+        }
+        opts.signal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+      let deferredForSilentAuth = false;
       if (!opts?.silent) {
         setLoading(true);
         setLoadError(null);
-        setLoadAuthRequired(false);
       }
       try {
         const data = await gatewayRequest<ChannelsListResponse>(
           'channels',
           'GET',
           undefined,
-          opts?.signal ? { signal: opts.signal } : undefined,
+          { signal: controller.signal, suppressAuthRecovery: true },
         );
-        if (!mountedRef.current || opts?.signal?.aborted) return;
+        if (!mountedRef.current || seq !== loadSeqRef.current || controller.signal.aborted) return;
         const list = Array.isArray(data?.channels)
           ? data.channels.filter((item) => isSupportedPlatform(item.platform))
           : [];
         setChannels(list);
+        setAuthRequired(false);
         setLoadError(null);
-        setLoadAuthRequired(false);
-        lastLoadStatusRef.current = 200;
       } catch (err) {
-        if (!mountedRef.current || opts?.signal?.aborted) return;
+        if (!mountedRef.current || seq !== loadSeqRef.current || controller.signal.aborted) return;
         const rawStatus = (err as CloudApiError)?.status;
         const status = typeof rawStatus === 'number' ? rawStatus : null;
-        if (status !== null) lastLoadStatusRef.current = status;
         // Hold off surfacing a 401 error while silent sign-in is still in flight on cold start.
         if (status === 401 && isOdSilentSignInPending()) {
-          if (!opts?.silent) {
-            setLoadError(null);
-            setLoadAuthRequired(false);
-          }
+          deferredForSilentAuth = true;
+          if (!opts?.silent) setLoadError(null);
           return;
         }
-        if (!opts?.silent) {
-          if (status === 401) {
-            setLoadAuthRequired(true);
-            setLoadError(null);
-          } else {
-            setLoadAuthRequired(false);
-            setLoadError(err instanceof Error ? err.message : t('Could not load channels.'));
-          }
+        if (isChannelAuthRequiredError(err)) {
+          handleAuthRequired();
+        } else if (!opts?.silent) {
+          setAuthRequired(false);
+          setLoadError(err instanceof Error ? err.message : t('Could not load channels.'));
         }
         if (opts?.throwOnError) {
           throw err;
         }
       } finally {
-        if (mountedRef.current && !opts?.silent) {
-          if (!(lastLoadStatusRef.current === 401 && isOdSilentSignInPending())) {
-            setLoading(false);
-          }
+        opts?.signal?.removeEventListener('abort', onExternalAbort);
+        if (loadAbortRef.current === controller) {
+          loadAbortRef.current = null;
+        }
+        if (mountedRef.current && !opts?.silent && seq === loadSeqRef.current && !deferredForSilentAuth) {
+          setLoading(false);
         }
       }
     },
-    [t],
+    [abortInflightLoad, handleAuthRequired, t],
   );
 
   useEffect(() => {
-    if (silentSignInPending) {
-      prevSilentSignInPendingRef.current = true;
-      return;
-    }
-    const justSettled = prevSilentSignInPendingRef.current && !silentSignInPending;
-    prevSilentSignInPendingRef.current = false;
-    if (justSettled) {
-      void loadChannels();
+    if (silentSignInPending) return;
+    if (isKnownCloudGuest()) {
+      abortInflightLoad();
+      handleAuthRequired();
+      setLoading(false);
       return;
     }
     void loadChannels();
-  }, [loadChannels, silentSignInPending]);
+  }, [abortInflightLoad, handleAuthRequired, loadChannels, silentSignInPending]);
 
   useEffect(() => {
     return subscribePrivateAccountChanged(() => {
-      if (mountedRef.current) void loadChannels();
+      if (!mountedRef.current) return;
+      if (isPrivateAccountSignOutDispatch()) {
+        abortInflightLoad();
+        handleAuthRequired();
+        setFormOpen(false);
+        setForm(createEmptyForm('feishu'));
+        setRevealedSecrets({});
+        setLoading(false);
+        return;
+      }
+      if (editingIdRef.current) {
+        setFormOpen(false);
+        setForm(createEmptyForm('feishu'));
+        setRevealedSecrets({});
+      }
+      void loadChannels();
     });
-  }, [loadChannels]);
+  }, [abortInflightLoad, handleAuthRequired, loadChannels]);
 
   const hasEnabledChannel = useMemo(() => channels.some((item) => item.enabled), [channels]);
+  const initialAuthPending = (loading && channels.length === 0 && !authRequired) || silentSignInPending;
   const pollChannels = useCallback(
     (signal: AbortSignal) => loadChannels({ silent: true, signal, throwOnError: true }),
     [loadChannels],
   );
   useVisibilityPolling(pollChannels, {
     intervalMs: 15_000,
-    enabled: hasEnabledChannel && view === 'channels',
+    enabled: !authRequired && hasEnabledChannel && view === 'channels',
     immediate: false,
   });
 
@@ -197,21 +253,35 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
     setPairingsLoading(true);
     setPairingsError(null);
     try {
-      const res = await gatewayRequest<PairingsResponse>(`channels/${encodeURIComponent(channelId)}/pairings`, 'GET');
+      const res = await gatewayRequest<PairingsResponse>(
+        `channels/${encodeURIComponent(channelId)}/pairings`,
+        'GET',
+        undefined,
+        { suppressAuthRecovery: true },
+      );
       if (!mountedRef.current) return [];
       const next = Array.isArray(res?.pairings) ? res.pairings : [];
       setPairings(next);
       return next;
     } catch (err) {
       if (!mountedRef.current) return [];
+      if (isChannelAuthRequiredError(err)) {
+        handleAuthRequired();
+        return [];
+      }
       setPairingsError(err instanceof Error ? err.message : t('Could not load pairing requests.'));
       return [];
     } finally {
       if (mountedRef.current) setPairingsLoading(false);
     }
-  }, [t]);
+  }, [handleAuthRequired, t]);
 
-  const openCreateForm = useCallback((platform: ChannelPlatform) => {
+  const openCreateForm = useCallback((platform: ChannelPlatform): boolean => {
+    if (silentSignInPending) return false;
+    if (authRequired) {
+      handleSignIn();
+      return false;
+    }
     setSelectedPlatform(platform);
     setForm(createEmptyForm(platform));
     setRevealedSecrets({});
@@ -220,7 +290,8 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
     setFormError(null);
     setFormErrorMeta(null);
     setFormOpen(true);
-  }, []);
+    return true;
+  }, [authRequired, handleSignIn, silentSignInPending]);
 
   const openEditForm = useCallback((channel: ChannelSummary) => {
     setSelectedPlatform(channel.platform);
@@ -264,6 +335,10 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
   }), [form.platform, form.feishuDomain, form.accessPolicy, form.groupRequireMention, form.allowWebDeploy]);
 
   const handleTestDraft = async () => {
+    if (authRequired) {
+      handleSignIn();
+      return;
+    }
     setTestingDraft(true);
     setTestResult(null);
     setTestErrorMeta(null);
@@ -277,7 +352,7 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
         config: buildConfigPayload(),
         credentials: buildCleanedCredentials(),
         ...(form.editingId ? { channelId: form.editingId } : {}),
-      });
+      }, { suppressAuthRecovery: true });
       if (!mountedRef.current) return;
       setTestResult(result);
       if (result.ok) {
@@ -287,6 +362,10 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
       }
     } catch (err) {
       if (!mountedRef.current) return;
+      if (isChannelAuthRequiredError(err)) {
+        handleAuthRequired();
+        return;
+      }
       setTestErrorMeta(extractErrorMeta(err));
       setTestResult({
         ok: false,
@@ -299,6 +378,10 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
 
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (authRequired) {
+      handleSignIn();
+      return;
+    }
     setSaving(true);
     setFormError(null);
     setFormErrorMeta(null);
@@ -317,6 +400,7 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
           `channels/${encodeURIComponent(form.editingId)}`,
           'PATCH',
           patch,
+          { suppressAuthRecovery: true },
         );
       } else {
         const missing = activeSpec.fields.filter((field) => !credentials[field.key]);
@@ -333,7 +417,9 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
           credentials,
           config,
         };
-        await gatewayRequest<{ channel?: ChannelSummary }>('channels', 'POST', payload);
+        await gatewayRequest<{ channel?: ChannelSummary }>('channels', 'POST', payload, {
+          suppressAuthRecovery: true,
+        });
       }
       if (!mountedRef.current) return;
       toast.showToast(t('Channel saved'), 'info');
@@ -341,6 +427,10 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
       await loadChannels({ silent: true });
     } catch (err) {
       if (!mountedRef.current) return;
+      if (isChannelAuthRequiredError(err)) {
+        handleAuthRequired();
+        return;
+      }
       setFormErrorMeta(extractErrorMeta(err));
       setFormError(err instanceof Error ? err.message : t('Could not save channel.'));
     } finally {
@@ -355,6 +445,7 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
         `channels/${encodeURIComponent(channel.id)}`,
         'PATCH',
         { enabled },
+        { suppressAuthRecovery: true },
       );
       if (!mountedRef.current) return;
       const updated = 'channel' in res && res.channel ? res.channel : (res as ChannelSummary);
@@ -365,6 +456,11 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
       }
     } catch (err) {
       if (!mountedRef.current) return;
+      if (isChannelAuthRequiredError(err)) {
+        handleAuthRequired();
+        toast.showToast(t('Sign in to configure messaging channels.'), 'error');
+        return;
+      }
       toast.showToast(err instanceof Error ? err.message : t('Could not update channel.'), 'error');
     } finally {
       if (mountedRef.current) setBusyChannelId(null);
@@ -378,6 +474,7 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
         `channels/${encodeURIComponent(channel.id)}/test`,
         'POST',
         {},
+        { suppressAuthRecovery: true },
       );
       if (!mountedRef.current) return;
       if (result.ok) {
@@ -405,6 +502,11 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
       await loadChannels({ silent: true });
     } catch (err) {
       if (!mountedRef.current) return;
+      if (isChannelAuthRequiredError(err)) {
+        handleAuthRequired();
+        toast.showToast(t('Sign in to configure messaging channels.'), 'error');
+        return;
+      }
       const message = err instanceof Error ? err.message : t('Connection test failed.');
       const meta = extractErrorMeta(err);
       setSavedTestErrors((prev) => ({
@@ -420,7 +522,9 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
   const handleConfirmDelete = async (channel: ChannelSummary) => {
     setBusyChannelId(channel.id);
     try {
-      await gatewayRequest(`channels/${encodeURIComponent(channel.id)}`, 'DELETE');
+      await gatewayRequest(`channels/${encodeURIComponent(channel.id)}`, 'DELETE', undefined, {
+        suppressAuthRecovery: true,
+      });
       if (!mountedRef.current) return;
       setChannels((prev) => prev.filter((item) => item.id !== channel.id));
       setConfirmDeleteId(null);
@@ -434,6 +538,11 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
       toast.showToast(t('Channel removed'), 'info');
     } catch (err) {
       if (!mountedRef.current) return;
+      if (isChannelAuthRequiredError(err)) {
+        handleAuthRequired();
+        toast.showToast(t('Sign in to configure messaging channels.'), 'error');
+        return;
+      }
       toast.showToast(err instanceof Error ? err.message : t('Could not remove channel.'), 'error');
     } finally {
       if (mountedRef.current) setBusyChannelId(null);
@@ -459,6 +568,7 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
         `channels/${encodeURIComponent(channelId)}/pairings/invite`,
         'POST',
         {},
+        { suppressAuthRecovery: true },
       );
       if (!mountedRef.current) return;
       // Prefer the bare pairing/invite code so users can paste it directly into DM (including Slack without `/` interception).
@@ -475,6 +585,11 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
       }
     } catch (err) {
       if (!mountedRef.current) return;
+      if (isChannelAuthRequiredError(err)) {
+        handleAuthRequired();
+        toast.showToast(t('Sign in to configure messaging channels.'), 'error');
+        return;
+      }
       toast.showToast(err instanceof Error ? err.message : t('Could not create invite code.'), 'error');
     } finally {
       if (mountedRef.current) setCreatingInvite(false);
@@ -488,12 +603,18 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
         `channels/${encodeURIComponent(channelId)}/pairings/${encodeURIComponent(pairingId)}/decide`,
         'POST',
         { approved },
+        { suppressAuthRecovery: true },
       );
       if (!mountedRef.current) return;
       toast.showToast(approved ? t('Pairing approved') : t('Pairing rejected'), 'info');
       await Promise.all([loadPairings(channelId), loadChannels({ silent: true })]);
     } catch (err) {
       if (!mountedRef.current) return;
+      if (isChannelAuthRequiredError(err)) {
+        handleAuthRequired();
+        toast.showToast(t('Sign in to configure messaging channels.'), 'error');
+        return;
+      }
       toast.showToast(err instanceof Error ? err.message : t('Could not update request.'), 'error');
     } finally {
       if (mountedRef.current) setDecidingPairingId(null);
@@ -530,16 +651,6 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
     }
   };
 
-  const handleSignIn = useCallback(() => {
-    const returnTo = currentReturnToPath();
-    const url = buildLoginUrl(returnTo);
-    if (isDesktopApp()) {
-      void startDesktopBrowserLogin({ loginUrl: url, returnTo });
-    } else {
-      window.location.assign(publicUrl(url));
-    }
-  }, []);
-
   const closeChannelsModal = useCallback(() => {
     setChannelsModalOpen(false);
     setConfirmDeleteId(null);
@@ -561,6 +672,11 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
   };
 
   const openChannelsModal = (platform?: ChannelPlatform) => {
+    if (platform && silentSignInPending) return;
+    if (platform && authRequired) {
+      handleSignIn();
+      return;
+    }
     const target = platform ?? channels[0]?.platform ?? 'feishu';
     selectModalPlatform(target);
     setChannelsModalOpen(true);
@@ -589,6 +705,7 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
               data-interactive=""
               data-selected={isSelected ? 'true' : undefined}
               data-connected={isConnected ? 'true' : undefined}
+              disabled={initialAuthPending}
               aria-label={t('Connect {name}', { name: t(spec.name) })}
               onClick={() => (mode === 'modal' ? selectModalPlatform(spec.id) : openCreateForm(spec.id))}
             >
@@ -656,6 +773,9 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
       formErrorMeta={formErrorMeta}
       testErrorMeta={testErrorMeta}
       setFormError={setFormError}
+      authRequired={authRequired}
+      onSignIn={handleSignIn}
+      onAuthRequired={handleAuthRequired}
       onClose={closeForm}
       onSave={handleSave}
       onTestDraft={handleTestDraft}
@@ -685,8 +805,8 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
           <div className="om-card om-channels-empty" role="status">
             <p className="om-muted">{t('Loading channels…')}</p>
           </div>
-        ) : loadAuthRequired ? (
-          <div className="om-card om-settings-row om-channel-auth-card" role="status">
+        ) : authRequired ? (
+          <div className="om-card om-settings-row om-channel-auth-card" role="status" data-auth-required="true">
             <div className="om-channel-feedback-lead">
               <RemixIcon name="login-box-line" size={16} />
               <p className="om-muted">{t('Sign in to OpenDesign to view and manage connected channels.')}</p>
@@ -767,8 +887,8 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
                 </div>
               </header>
               <div className="om-channels-modal-body">
-                {loadAuthRequired && (
-                  <div className="om-card om-settings-row om-channel-auth-card" role="status">
+                {authRequired && (
+                  <div className="om-card om-settings-row om-channel-auth-card" role="status" data-auth-required="true">
                     <div className="om-channel-feedback-lead">
                       <RemixIcon name="login-box-line" size={16} />
                       <p className="om-muted">{t('Sign in to OpenDesign to view and manage connected channels.')}</p>
@@ -779,7 +899,7 @@ export function ChannelSettings({ view = 'channels' }: ChannelSettingsProps = {}
                   </div>
                 )}
 
-                {!loadAuthRequired && loadError && (
+                {!authRequired && loadError && (
                   <div className="om-channel-feedback om-channel-feedback-inline" role="alert" data-tone="error">
                     <div className="om-channel-feedback-lead">
                       <RemixIcon name="error-warning-line" size={15} />

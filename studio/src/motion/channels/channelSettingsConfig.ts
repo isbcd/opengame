@@ -1,3 +1,6 @@
+import { isDesktopApp, startDesktopBrowserLogin } from '../../utils/platformHost';
+import { buildLoginUrl } from '../accountLogin';
+import { currentReturnToPath, isUpstreamServiceAuthError } from '../authRecoveryStore';
 import {
   buildDiscordBotInviteUrl,
   buildSlackPrefilledAppUrl,
@@ -208,6 +211,44 @@ export function statusLabel(tone: ReturnType<typeof statusTone>): string {
 
 export function isSupportedPlatform(value: unknown): value is ChannelPlatform {
   return typeof value === 'string' && (CHANNEL_PLATFORMS as readonly string[]).includes(value);
+}
+
+/**
+ * Structured 401 / auth-required check for Channel & Odi cloud API errors.
+ * Inspects HTTP status and structured error codes without matching raw error strings,
+ * and excludes upstream S2S / billing-preflight auth failures.
+ */
+export function isChannelAuthRequiredError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  if (isUpstreamServiceAuthError(err)) return false;
+  const apiErr = err as { status?: unknown; code?: unknown; errorCode?: unknown };
+  if (apiErr.status === 401) return true;
+  for (const candidate of [apiErr.errorCode, apiErr.code]) {
+    if (typeof candidate !== 'string') continue;
+    const normalized = candidate.trim().toLowerCase();
+    if (normalized === 'auth_required' || normalized === 'unauthorized') return true;
+  }
+  return false;
+}
+
+/**
+ * Shared sign-in entry for Channels surfaces.
+ * Uses the caller-provided callback when present; otherwise starts desktop browser login
+ * or navigates to the OpenDesign sign-in route returning to the current page.
+ */
+export function startChannelSignIn(onSignIn?: () => void): void {
+  if (onSignIn) {
+    onSignIn();
+    return;
+  }
+  if (typeof window === 'undefined') return;
+  const returnTo = currentReturnToPath();
+  const loginUrl = buildLoginUrl(returnTo);
+  if (isDesktopApp()) {
+    void startDesktopBrowserLogin({ loginUrl, returnTo });
+    return;
+  }
+  window.location.assign(loginUrl);
 }
 
 export function formatChannelTestSuccessMessage(
