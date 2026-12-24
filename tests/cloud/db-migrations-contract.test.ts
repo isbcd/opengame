@@ -41,6 +41,8 @@ const CORE_CLOUD_TABLES = [
   'game_interaction_stats',
   'user_feedback',
   'studio_products',
+  'workflow_apps',
+  'workflow_app_runs',
 ];
 
 function stripSqlComments(sqlText: string): string {
@@ -344,7 +346,7 @@ describe('auth_sessions.lineage_root (merged-site sign-in lineage)', () => {
  */
 const ROLLBACK_SQL = [
   'DROP TABLE IF EXISTS "studio_products"',
-  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at IN (1798272000000, 1798358400000, 1798444800000, 1798790400000)`,
+  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at IN (1798272000000, 1798358400000, 1798444800000, 1798531200000, 1798617600000)`,
 ];
 
 const product = (id: string, overrides: Partial<StudioProduct> = {}): StudioProduct => ({
@@ -427,7 +429,10 @@ describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
           await runMigrations({ connectionString });
           const migrated = await journalRows();
           assert.deepEqual(migrated.slice(0, original.length), original);
-          assert.deepEqual(migrated.slice(-3).map(row => Number(row.created_at)), [1798358400000, 1798444800000, 1798790400000]);
+          assert.deepEqual(
+            migrated.slice(-4).map(row => Number(row.created_at)),
+            [1798358400000, 1798444800000, 1798531200000, 1798617600000],
+          );
           await runMigrations({ connectionString });
           assert.deepEqual(await journalRows(), migrated);
           assert.deepEqual(await products(), existing);
