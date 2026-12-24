@@ -291,7 +291,7 @@ function useStudioLandingHomeHandoff({
       if (submitted) return !occupied;
       if (occupied) return !conflict(handoffId, urlHref, owner, true, true);
       event.expectEditor();
-      if (!queued.keepFiles) retire();
+      if (!queued.keepFiles) { event.consumed(); retire(); }
       return true;
     };
     if (owner && payload.autoSend) {
@@ -303,7 +303,7 @@ function useStudioLandingHomeHandoff({
         waitingForQueue.current = null;
         if (decision === 'ready') {
           if (conflict(handoffId, urlHref, owner, true)) return false;
-          if (!prefill) { submitted = true; retire(); }
+          if (!prefill) { submitted = true; event.consumed(); retire(); }
           return true;
         }
         if (decision === 'prefill' || decision === 'wait') {

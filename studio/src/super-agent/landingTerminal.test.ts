@@ -63,3 +63,16 @@ it.each([undefined, {}, { ...rollout, revision: null }, { ...rollout, reason: 'p
   terminal.report('read_failed');
   expect(send).not.toHaveBeenCalled();
 });
+
+it('ignores a missing source in a late tab only after the original tab consumed it', () => {
+  const id = crypto.randomUUID();
+  const winner = landingTerminal(id);
+  winner.observe(rollout);
+  winner.consumed();
+  safeSessionStorage()?.clear();
+  landingTerminal(id).report('not_found');
+  expect(send).not.toHaveBeenCalled();
+  landingTerminal(crypto.randomUUID()).report('not_found');
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(send.mock.calls[0][1].body)).toMatchObject({ reason_code: 'not_found', operation_ref: null });
+});

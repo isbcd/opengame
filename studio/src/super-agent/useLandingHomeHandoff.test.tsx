@@ -167,7 +167,7 @@ describe('useLandingHomeHandoff', () => {
     vi.useFakeTimers();
     const send = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal('fetch', send);
-    const id = 'h-model-1';
+    const id = crypto.randomUUID();
     const rollout = { flowId: 'landing-prompt-to-studio', operationRef: crypto.randomUUID(), variant: 'new',
       reason: 'included', revision: '00013', autoSend: false };
     const record = { id, files: scenario === 'upload' ? [new File(['file'], 'secret.txt')] : [],

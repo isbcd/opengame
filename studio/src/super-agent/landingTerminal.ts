@@ -1,7 +1,22 @@
 import { apiUrl } from '../../../shared/api-paths';
 import { landingFlowId, landingRollout, operationPattern, outcomes, terminalPath, type AutoSend, type ReasonCode } from '../../../shared/landing-flow';
 import { getGameFetch } from '../gameHostBoundary/api';
-import { safeSessionStorage } from '../utils/safeStorage';
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
+
+// Keep only recent consumed IDs across tabs, never the prompt, owner or operation details.
+function consumedInTab(id: string, remember = false) {
+  const key = 'om:studio:landing-consumed:v1';
+  try {
+    const storage = safeLocalStorage();
+    const recent = JSON.parse(storage?.getItem(key) ?? '[]');
+    if (!Array.isArray(recent)) return false;
+    if (remember) storage?.setItem(key, JSON.stringify([...recent.slice(-31), id]));
+    return recent.includes(id);
+  } catch {
+    // fail-open: without cross-tab storage, a missing record is still reportable.
+    return false;
+  }
+}
 
 export function landingTerminal(id: string) {
   let rollout: ReturnType<typeof landingRollout>;
@@ -16,7 +31,7 @@ export function landingTerminal(id: string) {
     if (settled || (inspected && !rollout) || (!rollout && code !== 'not_found' && code !== 'read_failed')) return;
     settled = true;
     // A draft that disappeared after the peek can already belong to the winning tab.
-    if (inspected && code === 'not_found') return;
+    if (code === 'not_found' && (inspected || consumedInTab(id))) return;
     // Keep the draft key local. Missing records have no operation reference, so
     // retain an independent delivery key across reloads of the same tab.
     const key = 'om:studio:landing-terminal:' + id;
@@ -56,7 +71,7 @@ export function landingTerminal(id: string) {
     }
     return finish;
   }
-  return { observe, report, sending,
+  return { observe, report, sending, consumed: () => consumedInTab(id, true),
     get settled() { return settled; },
     expectEditor() { waiting = true; },
     edited(saved: boolean) { if (waiting) report(saved ? 'ok' : 'save_failed'); },
