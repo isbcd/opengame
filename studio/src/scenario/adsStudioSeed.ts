@@ -15,11 +15,20 @@ export type GameDeliverySlotId =
   | 'in-game-offers';
 
 export type AdsChannelPackId =
+  | 'quick-hero'
   | 'all-channel'
   | 'storefront'
   | 'short-video'
   | 'social-seed'
   | 'launch-x';
+
+export type AdsHeroGuestDraft = {
+  heroUrl: string;
+  channelId: AdsChannelPackId;
+  styleId: string;
+  styleTemplateId?: string;
+  createdAt: number;
+};
 
 export type AdsStudioSeed = {
   targetScenarioId?: ScenarioId;
@@ -63,6 +72,8 @@ export type PersistedVisualSeed = {
 };
 
 const SEED_STORAGE_KEY = 'om-ads-studio-seed';
+const HERO_GUEST_DRAFT_KEY = 'om-ads-hero-guest-draft';
+const HERO_GUEST_DRAFT_TTL_MS = 30 * 60 * 1000;
 const RUN_VISUAL_PREFIX = 'om-ads-run-visual:';
 const RUN_PANEL_STORAGE_PREFIX = 'om-ads-run-panel:';
 const SEED_TTL_MS = 10 * 60 * 1000;
@@ -79,6 +90,44 @@ export function readSavedOutputsPanelPref(runId: string | null | undefined): boo
   } catch {
     // fail-open: Restricted browser storage should never block opening the deliverables board.
     return false;
+  }
+}
+
+export function saveAdsHeroGuestDraft(draft: Omit<AdsHeroGuestDraft, 'createdAt'>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    safeSessionStorage()?.setItem(
+      HERO_GUEST_DRAFT_KEY,
+      JSON.stringify({ ...draft, createdAt: Date.now() }),
+    );
+  } catch {
+    // fail-open: browser storage may be unavailable
+  }
+}
+
+export function consumeAdsHeroGuestDraft(): AdsHeroGuestDraft | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const storage = safeSessionStorage();
+    const raw = storage?.getItem(HERO_GUEST_DRAFT_KEY);
+    if (!raw) return null;
+    storage?.removeItem(HERO_GUEST_DRAFT_KEY);
+    const parsed = JSON.parse(raw) as AdsHeroGuestDraft;
+    if (!parsed || typeof parsed.createdAt !== 'number') return null;
+    if (Date.now() - parsed.createdAt > HERO_GUEST_DRAFT_TTL_MS) return null;
+    return parsed;
+  } catch {
+    // fail-open: sessionStorage may be unavailable or contain corrupt draft JSON
+    return null;
+  }
+}
+
+export function clearAdsHeroGuestDraft(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    safeSessionStorage()?.removeItem(HERO_GUEST_DRAFT_KEY);
+  } catch {
+    // fail-open
   }
 }
 
@@ -103,7 +152,7 @@ export function setAdsStudioSeed(seed: Omit<AdsStudioSeed, 'createdAt'>): void {
   try {
     window.sessionStorage.setItem(SEED_STORAGE_KEY, JSON.stringify(payload));
   } catch {
-    // ignore storage errors
+    // fail-open: sessionStorage may be unavailable in private mode or quota-exceeded contexts
   }
 }
 
@@ -199,7 +248,7 @@ export function saveRunVisualSeed(key: string, seed: PersistedVisualSeed | null)
     }
     window.sessionStorage.setItem(`${RUN_VISUAL_PREFIX}${key}`, JSON.stringify(seed));
   } catch {
-    // ignore storage errors
+    // fail-open: sessionStorage may be unavailable in private mode or quota-exceeded contexts
   }
 }
 
@@ -208,6 +257,7 @@ export function readRunVisualSeed(key: string): PersistedVisualSeed | null {
     const raw = window.sessionStorage.getItem(`${RUN_VISUAL_PREFIX}${key}`);
     return raw ? (JSON.parse(raw) as PersistedVisualSeed) : null;
   } catch {
+    // fail-open: sessionStorage may be unavailable or contain corrupt visual seed JSON
     return null;
   }
 }

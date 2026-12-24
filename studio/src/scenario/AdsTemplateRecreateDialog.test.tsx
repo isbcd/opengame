@@ -81,18 +81,18 @@ describe('AdsTemplateRecreateDialog & CollectionCuratedCard regressions', () => 
     await act(async () => {
       primaryCta.click();
     });
-    expect(onUpgradeToKit).toHaveBeenCalledTimes(1);
-    const kitPayload = onUpgradeToKit.mock.calls[0]![1];
-    expect(kitPayload.template.promptZh).toBe('自定义编辑后的提示词：暖光特写');
-    expect(kitPayload.template.promptEn).toBe('自定义编辑后的提示词：暖光特写');
-
-    await act(async () => {
-      secondaryCta.click();
-    });
     expect(onCreateSingle).toHaveBeenCalledTimes(1);
     const singlePayload = onCreateSingle.mock.calls[0]![0];
     expect(singlePayload.template.promptZh).toBe('自定义编辑后的提示词：暖光特写');
     expect(singlePayload.template.promptEn).toBe('自定义编辑后的提示词：暖光特写');
+
+    await act(async () => {
+      secondaryCta.click();
+    });
+    expect(onUpgradeToKit).toHaveBeenCalledTimes(1);
+    const kitPayload = onUpgradeToKit.mock.calls[0]![1];
+    expect(kitPayload.template.promptZh).toBe('自定义编辑后的提示词：暖光特写');
+    expect(kitPayload.template.promptEn).toBe('自定义编辑后的提示词：暖光特写');
 
     await act(async () => {
       dialog!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

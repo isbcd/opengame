@@ -63,7 +63,12 @@ export function AdsTemplateCollection({
   activeSkillId?: string | null;
   onSelectSkill: (skillId: string) => void;
   onOpenScenario?: (id: ScenarioId) => void;
-  onApplyStyleTemplate?: (template: CuratedAdTemplate, scenarioId: ScenarioId) => void;
+  onApplyStyleTemplate?: (
+    template: CuratedAdTemplate,
+    scenarioId: ScenarioId,
+    uploadedReference?: RecreateSinglePayload['uploadedReference'],
+    customProductPreview?: string | null,
+  ) => void;
   onCreate?: (destination: StudioDestination, draft?: AssetDraft) => void;
 }) {
   const { locale, t } = useI18n();
@@ -340,7 +345,12 @@ export function AdsTemplateCollection({
   const handleUpgradeToKitFromModal = (scenarioId: ScenarioId, payload: RecreateSinglePayload) => {
     setRecreateTarget(null);
     if (onApplyStyleTemplate) {
-      onApplyStyleTemplate(payload.template, scenarioId);
+      onApplyStyleTemplate(
+        payload.template,
+        scenarioId,
+        payload.uploadedReference ?? null,
+        payload.customProductPreview ?? null,
+      );
       return;
     }
     seedAdsStudioFromTemplate(scenarioId, payload, locale === 'zh-CN');

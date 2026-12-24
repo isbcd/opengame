@@ -13,7 +13,7 @@ import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../.
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { preloadSuperAgentHandoffTargets } from '../motion/superAgentHandoff';
-import { Menu, MenuItem } from '../components/ui/Menu';
+import { Menu, MenuGroup, MenuGroupLabel, MenuItem } from '../components/ui/Menu';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -28,16 +28,26 @@ import {
   type StudioDestination,
 } from '../motion/creativeStudios';
 import type { SkillParameters } from '../motion/skillCatalog';
+import { useAccountSummary } from '../motion/AccountSettings';
 import { AdsHeroKitStage } from './AdsHeroKitStage';
 import { AdsHubCampaignMenu } from './AdsHubCampaignMenu';
+import { loadStudioLauncherModelPicker } from '../router/pageImports';
+
+const LazyStudioLauncherModelPicker = lazy(loadStudioLauncherModelPicker);
+type HeroAgentSelection = NonNullable<SuperAgentHandoffPayload['agentSelection']>;
 import {
   HERO_CHANNEL_OPTIONS,
   HERO_STYLE_OPTIONS,
+  isPaidMarketingPlan,
+  resolveDefaultHeroChannelIndex,
   resolveHeroSubmitLabelKey,
   resolveSkippedStepsForChannel,
   sanitizePhotoTitle,
 } from './adsHubOptions';
 import {
+  clearAdsHeroGuestDraft,
+  consumeAdsHeroGuestDraft,
+  saveAdsHeroGuestDraft,
   setAdsStudioSeed,
   writeSavedOutputsPanelPref,
   type UploadedSeedReference,
@@ -107,6 +117,11 @@ export function ScenarioHub({
   const chrome = useOptionalWorkspaceChrome();
   const accountEpoch = usePrivateCacheEpoch();
   const cloudGuest = useIsKnownCloudGuest();
+  const { account } = useAccountSummary({ eager: false });
+  const isPaidPlan = useMemo(
+    () => !cloudGuest && isPaidMarketingPlan(account?.plan ?? null),
+    [account?.plan, cloudGuest],
+  );
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
   const hubScrollRef = useRef<HTMLElement>(null);
   const templatesSectionRef = useRef<HTMLElement>(null);
@@ -167,12 +182,22 @@ export function ScenarioHub({
 
   const [heroRecreateTarget, setHeroRecreateTarget] = useState<CuratedAdTemplate | null>(null);
   const [activeHeroCaseId, setActiveHeroCaseId] = useState<string>('white-musk');
-  const [heroChannelIdx, setHeroChannelIdx] = useState(0);
+  const [heroChannelIdx, setHeroChannelIdx] = useState(() => resolveDefaultHeroChannelIndex(account?.plan ?? null));
+  const channelTouchedRef = useRef(false);
+  const heroAgentSelectionRef = useRef<HeroAgentSelection | null>(null);
+  const handleHeroAgentSelectionChange = useCallback((next: HeroAgentSelection | null) => {
+    heroAgentSelectionRef.current = next;
+  }, []);
   const [heroStyleIdx, setHeroStyleIdx] = useState(0);
   const [heroStyleTemplate, setHeroStyleTemplate] = useState<CuratedAdTemplate | null>(null);
   const [styleAppliedSeq, setStyleAppliedSeq] = useState(0);
   const [styleJustApplied, setStyleJustApplied] = useState(false);
   const stylePulseTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (channelTouchedRef.current) return;
+    setHeroChannelIdx(resolveDefaultHeroChannelIndex(cloudGuest ? null : (account?.plan ?? null)));
+  }, [account?.plan, cloudGuest]);
 
   useEffect(() => () => {
     if (stylePulseTimerRef.current !== null) {
@@ -192,6 +217,38 @@ export function ScenarioHub({
 
   const activeHeroChannel = HERO_CHANNEL_OPTIONS[heroChannelIdx] ?? HERO_CHANNEL_OPTIONS[0];
   const activeHeroStyle = HERO_STYLE_OPTIONS[heroStyleIdx] ?? HERO_STYLE_OPTIONS[0];
+
+  const triggerComposerPulse = useCallback(() => {
+    setStyleAppliedSeq(prev => prev + 1);
+    setStyleJustApplied(true);
+    if (stylePulseTimerRef.current !== null) {
+      window.clearTimeout(stylePulseTimerRef.current);
+    }
+    stylePulseTimerRef.current = window.setTimeout(() => {
+      setStyleJustApplied(false);
+      stylePulseTimerRef.current = null;
+    }, 1600);
+  }, []);
+
+  useEffect(() => {
+    if (!active || cloudGuest) return;
+    const restored = consumeAdsHeroGuestDraft();
+    if (!restored) return;
+    if (restored.heroUrl) setHeroUrl(restored.heroUrl);
+    const chIdx = HERO_CHANNEL_OPTIONS.findIndex(opt => opt.id === restored.channelId);
+    if (chIdx >= 0) {
+      channelTouchedRef.current = true;
+      setHeroChannelIdx(chIdx);
+    }
+    const stIdx = HERO_STYLE_OPTIONS.findIndex(opt => opt.id === restored.styleId);
+    if (stIdx >= 0) setHeroStyleIdx(stIdx);
+    triggerComposerPulse();
+    toast.showToast(
+      t('Restored your product brief — click send to start generating'),
+      'info',
+      'feedback',
+    );
+  }, [active, cloudGuest, t, toast, triggerComposerPulse]);
 
   useEffect(() => {
     return () => {
@@ -299,6 +356,16 @@ export function ScenarioHub({
       return;
     }
     const trimmed = raw.trim();
+    if (cloudGuest) {
+      saveAdsHeroGuestDraft({
+        heroUrl: trimmed,
+        channelId: activeHeroChannel.id,
+        styleId: activeHeroStyle.id,
+        ...(heroStyleTemplate ? { styleTemplateId: heroStyleTemplate.id } : {}),
+      });
+    } else {
+      clearAdsHeroGuestDraft();
+    }
     const targetId: ScenarioId =
       activeHeroChannel.id === 'launch-x' ? 'design-full-chain' : 'black-friday';
 
@@ -440,12 +507,18 @@ export function ScenarioHub({
               : []),
         ];
 
+        const isQuickHero = activeHeroChannel.id === 'quick-hero';
         const baseWorkflowInstructions = scenarioDef
           ? scenarioConcisePrompt(scenarioDef, ensuredRun, { customPrompt: visiblePrompt, locale })
           : '';
         const adsGuidanceLines = [
-          '[Marketing Studio Quick-Start Directives]',
+          isQuickHero
+            ? '[Marketing Studio Fast-Start Directives (Phase 1 · Hero Visual)]'
+            : '[Marketing Studio Quick-Start Directives]',
           `- Distribution channel pack: ${activeChannelLabel} (${activeChannelSub}; primary aspect: ${activeHeroChannel.aspect}).`,
+          isQuickHero
+            ? '- Fast-Start scope & budget: Generate ONE publication-ready hero visual poster (image) plus a concise headline and 3 selling-point bullets within 60–90 seconds (aim for <= 8 tool calls). Do NOT build landing pages, multi-scene videos, or ZIP bundles in this turn. Once delivered, the user can expand this hero visual into a full 6-piece kit with one click.'
+            : null,
           styleRefTitle
             ? `- Selected template visual direction: "${styleRefTitle}"${styleRefPrompt ? ` — ${styleRefPrompt}` : ''}. Match its art direction, lighting, typography hierarchy, and pacing while featuring the user's actual product.`
             : activeHeroStyle.id === 'auto'
@@ -497,7 +570,8 @@ export function ScenarioHub({
           ...basePayload,
           title: chatTitle,
           interactionTrack: 'direct',
-          requestId: `ads-hub-${requestToken}`,
+          requestId: isQuickHero ? `ads-hub-quick-${requestToken}` : `ads-hub-${requestToken}`,
+          ...(heroAgentSelectionRef.current ? { agentSelection: heroAgentSelectionRef.current } : {}),
         };
 
         chrome.openInSuperAgent(payload);
@@ -563,26 +637,35 @@ export function ScenarioHub({
     }
   };
 
-  const applyTemplateStyleToComposer = useCallback((template: CuratedAdTemplate) => {
+  const applyTemplateStyleToComposer = useCallback((
+    template: CuratedAdTemplate,
+    uploadedRef?: UploadedSeedReference | null,
+    customPreview?: string | null,
+  ) => {
     setHeroRecreateTarget(null);
     setHeroStyleTemplate(template);
-    setStyleAppliedSeq(prev => prev + 1);
-    setStyleJustApplied(true);
-    if (stylePulseTimerRef.current !== null) {
-      window.clearTimeout(stylePulseTimerRef.current);
+    if (uploadedRef) {
+      setHeroPhoto({
+        previewUrl: customPreview || assetMediaUrl(uploadedRef.reference.assetId, uploadedRef.reference.versionId),
+        uploaded: uploadedRef,
+        uploading: false,
+        name: uploadedRef.name,
+      });
     }
-    stylePulseTimerRef.current = window.setTimeout(() => {
-      setStyleJustApplied(false);
-      stylePulseTimerRef.current = null;
-    }, 1600);
+    const allChannelIdx = HERO_CHANNEL_OPTIONS.findIndex(opt => opt.id === 'all-channel');
+    if (allChannelIdx >= 0 && isPaidPlan) {
+      channelTouchedRef.current = true;
+      setHeroChannelIdx(allChannelIdx);
+    }
+    triggerComposerPulse();
     hubScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     window.setTimeout(() => {
       heroInputRef.current?.focus();
     }, 220);
-  }, []);
+  }, [isPaidPlan, triggerComposerPulse]);
 
   const handleHeroUpgradeToKit = (_scenarioId: ScenarioId, payload: RecreateSinglePayload) => {
-    applyTemplateStyleToComposer(payload.template);
+    applyTemplateStyleToComposer(payload.template, payload.uploadedReference, payload.customProductPreview);
   };
 
   const submitLabel = heroPhoto?.uploading || heroSubmitting
@@ -720,26 +803,63 @@ export function ScenarioHub({
                           aria-label={t('Select distribution channel')}
                         >
                           <span>{t(activeHeroChannel.triggerKey)}</span>
+                          {activeHeroChannel.badgeKey ? (
+                            <span className="om-sume-ghost-select-meta">{t(activeHeroChannel.badgeKey)}</span>
+                          ) : null}
                           <RemixIcon name="arrow-down-s-line" size={13} className="om-sume-select-caret" aria-hidden="true" />
                         </Button>
                       }
                     >
-                      {HERO_CHANNEL_OPTIONS.map((option, index) => (
-                        <MenuItem
-                          key={option.id}
-                          className="om-sume-select-item"
-                          data-selected={index === heroChannelIdx ? 'true' : undefined}
-                          onClick={() => setHeroChannelIdx(index)}
-                        >
-                          <span className="om-sume-select-item-row">
-                            <span className="om-sume-select-item-copy">
-                              <strong>{t(option.labelKey)}</strong>
-                              <small>{t(option.subKey)}</small>
-                            </span>
-                            {index === heroChannelIdx ? <RemixIcon name="check-line" size={13} aria-hidden="true" /> : null}
-                          </span>
-                        </MenuItem>
-                      ))}
+                      <MenuGroup className="om-sume-select-group">
+                        <MenuGroupLabel className="om-sume-select-group-label">{t('Single Visual')}</MenuGroupLabel>
+                        {HERO_CHANNEL_OPTIONS.filter(option => option.id === 'quick-hero').map(option => {
+                          const index = HERO_CHANNEL_OPTIONS.indexOf(option);
+                          return (
+                            <MenuItem
+                              key={option.id}
+                              className="om-sume-select-item"
+                              data-selected={index === heroChannelIdx ? 'true' : undefined}
+                              onClick={() => {
+                                channelTouchedRef.current = true;
+                                setHeroChannelIdx(index);
+                              }}
+                            >
+                              <span className="om-sume-select-item-row">
+                                <span className="om-sume-select-item-copy">
+                                  <strong>{t(option.labelKey)}</strong>
+                                  <small>{t(option.subKey)}</small>
+                                </span>
+                                {index === heroChannelIdx ? <RemixIcon name="check-line" size={13} aria-hidden="true" /> : null}
+                              </span>
+                            </MenuItem>
+                          );
+                        })}
+                      </MenuGroup>
+                      <MenuGroup className="om-sume-select-group">
+                        <MenuGroupLabel className="om-sume-select-group-label">{t('Marketing Kits')}</MenuGroupLabel>
+                        {HERO_CHANNEL_OPTIONS.filter(option => option.id !== 'quick-hero').map(option => {
+                          const index = HERO_CHANNEL_OPTIONS.indexOf(option);
+                          return (
+                            <MenuItem
+                              key={option.id}
+                              className="om-sume-select-item"
+                              data-selected={index === heroChannelIdx ? 'true' : undefined}
+                              onClick={() => {
+                                channelTouchedRef.current = true;
+                                setHeroChannelIdx(index);
+                              }}
+                            >
+                              <span className="om-sume-select-item-row">
+                                <span className="om-sume-select-item-copy">
+                                  <strong>{t(option.labelKey)}</strong>
+                                  <small>{t(option.subKey)}</small>
+                                </span>
+                                {index === heroChannelIdx ? <RemixIcon name="check-line" size={13} aria-hidden="true" /> : null}
+                              </span>
+                            </MenuItem>
+                          );
+                        })}
+                      </MenuGroup>
                     </Menu>
 
                     <Menu
@@ -798,6 +918,19 @@ export function ScenarioHub({
                       hidden
                       onChange={event => void handleHeroPhotoChange(event)}
                     />
+                    <Suspense fallback={null}>
+                      <LazyStudioLauncherModelPicker
+                        active={active}
+                        disabled={heroSubmitting}
+                        onSelectionChange={handleHeroAgentSelectionChange}
+                        onGuestPick={() => {
+                          chrome?.startGuestSignIn?.({
+                            action: 'create_brief',
+                            hookId: 'model_picker_upgrade',
+                          });
+                        }}
+                      />
+                    </Suspense>
                     <Button
                       type="button"
                       size="sm"
@@ -846,7 +979,9 @@ export function ScenarioHub({
               activeSkillId={activeSkillId}
               onSelectSkill={id => handleSkillSelect(activeSkillId === id ? null : id)}
               onOpenScenario={id => onOpenScenario(id)}
-              onApplyStyleTemplate={template => applyTemplateStyleToComposer(template)}
+              onApplyStyleTemplate={(template, _scenarioId, uploadedRef, customPreview) =>
+                applyTemplateStyleToComposer(template, uploadedRef, customPreview)
+              }
               onCreate={onCreate}
             />
           </section>

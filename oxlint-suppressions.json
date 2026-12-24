@@ -10598,9 +10598,6 @@
   "studio/src/scenario/adsStudioSeed.ts": {
     "od/no-raw-storage": {
       "count": 7
-    },
-    "od/no-swallowed-catch": {
-      "count": 3
     }
   },
   "studio/src/scenario/curatedAdTemplates.ts": {
@@ -10950,7 +10947,7 @@
       "count": 16
     },
     "od/no-swallowed-catch": {
-      "count": 16
+      "count": 14
     },
     "react-hooks/exhaustive-deps": {
       "count": 5
@@ -11301,7 +11298,7 @@
       "count": 25
     },
     "react-hooks/exhaustive-deps": {
-      "count": 18
+      "count": 14
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 3

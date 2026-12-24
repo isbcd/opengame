@@ -3527,6 +3527,16 @@ export function ConversationStream({
                 supportsChoiceCard: false,
                 keepDraftAttachments: true,
               })}
+              onExpandMarketingKit={heroArtifact => void onSend(
+                t('Keep the visual direction of "{title}" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.', {
+                  title: heroArtifact.title,
+                }),
+                {
+                  interactionTrack: 'direct',
+                  supportsChoiceCard: false,
+                  keepDraftAttachments: true,
+                },
+              )}
               onSubmitChoiceCard={async submission => {
                 const prevDraft = activeChoiceCardDraftRef.current;
                 activeChoiceCardDraftRef.current = null;

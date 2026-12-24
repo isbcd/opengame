@@ -2471,6 +2471,7 @@ export function ExecutionTimeline({
   onOpenInBrandKit,
   onApprove,
   onContinue,
+  onExpandMarketingKit,
   onChooseModel,
   onSubmitChoiceCard,
   onChoiceCardDraftChange,
@@ -2506,6 +2507,7 @@ export function ExecutionTimeline({
   onOpenInBrandKit?: (kitId?: string) => void;
   onApprove: (approvalId: string, accepted: boolean, alwaysAllow?: boolean) => void;
   onContinue?: () => void;
+  onExpandMarketingKit?: (heroArtifact: SuperAgentArtifact) => void;
   onChooseModel?: () => void;
   onSubmitChoiceCard?: (submission: SuperAgentChoiceCardSubmit) => Promise<boolean> | boolean;
   onChoiceCardDraftChange?: (draft: SuperAgentChoiceCardDraft | null) => void;
@@ -2841,6 +2843,19 @@ export function ExecutionTimeline({
                 />
               ) : null;
 
+              const isQuickHeroMarketingTurn = Boolean(
+                !isActiveTurn
+                && isLastTurn
+                && onExpandMarketingKit
+                && heroDeliverables.length === 1
+                && (
+                  turn.user?.hiddenInstructions?.includes('Marketing Studio Fast-Start Directives')
+                  || turn.user?.contextTags?.some(tag =>
+                    tag.label.includes('Hero Visual') || tag.label.includes(t('Hero Visual')),
+                  )
+                ),
+              );
+
               const deliverablesSection = deliverableArtifacts.length > 0 ? (
                 <DeliverablesTurnGroup
                   deliverableArtifacts={deliverableArtifacts}
@@ -2859,6 +2874,8 @@ export function ExecutionTimeline({
                   onOpenInMotionStudio={onOpenInMotionStudio}
                   onOpenInAssets={onOpenInAssets}
                   onOpenInBrandKit={onOpenInBrandKit}
+                  onExpandToFullKit={isQuickHeroMarketingTurn ? onExpandMarketingKit : undefined}
+                  expandDisabled={busy || sending || Boolean(chat.approvals?.length)}
                 />
               ) : null;
 
