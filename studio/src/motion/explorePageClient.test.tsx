@@ -3,7 +3,12 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { constants, createDecipheriv, generateKeyPairSync, privateDecrypt } from 'node:crypto';
-import { buildStudioPrismVisualConfig, encryptStudioVisualEnvelope, EXPLORE_PAGE_VISUAL_RESOURCE_ID } from '../../../shared/prism-visual-manifest';
+import {
+  buildStudioPrismVisualConfig,
+  encryptStudioVisualEnvelope,
+  EXPLORE_PAGE_VISUAL_RESOURCE_ID,
+  resolveDevServerPrismVisualConfig,
+} from '../../../shared/prism-visual-manifest';
 import { I18nProvider, type Locale } from '../i18n/I18n';
 import { safeLocalStorage } from '../utils/safeStorage';
 import {
@@ -380,6 +385,24 @@ describe('explorePageClient', () => {
     });
     expect(matchedDev['data-prism-visual-ready']).toBe('1');
     expect('data-prism-visual-disabled-reason' in matchedDev).toBe(false);
+
+    // Vite dev server fails closed (null -> 404) when dev mode lacks a non-prod dev delivery origin,
+    // so Prism Visual 0.1.3 stops before PRISM_FETCH_SLICE instead of editing a mismatched environment.
+    expect(resolveDevServerPrismVisualConfig({ VITE_PRISM_CONTENT_ENV: 'dev' })).toBeNull();
+    expect(resolveDevServerPrismVisualConfig({})).toBeNull();
+    expect(
+      resolveDevServerPrismVisualConfig({
+        VITE_PRISM_CONTENT_ENV: 'dev',
+        VITE_PRISM_DELIVERY_ORIGIN: 'https://r.open-design.ai',
+      }),
+    ).toBeNull();
+    expect(
+      resolveDevServerPrismVisualConfig({
+        VITE_PRISM_CONTENT_ENV: 'dev',
+        VITE_PRISM_DELIVERY_ORIGIN: 'https://dev-prism.example.test',
+      })?.environment,
+    ).toBe('dev');
+    expect(resolveDevServerPrismVisualConfig({ VITE_PRISM_CONTENT_ENV: 'prod' })?.environment).toBe('prod');
   });
 
   it('renders [data-prism-field="title"] anchors on every featured model card so /featuredModels/items is reorderable', async () => {

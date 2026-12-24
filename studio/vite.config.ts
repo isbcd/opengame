@@ -13,7 +13,7 @@ import path from 'node:path';
 import { resolveDesignSystemFile } from '../packages/design-system/index.js';
 import { isDisplayableCommunityItem, type CommunityFeedItem } from '../shared/game-community-feed.ts';
 import { isListedGameTemplate } from '../shared/game-contract.ts';
-import { buildStudioPrismVisualConfig } from '../shared/prism-visual-manifest.ts';
+import { resolveDevServerPrismVisualConfig } from '../shared/prism-visual-manifest.ts';
 import { resolveNodeProductId } from '../shared/product-identity.ts';
 import {
   createSentryVitePlugins,
@@ -342,13 +342,16 @@ export default defineConfig({
         const pathname = new URL(req.url || '/', 'http://localhost').pathname;
         if (pathname === '/prism-visual.json' && (req.method === 'GET' || req.method === 'HEAD')) {
           const viteEnv = loadEnv(server.config.mode, server.config.envDir || server.config.root, 'VITE_');
-          const explicitDev = (viteEnv.VITE_PRISM_CONTENT_ENV ?? '').trim().toLowerCase();
-          const hasDevOrigin = /^https?:\/\//i.test((viteEnv.VITE_PRISM_DELIVERY_ORIGIN ?? '').trim());
-          const visualEnv: 'dev' | 'prod' =
-            (explicitDev === 'dev' || explicitDev === 'test' || !explicitDev) && hasDevOrigin ? 'dev' : 'prod';
-          const payload = JSON.stringify(
-            buildStudioPrismVisualConfig({ environment: visualEnv, buildRef: null, includeStandaloneRoute: true }),
-          );
+          const manifest = resolveDevServerPrismVisualConfig(viteEnv);
+          if (!manifest) {
+            res.writeHead(404, {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'X-Robots-Tag': 'noindex, nofollow',
+            });
+            return res.end(req.method === 'HEAD' ? undefined : 'Not Found');
+          }
+          const payload = JSON.stringify(manifest);
           res.writeHead(200, {
             'Content-Type': 'application/json; charset=utf-8',
             'Cache-Control': 'no-store',

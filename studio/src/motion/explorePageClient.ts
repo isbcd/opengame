@@ -177,17 +177,6 @@ interface CachedExploreRecord {
 const memCache = new Map<string, CachedExploreRecord>();
 const inFlight = new Map<string, Promise<ExplorePageEnvelope | null>>();
 
-function resolveExplorePageChannel(): string {
-  try {
-    const metaEnv = (import.meta as { env?: Record<string, string | undefined> }).env;
-    const ch = (metaEnv?.VITE_PRISM_EXPLORE_PAGE_CHANNEL ?? '').trim();
-    if (ch) return ch;
-  } catch {
-    // fail-open: fallback to default Prism channel when import.meta.env is unavailable
-  }
-  return EXPLORE_PAGE_DEFAULT_CHANNEL;
-}
-
 export function resolveExplorePageLocaleUrl(
   env: PrismDeliveryEnv,
   locale: string,
@@ -363,7 +352,7 @@ function isFreshCacheTimestamp(cachedAt: unknown, nowMs: number): cachedAt is nu
 export function readCachedExplorePage(
   locale: string,
   env = resolvePrismDeliveryEnv(),
-  channel = resolveExplorePageChannel(),
+  channel = EXPLORE_PAGE_DEFAULT_CHANNEL,
   nowMs = Date.now(),
 ): ExplorePageEnvelope | null {
   const key = cacheKey(env, channel, locale);
@@ -421,7 +410,7 @@ export function seedExplorePageCacheForTests(
   locale: string,
   content: ExplorePageContent,
   env = resolvePrismDeliveryEnv(),
-  channel = resolveExplorePageChannel(),
+  channel = EXPLORE_PAGE_DEFAULT_CHANNEL,
 ): void {
   writeCachedExplorePage(normalizePlacementLocale(locale), env, channel, {
     locale: normalizePlacementLocale(locale),
@@ -443,7 +432,7 @@ function isVitestRuntime(): boolean {
 export async function loadExplorePageConfig(
   locale: string,
   env = resolvePrismDeliveryEnv(),
-  channel = resolveExplorePageChannel(),
+  channel = EXPLORE_PAGE_DEFAULT_CHANNEL,
   originOverride?: string,
 ): Promise<ExplorePageEnvelope | null> {
   const loc = normalizePlacementLocale(locale);
@@ -527,7 +516,7 @@ export function useExplorePageConfig(
   source: 'cache' | 'network' | 'none';
 } {
   const env = resolvePrismDeliveryEnv();
-  const channel = resolveExplorePageChannel();
+  const channel = EXPLORE_PAGE_DEFAULT_CHANNEL;
   const [state, setState] = useState<{
     envelope: ExplorePageEnvelope | null;
     status: 'loading' | 'loaded' | 'fallback';
@@ -613,7 +602,7 @@ export function resolveExploreVisualAttrs(
 ) {
   if (!activeExplore) return {};
   const env = options?.env ?? resolvePrismDeliveryEnv();
-  const channel = options?.channel ?? resolveExplorePageChannel();
+  const channel = options?.channel ?? EXPLORE_PAGE_DEFAULT_CHANNEL;
   const resolvedOrigin = resolvePrismDeliveryOrigin(env, options?.originOverride);
   let disabledReason: 'non-default-channel' | 'missing-dev-origin' | undefined;
   if (channel !== EXPLORE_PAGE_DEFAULT_CHANNEL) {

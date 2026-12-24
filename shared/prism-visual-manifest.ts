@@ -346,6 +346,26 @@ export function buildStudioPrismVisualConfig(options: {
 }
 
 /**
+ * Resolve the Vite dev-server `/prism-visual.json` manifest from `VITE_*` env vars.
+ * Returns `null` (so Vite responds 404 and Prism Visual 0.1.3 aborts before `PRISM_FETCH_SLICE`)
+ * whenever `dev` mode lacks a non-prod dev delivery origin, preventing mismatched-environment edits.
+ */
+export function resolveDevServerPrismVisualConfig(
+  viteEnv: Record<string, string | undefined>,
+): StudioVisualPublicConfig | null {
+  const explicitEnv = (viteEnv.VITE_PRISM_CONTENT_ENV ?? '').trim().toLowerCase();
+  if (explicitEnv === 'prod' || explicitEnv === 'production') {
+    return buildStudioPrismVisualConfig({ environment: 'prod', buildRef: null, includeStandaloneRoute: true });
+  }
+  const devOrigin = (viteEnv.VITE_PRISM_DELIVERY_ORIGIN ?? '').trim().replace(/\/+$/, '');
+  const hasDevOrigin = /^https?:\/\//i.test(devOrigin) && devOrigin.toLowerCase() !== 'https://r.open-design.ai';
+  if (!hasDevOrigin) {
+    return null;
+  }
+  return buildStudioPrismVisualConfig({ environment: 'dev', buildRef: null, includeStandaloneRoute: true });
+}
+
+/**
  * Encrypt a Visual manifest as a Prism `VisualEnvelope` (`RSA-OAEP-256 + A256GCM`),
  * wire-compatible with `@powerformer/prism-client/visual-map` `decryptVisualEnvelope`.
  */
