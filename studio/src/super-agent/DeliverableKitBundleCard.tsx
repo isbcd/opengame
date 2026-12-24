@@ -1,5 +1,5 @@
 import { computeMotionExportVersionMeta, groupTurnMotionExports, type MotionExportVersionMeta } from './assetPresentation';
-import { Fragment, useCallback, useMemo, useState } from 'react';
+import { Fragment, type ReactNode, useCallback, useMemo, useState } from 'react';
 import { MotionExportHistory } from './motionExportCardPresentation';
 import { Button } from 'open-design-ui/button';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
@@ -89,6 +89,8 @@ export type DeliverablesTurnGroupProps = Omit<
 
 function DeliverableKitBundleCard({
   heroDeliverables,
+  cards,
+  renderHistory,
   supportingAssets,
   chatTitle,
   activeViewerArtifactId,
@@ -98,6 +100,8 @@ function DeliverableKitBundleCard({
   onOpenInMotionStudio,
 }: {
   heroDeliverables: SuperAgentArtifact[];
+  cards: SuperAgentArtifact[];
+  renderHistory: (id: string) => ReactNode;
   supportingAssets: SuperAgentArtifact[];
   chatTitle?: string;
   activeViewerArtifactId?: string | null;
@@ -310,7 +314,9 @@ function DeliverableKitBundleCard({
         )}
 
         <div className="om-sa-kit-bundle-list" role="list">
-          {listedDeliverables.map(artifact => {
+          {/* Group only the visible rows. The ZIP still includes all delivered files. */}
+          {cards.map(artifact => {
+            if (artifact.id === zipArtifact?.id) return null;
             const meta = artifactDeliverableMeta(artifact);
             const isActive = Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id);
             const isEditable =
@@ -367,6 +373,7 @@ function DeliverableKitBundleCard({
                     <RemixIcon name="download-2-line" size={13} aria-hidden="true" />
                   </Button>
                 ) : null}
+                {renderHistory(artifact.id)}
               </div>
             );
           })}
@@ -403,6 +410,10 @@ export function DeliverablesTurnGroup({
   });
   const { visible: cards, history } = groupTurnMotionExports(heroDeliverables);
   const versions = motionExportMetaById ?? computeMotionExportVersionMeta(heroDeliverables);
+  const renderHistory = (id: string) => {
+    const clips = history.get(id);
+    return clips && <MotionExportHistory clips={clips} versions={versions} onOpen={onOpenArtifactId} />;
+  };
   const paired = new Set(cards.filter(card => card.kind === 'motion-export' && card.projectId).map(card => card.projectId!));
   const motionPair = history.size > 0 || cards.some(card => card.kind === 'motion-project' && card.projectId && paired.has(card.projectId));
   const layoutFor = (card: SuperAgentArtifact) => {
@@ -421,6 +432,8 @@ export function DeliverablesTurnGroup({
       {useKitBundle ? (
         <DeliverableKitBundleCard
           heroDeliverables={heroDeliverables}
+          cards={cards}
+          renderHistory={renderHistory}
           supportingAssets={supportingAssets}
           chatTitle={chatTitle}
           activeViewerArtifactId={activeViewerArtifactId}
@@ -454,9 +467,7 @@ export function DeliverablesTurnGroup({
                 onOpenInAssets={onOpenInAssets}
                 onOpenInBrandKit={onOpenInBrandKit}
               />
-              {history.has(artifact.id) && (
-                <MotionExportHistory clips={history.get(artifact.id)!} versions={versions} onOpen={onOpenArtifactId} />
-              )}
+              {renderHistory(artifact.id)}
             </Fragment>
           ))}
         </div>

@@ -159,19 +159,21 @@ describe('DeliverableKitBundleCard', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows one main export per project with earlier attempts in a closed, playable list', async () => {
+  it.each([false, true])('shows one main export and playable history per project (mixed kit: %s)', async mixed => {
     const open = vi.fn();
     const clip = (id: string, time: number) => ({
       ...motionExportArtifact, id, title: id, jobId: id, exportRequestedAt: time, downloadUrl: apiUrl(`exports/${id}/file`),
     });
     const cards = [motionProjectArtifact, clip('v1', 1), clip('v3', 3), clip('v2', 2)];
+    if (mixed) cards.unshift(prototypeArtifact);
     await act(async () => root.render(
       <I18nProvider initialLocale="en">
         <DeliverablesTurnGroup deliverableArtifacts={cards} heroDeliverables={cards} supportingAssets={[]}
           heroPreviewGallery={[]} useHeroSingleLayout={false} onOpenArtifactId={open} />
       </I18nProvider>,
     ));
-    const main = host.querySelectorAll('[data-kind="motion-export"][data-layout="hero"]');
+    if (mixed) expect(host.querySelector('[data-kit-bundle-card] [data-artifact-id="design:p1"]')).not.toBeNull();
+    const main = host.querySelectorAll(mixed ? '[data-kind="motion-export"]' : '[data-kind="motion-export"][data-layout="hero"]');
     expect(main).toHaveLength(1);
     expect(main[0].textContent).toContain('v3');
     const history = host.querySelector('details')!;

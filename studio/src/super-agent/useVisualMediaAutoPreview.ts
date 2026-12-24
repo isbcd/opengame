@@ -386,7 +386,7 @@ export function useVisualMediaAutoPreview(deps: {
         if (viewerOpenRef.current && activeTabIdRef.current !== activeTabAtSchedule) return;
         if (readRememberedViewerChoice(viewerChoices.current, getViewerChoiceKey(targetChatId)) === false) return;
 
-        const { artifacts, replaced } = presentChatArtifacts(filterAvailableArtifacts(currentChat.artifacts));
+        const { artifacts, replaced } = presentChatArtifacts(filterAvailableArtifacts(currentChat.artifacts), currentChat.messages);
         const hasNonMediaProject = artifacts.some(
           item => !isMediaArtifact(item.kind) && item.kind !== 'workspace-file',
         );

@@ -39,6 +39,16 @@
   color: var(--motion-text);
 }
 
+.om-sa-kit-bundle-row:has(> .om-sa-export-history) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.om-sa-kit-bundle-row > .om-sa-export-history {
+  grid-column: 1 / -1;
+  padding-inline: var(--motion-space-12);
+}
+
 .om-sa-export-history summary {
   cursor: pointer;
   padding-block: var(--motion-space-6);

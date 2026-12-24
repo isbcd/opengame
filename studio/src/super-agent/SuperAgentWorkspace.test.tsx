@@ -13554,7 +13554,7 @@ it('resolves a followed building placeholder through the collapse map when retur
   expect(readBuildWait()).toBeNull();
 });
 
-it('auto-opens the right preview viewer when a standalone image finishes generating and respects explicit close (OPEND-8538)', async () => {
+it.each([false, true])('auto-opens the right preview viewer when a standalone image finishes generating and respects explicit close (archived Motion project: %s, OPEND-8538)', async archived => {
   const imageChatId = '85380000-0000-4000-8000-000000000001';
   const runningChat: SuperAgentChat = {
     ...sampleChat,
@@ -13567,6 +13567,14 @@ it('auto-opens the right preview viewer when a standalone image finishes generat
     artifacts: [],
     activeArtifactId: undefined,
   };
+  if (archived) {
+    runningChat.artifacts.push({ id: 'motion:ref', kind: 'motion-project', projectId: 'ref', title: 'Reference', createdAt: 1001, updatedAt: 1001 });
+    runningChat.messages.push({
+      id: 't', role: 'tool', text: '', createdAt: 1200,
+      toolEvent: { callId: 'call', tool: 'opendesign_project_write', label: 'Archive', status: 'completed',
+        outputPreview: JSON.stringify({ studio: 'motion', projectId: 'ref', trashed: true }) },
+    });
+  }
   const fallback = globalThis.fetch;
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input) === `${SUPER_AGENT_API}/chats/${imageChatId}`) return Response.json({ conversation: runningChat });
@@ -13608,7 +13616,7 @@ it('auto-opens the right preview viewer when a standalone image finishes generat
     ...runningChat,
     state: 'idle',
     updatedAt: 2000,
-    artifacts: [generatedImage],
+    artifacts: [...runningChat.artifacts, generatedImage],
     activeArtifactId: generatedImage.id,
     messages: [
       ...runningChat.messages,
@@ -13637,7 +13645,7 @@ it('auto-opens the right preview viewer when a standalone image finishes generat
         data: JSON.stringify({
           ...completedChat,
           updatedAt: 3000,
-          artifacts: [{ ...generatedImage, presentedAt: 3000, updatedAt: 3000 }],
+          artifacts: [...runningChat.artifacts, { ...generatedImage, presentedAt: 3000, updatedAt: 3000 }],
         }),
       } as MessageEvent);
     }
