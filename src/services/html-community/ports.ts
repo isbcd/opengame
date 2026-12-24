@@ -39,6 +39,7 @@ export interface HtmlCommunityStorePort {
   countAuthorPublicLinks(authorId: string): Promise<number>;
   hasDuplicateFingerprint(fingerprint: string, excludeId?: string): Promise<boolean>;
   getSubmission(idOrSlug: string): Promise<HtmlCommunityItem | null>;
+  updateSeoDraft(expected: HtmlCommunityItem, draft: NonNullable<HtmlCommunityItem['seoEnrichment']>): Promise<HtmlCommunityItem | null>;
   upsertSubmission(item: HtmlCommunityItem): Promise<HtmlCommunityItem>;
   deleteSubmission(id: string): Promise<boolean>;
   getStatsByIds(itemIds: readonly string[]): Promise<Map<string, HtmlCommunityStats>>;

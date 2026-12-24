@@ -32,7 +32,6 @@ import {
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
 import { createHtmlCommunityPolicy, HtmlCommunityError } from './policy.ts';
 import {
-  applySeoEnrichmentToItem,
   enrichHtmlSubmissionSeo,
   type HtmlSeoLlmConfig,
 } from './seo-enrichment.ts';
@@ -367,13 +366,13 @@ export class HtmlCommunityService {
       },
       this.seoLlmConfig,
     );
+    const saved = await this.store.updateSeoDraft(item, result.enrichment);
+    if (saved) return saved;
     const latest = await this.store.getSubmission(item.id);
     if (!latest || latest.id !== item.id) {
       throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
     }
-    const enriched = applySeoEnrichmentToItem(latest, result);
-    await this.store.upsertSubmission(enriched);
-    return enriched;
+    return latest;
   }
 
   async enrichSubmissionSeo(options: {

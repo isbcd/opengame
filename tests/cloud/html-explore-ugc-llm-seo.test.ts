@@ -172,3 +172,24 @@ it('stops enrichment when the submission is deleted', async () => {
   await assert.rejects(run, { code: 'NOT_FOUND' });
   assert.equal(await store.getSubmission(item.id), null);
 });
+
+it('preserves edits and moderation changes made during enrichment', async () => {
+  const { store, publisher, item, run } = await seoFixture();
+  const edited = { ...item, title: 'New title', updatedAt: item.updatedAt + 1, moderationStatus: 'taken_down' as const };
+  publisher.readSnapshotFile = async () => {
+    await store.upsertSubmission(edited);
+    return Buffer.from('');
+  };
+  await run();
+  assert.deepEqual(await store.getSubmission(item.id), edited);
+});
+
+it('writes only the SEO draft for a matching submission version', async () => {
+  const { store, item, run } = await seoFixture();
+  const original = await store.getSubmission(item.id);
+  store.upsertSubmission = async () => assert.fail('Unexpected submission replacement');
+  await run();
+  const saved = await store.getSubmission(item.id);
+  assert.ok(saved?.seoEnrichment);
+  assert.deepEqual({ ...saved, seoEnrichment: undefined }, { ...original, seoEnrichment: undefined });
+});

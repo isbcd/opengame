@@ -42,6 +42,15 @@ export function createInMemoryHtmlCommunityStore(): HtmlCommunityStorePort {
     async getSubmissionsByIds(ids) {
       return ids.map((id) => submissions.get(id)).filter((item): item is HtmlCommunityItem => Boolean(item));
     },
+    async updateSeoDraft(expected, draft) {
+      const current = submissions.get(expected.id);
+      if (!current || current.updatedAt !== expected.updatedAt ||
+          current.snapshotRevision !== expected.snapshotRevision ||
+          current.visibility !== expected.visibility || current.moderationStatus !== expected.moderationStatus) return null;
+      const saved = { ...current, seoEnrichment: draft };
+      submissions.set(expected.id, saved);
+      return saved;
+    },
     async upsertSubmission(item) {
       submissions.set(item.id, item);
       return item;

@@ -220,6 +220,21 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
       return bySlug ? rowToItem(bySlug) : null;
     },
 
+    async updateSeoDraft(expected, draft) {
+      const table = htmlCommunitySubmissions;
+      const [row] = await exec.update(table)
+        .set(asUpdate<typeof table>({ seoEnrichmentJson: draft }))
+        .where(and(
+          eq(table.id, expected.id),
+          eq(table.updatedAt, new Date(expected.updatedAt)),
+          sql`${table.snapshotRevision} is not distinct from ${expected.snapshotRevision ?? null}`,
+          eq(table.visibility, expected.visibility),
+          eq(table.moderationStatus, expected.moderationStatus),
+        ))
+        .returning();
+      return row ? rowToItem(row) : null;
+    },
+
     async upsertSubmission(item) {
       const payload = {
         id: item.id,
