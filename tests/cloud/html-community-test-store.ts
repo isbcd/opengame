@@ -42,6 +42,9 @@ export function createInMemoryHtmlCommunityStore(): HtmlCommunityStorePort {
     async getSubmissionsByIds(ids) {
       return ids.map((id) => submissions.get(id)).filter((item): item is HtmlCommunityItem => Boolean(item));
     },
+    async getSeoContentHash(id) {
+      return submissions.get(id)?.seoEnrichment?.contentHash ?? null;
+    },
     async updateSeoDraft(expected, draft) {
       const current = submissions.get(expected.id);
       if (!current || current.updatedAt !== expected.updatedAt ||

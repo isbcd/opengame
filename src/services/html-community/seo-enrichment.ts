@@ -11,6 +11,10 @@ import {
 import { normalizeHtmlTags } from './helpers.ts';
 
 export type HtmlSeoLlmConfig = {
+  enabled?: boolean;
+  reserve?: import('./seo-quota.ts').SeoReservation;
+  pause?: (ms: number) => Promise<void>;
+  beforeRequest?: (retry: boolean) => Promise<boolean>;
   baseUrl?: string;
   apiKey?: string;
   model?: string;
@@ -206,11 +210,11 @@ export async function enrichHtmlSubmissionSeo(
 
   const baseUrl = config.baseUrl?.trim().replace(/\/+$/, '');
   const apiKey = config.apiKey?.trim();
-  if (!baseUrl || !apiKey) {
-    return heuristic;
-  }
-
-  const model = config.model?.trim() || 'gpt-4o-mini';
+  const model = config.model?.trim();
+  if (!config.enabled || !baseUrl || !apiKey || !model || !URL.canParse(baseUrl)) return heuristic;
+  const url = new URL(baseUrl);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
+      url.search || url.hash || !url.pathname.endsWith('/internal/v1')) return heuristic;
   const fetchImpl = config.fetchImpl ?? fetch;
   const timeoutMs = config.timeoutMs ?? 12_000;
 
@@ -241,8 +245,9 @@ export async function enrichHtmlSubmissionSeo(
   });
 
   try {
+    if (config.beforeRequest && !await config.beforeRequest(false)) return heuristic;
     const res = await fetchImpl(`${baseUrl}/chat/completions`, {
-      method: 'POST',
+      method: 'POST', redirect: 'error',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,

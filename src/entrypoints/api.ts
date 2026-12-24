@@ -875,6 +875,7 @@ export interface CreateApiAppDeps {
   readonly authStore?: AuthStore;
   readonly starsCache?: StarsCache;
   readonly chatTickets?: Pick<Redis, 'set' | 'getdel'>;
+  readonly seoRedis?: Pick<Redis, 'eval'>;
   readonly gameReplayStore?: Redis;
   readonly authCache?: AuthKeyValueCache;
   readonly balanceCircuitRedis?: MediaBalanceCircuitRedis;
@@ -3438,6 +3439,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     cloudTracking,
   });
   const { enabled: htmlCommunityEnabled, service: htmlCommunityService } = createHtmlCommunityRuntime({
+    redis: deps.seoRedis,
     db, storage, config, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin,
   });
   const wechatPublish = bundleFiles && shelfGames ? new WechatCloudPublishService({
@@ -6137,6 +6139,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     rateLimiter,
     authStore,
     authCache,
+    seoRedis: redisCmd,
     balanceCircuitRedis: redisCmd,
     mcpSessionStore,
     pilotSkillBundleStore,

@@ -97,15 +97,15 @@ describe('UGC HTML LLM SEO auto-tagging & enrichment', () => {
         htmlSource: '<title>Solar System</title><canvas></canvas><script>THREE.Scene</script>',
       },
       {
-        baseUrl: 'https://llm.internal/v1',
-        apiKey: 'test-key',
-        model: 'gpt-4o-mini',
+        enabled: true, baseUrl: 'https://example.invalid/internal/v1',
+        apiKey: crypto.randomUUID(),
+        model: sampleItem().id,
         fetchImpl: mockFetch,
       },
     );
 
     assert.equal(result.enrichment.source, 'llm');
-    assert.equal(result.enrichment.model, 'gpt-4o-mini');
+    assert.equal(result.enrichment.model, sampleItem().id);
     assert.equal(result.enrichment.suggestedCategory, 'motion-3d');
     assert.equal(result.i18n?.['zh-CN']?.title, '3D 太阳系交互沙盒');
 
@@ -134,9 +134,9 @@ describe('UGC HTML LLM SEO auto-tagging & enrichment', () => {
         htmlSource: '<title>Revenue Chart</title><canvas></canvas><script>new Chart(ctx)</script>',
       },
       {
-        baseUrl: 'https://llm.internal/v1',
-        apiKey: 'test-key',
-        fetchImpl: failingFetch,
+        enabled: true, baseUrl: 'https://example.invalid/internal/v1',
+        apiKey: crypto.randomUUID(),
+        model: sampleItem().id, fetchImpl: failingFetch,
       },
     );
     assert.equal(res.enrichment.source, 'heuristic');
@@ -148,14 +148,14 @@ describe('UGC HTML LLM SEO auto-tagging & enrichment', () => {
 import { HtmlCommunityService } from '../../src/services/html-community/service.ts';
 import { createInMemoryHtmlCommunityStore } from './html-community-test-store.ts';
 
-async function seoFixture(item = sampleItem(), fetchImpl?: typeof fetch) {
+async function seoFixture(item = sampleItem(), fetchImpl?: typeof fetch, reserve = async () => true) {
   const store = createInMemoryHtmlCommunityStore();
   await store.upsertSubmission({ ...item, snapshotRevision: 'revision', entryPath: 'index.html' });
   const publisher = { readSnapshotFile: async () => Buffer.from('<p>Solar system</p>') };
   const service = new HtmlCommunityService({
     store, publisher: publisher as unknown as ConstructorParameters<typeof HtmlCommunityService>[0]['publisher'],
     adminToken: item.id,
-    seoLlmConfig: fetchImpl ? { baseUrl: 'https://example.invalid/internal/v1', model: item.id, apiKey: crypto.randomUUID(), fetchImpl } : undefined,
+    seoLlmConfig: fetchImpl ? { enabled: true, baseUrl: 'https://example.invalid/internal/v1', model: item.id, apiKey: crypto.randomUUID(), fetchImpl, reserve } : undefined,
   });
   return {
     store, publisher, item,
@@ -256,7 +256,7 @@ it('extracts visible text nodes and excludes non-display content', () => {
 it('keeps valid fields and treats the submission as untrusted data', async () => {
   let prompt = '';
   const result = await enrichHtmlSubmissionSeo(sampleItem(), {
-    baseUrl: 'https://example.invalid/internal/v1', model: sampleItem().id, apiKey: crypto.randomUUID(),
+    enabled: true, baseUrl: 'https://example.invalid/internal/v1', model: sampleItem().id, apiKey: crypto.randomUUID(),
     fetchImpl: async (_, init) => {
       prompt = JSON.parse(String(init?.body)).messages[0].content;
       const content = JSON.stringify({ seoTitle: 'Orbit', faqs: [
@@ -268,4 +268,40 @@ it('keeps valid fields and treats the submission as untrusted data', async () =>
   assert.equal(result.enrichment.seoTitle, 'Orbit');
   assert.equal(result.enrichment.faqs?.length, 1);
   assert.match(prompt, /untrusted/i);
+});
+
+it('requires opt-in, service configuration and an explicit model', async () => {
+  let calls = 0;
+  const config = {
+    enabled: true, baseUrl: 'https://example.invalid/internal/v1', model: sampleItem().id,
+    apiKey: crypto.randomUUID(), fetchImpl: async () => { calls++; return new Response(); },
+  };
+  for (const missing of [{ enabled: undefined }, { model: ' ' }, { baseUrl: '' }, { apiKey: '' }, { baseUrl: 'https://example.invalid/v1' }]) {
+    await enrichHtmlSubmissionSeo(sampleItem(), { ...config, ...missing });
+  }
+  assert.equal(calls, 0);
+});
+
+it('skips calls when daily limits are reached or unavailable', async () => {
+  let calls = 0;
+  for (const reserve of [async () => false, async () => { throw new Error(); }]) {
+    const { run } = await seoFixture(sampleItem(), async () => { calls++; return new Response(); }, reserve);
+    await run();
+  }
+  assert.equal(calls, 0);
+});
+
+it('reuses a completed draft until submission content changes', async () => {
+  let calls = 0;
+  const { store, run, item } = await seoFixture(sampleItem(), async () => {
+    calls++;
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ seoTitle: 'Orbit' }) } }] });
+  });
+  await run();
+  await run();
+  assert.equal(calls, 1);
+  const current = await store.getSubmission(item.id);
+  await store.upsertSubmission({ ...current!, title: 'Planets' });
+  await run();
+  assert.equal(calls, 2);
 });

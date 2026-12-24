@@ -1,3 +1,5 @@
+import type { Redis } from 'ioredis';
+import { createSeoQuota } from '../../services/html-community/seo-quota.ts';
 import type { Hono, MiddlewareHandler } from 'hono';
 import { parseLocalizedHtmlCommunityPath } from '../../../shared/localized-html-community.ts';
 import type { AuthEnv } from '../../auth/middleware.ts';
@@ -42,12 +44,16 @@ type HtmlMountConfig = {
   HTML_COMMUNITY_AUTO_APPROVE_MIN_SCORE?: number;
   PRISM_CONTENT_ENV?: PrismHtmlEnvironment;
   PRISM_PUBLIC_ORIGIN?: string;
+  HTML_COMMUNITY_SEO_LLM_ENABLED?: boolean;
+  HTML_COMMUNITY_SEO_LLM_USER_DAILY_LIMIT?: number;
+  HTML_COMMUNITY_SEO_LLM_SITE_DAILY_LIMIT?: number;
   HTML_COMMUNITY_SEO_LLM_BASE_URL?: string;
   HTML_COMMUNITY_SEO_LLM_API_KEY?: string;
   HTML_COMMUNITY_SEO_LLM_MODEL?: string;
 };
 
 export function createHtmlCommunityRuntime(deps: {
+  redis?: Pick<Redis, 'eval'>;
   db: Database;
   storage: Parameters<typeof createCloudHtmlArtifactPublisher>[0]['storage'];
   config: HtmlMountConfig;
@@ -84,6 +90,9 @@ export function createHtmlCommunityRuntime(deps: {
     catalog,
     adminToken: deps.config.OPENDESIGN_HTML_MODERATION_TOKEN || deps.config.OPENDESIGN_HTML_COMMUNITY_ADMIN_TOKEN,
     seoLlmConfig: {
+      enabled: deps.config.HTML_COMMUNITY_SEO_LLM_ENABLED,
+      ...(deps.redis ? createSeoQuota(deps.redis, deps.config.HTML_COMMUNITY_SEO_LLM_USER_DAILY_LIMIT,
+        deps.config.HTML_COMMUNITY_SEO_LLM_SITE_DAILY_LIMIT) : {}),
       baseUrl: deps.config.HTML_COMMUNITY_SEO_LLM_BASE_URL,
       apiKey: deps.config.HTML_COMMUNITY_SEO_LLM_API_KEY,
       model: deps.config.HTML_COMMUNITY_SEO_LLM_MODEL,

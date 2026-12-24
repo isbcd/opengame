@@ -1,4 +1,4 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { HtmlBundleOptimizationSummary } from '../../../shared/html-bundle-treeshake.ts';
 import {
   HTML_COMMUNITY_REACTIONS,
@@ -363,6 +363,11 @@ export class HtmlCommunityService {
     }
     if (!isVisibleInPublicHtmlCommunity(current) || current.updatedAt !== item.updatedAt ||
         current.snapshotRevision !== item.snapshotRevision || current.moderationStatus !== item.moderationStatus) return current;
+    const hash = createHash('sha256').update(JSON.stringify([
+      item.title, item.description, item.category, item.tags, item.authorName, resolvedHtml,
+    ])).digest('hex');
+    if (await this.store.getSeoContentHash(item.id) === hash) return current;
+    let denied = false;
     const result = await enrichHtmlSubmissionSeo(
       {
         title: item.title,
@@ -372,8 +377,20 @@ export class HtmlCommunityService {
         authorName: item.authorName,
         htmlSource: resolvedHtml,
       },
-      this.seoLlmConfig,
+      {
+        ...this.seoLlmConfig,
+        beforeRequest: async (retry) => {
+          denied = true;
+          if (!item.authorId || !await this.seoLlmConfig?.reserve?.(item.authorId, item.id, hash, retry)) return false;
+          const fresh = await this.store.getSubmission(item.id);
+          denied = !fresh || fresh.id !== item.id || !isVisibleInPublicHtmlCommunity(fresh) ||
+            fresh.updatedAt !== item.updatedAt || fresh.snapshotRevision !== item.snapshotRevision;
+          return !denied;
+        },
+      },
     );
+    if (denied) return current;
+    if (result.enrichment.source === 'llm') result.enrichment.contentHash = hash;
     const saved = await this.store.updateSeoDraft(item, applySeoEnrichmentToItem(item, result).seoEnrichment!);
     if (saved) return saved;
     const latest = await this.store.getSubmission(item.id);

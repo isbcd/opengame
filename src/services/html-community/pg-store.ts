@@ -219,6 +219,13 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
       return bySlug ? rowToItem(bySlug) : null;
     },
 
+    async getSeoContentHash(id) {
+      const table = htmlCommunitySubmissions;
+      const [row] = await exec.select({ hash: sql<string | null>`${table.seoEnrichmentJson}->>'contentHash'` })
+        .from(table).where(eq(table.id, id)).limit(1);
+      return row?.hash ?? null;
+    },
+
     async updateSeoDraft(expected, draft) {
       const table = htmlCommunitySubmissions;
       const [row] = await exec.update(table)
