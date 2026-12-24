@@ -10,7 +10,7 @@ import { cn } from '../components/ui/cn';
 import { useI18n } from '../i18n/I18n';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
-import { safeSessionStorage } from '../utils/safeStorage';
+import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount, openResolutionGate, resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import type { HostedSubscriptionAccount } from './accountOffer';
 import { useAccountSummary, type CloudAccountSummary } from './AccountSettings';
@@ -164,7 +164,7 @@ const yearEndBarDismissListeners = new Set<() => void>();
 
 function readYearEndBarDismissed(): boolean {
   try {
-    return safeSessionStorage()?.getItem(YEAR_END_BAR_DISMISSED_KEY) === '1';
+    return readStorage('session', YEAR_END_BAR_DISMISSED_KEY) === '1';
   } catch {
     // fail-open: private browsing or restricted sessionStorage defaults to undismissed
     return false;
@@ -173,7 +173,7 @@ function readYearEndBarDismissed(): boolean {
 
 function writeYearEndBarDismissed(): void {
   try {
-    safeSessionStorage()?.setItem(YEAR_END_BAR_DISMISSED_KEY, '1');
+    writeStorage('session', YEAR_END_BAR_DISMISSED_KEY, '1');
   } catch {
     // fail-open: storage quota or private mode failures do not block dismissal
   }
