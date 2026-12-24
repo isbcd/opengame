@@ -66,6 +66,8 @@ export function isChannelTransport(value: unknown): value is ChannelTransport {
 export type ChannelOwner = {
   workspaceId: string;
   ownerId: string;
+  appUserId?: string | null;
+  externalWorkspaceId?: string | null;
 };
 
 export type StoredChannelRecord = {

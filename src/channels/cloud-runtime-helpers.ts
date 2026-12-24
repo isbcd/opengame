@@ -49,6 +49,20 @@ export function createOwnerAmrIdentityResolver(
     if (!amrIdentity) return null;
     if (authMode && authMode !== 'oidc') return null;
 
+    // Web/Odi auth already projects the AMR identity onto AuthContext. Preserve
+    // that projection through the Personal Agent owner so billing preflight can
+    // use the authenticated internal summary endpoint without a second lookup.
+    if (owner.appUserId?.trim() && owner.externalWorkspaceId?.trim()) {
+      return {
+        appUserId: owner.appUserId.trim(),
+        externalWorkspaceId: owner.externalWorkspaceId.trim(),
+        amrWorkspaceMemberId: '',
+        amrWorkspaceRole: 'member',
+        amrWorkspaceLifecycleState: 'active',
+        effectiveWriteAccess: 'writable',
+      };
+    }
+
     const membership = await authStore.findMembership(owner.workspaceId, owner.ownerId);
     if (!membership || !membership.user.oidcSub) return null;
 
