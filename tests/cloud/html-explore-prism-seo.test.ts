@@ -218,6 +218,33 @@ describe('HTML Explore Prism 11-locale consumer, clean 2-level slugs, and /zh ro
     assert.match(hubHtml, /<h1>カスタム見出し<\/h1>/);
   });
 
+  it('keeps tag indexing thresholds and companion links alongside approved detail copy', () => {
+    const shell = '<html><head><!-- studio:metadata --><!-- /studio:metadata --></head><body><div id="root"></div>\n    <script></script></body></html>';
+    const origin = 'https://open-design.ai';
+    const item = parsePrismHtmlCommunityPublication(build11LocalePrismPublication(), 'dev').items[0]!;
+    const items = [0, 1, 2].map(i => ({ ...item, id: 'item-' + i, slug: 'item-' + i }));
+    const tag = (count: number, allowIndexing = true) => injectHtmlCommunitySeo(
+      shell, '/html-explore/tag/webgl', origin, null, { listItems: items.slice(0, count), allowIndexing },
+    );
+    for (const count of [0, 1, 2]) assert.match(tag(count), /name="robots" content="noindex, follow"/);
+    assert.match(tag(3), /name="robots" content="index, follow"/);
+    assert.match(tag(2, false), /name="robots" content="noindex, nofollow"/);
+
+    const detail = injectHtmlCommunitySeo(shell, '/html-explore/' + item.slug, origin, {
+      ...item, description: '', i18n: {}, seoDisplay: { overview: 'Orbit & light' },
+    }, { relatedItems: [items[0]!] });
+    assert.match(detail, /name="description" content="[^"]*\bHTML\b/);
+    assert.match(detail, /<p>Orbit &amp; light<\/p>/);
+    assert.match(detail, /aria-label="FAQ"/);
+    assert.match(detail, /href="\/html-explore\/item-0"/);
+    const zh = injectHtmlCommunitySeo(shell, '/zh/html-explore/' + item.slug, origin, item);
+    const hub = injectHtmlCommunitySeo(shell, '/zh/html-explore', origin);
+    for (const slug of ['html-viewer', 'html-hosting', 'html-to-pdf', 'html-to-image']) {
+      for (const html of [tag(2), detail]) assert.ok(html.includes(`href="/tools/${slug}/"`));
+      for (const html of [hub, zh]) assert.ok(html.includes(`href="/zh/tools/${slug}/"`));
+    }
+  });
+
   for (const failure of ['503', 'timeout', 'invalid publication']) {
     it('keeps community pages available through catalog recovery after ' + failure, async t => {
       t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
