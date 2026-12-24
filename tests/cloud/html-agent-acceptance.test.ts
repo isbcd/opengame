@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { createZipArchive, readZipEntries } from '../../shared/browser-zip.ts';
@@ -60,10 +61,7 @@ async function connectLocal(t: TestContext) {
     store: createInMemoryHtmlCommunityStore(),
     publisher: createCloudHtmlArtifactPublisher({ shareOrigin, trustedOrigins: [shareOrigin], dataDir }),
   });
-  const app = createMcpHttpRoutes({
-    config, dispatcher: new McpToolDispatcher(config, { htmlCommunity }),
-    sessionStore: new InMemoryMcpSessionStore(), auth: { config, store },
-  });
+  const app = new Hono();
   const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
   t.after(() => { server.close(); });
   await once(server, 'listening');
@@ -71,14 +69,19 @@ async function connectLocal(t: TestContext) {
   assert.ok(address && typeof address === 'object');
   const url = new URL('/mcp', 'http://127.0.0.1:' + address.port);
   config.APP_PUBLIC_ORIGIN = url.origin;
+  app.route('/', createMcpHttpRoutes({
+    config, dispatcher: new McpToolDispatcher(config, { htmlCommunity }),
+    sessionStore: new InMemoryMcpSessionStore(), auth: { config, store },
+  }));
   assert.equal((await fetch(url, { method: 'POST' })).status, 401);
   const client = new Client({ name: 'local-acceptance', version: '1' });
   t.after(() => client.close());
+  const authorization = 'Bearer ' + pat.token;
   await client.connect(new StreamableHTTPClientTransport(url, {
-    requestInit: { headers: { authorization: 'Bearer ' + pat.token } },
+    requestInit: { headers: { authorization } },
   }));
   const name = 'opendesign_publish';
-  return { client, name, url };
+  return { client, name, url, authorization };
 }
 
 test('A standard HTTP client can initialize a local cloud session', async t => {
@@ -96,12 +99,17 @@ test('A standard HTTP client can discover and list HTML publications locally', a
 
 for (const kind of ['single', 'directory', 'near-limit'] as const) {
   test('Local HTML approval handoff for ' + kind, async t => {
-    const { client, name, url } = await connectLocal(t);
+    const { client, name, url, authorization } = await connectLocal(t);
     const call = async (action: string, params: Record<string, unknown>, approvalId?: string) => {
       const result = await client.callTool({
         name, arguments: { target: 'html_community', action, params, approvalId },
       });
-      assert.ok(!result.isError, action + ' returned a tool error');
+      if (action === 'publish') {
+        assert.equal(result.isError, true);
+        assert.equal(payload(result.structuredContent).code, 'PUBLISH_APPROVAL_REQUIRED');
+      } else {
+        assert.ok(!result.isError, action + ' returned a tool error');
+      }
       return payload(result.structuredContent);
     };
     const single = kind === 'single';
@@ -115,9 +123,10 @@ for (const kind of ['single', 'directory', 'near-limit'] as const) {
     assert.ok(typeof upload.uploadUrl === 'string' && typeof upload.method === 'string');
     const endpoint = new URL(upload.uploadUrl, url);
     assert.equal(endpoint.origin, url.origin);
+    assert.equal(upload.method, 'PUT');
     const response = await fetch(endpoint, {
       method: upload.method, body: new Uint8Array(bytes), redirect: 'error',
-      headers: { 'content-type': single ? 'text/html' : 'application/zip' },
+      headers: { authorization, 'content-type': single ? 'text/html' : 'application/zip' },
     });
     assert.ok(response.ok);
     const params = { uploadId: upload.uploadId, title: 'Garden' };
