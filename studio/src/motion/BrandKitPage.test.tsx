@@ -414,10 +414,10 @@ it('keeps nested actions and editors inside the full-window detail dismissal bou
   await act(async () => edit.click());
   const editor = document.querySelector<HTMLInputElement>('.om-brand-edit input')!;
   expect(editor.value).toBe('Sample Brand');
-  expect(document.querySelector('.om-settings-backdrop')).toBeTruthy();
+  expect(document.querySelector('[data-slot="modal-panel"][data-odui-component="modal"]')).toBeTruthy();
   await act(async () => editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   expect(document.querySelector('.om-brand-edit')).toBeNull();
-  expect(document.querySelector('.om-settings-backdrop')).toBeNull();
+  expect(document.querySelector('[data-slot="modal-panel"][data-odui-component="modal"]')).toBeNull();
   expect(detail()).toBeTruthy();
   await click('Close Brand Kit preview');
   expect(detail()).toBeNull();

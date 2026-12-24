@@ -1,5 +1,5 @@
 import { SectionErrorBoundary } from '../../components/SectionErrorBoundary';
-import { Dialog } from '@base-ui/react/dialog';
+import { Modal } from 'open-design-ui/modal';
 import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -2220,134 +2220,132 @@ function GameAuthModal({
   };
 
   return (
-    <Dialog.Root open onOpenChange={open => { if (!open) handleDismiss(); }}>
-      <Dialog.Portal>
-        <Dialog.Backdrop className="om-mg-backdrop" />
-        <Dialog.Popup className="om-mg-popup" data-testid="game-auth-modal">
-          <header className="om-mg-head">
-            <div className="om-mg-head-title">
-              <span className="om-mg-head-icon" aria-hidden="true">
-                <RiUser3Line size={15} />
-              </span>
-              <Dialog.Title className="om-mg-title">
-                {t(reauth ? 'Sign in again with OpenDesign' : 'Sign in with OpenDesign')}
-              </Dialog.Title>
+    <Modal
+      open
+      size="md"
+      className="translate-none om-mg-popup"
+      title={
+        <span className="om-mg-head-title">
+          <span className="om-mg-head-icon" aria-hidden="true">
+            <RiUser3Line size={15} />
+          </span>
+          <span className="om-mg-title">
+            {t(reauth ? 'Sign in again with OpenDesign' : 'Sign in with OpenDesign')}
+          </span>
+        </span>
+      }
+      labels={{ close: t('Close') }}
+      footer={null}
+      onOpenChange={open => { if (!open) handleDismiss(); }}
+    >
+      <div data-testid="game-auth-modal" className="flex flex-col gap-3">
+        <div className="om-mg-body">
+          <p className="om-mg-copy">
+            {reauth
+              ? t('Your OpenDesign session expired. Sign in again to continue building in Game Studio.')
+              : t('Sign in to create, remix, and generate AI assets for your games.')}
+          </p>
+
+          {authorizing && (
+            <div className="om-mg-status" data-tone="accent" role="status" data-testid="game-auth-authorizing">
+              <RiLoader4Line size={15} className="animate-spin motion-reduce:animate-none" />
+              <span>{t('Complete OpenDesign sign-in in your browser…')}</span>
+              {account?.userCode && <code>{account.userCode}</code>}
+              {account?.authorizationUrl && (
+                <a
+                  className="om-mg-inline-btn"
+                  href={account.authorizationUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => {
+                    trackV2ElementClicked(
+                      {
+                        page: 'studio',
+                        area: 'entitlement_gate',
+                        element: 'sign_in',
+                        option_value: 'open_browser_signin',
+                        hook_id: v2HookId,
+                        entry_id: entryId,
+                        ...(v2WorkId ? { work_id: v2WorkId } : {}),
+                      },
+                      { studio: 'game', workType: 'game' },
+                    );
+                    reportEntitlementModalClick('creative_studio', 'open_browser_signin', request.hookId, modalTrackingExtra);
+                  }}
+                >
+                  {t('Open sign-in page')}
+                </a>
+              )}
             </div>
-            <div className="om-mg-head-end">
-              <Button variant="plain" type="button" className="om-mg-close" aria-label={t('Close')} onClick={handleDismiss}>
-                <RiCloseLine size={16} />
-              </Button>
+          )}
+
+          {accountError && (
+            <div className="om-mg-status" data-tone="danger" role="alert">
+              <RiErrorWarningLine size={15} />
+              <span>{accountError}</span>
             </div>
-          </header>
+          )}
+        </div>
 
-          <div className="om-mg-body">
-            <p className="om-mg-copy">
-              {reauth
-                ? t('Your OpenDesign session expired. Sign in again to continue building in Game Studio.')
-                : t('Sign in to create, remix, and generate AI assets for your games.')}
-            </p>
-
-            {authorizing && (
-              <div className="om-mg-status" data-tone="accent" role="status" data-testid="game-auth-authorizing">
-                <RiLoader4Line size={15} className="animate-spin motion-reduce:animate-none" />
-                <span>{t('Complete OpenDesign sign-in in your browser…')}</span>
-                {account?.userCode && <code>{account.userCode}</code>}
-                {account?.authorizationUrl && (
-                  <a
-                    className="om-mg-inline-btn"
-                    href={account.authorizationUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => {
-                      trackV2ElementClicked(
-                        {
-                          page: 'studio',
-                          area: 'entitlement_gate',
-                          element: 'sign_in',
-                          option_value: 'open_browser_signin',
-                          hook_id: v2HookId,
-                          entry_id: entryId,
-                          ...(v2WorkId ? { work_id: v2WorkId } : {}),
-                        },
-                        { studio: 'game', workType: 'game' },
-                      );
-                      reportEntitlementModalClick('creative_studio', 'open_browser_signin', request.hookId, modalTrackingExtra);
-                    }}
-                  >
-                    {t('Open sign-in page')}
-                  </a>
-                )}
-              </div>
-            )}
-
-            {accountError && (
-              <div className="om-mg-status" data-tone="danger" role="alert">
-                <RiErrorWarningLine size={15} />
-                <span>{accountError}</span>
-              </div>
-            )}
-          </div>
-
-          <footer className="om-mg-foot">
-            <Button variant="plain" type="button" className="om-mg-secondary" onClick={handleDismiss}>
-              {t('Not now')}
-            </Button>
-            {!authorizing && onOpenAccount && (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-mg-secondary"
-                onClick={() => {
-                  setPendingAttribution('sign_in', request.hookId, entryId, { studioId: 'game', ...(safeGameId ? { gameId: safeGameId } : {}) });
-                  trackV2ElementClicked(
-                    {
-                      page: 'studio',
-                      area: 'entitlement_gate',
-                      element: 'open_account',
-                      hook_id: v2HookId,
-                      entry_id: entryId,
-                      ...(v2WorkId ? { work_id: v2WorkId } : {}),
-                    },
-                    { studio: 'game', workType: 'game' },
-                  );
-                  reportEntitlementModalClick('creative_studio', 'start_sign_in', request.hookId, {
-                    studio_id: 'game',
+        <footer className="om-mg-foot">
+          <Button variant="plain" type="button" className="om-mg-secondary" onClick={handleDismiss}>
+            {t('Not now')}
+          </Button>
+          {!authorizing && onOpenAccount && (
+            <Button
+              variant="plain"
+              type="button"
+              className="om-mg-secondary"
+              onClick={() => {
+                setPendingAttribution('sign_in', request.hookId, entryId, { studioId: 'game', ...(safeGameId ? { gameId: safeGameId } : {}) });
+                trackV2ElementClicked(
+                  {
+                    page: 'studio',
+                    area: 'entitlement_gate',
+                    element: 'open_account',
+                    hook_id: v2HookId,
                     entry_id: entryId,
-                    ...(safeGameId ? { game_id: safeGameId } : {}),
-                  });
-                  onClose();
-                  onOpenAccount();
-                }}
-              >
-                {t('Open account settings')}
-              </Button>
-            )}
-            {authorizing ? (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-mg-primary"
-                disabled={busy}
-                onClick={() => void handleAccountAction('cancel')}
-              >
-                {t('Cancel sign-in')}
-              </Button>
-            ) : (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-mg-primary"
-                disabled={busy}
-                onClick={() => void handleAccountAction('login')}
-                data-testid="game-auth-submit"
-              >
-                <span className="om-opendesign-mark" aria-hidden="true" />
-                <span>{t(reauth ? 'Sign in again with OpenDesign' : 'Sign in with OpenDesign')}</span>
-              </Button>
-            )}
-          </footer>
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
+                    ...(v2WorkId ? { work_id: v2WorkId } : {}),
+                  },
+                  { studio: 'game', workType: 'game' },
+                );
+                reportEntitlementModalClick('creative_studio', 'start_sign_in', request.hookId, {
+                  studio_id: 'game',
+                  entry_id: entryId,
+                  ...(safeGameId ? { game_id: safeGameId } : {}),
+                });
+                onClose();
+                onOpenAccount();
+              }}
+            >
+              {t('Open account settings')}
+            </Button>
+          )}
+          {authorizing ? (
+            <Button
+              variant="plain"
+              type="button"
+              className="om-mg-primary"
+              disabled={busy}
+              onClick={() => void handleAccountAction('cancel')}
+            >
+              {t('Cancel sign-in')}
+            </Button>
+          ) : (
+            <Button
+              variant="plain"
+              type="button"
+              className="om-mg-primary"
+              disabled={busy}
+              onClick={() => void handleAccountAction('login')}
+              data-testid="game-auth-submit"
+            >
+              <span className="om-opendesign-mark" aria-hidden="true" />
+              <span>{t(reauth ? 'Sign in again with OpenDesign' : 'Sign in with OpenDesign')}</span>
+            </Button>
+          )}
+        </footer>
+      </div>
+    </Modal>
   );
 }

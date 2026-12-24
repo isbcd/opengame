@@ -1,5 +1,6 @@
 import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
+import { Modal } from "open-design-ui/modal";
 import { memo, useEffect, useRef, useState, type RefObject } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { useI18n } from "../i18n/I18n";
@@ -113,33 +114,25 @@ export const BrandKitDetail = memo(function BrandKitDetail({ kit, busy, onAction
             />
           )}
           {deleting && (
-            <SettingsDialog
+            <Modal
+              open
+              size="sm"
               title={t("Delete Brand Kit")}
-              onClose={() => setDeleting(false)}
+              confirmVariant="danger"
+              confirmLoading={busy}
+              labels={{ cancel: t("Cancel"), confirm: t("Delete"), close: t("Close") }}
+              onOpenChange={open => { if (!open && !busy) setDeleting(false); }}
+              onConfirm={async () => {
+                await onAction("delete").catch(() => {});
+                return false;
+              }}
             >
-              <p className="om-muted">
+              <p className="m-0 text-text-muted">
                 {t(
                   "Delete this local kit and its preview? Downloaded copies and existing projects are kept.",
                 )}
               </p>
-              <div className="om-brand-actions">
-                <Button size="sm" variant="ghost"
-                  className="om-button h-auto"
-                  disabled={busy}
-                  onClick={() => setDeleting(false)}
-                >
-                  {t("Cancel")}
-                </Button>
-                <Button size="sm" variant="ghost"
-                  className="om-button h-auto"
-                  data-primary
-                  disabled={busy}
-                  onClick={() => void onAction("delete").catch(() => {})}
-                >
-                  {t("Delete")}
-                </Button>
-              </div>
-            </SettingsDialog>
+            </Modal>
           )}
         </Dialog.Popup>
       </Dialog.Portal>

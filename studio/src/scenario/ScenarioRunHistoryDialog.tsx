@@ -1,6 +1,6 @@
-import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Modal } from 'open-design-ui/modal';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ScenarioRunSummary } from '../../../shared/scenario-runs';
 import type { ScenarioDefinition } from '../../../shared/scenarios';
@@ -14,7 +14,7 @@ import { useI18n } from '../i18n/I18n';
 import { scenarioClient } from './scenarioClient';
 import { scenarioCover } from './scenarioCovers';
 import { makeScenarioRequestId } from './useScenarioRun';
-import { RiAddLine, RiArrowGoBackLine, RiCloseLine, RiDeleteBinLine, RiEditLine, RiErrorWarningLine, RiLoader4Line } from 'open-design-ui/icons';
+import { RiAddLine, RiArrowGoBackLine, RiDeleteBinLine, RiEditLine, RiErrorWarningLine, RiLoader4Line } from 'open-design-ui/icons';
 
 const RUN_HISTORY_KEEP_LATEST = 5;
 const RUN_HISTORY_PAGE_SIZE = 12;
@@ -269,262 +269,260 @@ export function ScenarioRunHistoryDialog({
   const coverSrc = scenarioCover(scenario.id);
   const totalSteps = scenario.steps.length;
 
+  const dialogTitle = t('{workflow} · Run history', { workflow: t(scenario.title) });
+
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Backdrop className="hf-overlay-backdrop om-scenario-backdrop" />
-        <Dialog.Popup
-          data-feedback-modal=""
-          data-scenario-run-history={scenario.id}
-          className="om-dialog om-scenario-history-dialog"
-          onKeyDown={event => event.stopPropagation()}
-        >
-          <header className="om-scenario-history-dialog-header">
-            <div className="om-scenario-history-dialog-title-group">
-              {coverSrc && (
-                <span className="om-scenario-header-cover" aria-hidden="true">
-                  <img src={coverSrc} alt="" draggable={false} />
-                </span>
-              )}
-              <div>
-                <Dialog.Title className="om-subtitle">
-                  {t('{workflow} · Run history', { workflow: t(scenario.title) })}
-                </Dialog.Title>
-                <p className="om-scenario-history-dialog-sub">
-                  {t('Manage saved drafts for this workflow, restore archived runs, or archive older ones.')}
-                </p>
-              </div>
+    <Modal
+      open={open}
+      onOpenChange={onOpenChange}
+      size="lg"
+      className="translate-none om-dialog om-scenario-history-dialog"
+      title={<span className="sr-only">{dialogTitle}</span>}
+      labels={{ close: t('Close') }}
+      footer={null}
+    >
+      <div
+        data-scenario-run-history={scenario.id}
+        className="flex min-h-0 flex-1 flex-col gap-3"
+        onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}
+      >
+        <header className="om-scenario-history-dialog-header pe-10">
+          <div className="om-scenario-history-dialog-title-group">
+            {coverSrc && (
+              <span className="om-scenario-header-cover" aria-hidden="true">
+                <img src={coverSrc} alt="" draggable={false} />
+              </span>
+            )}
+            <div>
+              <p className="om-subtitle m-0" aria-hidden="true">
+                {dialogTitle}
+              </p>
+              <p className="om-scenario-history-dialog-sub">
+                {t('Manage saved drafts for this workflow, restore archived runs, or archive older ones.')}
+              </p>
             </div>
-            <div className="om-scenario-history-dialog-head-actions">
-              <Button
-                variant="primary"
-                size="xs"
-                type="button"
-                icon={<RiAddLine size={14} />}
-                onClick={() => {
-                  onOpenChange(false);
-                  void onNewRun();
-                }}
-              >
-                {t('New draft')}
-              </Button>
-              <IconButton
-                variant="ghost"
-                size="xs" className="size-ctl-sm"
-                type="button"
-                aria-label={t('Close')}
-                icon={<RiCloseLine size={18} />}
-                onClick={() => onOpenChange(false)}
-              />
-            </div>
-          </header>
-
-          <div className="om-scenario-history-dialog-toolbar">
-            <Tabs
-              value={view}
-              onValueChange={next => setView(next === 'archived' ? 'archived' : 'active')}
+          </div>
+          <div className="om-scenario-history-dialog-head-actions">
+            <Button
+              variant="primary"
+              size="xs"
+              type="button"
+              icon={<RiAddLine size={14} />}
+              onClick={() => {
+                onOpenChange(false);
+                void onNewRun();
+              }}
             >
-              <TabsList aria-label={t('Run history filter')}>
-                <Tab value="active">
-                  <span>{t('Active')}</span>
-                  <span className="om-scenario-tab-count">{activeRuns.length}</span>
-                </Tab>
-                <Tab value="archived">
-                  <span>{t('Archived')}</span>
-                  <span className="om-scenario-tab-count">{archivedRuns.length}</span>
-                </Tab>
-              </TabsList>
-            </Tabs>
+              {t('New draft')}
+            </Button>
+          </div>
+        </header>
 
-            <div className="om-scenario-history-dialog-search">
-              <FieldInput
-                density="compact"
-                value={query}
-                placeholder={t('Search drafts…')}
-                aria-label={t('Search drafts…')}
-                onChange={event => setQuery(event.target.value)}
-              />
+        <div className="om-scenario-history-dialog-toolbar">
+          <Tabs
+            value={view}
+            onValueChange={next => setView(next === 'archived' ? 'archived' : 'active')}
+          >
+            <TabsList aria-label={t('Run history filter')}>
+              <Tab value="active">
+                <span>{t('Active')}</span>
+                <span className="om-scenario-tab-count">{activeRuns.length}</span>
+              </Tab>
+              <Tab value="archived">
+                <span>{t('Archived')}</span>
+                <span className="om-scenario-tab-count">{archivedRuns.length}</span>
+              </Tab>
+            </TabsList>
+          </Tabs>
+
+          <div className="om-scenario-history-dialog-search">
+            <FieldInput
+              density="compact"
+              value={query}
+              placeholder={t('Search drafts…')}
+              aria-label={t('Search drafts…')}
+              onChange={event => setQuery(event.target.value)}
+            />
+          </div>
+
+          {view === 'active' && olderToTidy.length > 0 && (
+            <Button
+              variant="secondary"
+              size="xs"
+              type="button"
+              loading={tidying}
+              icon={<RiDeleteBinLine size={14} />}
+              onClick={() => void handleTidyOlder()}
+            >
+              {t('Keep latest {count}', { count: RUN_HISTORY_KEEP_LATEST })}
+            </Button>
+          )}
+        </div>
+
+        <div className="om-scenario-history-dialog-list">
+          {loading ? (
+            <div className="om-scenario-runs-skeleton" role="status" aria-label={t('Loading recent drafts')}>
+              <Skeleton className="om-scenario-run-skeleton-row" />
+              <Skeleton className="om-scenario-run-skeleton-row" />
+              <Skeleton className="om-scenario-run-skeleton-row" />
             </div>
+          ) : error ? (
+            <div className="om-scenario-runs-error" role="alert">
+              <RiErrorWarningLine size={18} />
+              <span>{error}</span>
+              <Button variant="secondary" size="xs" type="button" onClick={() => void loadRuns(0, false)}>
+                {t('Retry')}
+              </Button>
+            </div>
+          ) : visibleRuns.length === 0 ? (
+            <PanelEmptyState
+              icon="history-line"
+              message={view === 'archived' ? t('No archived drafts') : t('No saved drafts yet')}
+              description={
+                view === 'archived'
+                  ? t('Archived drafts for this workflow appear here so you can restore them anytime.')
+                  : t('Start a new draft or edit your brief to save your first run.')
+              }
+            />
+          ) : (
+            <ul className="om-scenario-runs-list">
+              {visibleRuns.map(item => {
+                const isCurrent = item.id === activeRunId;
+                const isBusy = busyId === item.id || tidying;
+                const isRenaming = renamingId === item.id;
+                return (
+                  <li
+                    key={item.id}
+                    className="om-scenario-run-row"
+                    data-history-run={item.id}
+                    data-current={isCurrent ? 'true' : undefined}
+                  >
+                    <div className="om-scenario-run-row-main">
+                      <div className="om-scenario-run-row-title-line">
+                        {isRenaming ? (
+                          <FieldInput
+                            ref={renameInputRef}
+                            density="compact"
+                            className="om-scenario-rename-input"
+                            aria-label={t('Rename draft')}
+                            value={renameDraft}
+                            maxLength={120}
+                            onChange={event => setRenameDraft(event.target.value)}
+                            onBlur={() => void commitRename(item)}
+                            onKeyDown={event => {
+                              if (event.key === 'Enter') {
+                                event.preventDefault();
+                                void commitRename(item);
+                              } else if (event.key === 'Escape') {
+                                event.preventDefault();
+                                skipBlurRef.current = true;
+                                setRenamingId(null);
+                              }
+                            }}
+                          />
+                        ) : (
+                          <strong className="om-scenario-run-row-title">{item.title}</strong>
+                        )}
+                        {isCurrent && (
+                          <span className="om-scenario-run-current-badge">
+                            {t('Current draft')}
+                          </span>
+                        )}
+                        {item.pendingJobs > 0 && (
+                          <span className="om-badge" data-active="true">
+                            <RiLoader4Line size={12} className="om-scenario-spin" />
+                            {t('{count} running', { count: item.pendingJobs })}
+                          </span>
+                        )}
+                      </div>
+                      <div className="om-scenario-run-row-meta">
+                        <span>{t('{done}/{total} steps done', { done: item.doneSteps, total: totalSteps })}</span>
+                        <span>·</span>
+                        <span>{t('{count} assets', { count: item.poolCount })}</span>
+                        <span>·</span>
+                        <span>
+                          {formatDate(item.updatedAt, {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
+                    </div>
 
-            {view === 'active' && olderToTidy.length > 0 && (
+                    <div className="om-scenario-run-row-actions">
+                      {view === 'active' ? (
+                        <>
+                          {!isCurrent && (
+                            <Button
+                              variant="secondary"
+                              size="xs"
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                onSelectRun(item.id);
+                                onOpenChange(false);
+                              }}
+                            >
+                              {t('Resume')}
+                            </Button>
+                          )}
+                          <IconButton
+                            variant="ghost"
+                            size="xs" className="size-ctl-sm"
+                            type="button"
+                            disabled={isBusy}
+                            aria-label={t('Rename draft')}
+                            title={t('Rename draft')}
+                            icon={<RiEditLine size={15} />}
+                            onClick={() => beginRename(item)}
+                          />
+                          <IconButton
+                            variant="ghost"
+                            size="xs" className="size-ctl-sm"
+                            type="button"
+                            disabled={isBusy}
+                            aria-label={t('Archive draft')}
+                            title={t('Archive draft')}
+                            icon={<RiDeleteBinLine size={15} />}
+                            onClick={() => void handleSetArchived(item, true)}
+                          />
+                        </>
+                      ) : (
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          type="button"
+                          disabled={isBusy}
+                          icon={<RiArrowGoBackLine size={14} />}
+                          onClick={() => void handleSetArchived(item, false)}
+                        >
+                          {t('Restore')}
+                        </Button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {nextOffset !== null && !loading && (
+            <div className="om-scenario-runs-more">
               <Button
                 variant="secondary"
                 size="xs"
                 type="button"
-                loading={tidying}
-                icon={<RiDeleteBinLine size={14} />}
-                onClick={() => void handleTidyOlder()}
+                loading={loadingMore}
+                onClick={() => void loadRuns(nextOffset, true)}
               >
-                {t('Keep latest {count}', { count: RUN_HISTORY_KEEP_LATEST })}
+                {t('Show more')}
               </Button>
-            )}
-          </div>
-
-          <div className="om-scenario-history-dialog-list">
-            {loading ? (
-              <div className="om-scenario-runs-skeleton" role="status" aria-label={t('Loading recent drafts')}>
-                <Skeleton className="om-scenario-run-skeleton-row" />
-                <Skeleton className="om-scenario-run-skeleton-row" />
-                <Skeleton className="om-scenario-run-skeleton-row" />
-              </div>
-            ) : error ? (
-              <div className="om-scenario-runs-error" role="alert">
-                <RiErrorWarningLine size={18} />
-                <span>{error}</span>
-                <Button variant="secondary" size="xs" type="button" onClick={() => void loadRuns(0, false)}>
-                  {t('Retry')}
-                </Button>
-              </div>
-            ) : visibleRuns.length === 0 ? (
-              <PanelEmptyState
-                icon="history-line"
-                message={view === 'archived' ? t('No archived drafts') : t('No saved drafts yet')}
-                description={
-                  view === 'archived'
-                    ? t('Archived drafts for this workflow appear here so you can restore them anytime.')
-                    : t('Start a new draft or edit your brief to save your first run.')
-                }
-              />
-            ) : (
-              <ul className="om-scenario-runs-list">
-                {visibleRuns.map(item => {
-                  const isCurrent = item.id === activeRunId;
-                  const isBusy = busyId === item.id || tidying;
-                  const isRenaming = renamingId === item.id;
-                  return (
-                    <li
-                      key={item.id}
-                      className="om-scenario-run-row"
-                      data-history-run={item.id}
-                      data-current={isCurrent ? 'true' : undefined}
-                    >
-                      <div className="om-scenario-run-row-main">
-                        <div className="om-scenario-run-row-title-line">
-                          {isRenaming ? (
-                            <FieldInput
-                              ref={renameInputRef}
-                              density="compact"
-                              className="om-scenario-rename-input"
-                              aria-label={t('Rename draft')}
-                              value={renameDraft}
-                              maxLength={120}
-                              onChange={event => setRenameDraft(event.target.value)}
-                              onBlur={() => void commitRename(item)}
-                              onKeyDown={event => {
-                                if (event.key === 'Enter') {
-                                  event.preventDefault();
-                                  void commitRename(item);
-                                } else if (event.key === 'Escape') {
-                                  event.preventDefault();
-                                  skipBlurRef.current = true;
-                                  setRenamingId(null);
-                                }
-                              }}
-                            />
-                          ) : (
-                            <strong className="om-scenario-run-row-title">{item.title}</strong>
-                          )}
-                          {isCurrent && (
-                            <span className="om-scenario-run-current-badge">
-                              {t('Current draft')}
-                            </span>
-                          )}
-                          {item.pendingJobs > 0 && (
-                            <span className="om-badge" data-active="true">
-                              <RiLoader4Line size={12} className="om-scenario-spin" />
-                              {t('{count} running', { count: item.pendingJobs })}
-                            </span>
-                          )}
-                        </div>
-                        <div className="om-scenario-run-row-meta">
-                          <span>{t('{done}/{total} steps done', { done: item.doneSteps, total: totalSteps })}</span>
-                          <span>·</span>
-                          <span>{t('{count} assets', { count: item.poolCount })}</span>
-                          <span>·</span>
-                          <span>
-                            {formatDate(item.updatedAt, {
-                              month: 'short',
-                              day: 'numeric',
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="om-scenario-run-row-actions">
-                        {view === 'active' ? (
-                          <>
-                            {!isCurrent && (
-                              <Button
-                                variant="secondary"
-                                size="xs"
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => {
-                                  onSelectRun(item.id);
-                                  onOpenChange(false);
-                                }}
-                              >
-                                {t('Resume')}
-                              </Button>
-                            )}
-                            <IconButton
-                              variant="ghost"
-                              size="xs" className="size-ctl-sm"
-                              type="button"
-                              disabled={isBusy}
-                              aria-label={t('Rename draft')}
-                              title={t('Rename draft')}
-                              icon={<RiEditLine size={15} />}
-                              onClick={() => beginRename(item)}
-                            />
-                            <IconButton
-                              variant="ghost"
-                              size="xs" className="size-ctl-sm"
-                              type="button"
-                              disabled={isBusy}
-                              aria-label={t('Archive draft')}
-                              title={t('Archive draft')}
-                              icon={<RiDeleteBinLine size={15} />}
-                              onClick={() => void handleSetArchived(item, true)}
-                            />
-                          </>
-                        ) : (
-                          <Button
-                            variant="secondary"
-                            size="xs"
-                            type="button"
-                            disabled={isBusy}
-                            icon={<RiArrowGoBackLine size={14} />}
-                            onClick={() => void handleSetArchived(item, false)}
-                          >
-                            {t('Restore')}
-                          </Button>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-
-            {nextOffset !== null && !loading && (
-              <div className="om-scenario-runs-more">
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  type="button"
-                  loading={loadingMore}
-                  onClick={() => void loadRuns(nextOffset, true)}
-                >
-                  {t('Show more')}
-                </Button>
-              </div>
-            )}
-          </div>
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
+            </div>
+          )}
+        </div>
+      </div>
+    </Modal>
   );
 }

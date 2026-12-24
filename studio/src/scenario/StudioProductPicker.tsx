@@ -1,6 +1,6 @@
-import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Modal } from 'open-design-ui/modal';
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { FieldInput, FieldTextarea } from '../components/ui/FormField';
@@ -151,111 +151,126 @@ export function StudioProductPicker({ selected, onSelect, toast }: {
         </Button>
       )}
 
-      <Dialog.Root open={open} onOpenChange={setOpen}>
-        <Dialog.Portal>
-          <Dialog.Backdrop className="hf-overlay-backdrop om-scenario-backdrop" />
-          <Dialog.Popup className="om-dialog om-studio-product-dialog" data-product-dialog={draft ? 'add' : 'list'} onKeyDown={event => event.stopPropagation()}>
-            <header className="om-studio-product-dialog-head">
-              {draft && (
-                <IconButton variant="ghost" size="xs" className="size-ctl-sm" aria-label={t('Back')} icon={<RiArrowLeftLine size={16} />}
-                  onClick={() => setDraft(null)} />
-              )}
-              <Dialog.Title className="om-subtitle">{draft ? t('Add a product') : t('My products')}</Dialog.Title>
-              <IconButton variant="ghost" size="xs" className="size-ctl-sm" aria-label={t('Close')} icon={<RiCloseLine size={18} />}
-                onClick={() => setOpen(false)} />
-            </header>
-
-            {draft ? (
-              <div className="om-studio-product-form">
-                <div className="om-studio-product-media">
-                  <Button
-                    variant="plain"
-                    className="om-studio-product-drop"
-                    data-dragging={dragging ? 'true' : undefined}
-                    data-has-image={cover ? 'true' : undefined}
-                    disabled={uploading}
-                    onClick={() => fileInput.current?.click()}
-                    onDragOver={event => { event.preventDefault(); setDragging(true); }}
-                    onDragLeave={() => setDragging(false)}
-                    onDrop={onDrop}
-                  >
-                    {cover ? <img src={imageUrl(cover)} alt="" /> : (
-                      <span className="om-studio-product-drop-empty">
-                        <RiUpload2Line size={24} />
-                        <strong>{uploading ? t('Uploading…') : t('Upload product photos')}</strong>
-                        <span>{t('Drag photos here · up to {count}', { count: MAX_PRODUCT_IMAGES })}</span>
-                      </span>
-                    )}
-                  </Button>
-                  {draft.images.length > 0 && (
-                    <div className="om-studio-product-strip">
-                      {draft.images.map(image => (
-                        <span key={image.assetId} className="om-studio-product-strip-item">
-                          <img src={imageUrl(image)} alt="" />
-                          <IconButton variant="secondary" size="xs" className="om-studio-product-strip-remove size-ctl-sm"
-                            aria-label={t('Remove {name}', { name: image.name })} icon={<RiCloseLine size={12} />}
-                            onClick={() => setDraft({ ...draft, images: draft.images.filter(item => item.assetId !== image.assetId) })} />
-                        </span>
-                      ))}
-                      {draft.images.length < MAX_PRODUCT_IMAGES && (
-                        <Button variant="plain" className="om-studio-product-strip-add" aria-label={t('Upload product photos')}
-                          disabled={uploading} onClick={() => fileInput.current?.click()}>
-                          <RiAddLine size={16} />
-                        </Button>
-                      )}
-                    </div>
-                  )}
-                  <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={onFiles} />
-                </div>
-                <div className="om-studio-product-fields">
-                  <label>
-                    <span>{t('Product name')}</span>
-                    <FieldInput maxLength={120} placeholder={t('Holiday Weekender Tote')} value={draft.name}
-                      onChange={event => setDraft({ ...draft, name: event.target.value })} />
-                  </label>
-                  <label>
-                    <span>{t('Product link (optional)')}</span>
-                    <FieldInput type="url" maxLength={500} placeholder="https://" value={draft.url}
-                      onChange={event => setDraft({ ...draft, url: event.target.value })} />
-                  </label>
-                  <label>
-                    <span>{t('Product details (optional)')}</span>
-                    <FieldTextarea rows={4} maxLength={1200} placeholder={t('Materials, standout features and why shoppers buy it')}
-                      value={draft.description} onChange={event => setDraft({ ...draft, description: event.target.value })} />
-                  </label>
-                  <div className="om-studio-product-actions">
-                    <Button variant="ghost" size="xs" onClick={() => setDraft(null)}>{t('Cancel')}</Button>
-                    <Button variant="primary" size="xs" disabled={uploading || saving} onClick={() => { void save(); }}>{t('Save product')}</Button>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="om-studio-product-grid">
-                <Button variant="plain" className="om-studio-product-card om-studio-product-card-add" data-product-add onClick={() => setDraft(newDraft())}>
-                  <span className="om-studio-product-card-art"><span className="om-studio-product-entry-icon"><RiAddLine size={18} /></span></span>
-                  <strong>{t('Add a product')}</strong>
-                </Button>
-                {products.map(product => (
-                  <Button key={product.id} variant="plain" className="om-studio-product-card" data-product-item={product.id}
-                    aria-pressed={selected?.id === product.id} onClick={() => choose(product)}>
-                    <span className="om-studio-product-card-art">
-                      {product.images[0] ? <img src={imageUrl(product.images[0])} alt="" loading="lazy" /> : <RiBox3Line size={20} />}
+      <Modal
+        open={open}
+        onOpenChange={setOpen}
+        size="lg"
+        className="translate-none om-dialog om-studio-product-dialog"
+        title={
+          draft ? (
+            <span className="inline-flex items-center gap-2">
+              <IconButton
+                variant="ghost"
+                size="xs"
+                className="size-ctl-sm"
+                aria-label={t('Back')}
+                icon={<RiArrowLeftLine size={16} />}
+                onClick={() => setDraft(null)}
+              />
+              <span>{t('Add a product')}</span>
+            </span>
+          ) : (
+            t('My products')
+          )
+        }
+        labels={{ close: t('Close') }}
+        footer={null}
+      >
+        <div
+          data-product-dialog={draft ? 'add' : 'list'}
+          className="contents"
+          onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}
+        >
+          {draft ? (
+            <div className="om-studio-product-form">
+              <div className="om-studio-product-media">
+                <Button
+                  variant="plain"
+                  className="om-studio-product-drop"
+                  data-dragging={dragging ? 'true' : undefined}
+                  data-has-image={cover ? 'true' : undefined}
+                  disabled={uploading}
+                  onClick={() => fileInput.current?.click()}
+                  onDragOver={event => { event.preventDefault(); setDragging(true); }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={onDrop}
+                >
+                  {cover ? <img src={imageUrl(cover)} alt="" /> : (
+                    <span className="om-studio-product-drop-empty">
+                      <RiUpload2Line size={24} />
+                      <strong>{uploading ? t('Uploading…') : t('Upload product photos')}</strong>
+                      <span>{t('Drag photos here · up to {count}', { count: MAX_PRODUCT_IMAGES })}</span>
                     </span>
-                    <strong>{product.name}</strong>
-                  </Button>
-                ))}
-                {!products.length && !loading && (
-                  <div className="om-studio-product-empty">
-                    <RiBox3Line size={22} />
-                    <strong>{t('No products yet')}</strong>
-                    <span>{t('Products you add appear here and work in every product studio.')}</span>
+                  )}
+                </Button>
+                {draft.images.length > 0 && (
+                  <div className="om-studio-product-strip">
+                    {draft.images.map(image => (
+                      <span key={image.assetId} className="om-studio-product-strip-item">
+                        <img src={imageUrl(image)} alt="" />
+                        <IconButton variant="secondary" size="xs" className="om-studio-product-strip-remove size-ctl-sm"
+                          aria-label={t('Remove {name}', { name: image.name })} icon={<RiCloseLine size={12} />}
+                          onClick={() => setDraft({ ...draft, images: draft.images.filter(item => item.assetId !== image.assetId) })} />
+                      </span>
+                    ))}
+                    {draft.images.length < MAX_PRODUCT_IMAGES && (
+                      <Button variant="plain" className="om-studio-product-strip-add" aria-label={t('Upload product photos')}
+                        disabled={uploading} onClick={() => fileInput.current?.click()}>
+                        <RiAddLine size={16} />
+                      </Button>
+                    )}
                   </div>
                 )}
+                <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={onFiles} />
               </div>
-            )}
-          </Dialog.Popup>
-        </Dialog.Portal>
-      </Dialog.Root>
+              <div className="om-studio-product-fields">
+                <label>
+                  <span>{t('Product name')}</span>
+                  <FieldInput maxLength={120} placeholder={t('Holiday Weekender Tote')} value={draft.name}
+                    onChange={event => setDraft({ ...draft, name: event.target.value })} />
+                </label>
+                <label>
+                  <span>{t('Product link (optional)')}</span>
+                  <FieldInput type="url" maxLength={500} placeholder="https://" value={draft.url}
+                    onChange={event => setDraft({ ...draft, url: event.target.value })} />
+                </label>
+                <label>
+                  <span>{t('Product details (optional)')}</span>
+                  <FieldTextarea rows={4} maxLength={1200} placeholder={t('Materials, standout features and why shoppers buy it')}
+                    value={draft.description} onChange={event => setDraft({ ...draft, description: event.target.value })} />
+                </label>
+                <div className="om-studio-product-actions">
+                  <Button variant="ghost" size="xs" onClick={() => setDraft(null)}>{t('Cancel')}</Button>
+                  <Button variant="primary" size="xs" disabled={uploading || saving} onClick={() => { void save(); }}>{t('Save product')}</Button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="om-studio-product-grid">
+              <Button variant="plain" className="om-studio-product-card om-studio-product-card-add" data-product-add onClick={() => setDraft(newDraft())}>
+                <span className="om-studio-product-card-art"><span className="om-studio-product-entry-icon"><RiAddLine size={18} /></span></span>
+                <strong>{t('Add a product')}</strong>
+              </Button>
+              {products.map(product => (
+                <Button key={product.id} variant="plain" className="om-studio-product-card" data-product-item={product.id}
+                  aria-pressed={selected?.id === product.id} onClick={() => choose(product)}>
+                  <span className="om-studio-product-card-art">
+                    {product.images[0] ? <img src={imageUrl(product.images[0])} alt="" loading="lazy" /> : <RiBox3Line size={20} />}
+                  </span>
+                  <strong>{product.name}</strong>
+                </Button>
+              ))}
+              {!products.length && !loading && (
+                <div className="om-studio-product-empty">
+                  <RiBox3Line size={22} />
+                  <strong>{t('No products yet')}</strong>
+                  <span>{t('Products you add appear here and work in every product studio.')}</span>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </Modal>
     </>
   );
 }

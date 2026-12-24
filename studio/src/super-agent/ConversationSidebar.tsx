@@ -1,5 +1,3 @@
-import { useStudioPortalContainer } from '../components/ui/PortalContainer';
-import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Modal } from 'open-design-ui/modal';
@@ -168,7 +166,6 @@ export function ConversationSidebar({
   onOpenAgentSettings: () => void;
 }) {
   const { t } = useI18n();
-  const portalContainer = useStudioPortalContainer();
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -487,74 +484,67 @@ export function ConversationSidebar({
         </section>
       </div>
 
-      <Dialog.Root open={searchOpen} onOpenChange={setSearchOpen}>
-        <Dialog.Portal container={portalContainer}>
-          <Dialog.Backdrop className="om-sa-dialog-backdrop" />
-          <Dialog.Popup
-            data-feedback-modal
-            className="om-dialog om-sa-search-dialog"
-            onKeyDown={event => event.stopPropagation()}
-          >
-            <Dialog.Title className="sr-only">{t('Search conversations')}</Dialog.Title>
-            <div className="om-sa-search-modal-head">
-              <RiSearchLine size={16} />
-              <input
-                autoFocus
-                type="search"
-                value={query}
-                onChange={event => setQuery(event.target.value)}
-                placeholder={t('Search conversations…')}
-                aria-label={t('Search conversations')}
-              />
-              {query && (
-                <IconButton size="xs"
-                  variant="ghost"
-                  className="motion-icon-button"
-                  aria-label={t('Clear')}
-                  onClick={() => setQuery('')}
-                  icon={<RiCloseLine size={14} />}
-                />
-              )}
-              <IconButton size="xs"
+      <Modal
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        size="lg"
+        title={t('Search conversations')}
+        labels={{ close: t('Close') }}
+        footer={null}
+      >
+        <div onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
+          <div className="om-sa-search-modal-head">
+            <RiSearchLine size={16} />
+            <input
+              autoFocus
+              type="search"
+              value={query}
+              onChange={event => setQuery(event.target.value)}
+              placeholder={t('Search conversations…')}
+              aria-label={t('Search conversations')}
+            />
+            {query && (
+              <IconButton
+                size="xs"
                 variant="ghost"
                 className="motion-icon-button"
-                aria-label={t('Close')}
-                onClick={() => setSearchOpen(false)}
-                icon={<RiCloseLine size={16} />}
+                aria-label={t('Clear')}
+                onClick={() => setQuery('')}
+                icon={<RiCloseLine size={14} />}
               />
-            </div>
+            )}
+          </div>
 
-            <div className="om-sa-search-modal-list">
-              {!searchResults.length ? (
-                <p className="om-sa-chat-empty">
-                  {t(normalizedQuery ? 'No matching conversations' : 'Start a new conversation to create sites, games, films, or media.')}
-                </p>
-              ) : (
-                searchResults.map(item => {
-                  const isActive = item.id === activeId;
-                  return (
-                    <Button
-                      key={item.id}
-                      variant="plain"
-                      type="button"
-                      className="om-sa-search-modal-item"
-                      data-active={isActive || undefined}
-                      onPointerEnter={() => onPrefetch?.(item.id)}
-                      onFocus={() => onPrefetch?.(item.id)}
-                      onClick={() => {
-                        onSelect(item.id);
-                        setSearchOpen(false);
-                      }}
-                    >
-                      <ConversationRowContent item={item} resultRead={taskResultRead(item)} />
-                    </Button>
-                  );
-                })
-              )}
-            </div>
-          </Dialog.Popup>
-        </Dialog.Portal>
-      </Dialog.Root>
+          <div className="om-sa-search-modal-list max-h-96">
+            {!searchResults.length ? (
+              <p className="om-sa-chat-empty">
+                {t(normalizedQuery ? 'No matching conversations' : 'Start a new conversation to create sites, games, films, or media.')}
+              </p>
+            ) : (
+              searchResults.map(item => {
+                const isActive = item.id === activeId;
+                return (
+                  <Button
+                    key={item.id}
+                    variant="plain"
+                    type="button"
+                    className="om-sa-search-modal-item"
+                    data-active={isActive || undefined}
+                    onPointerEnter={() => onPrefetch?.(item.id)}
+                    onFocus={() => onPrefetch?.(item.id)}
+                    onClick={() => {
+                      onSelect(item.id);
+                      setSearchOpen(false);
+                    }}
+                  >
+                    <ConversationRowContent item={item} resultRead={taskResultRead(item)} />
+                  </Button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </Modal>
 
       <div className="om-sa-sidebar-foot">
         <Button

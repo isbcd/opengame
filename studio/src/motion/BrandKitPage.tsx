@@ -1,5 +1,6 @@
 import { Button } from "open-design-ui/button";
 import { IconButton } from "open-design-ui/icon-button";
+import { Modal } from "open-design-ui/modal";
 import { brandCard } from "./brandKitClient";
 import { Dialog } from "@base-ui/react/dialog";
 import { BrandLogo } from "../../../packages/design-system/react/BrandLogo";
@@ -22,7 +23,6 @@ import { brandCoverRevision } from "../../../shared/brand-catalog";
 import { buildSuperAgentHandoff } from "../../../shared/capability-hub";
 import { useOptionalWorkspaceChrome } from "./WorkspaceChromeContext";
 import { BrandCatalogGallery } from "./BrandCatalogGallery";
-import { SettingsDialog } from "./settingsPrimitives";
 import { BrandKitDetail } from "./BrandKitDetail";
 import { GallerySearchField, GallerySortMenu } from "./GalleryFilters";
 import {
@@ -454,7 +454,20 @@ export function BrandKitPage({
       <aside className="om-media-detail-info"><div className="om-media-detail-nav"><IconButton variant="plain" className="om-gallery-round-button" aria-label={t('All brand kits')} onClick={back} icon={<RiCloseLine size={20} />} /></div><div className="om-media-detail-body"><BrandKitCreate busy={busy} deferred={deferred} onCreate={create} /></div></aside>
     </div>}
     {selected && <BrandKitDetail key={selected.id} kit={selected} busy={busy} onAction={action} onCopy={copy} onRunInSuperAgent={chrome?.openInSuperAgent ? () => chrome.openInSuperAgent!(buildSuperAgentHandoff({ kind: 'brand-kit', id: selected.catalogId || selected.id, title: selected.nameOverride || selected.name, subtitle: selected.websiteUrl || selected.url || selected.category, websiteUrl: selected.websiteUrl || selected.url, swatches: selected.sample?.colors, catalog: Boolean(selected.catalogId) }, { hiddenInstructions: brandKitInstruction(selected), locale })) : undefined} onDownload={download} previewsEnabled={previewsEnabled} onClose={back} returnFocus={detailReturnFocus.current?.isConnected ? detailReturnFocus : root} position={detailPosition < 0 ? 1 : detailPosition + 1} total={detailOrder.length || 1} onNavigate={navigate} refreshFailed={error} onRefresh={refreshStatus} />}
-    {detailId && kits && !selected && <SettingsDialog title={t('Brand Kit not found')} onClose={back}><Button size="sm" variant="ghost" className="om-button h-auto" onClick={back}>{t('All brand kits')}</Button></SettingsDialog>}
+    {detailId && kits && !selected && (
+      <Modal
+        open
+        size="sm"
+        title={t('Brand Kit not found')}
+        labels={{ close: t('Close') }}
+        onOpenChange={open => { if (!open) back(); }}
+        footer={
+          <Button size="sm" variant="secondary" type="button" onClick={back}>
+            {t('All brand kits')}
+          </Button>
+        }
+      />
+    )}
   </>;
   if (inWorkspace) return <div ref={root} tabIndex={-1} className="om-gallery-surface om-brand-library" data-workspace-gallery data-library-integrated={integratedLibrary || undefined} role="region" aria-label={t('Brand Kit')}>{content}</div>;
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>

@@ -14,6 +14,7 @@ import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { flushSync } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Modal } from 'open-design-ui/modal';
 import { Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { LOCAL_DIRECT_RUNTIME_ID, PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { hostAppLabel, pickDefaultAgent } from '../../../shared/host-default-agent';
@@ -5294,19 +5295,22 @@ export function SuperAgentWorkspace({
       )}
 
       {recovery.text && active && (
-        <Dialog.Root open onOpenChange={open => { if (!open) closeDraft(); }}>
-          <Dialog.Portal container={portalContainer}>
-            <Dialog.Backdrop className="om-sa-feedback-backdrop" />
-            <Dialog.Popup className="om-sa-feedback-dialog" aria-label={t('Unsaved changes')}>
-              <Dialog.Title className="om-sa-feedback-title">{t('Unsaved changes')}</Dialog.Title>
-              <textarea className="om-sa-feedback-input" rows={8} aria-label={t('Code')} value={recovery.text} readOnly />
-              <div className="om-sa-feedback-actions">
-                <Button variant="plain" onClick={closeDraft}>{t('Close')}</Button>
-                <Button size="sm" variant="primary" onClick={() => { if (recovery.text) void handleCopyText(recovery.text); }}>{t('Copy code')}</Button>
-              </div>
-            </Dialog.Popup>
-          </Dialog.Portal>
-        </Dialog.Root>
+        <Modal
+          open
+          size="md"
+          className="translate-none om-sa-feedback-dialog"
+          title={t('Unsaved changes')}
+          labels={{ close: t('Close') }}
+          onOpenChange={open => { if (!open) closeDraft(); }}
+          footer={
+            <>
+              <Button variant="plain" onClick={closeDraft}>{t('Close')}</Button>
+              <Button size="sm" variant="primary" onClick={() => { if (recovery.text) void handleCopyText(recovery.text); }}>{t('Copy code')}</Button>
+            </>
+          }
+        >
+          <textarea className="om-sa-feedback-input" rows={8} aria-label={t('Code')} value={recovery.text} readOnly />
+        </Modal>
       )}
       {effectiveViewerOpen && (
         <div
@@ -5451,103 +5455,99 @@ export function SuperAgentWorkspace({
         </Suspense>
       )}
 
-      <Dialog.Root open={feedbackOpen} onOpenChange={setFeedbackOpen}>
-        <Dialog.Portal container={portalContainer}>
-          <Dialog.Backdrop className="om-sa-feedback-backdrop" />
-          <Dialog.Popup className="om-sa-feedback-dialog" aria-label={t('Session feedback')}>
-            <div className="om-sa-feedback-head">
-              <Dialog.Title className="om-sa-feedback-title">{t('Session feedback')}</Dialog.Title>
-              <IconButton
+      <Modal
+        open={feedbackOpen}
+        onOpenChange={setFeedbackOpen}
+        size="md"
+        className="translate-none om-sa-feedback-dialog"
+        title={t('Session feedback')}
+        labels={{ close: t('Close') }}
+        footer={null}
+      >
+        <div className="flex flex-col gap-3">
+          <div className="om-sa-feedback-ratings" role="radiogroup" aria-label={t('Feedback type')}>
+            {(
+              [
+                { id: 'positive', label: t('Helpful'), icon: 'thumb-up-line' },
+                { id: 'negative', label: t('Issue'), icon: 'thumb-down-line' },
+                { id: 'note', label: t('Note'), icon: 'chat-1-line' },
+              ] as const
+            ).map(opt => (
+              <Button
+                key={opt.id}
                 variant="plain"
-                aria-label={t('Close')}
-                onClick={() => setFeedbackOpen(false)}
-                icon={<RiCloseLine size={16} />}
+                type="button"
+                role="radio"
+                aria-checked={feedbackRating === opt.id}
+                data-selected={feedbackRating === opt.id || undefined}
+                className="om-sa-feedback-pill"
+                onClick={() => setFeedbackRating(opt.id)}
+              >
+                <RemixIcon name={opt.icon} size={14} />
+                <span>{opt.label}</span>
+              </Button>
+            ))}
+          </div>
+
+          <textarea
+            className="om-sa-feedback-input"
+            rows={4}
+            value={feedbackNote}
+            placeholder={t('Share what worked well or what went wrong in this session…')}
+            onChange={event => setFeedbackNote(event.target.value)}
+            onKeyDown={event => {
+              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                event.preventDefault();
+                void handleSubmitFeedback();
+              }
+            }}
+          />
+
+          {activeChat && (
+            <label className="om-sa-feedback-check">
+              <input
+                type="checkbox"
+                checked={feedbackIncludeLogs}
+                onChange={event => setFeedbackIncludeLogs(event.target.checked)}
               />
-            </div>
+              <span>{t('Include current session log for debugging')}</span>
+            </label>
+          )}
 
-            <div className="om-sa-feedback-ratings" role="radiogroup" aria-label={t('Feedback type')}>
-              {(
-                [
-                  { id: 'positive', label: t('Helpful'), icon: 'thumb-up-line' },
-                  { id: 'negative', label: t('Issue'), icon: 'thumb-down-line' },
-                  { id: 'note', label: t('Note'), icon: 'chat-1-line' },
-                ] as const
-              ).map(opt => (
-                <Button
-                  key={opt.id}
-                  variant="plain"
-                  type="button"
-                  role="radio"
-                  aria-checked={feedbackRating === opt.id}
-                  data-selected={feedbackRating === opt.id || undefined}
-                  className="om-sa-feedback-pill"
-                  onClick={() => setFeedbackRating(opt.id)}
-                >
-                  <RemixIcon name={opt.icon} size={14} />
-                  <span>{opt.label}</span>
-                </Button>
-              ))}
-            </div>
-
-            <textarea
-              className="om-sa-feedback-input"
-              rows={4}
-              value={feedbackNote}
-              placeholder={t('Share what worked well or what went wrong in this session…')}
-              onChange={event => setFeedbackNote(event.target.value)}
-              onKeyDown={event => {
-                if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-                  event.preventDefault();
-                  void handleSubmitFeedback();
-                }
-              }}
-            />
-
+          <div className="om-sa-feedback-actions">
             {activeChat && (
-              <label className="om-sa-feedback-check">
-                <input
-                  type="checkbox"
-                  checked={feedbackIncludeLogs}
-                  onChange={event => setFeedbackIncludeLogs(event.target.checked)}
-                />
-                <span>{t('Include current session log for debugging')}</span>
-              </label>
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-feedback-export-btn"
+                onClick={handleExportSessionLogs}
+              >
+                <RiDownload2Line size={14} />
+                <span>{t('Download log ZIP')}</span>
+              </Button>
             )}
-
-            <div className="om-sa-feedback-actions">
-              {activeChat && (
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-sa-feedback-export-btn"
-                  onClick={handleExportSessionLogs}
-                >
-                  <RiDownload2Line size={14} />
-                  <span>{t('Download log ZIP')}</span>
-                </Button>
-              )}
-              <div className="om-sa-feedback-actions-right">
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-sa-feedback-cancel-btn"
-                  onClick={() => setFeedbackOpen(false)}
-                >
-                  {t('Cancel')}
-                </Button>
-                <Button size="sm"
-                  variant="primary"
-                  type="button"
-                  disabled={!feedbackNote.trim() || feedbackSubmitting}
-                  onClick={() => void handleSubmitFeedback()}
-                >
-                  {feedbackSubmitting ? t('Saving…') : t('Submit feedback')}
-                </Button>
-              </div>
+            <div className="om-sa-feedback-actions-right">
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-feedback-cancel-btn"
+                onClick={() => setFeedbackOpen(false)}
+              >
+                {t('Cancel')}
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                type="button"
+                disabled={!feedbackNote.trim() || feedbackSubmitting}
+                onClick={() => void handleSubmitFeedback()}
+              >
+                {feedbackSubmitting ? t('Saving…') : t('Submit feedback')}
+              </Button>
             </div>
-          </Dialog.Popup>
-        </Dialog.Portal>
-      </Dialog.Root>
+          </div>
+        </div>
+      </Modal>
     </main>
     </SessionActionsInViewer.Provider>
   );

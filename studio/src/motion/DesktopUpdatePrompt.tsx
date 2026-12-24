@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Modal } from 'open-design-ui/modal';
 import { DEFAULT_DESKTOP_DOWNLOAD_URL } from '../../../shared/desktop-builtin-rules';
 import type { DesktopUpdateState } from '../../../shared/platform-host';
 import { useI18n } from '../i18n/I18n';
@@ -130,74 +131,71 @@ export function DesktopReleaseNotesDialog({
     : t('Release notes');
 
   return (
-    <Dialog.Root open onOpenChange={nextOpen => { if (!nextOpen) onClose(); }}>
-      <Dialog.Portal>
-        <Dialog.Backdrop forceRender className="hf-overlay-backdrop om-settings-backdrop" />
-        <Dialog.Popup
-          data-feedback-modal
-          className="om-dialog om-settings-dialog om-desktop-update-dialog"
-          onKeyDown={event => event.stopPropagation()}
-        >
-          <header className="om-settings-row">
-            <Dialog.Title className="om-subtitle">{title}</Dialog.Title>
-            <Dialog.Close className="motion-icon-button" aria-label={t('Close')}>
-              <RiCloseLine size={20} />
-            </Dialog.Close>
-          </header>
-
-          {(currentVersion || targetVersion) && (
-            <div className="om-desktop-update-meta">
-              {currentVersion && <span className="om-badge">{currentVersion}</span>}
-              {currentVersion && targetVersion && (
-                <RiArrowRightLine size={14} aria-hidden="true" />
-              )}
-              {targetVersion && <span className="om-badge">{targetVersion}</span>}
-            </div>
-          )}
-
-          <ReleaseNotesBody
-            notes={state.releaseNotes}
-            hasExternalUrl={Boolean(state.releaseNotesUrl)}
-          />
-
-          <footer className="om-dialog-actions">
-            {state.releaseNotesUrl && (
-              <Button size="sm"
-                variant="ghost"
-                className="om-button h-auto"
-                onClick={() => void openExternalUrl(state.releaseNotesUrl!)}
-              >
-                <RiExternalLinkLine size={14} />
-                {t('View full release notes')}
-              </Button>
-            )}
-            <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onClose}>
-              {t('Close')}
+    <Modal
+      open
+      size="lg"
+      className="translate-none om-dialog om-settings-dialog om-desktop-update-dialog"
+      title={title}
+      labels={{ close: t('Close') }}
+      onOpenChange={nextOpen => { if (!nextOpen) onClose(); }}
+      footer={
+        <>
+          {state.releaseNotesUrl && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="om-button h-auto"
+              onClick={() => void openExternalUrl(state.releaseNotesUrl!)}
+            >
+              <RiExternalLinkLine size={14} />
+              {t('View full release notes')}
             </Button>
-            {state.status === 'downloaded' && onInstall && (
-              <Button size="sm"
-                variant="primary"
-                className="om-button h-auto"
-                disabled={busy}
-                onClick={onInstall}
-              >
-                {t('Restart and install update')}
-              </Button>
+          )}
+          <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onClose}>
+            {t('Close')}
+          </Button>
+          {state.status === 'downloaded' && onInstall && (
+            <Button
+              size="sm"
+              variant="primary"
+              className="om-button h-auto"
+              disabled={busy}
+              onClick={onInstall}
+            >
+              {t('Restart and install update')}
+            </Button>
+          )}
+          {state.status === 'available' && onDownload && (
+            <Button
+              size="sm"
+              variant="primary"
+              className="om-button h-auto"
+              disabled={busy}
+              onClick={onDownload}
+            >
+              {t('Download update')}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <div className="contents" onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
+        {(currentVersion || targetVersion) && (
+          <div className="om-desktop-update-meta">
+            {currentVersion && <span className="om-badge">{currentVersion}</span>}
+            {currentVersion && targetVersion && (
+              <RiArrowRightLine size={14} aria-hidden="true" />
             )}
-            {state.status === 'available' && onDownload && (
-              <Button size="sm"
-                variant="primary"
-                className="om-button h-auto"
-                disabled={busy}
-                onClick={onDownload}
-              >
-                {t('Download update')}
-              </Button>
-            )}
-          </footer>
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
+            {targetVersion && <span className="om-badge">{targetVersion}</span>}
+          </div>
+        )}
+
+        <ReleaseNotesBody
+          notes={state.releaseNotes}
+          hasExternalUrl={Boolean(state.releaseNotesUrl)}
+        />
+      </div>
+    </Modal>
   );
 }
 
