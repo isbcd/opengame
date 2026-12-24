@@ -115,7 +115,6 @@ import {
   type AttachableMotionProjectVisibility,
   type MotionAttachmentCatalogSource,
 } from '../services/motion-attachment-catalog.ts';
-import { createHtmlAgentUploadRoutes } from '../routes/html-community/agent-upload.ts';
 import { htmlPublishTool } from '../../shared/html-community-mcp.ts';
 import { cloudPhase1Tools, cloudPhase1McpCapabilities } from '../../shared/cloud-phase1-tools.ts';
 import { MAX_GENERATION_PROMPT_LENGTH } from '../../shared/asset-limits.ts';
@@ -159,7 +158,6 @@ import {
   amrIdentityClientFromAppConfig,
   buildOAuth21Config,
   createAuthMiddleware,
-  createMcpBearerAuthMiddleware,
   createAuthRoutes,
   createDevTenantProvisioner,
   createPgAuthStore,
@@ -263,7 +261,6 @@ import { GameCommunityService } from '../services/game-community.ts';
 import { createFeedbackStore, createUserFeedbackRoutes } from '../routes/user-feedback.ts';
 import {
   applyHtmlCommunitySeoToDocument,
-  createHtmlAgentRuntime,
   createHtmlCommunityRuntime,
   mountHtmlCommunityApiRoutes,
   mountHtmlCommunityShareRoutes,
@@ -3441,22 +3438,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
     storage: shareSnapshotStorage,
     cloudTracking,
   });
-  const { enabled: htmlCommunityEnabled, service: htmlCommunityService, policy: htmlPolicy } = createHtmlCommunityRuntime({
+  const requestRateLimiter = new WindowedRateLimiter({ rateLimiter: deps.rateLimiter });
+  const publishApprovals = new PublishApprovals(deps.publishApprovalStore ?? new LocalPublishApprovalStore());
+  const { enabled: htmlCommunityEnabled, service: htmlCommunityService, htmlAgent } = createHtmlCommunityRuntime({
     db, storage, config, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin,
+    tickets: deps.chatTickets, authStore, gateway, publishApprovals, limiter: requestRateLimiter,
   });
   const wechatPublish = bundleFiles && shelfGames ? new WechatCloudPublishService({
     projects: deps.gameProjectReadPort ?? shelfGames, files: bundleFiles, store: new WechatPublishStore(db),
     runner: deps.wechatCiRunner, cipher: new WechatCredentialCipher(config), egressIp: config.WECHAT_EGRESS_IP,
     cloudTracking,
   }) : undefined;
-  const requestRateLimiter = new WindowedRateLimiter({ rateLimiter: deps.rateLimiter });
-  const publishApprovals = new PublishApprovals(deps.publishApprovalStore ?? new LocalPublishApprovalStore());
-  const htmlAgent = htmlCommunityEnabled && config.objectStorageConfigured && deps.chatTickets
-    ? createHtmlAgentRuntime({
-        origin: appOriginUrl.origin, storage, tickets: deps.chatTickets, policy: htmlPolicy,
-        authStore, gateway, publishApprovals, limiter: requestRateLimiter,
-      })
-    : undefined;
   const cloudTools = cloudPhase1Tools(config.APP_PUBLIC_ORIGIN, Boolean(wechatPublish), isCloudBridgeEnabled(config), Boolean(htmlAgent));
   const mcpCapabilities = { ...cloudPhase1McpCapabilities, tools: cloudTools.map(tool => tool.name) };
   const scenarioStores = createPgScenarioStores(db, storage);
@@ -4597,8 +4589,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     save: createFeedbackStore(db),
   }));
 
-  if (htmlAgent) app.route('/', createHtmlAgentUploadRoutes({ ...htmlAgent, authenticate: createMcpBearerAuthMiddleware(authDeps) }));
-  if (htmlCommunityEnabled) mountHtmlCommunityApiRoutes(app, { service: htmlCommunityService, authenticate: authMiddleware, authStore, gateway, limiter: requestRateLimiter, config, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin, previewHostIsolationEnabled });
+  if (htmlCommunityEnabled) mountHtmlCommunityApiRoutes(app, { htmlAgent, authDeps, service: htmlCommunityService, authenticate: authMiddleware, authStore, gateway, limiter: requestRateLimiter, config, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin, previewHostIsolationEnabled });
 
   // POST /motion-api/feedback — Authoritative server persistence + `feedback_submitted` emission.
   // Stores optional free-text `note` strictly in first-party PG (`work_feedback`) and NEVER emits it to analytics.

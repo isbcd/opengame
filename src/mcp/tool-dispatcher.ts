@@ -1,6 +1,6 @@
 import { requireToolScopes } from './tool-scopes.ts';
 import { balanceStopResult, isBalanceRefusal, isFailedBalanceJob } from './media-balance-result.ts';
-import { pilotGameToolError } from './tool-errors.ts';
+import { formatErrorResult, pilotGameToolError } from './tool-errors.ts';
 import {
   classifyMcpToolError,
   resolveMcpToolTimeoutMs,
@@ -77,7 +77,7 @@ import {
   isCloudError,
 } from '../contracts/errors.ts';
 import type { AppConfig } from '../infra/config.ts';
-import { GatewayError, buildGatewayStatus, gatewayCallContextFromAuth, type PlatformModelGateway } from '../services/model-gateway.ts';
+import { buildGatewayStatus, gatewayCallContextFromAuth, type PlatformModelGateway } from '../services/model-gateway.ts';
 import { clearMediaBalanceCircuit } from '../services/media-balance-circuit.ts';
 import type { CloudImportAssetsService } from './import-assets.ts';
 import {
@@ -256,80 +256,7 @@ const DEFERRED_P2_DESIGN_TOOLS = new Set([
   'openmotion_design_comments',
 ]);
 
-export function formatErrorResult(error: unknown): McpToolCallResponse {
-  if (error instanceof ToolInputError) {
-    const payload = {
-      error: {
-        code: error.code,
-        status: 400,
-        message: error.message,
-        invalid_field: error.invalid_field,
-        validation_rule: error.validation_rule,
-        applied: false,
-      },
-    };
-    return {
-      isError: true,
-      content: [{ type: 'text', text: error.message }],
-      structuredContent: payload,
-    };
-  }
-
-  if (isCloudError(error)) {
-    const legacyCode =
-      typeof error.details?.legacyCode === 'string' ? error.details.legacyCode : undefined;
-    const payload = {
-      error: {
-        code: legacyCode ?? error.code,
-        status: error.status,
-        message: error.message,
-        applied: error.applied ?? false,
-        ...(error.retryable !== undefined ? { retryable: error.retryable } : {}),
-        ...(error.details ? { details: error.details } : {}),
-      },
-    };
-    return {
-      isError: true,
-      content: [{ type: 'text', text: error.message }],
-      structuredContent: payload,
-    };
-  }
-
-  if (error instanceof GatewayError) {
-    const payload = {
-      error: {
-        code: error.code,
-        status: error.status ?? 502,
-        message: error.message,
-        retryable: error.retryable,
-        outcomeUnknown: error.outcomeUnknown,
-        applied: error.outcomeUnknown ? 'unknown' : false,
-      },
-    };
-    return {
-      isError: true,
-      content: [{ type: 'text', text: error.message }],
-      structuredContent: payload,
-    };
-  }
-
-  const message = error instanceof Error ? error.message : 'Tool execution failed';
-  const rawCode =
-    (error as { code?: string })?.code ?? /^([A-Z][A-Z0-9_]+):?/.exec(message)?.[1] ?? 'TOOL_FAILED';
-  const payload = {
-    error: {
-      code: rawCode,
-      status: 500,
-      message,
-      applied: 'unknown',
-    },
-  };
-  return {
-    isError: true,
-    content: [{ type: 'text', text: message }],
-    structuredContent: payload,
-  };
-}
+export { formatErrorResult };
 
 export class McpToolDispatcher {
   private readonly config: AppConfig;

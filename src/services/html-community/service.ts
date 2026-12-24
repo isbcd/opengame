@@ -36,7 +36,7 @@ import {
   rankHtmlCommunityFeed,
 } from '../../../shared/html-community-ranking.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
-import { assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, needsManualReview } from './policy.ts';
+import { assertFreeQuotas, assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, needsManualReview } from './policy.ts';
 import {
   emptyHtmlStats,
   executeUploadAndDeploy,
@@ -56,7 +56,6 @@ import type {
 export { HtmlCommunityError, type UploadAndDeployInput };
 
 const STATEFUL_TOGGLE_ACTIONS = new Set<HtmlUserEngagementAction>(['like', 'bookmark', 'reaction', 'not_interested']);
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 function canViewItem(item: HtmlCommunityItem, viewer: HtmlCloudViewer): boolean {
   if (item.moderationStatus === 'taken_down') return false;
@@ -152,39 +151,9 @@ export class HtmlCommunityService {
         || current?.visibility !== previous?.visibility || current?.snapshotRevision !== previous?.snapshotRevision) {
         throw new HtmlCommunityError(409, 'SUBMISSION_CHANGED', 'The submission changed. Refresh and try again.');
       }
-      await this.assertFreeQuotas(store, viewer, item.visibility, current?.visibility);
+      await assertFreeQuotas(this.policy, store, viewer, item.visibility, current?.visibility);
       return store.upsertSubmission(item);
     });
-  }
-
-  private async assertFreeQuotas(
-    store: HtmlCommunityStorePort,
-    viewer: HtmlCloudViewer,
-    visibility: HtmlCommunityVisibility,
-    previousVisibility: HtmlCommunityVisibility | undefined,
-  ): Promise<void> {
-    if (!viewer.userId || this.policy.isPaidViewer(viewer)) return;
-    if (previousVisibility === undefined) {
-      const daily = await store.countAuthorDailyDeploys(viewer.userId, Date.now() - DAY_MS);
-      if (daily >= this.policy.limits.freeDailyDeployLimit) {
-        throw new HtmlCommunityError(
-          429,
-          'DAILY_DEPLOY_QUOTA_EXCEEDED',
-          `Free accounts can deploy up to ${this.policy.limits.freeDailyDeployLimit} HTML creations per 24 hours.`,
-        );
-      }
-    }
-    if (visibility === 'public' && previousVisibility !== 'public') {
-      const publicCount = await store.countAuthorPublicLinks(viewer.userId);
-      if (publicCount >= this.policy.limits.freeMaxPublicLinks) {
-        throw new HtmlCommunityError(
-          402,
-          'PUBLIC_LINK_QUOTA_EXCEEDED',
-          `Free accounts can keep up to ${this.policy.limits.freeMaxPublicLinks} public HTML links active.`,
-          { requiredTier: 'plus' },
-        );
-      }
-    }
   }
 
   async listPublicSeoItems(): Promise<HtmlCommunityItem[]> {
@@ -355,7 +324,7 @@ export class HtmlCommunityService {
         store: this.store,
         publisher: this.publisher,
         policy: this.policy,
-        checkUploadQuota: (visibility, previous) => this.assertFreeQuotas(this.store, viewer, visibility, previous),
+        checkUploadQuota: (visibility, previous) => assertFreeQuotas(this.policy, this.store, viewer, visibility, previous),
         saveSubmission: (item, previous) => this.saveOwnerSubmission(viewer, item, previous, expectedRevision),
       },
       viewer,

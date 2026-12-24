@@ -1,7 +1,7 @@
-import type { HtmlCommunityItem } from '../../../shared/html-community.ts';
+import type { HtmlCommunityItem, HtmlCommunityVisibility } from '../../../shared/html-community.ts';
 import { HTML_COMMUNITY_DEFAULT_QUOTAS } from './helpers.ts';
 import { normalizePlanTier } from '../billing-plan.ts';
-import type { HtmlCloudViewer, HtmlCommunityQuotaLimits, HtmlPolicyPort } from './ports.ts';
+import type { HtmlCloudViewer, HtmlCommunityQuotaLimits, HtmlCommunityStorePort, HtmlPolicyPort } from './ports.ts';
 
 export class HtmlCommunityError extends Error {
   readonly status: number;
@@ -71,4 +71,37 @@ export function createHtmlCommunityPolicy(
       return limits.autoApproveEnabled && preflightOk && autoScore >= limits.autoApproveMinScore;
     },
   };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export async function assertFreeQuotas(
+  policy: HtmlPolicyPort,
+  store: HtmlCommunityStorePort,
+  viewer: HtmlCloudViewer,
+  visibility: HtmlCommunityVisibility,
+  previousVisibility: HtmlCommunityVisibility | undefined,
+): Promise<void> {
+  if (!viewer.userId || policy.isPaidViewer(viewer)) return;
+  if (previousVisibility === undefined) {
+    const daily = await store.countAuthorDailyDeploys(viewer.userId, Date.now() - DAY_MS);
+    if (daily >= policy.limits.freeDailyDeployLimit) {
+      throw new HtmlCommunityError(
+        429,
+        'DAILY_DEPLOY_QUOTA_EXCEEDED',
+        `Free accounts can deploy up to ${policy.limits.freeDailyDeployLimit} HTML creations per 24 hours.`,
+      );
+    }
+  }
+  if (visibility === 'public' && previousVisibility !== 'public') {
+    const publicCount = await store.countAuthorPublicLinks(viewer.userId);
+    if (publicCount >= policy.limits.freeMaxPublicLinks) {
+      throw new HtmlCommunityError(
+        402,
+        'PUBLIC_LINK_QUOTA_EXCEEDED',
+        `Free accounts can keep up to ${policy.limits.freeMaxPublicLinks} public HTML links active.`,
+        { requiredTier: 'plus' },
+      );
+    }
+  }
 }

@@ -6,7 +6,8 @@ import { resolveHtmlCloudViewer } from '../../services/html-community/viewer.ts'
 import type { Hono, MiddlewareHandler } from 'hono';
 import { isVisibleInPublicHtmlCommunity } from '../../../shared/html-community.ts';
 import { parseLocalizedHtmlCommunityPath } from '../../../shared/localized-html-community.ts';
-import type { AuthEnv } from '../../auth/middleware.ts';
+import { createMcpBearerAuthMiddleware, type AuthEnv, type AuthMiddlewareDeps } from '../../auth/middleware.ts';
+import { createHtmlAgentUploadRoutes } from './agent-upload.ts';
 import type { AuthStore } from '../../auth/store.ts';
 import type { Database } from '../../db/client.ts';
 import type { WindowedRateLimiter } from '../../infra/request-rate-limit.ts';
@@ -49,7 +50,12 @@ type HtmlMountConfig = {
 
 export function createHtmlCommunityRuntime(deps: {
   db: Database;
-  storage: Parameters<typeof createCloudHtmlArtifactPublisher>[0]['storage'];
+  storage: import('../../contracts/storage.ts').StoragePort;
+  tickets?: Parameters<typeof createHtmlAgentUploads>[0]['tickets'];
+  authStore: AuthStore;
+  gateway: import('../../services/account-plan.ts').AccountPlanSource['gateway'];
+  publishApprovals: PublishApprovals;
+  limiter: WindowedRateLimiter;
   config: HtmlMountConfig;
   shareOrigin: string;
   appOrigin: string;
@@ -79,7 +85,13 @@ export function createHtmlCommunityRuntime(deps: {
     policy,
     adminToken: deps.config.OPENDESIGN_HTML_MODERATION_TOKEN || deps.config.OPENDESIGN_HTML_COMMUNITY_ADMIN_TOKEN,
   });
-  return { enabled, service, policy };
+  const htmlAgent = enabled && deps.config.objectStorageConfigured && deps.tickets
+    ? createHtmlAgentRuntime({
+        origin: deps.appOrigin, storage: deps.storage, tickets: deps.tickets, policy,
+        authStore: deps.authStore, gateway: deps.gateway, publishApprovals: deps.publishApprovals, limiter: deps.limiter,
+      })
+    : undefined;
+  return { enabled, service, htmlAgent };
 }
 
 export function createHtmlAgentRuntime(deps: Parameters<typeof createHtmlAgentUploads>[0] & {
@@ -106,6 +118,8 @@ export function mountHtmlCommunityApiRoutes(
   deps: {
     service: HtmlCommunityService;
     authenticate: MiddlewareHandler<AuthEnv>;
+    htmlAgent?: ReturnType<typeof createHtmlAgentRuntime>;
+    authDeps: AuthMiddlewareDeps;
     authStore: AuthStore;
     gateway: import('../../services/model-gateway.ts').PlatformModelGateway;
     limiter: WindowedRateLimiter;
@@ -115,6 +129,12 @@ export function mountHtmlCommunityApiRoutes(
     previewHostIsolationEnabled: boolean;
   },
 ): void {
+  if (deps.htmlAgent) {
+    app.route('/', createHtmlAgentUploadRoutes({
+      ...deps.htmlAgent,
+      authenticate: createMcpBearerAuthMiddleware(deps.authDeps),
+    }));
+  }
   app.route(
     '/motion-api/html-community',
     createHtmlCommunityRoutes({
