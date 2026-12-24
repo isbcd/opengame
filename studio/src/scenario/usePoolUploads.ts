@@ -2,7 +2,8 @@ import { useState } from 'react';
 import type { PoolRef } from '../../../shared/scenario-runs';
 import { assetUploadMessage, recordAssetUploadFailure, type AssetUploadSummary } from '../i18n/assetUploadMessages';
 import { useI18n } from '../i18n/I18n';
-import { isPoolOwnerCurrent, usePoolSignal } from './poolUploadScope';
+import { isCurrentPrivateAccount } from '../motion/swrCache';
+import { usePoolSignal } from './poolUploadScope';
 import { uploadLibraryAsset } from '../motion/assetClient';
 import type { AssetPoolPanelProps } from './AssetPoolPanel';
 import { isScenarioConflictError } from './steps/stepUtils';
@@ -16,7 +17,7 @@ export function usePoolUploads(owner: number, onAddItems: AssetPoolPanelProps['o
 
   function captureImport() {
     const signal = workspaceSignal?.current ?? undefined;
-    const current = () => !signal?.aborted && isPoolOwnerCurrent(owner);
+    const current = () => !signal?.aborted && isCurrentPrivateAccount(owner);
     const addItemsBatched = async (entries: Parameters<typeof onAddItems>[0]) => {
       for (let i = 0; i < entries.length && current(); i += MAX_POOL_ADD_BATCH) {
         await onAddItems(entries.slice(i, i + MAX_POOL_ADD_BATCH));

@@ -57,6 +57,11 @@ export function getPrivateAccountLeaveEpoch(): number {
   return privateAccountLeaveEpoch;
 }
 
+export function isCurrentPrivateAccount(owner: number) {
+  // Initial hydration advances storage without leaving an account. Also check for a cross-tab write awaiting its event.
+  return owner === getPrivateAccountLeaveEpoch() && isCurrentPrivateStorageEpoch(getPrivateStorageEpoch());
+}
+
 export function subscribePrivateStorageInvalidation(listener: (leavingAccount: boolean) => void): () => void {
   privateStorageListeners.add(listener);
   return () => { privateStorageListeners.delete(listener); };

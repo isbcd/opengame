@@ -1,17 +1,12 @@
 import { createContext, useContext, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import {
-  getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation,
+  getPrivateAccountLeaveEpoch, isCurrentPrivateAccount, subscribePrivateStorageInvalidation,
 } from '../motion/swrCache';
-
-export function isPoolOwnerCurrent(owner: number) {
-  // Initial hydration advances storage without leaving an account. Also check for a cross-tab write awaiting its event.
-  return owner === getPrivateAccountLeaveEpoch() && isCurrentPrivateStorageEpoch(getPrivateStorageEpoch());
-}
 
 export function guardPoolWrite(mounted: RefObject<boolean>) {
   const owner = getPrivateAccountLeaveEpoch();
   return () => {
-    if (!mounted.current || !isPoolOwnerCurrent(owner)) throw new DOMException('The workspace changed.', 'AbortError');
+    if (!mounted.current || !isCurrentPrivateAccount(owner)) throw new DOMException('The workspace changed.', 'AbortError');
   };
 }
 

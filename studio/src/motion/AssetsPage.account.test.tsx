@@ -6,6 +6,8 @@ import { expect, it, vi } from 'vitest';
 import { RouteViewport } from '../router/RouteViewport';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
+import { uploadLibraryAsset } from './assetClient';
+import { AssetsPage } from './AssetsPage';
 import { setPrivateSwrIdentity } from './swrCache';
 import { useStudioDraftBoundary } from './useStudioDraftBoundary';
 import { readWorkspacePage } from './workspacePageRouting';
@@ -18,7 +20,7 @@ vi.mock('./AccountSettings', async original => ({
   ...await original<typeof import('./AccountSettings')>(),
   useAccountSummary: () => ({ account: { state: 'signed-in' }, refresh: vi.fn() }),
 }));
-vi.mock('./assetClient', () => ({ assetRequest: async () => ({ jobs: [], assets: [], total: 0, nextOffset: null }) }));
+vi.mock('./assetClient', () => ({ uploadLibraryAsset: vi.fn(), assetRequest: async () => ({ jobs: [], assets: [], total: 0, nextOffset: null }) }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: async () => ({}) }));
 vi.mock('../super-agent/GameBuildReadyNotice', () => ({ GameBuildReadyNotice: () => null }));
 
@@ -68,6 +70,38 @@ it.each([false, true])('retires the kept-alive /assets composer on account chang
     router.dispose();
     setPrivateSwrIdentity(null);
     setCachedCloudDisklessMode(null);
+    vi.unstubAllGlobals();
+    container.remove();
+  }
+});
+
+it.each(['account', 'workspace', 'logout', 'same', 'initial'])('checks the library batch owner before uploading another file after %s', async change => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(container);
+  const first = { userId: 'a', workspaceId: 'one' };
+  const pending = Promise.withResolvers<never>();
+  vi.mocked(uploadLibraryAsset).mockReset().mockRejectedValue(new Error('Not uploaded')).mockReturnValueOnce(pending.promise);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  setPrivateSwrIdentity(change === 'initial' ? null : first);
+  try {
+    await act(async () => root.render(<AssetsPage active />));
+    const input = container.querySelector<HTMLInputElement>('input[type=file][multiple]')!;
+    Object.defineProperty(input, 'files', { value: ['one', 'two'].map(name => new File(['data'], name)) });
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
+    expect(uploadLibraryAsset).toHaveBeenCalledOnce();
+    await act(async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  setPrivateSwrIdentity(change === 'logout' ? null : {
+        userId: change === 'account' ? 'b' : first.userId,
+        workspaceId: change === 'workspace' ? 'two' : first.workspaceId,
+      });
+      pending.reject(new Error('Interrupted'));
+    });
+    expect(uploadLibraryAsset).toHaveBeenCalledTimes(['same', 'initial'].includes(change) ? 2 : 1);
+  } finally {
+    await act(async () => root.unmount());
+    setPrivateSwrIdentity(null);
     vi.unstubAllGlobals();
     container.remove();
   }
