@@ -1,5 +1,5 @@
-import { apiPath } from '../../../shared/public-base';
-import { normalizeOpenMotionToolName, type SuperAgentMessage } from '../../../shared/super-agent';
+import { readAdaptationResource } from './tvAdaptationApi';
+import { stripSuperAgentMcpPrefix, type SuperAgentMessage } from '../../../shared/super-agent';
 import { tvAdaptationJobPhase as phaseForJob, parseTvAdaptationPreview as preview, parseTvAdaptationSelection } from '../../../shared/tv-adaptation-handoff';
 
 type Row = Record<string, unknown>;
@@ -11,16 +11,17 @@ const id = (value: unknown) => /^[\w-]{1,128}$/.test(text(value)) ? text(value) 
 
 type Phase = 'analysis' | 'draft';
 type Reference = { analysisId: string; runId: string; phase: Phase; revision?: number };
-type Failure = 'truncated' | 'upload' | 'failed' | 'cancelled' | 'durationUnsupported' | 'durationMismatch' | 'dialogueTiming';
+type Failure = 'truncated' | 'upload' | 'restricted' | 'failed' | 'cancelled' | 'durationUnsupported' | 'durationMismatch' | 'dialogueTiming';
 
 function failure(data: Row): Failure {
   if (data.status === 'cancelled') return 'cancelled';
   const code = text(data.errorCode ?? record(data.error)?.code);
+  if (code === 'VIDEO_RESTRICTED' || code === 'VIDEO_LOGIN_REQUIRED') return 'restricted';
   if (code === 'ADAPT_OUTPUT_TRUNCATED') return 'truncated';
   if (code === 'ADAPT_DIALOGUE_TIMING_CONFLICT') return 'dialogueTiming';
   if (code === 'ADAPT_TARGET_DURATION_UNSUPPORTED') return 'durationUnsupported';
   if (code === 'ADAPT_TARGET_DURATION_MISMATCH') return 'durationMismatch';
-  return /^VIDEO_(RESTRICTED|LOGIN_REQUIRED|GONE|RATE_LIMITED|NETWORK_ERROR|UNSUPPORTED|FORMAT_UNAVAILABLE)$/.test(code)
+  return code === 'DOWNLOAD_TIMEOUT' || /^VIDEO_(GONE|RATE_LIMITED|NETWORK_ERROR|UNSUPPORTED|FORMAT_UNAVAILABLE)$/.test(code)
     ? 'upload' : 'failed';
 }
 
@@ -104,7 +105,7 @@ function adaptationResult({ toolEvent: event }: SuperAgentMessage) {
   // Historical events in other studios can lack a tool name or a text preview.
   if (typeof event?.tool !== 'string' || typeof event.outputPreview !== 'string' ||
       !['completed', 'failed'].includes(event.status) ||
-      !['opendesign_studio_action', 'adapt_drama'].includes(normalizeOpenMotionToolName(event.tool))) return;
+      !['opendesign_studio_action', 'adapt_drama'].includes(stripSuperAgentMcpPrefix(event.tool))) return;
   const data = preview(event.outputPreview.trim());
   if (data?.studio === 'tv' && data.action === 'adapt_drama') return data;
 }
@@ -157,11 +158,7 @@ export async function readTvAdaptation(
   ref: Reference, jobId: string | undefined, workspaceId: string, signal: AbortSignal,
 ): Promise<{ story: Story } | { failure: Failure } | 'pending'> {
   const read = async (path: string) => {
-    const response = await fetch(apiPath('/api/opentv/' + path), {
-      method: 'GET', credentials: 'include', signal, cache: 'no-store', headers: { 'x-od-workspace-id': workspaceId },
-    });
-    if (!response.ok) throw new Error('Adaptation read failed');
-    const data = record(await response.json());
+    const data = record(await readAdaptationResource(path, workspaceId, signal));
     if (!data) throw new Error('Invalid adaptation response');
     return data;
   };
