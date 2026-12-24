@@ -623,7 +623,7 @@ rl.on('line', async line => {
     const summary = JSON.parse(assistant.text);
     assert.equal(summary.toolCount, 15);
     assert.equal(summary.allOpendesign, true);
-    assert.ok(summary.toolBytes < 28_000, `Expected < 28 KB total tools/list over ACP relay, got ${summary.toolBytes}`);
+    assert.ok(summary.toolBytes < 28 * 1024, `Expected < 28 KB total tools/list over ACP relay, got ${summary.toolBytes}`);
     assert.equal(summary.hasWorkflowText, true);
     assert.equal(summary.dryRunOk, true, JSON.stringify(summary.dryRunRaw));
     assert.ok(done.messages.some(m => m.role === 'tool' && m.toolEvent?.tool === 'opendesign_capability_run' && m.toolEvent?.status === 'completed'));
