@@ -216,6 +216,57 @@ export function registerPreviewMemoryCases(createEnv: typeof createStudioTestEnv
     assert.equal(JSON.parse(map.textContent!).imports.clip, '/preview/clip.js');
   });
 
+  it('keeps image IDs and scene hashes when an imported stylesheet precedes a sibling clip', async () => {
+    const { default: sharp } = await import('sharp');
+    const png = async (background: string) => {
+      const bytes = await sharp({ create: { width: 1152, height: 1152, channels: 3, background } })
+        .png({ compressionLevel: 0 }).toBuffer();
+      return 'data:image/png;base64,' + bytes.toString('base64');
+    };
+    const cssImage = await png('#1188bb');
+    const clipImage = await png('#ff6022');
+    const sources: Record<string, string> = {
+      'index.html': '<html><head><link rel="stylesheet" href="a.css"></head><body><main data-composition-id="root">' +
+        '<div data-composition-src="clip.html" data-composition-id="clip"></div>' +
+        '<div data-composition-src="other.html" data-composition-id="other"></div></main></body></html>',
+      'a.css': '@import "deep.css";',
+      'deep.css': `.panel{background-image:url(${cssImage})}`,
+      'clip.html': `<template><div data-composition-id="clip"><img src="${clipImage}"></div></template>`,
+      'other.html': '<template><div data-composition-id="other">Hi</div></template>',
+    };
+    const build = async (slow?: string) => {
+      const html = await withPreviewSources(fixture(sources, !slow), async file => {
+        if (file.path === slow) await Promise.resolve();
+        return sources[file.path];
+      }, reader => bundlePreviewInMemory(reader, { skipDeterministicFonts: true }));
+      assert.ok(html && html.includes(cssImage) && html.includes(clipImage));
+      const doc = parseHTMLContent(html);
+      const id = doc.querySelector('img')?.getAttribute('data-hf-id');
+      const parts = doc.querySelector('meta[name="hf-scene-parts"]')?.getAttribute('content');
+      assert.ok(id && parts && JSON.parse(parts).scenes.clip);
+      return { id, parts, hash: sha256Hex(html) };
+    };
+    // The preloaded traversal visits deep.css before clip.html, as did serial hydration.
+    const expected = await build();
+    for (const slow of ['a.css', 'clip.html', 'a.css']) assert.deepEqual(await build(slow), expected);
+  });
+
+  it('preserves the preview size error on the internal render server', async t => {
+    const { startVirtualTemplatePreviewServer } = await import('../../src/workers/filmstrip-renderer.ts');
+    const { previewSizeError } = await import('../../src/studio/engine/preview-sources.ts');
+    const server = await startVirtualTemplatePreviewServer({
+      projectId: 'fixture', revision: 'a'.repeat(64), files: [], textContents: new Map(), resolveAsset: () => null,
+    });
+    t.after(server.close);
+    t.mock.method(InMemoryVirtualProject.prototype, 'readText', () => { throw previewSizeError(); });
+    for (const path of ['/preview', '/preview/comp/clip.html']) {
+      const response = await fetch(server.origin + path);
+      assert.equal(response.status, 413);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      assert.match(await response.text(), /192 MiB/);
+    }
+  });
+
   it('assigns embedded media markers in discovery order even when sibling reads finish in reverse', async () => {
     const sources: Record<string, string> = {
       'first.html': 'data:image/png;base64,' + 'a'.repeat(5 * 1024 * 1024),
