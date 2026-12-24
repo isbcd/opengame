@@ -1,8 +1,8 @@
 import { Button } from 'open-design-ui/button';
+import { Modal } from 'open-design-ui/modal';
 import { CloudToolbarButton } from './CloudToolbarButton';
 import type { DesignMcpToken } from '../../shims/contracts';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import actions from '../../collab/CloudActions.module.css';
 import { useI18n } from '../../i18n';
 import { DesignCloudApiError, type DesignCloudClient } from '../../providers/design-cloud-client';
@@ -22,7 +22,7 @@ export function CloudMcp(props: Props) {
   return <>
     <CloudToolbarButton type="button" label={mcpCopy[locale][0]}
       aria-haspopup="dialog" onClick={() => setOpen(true)}>MCP</CloudToolbarButton>
-    {open && createPortal(<Manager {...props} close={close} />, document.body)}
+    {open && <Manager {...props} close={close} />}
   </>;
 }
 
@@ -30,8 +30,6 @@ export function CloudMcp(props: Props) {
 function Manager({ client, projectId, writable, close }: Props & { close(): void }) {
   const { locale, t } = useI18n();
   const [title, info, read, write, restricted, once, revoke, revoked, expired, failed] = mcpCopy[locale];
-  const heading = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | undefined>(undefined);
   const [tokens, setTokens] = useState<DesignMcpToken[]>([]);
   const [busy, setBusy] = useState(true);
@@ -42,8 +40,6 @@ function Manager({ client, projectId, writable, close }: Props & { close(): void
   const [refresh, reload] = useState(0);
 
   useEffect(() => {
-    const node = dialog.current!;
-    if (!node.open) node.showModal();
     const controller = new AbortController();
     request.current = controller;
     const hide = () => { controller.abort(); close(); };
@@ -92,48 +88,55 @@ function Manager({ client, projectId, writable, close }: Props & { close(): void
   }
 
   const format = (date: string) => new Date(date).toLocaleString(locale);
-  return <dialog ref={dialog} className={`${actions.dialog} ${styles.manager} ph-no-capture`}
-    aria-labelledby={heading} onCancel={close} onClose={close}>
-    <div className={styles.row}>
-      <h2 id={heading}>{title}</h2>
-      <Button type="button" variant="plain" data-variant="plain" className={actions.action} onClick={close}>{t('common.close')}</Button>
-    </div>
-    <p>{info}</p>
-    <div className={styles.config}>
-      <strong>Streamable HTTP</strong>
-      <code dir="ltr">{location.origin}/mcp</code>
-      <code dir="ltr">Authorization: Bearer &lt;PAT&gt;</code>
-    </div>
-    {!writable && <p role="status">{restricted}</p>}
-    {secret ? <section className={styles.config}>
-      <strong>{once}</strong>
-      <code dir="ltr" translate="no">{secret}</code>
-      <Button type="button" variant="plain" data-variant="plain" className={actions.action} onClick={async () => {
-        try { await navigator.clipboard.writeText(secret); setCopied(true); }
-        catch { setError(failed); }
-      }}>{t(copied ? 'fileViewer.copied' : 'fileViewer.copy')}</Button>
-    </section> : <div className={styles.row}>
-      <select aria-label={title} value={editing && writable ? 'write' : 'read'}
-        disabled={busy} onChange={e => setEditing(e.target.value === 'write')}>
-        <option value="read">{read}</option>
-        <option value="write" disabled={!writable}>{write}</option>
-      </select>
-      <Button type="button" variant="plain" data-variant="plain" className={actions.action} data-prominent="true" disabled={busy || !!error}
-        onClick={() => void update()}>{t('common.create')}</Button>
-    </div>}
-    {error && <p role="alert">{error} <Button type="button" variant="plain" data-variant="plain" className={actions.action} disabled={busy}
-      onClick={() => reload(n => n + 1)}>{t('ds.refresh')}</Button></p>}
-    {busy && <p role="status">{t('common.loading')}</p>}
-    {tokens.map(token => <article key={token.credentialId}>
-      <div className={styles.row}>
-        <strong>{token.scopes.length === 2 ? write : read}</strong>
-        {token.revokedAt ? <span>{revoked} · {format(token.revokedAt)}</span>
-          : Date.parse(token.expiresAt) <= Date.now() ? <span>{expired}</span>
-          : <Button type="button" variant="plain" data-variant="plain" className={actions.action} disabled={busy}
-              onClick={() => void update(token.credentialId)}>{revoke}</Button>}
+  return (
+    <Modal
+      open
+      size="md"
+      title={title}
+      labels={{ close: t('common.close') }}
+      className={`${actions.dialog} ${styles.manager} ph-no-capture`}
+      onOpenChange={next => {
+        if (!next) close();
+      }}
+      footer={null}
+    >
+      <p>{info}</p>
+      <div className={styles.config}>
+        <strong>Streamable HTTP</strong>
+        <code dir="ltr">{location.origin}/mcp</code>
+        <code dir="ltr">Authorization: Bearer &lt;PAT&gt;</code>
       </div>
-      <code dir="ltr">{token.credentialId}</code>
-      <div>{format(token.createdAt)} → {format(token.expiresAt)}</div>
-    </article>)}
-  </dialog>;
+      {!writable && <p role="status">{restricted}</p>}
+      {secret ? <section className={styles.config}>
+        <strong>{once}</strong>
+        <code dir="ltr" translate="no">{secret}</code>
+        <Button type="button" variant="plain" data-variant="plain" className={actions.action} onClick={async () => {
+          try { await navigator.clipboard.writeText(secret); setCopied(true); }
+          catch { setError(failed); }
+        }}>{t(copied ? 'fileViewer.copied' : 'fileViewer.copy')}</Button>
+      </section> : <div className={styles.row}>
+        <select aria-label={title} value={editing && writable ? 'write' : 'read'}
+          disabled={busy} onChange={e => setEditing(e.target.value === 'write')}>
+          <option value="read">{read}</option>
+          <option value="write" disabled={!writable}>{write}</option>
+        </select>
+        <Button type="button" variant="plain" data-variant="plain" className={actions.action} data-prominent="true" disabled={busy || !!error}
+          onClick={() => void update()}>{t('common.create')}</Button>
+      </div>}
+      {error && <p role="alert">{error} <Button type="button" variant="plain" data-variant="plain" className={actions.action} disabled={busy}
+        onClick={() => reload(n => n + 1)}>{t('ds.refresh')}</Button></p>}
+      {busy && <p role="status">{t('common.loading')}</p>}
+      {tokens.map(token => <article key={token.credentialId}>
+        <div className={styles.row}>
+          <strong>{token.scopes.length === 2 ? write : read}</strong>
+          {token.revokedAt ? <span>{revoked} · {format(token.revokedAt)}</span>
+            : Date.parse(token.expiresAt) <= Date.now() ? <span>{expired}</span>
+            : <Button type="button" variant="plain" data-variant="plain" className={actions.action} disabled={busy}
+                onClick={() => void update(token.credentialId)}>{revoke}</Button>}
+        </div>
+        <code dir="ltr">{token.credentialId}</code>
+        <div>{format(token.createdAt)} → {format(token.expiresAt)}</div>
+      </article>)}
+    </Modal>
+  );
 }

@@ -1,5 +1,5 @@
 import { Users, UserPlus } from '../../shims/lucide-icons';
-import { Button } from 'open-design-ui';
+import { Button } from 'open-design-ui/button';
 import type { WorkspaceCollabContext } from '../../shims/contracts';
 import { useEffect, useRef, useState } from 'react';
 import { canOpenBrowserConsole, openBrowserMembersConsole } from '../../collab/browser-workspace';

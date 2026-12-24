@@ -676,7 +676,6 @@
 .commentRail .railMore:hover { background: var(--line); }
 .commentBatchHeader { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 4px 13px; font-size: 12px; color: var(--text-muted); }
 .commentCheckLabel { display: inline-flex; align-items: center; gap: 13px; cursor: pointer; }
-.commentStream input[type="checkbox"] { width: 14px; height: 14px; flex: none; padding: 0; margin: 0; cursor: pointer; accent-color: var(--text); }
 .commentList { display: flex; flex-direction: column; gap: 4px; flex: 1 0 120px; overflow: auto; }
 .commentCard { display: flex; flex-direction: column; gap: 6px; padding: 12px 8px; border-radius: 10px; cursor: pointer; }
 .commentCard:is(:hover, :has(:focus-visible, [aria-expanded=true])) { background: color-mix(in srgb, var(--text) 5%, transparent); }
@@ -685,11 +684,11 @@
 .commentCardTop { height: 24px; font-size: 13px; }
 .commentIdentity { display: grid; flex: none; width: 24px; height: 24px; place-items: center; }
 .commentIdentity > * { grid-area: 1 / 1; }
-.commentIdentity input { opacity: 0; z-index: 1; }
-.commentList[data-selecting=true] .commentIdentity input,
-.commentCard:is(:hover, :has(:focus-visible, [aria-expanded=true])) .commentIdentity input { opacity: 1; }
-.commentList[data-selecting=true] .commentIdentity:has(input) > :not(input),
-.commentCard:is(:hover, :has(:focus-visible, [aria-expanded=true])) .commentIdentity:has(input) > :not(input) { visibility: hidden; }
+.commentIdentity [data-slot="checkbox"] { opacity: 0; z-index: 1; }
+.commentList[data-selecting=true] .commentIdentity [data-slot="checkbox"],
+.commentCard:is(:hover, :has(:focus-visible, [aria-expanded=true])) .commentIdentity [data-slot="checkbox"] { opacity: 1; }
+.commentList[data-selecting=true] .commentIdentity:has([data-slot="checkbox"]) > :not([data-slot="checkbox"]),
+.commentCard:is(:hover, :has(:focus-visible, [aria-expanded=true])) .commentIdentity:has([data-slot="checkbox"]) > :not([data-slot="checkbox"]) { visibility: hidden; }
 .commentAuthor { display: flex; align-items: baseline; gap: 6px; min-width: 0; flex: 1; color: var(--text-muted); }
 .commentAuthor strong, .commentAuthor time { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .commentAuthor strong, .canvasCommentHeader strong {
@@ -720,8 +719,8 @@
   }
 }
 @media (hover: none), (pointer: coarse) {
-  .commentIdentity input { opacity: 1; }
-  .commentIdentity:has(input) > :not(input) { visibility: hidden; }
+  .commentIdentity [data-slot="checkbox"] { opacity: 1; }
+  .commentIdentity:has([data-slot="checkbox"]) > :not([data-slot="checkbox"]) { visibility: hidden; }
 }
 .commentStaleHint, .commentCard .badgeWarn { font-size: 11px; color: var(--amber, #ae6219); }
 .handoffCard { background: var(--wash); }
@@ -758,7 +757,6 @@
 @media (max-width: 660px) {
   .header { position: relative; z-index: 11; flex-shrink: 0; }
   .tools > [role="group"][aria-label] { position: static; }
-  .tools > [role="group"] [role="dialog"] { inset-inline-end: 12px; }
   .body { flex-direction: column; min-height: 420px; }
   .body:has(> .commentRail) { flex-direction: row; }
   .panel { width: 100%; height: min(44dvh, 56%); border: none; border-block-start: 1px solid var(--line); }
@@ -781,7 +779,6 @@
 .editor[data-embedded="true"] .header[data-compact="true"] .tools > [role="group"][aria-label] > button {
   padding-inline: 4px;
 }
-.editor[data-embedded="true"] .tools > [role="group"] [role="dialog"] { position: fixed; top: calc(var(--editor-toolbar-height) + var(--motion-space-4)); inset-inline-end: 12px; }
 .editor[data-embedded="true"] .body { flex-direction: row; min-height: 0; background: var(--paper); }
 .editor[data-embedded="true"] .surface { margin-block-start: var(--motion-space-4); }
 .editor[data-embedded="true"] .files:not([hidden]) { width: 196px; position: static; }
@@ -994,12 +991,6 @@
   border-radius: 6px;
   background: color-mix(in srgb, var(--paper) 90%, transparent);
   border: 1px solid var(--line);
-  cursor: pointer;
-}
-.designFileCheck input {
-  width: 14px;
-  height: 14px;
-  margin: 0;
   cursor: pointer;
 }
 .designFileOpen {

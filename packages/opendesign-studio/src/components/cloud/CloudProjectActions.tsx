@@ -1,7 +1,9 @@
-import { Dialog, DialogDescription, DialogFooter, DialogTitle, Input, Select } from '../../shims/components';
+import { Input, Select } from '../../shims/components';
 import type { WorkspaceDirectoryItem, WorkspaceType } from '../../shims/contracts';
 import { ArrowRightLeft, Copy, Ellipsis, Pencil, Trash2 } from '../../shims/lucide-icons';
-import { Button, Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui';
+import { Button } from 'open-design-ui/button';
+import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui/dropdown';
+import { Modal } from 'open-design-ui/modal';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import type { DesignCloudClient, DesignProjectSummary } from '../../providers/design-cloud-client';
@@ -197,61 +199,92 @@ export function CloudProjectActions({
       </DropdownContent>
     </Dropdown>
     {forkMessage && <span role="status" className={styles.moveEmpty}>{forkMessage}</span>}
-    {action && <Dialog as="form" role={editing || moving || forkingDialog ? 'dialog' : 'alertdialog'} className={styles.dialog}
-      ariaLabelledBy={label} ariaDescribedBy={editing ? undefined : description}
-      inertBackground closeOnEscape onClose={pending ? undefined : close}
-      onSubmit={event => { event.preventDefault(); void submit(); }}>
-      <DialogTitle id={label}>
-        {editing
-          ? t('designs.renameTitle')
-          : moving
-            ? moveCopy.moveTitle
-            : forkingDialog
-              ? (isZh ? '复制项目到空间' : 'Duplicate project to workspace')
-              : t('designs.deleteTitle')}
-      </DialogTitle>
-      {editing && <Input autoFocus dir="auto" aria-labelledby={label} value={name} maxLength={200}
-        disabled={pending} onFocus={event => event.target.select()} onChange={event => setName(event.target.value)} />}
-      {(moving || forkingDialog) && <>
-        <DialogDescription id={description}>
-          <bdi>{project.title}</bdi>
-          <span>
-            {moving
-              ? moveCopy.moveHint
-              : (isZh
-                ? '复制到当前空间将保留原可见性；复制到其他空间将按目标空间默认可见性创建，且不继承原分享链接。'
-                : 'Copying to the current workspace preserves visibility; copying to another workspace uses the target workspace default visibility and does not carry over share links.')}
+    {action && (
+      <Modal
+        open
+        size="md"
+        confirmLoading={pending}
+        labels={{ close: t('common.close') }}
+        onOpenChange={next => {
+          if (!next && !pending) close();
+        }}
+        title={
+          <span id={label}>
+            {editing
+              ? t('designs.renameTitle')
+              : moving
+                ? moveCopy.moveTitle
+                : forkingDialog
+                  ? (isZh ? '复制项目到空间' : 'Duplicate project to workspace')
+                  : t('designs.deleteTitle')}
           </span>
-        </DialogDescription>
-        {loadingTargets ? <p className={styles.moveEmpty} role="status">{t('common.loading')}</p>
-          : targets && targets.length > 0 ? <label className={styles.moveField} htmlFor={selectId}>
-            <span>{moveCopy.selectDestination}</span>
-            <Select id={selectId} value={targetId} disabled={pending}
-              onChange={event => setTargetId(event.target.value)}>
-              {targets.map(row => <option key={row.workspaceId} value={row.workspaceId}>
-                {workspaceLabel(row.workspaceName || row.workspaceId)}
-                {row.workspaceId === workspaceId ? (isZh ? '（当前空间）' : ' (Current)') : ''}
-              </option>)}
-            </Select>
-          </label>
-          : !failed && <p className={styles.moveEmpty}>{moveCopy.noDestination}</p>}
-      </>}
-      {!editing && !moving && !forkingDialog && <DialogDescription id={description}>
-        <bdi>{project.title}</bdi>{imported && <span>{copy.preserved}</span>}
-      </DialogDescription>}
-      {failed && <span role="alert">{t('designs.status.failed')}</span>}
-      <DialogFooter>
-        <Button type="button" disabled={pending} onClick={close}>{t('common.cancel')}</Button>
-        <Button type="submit" loading={pending} disabled={invalid} variant={editing || moving || forkingDialog ? 'primary' : 'danger'}>
-          {editing
-            ? t('common.save')
-            : moving
-              ? moveCopy.confirmMove
-              : forkingDialog
-                ? (isZh ? '确认复制' : 'Duplicate')
-                : imported ? copy.remove : t('common.delete')}
-        </Button>
-      </DialogFooter>
-    </Dialog>}
+        }
+        footer={null}
+      >
+        <form
+          onSubmit={event => {
+            event.preventDefault();
+            void submit();
+          }}
+        >
+          {editing && (
+            <Input
+              autoFocus
+              dir="auto"
+              aria-labelledby={label}
+              value={name}
+              maxLength={200}
+              disabled={pending}
+              onFocus={event => event.target.select()}
+              onChange={event => setName(event.target.value)}
+            />
+          )}
+          {(moving || forkingDialog) && (
+            <>
+              <p id={description} className="od-cloud-dialog-desc">
+                <bdi>{project.title}</bdi>
+                <span>
+                  {moving
+                    ? moveCopy.moveHint
+                    : (isZh
+                      ? '复制到当前空间将保留原可见性；复制到其他空间将按目标空间默认可见性创建，且不继承原分享链接。'
+                      : 'Copying to the current workspace preserves visibility; copying to another workspace uses the target workspace default visibility and does not carry over share links.')}
+                </span>
+              </p>
+              {loadingTargets ? <p className={styles.moveEmpty} role="status">{t('common.loading')}</p>
+                : targets && targets.length > 0 ? <label className={styles.moveField} htmlFor={selectId}>
+                  <span>{moveCopy.selectDestination}</span>
+                  <Select id={selectId} value={targetId} disabled={pending}
+                    onChange={event => setTargetId(event.target.value)}>
+                    {targets.map(row => <option key={row.workspaceId} value={row.workspaceId}>
+                      {workspaceLabel(row.workspaceName || row.workspaceId)}
+                      {row.workspaceId === workspaceId ? (isZh ? '（当前空间）' : ' (Current)') : ''}
+                    </option>)}
+                  </Select>
+                </label>
+                : !failed && <p className={styles.moveEmpty}>{moveCopy.noDestination}</p>}
+            </>
+          )}
+          {!editing && !moving && !forkingDialog && (
+            <p id={description} className="od-cloud-dialog-desc">
+              <bdi>{project.title}</bdi>{imported && <span>{copy.preserved}</span>}
+            </p>
+          )}
+          {failed && <span role="alert">{t('designs.status.failed')}</span>}
+          <div className="od-cloud-dialog-footer">
+            <Button type="button" disabled={pending} onClick={close}>{t('common.cancel')}</Button>
+            <Button type="submit" loading={pending} disabled={invalid} variant={editing || moving || forkingDialog ? 'primary' : 'danger'}>
+              {editing
+                ? t('common.save')
+                : moving
+                  ? moveCopy.confirmMove
+                  : forkingDialog
+                    ? (isZh ? '确认复制' : 'Duplicate')
+                    : imported ? copy.remove : t('common.delete')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    )}
   </>;
 }

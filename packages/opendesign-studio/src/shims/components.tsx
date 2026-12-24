@@ -10,6 +10,7 @@ import {
   type TextareaHTMLAttributes,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { Input as OduiInput, type InputProps as OduiInputProps } from 'open-design-ui/input';
 import { workbenchHost } from '../platform/hosted-runtime';
 
 const CONTROL_STYLE: CSSProperties = {
@@ -26,13 +27,16 @@ const CONTROL_STYLE: CSSProperties = {
   lineHeight: 1.45,
 };
 
-export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
+export type ShimInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'size' | 'prefix' | 'children'>
+  & Pick<OduiInputProps, 'size' | 'prefix' | 'suffix' | 'status' | 'inputClassName' | 'onValueChange'>;
+
+export const Input = forwardRef<HTMLInputElement, ShimInputProps>(
   function Input({ className, style, ...props }, ref) {
     return (
-      <input
+      <OduiInput
         ref={ref}
         className={className ? `od-cloud-input ${className}` : 'od-cloud-input'}
-        style={{ ...CONTROL_STYLE, ...style }}
+        style={style}
         {...props}
       />
     );
