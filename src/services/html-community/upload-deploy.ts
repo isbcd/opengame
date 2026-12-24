@@ -96,7 +96,7 @@ export async function executeUploadAndDeploy(deps: {
   store: HtmlCommunityStorePort;
   publisher: HtmlArtifactPublisherPort;
   policy: HtmlPolicyPort;
-  assertFreeQuotas: (viewer: HtmlCloudViewer, visibility: HtmlCommunityVisibility, isUpdate: boolean) => Promise<void>;
+  assertFreeQuotas: (viewer: HtmlCloudViewer, visibility: HtmlCommunityVisibility, previousVisibility: HtmlCommunityVisibility | undefined) => Promise<void>;
 }, viewer: HtmlCloudViewer, input: UploadAndDeployInput): Promise<{
   submission: HtmlCommunityItem;
   optimization: HtmlBundleOptimizationSummary;
@@ -116,7 +116,7 @@ export async function executeUploadAndDeploy(deps: {
   const visibility: HtmlCommunityVisibility =
     input.visibility ?? (input.publishToCommunity === false ? 'unlisted' : 'public');
   deps.policy.assertCanUseVisibility(viewer, visibility);
-  await deps.assertFreeQuotas(viewer, visibility, Boolean(existing));
+  await deps.assertFreeQuotas(viewer, visibility, existing?.visibility);
 
   const maxBytes = deps.policy.maxBundleBytesFor(viewer);
   const rawFiles = await decodeUploadBundle(input, maxBytes);

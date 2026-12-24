@@ -410,6 +410,50 @@ const bundle = {
   ],
 };
 
+const freeOwner = { ...owner, userId: 'user-free-1', plan: 'free' };
+
+for (const action of ['deployment', 'settings', 'submission']) {
+  test(`public link quotas apply to ${action} visibility changes`, async (t) => {
+    const h = await createHarness({ freeMaxPublicLinks: 1, freeDailyDeployLimit: 2 });
+    t.after(h.cleanup);
+    const first = await h.service.uploadAndDeploy(freeOwner, { ...bundle, visibility: 'public' });
+    const { submission } = await h.service.uploadAndDeploy(freeOwner, { ...bundle, visibility: 'unlisted' });
+    const input = { submissionId: submission.id, visibility: 'public' as const };
+    const publish = () => {
+      if (action === 'deployment') return h.service.uploadAndDeploy(freeOwner, { ...bundle, ...input });
+      if (action === 'submission') return h.service.createSubmission(freeOwner, input);
+      return h.service.updateSubmissionSettings(freeOwner, submission.id, { visibility: input.visibility });
+    };
+    await assert.rejects(publish, { status: 402, code: 'PUBLIC_LINK_QUOTA_EXCEEDED' });
+    assert.equal((await h.store.getSubmission(submission.id))?.visibility, 'unlisted');
+    await h.service.withdrawSubmission(freeOwner, first.submission.id);
+    assert.equal((await publish()).submission.visibility, 'public');
+  });
+}
+
+test('existing public links remain editable at the account limits', async (t) => {
+  const h = await createHarness({ freeMaxPublicLinks: 1, freeDailyDeployLimit: 1 });
+  t.after(h.cleanup);
+  const { submission } = await h.service.uploadAndDeploy(freeOwner, { ...bundle, visibility: 'public' });
+  const input = { submissionId: submission.id, visibility: 'public' as const };
+  await h.service.uploadAndDeploy(freeOwner, { ...bundle, ...input });
+  await h.service.createSubmission(freeOwner, input);
+  const updated = await h.service.updateSubmissionSettings(freeOwner, submission.id, { title: 'Voyage' });
+  assert.equal(updated.submission.title, 'Voyage');
+  assert.equal(updated.submission.visibility, 'public');
+});
+
+test('paid accounts retain public publishing across visibility changes', async (t) => {
+  const h = await createHarness({ freeMaxPublicLinks: 1, freeDailyDeployLimit: 1 });
+  t.after(h.cleanup);
+  await h.service.uploadAndDeploy(owner, { ...bundle, visibility: 'public' });
+  const { submission } = await h.service.uploadAndDeploy(owner, { ...bundle, visibility: 'private' });
+  await h.service.updateSubmissionSettings(owner, submission.id, { visibility: 'public' });
+  await h.service.withdrawSubmission(owner, submission.id);
+  const updated = await h.service.uploadAndDeploy(owner, { ...bundle, submissionId: submission.id, visibility: 'public' });
+  assert.equal(updated.submission.visibility, 'public');
+});
+
 for (const action of ['withdraw', 'submit', 'deploy', 'settings', 'delete', 'concurrent update']) {
   test(`moderation remains authoritative during owner ${action}`, async (t) => {
     const h = await createHarness();

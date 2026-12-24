@@ -169,9 +169,9 @@ export class HtmlCommunityService {
     return (await store.getProfile(viewer.userId)) ?? defaultProfile(viewer);
   }
 
-  private async assertFreeQuotas(viewer: HtmlCloudViewer, visibility: HtmlCommunityVisibility, isUpdate: boolean): Promise<void> {
+  private async assertFreeQuotas(viewer: HtmlCloudViewer, visibility: HtmlCommunityVisibility, previousVisibility: HtmlCommunityVisibility | undefined): Promise<void> {
     if (!viewer.userId || this.policy.isPaidViewer(viewer)) return;
-    if (!isUpdate) {
+    if (previousVisibility === undefined) {
       const daily = await this.store.countAuthorDailyDeploys(viewer.userId, Date.now() - DAY_MS);
       if (daily >= this.policy.limits.freeDailyDeployLimit) {
         throw new HtmlCommunityError(
@@ -181,7 +181,7 @@ export class HtmlCommunityService {
         );
       }
     }
-    if (visibility === 'public' && !isUpdate) {
+    if (visibility === 'public' && previousVisibility !== 'public') {
       const publicCount = await this.store.countAuthorPublicLinks(viewer.userId);
       if (publicCount >= this.policy.limits.freeMaxPublicLinks) {
         throw new HtmlCommunityError(
@@ -336,7 +336,7 @@ export class HtmlCommunityService {
         store: this.store,
         publisher: this.publisher,
         policy: this.policy,
-        assertFreeQuotas: (v, vis, upd) => this.assertFreeQuotas(v, vis, upd),
+        assertFreeQuotas: (v, vis, previous) => this.assertFreeQuotas(v, vis, previous),
       },
       viewer,
       input,
@@ -375,7 +375,7 @@ export class HtmlCommunityService {
 
     const visibility: HtmlCommunityVisibility = input.visibility ?? existing?.visibility ?? 'public';
     this.policy.assertCanUseVisibility(viewer, visibility);
-    await this.assertFreeQuotas(viewer, visibility, Boolean(existing));
+    await this.assertFreeQuotas(viewer, visibility, existing?.visibility);
 
     const resolvedTitle = (input.title ?? existing?.title ?? '').trim();
     const resolvedShareUrl = (input.shareUrl ?? existing?.shareUrl ?? '').trim();
@@ -470,6 +470,7 @@ export class HtmlCommunityService {
     assertOwnerMayEdit(existing?.moderationStatus);
     const nextVisibility = patch.visibility ?? existing.visibility;
     this.policy.assertCanUseVisibility(viewer, nextVisibility);
+    await this.assertFreeQuotas(viewer, nextVisibility, existing.visibility);
 
     const nextModeration: HtmlCommunityModerationStatus =
       nextVisibility === 'public' && existing.moderationStatus === 'none'
