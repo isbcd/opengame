@@ -115,6 +115,15 @@ export function PersonalAgentDrawerMemoryTab({
 
   return (
     <div className="om-pa-drawer-body">
+      {state?.memoryDigest && (
+        <div className="om-pa-drawer-card">
+          <div className="om-pa-drawer-subhead">
+            <span className="om-pa-drawer-hint">{t('Memory summary')}</span>
+          </div>
+          <p className="om-pa-persona-prose">{state.memoryDigest}</p>
+        </div>
+      )}
+
       <div className="om-pa-drawer-card">
         <div className="om-pa-drawer-subhead">
           <span className="om-pa-drawer-hint">{t('Auto-saved from chat')}</span>

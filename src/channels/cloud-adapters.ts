@@ -291,7 +291,14 @@ export function createCloudChannelAdapters(deps: {
           };
         }
       }
-      await svc.change(actor, input.projectId, 'stop');
+      try {
+        await svc.change(actor, input.projectId, 'stop');
+      } catch (err) {
+        if (err instanceof CloudError && (err.code === 'NOT_FOUND' || err.status === 404)) {
+          return { status: 'not_published', targetKind: input.targetKind, projectId: input.projectId };
+        }
+        throw err;
+      }
       return { status: 'stopped', targetKind: input.targetKind, projectId: input.projectId };
     },
     async getPublicationStatus(owner, input) {

@@ -10,14 +10,17 @@ import {
   isStockPersonalAgentPersona,
   type PersonalAgentHistoryHit,
   type PersonalAgentMemoryScope,
+  type PersonalAgentScheduleCreateInput,
+  type PersonalAgentSchedulePatchInput,
+  type PersonalAgentScheduledTask,
   type PersonalAgentSessionAction,
   type PersonalAgentStateSnapshot,
 } from '../../../../shared/personal-agent';
 import { Tooltip } from '../../components/ui/Tooltip';
+import { useDialogBehavior } from '../../components/ui/useDialogBehavior';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { ChannelPlatformIcon } from '../ChannelPlatformIcon';
-import { PersonalAgentAvatar, type AgentExpression } from '../PersonalAgentAvatar';
 import { Toggle } from '../settingsPrimitives';
 import {
   collectDrawerFiles,
@@ -27,6 +30,7 @@ import {
 import { PersonalAgentDrawerActivityTab } from './PersonalAgentDrawerActivityTab';
 import { PersonalAgentDrawerFilesTab } from './PersonalAgentDrawerFilesTab';
 import { PersonalAgentDrawerMemoryTab } from './PersonalAgentDrawerMemoryTab';
+import { PersonalAgentSchedulesView } from './PersonalAgentSchedulesView';
 import { DEFAULT_STOCK_PERSONA_TEMPLATE } from './personalAgentHelpers';
 
 export type { DrawerTab } from './drawerHelpers';
@@ -36,7 +40,6 @@ export type PersonalAgentDrawerProps = {
   isPaused: boolean;
   proactivePushEnabled: boolean;
   showProactiveUpdates: boolean;
-  expression: AgentExpression;
   drawerTab: DrawerTab;
   onChangeTab: (tab: DrawerTab) => void;
   onClose: () => void;
@@ -64,6 +67,13 @@ export type PersonalAgentDrawerProps = {
   onExportArchive?: () => Promise<void>;
   onDeleteArchivedMessage?: (messageId: string) => Promise<boolean>;
   onJumpToMessage?: (messageId: string) => void;
+  schedules: PersonalAgentScheduledTask[];
+  scheduleComposerOpen: boolean;
+  onToggleScheduleComposer: (open: boolean) => void;
+  onCreateSchedule: (input: PersonalAgentScheduleCreateInput) => Promise<void>;
+  onUpdateSchedule: (id: string, patch: PersonalAgentSchedulePatchInput) => Promise<void>;
+  onRunScheduleNow: (id: string) => Promise<void>;
+  onDeleteSchedule: (id: string) => Promise<void>;
 };
 
 export function PersonalAgentDrawer({
@@ -71,7 +81,6 @@ export function PersonalAgentDrawer({
   isPaused,
   proactivePushEnabled,
   showProactiveUpdates,
-  expression,
   drawerTab,
   onChangeTab,
   onClose,
@@ -99,6 +108,13 @@ export function PersonalAgentDrawer({
   onExportArchive,
   onDeleteArchivedMessage,
   onJumpToMessage,
+  schedules,
+  scheduleComposerOpen,
+  onToggleScheduleComposer,
+  onCreateSchedule,
+  onUpdateSchedule,
+  onRunScheduleNow,
+  onDeleteSchedule,
 }: PersonalAgentDrawerProps) {
   const { t } = useI18n();
   const [editingPersona, setEditingPersona] = useState(false);
@@ -111,8 +127,15 @@ export function PersonalAgentDrawer({
   const [personaBusy, setPersonaBusy] = useState(false);
 
   const tabsId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const [tabEdges, setTabEdges] = useState({ left: false, right: false });
+
+  useDialogBehavior({
+    open: true,
+    onClose,
+    containerRef: dialogRef,
+  });
 
   const measureTabEdges = useCallback(() => {
     const el = tabsRef.current;
@@ -258,36 +281,15 @@ export function PersonalAgentDrawer({
   };
 
   return (
-    <aside className="om-pa-drawer" aria-label={displayName}>
+    <div
+      ref={dialogRef}
+      role="dialog"
+      aria-modal="true"
+      tabIndex={-1}
+      className="om-pa-drawer"
+      aria-label={displayName}
+    >
       <div className="om-pa-drawer-header">
-        <div className="om-pa-drawer-top">
-          <span className="om-pa-drawer-close">
-            <Tooltip label={t('Close')} side="left">
-              <IconButton
-                icon={<RemixIcon name="close-line" size={15} />}
-                aria-label={t('Close')}
-                onClick={onClose}
-              />
-            </Tooltip>
-          </span>
-          <PersonalAgentAvatar decorative expression={expression} />
-          <span className="om-pa-drawer-name">{displayName}</span>
-          <span className="om-pa-drawer-sub">
-            <span className="om-pa-state-dot" data-state={isPaused ? 'idle' : 'connected'} aria-hidden="true" />
-            <span>{isPaused ? t('Paused') : t('Status active')}</span>
-            {isPaused && onResumePaused && (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-pa-action-btn"
-                onClick={onResumePaused}
-              >
-                {t('Resume')}
-              </Button>
-            )}
-          </span>
-        </div>
-
         <div className="om-pa-drawer-tabs-rail">
           {tabEdges.left && (
             <IconButton
@@ -314,6 +316,7 @@ export function PersonalAgentDrawer({
                 { id: 'activity', label: t('Activity'), desc: t('Recent background runs, memory saves, and channel events') },
                 { id: 'files', label: t('Files'), desc: t('Files created in your sessions') },
                 { id: 'memory', label: t('Memory'), desc: t('View and edit what {name} remembers about you', { name: displayName }) },
+                { id: 'schedules', label: t('Follow up'), desc: t('Manage recurring routines and scheduled tasks') },
                 { id: 'customize', label: t('Customize'), desc: t('Edit assistant name, persona, proactive updates, and connected apps') },
               ] as const).map((tab) => (
                 <Tooltip key={tab.id} label={tab.label} description={tab.desc} side="bottom">
@@ -344,6 +347,15 @@ export function PersonalAgentDrawer({
             />
           )}
         </div>
+        <span className="om-pa-drawer-close">
+          <Tooltip label={t('Close')} side="left">
+            <IconButton
+              icon={<RemixIcon name="close-line" size={15} />}
+              aria-label={t('Close')}
+              onClick={onClose}
+            />
+          </Tooltip>
+        </span>
       </div>
 
       {drawerTab === 'activity' && (
@@ -384,8 +396,40 @@ export function PersonalAgentDrawer({
         />
       )}
 
+      {drawerTab === 'schedules' && (
+        <PersonalAgentSchedulesView
+          schedules={schedules}
+          composerOpen={scheduleComposerOpen}
+          onToggleComposer={onToggleScheduleComposer}
+          onCreate={onCreateSchedule}
+          onUpdate={onUpdateSchedule}
+          onRunNow={onRunScheduleNow}
+          onDelete={onDeleteSchedule}
+          onOpenChat={onOpenChat}
+        />
+      )}
+
       {drawerTab === 'customize' && (
         <div className="om-pa-drawer-body">
+          {isPaused && onResumePaused && (
+            <div className="om-pa-setting-card" data-paused-card="true">
+              <div className="om-pa-setting-row">
+                <span className="om-pa-setting-label om-pa-ch-row-lead">
+                  <span className="om-pa-state-dot" data-state="idle" aria-hidden="true" />
+                  <span>{t('Paused')}</span>
+                </span>
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-pa-action-btn"
+                  onClick={onResumePaused}
+                >
+                  {t('Resume')}
+                </Button>
+              </div>
+            </div>
+          )}
+
           {/* Warm Persona card editable directly or via chat */}
           <div className="om-pa-setting-card om-pa-persona-card">
             <div className="om-pa-setting-row">
@@ -506,6 +550,6 @@ export function PersonalAgentDrawer({
           </div>
         </div>
       )}
-    </aside>
+    </div>
   );
 }

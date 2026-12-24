@@ -328,6 +328,7 @@ export function buildFeishuCardPayload(
                   targetId: act.id,
                   ...(act.sessionId ? { sessionId: act.sessionId } : {}),
                   chatId: message.chatId,
+                  ...(message.threadId ? { threadId: message.threadId } : {}),
                 },
               },
             ],
@@ -513,10 +514,15 @@ export async function sendFeishuFiles(
   token: string,
   files: ReadonlyArray<{ fileKey: string; filename: string }>,
   fetchImpl: typeof fetch,
+  replyInThread = false,
 ): Promise<void> {
   for (const file of files) {
     const body = useReply
-      ? { msg_type: 'file', content: JSON.stringify({ file_key: file.fileKey }) }
+      ? {
+          msg_type: 'file',
+          content: JSON.stringify({ file_key: file.fileKey }),
+          ...(replyInThread ? { reply_in_thread: true } : {}),
+        }
       : { receive_id: chatId, msg_type: 'file', content: JSON.stringify({ file_key: file.fileKey }) };
     await fetchImpl(endpoint, {
       method: 'POST',
