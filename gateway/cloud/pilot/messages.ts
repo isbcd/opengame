@@ -1,4 +1,5 @@
 import { PILOT_SAVE_UNCONFIRMED_MESSAGE, PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
+import { isPilotModelUnavailableCode } from './sessions.ts';
 
 export const PILOT_MESSAGES = {
   mediaPolicyChanged: 'Paid media settings changed while retrying. The previous cloud request could not be safely replayed. No new request was sent. Send a new message once it has stopped.',
@@ -34,6 +35,7 @@ export const PILOT_MESSAGES = {
  * without it the reason counts as retryable, as the protocol says.
  */
 export function pilotFailureMessage(reason: string | null | undefined, retryable?: boolean, errorCode?: string): string {
+  if (isPilotModelUnavailableCode(reason)) return PILOT_MESSAGES.modelUnavailable;
   switch (reason) {
     case 'rate_limited':
       return PILOT_MESSAGES.rateLimited;
@@ -43,9 +45,6 @@ export function pilotFailureMessage(reason: string | null | undefined, retryable
     case 'stream_error':
     case 'worker_retry':
       return PILOT_MESSAGES.temporarilyUnavailable;
-    case 'model_not_found':
-    case 'no_model':
-      return PILOT_MESSAGES.modelUnavailable;
     case 'model_not_entitled':
       return PILOT_MESSAGES.modelNotEntitled;
     case 'auth_failed':
