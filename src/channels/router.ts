@@ -797,4 +797,4 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     abortChannelTurns,
   };
 }
-
+export type ChannelRouter = ReturnType<typeof createChannelRouter>;
