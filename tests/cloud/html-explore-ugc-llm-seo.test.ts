@@ -690,7 +690,26 @@ it('keeps pending copy out of rendered pages and sitemap alternates', async () =
   assert.ok(!renderHtmlCommunitySitemapXml('https://example.org', [found!]).includes('/zh/html-explore/' + f.item.slug));
 });
 
-it('renders a localized text-only CMS queue and processes authenticated form decisions', async () => {
+it('requires authenticated same-site review requests on both decision routes', async () => {
+  for (const decision of ['approved', 'rejected']) {
+    const f = await pendingReview();
+    const [entry] = await f.queue();
+    const data = { id: f.item.id, version: entry!.version, digest: entry!.digest, decision };
+    for (const path of ['/seo/queue', '/items/' + f.item.id + '/seo-review']) {
+      const form = path === '/seo/queue';
+      const send = (headers: Record<string, string>) => f.cms.request(path, {
+        method: 'POST', headers, body: form ? new URLSearchParams(data) : JSON.stringify(data),
+      });
+      assert.equal((await send({})).status, 403);
+      assert.equal((await send({ 'x-html-community-admin-token': f.item.id, 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+      assert.equal((await send({ 'x-html-community-admin-token': f.item.id, Origin: 'https://example.invalid' })).status, 403);
+    }
+    assert.equal((await f.decide(entry!, decision)).status, 200);
+    assert.equal((await f.queue()).length, 0);
+  }
+});
+
+it('renders a read-only localized CMS queue and accepts authenticated decisions', async () => {
   const f = await seoFixture(sampleItem(), async () => completion({
     ...publicDraft, seoTitle: 'Read <notes> & examples', seoOverview: 'More at example.org',
   }));
@@ -707,6 +726,8 @@ it('renders a localized text-only CMS queue and processes authenticated form dec
   const html = await page.text();
   assert.ok(!html.includes(token));
   assert.match(html, /Read &lt;notes&gt; &amp; examples/);
+  assert.doesNotMatch(html, /<(?:form|input|button)\b/i);
+  assert.match(html, /只读.*API/);
   assert.match(html, /网址/);
   assert.match(html, /行星图集/);
   assert.doesNotMatch(html, /<notes>|<a [^>]*example.org/);

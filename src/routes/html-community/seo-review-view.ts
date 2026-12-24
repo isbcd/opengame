@@ -9,8 +9,19 @@ const labels = {
   heading: ['SEO review', 'SEO 内容复核', 'SEO 審査', 'SEO 검토', 'SEO-Prüfung', 'Révision SEO', 'Проверка SEO', 'Revisión SEO', 'Revisão de SEO', 'Revisione SEO', 'SEO incelemesi'],
   empty: ['No drafts to review', '暂无待复核内容', '審査待ちはありません', '검토할 내용 없음', 'Keine offenen Entwürfe', 'Aucun brouillon à vérifier', 'Нет черновиков', 'No hay borradores', 'Nenhum rascunho', 'Nessuna bozza', 'İncelenecek taslak yok'],
   next: ['Next', '下一页', '次へ', '다음', 'Weiter', 'Suivant', 'Далее', 'Siguiente', 'Próxima', 'Avanti', 'İleri'],
-  approve: ['Approve', '确认展示', '承認', '승인', 'Freigeben', 'Approuver', 'Одобрить', 'Aprobar', 'Aprovar', 'Approva', 'Onayla'],
-  reject: ['Reject', '拒绝', '却下', '거절', 'Ablehnen', 'Refuser', 'Отклонить', 'Rechazar', 'Rejeitar', 'Rifiuta', 'Reddet'],
+  readOnly: [
+    'Read only. Use the authenticated review API to approve or reject drafts.',
+    '此页只读。请通过已认证的复核 API 通过或拒绝草稿。',
+    '閲覧専用です。承認または却下には認証済みの審査 API を使用してください。',
+    '읽기 전용입니다. 승인 또는 거부는 인증된 검토 API를 사용하세요.',
+    'Schreibgeschützt. Verwenden Sie zum Genehmigen oder Ablehnen die authentifizierte Prüf-API.',
+    'Lecture seule. Utilisez l’API de révision authentifiée pour approuver ou refuser les brouillons.',
+    'Только чтение. Для одобрения или отклонения черновиков используйте API проверки с авторизацией.',
+    'Solo lectura. Usa la API de revisión autenticada para aprobar o rechazar borradores.',
+    'Somente leitura. Use a API de revisão autenticada para aprovar ou rejeitar rascunhos.',
+    'Sola lettura. Usa l’API di revisione autenticata per approvare o rifiutare le bozze.',
+    'Salt okunur. Taslakları onaylamak veya reddetmek için kimlik doğrulamalı inceleme API’sini kullanın.',
+  ],
   title: ['Title', '标题', 'タイトル', '제목', 'Titel', 'Titre', 'Заголовок', 'Título', 'Título', 'Titolo', 'Başlık'],
   description: ['Description', '简介', '説明', '설명', 'Beschreibung', 'Description', 'Описание', 'Descripción', 'Descrição', 'Descrizione', 'Açıklama'],
   overview: ['Overview', '介绍', '概要', '개요', 'Überblick', 'Aperçu', 'Обзор', 'Resumen', 'Visão geral', 'Panoramica', 'Genel bakış'],
@@ -45,11 +56,11 @@ export function renderSeoReviews(page: ReviewPage, acceptLanguage = '') {
       article, dt, main > p {margin-top: var(--motion-space-12)}
       dt {color: var(--motion-muted); font-size: var(--motion-text-sm)}
       dd {margin: 0; white-space: pre-wrap}
-      form {display: flex; gap: var(--motion-space-8); flex-wrap: wrap}
     </style></head>
     <body><main><h1>${t('heading')}</h1>
+    <p>${t('readOnly')}</p>
     ${!page.items.length ? html`<p>${t('empty')}</p>` : ''}
-    ${page.items.map(({ id, title, version, digest, reasons, draft }) => {
+    ${page.items.map(({ title, reasons, draft }) => {
       const zh = draft.suggestedTranslations?.['zh-CN'];
       return html`<article><h2>${title}</h2>
         <p>${reasons.map(reason => t(reason)).join(' · ')}</p>
@@ -61,13 +72,6 @@ export function renderSeoReviews(page: ReviewPage, acceptLanguage = '') {
           ${field('faq', draft.faqs?.map(faq => faq.question + '\n' + faq.answer).join('\n\n'))}
           ${field('translation', zh && [zh.title, zh.description].join('\n'))}
         </dl>
-        <form method="post">
-          <input type="hidden" name="id" value="${id}">
-          <input type="hidden" name="version" value="${version}">
-          <input type="hidden" name="digest" value="${digest}">
-          <button class="ui-button ui-button--primary" name="decision" value="approved">${t('approve')}</button>
-          <button class="ui-button ui-button--ghost" name="decision" value="rejected">${t('reject')}</button>
-        </form>
       </article>`;
     })}
     ${page.nextOffset === null ? '' : html`<a class="ui-text-link" href="?offset=${page.nextOffset}">${t('next')}</a>`}

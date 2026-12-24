@@ -1,4 +1,4 @@
-import { Hono, type Context } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { renderSeoReviews } from './seo-review-view.ts';
@@ -23,6 +23,14 @@ const takedownBodySchema = z.object({
   reason: z.string().trim().min(1).max(500).optional(),
   actorId: z.string().trim().min(1).max(128).optional(),
 });
+
+const requireReviewOrigin: MiddlewareHandler = async (c, next) => {
+  const origin = c.req.header('Origin');
+  if (c.req.header('Sec-Fetch-Site') === 'cross-site' || (origin && origin !== new URL(c.req.url).origin)) {
+    return c.json({ error: { code: 'FORBIDDEN' } }, 403);
+  }
+  await next();
+};
 
 function extractAdminToken(c: Context): string | undefined {
   const direct = c.req.header('x-html-community-admin-token')?.trim();
@@ -64,7 +72,7 @@ export function createHtmlCommunityCmsRoutes(deps: { service: HtmlCommunityServi
       c.header('Cache-Control', 'no-store');
       const page = await deps.service.listSeoReviews(extractAdminToken(c), offset);
       if (c.req.header('Accept')?.includes('text/html')) {
-        c.header('Content-Security-Policy', "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+        c.header('Content-Security-Policy', "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");
         c.header('Referrer-Policy', 'no-referrer');
         return c.html(renderSeoReviews(page, c.req.header('Accept-Language')));
       }
@@ -74,7 +82,7 @@ export function createHtmlCommunityCmsRoutes(deps: { service: HtmlCommunityServi
     }
   });
 
-  app.post('/seo/queue', bodyLimit({ maxSize: 4096 }), async c => {
+  app.post('/seo/queue', requireReviewOrigin, bodyLimit({ maxSize: 4096 }), async c => {
     try {
       const providedToken = extractAdminToken(c);
       deps.service.assertAdminToken(providedToken);
@@ -87,7 +95,7 @@ export function createHtmlCommunityCmsRoutes(deps: { service: HtmlCommunityServi
     }
   });
 
-  app.post('/items/:id/seo-review', bodyLimit({ maxSize: 4096 }), async c => {
+  app.post('/items/:id/seo-review', requireReviewOrigin, bodyLimit({ maxSize: 4096 }), async c => {
     try {
       const parsed = seoReviewSchema.safeParse(await readJsonBody(c));
       if (!parsed.success) return c.json({ error: { code: 'INVALID_ARGUMENT' } }, 400);
