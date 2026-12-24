@@ -134,7 +134,7 @@ import {
 } from './superAgentClient';
 import { MotionProjectArtifactView, type MotionProjectArtifactHandle } from './MotionProjectArtifactView';
 import { TvCanvasArtifactView, type PendingTvCanvasFocus } from './TvCanvasArtifactView';
-import { isTvCanvasArtifact } from '../../../shared/tv-studio-host';
+import { isTvStudioArtifact } from '../../../shared/tv-studio-host';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import type { CompanionScreenshotPayload } from '../opendesign/OpenDesignStudioSurface';
 import { PreviewLinkContext } from './PreviewLink';
@@ -3127,7 +3127,7 @@ export function ArtifactBrowserPane({
   const deliveryCard = useGamePreviewDelivery(openedOwnedGame, active && viewMode === 'preview' && !publishPanelOpen);
   const tuningSession = useGameTuningSession(activeGameProjectId);
 
-  const isTvCanvas = isTvCanvasArtifact(activeArtifact);
+  const isTvCanvas = isTvStudioArtifact(activeArtifact);
   const isRemoteWeb = activeArtifact?.kind === 'web' && !isTvCanvas;
   const webState = isRemoteWeb && webStateEntry?.artifactId === activeArtifact.id ? webStateEntry.state : null;
   const handleWebState = useCallback((state: WebPageState) => {
@@ -3960,12 +3960,11 @@ export function ArtifactBrowserPane({
     tab =>
       tab.kind !== 'game-project'
       && tab.kind !== 'model-catalog'
-      && !(tab.kind === 'web' && !isTvCanvasArtifact(tab) && localPreviewArtifactIds?.has(tab.id)),
+      && !(tab.kind === 'web' && !isTvStudioArtifact(tab) && localPreviewArtifactIds?.has(tab.id)),
   );
   const isGameStudio = (!embeddedEditors || studioMode === 'game')
     && !(embeddedEditors && chatId && hasTrialActionRail && hasNonGameSessionTab);
-  const designFullscreen = expanded && activeArtifact?.kind === 'design-project';
-  const expandLabel = designFullscreen ? t('Exit fullscreen') : t(expanded ? 'Restore viewer' : 'Expand viewer');
+  const expandLabel = t(expanded ? 'Exit fullscreen' : 'Expand viewer');
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
   const onToggleExpandRef = useRef(onToggleExpand);
@@ -5146,7 +5145,7 @@ export function ArtifactBrowserPane({
               <div ref={tabStripRef} className="om-sa-viewer-tabs" role="tablist" aria-label={t('Viewer tabs')}>
                 {openTabs.map(tab => {
                   const isActive = !showNewTab && activeArtifact?.id === tab.id;
-                  const isTvTab = isTvCanvasArtifact(tab);
+                  const isTvTab = isTvStudioArtifact(tab);
                   const tabTitle = tab.kind === 'model-catalog'
                     ? t('Game asset catalog')
                     : isTvTab
@@ -5244,7 +5243,7 @@ export function ArtifactBrowserPane({
                   icon={(expanded ? <RiFullscreenExitLine size={15} /> : <RiFullscreenLine size={15} />)}
                 />
               </Tooltip>
-              {!designFullscreen && (
+              {!expanded && (
                 <Tooltip label={t('Close viewer')}>
                   <IconButton size="xs"
                     variant="ghost"

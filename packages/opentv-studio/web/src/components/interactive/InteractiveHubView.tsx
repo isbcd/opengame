@@ -24,7 +24,7 @@ import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
 import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
 import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiShareForwardLine from 'open-design-ui/icons/share-forward-line';
-import { INTERACTIVE_TEMPLATES } from '@shared/interactive-templates';
+import { getLocalizedInteractiveTemplates, localizeInteractiveTemplateMeta } from '@shared/interactive-templates';
 import type { InteractiveStoryDocument, InteractiveStorySummary, InteractiveTemplateMeta } from '@shared/interactive-types';
 import { InteractiveShareModal } from './InteractiveShareModal';
 import { normalizeTrackingTemplateId } from '@shared/tracking-config';
@@ -166,8 +166,8 @@ function TemplateLibrary({ zh, busy, creatingTemplateId, templates: catalog, ref
     </div>;
   }
   return <section className="otv-ig-stack">
-    <div style={{ ...row, justifyContent: 'space-between' }}>
-      <h2>{hub.templates}</h2>
+    <div className="otv-projects-heading" style={row}>
+      <strong role="heading" aria-level={2}>{hub.templates}</strong>
       <Button size="sm" variant="ghost" icon={<RiRefreshLine />} data-testid="interactive-refresh-templates"
         disabled={refreshing || busy} onClick={onRefresh}>
         {hub.refreshTemplates}
@@ -225,7 +225,7 @@ export function InteractiveHubView() {
   const pushToast = useAppStore(state => state.pushToast);
   const navigate = useNavigate();
   const [stories, setStories] = useState<InteractiveStorySummary[]>();
-  const [templates, setTemplates] = useState<InteractiveTemplateMeta[]>(INTERACTIVE_TEMPLATES);
+  const [templates, setTemplates] = useState<InteractiveTemplateMeta[]>(() => getLocalizedInteractiveTemplates(locale));
   const [refreshingTemplates, setRefreshingTemplates] = useState(false);
   const [creatingTemplateId, setCreatingTemplateId] = useState<string | null>(null);
   const [shareTarget, setShareTarget] = useState<{ projectId: string; story: InteractiveStoryDocument } | null>(null);
@@ -251,10 +251,11 @@ export function InteractiveHubView() {
   }, [reload]);
 
   useEffect(() => {
+    setTemplates(getLocalizedInteractiveTemplates(locale));
     const reqId = ++templateReqSeq.current;
     interactiveApi.listTemplates({ locale }).then(result => {
       if (mounted.current && reqId === templateReqSeq.current && result.templates.length > 0) {
-        setTemplates(result.templates);
+        setTemplates(result.templates.map(item => localizeInteractiveTemplateMeta(item, locale)));
       }
     }).catch(() => {
       // fail-open: keep bundled built-in interactive templates if catalog fetch fails.
@@ -268,7 +269,9 @@ export function InteractiveHubView() {
     setRefreshingTemplates(true);
     interactiveApi.listTemplates({ locale, refresh: true }).then(result => {
       if (!mounted.current || reqId !== templateReqSeq.current) return;
-      if (result.templates.length > 0) setTemplates(result.templates);
+      if (result.templates.length > 0) {
+        setTemplates(result.templates.map(item => localizeInteractiveTemplateMeta(item, locale)));
+      }
       if (result.syncError) pushToast(result.syncError, 'error');
     }).catch(error => {
       if (!mounted.current || reqId !== templateReqSeq.current) return;

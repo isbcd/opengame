@@ -195,7 +195,7 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     expect(opentvCalls).toHaveLength(0);
   });
 
-  it('shows conflict error on 409 REVISION_CONFLICT and disables confirm button', async () => {
+  it('shows conflict error on 409 REVISION_CONFLICT and offers 1-click refresh quote button', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
       if (init?.method === 'GET') return new Response('', { status: 404 });
       return new Response(JSON.stringify({ error: 'REVISION_CONFLICT' }), { status: 409 });
@@ -217,7 +217,12 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     });
 
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('expired');
-    expect((confirmBtn as HTMLButtonElement).disabled).toBe(true);
+    // OPEND-8758: 409 conflict replaces the primary action with a live 1-click "Refresh quote" button.
+    const refreshBtn = [...container.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Refresh quote'),
+    );
+    expect(refreshBtn).toBeDefined();
+    expect((refreshBtn as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('converts TV quote baseline credits to USD using 10,000 credits per USD', () => {

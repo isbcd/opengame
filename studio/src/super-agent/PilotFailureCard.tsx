@@ -104,6 +104,9 @@ export function PilotFailureCard({
   onChooseModel,
   onResume,
   resumeDisabled,
+  fallbackModelLabel,
+  onSwitchToFallbackModel,
+  disabled,
 }: {
   failure: SuperAgentPilotFailure;
   message?: string;
@@ -111,6 +114,9 @@ export function PilotFailureCard({
   onChooseModel?: () => void;
   onResume?: () => void | boolean | Promise<unknown>;
   resumeDisabled?: boolean;
+  fallbackModelLabel?: string;
+  onSwitchToFallbackModel?: () => void;
+  disabled?: boolean;
 }) {
   const { t } = useI18n();
   const chrome = useOptionalWorkspaceChrome();
@@ -118,6 +124,7 @@ export function PilotFailureCard({
   const routeCtx = useV2RouteContext({ page: 'chat' });
   const resolvedStudio = studioId ?? (routeCtx.studio !== 'none' ? routeCtx.studio : 'super_agent');
   const topUp = failure.guidance === 'top_up';
+  const chooseOnly = failure.guidance === 'choose_model';
   const { account, refresh } = useAccountSummary({ eager: topUp });
   const storedHostedAccount = getHostedSubscriptionAccount();
   const rawCloudAccount = account as CloudAccountSummary | null;
@@ -167,7 +174,7 @@ export function PilotFailureCard({
   }, []);
 
   useEffect(() => {
-    if (reportedRef.current || routeCtx.suppressed) return;
+    if (chooseOnly || reportedRef.current || routeCtx.suppressed) return;
     reportedRef.current = true;
     reportEntitlementGateView('creative_studio', hookId, {
       studio_id: resolvedStudio,
@@ -183,7 +190,7 @@ export function PilotFailureCard({
       },
       { studio: resolvedStudio },
     );
-  }, [hookId, entryId, resolvedStudio, routeCtx.suppressed]);
+  }, [chooseOnly, hookId, entryId, resolvedStudio, routeCtx.suppressed]);
 
   const markRecovered = useCallback(() => {
     if (!mountedRef.current) return;
@@ -411,6 +418,19 @@ export function PilotFailureCard({
     void checkBalanceNow(false);
   };
 
+  const handleQuickSwitch = () => {
+    if (!onSwitchToFallbackModel) return;
+    trackV2ElementClicked(
+      {
+        page: 'chat',
+        area: 'chat_action_card',
+        element: 'retry_task',
+      },
+      { studio: resolvedStudio },
+    );
+    onSwitchToFallbackModel();
+  };
+
   const handleContinueClick = async () => {
     if (!onResume || resumingRef.current || resumed || resumeDisabled) return;
     resumingRef.current = true;
@@ -462,7 +482,11 @@ export function PilotFailureCard({
       ? t('Workspace credits depleted')
       : topUp
         ? t('Top up OpenDesign balance')
-        : t('Upgrade plan for this model');
+        : chooseOnly
+          ? t('Selected model unavailable')
+          : t('Upgrade plan for this model');
+
+  const hasQuickSwitch = !topUp && Boolean(fallbackModelLabel && onSwitchToFallbackModel);
 
   const statusTag = readyToContinue
     ? { label: t('Ready'), tone: 'done' as const }
@@ -477,7 +501,7 @@ export function PilotFailureCard({
   return (
     <div
       className="om-sa-action-card om-sa-action-card-structured om-sa-pilot-failure-card"
-      data-kind={topUp ? 'top_up' : 'upgrade_tier'}
+      data-kind={topUp ? 'top_up' : chooseOnly ? 'choose_model' : 'upgrade_tier'}
       data-state={readyToContinue ? 'ready' : undefined}
       data-paid={topUp && !isTeamMemberTopUp ? 'true' : undefined}
       data-role-notice={isTeamMemberTopUp && !readyToContinue ? 'team-member' : undefined}
@@ -487,7 +511,7 @@ export function PilotFailureCard({
       <div className="om-sa-action-card-head">
         <div className="om-sa-action-card-title">
           <span className="om-sa-action-card-icon" aria-hidden="true">
-            {readyToContinue ? <RiCheckboxCircleLine size={15} /> : topUp ? <RiErrorWarningLine size={15} /> : <RiFlashlightLine size={15} />}
+            {readyToContinue ? <RiCheckboxCircleLine size={15} /> : topUp || chooseOnly ? <RiErrorWarningLine size={15} /> : <RiFlashlightLine size={15} />}
           </span>
           <strong>{title}</strong>
         </div>
@@ -541,7 +565,7 @@ export function PilotFailureCard({
             )
           ) : (
             <>
-              {!isTeamMemberTopUp && chrome?.openSubscriptionSettings && (
+              {!isTeamMemberTopUp && !chooseOnly && chrome?.openSubscriptionSettings && (
                 <Button
                   variant="plain"
                   type="button"
@@ -549,6 +573,17 @@ export function PilotFailureCard({
                   onClick={chrome.openSubscriptionSettings}
                 >
                   {topUp ? t('Subscription & usage') : t('Upgrade plan')}
+                </Button>
+              )}
+              {hasQuickSwitch && onChooseModel && (
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-sa-action-card-ghost om-sa-action-card-btn"
+                  disabled={disabled}
+                  onClick={onChooseModel}
+                >
+                  {t('Choose model')}
                 </Button>
               )}
               {isTeamMemberTopUp ? (
@@ -573,12 +608,24 @@ export function PilotFailureCard({
                 >
                   {t('Top up credits')}
                 </a>
+              ) : hasQuickSwitch ? (
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-sa-deliverable-btn om-sa-action-card-btn"
+                  data-primary
+                  disabled={disabled}
+                  onClick={handleQuickSwitch}
+                >
+                  {t('Switch to {model} & retry', { model: fallbackModelLabel! })}
+                </Button>
               ) : onChooseModel && (
                 <Button
                   variant="plain"
                   type="button"
                   className="om-sa-deliverable-btn om-sa-action-card-btn"
                   data-primary
+                  disabled={disabled}
                   onClick={onChooseModel}
                 >
                   {t('Choose model')}
