@@ -200,7 +200,7 @@ export function mountHtmlCommunityApiRoutes(
   const serveHtmlSitemap = async () => {
     let items;
     try {
-      items = await deps.service.listPublicSeoItems();
+      items = await deps.service.listPublicSeoItems({ requireComplete: true });
     } catch {
       return new Response('HTML Explore catalog temporarily unavailable', {
         status: 503,
@@ -230,7 +230,7 @@ export async function applyHtmlCommunitySeoToDocument(deps: {
   html: string;
   pathname: string;
   appPublicOrigin: string;
-}): Promise<{ html: string; notFound: boolean; robotsHeaders: Record<string, string> }> {
+}): Promise<Response | { html: string; notFound: boolean; robotsHeaders: Record<string, string> }> {
   if (!isHtmlCommunitySeoPath(deps.pathname)) {
     return { html: deps.html, notFound: false, robotsHeaders: {} };
   }
@@ -238,11 +238,11 @@ export async function applyHtmlCommunitySeoToDocument(deps: {
   const categoryParam = extractHtmlCommunityCategoryParam(deps.pathname);
   const htmlRoute = parseLocalizedHtmlCommunityPath(deps.pathname);
   const seoItem = itemParam
-    ? await deps.service.findSeoItem(itemParam).catch(() => {
-        // fail-open: treat lookup errors as missing item (404 + noindex)
-        return null;
-      })
+    ? await deps.service.findSeoItem(itemParam).catch(() => new Response('HTML Explore temporarily unavailable', {
+        status: 503, headers: { 'Retry-After': '5', 'Cache-Control': 'no-store' },
+      }))
     : null;
+  if (seoItem instanceof Response) return seoItem;
   const missingItem = Boolean(itemParam && !seoItem);
   const allPublicItems = !missingItem
     ? await deps.service.listPublicSeoItems().catch(() => {

@@ -5884,6 +5884,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       let htmlRobotsHeaders: Record<string, string> = {};
       if (htmlCommunityEnabled) {
         const seo = await applyHtmlCommunitySeoToDocument({ service: htmlCommunityService, html: localizedHtml, pathname, appPublicOrigin: config.APP_PUBLIC_ORIGIN });
+        if (seo instanceof Response) return page.finish(seo);
         localizedHtml = seo.html;
         if (seo.notFound) notFoundRoute = true;
         htmlRobotsHeaders = seo.robotsHeaders;

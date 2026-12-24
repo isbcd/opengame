@@ -32,6 +32,7 @@ export function makeAuth(overrides: Partial<AuthContext> = {}): AuthContext {
 }
 
 export async function createHarness(options?: {
+  catalog?: import('../../src/services/html-community/ports.ts').HtmlCatalogPort;
   reviewConfig?: import('../../src/services/html-community/review-card.ts').ReviewConfig;
   store?: ReturnType<typeof createInMemoryHtmlCommunityStore>;
   seoLlmConfig?: HtmlSeoLlmConfig;
@@ -53,6 +54,7 @@ export async function createHarness(options?: {
 
   const store = options?.store ?? createInMemoryHtmlCommunityStore();
   const service = new HtmlCommunityService({
+    catalog: options?.catalog,
     reviewConfig: options?.reviewConfig,
     seoLlmConfig: options?.seoLlmConfig,
     store,

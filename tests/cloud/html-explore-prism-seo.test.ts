@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { Hono } from 'hono';
+import { apiUrl } from '../../shared/api-paths.ts';
+import type { AuthEnv } from '../../src/auth/middleware.ts';
+import { applyHtmlCommunitySeoToDocument, mountHtmlCommunityApiRoutes } from '../../src/routes/html-community/mount.ts';
+import { createHarness } from './html-community.fixture.ts';
 import { rankHtmlCommunityFeed } from '../../shared/html-community-ranking.ts';
 import { spaPathnameToSearch } from '../../shared/spa-routes.ts';
 import {
@@ -212,6 +217,95 @@ describe('HTML Explore Prism 11-locale consumer, clean 2-level slugs, and /zh ro
     assert.match(hubHtml, /<title>カスタム日本語タイトル \| OpenDesign Explore<\/title>/);
     assert.match(hubHtml, /<h1>カスタム見出し<\/h1>/);
   });
+
+  for (const failure of ['503', 'timeout', 'invalid publication']) {
+    it('keeps community pages available through catalog recovery after ' + failure, async t => {
+      t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      let calls = 0;
+      let healthy = false;
+      const catalog = new PrismHtmlCommunityCatalog({
+        env: 'dev',
+        fetchImpl: async () => {
+          calls++;
+          if (healthy) return Response.json(build11LocalePrismPublication());
+          if (failure === 'timeout') throw new DOMException('Timed out', 'TimeoutError');
+          return failure === '503' ? new Response(null, { status: 503 }) : Response.json({ content: {} });
+        },
+      });
+      const h = await createHarness({ catalog });
+      t.after(h.cleanup);
+      const [sample] = parsePrismHtmlCommunityPublication(build11LocalePrismPublication(), 'dev').items;
+      const saved = await h.store.upsertSubmission({
+        ...sample!, id: 'stored', slug: 'stored', title: 'Stored creation', tags: ['webgl'],
+        i18n: undefined, sourceKind: 'user-published', visibility: 'public', moderationStatus: 'approved',
+      });
+      await h.store.upsertSubmission({ ...saved, id: 'private', slug: 'private', visibility: 'private' });
+      const maps = new Hono<AuthEnv>();
+      mountHtmlCommunityApiRoutes(maps, {
+        service: h.service, config: { APP_PUBLIC_ORIGIN: h.appOrigin, TRUST_PROXY_HOPS: 0 },
+        shareOrigin: h.shareOrigin, appOrigin: h.appOrigin, previewHostIsolationEnabled: false,
+        authenticate: async (_, next) => next(), db: {} as never, authDeps: {} as never,
+        authStore: {} as never, gateway: {} as never, limiter: {} as never,
+      });
+      const page = async (path: string) => {
+        const seo = await applyHtmlCommunitySeoToDocument({
+          service: h.service, appPublicOrigin: h.appOrigin, pathname: '/html-explore/' + path,
+          html: '<html><head><!-- studio:metadata --><!-- /studio:metadata --></head><body><div id="root"></div><script></script></body></html>',
+        });
+        return seo instanceof Response ? seo : new Response(seo.html, { status: seo.notFound ? 404 : 200 });
+      };
+      const api = (path: string) => h.app.request(apiUrl('html-community/' + path));
+      const retryable = (response: Response) => {
+        assert.equal(response.status, 503);
+        assert.ok(Number(response.headers.get('retry-after')) > 0);
+        assert.match(response.headers.get('cache-control') ?? '', /no-store/);
+      };
+      const remote = 'breakout-siege-3d';
+      const builtin = 'webgl-fluid-simulation';
+      const feeds = await Promise.all(Array.from({ length: 4 }, () => api('feed')));
+      for (const feed of feeds) {
+        assert.equal(feed.status, 200);
+        const slugs = (await feed.json()).items.map((item: { slug: string }) => item.slug);
+        assert.ok(slugs.includes(saved.slug) && slugs.includes(builtin) && !slugs.includes('private'));
+      }
+      for (const slug of [saved.slug, builtin]) {
+        assert.equal((await api('items/' + slug)).status, 200);
+        assert.equal((await page(slug)).status, 200);
+      }
+      assert.equal((await api('items/private')).status, 404);
+      assert.equal((await page('private')).status, 404);
+      retryable(await api('items/' + remote));
+      retryable(await page(remote));
+      const tag = await (await page('tag/webgl')).text();
+      assert.ok(tag.includes('/html-explore/stored') && tag.includes('/html-explore/' + builtin));
+      for (const path of ['/sitemap-html-explore.xml', '/html-explore/sitemap.xml']) {
+        const map = await maps.request(path);
+        retryable(map);
+        assert.doesNotMatch(await map.text(), /<urlset/);
+      }
+      assert.equal(calls, 1);
+      assert.equal(catalog.getCachedHubCopy('en'), null);
+      healthy = true;
+      t.mock.timers.tick(6000);
+      assert.equal((await api('items/' + remote)).status, 200);
+      assert.equal((await page(remote)).status, 200);
+      assert.equal((await api('items/missing')).status, 404);
+      assert.equal((await page('missing')).status, 404);
+      const map = await maps.request('/sitemap-html-explore.xml');
+      assert.equal(map.status, 200);
+      const xml = await map.text();
+      assert.ok(xml.includes(remote) && xml.includes('/html-explore/stored') && !xml.includes(builtin));
+      assert.ok((await (await page('tag/arcade')).text()).includes('/html-explore/' + remote));
+      assert.equal(calls, 2);
+
+      healthy = false;
+      t.mock.timers.tick(301_000);
+      assert.equal((await api('items/' + remote)).status, 200);
+      assert.equal((await page('missing')).status, 404);
+      assert.equal((await maps.request('/html-explore/sitemap.xml')).status, 200);
+      assert.equal(calls, 3);
+    });
+  }
 
   it('throws on cold-start Prism upstream outage and serves stale cache on warm 5xx', async () => {
     let calls = 0;

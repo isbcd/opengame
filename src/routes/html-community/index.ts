@@ -143,9 +143,13 @@ const followsPatchSchema = z.object({
 
 function handleRouteError(c: Context, err: unknown) {
   if (err instanceof HtmlCommunityError) {
+    if (err.code === 'CATALOG_UNAVAILABLE') {
+      c.header('Retry-After', '5');
+      c.header('Cache-Control', 'no-store');
+    }
     return c.json(
       { error: { code: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) } },
-      err.status as 400 | 401 | 402 | 403 | 404 | 409 | 410 | 413 | 429 | 500,
+      err.status as 400 | 401 | 402 | 403 | 404 | 409 | 410 | 413 | 429 | 500 | 503,
     );
   }
   return c.json({ error: { code: 'INTERNAL_ERROR', message: 'HTML Explore request failed' } }, 500);

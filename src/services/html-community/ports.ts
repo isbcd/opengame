@@ -110,6 +110,7 @@ export interface HtmlPolicyPort {
 
 export interface HtmlCatalogPort {
   loadCuratedItems(): Promise<HtmlCommunityItem[]>;
+  loadFallbackItems?(): Promise<HtmlCommunityItem[]>;
   getCachedHubCopy?(locale: string): {
     seoTitle: string;
     seoDescription: string;

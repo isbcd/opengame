@@ -114,12 +114,21 @@ export class HtmlCommunityService {
     return [...byId.values()];
   }
 
-  private async loadPublicCorpus(limit = 500): Promise<HtmlCommunityItem[]> {
-    const [seeded, submissions] = await Promise.all([
-      this.catalog.loadCuratedItems(),
+  private async readCatalog(requireComplete = false) {
+    try {
+      return { items: await this.catalog.loadCuratedItems(), partial: false };
+    } catch (error) {
+      if (requireComplete || !this.catalog.loadFallbackItems) throw error;
+      return { items: await this.catalog.loadFallbackItems(), partial: true };
+    }
+  }
+
+  private async loadPublicCorpus(limit = 500, requireComplete = false): Promise<HtmlCommunityItem[]> {
+    const [catalog, submissions] = await Promise.all([
+      this.readCatalog(requireComplete),
       this.store.listPublicSubmissions(limit),
     ]);
-    return this.attachStats(seeded, submissions);
+    return this.attachStats(catalog.items, submissions);
   }
 
   private async resolveSingleItem(
@@ -131,8 +140,11 @@ export class HtmlCommunityService {
       const persisted = await store.getStats(sub.id);
       return { item: { ...displayHtmlItem(sub), stats: persisted ?? sub.stats }, baseStats: emptyHtmlStats() };
     }
-    const seeded = await this.catalog.loadCuratedItems();
-    const match = seeded.find((entry) => entry.id === idOrSlug || entry.slug === idOrSlug);
+    const { items, partial } = await this.readCatalog();
+    const match = items.find((entry) => entry.id === idOrSlug || entry.slug === idOrSlug);
+    if (!match && partial) {
+      throw new HtmlCommunityError(503, 'CATALOG_UNAVAILABLE', 'HTML Explore catalog temporarily unavailable');
+    }
     if (!match) return null;
     const persisted = await store.getStats(match.id);
     return { item: { ...match, stats: mergeStats(match.stats, persisted) }, baseStats: match.stats };
@@ -169,8 +181,8 @@ export class HtmlCommunityService {
     return saved;
   }
 
-  async listPublicSeoItems(): Promise<HtmlCommunityItem[]> {
-    const corpus = await this.loadPublicCorpus(1000);
+  async listPublicSeoItems(options?: { requireComplete?: boolean }): Promise<HtmlCommunityItem[]> {
+    const corpus = await this.loadPublicCorpus(1000, options?.requireComplete);
     return corpus.filter((item) => isVisibleInPublicHtmlCommunity(item));
   }
 
@@ -755,10 +767,10 @@ export class HtmlCommunityService {
   }
 
   async getProfile(viewer: HtmlCloudViewer): Promise<HtmlUserProfileResponse> {
-    const [profile, authorSubs, seeded] = await Promise.all([
+    const [profile, authorSubs, { items: seeded }] = await Promise.all([
       this.resolveProfile(viewer),
       viewer.userId ? this.store.listAuthorSubmissions(viewer.userId, 200) : Promise.resolve([]),
-      this.catalog.loadCuratedItems(),
+      this.readCatalog(),
     ]);
 
     const referencedIds = new Set([...profile.bookmarkedIds, ...profile.likedIds]);
