@@ -219,6 +219,7 @@ test('all Adapt jobs localize terminal codes and hide missing or unrecognized re
   for (const locale of ['en-US', 'zh-CN']) {
     const messages = await page.evaluate(async locale => {
       const copy = window.getTranslations(locale).remake.studio.linkErrors;
+      const results = [];
       for (const kind of ['adapt_analyze', 'adapt_regenerate_suggestions', 'adapt_draft_script',
         'adapt_replan', 'adapt_revise_shot', 'adapt_cast_generate']) {
         for (const snapshot of [
