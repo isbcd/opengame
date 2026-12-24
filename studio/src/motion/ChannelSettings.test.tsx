@@ -9,6 +9,7 @@ import { ChannelSettings } from './ChannelSettings';
 import { resetChannelSetupGuideCacheForTests } from './channels/ChannelSetupGuide';
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const FEISHU_OPEN_ORIGIN = ['https://open', 'feishu', 'cn'].join('.');
+const FEISHU_ACCOUNTS_ORIGIN = ['https://accounts', 'feishu', 'cn'].join('.');
 const LARK_OPEN_ORIGIN = ['https://open', 'larksuite', 'com'].join('.');
 type RecordedFetchCall = {
   url: string;
@@ -1470,7 +1471,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
           return jsonResponse({
             registrationId: '44444444-5555-6666-7777-888888888888',
             domain: 'feishu',
-            verificationUrl: 'https://accounts.feishu.cn/oauth/device?user_code=RECOVERED',
+            verificationUrl: `${FEISHU_ACCOUNTS_ORIGIN}/oauth/device?user_code=RECOVERED`,
             userCode: 'RECOVERED',
             intervalSeconds: 30,
             expiresAt: new Date(Date.now() + 600_000).toISOString(),
@@ -1559,7 +1560,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
             return jsonResponse({
               registrationId: '55555555-6666-7777-8888-999999999999',
               domain: 'feishu',
-              verificationUrl: 'https://accounts.feishu.cn/oauth/device?user_code=POLL401',
+              verificationUrl: `${FEISHU_ACCOUNTS_ORIGIN}/oauth/device?user_code=POLL401`,
               userCode: 'POLL401',
               intervalSeconds: 2,
               expiresAt: new Date(Date.now() + 600_000).toISOString(),
