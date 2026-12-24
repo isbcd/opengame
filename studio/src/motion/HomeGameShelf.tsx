@@ -2,6 +2,7 @@ import { Button } from 'open-design-ui/button';
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import type { GameCard } from '../../../shared/game-contract';
 import { gameBadge, gameTag, gameTagLabel } from '../../../shared/game-tags';
+import { isHomepageEligibleGame } from '../../../shared/template-display-policy';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { ensureLocaleNamespaces, useI18n } from '../i18n/I18n';
 import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
@@ -104,12 +105,13 @@ function buildTrendRankMap(region: MarketTrendRegion): Map<string, number> {
 export function sortHomeGames(
   games: readonly GameCard[],
   region: MarketTrendRegion,
+  locale = 'en',
 ): { ordered: GameCard[]; hotBadgeIds: Set<string> } {
   const trendRank = buildTrendRankMap(region);
 
   const isViralEmbeddableCommunity = (game: GameCard) =>
     game.source === 'community'
-    && Boolean(game.external?.embeddable)
+    && isHomepageEligibleGame(game, locale)
     && (communityPostViews.get(game.id) ?? 0) >= HOT_COMMUNITY_VIEWS_THRESHOLD;
 
   const isHotTemplate = (game: GameCard) =>
@@ -119,6 +121,7 @@ export function sortHomeGames(
   const hotCommunity: GameCard[] = [];
   const topEarningTemplates: GameCard[] = [];
   const otherCommunity: GameCard[] = [];
+  const demotedCommunity: GameCard[] = [];
   const restTemplates: GameCard[] = [];
 
   for (const game of games) {
@@ -129,7 +132,8 @@ export function sortHomeGames(
     } else if (game.source !== 'community' && isTopEarningGame(game)) {
       topEarningTemplates.push(game);
     } else if (game.source === 'community') {
-      otherCommunity.push(game);
+      if (isHomepageEligibleGame(game, locale)) otherCommunity.push(game);
+      else demotedCommunity.push(game);
     } else {
       restTemplates.push(game);
     }
@@ -157,7 +161,7 @@ export function sortHomeGames(
   const hotBadgeIds = new Set<string>(tier1.slice(0, MAX_HOT_BADGES).map(game => game.id));
   const tier2 = interleaveLists(topEarningTemplates, otherCommunity.filter(game => (communityPostViews.get(game.id) ?? 0) > 0), 4);
   const seenTier2 = new Set(tier2.map(game => game.id));
-  const remainingCommunity = otherCommunity.filter(game => !seenTier2.has(game.id));
+  const remainingCommunity = [...otherCommunity.filter(game => !seenTier2.has(game.id)), ...demotedCommunity];
   const ordered = [...tier1, ...tier2, ...restTemplates, ...remainingCommunity];
   return { ordered, hotBadgeIds };
 }
@@ -646,7 +650,7 @@ export function HomeGameShelf({ active = true, leaderboardConfig, onOpenGame, on
     () => (catalog ?? []).filter(game => isMarketGame(game) && coverUrl(game) && !LEADERBOARD_IP_EXCLUDED.has(game.id)),
     [catalog],
   );
-  const { ordered: games } = useMemo(() => sortHomeGames(eligible, region), [eligible, region]);
+  const { ordered: games } = useMemo(() => sortHomeGames(eligible, region, locale), [eligible, region, locale]);
   const categories = useMemo(
     () => buildHomeGameCategories(games, locale, t),
     [games, locale, t],
