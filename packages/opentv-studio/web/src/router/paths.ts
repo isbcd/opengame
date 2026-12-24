@@ -108,19 +108,6 @@ export function adaptationTarget(search: string): AdaptationTarget | undefined {
   return { analysisId, ...(runId ? { runId } : {}) };
 }
 
-// Only forward adaptation IDs to the parent. Bootstrap flags such as
-// workspaceId, embed, locale, theme, and other URL data stay in the frame.
-export function studioRoutePath(pathname: string, search: string): string {
-  if (pathToHomeTab(pathname) !== 'remake') return pathname;
-  const target = adaptationTarget(search);
-  if (!target) return HOME_TAB_PATHS.remake;
-  const params = new URLSearchParams(search);
-  const key = params.get('session') ? 'session' : 'adapt';
-  const query = new URLSearchParams({ [key]: target.analysisId });
-  if (target.runId) query.set('run', target.runId);
-  return HOME_TAB_PATHS.remake + '?' + query;
-}
-
 export function storyboardAdaptReturnPath(
   search: string,
   canvasId: string | null,

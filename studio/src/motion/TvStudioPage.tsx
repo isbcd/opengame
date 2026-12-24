@@ -1,9 +1,9 @@
+import { tvHostPath, tvRoute } from '../../../shared/tv-route';
 import { toPublic } from '../../../shared/public-base';
 import { useEffect, useMemo, useRef } from 'react';
 import { PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import {
   bindTvHostSync,
-  tvRoutePath,
   parseTvStudioWorkspaceSubPath,
   parseTvSuperAgentLaunchMessage,
   readTvHostTheme,
@@ -27,6 +27,10 @@ type TvStudioPageProps = {
   onSubPathChange?: (nextPath: string | null) => void;
   onOpenSuperAgent?: (launch: TvSuperAgentLaunch) => void | TvSuperAgentLaunchResult | Promise<void | TvSuperAgentLaunchResult>;
 };
+
+function normalizeTvSubPath(raw?: string | null): string {
+  return tvRoute(raw).path;
+}
 
 export function TvStudioPage({
   active,
@@ -79,12 +83,12 @@ export function TvStudioPage({
   onSubPathChangeRef.current = onSubPathChange;
   const onOpenSuperAgentRef = useRef(onOpenSuperAgent);
   onOpenSuperAgentRef.current = onOpenSuperAgent;
-  const lastReportedPathRef = useRef<string>(tvRoutePath(subPath));
+  const lastReportedPathRef = useRef<string>(normalizeTvSubPath(subPath));
   const previousWorkspaceIdRef = useRef<string | undefined>(activeWorkspaceId);
 
   // Lock initial src so internal iframe navigation never reloads the OpenTV React tree.
   const initialSrc = useMemo(() => {
-    const [startPath, search] = tvRoutePath(subPath).split('?');
+    const { pathname, search } = tvRoute(subPath);
     const params = new URLSearchParams({
       cloud: '1',
       embed: 'studio',
@@ -93,7 +97,7 @@ export function TvStudioPage({
       ...(activeWorkspaceId ? { workspaceId: activeWorkspaceId } : {}),
     });
     new URLSearchParams(search).forEach((value, key) => params.set(key, value));
-    return toPublic(`/opentv-app${startPath}?${params.toString()}`);
+    return toPublic(`/opentv-app${pathname}?${params.toString()}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- initial mount URL only
   }, []);
 
@@ -143,7 +147,7 @@ export function TvStudioPage({
         window.location.origin,
       );
     }
-    const next = tvRoutePath(subPath);
+    const next = normalizeTvSubPath(subPath);
     if (next === lastReportedPathRef.current) return;
     lastReportedPathRef.current = next;
     frameRef.current?.contentWindow?.postMessage(
@@ -169,8 +173,8 @@ export function TvStudioPage({
       if (!payload) return;
       if (payload.type === 'opentv:auth-required') {
         if (activeRef.current) {
-          const sub = typeof payload.returnPath === 'string' ? tvRoutePath(payload.returnPath) : '/';
-          const returnTo = sub === '/' ? '/studios/tv' : `/studios/tv${sub}`;
+          const sub = typeof payload.returnPath === 'string' ? normalizeTvSubPath(payload.returnPath) : '/';
+          const returnTo = tvHostPath(sub);
           void navigateToHostedLogin(
             buildLoginUrl(returnTo, { hookId: 'session_expired_401' }),
             { returnTo, hookId: 'session_expired_401', entryType: 'tv' },
@@ -215,7 +219,7 @@ export function TvStudioPage({
         return;
       }
       if (payload.type !== 'opentv:route' || typeof payload.path !== 'string') return;
-      const next = tvRoutePath(payload.path);
+      const next = normalizeTvSubPath(payload.path);
       if (next === lastReportedPathRef.current) return;
       lastReportedPathRef.current = next;
       if (activeRef.current) {

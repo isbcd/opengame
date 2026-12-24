@@ -1,14 +1,14 @@
 import { fromPublic } from './public-base.ts';
 import type { SuperAgentArtifact } from './super-agent.ts';
+import { readValidTvInteractiveMode, readValidTvInteractiveStoryId, type TvInteractiveMode } from './tv-route.ts';
+
+export { readValidTvInteractiveMode, readValidTvInteractiveStoryId, TV_INTERACTIVE_STORY_ID_RE, type TvInteractiveMode } from './tv-route.ts';
 
 const TV_CANVAS_PATH_RE = /^\/opentv-app\/projects\/([^/?#]+)\/canvas\/([^/?#]+)/;
 const TV_INTERACTIVE_PATH_RE = /^\/opentv-app\/projects\/([^/?#]+)\/interactive(?:\/([^/?#]+))?(?:\/)?$/;
 const TV_STUDIO_CANVAS_SUBPATH_RE = /^\/projects\/([^/?#]+)\/(?:canvas|storyboard)(?:\/([^/?#]+))?(?:\/)?(?:[?#].*)?$/;
 const TV_STUDIO_INTERACTIVE_SUBPATH_RE = /^\/projects\/([^/?#]+)\/interactive(?:\/([^/?#]+))?(?:\/)?$/;
 const TV_PROJECT_ID_RE = /^[\w-]{1,128}$/;
-export const TV_INTERACTIVE_STORY_ID_RE = /^[a-zA-Z0-9_-]{3,80}$/;
-export type TvInteractiveMode = 'edit' | 'split' | 'play';
-const TV_INTERACTIVE_MODES: ReadonlySet<string> = new Set(['edit', 'split', 'play']);
 const TV_INTERACTIVE_ALLOWED_QUERY_KEYS: ReadonlySet<string> = new Set([
   'story',
   'mode',
@@ -18,18 +18,6 @@ const TV_INTERACTIVE_ALLOWED_QUERY_KEYS: ReadonlySet<string> = new Set([
   'workspaceId',
   'rev',
 ]);
-
-export function readValidTvInteractiveStoryId(value?: string | null): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return TV_INTERACTIVE_STORY_ID_RE.test(trimmed) ? trimmed : undefined;
-}
-
-export function readValidTvInteractiveMode(value?: string | null): TvInteractiveMode | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim().toLowerCase();
-  return TV_INTERACTIVE_MODES.has(trimmed) ? (trimmed as TvInteractiveMode) : undefined;
-}
 
 function readValidTvId(value?: string | null): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -397,29 +385,6 @@ export function parseTvCanvasArtifactUrl(
   } catch {
     return null;
   }
-}
-
-// Legacy adaptation bookmarks can carry a source and a selected run. Leave
-// workspace, authentication, flags and user text out of the iframe handoff.
-export function tvRoutePath(raw?: string | null, outer?: URLSearchParams): string {
-  if (!raw || raw.startsWith('//')) return '/';
-  const [path, search] = (raw.startsWith('/') ? raw : `/${raw}`).split(/[?#]/, 2);
-  const params = search ? new URLSearchParams(search) : outer;
-  if (TV_STUDIO_INTERACTIVE_SUBPATH_RE.test(path)) {
-    const query = new URLSearchParams();
-    const story = readValidTvInteractiveStoryId(params?.get('story'));
-    const mode = readValidTvInteractiveMode(params?.get('mode'));
-    if (story) query.set('story', story);
-    if (mode) query.set('mode', mode);
-    return query.size ? path + '?' + query : path;
-  }
-  if (path !== '/remake' && path !== '/remake/') return path || '/';
-  const key = params?.get('session') ? 'session' : 'adapt';
-  const id = params?.get(key);
-  const run = params?.get('run');
-  const valid = /^[a-zA-Z0-9_-]{4,80}$/;
-  if (!id || !valid.test(id) || (run && !valid.test(run))) return '/remake';
-  return '/remake?' + new URLSearchParams({ [key]: id, ...(run ? { run } : {}) });
 }
 
 export type ParsedTvStudioArtifactUrl =

@@ -29,7 +29,7 @@ import { media, normalizeCloudMediaModel } from '../pilot/media.ts';
 import { findCatalogModel } from '../pilot/model-capabilities.ts';
 import { createCachedCatalogLoader } from '../pilot/catalog-guard.ts';
 import type { Storage } from '../storage/index.ts';
-import { transport, type Transport } from '../workers/gen/queue.ts';
+import { publishJobSnapshots, transport, type Transport } from '../workers/gen/queue.ts';
 import { projects } from './projects/index.ts';
 import { createOpenTvPresenceStore } from '../collab/presence.ts';
 import { assets } from './assets/index.ts';
@@ -196,7 +196,10 @@ export function cloudApp(
 
   const hasAdaptDirector = directorAvailable(env);
   const adaptRoutes = adapt(db, undefined, production(db, amr, env), hasAdaptDirector,
-    env.OPENTV_ADAPT_PLATFORM_IMPORT === '1');
+    env.OPENTV_ADAPT_PLATFORM_IMPORT === '1', async ticket => {
+      const bus = getGenBus();
+      if (bus) await publishJobSnapshots(db, bus.client, ticket.workspaceId, [ticket.jobId]);
+    });
 
   // Contract ②: Internal SuperAgent -> opentv-api routes (isolated from browser CSRF/session middleware).
   if (env.OPENTV_SUPERAGENT_SERVICE_TOKEN) {

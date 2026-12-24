@@ -231,6 +231,7 @@ import {
   createPilotClient,
   pilotClient,
 } from './cloud/pilot/client.ts';
+import { tvDisplayOutput } from './cloud/pilot/tv-policy.ts';
 import { pilotGameAssetPlayUrl, type PilotMediaJobUpdate } from './cloud/pilot/events.ts';
 import { publishTurnAttachment, type PilotGame } from './cloud/pilot/input.ts';
 import {
@@ -440,7 +441,7 @@ type StopOptions = {
   pilotAnswered?: boolean;
   pilotFailure?: SuperAgentPilotFailure;
   pilotReason?: string;
-  pilotTerminalCode?: Extract<PilotTurnOutcome, { state: 'failed' }>['terminalCode'];
+  pilotTerminalCode?: Extract<PilotTurnOutcome, { state: 'failed' }>['terminalCode'] | SyntheticPilotIdleFailure['terminalCode'];
 };
 type ApprovalDecision =
   | { accepted: true }
@@ -3926,9 +3927,17 @@ export class SuperAgentConversations {
   }
 
   private prepareLiveDisplaySnapshot(snapshot: SuperAgentChat, isLiveTurn: boolean): SuperAgentChat {
-    if (!snapshot.messages.some(msg => msg.role === 'assistant' && msg.text)) return snapshot;
+    if (!snapshot.messages.some(msg => msg.toolEvent?.outputPreview || (msg.role === 'assistant' && msg.text))) return snapshot;
     let mutated = false;
     const messages = snapshot.messages.map(msg => {
+      const card = msg.toolEvent;
+      if (card?.outputPreview) {
+        const outputPreview = tvDisplayOutput(card.tool, card.outputPreview, /"studio"\s*:\s*"tv"/.test(card.inputPreview ?? ''));
+        if (outputPreview !== card.outputPreview) {
+          mutated = true;
+          return { ...msg, toolEvent: { ...card, outputPreview } };
+        }
+      }
       if (msg.role !== 'assistant' || !msg.text) return msg;
       let sanitized = this.sanitizeAssistantTextForChat(snapshot, msg.text);
       let streamingCard = false;

@@ -102,25 +102,27 @@ describe('TV adaptation estimate scope', () => {
       outputPreview: JSON.stringify({ studio: 'tv', action: 'adapt_drama', ...scope, runId, ...canvas, status: 'succeeded' }),
     }) });
     expect(cards([workflow('run-1'), ...pricing], button)[0].quoteId).toBe(QUOTE_ID_A);
-    expect(cards([workflow('run-2'), ...pricing], button)[0].nodeId).toBe('shot-4');
+    expect(cards([workflow('run-2'), ...pricing], button).at(-1)?.nodeId).toBe('shot-4');
   });
 
   it.each(['报价', '别算整集，只看最后一镜', 'Quote shot 4, not the full episode', '只要第四镜'])(
     'does not widen a single-shot or ambiguous request (%s)', text => {
-      expect(cards(pricing, { ...user, text })[0].nodeId).toBe('shot-4');
+      const result = cards(pricing, { ...user, text });
+      expect(result).toHaveLength(5);
+      expect(result.at(-1)?.nodeId).toBe('shot-4');
     },
   );
 
   it('never promotes stale, invalid, already-used or incompletely verified estimates', () => {
     for (const overrides of [{ expectedRevision: '2' }, { projectId: 'other' }, { totalCanvasNodeCount: 5 },
       { stage: 'other' }, { baselineCost: '2' }, { confirmed: true }, { pricedNodeIds: ['shot-2'] }]) {
-      expect(cards([pricing[0], quote(1, overrides), ...pricing.slice(2)])[0].nodeId).toBe('shot-4');
+      expect(cards([pricing[0], quote(1, overrides), ...pricing.slice(2)]).at(-1)?.nodeId).toBe('shot-4');
     }
-    expect(cards(pricing, user, new Set([QUOTE_ID_A]))[0].nodeId).toBe('shot-4');
-    expect(cards(pricing.slice(0, 4))[0].nodeId).toBe('shot-3');
-    expect(cards([pricing[0], pricing[1], ...pricing.slice(1)])[0].nodeId).toBe('shot-4');
+    expect(cards(pricing, user, new Set([QUOTE_ID_A])).at(-1)?.nodeId).toBe('shot-4');
+    expect(cards(pricing.slice(0, 4)).at(-1)?.nodeId).toBe('shot-3');
+    expect(cards([pricing[0], pricing[1], ...pricing.slice(1)]).at(-1)?.nodeId).toBe('shot-4');
     expect(cards([pricing[0], { ...pricing[1], toolEvent: makeQuoteEvent({ status: 'failed' }) },
-      ...pricing.slice(1)])[0].nodeId).toBe('shot-4');
+      ...pricing.slice(1)]).at(-1)?.nodeId).toBe('shot-4');
   });
 });
 
@@ -315,6 +317,116 @@ describe('tvStageQuote parser & confirmation client (OPEND-8429)', () => {
     expect(cards).toHaveLength(1);
     expect(cards[0]!.quoteId).toBe(QUOTE_ID_B);
     expect(cards[0]!.alreadyExecutedInChat).toBe(true);
+  });
+
+  it('preserves distinct node-scope quotes sharing default batchId while deduplicating same-scope re-quotes regardless of nodeIds order', () => {
+    const QUOTE_ID_C = 'c'.repeat(128);
+    const QUOTE_ID_D = 'd'.repeat(128);
+    const makeScopedMsg = (
+      id: string,
+      quoteId: string,
+      nodeIds: string[],
+      baselineCost: string,
+      retakeCap: string,
+      batchId = 'stage-default',
+    ): SuperAgentMessage => ({
+      id,
+      role: 'tool',
+      text: '',
+      createdAt: Number(id.replace(/\D/g, '')) || 1,
+      toolEvent: makeQuoteEvent({
+        callId: `call-${id}`,
+        inputPreview: JSON.stringify({
+          studio: 'tv',
+          projectId: 'proj-drama-1',
+          action: 'stage_produce',
+          params: { dryRun: true, nodeIds },
+        }),
+        outputPreview: JSON.stringify({
+          studio: 'tv',
+          action: 'stage_produce',
+          dryRun: true,
+          confirmationRequired: true,
+          retakeCapPercent: 20,
+          quote: {
+            quoteId,
+            canvasId: 'canvas-1',
+            expectedRevision: '15',
+            batchId,
+            baselineCost,
+            retakeCap,
+            ...(nodeIds.length === 1 ? { nodeId: nodeIds[0] } : { nodeIds }),
+            pricedNodeIds: nodeIds,
+          },
+        }),
+      }),
+    });
+
+    // Multi-stage quotes sharing default `stage-default` (e.g. Stage A casting vs Stage C audio) must not overwrite each other.
+    const stageACasting = makeScopedMsg('m1', QUOTE_ID_A, ['char_cat', 'char_villain', 'scene_alley'], '600', '120');
+    const stageCAudio = makeScopedMsg('m2', QUOTE_ID_B, ['aud_vo', 'aud_bgm'], '273', '54');
+    // Re-quoting Stage A with reordered nodeIds replaces Stage A without disturbing Stage C.
+    const stageACastingRevised = makeScopedMsg('m3', QUOTE_ID_C, ['scene_alley', 'char_cat', 'char_villain'], '620', '124');
+    // Single-node sibling quotes (e.g. neon-img-2 vs neon-vid-2) also stay distinct.
+    const singleVideo = makeScopedMsg('m4', QUOTE_ID_D, ['neon-vid-2'], '4126', '825');
+
+    const cards = extractTurnTvStageQuotes(
+      [stageACasting, stageCAudio, stageACastingRevised, singleVideo],
+      [TV_ARTIFACT],
+      new Set(),
+    );
+    expect(cards.map((c) => c.quoteId)).toEqual([QUOTE_ID_B, QUOTE_ID_C, QUOTE_ID_D]);
+    expect(cards.map((c) => c.baselineCost)).toEqual(['273', '620', '4126']);
+  });
+
+  it('does not let a truncated subset quote overwrite a full-canvas quote sharing stage-default', () => {
+    const fullMsg: SuperAgentMessage = {
+      id: 'm-full',
+      role: 'tool',
+      text: '',
+      createdAt: 1,
+      toolEvent: makeQuoteEvent({
+        callId: 'c-full',
+        outputPreview: `{
+  "studio": "tv",
+  "action": "stage_produce",
+  "dryRun": true,
+  "confirmationRequired": true,
+  "quote": {
+    "quoteId": "${QUOTE_ID_A}",
+    "baselineCost": "12000",
+    "retakeCap": "2400",
+    "canvasId": "canvas-1",
+    "expectedRevision": "15",
+    "batchId": "stage-default",
+    "pricedNodeIds": ["n1", "n2"…`,
+      }),
+    };
+    const truncatedSubsetMsg: SuperAgentMessage = {
+      id: 'm-trunc',
+      role: 'tool',
+      text: '',
+      createdAt: 2,
+      toolEvent: makeQuoteEvent({
+        callId: 'c-trunc',
+        outputPreview: `{
+  "studio": "tv",
+  "action": "stage_produce",
+  "dryRun": true,
+  "confirmationRequired": true,
+  "quote": {
+    "quoteId": "${QUOTE_ID_B}",
+    "baselineCost": "3600",
+    "retakeCap": "720",
+    "canvasId": "canvas-1",
+    "expectedRevision": "15",
+    "batchId": "stage-default",
+    "nodeIds": ["n1", "n2"…`,
+      }),
+    };
+    const cards = extractTurnTvStageQuotes([fullMsg, truncatedSubsetMsg], [TV_ARTIFACT], new Set());
+    expect(cards).toHaveLength(2);
+    expect(cards.map((c) => c.quoteId)).toEqual([QUOTE_ID_A, QUOTE_ID_B]);
   });
 
   it('checks GET confirmation status and maps POST confirm responses accurately', async () => {

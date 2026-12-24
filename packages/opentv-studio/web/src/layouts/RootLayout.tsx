@@ -1,5 +1,4 @@
-import { toPublic } from '../../../../../shared/public-base.ts';
-import { useSyncExternalStore } from 'react';
+import { useLayoutEffect, useSyncExternalStore } from 'react';
 import { cloudScope, subscribeWorkspace, isCloud } from '../api/cloud';
 import { CloudGate } from './CloudGate';
 import { CloudStudio } from './CloudStudio';
@@ -31,7 +30,7 @@ import { LazyModalHost } from '../components/modals/LazyModalHost';
 import { useUpdateReady } from '../components/updates/updateReady';
 const LazyUpdateReadyNotice = lazy(() => import('../components/updates/UpdateReadyNotice'));
 import { registerAppNavigate } from '../router/navigation';
-import { buildWorkspacePath, homeTabToPath, pathToHomeTab, studioRoutePath } from '../router/paths';
+import { buildWorkspacePath, homeTabToPath, pathToHomeTab } from '../router/paths';
 import { useDocumentMeta } from '../seo/useDocumentMeta';
 import { BillingNotice } from '../components/common/BillingNotice';
 import { markCanvasPendingTemplateLayout } from '../components/canvas/useTemplateAutoLayout';
@@ -61,14 +60,6 @@ const HOST_HOME_VIEWS = new Set<HomeTab>([
 
 export function RootLayout() {
   const scope = useSyncExternalStore(subscribeWorkspace, cloudScope);
-  const { pathname, search } = useLocation();
-  // A direct cloud bookmark needs the authenticated host before the TV gate.
-  // The host reopens this route inside its frame and supplies its active workspace.
-  const openHost = !!scope && window.self === window.top && pathToHomeTab(pathname) === 'remake';
-  useEffect(() => {
-    if (openHost) window.location.replace(toPublic('/studios/tv' + studioRoutePath(pathname, search)));
-  }, [openHost, pathname, search]);
-  if (openHost) return null;
   return scope ? <CloudGate key={scope.generation}><StudioLayout /></CloudGate> : <StudioLayout />;
 }
 
@@ -119,7 +110,7 @@ function StudioLayout() {
   const setTheme = useAppStore((s) => s.setTheme);
   const handleAppEvent = useAppStore((s) => s.handleAppEvent);
   const dismissToast = useAppStore((s) => s.dismissToast);
-  const clearToasts = useAppStore((s) => s.clearToasts);
+  const syncToastRoute = useAppStore((s) => s.syncToastRoute);
   const openSettings = useAppStore((s) => s.openSettings);
   const closeSettings = useAppStore((s) => s.closeSettings);
   const closeModal = useAppStore((s) => s.closeModal);
@@ -138,9 +129,9 @@ function StudioLayout() {
   const hostChrome = !cloud && !hosted && isHostChromeMode();
 
   useEffect(() => abortJobRequests, []);
-  useEffect(() => {
-    clearToasts();
-  }, [location.pathname, clearToasts]);
+  useLayoutEffect(() => {
+    syncToastRoute(location.pathname);
+  }, [location.pathname, syncToastRoute]);
   const openOrCreateDefaultCanvas = useCallback(async (targetProjectId?: string, targetCanvasId?: string) => {
     if (targetProjectId) {
       const res = await openProject(targetProjectId).catch(() => null);

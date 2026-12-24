@@ -1,3 +1,4 @@
+import { tvRoute } from '../../../shared/tv-route';
 import { tvAdaptationHandoff, tvAdaptationGuidance } from '../../../shared/tv-adaptation-handoff';
 import { describe, expect, it } from 'vitest';
 import { spaPathnameToSearch } from '../../../shared/spa-routes';
@@ -21,7 +22,6 @@ import {
   TV_HANDOFF_MAX_TOTAL_BYTES,
   TV_HANDOFF_UPLOAD_TIMEOUT_MS,
   tvCanvasEmbedPath,
-  tvRoutePath,
   tvInteractiveEmbedPath,
 } from '../../../shared/tv-studio-host';
 import { workspacePageHref } from './workspacePageRouting';
@@ -131,13 +131,12 @@ describe('tvStudioHost', () => {
     expect(tvAdaptationGuidance(tvAdaptationHandoff({ blobSha256: 'a'.repeat(64) }))).toContain('a'.repeat(64));
     expect(parseTvSuperAgentLaunchMessage({ ...msg, adaptation: { runId: 'run-1' } })).toBeNull();
     expect(parseTvSuperAgentLaunchMessage({ ...msg, adaptation: { blobSha256: 'other' } })).toBeNull();
-    expect(tvRoutePath('/remake?session=adapt-1&run=run-1&workspaceId=evil&autoSend=1')).toBe('/remake?session=adapt-1&run=run-1');
-    expect(tvRoutePath('/remake?adapt=bad%20argument')).toBe('/remake');
-    expect(tvRoutePath('/projects/proj-ig/interactive?story=story_01&mode=play&run=run-123&autoSend=1'))
+    expect(tvRoute('/remake?session=adapt-1&run=run-1&workspaceId=evil&autoSend=1').path).toBe('/remake?session=adapt-1&run=run-1');
+    expect(tvRoute('/projects/proj-ig/interactive?story=story_01&mode=play&run=run-123&autoSend=1').path)
       .toBe('/projects/proj-ig/interactive?story=story_01&mode=play');
-    expect(tvRoutePath('/remake', new URLSearchParams('adapt=adapt-abcd&story=story_01&mode=play')))
+    expect(tvRoute('/remake', new URLSearchParams('adapt=adapt-abcd&story=story_01&mode=play')).path)
       .toBe('/remake?adapt=adapt-abcd');
-    expect(tvRoutePath('//other.org')).toBe('/');
+    expect(tvRoute('//other.org').path).toBe('/');
   });
 
   it('parses opentv:super-agent remix payloads with title and autoSend=false', () => {

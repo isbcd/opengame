@@ -1,9 +1,10 @@
+import { tvRoute } from '../../../shared/tv-route.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { prepareAdaptation, type AdaptationIntent } from '../web/src/components/home/adaptHandoff.ts';
 import { buildSuperAgentMessage } from '../web/src/components/home/superAgentHandoff.ts';
-import { adaptationTarget, studioRoutePath } from '../web/src/router/paths.ts';
+import { adaptationTarget } from '../web/src/router/paths.ts';
 
 const intent: AdaptationIntent = {
   introduction: 'Help me adapt this story.',
@@ -73,16 +74,16 @@ describe('embedded drama adaptation', () => {
 
   it('round-trips only validated legacy IDs between the host and composer', async () => {
     const search = '?session=adapt-abc&run=run-xyz&workspaceId=private&theme=light';
-    assert.equal(studioRoutePath('/remake', search), '/remake?session=adapt-abc&run=run-xyz');
-    assert.equal(studioRoutePath('/remake/', '?adapt=adapt-old&cloud=1'), '/remake?adapt=adapt-old');
+    assert.equal(tvRoute('/remake' + search).path, '/remake?session=adapt-abc&run=run-xyz');
+    assert.equal(tvRoute('/remake?adapt=adapt-old&cloud=1').path, '/remake?adapt=adapt-old');
     assert.deepEqual(adaptationTarget('?adapt=adapt-old'), { analysisId: 'adapt-old' });
     const prepared = await prepareAdaptation({ ...intent, target: adaptationTarget(search) }, '', [], noUpload);
     assert.equal(prepared.prompt, intent.introduction);
     const message = buildSuperAgentMessage({ ...prepared, intent: 'adapt_drama' });
     assert.deepEqual(message.adaptation, { analysisId: 'adapt-abc', runId: 'run-xyz' });
     assert.equal(buildSuperAgentMessage(prepared).adaptation, undefined);
-    assert.equal(studioRoutePath('/', search), '/');
-    assert.equal(studioRoutePath('/remake', '?session=adapt-abc&run=run-xyz%0Agenerate'), '/remake');
+    assert.equal(tvRoute('/' + search).path, '/');
+    assert.equal(adaptationTarget('?session=adapt-abc&run=run-xyz%0Agenerate'), undefined);
     assert.equal(adaptationTarget('?session=adapt%20story&run=run-xyz'), undefined);
     assert.equal(adaptationTarget('?run=run-xyz'), undefined);
   });

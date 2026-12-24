@@ -473,7 +473,31 @@ function matchesEpisodeBreakdown([full, ...shots]: TvStageQuoteCardData[]): bool
   return total === BigInt(full.baselineCost);
 }
 
-/** Keep the latest per scope unless an explicit episode estimate was followed by its exact breakdown. */
+/**
+ * Builds a canonical deduplication scope key for a TV stage quote card.
+ * Quotes covering distinct node subsets stay independent even when they share the
+ * default `batchId` (`stage-default`), while re-quotes for the exact same scope
+ * deduplicate to the latest revision.
+ */
+function buildTvQuoteScopeKey(card: TvStageQuoteCardData): string {
+  const targetNodeIds = card.nodeIds?.length
+    ? card.nodeIds
+    : card.nodeId
+      ? [card.nodeId]
+      : card.pricedNodeIds;
+  const canonicalNodes = [...new Set(targetNodeIds)].sort();
+  const nodeScope = canonicalNodes.length > 0
+    ? `nodes:${canonicalNodes.join(',')}`
+    : card.canConfirmInChat
+      ? 'full'
+      : `quote:${card.id}`;
+  return `${card.canvasId}:${card.batchId || card.id}:${nodeScope}`;
+}
+
+/**
+ * Extracts deduplicated TV stage quote cards for a turn, keeping only the latest
+ * revision per `(canvasId, batchId, canonical node scope)`.
+ */
 export function extractTurnTvStageQuotes(
   workItems: readonly SuperAgentMessage[],
   artifacts: readonly SuperAgentArtifact[] | undefined,
@@ -490,7 +514,7 @@ export function extractTurnTvStageQuotes(
       }
       continue;
     }
-    const scopeKey = `${parsed.canvasId}:${parsed.batchId || parsed.id}`;
+    const scopeKey = buildTvQuoteScopeKey(parsed);
     byScope.delete(scopeKey);
     byScope.set(scopeKey, parsed);
     if (!parsed.nodeId) breakdown = [parsed];
@@ -498,7 +522,11 @@ export function extractTurnTvStageQuotes(
   }
   const full = breakdown[0];
   if (full && matchesEpisodeBreakdown(breakdown) && requestsTvEpisodeEstimate(user, workItems, full)) {
-    byScope.set(`${full.canvasId}:${full.batchId}`, full);
+    // Keep the single signed estimate only for its exact, verified breakdown.
+    for (const shot of breakdown.slice(1)) byScope.delete(buildTvQuoteScopeKey(shot));
+    const key = buildTvQuoteScopeKey(full);
+    byScope.delete(key);
+    byScope.set(key, full);
   }
   return [...byScope.values()];
 }
