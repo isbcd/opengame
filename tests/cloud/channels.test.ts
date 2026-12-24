@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { uuidForRequest } from '../../gateway/request-uuid.ts';
 import {
   createCloudChannelBridgeMethods,
 } from '../../src/channels/cloud-bridge-turn.ts';
@@ -734,4 +735,67 @@ test('worker bridge supports uploadAttachment, run_turn attachments pass-through
   } finally {
     await consumer.stop();
   }
+});
+
+test('startAsyncSession and createCloudChannelBridgeMethods derive the exact same deterministic Super-Agent chatId from requestId (OPEND-8903)', async () => {
+  const port = createInMemoryCloudTurnJobPort();
+  const bridge = createWorkerTurnJobBridge(port, { syncTimeoutMs: 50, asyncTimeoutMs: 1_000, asyncPollIntervalMs: 10 });
+  const requestId = 'pa-8903-deterministic-01';
+  const expectedChatId = uuidForRequest('og-chat', requestId);
+
+  const started = await bridge.sessions.startAsyncSession!(
+    { workspaceId: 'ws-1', ownerId: 'owner-1' },
+    { title: 'ALPHA-9 Arcade', text: 'Build a space shooter', requestId },
+    async () => {},
+  );
+  assert.equal(started.chatId, expectedChatId, 'Initial async progress link must use deterministic Super-Agent chatId, not TurnJob id');
+
+  const receivedCreateMeta: Array<{ title: string; requestId?: string }> = [];
+  const manager = {
+    start: async () => { throw new Error('unexpected start'); },
+    get: async (chatId: string) => ({
+      id: chatId,
+      title: 'ALPHA-9 Arcade',
+      state: 'idle',
+      messages: [],
+      artifacts: [],
+      approvals: [],
+      updatedAt: new Date().toISOString(),
+    }),
+    list: async () => [],
+    createAndStart: async (meta: { title: string; requestId?: string }) => {
+      receivedCreateMeta.push(meta);
+      return {
+        id: meta.requestId ? uuidForRequest('og-chat', meta.requestId) : 'random-id',
+        title: meta.title,
+        state: 'idle',
+        messages: [],
+        artifacts: [],
+        approvals: [],
+        updatedAt: new Date().toISOString(),
+      };
+    },
+    saveUploadedFile: async () => ({ id: 'f1', filename: 'a.txt', mimeType: 'text/plain', relativePath: 'a.txt' }),
+    stop: async () => {},
+    answer: async () => ({ id: expectedChatId, title: 'ALPHA-9 Arcade', state: 'idle', messages: [], artifacts: [], approvals: [], updatedAt: new Date().toISOString() }),
+    rename: async () => true,
+  };
+  const apiBridge = createCloudChannelBridgeMethods({
+    isClosing: () => false,
+    resolveOwnerSessionContext: async () => ({
+      directory: '/tmp/ws',
+      manager: manager as never,
+      createRuntime: () => ({}),
+    }),
+    ensureOwnerTrackingActor: async () => undefined,
+    runWithTrackingActor: async (_actor, _dir, fn) => fn(),
+    digestChat: () => 'digest',
+  });
+  const result = await apiBridge.runChannelSuperAgentTurn(
+    { workspaceId: '11111111-1111-4111-8111-111111111111', userId: '22222222-2222-4222-8222-222222222222' },
+    undefined,
+    { title: 'ALPHA-9 Arcade', text: 'Build a space shooter', requestId },
+  );
+  assert.equal(receivedCreateMeta[0]?.requestId, requestId);
+  assert.equal(result.chatId, expectedChatId, 'Final Super-Agent chatId must match initial progress card chatId');
 });
