@@ -98,7 +98,7 @@ export function HtmlCommunityHero({
   onCloseMcpModal,
   onOpenMcpSettings,
 }: HtmlCommunityHeroProps) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const [mcpTab, setMcpTab] = useState<HtmlMcpTabId>('remote');
   const [copiedMcp, setCopiedMcp] = useState(false);
   const [copiedEndpoint, setCopiedEndpoint] = useState(false);
@@ -123,8 +123,8 @@ export function HtmlCommunityHero({
   }, [mcpModalOpen]);
 
   const mcpSnippets = useMemo(
-    () => buildHtmlCommunityMcpSnippets(integrationInfo, mcpStatus, locale),
-    [integrationInfo, mcpStatus, locale],
+    () => buildHtmlCommunityMcpSnippets(integrationInfo, mcpStatus),
+    [integrationInfo, mcpStatus],
   );
   const activeMcpSnippet = mcpSnippets[mcpTab];
   const activeTabMeta = MCP_TABS.find(tab => tab.id === mcpTab) ?? MCP_TABS[0]!;

@@ -66,12 +66,12 @@ const AGENT_CONNECT_TABS: ReadonlyArray<readonly [HtmlMcpTabId, string, string]>
 ];
 
 function HtmlUploadMcpPanel() {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const { info } = useIntegrationInfo();
   const [activeMode, setActiveMode] = useState<HtmlMcpTabId>('remote');
   const [copiedTarget, setCopiedTarget] = useState<'endpoint' | 'snippet' | null>(null);
 
-  const snippets = useMemo(() => buildHtmlCommunityMcpSnippets(info, null, locale), [info, locale]);
+  const snippets = useMemo(() => buildHtmlCommunityMcpSnippets(info, null), [info]);
   const snippetText = snippets[activeMode];
 
   const copyValue = async (target: 'endpoint' | 'snippet', value: string) => {

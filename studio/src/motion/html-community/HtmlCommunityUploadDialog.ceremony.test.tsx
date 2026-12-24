@@ -332,7 +332,7 @@ describe('HtmlCommunityUploadDialog ceremony and launch choreography', () => {
 
 it('offers only connection instructions to external clients', async () => {
   const { buildHtmlCommunityMcpSnippets } = await import('./htmlCommunityMcp');
-  const snippets = buildHtmlCommunityMcpSnippets(null, null, 'en');
+  const snippets = buildHtmlCommunityMcpSnippets(null, null);
   expect(snippets.local).toBe('');
   expect(snippets.remote).toContain(snippets.endpoint);
   expect(snippets.cli).toContain(snippets.endpoint);

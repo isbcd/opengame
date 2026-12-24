@@ -1,4 +1,4 @@
-import { manualConnection, type IntegrationInfo } from '../../../../shared/integration';
+import { integrationConfig, type IntegrationInfo } from '../../../../shared/integration';
 import { buildRemoteMcpConfigs, MCP_HTTP_PATH, type McpHttpStatus } from '../../../../shared/mcp-http';
 
 export type HtmlMcpTabId = 'remote' | 'local' | 'cli';
@@ -18,7 +18,6 @@ function resolveHtmlMcpEndpoint(
 export function buildHtmlCommunityMcpSnippets(
   info: IntegrationInfo | null,
   status: McpHttpStatus | null,
-  locale: string,
 ): {
   endpoint: string;
   authRequired: boolean;
@@ -30,7 +29,7 @@ export function buildHtmlCommunityMcpSnippets(
   const authRequired = status?.authRequired ?? info?.httpTransport?.authRequired ?? false;
   const remoteConfigs = status?.configs ?? buildRemoteMcpConfigs(endpoint);
   const local = info?.transport.type === 'stdio'
-    ? manualConnection(info, 'mcp', locale === 'zh-CN' ? 'zh-CN' : 'en').trim()
+    ? integrationConfig(info, 'mcp').text.trim()
     : '';
 
   return {

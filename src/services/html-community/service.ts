@@ -30,7 +30,7 @@ import {
   rankHtmlCommunityFeed,
 } from '../../../shared/html-community-ranking.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
-import { createHtmlCommunityPolicy, assertOwnerMayEdit, HtmlCommunityError } from './policy.ts';
+import { assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, needsManualReview } from './policy.ts';
 import {
   emptyHtmlStats,
   executeUploadAndDeploy,
@@ -51,10 +51,6 @@ export { HtmlCommunityError, type UploadAndDeployInput };
 
 const STATEFUL_TOGGLE_ACTIONS = new Set<HtmlUserEngagementAction>(['like', 'bookmark', 'reaction', 'not_interested']);
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-function needsManualReview(item: HtmlCommunityItem): boolean {
-  return item.preflight?.ok === false && item.moderationStatus !== 'approved' && item.moderationStatus !== 'featured';
-}
 
 function canViewItem(item: HtmlCommunityItem, viewer: HtmlCloudViewer): boolean {
   if (item.moderationStatus === 'taken_down') return false;
