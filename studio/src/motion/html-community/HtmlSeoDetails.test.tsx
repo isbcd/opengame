@@ -22,5 +22,6 @@ it('uses the standard content without an approved supplement', () => {
     item={{ authorName: 'Alice', category: 'games' }} title="Atlas" description="Author text"
   />);
   expect(content).toContain('Author text');
-  expect(content).toContain('How can I remix Atlas?');
+  expect(content).toContain('How can I preview and remix Atlas HTML demo?');
+  expect(content).toContain('How do I host and share my own HTML file for free?');
 });

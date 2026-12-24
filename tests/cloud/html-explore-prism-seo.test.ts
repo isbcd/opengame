@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { rankHtmlCommunityFeed } from '../../shared/html-community-ranking.ts';
+import { spaPathnameToSearch } from '../../shared/spa-routes.ts';
 import {
   localizeHtmlItemText,
   localizedHtmlCommunityPath,
@@ -16,6 +17,7 @@ import {
 import {
   injectHtmlCommunitySeo,
   renderHtmlCommunitySitemapXml,
+  resolveHtmlCommunityLegacyRedirect,
 } from '../../src/services/html-community/seo.ts';
 
 const ALL_11_PRISM_LOCALES: Array<[string, HtmlCommunityLocale, string]> = [
@@ -100,6 +102,43 @@ describe('HTML Explore Prism 11-locale consumer, clean 2-level slugs, and /zh ro
     assert.equal(parseLocalizedHtmlCommunityPath('/zh-CN/html-explore/xiangqi-endgame-pro')?.locale, 'zh-CN');
   });
 
+  it('keeps localized tag destinations across redirects and Studio navigation', () => {
+    const path = '/zh/html-explore/tag/webgl';
+    assert.equal(resolveHtmlCommunityLegacyRedirect('/zh-CN/html/tag/WebGL', '?sort=new'), path + '?sort=new');
+    assert.equal(resolveHtmlCommunityLegacyRedirect(path), null);
+    const params = new URLSearchParams(spaPathnameToSearch(path));
+    assert.equal(params.get('page'), 'html');
+    assert.equal(params.get('topic'), 'webgl');
+  });
+
+  it('uses public listings for directory links, tag counts and detail FAQs', () => {
+    const parsed = parsePrismHtmlCommunityPublication(build11LocalePrismPublication({ environment: 'dev' }), 'dev');
+    const item = { ...parsed.items[0]!, sourceKind: 'user-published' as const, tags: ['webgl'],
+      visibility: 'public' as const, moderationStatus: 'approved' as const };
+    const hidden = ([
+      ['public', 'pending'], ['public', 'rejected'], ['public', 'taken_down'],
+      ['private', 'approved'], ['unlisted', 'approved'],
+    ] as const).map(([visibility, moderationStatus], i) => ({
+      ...item, id: 'hidden-' + i, slug: 'hidden-' + i, visibility, moderationStatus,
+    }));
+    const origin = 'https://open-design.ai';
+    const shell = '<html lang="en"><head><!-- studio:metadata --><!-- /studio:metadata --></head><body><div id="root"></div><script></script></body></html>';
+    const items = [item, { ...item, id: 'second', slug: 'second' }, ...hidden];
+    for (const path of ['/html-explore', '/html-explore/tag/webgl']) {
+      const html = injectHtmlCommunitySeo(shell, path, origin, null, { listItems: items });
+      assert.ok(html.includes('/html-explore/second'));
+      assert.doesNotMatch(html, /hidden-/);
+    }
+    assert.doesNotMatch(renderHtmlCommunitySitemapXml(origin, items), /hidden-|\/tag\/webgl/);
+    assert.ok(renderHtmlCommunitySitemapXml(origin, [...items, { ...item, id: 'third', slug: 'third' }])
+      .includes('/zh/html-explore/tag/webgl'));
+    for (const entry of hidden) {
+      const html = injectHtmlCommunitySeo(shell, '/html-explore/' + entry.slug, origin, entry);
+      assert.doesNotMatch(html, /FAQPage|aria-label="FAQ"/);
+      assert.match(html, /noindex/);
+    }
+  });
+
   it('parses all 11 locales, preserves remixTarget & stable timestamps, and rejects prod<-dev mismatch', () => {
     const raw = build11LocalePrismPublication({ environment: 'dev' });
     const parsedA = parsePrismHtmlCommunityPublication(raw, 'dev');
@@ -155,15 +194,22 @@ describe('HTML Explore Prism 11-locale consumer, clean 2-level slugs, and /zh ro
       hubCopyOverride: partial.hubByLocale.ja ?? null,
       categoryCopyOverride: partial.categoriesByLocale.ja?.games ?? null,
     });
-    assert.match(detailHtml, /<title>ブレイクアウト包囲 3D — OpenDesign Explore<\/title>/);
+    assert.match(detailHtml, /<title>ブレイクアウト包囲 3D — HTML5 Game Live Demo \| OpenDesign Explore<\/title>/);
     assert.match(detailHtml, /rel="canonical" href="https:\/\/open-design\.ai\/ja\/html-explore\/breakout-siege-3d"/);
     assert.match(detailHtml, /"@type":"FAQPage"/);
+    assert.match(detailHtml, /オープン|ホスティング|HTML作品をオンライン/);
     assert.doesNotMatch(detailHtml, /hreflang="tr"/);
+
+    const tagHtml = injectHtmlCommunitySeo(shell, '/html-explore/tag/webgl', 'https://open-design.ai', null, {
+      listItems: [item],
+    });
+    assert.match(tagHtml, /<title>#webgl Interactive HTML Examples &amp; Live Preview \| OpenDesign Explore<\/title>/);
+    assert.match(tagHtml, /rel="canonical" href="https:\/\/open-design\.ai\/html-explore\/tag\/webgl"/);
 
     const hubHtml = injectHtmlCommunitySeo(shell, '/ja/html-explore', 'https://open-design.ai', null, {
       hubCopyOverride: partial.hubByLocale.ja ?? null,
     });
-    assert.match(hubHtml, /<title>カスタム日本語タイトル<\/title>/);
+    assert.match(hubHtml, /<title>カスタム日本語タイトル \| OpenDesign Explore<\/title>/);
     assert.match(hubHtml, /<h1>カスタム見出し<\/h1>/);
   });
 

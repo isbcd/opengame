@@ -91,9 +91,9 @@
   },
   "locales": {
     "en": {
-      "hubTitle": "OpenDesign Explore — HTML Community, Free HTML Hosting & Interactive Creations",
-      "hubDescription": "Explore open-source HTML creations, interactive games, web prototypes, slide decks, and dashboards. Upload any HTML file, folder, or ZIP for free one-click cloud hosting, live preview, team review comments, and AI remixing.",
-      "hubHeading": "OpenDesign Explore · Free HTML Hosting & HTML Community",
+      "hubTitle": "Interactive HTML Examples, Live Preview & Free Hosting | OpenDesign Explore",
+      "hubDescription": "Explore interactive HTML apps, WebGL demos, dashboards, and games. Preview live, remix with AI, or host and share your own HTML artifacts free on OpenDesign.",
+      "hubHeading": "Explore Interactive HTML Creations & Live Artifacts",
       "brandSuffix": "OpenDesign Explore",
       "byTemplate": "By {author}",
       "detailDescTemplate": "Interactive {category} created by {author}. Preview live, leave review pins, or remix on OpenDesign Explore.",
@@ -102,9 +102,9 @@
       "categoryPrefix": "Category"
     },
     "zh-CN": {
-      "hubTitle": "OpenDesign Explore — HTML 社区、免费 HTML 托管与在线预览",
-      "hubDescription": "探索开源 HTML 互动作品、小游戏、网页原型、演示文稿与数据看板。上传 HTML 文件、文件夹或 ZIP，免费一键云端托管、实时预览、打点评审与 AI 二次创作。",
-      "hubHeading": "OpenDesign Explore · 免费 HTML 托管与互动社区",
+      "hubTitle": "交互式 HTML 作品广场、在线预览与免费托管 | OpenDesign Explore",
+      "hubDescription": "探索高质量交互式 HTML 网页、3D 动效、数据看板与小游戏。支持浏览器实时预览、AI 一键二创，免费托管并分享你的 HTML 与 AI 交互作品。",
+      "hubHeading": "探索交互式 HTML 作品与在线演示",
       "brandSuffix": "OpenDesign Explore",
       "byTemplate": "作者 {author}",
       "detailDescTemplate": "由 {author} 创作的互动{category}。支持实时预览、画面打点评论与 OpenDesign 一键二创。",
