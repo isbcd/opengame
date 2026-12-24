@@ -65,6 +65,59 @@ export function filterVisibleCategories<T extends { id: string }>(
   );
 }
 
+/**
+ * Selects the authoritative template catalog for the Featured wall & search view (OPEND-8875):
+ * when Prism publishes cloud templates, keep Prism first while preserving deduped official
+ * built-in workflow templates so built-in story keywords (e.g. Neon Rain / Cyber Chang'an) remain
+ * searchable on `/featured` without appending legacy repository fallbacks.
+ */
+export function selectFeaturedCatalogTemplates<
+  T extends { id: string; source?: string; builtin?: boolean },
+>(
+  templates: readonly T[],
+): { mode: 'catalog'; items: T[] } | { mode: 'fallback'; repoExtra: T[] } {
+  const prism = templates.filter((tpl) => tpl.source === 'prism');
+  if (prism.length > 0) {
+    const seen = new Set(prism.map((tpl) => tpl.id));
+    const builtin = templates.filter(
+      (tpl) => (tpl.source === 'builtin' || tpl.builtin === true) && !seen.has(tpl.id),
+    );
+    return { mode: 'catalog', items: [...prism, ...builtin] };
+  }
+  return {
+    mode: 'fallback',
+    repoExtra: templates.filter((tpl) => tpl.source === 'repository'),
+  };
+}
+
+const STRAY_TEMPLATE_TEXT_CHARS_RE = /[\uFFFC\uFEFF\u200B\u200C\u2060\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]+/g;
+
+/**
+ * Strips stray CMS object-replacement characters (`U+FFFC`), BOM/zero-width
+ * spacers, and invisible control characters from external template metadata.
+ */
+export function sanitizeTemplateDisplayText(raw: string | undefined | null): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(STRAY_TEMPLATE_TEXT_CHARS_RE, '').replace(/\s+/g, ' ').trim();
+}
+
+export function sanitizeTemplateTags(tags?: readonly string[]): string[] | undefined {
+  if (!tags?.length) return undefined;
+  const cleaned = tags.map(tag => sanitizeTemplateDisplayText(tag)).filter(Boolean);
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+export function sanitizeTemplateBeats<T extends { time?: string; title: string; description: string }>(
+  beats?: readonly T[],
+): Array<{ time?: string; title: string; description: string }> | undefined {
+  if (!beats?.length) return undefined;
+  return beats.map(beat => ({
+    ...(beat.time !== undefined ? { time: sanitizeTemplateDisplayText(beat.time) } : {}),
+    title: sanitizeTemplateDisplayText(beat.title),
+    description: sanitizeTemplateDisplayText(beat.description),
+  }));
+}
+
 export function normalizeCreationPrompt(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
@@ -232,14 +285,47 @@ const TIMESTAMP_ID_RE = /^\d{8,}(?:[_-]\d+)?$/;
 const SCRAMBLED_TYPE_RE = /^[a-z]{1,4}\d{2,}[a-z]{1,6}$/i;
 const RANDOM_MIXED_TOKEN_RE = /^(?=[A-Za-z0-9]{4,12}$)(?=.*[a-z])(?=.*[A-Z])[A-Za-z0-9]+$/;
 
+const ZH_NODE_LABEL_EN_MAP: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^图片生成$/, 'Image Generation'],
+  [/^视频生成$/, 'Video Generation'],
+  [/^语音合成$|^角色对白配音$|^旁白配音$|^配音$|^口播台词/, 'Voiceover TTS'],
+  [/^背景音乐$|^配乐$/, 'Background Music'],
+  [/^剧情梗概$|^故事梗概$/, 'Story Premise'],
+  [/^剧本|^分镜脚本|^漫剧分镜/, 'Storyboard Script'],
+  [/^AI\s*导演|^导演/, 'AI Director'],
+  [/^角色三视图|^角色设定|^角色参考/, 'Character Turnaround'],
+  [/^开场关键帧|^基准关键帧|^关键帧/, 'Keyframe'],
+  [/^分镜\s*(\d+)/, 'Shot $1'],
+  [/^动态漫片段\s*(\d+)/, 'Motion Comic Clip $1'],
+  [/^漫剧画格\s*(\d+)/, 'Comic Panel $1'],
+  [/^竖屏成片$|^导出成片$|^漫剧合成器$|^终剪成片$|^剪辑成片$/, 'Final Edit'],
+  [/^参考图|^场景参考/, 'Reference Image'],
+  [/^口型同步|^Lip-Sync/, 'Lip-Sync'],
+];
+
+const CJK_CHAR_RE = /[\u4e00-\u9fff]/;
+
+function localizeTemplateNodeLabelForEnglish(trimmed: string, fallback: string): string {
+  for (const [pattern, replacement] of ZH_NODE_LABEL_EN_MAP) {
+    if (pattern.test(trimmed)) {
+      const mapped = trimmed.replace(pattern, replacement).trim();
+      if (mapped && !CJK_CHAR_RE.test(mapped)) return mapped;
+    }
+  }
+  return fallback;
+}
+
 /**
  * Cleans auto-generated or garbled node labels from legacy template graphs
  * (e.g. "im3713age", "1758448936999141_4", "33131", "aQvtTt", "_leading").
+ * When `zh` is `false`, Chinese sample node labels (e.g. "图片生成") are localized
+ * into clean English so non-Chinese locales never leak CJK node cards (OPEND-8765).
  */
 export function sanitizeTemplateNodeLabel(
   rawLabel: string | undefined,
   typeTag: string,
   index: number,
+  zh = true,
 ): string {
   const fallback = `${typeTag} ${index + 1}`;
   if (typeof rawLabel !== 'string') return fallback;
@@ -251,11 +337,14 @@ export function sanitizeTemplateNodeLabel(
   // Reject opaque random ASCII tokens without spaces or CJK (e.g. "aQvtTt").
   if (
     !/\s/.test(trimmed) &&
-    !/[\u4e00-\u9fff]/.test(trimmed) &&
+    !CJK_CHAR_RE.test(trimmed) &&
     RANDOM_MIXED_TOKEN_RE.test(trimmed) &&
     !/^(Image|Video|Audio|Text|Shot|Clip|Scene|Script|Node|Stage|Editor|Director)/i.test(trimmed)
   ) {
     return fallback;
+  }
+  if (!zh && CJK_CHAR_RE.test(trimmed)) {
+    return localizeTemplateNodeLabelForEnglish(trimmed, fallback);
   }
   return trimmed;
 }

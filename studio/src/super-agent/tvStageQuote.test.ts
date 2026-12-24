@@ -6,6 +6,7 @@ import {
   confirmTvStageQuote,
   extractTurnTvStageQuotes,
   fetchTvQuoteConfirmationStatus,
+  inspectTvStageQuoteLiveState,
   parseTvStageQuoteFromToolEvent,
   refreshTvStageQuote,
 } from './tvStageQuote';
@@ -252,6 +253,116 @@ describe('tvStageQuote parser & confirmation client (OPEND-8429)', () => {
     expect(cards[0]!.alreadyExecutedInChat).toBe(true);
   });
 
+  it('preserves distinct node-scope quotes sharing default batchId while deduplicating same-scope re-quotes regardless of nodeIds order', () => {
+    const QUOTE_ID_C = 'c'.repeat(128);
+    const QUOTE_ID_D = 'd'.repeat(128);
+    const makeScopedMsg = (
+      id: string,
+      quoteId: string,
+      nodeIds: string[],
+      baselineCost: string,
+      retakeCap: string,
+      batchId = 'stage-default',
+    ): SuperAgentMessage => ({
+      id,
+      role: 'tool',
+      text: '',
+      createdAt: Number(id.replace(/\D/g, '')) || 1,
+      toolEvent: makeQuoteEvent({
+        callId: `call-${id}`,
+        inputPreview: JSON.stringify({
+          studio: 'tv',
+          projectId: 'proj-drama-1',
+          action: 'stage_produce',
+          params: { dryRun: true, nodeIds },
+        }),
+        outputPreview: JSON.stringify({
+          studio: 'tv',
+          action: 'stage_produce',
+          dryRun: true,
+          confirmationRequired: true,
+          retakeCapPercent: 20,
+          quote: {
+            quoteId,
+            canvasId: 'canvas-1',
+            expectedRevision: '15',
+            batchId,
+            baselineCost,
+            retakeCap,
+            ...(nodeIds.length === 1 ? { nodeId: nodeIds[0] } : { nodeIds }),
+            pricedNodeIds: nodeIds,
+          },
+        }),
+      }),
+    });
+
+    // Multi-stage quotes sharing default `stage-default` (e.g. Stage A casting vs Stage C audio) must not overwrite each other.
+    const stageACasting = makeScopedMsg('m1', QUOTE_ID_A, ['char_cat', 'char_villain', 'scene_alley'], '600', '120');
+    const stageCAudio = makeScopedMsg('m2', QUOTE_ID_B, ['aud_vo', 'aud_bgm'], '273', '54');
+    // Re-quoting Stage A with reordered nodeIds replaces Stage A without disturbing Stage C.
+    const stageACastingRevised = makeScopedMsg('m3', QUOTE_ID_C, ['scene_alley', 'char_cat', 'char_villain'], '620', '124');
+    // Single-node sibling quotes (e.g. neon-img-2 vs neon-vid-2) also stay distinct.
+    const singleVideo = makeScopedMsg('m4', QUOTE_ID_D, ['neon-vid-2'], '4126', '825');
+
+    const cards = extractTurnTvStageQuotes(
+      [stageACasting, stageCAudio, stageACastingRevised, singleVideo],
+      [TV_ARTIFACT],
+      new Set(),
+    );
+    expect(cards.map((c) => c.quoteId)).toEqual([QUOTE_ID_B, QUOTE_ID_C, QUOTE_ID_D]);
+    expect(cards.map((c) => c.baselineCost)).toEqual(['273', '620', '4126']);
+  });
+
+  it('does not let a truncated subset quote overwrite a full-canvas quote sharing stage-default', () => {
+    const fullMsg: SuperAgentMessage = {
+      id: 'm-full',
+      role: 'tool',
+      text: '',
+      createdAt: 1,
+      toolEvent: makeQuoteEvent({
+        callId: 'c-full',
+        outputPreview: `{
+  "studio": "tv",
+  "action": "stage_produce",
+  "dryRun": true,
+  "confirmationRequired": true,
+  "quote": {
+    "quoteId": "${QUOTE_ID_A}",
+    "baselineCost": "12000",
+    "retakeCap": "2400",
+    "canvasId": "canvas-1",
+    "expectedRevision": "15",
+    "batchId": "stage-default",
+    "pricedNodeIds": ["n1", "n2"…`,
+      }),
+    };
+    const truncatedSubsetMsg: SuperAgentMessage = {
+      id: 'm-trunc',
+      role: 'tool',
+      text: '',
+      createdAt: 2,
+      toolEvent: makeQuoteEvent({
+        callId: 'c-trunc',
+        outputPreview: `{
+  "studio": "tv",
+  "action": "stage_produce",
+  "dryRun": true,
+  "confirmationRequired": true,
+  "quote": {
+    "quoteId": "${QUOTE_ID_B}",
+    "baselineCost": "3600",
+    "retakeCap": "720",
+    "canvasId": "canvas-1",
+    "expectedRevision": "15",
+    "batchId": "stage-default",
+    "nodeIds": ["n1", "n2"…`,
+      }),
+    };
+    const cards = extractTurnTvStageQuotes([fullMsg, truncatedSubsetMsg], [TV_ARTIFACT], new Set());
+    expect(cards).toHaveLength(2);
+    expect(cards.map((c) => c.quoteId)).toEqual([QUOTE_ID_A, QUOTE_ID_B]);
+  });
+
   it('checks GET confirmation status and maps POST confirm responses accurately', async () => {
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(JSON.stringify({ quote_id: QUOTE_ID_A }), { status: 200 }))
@@ -450,5 +561,65 @@ describe('tvStageQuote parser & confirmation client (OPEND-8429)', () => {
     expect(mockFetch).toHaveBeenCalledTimes(2);
     expect(mockFetch.mock.calls[0][0]).toContain('/api/opentv/projects/proj-drama-1/canvases/canvas-1');
     expect(mockFetch.mock.calls[1][0]).toContain('/api/opentv/projects/proj-drama-1/quote-confirmations');
+  });
+
+  it('inspects live canvas state to downgrade all-covered quotes (OPEND-8697) and flag stale revisions (OPEND-8758)', async () => {
+    const parsed = parseTvStageQuoteFromToolEvent(makeQuoteEvent(), [TV_ARTIFACT])!;
+    // 1. All quoted nodes already completed or running -> all_covered
+    const coveredFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        id: 'canvas-1',
+        revision: '15',
+        graph: {
+          nodes: [
+            { id: 'char_luli', type: 'image', data: { status: 'completed', outputAssets: [{ id: 'a1' }] } },
+            { id: 'char_suyao', type: 'image', data: { status: 'running' } },
+          ],
+        },
+      }), { status: 200 }),
+    );
+    const coveredState = await inspectTvStageQuoteLiveState(parsed, 'ws-123', coveredFetch);
+    expect(coveredState.kind).toBe('all_covered');
+    expect(coveredState.completedNodeIds).toEqual(['char_luli']);
+    expect(coveredState.activeNodeIds).toEqual(['char_suyao']);
+
+    // 2. Canvas revision advanced with unfinished nodes -> revision_stale
+    const staleFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        id: 'canvas-1',
+        revision: '22',
+        graph: {
+          nodes: [
+            { id: 'char_luli', type: 'image', data: { status: 'completed' } },
+            { id: 'char_suyao', type: 'image', data: { status: 'idle' } },
+          ],
+        },
+      }), { status: 200 }),
+    );
+    const staleState = await inspectTvStageQuoteLiveState(parsed, 'ws-123', staleFetch);
+    expect(staleState.kind).toBe('revision_stale');
+    expect(staleState.liveRevision).toBe('22');
+    expect(staleState.completedNodeIds).toEqual(['char_luli']);
+
+    // 3. Refresh returning alreadyCovered: true marks card allCovered & disables confirmation
+    const alreadyCoveredRefresh = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'canvas-1', revision: '22' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        quoteId: QUOTE_ID_B,
+        canvasId: 'canvas-1',
+        expectedRevision: '22',
+        batchId: 'stage-casting-r1',
+        baselineCost: '0',
+        retakeCap: '0',
+        nodeIds: ['char_luli', 'char_suyao'],
+        pricedNodeIds: ['char_luli', 'char_suyao'],
+        alreadyCovered: true,
+      }), { status: 200 }));
+    const refreshed = await refreshTvStageQuote(parsed, 'ws-123', alreadyCoveredRefresh);
+    expect(refreshed.ok).toBe(true);
+    if (refreshed.ok) {
+      expect(refreshed.card.allCovered).toBe(true);
+      expect(refreshed.card.canConfirmInChat).toBe(false);
+    }
   });
 });

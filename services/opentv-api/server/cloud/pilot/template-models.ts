@@ -1,3 +1,4 @@
+import { reconcileSpeechVoiceForCatalog } from '../../../../../packages/opentv-shared/speech-voices.ts';
 import type { CanvasNode, WorkflowTemplate } from '../../../../../packages/opentv-shared/types.ts';
 import { normalizeCloudMediaModel, resolveCloudModelAliases, type CloudCatalogModelEntry } from './media.ts';
 
@@ -10,6 +11,7 @@ export const CLOUD_TEMPLATE_MODEL_FAMILY_MAP: Readonly<Record<string, readonly s
   // Audio / TTS
   'google/gemini-2.5-flash-tts': ['byteplus-tts-2', 'elevenlabs-v3'],
   'gemini-2.5-flash-tts': ['byteplus-tts-2', 'elevenlabs-v3'],
+  'byteplus-tts-2': ['byteplus-tts-2', 'elevenlabs-v3'],
 
   // Image families (Seedream / GPT Image / Nano Banana / LibTV / Nebula / Midjourney)
   'doubao-seedream-5-5': ['seedream-5.5', 'seedream-5.0-pro', 'nano-banana-3'],
@@ -30,6 +32,7 @@ export const CLOUD_TEMPLATE_MODEL_FAMILY_MAP: Readonly<Record<string, readonly s
   'midjourney-v7': ['nano-banana-3', 'seedream-5.5', 'gpt-image-2.6-flare'],
 
   // Video families (Seedance / Star-Video / Wan / Kling / Hailuo / LibTV / Upscalers)
+  'doubao-seedance-2-0': ['doubao-seedance-2-0-260128', 'doubao-seedance-2-5-260628', 'happywan'],
   'seedance-2.5': ['doubao-seedance-2-5-260628', 'doubao-seedance-2-5-flash-261115', 'happywan'],
   'doubao-seedance-pro': ['doubao-seedance-2-5-260628', 'doubao-seedance-2-0-260128', 'happywan'],
   'star-video2.5': ['doubao-seedance-2-5-260628', 'happywan', 'minimax-h3'],
@@ -236,13 +239,35 @@ export function adaptCanvasNodesForCloud(
       fallbackUnknownModels,
       env,
     );
-    if (nextModel === rawData.model) return node;
+
+    let voicePatch: Record<string, string> | undefined;
+    const isTtsNode =
+      nodeType.trim().toLowerCase() === 'audio'
+      && (!mode || (!mode.includes('music') && !mode.includes('sfx')));
+    if (isTtsNode && liveByBare.size > 0) {
+      const nextBareLower = nextModel.trim().replace(/^opendesign:/, '').toLowerCase();
+      const liveEntry = liveByBare.get(nextBareLower);
+      if (liveEntry?.voices?.length) {
+        for (const key of ['voiceId', 'speakerVoice', 'voice'] as const) {
+          const current = typeof rawData[key] === 'string' ? rawData[key].trim() : '';
+          if (!current) continue;
+          const reconciled = reconcileSpeechVoiceForCatalog(current, liveEntry.voices, liveEntry.defaultVoice);
+          if (reconciled && reconciled !== current) {
+            voicePatch ??= {};
+            voicePatch[key] = reconciled;
+          }
+        }
+      }
+    }
+
+    if (nextModel === rawData.model && !voicePatch) return node;
     changed = true;
     return {
       ...node,
       data: {
         ...node.data,
-        model: nextModel,
+        ...(nextModel !== rawData.model ? { model: nextModel } : {}),
+        ...(voicePatch ?? {}),
       },
     };
   });
