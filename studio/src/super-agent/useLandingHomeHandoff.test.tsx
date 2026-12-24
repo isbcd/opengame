@@ -450,7 +450,7 @@ describe('useLandingHomeHandoff', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it.each(['partial same', 'partial switch', 'failed same', 'failed switch', 'upload failure', 'cold login'])(
+  it.each(['partial same', 'partial switch', 'failed same', 'failed switch', 'unavailable same', 'incomplete same', 'incomplete switch', 'upload failure', 'cold login'])(
     'requires a continuous guest login before sending on %s', async scenario => {
       const id = 'h-model-1';
       safeSessionStorage()?.setItem(LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({ id, createdAt: Date.now() }));
@@ -461,6 +461,8 @@ describe('useLandingHomeHandoff', () => {
         bindOnly ? { status: 'bound' } : { status: 'claimed', record, canAutoSend: true });
       const account = { state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'original' } };
       if (scenario.startsWith('failed')) mocks.readHostedAccountSummary.mockRejectedValueOnce(new Error('offline'));
+      if (scenario === 'unavailable same') mocks.readHostedAccountSummary.mockResolvedValueOnce({ state: 'unavailable' });
+      if (scenario.startsWith('incomplete')) mocks.readHostedAccountSummary.mockResolvedValueOnce({ state: 'signed-in', activeWorkspace: null });
       if (scenario.startsWith('partial')) mocks.readHostedAccountSummary.mockResolvedValueOnce({ ...account, activeWorkspace: null });
       if (scenario === 'cold login') mocks.readHostedAccountSummary.mockResolvedValueOnce({ state: 'signed-out' });
       mocks.readHostedAccountSummary.mockResolvedValue(scenario.endsWith('switch') ? { ...account, appUserId: 'other' } : account);
@@ -483,19 +485,27 @@ describe('useLandingHomeHandoff', () => {
       }
       expect(mocks.uploadSuperAgentFile).not.toHaveBeenCalled();
       expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+      if (scenario.startsWith('failed') || scenario === 'unavailable same' || scenario === 'cold login') {
+        expect(mocks.claimLandingHomeHandoff).not.toHaveBeenCalled();
+      }
+      if (scenario.startsWith('incomplete')) {
+        expect(mocks.claimLandingHomeHandoff).toHaveBeenCalledWith(id, expect.any(String), null, true, true);
+      }
       if (scenario.startsWith('partial')) {
         expect(mocks.claimLandingHomeHandoff).toHaveBeenCalledWith(id, expect.any(String),
           expect.objectContaining({ appUserId: 'first' }), true);
       }
       await render(2);
-      if (scenario.startsWith('failed') || scenario.endsWith('switch')) {
+      if (scenario.startsWith('incomplete') || scenario === 'partial switch') {
         expect(mocks.uploadSuperAgentFile).not.toHaveBeenCalled();
         expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
-        if (scenario.startsWith('failed')) expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+        if (scenario.startsWith('incomplete')) expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
         return;
       }
       expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
-      expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ autoSend: scenario === 'cold login' }));
+      expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        autoSend: scenario === 'cold login' || scenario.startsWith('failed') || scenario === 'unavailable same',
+      }));
     },
   );
 

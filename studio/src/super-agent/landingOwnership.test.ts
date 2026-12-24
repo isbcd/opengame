@@ -61,10 +61,14 @@ it('remembers the first guest login across a reload before the workspace is know
   expect(await claimLandingHomeHandoff('draft', 'tab', { ...complete, workspaceId: 'changed' })).toEqual({ status: 'mismatch' });
 });
 
-it('does not transfer an unverified first login to the next account after reload', async () => {
+it('leaves an inconclusive guest bind retryable and blocks a definite incomplete signed-in identity', async () => {
   await seed('guest');
-  await claimLandingHomeHandoff('draft', 'tab', null, true);
   const owner = { appUserId: 'later', workspaceId: 'workspace' };
+  expect(await claimLandingHomeHandoff('draft', 'tab', null, true)).toEqual({ status: 'bound' });
+  expect(await claimLandingHomeHandoff('draft', 'tab', owner)).toMatchObject({ status: 'claimed', canAutoSend: true });
+
+  await seed('guest');
+  expect(await claimLandingHomeHandoff('draft', 'tab', null, true, true)).toEqual({ status: 'bound' });
   expect(await claimLandingHomeHandoff('draft', 'tab', owner)).toEqual({ status: 'unavailable' });
   expect(await readLandingHomeHandoff('draft')).toMatchObject({ prompt: 'original' });
 });

@@ -74,7 +74,7 @@ async function uploadHandoffFiles(
   return { attachments, failedCount };
 }
 
-async function readHostedAccountIdentity(): Promise<HostedAccountIdentity | 'signed-out' | null> {
+async function readHostedAccountIdentity(): Promise<HostedAccountIdentity | 'signed-out' | 'incomplete' | null> {
   try {
     // A cached summary can outlive a session or workspace change in another tab.
     const account = await readHostedAccountSummary(false, false);
@@ -82,7 +82,7 @@ async function readHostedAccountIdentity(): Promise<HostedAccountIdentity | 'sig
     if (account.state !== 'signed-in') return null;
     const appUserId = account.appUserId?.trim();
     const workspaceId = account.activeWorkspace?.id?.trim();
-    return appUserId ? { appUserId, workspaceId: workspaceId ?? '' } : null;
+    return appUserId ? { appUserId, workspaceId: workspaceId ?? '' } : 'incomplete';
   } catch {
     console.warn('[useLandingHomeHandoff] Waiting for a verified account.');
     return null;
@@ -196,7 +196,7 @@ function useStudioLandingHomeHandoff({
       const epoch = latestRef.current.cloudAccountEpoch;
       const current = owner && refresh ? await readHostedAccountIdentity() : owner;
       if (!stillHere()) return 'left';
-      if (current === 'signed-out' || (owner && !current?.workspaceId) || epoch !== latestRef.current.cloudAccountEpoch) return 'wait';
+      if (current === 'signed-out' || current === 'incomplete' || (owner && !current?.workspaceId) || epoch !== latestRef.current.cloudAccountEpoch) return 'wait';
       if (!sameHostedAccountIdentity(owner, current)) {
         retire();
         return 'stop';
@@ -319,17 +319,21 @@ function useStudioLandingHomeHandoff({
           }
 
           const verifyOwner = tracksCloudAccountEpoch && peeked.ownerKind !== 'unknown';
-          const owner = verifyOwner ? await readHostedAccountIdentity() : null;
+          const identity = verifyOwner ? await readHostedAccountIdentity() : null;
           if (!mounted.current || currentGameUrl().href !== url.href) return;
-          if (owner === 'signed-out') { unavailable = true; return; }
           const prior = claimedRef.current?.id === homeHandoffId ? claimedRef.current : null;
           if (prior?.guestIdentityUncertain && !prior.owner) return;
+          if (identity === 'signed-out' || (verifyOwner && identity === null)) {
+            unavailable = true;
+            return;
+          }
+          const owner = identity === 'incomplete' ? null : identity;
           if ((prior?.owner && owner && conflictsWithLandingOwner(prior.owner, owner)) ||
               (owner && evaluateHandoffAccountMatch(peeked, owner.appUserId) === 'mismatch')) {
             await rejectStaleUpload();
             return;
           }
-          const incomplete = verifyOwner && !owner?.workspaceId;
+          const incomplete = verifyOwner && (identity === 'incomplete' || !owner?.workspaceId);
           const attempt: NonNullable<typeof claimedRef.current> = prior ?? { id: homeHandoffId, owner };
           if (owner && !attempt.owner?.workspaceId) attempt.owner = owner;
           if (incomplete && peeked.ownerKind === 'guest') attempt.guestIdentityUncertain = true;
@@ -342,7 +346,9 @@ function useStudioLandingHomeHandoff({
             (!latestRef.current.agentsLoaded || (!tracksCloudAccountEpoch && !Array.isArray(selected?.models))));
           if (waitingForModel && !verifyOwner) return;
           const bindOnly = incomplete || waitingForModel || accountEpochChanged();
-          const claimed = await claimLandingHomeHandoff(homeHandoffId, tabId, owner, bindOnly);
+          const claimed = identity === 'incomplete'
+            ? await claimLandingHomeHandoff(homeHandoffId, tabId, owner, bindOnly, true)
+            : await claimLandingHomeHandoff(homeHandoffId, tabId, owner, bindOnly);
           if (claimed.status === 'unavailable') { unavailable = true; return; }
           if (claimed.status === 'mismatch') {
             await rejectStaleUpload();
@@ -358,7 +364,7 @@ function useStudioLandingHomeHandoff({
             return;
           }
           if (bindOnly || claimed.status === 'bound') {
-            if (incomplete || retryQueuedRef.current) unavailable = true;
+            if ((incomplete && !(peeked.ownerKind === 'guest' && identity === 'incomplete')) || retryQueuedRef.current) unavailable = true;
             return;
           }
           const { record } = claimed;
@@ -399,7 +405,7 @@ function useStudioLandingHomeHandoff({
           // draft available so a later readiness retry can verify it before dispatching.
           if (owner) {
             const accountAfterUpload = await readHostedAccountIdentity();
-            if (accountAfterUpload === 'signed-out' || !accountAfterUpload?.workspaceId) { unavailable = true; return; }
+            if (!accountAfterUpload || accountAfterUpload === 'signed-out' || accountAfterUpload === 'incomplete' || !accountAfterUpload.workspaceId) { unavailable = true; return; }
             if (!sameHostedAccountIdentity(owner, accountAfterUpload)) {
               await rejectStaleUpload();
               return;

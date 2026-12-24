@@ -398,6 +398,7 @@ export async function claimLandingHomeHandoff(
   tabId: string,
   owner: HostedAccountIdentity | null,
   bindOnly = false,
+  uncertainIdentity = false,
 ): Promise<ClaimLandingHomeHandoffResult> {
   const trimmedId = id.trim();
   if (!trimmedId) return { status: 'missing' };
@@ -450,10 +451,14 @@ export async function claimLandingHomeHandoff(
         // Binding alone does not reserve the right to submit.
         if (bindOnly || (owner && !owner.workspaceId)) {
           if (!raw.processingTabId) {
-            const guestIdentityUncertain = parsed.ownerKind === 'guest' && !owner?.workspaceId;
+            const guestIdentityUncertain = parsed.ownerKind === 'guest' && (uncertainIdentity || Boolean(owner && !owner.workspaceId));
             const processingOwner = raw.processingOwner?.workspaceId ? raw.processingOwner : owner ?? raw.processingOwner;
             if (guestIdentityUncertain || processingOwner !== raw.processingOwner) {
-              store.put({ ...raw, processingOwner, ...(guestIdentityUncertain ? { guestIdentityUncertain } : {}) });
+              store.put({
+                ...raw,
+                ...(processingOwner ? { processingOwner } : {}),
+                ...(guestIdentityUncertain ? { guestIdentityUncertain } : {}),
+              });
             }
           }
           outcome = { status: 'bound' };
