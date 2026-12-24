@@ -12,6 +12,7 @@ import {
   type HtmlCommunityStats,
   type HtmlCommunityVisibility,
 } from '../../../shared/html-community.ts';
+import { localizeBundlePaths } from './bundle-paths.ts';
 import { normalizeHtmlCategory, normalizeHtmlTags } from './helpers.ts';
 import { runHtmlSafetyChecks } from '../../../shared/html-community-safety.ts';
 import { assertOwnerMayEdit, HtmlCommunityError } from './policy.ts';
@@ -124,6 +125,9 @@ export async function executeUploadAndDeploy(deps: {
   const rawFiles = await decodeUploadBundle(input, maxBytes);
   const shaken = treeShakeHtmlBundle(rawFiles, { requestedEntry: input.entryPath });
 
+  if (shaken.optimization.keptBytes <= maxBytes) {
+    shaken.optimization.keptBytes = localizeBundlePaths(shaken.files, maxBytes);
+  }
   if (shaken.optimization.keptBytes > maxBytes) {
     const limitMb = Math.round(maxBytes / (1024 * 1024));
     throw new HtmlCommunityError(

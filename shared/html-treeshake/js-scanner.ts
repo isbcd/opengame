@@ -305,3 +305,29 @@ export function extractJsReferences(
   }
   return [...found];
 }
+
+/** Rewrite literal module specifiers only. Expressions and unrelated strings retain their original spelling. */
+export function rewriteStaticModulePaths(code: string, resolve: (value: string) => string): string {
+  if (!code.includes('/') || !/\b(?:import|from)\b/.test(code)) return code;
+  const tokens = scanJsTokens(code);
+  const parts: string[] = [];
+  let offset = 0;
+  for (let i = 1; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    if (token.kind !== 'str' || !token.value.startsWith('/')) continue;
+    const prev = tokens[i - 1]!;
+    const before = tokens[i - 2];
+    const next = tokens[i + 1];
+    const literalImport = prev.kind === 'id' && (prev.text === 'from' || prev.text === 'import');
+    const dynamicImport = prev.kind === 'op' && prev.text === '(' && before?.kind === 'id' && before.text === 'import'
+      && next?.kind === 'op' && (next.text === ')' || next.text === ',');
+    if (!literalImport && !dynamicImport) continue;
+    const raw = code.slice(token.start + 1, token.end - 1);
+    if (token.value !== raw) continue;
+    const rewritten = resolve(raw);
+    if (rewritten === raw) continue;
+    parts.push(code.slice(offset, token.start + 1), rewritten);
+    offset = token.end - 1;
+  }
+  return offset ? parts.join('') + code.slice(offset) : code;
+}

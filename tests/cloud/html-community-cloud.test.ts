@@ -743,3 +743,36 @@ test('pending share pages keep the author detail available without offering a pu
   assert.match(html, /<iframe /);
   assert.doesNotMatch(html, /href="[^"]*\/html-explore\//);
 });
+
+test('static bundled resources resolve inside the published creation', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const files = [
+    { path: 'index.html', text: VALID_HTML.replace('</body>', `
+      <link rel="stylesheet" href="/assets/theme.css">
+      <script type="module" src="/assets/main.js?v=1"></script>
+      <img src="/assets/star.svg#icon"><img src="/missing.png">
+      <script type="module">import '/assets/orbit.js';</script></body>`) },
+    { path: 'assets/main.js', text: "import { orbit } from '/assets/orbit.js'; export * from '/assets/orbit.js'; import('/assets/orbit.js'); const path = '/assets/orbit.js'; import('/assets/orbit.js' + path);" },
+    { path: 'assets/orbit.js', text: 'export const orbit = 1;' },
+    { path: 'assets/theme.css', text: "body { background: url('/assets/star.svg#icon'); }" },
+    { path: 'assets/star.svg', text: '<svg></svg>' },
+  ];
+  const { submission } = await h.service.uploadAndDeploy(owner, { files });
+  const read = async (path: string) => {
+    const response = await h.app.request(new URL(path, submission.shareUrl).href);
+    assert.equal(response.status, 200, path);
+    return response.text();
+  };
+  const html = await read('index.html');
+  assert.match(html, /src="(?:\.\/)?assets\/main\.js\?v=1"/);
+  assert.match(html, /href="(?:\.\/)?assets\/theme\.css"/);
+  assert.match(html, /import '(?:\.\/)?assets\/orbit\.js'/);
+  assert.match(html, /src="\/missing\.png"/);
+  const script = await read('assets/main.js');
+  assert.equal(script.match(/'\.\/orbit\.js'/g)?.length, 3);
+  assert.ok(script.includes("const path = '/assets/orbit.js'; import('/assets/orbit.js' + path)"));
+  assert.match(await read('assets/theme.css'), /url\('\.?\/?star\.svg#icon'\)/);
+  assert.match(await read('assets/orbit.js'), /orbit = 1/);
+  assert.equal(await read('assets/star.svg'), '<svg></svg>');
+});
