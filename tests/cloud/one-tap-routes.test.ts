@@ -2050,7 +2050,6 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       assert.equal(logoutRes.status, 200);
       const promptAfterLogout = promptViewed('entry-after-logout');
       assert.equal(await postBatch(sessionB, [promptAfterLogout], guestDeviceC), 1);
-
       await cloudTracking.shutdown({ timeoutMs: 2000 });
       assert.equal(sink.events.filter(event => event.event !== 'auth_journey_stage_reached').length, 4);
       assert.equal(sink.events.filter(event => event.event === 'auth_journey_stage_reached').length, 4);
