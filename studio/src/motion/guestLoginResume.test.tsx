@@ -515,7 +515,7 @@ it.each([undefined, 'verified-template'])('attributes a prepared project with ca
 });
 
 for (const editorOpen of [false, true]) {
-  it.each(['success', '401', '403', '404', 'user', 'workspace', 'draft', 'wrong-project'])(
+  it.each(['success', 'new-click', 'same-click', 'clear', '401', '403', '404', 'user', 'workspace', 'draft', 'wrong-project'])(
     `preserves attribution until a prepared open succeeds (editor=${editorOpen}, %s)`, async mode => {
       if (editorOpen) {
         const meta = document.createElement('meta');
@@ -539,6 +539,9 @@ for (const editorOpen of [false, true]) {
         if (mode === 'user' || mode === 'workspace') {
           setPrivateSwrIdentity({ userId: mode === 'user' ? 'user-2' : 'user-1', workspaceId: mode === 'workspace' ? 'ws-2' : 'ws-1' });
         }
+        if (mode === 'new-click') syncTemplateAttributionForProject({ templateId: 'newer-template' });
+        if (mode === 'same-click') syncTemplateAttributionForProject({ templateId: 'prior-active' });
+        if (mode === 'clear') clearActiveTemplateAttribution();
         if (mode === 'draft') saveAuthPendingDraft({ action: 'create_project', idempotencyKey: 'replacement' });
         if (mode === 'wrong-project') return Response.json({ projectId: CREATED, revision: 'r2' });
         return response;
@@ -546,8 +549,13 @@ for (const editorOpen of [false, true]) {
       await mountApp();
       expect(opens).toEqual([[editorOpen, 'prior-active']]);
       expect(projectPosts(api.calls)).toEqual([SAMPLE]);
-      expect(location.pathname).toBe(mode === 'success' ? '/editor/' + SAMPLE : '/explore');
-      expect(readActiveTemplateAttribution()?.templateId).toBe(mode === 'success' ? 'verified-template' : 'prior-active');
+      const opened = ['success', 'new-click', 'same-click', 'clear'].includes(mode);
+      expect(location.pathname).toBe(opened ? '/editor/' + SAMPLE : '/explore');
+      if (mode === 'clear') expect(readActiveTemplateAttribution()).toBeNull();
+      else {
+        const expected = mode === 'success' ? 'verified-template' : mode === 'new-click' ? 'newer-template' : 'prior-active';
+        expect(readActiveTemplateAttribution()?.templateId).toBe(expected);
+      }
       if (mode === 'draft') expect(readAuthPendingDraft()?.idempotencyKey).toBe('replacement');
     },
   );

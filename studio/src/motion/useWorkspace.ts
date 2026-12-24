@@ -26,6 +26,7 @@ import { readV2ShareReferral } from './trackingV2';
 import { studioPathname, publicUrl } from '../utils/publicBase';
 import {
   clearActiveTemplateAttribution,
+  getTemplateAttributionRevision,
   rememberActiveTemplateAttribution,
   syncTemplateAttributionForProject,
 } from './entitlementAttribution';
@@ -482,10 +483,12 @@ export function useWorkspace(
     const epoch = getPrivateCacheEpoch();
     const ownsDraft = () => prepared && readAuthPendingDraft()?.idempotencyKey === prepared.idempotencyKey;
     let preparedTemplateId: string | undefined;
-    const confirmPreparedOpen = (projectId?: string | null) => {
+    const confirmPreparedOpen = (projectId: string | null | undefined, revision: number | undefined) => {
       if (!prepared) return true;
       if (!ownsDraft() || epoch !== getPrivateCacheEpoch() || projectId !== prepared.projectId) return false;
-      syncTemplateAttributionForProject({ templateId: preparedTemplateId });
+      if (revision === getTemplateAttributionRevision()) {
+        syncTemplateAttributionForProject({ templateId: preparedTemplateId });
+      }
       return true;
     };
     try {
@@ -508,6 +511,7 @@ export function useWorkspace(
       }
       // A supporting cloud server checks the source and activates the target in one request.
       if (route.existing && navigate !== navigateWorkspace && document.head.querySelector('meta[name="openmotion-runtime"][data-editor-open="1"]')) {
+        const attributionRevision = prepared ? getTemplateAttributionRevision() : undefined;
         const opened = await request<OpenedPreview>(path + '?view=editor', { method: 'POST', ...jsonBody(options ?? {}) });
         const target = route.existing;
         if ((target.projectId && target.projectId !== opened.projectId) || (target.sessionId && target.sessionId !== opened.sessionId)) {
@@ -520,7 +524,7 @@ export function useWorkspace(
         const href = opened.sessionId
           ? sessionHref(opened.sessionId, opened.projectId, Boolean(route.session && opened.projectId && (route.revealArtifact ?? true)))
           : projectHref(opened.projectId!);
-        if (!confirmPreparedOpen(opened.projectId)) return false;
+        if (!confirmPreparedOpen(opened.projectId, attributionRevision)) return false;
         clearAuthPendingDraft();
         if (opened.projectId) setActiveProjectId(opened.projectId);
         navigate(href, false, resolved ?? undefined);
@@ -529,10 +533,11 @@ export function useWorkspace(
       const current = await request<WorkspaceStatus>(workspaceStatusPath);
       if (effectiveProjectId && current.projectId !== effectiveProjectId) throw new Error('当前项目已切换，请刷新后重试。');
       if (prepared && (!ownsDraft() || epoch !== getPrivateCacheEpoch())) return false;
+      const attributionRevision = prepared ? getTemplateAttributionRevision() : undefined;
       const next = await request<WorkspaceStatus>(path, {
         method: 'POST', ...jsonBody({ expectedRevision: current.revision, expectedProjectId: current.projectId, ...options }),
       });
-      if (!confirmPreparedOpen(next.projectId)) return false;
+      if (!confirmPreparedOpen(next.projectId, attributionRevision)) return false;
       if (options?.instruction) { try { localStorage.removeItem('motion.home.draft.v1'); } catch {} }
       clearAuthPendingDraft();
       navigate(route.session && next.sessionId ? sessionHref(next.sessionId, next.projectId, route.revealArtifact ?? true) : projectHref(next.projectId));
