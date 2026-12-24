@@ -77,7 +77,9 @@ export function buildHandoffDraftSeed(
     ...(payload[landingCommit] ? { landing: { accept: payload[landingCommit], attachments: payload.attachments ?? [] } } : {}),
     ...(payload.requestId ? { requestId: payload.requestId } : {}),
     ...(includeGameBrief && payload.gameBriefRequestId ? { gameBriefRequestId: payload.gameBriefRequestId } : {}),
-    ...(payload.hiddenInstructions ? { hiddenInstructions: payload.hiddenInstructions } : {}),
+    // An auto-send may fall back to an editable draft. Only its structured options follow edits.
+    ...(payload.hiddenInstructions && !(landingCommit in payload || silentLandingRestore in payload)
+      ? { hiddenInstructions: payload.hiddenInstructions } : {}),
     ...(payload.contextTags?.length ? { contextTags: payload.contextTags } : {}),
     ...(payload.motionOptions ? { motionOptions: payload.motionOptions } : {}),
     mode: payload.mode,

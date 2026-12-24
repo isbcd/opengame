@@ -11,6 +11,7 @@ import {
   isRolloutAutoSendEnabled,
   peekLandingHomeHandoffId,
 } from './landingHomeHandoff';
+import { mergeSeededOptionTags } from './mergeSeededOptionTags';
 import { withoutSuperAgentPromptLink } from './superAgentPromptLink';
 
 describe('landingHomeHandoff', () => {
@@ -23,6 +24,15 @@ describe('landingHomeHandoff', () => {
     expect(payload.contextTags).toBeUndefined();
   });
 
+  it('landing regression: replaces an edited image ratio', () => {
+    const payload = buildLandingHomeHandoffPayload({
+      id: 'image', ownerKind: 'authenticated', ownerAccountId: 'a', rolloutAutoSend: false,
+      mode: 'image', prompt: 'Coffee', media: { ratio: '16:9' }, files: [],
+    }, []);
+    const ratio = { kind: 'param', label: '1:1', source: 'explicit', optionKey: 'imageParams.aspect_ratio' } as const;
+    expect(mergeSeededOptionTags(payload.contextTags, [ratio], new Set([ratio.optionKey]), false)).toEqual([ratio]);
+    expect(payload.hiddenInstructions ?? '').not.toContain('16:9');
+  });
 
   afterEach(() => {
     clearLandingHomeHandoffPointer();
@@ -84,10 +94,10 @@ describe('landingHomeHandoff', () => {
     expect(payload.attachments).toHaveLength(1);
     expect(payload.attachments?.[0]?.title).toBe('gift-card.png');
     expect(payload.contextTags?.map(tag => `${tag.optionKey}:${tag.label}`)).toEqual([
-      'model:doubao-seedance-2-5-260628',
-      'ratio:16:9',
-      'duration:10s',
-      'resolution:1080p',
+      'videoModelId:doubao-seedance-2-5-260628',
+      'videoParams.ratio:16:9',
+      'videoParams.duration:10s',
+      'videoParams.resolution:1080p',
     ]);
     expect(payload.hiddenInstructions).toContain('Preferred model selected on landing page: doubao-seedance-2-5-260628');
     expect(payload.hiddenInstructions).toContain('Aspect ratio: 16:9');

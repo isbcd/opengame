@@ -148,17 +148,15 @@ export function isKnownLandingMediaModel(
   model: string | undefined,
   mode?: SuperAgentHandoffPayload['mode'],
 ): boolean {
-  const canonical = normalizeLandingCloudModelId(model);
-  if (!canonical) return false;
-  const wanted = canonical.toLowerCase();
-  const matched = openDesignModels.find(
-    entry => entry.modelId.toLowerCase() === wanted || entry.label.toLowerCase() === wanted,
-  );
-  if (!matched) return false;
-  if (mode === 'image') return matched.modality === 'image';
-  if (mode === 'audio') return matched.modality === 'audio';
-  if (mode === 'media') return matched.modality === 'video' || matched.modality === 'image' || matched.modality === 'audio';
-  return true;
+  return Boolean(landingMediaModel(normalizeLandingCloudModelId(model), mode));
+}
+
+function landingMediaModel(canonical: string | null | undefined, mode?: SuperAgentHandoffPayload['mode']) {
+  const wanted = canonical?.toLowerCase();
+  if (!wanted) return;
+  return openDesignModels.find(entry =>
+    (entry.modelId.toLowerCase() === wanted || entry.label.toLowerCase() === wanted) &&
+    (mode !== 'image' && mode !== 'audio' || entry.modality === mode));
 }
 
 function readPointerId(): string | null {
@@ -560,28 +558,33 @@ export function buildLandingHomeHandoffPayload(
   const instructionLines: string[] = [];
 
   const canonicalModel = normalizeLandingCloudModelId(handoff.model);
-  if (canonicalModel && isKnownLandingMediaModel(canonicalModel, handoff.mode)) {
+  const mediaModel = landingMediaModel(canonicalModel, handoff.mode);
+  const modality = mediaModel?.modality ?? (handoff.mode === 'image' || handoff.mode === 'audio' ? handoff.mode
+    : handoff.studio === 'image' || handoff.studio === 'audio' ? handoff.studio : 'video');
+  if (canonicalModel && mediaModel) {
     contextTags.push({
       kind: 'param',
       label: canonicalModel,
       source: 'explicit',
-      optionKey: 'model',
+      optionKey: `${modality}ModelId`,
     });
     instructionLines.push(`Preferred model selected on landing page: ${canonicalModel}`);
   }
   for (const [key, label] of MEDIA_PARAM_LABELS) {
     const value = handoff.media[key];
     if (!value) continue;
+    const field = key === 'ratio' && modality === 'image' ? 'aspect_ratio'
+      : key === 'sampleRate' ? 'sample_rate' : key === 'format' && modality === 'image' ? 'output_format' : key;
     contextTags.push({
       kind: 'param',
       label: value,
       source: 'explicit',
-      optionKey: key,
+      optionKey: `${modality}Params.${field}`,
     });
     instructionLines.push(`${label}: ${value}`);
   }
 
-  const hiddenInstructions = instructionLines.length > 0
+  const hiddenInstructions = options?.autoSend && handoff.rolloutAutoSend && instructionLines.length > 0
     ? `[Landing Home Composer Parameters]\n${instructionLines.join('\n')}`
     : undefined;
 

@@ -441,7 +441,7 @@ describe('useLandingHomeHandoff', () => {
       kind: 'param',
       label: 'doubao-seedance-2-5-260628',
       source: 'explicit',
-      optionKey: 'model',
+      optionKey: 'videoModelId',
     });
     expect(dispatched.attachments).toEqual([{ id: 'att-1', kind: 'file', title: 'card.png' }]);
     if (scenario === 'queued account' || scenario === 'queued workspace') expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
