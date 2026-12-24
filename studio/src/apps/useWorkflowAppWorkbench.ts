@@ -104,8 +104,23 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
   const [exportIncludes, setExportIncludes] = useState<string[]>(['clean', 'raw_clips', 'subs', 'film', 'cast']);
   const [pricingModalOpen, setPricingModalOpen] = useState(false);
 
-  const [formTitle, setFormTitle] = useState('');
-  const [formValues, setFormValues] = useState<Record<string, string>>({});
+  const [formTitle, setFormTitleState] = useState('');
+  const [formValues, setFormValuesState] = useState<Record<string, string>>({});
+  const schemaFormDirtyRef = useRef(false);
+  const dramaDraftOwnerRef = useRef<WorkflowAppSessionOwner | null>(null);
+  const schemaFormOwnerRef = useRef<WorkflowAppSessionOwner | null>(null);
+  const stageSessionOwnerRef = useRef<WorkflowAppSessionOwner | null>(null);
+  const queueSessionOwnerRef = useRef<WorkflowAppSessionOwner | null>(null);
+
+  const setFormTitle: typeof setFormTitleState = useCallback((next) => {
+    schemaFormDirtyRef.current = true;
+    setFormTitleState(next);
+  }, []);
+
+  const setFormValues: typeof setFormValuesState = useCallback((next) => {
+    schemaFormDirtyRef.current = true;
+    setFormValuesState(next);
+  }, []);
 
   const activeApp = useMemo(
     () => apps.find((item) => item.slug === activeSlug) ?? BUILTIN_WORKFLOW_APPS[0],
@@ -259,8 +274,10 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     for (const field of activeApp.config.fields ?? []) {
       defaults[field.key] = activeApp.config.sampleInput?.values?.[field.key] ?? field.defaultValue ?? '';
     }
-    setFormValues(defaults);
-    setFormTitle(activeApp.config.sampleInput?.title ?? activeApp.name);
+    schemaFormDirtyRef.current = false;
+    schemaFormOwnerRef.current = null;
+    setFormValuesState(defaults);
+    setFormTitleState(activeApp.config.sampleInput?.title ?? activeApp.name);
   }, [activeApp]);
 
   const hasActiveRun = useMemo(
@@ -430,7 +447,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     });
   }, [showToast]);
 
-  const confirmedSessionOwner = useMemo<WorkflowAppSessionOwner | undefined>(() => {
+  const liveSessionOwner = useMemo<WorkflowAppSessionOwner | undefined>(() => {
     if (bootstrap?.userId && bootstrap?.workspaceId) {
       return { userId: bootstrap.userId, workspaceId: bootstrap.workspaceId };
     }
@@ -439,6 +456,44 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     }
     return undefined;
   }, [bootstrap?.userId, bootstrap?.workspaceId, account]);
+
+  // Bind expected session owner to the identity that authored active drafts or opened the current
+  // stage/queue drawer so cross-tab account/workspace refreshes never silently rebind old drafts
+  // to the new account.
+  const hasAuthoredDramaDraft = useMemo(
+    () =>
+      drafts.some((d) => d.title.trim().length > 0 || d.script.trim().length > 0) ||
+      adaptationNote.trim().length > 0,
+    [drafts, adaptationNote],
+  );
+  if (!hasAuthoredDramaDraft) {
+    dramaDraftOwnerRef.current = liveSessionOwner ?? null;
+  } else if (!dramaDraftOwnerRef.current && liveSessionOwner) {
+    dramaDraftOwnerRef.current = liveSessionOwner;
+  }
+
+  if (!schemaFormDirtyRef.current) {
+    schemaFormOwnerRef.current = liveSessionOwner ?? null;
+  } else if (!schemaFormOwnerRef.current && liveSessionOwner) {
+    schemaFormOwnerRef.current = liveSessionOwner;
+  }
+
+  if (!stageOpen) {
+    stageSessionOwnerRef.current = null;
+  } else if (!stageSessionOwnerRef.current && liveSessionOwner) {
+    stageSessionOwnerRef.current = liveSessionOwner;
+  }
+
+  if (!queueOpen) {
+    queueSessionOwnerRef.current = null;
+  } else if (!queueSessionOwnerRef.current && liveSessionOwner) {
+    queueSessionOwnerRef.current = liveSessionOwner;
+  }
+
+  const dramaDraftSessionOwner = dramaDraftOwnerRef.current ?? liveSessionOwner;
+  const schemaFormSessionOwner = schemaFormOwnerRef.current ?? liveSessionOwner;
+  const runActionSessionOwner = stageSessionOwnerRef.current ?? queueSessionOwnerRef.current ?? liveSessionOwner;
+  const queueActionSessionOwner = queueSessionOwnerRef.current ?? liveSessionOwner;
 
   const reportActionError = useCallback(
     (error: unknown) => {
@@ -506,7 +561,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
             adaptationNote: adaptationNote.trim() || undefined,
           })),
         },
-        confirmedSessionOwner,
+        dramaDraftSessionOwner,
       );
       applyRunChanges(res.runs, 'insert');
       setQueueOpen(true);
@@ -538,7 +593,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
           mode: 'auto',
           items: [{ title: formTitle.trim() || activeApp.name, values: formValues }],
         },
-        confirmedSessionOwner,
+        schemaFormSessionOwner,
       );
       applyRunChanges(res.runs, 'insert');
       setSelectedRunId(res.runs[0]?.runId ?? null);
@@ -552,7 +607,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
 
   const handleConfirmRun = async (run: WorkflowAppRunRecord) => {
     try {
-      const updated = await confirmWorkflowAppRun(activeSlug, run.runId, castAdjustNote, confirmedSessionOwner);
+      const updated = await confirmWorkflowAppRun(activeSlug, run.runId, castAdjustNote, runActionSessionOwner);
       setCastAdjustNote('');
       applyRunChanges([updated]);
       setStageTab('shots');
@@ -564,7 +619,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
 
   const handleBatchApprove = async () => {
     try {
-      const res = await approveWorkflowAppRunsBatch(activeSlug, undefined, confirmedSessionOwner);
+      const res = await approveWorkflowAppRunsBatch(activeSlug, undefined, queueActionSessionOwner);
       if (res.approvedCount > 0) {
         applyRunChanges(res.runs);
         notify(t('Approved {count} turnaround(s) and queued video generation.', { count: res.approvedCount }));
@@ -576,7 +631,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
 
   const handleRerollCast = async (run: WorkflowAppRunRecord) => {
     try {
-      const updated = await rerollWorkflowAppCast(activeSlug, run.runId, castAdjustNote, confirmedSessionOwner);
+      const updated = await rerollWorkflowAppCast(activeSlug, run.runId, castAdjustNote, runActionSessionOwner);
       setViewingCastVersion(null);
       applyRunChanges([updated]);
       notify(
@@ -606,7 +661,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
           videoModel: nextVideoModel,
           retryAllFailed,
         },
-        confirmedSessionOwner,
+        runActionSessionOwner,
       );
       applyRunChanges([updated]);
       if (retryAllFailed) {
@@ -636,7 +691,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
 
   const handleRetryStitch = async (run: WorkflowAppRunRecord) => {
     try {
-      const updated = await retryWorkflowAppStitch(activeSlug, run.runId, confirmedSessionOwner);
+      const updated = await retryWorkflowAppStitch(activeSlug, run.runId, runActionSessionOwner);
       applyRunChanges([updated]);
       notify(t('Retrying FFmpeg stitch (free; all clips preserved)...'));
     } catch (error) {
@@ -656,7 +711,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
           personas: clonePersonas.length > 0 ? clonePersonas : [...CLONE_PERSONA_POOL],
           mode: 'auto',
         },
-        confirmedSessionOwner,
+        runActionSessionOwner,
       );
       applyRunChanges(res.runs, 'insert');
       setSelectedRunId(res.runs[0]?.runId ?? null);
@@ -670,7 +725,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
 
   const handleCancelRun = async (run: WorkflowAppRunRecord) => {
     try {
-      const updated = await cancelWorkflowAppRun(activeSlug, run.runId, confirmedSessionOwner);
+      const updated = await cancelWorkflowAppRun(activeSlug, run.runId, runActionSessionOwner);
       applyRunChanges([updated]);
     } catch (error) {
       reportActionError(error);

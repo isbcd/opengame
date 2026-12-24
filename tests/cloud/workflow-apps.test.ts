@@ -1060,10 +1060,11 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
     const authA1 = makeAuth({ userId: userA, workspaceId: ws1, email: 'alice@example.com' });
     const authB1 = makeAuth({ userId: userB, workspaceId: ws1, email: 'bob@example.com' });
     const authA2 = makeAuth({ userId: userA, workspaceId: ws2, email: 'alice@example.com' });
+    const authViewerB1 = makeAuth({ userId: userB, workspaceId: ws1, role: 'viewer', email: 'viewer@example.com' });
 
     const { app, store } = mountTestApp({
       defaultAuth: authA1,
-      authByHeader: { b1: authB1, a2: authA2 },
+      authByHeader: { b1: authB1, a2: authA2, viewer: authViewerB1 },
       pollsBeforeComplete: 0,
     });
 
@@ -1150,5 +1151,17 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
     // 5. Untagged API/PAT callers keep existing behavior.
     const untaggedRes = await postBatch({ 'x-test-actor': 'a2' });
     assert.equal(untaggedRes.status, 201);
+
+    // 6. Role/scope authorization still takes precedence over 409 session-owner checks so read-only callers get 403.
+    const viewerConflictRes = await postBatch({
+      'x-test-actor': 'viewer',
+      'x-studio-draft-state': 'owned',
+      'x-studio-draft-user-id': userA,
+      'x-studio-draft-workspace-id': ws1,
+    });
+    assert.equal(viewerConflictRes.status, 403);
+    const viewerBody = (await viewerConflictRes.json()) as { code: string; current?: unknown };
+    assert.equal(viewerBody.code, 'FORBIDDEN');
+    assert.equal(viewerBody.current, undefined);
   });
 });

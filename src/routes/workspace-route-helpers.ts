@@ -63,7 +63,6 @@ export function authorizeWorkspaceAssetAccess(
   if (!auth?.workspaceId || !auth.userId) {
     throw new CloudError('UNAUTHORIZED', 'Authentication required', { status: 401 });
   }
-  if (options.verifySessionOwner) assertExpectedSessionOwner(c, auth);
   if (options.write) assertWorkspaceWritable(auth);
   const scope = options.write ? 'assets:write' : 'assets:read';
   if (!hasScope(auth, scope)) {
@@ -75,6 +74,7 @@ export function authorizeWorkspaceAssetAccess(
   if (options.write && !hasMinRole(auth, 'editor')) {
     throw new CloudError('FORBIDDEN', 'Workspace editor role or higher is required', { status: 403 });
   }
+  if (options.verifySessionOwner) assertExpectedSessionOwner(c, auth);
   return auth;
 }
 
