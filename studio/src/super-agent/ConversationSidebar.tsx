@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Modal } from 'open-design-ui/modal';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -238,13 +237,14 @@ export function ConversationSidebar({
             aria-label={t('External game actions')}
             className="om-selection-panel om-menu-panel"
             trigger={
-              <IconButton
+              <Button
                 variant="plain"
                 size="sm"
                 className="om-sa-chat-more"
                 aria-label={t('External game actions')}
-                icon={<RiMore2Line size={14} />}
-              />
+              >
+                <RiMore2Line size={14} />
+              </Button>
             }
           >
             <MenuItem onClick={() => onSelectExternalGame?.(item.projectId)}>
@@ -354,13 +354,14 @@ export function ConversationSidebar({
           aria-label={t('Conversation actions')}
           className="om-selection-panel om-menu-panel"
           trigger={
-            <IconButton
+            <Button
               variant="plain"
               size="sm"
               className="om-sa-chat-more"
               aria-label={t('Conversation actions')}
-              icon={<RiMore2Line size={14} />}
-            />
+            >
+              <RiMore2Line size={14} />
+            </Button>
           }
         >
           <MenuItem onClick={() => onTogglePin(item.id, !item.pinned)}>
@@ -414,7 +415,7 @@ export function ConversationSidebar({
         </Tooltip>
         <div className="om-sa-sidebar-head-actions">
           <Tooltip label={t('Search conversations')}>
-            <IconButton size="xs"
+            <Button size="xs"
               variant="ghost"
               className="motion-icon-button"
               aria-label={t('Search conversations')}
@@ -426,7 +427,7 @@ export function ConversationSidebar({
             />
           </Tooltip>
           <Tooltip label={t('Collapse sidebar')}>
-            <IconButton size="xs"
+            <Button size="xs"
               variant="ghost"
               className="motion-icon-button"
               aria-label={t('Collapse sidebar')}
@@ -509,7 +510,7 @@ export function ConversationSidebar({
               aria-label={t('Search conversations')}
             />
             {query && (
-              <IconButton
+              <Button
                 size="xs"
                 variant="ghost"
                 className="motion-icon-button"

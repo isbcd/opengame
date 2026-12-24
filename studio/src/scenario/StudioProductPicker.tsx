@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Modal } from 'open-design-ui/modal';
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
@@ -159,7 +158,7 @@ export function StudioProductPicker({ selected, onSelect, toast }: {
         title={
           draft ? (
             <span className="inline-flex items-center gap-2">
-              <IconButton
+              <Button
                 variant="ghost"
                 size="xs"
                 className="size-ctl-sm"
@@ -208,7 +207,7 @@ export function StudioProductPicker({ selected, onSelect, toast }: {
                     {draft.images.map(image => (
                       <span key={image.assetId} className="om-studio-product-strip-item">
                         <img src={imageUrl(image)} alt="" />
-                        <IconButton variant="secondary" size="xs" className="om-studio-product-strip-remove size-ctl-sm"
+                        <Button variant="secondary" size="xs" className="om-studio-product-strip-remove size-ctl-sm"
                           aria-label={t('Remove {name}', { name: image.name })} icon={<RiCloseLine size={12} />}
                           onClick={() => setDraft({ ...draft, images: draft.images.filter(item => item.assetId !== image.assetId) })} />
                       </span>

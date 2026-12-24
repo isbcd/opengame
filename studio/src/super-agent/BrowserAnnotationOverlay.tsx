@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
@@ -755,13 +754,14 @@ export function BrowserAnnotationOverlay({
         )}
         {screenshotAction}
         {showCloseButton && (
-          <IconButton
+          <Button
             variant="plain"
             className="om-sa-annot-close-btn"
             aria-label={t('Close annotation mode')}
             onClick={onClose}
-            icon={<RiCloseLine size={14} />}
-          />
+          >
+            <RiCloseLine size={14} />
+          </Button>
         )}
       </div>
 

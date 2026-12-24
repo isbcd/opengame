@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { assetMediaUrl } from '../../../../shared/asset-library';
 import type { PoolItem, ScenarioRun, ScenarioStepState, StepIteration } from '../../../../shared/scenario-runs';
@@ -459,7 +458,7 @@ export function StepCapabilityBar({
                     </span>
                   )}
                   <span className="om-step-bound-chip-label">{item.label}</span>
-                  <IconButton
+                  <Button
                     size="xs" className="size-ctl-sm"
                     variant="ghost"
                     type="button"

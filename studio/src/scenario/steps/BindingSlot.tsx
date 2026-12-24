@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useId, useState, type DragEvent, type Ref } from 'react';
 import { assetMediaUrl } from '../../../../shared/asset-library';
 import type { PoolItem } from '../../../../shared/scenario-runs';
@@ -253,7 +252,7 @@ export function BindingSlot({
                   >
                     <SlotThumb item={item!} />
                     {!isVisual && <span className="om-step-bound-chip-label">{item!.label}</span>}
-                    <IconButton
+                    <Button
                       size="xs"
                       variant="ghost"
                       className={[isVisual ? 'om-step-bound-thumb-remove' : undefined, 'size-ctl-sm'].filter(Boolean).join(' ')}

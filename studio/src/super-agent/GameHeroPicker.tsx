@@ -4,7 +4,6 @@
 // or an upgrade stands in the way it shows the Super Agent's own card, then draws once that card resumes.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Popover } from '../components/ui/Popover';
 import { useI18n } from '../i18n/I18n';
@@ -289,7 +288,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
             <div className="om-remix-hero-ai" data-testid="remix-hero-ai-panel">
               <div className="om-remix-hero-ai-head">
                 <strong>{t('Draw with AI')}</strong>
-                <IconButton variant="plain" className="om-nav-item" aria-label={t('Close')} data-testid="remix-hero-ai-close" onClick={() => changeOpen(false)} icon={<RiCloseLine size={16} />} />
+                <Button variant="plain" className="om-nav-item" aria-label={t('Close')} data-testid="remix-hero-ai-close" onClick={() => changeOpen(false)}><RiCloseLine size={16} /></Button>
               </div>
               {gate ? (
                 <div className="om-remix-hero-gate" data-testid="remix-hero-gate" data-gate={gate}>

@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Button } from 'open-design-ui/button';
 import { brandCatalogFile, type BrandCatalog, type BrandCatalogEntry } from '../../../shared/brand-catalog';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Modal } from 'open-design-ui/modal';
 import { useI18n } from '../i18n/I18n';
@@ -176,7 +175,7 @@ export function BrandKitPicker({
                           <span className="om-design-bk-row-name">{kit.name}</span>
                           <span className="om-design-muted" style={{ fontSize: 11 }}>{kit.category}</span>
                         </Button>
-                        <IconButton size="xs"
+                        <Button variant="ghost" size="xs"
                           aria-label={t('View Brand Kit details')}
                           icon={<RiEyeLine size={14} />}
                           onClick={() => { setDetailKit(kit); setOpen(false); }}

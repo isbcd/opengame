@@ -1,4 +1,3 @@
-import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
 import { Input } from "open-design-ui/input";
 import { useI18n } from "../../i18n/I18n";
@@ -78,11 +77,12 @@ export const ShortcutsPanel = memo(function ShortcutsPanel({
         initialFocus={panelBodyRef}
         className="flex max-h-[min(280px,var(--available-height))] min-w-[220px] flex-col border-border bg-raised p-0"
         trigger={
-          <IconButton variant="plain"
+          <Button variant="plain"
             type="button"
             className={`${showShortcuts ? flatActive : flatIdle} shrink-0`}
             aria-label={t("Shortcuts and tools")}
-            icon={<svg
+          >
+            <svg
               width="11"
               height="11"
               viewBox="0 0 24 24"
@@ -95,8 +95,8 @@ export const ShortcutsPanel = memo(function ShortcutsPanel({
             >
               <rect x="2" y="4" width="20" height="16" rx="2" />
               <path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M8 16h8" />
-            </svg>}
-          />
+            </svg>
+          </Button>
         }
       >
         <div ref={panelBodyRef} tabIndex={-1} className="min-h-0 overflow-y-auto outline-hidden">
@@ -147,12 +147,13 @@ export const ShortcutsPanel = memo(function ShortcutsPanel({
                         {formatTime(inPoint)}
                       </span>
                       <Tooltip label={t("Clear in-point")}>
-                        <IconButton variant="plain"
+                        <Button variant="plain"
                           type="button"
                           onClick={() => setInPoint(null)}
                           className="w-4 h-4 flex items-center justify-center rounded-sm text-neutral-500 hover:text-neutral-200 transition-colors"
                           aria-label={t("Clear in-point")}
-                          icon={<svg
+                        >
+                          <svg
                             width="8"
                             height="8"
                             viewBox="0 0 24 24"
@@ -161,8 +162,8 @@ export const ShortcutsPanel = memo(function ShortcutsPanel({
                             strokeWidth="2.5"
                           >
                             <path d="M18 6L6 18M6 6l12 12" />
-                          </svg>}
-                        />
+                          </svg>
+                        </Button>
                       </Tooltip>
                     </>
                   ) : (
@@ -184,12 +185,13 @@ export const ShortcutsPanel = memo(function ShortcutsPanel({
                         {formatTime(outPoint)}
                       </span>
                       <Tooltip label={t("Clear out-point")}>
-                        <IconButton variant="plain"
+                        <Button variant="plain"
                           type="button"
                           onClick={() => setOutPoint(null)}
                           className="w-4 h-4 flex items-center justify-center rounded-sm text-neutral-500 hover:text-neutral-200 transition-colors"
                           aria-label={t("Clear out-point")}
-                          icon={<svg
+                        >
+                          <svg
                             width="8"
                             height="8"
                             viewBox="0 0 24 24"
@@ -198,8 +200,8 @@ export const ShortcutsPanel = memo(function ShortcutsPanel({
                             strokeWidth="2.5"
                           >
                             <path d="M18 6L6 18M6 6l12 12" />
-                          </svg>}
-                        />
+                          </svg>
+                        </Button>
                       </Tooltip>
                     </>
                   ) : (

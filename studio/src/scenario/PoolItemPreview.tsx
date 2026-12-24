@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { designRoutes } from '../../../shared/design-project';
 import type { PoolItem, ScenarioRun } from '../../../shared/scenario-runs';
@@ -357,7 +356,7 @@ export function PoolItemPreviewDialog({
                     </Button>
                   )}
                   {canDownload && onDownload && (
-                    <IconButton
+                    <Button
                       variant="ghost"
                       size="xs" className="size-ctl-sm"
                       aria-label={t('Download')}
@@ -367,7 +366,7 @@ export function PoolItemPreviewDialog({
                     />
                   )}
                   {onCopyReference && (
-                    <IconButton
+                    <Button
                       variant="ghost"
                       size="xs" className="size-ctl-sm"
                       aria-label={t('Copy reference')}
@@ -376,7 +375,7 @@ export function PoolItemPreviewDialog({
                       icon={<RiFileCopyLine size={15} />}
                     />
                   )}
-                  <IconButton
+                  <Button
                     variant="ghost"
                     size="xs" className="size-ctl-sm"
                     aria-label={t('Open preview in new tab')}
@@ -399,7 +398,7 @@ export function PoolItemPreviewDialog({
                     </Button>
                   )}
                   <span className="om-scenario-page-preview-sep" aria-hidden="true" />
-                  <IconButton
+                  <Button
                     variant="ghost"
                     size="xs" className="size-ctl-sm"
                     aria-label={t('Close preview')}
@@ -430,7 +429,7 @@ export function PoolItemPreviewDialog({
                   <Dialog.Title className="om-subtitle">{item.label}</Dialog.Title>
                   <span className="om-badge">{t(POOL_KIND_LABELS[item.kind])}</span>
                 </div>
-                <IconButton
+                <Button
                   variant="ghost"
                   size="xs" className="size-ctl-sm"
                   aria-label={t('Close preview')}

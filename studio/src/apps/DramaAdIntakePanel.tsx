@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { useRef, type ChangeEvent, type DragEvent } from 'react';
 import type { Model, ProviderState } from '../../../shared/gateway';
@@ -207,7 +206,7 @@ export function DramaAdIntakePanel({
                 placeholder={t('Script title')}
               />
               <Tooltip label={t('Remove')} side="left">
-                <IconButton
+                <Button
                   variant="ghost"
                   size="sm"
                   type="button"

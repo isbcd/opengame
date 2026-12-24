@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Modal } from 'open-design-ui/modal';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ScenarioRunSummary } from '../../../shared/scenario-runs';
@@ -468,7 +467,7 @@ export function ScenarioRunHistoryDialog({
                               {t('Resume')}
                             </Button>
                           )}
-                          <IconButton
+                          <Button
                             variant="ghost"
                             size="xs" className="size-ctl-sm"
                             type="button"
@@ -478,7 +477,7 @@ export function ScenarioRunHistoryDialog({
                             icon={<RiEditLine size={15} />}
                             onClick={() => beginRename(item)}
                           />
-                          <IconButton
+                          <Button
                             variant="ghost"
                             size="xs" className="size-ctl-sm"
                             type="button"

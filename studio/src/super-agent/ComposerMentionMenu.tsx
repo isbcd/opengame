@@ -4,7 +4,6 @@ import { embeddedEditors } from '../gameHostBoundary/editor';
 import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import {
   forwardRef, useCallback, useEffect, useId,
@@ -1037,13 +1036,14 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
             {showsSearch && (
               <div className="om-sa-mention-menu-head">
                 {!flyout && source !== 'plus' && (
-                  <IconButton
+                  <Button
                     variant="plain"
                     className="om-sa-mention-menu-close"
                     aria-label={t('Back to attachment options')}
                     onClick={() => onAttachmentViewChange?.(source === 'workspace' ? 'attachments' : 'motion-attachments')}
-                    icon={<RiArrowLeftLine size={15} />}
-                  />
+                  >
+                    <RiArrowLeftLine size={15} />
+                  </Button>
                 )}
                 <div className="om-sa-mention-search">
                   <RiSearchLine size={14} />
@@ -1058,22 +1058,24 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
                     onChange={event => onQueryChange(event.target.value)}
                   />
                   {query && (
-                    <IconButton
+                    <Button
                       variant="plain"
                       className="om-sa-mention-search-clear"
                       aria-label={t('Clear search')}
                       onClick={() => onQueryChange('')}
-                      icon={<RiCloseLine size={13} />}
-                    />
+                    >
+                      <RiCloseLine size={13} />
+                    </Button>
                   )}
                 </div>
-                <IconButton
+                <Button
                   variant="plain"
                   className="om-sa-mention-menu-close"
                   aria-label={t('Close menu')}
                   onClick={() => onClose(true)}
-                  icon={<RiCloseLine size={15} />}
-                />
+                >
+                  <RiCloseLine size={15} />
+                </Button>
               </div>
             )}
 

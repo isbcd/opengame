@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { useEffect, useId, useMemo, useRef, useState, type ReactElement, type RefObject } from 'react';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
@@ -156,9 +155,10 @@ export function ComposerSubmenu({
             onChange={event => { setQuery(event.target.value); setCursor(0); }}
           />
           {query && (
-            <IconButton variant="plain" className="om-sa-mention-search-clear" aria-label={t('Clear search')}
-              onClick={() => { setQuery(''); setCursor(0); search.current?.focus(); }}
-              icon={<RiCloseLine size={13} />} />
+            <Button variant="plain" className="om-sa-mention-search-clear" aria-label={t('Clear search')}
+              onClick={() => { setQuery(''); setCursor(0); search.current?.focus(); }}>
+              <RiCloseLine size={13} />
+            </Button>
           )}
         </div>
       </div>

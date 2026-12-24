@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { useMemo } from 'react';
 import type { Model } from '../../../shared/gateway';
@@ -190,7 +189,7 @@ export function DramaAdStagePanel({
           >
             {t('Export ZIP')}
           </Button>
-          <IconButton
+          <Button
             variant="ghost"
             size="sm"
             type="button"

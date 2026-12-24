@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import type { WorkflowAppQueueScope, WorkflowAppRunRecord } from '../../../shared/workflow-apps';
 import { FilterChip } from '../components/ui/FilterChip';
 import { Menu, MenuRadioGroup, MenuRadioItem } from '../components/ui/Menu';
@@ -85,7 +84,7 @@ export function DramaAdQueuePanel({
             </MenuRadioGroup>
           </Menu>
           <Tooltip label={t('Refresh')} side="bottom">
-            <IconButton
+            <Button
               variant="ghost"
               size="sm"
               type="button"

@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useMemo, useState } from 'react';
 import { assetMediaUrl } from '../../../../shared/asset-library';
 import { publicProductUrl, draftSocialPosts, socialPostsMarkdown } from '../../../../shared/scenario-content';
@@ -560,7 +559,7 @@ export function SocialPackStep({
                       {post.hashtags.map((tag, idx) => (
                         <span key={`${tag}-${idx}`} className="om-step-hashtag-chip">
                           <span>#{tag}</span>
-                          <IconButton
+                          <Button
                             size="xs" className="size-ctl-sm"
                             variant="ghost"
                             aria-label={t('Remove #{tag}', { tag })}
@@ -601,7 +600,7 @@ export function SocialPackStep({
                           <div key={`${item.id}-${idx}`} className="om-step-social-media-cell">
                             <MediaMiniThumb item={item} />
                             <div className="om-step-social-media-controls">
-                              <IconButton
+                              <Button
                                 size="xs" className="size-ctl-sm"
                                 variant="ghost"
                                 disabled={idx === 0}
@@ -609,7 +608,7 @@ export function SocialPackStep({
                                 icon={<RiArrowLeftSLine size={12} />}
                                 onClick={() => handleMoveMedia(post.id, idx, -1)}
                               />
-                              <IconButton
+                              <Button
                                 size="xs" className="size-ctl-sm"
                                 variant="ghost"
                                 disabled={idx === mediaItems.length - 1}
@@ -617,7 +616,7 @@ export function SocialPackStep({
                                 icon={<RiArrowRightSLine size={12} />}
                                 onClick={() => handleMoveMedia(post.id, idx, 1)}
                               />
-                              <IconButton
+                              <Button
                                 size="xs" className="size-ctl-sm"
                                 variant="ghost"
                                 aria-label={t('Remove {label}', { label: item.label })}

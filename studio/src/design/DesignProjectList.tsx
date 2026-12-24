@@ -7,7 +7,6 @@ import {
   designPreviewHref, designPreviewRenewAfterMs, designScenarios, findDesignScenario,
   type DesignEditorApp, type DesignProject, type DesignScenarioId,
 } from '../../../shared/design-project';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Modal } from 'open-design-ui/modal';
 import { StudioToastViewport } from '../components/StudioToastViewport';
@@ -161,7 +160,7 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
                   handle={actionsHandle}
                   payload={project}
                   render={
-                    <IconButton size="xs"
+                    <Button variant="ghost" size="xs"
                       aria-label={t('Project actions')}
                       data-project-id={project.id}
                       icon={<RiMoreLine size={16} />}

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Modal } from 'open-design-ui/modal';
 import { assetDownloadUrl, assetUploadAccept, type AssetReference, type LibraryAsset } from '../../../shared/asset-library';
 import { findDesignScenario, type DesignProject } from '../../../shared/design-project';
@@ -766,7 +765,7 @@ export function AssetPoolPanel({
             align="end"
             aria-label={t('Import assets')}
             trigger={
-              <IconButton
+              <Button
                 variant="ghost"
                 size="xs" className="size-ctl-sm"
                 type="button"
@@ -820,7 +819,7 @@ export function AssetPoolPanel({
               aria-label={t('Export options')}
               className="om-scenario-export-popover"
               trigger={
-                <IconButton
+                <Button
                   variant="ghost"
                   size="xs" className="size-ctl-sm"
                   type="button"
@@ -967,7 +966,7 @@ export function AssetPoolPanel({
           )}
 
           {!pickRequest && items.length > 0 && (
-            <IconButton
+            <Button
               variant={selectionMode ? 'secondary' : 'ghost'}
               size="xs" className="size-ctl-sm"
               type="button"
@@ -987,7 +986,7 @@ export function AssetPoolPanel({
           )}
 
           {onRefresh && (
-            <IconButton
+            <Button
               variant="ghost"
               size="xs" className="size-ctl-sm"
               type="button"
@@ -999,7 +998,7 @@ export function AssetPoolPanel({
           )}
 
           {presentation !== 'inline' && layoutMode === 'docked' && onToggleCollapsed && (
-            <IconButton
+            <Button
               variant="ghost"
               size="xs" className="size-ctl-sm"
               type="button"
@@ -1011,7 +1010,7 @@ export function AssetPoolPanel({
           )}
 
           {presentation !== 'inline' && layoutMode !== 'docked' && (
-            <IconButton
+            <Button
               variant="ghost"
               size="xs" className="size-ctl-sm"
               type="button"
@@ -1412,7 +1411,7 @@ export function AssetPoolPanel({
                       )}
 
                       <div className="om-scenario-pool-card-controls">
-                        <IconButton
+                        <Button
                           variant="ghost"
                           size="xs" className="size-ctl-sm"
                           type="button"
@@ -1423,7 +1422,7 @@ export function AssetPoolPanel({
                           icon={<RiDownload2Line size={14} />}
                         />
 
-                        <IconButton
+                        <Button
                           variant="ghost"
                           size="xs"
                           type="button"
@@ -1440,7 +1439,7 @@ export function AssetPoolPanel({
                           align="end"
                           aria-label={t('Actions for {label}', { label: item.label })}
                           trigger={
-                            <IconButton
+                            <Button
                               variant="ghost"
                               size="xs" className="size-ctl-sm"
                               type="button"

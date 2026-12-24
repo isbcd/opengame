@@ -6,7 +6,6 @@ import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateS
 // is kept among the player's themes and switched to.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Popover } from '../components/ui/Popover';
 import { useI18n } from '../i18n/I18n';
@@ -233,7 +232,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
         <div className="om-remix-hero-ai" data-testid="remix-theme-ai-panel">
           <div className="om-remix-hero-ai-head">
             <strong>{t('Draw a theme with AI')}</strong>
-            <IconButton variant="plain" className="om-nav-item" aria-label={t('Close')} data-testid="remix-theme-ai-close" onClick={() => setOpen(false)} icon={<RiCloseLine size={16} />} />
+            <Button variant="plain" className="om-nav-item" aria-label={t('Close')} data-testid="remix-theme-ai-close" onClick={() => setOpen(false)}><RiCloseLine size={16} /></Button>
           </div>
           {gate ? (
             <div className="om-remix-hero-gate" data-testid="remix-theme-gate" data-gate={gate}>

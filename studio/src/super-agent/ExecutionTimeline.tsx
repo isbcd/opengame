@@ -2,7 +2,6 @@ import { resolveLiveMediaStudioId } from './chatStudioId';
 import { Input } from 'open-design-ui/input';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { editorProjectIdFromPath } from '../../../shared/spa-routes';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE, isPilotModelAuthFailedMessage } from '../../../shared/pilot-errors';
 import { stripWorkflowSummaryForDisplay } from '../../../shared/workflow-summary';
@@ -3092,17 +3091,18 @@ export function ExecutionTimeline({
                           <div className="om-sa-turn-actions" role="group" aria-label={t('Response actions')}>
                             {combinedAssistantText && (
                               <Tooltip label={t('Copy response')}>
-                                <IconButton
+                                <Button
                                   variant="plain"
                                   className="om-sa-turn-action-btn"
                                   aria-label={t('Copy response')}
                                   onClick={() => onCopyText(combinedAssistantText)}
-                                  icon={<RiFileCopyLine size={13} />}
-                                />
+                                >
+                                  <RiFileCopyLine size={13} />
+                                </Button>
                               </Tooltip>
                             )}
                             <Tooltip label={likeLabel}>
-                              <IconButton
+                              <Button
                                 variant="plain"
                                 className="om-sa-turn-action-btn om-sa-turn-rate-btn"
                                 data-rating="positive"
@@ -3110,11 +3110,12 @@ export function ExecutionTimeline({
                                 aria-label={likeLabel}
                                 aria-pressed={activeRating === 'positive'}
                                 onClick={() => handleThumbClick(turn.id, 'positive', feedbackScene, primaryArtifactKind)}
-                                icon={(activeRating === 'positive' ? <RiThumbUpFill size={13} /> : <RiThumbUpLine size={13} />)}
-                              />
+                              >
+                                {activeRating === 'positive' ? <RiThumbUpFill size={13} /> : <RiThumbUpLine size={13} />}
+                              </Button>
                             </Tooltip>
                             <Tooltip label={dislikeLabel}>
-                              <IconButton
+                              <Button
                                 variant="plain"
                                 className="om-sa-turn-action-btn om-sa-turn-rate-btn"
                                 data-rating="negative"
@@ -3122,8 +3123,9 @@ export function ExecutionTimeline({
                                 aria-label={dislikeLabel}
                                 aria-pressed={activeRating === 'negative'}
                                 onClick={() => handleThumbClick(turn.id, 'negative', feedbackScene, primaryArtifactKind)}
-                                icon={(activeRating === 'negative' ? <RiThumbDownFill size={13} /> : <RiThumbDownLine size={13} />)}
-                              />
+                              >
+                                {activeRating === 'negative' ? <RiThumbDownFill size={13} /> : <RiThumbDownLine size={13} />}
+                              </Button>
                             </Tooltip>
                           </div>
                         </div>
@@ -3146,13 +3148,14 @@ export function ExecutionTimeline({
                                 {t(openFeedback.rating === 'positive' ? 'What worked well?' : 'What could be better?')}
                               </span>
                               <Tooltip label={t('Close')}>
-                                <IconButton
+                                <Button
                                   variant="plain"
                                   className="om-sa-turn-feedback-close"
                                   aria-label={t('Close')}
                                   onClick={() => setOpenFeedback(null)}
-                                  icon={<RiCloseLine size={14} />}
-                                />
+                                >
+                                  <RiCloseLine size={14} />
+                                </Button>
                               </Tooltip>
                             </div>
                             <div className="om-sa-feedback-tags" role="group" aria-label={t('Quick feedback tags')}>
@@ -3551,13 +3554,14 @@ function AgentAuthErrorCard({
             <span className="om-muted">{t('Run in a terminal:')}</span>
             <code>{recovery.loginCommand}</code>
             <Tooltip label={t('Copy command')}>
-              <IconButton
+              <Button
                 variant="plain"
                 className="om-sa-recovery-copy"
                 aria-label={t('Copy command')}
                 onClick={() => onCopyText(recovery.loginCommand!)}
-                icon={<RiFileCopyLine size={14} />}
-              />
+              >
+                <RiFileCopyLine size={14} />
+              </Button>
             </Tooltip>
           </div>
         ) : recovery.loginHint ? (
