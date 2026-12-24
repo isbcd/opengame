@@ -1,6 +1,15 @@
 import type { Model } from '../../shared/gateway.ts';
 
 export function normalizeCapabilities(row: Record<string, unknown>): Partial<Model> {
+  const result = normalizeNativeCapabilities(row);
+  if (row.kind === 'image') {
+    if (row.image_access === 'grant' || row.signup_grant_only === true) result.imageAccess = 'grant';
+    else if (row.image_access === 'catalog') result.imageAccess = 'catalog';
+  }
+  return result;
+}
+
+function normalizeNativeCapabilities(row: Record<string, unknown>): Partial<Model> {
   const rawCaps = row.capabilities;
   const capabilities =
     rawCaps && typeof rawCaps === 'object' && !Array.isArray(rawCaps)

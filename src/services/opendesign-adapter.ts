@@ -1,4 +1,5 @@
 import { normalizeCapabilities } from './opendesign-media-capabilities.ts';
+import { parseImageResolutionLimits } from '../../shared/image-resolution-cap.ts';
 import { normalizePlanTier } from './billing-plan.ts';
 import { Readable } from 'node:stream';
 import {
@@ -1046,6 +1047,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         const signupGrantUsage = ctx.appUserId && ctx.externalWorkspaceId ? parseSignupGrantUsage(body.signupGrantUsage) : undefined;
         const summary: GatewayBillingSummary = {
           plan: tier.plan,
+          imageResolutionLimits: parseImageResolutionLimits(body.imageResolutionLimits),
           mediaEntitlement: tier.mediaEntitlement,
           hasBalance: Number.isFinite(numericBalance) ? numericBalance > 0 : undefined,
           balanceUsd: balanceStr,

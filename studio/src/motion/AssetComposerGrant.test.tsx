@@ -507,3 +507,62 @@ it.each(['free', 'go', 'pro'] as const)('keeps the Seedance 2.6 ratio for one re
     resetAccountSummaryCacheForTest();
   }
 });
+
+it('uses the account model override when a user re-clicks a preselected locked 2K option', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const { generationOptions } = await import('../../../shared/generation-options');
+  const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
+  closeMonetizationGate();
+
+  const gptImage2Base: Model = {
+    id: 'account:gpt-image-2',
+    provider: 'account',
+    modelId: 'gpt-image-2',
+    label: 'GPT Image 2',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+    nativeOptions: {
+      profiles: {
+        generations: {
+          profiles: [
+            { aspect_ratio: '16:9', resolution: '2k' },
+            { aspect_ratio: '1:1', resolution: '1k' },
+            { aspect_ratio: '1:1', resolution: '2k' },
+          ],
+          default: { aspect_ratio: '16:9', resolution: '2k' },
+        },
+      },
+    },
+  };
+  const gptImage2: Model = { ...gptImage2Base, generationOptions: generationOptions(gptImage2Base) };
+  const plusCatalog = {
+    models: [gptImage2],
+    status: {
+      routes: { image: gptImage2.id },
+      providers: [{ id: 'account', label: 'OpenDesign', available: true, plan: 'plus', mediaEntitlement: 'included' as const, imageResolutionLimits: { default: '4K' as const, models: { 'gpt-image-2': '1K' as const } } }],
+    },
+  };
+
+  await act(async () => root.render(<AssetComposer
+    {...props}
+    draft={{ modality: 'image', model: gptImage2.id, prompt: 'Porcelain cup', references: [] }}
+    studio={{
+      catalog: { catalog: plusCatalog, failed: false, retry: vi.fn() },
+      chooseModel: vi.fn(),
+      remember: vi.fn(),
+      destination: mediaEditorDestination('text-to-image'),
+    }}
+  />));
+
+  await openImageSettings();
+  const locked2k = imageOptions('Resolution').find(el => el.textContent?.includes('2K'))!;
+  expect(locked2k).toBeTruthy();
+  expect(locked2k.dataset.locked).toBe('true');
+  await act(async () => locked2k.click());
+
+  expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'resolution', resolutionLabel: '2K' });
+  expect(document.querySelector('.om-image-settings-popover')).toBeNull();
+  expect(generate).not.toHaveBeenCalled();
+  closeMonetizationGate();
+});

@@ -28,20 +28,20 @@ export function useCreationModels(
     : active;
   const guestOffer = useSignupGrantOffer(Boolean(grantScene && hostedGuest));
   const guestGrantSignup = Boolean(defaultSignupGrantImageModel(guestOffer));
-  const showPlusLocks = grant?.enabled && account?.state === 'signed-in' && !account.billingUnavailable
-    && account.plan?.toLowerCase() === 'plus';
+  const showImagePreviews = grant?.enabled && account?.state === 'signed-in' && !account.billingUnavailable
+    && catalog?.models.some(model => model.modality === 'image' && model.source === 'live' && model.imageAccess === 'catalog');
   // The status request already supplies the workspace plan. Supplement only the
   // picker, without another billing read or writes to the executable catalog.
   const provider = catalog?.status.providers[0];
   const previewCatalog = usesHostedStudioAccount(cloudWeb) && !hostedGuest
     && catalog?.mode === 'opendesign' && isUnifiedCloudGateway(catalog.status.providers)
-    && provider?.mediaEntitlement === 'not-included' && (provider.plan === 'free' || provider.plan === 'go')
-    && ((destination?.studio.id === 'design' && draft.modality === 'image')
-      || (destination?.studio.id === 'cinema' && draft.modality === 'video'));
+    && provider?.mediaEntitlement === 'not-included'
+    && ((destination?.studio.id === 'design' && draft.modality === 'image' && Boolean(provider.plan))
+      || (destination?.studio.id === 'cinema' && draft.modality === 'video' && (provider.plan === 'free' || provider.plan === 'go')));
   let gateway = catalog;
   if (catalog && guestGrantSignup) {
     gateway = { ...catalog, models: withGuestSignupGrantModels(catalog.models, guestOffer) };
-  } else if (catalog && (previewCatalog || activeGrant || showPlusLocks)) {
+  } else if (catalog && (previewCatalog || activeGrant || showImagePreviews)) {
     const liveIds = new Set(catalog.models.map(model => model.id));
     const modality = previewCatalog ? draft.modality : 'image';
     const previews = guestMediaCatalog.models.filter(model => model.modality === modality && !liveIds.has(model.id));
