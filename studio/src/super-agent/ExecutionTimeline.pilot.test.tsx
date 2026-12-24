@@ -200,45 +200,51 @@ describe('Pilot execution timeline', () => {
     expect(items().querySelectorAll('.om-sa-reasoning-row')).toHaveLength(4);
   });
 
-  it('names live and completed commands from their inputs without quoting scripts, credentials or output', async () => {
+  it('folds anonymous work in place without swallowing live thinking, progress, results or failures', async () => {
     const now = Date.now();
-    const inputs = [
-      'curl -s "https://user:private@example.org/api/credential?key=secret"',
-      'date -u; date',
-      'cd /workspace && node -e "\nfetch(\'https://example.org/query?token=secret\')"',
-      'node -e "const dns=require(\'dns\');dns.lookup(\'cdn.example.org\', callback)"',
-      'env | grep -i proxy',
-      'python3 -c "print(\'private\')"',
-      'npm run build -- --token=secret',
-      'node --check main.js',
-      'ls -la /workspace',
-      'git status --short',
-      'curl https://%invalid',
-      'node -v',
-      'bash -lc "node scripts/build.js --token=secret"',
-      'node -e "console.log(\'private\')"',
-    ];
     const chat: SuperAgentChat = {
       id: 'actions', title: 'Check', model: 'default', permissionMode: 'auto', state: 'running',
       createdAt: now, updatedAt: now, artifacts: [], approvals: [], engine: 'pilot', intent: 'coding',
-      messages: [{ id: 'u', role: 'user', text: 'Check the project', createdAt: now }],
+      messages: [{ id: 'u', role: 'user', text: 'Review the project', createdAt: now }],
     };
-    inputs.forEach((command, i) => {
-      const id = String(i);
-      chat.messages.push({ id, role: 'tool', text: 'bash', createdAt: now + i,
-        toolEvent: { callId: id, tool: 'bash', category: 'command', command, startedAt: now + i,
-          label: i === 9 ? 'Inspect release changes' : 'Executed command',
-          status: i === inputs.length - 1 ? 'running' : 'completed', outputPreview: 'private-output' } });
+    const command = (id: string, status: 'running' | 'completed' | 'failed', label = 'Executed command') => ({
+      id, role: 'tool' as const, text: 'bash', createdAt: now,
+      toolEvent: { callId: id, tool: 'bash', category: 'command' as const, command: 'tool ' + id,
+        startedAt: now, label, status, outputPreview: 'output-' + id },
     });
-    await render(<ExecutionTimeline {...timelineCallbacks} chat={chat} busy sending={false} />);
-    const labels = [...container!.querySelectorAll('.om-sa-tool-label')].map(el => el.textContent);
-    expect(labels).toEqual([
-      'Request example.org (curl)', 'Check system time', 'Request example.org (Node.js)',
-      'Resolve cdn.example.org', 'Check environment variables', 'Run python3 -c',
-      'Run npm run build', 'Run node --check main.js', 'List /workspace',
-      'Inspect release changes', 'Run curl', 'Check Node.js version', 'Run node scripts/build.js', 'Run node -e',
-    ]);
-    expect(container!.textContent).not.toMatch(/private|secret|credential/);
+    const thought = { id: 'r', role: 'reasoning' as const, text: 'Next question', status: 'streaming' as const, createdAt: now };
+    chat.messages.push(command('a', 'completed'), thought);
+    const view = () => <ExecutionTimeline {...timelineCallbacks} chat={structuredClone(chat)} busy sending={false} />;
+    await render(view());
+    const update = () => act(async () => root!.render(<I18nProvider initialLocale="en">{view()}</I18nProvider>));
+    const groups = () => container!.querySelectorAll<HTMLButtonElement>('[data-group-kind="commands"] > button');
+    const first = groups()[0]!;
+    expect(first?.textContent).toContain('Execution details');
+    expect(container!.querySelector('.om-sa-reasoning-body[data-live]')?.textContent).toBe(thought.text);
+    chat.messages[2] = { ...thought, status: 'completed' };
+    chat.messages.push(command('b', 'running'));
+    await update();
+    expect(groups()[0]).toBe(first);
+    expect(groups()).toHaveLength(1);
+    expect(first.textContent).toContain('2');
+    expect(first.querySelector('[data-status="running"]')).toBeTruthy();
+    expect(container!.textContent).not.toMatch(/tool a|output-a|Next question/);
+    await act(async () => first.click());
+    const details = container!.querySelector('.om-sa-prep-group-items')!;
+    expect(details.textContent).toMatch(/tool a.*Finished thinking.*tool b/);
+    await act(async () => details.querySelector<HTMLButtonElement>('.om-sa-reasoning-trigger')!.click());
+    expect(details.textContent).toContain(thought.text);
+    chat.messages[3] = command('b', 'completed');
+    chat.messages.push(command('c', 'completed', 'Inspect release changes'),
+      command('d', 'completed'),
+      { id: 'note', role: 'assistant', text: 'Checking the preview', phase: 'commentary', createdAt: now },
+      command('e', 'failed'), command('f', 'completed'));
+    await update();
+    expect(first.getAttribute('aria-expanded')).toBe('true');
+    expect(first.querySelector('[data-status="running"]')).toBeNull();
+    expect(groups()).toHaveLength(3);
+    expect(container!.textContent).toMatch(/Inspect release changes.*Checking the preview.*Command failed/);
+    expect(container!.textContent).not.toContain('output-e');
   });
 
   it('keeps failed Pilot work accessible after a manual collapse and hides raw JSON or redundant Kernel v2 enum summaries (OPEND-6920)', async () => {
@@ -357,7 +363,7 @@ describe('Pilot execution timeline', () => {
     expect(expanded!.textContent).not.toContain('legacy-raw-json');
     expect(expanded!.textContent).not.toContain('set_status');
     expect(expanded!.textContent).toContain('[media_error:quota] Out of credit');
-    expect(expanded!.textContent).toContain('命令执行失败 · 查看当前目录');
+    expect(expanded!.textContent).toContain('命令执行失败');
     expect(expanded!.textContent).not.toContain('shell-output-raw');
     const command = expanded!.querySelector<HTMLElement>('[data-category="command"]')!.closest('button')!;
     await act(async () => command.click());

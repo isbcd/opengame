@@ -1674,16 +1674,7 @@
   "Reading project files…": "Projektdateien werden gelesen…",
   "Finished thinking": "Nachgedacht",
   "Wrote {target}": "{target} geschrieben",
-  "Request {target} ({tool})": "{target} abrufen ({tool})",
-  "Resolve {target}": "{target} auflösen",
-  "List {target}": "{target} auflisten",
-  "Check {tool} version": "Version von {tool} prüfen",
-  "List current directory": "Aktuelles Verzeichnis auflisten",
-  "Check system time": "Systemzeit prüfen",
-  "Check environment variables": "Umgebungsvariablen prüfen",
-  "Locate {tools}": "{tools} suchen",
-  "Check network routes": "Netzwerkrouten prüfen",
-  "Run {command}": "{command} ausführen",
+  "Execution details ({count})": "Ausführungsdetails ({count})",
   "Command failed": "Befehl fehlgeschlagen",
   "Tool result unavailable": "Kein Werkzeugergebnis erhalten"
 }

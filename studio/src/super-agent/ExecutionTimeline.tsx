@@ -69,7 +69,6 @@ import { FilesChangedCard, UnifiedDiffView } from './ChangedFilesTree';
 import { InlineMentionChip } from './MentionNode';
 import { ResourceThumbImage, resourceIcon, resourceImagePreviewUrl, resourceKey } from './ResourcePickerDialog';
 import { ReasoningStepRow } from './ReasoningStepRow';
-import { pilotCommandLabel } from './pilotCommandLabel';
 import { PilotSummary, usePilotFollow } from './PilotProgress';
 import { formatElapsedDuration, useLiveElapsedMs } from './executionTime';
 export { formatElapsedDuration } from './executionTime';
@@ -119,9 +118,11 @@ function isFailedGameValidation(event?: SuperAgentToolEvent): boolean {
   return (event.validationPassed ?? gameValidationPassed(event.tool, event.outputPreview, parsedArgs)) === false;
 }
 
-function toolHealKey(event?: SuperAgentToolEvent): string {
+function toolHealKey(event?: SuperAgentToolEvent, isPilot = false): string {
   if (!event) return '';
   if (event.healKey) return event.healKey;
+  // A subsequent shell call need not be a retry of the failed one.
+  if (isPilot && event.category === 'command') return '';
   return normalizeOpenMotionToolName(event.tool ?? '');
 }
 
@@ -384,7 +385,7 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
       const failedValidation = isFailedGameValidation(ev);
       const failed = ev.status === 'failed' || failedValidation;
       if (!failed) return false;
-      const curHealKey = toolHealKey(ev);
+      const curHealKey = toolHealKey(ev, chat.engine === 'pilot');
       if (curHealKey) {
         const recoveredLater = workItems.slice(wi + 1).some(later => {
           const lev = later.toolEvent;
@@ -1075,12 +1076,18 @@ function resolveConsumerLiveActivity(
   return { icon: 'sparkling-line', spinning: false, text: t('Thinking…') };
 }
 
+function commandDescription(ev: SuperAgentToolEvent) {
+  const label = ev.label?.trim();
+  return label && label !== 'Executed command' && label !== ev.tool && label !== ev.command?.trim() ? label : undefined;
+}
+
 function ToolStepRow({
   message,
   selfHealed = false,
   suppressArtifactAction = false,
   isConsumerCreativeTurn = false,
   hideSubSecondDuration = false,
+  inCommandDetails = false,
   isPilot = false,
   onOpenArtifactId,
 }: {
@@ -1089,6 +1096,7 @@ function ToolStepRow({
   suppressArtifactAction?: boolean;
   isConsumerCreativeTurn?: boolean;
   hideSubSecondDuration?: boolean;
+  inCommandDetails?: boolean;
   isPilot?: boolean;
   onOpenArtifactId: (artifactId: string) => void;
 }) {
@@ -1116,13 +1124,13 @@ function ToolStepRow({
   const pilotCommand = isPilot && ev.category === 'command';
   const labelText = (() => {
     if (failedValidation && !selfHealed) return t('Game validation failed');
-    if (pilotCommand && !isMemoryProbe && ev.label !== 'Tool result unavailable') {
-      const command = unwrapPosixShellCommand(sanitizeUserHomePath(ev.command) ?? '');
-      const action = ev.label && ev.label !== 'Executed command' && ev.label !== ev.tool && ev.label !== ev.command
-        ? localizeToolLabel(ev.label, t)
-        : pilotCommandLabel(command, t);
-      if (status === 'failed') return action ? t('Command failed') + ' · ' + action : t('Command failed');
-      return action ?? (isRunning ? t('Running workspace command…') : t('Run command'));
+    if (pilotCommand && !isMemoryProbe) {
+      const description = commandDescription(ev);
+      if (description === 'Tool result unavailable') return t(description);
+      if (status === 'failed') return description ? t('Command failed') + ' · ' + description : t('Command failed');
+      if (description) return localizeToolLabel(description, t);
+      if (inCommandDetails) return sanitizeUserHomePath(ev.command)?.trim().split('\n', 1)[0] || t('Run command');
+      return isRunning ? t('Running workspace command…') : t('Run command');
     }
     if (isPilot && isRunning) {
       return ev.category === 'file_read' ? t('Reading project files…') : presentProgressiveToolStatus(t, ev.tool, ev);
@@ -1307,7 +1315,7 @@ function CollapsibleStepsGroupRow({
   icon: string;
   category: SuperAgentToolCategory;
   title: string;
-  summary: string;
+  summary?: string;
   groupKind: 'prep' | 'file_edits' | 'commands';
   items: SuperAgentMessage[];
   selfHealedIds: ReadonlySet<string>;
@@ -1316,6 +1324,7 @@ function CollapsibleStepsGroupRow({
   onOpenArtifactId: (artifactId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const running = items.some(item => item.toolEvent?.status === 'running');
   const totalMs = items.reduce((sum, item) => sum + (item.toolEvent?.durationMs ?? 0), 0);
   const showGroupDuration = totalMs > 0 && (isPilot || !isConsumerCreativeTurn || totalMs >= 1000);
   return (
@@ -1327,13 +1336,13 @@ function CollapsibleStepsGroupRow({
         aria-expanded={open}
         onClick={() => setOpen(prev => !prev)}
       >
-        <span className="om-sa-tool-status" data-status="completed" data-category={category}>
-          <RemixIcon name={icon} size={14} />
+        <span className="om-sa-tool-status" data-status={running ? 'running' : 'completed'} data-category={category}>
+          <RemixIcon name={running ? 'loader-4-line' : icon} size={14} />
         </span>
         <span className="om-sa-tool-label">{title}</span>
-        <span className="om-sa-tool-summary">{summary}</span>
+        {summary && <span className="om-sa-tool-summary">{summary}</span>}
         <span className="om-sa-step-trail">
-          {showGroupDuration && <span className="om-sa-step-time">{formatElapsedDuration(totalMs)}</span>}
+          {!running && showGroupDuration && <span className="om-sa-step-time">{formatElapsedDuration(totalMs)}</span>}
           <span className="om-sa-step-chevron" aria-hidden="true">
             <RemixIcon name="arrow-down-s-line" size={14} />
           </span>
@@ -1341,9 +1350,12 @@ function CollapsibleStepsGroupRow({
       </Button>
       {open && (
         <div className="om-sa-prep-group-items">
-          {items.map(item => (
+          {items.map(item => item.role === 'reasoning' ? (
+            <ReasoningStepRow key={item.id} message={item} isPilot={isPilot} isStreaming={false} />
+          ) : (
             <ToolStepRow
               key={item.id}
+              inCommandDetails={isPilot && groupKind === 'commands'}
               message={item}
               selfHealed={selfHealedIds.has(item.id)}
               suppressArtifactAction
@@ -1709,7 +1721,7 @@ function WorkLogSection({
                 lastArtifactEntryById.set(ev.artifactId, cur.id);
               }
               if (ev && ev.status === 'failed' && !isFailedGameValidation(ev)) {
-                const curHealKey = toolHealKey(ev);
+                const curHealKey = toolHealKey(ev, chat.engine === 'pilot');
                 const laterEntries = entries.slice(i + 1);
                 const healedSameTool = Boolean(curHealKey) && laterEntries.some(later => {
                   const lev = later.toolEvent;
@@ -1730,6 +1742,7 @@ function WorkLogSection({
 
             const isGroupablePrepEntry = (entry: SuperAgentMessage): boolean => {
               if (entry.role !== 'tool' || !entry.toolEvent) return false;
+              if (isPilot && (entry.toolEvent.category === 'command' || entry.toolEvent.category?.startsWith('file_'))) return false;
               if (isReadOnlyPrepTool(entry.toolEvent)) return true;
               return selfHealedIds.has(entry.id) && isReadOnlyPrepTool(entry.toolEvent, { includeFailed: true });
             };
@@ -1747,12 +1760,16 @@ function WorkLogSection({
             const isGroupableSandboxCommandEntry = (entry: SuperAgentMessage): boolean => {
               if (entry.role !== 'tool' || !entry.toolEvent) return false;
               const ev = entry.toolEvent;
-              if (ev.status !== 'completed' && !selfHealedIds.has(entry.id)) return false;
-              if (ev.artifactId || ev.actionCard || ev.tuningCard) return false;
+              if (ev.category !== 'command' || ev.artifactId || ev.actionCard || ev.tuningCard) return false;
               if (isAgentMemoryShellCommand(ev)) return false;
+              if (isPilot) {
+                return (ev.status === 'completed' || ev.status === 'running') && !commandDescription(ev)
+                  && !ev.fileOp && !ev.files?.length && !ev.validation && ev.validationPassed === undefined;
+              }
+              if (ev.status !== 'completed' && !selfHealedIds.has(entry.id)) return false;
               const normalized = normalizeOpenMotionToolName(ev.tool ?? '');
               if (normalized.startsWith('opendesign_') || normalized.startsWith('openmotion_')) return false;
-              return ev.category === 'command';
+              return true;
             };
 
             const rendered: ReactNode[] = [];
@@ -1781,7 +1798,7 @@ function WorkLogSection({
                 }
               }
 
-              if (!showIndividualSteps && isGroupableSandboxFileEditEntry(item)) {
+              if (!isPilot && isGroupableSandboxFileEditEntry(item)) {
                 let j = i + 1;
                 while (j < entries.length && isGroupableSandboxFileEditEntry(entries[j])) {
                   j += 1;
@@ -1820,20 +1837,27 @@ function WorkLogSection({
                 }
               }
 
-              if (!isPilot && isGroupableSandboxCommandEntry(item)) {
+              if (isGroupableSandboxCommandEntry(item)) {
+                // Only bridge finished thoughts between anonymous calls. A trailing thought
+                // stays on the timeline until the next operation establishes its context.
                 let j = i + 1;
-                while (j < entries.length && isGroupableSandboxCommandEntry(entries[j])) {
-                  j += 1;
+                let count = 1;
+                for (let next = j; next < entries.length; next++) {
+                  const step = entries[next];
+                  if (isPilot && step.role === 'reasoning' && step.status === 'completed') continue;
+                  if (!isGroupableSandboxCommandEntry(step)) break;
+                  j = next + 1;
+                  count++;
                 }
-                if (j - i >= 2) {
+                if (isPilot || count > 1) {
                   const batch = entries.slice(i, j);
                   rendered.push(
                     <CollapsibleStepsGroupRow
                       key={`cmds:${batch[0].id}`}
                       icon="terminal-box-fill"
                       category="command"
-                      title={t('Ran workspace commands')}
-                      summary={t('{count} commands', { count: batch.length })}
+                      title={isPilot ? t('Execution details ({count})', { count }) : t('Ran workspace commands')}
+                      summary={isPilot ? undefined : t('{count} commands', { count })}
                       groupKind="commands"
                       items={batch}
                       selfHealedIds={selfHealedIds}

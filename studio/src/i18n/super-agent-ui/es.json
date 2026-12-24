@@ -1674,16 +1674,7 @@
   "Reading project files…": "Leyendo archivos del proyecto…",
   "Finished thinking": "Razonamiento completado",
   "Wrote {target}": "Se escribió {target}",
-  "Request {target} ({tool})": "Consultar {target} ({tool})",
-  "Resolve {target}": "Resolver {target}",
-  "List {target}": "Listar {target}",
-  "Check {tool} version": "Consultar versión de {tool}",
-  "List current directory": "Listar directorio actual",
-  "Check system time": "Consultar la hora del sistema",
-  "Check environment variables": "Comprobar variables de entorno",
-  "Locate {tools}": "Localizar {tools}",
-  "Check network routes": "Comprobar rutas de red",
-  "Run {command}": "Ejecutar {command}",
+  "Execution details ({count})": "Detalles de ejecución ({count})",
   "Command failed": "Error al ejecutar el comando",
   "Tool result unavailable": "Resultado de la herramienta no disponible"
 }

@@ -1668,16 +1668,7 @@
   "Reading project files…": "Proje dosyaları okunuyor…",
   "Finished thinking": "Düşünme tamamlandı",
   "Wrote {target}": "{target} yazıldı",
-  "Request {target} ({tool})": "{target} isteği ({tool})",
-  "Resolve {target}": "{target} adresini çöz",
-  "List {target}": "{target} içeriğini listele",
-  "Check {tool} version": "{tool} sürümünü kontrol et",
-  "List current directory": "Geçerli dizini listele",
-  "Check system time": "Sistem saatini kontrol et",
-  "Check environment variables": "Ortam değişkenlerini kontrol et",
-  "Locate {tools}": "{tools} konumunu bul",
-  "Check network routes": "Ağ yollarını kontrol et",
-  "Run {command}": "{command} çalıştır",
+  "Execution details ({count})": "Çalıştırma ayrıntıları ({count})",
   "Command failed": "Komut başarısız oldu",
   "Tool result unavailable": "Araç sonucu alınamadı"
 }

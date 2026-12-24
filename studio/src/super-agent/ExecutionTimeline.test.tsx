@@ -3031,7 +3031,7 @@ describe('failed turn recovery cards', () => {
     expect(text).not.toContain('Created config.js');
   });
 
-  it('keeps individual Pilot commands visible in history alongside grouped file edits and skill reads', async () => {
+  it('keeps Pilot file changes visible and groups technical details in history', async () => {
     const now = Date.now();
     const chat: SuperAgentChat = {
       id: 'chat-sandbox-groups',
@@ -3191,19 +3191,11 @@ describe('failed turn recovery cards', () => {
     const cmdGroup = container!.querySelector<HTMLElement>('.om-sa-prep-group[data-group-kind="commands"]');
     expect(prepGroup?.textContent).toContain('Reviewed workflow guides & project context');
     expect(prepGroup?.textContent).toContain('2 checks');
-    expect(fileGroup?.textContent).toContain('Updated project files');
-    expect(fileGroup?.textContent).toContain('3 files');
-    expect(cmdGroup).toBeNull();
-
-    // Individual sandbox file rows stay collapsed until clicked.
-    expect(fileGroup?.textContent).not.toContain('Wrote config.js');
-    await act(async () => {
-      fileGroup!.querySelector<HTMLButtonElement>('.om-sa-prep-group-trigger')!.click();
-    });
-    expect(fileGroup?.textContent).toContain('Wrote config.js');
-    expect(fileGroup?.textContent).toContain('Edited main.js');
-    expect(fileGroup?.textContent).toContain('Edited style.css');
-
+    expect(fileGroup).toBeNull();
+    expect(container!.textContent).toMatch(/Wrote config.js.*Edited main.js.*Edited style.css/);
+    expect(cmdGroup?.textContent).toContain('Execution details');
+    expect(cmdGroup?.textContent).not.toContain('node --check');
+    await act(async () => cmdGroup!.querySelector<HTMLButtonElement>('.om-sa-prep-group-trigger')!.click());
     expect(container!.textContent).toMatch(/node --check main.js.*110ms.*npm test.*240ms/);
   });
 

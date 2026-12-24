@@ -1668,16 +1668,7 @@
   "Reading project files…": "프로젝트 파일 읽는 중…",
   "Finished thinking": "생각 완료",
   "Wrote {target}": "{target}에 기록함",
-  "Request {target} ({tool})": "{target} 요청({tool})",
-  "Resolve {target}": "{target} 도메인 조회",
-  "List {target}": "{target} 목록 보기",
-  "Check {tool} version": "{tool} 버전 확인",
-  "List current directory": "현재 디렉터리 보기",
-  "Check system time": "시스템 시간 확인",
-  "Check environment variables": "환경 변수 확인",
-  "Locate {tools}": "{tools} 찾기",
-  "Check network routes": "네트워크 경로 확인",
-  "Run {command}": "{command} 실행",
+  "Execution details ({count})": "실행 세부 정보({count}건)",
   "Command failed": "명령 실행 실패",
   "Tool result unavailable": "도구 결과를 받지 못했습니다"
 }
