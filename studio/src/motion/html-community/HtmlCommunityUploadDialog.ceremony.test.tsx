@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiUrl } from '../../../../shared/api-paths';
@@ -89,6 +89,47 @@ describe('HtmlCommunityUploadDialog ceremony and launch choreography', () => {
     }
     container.remove();
     vi.restoreAllMocks();
+  });
+
+  it('creates a separate publication after sharing an updated version', async () => {
+    const original = makeDeployedItem();
+    const creations = new Map([[original.id, original]]);
+    const upload = vi.spyOn(htmlCommunityClient, 'uploadAndDeploy').mockImplementation(async body => {
+      const id = body.updateSubmissionId ?? 'second';
+      const item = { ...original, id, title: body.title ?? 'Untitled' };
+      creations.set(id, item);
+      return { item, submission: item, deployment: null, notice: '' };
+    });
+    function ProfileUpload() {
+      const [target, setTarget] = useState<HtmlCommunityItem | null>(original);
+      return <HtmlCommunityUploadDialog open updatingItem={target} onShareAnother={() => setTarget(null)}
+        onClose={() => {}} onUploaded={() => {}} onOpenProfile={() => {}} />;
+    }
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<I18nProvider locale="en"><ProfileUpload /></I18nProvider>);
+    });
+    const click = async (label: string) => {
+      const button = Array.from(document.body.querySelectorAll('button')).find(btn => btn.textContent?.includes(label));
+      expect(button, label).toBeDefined();
+      await act(async () => { button!.click(); });
+    };
+    const publish = async () => {
+      await click('Paste HTML');
+      await click('Load sample page');
+      await click('Continue to Publish');
+      await click(document.body.textContent?.includes('Publish New Version') ? 'Publish New Version' : 'Publish & Get Link');
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 450)); });
+    };
+    await publish();
+    expect(upload.mock.calls[0]?.[0].updateSubmissionId).toBe(original.id);
+    const updated = creations.get(original.id);
+    await click('Share another');
+    await publish();
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(upload.mock.calls[1]![0]).not.toHaveProperty('updateSubmissionId');
+    expect(creations.get(original.id)).toBe(updated);
+    expect(creations.size).toBe(2);
   });
 
   it('declines legacy local previews before sending a request', async () => {

@@ -112,6 +112,7 @@ export function HtmlCommunityUploadDialog({
   initialFiles,
   initialHtml,
   updatingItem,
+  onShareAnother,
   onClose,
   onUploaded,
   onOpenProfile,
@@ -121,6 +122,7 @@ export function HtmlCommunityUploadDialog({
   initialFiles?: File[] | null;
   initialHtml?: string | null;
   updatingItem?: HtmlCommunityItem | null;
+  onShareAnother?: () => void;
   onClose: () => void;
   onUploaded: (result: { item: HtmlCommunityItem; notice: string }) => void;
   onOpenProfile: () => void;
@@ -195,6 +197,7 @@ export function HtmlCommunityUploadDialog({
   const resetWizard = () => {
     clearStageTimers();
     analysisSeqRef.current += 1;
+    onShareAnother?.();
     resetSession(null);
     setSelectedProjectKey('');
   };
