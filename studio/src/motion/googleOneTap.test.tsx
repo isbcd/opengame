@@ -22,6 +22,7 @@ import {
   persistOneTapLandingAttribution,
   resetOneTapStateForTests,
   retryMotionOneTap,
+  syncOneTapAnchorPosition,
   suppressOneTapAfterConfirmedLogout,
   type GoogleAccountsIdInitializeConfig,
   type GooglePromptMomentNotification,
@@ -60,6 +61,13 @@ let root: Root | undefined;
 function setViewportWidth(width: number) {
   Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
 }
+
+it('masks the separate provider anchor only on documents with embedded sign-in', () => {
+  const anchor = syncOneTapAnchorPosition(false)!;
+  expect(anchor.hasAttribute('data-clarity-mask')).toBe(false);
+  document.head.insertAdjacentHTML('beforeend', '<meta name="openmotion-auth" data-embedded-auth="1">');
+  expect(syncOneTapAnchorPosition(false)?.getAttribute('data-clarity-mask')).toBe('true');
+});
 
 beforeEach(() => {
   setCachedCloudDisklessMode(true);

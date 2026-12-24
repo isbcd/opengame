@@ -985,11 +985,21 @@ describe('Cloud Node Lens P0 correlation + P1 OTLP/HTTP JSON traces -> Tempo', (
     assert.equal(typeof beforeSendTransaction, 'function');
     assert.equal(typeof beforeBreadcrumb, 'function');
 
+    // Drop auth details before quota accounting. Keep testing URL redaction on other routes.
+    for (const url of [
+      'https://app.example.test/auth/callback', 'https://app.example.test/studio/auth/session',
+      'https://id.example.test/api/auth/sign-in/email',
+    ]) {
+      assert.equal(beforeSend({ request: { url } }), null);
+      assert.equal(beforeSend({ extra: { url } }), null);
+      assert.equal(beforeBreadcrumb({ category: 'fetch', data: { url } }), null);
+    }
+
     // 1. Scrubs om_pt_/om_pl_ preview credentials, preview_token, X-Amz-Signature, and OAuth code/state
     const scrubbed = beforeSend({
       message: `Leak om_pt_abc123.def456 and om_pl_${'x'.repeat(43)}`,
       request: {
-        url: 'https://app.open-design.ai/auth/callback?code=secret_code&state=secret_state&preview_token=tok1&X-Amz-Signature=sig123',
+        url: 'https://app.example.test/integration/callback?next=/auth/session&code=secret_code&state=secret_state&preview_token=tok1&X-Amz-Signature=sig123',
       },
     });
     assert.ok(scrubbed);
@@ -1004,7 +1014,7 @@ describe('Cloud Node Lens P0 correlation + P1 OTLP/HTTP JSON traces -> Tempo', (
     // 2. Scrubs sensitive query params on breadcrumbs and drops /t/events breadcrumbs
     const crumb = beforeBreadcrumb({
       category: 'fetch',
-      data: { url: 'https://app.open-design.ai/api/foo?preview_token=pt_secret&X-Amz-Signature=abc' },
+      data: { url: 'https://app.open-design.ai/api/foo?next=/auth/session&preview_token=pt_secret&X-Amz-Signature=abc' },
     });
     assert.ok(crumb);
     const crumbUrl = String((crumb.data as { url?: string })?.url ?? '');
