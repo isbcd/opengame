@@ -50,7 +50,7 @@ import { MultimodalUpgradeButton } from './MultimodalOfferCard';
 import { activeAccountOffer, buildCloudSubscriptionUrl, DEFAULT_CONSOLE_URL, MULTIMODAL_CAPABILITIES, setHostedSubscriptionAccount } from './accountOffer';
 import { ModelAvatar, SettingsError, SettingsLoading } from './settingsPrimitives';
 import offerStyles from './GenerationOffer.module.css';
-import { clearActiveTemplateAttribution, consumePendingAttribution, evaluateEntitlementRefresh, peekPendingAttribution, readAccountPlan, resolveSettingsAttribution, type EntryAttribution } from './entitlementAttribution';
+import { syncAccountAttributionBoundary, consumePendingAttribution, evaluateEntitlementRefresh, peekPendingAttribution, readAccountPlan, resolveSettingsAttribution, type EntryAttribution } from './entitlementAttribution';
 import { McpAccountRecoveryBanner } from './McpAccountRecoveryBanner';
 import { setMotionSignedIn } from './trackingContext';
 import { copyTextToClipboard } from '../utils/clipboard';
@@ -357,17 +357,6 @@ export function resetAccountSummaryCacheForTest() {
   publishOneTapAccount('document');
 }
 let pendingAccountSummary: Promise<AccountSummary> | null = null;
-let lastSignedInIdentity: string | null = null;
-
-function syncAccountAttributionBoundary(value: AccountSummary) {
-  const next = value.state === 'signed-in'
-    ? (value.user?.email?.trim().toLowerCase() || value.user?.name?.trim() || '__signed_in__')
-    : null;
-  if (lastSignedInIdentity !== null && next !== lastSignedInIdentity) {
-    clearActiveTemplateAttribution();
-  }
-  lastSignedInIdentity = next;
-}
 
 function fetchCloudAccountSummary(
   options?: { billing?: boolean; coalesce?: boolean },
