@@ -7,7 +7,7 @@ const motion = path.join(REPO_ROOT, 'studio/src/motion');
 const read = (name: string) => readFileSync(path.resolve(motion, name), 'utf8');
 const files = [
   ...readdirSync(motion).filter(name => /^(?:Asset|Mcp|asset).*\.(tsx|css)$/.test(name) && !name.includes('.test.')),
-  'AgentConnectionDialog.tsx', 'GenerationModelPickers.tsx', 'GenerationParameters.tsx',
+  'AgentConnectionDialog.tsx', 'HorizontalRail.tsx', 'GenerationModelPickers.tsx', 'GenerationParameters.tsx',
   'MediaModelPopover.tsx', 'ModelArtwork.tsx', 'ModelAssetPreview.tsx', 'ProviderSetupNotice.tsx',
   'RatioGlyph.tsx', 'game/GameAssetsSection.tsx', 'EntitlementTouchpointCards.tsx',
   'monetization/McpPostCopyUpsellCard.tsx', 'monetization/FailureCardGateButton.tsx',
@@ -23,7 +23,10 @@ it('keeps asset and MCP controls on the published ODUI package', () => {
   for (const file of files.filter(name => name.endsWith('.tsx'))) {
     const source = read(file);
     // VideoFrameThumbnail extracts a video frame. It is not a UI control.
-    expect(source, file).not.toMatch(/from ['"][^'"]*(?:components\/ui\/(?!VideoFrameThumbnail['"])|icons\/RemixIcons|design-system\/react\/|settingsPrimitives|@base-ui\/|open-design-ui\/)/);
+    expect(source, file).not.toMatch(/from ['"][^'"]*(?:components\/ui\/(?!VideoFrameThumbnail['"])|icons\/RemixIcons|design-system\/react\/|settingsPrimitives|@base-ui\/)/);
+    for (const [, entry] of source.matchAll(/from ['"](open-design-ui[^'"]*)['"]/g)) {
+      expect(entry, file).toMatch(/^open-design-ui-studio\//);
+    }
     expect(source, file).not.toMatch(/<(?:button|select)\b|data-tone="agent"|\bom-(?:button|nav-item|field|badge|switch|choice-tabs|creation-icon|creation-type)(?![\w-])/);
   }
 });

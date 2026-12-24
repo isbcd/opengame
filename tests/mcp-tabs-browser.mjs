@@ -19,6 +19,20 @@ test('MCP sliding indicators track the selected tab across widths and themes', a
     const tabs = dock.getByRole('tab');
     const count = await tabs.count();
     assert.ok(count >= 3);
+    if (width === 640) {
+      const rail = page.locator('.om-mcp-client-subbar');
+      const next = rail.locator('[data-edge="right"]');
+      const previous = rail.locator('[data-edge="left"]');
+      const viewport = rail.locator('.om-mcp-client-viewport');
+      await next.waitFor();
+      assert.equal(await next.getAttribute('data-odui-component'), 'button');
+      await next.click();
+      await previous.waitFor();
+      assert.ok(await viewport.evaluate(el => el.scrollLeft > 0));
+      await previous.click();
+      await previous.waitFor({ state: 'hidden' });
+      assert.equal(await viewport.evaluate(el => el.scrollLeft), 0);
+    }
     for (const i of [0, Math.floor(count / 2), count - 1]) {
       const tab = tabs.nth(i);
       await tab.click();
@@ -38,6 +52,7 @@ async function verifyAlignment(list, tab) {
     ).map(animation => animation.finished));
   });
   const indicator = list.locator('[data-slot="tabs-indicator"]');
+  await indicator.waitFor({ state: 'visible' });
   assert.equal(await indicator.count(), 1);
   const target = await tab.boundingBox();
   const actual = await indicator.boundingBox();

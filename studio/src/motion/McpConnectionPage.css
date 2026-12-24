@@ -335,7 +335,7 @@
   justify-content: center;
   padding: var(--od-space-56) var(--od-space-20) 0;
 }
-.om-mcp-client-viewport { overflow-x: auto; max-width: 100%; }
+.om-mcp-client-viewport { overflow-x: auto; max-width: 100%; scroll-padding-inline: calc(var(--od-control) + var(--od-space-4)); }
 .om-mcp-client-dock { width: max-content; }
 .om-mcp-client-ico { width: 17px; height: 17px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 [data-motion-studio] .om-mcp-client-ico :is(svg, img) { width: 16px; height: 16px; display: block; }
