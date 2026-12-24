@@ -1,8 +1,9 @@
 import { sha256Canonical } from '../../../shared/idempotency-key.ts';
 import type { HtmlCommunityItem, HtmlCommunityVisibility } from '../../../shared/html-community.ts';
 import { HTML_COMMUNITY_DEFAULT_QUOTAS } from './helpers.ts';
+import { extractHtmlSeoSignals, hasThinContent } from './seo-enrichment.ts';
 import { normalizePlanTier } from '../billing-plan.ts';
-import type { HtmlCloudViewer, HtmlCommunityQuotaLimits, HtmlCommunityStorePort, HtmlPolicyPort } from './ports.ts';
+import type { HtmlArtifactPublisherPort, HtmlCloudViewer, HtmlCommunityQuotaLimits, HtmlCommunityStorePort, HtmlPolicyPort } from './ports.ts';
 
 export class HtmlCommunityError extends Error {
   readonly status: number;
@@ -70,6 +71,21 @@ export function publicationReview(
     moderationReason: status === previous ? item.moderationReason : null,
     reviewedAt: status === previous ? item.reviewedAt : null,
   };
+}
+
+export async function automaticReviewSource(
+  item: HtmlCommunityItem, policy: HtmlPolicyPort, store: HtmlCommunityStorePort, publisher: HtmlArtifactPublisherPort,
+): Promise<string | null> {
+  const check = item.preflight;
+  if (item.visibility !== 'public' || item.moderationStatus !== 'pending' ||
+      !check?.fileCount || !item.snapshotRevision || !item.entryPath || check.snapshotReview?.decision === 'rejected' ||
+      !policy.shouldAutoApprove(check.ok, check.autoScore) ||
+      await store.hasDuplicateFingerprint(item.snapshotRevision, item.id)) return null;
+
+  const entry = await publisher.readSnapshotFile(item.snapshotRevision, item.entryPath).catch(() => null);
+  if (!entry) return null;
+  const html = entry.toString('utf8');
+  return hasThinContent(item.description, extractHtmlSeoSignals(html).textExcerpt) ? null : html;
 }
 
 export function assertProfileVersion(item: HtmlCommunityItem, input: { snapshotRevision?: string; updatedAt?: number }) {

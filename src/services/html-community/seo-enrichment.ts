@@ -151,6 +151,10 @@ function redactEmail(text: string): string {
   return text.replace(/(?<![\p{L}\p{N}._%+\-])[\p{L}\p{N}._%+\-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu, '[email]');
 }
 
+export function hasThinContent(description: string, excerpt: string): boolean {
+  return [description, excerpt].every(text => Array.from(text.replace(/[^\p{L}\p{N}]/gu, '')).length < 24);
+}
+
 function buildHeuristicEnrichment(input: {
   title: string;
   description: string;
@@ -187,8 +191,7 @@ function buildHeuristicEnrichment(input: {
       answer: 'Click Remix on the detail page to bring this HTML creation into OpenDesign, customize its design or behavior, and publish your own hosted link.',
     },
   ];
-  const isThin = [input.description, input.signals.textExcerpt].every(text =>
-    Array.from(text.replace(/[^\p{L}\p{N}]/gu, '')).length < 24);
+  const isThin = hasThinContent(input.description, input.signals.textExcerpt);
   return {
     enrichment: {
       seoTitle: `${effectiveTitle} — Interactive HTML on OpenDesign Explore`.slice(0, 140),

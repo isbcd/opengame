@@ -40,7 +40,7 @@ export interface HtmlCommunityStorePort {
   hasDuplicateFingerprint(fingerprint: string, excludeId?: string): Promise<boolean>;
   getSubmission(idOrSlug: string): Promise<HtmlCommunityItem | null>;
   listSeoReviews(limit: number, offset: number): Promise<HtmlCommunityItem[]>;
-  updateSeoDraft(expected: HtmlCommunityItem, draft: NonNullable<HtmlCommunityItem['seoEnrichment']>): Promise<HtmlCommunityItem | null>;
+  updateSeoDraft(expected: HtmlCommunityItem, draft: NonNullable<HtmlCommunityItem['seoEnrichment']>, approvedAt?: number): Promise<HtmlCommunityItem | null>;
   upsertSubmission(item: HtmlCommunityItem & { expected?: HtmlCommunityItem }, actor?: 'owner' | 'moderator'): Promise<HtmlCommunityItem>;
   deleteSubmission(id: string): Promise<boolean>;
   getStatsByIds(itemIds: readonly string[]): Promise<Map<string, HtmlCommunityStats>>;

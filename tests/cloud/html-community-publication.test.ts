@@ -5,7 +5,7 @@ import { createHarness } from './html-community.fixture.ts';
 const author = { userId: 'user-free-1', signedIn: true, plan: 'free', displayName: 'Creator', handle: 'creator' };
 const bundle = {
   title: 'Orbit', description: 'Explore planets and moons in an interactive sky chart.',
-  htmlContent: '<!doctype html><html><head><title>Orbit</title></head><body><main>Orbit</main></body></html>',
+  htmlContent: '<!doctype html><html><head><title>Orbit</title></head><body><main>Orbit<canvas></canvas></main></body></html>',
 };
 async function setup(t: TestContext, autoApproveEnabled = false) {
   const h = await createHarness({ autoApproveEnabled });
@@ -57,3 +57,70 @@ test('a settings save respects a concurrent review decision', async t => {
   assert.equal(current.moderationStatus, 'rejected');
   assert.equal(current.showShareShell, false);
 });
+
+for (const path of ['profile', 'settings', 'resubmit'] as const) {
+  test('eligible works follow the same automatic policy through ' + path, async t => {
+    const h = await createHarness({ autoApproveEnabled: true });
+    t.after(h.cleanup);
+    const { submission: item } = await h.service.uploadAndDeploy(author, {
+      ...bundle, visibility: path === 'resubmit' ? 'public' : 'unlisted',
+    });
+    const card = path === 'resubmit' ? (await h.service.withdrawSubmission(author, item.id)).submission : item;
+    const result = path === 'settings'
+      ? await h.service.updateSubmissionSettings(author, item.id, { visibility: 'public' })
+      : await h.service.createSubmission(author, { submissionId: card.id, shareUrl: card.shareUrl,
+        snapshotRevision: card.snapshotRevision!, updatedAt: card.updatedAt });
+    assert.equal(result.submission.moderationStatus, 'approved');
+    assert.equal((await h.store.listPublicSubmissions()).length, 1);
+  });
+}
+
+test('short, duplicate and declined works wait for human review', async t => {
+  const h = await setup(t, true);
+  const short = await h.service.uploadAndDeploy(author, {
+    ...bundle, description: '', htmlContent: bundle.htmlContent.replaceAll('Orbit', 'Sky'),
+  });
+  assert.equal(short.submission.moderationStatus, 'pending');
+  const copy = await h.service.uploadAndDeploy(author, { ...bundle, visibility: 'unlisted' });
+  const changed = await h.service.updateSubmissionSettings(author, copy.submission.id, { visibility: 'public' });
+  assert.equal(changed.submission.moderationStatus, 'pending');
+  await h.review('rejected');
+  const card = await h.current();
+  const resubmitted = await h.service.createSubmission(author, {
+    submissionId: card.id, shareUrl: card.shareUrl, snapshotRevision: card.snapshotRevision!,
+  });
+  assert.equal(resubmitted.submission.moderationStatus, 'pending');
+  assert.deepEqual(await h.store.listPublicSubmissions(), []);
+});
+
+for (const hint of ['review', 'thin', 'clean', 'unavailable', 'withdrawn']) {
+  test('automatic publication waits for a current content decision: ' + hint, async t => {
+    const fetchStarted = Promise.withResolvers<void>();
+    const response = Promise.withResolvers<Response>();
+    let calls = 0;
+    const h = await createHarness({ autoApproveEnabled: true, seoLlmConfig: {
+      enabled: true, model: 'fixture', apiKey: crypto.randomUUID(), baseUrl: 'https://example.invalid/internal/v1',
+      reserve: async () => true, fetchImpl: async () => { calls++; fetchStarted.resolve(); return response.promise; },
+    } });
+    t.after(h.cleanup);
+    const completed = Promise.withResolvers<void>();
+    const runner = h.service['runSeoEnrichment'].bind(h.service);
+    h.service['runSeoEnrichment'] = (...args) => runner(...args).finally(completed.resolve);
+    const { submission } = await h.service.uploadAndDeploy(author, bundle);
+    await Promise.race([fetchStarted.promise, completed.promise]);
+    assert.equal(calls, 1);
+    assert.equal(submission.moderationStatus, 'pending');
+    assert.deepEqual(await h.store.listPublicSubmissions(), []);
+    if (hint === 'withdrawn') await h.service.withdrawSubmission(author, submission.id);
+    if (hint === 'unavailable') response.resolve(new Response(null, { status: 400 }));
+    else response.resolve(Response.json({ choices: [{ message: { content: JSON.stringify({
+      category: 'other', tags: null, seoTitle: 'Orbital overview', seoDescription: null, seoOverview: null,
+      faqs: null, i18n: null, moderationHint: hint === 'withdrawn' ? 'clean' : hint,
+    }) } }] }));
+    await completed.promise;
+    const current = await h.store.getSubmission(submission.id);
+    assert.equal(current?.moderationStatus, hint === 'clean' ? 'approved' : hint === 'withdrawn' ? 'none' : 'pending');
+    assert.equal((await h.store.listPublicSubmissions()).length, hint === 'clean' ? 1 : 0);
+    assert.equal(calls, 1);
+  });
+}

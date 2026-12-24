@@ -184,13 +184,8 @@ export async function executeUploadAndDeploy(deps: {
 
   const declined = existing?.snapshotRevision === published.snapshotRevision
     && (existing.moderationStatus === 'rejected' || existing.preflight?.snapshotReview?.decision === 'rejected');
-  const autoApproved =
-    visibility === 'public'
-    && !declined
-    && !duplicate
-    && deps.policy.shouldAutoApprove(finalPreflight.ok, finalPreflight.autoScore);
   const moderationStatus: HtmlCommunityModerationStatus =
-    autoApproved ? 'approved' : visibility === 'public' || declined || !finalPreflight.ok ? 'pending' : 'none';
+    visibility === 'public' || declined || !finalPreflight.ok ? 'pending' : 'none';
 
   const savedProfile = await deps.store.getProfile(viewer.userId);
   const tags = normalizeHtmlTags(input.tags ?? existing?.tags ?? []);
@@ -217,7 +212,7 @@ export async function executeUploadAndDeploy(deps: {
     visibility,
     moderationStatus,
     moderationReason: null,
-    reviewedAt: autoApproved ? now : null,
+    reviewedAt: null,
     editorialRank: existing?.editorialRank ?? null,
     showShareShell: input.showShareShell ?? existing?.showShareShell ?? false,
     snapshotRevision: published.snapshotRevision,

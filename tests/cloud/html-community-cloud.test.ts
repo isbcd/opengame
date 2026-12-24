@@ -456,7 +456,8 @@ test('large optimized scripts receive a complete check or wait for editorial rev
     const script = 'const data="' + 'a'.repeat(size - 14) + '";';
     assert.equal(script.length, size);
     const { submission } = await h.service.uploadAndDeploy(owner, {
-      ...bundle, files: [bundle.files[0]!, { path: 'orbit.js', text: script }],
+      ...bundle, description: 'Explore the motion of planets around the Sun.',
+      files: [bundle.files[0]!, { path: 'orbit.js', text: script }],
     });
     assert.equal(submission.preflight?.fileCount, 2);
     if (size <= 1_500_001) {
@@ -479,7 +480,7 @@ test('only complete script checks qualify for automatic approval', async (t) => 
   const h = await createHarness({ autoApproveEnabled: true });
   t.after(h.cleanup);
   const normal = await h.service.uploadAndDeploy(owner, {
-    title: 'Survey',
+    title: 'Survey', description: 'Choose your favorite orbit and compare the results.',
     htmlContent: VALID_HTML.replace('</body>', '<form action="./results"><input name="choice"></form><script type="module">export const ready = true;</script></body>'),
   });
   assert.equal(normal.submission.moderationStatus, 'approved');

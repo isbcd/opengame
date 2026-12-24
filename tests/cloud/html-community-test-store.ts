@@ -48,13 +48,14 @@ export function createInMemoryHtmlCommunityStore(): HtmlCommunityStorePort {
       return [...submissions.values()].filter(item => isVisibleInPublicHtmlCommunity(item) &&
         item.seoEnrichment?.review?.status === 'pending').slice(offset, offset + limit);
     },
-    async updateSeoDraft(expected, draft) {
+    async updateSeoDraft(expected, draft, approvedAt) {
       const current = submissions.get(expected.id);
       if (!current || JSON.stringify(current.seoEnrichment) !== JSON.stringify(expected.seoEnrichment) ||
           current.updatedAt !== expected.updatedAt ||
           current.snapshotRevision !== expected.snapshotRevision ||
           current.visibility !== expected.visibility || current.moderationStatus !== expected.moderationStatus) return null;
-      const saved = { ...current, seoEnrichment: draft };
+      const saved = { ...current, seoEnrichment: draft,
+        ...(approvedAt ? { moderationStatus: 'approved' as const, reviewedAt: approvedAt, updatedAt: approvedAt } : {}) };
       submissions.set(expected.id, saved);
       return saved;
     },

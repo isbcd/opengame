@@ -1,3 +1,4 @@
+import type { HtmlSeoLlmConfig } from '../../src/services/html-community/seo-enrichment.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -30,7 +31,7 @@ export function makeAuth(overrides: Partial<AuthContext> = {}): AuthContext {
   };
 }
 
-export async function createHarness(options?: { billing?: { plan: string; unavailable?: boolean }; autoApproveEnabled?: boolean; freeDailyDeployLimit?: number; freeMaxPublicLinks?: number; freeMaxBundleBytes?: number }) {
+export async function createHarness(options?: { seoLlmConfig?: HtmlSeoLlmConfig; billing?: { plan: string; unavailable?: boolean }; autoApproveEnabled?: boolean; freeDailyDeployLimit?: number; freeMaxPublicLinks?: number; freeMaxBundleBytes?: number }) {
   const dir = await mkdtemp(path.join(tmpdir(), 'html-explore-cloud-'));
   const shareOrigin = 'https://share.open-design.ai';
   const appOrigin = 'https://open-design.ai';
@@ -43,6 +44,7 @@ export async function createHarness(options?: { billing?: { plan: string; unavai
 
   const store = createInMemoryHtmlCommunityStore();
   const service = new HtmlCommunityService({
+    seoLlmConfig: options?.seoLlmConfig,
     store,
     publisher: createCloudHtmlArtifactPublisher({
       shareOrigin,

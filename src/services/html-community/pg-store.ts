@@ -233,10 +233,13 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
       return rows.map(rowToItem);
     },
 
-    async updateSeoDraft(expected, draft) {
+    async updateSeoDraft(expected, draft, approvedAt) {
       const table = htmlCommunitySubmissions;
       const [row] = await exec.update(table)
-        .set(asUpdate(table, { seoEnrichmentJson: draft }))
+        .set(asUpdate(table, {
+          seoEnrichmentJson: draft,
+          ...(approvedAt ? { moderationStatus: 'approved', reviewedAt: new Date(approvedAt), updatedAt: new Date(approvedAt) } : {}),
+        }))
         .where(and(
           eq(table.id, expected.id),
           expected.seoEnrichment ? eq(table.seoEnrichmentJson, expected.seoEnrichment) : isNull(table.seoEnrichmentJson),
@@ -300,26 +303,28 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
         updatedAt: payload.updatedAt,
       };
       if (!expected && actor === 'moderator') throw new HtmlCommunityError(409, 'SUBMISSION_CHANGED', 'Refresh the submission before review.');
+      const changes = asUpdate(table, actor === 'moderator' ? review : {
+        ...review,
+        title: payload.title, description: payload.description, category: payload.category, tags: payload.tags,
+        shareUrl: payload.shareUrl, previewUrl: payload.previewUrl, coverUrl: payload.coverUrl,
+        sourceRepoUrl: payload.sourceRepoUrl, sourceLicense: payload.sourceLicense,
+        visibility: payload.visibility, showShareShell: payload.showShareShell,
+        snapshotRevision: payload.snapshotRevision, contentFingerprint: payload.contentFingerprint,
+        fileCount: payload.fileCount, totalBytes: payload.totalBytes, allowRemix: payload.allowRemix,
+        qualityScore: payload.qualityScore, entryPath: payload.entryPath, webPublishJson: payload.webPublishJson,
+        seoEnrichmentJson: null, i18nJson: payload.i18nJson ?? table.i18nJson, publishedAt: payload.publishedAt,
+      });
+      const version = expected ?? item;
+      const matches = and(
+        eq(table.id, version.id), eq(table.updatedAt, new Date(version.updatedAt)),
+        eq(table.visibility, version.visibility), eq(table.moderationStatus, version.moderationStatus),
+        sql`${table.snapshotRevision} is not distinct from ${version.snapshotRevision ?? null}`,
+        actor === 'owner' ? ne(table.moderationStatus, 'taken_down') : undefined,
+      );
       const saved = expected
-        ? await exec.update(table)
-          .set(asUpdate(table, actor === 'moderator' ? review : {
-            ...review,
-            title: payload.title, description: payload.description, category: payload.category, tags: payload.tags,
-            shareUrl: payload.shareUrl, previewUrl: payload.previewUrl, coverUrl: payload.coverUrl,
-            sourceRepoUrl: payload.sourceRepoUrl, sourceLicense: payload.sourceLicense,
-            visibility: payload.visibility, showShareShell: payload.showShareShell,
-            snapshotRevision: payload.snapshotRevision, contentFingerprint: payload.contentFingerprint,
-            fileCount: payload.fileCount, totalBytes: payload.totalBytes, allowRemix: payload.allowRemix,
-            qualityScore: payload.qualityScore, entryPath: payload.entryPath, webPublishJson: payload.webPublishJson,
-            seoEnrichmentJson: null, i18nJson: payload.i18nJson ?? table.i18nJson, publishedAt: payload.publishedAt,
-          }))
-          .where(and(
-            eq(table.id, expected.id), eq(table.updatedAt, new Date(expected.updatedAt)),
-            eq(table.visibility, expected.visibility), eq(table.moderationStatus, expected.moderationStatus),
-            sql`${table.snapshotRevision} is not distinct from ${expected.snapshotRevision ?? null}`,
-            actor === 'owner' ? ne(table.moderationStatus, 'taken_down') : undefined,
-          )).returning()
-        : await exec.insert(table).values(asInsert(table, payload)).onConflictDoNothing().returning();
+        ? await exec.update(table).set(changes).where(matches).returning()
+        : await exec.insert(table).values(asInsert(table, payload))
+          .onConflictDoUpdate({ target: table.id, set: changes, setWhere: matches }).returning();
       if (saved[0]) return rowToItem(saved[0]);
       if (actor === 'owner') {
         const [current] = await exec.select({ status: table.moderationStatus }).from(table).where(eq(table.id, item.id));
