@@ -1,9 +1,9 @@
 {
   "zh-CN": {
-    "Channels": "渠道",
+    "Channels": "聊天软件",
     "Channels unlocked in Settings": "已在设置中解锁渠道",
     "Active conversations": "进行中的会话",
-    "Add channel": "添加渠道",
+    "Add channel": "选择平台",
     "Advanced settings": "高级设置",
     "Allow publishing live links from chat": "允许在聊天中发布在线链接",
     "Allowed user IDs (one per line)": "允许的用户 ID（每行一个）",
@@ -49,7 +49,7 @@
     "Live socket connection (Recommended)": "Socket 长连接（推荐，无需公网）",
     "Media generation confirmation": "媒体生成确认策略",
     "New webhook secret (shown once)": "新的 Webhook 密钥（仅显示一次）",
-    "No channels connected yet": "暂未连接渠道",
+    "No channels connected yet": "暂未连接聊天软件",
     "Sign in to OpenDesign to view and manage connected channels.": "请先登录 OpenDesign 后查看和管理已连接渠道。",
     "No conversations mapped yet.": "暂无关联会话。",
     "No message activity yet.": "暂无消息记录。",
@@ -175,10 +175,10 @@
     "Memory group": "记忆分类",
     "Memory saved": "记忆已保存",
     "Channels ({count})": "渠道（{count}）",
-    "Connect channels": "连接渠道",
+    "Connect channels": "连接聊天软件",
     "Connect a messaging app": "连接聊天应用",
-    "Manage all channels": "管理全部渠道",
-    "All channels": "全部渠道",
+    "Manage all channels": "管理聊天软件",
+    "All channels": "管理连接",
     "Toggle sidebar": "切换侧栏",
     "Or connect a messaging app directly": "或者直接连接常用聊天应用",
     "{count} connected": "{count} 个已连接",
@@ -678,7 +678,15 @@
     "Write a 30-second suspense short drama script with storyboard frames": "帮我写一段 30 秒都市悬疑短剧脚本并生成分镜画面",
     "Design · Live share link": "设计 · 官网首屏与分享链接",
     "Design a minimal tech landing page and publish a shareable link": "帮我设计一个极简科技感官网首屏，并发布可分享的在线链接",
-    "Tell me what to create in plain language, or type / for commands…": "用自然语言告诉我你想做什么，或输入 / 查看快捷指令…"
+    "Tell me what to create in plain language, or type / for commands…": "用自然语言告诉我你想做什么，或输入 / 查看快捷指令…",
+    "Paste into Permissions → Batch import in Console": "在开放平台「权限管理 → 批量导入」中粘贴",
+    "Required": "必填",
+    "Optional": "选填",
+    "Defaults to {name}": "留空默认「{name}」",
+    "For existing or team bots: only App ID and App Secret are required.": "接入已有应用或团队机器人：只填 App ID 和 App Secret 即可。",
+    "Only Bot Token is required; the rest is optional.": "只填 Bot Token 即可，其余可选。",
+    "Only Bot Token and App Token are required; the rest is optional.": "只填 Bot Token 和 App Token 即可，其余可选。",
+    "Add another": "添加另一个"
   },
   "ja": {
     "Channels": "チャネル",
@@ -1359,7 +1367,15 @@
     "Write a 30-second suspense short drama script with storyboard frames": "30秒の都会サスペンス・ショートドラマ脚本と絵コンテを作って",
     "Design · Live share link": "デザイン · 共有リンク公開",
     "Design a minimal tech landing page and publish a shareable link": "ミニマルなテック系LPをデザインして共有用リンクを公開して",
-    "Tell me what to create in plain language, or type / for commands…": "作りたいものを自然な言葉で入力、または / でコマンドを表示…"
+    "Tell me what to create in plain language, or type / for commands…": "作りたいものを自然な言葉で入力、または / でコマンドを表示…",
+    "Paste into Permissions → Batch import in Console": "コンソールの「権限管理 → 一括インポート」に貼り付けます",
+    "Required": "必須",
+    "Optional": "任意",
+    "Defaults to {name}": "未入力の場合は「{name}」",
+    "For existing or team bots: only App ID and App Secret are required.": "既存アプリ・チーム共有向け：App ID と App Secret のみ必須です。",
+    "Only Bot Token is required; the rest is optional.": "Bot Token のみ必須、その他は任意です。",
+    "Only Bot Token and App Token are required; the rest is optional.": "Bot Token と App Token のみ必須、その他は任意です。",
+    "Add another": "もう1つ追加"
   },
   "ko": {
     "Channels": "채널",
@@ -2040,7 +2056,15 @@
     "Write a 30-second suspense short drama script with storyboard frames": "30초 도시 서스펜스 숏드라마 대본과 스토리보드 컷을 만들어 줘",
     "Design · Live share link": "디자인 · 공유 링크 배포",
     "Design a minimal tech landing page and publish a shareable link": "미니멀한 테크 랜딩 페이지를 디자인하고 공유 가능한 링크로 배포해 줘",
-    "Tell me what to create in plain language, or type / for commands…": "원하는 작업을 편하게 입력하거나 / 를 눌러 명령을 확인하세요…"
+    "Tell me what to create in plain language, or type / for commands…": "원하는 작업을 편하게 입력하거나 / 를 눌러 명령을 확인하세요…",
+    "Paste into Permissions → Batch import in Console": "콘솔의 「권한 관리 → 일괄 가져오기」에 붙여넣으세요",
+    "Required": "필수",
+    "Optional": "선택",
+    "Defaults to {name}": "비워 두면 기본값({name})",
+    "For existing or team bots: only App ID and App Secret are required.": "기존 앱·팀 봇 연결: App ID와 App Secret만 필수입니다.",
+    "Only Bot Token is required; the rest is optional.": "Bot Token만 필수이며 나머지는 선택입니다.",
+    "Only Bot Token and App Token are required; the rest is optional.": "Bot Token과 App Token만 필수이며 나머지는 선택입니다.",
+    "Add another": "하나 더 추가"
   },
   "de": {
     "Channels": "Kanäle",
@@ -2721,7 +2745,15 @@
     "Write a 30-second suspense short drama script with storyboard frames": "Schreibe ein 30-sekündiges Krimi-Kurzserienskript mit Storyboard-Frames",
     "Design · Live share link": "Design · Live-Link teilen",
     "Design a minimal tech landing page and publish a shareable link": "Entwirf eine minimalistische Tech-Landingpage und veröffentliche einen teilbaren Link",
-    "Tell me what to create in plain language, or type / for commands…": "Sag mir einfach, was du erstellen möchtest, oder tippe / für Befehle…"
+    "Tell me what to create in plain language, or type / for commands…": "Sag mir einfach, was du erstellen möchtest, oder tippe / für Befehle…",
+    "Paste into Permissions → Batch import in Console": "In der Konsole unter Berechtigungen → Massenimport einfügen",
+    "Required": "Erforderlich",
+    "Optional": "Optional",
+    "Defaults to {name}": "Standard: {name}",
+    "For existing or team bots: only App ID and App Secret are required.": "Für eigene oder Team-Bots: Nur App ID und App Secret sind erforderlich.",
+    "Only Bot Token is required; the rest is optional.": "Nur Bot Token erforderlich, Rest optional.",
+    "Only Bot Token and App Token are required; the rest is optional.": "Nur Bot Token und App Token erforderlich, Rest optional.",
+    "Add another": "Weiteren hinzufügen"
   },
   "fr": {
     "Channels": "Canaux",
@@ -3402,7 +3434,15 @@
     "Write a 30-second suspense short drama script with storyboard frames": "Écris un script de mini-série à suspense de 30 secondes avec storyboard",
     "Design · Live share link": "Design · Lien partageable",
     "Design a minimal tech landing page and publish a shareable link": "Conçois une landing page tech minimaliste et publie un lien partageable",
-    "Tell me what to create in plain language, or type / for commands…": "Décrivez simplement ce que vous voulez créer, ou tapez / pour les commandes…"
+    "Tell me what to create in plain language, or type / for commands…": "Décrivez simplement ce que vous voulez créer, ou tapez / pour les commandes…",
+    "Paste into Permissions → Batch import in Console": "À coller dans Permissions → Import groupé dans la console",
+    "Required": "Requis",
+    "Optional": "Facultatif",
+    "Defaults to {name}": "Par défaut : {name}",
+    "For existing or team bots: only App ID and App Secret are required.": "Bots existants ou d’équipe : seuls App ID et App Secret sont requis.",
+    "Only Bot Token is required; the rest is optional.": "Seul le Bot Token est requis, le reste est facultatif.",
+    "Only Bot Token and App Token are required; the rest is optional.": "Seuls Bot Token et App Token sont requis, le reste est facultatif.",
+    "Add another": "Ajouter un autre"
   },
   "ru": {
     "Channels": "Каналы",
@@ -4083,7 +4123,15 @@
     "Write a 30-second suspense short drama script with storyboard frames": "Напиши сценарий 30-секундного детективного мини-сериала с раскадровкой",
     "Design · Live share link": "Дизайн · Ссылка на превью",
     "Design a minimal tech landing page and publish a shareable link": "Спроектируй минималистичный технологичный лендинг и опубликуй ссылку для обсуждения",
-    "Tell me what to create in plain language, or type / for commands…": "Опишите простыми словами, что нужно создать, или введите / для команд…"
+    "Tell me what to create in plain language, or type / for commands…": "Опишите простыми словами, что нужно создать, или введите / для команд…",
+    "Paste into Permissions → Batch import in Console": "Вставьте в разделе «Права → Пакетный импорт» в консоли",
+    "Required": "Обязательно",
+    "Optional": "Необязательно",
+    "Defaults to {name}": "По умолчанию: {name}",
+    "For existing or team bots: only App ID and App Secret are required.": "Для своего или командного бота: нужны только App ID и App Secret.",
+    "Only Bot Token is required; the rest is optional.": "Нужен только Bot Token, остальное необязательно.",
+    "Only Bot Token and App Token are required; the rest is optional.": "Нужны только Bot Token и App Token, остальное необязательно.",
+    "Add another": "Добавить ещё"
   },
   "es": {
     "Channels": "Canales",
@@ -4764,7 +4812,15 @@
     "Write a 30-second suspense short drama script with storyboard frames": "Escribe un guion de miniserie de suspenso de 30 segundos con viñetas de storyboard",
     "Design · Live share link": "Diseño · Enlace compartible",
     "Design a minimal tech landing page and publish a shareable link": "Diseña una landing page tech minimalista y publica un enlace compartible",
-    "Tell me what to create in plain language, or type / for commands…": "Cuéntame en lenguaje natural qué quieres crear, o escribe / para ver comandos…"
+    "Tell me what to create in plain language, or type / for commands…": "Cuéntame en lenguaje natural qué quieres crear, o escribe / para ver comandos…",
+    "Paste into Permissions → Batch import in Console": "Pégalo en Permisos → Importación masiva en la consola",
+    "Required": "Obligatorio",
+    "Optional": "Opcional",
+    "Defaults to {name}": "Predeterminado: {name}",
+    "For existing or team bots: only App ID and App Secret are required.": "Para bots propios o de equipo: solo App ID y App Secret son obligatorios.",
+    "Only Bot Token is required; the rest is optional.": "Solo Bot Token es obligatorio; el resto es opcional.",
+    "Only Bot Token and App Token are required; the rest is optional.": "Solo Bot Token y App Token son obligatorios; el resto es opcional.",
+    "Add another": "Añadir otro"
   },
   "pt-BR": {
     "Channels": "Canais",
@@ -5445,7 +5501,15 @@
     "Write a 30-second suspense short drama script with storyboard frames": "Escreva um roteiro de microdrama de suspense de 30 segundos com quadros de storyboard",
     "Design · Live share link": "Design · Link compartilhável",
     "Design a minimal tech landing page and publish a shareable link": "Crie uma landing page tech minimalista e publique um link compartilhável",
-    "Tell me what to create in plain language, or type / for commands…": "Diga em linguagem natural o que quer criar, ou digite / para comandos…"
+    "Tell me what to create in plain language, or type / for commands…": "Diga em linguagem natural o que quer criar, ou digite / para comandos…",
+    "Paste into Permissions → Batch import in Console": "Cole em Permissões → Importação em lote no console",
+    "Required": "Obrigatório",
+    "Optional": "Opcional",
+    "Defaults to {name}": "Padrão: {name}",
+    "For existing or team bots: only App ID and App Secret are required.": "Para bots próprios ou da equipe: apenas App ID e App Secret são obrigatórios.",
+    "Only Bot Token is required; the rest is optional.": "Apenas Bot Token é obrigatório; o restante é opcional.",
+    "Only Bot Token and App Token are required; the rest is optional.": "Apenas Bot Token e App Token são obrigatórios; o restante é opcional.",
+    "Add another": "Adicionar outro"
   },
   "it": {
     "Channels": "Canali",
@@ -6126,7 +6190,15 @@
     "Write a 30-second suspense short drama script with storyboard frames": "Scrivi la sceneggiatura di una mini-serie suspense di 30 secondi con storyboard",
     "Design · Live share link": "Design · Link condivisibile",
     "Design a minimal tech landing page and publish a shareable link": "Progetta una landing page tech minimalista e pubblica un link condivisibile",
-    "Tell me what to create in plain language, or type / for commands…": "Dimmi in modo naturale cosa vuoi creare, oppure digita / per i comandi…"
+    "Tell me what to create in plain language, or type / for commands…": "Dimmi in modo naturale cosa vuoi creare, oppure digita / per i comandi…",
+    "Paste into Permissions → Batch import in Console": "Incolla in Permessi → Importazione batch nella console",
+    "Required": "Obbligatorio",
+    "Optional": "Facoltativo",
+    "Defaults to {name}": "Predefinito: {name}",
+    "For existing or team bots: only App ID and App Secret are required.": "Per bot propri o di team: servono solo App ID e App Secret.",
+    "Only Bot Token is required; the rest is optional.": "Serve solo Bot Token; il resto è facoltativo.",
+    "Only Bot Token and App Token are required; the rest is optional.": "Servono solo Bot Token e App Token; il resto è facoltativo.",
+    "Add another": "Aggiungi un altro"
   },
   "tr": {
     "Channels": "Kanallar",
@@ -6807,6 +6879,14 @@
     "Write a 30-second suspense short drama script with storyboard frames": "30 saniyelik gerilim kısa dizi senaryosu ve storyboard kareleri oluştur",
     "Design · Live share link": "Tasarım · Canlı paylaşım linki",
     "Design a minimal tech landing page and publish a shareable link": "Minimalist bir teknoloji açılış sayfası tasarla ve paylaşılabilir link yayınla",
-    "Tell me what to create in plain language, or type / for commands…": "Ne oluşturmak istediğinizi doğal dille yazın veya komutlar için / tuşlayın…"
+    "Tell me what to create in plain language, or type / for commands…": "Ne oluşturmak istediğinizi doğal dille yazın veya komutlar için / tuşlayın…",
+    "Paste into Permissions → Batch import in Console": "Konsolda İzinler → Toplu içe aktarma alanına yapıştırın",
+    "Required": "Gerekli",
+    "Optional": "İsteğe bağlı",
+    "Defaults to {name}": "Varsayılan: {name}",
+    "For existing or team bots: only App ID and App Secret are required.": "Mevcut veya ekip botları için yalnızca App ID ve App Secret gereklidir.",
+    "Only Bot Token is required; the rest is optional.": "Yalnızca Bot Token gereklidir; gerisi isteğe bağlıdır.",
+    "Only Bot Token and App Token are required; the rest is optional.": "Yalnızca Bot Token ve App Token gereklidir; gerisi isteğe bağlıdır.",
+    "Add another": "Bir tane daha ekle"
   }
 }
