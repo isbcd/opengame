@@ -1638,7 +1638,7 @@ export function HtmlCommunityDetailModal({
                             return (
                               <a
                                 key={rel.id}
-                                href={`/html/${encodeURIComponent(rel.id)}`}
+                                href={`/html-explore/${encodeURIComponent(rel.id)}`}
                                 className="om-html-detail-related-item"
                                 onClick={ev => {
                                   ev.preventDefault();

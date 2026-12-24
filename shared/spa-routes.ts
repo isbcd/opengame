@@ -36,7 +36,7 @@ export const MOTION_RUNTIME_CONFIG_ROUTE = '/api/motion/runtime-config';
 export const SPA_ROUTE_PREFIXES = [
   '/',
   '/explore',
-  '/html',
+  '/html-explore',
   '/profile',
   '/create',
   '/motion',
@@ -319,7 +319,7 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
         query.set('page', 'explore');
         if (second && !query.has('community')) query.set('community', second);
         break;
-      case 'html':
+      case 'html-explore':
         query.set('page', 'html');
         if (second && !query.has('item')) query.set('item', second);
         break;
