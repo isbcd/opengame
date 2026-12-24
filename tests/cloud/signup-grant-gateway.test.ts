@@ -43,7 +43,15 @@ it('projects the public image offer and refreshes the exact workspace gift over 
     balanceUsd,
     signupGrantUsage: { ...offer, balanceUsd, expiresAt, status: 'active' },
   }));
-  upstream.get('/api/v1/media/models', c => c.json({ models: [{ model: 'gift-image', kind: 'image', capabilities: { quality: { values: ['low', 'medium'], default: 'low' } } }] }));
+  upstream.get('/api/v1/media/models', c => c.json({ models: [{ model: 'gift-image', kind: 'image', signup_grant_options: { image_to_image: true, max_input_images: 1 }, capabilities: { edits: false, max_input_images: 1, quality: { values: ['low', 'medium'], default: 'low' } } }] }));
+  upstream.post('/api/v1/media/images/signup-grant/generations', async c => {
+    assert.equal(c.req.header('x-vela-require-signup-grant'), 'true');
+    assert.equal(c.req.header('idempotency-key'), 'reference-job');
+    assert.deepEqual(await c.req.json(), {
+      model: 'gift-image', prompt: 'Keep the flower', quality: 'low', images: ['flower-asset'],
+    });
+    return c.json({ task_id: 'reference-task' }, 202);
+  });
   upstream.post('/api/v1/media/images/generations', async c => {
     assert.equal(c.req.header('x-internal-token'), 'test-s2s-token');
     assert.equal(c.req.header('x-workspace-team-id'), 'amr-personal');
@@ -103,6 +111,15 @@ it('projects the public image offer and refreshes the exact workspace gift over 
   assert.deepEqual(await readUsage(accountPaths.summary), {
     ...offer, status: 'active', balanceUsd: '0.0050', expiresAt,
   });
+  const ctx = gatewayCallContextFromAuth(auth);
+  const models = await gateway.listMediaModels(ctx);
+  assert.equal(models[0]?.supportsImageReference, true);
+  assert.equal(models[0]?.maxInputImages, 1);
+  assert.equal((await gateway.submitTask(ctx, {
+    jobId: 'reference-job', requireSignupGrant: true,
+    modality: 'image', mode: 'text-to-image', modelId: 'gift-image',
+    prompt: 'Keep the flower', parameters: { quality: 'low' }, inputs: [{ remoteAssetId: 'flower-asset' }],
+  })).remoteTaskId, 'reference-task');
   assert.equal((await gateway.submitTask(gatewayCallContextFromAuth(auth), {
     jobId: 'trial-job', modality: 'image', mode: 'text-to-image', modelId: 'gift-image',
     prompt: 'Yellow flower', parameters: { quality: 'low' }, inputs: [],

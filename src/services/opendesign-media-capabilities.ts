@@ -1,0 +1,37 @@
+import type { Model } from '../../shared/gateway.ts';
+
+export function normalizeCapabilities(row: Record<string, unknown>): Partial<Model> {
+  const rawCaps = row.capabilities;
+  const capabilities =
+    rawCaps && typeof rawCaps === 'object' && !Array.isArray(rawCaps)
+      ? (rawCaps as Record<string, unknown>)
+      : undefined;
+  if (!capabilities) return {};
+
+  const max =
+    typeof capabilities.max_input_images === 'number' &&
+    Number.isInteger(capabilities.max_input_images) &&
+    capabilities.max_input_images > 0
+      ? capabilities.max_input_images
+      : undefined;
+
+  const grant = row.signup_grant_options;
+  const grantReference = grant && typeof grant === 'object' && 'image_to_image' in grant
+    && grant.image_to_image === true && 'max_input_images' in grant && grant.max_input_images === 1 && max === 1;
+  if (row.kind === 'image' && (capabilities.edits === true || grantReference)) {
+    return {
+      nativeOptions: capabilities,
+      supportsImageReference: true,
+      maxInputImages: max ?? 1,
+    };
+  }
+  if (row.kind === 'video' && max) {
+    return { nativeOptions: capabilities, maxInputImages: max };
+  }
+  return {
+    nativeOptions: capabilities,
+    ...(row.kind === 'image' && capabilities.edits === false
+      ? { supportsImageReference: false }
+      : {}),
+  };
+}

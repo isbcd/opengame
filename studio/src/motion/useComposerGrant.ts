@@ -8,7 +8,7 @@ import { campaignPricingUrl, studioFreeGateSource } from './campaignAttribution'
 import { openExternalUrl } from '../utils/platformHost';
 import * as tracking from './pageTracking';
 import { send } from './reporting';
-import { signupUsageState, signupGrantImageModel, signupImageParameters, SIGNUP_GRANT_LOW_BALANCE_USD } from '../../../shared/signup-grant';
+import { signupUsageState, signupGrantImageModel, signupGrantSupportsImage, signupImageParameters, SIGNUP_GRANT_LOW_BALANCE_USD } from '../../../shared/signup-grant';
 
 type ComposerGrantOptions = Pick<ReturnType<typeof useCreationModels>, 'grant' | 'activeGrant'> & {
   account: ReturnType<typeof useAccountSummary>['account'];
@@ -27,6 +27,9 @@ export function useComposerGrant({
   const eligibleGrantModel = (model?: Model) => model?.provider === 'opendesign' && model.source === 'live'
     ? signupGrantImageModel(activeGrant, model.modelId) : undefined;
   const currentGrantModel = eligibleGrantModel(model);
+  const grantLimit = currentGrantModel
+    ? signupGrantSupportsImage(currentGrantModel, 1) ? 1 : 0
+    : Infinity;
   const hasGrantModel = available.some(model => Boolean(eligibleGrantModel(model)));
   const imageGrantState = grant && signupUsageState(grant);
   // Ineligible workspaces have an empty grant catalog. Only a runnable model
@@ -68,6 +71,6 @@ export function useComposerGrant({
   }, [showGrantWarning, exhaustedGrant, trackingPage, grantWarningEntryId, grantExhaustedEntryId, effectiveStudioId]);
 
   return {
-    currentGrantModel, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, isLockedGrantParameter, showGrantWarning,
+    currentGrantModel, grantLimit, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, isLockedGrantParameter, showGrantWarning,
   };
 }

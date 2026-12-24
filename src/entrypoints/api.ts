@@ -38,7 +38,8 @@ import { RedisSpend3dBudgetStore } from '../services/spend-3d-budget-store.ts';
 import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
 import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
 import { SIGNUP_RESTRICTED } from '../services/signup-restriction.ts';
-import { signupGrantImageModel, signupGrantUpgradeUrl, signupUsageState, type SignupGrantModel } from '../../shared/signup-grant.ts';
+import { signupGrantUpgradeUrl } from '../../shared/signup-grant.ts';
+import { resolveMediaSignupGrant } from '../services/media-signup-grant.ts';
 import { isGameTrialRequest } from '../../shared/game-trial-request.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import { projectSourceReadUrl } from '../../shared/project-source-url.ts';
@@ -125,7 +126,7 @@ import { buildCapabilityParameters, checkCapabilityGenerateInput, findCapability
 import { cloudProjectArchiveDownloadInstructions } from '../../shared/project-archive.ts';
 import { isUuid, validateStableRequestId } from '../../shared/project-validation.ts';
 import { loadCaptionSourceOperations } from '../../shared/transcript-captions.ts';
-import { buildCloudBalanceLowGuidance, clearMediaBalanceCircuit, isMediaBalanceCircuitOpen, setMediaBalanceCircuitRedis, type MediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
+import { buildCloudBalanceLowGuidance, isMediaBalanceCircuitOpen, setMediaBalanceCircuitRedis, type MediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
 import { runMediaGenerationPreflight } from '../services/media-preflight-guidance.ts';
 import { VERSION } from '../../shared/version.ts';
 import { createStarsHandler, redisStarsCache } from '../services/github-stars.ts';
@@ -1350,34 +1351,12 @@ function createCloudMediaJobsPort(deps: {
     // Pre-billing library capacity gate (OPEND-8106). Replays returned above; retry_save/resume never reach here.
     // Only caller-supplied restrictions belong in the request hash. Freeze
     // automatic funding on the new job, after replaying any accepted request.
-    let signupGrantModelIds: string[] | undefined;
-    let activeGrantRule: SignupGrantModel | undefined;
-    if (checkSignupGrant) {
-      const billing = await deps.gateway.getBillingSummary?.(gatewayCallContextFromAuth(auth), { refresh: true });
-      if (!blocked && billing && !billing.unavailable && billing.hasBalance === true) {
-        await clearMediaBalanceCircuit(auth.workspaceId, { redis: deps.balanceCircuitRedis });
-      }
-      const grant = billing?.signupGrantUsage;
-      if (grant?.models?.length) signupGrantModelIds = grant.models.map((m) => m.modelId).filter((id): id is string => typeof id === 'string');
-      const rule = signupGrantImageModel(grant, modelId);
-      // Legacy offers only fund text prompts. Keep ordinary reference jobs on their existing route.
-      const referenceRequest = resolvedRefs.length > 0 || parameters.images !== undefined;
-      if (grant && rule && (grantOnly || !referenceRequest || rule.imageToImage === true)) {
-        const state = signupUsageState(grant);
-        const useSignupCredit = grantOnly || (billing?.plan === 'free' && !billing.unavailable
-          && billing.mediaEntitlement === 'not-included');
-        if (state === 'active' && useSignupCredit) {
-          grantOnly = true;
-          activeGrantRule = rule;
-        }
-        if (auth.entry === 'mcp' && billing?.plan === 'free' && !billing.unavailable && billing.hasBalance === false
-          && (state === 'exhausted' || state === 'expired')) {
-          throw new CloudError('FORBIDDEN', 'Your free signup image credit is used up.', {
-            status: 403, applied: false, details: { upgradeUrl: signupGrantUpgradeUrl(deps.consoleUrl) },
-          });
-        }
-      }
-    }
+    const { signupGrantModelIds, activeGrantRule } = checkSignupGrant
+      ? await resolveMediaSignupGrant(deps, auth, {
+          modelId, grantOnly, blocked, referenceRequest: resolvedRefs.length > 0 || parameters.images !== undefined,
+        })
+      : {};
+    if (activeGrantRule) grantOnly = true;
     // A paid-wallet cooldown must not prevent a verified grant-only submission.
     if (blocked && !activeGrantRule) rejectForBalance();
     if (grantOnly && !activeGrantRule) {

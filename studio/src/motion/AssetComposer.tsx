@@ -4,8 +4,7 @@ import { useComposerUploads } from './useComposerUploads';
 import './signupGrant.css';
 import { trackNb3GiftJob } from './nb3GiftRefresh';
 import { getPrivateSwrIdentity } from './swrCache';
-import { NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL } from '../../../shared/signup-grant';
-import { signupGrantImageModel, signupGrantSupportsImage, signupImageParameters } from '../../../shared/signup-grant';
+import { NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, signupGrantImageModel, signupImageParameters } from '../../../shared/signup-grant';
 import { useCreationModels } from './useCreationModels';
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
@@ -239,7 +238,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : undefined;
   const nb3SingleImage = (hostedGuest && nb3Hub) || (nb3FreeContext && nb3Provider?.plan === 'free');
   const {
-    currentGrantModel, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, isLockedGrantParameter, showGrantWarning,
+    currentGrantModel, grantLimit, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, isLockedGrantParameter, showGrantWarning,
   } = useComposerGrant({
     grant, activeGrant, account, model: selected ?? preferred, referenceCount: draft.references.length, available, locale, trackingPage, effectiveStudioId, onError,
   });
@@ -270,9 +269,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const isLockedHighRes = (value: string) => highResLockedForPlan && /^(2k|4k|2160p|1440p)$/i.test(value.trim());
   const capabilityMaxReferences = scene?.id === 'text-to-video' ? undefined : activeCapability?.input.maxReferences;
   const referenceModel = selected ?? lockedPreview;
-  const grantLimit = currentGrantModel
-    ? signupGrantSupportsImage(currentGrantModel, 1) ? 1 : 0
-    : Infinity;
   const referenceLimit = Math.min(grantLimit, referenceModel ? modelReferenceLimit(referenceModel) : 0, featureRule?.maxReferences ?? Infinity, capabilityMaxReferences ?? Infinity);
   const maximumReferences = selected ? referenceLimit : 0;
   const attachableReferences = scene ? Math.min(grantLimit, attachableReferenceLimit(resolvedModels, scene, runtimeCapabilities)) : maximumReferences;

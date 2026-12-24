@@ -858,18 +858,6 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
     assert.equal(submittedCalls[7].payload.quality, 'high');
     assert.deepEqual(submittedCalls[7].payload.images, ['ref_mug_1']);
 
-    await gateway.submitTask(ctx, {
-      jobId: 'job-flare-grant', requireSignupGrant: true,
-      modality: 'image', mode: 'text-to-image', modelId: 'gpt-image-2.6-flare',
-      prompt: 'Preserve this mug', parameters: { aspect_ratio: '1:1', quality: 'medium' },
-      inputs: [{ remoteAssetId: 'ref_mug_1' }],
-    });
-    const grantCall = submittedCalls[8];
-    assert.equal(grantCall.url, 'https://amr.example.test/api/v1/media/images/signup-grant/generations');
-    assert.equal(grantCall.headers['x-vela-require-signup-grant'], 'true');
-    assert.equal(grantCall.headers['idempotency-key'], 'job-flare-grant');
-    assert.deepEqual(grantCall.payload.images, ['ref_mug_1']);
-
     // 3. Invalid aspect_ratio / resolution combinations fail fast BEFORE sending any POST.
     const callsBeforeInvalid = submittedCalls.length;
     await assert.rejects(
