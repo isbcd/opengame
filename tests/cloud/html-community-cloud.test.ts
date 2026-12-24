@@ -216,11 +216,11 @@ test('cloud upload-deploy serves sandboxed snapshot, respects showShareShell tog
     });
     assert.equal(approveRes.status, 200);
 
-    // Approved item snapshot is now cacheable (60s) and indexable
+    // An approved snapshot remains indexable without being stored by caches
     const approvedSnap = await h.app.request(`/share/html/${slug}/index.html`);
     assert.equal(approvedSnap.status, 200);
     assert.equal(approvedSnap.headers.get('x-robots-tag'), null);
-    assert.match(approvedSnap.headers.get('cache-control') ?? '', /max-age=60/);
+    assert.equal(approvedSnap.headers.get('cache-control'), 'no-store');
 
     // Instant takedown -> 410 Gone immediately
     const takedownRes = await h.app.request(`/internal/cms/html-explore/items/${uploaded.submission.id}/takedown`, {
@@ -451,3 +451,20 @@ for (const action of ['withdraw', 'submit', 'deploy', 'settings', 'delete', 'con
     assert.equal((await h.app.request(`/share/html/${slug}/index.html`)).status, 200);
   });
 }
+
+test('share responses require a fresh publication check for every request', async (t) => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const { submission: { id, slug } } = await h.service.uploadAndDeploy(owner, bundle);
+  const review = { actorId: 'reviewer', providedToken: h.adminToken, itemId: id };
+  const paths = ['', '?raw=1', '/', '/index.html', '/orbit.js'];
+  for (const decision of ['approved', 'taken_down'] as const) {
+    await h.service.moderateSubmission({ ...review, decision });
+    for (const suffix of paths) {
+      const res = await h.app.request(`/share/html/${slug}${suffix}`);
+      assert.equal(res.status, decision === 'taken_down' ? 410 : suffix === '?raw=1' ? 302 : 200);
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+      assert.equal(res.headers.get('cdn-cache-control'), 'no-store');
+    }
+  }
+});

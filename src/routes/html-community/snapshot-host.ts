@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { Hono } from 'hono';
 import { getMimeType } from '../../studio/etag.ts';
 import { HtmlCommunityError, type HtmlCommunityService } from '../../services/html-community/service.ts';
@@ -70,8 +69,6 @@ function unavailableHtmlResponse(status: 404 | 410, message: string): Response {
       status,
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-store',
-        'CDN-Cache-Control': 'no-store',
         'X-Robots-Tag': 'noindex, nofollow',
         'X-Content-Type-Options': 'nosniff',
       },
@@ -97,6 +94,9 @@ export function createHtmlSnapshotHostRoutes(deps: {
     c.header('Referrer-Policy', 'no-referrer');
     c.header('X-Content-Type-Options', 'nosniff');
     await next();
+    // Both browser and shared caches must consult current access on every request.
+    c.header('Cache-Control', 'no-store');
+    c.header('CDN-Cache-Control', 'no-store');
   });
 
   router.get('/:slug', async (c) => {
@@ -120,7 +120,6 @@ export function createHtmlSnapshotHostRoutes(deps: {
           status: 200,
           headers: {
             'Content-Type': 'text/html; charset=utf-8',
-            'Cache-Control': 'no-store',
             'X-Robots-Tag': 'noindex, nofollow',
             'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; frame-ancestors 'self' ${cleanAppOrigin}`,
             'Origin-Agent-Cluster': '?1',
@@ -162,8 +161,6 @@ export function createHtmlSnapshotHostRoutes(deps: {
       }
       const fileName = relative || access.item.entryPath || 'index.html';
       const bytes = await deps.service.readSnapshotFile(access.item.snapshotRevision, fileName);
-      const etag = `"${createHash('sha256').update(bytes).digest('hex').slice(0, 24)}"`;
-
       const assetsPrefix = `${cleanShareOrigin}/share/html/${encodeURIComponent(slug)}/`;
       const headers: Record<string, string> = {
         'Content-Type': getMimeType(fileName),
@@ -172,21 +169,9 @@ export function createHtmlSnapshotHostRoutes(deps: {
         'Origin-Agent-Cluster': '?1',
         'Referrer-Policy': 'no-referrer',
         'X-Content-Type-Options': 'nosniff',
-        ...(access.allowIndex
-          ? {
-              'Cache-Control': 'public, max-age=60, s-maxage=60',
-              ETag: etag,
-            }
-          : {
-              'Cache-Control': 'private, no-store',
-              'CDN-Cache-Control': 'no-store',
-              'X-Robots-Tag': 'noindex, nofollow',
-            }),
+        ...(!access.allowIndex && { 'X-Robots-Tag': 'noindex, nofollow' }),
       };
 
-      if (access.allowIndex && c.req.header('if-none-match') === etag) {
-        return new Response(null, { status: 304, headers });
-      }
       return new Response(new Uint8Array(bytes), { status: 200, headers });
     } catch (err) {
       if (err instanceof HtmlCommunityError && err.status === 410) {
