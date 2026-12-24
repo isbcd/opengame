@@ -2136,6 +2136,50 @@ test('Pilot distinguishes new games from posters and components in the same writ
   });
 }));
 
+test('Pilot presents a Motion draft only after an authored revision and a matching explicit handoff', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ engine: 'codex' });
+    const requestId = pilotInputRequestId(chat.id, 'promo');
+    await service().start(chat.id, { requestId: 'promo', text: 'Make a promo film' }, runtime);
+    await until(() => pilot.inputs.has(requestId), 'Pilot holds the input');
+    const live = service().active.get(chat.id)!.chat;
+    const { tool, finish } = pilotMediaTurn(pilot);
+    const project = { studio: 'motion', projectId: 'promo' };
+    const card = () => live.artifacts.find(a => a.id === 'motion:promo');
+    const present = (revision: string) => tool('opendesign_present', { ...project, target: 'artifact' }, {
+      ...project, revision, presented: true,
+      artifact: { kind: 'motion-project', id: 'motion:promo', projectId: 'promo', title: 'Motion Project', revision },
+    });
+    const write = (path: string, expectedRevision: string, revision: string) => tool('opendesign_file_write',
+      { ...project, action: 'write', expectedRevision, files: [{ path, content: '<p>Film</p>' }] },
+      { ...project, changedFiles: [path], revision });
+    tool('opendesign_project_write', { studio: 'motion', action: 'create', title: 'Promo' }, { ...project, revision: 'r0' });
+    await until(() => !!card(), 'the draft is available for manual inspection');
+    assert.equal(card()?.presentedAt, undefined);
+    present('r0');
+    write('motion-assets.json', 'r0', 'r1');
+    present('r1');
+    write('compositions/intro.html', 'r1', 'r2');
+    present('r1');
+    await until(() => live.messages.filter(m => m.toolEvent?.status === 'completed').length >= 6, 'stale presentation processed');
+    assert.equal(card()?.presentedAt, undefined);
+    assert.equal(card()?.revision, 'r2');
+    present('r2');
+    await until(() => !!card()?.presentedAt, 'explicit preview is available before the turn ends');
+    assert.equal(live.activeArtifactId, card()?.id);
+    assert.equal(card()?.title, 'Promo');
+    const first = card()?.presentedAt;
+    write('index.html', 'r2', 'r3');
+    present('r3');
+    finish(requestId, {});
+    const done = await service().waitForChat(chat.id);
+    const final = done.artifacts.find(a => a.id === 'motion:promo');
+    assert.equal(final?.revision, 'r3');
+    assert.equal(final?.presentedAt, first);
+  });
+}));
+
 test('Pilot counts only authored Motion and independent saved media in a mixed turn', t => fixture(async store => {
   const turns = trackPilotTurns(t, store.directory);
   const pilot = new FakePilot();
