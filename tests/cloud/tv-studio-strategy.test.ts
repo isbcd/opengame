@@ -311,6 +311,37 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.match(castingMd, /`ref_image`/);
     assert.match(shortComicMd, /`ref_image`/);
 
+    // OPEND-8749 / OPEND-8750 / OPEND-8869 / OPEND-8870: lean entry budget, zero single-case IP overfit, and structural strategy invariants
+    const entryBytes = Buffer.byteLength(entry, 'utf8');
+    assert.ok(entryBytes <= 11000, `skills-v2/tv/SKILL.md size ${entryBytes} bytes exceeds 11000-byte budget`);
+
+    const singleCaseIpLeakRe = /精卫|女娃|山海经|东海|西山|海神|byteplus/i;
+    for (const rel of ['SKILL.md', ...expectedRefs.map(r => `references/${r}`)]) {
+      const content = await readFile(path.join(tvDir, rel), 'utf8');
+      assert.doesNotMatch(content, singleCaseIpLeakRe, `skills-v2/tv/${rel} must stay genre-general without single-case IP or provider leaks`);
+    }
+
+    // Core cross-domain TV invariants in SKILL.md (anchor isolation, live audio mute lever, 3 QA gates, factual stop-loss)
+    assert.match(entry, /generateAudio:\s*false/);
+    assert.match(entry, /Gate 1/i);
+    assert.match(entry, /Gate 2/i);
+    assert.match(entry, /Gate 3/i);
+    assert.match(entry, /one audio node per shot or dialogue turn/i);
+
+    // Core short-drama contracts & capability-aware editing SOP in Tier-3 short-and-comic-drama.md
+    assert.match(shortComicMd, /Contract 1/i);
+    assert.match(shortComicMd, /Contract 2/i);
+    assert.match(shortComicMd, /Contract 3/i);
+    assert.match(shortComicMd, /Contract 4/i);
+    assert.match(shortComicMd, /180-degree/i);
+    assert.match(shortComicMd, /dual-track/i);
+    assert.match(shortComicMd, /generateAudio:\s*false/);
+    assert.match(shortComicMd, /Capability-gated packaging/i);
+
+    // Core anchor purity & opening-beat keyframe contracts in casting-and-cinematography.md
+    assert.match(castingMd, /Anchor isolation/i);
+    assert.match(castingMd, /opening anticipation beat/i);
+
     // Cross-studio interactive branching drama boundary (TV video interactive drama vs Game H5 visual novel)
     const [gameMd, interactiveMd] = await Promise.all([
       readFile(path.join(REPO_ROOT, 'skills-v2/game/SKILL.md'), 'utf8'),
@@ -333,10 +364,7 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.match(instructions, /action="interactive_story"/);
     assert.match(instructions, /opendesign_present\(target="artifact", studio="tv", projectId, storyId\)/);
 
-    // OPEND-8869 / OPEND-8870: lean entry budget, scoped single-actionable-stage quoting, live-gated 3D fallback, and anti-overfit guard
-    const entryBytes = Buffer.byteLength(entry, 'utf8');
-    assert.ok(entryBytes <= 11000, `skills-v2/tv/SKILL.md size ${entryBytes} bytes exceeds 11000-byte budget`);
-
+    // OPEND-8869 / OPEND-8870: scoped single-actionable-stage quoting, live-gated 3D fallback, and anti-overfit guard
     // Scoped quoting discipline & transitional params bridge (OPEND-8869)
     assert.match(entry, /params\.nodeIds/);
     assert.match(entry, /params\.stage/);
