@@ -437,10 +437,7 @@ export async function settlePilotInput(
   switch (status.state) {
     case 'completed': return { kind: 'completed', finalCursor: status.finalCursor };
     case 'cancelled': return { kind: 'cancelled' };
-    case 'failed': return {
-      kind: 'failed', reason: status.reason,
-      ...(status.error?.code ? { errorCode: status.error.code } : {}),
-    };
+    case 'failed': return { kind: 'failed', reason: status.reason, ...(status.error?.code ? { errorCode: status.error.code } : {}) };
     case 'queued':
     case 'processing':
       return { kind: 'running' };
