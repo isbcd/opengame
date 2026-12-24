@@ -96,8 +96,10 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
   ), [readAccount, signInOnly]);
   const notify = useCallback(() => {
     notifyProvidersChanged();
-    notifyAccountChanged();
-  }, []);
+    // A hosted read already publishes identity changes. A second notification
+    // would invalidate the same chat and clear the user's unrelated draft.
+    if (!cloud || !submission.current?.binding.owner) notifyAccountChanged();
+  }, [cloud]);
 
   // Confirms the local sign-in, then lets the reducer pick resume / plans / polling. The login POST is
   // idempotent, so a remounted card whose start step was cut short simply runs it again with the same entryId.

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { attributedEntryId } from '../../../shared/product-identity';
 import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config.ts';
 import { I18nProvider } from '../i18n/I18n';
+import { bindChatAccount } from '../motion/chatOwner';
 import { resetAccountSummaryCacheForTest } from '../motion/AccountSettings';
 import { setHostedSubscriptionAccount } from '../motion/accountOffer';
 import * as campaignAttribution from '../motion/campaignAttribution';
@@ -398,6 +399,7 @@ describe('BalanceGateActionCard anchor attribution and paid-tier routing', () =>
   );
 
   it('pauses recovery polling while the checkout tab is hidden and resumes on visibility return', async () => {
+    bindChatAccount({ state: 'signed-in', userId: 'owner', activeWorkspace: { id: 'workspace' } } as Parameters<typeof bindChatAccount>[0]);
     setCachedCloudDisklessMode(true);
     setHostedSubscriptionAccount({
       state: 'signed-in',

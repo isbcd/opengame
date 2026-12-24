@@ -53,6 +53,7 @@ export function registerChatSubmissionTests(
       const current = change === 'account' ? { user: 'second', workspace: 'shared', label: 'Second' }
         : { user: 'first', workspace: 'next', label: 'First' };
       let account = { user: 'first', workspace: 'shared' };
+      const conflict = Promise.withResolvers<void>();
       const posts: Array<{ user: string | null; workspace: string | null; body: Record<string, unknown> }> = [];
       const fallback = globalThis.fetch;
       globalThis.fetch = async (input, init) => {
@@ -66,6 +67,7 @@ export function registerChatSubmissionTests(
           const workspace = headers.get('x-studio-draft-workspace-id');
           posts.push({ user, workspace, body: JSON.parse(String(init.body)) });
           if (user === current.user && workspace === current.workspace) return Response.json({ conversation: chat });
+          await conflict.promise;
           return Response.json({ current, code: change === 'account' ? 'DRAFT_OWNER_MISMATCH' : 'DRAFT_WORKSPACE_MISMATCH' }, { status: 409 });
         }
         return fallback(input, init);
@@ -87,11 +89,14 @@ export function registerChatSubmissionTests(
       checkDraft();
       await act(async () => button().click());
       const recovered = getMonetizationGateSnapshot()?.onRecovered;
-      if (recovered) {
-        bind(current.user, current.workspace);
-        await act(async () => { await expect(Promise.resolve(recovered())).rejects.toThrow(); });
-      }
+      if (recovered) bind(current.user, current.workspace);
+      let pending: Promise<unknown> | undefined;
+      await act(async () => { if (recovered) pending = Promise.resolve(recovered()); });
       await vi.waitFor(() => expect(posts).toHaveLength(1));
+      await act(async () => {
+        conflict.resolve();
+        if (pending) await expect(pending).rejects.toThrow();
+      });
       expect(posts[0]).toMatchObject({ user: 'first', workspace: 'shared', body: { attachments: [] } });
       expect(posts[0].body.hiddenInstructions).toBeTruthy();
       if (kind === 'web_publish_sign_in') expect(posts[0].body.hiddenInstructions).toContain('target: game game-id');

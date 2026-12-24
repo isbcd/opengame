@@ -2641,6 +2641,14 @@ export function ExecutionTimeline({
       }
     }
   };
+  // Sending normally folds the last turn. Keep the initiating card mounted until
+  // its continuation settles so a delayed conflict can return to that same card.
+  const [resumingCard, setResumingCard] = useState<string | null>(null);
+  const resumeCard: AccountHandoffResume | undefined = onResumeAfterAccount && (async (card, account) => {
+    setResumingCard(account.key);
+    try { await onResumeAfterAccount(card, account); }
+    finally { setResumingCard(current => current === account.key ? null : current); }
+  });
   const isChatActive = busy || sending;
   const turns = useMemo(() => groupMessagesIntoTurns(chat, isChatActive), [chat, isChatActive]);
   const latestTuningCardId = useMemo(() => {
@@ -2914,7 +2922,7 @@ export function ExecutionTimeline({
                     </div>
                   )}
 
-                  {isLastTurn && lastTurnActionCards.length > 0 && (!isActiveTurn || turn.assistantItems.length > 0) && (
+                  {isLastTurn && lastTurnActionCards.length > 0 && (!isActiveTurn || turn.assistantItems.length > 0 || resumingCard?.startsWith(`${chat.id}:${turn.id}:`)) && (
                     <div className="om-sa-action-cards">
                       {lastTurnActionCards.map(card => (
                         <TurnActionCard
@@ -2923,7 +2931,7 @@ export function ExecutionTimeline({
                           handoffKey={`${chat.id}:${turn.id}:${card.id}`}
                           studioId={resolvedChatStudio}
                           onTrigger={onTriggerActionCard}
-                          onResume={onResumeAfterAccount}
+                          onResume={resumeCard}
                           onOpenSettings={onOpenActionCardSettings}
                         />
                       ))}
