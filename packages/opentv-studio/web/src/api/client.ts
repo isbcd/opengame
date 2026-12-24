@@ -1748,7 +1748,7 @@ export type ProductionModel = { castReferenceLimit?: number; model: string; labe
 export type ProductionSnapshot = {
   projectId: string; videoModel?: string; busy: boolean; film?: { asset?: string; status: string };
   reviewEnabled?: boolean; review?: FilmReview; previousFilm?: string;
-  shots: { id: string; title?: string; durationSec: number; asset?: string; status: string }[];
+  shots: { id: string; title?: string; durationSec: number; asset?: string; status: string; unconfirmed?: boolean; errorCode?: string; errorMessage?: string }[];
 };
 type StoredReview = NonNullable<CanvasNodeData['adaptFilmReview']>;
 export type FilmReview = Pick<StoredReview, 'status'> & {

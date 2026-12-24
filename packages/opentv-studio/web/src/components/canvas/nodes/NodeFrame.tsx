@@ -1,4 +1,5 @@
 import { cloudErrorCode, failureMessage, nodeActionCode, nodeKey } from '@/store/cloudFailures';
+import { quoteSpecCode } from '@shared/quote-spec';
 import { failureGuide, localizeWorkflowSummary, warningCount } from '@/i18n/workflow-failure';
 import { cloudEnabled, cloudNodeBusy, isCloud } from '@/api/cloud';
 import { mediaLimitMessage, sanitizeUserErrorMessage } from '@shared/media-limit';
@@ -87,6 +88,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   const latest = outcome ?? safeData;
   const failure = cloud && latest.status === 'error' ? latest : undefined;
   const cloudError = failure && failureMessage(failure, locale);
+  const unconfirmed = failure && cloudErrorCode(failure) === 'generation_result_unconfirmed';
   data = safeData;
   if (failure) {
     data = { ...safeData, status: 'error', errorCode: nodeActionCode(failure), errorMessage: cloudError };
@@ -244,9 +246,19 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
     : nodeTaskState.failedJob
       ? nodeTaskState.errorMessage
       : mediaLimitMessage(effectiveErrorCode, isZh) ?? sanitizeUserErrorMessage(data.errorMessage, isZh));
-  const rejectedInput = isError && !effectiveErrorCode && (nodeType === 'video' || nodeType === 'image') &&
-    (failure ? cloudErrorCode(failure) === 'input_policy_rejected'
-      : !!errorMessage && isContentSafetyError(errorMessage));
+  const failedJob = nodeTaskState.failedJob;
+  const failureCode = failure?.errorCode ?? failedJob?.errorCode ?? effectiveErrorCode;
+  // Public job snapshots omit diagnostics. Only reuse details from the same canvas attempt.
+  const job = outcome ?? failedJob;
+  const savedDetail = !job || job.id === safeData.lastJobId ? safeData.errorMessage : undefined;
+  const failureDetail = job?.errorMessage || savedDetail || failedJob?.error || failedJob?.message || '';
+  const policyStage = failureCode?.toUpperCase() === 'CONTENT_POLICY_VIOLATION' &&
+    (failureDetail === 'output_policy_rejected' || failureDetail === 'input_policy_rejected')
+    ? failureDetail : undefined;
+  const policyError = policyStage && failureMessage({ errorCode: policyStage }, locale);
+  const rejectedInput = isError && (nodeType === 'video' || nodeType === 'image') &&
+    (policyStage ? policyStage === 'input_policy_rejected' : failure ? cloudErrorCode(failure) === 'input_policy_rejected'
+      : isContentSafetyError(failureDetail, failureCode));
   const hasOpenOrder = useAppStore(s => rejectedInput && nodeType === 'video' &&
     s.getActiveProject()?.videoOrders?.some(order => order.canvasId === s.activeCanvasId &&
       order.nodeId === id && (order.status === 'pending' || order.status === 'succeeded')));
@@ -465,6 +477,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         takeCount > 1 && 'otv-node-has-takes',
         errorNumber && 'preflight-error',
       )}
+      data-unconfirmed={unconfirmed || undefined}
       data-connect-target={isConnectTargetHovered ? 'true' : undefined}
       data-connect-side={connectTargetSide}
       data-node-status={nodeTaskState.effectiveStatus}
@@ -657,32 +670,34 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         const isOtherWorkspaceTierFailure =
           effectiveErrorCode === 'tier_limit_exceeded' && !showTierUpgrade && Boolean(errorMessage);
         const mediaLimitErr = isOtherWorkspaceTierFailure ? undefined : mediaLimitMessage(effectiveErrorCode, isZh);
-        const displayError = cloudError ?? (
+        const quoteError = failureCode === quoteSpecCode ? t.quoteSpec(failureDetail) : undefined;
+        const displayError = quoteError ?? policyError ?? cloudError ?? (
           effectiveErrorCode === 'auth_expired'
             ? errorSummary
             : isOtherWorkspaceTierFailure
               ? errorMessage
-              : nodeTaskState.failedJob
+              : failedJob && !rejectedInput
                 ? errorSummary
                 : mediaLimitErr ??
-                  formatUserError(errorMessage || errorSummary, locale, {
-                    errorCode: effectiveErrorCode, batchWarning: !!batchWarning,
+                  formatUserError(failureDetail || errorSummary, locale, {
+                    errorCode: failureCode, batchWarning: !!batchWarning,
                     context: 'node',
                   }));
         return (
         <div
           role="alert"
           className="otv-node-error-strip nodrag"
+          data-variant={unconfirmed ? 'warning' : undefined}
           data-testid={`node-error-strip-${id}`}
-          title={localizeWorkflowSummary(errorMessage || errorSummary, locale)}
+          title={unconfirmed ? undefined : rejectedInput ? displayError : quoteError ?? policyError ?? localizeWorkflowSummary(errorMessage || errorSummary, locale)}
         >
           <div className="otv-node-error-body">
             <div className="otv-node-error-row">
               <div className="otv-node-error-copy">
                 <RiErrorWarningLine size={12} className="otv-node-error-icon" aria-hidden="true" />
-                <span className="otv-node-error-summary">{displayError}</span>
+                <span className="otv-node-error-summary" data-wrap-error={quoteError || policyError || rejectedInput ? true : undefined}>{displayError}</span>
               </div>
-              {canShowQuickRetry && (
+              {!unconfirmed && canShowQuickRetry && (
                 <Button
                   type="button"
                   variant="plain"

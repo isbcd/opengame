@@ -63,6 +63,8 @@ export interface Step {
   parents: string[];
   body: string;
   modality?: StepModality;
+  // Display-only model snapshot. Never include it in the submission body.
+  quoteCapabilities?: CloudModelCapabilities;
   mode?: string;
   maxInputImages?: number;
   batchCount?: number;
@@ -716,6 +718,7 @@ export function planSteps(
         parents,
         body,
         modality: 'image',
+        ...(catalogEntry?.capabilities && { quoteCapabilities: catalogEntry.capabilities }),
         ...(maxInputImages !== undefined ? { maxInputImages } : {}),
         ...batchMeta,
         ...mediaMeta,
@@ -832,6 +835,7 @@ export function planSteps(
       parents,
       body,
       modality: 'video',
+      ...(videoCatalogEntry?.capabilities && { quoteCapabilities: videoCatalogEntry.capabilities }),
       ...(mode ? { mode } : {}),
       ...(maxInputImages !== undefined ? { maxInputImages } : {}),
       ...batchMeta,
