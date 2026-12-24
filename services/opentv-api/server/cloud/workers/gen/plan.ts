@@ -240,6 +240,8 @@ function classifyMediaRole(
   const handle = normalizeHandle(rawHandle);
   const isTextTarget = targetKind === 'text' || targetKind === 'script';
   if (VIDEO_SOURCE_KINDS.has(sourceKind)) {
+    // Adapt cuts preserve DAG order without importing a different scene.
+    if (targetKind === 'video' && handle === 'adapt_sequence') return null;
     return targetKind === 'video' || isTextTarget ? 'video_ref' : null;
   }
   if (!IMAGE_SOURCE_KINDS.has(sourceKind)) return null;

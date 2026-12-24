@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { Denied } from '../../pilot/access.ts';
 import type { Step } from '../../workers/gen/plan.ts';
+import { sameMoment } from './direction/continuity.ts';
 
 const shot = z.object({
   handoff: z.enum(['continue','reverse','reset']).optional(), timeJump: z.boolean().optional(),
-  motionPrompt: z.string().optional(),
+  motionPrompt: z.string().optional(), visualPrompt: z.string().optional(),
   lines: z.array(z.object({ speakerName: z.string(), text: z.string(), startSec: z.number(), endSec: z.number() })).optional(),
   sceneId: z.string().optional(), title: z.string().optional(), dialogue: z.string().optional(), characterIds: z.array(z.string()).default([]),
 });
@@ -58,6 +59,24 @@ export function videoOptions(raw: unknown) {
   });
 }
 
+export const staging = productionScript.pick({ visualStyle: true, scenes: true, characters: true });
+
+// Both the Agent canvas and the dedicated production route must carry the
+// same appearance and location across cuts, including silent reaction shots.
+export function stageTake(script: z.infer<typeof staging>, take: { sceneId?: string; characterIds?: unknown; visualPrompt?: string },
+  prompt: string, connected: boolean) {
+  const scene = take.sceneId && script.scenes.find(s => s.id === take.sceneId);
+  // Legacy location sheets often include the initial position of props and
+  // actors. A later staged opening takes precedence over that initial setup.
+  const setting = scene && (connected && take.visualPrompt?.trim() && scene.name?.trim()
+    ? scene.name : [...new Set([scene.name, scene.visualPrompt, scene.description].filter(Boolean))].join(' · '));
+  const visible = new Set(Array.isArray(take.characterIds) ? take.characterIds : []);
+  const actors = script.characters.filter(c => visible.has(c.id));
+  const cast = actors.map(c => [c.name, c.visualPrompt, c.voiceStyle].filter(Boolean).join(' · '));
+  const lines = [script.visualStyle, setting, ...cast].filter(line => line && !prompt.includes(line));
+  return { actors, prompt: [...lines, prompt].filter(Boolean).join('\n') };
+}
+
 export function orderedShots(script: z.infer<typeof productionScript>, input: unknown) {
   const { data, success } = graph.safeParse(input);
   if (!success) throw new Denied(409, 'CANVAS_CHANGED');
@@ -75,16 +94,13 @@ export function orderedShots(script: z.infer<typeof productionScript>, input: un
     }
     const asset = status === 'completed' ? outputAssets?.[0]?.id : undefined;
     if (status === 'completed' && !asset) throw new Denied(409, 'CANVAS_CHANGED');
-    const scene = script.scenes.find(s => s.id === shot.sceneId);
-    const setting = scene && [...new Set([scene.name, scene.visualPrompt, scene.description].filter(Boolean))].join(' · ');
-    const actors = script.characters.filter(c => shot.characterIds.includes(c.id));
-    const cast = actors.map(c => [c.name, c.visualPrompt, c.voiceStyle].filter(Boolean).join(' · '));
+    const { actors, prompt: staged } = stageTake(script, shot, prompt, sameMoment(script.shots[i - 1], shot));
     const portraits = actors.flatMap(({ name, libraryItemId }) =>
       libraryItemId && /^cast-[A-Za-z0-9_-]+$/.test(libraryItemId) && name.trim() &&
       actors.filter(a => a.libraryItemId === libraryItemId).length === 1
         ? [{ name, assetId: libraryItemId }] : []);
     return { id: node.id, asset, title: shot.title, dialogue: shot.dialogue, durationSec, aspectRatio, portraits,
-      prompt: [script.visualStyle, setting, ...cast, prompt, 'Speak only the scripted lines in their original language at a natural conversational pace. No added subtitles, captions, logos or watermarks.'].filter(Boolean).join('\n') };
+      prompt: [staged, 'Speak only the scripted lines in their original language at a natural conversational pace. No added subtitles, captions, logos or watermarks.'].join('\n') };
   });
 }
 export type Shot = ReturnType<typeof orderedShots>[number];
