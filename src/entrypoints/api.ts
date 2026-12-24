@@ -5854,7 +5854,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     if (!publicOrigin) return c.body(null, 403);
     const legacyHtmlRedirect = htmlCommunityEnabled ? resolveHtmlCommunityLegacyRedirect(pathname, requestUrl.search) : null;
     if (legacyHtmlRedirect) return c.redirect(legacyHtmlRedirect, 301);
-    let notFoundRoute = isNotFoundSpaPath(pathname, requestUrl.search);
+    let notFoundRoute = isNotFoundSpaPath(pathname, requestUrl.search, '', htmlCommunityEnabled);
 
     const page = await preparePage(c);
     if (page.redirect) return page.redirect;

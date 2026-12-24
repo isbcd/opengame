@@ -1,3 +1,4 @@
+import { htmlCommunityAvailable } from './utils/cloudFeatures';
 // Must stay first: installs the merged-site URL translation. Tracking wraps fetch later and still sees internal paths.
 import './publicBaseBoot';
 // Then write back drafts carried from the original host and clear `#og_carry`, before anything reads the address bar.
@@ -29,7 +30,7 @@ import.meta.hot?.dispose(unbindPreloadErrorReload);
 // Mount still waits for localization; the page uses its normal Suspense boundary.
 // Before React and the runtime probe load, the server declares cloud mode in the shell.
 const cloudShell = Boolean(globalThis.document?.head?.querySelector('meta[content="cloud-diskless"]'));
-const initialHtmlRoute = parseLocalizedHtmlCommunityPath(studioPathname());
+const initialHtmlRoute = htmlCommunityAvailable() ? parseLocalizedHtmlCommunityPath(studioPathname()) : null;
 const locale = parseLocalizedModelHubPath(studioPathname())?.locale
   ?? (initialHtmlRoute?.explicitLocalePrefix ? initialHtmlRoute.locale : undefined)
   ?? readInitialLocaleChoice(cloudShell).locale;

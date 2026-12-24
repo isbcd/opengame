@@ -1358,3 +1358,15 @@ it('advertises and dispatches Explore catalog and account reads without a mounte
   const publish = tools.find(tool => tool.name === 'opendesign_publish')!;
   assert.throws(() => validateInput(publish.inputSchema, { target: 'local_market', action: 'publish' }));
 });
+
+it('keeps the standard Pilot catalog and publication schema when community is disabled', async () => {
+  const { app, token } = setup({ htmlCommunityEnabled: false });
+  const response = await rpc(app, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }, { Authorization: `Bearer ${token}` });
+  const { result: { tools } } = await response.json() as { result: { tools: ReturnType<typeof pilotTurnTools> } };
+  const catalog = tools.find(tool => tool.name === 'opendesign_catalog')!;
+  const publish = tools.find(tool => tool.name === 'opendesign_publish')!;
+  assert.doesNotMatch(JSON.stringify([catalog, publish]), /html_community|Explore HTML/);
+  assert.throws(() => validateInput(catalog.inputSchema, { kind: 'html_community', action: 'list' }));
+  assert.throws(() => validateInput(publish.inputSchema, { target: 'html_community', action: 'list' }));
+  validateInput(publish.inputSchema, { target: 'cloud_web', action: 'status', studio: 'game', projectId: GAME_ID });
+});

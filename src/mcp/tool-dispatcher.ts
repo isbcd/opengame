@@ -27,7 +27,7 @@ import {
   pilotDesignCreation,
   pilotGameCreation,
   pilotGameOperation,
-  pilotTurnToolsByName,
+  pilotTurnToolsByName, standardPilotToolsByName,
   type PilotDesignCreation,
   type PilotGameCreation,
 } from './pilot-game-kernel.ts';
@@ -349,6 +349,7 @@ export class McpToolDispatcher {
   }
 
   get supportsGameCustomize() { return Boolean(this.ports.customizeGame); }
+  get supportsHtmlCommunity() { return this.config.HTML_COMMUNITY_ENABLED !== false && Boolean(this.ports.htmlCommunity); }
   get supportsWechatPublish() { return Boolean(this.ports.wechatPublish); }
 
   async dispatch(
@@ -364,7 +365,7 @@ export class McpToolDispatcher {
     let accepted = false;
     const pilotTurn = ctx.auth.authMethod === 'pilot_turn' ? ctx.auth.pilotTurn : undefined;
     const externalTool = ctx.externalGame?.definition;
-    const definition = pilotTurn ? pilotTurnToolsByName.get(name)
+    const definition = pilotTurn ? (this.supportsHtmlCommunity ? pilotTurnToolsByName : standardPilotToolsByName).get(name)
       : externalTool?.name === name ? externalTool : this.phase1ByName.get(name);
     // Studio's manual phase-one bridge checks project locks against the original arguments.
     const agentCall = pilotTurn || ctx.auth.entry === 'mcp' || ctx.externalGame;
@@ -517,7 +518,6 @@ export class McpToolDispatcher {
             applied: false,
           });
         }
-
         if (name === 'opendesign_catalog') {
           const catalogInput = normalizeCloudCatalogArgs(argsObj) as Record<string, unknown>;
           validateInput(definition.inputSchema, catalogInput);
@@ -607,7 +607,7 @@ export class McpToolDispatcher {
           };
         }
 
-        if (isHtmlCommunityPublishCall(name, argsObj)) {
+        if (this.supportsHtmlCommunity && isHtmlCommunityPublishCall(name, argsObj)) {
           accepted = true;
           const rawResult = await runHtmlCommunityPublishCall({ auth: ctx.auth, service: this.ports.htmlCommunity, argsObj, requireScopes: requireToolScopes });
           const result = publicToolResult(rawResult) as Record<string, unknown>;

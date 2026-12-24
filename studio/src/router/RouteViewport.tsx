@@ -47,7 +47,7 @@ import { KeepAliveSlot, useKeepAliveVisited } from './KeepAliveOutlet';
 import { RouteLoadingFallback, RouteSurface, RouteViewportSettings } from './RouteViewportSettings';
 import { HtmlCommunityRoutes } from './HtmlCommunityRoutes';
 import { resolveActiveWorkspaceRoute } from './routeRegistry';
-import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
+import { htmlCommunityAvailable, useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { GameBuildReadyNotice } from '../super-agent/GameBuildReadyNotice';
 
 export type RouteViewportProps = {
@@ -312,7 +312,7 @@ export function RouteViewport({
         </RouteSurface>
       </KeepAliveSlot>
 
-      {(page.htmlCommunity || page.profile) && !templatesPage && !settings && (
+      {htmlCommunityAvailable() && (page.htmlCommunity || page.profile) && !templatesPage && !settings && (
         <HtmlCommunityRoutes page={page} locale={locale} navigatePage={navigatePage} openMcp={openMcp} onNotify={onNotify} />
       )}
       {((workflowsEnabled && page.scenarioHub) || adsStudioActive) && !templatesPage && !settings && (

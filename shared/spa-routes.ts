@@ -213,7 +213,14 @@ export function isReservedBackendPath(pathname: string): boolean {
   return RESERVED_BACKEND_PREFIXES.some(prefix => matchesPrefix(normalized, prefix));
 }
 
-export function isSpaRoutePath(pathname: string): boolean {
+function isCommunityDestination(pathname: string, search = '') {
+  if (pathname === '/') return ['html', 'profile'].includes(new URLSearchParams(search).get('page') ?? '');
+  return matchesPrefix(pathname, '/profile') || matchesPrefix(pathname, '/html') || matchesPrefix(pathname, '/html-explore')
+    || parseLocalizedHtmlCommunityPath(pathname) !== null;
+}
+
+export function isSpaRoutePath(pathname: string, htmlCommunityEnabled = true): boolean {
+  if (!htmlCommunityEnabled && isCommunityDestination(normalizePathname(pathname))) return false;
   const normalized = normalizePathname(pathname);
   if (normalized === '/') return true;
   if (isReservedBackendPath(normalized)) return false;
@@ -233,8 +240,10 @@ export function isStandaloneSpaPath(
   search = '',
   hash = '',
   capabilities?: readonly CapabilityDefinition[],
+  htmlCommunityEnabled = true,
 ): boolean {
   const normalized = normalizePathname(pathname);
+  if (!htmlCommunityEnabled && isCommunityDestination(normalized, search)) return false;
   if (normalized === '/') return isWorkspaceSettingsPage(search, hash, capabilities);
   if (parseLocalizedModelHubPath(pathname)) return true;
   if (parseLocalizedHtmlCommunityPath(pathname)) return true;
@@ -289,11 +298,11 @@ export function isEditorSpaPath(pathname: string, search = '', hash = ''): boole
  * True for `/404`, `/?page=404`, and any unrecognized or incomplete SPA route
  * that is neither a valid standalone page nor an explicit editor URL.
  */
-export function isNotFoundSpaPath(pathname: string, search = '', hash = ''): boolean {
+export function isNotFoundSpaPath(pathname: string, search = '', hash = '', htmlCommunityEnabled = true): boolean {
   const normalized = normalizePathname(pathname);
   if (normalized === '/404') return true;
   if (normalized === '/' && new URLSearchParams(search).get('page') === '404') return true;
-  return !isStandaloneSpaPath(pathname, search, hash) && !isEditorSpaPath(pathname, search, hash);
+  return !isStandaloneSpaPath(pathname, search, hash, undefined, htmlCommunityEnabled) && !isEditorSpaPath(pathname, search, hash);
 }
 
 /**
