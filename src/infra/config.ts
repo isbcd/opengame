@@ -2,6 +2,7 @@ import { gameTestConfig, type GameTestConfig } from './game-test-config.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
+import { htmlCommunityEnabled } from '../../shared/html-community-feature.ts';
 import { prismPublicOrigin } from '../../shared/prism-publication.ts';
 import { RuntimeEnv } from '../../shared/runtime-env.ts';
 import { shelfAddress } from '../../gateway/cloud/shelf/client.ts';
@@ -282,7 +283,7 @@ const rawConfigSchema = z.object({
   ),
 
   // OpenDesign Explore (HTML Community) cloud controls & quotas
-  HTML_COMMUNITY_ENABLED: booleanEnv.default(true),
+  HTML_COMMUNITY_ENABLED: z.preprocess(htmlCommunityEnabled, z.boolean()),
   OPENDESIGN_HTML_MODERATION_TOKEN: optionalNonEmptyString,
   OPENDESIGN_HTML_COMMUNITY_ADMIN_TOKEN: optionalNonEmptyString,
   HTML_COMMUNITY_AUTO_APPROVE: booleanEnv.default(false),

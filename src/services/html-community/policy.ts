@@ -90,6 +90,7 @@ export async function assertFreeQuotas(
         429,
         'DAILY_DEPLOY_QUOTA_EXCEEDED',
         `Free accounts can deploy up to ${policy.limits.freeDailyDeployLimit} HTML creations per 24 hours.`,
+        { limit: policy.limits.freeDailyDeployLimit },
       );
     }
   }
@@ -100,7 +101,7 @@ export async function assertFreeQuotas(
         402,
         'PUBLIC_LINK_QUOTA_EXCEEDED',
         `Free accounts can keep up to ${policy.limits.freeMaxPublicLinks} public HTML links active.`,
-        { requiredTier: 'plus' },
+        { requiredTier: 'plus', limit: policy.limits.freeMaxPublicLinks },
       );
     }
   }

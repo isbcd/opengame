@@ -16,6 +16,7 @@ import type {
 } from '../../../../shared/html-community';
 import type { WebPublicationRecord, WebPublishTargetKind } from '../../../../shared/web-publish';
 
+import type { Translate } from '../../i18n/I18n';
 import { apiUrl } from '../../../../shared/api-paths';
 import { safeLocalStorage } from '../../utils/safeStorage';
 import { studioApiFetch } from '../../utils/studioApiFetch';
@@ -60,6 +61,33 @@ export class HtmlCommunityApiError extends Error {
     this.code = code;
     this.settingsHandoff = settingsHandoff;
     this.details = details;
+  }
+}
+
+export function htmlPublicationError(error: unknown, t: Translate, fallback: string): string {
+  if (!(error instanceof HtmlCommunityApiError)) return fallback;
+  const limit = error.details?.limit;
+  switch (error.code) {
+    case 'PUBLIC_LINK_QUOTA_EXCEEDED':
+      return t('You can have up to {limit} public links. Change an existing link to unlisted and try again.', {
+        limit: typeof limit === 'number' ? limit : 30,
+      });
+    case 'DAILY_DEPLOY_QUOTA_EXCEEDED':
+      return t('You can create up to {limit} works in 24 hours. Try again later.', {
+        limit: typeof limit === 'number' ? limit : 10,
+      });
+    case 'BUNDLE_TOO_LARGE': {
+      const bytes = error.details?.maxBundleBytes;
+      if (typeof bytes === 'number' && bytes > 0) {
+        return t('This bundle exceeds {size} MiB. Reduce the file size and try again.', { size: bytes / (1024 * 1024) });
+      }
+      return t('This bundle is too large. Reduce the file size and try again.');
+    }
+    case 'PAYLOAD_TOO_LARGE':
+    case 'ZIP_TOO_LARGE':
+      return t('This bundle is too large. Reduce the file size and try again.');
+    default:
+      return error.status === 413 ? t('This bundle is too large. Reduce the file size and try again.') : fallback;
   }
 }
 

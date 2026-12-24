@@ -365,6 +365,12 @@ export class HtmlCommunityService {
     const visibility: HtmlCommunityVisibility = input.visibility ?? (existing?.visibility === 'private' ? 'private' : 'public');
     this.policy.assertCanUseVisibility(viewer, visibility);
 
+    // A profile submission of the same hosted snapshot changes only its visibility.
+    if (existing?.snapshotRevision && input.shareUrl === existing.shareUrl
+      && (input.previewUrl === undefined || input.previewUrl === existing.previewUrl)) {
+      return this.updateSubmissionSettings(viewer, existing.id, { visibility }, sha256Canonical(existing));
+    }
+
     const resolvedTitle = (input.title ?? existing?.title ?? '').trim();
     const resolvedShareUrl = (input.shareUrl ?? existing?.shareUrl ?? '').trim();
     const resolvedPreviewUrl = (input.previewUrl ?? existing?.previewUrl ?? resolvedShareUrl).trim();
