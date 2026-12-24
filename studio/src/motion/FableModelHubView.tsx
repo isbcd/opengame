@@ -384,13 +384,12 @@ export function FableModelHubView({
     <main
       className="om-explore om-model-hub-page om-fable-hub-page"
       onKeyDown={event => {
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-          event.preventDefault();
-          searchRef.current?.focus();
-        }
+        if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
+        event.preventDefault();
+        searchRef.current?.focus();
       }}
     >
-      <div className="om-gallery-sticky-header">
+      <div className="om-fable-toolbar-row">
         <header className="om-gallery-header">
           <div className="om-gallery-wordmark">
             <BackToExploreButton
