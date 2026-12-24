@@ -38,6 +38,7 @@ import {
   handlePilotPresent,
   handlePilotPublishCloudWeb,
 } from './pilot-kernel-extras.ts';
+import { isHtmlCommunityPublishCall, runHtmlCommunityPublishCall } from './html-community-tools.ts';
 import {
   dispatchCloudCatalog,
   handleDesignCatalog,
@@ -103,6 +104,7 @@ export interface McpDomainPorts {
   designPublication?: import('../services/design-web-publish.ts').DesignWebPublishService;
   motionPublication?: import('../services/motion-web-publish.ts').MotionWebPublishService;
   gamePublication?: import('../services/game-web-publish.ts').GameWebPublishService;
+  htmlCommunity?: import('../services/html-community/service.ts').HtmlCommunityService;
   componentFiles?: MotionComponentFiles;
   projects?: {
     getProject(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -605,21 +607,19 @@ export class McpToolDispatcher {
           };
         }
 
+        if (isHtmlCommunityPublishCall(name, argsObj)) {
+          accepted = true;
+          const rawResult = await runHtmlCommunityPublishCall({ auth: ctx.auth, service: this.ports.htmlCommunity, argsObj, requireScopes: requireToolScopes });
+          const result = publicToolResult(rawResult) as Record<string, unknown>;
+          emitToolFinished('success');
+          return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
+        }
         if (name === 'opendesign_publish' && argsObj.target === 'cloud_web') {
           accepted = true;
-          const { result: rawResult, workId } = await handlePilotPublishCloudWeb(
-            ctx,
-            this.ports,
-            argsObj,
-            claims,
-            pilotGameToolError,
-          );
+          const { result: rawResult, workId } = await handlePilotPublishCloudWeb(ctx, this.ports, argsObj, claims, pilotGameToolError);
           const result = publicToolResult(rawResult) as Record<string, unknown>;
           emitToolFinished('success', { ...(workId ? { workId } : {}) });
-          return {
-            content: [{ type: 'text', text: JSON.stringify(result) }],
-            structuredContent: result,
-          };
+          return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
         }
 
         assertNotSandboxMountedFileTool(name, argsObj);

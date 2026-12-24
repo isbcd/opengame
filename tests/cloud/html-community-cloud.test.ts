@@ -1,0 +1,404 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { Hono, type MiddlewareHandler } from 'hono';
+import { apiUrl } from '../../shared/api-paths.ts';
+import { createZipArchive } from '../../shared/browser-zip.ts';
+import type { AuthContext } from '../../src/contracts/auth.ts';
+import type { AuthEnv } from '../../src/auth/middleware.ts';
+import { WindowedRateLimiter } from '../../src/infra/request-rate-limit.ts';
+import { createInMemoryHtmlCommunityStore } from './html-community-test-store.ts';
+import { createCloudHtmlArtifactPublisher } from '../../src/services/html-community/cloud-publisher.ts';
+import { createHtmlCommunityPolicy } from '../../src/services/html-community/policy.ts';
+import { HtmlCommunityService } from '../../src/services/html-community/service.ts';
+import {
+  injectHtmlCommunitySeo,
+  renderHtmlCommunitySitemapXml,
+  resolveHtmlCommunityLegacyRedirect,
+} from '../../src/services/html-community/seo.ts';
+import { createHtmlCommunityRoutes } from '../../src/routes/html-community/index.ts';
+import { createHtmlCommunityCmsRoutes } from '../../src/routes/html-community/cms-admin.ts';
+import { createHtmlSnapshotHostRoutes } from '../../src/routes/html-community/snapshot-host.ts';
+import {
+  dispatchHtmlCommunityCatalog,
+  dispatchHtmlCommunityPublish,
+} from '../../src/mcp/html-community-tools.ts';
+
+const VALID_HTML = `<!doctype html>
+<html lang="en">
+<head><title>Solar Orbit Toy</title></head>
+<body>
+  <main><h1>Solar Orbit</h1><canvas id="c" width="600" height="400"></canvas></main>
+  <script>document.getElementById('c').dataset.ready = '1';</script>
+</body>
+</html>`;
+
+// Minimal valid 1x1 PNG bytes (magic header verified by publisher)
+const TINY_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+function makeAuth(overrides: Partial<AuthContext> = {}): AuthContext {
+  return {
+    authMode: 'oidc',
+    authMethod: 'session_cookie',
+    userId: 'user-free-1',
+    appUserId: 'user-free-1',
+    workspaceId: 'ws-1',
+    role: 'viewer',
+    scopes: ['projects:read', 'projects:write', 'mcp:tools'],
+    email: 'creator@example.com',
+    displayName: 'Alice Creator',
+    ...overrides,
+  };
+}
+
+async function createHarness(options?: { freeDailyDeployLimit?: number; freeMaxPublicLinks?: number; freeMaxBundleBytes?: number }) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'html-explore-cloud-'));
+  const shareOrigin = 'https://share.open-design.ai';
+  const appOrigin = 'https://open-design.ai';
+  const adminToken = 'super-secret-cms-token-32-chars-minimum';
+
+  const users = new Map<string, { id: string; appUserId: string; displayName: string; email: string; planTier: string | null }>([
+    ['user-free-1', { id: 'user-free-1', appUserId: 'user-free-1', displayName: 'Alice Free', email: 'alice@example.com', planTier: 'free' }],
+    ['user-plus-1', { id: 'user-plus-1', appUserId: 'user-plus-1', displayName: 'Bob Plus', email: 'bob@example.com', planTier: 'plus' }],
+  ]);
+
+  const service = new HtmlCommunityService({
+    store: createInMemoryHtmlCommunityStore(),
+    publisher: createCloudHtmlArtifactPublisher({
+      shareOrigin,
+      trustedOrigins: [shareOrigin, appOrigin],
+      dataDir: dir,
+    }),
+    policy: createHtmlCommunityPolicy({
+      freeDailyDeployLimit: options?.freeDailyDeployLimit ?? 10,
+      freeMaxPublicLinks: options?.freeMaxPublicLinks ?? 30,
+      freeMaxBundleBytes: options?.freeMaxBundleBytes ?? 20 * 1024 * 1024,
+      autoApproveEnabled: false,
+    }),
+    adminToken,
+  });
+
+  const authenticate: MiddlewareHandler<AuthEnv> = async (c, next) => {
+    const uid = c.req.header('x-test-user');
+    if (!uid) return c.json({ error: { code: 'UNAUTHORIZED', message: 'Sign in required' } }, 401);
+    const role = (c.req.header('x-test-role') as 'viewer' | 'editor' | 'owner') || 'viewer';
+    c.set('auth', makeAuth({ userId: uid, appUserId: uid, role }));
+    return next();
+  };
+
+  const app = new Hono<AuthEnv>();
+  app.route(
+    apiUrl('html-community'),
+    createHtmlCommunityRoutes({
+      service,
+      authenticate,
+      authStore: {
+        findUserById: async (id) => (users.get(id) as never) ?? null,
+      },
+      limiter: new WindowedRateLimiter(),
+      trustProxyHops: 0,
+      playOrigin: shareOrigin,
+      frameAncestors: `'self' ${appOrigin}`,
+      isolatedPreview: true,
+    }),
+  );
+  app.route('/internal/cms/html-explore', createHtmlCommunityCmsRoutes({ service }));
+  app.route('/share/html', createHtmlSnapshotHostRoutes({ service, shareOrigin, appOrigin }));
+
+  return {
+    app,
+    service,
+    adminToken,
+    shareOrigin,
+    appOrigin,
+    cleanup: () => rm(dir, { recursive: true, force: true }),
+  };
+}
+
+test('cloud upload-deploy serves sandboxed snapshot, respects showShareShell toggle, and handles instant 410 takedown', async () => {
+  const h = await createHarness();
+  try {
+    // 1. Deploy multi-file ZIP with an unused bloat file (tree-shaken before saving)
+    const zipBytes = await createZipArchive([
+      { name: 'index.html', data: new TextEncoder().encode(VALID_HTML) },
+      { name: 'unused-secret.txt', data: new TextEncoder().encode('should be pruned') },
+    ]);
+    const uploadRes = await h.app.request(apiUrl('html-community/upload-deploy'), {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer test',
+        'x-test-user': 'user-free-1',
+        'x-test-role': 'viewer',
+      },
+      body: JSON.stringify({
+        title: 'Solar Orbit Toy',
+        description: 'Interactive orbital physics toy',
+        category: 'motion-3d',
+        tags: ['orbit', 'canvas'],
+        zipBase64: Buffer.from(zipBytes).toString('base64'),
+        visibility: 'public',
+        showShareShell: false,
+      }),
+    });
+    assert.equal(uploadRes.status, 201);
+    const uploaded = (await uploadRes.json()) as {
+      submission: { id: string; slug: string; shareUrl: string; showShareShell: boolean; moderationStatus: string };
+      optimization: { removedFileCount: number; keptFileCount: number };
+    };
+    assert.equal(uploaded.submission.showShareShell, false);
+    assert.equal(uploaded.submission.moderationStatus, 'pending');
+    assert.equal(uploaded.optimization.keptFileCount, 1);
+    assert.equal(uploaded.optimization.removedFileCount, 1);
+    assert.ok(uploaded.submission.shareUrl.startsWith(`${h.shareOrigin}/share/html/`));
+
+    // 2. Default showShareShell=false redirects directly to entry HTML
+    const slug = uploaded.submission.slug;
+    const rootRedirect = await h.app.request(`/share/html/${slug}`);
+    assert.equal(rootRedirect.status, 302);
+    assert.equal(rootRedirect.headers.get('location'), `/share/html/${slug}/index.html`);
+
+    // 3. Snapshot entry response has strict CSP WITHOUT allow-same-origin and X-Robots-Tag noindex (pending)
+    const htmlRes = await h.app.request(`/share/html/${slug}/index.html`);
+    assert.equal(htmlRes.status, 200);
+    const csp = htmlRes.headers.get('content-security-policy') ?? '';
+    assert.match(csp, /sandbox allow-scripts/);
+    assert.doesNotMatch(csp, /allow-same-origin/);
+    assert.equal(htmlRes.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.equal(htmlRes.headers.get('origin-agent-cluster'), '?1');
+
+    // 4. Enable showShareShell via PATCH — root now renders review shell linking to /html-explore/:slug
+    const patchRes = await h.app.request(apiUrl(`html-community/submissions/${uploaded.submission.id}`), {
+      method: 'PATCH',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer test',
+        'x-test-user': 'user-free-1',
+      },
+      body: JSON.stringify({ showShareShell: true }),
+    });
+    assert.equal(patchRes.status, 200);
+    const shellRes = await h.app.request(`/share/html/${slug}`);
+    assert.equal(shellRes.status, 200);
+    const shellBody = await shellRes.text();
+    assert.match(shellBody, /OpenDesign Explore/);
+    assert.match(shellBody, /\/html-explore\//);
+    assert.doesNotMatch(shellBody, /allow-same-origin/);
+
+    // 5. Public API must NOT expose moderation endpoint
+    const noMod = await h.app.request(apiUrl(`html-community/submissions/${uploaded.submission.id}/moderate`), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer test', 'x-test-user': 'user-free-1' },
+      body: JSON.stringify({ decision: 'approved' }),
+    });
+    assert.equal(noMod.status, 404);
+
+    // 6. Internal CMS rejects missing/wrong token, approves with editorialRank, then takes down (410 Gone)
+    const unauthCms = await h.app.request('/internal/cms/html-explore/queue');
+    assert.equal(unauthCms.status, 403);
+
+    const queueRes = await h.app.request('/internal/cms/html-explore/queue?status=pending', {
+      headers: { 'x-html-community-admin-token': h.adminToken },
+    });
+    assert.equal(queueRes.status, 200);
+    const queue = (await queueRes.json()) as { items: Array<{ id: string }>; pendingCount: number };
+    assert.equal(queue.pendingCount, 1);
+
+    const approveRes = await h.app.request(`/internal/cms/html-explore/items/${uploaded.submission.id}/moderate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-html-community-admin-token': h.adminToken },
+      body: JSON.stringify({ decision: 'featured', editorialRank: 1 }),
+    });
+    assert.equal(approveRes.status, 200);
+
+    // Approved item snapshot is now cacheable (60s) and indexable
+    const approvedSnap = await h.app.request(`/share/html/${slug}/index.html`);
+    assert.equal(approvedSnap.status, 200);
+    assert.equal(approvedSnap.headers.get('x-robots-tag'), null);
+    assert.match(approvedSnap.headers.get('cache-control') ?? '', /max-age=60/);
+
+    // Instant takedown -> 410 Gone immediately
+    const takedownRes = await h.app.request(`/internal/cms/html-explore/items/${uploaded.submission.id}/takedown`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-html-community-admin-token': h.adminToken },
+      body: JSON.stringify({ reason: 'Policy violation' }),
+    });
+    assert.equal(takedownRes.status, 200);
+    const goneSnap = await h.app.request(`/share/html/${slug}/index.html`);
+    assert.equal(goneSnap.status, 410);
+    assert.equal(goneSnap.headers.get('x-robots-tag'), 'noindex, nofollow');
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('enforces trusted share URLs, Plus Private 402 gate, free quotas, S3 profile media, and viewer-role engagement', async () => {
+  const h = await createHarness({ freeDailyDeployLimit: 1 });
+  try {
+    // Untrusted external shareUrl rejected
+    const badUrl = await h.app.request(apiUrl('html-community/submissions'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer test', 'x-test-user': 'user-free-1' },
+      body: JSON.stringify({ title: 'Phish', shareUrl: 'https://evil.example.net/steal' }),
+    });
+    assert.equal(badUrl.status, 400);
+
+    // Free user requesting Private visibility gets 402 PLAN_UPGRADE_REQUIRED
+    const privFree = await h.app.request(apiUrl('html-community/upload-deploy'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer test', 'x-test-user': 'user-free-1' },
+      body: JSON.stringify({ title: 'Secret Doc', htmlContent: VALID_HTML, visibility: 'private' }),
+    });
+    assert.equal(privFree.status, 402);
+
+    // Plus user requesting Private visibility succeeds
+    const privPlus = await h.app.request(apiUrl('html-community/upload-deploy'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer test', 'x-test-user': 'user-plus-1' },
+      body: JSON.stringify({ title: 'Plus Secret', htmlContent: VALID_HTML, visibility: 'private' }),
+    });
+    assert.equal(privPlus.status, 201);
+
+    // Free daily deploy quota (set to 1 in harness): 1st succeeds, 2nd returns 429
+    const first = await h.app.request(apiUrl('html-community/upload-deploy'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer test', 'x-test-user': 'user-free-1' },
+      body: JSON.stringify({ title: 'First Free', htmlContent: VALID_HTML, visibility: 'unlisted' }),
+    });
+    assert.equal(first.status, 201);
+    const second = await h.app.request(apiUrl('html-community/upload-deploy'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer test', 'x-test-user': 'user-free-1' },
+      body: JSON.stringify({ title: 'Second Free', htmlContent: VALID_HTML, visibility: 'unlisted' }),
+    });
+    assert.equal(second.status, 429);
+
+    // Profile media stores object URL (zero Base64 in profile) and rejects spoofed magic bytes
+    const badMedia = await h.app.request(apiUrl('html-community/profile/media'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer test', 'x-test-user': 'user-free-1' },
+      body: JSON.stringify({ kind: 'avatar', mime: 'image/png', dataBase64: Buffer.from('<svg></svg>').toString('base64') }),
+    });
+    assert.equal(badMedia.status, 400);
+
+    const goodMedia = await h.app.request(apiUrl('html-community/profile/media'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer test', 'x-test-user': 'user-free-1' },
+      body: JSON.stringify({ kind: 'avatar', mime: 'image/png', dataBase64: TINY_PNG_BASE64 }),
+    });
+    assert.equal(goodMedia.status, 200);
+    const mediaBody = (await goodMedia.json()) as { url: string; profile: { avatarUrl: string } };
+    assert.match(mediaBody.url, /^\/motion-api\/html-community\/media\/[a-f0-9]{64}\.png$/);
+    assert.equal(mediaBody.profile.avatarUrl, mediaBody.url);
+    assert.ok(!mediaBody.profile.avatarUrl.startsWith('data:'));
+
+    const servedMedia = await h.app.request(mediaBody.url);
+    assert.equal(servedMedia.status, 200);
+    assert.equal(servedMedia.headers.get('content-type'), 'image/png');
+    assert.match(servedMedia.headers.get('cache-control') ?? '', /immutable/);
+
+    // Workspace `viewer` role can still like & comment on curated items (no workspace-editor 403)
+    const feedRes = await h.app.request(apiUrl('html-community/feed'));
+    const feed = (await feedRes.json()) as { items: Array<{ id: string }> };
+    const targetId = feed.items[0]!.id;
+
+    const likeRes = await h.app.request(apiUrl(`html-community/items/${targetId}/interact`), {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer test',
+        'x-test-user': 'user-free-1',
+        'x-test-role': 'viewer',
+      },
+      body: JSON.stringify({ action: 'like', on: true }),
+    });
+    assert.equal(likeRes.status, 200);
+
+    const cmtRes = await h.app.request(apiUrl(`html-community/items/${targetId}/comments`), {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer test',
+        'x-test-user': 'user-free-1',
+        'x-test-role': 'viewer',
+      },
+      body: JSON.stringify({ body: 'Awesome interactive layout!', anchor: { x: 42.5, y: 28.2, label: 'Hero' } }),
+    });
+    assert.equal(cmtRes.status, 201);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('Cloud MCP tools deploy HTML, query Explore catalog, and refuse moderation actions', async () => {
+  const h = await createHarness();
+  try {
+    const auth = makeAuth({ userId: 'user-plus-1', appUserId: 'user-plus-1', role: 'owner' });
+    const deployed = await dispatchHtmlCommunityPublish(auth, h.service, {
+      target: 'cloud_web',
+      action: 'publish',
+      params: {
+        targetKind: 'html',
+        title: 'MCP Deployed Widget',
+        htmlContent: VALID_HTML,
+        publishToCommunity: false,
+        showShareShell: true,
+      },
+    });
+    assert.equal(deployed.targetKind, 'html');
+    assert.ok(String(deployed.url).startsWith(`${h.shareOrigin}/share/html/`));
+
+    // Moderation must NEVER be callable from MCP
+    await assert.rejects(
+      dispatchHtmlCommunityPublish(auth, h.service, {
+        target: 'html_community',
+        action: 'review',
+        params: { submissionId: 'sub-1', decision: 'approved' },
+      }),
+      /Unsupported html_community action/i,
+    );
+
+    const catalog = await dispatchHtmlCommunityCatalog(auth, h.service, {
+      kind: 'html_community',
+      action: 'search',
+      limit: 5,
+    });
+    assert.equal(catalog.kind, 'html_community');
+    assert.ok(Array.isArray(catalog.items) && catalog.items.length > 0);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('SEO resolves legacy /html 301 to /html-explore, prevents Soft-404, and emits non-duplicate sitemap locales', async () => {
+  assert.equal(resolveHtmlCommunityLegacyRedirect('/html', '?sort=trending'), '/html-explore?sort=trending');
+  assert.equal(resolveHtmlCommunityLegacyRedirect('/zh-CN/html/my-app'), '/zh-CN/html-explore/my-app');
+  assert.equal(resolveHtmlCommunityLegacyRedirect('/html-explore/my-app'), null);
+
+  const shell = '<!doctype html><html lang="en"><head><!-- openmotion:metadata --><title>Old</title><!-- /openmotion:metadata --></head><body><div id="root"></div><script></script></body></html>';
+  const missingHtml = injectHtmlCommunitySeo(shell, '/html-explore/does-not-exist', 'https://open-design.ai', null, { notFound: true });
+  assert.match(missingHtml, /<meta name="robots" content="noindex, nofollow" \/>/);
+
+  const hubHtml = injectHtmlCommunitySeo(shell, '/html-explore', 'https://open-design.ai', null);
+  assert.match(hubHtml, /<meta name="robots" content="index, follow" \/>/);
+  assert.match(hubHtml, /OpenDesign Explore/);
+  assert.match(hubHtml, /https:\/\/open-design\.ai\/html-explore/);
+
+  const h = await createHarness();
+  try {
+    const items = await h.service.listPublicSeoItems();
+    const xml = renderHtmlCommunitySitemapXml('https://open-design.ai', items);
+    assert.match(xml, /https:\/\/open-design\.ai\/html-explore<\/loc>/);
+    assert.match(xml, /https:\/\/open-design\.ai\/zh-CN\/html-explore<\/loc>/);
+    // An English-only item without ja translation must NOT emit /ja/html-explore/<id>
+    const enOnly = items.find((i) => !i.i18n?.ja);
+    if (enOnly) {
+      assert.ok(!xml.includes(`/ja/html-explore/${enOnly.id}`), 'Should not emit untranslated locale URL in sitemap');
+    }
+  } finally {
+    await h.cleanup();
+  }
+});

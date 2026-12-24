@@ -22,6 +22,7 @@ import { Popover } from './ui/Popover';
 import { supportsHostedWebPublish, WebPublishApiError, webPublishClient, webPublishErrorKind, type WebPublishErrorKind } from './webPublishClient';
 import { WebPublishStatsStrip } from './WebPublishStatsStrip';
 import { normalizeWebPublishStats } from './webPublishStats';
+import { SubmitToExploreButton } from '../motion/html-community/SubmitToExploreButton';
 import './webPublishPopover.css';
 
 export interface WebPublishPopoverProps {
@@ -799,19 +800,10 @@ export function WebPublishPopover({
                   <RemixIcon name="share-forward-line" size={15} />
                   <span>{t('Share on X')}</span>
                 </a>
+                <SubmitToExploreButton targetKind={targetKind} targetId={targetId} filePath={filePath || pub.entryPath} slug={pub.slug} shareUrl={pub.url ?? undefined} title={title || status?.title || pub.name} onNotify={onNotify} />
                 {status?.freshness === 'outdated' && (
-                  <Button
-                    variant="ghost"
-                    type="button"
-                    className="om-button om-web-publish-full"
-                    disabled={mutating}
-                    onClick={() => void runMutation('publish')}
-                  >
-                    <RemixIcon
-                      name={activeOp === 'publish' ? 'loader-4-line' : 'refresh-line'}
-                      size={15}
-                      className={activeOp === 'publish' ? 'om-web-publish-spin' : undefined}
-                    />
+                  <Button variant="ghost" type="button" className="om-button om-web-publish-full" disabled={mutating} onClick={() => void runMutation('publish')}>
+                    <RemixIcon name={activeOp === 'publish' ? 'loader-4-line' : 'refresh-line'} size={15} className={activeOp === 'publish' ? 'om-web-publish-spin' : undefined} />
                     <span>{t(activeOp === 'publish' ? 'Deploying update…' : 'Update live link')}</span>
                   </Button>
                 )}
