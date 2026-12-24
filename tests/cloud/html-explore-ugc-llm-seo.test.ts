@@ -432,3 +432,17 @@ it('honors configured output modes and rate limit wait bounds', async () => {
     assert.equal(result.enrichment.failureReason, 'rate_limit');
   }
 });
+
+it('omits author names from requests and reuses drafts after a display name change', async () => {
+  const requests: string[] = [];
+  const { store, item, run } = await seoFixture(sampleItem(), async (_, init) => {
+    requests.push(String(init?.body));
+    return completion();
+  });
+  await run();
+  const current = await store.getSubmission(item.id);
+  await store.upsertSubmission({ ...current!, authorName: 'Robin', updatedAt: item.updatedAt + 1 });
+  await run();
+  assert.equal(requests.some(body => body.includes(item.authorName) || body.includes('authorName')), false);
+  assert.equal(requests.length, 1);
+});

@@ -369,7 +369,7 @@ export class HtmlCommunityService {
     if (!acceptsSeoDraft(current) || current.updatedAt !== item.updatedAt ||
         current.snapshotRevision !== item.snapshotRevision || current.moderationStatus !== item.moderationStatus) return current;
     const hash = createHash('sha256').update(JSON.stringify([
-      item.title, item.description, item.category, item.tags, item.authorName, resolvedHtml,
+      item.title, item.description, item.category, item.tags, resolvedHtml,
     ])).digest('hex');
     if (await this.store.getSeoContentHash(item.id) === hash) return current;
     let denied = false;

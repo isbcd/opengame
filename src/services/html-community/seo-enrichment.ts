@@ -229,7 +229,6 @@ export async function enrichHtmlSubmissionSeo(
     description: input.description,
     userCategory: input.category,
     userTags: input.tags,
-    authorName: input.authorName,
     htmlTitle: signals.htmlTitle,
     metaDescription: signals.metaDescription,
     techSignals: signals.techSignals,
