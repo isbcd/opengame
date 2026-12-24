@@ -279,7 +279,7 @@ describe('useLandingHomeHandoff', () => {
     }
   });
 
-  it.each(['explicit', 'no source workspace', 'wrong source workspace', 'queued account', 'queued workspace', 'queued pending', 'queued expired', 'queued url', 'pointer', 'local', 'upload pending', 'upload mismatch', 'model pending', 'model mismatch'])('dispatches once after model selection and upload for %s', async scenario => {
+  it.each(['occupied', 'manual pick', 'late conflict', 'explicit', 'no source workspace', 'wrong source workspace', 'queued account', 'queued workspace', 'queued pending', 'queued expired', 'queued url', 'pointer', 'local', 'upload pending', 'upload mismatch', 'model pending', 'model mismatch'])('dispatches once after model selection and upload for %s', async scenario => {
     mocks.cloud = scenario !== 'local';
     if (scenario === 'pointer') {
       mocks.currentHref = 'https://example.test/studio/agent';
@@ -346,7 +346,8 @@ describe('useLandingHomeHandoff', () => {
     const onChatIdChange = vi.fn();
     const markModelPicked = vi.fn();
     const onExpired = vi.fn();
-    const harness = { latestModel: '' };
+    const harness = { latestModel: '', pick: () => {} };
+    if (scenario === 'manual pick' || scenario === 'late conflict') mocks.holdSuperAgentHandoff.mockImplementationOnce(() => {});
 
     function Harness({ epoch = 1 }) {
       const [selection, setSelection] = useState<AgentSelection>({
@@ -355,8 +356,9 @@ describe('useLandingHomeHandoff', () => {
         reasoning: 'default',
       });
       harness.latestModel = selection.model;
+      harness.pick = () => setSelection(prev => ({ ...prev, model: 'chosen' }));
       const routedChatIdRef = useRef<string | null>(null);
-      useLandingHomeHandoff({
+      const landing = useLandingHomeHandoff({
         active: true,
         agents,
         agentsLoaded: true,
@@ -371,6 +373,9 @@ describe('useLandingHomeHandoff', () => {
         onChatIdChange,
         applyPendingHandoff,
       });
+      if (scenario === 'occupied') {
+        landing.onEditor({ prompt: 'mine', attachments: [], busy: false, occupied: true });
+      }
       return null;
     }
 
@@ -379,6 +384,22 @@ describe('useLandingHomeHandoff', () => {
     });
     await flush(12);
 
+    if (scenario === 'occupied') {
+      expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+      expect(harness.latestModel).toBe('default');
+      expect(markModelPicked).not.toHaveBeenCalled();
+      return;
+    }
+    if (scenario === 'manual pick' || scenario === 'late conflict') {
+      const entry = mocks.holdSuperAgentHandoff.mock.calls[0][0] as LandingEntry;
+      const manual = scenario === 'manual pick';
+      if (manual) await act(async () => harness.pick());
+      expect(entry[landingCommit]!(!manual)).toBe(manual);
+      await flush();
+      expect(harness.latestModel).toBe(manual ? 'chosen' : 'default');
+      expect(markModelPicked).not.toHaveBeenCalled();
+      return;
+    }
     if (scenario === 'wrong source workspace') {
       expect(mocks.claimLandingHomeHandoff).not.toHaveBeenCalled();
       expect(mocks.uploadSuperAgentFile).not.toHaveBeenCalled();
@@ -399,8 +420,6 @@ describe('useLandingHomeHandoff', () => {
       expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ autoSend: false }));
       return;
     }
-    expect(harness.latestModel).toBe('doubao-seedance-2-5-260628');
-    expect(markModelPicked).toHaveBeenCalledTimes(1);
     expect(mocks.claimLandingHomeHandoff).toHaveBeenCalledTimes(1);
     expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
     expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(1);
@@ -418,7 +437,11 @@ describe('useLandingHomeHandoff', () => {
           userId: 'studio-internal-id', appUserId: scenario === 'queued account' ? 'other' : 'app-user-1',
           activeWorkspace: { id: scenario === 'queued workspace' ? 'other' : 'workspace' } });
       }
-      expect(await guard!()).toBe(scenario === 'explicit');
+      expect(harness.latestModel).toBe('default');
+      expect(markModelPicked).not.toHaveBeenCalled();
+      await act(async () => { expect(await guard!()).toBe(scenario === 'explicit'); });
+      expect(guard!.model()).toBe(scenario === 'explicit' ? record.model : undefined);
+      expect(harness.latestModel).toBe(scenario === 'explicit' ? record.model : 'default');
       expect(await guard!()).toBe(false);
       expect(onExpired).toHaveBeenCalledTimes(scenario === 'queued expired' ? 1 : 0);
       vi.restoreAllMocks();
@@ -434,6 +457,10 @@ describe('useLandingHomeHandoff', () => {
         expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
         return;
       }
+    }
+    if (!scenario.startsWith('queued')) {
+      expect(harness.latestModel).toBe(record.model);
+      expect(markModelPicked).toHaveBeenCalledTimes(1);
     }
     expect(dispatched.prompt).toBe(record.prompt);
     expect(dispatched.mode).toBe('media');
@@ -486,6 +513,7 @@ describe('useLandingHomeHandoff', () => {
     let rejectRead!: (error: Error) => void;
     mocks.readHostedAccountSummary.mockImplementation(async () => {
       reads++;
+      if (reads === 3 && scenario === 'model expired') vi.spyOn(Date, 'now').mockReturnValue(start + 900_000);
       if (reads === 2 && scenario === 'reauthGuest') return { state: 'reauth-required' };
       if (scenario === 'noAccount') return { state: 'signed-in', activeWorkspace: { id: workspace } };
       if (scenario === 'noWorkspace' || (scenario === 'emptyAfter' && reads >= 2)) return { state: 'signed-in', userId: 'studio-user', appUserId: account };
@@ -510,7 +538,6 @@ describe('useLandingHomeHandoff', () => {
       models: models.map(id => ({ id, label: id })) }] as LocalAgent[];
     function Harness({ epoch }: { epoch: number }) {
       const [selection, setSelection] = useState<AgentSelection>({ engine: 'pilot', model: 'default', reasoning: 'default' });
-      if (scenario === 'model expired' && selection.model === 'wanted') vi.spyOn(Date, 'now').mockReturnValue(start + 900_000);
       useLandingHomeHandoff({ active: true, onExpired, agents, agentsLoaded: scenario !== 'catalog' || epoch > 1, chatId: null, cloudGuest: false, cloudAccountEpoch: epoch,
         selection, setSelection, markModelPicked: vi.fn(), routedChatIdRef: useRef(null), onChatIdChange: vi.fn(), applyPendingHandoff: vi.fn() });
       return null;
@@ -1557,7 +1584,7 @@ describe('useLandingHomeHandoff', () => {
       id: 'h-provider-prefixed-model',
       createdAt: Date.now(),
       ownerKind: 'authenticated' as const,
-      ownerAccountId: 'app-user-1',
+      ownerAccountId: 'app-user-1', ownerWorkspaceId: 'workspace-a',
       rolloutAutoSend: true,
       prompt: 'Build a landing page with the selected cloud model',
       mode: 'website' as const,
@@ -1620,17 +1647,20 @@ describe('useLandingHomeHandoff', () => {
     await act(async () => { root.render(<Harness />); });
     await flush(12);
 
-    expect(markModelPicked).toHaveBeenCalledTimes(1);
-    expect(harness.selection.model).toBe('vela/gpt-6.3-astra');
+    expect(markModelPicked).not.toHaveBeenCalled();
     expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(1);
     const dispatched = mocks.holdSuperAgentHandoff.mock.calls[0]?.[0] as SuperAgentHandoffPayload;
     expect(dispatched.autoSend).toBe(true);
+    const guard = landingSubmissionGuard(dispatched)!;
+    await act(async () => { expect(await guard()).toBe(true); });
+    expect(markModelPicked).toHaveBeenCalledTimes(1);
+    expect(harness.selection.model).toBe('vela/gpt-6.3-astra');
     const { turn } = buildAutoSendTurnPayload({
       payload: dispatched,
       handoffAttachments: dispatched.attachments ?? [],
       reuse: null,
       selection: harness.selection,
-      turnModel: harness.selection.model,
+      turnModel: guard.model()!,
       permissionMode: 'auto',
     });
     expect(turn.model).toBe('vela/gpt-6.3-astra');

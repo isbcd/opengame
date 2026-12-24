@@ -1800,7 +1800,7 @@ export function SuperAgentWorkspace({
     /** Creating again with the same ID returns the same conversation. */
     requestId?: string;
     turn?: SuperAgentTurnInput;
-  }): Promise<SuperAgentChat> => {
+  }, model = selection.model): Promise<SuperAgentChat> => {
     const routeAtRequest = routedChatIdRef.current;
     // The composer belongs to the conversation on screen and to its blank-draft generation, so a creation that
     // finishes after a task switch or a blank-task reset (`homeVisit` / New task) is not applied here.
@@ -1808,7 +1808,7 @@ export function SuperAgentWorkspace({
     const { conversation } = await createSuperAgentChat({
       ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
       engine: selection.engine,
-      model: selection.model !== 'default' ? selection.model : undefined,
+      model: model !== 'default' ? model : undefined,
       permissionMode,
       ...(init?.intent ? { intent: init.intent } : {}),
       ...(init?.title ? { title: init.title } : {}),
@@ -3754,8 +3754,10 @@ export function SuperAgentWorkspace({
         if (verify && (!await verify() || !scopeStillOwned())) return;
         const intent = modeChatIntent(payload.mode);
         const reuse = activeChat && (existingChatId || (payload.newChat === false && !payload.initialArtifact)) ? activeChat : null;
+        // The accepted model may have changed during verification, before React renders the new selection.
+        const landingModel = verify?.model();
         const { requestId, handoffTrack, handoffSupportsChoiceCard, turn } = buildAutoSendTurnPayload({
-          payload, handoffAttachments, reuse, existingChatId, selection, turnModel, permissionMode,
+          payload, handoffAttachments, reuse, existingChatId, selection, turnModel: landingModel ?? turnModel, permissionMode,
         });
 
         if (!verify && !existingChatId && scopeStillOwned()) {
@@ -3773,7 +3775,7 @@ export function SuperAgentWorkspace({
             ...(payload.initialArtifact ? { initialArtifact: payload.initialArtifact } : {}),
             interactionTrack: handoffTrack, supportsChoiceCard: handoffSupportsChoiceCard,
             ...(payload.requestId ? { requestId } : {}), turn,
-          });
+          }, landingModel);
           outcome?.('sent');
           if (verify && payload.requestId) await landing?.finish(payload.requestId);
           bindWorkflowRunAgentTask(handoffAttachments, conversation.id, conversation.state);

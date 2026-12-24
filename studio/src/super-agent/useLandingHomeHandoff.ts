@@ -39,7 +39,7 @@ type ReadLimit = { id: string; timer: number; deadline: number; finish: (epoch: 
 const transferFailed = 'Your prompt could not be transferred. Resubmit it from the homepage.';
 const accountUnverified = 'We could not verify your account. Return to the homepage in this tab and resubmit. Add any attachments again.';
 type GuardedPayload = LandingEntry & {
-  [submissionCheck]?: ((prefill?: boolean) => Promise<boolean>) & { sending: ReturnType<typeof landingTerminal>['sending'] };
+  [submissionCheck]?: ((prefill?: boolean) => Promise<boolean>) & { sending: ReturnType<typeof landingTerminal>['sending']; model: () => string | undefined };
 };
 export function landingSubmissionGuard(payload: GuardedPayload) {
   return payload[submissionCheck];
@@ -66,6 +66,7 @@ interface LandingHomeHandoffOptions {
 interface PendingModelDispatch {
   handoffId: string;
   targetModel?: string;
+  initialSelection: AgentSelection;
   uploads: Awaited<ReturnType<typeof uploadHandoffFiles>>['uploads'];
   previousSlots: number[];
   keepFiles: boolean;
@@ -163,7 +164,6 @@ function useStudioLandingHomeHandoff({
   }, []);
   const pendingManual = useRef<string | null>(null);
   const consumingLandingHandoffRef = useRef<string | null>(null);
-  const pendingModelDispatchRef = useRef<PendingModelDispatch | null>(null);
   const retryQueuedRef = useRef(false);
   const [retryTick, setRetryTick] = useState(0);
   const retry = useRef<LandingRetry | null>(null);
@@ -289,6 +289,21 @@ function useStudioLandingHomeHandoff({
       event.report('save_failed');
     } else if (queued.keepFiles || !owner) event.report('unknown');
     let submitted = false;
+    let acceptedModel: string | undefined;
+    const acceptModel = () => {
+      const { initialSelection, targetModel } = queued;
+      if (!targetModel || acceptedModel) return;
+      const current = latestRef.current.selection;
+      if (current.engine !== initialSelection.engine || current.runtimeId !== initialSelection.runtimeId ||
+          current.model !== initialSelection.model) {
+        acceptedModel = current.model;
+        return;
+      }
+      acceptedModel = targetModel;
+      markModelPicked();
+      setSelection(prev => prev.model === initialSelection.model && prev.engine === initialSelection.engine &&
+        prev.runtimeId === initialSelection.runtimeId ? { ...prev, model: targetModel } : prev);
+    };
     payload[landingCommit] = occupied => {
       // After submission, any new input belongs to the next turn. Even a failed request must not replace it.
       if (owner && pageOwnerChanged(owner)) {
@@ -297,6 +312,7 @@ function useStudioLandingHomeHandoff({
       }
       if (submitted) return !occupied;
       if (occupied) return !conflict(handoffId, urlHref, owner, true, true);
+      acceptModel();
       event.expectEditor();
       if (!queued.keepFiles) { event.consumed(); retire(); }
       return true;
@@ -310,7 +326,7 @@ function useStudioLandingHomeHandoff({
         waitingForQueue.current = null;
         if (decision === 'ready') {
           if (conflict(handoffId, urlHref, owner, true)) return false;
-          if (!prefill) { submitted = true; event.consumed(); retire(); }
+          if (!prefill) { acceptModel(); submitted = true; event.consumed(); retire(); }
           return true;
         }
         if (decision === 'prefill' || decision === 'wait') {
@@ -319,7 +335,7 @@ function useStudioLandingHomeHandoff({
           unlock(handoffId, true);
         }
         return false;
-      }, { sending: event.sending });
+      }, { sending: event.sending, model: () => acceptedModel });
     } else {
       if (queued.keepFiles) pendingManual.current = handoffId;
       completed.current = handoffId;
@@ -328,22 +344,13 @@ function useStudioLandingHomeHandoff({
     if (routedChatIdRef.current) onChatIdChange(null, true, payload.mode ?? null);
     else applyPendingHandoff();
     return true;
-  }, [applyPendingHandoff, clear, conflict, onChatIdChange, remember, routedChatIdRef, stopForOwner, terminal, unlock]);
-
-  useEffect(() => {
-    const queued = pendingModelDispatchRef.current;
-    if (!active || !queued || selection.model !== queued.targetModel) return;
-    pendingModelDispatchRef.current = null;
-    retryQueuedRef.current = false;
-    void dispatch(queued).then(done => unlock(queued.handoffId, !done));
-  }, [active, dispatch, selection.model, unlock]);
+  }, [applyPendingHandoff, clear, conflict, markModelPicked, setSelection, onChatIdChange, remember, routedChatIdRef, stopForOwner, terminal, unlock]);
 
   useEffect(() => {
     if (!active || typeof window === 'undefined') {
       skipPointer.current = false;
       return;
     }
-    if (pendingModelDispatchRef.current) return;
     const url = currentGameUrl();
     const explicitId = url.searchParams.get('home_handoff');
     const link = readSuperAgentPromptLink(url.search);
@@ -591,21 +598,15 @@ function useStudioLandingHomeHandoff({
             uploads, previousSlots: claimed.uploads?.flatMap((file, index) => file ? [index] : []) ?? [],
             createdAt: record.createdAt, temporary: !tabId, keepFiles: failedCount > 0, epoch: attemptAccountEpoch };
 
-          // 5. If switching models, keep consumingLandingHandoffRef locked until the
-          // deferred dispatch deletes the draft and cleans the URL.
-          if (matchedModelId && latestRef.current.selection.model !== matchedModelId) {
-            pendingModelDispatchRef.current = { ...queued, targetModel: matchedModelId };
-            markModelPicked();
-            setSelection(prev => (prev.model === matchedModelId ? prev : { ...prev, model: matchedModelId }));
-            return;
-          }
-
-          unavailable = !await dispatch(queued);
+          unavailable = !await dispatch({
+            ...queued, initialSelection: selection,
+            targetModel: matchedModelId && matchedModelId !== selection.model ? matchedModelId : undefined,
+          });
         } catch {
           event.report('unknown');
         } finally {
           if (readFailure) boundReadFailure();
-          if (!pendingModelDispatchRef.current) unlock(homeHandoffId, unavailable && !pastLimit(), writeFailed, readFailure && explainReadFailure);
+          unlock(homeHandoffId, unavailable && !pastLimit(), writeFailed, readFailure && explainReadFailure);
         }
       })();
       return;
@@ -615,7 +616,7 @@ function useStudioLandingHomeHandoff({
     holdSuperAgentHandoff(link);
     if (chatId) onChatIdChange(null, true, link.mode ?? null);
     else applyPendingHandoff();
-  }, [active, clearReadLimit, conflict, dispatch, unlock, stopForOwner, terminal, agents, agentsLoaded, chatId, cloudAccountEpoch, cloudGuest, markModelPicked, onChatIdChange, applyPendingHandoff, retryTick, routedChatIdRef, selection.engine, selection.model, setSelection]);
+  }, [active, clearReadLimit, conflict, dispatch, unlock, stopForOwner, terminal, agents, agentsLoaded, chatId, cloudAccountEpoch, cloudGuest, onChatIdChange, applyPendingHandoff, retryTick, routedChatIdRef, selection]);
 
   const finish = useCallback(async (submissionId: string) => {
     const requestId = sourceId(submissionId);
