@@ -467,6 +467,26 @@ export function HtmlCommunityDetailModal({
     [activeItem?.authorId, comments],
   );
 
+  const pinnedComments = useMemo(
+    () => comments.filter(c => Boolean(c.anchor && Number.isFinite(c.anchor.x) && Number.isFinite(c.anchor.y))),
+    [comments],
+  );
+
+  useEffect(() => {
+    if (!activeItem) return;
+    const prevTitle = document.title;
+    document.title = `${localized.title} — OpenDesign HTML Community`;
+    return () => {
+      document.title = prevTitle;
+    };
+  }, [activeItem, localized.title]);
+
+  useEffect(() => {
+    setPinMode(false);
+    setPendingAnchor(null);
+    setHighlightedCommentId(null);
+  }, [activeItem?.id]);
+
   if (!activeId) return null;
 
   const topComments = comments.filter(c => !c.parentId);
@@ -564,25 +584,6 @@ export function HtmlCommunityDetailModal({
     activeItem?.previewUrl
     && activeItem.previewUrl.startsWith('/motion-api/html-community/preview/'),
   );
-  const pinnedComments = useMemo(
-    () => comments.filter(c => Boolean(c.anchor && Number.isFinite(c.anchor.x) && Number.isFinite(c.anchor.y))),
-    [comments],
-  );
-
-  useEffect(() => {
-    if (!activeItem) return;
-    const prevTitle = document.title;
-    document.title = `${localized.title} — OpenDesign HTML Community`;
-    return () => {
-      document.title = prevTitle;
-    };
-  }, [activeItem, localized.title]);
-
-  useEffect(() => {
-    setPinMode(false);
-    setPendingAnchor(null);
-    setHighlightedCommentId(null);
-  }, [activeItem?.id]);
 
   const handleStagePinClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!pinMode) return;
