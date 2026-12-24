@@ -1,4 +1,8 @@
 // @vitest-environment happy-dom
+import { IDBFactory } from 'fake-indexeddb';
+import { bindChatAccount } from '../motion/chatOwner';
+import { setPrivateSwrIdentity } from '../motion/swrCache';
+import { workspaceRetryKey } from '../../../shared/chat-submission';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -219,6 +223,7 @@ function createHarness(options?: {
   });
 
   const render = async (props: {
+    reload?: boolean;
     active?: boolean;
     chatId?: string | null;
     requestedMode?: 'game' | 'motion' | 'design' | null;
@@ -227,6 +232,7 @@ function createHarness(options?: {
       root.render(
         <I18nProvider initialLocale="en">
           <SuperAgentWorkspace
+            key={props.reload ? 1 : 0}
             active={props.active ?? true}
             chatId={props.chatId ?? null}
             requestedMode={props.requestedMode ?? null}
@@ -532,3 +538,106 @@ for (const autoSend of [true, false]) {
     expect(harness.container.querySelector('.om-sa-composer-editor')?.textContent).toBe(hydration.rejected ? prompt : '');
   });
 }
+
+it.each(['prefill switch', 'queue switch', 'auto once', 'auto conflict', 'manual conflict', 'accepted after switch', 'retry draft'])(
+  'keeps homepage handoffs separate from chat retries on %s', async scenario => {
+    const autoSend = !['prefill switch', 'manual conflict'].includes(scenario);
+    const harness = createHarness({ delayCreate: true });
+    const id = crypto.randomUUID();
+    const workspace = crypto.randomUUID();
+    const prompt = 'Homepage text';
+    const previous = location.href;
+    const editor = () => harness.container.querySelector('.om-sa-composer-editor')?.textContent;
+    const bind = (userId: string) => {
+      bindChatAccount({ state: 'signed-in', userId, activeWorkspace: { id: workspace } } as Parameters<typeof bindChatAccount>[0]);
+      setPrivateSwrIdentity({ userId, workspaceId: workspace });
+    };
+    sessionStorage.clear();
+    bind('first');
+    history.replaceState(null, '', '/agent?home_handoff=' + id);
+    onTestFinished(() => {
+      bindChatAccount(null);
+      setPrivateSwrIdentity(null);
+      sessionStorage.clear();
+      history.replaceState(null, '', previous);
+    });
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    await new Promise<void>(resolve => {
+      const open = indexedDB.open('opendesign.home-studio-handoff.v1', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('drafts', { keyPath: 'id' });
+      open.onsuccess = () => {
+        const tx = open.result.transaction('drafts', 'readwrite');
+        tx.objectStore('drafts').put({ id, ownerKind: 'authenticated', ownerAccountId: 'app-first',
+          ownerWorkspaceId: workspace, createdAt: Date.now(), prompt, files: [],
+          rollout: { flowId: 'landing-prompt-to-studio', variant: 'new', reason: 'bucket', revision: '1',
+            operationRef: crypto.randomUUID(), autoSend } });
+        tx.oncomplete = () => { open.result.close(); resolve(); };
+      };
+    });
+    if (scenario === 'retry draft') {
+      sessionStorage.setItem(workspaceRetryKey, JSON.stringify({ route: location.pathname + location.search,
+        text: 'Workspace retry', user: 'first', workspace, expires: Date.now() + 60000 }));
+    }
+    const fallback = globalThis.fetch;
+    const writes: Headers[] = [];
+    const outcomes: { reason_code: string; auto_send: string }[] = [];
+    let reads = 0;
+    globalThis.fetch = async (input, init) => {
+      const path = String(input);
+      if (path.endsWith('/flows/terminal')) {
+        outcomes.push(JSON.parse(String(init?.body)));
+        return new Response(null, { status: 204 });
+      }
+      if (path.includes('/account/summary')) {
+        const user = scenario === 'queue switch' && ++reads >= 3 ? 'second' : 'first';
+        return Response.json({ authenticated: true, user: { id: user, appUserId: 'app-' + user }, activeWorkspace: { id: workspace } });
+      }
+      if (path.endsWith('/super-agent/chats') && init?.method === 'POST') writes.push(new Headers(init.headers));
+      return fallback(input, init);
+    };
+    await harness.render();
+    if (!autoSend) {
+      await vi.waitFor(() => expect(editor()).toBe(prompt));
+      if (scenario === 'prefill switch') {
+        await act(async () => bind('second'));
+        await vi.waitFor(() => expect(editor()).toBe(''));
+      } else {
+        bindChatAccount({ state: 'signed-in', userId: 'second', activeWorkspace: { id: workspace } } as Parameters<typeof bindChatAccount>[0]);
+      }
+      await act(async () => harness.container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+    }
+    if (['prefill switch', 'queue switch', 'retry draft'].includes(scenario)) {
+      await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+      expect(outcomes[0]).toMatchObject({ reason_code: scenario === 'retry draft' ? 'kept_existing' :
+        scenario === 'queue switch' ? 'owner_mismatch' : 'ok', auto_send: 'skipped' });
+      expect(editor()).toBe(scenario === 'retry draft' ? 'Workspace retry' : '');
+      expect(writes).toHaveLength(0);
+      return;
+    }
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].get('x-studio-draft-user-id')).toBe('first');
+    expect(writes[0].get('x-studio-draft-workspace-id')).toBe(workspace);
+    expect(harness.createBodies[0]).toMatchObject({ requestId: id, turn: { text: prompt } });
+    const conflict = scenario.endsWith('conflict');
+    if (scenario === 'accepted after switch') await act(async () => bind('second'));
+    await act(async () => harness.createDeferred!.resolve(conflict
+      ? Response.json({ code: 'DRAFT_OWNER_MISMATCH', current: { user: 'second', workspace, label: 'Second' } }, { status: 409 })
+      : Response.json({ conversation: harness.createdChat(harness.createBodies[0] as Record<string, unknown>), turnStarted: true })));
+    await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+    expect(outcomes[0]).toMatchObject({ reason_code: 'ok', auto_send: !autoSend ? 'skipped' : conflict ? 'failed' : 'sent' });
+    await harness.render();
+    expect(writes).toHaveLength(1);
+    expect(outcomes).toHaveLength(1);
+    expect(sessionStorage.getItem(workspaceRetryKey)).toBeNull();
+    if (!conflict) expect(sessionStorage.getItem('om:studio:landing-draft:v1')).toBeNull();
+    if (scenario !== 'auto once') expect(editor()).toBe('');
+    if (scenario === 'auto once') {
+      history.replaceState(null, '', '/agent?home_handoff=' + id);
+      await harness.render({ reload: true });
+      await vi.waitFor(() => expect(location.search).toBe(''));
+      expect(editor()).toBe('');
+      expect(writes).toHaveLength(1);
+      expect(outcomes).toHaveLength(1);
+    }
+  },
+);
