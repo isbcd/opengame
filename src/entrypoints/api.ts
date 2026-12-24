@@ -2080,7 +2080,7 @@ export function createMcpDomainPorts(deps: {
         };
         let exportJob: Record<string, unknown> | undefined;
         if (typeof args.exportJobId === 'string') {
-          const job = await deps.exports.getExport(auth, args.exportJobId);
+          const job = await deps.exports.getExport(auth, args.exportJobId, { projectId });
           let downloadUrl: string | undefined;
           if (job.state === 'completed') {
             const presigned = await deps.exports

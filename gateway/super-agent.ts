@@ -43,7 +43,7 @@ import { computeTuningDiffs, formatTuningValue, isGameTuningFilePath, type GameT
 import { gameTuningStoreFor } from './game-tuning.ts';
 import { localAgents, type AgentDefinition } from '../shared/local-agents.ts';
 import { sanitizeBrowserAnnotation, sanitizeResourceAttachment } from '../shared/preview-bridge.ts';
-import { legacyToolName } from '../shared/public-names.mjs';
+import { legacyToolName, publicToolName } from '../shared/public-names.mjs';
 import { isProviderSetupOpenTool, providerSetupOpenedFields, type OmTracking } from '../shared/tracking.ts';
 import { scheduleBackgroundSourceUpdate } from '../shared/source-update.ts';
 import { getCloudTrackingBridge, runWithCloudTrackingActor } from './cloud-tracking-context.ts';
@@ -12579,9 +12579,10 @@ export class SuperAgentConversations {
       return stored;
     }
 
-    const isMotionProjectRead = name === 'openmotion_get_project' || (name === 'opendesign_project_read' && args.studio === 'motion');
-    const requested = name === 'openmotion_export_request' || (name === 'opendesign_studio_action'
-      && args.studio === 'motion' && args.action === 'export' && (value.exportJob || typeof value.replayed === 'boolean'));
+    const motion = (value.studio ?? args.studio) === 'motion';
+    const isMotionProjectRead = name === publicToolName('motion_get_project') || (name === 'opendesign_project_read' && motion);
+    const requested = name === publicToolName('motion_export_request') || (name === 'opendesign_studio_action'
+      && motion && args.action === 'export' && (value.exportJob || typeof value.replayed === 'boolean'));
     const job = requested ? value.exportJob ?? value.job : isMotionProjectRead ? value.exportJob
       : name === 'opendesign_job_read' && value.kind === 'motion_export' ? value.job : undefined;
     if (requested && !value.replayed) recordMotionExportRequest(active.chat, active.turnUserMessageId, job?.id);
@@ -12592,7 +12593,7 @@ export class SuperAgentConversations {
         turnArtifactIds: active.turnArtifactIds,
         turnUserMessageId: active.turnUserMessageId,
         turnStartedAt: active.turnStartedAt,
-        readOnly: isMotionProjectRead || name === 'opendesign_job_read',
+        readOnly: !requested, replayed: value.replayed === true,
         isCloudPilotTurn,
         now,
         projectId: value.projectId,

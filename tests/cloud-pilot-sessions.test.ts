@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { SessionConfig } from '@powerformer-internal/pilot-sdk';
+import { setMotionProjectLookup } from '../gateway/cloud/motion-projects.ts';
 import { createPilotClient } from '../gateway/cloud/pilot/client.ts';
 import { PILOT_MESSAGES, runPilotTurn } from '../gateway/cloud/pilot/run.ts';
 import { buildPilotInstructions, PILOT_INSTRUCTIONS_MAX_BYTES, PILOT_INSTRUCTIONS_VERSION } from '../gateway/cloud/pilot/instructions.ts';
@@ -772,6 +773,40 @@ describe('Pilot session management', () => {
     ]);
     assert.deepEqual(pilot.calls[0].config.projects ?? [], [], 'Motion projects live in the cloud workspace, not in the sandbox');
     assert.deepEqual((await projects.list(chat.id)).map(item => [item.studio, item.projectId]), [['motion', attached], ['motion', annotated]]);
+  });
+
+  it('resolves an Agent-created Motion selection on a reused session and rechecks visibility', async () => {
+    const workspaceDir = '/selected-motion';
+    const projectId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const { chat, sessions, projects } = setup({ workspaceDir });
+    const first = await sessions.ensureSession(userTurn(chat, 'first', 'Make a video'));
+    const lookups: string[] = [];
+    setMotionProjectLookup(workspaceDir, async id => {
+      lookups.push(id);
+      return id === projectId ? { title: 'Promo' } : null;
+    });
+    try {
+      for (const kind of ['motion-project', 'motion-export'] as const) {
+        chat.activeArtifactId = kind;
+        chat.artifacts.push({ id: kind, kind, projectId, title: 'Promo', createdAt: 1, updatedAt: 1 });
+        const session = await sessions.ensureSession(userTurn(chat, kind, 'Edit this'));
+        assert.equal(session.sessionId, first.sessionId);
+        assert.deepEqual(session.projects.filter(p => p.studio === 'motion').map(p => [p.projectId, p.access]), [[projectId, 'rw']]);
+      }
+      await projects.add(chat.id, { studio: 'motion', projectId, access: 'ro' });
+      const ro = await sessions.ensureSession(userTurn(chat, 'ro', 'Inspect'));
+      assert.equal(ro.projects.find(p => p.projectId === projectId)?.access, 'ro');
+      const other = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+      const explicit = userTurn(chat, 'explicit', 'Edit the attachment');
+      chat.messages.at(-1)!.attachments = [{ kind: 'motion-project', id: other, title: 'Other' }];
+      assert.ok((await sessions.ensureSession(explicit)).projects.some(p => p.projectId === other));
+      assert.deepEqual(lookups, [projectId, projectId, projectId], 'explicit attachments bypass ambient lookups');
+      setMotionProjectLookup(workspaceDir, async () => null);
+      const gone = await sessions.ensureSession(userTurn(chat, 'gone', 'Edit this'));
+      assert.ok(!gone.projects.some(p => p.projectId === projectId));
+    } finally {
+      setMotionProjectLookup(workspaceDir, undefined);
+    }
   });
 
   it('refuses an attached design project that is not in the workspace without creating a session', async () => {

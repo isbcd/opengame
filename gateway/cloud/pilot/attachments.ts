@@ -710,6 +710,26 @@ export async function preparePilotAttachments(
   };
 }
 
+/** An explicit attachment or annotation takes precedence over the open project in every studio. */
+export function attachedProjectTarget(attachments: readonly SuperAgentResourceAttachment[] | undefined) {
+  if (!attachments) return undefined;
+  for (let index = attachments.length - 1; index >= 0; index--) {
+    const item = attachments[index];
+    if (item.kind === 'game-project' && item.id) return { studio: 'game', projectId: item.id } as const;
+    if (item.kind === 'design-project' && item.id) return { studio: 'design', projectId: item.id } as const;
+    if (item.kind === 'motion-project' && item.id) return { studio: 'motion', projectId: item.id } as const;
+    if (item.kind === 'tv-project' && typeof item.id === 'string' && /^[\w-]{1,128}$/.test(item.id.trim())) {
+      return { studio: 'tv', projectId: item.id.trim() } as const;
+    }
+    if (item.kind === 'browser-annotation' && item.annotation?.projectId) {
+      const { artifactKind, projectId } = item.annotation;
+      if (artifactKind === 'game-project') return { studio: 'game', projectId } as const;
+      if (artifactKind === 'design-project') return { studio: 'design', projectId } as const;
+      if (artifactKind === 'motion-project') return { studio: 'motion', projectId } as const;
+    }
+  }
+}
+
 /**
  * The Motion projects the turn's attachments name: attached Motion projects and the projects of Motion editor
  * annotations, in order and without repeats. IDs that are not Motion project IDs are left out.

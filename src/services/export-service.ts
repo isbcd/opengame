@@ -735,9 +735,12 @@ export class ExportService {
     };
   }
 
-  /** The export job scoped strictly to `ctx.workspaceId`, with its asset library save status. */
-  async getExport(ctx: AuthContext, jobId: string): Promise<ExportJobRecord> {
-    return (await this.withArchives(ctx.workspaceId, [await this.loadExport(ctx, jobId)]))[0];
+  async getExport(ctx: AuthContext, jobId: string, options: { projectId?: string } = {}): Promise<ExportJobRecord> {
+    const job = await this.loadExport(ctx, jobId);
+    if (options.projectId && job.projectId !== options.projectId) {
+      throw new CloudError('EXPORT_NOT_FOUND', 'Export job not found in this project', { status: 404 });
+    }
+    return (await this.withArchives(ctx.workspaceId, [job]))[0];
   }
 
   /** The export record alone, for operations on the export itself (download, delete). */
@@ -788,10 +791,7 @@ export class ExportService {
    * failed save and saves exports that finished before saving existed; the video is never rendered again.
    */
   async archiveExport(ctx: AuthContext, jobId: string, options: { projectId?: string } = {}): Promise<ExportJobRecord> {
-    const job = await this.getExport(ctx, jobId);
-    if (options.projectId && job.projectId !== options.projectId) {
-      throw new CloudError('EXPORT_NOT_FOUND', 'Export job not found in this project', { status: 404 });
-    }
+    const job = await this.getExport(ctx, jobId, options);
     if (job.state !== 'completed' || !job.s3Key) {
       throw new CloudError('INVALID_ARGUMENT', 'Only a completed export can be saved to the library', { status: 409 });
     }

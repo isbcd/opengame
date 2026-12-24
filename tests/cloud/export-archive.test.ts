@@ -357,6 +357,15 @@ describe('Motion deliverable metadata', () => {
     }
   });
 
+  it('checks project ownership before returning an export through a project read', async () => {
+    const { db } = fakeDb([[{ ...job, projectId: UID }], []]);
+    const service = new ExportService({ db } as ConstructorParameters<typeof ExportService>[0]);
+    await assert.rejects(service.getExport(owner as AuthContext, EXPORT_V1, { projectId: WID }), { code: 'EXPORT_NOT_FOUND' });
+    const matching = fakeDb([[{ ...job, projectId: UID }], []]);
+    const scoped = new ExportService({ db: matching.db } as ConstructorParameters<typeof ExportService>[0]);
+    assert.equal((await scoped.getExport(owner as AuthContext, EXPORT_V1, { projectId: UID })).id, EXPORT_V1);
+  });
+
   it('batches workspace-scoped exports, current archives and exact video versions, including deleted jobs', async () => {
     const { db, selectConditions } = fakeDb([
       [job, { ...job, id: EXPORT_V2, deletedAt: new Date() }], [archive], [{ id: versionId }],

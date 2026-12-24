@@ -221,6 +221,26 @@ export function recordMotionExportRequest(
   if (!jobs.includes(jobId)) chat.messages[index] = { ...message, motionExportJobIds: [...jobs, jobId] };
 }
 
+// Older clients saved the successful tool exchange but not the requesting message's job IDs.
+// Never infer ownership from a timestamp, a poll, or an incomplete preview.
+function legacyMotionExportOrigin(messages: SuperAgentChat['messages'], jobId: string) {
+  let turnId: string | undefined;
+  for (const message of messages) {
+    if (message.role === 'user') turnId = message.id;
+    const event = message.toolEvent;
+    if (message.role !== 'tool' || event?.status !== 'completed' || event.tool !== 'opendesign_studio_action'
+      || !event.inputPreview || !event.outputPreview?.includes(jobId)) continue;
+    try {
+      const result = JSON.parse(event.outputPreview);
+      if (result?.studio === 'motion' && result.replayed === false && result.job?.id === jobId
+        && JSON.parse(event.inputPreview)?.action === 'export') return turnId;
+    } catch (error) {
+      // Only a truncated or malformed JSON preview is expected here.
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
+}
+
 export function resolveMotionExportToolArtifact(params: {
   messages: SuperAgentChat['messages'];
   chatArtifacts: readonly SuperAgentArtifact[];
@@ -228,6 +248,7 @@ export function resolveMotionExportToolArtifact(params: {
   turnUserMessageId?: string;
   turnStartedAt: number;
   readOnly: boolean;
+  replayed: boolean;
   isCloudPilotTurn: boolean;
   now: number;
   projectId?: string;
@@ -252,14 +273,15 @@ export function resolveMotionExportToolArtifact(params: {
   const id = `export:${job.id}`;
   const existing = chatArtifacts.find(item => item.id === id);
   const requestedAt = parseArtifactTimestampMs(job.createdAt);
+  const historical = params.replayed || (readOnly && (requestedAt === undefined || requestedAt < turnStartedAt));
   const origin = params.messages.find(message =>
     message.role === 'user' && message.motionExportJobIds?.includes(job.id),
-  )?.id;
+  )?.id ?? (!existing && historical ? legacyMotionExportOrigin(params.messages, job.id) : undefined);
   const late = origin !== undefined && origin !== turnUserMessageId;
   const isHistoricalRequery = (existing && (
     (existing.originTurnMessageId && turnUserMessageId && existing.originTurnMessageId !== turnUserMessageId)
     || !turnArtifactIds?.has(existing.id)
-  )) || (!origin && readOnly && requestedAt !== undefined && requestedAt < turnStartedAt);
+  )) || (!origin && historical);
   const durationSec = typeof job.mediaDurationSec === 'number' && Number.isFinite(job.mediaDurationSec) && job.mediaDurationSec > 0
     ? job.mediaDurationSec : extractExportVerificationDurationSec(job.verification);
   const meta = {
@@ -273,7 +295,8 @@ export function resolveMotionExportToolArtifact(params: {
     return null;
   }
   const encodedJobId = encodeURIComponent(job.id);
-  const deliveredMotionProjectId = params.projectId ?? job.projectId;
+  const deliveredMotionProjectId = job.projectId ?? params.projectId;
+  const title = params.projectId === deliveredMotionProjectId ? params.projectTitle : undefined;
   return {
     id,
     deliveredMotionProjectId,
@@ -285,7 +308,7 @@ export function resolveMotionExportToolArtifact(params: {
       ...meta,
       originTurnMessageId: existing?.originTurnMessageId ?? origin ?? turnUserMessageId,
       kind: 'motion-export',
-      title: `${params.projectTitle || 'Motion'} · MP4`,
+      title: `${title || 'Motion'} · MP4`,
       subtitle: 'Exported MP4',
       jobId: job.id,
       exportRequestedAt: job.createdAt,

@@ -8,6 +8,9 @@
  * person's projects of the same workspace. Without a registration (the local app) nothing is looked up here.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { isUuid } from '../../shared/project-validation.ts';
+import type { SuperAgentChat } from '../../shared/super-agent.ts';
+import type { ChatProjectRecord } from '../../src/contracts/agent-chat-projects.ts';
 
 /** Summary of a non-trashed Motion project in a cloud workspace. */
 export type CloudMotionProjectSummary = {
@@ -55,6 +58,20 @@ export function setMotionProjectLookup(directory: string, lookup: MotionProjectL
 
 export function motionProjectLookupFor(directory: string): MotionProjectLookup | undefined {
   return registeredLookups.get(directory);
+}
+
+// Agent-created projects may never have been attached. Resolve the selection only for this turn,
+// without granting lasting access or overriding an existing read-only record.
+export async function withSelectedMotionProject(
+  directory: string, chat: SuperAgentChat, projects: ChatProjectRecord[],
+): Promise<ChatProjectRecord[]> {
+  const selected = chat.activeArtifactId ? chat.artifacts.find(item => item.id === chat.activeArtifactId) : undefined;
+  if (selected?.kind !== 'motion-project' && selected?.kind !== 'motion-export') return projects;
+  const { projectId } = selected;
+  const matches = (p: ChatProjectRecord) => p.studio === 'motion' && p.projectId === projectId;
+  if (!isUuid(projectId) || !await motionProjectLookupFor(directory)?.(projectId)) return projects.filter(p => !matches(p));
+  if (projects.some(matches)) return projects;
+  return [...projects, { studio: 'motion', projectId, access: 'rw', addedAt: selected.createdAt }];
 }
 
 export function setMotionProjectLister(directory: string, lister: MotionProjectLister | undefined): void {

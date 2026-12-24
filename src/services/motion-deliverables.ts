@@ -111,7 +111,7 @@ export function createCloudBridgeMotionBindings(db: Database) {
   return {
     resolveMotionDeliverableMeta: ((owner, artifacts) => resolveMotionDeliverableMeta(db, owner, artifacts)) as MotionMetaResolver,
     motionProjects: {
-      find: (workspaceId: string, projectId: string) => findAttachableMotionProject(db, workspaceId, projectId),
+      find: (workspaceId: string, projectId: string) => findAttachableMotionProject(db, workspaceId, projectId, currentMotionProjectScope()),
       list: (workspaceId: string, visibility?: AttachableMotionProjectVisibility) =>
         listAttachableMotionProjects(db, workspaceId, visibility),
     },

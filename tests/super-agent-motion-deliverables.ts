@@ -333,3 +333,68 @@ test('a late Motion export returns to its requesting turn once without stealing 
     await service.close();
   }
 }));
+
+test('inferred Motion exports survive later reads and only proven requests recover old jobs', () => fixture(async store => {
+  const service = new SuperAgentConversations(store);
+  const internal = service as any;
+  try {
+    const chat = await service.create({ title: 'Older cuts' });
+    chat.messages.push({ role: 'user', id: 'first', createdAt: 10, text: 'Export' });
+    const active = {
+      chat, runtimeId: 'pilot', turnUserMessageId: 'first', turnStartedAt: 10,
+      turnArtifactIds: new Set<string>(), pilotDelivery: { candidates: new Map(), media: new Map(), priorUrls: new Set() },
+    };
+    internal.persist = async () => {};
+    const submit = (id: string, replayed = false) => ({
+      studio: 'motion', job: { id, projectId: 'a', state: replayed ? 'completed' : 'queued', createdAt: 12 }, replayed,
+    });
+    const action = (value: object) => internal.extractArtifactFromTool(active, 'opendesign_studio_action', { action: 'export' }, value, '');
+    await action(submit('implicit'));
+    await action({ studio: 'motion', job: { id: 'cancel', state: 'cancelled' } });
+    assert.deepEqual(chat.messages[0].motionExportJobIds, ['implicit']);
+    for (const [id, result] of [['legacy', submit('legacy')], ['replay', submit('replay', true)], ['partial', '{"job":{"id":"partial"}']] as const) {
+      chat.messages.push({ role: 'tool', id, text: '', createdAt: 15, toolEvent: {
+        tool: 'opendesign_studio_action', status: 'completed', label: 'Export', callId: id,
+        inputPreview: JSON.stringify({ action: 'export' }),
+        outputPreview: typeof result === 'string' ? result : JSON.stringify(result),
+      } });
+    }
+    active.turnUserMessageId = 'next';
+    active.turnStartedAt = 30;
+    chat.messages.push({ role: 'user', id: 'next', createdAt: 30, text: 'Check' });
+    chat.activeArtifactId = 'other';
+    for (const id of ['implicit', 'legacy', 'legacy', 'unknown', 'replay', 'partial']) {
+      await internal.extractArtifactFromTool(active, 'opendesign_project_read', { action: 'get' },
+        { studio: 'motion', projectId: 'a', exportJob: submit(id, true).job }, '');
+    }
+    await action(submit('unknown', true));
+    await internal.extractArtifactFromTool(active, 'opendesign_job_read', {}, {
+      kind: 'motion_export', job: { id: 'undated', state: 'completed', projectId: 'a' },
+    }, '');
+    assert.deepEqual(chat.artifacts.map(a => [a.jobId, a.originTurnMessageId]), [['implicit', 'first'], ['legacy', 'first']]);
+    assert.equal(chat.activeArtifactId, 'other');
+    assert.equal(active.turnArtifactIds.size, 0);
+    assert.equal(active.pilotDelivery.candidates.size, 0);
+  } finally {
+    await service.close();
+  }
+}));
+
+test('a mismatched project read cannot relabel an export or credit the wrong project', () => fixture(async store => {
+  const service = new SuperAgentConversations(store);
+  const internal = service as any;
+  try {
+    const chat = await service.create({ title: 'Mixed' });
+    const active = { chat, runtimeId: 'pilot', turnUserMessageId: 'first', turnStartedAt: 10,
+      turnArtifactIds: new Set<string>(), deliveredMotionIds: new Set<string>() };
+    internal.persist = async () => {};
+    const job = { id: 'cut', projectId: 'a', state: 'completed', createdAt: 12 };
+    const card = await internal.extractArtifactFromTool(active, 'opendesign_project_read', { studio: 'motion' },
+      { projectId: 'b', project: { title: 'Wrong title' }, exportJob: job }, '');
+    assert.equal(card.projectId, 'a');
+    assert.doesNotMatch(card.title, /Wrong title/);
+    assert.deepEqual([...active.deliveredMotionIds], ['a']);
+  } finally {
+    await service.close();
+  }
+}));

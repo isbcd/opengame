@@ -37,7 +37,7 @@ import type { PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
 import type { PilotTurnTokenIssuer } from '../../../src/auth/pilot-turn-grants.ts';
 import { pilotTurnIdentity, type PilotTurnTokenAccess } from './turn-identity.ts';
 import { projectMountPath } from '../../../shared/agent-projects.ts';
-import { type AttachmentTarget, type PilotHandover } from './attachments.ts';
+import { attachedProjectTarget, type AttachmentTarget, type PilotHandover } from './attachments.ts';
 import { designCatalog } from '../../../shared/design-catalog.ts';
 import { clampPilotApprovalTimeoutMs, type PilotControlledInputOptions, type PilotSendInputOptions } from './client.ts';
 import { createPilotEventTranslator, pilotMessageId, type PilotEventSink, type PilotTranslatorContext, type PilotTranslatorResume } from './events.ts';
@@ -1306,22 +1306,7 @@ export async function runPilotTurn(
       let activeRecord: ChatProjectRecord | undefined;
       let activeTvCanvas: TvCanvasSummaryInput | undefined;
       const turnAttachments = chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId)?.attachments;
-      const explicitProjectTarget = turnAttachments
-        ?.map((item): { studio: 'game' | 'design' | 'motion' | 'tv'; projectId: string } | null => {
-          if (item.kind === 'game-project' && item.id) return { studio: 'game', projectId: item.id };
-          if (item.kind === 'design-project' && item.id) return { studio: 'design', projectId: item.id };
-          if (item.kind === 'motion-project' && item.id) return { studio: 'motion', projectId: item.id };
-          if (item.kind === 'tv-project' && typeof item.id === 'string' && /^[\w-]{1,128}$/.test(item.id.trim())) {
-            return { studio: 'tv', projectId: item.id.trim() };
-          }
-          if (item.kind === 'browser-annotation' && item.annotation?.projectId) {
-            if (item.annotation.artifactKind === 'game-project') return { studio: 'game', projectId: item.annotation.projectId };
-            if (item.annotation.artifactKind === 'design-project') return { studio: 'design', projectId: item.annotation.projectId };
-            if (item.annotation.artifactKind === 'motion-project') return { studio: 'motion', projectId: item.annotation.projectId };
-          }
-          return null;
-        })
-        .findLast((item): item is { studio: 'game' | 'design' | 'motion' | 'tv'; projectId: string } => item !== null);
+      const explicitProjectTarget = attachedProjectTarget(turnAttachments);
       if (explicitProjectTarget) {
         if (explicitProjectTarget.studio === 'tv') {
           const tvProjectId = explicitProjectTarget.projectId;
@@ -1354,6 +1339,7 @@ export async function runPilotTurn(
           );
         }
       }
+      let missingMotionSelection = false;
       if (!activeRecord && chat.activeArtifactId) {
         const activeArtifact = chat.artifacts.find(item => item.id === chat.activeArtifactId);
         const tvTarget = activeArtifact?.kind === 'web' ? parseTvStudioArtifactUrl(activeArtifact.url) : null;
@@ -1379,13 +1365,14 @@ export async function runPilotTurn(
           if (activeStudio && activeArtifact?.projectId) {
             activeRecord = current.projects.find(item => item.studio === activeStudio && item.projectId === activeArtifact.projectId);
           }
+          missingMotionSelection = activeStudio === 'motion' && !activeRecord;
         }
       }
-      if (!activeRecord && activeId) {
+      if (!activeRecord && !missingMotionSelection && activeId) {
         activeRecord = current.projects.find(item => item.studio === 'game' && item.projectId === activeId)
           ?? { studio: 'game' as const, projectId: activeId, ...(current.game?.shelfProjectId ? { shelfProjectId: current.game.shelfProjectId } : {}), access: 'rw' as const, addedAt: 0 };
       }
-      if (!activeRecord) {
+      if (!activeRecord && !missingMotionSelection) {
         const latestDesignArtifact = chat.artifacts.findLast(item => item.kind === 'design-project' && item.projectId);
         if (latestDesignArtifact?.projectId) {
           activeRecord = current.projects.find(

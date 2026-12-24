@@ -3,14 +3,18 @@ import { runPilotTurn } from '../gateway/cloud/pilot/run.ts';
 import type { setup as setupPilot } from './cloud-pilot-send.test.ts';
 
 export async function checkMotionExportContext(setup: typeof setupPilot) {
-  for (const attached of [false, true]) {
+  for (const mode of ['selected', 'attached', 'unavailable']) {
+    const attached = mode === 'attached';
     const { pilot, turn, deps } = setup({ session: {
-      projects: [
+      projects: mode === 'unavailable' ? [{ studio: 'design', projectId: 'other-design', access: 'rw', addedAt: 1 }] : [
         { studio: 'motion', projectId: 'motion-original', access: 'rw', addedAt: 1 },
         { studio: 'motion', projectId: 'motion-other', access: 'rw', addedAt: 2 },
       ],
     } });
+    turn.turnUserMessageId = 'edit';
     turn.chat.artifacts.push({
+      id: 'design:other-design', kind: 'design-project', projectId: 'other-design', title: 'Unrelated', createdAt: 2, updatedAt: 2,
+    }, {
       id: 'export:old', kind: 'motion-export', projectId: 'motion-original',
       jobId: 'old', title: 'Old cut', createdAt: 1, updatedAt: 1,
     });
@@ -22,6 +26,10 @@ export async function checkMotionExportContext(setup: typeof setupPilot) {
     const outcome = await runPilotTurn(turn, { requestId: 'edit-motion', text: 'Edit this' }, deps);
     assert.equal(outcome.state, 'idle');
     const block = /<active_project[\s\S]*?<\/active_project>/.exec(pilot.sends[0].text)?.[0] ?? '';
+    if (mode === 'unavailable') {
+      assert.equal(block, '', 'an unavailable selection must not switch to a game or design');
+      continue;
+    }
     assert.ok(block.includes(attached ? 'motion-other' : 'motion-original'), block);
     assert.ok(!block.includes('export:old'));
   }
