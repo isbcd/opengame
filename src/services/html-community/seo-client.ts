@@ -10,6 +10,7 @@ export type HtmlSeoLlmConfig = {
   apiKey?: string;
   model?: string;
   providerId?: string;
+  allowFallback?: boolean;
   fallbackModel?: string;
   fallbackProviderId?: string;
   format?: 'json_schema' | 'json_object' | 'off';
@@ -84,7 +85,7 @@ export async function requestSeoDraft(
   const responseFormat = format === 'json_schema'
     ? { type: format, json_schema: { name: 'seo_draft', strict: true, schema } }
     : format === 'json_object' ? { type: format } : undefined;
-  const fallback = config.fallbackModel?.trim();
+  const fallback = config.allowFallback ? config.fallbackModel?.trim() : undefined;
   let model = primary;
   let provider = config.providerId?.trim();
   const delay = config.delay ?? wait;

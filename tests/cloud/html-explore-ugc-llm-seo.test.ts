@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createHtmlCommunityRoutes } from '../../src/routes/html-community/index.ts';
+import { parseConfig } from '../../src/infra/config.ts';
+import { createSeoQuota } from '../../src/services/html-community/seo-quota.ts';
 import { WindowedRateLimiter } from '../../src/infra/request-rate-limit.ts';
 import type { HtmlCommunityItem } from '../../shared/html-community.ts';
 import { HtmlCommunityService } from '../../src/services/html-community/service.ts';
@@ -314,7 +316,7 @@ const draftFields = {
 function serviceConfig(fetchImpl: typeof fetch) {
   return {
     enabled: true, baseUrl: 'https://example.invalid/internal/v1', model: 'primary', providerId: 'first',
-    fallbackModel: 'secondary', fallbackProviderId: 'second', apiKey: crypto.randomUUID(), fetchImpl,
+    allowFallback: true, fallbackModel: 'secondary', fallbackProviderId: 'second', apiKey: crypto.randomUUID(), fetchImpl,
   };
 }
 function completion(value: unknown = draftFields, finish = 'stop') {
@@ -748,4 +750,61 @@ it('can withdraw approval without rewriting the original submission', async () =
   assert.equal(found?.category, 'other');
   assert.equal(found?.title, f.item.title);
   assert.equal(found?.seoDisplay, undefined);
+});
+
+it('uses configurable daily limits and charges each attempt separately', async () => {
+  const env = { DATABASE_URL: 'postgres://localhost/test', REDIS_URL: 'redis://localhost', AUTH_MODE: 'dev', MODEL_GATEWAY_MODE: 'mock' };
+  const defaults = parseConfig({
+    ...env, HTML_COMMUNITY_SEO_LLM_FALLBACK_MODEL: 'secondary', HTML_COMMUNITY_SEO_LLM_FALLBACK_PROVIDER_ID: 'second',
+  });
+  assert.equal('HTML_COMMUNITY_SEO_LLM_FALLBACK_MODEL' in defaults, false);
+  assert.equal('HTML_COMMUNITY_SEO_LLM_FALLBACK_PROVIDER_ID' in defaults, false);
+  assert.equal(defaults.HTML_COMMUNITY_SEO_LLM_ENABLED, false);
+  assert.equal(defaults.HTML_COMMUNITY_SEO_LLM_USER_DAILY_LIMIT, 10);
+  assert.equal(defaults.HTML_COMMUNITY_SEO_LLM_SITE_DAILY_LIMIT, 1000);
+  const custom = parseConfig({ ...env, HTML_COMMUNITY_SEO_LLM_USER_DAILY_LIMIT: '2', HTML_COMMUNITY_SEO_LLM_SITE_DAILY_LIMIT: '9' });
+  for (const limits of [undefined, custom]) {
+    const charges: unknown[][] = [];
+    const quota = createSeoQuota({ eval: async (...args: unknown[]) => {
+      charges.push([args[6], args[7], args[9]]);
+      return 1;
+    } } as Parameters<typeof createSeoQuota>[0], limits?.HTML_COMMUNITY_SEO_LLM_USER_DAILY_LIMIT, limits?.HTML_COMMUNITY_SEO_LLM_SITE_DAILY_LIMIT);
+    let calls = 0;
+    await enrichHtmlSubmissionSeo(sampleItem(), {
+      ...serviceConfig(async () => ++calls === 1
+        ? Response.json({}, { status: 429, headers: { 'Retry-After': '1' } }) : completion()),
+      delay: async () => {},
+      beforeRequest: retry => quota.reserve('author', 'item', 'hash', retry),
+    });
+    assert.equal(calls, 2);
+    assert.deepEqual(charges, limits ? [[2, 9, 0], [2, 9, 1]] : [[10, 1000, 0], [10, 1000, 1]]);
+  }
+});
+
+it('sends only public metadata and a page excerpt in the serialized request', async () => {
+  const item = sampleItem();
+  let body = '';
+  await enrichHtmlSubmissionSeo({
+    ...item,
+    htmlSource: '<title>Document marker</title><p>Orbit guide</p><script>const sourceMarker = 1</script>',
+  }, serviceConfig(async (_, init) => {
+    body = String(init?.body);
+    return completion();
+  }));
+  assert.ok(body && !body.includes(item.authorName));
+  assert.doesNotMatch(body, /authorName|sourceMarker|Document marker|<script>|<p>/);
+  assert.deepEqual(JSON.parse(JSON.parse(body).messages[1].content), {
+    title: item.title, description: item.description, userCategory: item.category, userTags: item.tags, textExcerpt: 'Orbit guide',
+  });
+});
+
+it('keeps the configured route on failure by default', async () => {
+  const attempts: string[] = [];
+  const config = serviceConfig(async (_, init) => {
+    attempts.push(JSON.parse(String(init?.body)).provider_id);
+    return new Response('', { status: 503 });
+  });
+  const result = await enrichHtmlSubmissionSeo(sampleItem(), { ...config, allowFallback: undefined });
+  assert.deepEqual(attempts, ['first']);
+  assert.equal(result.enrichment.source, 'heuristic');
 });

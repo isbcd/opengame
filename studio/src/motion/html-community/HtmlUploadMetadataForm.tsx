@@ -379,8 +379,9 @@ export function HtmlUploadMetadataForm({
           })}
         </div>
 
-        {activeVisibility === 'public' && (
-          <span className="text-xs text-text-muted">{t('After approval, text from public submissions may be sent to an AI service to generate search descriptions.')}</span>
+        {activeVisibility === 'public' && typeof document !== 'undefined' &&
+          document.head.querySelector('meta[name="html-community-seo"][content="enabled"]') && (
+          <span className="text-xs text-text-muted">{t('After approval, text from public submissions may be sent to an AI service to generate search descriptions. Generated content may appear on the work page.')}</span>
         )}
         {draft.privateRequested && (
           <div className="om-html-private-gate" role="note">

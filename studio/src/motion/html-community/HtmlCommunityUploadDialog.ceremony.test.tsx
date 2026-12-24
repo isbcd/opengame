@@ -91,6 +91,30 @@ describe('HtmlCommunityUploadDialog ceremony and launch choreography', () => {
     vi.restoreAllMocks();
   });
 
+  it.each([false, true])('shows the public copy notice only when enabled (%s)', async enabled => {
+    const meta = document.createElement('meta');
+    meta.name = 'html-community-seo';
+    meta.content = 'enabled';
+    if (enabled) document.head.append(meta);
+    try {
+      await act(async () => {
+        root = createRoot(container);
+        root.render(
+          <I18nProvider locale="en">
+            <HtmlCommunityUploadDialog open initialFiles={[new File(['<title>Orbit</title>'], 'index.html', { type: 'text/html' })]}
+              onClose={() => {}} onUploaded={() => {}} onOpenProfile={() => {}} />
+          </I18nProvider>,
+        );
+        await flushMicrotasks(12);
+      });
+      expect(document.body.textContent).toContain('Publish & Get Link');
+      expect(document.body.textContent?.includes('generate search descriptions')).toBe(enabled);
+      expect(document.body.textContent?.includes('may appear on the work page')).toBe(enabled);
+    } finally {
+      meta.remove();
+    }
+  });
+
   it('animates step connector, launches full-viewport confetti, and activates share momentum on Copy link', async () => {
     vi.spyOn(htmlCommunityClient, 'uploadAndDeploy').mockResolvedValue({
       item: makeDeployedItem(),

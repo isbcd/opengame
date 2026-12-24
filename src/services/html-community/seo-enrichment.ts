@@ -236,9 +236,6 @@ export async function enrichHtmlSubmissionSeo(
     description: input.description,
     userCategory: input.category,
     userTags: input.tags,
-    htmlTitle: signals.htmlTitle,
-    metaDescription: signals.metaDescription,
-    techSignals: signals.techSignals,
     textExcerpt: Array.from(signals.textExcerpt).slice(0, 1800).join(''),
   };
 

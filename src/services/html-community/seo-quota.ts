@@ -20,8 +20,11 @@ redis.call('expireat', KEYS[2], ARGV[3])
 redis.call('set', KEYS[3], '1', 'EX', 86400)
 return 1`;
 
+export const SEO_USER_DAILY_LIMIT = 10;
+export const SEO_SITE_DAILY_LIMIT = 1000;
+
 const prefix = '{html-seo}:';
-export function createSeoQuota(redis: Pick<Redis, 'eval'>, userLimit = 3, siteLimit = 50) {
+export function createSeoQuota(redis: Pick<Redis, 'eval'>, userLimit = SEO_USER_DAILY_LIMIT, siteLimit = SEO_SITE_DAILY_LIMIT) {
   const reserveAttempt: SeoReservation = async (author, id, hash, retry) => {
     const day = Math.floor(Date.now() / 86_400_000);
     return await redis.eval(reserve, 4,
