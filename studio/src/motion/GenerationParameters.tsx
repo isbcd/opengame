@@ -389,7 +389,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
           <Button
             variant={!locked && value(field) === option.value ? 'secondary' : 'ghost'} size="sm"
             key={String(option.value)}
-            className={combined ? 'om-sa-popover-pill' : 'om-option-tile min-w-0'}
+            className={combined ? 'om-sa-popover-pill' : 'min-w-0'}
             disabled={constraints[field.key] !== undefined && constraints[field.key] !== option.value}
             aria-pressed={!locked && value(field) === option.value}
             data-locked={locked || undefined}

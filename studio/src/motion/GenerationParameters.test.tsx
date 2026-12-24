@@ -471,7 +471,7 @@ it('auto-closes video resolution/ratio quick pickers, supports direct switching,
 
     // Picking an aspect ratio tile commits and auto-closes.
     await act(async () => ratioTrigger.click());
-    const landscapeTile = [...document.querySelectorAll<HTMLButtonElement>('.om-ratio-popover .om-option-tile')].find(el => el.textContent?.includes('16:9'))!;
+    const landscapeTile = [...document.querySelectorAll<HTMLButtonElement>('.om-ratio-popover .om-generation-ratios button[aria-pressed]')].find(el => el.textContent?.includes('16:9'))!;
     await act(async () => landscapeTile.click());
     expect(onChange).toHaveBeenLastCalledWith({ values: { ratio: '16:9' }, advanced: '{}' });
     expect(document.querySelector('.om-ratio-popover')).toBeNull();

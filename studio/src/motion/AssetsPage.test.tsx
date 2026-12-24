@@ -552,13 +552,10 @@ it('preserves the selected model filter in MediaGenerationHistory while a search
     mode: 'text-to-image',
   };
   const modelB: import('../../../shared/gateway').Model = {
+    ...modelA,
     id: 'opendesign:model-beta',
-    provider: 'opendesign',
     modelId: 'model-beta',
     label: 'Model Beta',
-    modality: 'image',
-    source: 'live',
-    mode: 'text-to-image',
   };
   const alphaAsset: LibraryAsset = {
     ...fixture('alpha-1'),
@@ -598,10 +595,13 @@ it('preserves the selected model filter in MediaGenerationHistory while a search
 
   // Select Model Alpha in the Filter popover.
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Filter"]')!.click());
-  const alphaPill = [...document.querySelectorAll<HTMLButtonElement>('.om-gen-filter-popover .om-option-pill')]
+  const alphaPill = [...document.querySelectorAll<HTMLButtonElement>('.om-gen-filter-popover button[aria-pressed]')]
     .find(btn => btn.textContent?.trim() === 'Model Alpha')!;
+  expect(alphaPill.getAttribute('data-odui-component')).toBe('button');
+  expect(alphaPill.getAttribute('aria-pressed')).toBe('false');
   await act(async () => alphaPill.click());
-  expect(container.querySelector('.om-gen-filter-badge')?.textContent).toBe('1');
+  expect(alphaPill.getAttribute('aria-pressed')).toBe('true');
+  expect(container.querySelector('button[aria-label="Filter"] [data-slot="badge"]')?.textContent).toBe('1');
 
   // Start a slow search: while data is undefined during loading, Model Alpha filter must stay selected.
   const pendingSearch = deferred<{ assets: LibraryAsset[]; total: number; nextOffset: null }>();
@@ -613,11 +613,11 @@ it('preserves the selected model filter in MediaGenerationHistory while a search
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await act(async () => vi.advanceTimersByTimeAsync(180));
-  expect(container.querySelector('.om-gen-filter-badge')?.textContent).toBe('1');
+  expect(container.querySelector('button[aria-label="Filter"] [data-slot="badge"]')?.textContent).toBe('1');
 
   await act(async () => pendingSearch.resolve({ assets: [alphaAsset], total: 1, nextOffset: null }));
   await flush();
-  expect(container.querySelector('.om-gen-filter-badge')?.textContent).toBe('1');
+  expect(container.querySelector('button[aria-label="Filter"] [data-slot="badge"]')?.textContent).toBe('1');
   expect(container.querySelectorAll('.om-gen-card')).toHaveLength(1);
 });
 
@@ -2059,10 +2059,10 @@ it('uploads a local file directly from the image composer flyout and filters the
   // Gallery opens directly with both assets visible, then Filter narrows to 16:9 only.
   expect(container.querySelectorAll('.om-gen-card')).toHaveLength(2);
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Filter"]')!.click());
-  const ratio169 = [...document.querySelectorAll<HTMLButtonElement>('.om-gen-filter-popover .om-option-pill')].find(btn => btn.textContent?.trim() === '16:9')!;
+  const ratio169 = [...document.querySelectorAll<HTMLButtonElement>('.om-gen-filter-popover button[aria-pressed]')].find(btn => btn.textContent?.trim() === '16:9')!;
   await act(async () => ratio169.click());
   expect(container.querySelectorAll('.om-gen-card')).toHaveLength(1);
-  expect(container.querySelector('.om-gen-filter-badge')?.textContent).toBe('1');
+  expect(container.querySelector('button[aria-label="Filter"] [data-slot="badge"]')?.textContent).toBe('1');
   const resetFilter = [...document.querySelectorAll<HTMLButtonElement>('.om-gen-filter-popover button')].find(btn => btn.textContent === 'Reset')!;
   await act(async () => resetFilter.click());
   expect(container.querySelectorAll('.om-gen-card')).toHaveLength(2);

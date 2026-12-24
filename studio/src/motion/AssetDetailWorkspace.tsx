@@ -124,7 +124,7 @@ export function AssetDetailWorkspace({ asset, versionId, active, uploading, savi
       <div className="om-asset-workspace-actions">{taskControls}<a className={buttonClasses('outline', buttonSizes.md)} href={assetMediaUrl(asset.id, version.id) + '?download=1'} download onClick={onDownload}><RiDownload2Line size={15} />{t('Download')}</a></div>
     </header>
     <div className="om-asset-workspace-body">
-      <ResizablePane className="om-asset-filmstrip bg-(--od-border-subtle)" storageKey="motion-asset-filmstrip-width" initial={150} min={112} max={280} edge="right" label={t('Resize asset navigation')}>
+      <ResizablePane className="om-asset-filmstrip border-r border-(--od-border-subtle)" storageKey="motion-asset-filmstrip-width" initial={150} min={112} max={280} edge="right" label={t('Resize asset navigation')}>
         {navigation}
       </ResizablePane>
       <main ref={viewer} className="om-asset-viewer">

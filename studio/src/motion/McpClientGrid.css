@@ -70,7 +70,6 @@
 }
 
 .om-plugins-mcp-card-cta { flex: none; margin-inline-start: auto; }
-.om-plugins-mcp-card > .om-mcp-generic-icon { width: var(--od-space-40); }
 @media (max-width: 520px) {
   .om-plugins-mcp-card-title { gap: var(--od-space-6); }
 }

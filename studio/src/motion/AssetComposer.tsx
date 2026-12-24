@@ -1435,7 +1435,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         <div className="om-image-setting-head"><strong>{label}</strong></div>
         <div className="om-option-pills" role="group" aria-label={label}>
           {control.choices.map(choice => (
-            <Button key={choice.value} variant="plain" className="om-option-pill"
+            <Button key={choice.value} variant={selectedChoice.value === choice.value ? 'secondary' : 'ghost'} size="sm" className="om-option-pill"
               aria-pressed={selectedChoice.value === choice.value} onClick={() => selectChoice(choice.value)}>
               {t(choice.label)}
             </Button>

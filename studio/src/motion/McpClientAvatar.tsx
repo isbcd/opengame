@@ -1,13 +1,17 @@
+import { Avatar } from 'open-design-ui-studio/avatar';
 import { RiPlugLine } from 'open-design-ui-studio/icons';
 import type { mcpClients } from './mcpClients';
 import { ProviderAvatar } from './ModelArtwork';
 
-export function McpClientAvatar({ client, inDock = false, size = 32 }: { client: typeof mcpClients[number]; inDock?: boolean; size?: number }) {
+export function McpClientAvatar({ client, inDock = false, size = 'fill' }: { client: typeof mcpClients[number]; inDock?: boolean; size?: number | 'fill' }) {
   const brand = inDock && client.id === 'codex' ? 'codex-mark' : client.brand;
-  const plugSize = inDock ? 16 : 24;
-  return client.id === 'mcp'
-    ? <span className="om-mcp-generic-icon inline-grid place-items-center" aria-hidden="true">
-        <RiPlugLine size={plugSize} />
-      </span>
-    : <ProviderAvatar size={inDock ? 16 : size} name={client.name} provider={{ id: brand, custom: false }} />;
+  if (client.id !== 'mcp') {
+    return <ProviderAvatar size={inDock ? 16 : size} name={client.name} provider={{ id: brand, custom: false }} />;
+  }
+  if (!inDock && size !== 'fill') {
+    return <Avatar aria-hidden="true" shape="square" size={size} icon={<RiPlugLine size={24} />} />;
+  }
+  return <span className="om-mcp-generic-icon inline-grid size-full place-items-center" aria-hidden="true">
+    <RiPlugLine size={inDock ? 16 : '100%'} />
+  </span>;
 }

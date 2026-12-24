@@ -7,7 +7,7 @@ const motion = path.join(REPO_ROOT, 'studio/src/motion');
 const read = (name: string) => readFileSync(path.resolve(motion, name), 'utf8');
 const files = [
   ...readdirSync(motion).filter(name => /^(?:Asset|Mcp|asset).*\.(tsx|css)$/.test(name) && !name.includes('.test.')),
-  'AgentConnectionDialog.tsx', 'HorizontalRail.tsx', 'GenerationModelPickers.tsx', 'GenerationParameters.tsx',
+  'AgentConnectionDialog.tsx', 'HorizontalRail.tsx', 'GenerationModelPickers.tsx', 'GenerationParameters.tsx', 'GenerationHistoryFilters.tsx',
   'MediaModelPopover.tsx', 'ModelArtwork.tsx', 'ModelAssetPreview.tsx', 'ProviderSetupNotice.tsx',
   'RatioGlyph.tsx', 'game/GameAssetsSection.tsx', 'EntitlementTouchpointCards.tsx',
   'monetization/McpPostCopyUpsellCard.tsx', 'monetization/FailureCardGateButton.tsx',

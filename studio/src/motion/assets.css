@@ -3389,31 +3389,6 @@ video.om-step-output-art {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-[data-motion-studio] .om-image-setting :is(.om-option-pill, .om-option-tile) {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  gap: var(--od-space-4);
-  min-width: 0;
-  min-height: 30px;
-  padding: var(--od-space-2) var(--od-space-4);
-  border: 1px solid transparent;
-  border-radius: var(--od-radius-md);
-  background: transparent;
-  font-size: var(--od-text-xs);
-  color: var(--od-muted);
-}
-[data-motion-studio] .om-image-setting button[aria-pressed]:hover:enabled {
-  background: var(--od-hover);
-  color: var(--od-strong);
-}
-[data-motion-studio] .om-image-setting button[aria-pressed="true"] {
-  background: light-dark(var(--od-raised), var(--od-chrome-active));
-  border-color: var(--od-border);
-  color: var(--od-strong);
-  font-weight: var(--od-weight-semibold);
-}
 .om-image-settings-more {
   border-top: 1px solid var(--od-border-subtle);
   padding-top: var(--od-space-8);
@@ -3556,34 +3531,13 @@ video.om-step-output-art {
   max-width: calc(100vw - var(--od-space-24));
   display: grid;
   gap: var(--od-space-12);
-  padding: var(--od-space-12);
-  background: light-dark(var(--od-panel), var(--od-floating-surface));
-  border: 1px solid var(--od-border);
-  border-radius: var(--od-radius-xl);
-  box-shadow: var(--od-shadow-lg);
+  max-height: var(--available-height);
+  overflow-y: auto;
 }
 .om-gen-filter-group {
   display: grid;
   gap: var(--od-space-6);
 }
-.om-gen-filter-badge {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 var(--od-space-4);
-  border-radius: var(--od-radius-full);
-  background: var(--od-accent);
-  color: var(--od-neutral-n11);
-  font-size: var(--od-text-step-10);
-  font-weight: var(--od-weight-semibold);
-  font-variant-numeric: tabular-nums;
-}
-[data-motion-studio] .om-gen-filter-trigger[data-active="true"] {
-  border-color: var(--od-accent);
-  color: var(--od-strong);
-}
-
 @container asset-workspace (max-width: 680px) {
   .om-assets-page[data-image-dock="true"] .om-canvas-deck[data-curated="true"] {
     margin-block-start: var(--od-space-12);
