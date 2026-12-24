@@ -772,3 +772,22 @@ export async function yieldCooperativeMediaPoll(params: {
     delayMs: params.delayMs,
   };
 }
+
+/** Update queue hints only after the remote task ID is durably recorded. */
+export async function markMediaInFlight(
+  deps: { coordination?: MediaQueueCoordinationStore; promoteToInFlightPriority?: () => Promise<void>; logger: Logger },
+  workspaceId: string, modality: AssetModality, jobId: string,
+): Promise<void> {
+  try {
+    await deps.coordination?.clearConcurrencyProbe?.(workspaceId, modality);
+  } catch {
+    // The probe also expires by TTL.
+    deps.logger.warn('Failed to clear media concurrency probe', { jobId, workspaceId });
+  }
+  try {
+    await deps.promoteToInFlightPriority?.();
+  } catch {
+    // The accepted task remains recoverable at its previous priority.
+    deps.logger.warn('Failed to promote in-flight media job', { jobId, workspaceId });
+  }
+}

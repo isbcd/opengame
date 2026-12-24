@@ -71,7 +71,7 @@ describe('OpenDesignModelGateway single video submission', () => {
         assert.equal(err.retryable, false);
         return true;
       });
-      assert.deepEqual(calls, [{ url: options.apiUrl + '/api/v1/media/videos/tasks', body: expected, key: ctx.idempotencyKey }]);
+      assert.deepEqual(calls, [{ url: 'https://amr.example.test/api/v1/media/videos/tasks', body: expected, key: ctx.idempotencyKey }]);
     });
   }
 
@@ -286,7 +286,8 @@ for (const requireSignupGrant of [true, false]) {
           calls.push(controls);
           return { ...envelope, rule_version: 'v1' };
         },
-        async submitPrepared(_prepared, controls) {
+        async submitPrepared(_prepared, { onSubmissionKey, ...controls }) {
+          assert.equal(typeof onSubmissionKey, 'function');
           calls.push(controls);
           return { taskId: 'task-1' };
         },

@@ -1,3 +1,4 @@
+import { GatewayError, type GatewaySubmitInput } from './model-gateway.ts';
 import type { Model } from '../../shared/gateway.ts';
 
 export type ImageProfileEntry = { aspect_ratio: string; resolution: string };
@@ -201,4 +202,56 @@ export function normalizeImageParameters(
   hasInputs = false,
 ): Record<string, unknown> {
   return completeImageOutputProfile(model, normalizeImagePixelSize(model, parameters, hasInputs), hasInputs);
+}
+
+function buildImageWireParameters(parameters: Record<string, unknown>, allowPartial: boolean): Record<string, unknown> {
+  const hasRatio = parameters.aspect_ratio !== undefined;
+  const hasResolution = parameters.resolution !== undefined;
+  if (!hasRatio && !hasResolution) return parameters;
+  if (parameters.size !== undefined) {
+    throw new GatewayError('invalid_request', 'Cannot combine size with aspect_ratio or resolution.', {
+      status: 400,
+    });
+  }
+  if (parameters.output !== undefined) {
+    throw new GatewayError('invalid_request', 'Cannot combine output with aspect_ratio or resolution.', {
+      status: 400,
+    });
+  }
+  // AMR resolves a top-level resolution against both flat sizes and output
+  // profiles. An output object would incorrectly require a published profile.
+  if (allowPartial && hasResolution && !hasRatio) return parameters;
+  if (!allowPartial && (
+    typeof parameters.aspect_ratio !== 'string' ||
+    !parameters.aspect_ratio.trim() ||
+    typeof parameters.resolution !== 'string' ||
+    !parameters.resolution.trim()
+  )) {
+    throw new GatewayError(
+      'invalid_request',
+      'OpenDesign Cloud image requests require both aspect_ratio and resolution together, or an explicit output object.',
+      { status: 400 },
+    );
+  }
+  const { aspect_ratio, resolution, ...rest } = parameters;
+  return { ...rest, output: { ...(hasRatio && { aspect_ratio }), ...(hasResolution && { resolution }) } };
+}
+
+export function buildImageSubmitRequest(
+  input: GatewaySubmitInput,
+  resolved: Record<string, unknown>,
+  allowPartial: boolean,
+): { endpoint: '/images/edits' | '/images/generations'; payload: Record<string, unknown> } {
+  const wireParams = buildImageWireParameters(resolved, allowPartial);
+  const imageIds = input.inputs.map((entry) => entry.remoteAssetId);
+  const isEdit =
+    imageIds.length > 0 || (Array.isArray(resolved.images) && resolved.images.length > 0);
+  const endpoint = isEdit ? '/images/edits' : '/images/generations';
+  const payload = {
+    ...wireParams,
+    model: input.modelId,
+    prompt: input.prompt,
+    ...(imageIds.length > 0 ? { images: imageIds } : {}),
+  };
+  return { endpoint, payload };
 }

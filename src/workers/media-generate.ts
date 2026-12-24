@@ -41,6 +41,7 @@ import {
 import { commitLocalFileToLibrary } from '../services/shelf-library-shards.ts';
 import {
   claimOrTakeOverMediaJob,
+  markMediaInFlight,
   parseMediaGenerationInput,
   tryCooperativeMediaBusyRequeue,
   yieldCooperativeMediaPoll,
@@ -792,15 +793,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         throw new Error('CLAIM_TOKEN_LOST');
       }
       claimedJob = { ...claimedJob, remoteId, deadlineAt: persistedDeadline };
-      try {
-        await deps.coordination?.clearConcurrencyProbe?.(workspaceId, spec.modality);
-      } catch {
-        // fail-open: the probe expires by TTL and must never invalidate an accepted task.
-        deps.logger.warn('Failed to clear media concurrency probe', { jobId, workspaceId });
-      }
-      await deps.promoteToInFlightPriority?.().catch(() => {
-        // fail-open: BullMQ priority promotion is best-effort after PG remote_id commit.
-      });
+      await markMediaInFlight(deps, workspaceId, spec.modality, jobId);
       await publishProgress('running', 'submitted', 25);
     } else if (claimedJob.remoteId !== remoteId || !claimedJob.deadlineAt) {
       const nextDeadline = claimedJob.deadlineAt ?? new Date(Date.now() + maxPollMs);

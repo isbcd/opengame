@@ -1,6 +1,9 @@
+import { createLogger } from '../infra/logger.ts';
 import { signupRestrictionError } from './amr-error.ts';
 import { readInvalidAmrVideoParams } from './amr-video-adaptation.ts';
 import { GatewayError, classifyGatewayError } from './model-gateway.ts';
+
+const logger = createLogger();
 
 const operations = {
   '/images/generations': 'images.generations',
@@ -20,10 +23,14 @@ type WireRequest = Record<string, unknown>;
 
 type PreparedRequest = { operation: Operation; request: WireRequest; rule_version: string; provisional?: boolean };
 type PrepareOptions = { signal?: AbortSignal; headers: Record<string, string> };
-type SubmitOptions = PrepareOptions & { idempotencyKey: string };
+type SubmissionKey = { idempotencyKey: string; fingerprint: string };
+type RecoveredReceipt = { taskId: string; status: string };
+type SubmitOptions = PrepareOptions & { idempotencyKey: string; onSubmissionKey?: (key: SubmissionKey) => void };
 
 /** Structural dependency so public installations do not need the private SDK. */
 export interface VelaPrepareClient {
+  images?: { recover(key: SubmissionKey & { operation: 'generations' | 'edits' }, options: PrepareOptions): Promise<RecoveredReceipt> };
+  videos?: { recover(key: SubmissionKey, options: PrepareOptions): Promise<RecoveredReceipt> };
   prepare(
     input: { operation: Operation; request: WireRequest },
     options?: PrepareOptions,
@@ -52,17 +59,32 @@ function velaGatewayError(details: WireRequest, status: number, rawCode?: string
   });
 }
 
-/** Preparation may fill absent options, but must preserve supplied values and ordered references. */
-function preservesInput(value: unknown, prepared: unknown): boolean {
+function invalidPreparation(): never {
+  throw new GatewayError('provider_error', 'Vela could not confirm the requested generation settings.', { status: 502 });
+}
+
+/**
+ * AMR fingerprints the raw body. Keep the original gateway's key order at every
+ * level, including reference objects, even when preparation reorders fields.
+ * Append defaults only after confirming every explicit value is unchanged.
+ */
+function restoreWireOrder(value: unknown, prepared: unknown): unknown {
   if (Array.isArray(value)) {
-    return Array.isArray(prepared) && value.length === prepared.length &&
-      value.every((item, index) => preservesInput(item, prepared[index]));
+    if (!Array.isArray(prepared) || value.length !== prepared.length) invalidPreparation();
+    return value.map((item, index) => restoreWireOrder(item, prepared[index]));
   }
   if (isRecord(value)) {
-    return isRecord(prepared) && Object.entries(value).every(([key, item]) =>
-      item === undefined || (Object.hasOwn(prepared, key) && preservesInput(item, prepared[key])));
+    if (!isRecord(prepared)) invalidPreparation();
+    const ordered = Object.entries(value).map(([key, item]) => {
+      if (item === undefined) return [key, Object.hasOwn(prepared, key) ? prepared[key] : undefined];
+      if (!Object.hasOwn(prepared, key)) invalidPreparation();
+      return [key, restoreWireOrder(item, prepared[key])];
+    });
+    const defaults = Object.entries(prepared).filter(([key]) => !Object.hasOwn(value, key));
+    return Object.fromEntries([...ordered, ...defaults]);
   }
-  return value === prepared;
+  if (value !== prepared) invalidPreparation();
+  return value;
 }
 
 export async function prepareVelaRequest(
@@ -84,30 +106,91 @@ export async function prepareVelaRequest(
   }
   signal?.throwIfAborted();
   if (result?.operation !== operation || result.provisional || typeof result.rule_version !== 'string' || !result.rule_version.trim()
-    || !preservesInput(request, result.request)) {
-    throw new GatewayError('provider_error', 'Vela could not confirm the requested generation settings.', { status: 502 });
+  ) invalidPreparation();
+  const ordered = restoreWireOrder(request, result.request);
+  if (!isRecord(ordered)) invalidPreparation();
+  return { ...result, request: ordered };
+}
+
+export const VALID_REMOTE_ID_REGEX = /^[a-zA-Z0-9_-]{1,180}$/;
+
+const CONFIRMED_BUSY_CODES = new Set([
+  'server_busy', 'provider_concurrency_exceeded', 'upstream_capacity_unavailable', 'upstream_rate_limited',
+]);
+
+/** Only a confirmed rejection can safely return to the pre-submit queue. */
+export function paidSubmissionError(error: GatewayError): GatewayError {
+  const { status, code, upstreamCode } = error;
+  const busy = status === 503 && CONFIRMED_BUSY_CODES.has(upstreamCode ?? code);
+  if (!error.outcomeUnknown && code !== 'upstream_timeout' && (status === undefined || status < 500 || busy)) {
+    return error;
   }
-  return result;
+  return new GatewayError(code, error.message, { ...error, outcomeUnknown: true, retryable: false });
 }
 
 /** An ambiguous response after a paid request must never become a fresh submission. */
 export async function submitPreparedTask(
-  submit: NonNullable<VelaPrepareClient['submitPrepared']>,
+  client: VelaPrepareClient,
   prepared: PreparedRequest,
-  options: SubmitOptions,
+  { signal, headers, idempotencyKey }: SubmitOptions,
 ): Promise<string> {
-  options.signal?.throwIfAborted();
+  signal?.throwIfAborted();
+  if (!client.submitPrepared) throw new GatewayError('provider_error');
+  let key: SubmissionKey | undefined;
+  let failure: GatewayError | undefined;
   try {
-    const receipt = await submit(prepared, options);
-    return receipt.taskId;
+    const receipt = await client.submitPrepared(prepared, {
+      signal, headers, idempotencyKey,
+      // The SDK computes this from the final serialized POST and actual job header.
+      onSubmissionKey(sent) {
+        if (sent.idempotencyKey === idempotencyKey && /^[a-f0-9]{64}$/.test(sent.fingerprint)) {
+          key = { ...sent };
+        }
+      },
+    });
+    if (typeof receipt.taskId === 'string' && VALID_REMOTE_ID_REGEX.test(receipt.taskId)) return receipt.taskId;
   } catch (error) {
     const details = isRecord(error) ? error : {};
     const status = typeof details.status === 'number' ? details.status : undefined;
     const rawCode = sdkErrorCode(details);
-    if (rawCode === 'checkpoint_failed' && typeof details.taskId === 'string') return details.taskId;
-    if (!status || status < 400) {
-      throw new GatewayError('request_state_unknown', undefined, { status, outcomeUnknown: true });
+    if (rawCode === 'checkpoint_failed' && typeof details.taskId === 'string' && VALID_REMOTE_ID_REGEX.test(details.taskId)) {
+      return details.taskId;
     }
-    throw velaGatewayError(details, status, rawCode);
+    if (status && status >= 400) {
+      failure = paidSubmissionError(velaGatewayError(details, status, rawCode));
+      if (!failure.outcomeUnknown) throw failure;
+    }
+    if (rawCode === 'aborted' || rawCode === 'cancelled') key = undefined;
+  }
+  if (key && !signal?.aborted) {
+    const recovered = await recoverPreparedTask(client, prepared.operation, key, { signal, headers });
+    if (recovered) return recovered;
+  }
+  throw failure ?? new GatewayError('request_state_unknown', undefined, { outcomeUnknown: true });
+}
+
+/** Read the original receipt once. An inconclusive lookup never authorizes a new submission. */
+async function recoverPreparedTask(
+  client: VelaPrepareClient,
+  operation: Operation,
+  key: SubmissionKey,
+  options: PrepareOptions,
+): Promise<string | undefined> {
+  try {
+    let receipt: RecoveredReceipt | undefined;
+    if (operation === 'videos.tasks') {
+      receipt = await client.videos?.recover(key, options);
+    } else if (operation === 'images.generations' || operation === 'images.edits') {
+      receipt = await client.images?.recover({
+        ...key, operation: operation === 'images.edits' ? 'edits' : 'generations',
+      }, options);
+    }
+    return receipt?.status === 'queued' && typeof receipt.taskId === 'string' && VALID_REMOTE_ID_REGEX.test(receipt.taskId)
+      ? receipt.taskId : undefined;
+  } catch (error) {
+    // Never log provider text, request contents, receipt keys or credentials.
+    const status = isRecord(error) && typeof error.status === 'number' ? error.status : undefined;
+    logger.warn('Media receipt lookup failed after an ambiguous submission', { operation, status });
+    return undefined;
   }
 }

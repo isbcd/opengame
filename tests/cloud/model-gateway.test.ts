@@ -1574,8 +1574,7 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
         err instanceof GatewayError &&
         err.code === 'upstream_timeout' &&
         err.status === 408 &&
-        err.outcomeUnknown === true &&
-        err.retryable === false,
+        err.outcomeUnknown === true && err.retryable === false,
     );
     assert.equal(http408CatalogAttempts, 1);
     assert.equal(http408SubmitAttempts, 1, 'paid POST submission MUST remain strictly single-attempt on HTTP 408');

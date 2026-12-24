@@ -127,7 +127,7 @@ import { cloudProjectArchiveDownloadInstructions } from '../../shared/project-ar
 import { isUuid, validateStableRequestId } from '../../shared/project-validation.ts';
 import { loadCaptionSourceOperations } from '../../shared/transcript-captions.ts';
 import { buildCloudBalanceLowGuidance, clearMediaBalanceCircuit, isMediaBalanceCircuitOpen, setMediaBalanceCircuitRedis, type MediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
-import { runMediaGenerationPreflight } from '../services/media-preflight-guidance.ts';
+import { runMediaGenerationPreflight, splitCloudModelIdentity } from '../services/media-preflight-guidance.ts';
 import { VERSION } from '../../shared/version.ts';
 import { createStarsHandler, redisStarsCache } from '../services/github-stars.ts';
 import type { StarsCache } from '../../shared/github-stars.ts';
@@ -1068,21 +1068,6 @@ async function readGsapFile(runtimeRoot: string, fileName = 'gsap.min.js'): Prom
 // ---------------------------------------------------------------------------
 // Media Generation Job Port (PG `jobs` + BullMQ `media-generate` + Cancel Bus)
 // ---------------------------------------------------------------------------
-
-function splitCloudModelIdentity(rawModel: string): { modelProvider: string; modelId: string } {
-  const trimmed = rawModel.trim();
-  const colonIndex = trimmed.indexOf(':');
-  if (colonIndex > 0 && colonIndex < trimmed.length - 1) {
-    return {
-      modelProvider: trimmed.slice(0, colonIndex).trim().toLowerCase(),
-      modelId: trimmed.slice(colonIndex + 1).trim(),
-    };
-  }
-  return {
-    modelProvider: 'opendesign',
-    modelId: trimmed,
-  };
-}
 
 function createCloudMediaJobsPort(deps: {
   consoleUrl: string;

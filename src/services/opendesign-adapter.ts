@@ -19,9 +19,12 @@ import type { Modality, Model } from '../../shared/gateway.ts';
 import { classifyAudioKind } from '../../shared/audio-kind.ts';
 import { buildAmrVideoSubmitPayload, readInvalidAmrVideoParams } from './amr-video-adaptation.ts';
 import { generationOptions, resolveGenerationParameters, validateGenerationOptions } from '../../shared/generation-options.ts';
-import { normalizeImageParameters } from './image-profile-compat.ts';
+import { buildImageSubmitRequest, normalizeImageParameters } from './image-profile-compat.ts';
 import { createVelaCloudClient } from './vela-cloud-client.ts';
-import { prepareVelaRequest, submitPreparedTask, type VelaMediaEndpoint, type VelaPrepareClient } from './vela-prepare.ts';
+import {
+  paidSubmissionError, prepareVelaRequest, submitPreparedTask, VALID_REMOTE_ID_REGEX,
+  type VelaMediaEndpoint, type VelaPrepareClient,
+} from './vela-prepare.ts';
 import { buildAudioSubmitRequest } from './opendesign-audio-routing.ts';
 import { featureDeferredP2 } from '../contracts/errors.ts';
 import {
@@ -48,7 +51,6 @@ import {
 } from './model-gateway.ts';
 
 const VALID_MODEL_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,179}$/;
-const VALID_REMOTE_ID_REGEX = /^[a-zA-Z0-9_-]{1,180}$/;
 const MAX_MODEL_LABEL_CHARS = 120;
 const MAX_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_METADATA_BYTES = 2_000_000;
@@ -168,20 +170,6 @@ function httpGatewayError(status: number, body: Record<string, unknown> = {}, he
     retryable: details.retryable ?? (status === 408 || status === 429 || status >= 500),
   });
   return new GatewayError(error.code, error.message, { ...error, status, ...(details.invalidParams ? { invalidParams: details.invalidParams } : {}) });
-}
-
-const CONFIRMED_BUSY_CODES = new Set([
-  'server_busy', 'provider_concurrency_exceeded', 'upstream_capacity_unavailable', 'upstream_rate_limited',
-]);
-
-/** Only a confirmed rejection can safely return to the pre-submit queue. */
-function paidSubmissionError(error: GatewayError): GatewayError {
-  const { status, code, upstreamCode } = error;
-  const busy = status === 503 && CONFIRMED_BUSY_CODES.has(upstreamCode ?? code);
-  if (!error.outcomeUnknown && code !== 'upstream_timeout' && (status === undefined || status < 500 || busy)) {
-    return error;
-  }
-  return new GatewayError(code, error.message, { ...error, outcomeUnknown: true, retryable: false });
 }
 
 function isTimeoutErrorLike(error: unknown): boolean {
@@ -756,17 +744,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         resolvedParameters: resolved,
       }));
     } else if (input.modality === 'image') {
-      const wireParams = this.buildImageWireParameters(resolved, Boolean(this.velaClient));
-      const imageIds = input.inputs.map((entry) => entry.remoteAssetId);
-      const isEdit =
-        imageIds.length > 0 || (Array.isArray(resolved.images) && resolved.images.length > 0);
-      endpoint = isEdit ? '/images/edits' : '/images/generations';
-      payload = {
-        ...wireParams,
-        model: input.modelId,
-        prompt: input.prompt,
-        ...(imageIds.length > 0 ? { images: imageIds } : {}),
-      };
+      ({ endpoint, payload } = buildImageSubmitRequest(input, resolved, Boolean(this.velaClient)));
     } else {
       endpoint = '/videos/tasks';
       payload = buildAmrVideoSubmitPayload(input, resolved);
@@ -784,12 +762,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     let submitted: Record<string, unknown>;
     try {
       if (prepared && client?.submitPrepared) {
-        const remoteTaskId = await submitPreparedTask(client.submitPrepared.bind(client), prepared, {
-          idempotencyKey, signal: ctx.signal, headers,
-        });
-        if (typeof remoteTaskId !== 'string' || !VALID_REMOTE_ID_REGEX.test(remoteTaskId)) {
-          throw new GatewayError('request_state_unknown', undefined, { outcomeUnknown: true });
-        }
+        const remoteTaskId = await submitPreparedTask(client, prepared, { idempotencyKey, signal: ctx.signal, headers });
         return { remoteTaskId };
       }
       submitted = await this.requestJson(`${mediaApi}${endpoint}`, {
@@ -819,39 +792,6 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     }
 
     return { remoteTaskId: submitted.task_id };
-  }
-
-  private buildImageWireParameters(parameters: Record<string, unknown>, allowPartial: boolean): Record<string, unknown> {
-    const hasRatio = parameters.aspect_ratio !== undefined;
-    const hasResolution = parameters.resolution !== undefined;
-    if (!hasRatio && !hasResolution) return parameters;
-    if (parameters.size !== undefined) {
-      throw new GatewayError('invalid_request', 'Cannot combine size with aspect_ratio or resolution.', {
-        status: 400,
-      });
-    }
-    if (parameters.output !== undefined) {
-      throw new GatewayError('invalid_request', 'Cannot combine output with aspect_ratio or resolution.', {
-        status: 400,
-      });
-    }
-    // AMR resolves a top-level resolution against both flat sizes and output
-    // profiles. An output object would incorrectly require a published profile.
-    if (allowPartial && hasResolution && !hasRatio) return parameters;
-    if (!allowPartial && (
-      typeof parameters.aspect_ratio !== 'string' ||
-      !parameters.aspect_ratio.trim() ||
-      typeof parameters.resolution !== 'string' ||
-      !parameters.resolution.trim()
-    )) {
-      throw new GatewayError(
-        'invalid_request',
-        'OpenDesign Cloud image requests require both aspect_ratio and resolution together, or an explicit output object.',
-        { status: 400 },
-      );
-    }
-    const { aspect_ratio, resolution, ...rest } = parameters;
-    return { ...rest, output: { ...(hasRatio && { aspect_ratio }), ...(hasResolution && { resolution }) } };
   }
 
   async pollTask(
