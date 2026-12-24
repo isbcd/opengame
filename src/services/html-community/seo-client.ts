@@ -19,7 +19,7 @@ export type HtmlSeoLlmConfig = {
 };
 
 type Failure = 'authorization' | 'budget' | 'rate_limit' | 'request' | 'upstream' |
-  'network' | 'timeout' | 'invalid_output' | 'truncated' | 'quota_unavailable' | 'model_unavailable';
+  'network' | 'timeout' | 'invalid_output' | 'truncated' | 'quota_unavailable' | 'model_unavailable' | 'request_too_large';
 
 type Reply = { value: unknown; model: string } | { failure: Failure } | null;
 
@@ -43,8 +43,34 @@ async function pause(config: HtmlSeoLlmConfig, reason: 'authorization' | 'budget
   return failure(reason);
 }
 
+const MAX_REQUEST_BYTES = 24 * 1024;
+
+function fitRequest(excerpt: string, serialize: (text: string) => string): string | null {
+  const full = serialize(excerpt);
+  if (Buffer.byteLength(full) <= MAX_REQUEST_BYTES) return full;
+  const empty = serialize('');
+  if (Buffer.byteLength(empty) > MAX_REQUEST_BYTES) return null;
+
+  // Measure both JSON layers after escaping and cut only at code point boundaries.
+  const chars = Array.from(excerpt);
+  let low = 0;
+  let high = chars.length;
+  let best = empty;
+  while (low + 1 < high) {
+    const mid = Math.floor((low + high) / 2);
+    const candidate = serialize(chars.slice(0, mid).join(''));
+    if (Buffer.byteLength(candidate) <= MAX_REQUEST_BYTES) {
+      low = mid;
+      best = candidate;
+    } else {
+      high = mid;
+    }
+  }
+  return best;
+}
+
 export async function requestSeoDraft(
-  config: HtmlSeoLlmConfig, system: string, user: string, schema: object,
+  config: HtmlSeoLlmConfig, system: string, user: { textExcerpt: string }, schema: object,
 ): Promise<Reply> {
   const baseUrl = config.baseUrl?.trim().replace(/\/+$/, '');
   const apiKey = config.apiKey?.trim();
@@ -63,6 +89,14 @@ export async function requestSeoDraft(
   let provider = config.providerId?.trim();
   const delay = config.delay ?? wait;
   for (let attempt = 0; attempt < 2; attempt++) {
+    const requestBody = fitRequest(user.textExcerpt, textExcerpt => JSON.stringify({
+      model, provider_id: provider || undefined, response_format: responseFormat, max_tokens: 4096,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: JSON.stringify({ ...user, textExcerpt }) },
+      ],
+    }));
+    if (!requestBody) return failure('request_too_large');
     try {
       if (config.beforeRequest && !await config.beforeRequest(attempt > 0)) return null;
     } catch {
@@ -74,10 +108,7 @@ export async function requestSeoDraft(
       const res = await (config.fetchImpl ?? fetch)(baseUrl + '/chat/completions', {
         method: 'POST', redirect: 'error',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
-        body: JSON.stringify({
-          model, provider_id: provider || undefined, response_format: responseFormat,
-          messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-        }),
+        body: requestBody,
         signal: AbortSignal.timeout(config.timeoutMs ?? 25_000),
       });
       if (res.ok) {

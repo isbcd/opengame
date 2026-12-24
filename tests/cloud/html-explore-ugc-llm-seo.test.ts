@@ -446,3 +446,50 @@ it('omits author names from requests and reuses drafts after a display name chan
   assert.equal(requests.some(body => body.includes(item.authorName) || body.includes('authorName')), false);
   assert.equal(requests.length, 1);
 });
+
+it('limits output on both routes and stops after a truncated completion', async () => {
+  for (const firstFails of [false, true]) {
+    const limits: number[] = [];
+    const result = await enrichHtmlSubmissionSeo(sampleItem(), serviceConfig(async (_, init) => {
+      limits.push(JSON.parse(String(init?.body)).max_tokens);
+      if (firstFails && limits.length === 1) return new Response('', { status: 502 });
+      return completion(draftFields, 'length');
+    }));
+    assert.deepEqual(limits, firstFails ? [4096, 4096] : [4096]);
+    assert.equal(result.enrichment.failureReason, 'truncated');
+  }
+});
+
+it('shortens only the excerpt to fit the serialized UTF-8 request', async () => {
+  const requests: string[] = [];
+  const config = serviceConfig(async (_, init) => {
+    requests.push(String(init?.body));
+    return completion();
+  });
+  await enrichHtmlSubmissionSeo(sampleItem(), config);
+  const description = '行星'.repeat(3000);
+  const text = '公转轨迹'.repeat(1000);
+  await enrichHtmlSubmissionSeo({ ...sampleItem(), description, htmlSource: '<p>' + text + '</p>' }, config);
+  assert.equal(requests.length, 2);
+  assert.ok(Buffer.byteLength(requests[1]!) <= 24 * 1024);
+  const [original, shortened] = requests.map(body => JSON.parse(body));
+  assert.deepEqual(shortened.messages[0], original.messages[0]);
+  assert.deepEqual(shortened.response_format, original.response_format);
+  const data = JSON.parse(shortened.messages[1].content);
+  assert.equal(data.description, description);
+  assert.ok(data.textExcerpt.length > 0 && data.textExcerpt.length < 1800);
+  assert.ok(text.startsWith(data.textExcerpt));
+  const oversized = await enrichHtmlSubmissionSeo({ ...sampleItem(), description: description.repeat(2) }, config);
+  assert.equal(requests.length, 2);
+  assert.equal(oversized.enrichment.source, 'heuristic');
+});
+
+it('uses fixed rules after one upstream failure without a fallback model', async () => {
+  let calls = 0;
+  const result = await enrichHtmlSubmissionSeo(sampleItem(), {
+    ...serviceConfig(async () => { calls++; return new Response('', { status: 503 }); }),
+    fallbackModel: undefined,
+  });
+  assert.equal(calls, 1);
+  assert.equal(result.enrichment.source, 'heuristic');
+});

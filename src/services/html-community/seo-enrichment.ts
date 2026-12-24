@@ -224,7 +224,7 @@ export async function enrichHtmlSubmissionSeo(
     '- moderationHint: "clean" | "review" | "thin"',
   ].join('\n');
 
-  const userPayload = JSON.stringify({
+  const userPayload = {
     title: input.title,
     description: input.description,
     userCategory: input.category,
@@ -232,8 +232,8 @@ export async function enrichHtmlSubmissionSeo(
     htmlTitle: signals.htmlTitle,
     metaDescription: signals.metaDescription,
     techSignals: signals.techSignals,
-    textExcerpt: signals.textExcerpt.slice(0, 1800),
-  });
+    textExcerpt: Array.from(signals.textExcerpt).slice(0, 1800).join(''),
+  };
 
   const reply = await requestSeoDraft(config, systemPrompt, userPayload, outputSchema);
   if (!reply) return heuristic;
