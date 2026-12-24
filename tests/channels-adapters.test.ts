@@ -1407,3 +1407,9 @@ test('Slack startTransport emits botIdentity via auth.test and tolerates auth.te
     globalThis.WebSocket = OriginalWebSocket;
   }
 });
+
+import { registerDiscordAdapterTests } from './channels-adapters/discord-cases.test.ts';
+import { registerFeishuAdapterTests } from './channels-adapters/feishu-cases.test.ts';
+
+registerDiscordAdapterTests();
+registerFeishuAdapterTests();

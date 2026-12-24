@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { normalizeChannelConfig } from '../shared/channels.ts';
-import { buildFeishuCardPayload } from '../src/channels/adapters/feishu-cards.ts';
-import { parseFeishuEventPayload } from '../src/channels/adapters/feishu.ts';
-import { getChannelAdapter } from '../src/channels/adapters/index.ts';
-import { createLocalChannelCoordinator } from '../src/channels/stores/redis-coord.ts';
-import type { DecryptedChannel } from '../src/channels/types.ts';
-import { createChannelRouter } from '../src/channels/router.ts';
+import { normalizeChannelConfig } from '../../shared/channels.ts';
+import { buildFeishuCardPayload } from '../../src/channels/adapters/feishu-cards.ts';
+import { parseFeishuEventPayload } from '../../src/channels/adapters/feishu.ts';
+import { getChannelAdapter } from '../../src/channels/adapters/index.ts';
+import { createLocalChannelCoordinator } from '../../src/channels/stores/redis-coord.ts';
+import type { DecryptedChannel } from '../../src/channels/types.ts';
+import { createChannelRouter } from '../../src/channels/router.ts';
+
+export function registerFeishuAdapterTests() {
 
 function makeTestChannel(overrides: Partial<DecryptedChannel> = {}): DecryptedChannel {
   const now = new Date().toISOString();
@@ -212,3 +214,5 @@ test('Feishu adapter isolates group threads via message.thread_id and keeps cons
   assert.equal(fileCall?.body.reply_in_thread, true, 'Supplementary file in omt_* topic must set reply_in_thread');
 });
 
+
+}

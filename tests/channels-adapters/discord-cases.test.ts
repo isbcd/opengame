@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chunkChannelText, normalizeChannelConfig } from '../shared/channels.ts';
-import { formatDiscordSlashCommandText } from '../src/channels/adapters/discord.ts';
-import { getChannelAdapter } from '../src/channels/adapters/index.ts';
-import type { DecryptedChannel, InboundChannelEvent } from '../src/channels/types.ts';
+import { chunkChannelText, normalizeChannelConfig } from '../../shared/channels.ts';
+import { formatDiscordSlashCommandText } from '../../src/channels/adapters/discord.ts';
+import { getChannelAdapter } from '../../src/channels/adapters/index.ts';
+import type { DecryptedChannel, InboundChannelEvent } from '../../src/channels/types.ts';
+
+export function registerDiscordAdapterTests() {
 
 function makeTestChannel(overrides: Partial<DecryptedChannel> = {}): DecryptedChannel {
   const now = new Date().toISOString();
@@ -273,3 +275,5 @@ test('Discord slash command maps data.resolved.attachments onto InboundChannelEv
     globalThis.WebSocket = OriginalWebSocket;
   }
 });
+
+}
