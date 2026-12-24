@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { get, type IncomingMessage } from 'node:http';
+import { text } from 'node:stream/consumers';
 import { runInNewContext } from 'node:vm';
 import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
@@ -260,10 +262,12 @@ export function registerPreviewMemoryCases(createEnv: typeof createStudioTestEnv
     t.after(server.close);
     t.mock.method(InMemoryVirtualProject.prototype, 'readText', () => { throw previewSizeError(); });
     for (const path of ['/preview', '/preview/comp/clip.html']) {
-      const response = await fetch(server.origin + path);
-      assert.equal(response.status, 413);
-      assert.equal(response.headers.get('cache-control'), 'no-store');
-      assert.match(await response.text(), /192 MiB/);
+      const response = await new Promise<IncomingMessage>((resolve, reject) => {
+        get(server.origin + path, resolve).on('error', reject);
+      });
+      assert.equal(response.statusCode, 413);
+      assert.equal(response.headers['cache-control'], 'no-store');
+      assert.match(await text(response), /192 MiB/);
     }
   });
 
