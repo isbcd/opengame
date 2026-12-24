@@ -19,6 +19,7 @@ import { storySchema } from './interactive/schema.ts';
 import type { Transport } from '../workers/gen/queue.ts';
 import type { Plan } from '../workers/gen/plan.ts';
 import { dispatch as dispatchVideoOrder } from '../workers/gen/orders.ts';
+import { writeTake } from '../workers/gen/media.ts';
 import type { Amr } from '../auth/amr.ts';
 import { migrate } from '../../db/migrate.ts';
 
@@ -3124,11 +3125,11 @@ async function postgresProduction(t: TestContext, options: {
     membership: async () => ({ ...request, appUserId: 'app', role: 'editor', writable: true }), submit,
   } as unknown as Amr, { bus } as Parameters<typeof dispatchVideoOrder>[2], { workspaceId: 'ws', jobId });
   const ledger = async () => (await pool.query(`
-    SELECT job_id, idempotency_key, request_body_sha256, reserved_cost
-    FROM tv_video_orders JOIN tv_quote_confirmations USING (workspace_id, quote_id)
-    WHERE modality <> 'editor' ORDER BY job_id, order_seq`)).rows;
+    SELECT job_id, order_seq, idempotency_key, request_body_sha256, reserved_cost
+    FROM tv_video_orders CROSS JOIN tv_quote_confirmations
+    WHERE modality IS DISTINCT FROM 'editor' ORDER BY job_id, order_seq`)).rows;
   const retake = () => produce({ stage: 'retake', targetNodeId: 'shot' });
-  return { pool, request, bus, tickets, state, produce, retake, dispatch, submit, ledger, runId };
+  return { pool, request, bus, tickets, state, produce, retake, dispatch, submit, ledger };
 }
 
 it('replays queued PostgreSQL orders with task_id or uncertain_since only while the original plan exists',
@@ -3181,7 +3182,7 @@ function subsetGraph(batchCount = 1, completed = true): TvCanvasGraphDocument {
     nodes: [
       { id: 'shot', type: 'video', data: { model: 'opendesign:clip', prompt: 'Rain', batchCount } },
       { id: 'other', type: 'video', data: { model: 'opendesign:clip', prompt: 'Sun',
-        ...(completed ? { outputAssets: [{ id: 'sun.mp4' }] } : {}) } },
+        ...(completed ? { outputAssets: [{ id: 'sun.mp4' }] } : { status: 'idle' }) } },
       { id: 'edit', type: 'editor', data: {} },
     ],
     edges: [{ id: 'a', source: 'shot', target: 'edit' }, { id: 'b', source: 'other', target: 'edit' }],
@@ -3262,18 +3263,18 @@ it('never revives a failed PostgreSQL plan with prior submission evidence or a c
             SELECT (jsonb_populate_record(NULL::tv_video_orders, to_jsonb(o) ||
               '{"order_seq":2,"idempotency_key":"retry"}')).* FROM tv_video_orders o`);
         }
-        const before = await f.ledger();
+        const [order] = await f.ledger();
         if (marker === 'changed hash') {
-          f.state.plan = undefined;
           await f.pool.query("UPDATE tv_video_orders SET request_body_sha256 = repeat('0', 64)");
         }
+        const before = await f.ledger();
         const replay = await f.retake();
         assert.equal(replay.status, 409);
         assert.equal((await replay.json() as { error: string }).error, 'INVALID_GENERATION_PLAN');
-        if (marker === 'changed hash') {
-          await f.pool.query('UPDATE tv_video_orders SET request_body_sha256 = $1', [before[0].request_body_sha256]);
-        }
         assert.deepEqual(await f.ledger(), before);
+        if (marker === 'changed hash') {
+          await f.pool.query('UPDATE tv_video_orders SET request_body_sha256 = $1', [order.request_body_sha256]);
+        }
         assert.equal((await f.pool.query("SELECT * FROM tv_video_orders WHERE status <> 'failed'")).rowCount, 0);
         assert.equal(f.tickets.length, 1);
         assert.equal(f.submit.mock.callCount(), 0);
@@ -3312,6 +3313,7 @@ it('returns a retryable error while the winning PostgreSQL producer fails to pub
     fail.resolve();
     assert.equal((await winner).status, 503);
     assert.equal(result.status, 503);
+    assert.equal((await result.json() as { error: string }).error, 'GENERATION_QUEUE_UNAVAILABLE');
     assert.equal(f.state.plan, undefined);
     assert.deepEqual(f.tickets, []);
     assert.equal(before.length, 1);
@@ -3323,4 +3325,78 @@ it('returns a retryable error while the winning PostgreSQL producer fails to pub
     await f.dispatch(f.tickets[0]);
     assert.equal(f.submit.mock.callCount(), 1);
     assert.deepEqual(await f.ledger(), before);
+  });
+
+it('replays a PostgreSQL subset after a sibling worker writes its completed take',
+  { skip: !testDatabaseUrl }, async t => {
+    const f = await postgresProduction(t, { graph: subsetGraph(1, false), scope: 'shot' });
+    assert.equal((await f.produce()).status, 202);
+    assert.deepEqual(f.state.plan?.steps.map(step => step.nodeId), ['shot']);
+    const [shot] = f.tickets;
+    await f.dispatch(shot);
+    const before = await f.ledger();
+    assert.equal(before.length, 1);
+    const client = await f.pool.connect();
+    try {
+      await client.query(`INSERT INTO tv_dag_runs (workspace_id, project_id, canvas_id, run_id, revision)
+        VALUES ('ws', 'project', 'canvas', 'sibling', 1)`);
+      await client.query(`INSERT INTO tv_jobs (workspace_id, job_id, run_id, node_id, amr_workspace_member_id,
+        amr_workspace_role, status) VALUES ('ws', 'other-job', 'sibling', 'other', 'member', 'editor', 'succeeded')`);
+      await writeTake(client, 'ws', 'other-job', '2');
+    } finally {
+      client.release();
+    }
+    const replay = await f.produce();
+    assert.equal(replay.status, 202);
+    const { jobIds } = await replay.json() as { jobIds: string[] };
+    assert.equal(jobIds.length, 2);
+    assert.ok(jobIds.includes(shot));
+    assert.deepEqual(f.state.plan?.steps.find(step => step.nodeId === 'edit')?.parents, ['shot']);
+    assert.equal((await f.produce()).status, 202);
+    assert.equal((await f.pool.query("SELECT * FROM tv_video_orders WHERE modality = 'editor'")).rowCount, 1);
+    await f.dispatch(shot);
+    assert.equal(f.submit.mock.callCount(), 1);
+    assert.deepEqual(await f.ledger(), before);
+  });
+
+for (const fault of ['lost', 'mismatched']) {
+  it(`repairs a ${fault} PostgreSQL retake plan after dispatch records INVALID_GENERATION_PLAN`,
+    { skip: !testDatabaseUrl }, async t => {
+      const f = await postgresProduction(t);
+      assert.equal((await f.retake()).status, 202);
+      const [job] = f.tickets;
+      const before = await f.ledger();
+      assert.equal(before.length, 1);
+      assert.equal(before[0].reserved_cost, '10');
+      if (fault === 'lost') f.state.plan = undefined;
+      else f.state.plan!.steps[0].body = '{}';
+      await f.dispatch(job);
+      assert.equal(f.submit.mock.callCount(), 0);
+      assert.equal((await f.pool.query('SELECT error_code FROM tv_jobs')).rows[0].error_code, 'INVALID_GENERATION_PLAN');
+      const replay = await f.retake();
+      assert.equal(replay.status, 202);
+      assert.deepEqual((await replay.json() as { jobIds: string[] }).jobIds, [job]);
+      assert.equal((await f.retake()).status, 202);
+      assert.deepEqual(f.tickets, [job, job]);
+      await f.dispatch(job);
+      await f.dispatch(job);
+      assert.equal(f.submit.mock.callCount(), 1);
+      assert.deepEqual(await f.ledger(), before);
+    });
+}
+
+it('rejects edited PostgreSQL inputs even after a worker records a plan failure',
+  { skip: !testDatabaseUrl }, async t => {
+    const f = await postgresProduction(t);
+    assert.equal((await f.retake()).status, 202);
+    const before = await f.ledger();
+    f.state.plan = undefined;
+    await f.dispatch(f.tickets[0]);
+    await f.pool.query(`UPDATE tv_canvases SET graph = jsonb_set(graph, '{nodes,0,data,prompt}', '"Changed"')`);
+    const changed = await f.retake();
+    assert.equal(changed.status, 409);
+    assert.equal((await changed.json() as { error: string }).error, 'REVISION_CONFLICT');
+    assert.deepEqual(await f.ledger(), before);
+    assert.equal(f.submit.mock.callCount(), 0);
+    assert.equal(f.tickets.length, 1);
   });

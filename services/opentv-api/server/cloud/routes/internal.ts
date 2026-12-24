@@ -524,6 +524,44 @@ function computeInternalFingerprint(input: {
   );
 }
 
+// Worker writes bump the canvas revision. Undo only attributable writeNodeFailure/writeTake
+// fields for fingerprint verification, keeping PostgreSQL's exact JSONB number representation.
+// Any overwritten input we cannot reconstruct must still fail the original quote fingerprint.
+async function graphBeforeWorkerUpdates(
+  client: PoolClient,
+  input: { workspaceId: string; projectId: string; canvasId: string; expectedRevision: string },
+  runId: string,
+  allowCompletedMedia: boolean,
+) {
+  const { rows } = await client.query<{ graph_text: string }>(
+    `WITH canvas AS (
+       SELECT graph, revision, workspace_id, project_id, canvas_id FROM tv_canvases
+       WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3
+     ), patches AS (
+       SELECT n.item, n.idx,
+         CASE WHEN j.run_id = $4 AND n.item #>> '{data,errorCode}' = 'INVALID_GENERATION_PLAN'
+                   AND n.item #>> '{data,status}' = 'error'
+              THEN ARRAY['status','errorCode','errorMessage','lastJobId']
+              WHEN $5 AND j.status = 'succeeded' AND n.item #>> '{data,status}' = 'completed'
+                   AND n.item #>> '{data,outputAssets,0,id}' = j.job_id
+              THEN ARRAY['status','lastJobId','takes','takeHistory','activeOrderSeq','activeTakeIndex','outputAssets']
+         END AS fields
+       FROM canvas c
+       CROSS JOIN LATERAL jsonb_array_elements(c.graph->'nodes') WITH ORDINALITY n(item, idx)
+       LEFT JOIN (tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id))
+         ON j.workspace_id = c.workspace_id AND r.project_id = c.project_id AND r.canvas_id = c.canvas_id
+           AND j.job_id = n.item #>> '{data,lastJobId}' AND j.node_id = n.item->>'id'
+     )
+     SELECT jsonb_set((SELECT graph FROM canvas), '{nodes}', jsonb_agg(
+       CASE WHEN fields IS NULL THEN item ELSE jsonb_set(item, '{data}', ((item->'data') - fields) || initial) END
+       ORDER BY idx))::text AS graph_text
+     FROM patches CROSS JOIN (VALUES ('{}'::jsonb), ('{"status":"idle"}'::jsonb)) AS defaults(initial)
+     GROUP BY initial HAVING count(fields) > 0 AND count(fields) = (SELECT revision FROM canvas) - $6::numeric`,
+    [input.workspaceId, input.projectId, input.canvasId, runId, allowCompletedMedia, input.expectedRevision],
+  );
+  return rows.map(row => row.graph_text);
+}
+
 function embedPathFor(projectId: string, canvasId: string): string {
   return `${OPENTV_APP_PREFIX}/projects/${encodeURIComponent(projectId)}/canvas/${encodeURIComponent(canvasId)}?cloud=1&embed=studio`;
 }
@@ -1945,9 +1983,6 @@ export function internalSuperAgentRoutes(
         [input.workspaceId, input.projectId, input.canvasId],
       );
       if (!canvas) return { status: 404 as const, body: { error: 'CANVAS_NOT_FOUND' } };
-      if (canvas.revision !== input.expectedRevision) {
-        return { status: 409 as const, body: { error: 'REVISION_CONFLICT', currentRevision: canvas.revision } };
-      }
 
       const normalizedQuoteId = /^[0-9a-f]{128}$/.test(input.quoteId) ? input.quoteId.slice(0, 64) : input.quoteId;
       const quoteRes = await client.query<{
@@ -1983,28 +2018,33 @@ export function internalSuperAgentRoutes(
           : resolveQuoteBatchSelection(graph.nodes, input).nodeScope;
         if (requestedScope !== nodeScope) throw new Denied(409, 'QUOTE_FINGERPRINT_MISMATCH');
       }
-      const expectedFingerprint = computeInternalFingerprint({
-        ...input, nodeId: nodeScope, graph, graphText: canvas.graph_text,
-      });
-      if (!quoteRow.execution_id || quoteRow.input_fingerprint !== expectedFingerprint) {
-        throw new Denied(409, 'QUOTE_FINGERPRINT_MISMATCH');
-      }
-
       const runId = isRetake
         ? digest(JSON.stringify(['retake', dbQuoteId, input.requestId]))
         : quoteRow.execution_id;
+      const changed = canvas.revision !== input.expectedRevision;
+      const candidates = changed
+        ? await graphBeforeWorkerUpdates(client, input, runId, !isRetake && !!nodeScope && editors.size > 0)
+        : [canvas.graph_text];
+      const expectedFingerprint = quoteRow.input_fingerprint;
+      const matches = candidates.some(graphText =>
+        computeInternalFingerprint({ ...input, nodeId: nodeScope, graph, graphText }) === expectedFingerprint);
+      if (!quoteRow.execution_id || !matches) {
+        if (changed) return { status: 409 as const, body: { error: 'REVISION_CONFLICT', currentRevision: canvas.revision } };
+        throw new Denied(409, 'QUOTE_FINGERPRINT_MISMATCH');
+      }
       const { rows: jobs } = await client.query<{
         job_id: string;
         node_id: string;
         has_order: boolean;
         status: string;
         binding_mismatch: boolean;
+        error_code: string | null;
         pending_hash: string | null;
         modality: string | null;
         order_seq: string;
         prior_attempt: boolean;
       }>(
-        `SELECT j.job_id, j.node_id, j.status,
+        `SELECT j.job_id, j.node_id, j.status, j.error_code,
            (r.project_id <> $3 OR r.canvas_id <> $4 OR j.amr_workspace_member_id <> $5 OR
              (o.pending AND (o.project_id <> $3 OR o.canvas_id <> $4 OR o.node_id <> j.node_id OR
                o.quote_id IS DISTINCT FROM $6 OR o.execution_id IS DISTINCT FROM $2))) AS binding_mismatch,
@@ -2017,7 +2057,8 @@ export function internalSuperAgentRoutes(
          FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
          LEFT JOIN LATERAL (
            SELECT v.*, ((j.status = 'queued' AND v.status = 'queued') OR
-             (j.status = 'failed' AND j.error_code IN ('GENERATION_PLAN_MISSING', 'INVALID_GENERATION_PLAN') AND v.status = 'failed')) AS pending
+             (j.status = 'failed' AND v.status = 'failed'
+               AND j.error_code IN ('GENERATION_PLAN_MISSING', 'INVALID_GENERATION_PLAN'))) AS pending
            FROM tv_video_orders v WHERE v.workspace_id = j.workspace_id AND v.job_id = j.job_id
            ORDER BY v.order_seq DESC LIMIT 1
          ) o ON true
@@ -2025,6 +2066,10 @@ export function internalSuperAgentRoutes(
          ORDER BY j.job_id FOR UPDATE OF j`,
         [input.workspaceId, runId, input.projectId, input.canvasId, input.memberId, dbQuoteId],
       );
+      // A worker-only revision can repair an existing order or add a free editor, never fund a new run.
+      if (changed && (!jobs.length || jobs.some(job => !job.has_order))) {
+        return { status: 409 as const, body: { error: 'REVISION_CONFLICT', currentRevision: canvas.revision } };
+      }
       if (jobs.some(job => job.binding_mismatch)) throw new Denied(409, 'BATCH_MISMATCH');
       if (isRetake && jobs.some(job => job.node_id !== input.targetNodeId)) {
         throw new Denied(409, 'REQUEST_ID_CONFLICT');
@@ -2105,7 +2150,10 @@ export function internalSuperAgentRoutes(
       };
 
       const sessionHash = await resolveConfirmedSessionHash();
-      return { graph, fullGraph, ids, target, byNode, ordered, runId, dbQuoteId, expectedFingerprint, sessionHash, response };
+      return {
+        graph, fullGraph, ids, target, byNode, ordered, runId, dbQuoteId,
+        expectedFingerprint, sessionHash, response, revision: canvas.revision,
+      };
     };
 
     const produce = async () => {
@@ -2159,8 +2207,8 @@ export function internalSuperAgentRoutes(
         const current = await readConfirmed(client);
         if (current.status) return current;
         const { byNode, response, runId, dbQuoteId, sessionHash } = current;
-        if (current.expectedFingerprint !== snapshot.expectedFingerprint || runId !== snapshot.runId ||
-            dbQuoteId !== snapshot.dbQuoteId || sessionHash !== snapshot.sessionHash) {
+        if (current.revision !== snapshot.revision || current.expectedFingerprint !== snapshot.expectedFingerprint ||
+            runId !== snapshot.runId || dbQuoteId !== snapshot.dbQuoteId || sessionHash !== snapshot.sessionHash) {
           throw new Denied(409, 'QUOTE_FINGERPRINT_MISMATCH');
         }
         // The competing transaction committed its orders, but plan publication happens after commit.
@@ -2172,7 +2220,11 @@ export function internalSuperAgentRoutes(
         const reconciled = steps.map(step => {
           const pending = byNode.get(step.nodeId)?.filter(job => job.pending_hash) ?? [];
           if (!pending.length) return step;
-          const original = saved.get(step.nodeId);
+          const cached = saved.get(step.nodeId);
+          // Dispatch may have rejected the cached body itself. Rebuild only against the durable order hash.
+          const invalid = cached && pending.some(job => job.status === 'failed' &&
+            job.error_code === 'INVALID_GENERATION_PLAN' && job.pending_hash !== digest(cached.body));
+          const original = invalid ? undefined : cached;
           const candidate = original ?? step;
           const bodyHash = digest(candidate.body);
           if (candidate.modality !== step.modality ||
@@ -2195,7 +2247,8 @@ export function internalSuperAgentRoutes(
             );
             const resumed = await client.query(
               `UPDATE tv_jobs SET status = 'queued', error_code = NULL, error_message = NULL
-               WHERE workspace_id = $1 AND job_id = $2 AND status = 'failed' AND error_code IN ('GENERATION_PLAN_MISSING', 'INVALID_GENERATION_PLAN')`,
+               WHERE workspace_id = $1 AND job_id = $2 AND status = 'failed'
+                 AND error_code IN ('GENERATION_PLAN_MISSING', 'INVALID_GENERATION_PLAN')`,
               [input.workspaceId, job.job_id],
             );
             if (!restored.rowCount || !resumed.rowCount) throw new Denied(409, 'ORDER_CONFLICT');
