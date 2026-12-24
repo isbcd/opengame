@@ -424,6 +424,7 @@
   "Test": "テスト",
   "{count} Agents": "{count} 件のエージェント",
   "Connecting to {agent}…": "{agent} に接続中…",
+  "Thinking": "思考中",
   "Thinking…": "思考中…",
   "Writing response…": "回答を作成中…",
   "Waiting for approval…": "承認待ち…",

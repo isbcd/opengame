@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { SuperAgentMessage } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
@@ -26,9 +26,12 @@ export function ReasoningStepRow({
   const { t } = useI18n();
   const isStreaming = isStreamingProp ?? message.status === 'streaming';
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
-  const liveElapsedMs = useLiveElapsedMs(message.createdAt, isStreaming && !isPilot);
+  const showStepTimer = isStreaming && !isPilot;
+  const liveElapsedMs = useLiveElapsedMs(message.createdAt, showStepTimer);
   const hasBody = Boolean(message.text?.trim());
-  const inline = isPilot && (isStreaming || expandedInHistory);
+  const live = isPilot && isStreaming;
+  const inline = isPilot && !isStreaming && expandedInHistory;
+  const bodyId = useId();
   const expanded = hasBody && (inline || (userExpanded ?? isStreaming));
   const bodyRef = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -53,11 +56,11 @@ export function ReasoningStepRow({
 
   const headerContent = (
     <>
-      <span className="om-sa-reasoning-icon" data-streaming={isStreaming || undefined}>
-        <RemixIcon name={isStreaming ? 'loader-4-line' : 'sparkling-line'} size={14} />
+      <span className="om-sa-reasoning-icon" data-streaming={showStepTimer || undefined} aria-hidden="true">
+        <RemixIcon name={showStepTimer ? 'loader-4-line' : 'sparkling-line'} size={14} />
       </span>
-      <span className={isStreaming ? 'om-sa-reasoning-label om-sa-shimmer-text' : 'om-sa-reasoning-label'}>
-        {durationLabel}
+      <span className={showStepTimer ? 'om-sa-reasoning-label om-sa-shimmer-text' : 'om-sa-reasoning-label'}>
+        {live ? t('Thinking') : durationLabel}
       </span>
       {!isPilot && !isStreaming && message.text && (
         <span className="om-sa-tool-summary">{message.text.slice(0, 120)}</span>
@@ -73,13 +76,14 @@ export function ReasoningStepRow({
   );
 
   return (
-    <div className="om-sa-reasoning-row" data-open={expanded || undefined}>
+    <div className="om-sa-reasoning-row" data-live={live || undefined} data-open={expanded || undefined}>
       {!inline && (hasBody ? (
         <Button
           variant="plain"
           type="button"
           className="om-sa-reasoning-trigger"
           aria-expanded={expanded}
+          aria-controls={expanded ? bodyId : undefined}
           onClick={() => setUserExpanded(prev => !(prev ?? isStreaming))}
         >
           {headerContent}
@@ -91,10 +95,13 @@ export function ReasoningStepRow({
       ))}
       {expanded && message.text && (
         <div
+          id={bodyId}
           ref={bodyRef}
           className="om-sa-reasoning-body"
-          tabIndex={isPilot && isStreaming ? 0 : undefined}
-          data-live={(isPilot && isStreaming) || undefined}
+          tabIndex={live ? 0 : undefined}
+          aria-label={live ? t('Reasoning') : undefined}
+          role={live ? 'region' : undefined}
+          data-live={live || undefined}
           onScroll={event => {
             const body = event.currentTarget;
             follow.current = body.scrollHeight - body.clientHeight - body.scrollTop <= 12;
