@@ -1,5 +1,6 @@
-import type { MotionExportVersionMeta } from './assetPresentation';
-import { useCallback, useMemo, useState } from 'react';
+import { computeMotionExportVersionMeta, groupTurnMotionExports, type MotionExportVersionMeta } from './assetPresentation';
+import { Fragment, useCallback, useMemo, useState } from 'react';
+import { MotionExportHistory } from './motionExportCardPresentation';
 import { Button } from 'open-design-ui/button';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
@@ -19,6 +20,7 @@ import {
 import { resolveArtifactMediaUrl } from './MediaPreviewLightbox';
 import { SupportingAssetsSection } from './SupportingAssetsSection';
 import './deliverableKitBundle.css';
+import { RiArrowRightUpLine, RiDownload2Line, RiPlayFill } from 'open-design-ui/icons';
 
 function isZipBundleArtifact(artifact: SuperAgentArtifact): boolean {
   if (artifact.kind !== 'workspace-file' || !artifact.downloadUrl) return false;
@@ -252,7 +254,7 @@ function DeliverableKitBundleCard({
               disabled={downloadingZip}
               onClick={() => void handleDownloadZip()}
             >
-              <RemixIcon name="download-2-line" size={13} aria-hidden="true" />
+              <RiDownload2Line size={13} aria-hidden="true" />
               <span className="om-sa-kit-bundle-cta-full">
                 {downloadingZip ? t('Downloading…') : t('Download ZIP')}
               </span>
@@ -270,7 +272,7 @@ function DeliverableKitBundleCard({
             >
               <span className="om-sa-kit-bundle-cta-full">{t('Open editor')}</span>
               <span className="om-sa-kit-bundle-cta-short">{t('Edit')}</span>
-              <RemixIcon name="arrow-right-up-line" size={13} aria-hidden="true" />
+              <RiArrowRightUpLine size={13} aria-hidden="true" />
             </Button>
           ) : null}
         </header>
@@ -295,7 +297,7 @@ function DeliverableKitBundleCard({
                   )}
                   {entry.isVideo && !extraCount && (
                     <span className="om-sa-kit-bundle-thumb-play" aria-hidden="true">
-                      <RemixIcon name="play-fill" size={10} />
+                      <RiPlayFill size={10} />
                     </span>
                   )}
                   {extraCount > 0 && (
@@ -350,7 +352,7 @@ function DeliverableKitBundleCard({
                     aria-label={`${t('Open editor')}: ${artifact.title}`}
                     onClick={() => handleOpenEditor(artifact)}
                   >
-                    <RemixIcon name="arrow-right-up-line" size={13} aria-hidden="true" />
+                    <RiArrowRightUpLine size={13} aria-hidden="true" />
                   </Button>
                 ) : canRowDownload ? (
                   <Button
@@ -381,6 +383,7 @@ export function DeliverablesTurnGroup({
   heroPreviewGallery,
   useHeroSingleLayout,
   motionExportMetaById,
+  generating,
   preserveIndividualCards = false,
   chatId,
   chatTitle,
@@ -398,20 +401,14 @@ export function DeliverablesTurnGroup({
   const useKitBundle = shouldRenderDeliverableKitBundle(heroDeliverables, supportingAssets, {
     preserveIndividualCards,
   });
-  const pairedProjects = new Set<string>();
-  if (!useKitBundle && heroDeliverables.every(card => card.kind === 'motion-project' || card.kind === 'motion-export')) {
-    const projects = new Set(heroDeliverables.filter(card => card.kind === 'motion-project').map(card => card.projectId));
-    for (const card of heroDeliverables) {
-      if (card.kind === 'motion-export' && card.projectId && projects.has(card.projectId)) pairedProjects.add(card.projectId);
-    }
-  }
-  const motionPair = pairedProjects.size > 0;
-  const cards = motionPair
-    ? [...heroDeliverables].sort((a, b) => Number(a.kind === 'motion-project') - Number(b.kind === 'motion-project'))
-    : heroDeliverables;
+  const { visible: cards, history } = groupTurnMotionExports(heroDeliverables);
+  const versions = motionExportMetaById ?? computeMotionExportVersionMeta(heroDeliverables);
+  const paired = new Set(cards.filter(card => card.kind === 'motion-export' && card.projectId).map(card => card.projectId!));
+  const motionPair = history.size > 0 || cards.some(card => card.kind === 'motion-project' && card.projectId && paired.has(card.projectId));
   const layoutFor = (card: SuperAgentArtifact) => {
-    if (card.projectId && pairedProjects.has(card.projectId)) {
-      return card.kind === 'motion-export' ? 'hero' : 'compact-motion-project';
+    if (card.projectId && paired.has(card.projectId)) {
+      if (card.kind === 'motion-project') return 'compact-motion-project';
+      if (card.kind === 'motion-export' && (motionPair || history.has(card.id))) return 'hero';
     }
     return useHeroSingleLayout ? 'hero' : 'default';
   };
@@ -439,23 +436,28 @@ export function DeliverablesTurnGroup({
           data-layout={useHeroSingleLayout || motionPair ? 'hero' : undefined}
         >
           {cards.map(artifact => (
-            <ArtifactDeliverableCard
-              key={artifact.id}
-              artifact={artifact}
-              previewGallery={heroPreviewGallery}
-              chatId={chatId}
-              motionExportMeta={motionExportMetaById?.get(artifact.id)}
-              layout={layoutFor(artifact)}
-              isActiveInViewer={Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id)}
-              onOpenArtifactId={onOpenArtifactId}
-              onCopyText={onCopyText}
-              onNotify={onNotify}
-              onOpenAccountSettings={onOpenAccountSettings}
-              onOpenInDesignStudio={onOpenInDesignStudio}
-              onOpenInMotionStudio={onOpenInMotionStudio}
-              onOpenInAssets={onOpenInAssets}
-              onOpenInBrandKit={onOpenInBrandKit}
-            />
+            <Fragment key={artifact.id}>
+              <ArtifactDeliverableCard
+                artifact={artifact}
+                previewGallery={heroPreviewGallery}
+                chatId={chatId}
+                motionExportMeta={versions.get(artifact.id)}
+                layout={layoutFor(artifact)}
+                generating={generating}
+                isActiveInViewer={Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id)}
+                onOpenArtifactId={onOpenArtifactId}
+                onCopyText={onCopyText}
+                onNotify={onNotify}
+                onOpenAccountSettings={onOpenAccountSettings}
+                onOpenInDesignStudio={onOpenInDesignStudio}
+                onOpenInMotionStudio={onOpenInMotionStudio}
+                onOpenInAssets={onOpenInAssets}
+                onOpenInBrandKit={onOpenInBrandKit}
+              />
+              {history.has(artifact.id) && (
+                <MotionExportHistory clips={history.get(artifact.id)!} versions={versions} onOpen={onOpenArtifactId} />
+              )}
+            </Fragment>
           ))}
         </div>
       ) : null}

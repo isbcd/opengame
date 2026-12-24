@@ -4,6 +4,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SuperAgentChat } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
+import { ArtifactDeliverableCard } from './ArtifactDeliverableCard';
+import { apiUrl } from '../../../shared/api-paths';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { ExecutionTimeline } from './ExecutionTimeline';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -35,6 +38,42 @@ describe('ExecutionTimeline motion exports', () => {
     container?.remove();
     container = null;
     vi.restoreAllMocks();
+  });
+
+  it.each([true, false])('extracts the MP4 cover independently of playback and shows only media duration (cloud=%s)', cloud => {
+    setCachedCloudDisklessMode(cloud);
+    const loads: string[] = [];
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+      loads.push(this.getAttribute('src') || '');
+    });
+    const artifact: SuperAgentArtifact = {
+      id: 'export:test', kind: 'motion-export', jobId: 'test', title: 'Film',
+      downloadUrl: apiUrl('exports/test/file'), durationSec: cloud ? 65.2 : undefined,
+      exportRequestedAt: '2026-10-05T10:15:00Z', createdAt: 10, updatedAt: 90000,
+    };
+    const onOpenArtifactId = vi.fn();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => root!.render(
+      <I18nProvider initialLocale="en">
+        <ArtifactDeliverableCard artifact={artifact} layout="hero" onOpenArtifactId={onOpenArtifactId}
+          motionExportMeta={{ versionNumber: 1, totalVersions: 2, isLatest: false }} />
+      </I18nProvider>,
+    ));
+    expect(loads).toContain(cloud ? apiUrl('exports/test/view?frame=1') : apiUrl('exports/test/file'));
+    expect(container.querySelector('.om-sa-deliverable-stage video')).toBeNull();
+    expect(container.textContent).toContain('V1');
+    expect(container.textContent).toContain('Read-only video. Edits apply to the latest project.');
+    expect(container.textContent).toContain(new Date(artifact.exportRequestedAt!).toLocaleString('en', { dateStyle: 'short', timeStyle: 'short' }));
+    expect(container.textContent?.includes('01:05')).toBe(cloud);
+    expect(container.textContent).not.toContain('01:30');
+    expect(container.querySelector('a[download]')?.getAttribute('href')).toBe(
+      cloud ? apiUrl('exports/test/download') : apiUrl('exports/test/file'),
+    );
+    act(() => container!.querySelector<HTMLButtonElement>('.om-sa-deliverable-stage')!.click());
+    expect(onOpenArtifactId).toHaveBeenCalledWith(artifact.id);
+    setCachedCloudDisklessMode(false);
   });
 
   it('binds each export once and collapses only the six remaining audio rows after archive filtering', async () => {

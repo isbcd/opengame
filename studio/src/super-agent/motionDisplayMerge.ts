@@ -56,20 +56,6 @@ export function updateFailedExportIds(
   return next;
 }
 
-export function summarizeArtifactSnapshotState(artifacts: readonly SuperAgentArtifact[]) {
-  const allIds = artifacts.map(item => item.id);
-  const presentedById: Record<string, number> = {};
-  const buildPhaseById: Record<string, string> = {};
-  for (const item of artifacts) {
-    if (typeof item.presentedAt === 'number') presentedById[item.id] = item.presentedAt;
-    if (item.buildPhase) buildPhaseById[item.id] = item.buildPhase;
-  }
-  const sig = artifacts
-    .map(item => `${item.id}:${item.revision ?? ''}:${item.buildPhase ?? ''}:${item.presentedAt ?? item.updatedAt}`)
-    .join('|');
-  return { allIds, presentedById, buildPhaseById, sig };
-}
-
 export function pruneRecoveredFailedExportIds(
   prev: ReadonlySet<string>,
   prevArtifacts: readonly SuperAgentArtifact[],

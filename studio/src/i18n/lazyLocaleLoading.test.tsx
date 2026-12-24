@@ -329,7 +329,7 @@ describe('per-locale lazy i18n loading', () => {
 
   it('loads Motion delivery and read-only project publication copy in all Agent locales', async () => {
     const keys = [
-      'Publish project preview', 'Opens latest editable project', 'Publish project preview & copy link',
+      'Publish project preview', 'Edit latest project', 'Read-only video. Edits apply to the latest project.', 'Publish project preview & copy link',
       'Publishes a read-only browser preview of your current saved project. Viewers cannot edit it.',
       'Sign in to OpenDesign to publish a read-only browser preview of your current saved project.',
       'Read-only preview of the published project snapshot. Viewers cannot edit. Updating keeps this link.',
@@ -360,8 +360,8 @@ describe('per-locale lazy i18n loading', () => {
     expect(translate('zh-CN', 'Prototype')).toBe('交互原型');
     expect(translate('zh-CN', 'Mobile App')).toBe('移动应用');
     expect(translate('zh-CN', 'Website clone')).toBe('网页复刻');
-    expect(translate('zh-CN', 'Live artifact')).toBe('动态数据看板');
-    expect(translate('zh-CN', 'WebGL')).toBe('WebGL 交互');
+    expect(translate('zh-CN', 'Live artifact')).toBe('数据看板');
+    expect(translate('zh-CN', 'WebGL')).toBe('WebGL');
   });
 
   it('localizes poster scenario copy in Design and Super Agent routes across all non-English locales', async () => {

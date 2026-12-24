@@ -295,3 +295,41 @@ test('Motion history reads never reassign exports or alter ISO Pilot saved deliv
     await service.close();
   }
 }));
+
+test('a late Motion export returns to its requesting turn once without stealing focus or credit', () => fixture(async store => {
+  const service = new SuperAgentConversations(store);
+  const internal = service as any;
+  try {
+    const chat = await service.create({ title: 'Late export' });
+    chat.messages.push({ role: 'user', id: 'origin', createdAt: 10, text: 'Export' });
+    const active = {
+      chat, runtimeId: 'pilot', turnUserMessageId: 'origin', turnStartedAt: 10,
+      turnArtifactIds: new Set<string>(), pilotDelivery: { candidates: new Map(), media: new Map(), priorUrls: new Set() },
+    };
+    internal.persist = async () => {};
+    const extract = (tool: string, args: object, value: object) =>
+      internal.extractArtifactFromTool(active, tool, args, value, '');
+    const args = { studio: 'motion', action: 'export', projectId: 'm' };
+    const job = { id: 'late', projectId: 'm', state: 'queued', createdAt: new Date(12).toISOString() };
+    await extract('opendesign_studio_action', args, { studio: 'motion', job, replayed: false });
+    assert.equal(chat.artifacts.length, 0);
+    active.turnUserMessageId = 'later';
+    active.turnStartedAt = 30;
+    active.chat = structuredClone(chat);
+    active.chat.messages.push({ role: 'user', id: 'later', createdAt: 30, text: 'Check' });
+    active.chat.activeArtifactId = 'other';
+    const completed = { ...job, state: 'completed' };
+    const poll = () => extract('opendesign_project_read', { studio: 'motion', action: 'get' }, { projectId: 'm', exportJob: completed });
+    assert.equal(await poll(), undefined);
+    assert.equal(active.chat.artifacts.length, 1);
+    assert.equal(active.chat.artifacts[0].originTurnMessageId, 'origin');
+    assert.equal(await extract('opendesign_job_read', {}, { kind: 'motion_export', job: completed }), undefined);
+    await poll();
+    assert.equal(active.chat.artifacts.length, 1);
+    assert.equal(active.chat.activeArtifactId, 'other');
+    assert.equal(active.turnArtifactIds.size, 0);
+    assert.equal(active.pilotDelivery.candidates.size, 0);
+  } finally {
+    await service.close();
+  }
+}));

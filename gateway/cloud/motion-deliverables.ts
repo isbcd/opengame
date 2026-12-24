@@ -210,7 +210,19 @@ export function deliverScopedLocalStream(params: {
   }
 }
 
+export function recordMotionExportRequest(
+  chat: SuperAgentChat, turnId: string | undefined, jobId: unknown,
+): void {
+  if (!turnId || typeof jobId !== 'string' || !jobId) return;
+  const index = chat.messages.findIndex(message => message.role === 'user' && message.id === turnId);
+  if (index < 0) return;
+  const message = chat.messages[index];
+  const jobs = message.motionExportJobIds ?? [];
+  if (!jobs.includes(jobId)) chat.messages[index] = { ...message, motionExportJobIds: [...jobs, jobId] };
+}
+
 export function resolveMotionExportToolArtifact(params: {
+  messages: SuperAgentChat['messages'];
   chatArtifacts: readonly SuperAgentArtifact[];
   turnArtifactIds?: ReadonlySet<string>;
   turnUserMessageId?: string;
@@ -231,6 +243,7 @@ export function resolveMotionExportToolArtifact(params: {
 }): {
   id: string;
   deliveredMotionProjectId?: string;
+  late: boolean;
   isCurrentTurnExport: boolean;
   hasTimestampedCurrentTurnExport: boolean;
   artifact: SuperAgentArtifact;
@@ -239,10 +252,14 @@ export function resolveMotionExportToolArtifact(params: {
   const id = `export:${job.id}`;
   const existing = chatArtifacts.find(item => item.id === id);
   const requestedAt = parseArtifactTimestampMs(job.createdAt);
+  const origin = params.messages.find(message =>
+    message.role === 'user' && message.motionExportJobIds?.includes(job.id),
+  )?.id;
+  const late = origin !== undefined && origin !== turnUserMessageId;
   const isHistoricalRequery = (existing && (
     (existing.originTurnMessageId && turnUserMessageId && existing.originTurnMessageId !== turnUserMessageId)
     || !turnArtifactIds?.has(existing.id)
-  )) || (readOnly && requestedAt !== undefined && requestedAt < turnStartedAt);
+  )) || (!origin && readOnly && requestedAt !== undefined && requestedAt < turnStartedAt);
   const durationSec = typeof job.mediaDurationSec === 'number' && Number.isFinite(job.mediaDurationSec) && job.mediaDurationSec > 0
     ? job.mediaDurationSec : extractExportVerificationDurationSec(job.verification);
   const meta = {
@@ -260,12 +277,13 @@ export function resolveMotionExportToolArtifact(params: {
   return {
     id,
     deliveredMotionProjectId,
+    late,
     isCurrentTurnExport: Boolean(deliveredMotionProjectId && job.id && (requestedAt === undefined || requestedAt >= turnStartedAt)),
     hasTimestampedCurrentTurnExport: Boolean(job.id && requestedAt !== undefined && requestedAt >= turnStartedAt),
     artifact: {
       id,
       ...meta,
-      originTurnMessageId: existing?.originTurnMessageId ?? turnUserMessageId,
+      originTurnMessageId: existing?.originTurnMessageId ?? origin ?? turnUserMessageId,
       kind: 'motion-export',
       title: `${params.projectTitle || 'Motion'} · MP4`,
       subtitle: 'Exported MP4',

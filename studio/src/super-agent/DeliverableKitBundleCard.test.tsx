@@ -159,6 +159,32 @@ describe('DeliverableKitBundleCard', () => {
     vi.restoreAllMocks();
   });
 
+  it('shows one main export per project with earlier attempts in a closed, playable list', async () => {
+    const open = vi.fn();
+    const clip = (id: string, time: number) => ({
+      ...motionExportArtifact, id, title: id, jobId: id, exportRequestedAt: time, downloadUrl: apiUrl(`exports/${id}/file`),
+    });
+    const cards = [motionProjectArtifact, clip('v1', 1), clip('v3', 3), clip('v2', 2)];
+    await act(async () => root.render(
+      <I18nProvider initialLocale="en">
+        <DeliverablesTurnGroup deliverableArtifacts={cards} heroDeliverables={cards} supportingAssets={[]}
+          heroPreviewGallery={[]} useHeroSingleLayout={false} onOpenArtifactId={open} />
+      </I18nProvider>,
+    ));
+    const main = host.querySelectorAll('[data-kind="motion-export"][data-layout="hero"]');
+    expect(main).toHaveLength(1);
+    expect(main[0].textContent).toContain('v3');
+    const history = host.querySelector('details')!;
+    expect(history.open).toBe(false);
+    expect(history.querySelector('summary')!.textContent).toContain('2');
+    await act(async () => history.querySelector('summary')!.click());
+    const plays = history.querySelectorAll('button');
+    expect(plays[0].textContent).toContain('V2');
+    await act(async () => plays[1].click());
+    expect(open).toHaveBeenCalledWith('v1');
+    expect(history.querySelectorAll('a')[0].getAttribute('href')).toContain('/exports/v2/');
+  });
+
   it('puts a finished Motion export above the compact editor for the same project only', async () => {
     const open = vi.fn();
     const render = async (projectId: string) => {
@@ -175,11 +201,12 @@ describe('DeliverableKitBundleCard', () => {
     expect([...cards].map(card => [card.dataset.kind, card.dataset.layout])).toEqual([
       ['motion-export', 'hero'], ['motion-project', 'compact-motion-project'],
     ]);
-    expect(cards[1].textContent).toContain('Opens latest editable project');
-    expect(cards[1].textContent).toContain('Open editor');
+    expect(cards[1].textContent).toContain('Edit latest project');
     expect(cards[1].querySelector('[aria-label="Publish project preview"]')).toBeTruthy();
     await act(async () => cards[0].querySelector<HTMLButtonElement>('[data-primary]')!.click());
     expect(open).toHaveBeenCalledWith(motionExportArtifact.id);
+    await act(async () => cards[1].querySelector<HTMLButtonElement>('[data-primary]')!.click());
+    expect(open).toHaveBeenLastCalledWith(motionProjectArtifact.id);
     await render('other');
     expect(host.querySelector('.om-sa-deliverable-card[data-layout]')).toBeNull();
   });

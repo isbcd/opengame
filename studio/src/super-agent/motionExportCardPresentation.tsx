@@ -1,8 +1,12 @@
+import { Button } from 'open-design-ui/button';
 import { LEGACY_API_PREFIX } from '../../../shared/api-paths';
 import { motionExportOrderTimestampMs } from '../../../shared/export-spec';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { gameResourceUrl } from '../gameHostBoundary/api';
-import { resolveMotionExportPlayUrl } from './motionExportUrls';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import { useI18n } from '../i18n/I18n';
+import { RemixIcon } from '../icons/RemixIcons';
+import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import type { MotionExportVersionMeta } from './assetPresentation';
 
 type TranslateFn = (key: string, params?: Record<string, string | number>, context?: string) => string;
@@ -21,13 +25,11 @@ export function resolveDeliverableStageVideoUrl(
 
 export function formatMotionDeliverableSubtitle(
   artifact: SuperAgentArtifact,
-  compactProject: boolean,
   motionExportMeta: MotionExportVersionMeta | undefined,
   locale: string,
   t: TranslateFn,
   formatClock: (seconds: number) => string,
 ): string | null {
-  if (compactProject) return t('Opens latest editable project');
   if (artifact.kind !== 'motion-export') return null;
   const multiVersion = Boolean(motionExportMeta && motionExportMeta.totalVersions > 1);
   const history = multiVersion && motionExportMeta && !motionExportMeta.isLatest
@@ -35,7 +37,7 @@ export function formatMotionDeliverableSubtitle(
     : undefined;
   const duration = artifact.durationSec && Number.isFinite(artifact.durationSec) && artifact.durationSec > 0
     ? formatClock(artifact.durationSec).padStart(5, '0') : undefined;
-  return [history || t('Motion Video'), duration].filter(Boolean).join(' · ');
+  return [history || t('Motion Video'), duration, history && t('Read-only video. Edits apply to the latest project.')].filter(Boolean).join(' · ');
 }
 
 export function MotionDeliverableCardTitle({
@@ -56,5 +58,40 @@ export function MotionDeliverableCardTitle({
       {title}
       <span className="om-sa-export-latest">{t('Latest', {}, 'Motion export')}</span>
     </span>
+  );
+}
+
+export function MotionExportHistory({ clips, versions, onOpen }: {
+  clips: SuperAgentArtifact[];
+  versions: ReadonlyMap<string, MotionExportVersionMeta>;
+  onOpen: (id: string) => void;
+}) {
+  const { t, locale } = useI18n();
+  const cloud = useCloudDisklessMode();
+  return (
+    <details className="om-sa-export-history">
+      <summary>{t('Other versions in this turn')} ({clips.length})</summary>
+      <small>{t('Read-only video. Edits apply to the latest project.')}</small>
+      {clips.map(clip => {
+        const download = resolveMotionExportDownloadUrl(clip, cloud);
+        const version = 'V' + versions.get(clip.id)?.versionNumber;
+        const date = new Date(motionExportOrderTimestampMs(clip));
+        return (
+          <div key={clip.id}>
+            <Button variant="plain" type="button" onClick={() => onOpen(clip.id)} aria-label={t('Play') + ' ' + version}>
+              <RemixIcon name="play-fill" size={16} aria-hidden="true" />
+              {version}
+              <time>{date.toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</time>
+            </Button>
+            {download && (
+              <a href={download} download={clip.title + ' ' + version + '.mp4'} aria-label={t('Download') + ' ' + version}>
+                <RemixIcon name="download-2-line" size={14} aria-hidden="true" />
+                {t('Download')}
+              </a>
+            )}
+          </div>
+        );
+      })}
+    </details>
   );
 }

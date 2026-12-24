@@ -82,8 +82,8 @@ export function registerWorkspaceMotionDeliverableTests(deps: {
       .map(item => item.textContent);
     const playing = () => container.querySelector('.om-sa-media-stage video')?.getAttribute('src');
     await vi.waitFor(() => expect(playing()).toBe(first.downloadUrl));
-    expect(cards()).toEqual(['First review', 'Second review', 'Other project']);
-    expect(tabs()).toContain('First review');
+    expect(cards()).toEqual(['Second review', 'Other project']);
+    expect(tabs()).toContain('V1 · First review');
     await act(async () => container.querySelectorAll<HTMLButtonElement>('.om-sa-viewer-tabs [role="tab"]')[1].click());
     expect(playing()).toBe(second.downloadUrl);
     expect(container.querySelector('.om-sa-supporting-assets')).toBeNull();
@@ -134,8 +134,8 @@ export function registerWorkspaceMotionDeliverableTests(deps: {
       for (const listener of listeners) listener({ data: JSON.stringify(next) } as MessageEvent);
     });
     await flush();
-    expect(cards()).toEqual(['First review', 'Second review', 'Other project', 'Final export', 'Older job reported late']);
-    expect(tabs()).toEqual(['First review', 'Second review', 'Other project', 'Archived reel', 'Final export', 'Older job reported late']);
+    expect(cards()).toEqual(['Final export', 'Other project']);
+    expect(tabs()).toEqual(['V1 · First review', 'V2 · Second review', 'Other project', 'Archived reel', 'V4 · Final export', 'V3 · Older job reported late']);
     expect(playing()).toBe(second.downloadUrl);
     expect(container.querySelector('.om-sa-export-title strong')?.getAttribute('title')).toBe('Final export');
     await act(async () => container.querySelector('.om-sa-media-stage video')!.dispatchEvent(new Event('error')));

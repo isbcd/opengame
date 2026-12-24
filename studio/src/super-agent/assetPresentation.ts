@@ -1,6 +1,17 @@
 import { motionExportOrderTimestampMs } from '../../../shared/export-spec';
 import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
-import type { SuperAgentArtifact, SuperAgentChat, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
+import type { SuperAgentArtifact, SuperAgentChat, SuperAgentIntent, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+
+export function modeChatIntent(mode?: SuperAgentCreationModeId | null): SuperAgentIntent | undefined {
+  if (mode === 'game') return 'game';
+  if (mode === 'design') return 'design';
+  if (mode === 'research') return 'research';
+  if (mode === 'visualization') return 'visualization';
+  if (mode === 'tv') return 'tv';
+  if (mode === 'motion' || mode === 'media') return 'video';
+  return undefined;
+}
 
 export const assetKindForModality = {
   image: 'asset-image', video: 'asset-video', audio: 'asset-audio', '3d': 'asset-3d',
@@ -157,10 +168,131 @@ export function collapseSupersededProjectArtifacts(artifacts: readonly SuperAgen
   };
 }
 
+function normalizedMediaStem(value?: string | null): string {
+  if (!value) return '';
+  const cleaned = value.split(/[?#]/)[0] ?? value;
+  const base = cleaned.split('/').pop() ?? cleaned;
+  return base.replace(/\.[a-z0-9]{2,5}$/i, '').trim().toLowerCase();
+}
+
+function mediaArtifactStems(item: SuperAgentArtifact): string[] {
+  const stems: string[] = [];
+  const push = (raw?: string | null) => {
+    const stem = normalizedMediaStem(raw);
+    if (stem && !stems.includes(stem)) stems.push(stem);
+  };
+  push(item.filePath);
+  push(item.title);
+  if (item.url && !item.url.startsWith('data:') && !item.url.startsWith('blob:')) {
+    push(item.url);
+  }
+  return stems;
+}
+
+function looksLikeRawFilenameTitle(title?: string | null): boolean {
+  const trimmed = title?.trim() ?? '';
+  if (!trimmed) return true;
+  return /^[a-z0-9][a-z0-9._-]*$/i.test(trimmed) && (trimmed.includes('-') || trimmed.includes('_') || trimmed === trimmed.toLowerCase());
+}
+
+/**
+ * Collapses temporary workspace `pilot-asset:` media cards when an archived Assets Library
+ * card (`asset:<assetId>:...`) exists for the same media asset (matched by `assetId` or any
+ * shared normalized filename/title stem), returning both the merged artifact list and a
+ * `replaced` ID map so open preview tabs redirect onto the single canonical library tab
+ * instead of showing duplicate localized-title and filename tabs (OPEND-8473, OPEND-8466).
+ */
+export function collapseArchivedPilotMediaArtifacts(
+  artifacts: readonly SuperAgentArtifact[],
+): {
+  artifacts: SuperAgentArtifact[];
+  replaced: Map<string, string>;
+} {
+  const replaced = new Map<string, string>();
+  if (artifacts.length < 2) return { artifacts: [...artifacts], replaced };
+
+  const archivedByAssetId = new Map<string, SuperAgentArtifact>();
+  const archivedByKindAndStem = new Map<string, SuperAgentArtifact>();
+  const pilotMatchedArchived = new Map<string, SuperAgentArtifact>();
+  const pilotByArchivedId = new Map<string, SuperAgentArtifact>();
+
+  for (const item of artifacts) {
+    if (!isMediaArtifact(item.kind)) continue;
+    if (item.assetId && item.id.startsWith('asset:')) {
+      archivedByAssetId.set(`${item.kind}:${item.assetId}`, item);
+      for (const stem of mediaArtifactStems(item)) {
+        archivedByKindAndStem.set(`${item.kind}:${stem}`, item);
+      }
+    }
+  }
+  if (archivedByAssetId.size === 0 && archivedByKindAndStem.size === 0) {
+    return { artifacts: [...artifacts], replaced };
+  }
+
+  for (const item of artifacts) {
+    if (!isMediaArtifact(item.kind) || !item.id.startsWith('pilot-asset:')) continue;
+    let matched: SuperAgentArtifact | undefined;
+    if (item.assetId) {
+      matched = archivedByAssetId.get(`${item.kind}:${item.assetId}`);
+    }
+    if (!matched) {
+      for (const stem of mediaArtifactStems(item)) {
+        matched = archivedByKindAndStem.get(`${item.kind}:${stem}`);
+        if (matched) break;
+      }
+    }
+    if (matched) {
+      replaced.set(item.id, matched.id);
+      pilotMatchedArchived.set(item.id, matched);
+      if (!pilotByArchivedId.has(matched.id)) {
+        pilotByArchivedId.set(matched.id, item);
+      }
+    }
+  }
+  if (replaced.size === 0) return { artifacts: [...artifacts], replaced };
+
+  const out: SuperAgentArtifact[] = [];
+  for (const item of artifacts) {
+    if (pilotMatchedArchived.has(item.id)) continue;
+    const pairedPilot = pilotByArchivedId.get(item.id);
+    if (pairedPilot) {
+      const nextPreviewUrl = item.previewUrl || pairedPilot.previewUrl;
+      const nextFilePath = item.filePath || pairedPilot.filePath;
+      const preferPilotTitle = Boolean(
+        pairedPilot.title?.trim()
+        && looksLikeRawFilenameTitle(item.title)
+        && !looksLikeRawFilenameTitle(pairedPilot.title),
+      );
+      if (
+        nextPreviewUrl !== item.previewUrl
+        || nextFilePath !== item.filePath
+        || preferPilotTitle
+      ) {
+        out.push({
+          ...item,
+          ...(nextPreviewUrl ? { previewUrl: nextPreviewUrl } : {}),
+          ...(nextFilePath ? { filePath: nextFilePath } : {}),
+          ...(preferPilotTitle ? { title: pairedPilot.title } : {}),
+        });
+        continue;
+      }
+    }
+    out.push(item);
+  }
+  return { artifacts: out, replaced };
+}
+
+export function dedupeArchivedPilotMediaArtifacts(
+  artifacts: readonly SuperAgentArtifact[],
+): SuperAgentArtifact[] {
+  return collapseArchivedPilotMediaArtifacts(artifacts).artifacts;
+}
+
 /**
  * Collapses duplicate project-version artifacts (e.g. `game:<id>@1` and `game:<id>@4`) that land
  * within the same turn so each project renders at most one deliverable card per turn while
- * preserving per-turn snapshots across different turns.
+ * preserving per-turn snapshots across different turns. Also deduplicates temporary workspace
+ * `pilot-asset:` media files superseded by an archived library `asset:` card in the same turn.
  */
 export function dedupeTurnProjectArtifacts(artifacts: readonly SuperAgentArtifact[]): SuperAgentArtifact[] {
   if (artifacts.length < 2) return [...artifacts];
@@ -187,16 +319,22 @@ export function dedupeTurnProjectArtifacts(artifacts: readonly SuperAgentArtifac
     emittedKeys.add(key);
     result.push(winnerByKey.get(key)!.item);
   }
-  return result;
+  return dedupeArchivedPilotMediaArtifacts(result);
 }
 
-export function presentChatArtifacts(artifacts: SuperAgentArtifact[]) {
-  return collapseSupersededProjectArtifacts(artifacts);
+export function presentChatArtifacts(artifacts: SuperAgentArtifact[], messages: SuperAgentChat['messages'] = []) {
+  artifacts = visibleMotionArtifacts(artifacts, messages);
+  const { artifacts: withoutSupersededProjects, replaced } = collapseSupersededProjectArtifacts(artifacts);
+  const { artifacts: dedupedMedia, replaced: replacedMedia } = collapseArchivedPilotMediaArtifacts(withoutSupersededProjects);
+  for (const [oldId, nextId] of replacedMedia) {
+    replaced.set(oldId, nextId);
+  }
+  return { artifacts: dedupedMedia, replaced };
 }
 
 export type MotionExportVersionMeta = { versionNumber: number; totalVersions: number; isLatest: boolean };
 
-export function computeMotionExportVersionMeta(artifacts: readonly SuperAgentArtifact[]) {
+function motionExportsByProject(artifacts: readonly SuperAgentArtifact[]) {
   const groups = new Map<string, SuperAgentArtifact[]>();
   for (const card of artifacts) {
     if (card.kind !== 'motion-export' || !card.projectId) continue;
@@ -204,9 +342,15 @@ export function computeMotionExportVersionMeta(artifacts: readonly SuperAgentArt
     group.push(card);
     groups.set(card.projectId, group);
   }
-  const versions = new Map<string, MotionExportVersionMeta>();
   for (const group of groups.values()) {
     group.sort((a, b) => motionExportOrderTimestampMs(a) - motionExportOrderTimestampMs(b));
+  }
+  return groups;
+}
+
+export function computeMotionExportVersionMeta(artifacts: readonly SuperAgentArtifact[]) {
+  const versions = new Map<string, MotionExportVersionMeta>();
+  for (const group of motionExportsByProject(artifacts).values()) {
     group.forEach(({ id }, index) => versions.set(id, {
       versionNumber: index + 1, totalVersions: group.length, isLatest: index === group.length - 1,
     }));
@@ -298,4 +442,53 @@ export function filterDuplicateTurnExportAssets(
     if (hasSource && hasArchive && sameSource !== sameArchive) return false;
     return sameSource || sameArchive;
   }));
+}
+
+// Older conversations retain a project card even after a successful archive.
+// Use the acknowledged project state, never its display name or a pending request.
+function visibleMotionArtifacts(artifacts: SuperAgentArtifact[], messages: SuperAgentChat['messages']) {
+  if (!artifacts.some(card => card.kind === 'motion-project')) return artifacts;
+  const archived = new Set<string>();
+  for (const { toolEvent: event } of messages) {
+    if (event?.status !== 'completed' || event.tool !== 'opendesign_project_write' || !event.outputPreview) continue;
+    let result;
+    try {
+      result = JSON.parse(event.outputPreview);
+    } catch {
+      // Truncated previews cannot prove an archive.
+      continue;
+    }
+    if (result?.studio !== 'motion' || typeof result.projectId !== 'string') continue;
+    if (result.trashed === true) archived.add(result.projectId);
+    if (result.trashed === false) archived.delete(result.projectId);
+  }
+  return archived.size
+    ? artifacts.filter(card => card.kind !== 'motion-project' || !card.projectId || !archived.has(card.projectId))
+    : artifacts;
+}
+
+// The caller has already assigned each card to one user turn. A different
+// project or turn must retain its own primary export.
+export function groupTurnMotionExports(cards: SuperAgentArtifact[]) {
+  const exports = motionExportsByProject(cards);
+  const emitted = new Set<string>();
+  const history = new Map<string, SuperAgentArtifact[]>();
+  const visible: SuperAgentArtifact[] = [];
+  const projects = new Map(cards.filter(c => c.kind === 'motion-project' && c.projectId).map(c => [c.projectId, c]));
+  for (const card of cards) {
+    const key = card.projectId;
+    if (!key || !exports.has(key) || (card.kind !== 'motion-project' && card.kind !== 'motion-export')) {
+      visible.push(card);
+      continue;
+    }
+    if (emitted.has(key)) continue;
+    emitted.add(key);
+    const group = exports.get(key)!;
+    const latest = group[group.length - 1];
+    visible.push(latest);
+    const project = projects.get(key);
+    if (project) visible.push(project);
+    if (group.length > 1) history.set(latest.id, group.slice(0, -1).reverse());
+  }
+  return { visible, history };
 }
