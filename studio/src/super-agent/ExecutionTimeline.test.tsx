@@ -3465,47 +3465,29 @@ describe('failed turn recovery cards', () => {
     expect(container!.querySelector('.om-sa-error-card')).toBeNull();
   });
 
-  it.each([false, true])('groups rate limit actions with fallback model available: %s', async (hasFallback) => {
-    const onContinue = vi.fn();
+  it.each([false, true])('offers only retry for a temporary limit (alternative available: %s)', async hasFallback => {
+    const onRecoverTurn = vi.fn();
     const chat: SuperAgentChat = {
-      id: 'chat-rl',
-      title: 'Rate limit test',
-      state: 'failed',
-      error: 'Upstream model rate_limited',
-      errorCode: 'RATE_LIMITED',
-      createdAt: 1,
-      updatedAt: 2,
-      artifacts: [],
-      approvals: [],
-      messages: [
-        { id: 'u1', role: 'user', text: 'Make a game', createdAt: 1 },
-      ],
+      ...chatWithCards([]), state: 'failed', error: 'Upstream model rate_limited', errorCode: 'RATE_LIMITED',
+      messages: [{ id: 'u1', role: 'user', text: 'Make a game', createdAt: 1 }],
     };
-
     await render(
       <ExecutionTimeline
+        {...timelineCallbacks}
         chat={chat}
         busy={false}
         sending={false}
         fallbackCloudModel={hasFallback ? { id: 'vela/flash', label: 'Flash' } : undefined}
-        onSwitchModelAndRetry={vi.fn()}
-        onContinue={onContinue}
-        onOpenArtifactId={vi.fn()}
-        onPreviewAttachment={vi.fn()}
-        onCopyText={vi.fn()}
-        onApprove={vi.fn()}
+        onRecoverTurn={onRecoverTurn}
+        onContinue={vi.fn()}
       />,
     );
-
-    const card = container!.querySelector<HTMLElement>('.om-sa-error-card');
-    expect(card).not.toBeNull();
-    expect(card!.textContent).toContain('Request temporarily limited');
-    const actions = card!.querySelector('.om-sa-error-actions');
-    const buttons = [...actions!.querySelectorAll('button')];
-    expect(buttons.map(button => button.textContent)).toEqual([
-      'Check plan & credits',
-      ...(hasFallback ? ['Switch to Flash & retry'] : []),
-      'Retry',
-    ]);
+    const card = container!.querySelector<HTMLElement>('.om-sa-error-card')!;
+    expect(card.textContent).not.toMatch(/plan|quota|credits/i);
+    const buttons = card.querySelectorAll('button');
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]!.textContent).toBe('Retry');
+    buttons[0]!.click();
+    expect(onRecoverTurn).toHaveBeenCalledWith('retry');
   });
 });
