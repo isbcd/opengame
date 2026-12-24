@@ -194,6 +194,18 @@ it('renders post-login signup grant activation card for Free users with active g
     expect(cta).toBeTruthy();
     act(() => cta!.click());
     expect(onActivate).toHaveBeenCalledWith('seedream-5.5');
+    expect(accountMock.reportEntitlementGateClick).toHaveBeenCalledWith(
+      'explore',
+      'open_studio',
+      'sidebar_grant_activate_card',
+      expect.objectContaining({ studio_id: 'design', modality: 'image' }),
+    );
+    expect(accountMock.reportEntitlementGateClick).not.toHaveBeenCalledWith(
+      expect.anything(),
+      'open_pricing',
+      expect.anything(),
+      expect.anything(),
+    );
     expect(accountMock.trackV2ElementClicked).toHaveBeenCalledWith(
       expect.objectContaining({ area: 'entitlement_gate', element: 'activate_trial', option_value: 'sidebar_grant_activate_card' }),
       { studio: 'design' },
@@ -373,6 +385,62 @@ it('hides active signup grant card when suppressed by an open modal or already o
     ));
     expect(host.querySelector('[data-testid="sidebar-signup-grant-active-card"]')).not.toBeNull();
     expect(accountMock.trackV2ElementViewedWithEntryId).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('emits V2 element_viewed and element_clicked with shared entry_id on guest login bonus card', () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  vi.mocked(useSignupGrantOffer).mockReturnValue({
+    enabled: true,
+    defaultImageModelId: 'seedream-5.5',
+    models: [{ publicModelId: 'seedream-5.5', modelId: 'seedream-5.5', requestKind: 'image_generations' }],
+  });
+  try {
+    act(() => root.render(
+      <V2RouteContext.Provider value={{ arrival: { arrivalKey: 'explore', page: 'explore', scene: 'gallery', studio: 'none', workType: 'none' }, suppressed: false }}>
+        <I18nProvider initialLocale="en">
+          <SidebarLoginBonusCard guest oneTapSettled page="explore" />
+        </I18nProvider>
+      </V2RouteContext.Provider>,
+    ));
+
+    expect(accountMock.trackV2ElementViewedWithEntryId).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        page: 'explore',
+        scene: 'gallery',
+        area: 'entitlement_gate',
+        element: 'sign_in',
+        hook_id: 'onboarding_signin',
+      }),
+      { viewKey: 'explore_grant_float_card:explore' },
+    );
+    const viewedEntryId = (accountMock.trackV2ElementViewedWithEntryId.mock.calls[0]?.[0] as { entry_id?: string })?.entry_id;
+    expect(viewedEntryId).toBeTruthy();
+    expect(accountMock.reportEntitlementGateView).toHaveBeenCalledExactlyOnceWith(
+      'explore',
+      'explore_grant_float_card',
+      { entry_id: viewedEntryId },
+    );
+
+    const cta = host.querySelector<HTMLButtonElement>('[data-testid="sidebar-login-bonus-card"] button');
+    expect(cta).not.toBeNull();
+    act(() => cta!.click());
+
+    expect(accountMock.trackV2ElementClicked).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        page: 'explore',
+        scene: 'gallery',
+        area: 'entitlement_gate',
+        element: 'sign_in',
+        option_value: 'explore_grant_float_card',
+        hook_id: 'onboarding_signin',
+        entry_id: viewedEntryId,
+      }),
+    );
+    expect(startSignupGrantLogin).toHaveBeenCalledExactlyOnceWith('explore_grant_float_card', 'explore', viewedEntryId);
   } finally {
     act(() => root.unmount());
   }

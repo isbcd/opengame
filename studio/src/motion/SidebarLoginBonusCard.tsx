@@ -150,7 +150,10 @@ export function SidebarLoginBonusCard({
   const offer = useSignupGrantOffer(guest);
   const { account } = useAccountSummary({ eager: false });
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(page) });
-  const [entryId] = useState(newTrackingId);
+  const [guestEntryId, setGuestEntryId] = useState<string>(newTrackingId);
+  const guestEntryIdRef = useRef(guestEntryId);
+  guestEntryIdRef.current = guestEntryId;
+  const guestViewedKeyRef = useRef<string | null>(null);
   const [activeEntryId, setActiveEntryId] = useState<string>(newTrackingId);
   const activeEntryIdRef = useRef(activeEntryId);
   activeEntryIdRef.current = activeEntryId;
@@ -164,8 +167,33 @@ export function SidebarLoginBonusCard({
   );
 
   useEffect(() => {
-    if (showGuestCard) reportEntitlementGateView(page, 'explore_grant_float_card', { entry_id: entryId });
-  }, [showGuestCard, entryId, page]);
+    if (!showGuestCard || routeCtx.suppressed) {
+      guestViewedKeyRef.current = null;
+      return;
+    }
+    const viewKey = `explore_grant_float_card:${page}`;
+    if (guestViewedKeyRef.current === viewKey) return;
+    guestViewedKeyRef.current = viewKey;
+    const v2Result = trackV2ElementViewedWithEntryId(
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'entitlement_gate',
+        element: 'sign_in',
+        hook_id: normalizeHookId('explore_grant_float_card') ?? 'onboarding_signin',
+        entry_id: guestEntryIdRef.current,
+        ...templateTrackingIds(),
+      },
+      { viewKey },
+    );
+    const effectiveEntryId =
+      v2Result?.status === 'duplicate' && v2Result.entryId ? v2Result.entryId : guestEntryIdRef.current;
+    if (effectiveEntryId !== guestEntryIdRef.current) {
+      guestEntryIdRef.current = effectiveEntryId;
+      setGuestEntryId(effectiveEntryId);
+    }
+    reportEntitlementGateView(page, 'explore_grant_float_card', { entry_id: effectiveEntryId });
+  }, [showGuestCard, routeCtx.suppressed, routeCtx.page, routeCtx.scene, page]);
 
   useEffect(() => {
     if (!showActiveCard || routeCtx.suppressed || activeViewedRef.current) return;
@@ -197,14 +225,27 @@ export function SidebarLoginBonusCard({
 
   if (showGuestCard) {
     const families = signupImageFamilies(offer);
+    const handleGuestSignIn = () => {
+      const clickedId = guestEntryIdRef.current;
+      trackV2ElementClicked({
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'entitlement_gate',
+        element: 'sign_in',
+        option_value: 'explore_grant_float_card',
+        hook_id: normalizeHookId('explore_grant_float_card') ?? 'onboarding_signin',
+        entry_id: clickedId,
+        ...templateTrackingIds(),
+      });
+      void startSignupGrantLogin('explore_grant_float_card', page, clickedId);
+    };
     return (
       <section className={styles.card} aria-label={t('Sign in for ~5 free images')} data-testid="sidebar-login-bonus-card">
         <div className={styles.body}>
           <h3 className={styles.title}>{t('Sign in for ~5 free images')}</h3>
           {families && <p className={styles.subtitle}>{t('Supports {models}', { models: families })}</p>}
         </div>
-        <Button variant="plain" type="button" className={styles.cta}
-          onClick={() => void startSignupGrantLogin('explore_grant_float_card', page, entryId)}>
+        <Button variant="plain" type="button" className={styles.cta} onClick={handleGuestSignIn}>
           <span>{t('Go to sign in')}</span><RemixIcon name="arrow-right-line" size={13} className={styles.ctaArrow} />
         </Button>
       </section>
@@ -234,7 +275,7 @@ export function SidebarLoginBonusCard({
       },
       { studio: 'design' },
     );
-    reportEntitlementGateClick(page, 'open_pricing', 'sidebar_grant_activate_card', {
+    reportEntitlementGateClick(page, 'open_studio', 'sidebar_grant_activate_card', {
       studio_id: 'design',
       modality: 'image',
       entry_id: clickedId,

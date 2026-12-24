@@ -86,6 +86,18 @@ describe('SignupGrantRescueHint', () => {
     await act(async () => { btn!.click(); });
 
     expect(mocks.openFreeImageStudio).toHaveBeenCalledWith('seedream-5.5');
+    expect(mocks.reportEntitlementGateClick).toHaveBeenCalledWith(
+      'creative_studio',
+      'open_studio',
+      'balance_gate_grant_rescue',
+      expect.objectContaining({ studio_id: 'super_agent', modality: 'image' }),
+    );
+    expect(mocks.reportEntitlementGateClick).not.toHaveBeenCalledWith(
+      expect.anything(),
+      'open_pricing',
+      expect.anything(),
+      expect.anything(),
+    );
     expect(mocks.trackV2ElementClicked).toHaveBeenCalledWith(
       expect.objectContaining({
         page: 'chat',

@@ -96,7 +96,7 @@ export function SignupGrantRescueHint({
       },
       { studio: studioId },
     );
-    reportEntitlementGateClick('creative_studio', 'open_pricing', 'balance_gate_grant_rescue', {
+    reportEntitlementGateClick('creative_studio', 'open_studio', 'balance_gate_grant_rescue', {
       studio_id: studioId,
       modality: 'image',
       entry_id: clickedId,

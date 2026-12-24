@@ -82,7 +82,7 @@ describe('CreatorValueUpsellStrip', () => {
       expect(mocks.trackV2ElementViewedWithEntryId).toHaveBeenCalledWith(
         expect.objectContaining({
           area: 'entitlement_gate',
-          element: 'gate',
+          element: 'my_works_deliverable_upgrade',
           hook_id: 'artifact_upgrade',
         }),
         expect.objectContaining({ studio: 'motion' }),
@@ -95,7 +95,9 @@ describe('CreatorValueUpsellStrip', () => {
         expect.objectContaining({
           hookId: 'my_works_deliverable_upgrade',
           studioId: 'motion',
+          subGate: 'my_works_deliverable',
           requiredPlan: 'plus',
+          recommendedPlan: 'plus',
         }),
       );
 

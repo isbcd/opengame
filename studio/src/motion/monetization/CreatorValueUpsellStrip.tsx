@@ -138,7 +138,7 @@ export function CreatorValueUpsellStrip({
         page: routeCtx.page,
         ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
         area: 'entitlement_gate',
-        element: 'gate',
+        element: HOOK_ID,
         hook_id: v2HookId,
         entry_id: entryIdRef.current,
         ...templateTrackingIds(),
@@ -195,7 +195,9 @@ export function CreatorValueUpsellStrip({
       modality: 'all',
       entryId: clickedId,
       hookId: HOOK_ID,
+      subGate: 'my_works_deliverable',
       requiredPlan: 'plus',
+      recommendedPlan: 'plus',
     });
     if (typeof isTrackingV2Protocol !== 'function' || !isTrackingV2Protocol()) {
       setEntryId(newCampaignEntryId());
