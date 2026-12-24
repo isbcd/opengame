@@ -32,11 +32,11 @@ function buildHtmlSnapshotCsp(assetsPrefix: string, appOrigin: string): string {
 function buildReviewShellHtml(params: {
   title: string;
   iframeSrc: string;
-  exploreDetailUrl: string;
+  exploreDetailUrl: string | null;
 }): string {
   const safeTitle = escapeHtml(params.title);
   const safeSrc = escapeHtml(params.iframeSrc);
-  const safeExplore = escapeHtml(params.exploreDetailUrl);
+  const safeExplore = params.exploreDetailUrl ? escapeHtml(params.exploreDetailUrl) : null;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -55,7 +55,7 @@ function buildReviewShellHtml(params: {
 <body>
   <header>
     <span>${safeTitle}</span>
-    <a href="${safeExplore}" target="_blank" rel="noopener noreferrer">Open in OpenDesign Explore &amp; Pin Comments</a>
+    ${safeExplore ? `<a href="${safeExplore}" target="_blank" rel="noopener noreferrer">Open in OpenDesign Explore &amp; Pin Comments</a>` : ''}
   </header>
   <iframe src="${safeSrc}" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" referrerpolicy="no-referrer"></iframe>
 </body>
@@ -65,7 +65,7 @@ function buildReviewShellHtml(params: {
 function buildReviewShellResponse(params: {
   title: string;
   iframeSrc: string;
-  exploreDetailUrl: string;
+  exploreDetailUrl: string | null;
   appOrigin: string;
 }): Response {
   const shellHtml = buildReviewShellHtml({
@@ -140,7 +140,7 @@ export function createHtmlSnapshotHostRoutes(deps: {
         return buildReviewShellResponse({
           title: access.item.title,
           iframeSrc: `${directTarget}?embed=1`,
-          exploreDetailUrl: `${cleanAppOrigin}/html-explore/${encodeURIComponent(access.item.slug || access.item.id)}`,
+          exploreDetailUrl: access.item.moderationStatus === 'pending' ? null : `${cleanAppOrigin}/html-explore/${encodeURIComponent(access.item.slug || access.item.id)}`,
           appOrigin: cleanAppOrigin,
         });
       }
@@ -183,7 +183,7 @@ export function createHtmlSnapshotHostRoutes(deps: {
         return buildReviewShellResponse({
           title: access.item.title,
           iframeSrc: `/share/html/${encodeURIComponent(slug)}/${encodedEntry}?embed=1`,
-          exploreDetailUrl: `${cleanAppOrigin}/html-explore/${encodeURIComponent(access.item.slug || access.item.id)}`,
+          exploreDetailUrl: access.item.moderationStatus === 'pending' ? null : `${cleanAppOrigin}/html-explore/${encodeURIComponent(access.item.slug || access.item.id)}`,
           appOrigin: cleanAppOrigin,
         });
       }

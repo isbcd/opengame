@@ -189,8 +189,8 @@ test('cloud upload-deploy serves sandboxed snapshot, respects showShareShell tog
       const shellRes = await h.app.request(sharePath);
       assert.equal(shellRes.status, 200, `Expected review shell on ${sharePath}`);
       const shellBody = await shellRes.text();
-      assert.match(shellBody, /OpenDesign Explore/);
-      assert.match(shellBody, /\/html-explore\//);
+      assert.match(shellBody, /<iframe /);
+      assert.doesNotMatch(shellBody, /\/html-explore\//);
       assert.doesNotMatch(shellBody, /allow-same-origin/);
     }
     const embedRes = await h.app.request(`/share/html/${slug}/?embed=1`);
@@ -224,6 +224,12 @@ test('cloud upload-deploy serves sandboxed snapshot, respects showShareShell tog
       body: JSON.stringify({ decision: 'featured', editorialRank: 1 }),
     });
     assert.equal(approveRes.status, 200);
+
+    for (const path of [uploaded.submission.shareUrl, `/share/html/${slug}`]) {
+      const shellBody = await (await h.app.request(path)).text();
+      assert.match(shellBody, /OpenDesign Explore/);
+      assert.match(shellBody, /\/html-explore\//);
+    }
 
     // An approved snapshot remains indexable without being stored by caches
     const approvedSnap = await h.app.request(`/share/html/${slug}/index.html`);
@@ -723,3 +729,17 @@ for (const [local, billing, expected] of [
     assert.equal(result.status, expected === 'plus' ? 201 : 402);
   });
 }
+
+test('pending share pages keep the author detail available without offering a public detail link', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const { submission } = await h.service.uploadAndDeploy(owner, bundle);
+  assert.equal(submission.moderationStatus, 'pending');
+  assert.equal((await h.service.getItem(owner, submission.slug!)).item.id, submission.id);
+  await assert.rejects(h.service.getItem(freeOwner, submission.slug!), { status: 404 });
+  const response = await h.app.request(submission.shareUrl);
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /<iframe /);
+  assert.doesNotMatch(html, /href="[^"]*\/html-explore\//);
+});
