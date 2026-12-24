@@ -38,10 +38,10 @@ function withActor(app: Hono<CloudEnv>, sessionSecret = 'session-secret-123456')
 }
 
 describe('Confirmed generation scope', () => {
-  function fixture(scope: string | null, staged: string[] = [], withEditors = false) {
+  function fixture(scope: string | null, staged: string[] = [], withEditors = false, copies = 1) {
     const graph = {
       nodes: [
-        ...['a', 'b', 'c'].map(id => ({ id, type: 'video', data: { model: 'happywan', prompt: id } })),
+        ...['a', 'b', 'c'].map(id => ({ id, type: 'video', data: { model: 'happywan', prompt: id, batchCount: id === 'a' ? copies : 1 } })),
         ...(withEditors ? ['e', 'other'].map(id => ({ id, type: 'editor', data: {} })) : []),
       ],
       edges: withEditors ? [{ source: 'a', target: 'e' }, { source: 'c', target: 'other' }] : [],
@@ -65,6 +65,7 @@ describe('Confirmed generation scope', () => {
     const writes: string[] = [];
     const locks: string[] = [];
     const dispatches: string[] = [];
+    const inserts: string[][] = [];
     const orders: { job_id: string; node_id: string; modality: string }[] = [];
     const result = (rows: unknown[]) => ({ rows, rowCount: rows.length });
     const client = {
@@ -92,6 +93,11 @@ describe('Confirmed generation scope', () => {
         if (sql.includes('INSERT INTO tv_jobs')) rows.push(job(args[1], args[2], args[3]));
         const table = /INSERT INTO (tv_\w+)/.exec(sql)?.[1];
         if (table) writes.push(table);
+        if (table === 'tv_video_orders' && sql.includes('execution_id')) {
+          inserts.push(args);
+          orders.push({ job_id: args[4], node_id: args[3], modality: args[11] });
+          return { rows: [], rowCount: 1 };
+        }
         return result([]);
       },
       release() {},
@@ -116,7 +122,7 @@ describe('Confirmed generation scope', () => {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ quoteId: 'q1', ...body }),
     });
     return {
-      quote, writes, rows, canvas, locks, dispatches, orders, enqueued, get steps() { return plan.steps; },
+      quote, writes, rows, canvas, locks, dispatches, orders, inserts, enqueued, get steps() { return plan.steps; },
       run: (node?: string) => post('/generation/projects/p1/canvases/c1' + (node ? '/nodes/' + node : '') + '/run'),
       story: (...ids: string[]) => ids.length === 1
         ? post('/story/generate-node', { target: 'video', nodeId: 'scene-' + ids[0] })
@@ -255,6 +261,55 @@ describe('Confirmed generation scope', () => {
     assert.equal((await f.run('other')).status, 409);
     assert.deepEqual(f.enqueued, [f.rows[0].id]);
     assert.deepEqual(f.writes, ['tv_dag_runs', 'tv_jobs', 'tv_video_orders', 'tv_jobs', 'tv_video_orders']);
+  });
+
+  for (const batch of [false, true]) {
+    it(`stages all interactive outputs once via generate-${batch ? 'batch' : 'node'} and waits for the video group`, async () => {
+      const selected = batch ? ['a', 'b'] : ['a'];
+      const staged = batch ? ['a', 'b', 'a', 'a', 'e'] : ['a', 'a', 'a', 'e'];
+      const f = fixture(batch ? 'subset:a,b' : 'a', staged, true, 3);
+      const first = await f.story(...selected);
+      assert.equal(first.status, 202);
+      assert.deepEqual((await first.json() as { jobs: unknown[] }).jobs, f.rows);
+      assert.deepEqual(f.orders.map(o => o.job_id).sort(), f.rows.map(j => j.id).sort());
+      assert.equal(new Set(f.inserts.map(args => args[6])).size, staged.length);
+      assert.deepEqual(f.inserts.filter(args => args[3] === 'a').map(args => args[12]),
+        [null, 'user_confirmed_regenerate', 'user_confirmed_regenerate']);
+      assert.deepEqual(f.steps.map(s => s.nodeId), [...selected, 'e']);
+      assert.deepEqual(f.steps.at(-1)?.parents, ['a']);
+      assert.equal(f.orders.at(-1)?.modality, 'editor');
+      assert.deepEqual(f.enqueued, f.rows.filter(j => j.nodeId !== 'e').map(j => j.id));
+      const replay = await f.story('a');
+      assert.equal(replay.status, 202);
+      assert.deepEqual((await replay.json() as { jobs: unknown[] }).jobs, f.rows);
+      assert.equal(f.inserts.length, staged.length);
+      assert.equal(f.dispatches.length, 1);
+    });
+  }
+
+  it('rejects interactive output counts that differ from the confirmation before staging any orders', async () => {
+    for (const staged of [
+      ['a', 'b', 'e'], ['a', 'a', 'a', 'b', 'e'], ['a', 'b', 'b', 'e'],
+      ['a', 'a', 'e'], ['a', 'a', 'b'], ['a', 'a', 'b', 'e', 'c'], ['a', 'a', 'b', 'e', 'other'],
+    ]) {
+      const f = fixture('subset:a,b', staged, true, 2);
+      const response = await f.story('a', 'b');
+      assert.equal(response.status, 409, staged.join(','));
+      assert.deepEqual(await response.json(), { error: 'batch_mismatch' });
+      assert.deepEqual(f.writes, []);
+      assert.deepEqual(f.dispatches, []);
+    }
+  });
+
+  it('never fills partial interactive orders or stages a group with a non-queued sibling', async () => {
+    for (const partial of [true, false]) {
+      const f = fixture('a', ['a', 'a'], false, 2);
+      if (partial) f.orders.push({ job_id: f.rows[0].id, node_id: 'a', modality: 'video' });
+      else f.rows[1].status = 'running';
+      assert.equal((await f.story('a')).status, 409);
+      assert.deepEqual(f.writes, []);
+      assert.deepEqual(f.dispatches, []);
+    }
   });
 
   it('returns the existing interactive run snapshot on a single-scene replay', async () => {

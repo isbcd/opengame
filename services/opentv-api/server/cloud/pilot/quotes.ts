@@ -869,20 +869,35 @@ async function queue(
   return Boolean(created.rowCount);
 }
 
-async function stageOrders(
+export function quoteBatchCounts(graph: QuoteGraph, selected: { has(id: string): boolean }) {
+  const counts = new Map<string, number>();
+  for (const node of graph.nodes) {
+    if (!selected.has(node.id)) continue;
+    const rawKind = String(node.type ?? (node.data as Record<string, unknown>)?.nodeType ?? '').trim().toLowerCase();
+    if (rawKind === 'image' || rawKind === 'video' || rawKind === 'audio') {
+      counts.set(node.id, normalizeBatchCount((node.data as Record<string, unknown>)?.batchCount));
+    }
+  }
+  return counts;
+}
+
+type OrderJob = { job_id: string; node_id: string };
+
+export async function stageOrders(
   client: PoolClient,
   actor: WorkspaceActor,
   project: string,
-  input: Batch,
+  input: Pick<Batch, 'canvasId' | 'batchId'>,
   quote: string,
   runId: string,
   steps: Step[],
+  lockedJobs?: readonly OrderJob[],
 ) {
-  const { rows: jobRows } = await client.query<{ job_id: string; node_id: string }>(
+  const jobRows = lockedJobs ?? (await client.query<OrderJob>(
     `SELECT job_id, node_id FROM tv_jobs WHERE workspace_id=$1 AND run_id=$2`,
     [actor.workspaceId, runId],
-  );
-  if (!jobRows.length) return false;
+  )).rows;
+  if (!jobRows.length) return 0;
   const byNode = new Map<string, string[]>();
   for (const row of jobRows) {
     const list = byNode.get(row.node_id);
@@ -895,7 +910,7 @@ async function stageOrders(
     [actor.workspaceId, project, input.canvasId],
   );
   let seq = BigInt(latest.rows[0]?.seq ?? '0');
-  let inserted = false;
+  let inserted = 0;
   for (const step of steps) {
     const jobIds = byNode.get(step.nodeId);
     if (!jobIds?.length) continue;
@@ -929,7 +944,7 @@ async function stageOrders(
           ],
         );
       }
-      if (res.rowCount) inserted = true;
+      if (res.rowCount) inserted++;
     }
   }
   return inserted;
@@ -1036,14 +1051,7 @@ export function quotes(
         );
         if (!confirmed.rowCount) throw new Denied(409, 'QUOTE_EXPIRED');
         const executionNodeIds = [...costs.keys(), ...extraEditorNodeIds];
-        const nodeBatchCounts = new Map<string, number>();
-        for (const node of parsedGraph.nodes) {
-          if (!costs.has(node.id)) continue;
-          const rawKind = String(node.type ?? (node.data as Record<string, unknown>)?.nodeType ?? '').trim().toLowerCase();
-          if (rawKind === 'image' || rawKind === 'video' || rawKind === 'audio') {
-            nodeBatchCounts.set(node.id, normalizeBatchCount((node.data as Record<string, unknown>)?.batchCount));
-          }
-        }
+        const nodeBatchCounts = quoteBatchCounts(parsedGraph, costs);
         if (
           inserted.rowCount &&
           !(await queue(client, actor, project, input, card.inputFingerprint, executionNodeIds, nodeBatchCounts))

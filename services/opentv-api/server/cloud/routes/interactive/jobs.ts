@@ -6,9 +6,8 @@ import type { Pool } from 'pg';
 import { batchGenerateSchema, generateNodeSchema, renderVideosSchema } from './schema.ts';
 import { digest } from '../../auth/amr.ts';
 import { type CloudEnv } from '../../auth/session.ts';
-import { confirmedQuoteGraph, confirmedQuoteScope, planQuotedSteps } from '../../pilot/quotes.ts';
+import { confirmedQuoteGraph, confirmedQuoteScope, planQuotedSteps, quoteBatchCounts, stageOrders } from '../../pilot/quotes.ts';
 import { redis, runtime } from '../../runtime.ts';
-import { orderKey } from '../../workers/gen/plan.ts';
 import { advance, jobView, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
 import type { MediaJob } from '../../workers/media/jobs.ts';
 import { name, transaction } from '../projects/common.ts';
@@ -58,8 +57,8 @@ async function generate(db: Pool, c: Request, bus: () => Transport, one: boolean
     if (scope === undefined) fail(409, 'batch_mismatch');
     const { rows } = await tx.query<JobView>(jobView + ` AND j.run_id=$2 AND j.amr_workspace_member_id=$3 FOR UPDATE OF j`,
       [ws, run, c.get('actor').memberId]);
-    const jobIds = new Set(rows.map(j => j.nodeId));
-    if ([...ids].some(id => !jobIds.has(id))) fail(409, 'batch_mismatch');
+    const nodeIds = new Set(rows.map(j => j.nodeId));
+    if ([...ids].some(id => !nodeIds.has(id))) fail(409, 'batch_mismatch');
     const prior = await tx.query(`SELECT job_id, node_id, modality FROM tv_video_orders
       WHERE workspace_id=$1 AND quote_id=$2 AND job_id=ANY($3)`, [ws, quoteId, rows.map(j => j.id)]);
     if (prior.rowCount) {
@@ -68,22 +67,21 @@ async function generate(db: Pool, c: Request, bus: () => Transport, one: boolean
       return { run, jobs: rows };
     }
     const confirmed = confirmedQuoteGraph(project, canvasId, quote, snapshot, scope);
-    if (!confirmed || jobIds.size !== rows.length || rows.some(j => !confirmed.allowed.has(j.nodeId) ||
-        (!ids.has(j.nodeId) && !confirmed.editors.has(j.nodeId)))) fail(409, 'batch_mismatch');
-    const steps = planQuotedSteps(confirmed.graph, jobIds);
-    const latest = await tx.query(`SELECT COALESCE(max(order_seq),0) AS seq FROM tv_video_orders
-      WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3`, [ws, project, canvasId]);
-    let seq = BigInt(latest.rows[0].seq);
-    for (const step of steps) {
-      const job = rows.find(j => j.nodeId === step.nodeId)!;
-      if (job.status !== 'queued') fail(409, 'job_not_queued');
-      const order = String(++seq);
-      await tx.query(`INSERT INTO tv_video_orders(workspace_id,project_id,canvas_id,node_id,job_id,order_seq,
-        idempotency_key,request_body_sha256,quote_id,execution_id,batch_id,modality,status,inspect_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',now())`,
-        [ws, project, canvasId, step.nodeId, job.id, order, orderKey(ws, job.id, order),
-          digest(step.body), quoteId, run, quote.batch_id, step.modality ?? 'video']);
+    if (!confirmed || nodeIds.size !== confirmed.allowed.size || [...nodeIds].some(id =>
+        !confirmed.allowed.has(id) || (!ids.has(id) && !confirmed.editors.has(id)))) fail(409, 'batch_mismatch');
+    // Check every node against the exact snapshot used by Pilot before staging any paid work.
+    const counts = quoteBatchCounts(confirmed.graph, confirmed.allowed);
+    for (const job of rows) {
+      const remaining = counts.get(job.nodeId) ?? 1;
+      if (remaining === 0) fail(409, 'batch_mismatch');
+      counts.set(job.nodeId, remaining - 1);
     }
+    if ([...counts.values()].some(count => count !== 0)) fail(409, 'batch_mismatch');
+    if (rows.some(job => job.status !== 'queued')) fail(409, 'job_not_queued');
+    const steps = planQuotedSteps(confirmed.graph, confirmed.allowed);
+    const inserted = await stageOrders(tx, c.get('actor'), project, { canvasId, batchId: quote.batch_id },
+      quoteId, run, steps, rows.map(job => ({ job_id: job.id, node_id: job.nodeId })));
+    if (inserted !== rows.length) fail(409, 'batch_mismatch');
     await bus().save(ws, run, { steps, sessionHash: digest(cookie) });
     return { run };
   });
