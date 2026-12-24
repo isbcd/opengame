@@ -7,6 +7,7 @@ import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { safeSessionStorage } from '../utils/safeStorage';
 import type { AgentSelection } from './ConversationStream';
 import { LANDING_HOME_HANDOFF_POINTER_KEY } from './landingHomeHandoff';
+import { buildAutoSendTurnPayload } from './optimisticHandoff';
 import { landingSubmissionGuard, useLandingHomeHandoff } from './useLandingHomeHandoff';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -29,9 +30,13 @@ vi.mock('../gameHostBoundary/chrome', () => ({
   currentGameUrl: () => new URL(mocks.currentHref),
   replaceGameUrl: (next: string) => mocks.replaceGameUrl(next),
 }));
-vi.mock('../motion/superAgentHandoff', () => ({
-  holdSuperAgentHandoff: (payload: SuperAgentHandoffPayload) => mocks.holdSuperAgentHandoff(payload),
-}));
+vi.mock('../motion/superAgentHandoff', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../motion/superAgentHandoff')>();
+  return {
+    ...actual,
+    holdSuperAgentHandoff: (payload: SuperAgentHandoffPayload) => mocks.holdSuperAgentHandoff(payload),
+  };
+});
 vi.mock('../motion/AccountSettings', () => ({
   readHostedAccountSummary: (...args: unknown[]) => mocks.readHostedAccountSummary(...args),
 }));
@@ -1189,5 +1194,90 @@ describe('useLandingHomeHandoff', () => {
     expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledWith('h-expire-during-upload');
     expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
     expect(applyPendingHandoff).not.toHaveBeenCalled();
+  });
+
+  it('resolves provider-prefixed runtime models and carries the full ID on auto-send', async () => {
+    const record = {
+      id: 'h-provider-prefixed-model',
+      createdAt: Date.now(),
+      ownerKind: 'authenticated' as const,
+      ownerAccountId: 'app-user-1',
+      rolloutAutoSend: true,
+      prompt: 'Build a landing page with the selected cloud model',
+      mode: 'website' as const,
+      model: 'gpt-6.3-astra',
+      media: {},
+      files: [],
+    };
+    mocks.currentHref = 'https://open-design.ai/studio/agent?home_handoff=h-provider-prefixed-model&auto_send=1';
+    mocks.readHostedAccountSummary.mockResolvedValue({
+      state: 'signed-in',
+      userId: 'studio-u1',
+      appUserId: 'app-user-1',
+      activeWorkspace: { id: 'workspace-a' },
+    });
+    mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
+    mocks.deleteLandingHomeHandoff.mockResolvedValue(undefined);
+
+    const agents: LocalAgent[] = [
+      {
+        id: 'pilot',
+        name: 'Cloud',
+        installed: true,
+        models: [
+          { id: 'default', label: 'Default' },
+          { id: 'vela/gpt-6.3-astra', label: 'GPT-6.3 Astra' },
+        ],
+      } as unknown as LocalAgent,
+    ];
+
+    const applyPendingHandoff = vi.fn();
+    const markModelPicked = vi.fn();
+    const harness = { selection: { engine: 'pilot', model: 'default', reasoning: 'default' } as AgentSelection };
+
+    function Harness() {
+      const [selection, setSelection] = useState<AgentSelection>({
+        engine: 'pilot',
+        model: 'default',
+        reasoning: 'default',
+      });
+      harness.selection = selection;
+      const routedChatIdRef = useRef<string | null>(null);
+      useLandingHomeHandoff({
+        active: true,
+        agents,
+        agentsLoaded: true,
+        chatId: null,
+        cloudGuest: false,
+        cloudAccountEpoch: 1,
+        selection,
+        routedChatIdRef,
+        setSelection,
+        markModelPicked,
+        onChatIdChange: vi.fn(),
+        applyPendingHandoff,
+      });
+      return null;
+    }
+
+    await act(async () => { root.render(<Harness />); });
+    await flush(12);
+
+    expect(markModelPicked).toHaveBeenCalledTimes(1);
+    expect(harness.selection.model).toBe('vela/gpt-6.3-astra');
+    expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(1);
+    const dispatched = mocks.holdSuperAgentHandoff.mock.calls[0]?.[0] as SuperAgentHandoffPayload;
+    expect(dispatched.autoSend).toBe(true);
+    const { turn } = buildAutoSendTurnPayload({
+      payload: dispatched,
+      handoffAttachments: dispatched.attachments ?? [],
+      reuse: null,
+      selection: harness.selection,
+      turnModel: harness.selection.model,
+      permissionMode: 'auto',
+    });
+    expect(turn.model).toBe('vela/gpt-6.3-astra');
+    expect(applyPendingHandoff).toHaveBeenCalledTimes(1);
   });
 });
