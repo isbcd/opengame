@@ -593,11 +593,6 @@ function MotionProjectThumb({
           setStatus('ready');
           return;
         }
-        if (res.status === 404) {
-          motionThumbStateCache.set(cacheKey, 'missing');
-          setStatus('missing');
-          return;
-        }
         if (res.status === 401 || res.status === 403 || res.status >= 500) {
           setStatus('missing');
           return;
@@ -626,9 +621,6 @@ function MotionProjectThumb({
           setStatus('pending');
           timer = setTimeout(() => { void pollHead(0); }, MOTION_THUMB_RETRY_DELAYS_MS[0]);
           return;
-        }
-        if (res.status === 404) {
-          motionThumbStateCache.set(cacheKey, 'missing');
         }
         setStatus('missing');
       } catch {
