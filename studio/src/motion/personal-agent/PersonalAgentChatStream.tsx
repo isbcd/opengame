@@ -143,7 +143,7 @@ export function PersonalAgentChatStream({
               <h2 className="om-title om-pa-empty-title">
                 {t('Bring OpenDesign into your messaging apps — create with a message')}
               </h2>
-              <p className="om-muted om-pa-empty-desc">
+              <p className="om-muted om-pa-empty-desc" data-quiet="">
                 {t('Images, videos, short dramas, designs, and live deploys — just send a message.')}
               </p>
             </div>
