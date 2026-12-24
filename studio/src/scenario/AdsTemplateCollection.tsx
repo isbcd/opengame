@@ -210,7 +210,6 @@ export function AdsTemplateCollection({
       ...mpProductItems,
       ...mpPromoItems,
       ...mpLandingItems,
-      ...ugcVideoItems,
       ...tiktokVideoItems,
       ...sTierCuratedPool.map(toCuratedItem),
     ];
@@ -221,7 +220,7 @@ export function AdsTemplateCollection({
     );
 
     return {
-      all: featuredMix,
+      all: [...ugcVideoItems, ...featuredMix],
       product: productItems,
       landing: landingItems,
       ugc: ugcItems,
