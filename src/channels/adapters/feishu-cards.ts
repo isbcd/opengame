@@ -114,11 +114,16 @@ function rewriteMarkdownImagesOutsideFences(
         if (url.startsWith('img_')) {
           return full;
         }
+        const isWorkspaceFileContent = /\/(?:motion-api|cloud-api|api)\/super-agent\/file-content(?:[?#]|$)/i.test(url);
         const isLocalAsset = url.includes(legacyAssetsSegment)
           || url.includes('/cloud-api/assets/')
+          || isWorkspaceFileContent
           || /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(url);
         if (opts?.hasUploadedImages && isLocalAsset) {
           return '';
+        }
+        if (isWorkspaceFileContent) {
+          return `🖼️ ${alt || 'Image'}`;
         }
         if (/^https?:\/\//i.test(url)) {
           return `[🖼️ ${alt || CHANNEL_STATIC_COPY.feishuViewImage}](${url})`;
@@ -338,37 +343,51 @@ export function buildFeishuCardPayload(
   }
 
   if (safeLinks.length > 0) {
-    elements.push({
-      tag: 'column_set',
-      flex_mode: 'none',
-      horizontal_spacing: '8px',
-      columns: safeLinks.map((link, idx) => ({
-        tag: 'column',
-        width: 'auto',
-        vertical_align: 'center',
-        elements: [
-          {
-            tag: 'button',
-            text: { tag: 'plain_text', content: link.label.slice(0, 40) },
-            type:
-              idx === 0
-              && actions.length === 0
-              && (message.cardTone === 'done' || message.cardTone === 'approval')
-                ? 'primary'
-                : 'default',
-            behaviors: [
+    // Render at most 2 link buttons per row (2x2 bisect grid for 3-4 links) so narrow
+    // Feishu panes never clip or crush button copy (OPEND-8922).
+    const formatButtonLabel = (raw: string): string => {
+      const cleaned = raw.trim();
+      return cleaned.length > 24 ? `${cleaned.slice(0, 23)}…` : cleaned;
+    };
+    for (let rowStart = 0; rowStart < safeLinks.length; rowStart += 2) {
+      const row = safeLinks.slice(rowStart, rowStart + 2);
+      const isTwoUp = row.length === 2;
+      elements.push({
+        tag: 'column_set',
+        flex_mode: isTwoUp ? 'bisect' : 'none',
+        horizontal_spacing: '8px',
+        columns: row.map((link, offset) => {
+          const idx = rowStart + offset;
+          return {
+            tag: 'column',
+            width: isTwoUp ? 'weighted' : 'auto',
+            ...(isTwoUp ? { weight: 1 } : {}),
+            vertical_align: 'center',
+            elements: [
               {
-                type: 'open_url',
-                default_url: link.url,
-                pc_url: link.url,
-                ios_url: link.url,
-                android_url: link.url,
+                tag: 'button',
+                text: { tag: 'plain_text', content: formatButtonLabel(link.label) },
+                type:
+                  idx === 0
+                  && actions.length === 0
+                  && (message.cardTone === 'done' || message.cardTone === 'approval')
+                    ? 'primary'
+                    : 'default',
+                behaviors: [
+                  {
+                    type: 'open_url',
+                    default_url: link.url,
+                    pc_url: link.url,
+                    ios_url: link.url,
+                    android_url: link.url,
+                  },
+                ],
               },
             ],
-          },
-        ],
-      })),
-    });
+          };
+        }),
+      });
+    }
   }
 
   const footerLines: string[] = [];

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import type { ChannelPlatform, FeishuRegistrationDomain } from '../../../../shared/channels';
@@ -20,6 +20,44 @@ export type ChannelSetupGuideProps = {
   fallbackSteps: readonly string[];
   onCopyText: (text: string, feedback: string) => Promise<void>;
 };
+
+const FEISHU_CONSOLE_URL_RE = /(https:\/\/open\.(?:feishu\.cn|larksuite\.com)\/app\b)/g;
+
+function adaptGuideCopyForDomain(
+  text: string,
+  platform: ChannelPlatform,
+  feishuDomain?: FeishuRegistrationDomain,
+): string {
+  if (platform === 'feishu' && feishuDomain === 'lark') {
+    return text.replace(/https:\/\/open\.feishu\.cn\/app\b/g, 'https://open.larksuite.com/app');
+  }
+  return text;
+}
+
+function renderGuideTextWithLinks(
+  raw: string,
+  platform: ChannelPlatform,
+  feishuDomain?: FeishuRegistrationDomain,
+): ReactNode {
+  const adapted = adaptGuideCopyForDomain(raw, platform, feishuDomain);
+  const parts = adapted.split(FEISHU_CONSOLE_URL_RE);
+  if (parts.length === 1) return adapted;
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <a
+        key={`${part}-${idx}`}
+        href={part}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="om-channel-external-link"
+      >
+        {part}
+      </a>
+    ) : (
+      <Fragment key={idx}>{part}</Fragment>
+    ),
+  );
+}
 
 function adaptCommandForDomain(
   command: string,
@@ -189,12 +227,14 @@ export function ChannelSetupGuide({
 
       {expanded && (
         <div className="om-channel-guide-body">
-          <p className="om-channel-guide-summary">{guide.summary}</p>
+          <p className="om-channel-guide-summary">
+            {renderGuideTextWithLinks(guide.summary, platform, feishuDomain)}
+          </p>
 
           {guide.pitfallCallout && (
             <div className="om-channel-guide-callout" role="note">
               <RemixIcon name="alert-line" size={15} className="om-channel-guide-callout-icon" />
-              <p>{guide.pitfallCallout}</p>
+              <p>{renderGuideTextWithLinks(guide.pitfallCallout, platform, feishuDomain)}</p>
             </div>
           )}
 
@@ -223,7 +263,11 @@ export function ChannelSetupGuide({
           )}
 
           <div className="om-channel-guide-panel" role="tabpanel">
-            {activeMode.intro && <p className="om-channel-guide-intro">{activeMode.intro}</p>}
+            {activeMode.intro && (
+              <p className="om-channel-guide-intro">
+                {renderGuideTextWithLinks(activeMode.intro, platform, feishuDomain)}
+              </p>
+            )}
 
             <ol className="om-channel-guide-step-list">
               {activeMode.steps.map((step) => (
@@ -234,12 +278,14 @@ export function ChannelSetupGuide({
                     </span>
                     <div className="om-channel-guide-step-copy">
                       <strong>{step.title}</strong>
-                      <p>{step.description}</p>
+                      <p>{renderGuideTextWithLinks(step.description, platform, feishuDomain)}</p>
                     </div>
                   </div>
 
                   {step.note && (
-                    <p className="om-channel-guide-step-note">{step.note}</p>
+                    <p className="om-channel-guide-step-note">
+                      {renderGuideTextWithLinks(step.note, platform, feishuDomain)}
+                    </p>
                   )}
 
                   {step.checklist && step.checklist.length > 0 && (
@@ -247,7 +293,7 @@ export function ChannelSetupGuide({
                       {step.checklist.map((item) => (
                         <li key={item}>
                           <RemixIcon name="check-line" size={13} className="om-channel-guide-check-icon" />
-                          <span>{item}</span>
+                          <span>{renderGuideTextWithLinks(item, platform, feishuDomain)}</span>
                         </li>
                       ))}
                     </ul>

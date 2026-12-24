@@ -334,6 +334,8 @@ export type ChannelArtifactSummary = {
   versionId?: string;
   sessionId?: string;
   jobId?: string;
+  filePath?: string;
+  rootKey?: string;
   url?: string;
   previewUrl?: string;
   downloadUrl?: string;

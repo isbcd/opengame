@@ -87,14 +87,32 @@ export function humanizeChannelLinkLabel(
   if (lower === 'preview website / design' || lower === 'preview design') {
     return copy.linkPreviewDesign;
   }
-  if (lower === 'download image') {
-    return copy.linkDownloadImage;
+  const dlImageMatch = /^download image(?:\s+#?(\d+))?$/.exec(lower);
+  if (dlImageMatch) {
+    return dlImageMatch[1] ? `${copy.linkDownloadImage} ${dlImageMatch[1]}` : copy.linkDownloadImage;
   }
-  if (lower === 'download video') {
-    return copy.linkDownloadVideo;
+  const dlVideoMatch = /^download video(?:\s+#?(\d+))?$/.exec(lower);
+  if (dlVideoMatch) {
+    return dlVideoMatch[1] ? `${copy.linkDownloadVideo} ${dlVideoMatch[1]}` : copy.linkDownloadVideo;
   }
-  if (lower === 'download audio') {
-    return copy.linkDownloadAudio;
+  const dlAudioMatch = /^download audio(?:\s+#?(\d+))?$/.exec(lower);
+  if (dlAudioMatch) {
+    return dlAudioMatch[1] ? `${copy.linkDownloadAudio} ${dlAudioMatch[1]}` : copy.linkDownloadAudio;
+  }
+  if (lower.startsWith('download ')) {
+    // Avoid leaking raw English "Download <very long asset title>" on localized channel cards (OPEND-8922).
+    const rest = trimmed.slice('download '.length).trim();
+    if (/\.(?:mp4|webm|mov)(?:$|\s)/i.test(rest) || /\bvideo\b/i.test(rest)) {
+      return copy.linkDownloadVideo;
+    }
+    if (/\.(?:mp3|wav|m4a|ogg)(?:$|\s)/i.test(rest) || /\b(?:audio|voice|sound)\b/i.test(rest)) {
+      return copy.linkDownloadAudio;
+    }
+    if (/\.(?:png|jpe?g|webp|gif)(?:$|\s)/i.test(rest) || /\b(?:image|poster|banner|cover|photo|illustration)\b/i.test(rest)) {
+      return copy.linkDownloadImage;
+    }
+    const shortRest = rest.length > 12 ? `${rest.slice(0, 11)}…` : rest;
+    return shortRest ? `${copy.linkDownloadPrefix} ${shortRest}` : copy.linkViewOutput;
   }
   if (!trimmed && /\/agent(?:\/|$)/i.test(url)) {
     return taskLabel;
