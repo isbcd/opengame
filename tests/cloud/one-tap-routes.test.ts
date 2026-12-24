@@ -552,7 +552,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(guestEnDest.origin, 'https://open-design.ai');
     assert.equal(guestEnDest.searchParams.get('game_id'), 'runner');
     assert.equal(guestEnDest.searchParams.get('template_id'), 'original');
-    assert.equal(guestEnDest.pathname, '/pricing');
+    assert.equal(guestEnDest.pathname, '/pricing/');
     assert.equal(guestEnDest.searchParams.get('od_entry_id'), 'guest-1');
     assert.equal(guestEnDest.searchParams.get('od_campaign_id'), 'qa_camp_02');
     assert.equal(guestEnDest.searchParams.get('utm_source'), 'qa_test');
@@ -565,17 +565,17 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(guestZhPricing.status, 302);
     const guestZhDest = new URL(guestZhPricing.headers.get('location')!);
     assert.equal(guestZhDest.origin, 'https://open-design.ai');
-    assert.equal(guestZhDest.pathname, '/zh/pricing');
+    assert.equal(guestZhDest.pathname, '/zh/pricing/');
     assert.equal(guestZhDest.searchParams.get('od_entry_id'), 'guest-zh-1');
 
-    for (const localePath of ['/ja/pricing', '/pt-br/pricing']) {
+    for (const localePath of ['/ja/pricing', '/pt-br/pricing', '/fr/pricing/']) {
       const guestLocalePricing = await app.request(
         `/auth/upgrade-handoff?targetPath=${encodeURIComponent(localePath)}&od_origin=openmotion&od_entry_source=openmotion_manage_subscription&od_entry_id=guest-loc-1`,
       );
       assert.equal(guestLocalePricing.status, 302);
       const guestLocaleDest = new URL(guestLocalePricing.headers.get('location')!);
       assert.equal(guestLocaleDest.origin, 'https://open-design.ai');
-      assert.equal(guestLocaleDest.pathname, localePath);
+      assert.equal(guestLocaleDest.pathname, localePath.replace(/\/?$/, '/'));
       assert.equal(guestLocaleDest.searchParams.get('od_entry_id'), 'guest-loc-1');
     }
 
@@ -668,9 +668,9 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
 
   it('binds subscription tickets to the selected AMR workspace in each configured cloud environment', async () => {
     for (const environment of [
-      { api: 'https://lane.amr-api.example', console: 'https://lane.console.example' },
-      { api: 'https://test.amr-api.example', console: 'https://test.console.example/cloud' },
-      { api: AMR_API_URL, console: 'https://open-design.ai/cloud' },
+      { api: 'https://lane.amr-api.example', console: 'https://lane.console.example', pricingSuffix: '' },
+      { api: 'https://test.amr-api.example', console: 'https://test.console.example/cloud', pricingSuffix: '' },
+      { api: AMR_API_URL, console: 'https://open-design.ai/cloud', pricingSuffix: '/' },
     ]) {
       const config = makeConfig({
         APP_PRODUCT: 'opengame',
@@ -839,7 +839,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
           const guest = await app.request(link);
           assert.equal(guest.status, 302);
           const location = new URL(guest.headers.get('location')!);
-          assert.equal(location.pathname, pathname);
+          assert.equal(location.pathname, pathname + environment.pricingSuffix);
           assert.equal(location.searchParams.has('studioReturnPage'), false);
         }
         const before = attempts;
@@ -912,7 +912,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       const fallback = createAuthRoutes({ config, store, cache });
       const guestPricing = await fallback.request('/auth/upgrade-handoff?targetPath=%2Fpricing');
       assert.equal(guestPricing.status, 302);
-      assert.equal(guestPricing.headers.get('location'), new URL('/pricing', environment.console).href);
+      assert.equal(guestPricing.headers.get('location'), new URL('/pricing' + environment.pricingSuffix, environment.console).href);
       for (const path of [request, '/auth/upgrade-handoff?targetPath=%2Fdashboard&billing=plan', '/auth/upgrade-handoff?targetPath=%2Fpricing']) {
         const unavailable = await fallback.request(path, { headers });
         assert.equal(unavailable.status, 503);
@@ -1016,7 +1016,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(guest.status, 302);
     const guestDest = new URL(guest.headers.get('location')!);
     assert.equal(guestDest.origin, 'https://open-design.ai');
-    assert.equal(guestDest.pathname, '/pricing');
+    assert.equal(guestDest.pathname, '/pricing/');
     assert.equal(guestDest.searchParams.get('od_placement_id'), 'gui__studio__header__all');
     assert.equal(guestDest.searchParams.get('od_entry_source'), 'header_pricing');
 
@@ -2877,7 +2877,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       assert.equal(fallbackPricing.status, 302);
       assert.equal(
         fallbackPricing.headers.get('location'),
-        'https://open-design.ai/pricing?od_origin=openmotion&od_entry_id=no-amr-1',
+        'https://open-design.ai/pricing/?od_origin=openmotion&od_entry_id=no-amr-1',
       );
 
       const fallbackDashboard = await noAmrApp.request(
