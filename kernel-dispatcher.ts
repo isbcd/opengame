@@ -1648,6 +1648,7 @@ export async function dispatchKernelTool(
           }
           return phase1.runSerialized(() => community.listModerationQueue(
             typeof rest.status === 'string' ? rest.status as any : 'all',
+            typeof rest.adminToken === 'string' ? rest.adminToken : undefined,
           ));
         }
         if (sub === 'withdraw') {
@@ -1660,6 +1661,7 @@ export async function dispatchKernelTool(
           return phase1.runSerialized(() => community.reviewModeration(submissionId, {
             decision,
             reason: typeof rest.reason === 'string' ? rest.reason : undefined,
+            adminToken: typeof rest.adminToken === 'string' ? rest.adminToken : undefined,
           }));
         }
         // sub === 'submit': either deploy+submit raw HTML/ZIP/dir/remote-payload or submit an existing publication.

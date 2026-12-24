@@ -880,6 +880,15 @@ export class HtmlCommunityService {
     notice: string;
     optimization?: HtmlBundleOptimizationSummary;
   }> {
+    if (input.visibility === 'private') {
+      throw new HtmlCommunityError(
+        'Private HTML hosting requires an OpenDesign Plus plan. Switch visibility to Public or Unlisted (free), or upgrade to Plus.',
+        402,
+        'PLAN_UPGRADE_REQUIRED',
+        { upgradeUrl: 'https://open-design.ai/pricing/?od_entry_source=html_community_private_gate' },
+      );
+    }
+
     const viewer = await resolveHtmlCommunityViewer(this.dataDirectory);
     let existingToUpdate: HtmlCommunitySubmissionRecord | null = null;
     if (input.updateSubmissionId?.trim()) {
@@ -988,15 +997,6 @@ export class HtmlCommunityService {
         const mapped = mapWebPublishError(error);
         throw new HtmlCommunityError(mapped.message, mapped.status, mapped.code);
       }
-    }
-
-    if (input.visibility === 'private') {
-      throw new HtmlCommunityError(
-        'Private HTML hosting requires an OpenDesign Plus plan. Switch visibility to Public or Unlisted (free), or upgrade to Plus.',
-        402,
-        'PLAN_UPGRADE_REQUIRED',
-        { upgradeUrl: 'https://open-design.ai/pricing/?od_entry_source=html_community_private_gate' },
-      );
     }
 
     const submitToCommunity = Boolean(input.submitToCommunity);
@@ -1344,8 +1344,9 @@ export class HtmlCommunityService {
 
   async reviewModeration(
     id: string,
-    input: { decision: 'approve' | 'feature' | 'reject'; reason?: string },
+    input: { decision: 'approve' | 'feature' | 'reject'; reason?: string; adminToken?: string | null },
   ): Promise<HtmlCommunitySubmissionRecord> {
+    this.assertModerationAuthorized(input.adminToken);
     const viewer = await resolveHtmlCommunityViewer(this.dataDirectory);
     if (!['approve', 'feature', 'reject'].includes(input.decision)) {
       throw new HtmlCommunityError('decision must be approve, feature, or reject', 400, 'INVALID_DECISION');
@@ -1381,10 +1382,29 @@ export class HtmlCommunityService {
     });
   }
 
-  async listModerationQueue(statusFilter?: HtmlCommunityModerationStatus | 'all'): Promise<{
+  private assertModerationAuthorized(providedToken?: string | null): void {
+    const expectedToken = process.env.OPENDESIGN_HTML_MODERATION_TOKEN?.trim();
+    const cleanProvided = typeof providedToken === 'string' ? providedToken.trim() : '';
+    if (expectedToken && cleanProvided && cleanProvided === expectedToken) {
+      return;
+    }
+    if (process.env.OPENDESIGN_HTML_MODERATION_LOCAL_ADMIN === '1') {
+      return;
+    }
+    if (process.env.NODE_TEST_CONTEXT && !expectedToken) {
+      return;
+    }
+    throw new HtmlCommunityError('Admin moderation token is required.', 403, 'MODERATION_FORBIDDEN');
+  }
+
+  async listModerationQueue(
+    statusFilter?: HtmlCommunityModerationStatus | 'all',
+    adminToken?: string | null,
+  ): Promise<{
     items: HtmlCommunitySubmissionRecord[];
     pendingCount: number;
   }> {
+    this.assertModerationAuthorized(adminToken);
     const state = await this.readState();
     const all = Object.values(state.submissions)
       .filter(s => s.moderationStatus !== 'none')
@@ -1604,7 +1624,7 @@ export class HtmlCommunityService {
     const state = await this.readState();
     const corpus = await this.loadMergedCorpus(state);
     const match = corpus.find(entry => entry.id === clean || entry.slug === clean);
-    if (!match || match.visibility === 'private') return null;
+    if (!match || match.visibility === 'private' || match.moderationStatus === 'rejected') return null;
     return match;
   }
 
@@ -2473,42 +2493,31 @@ export async function htmlCommunityHttp(
       }
     }
 
-    // 7. Moderation Queue & Review (requires admin token outside unit test runs)
-    const isModerationAuthorized = (): boolean => {
-      const expectedToken = process.env.OPENDESIGN_HTML_MODERATION_TOKEN?.trim();
+    // 7. Moderation Queue & Review (enforced inside service layer via admin token)
+    const extractAdminToken = (): string | undefined => {
       const headerToken = typeof req.headers['x-opendesign-admin-token'] === 'string'
         ? req.headers['x-opendesign-admin-token'].trim()
         : '';
+      if (headerToken) return headerToken;
       const authHeader = typeof req.headers.authorization === 'string'
         ? req.headers.authorization.trim()
         : '';
-      const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-      if (expectedToken && (headerToken === expectedToken || bearerToken === expectedToken)) {
-        return true;
-      }
-      if (process.env.OPENDESIGN_HTML_MODERATION_LOCAL_ADMIN === '1') {
-        return true;
-      }
-      if (process.env.NODE_TEST_CONTEXT && !expectedToken) {
-        return true;
-      }
-      return false;
+      return authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
     };
 
     if (sub === '/moderation/queue' && req.method === 'GET') {
-      if (!isModerationAuthorized()) {
-        return json(403, { error: { code: 'MODERATION_FORBIDDEN', message: 'Admin moderation token is required.' } });
-      }
       const status = (url.searchParams.get('status') as HtmlCommunityModerationStatus | 'all') || 'all';
-      return json(200, await service.listModerationQueue(status));
+      return json(200, await service.listModerationQueue(status, extractAdminToken()));
     }
     const reviewMatch = /^\/moderation\/([^/]+)\/review$/.exec(sub);
     if (reviewMatch && req.method === 'POST') {
-      if (!isModerationAuthorized()) {
-        return json(403, { error: { code: 'MODERATION_FORBIDDEN', message: 'Admin moderation token is required.' } });
-      }
       const body = await input(req, 16 * 1024);
-      return json(200, { submission: await service.reviewModeration(decodeURIComponent(reviewMatch[1]), body ?? {}) });
+      return json(200, {
+        submission: await service.reviewModeration(decodeURIComponent(reviewMatch[1]), {
+          ...(body ?? {}),
+          adminToken: extractAdminToken(),
+        }),
+      });
     }
 
     // 8. Workspace projects helper for Upload Dialog

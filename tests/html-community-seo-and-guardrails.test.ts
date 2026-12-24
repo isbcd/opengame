@@ -102,6 +102,34 @@ test('moderation HTTP endpoint rejects unauthorized requests when token is confi
     const unauth = await fetch(`${base}/moderation/queue`);
     assert.equal(unauth.status, 403);
 
+    // Direct service call (e.g. via MCP) must also enforce admin token
+    const svc = htmlCommunityFor(dir);
+    await assert.rejects(
+      () => svc.reviewModeration('nonexistent', { decision: 'approve' }),
+      (err: any) => err?.status === 403 && err?.code === 'MODERATION_FORBIDDEN',
+    );
+
+    // Private visibility must fail BEFORE touching any cloud publish service
+    let publishCalls = 0;
+    const guardedSvc = htmlCommunityFor(path.join(dir, 'private-check'), {
+      webPublishService: {
+        publish: async () => {
+          publishCalls += 1;
+          throw new Error('should never publish private request');
+        },
+      } as any,
+    });
+    await assert.rejects(
+      () => guardedSvc.deployAndMaybeSubmit({
+        mode: 'html',
+        htmlContent: '<!doctype html><html><body><h1>Secret</h1><p>Private roadmap document.</p></body></html>',
+        visibility: 'private',
+      }, 'http://127.0.0.1'),
+      (err: any) => err?.status === 402 && err?.code === 'PLAN_UPGRADE_REQUIRED',
+    );
+    assert.equal(publishCalls, 0);
+    closeHtmlCommunityFor(path.join(dir, 'private-check'));
+
     const authed = await fetch(`${base}/moderation/queue`, {
       headers: { 'X-OpenDesign-Admin-Token': 'test-secret-admin-token' },
     });

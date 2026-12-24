@@ -2341,7 +2341,10 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       const seoItem = itemParam
         ? await htmlCommunityFor((store.workspaceStore ?? store).directory).findItemForSeo(itemParam).catch(() => null)
         : null;
-      const etagSuffix = Buffer.from(`${url.pathname}:${seoItem?.updatedAt ?? 0}`).toString('base64url').slice(0, 24);
+      const etagSuffix = createHash('sha256')
+        .update(`${reqOrigin}\0${url.pathname}\0${seoItem?.id ?? ''}\0${seoItem?.updatedAt ?? 0}`)
+        .digest('base64url')
+        .slice(0, 24);
       if (await serveEditorFile(url, res, req, {
         etagSuffix,
         transformStudioHtml: html => injectHtmlCommunitySeo(html, url.pathname, reqOrigin, seoItem),
