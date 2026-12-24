@@ -130,40 +130,12 @@ export function peekCachedSuperAgentChat(id: string): SuperAgentChat | undefined
  * currently held snapshot (e.g. a delayed Stop HTTP receipt resolving after a newer turn
  * has already started).
  */
-export function isStaleSuperAgentSnapshot(
-  current: SuperAgentChat | null | undefined,
-  incoming: SuperAgentChat,
-): boolean {
+import { mergeMotionDisplayFields, type ChatSnapshotSource } from './motionDisplayMerge';
+
+export function isStaleSuperAgentSnapshot(current: SuperAgentChat | null | undefined, incoming: SuperAgentChat): boolean {
   if (!current || current.id !== incoming.id) return false;
-  if (incoming.updatedAt < current.updatedAt) return true;
-  if (incoming.updatedAt === current.updatedAt && incoming.messages.length < current.messages.length) return true;
-  return false;
-}
-
-export type ChatSnapshotSource = 'snapshot' | 'http-patch';
-
-// A PATCH receipt can come from a gateway with older metadata than the stream for the same write.
-export function mergeMotionDisplayFields(
-  current: SuperAgentChat | null | undefined, next: SuperAgentChat, source: ChatSnapshotSource = 'snapshot',
-): SuperAgentChat {
-  if (current === next || current?.id !== next.id || current.updatedAt !== next.updatedAt) return next;
-  const previous = new Map(current.artifacts.map(card => [card.id, card]));
-  let changed = false;
-  const artifacts = next.artifacts.map(card => {
-    if (card.kind !== 'motion-export' && card.kind !== 'asset-video') return card;
-    const prior = previous.get(card.id);
-    if (!prior || prior.kind !== card.kind || prior.jobId !== card.jobId
-      || prior.assetId !== card.assetId || prior.versionId !== card.versionId) return card;
-    let merged = card;
-    for (const key of ['archiveAssetId', 'archiveVersionId', 'sourceExportJobId', 'durationSec', 'exportAvailable'] as const) {
-      if ((source === 'http-patch' || card[key] === undefined) && prior[key] !== undefined && prior[key] !== card[key]) {
-        merged = { ...merged, [key]: prior[key] };
-        changed = true;
-      }
-    }
-    return merged;
-  });
-  return changed ? { ...next, artifacts } : next;
+  return incoming.updatedAt < current.updatedAt
+    || (incoming.updatedAt === current.updatedAt && incoming.messages.length < current.messages.length);
 }
 
 export function seedCachedSuperAgentChat(chat: SuperAgentChat, source: ChatSnapshotSource = 'snapshot'): void {

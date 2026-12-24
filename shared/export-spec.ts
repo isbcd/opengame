@@ -27,6 +27,15 @@ export function motionExportOrderTimestampMs(artifact: { exportRequestedAt?: num
   return parseArtifactTimestampMs(artifact.exportRequestedAt) ?? parseArtifactTimestampMs(artifact.createdAt) ?? 0;
 }
 
+export type MotionExportArtifactFields = {
+  exportRequestedAt?: number | string;
+  archiveAssetId?: string;
+  archiveVersionId?: string;
+  sourceExportJobId?: string;
+  exportAvailable?: boolean;
+  originTurnMessageId?: string;
+};
+
 export function extractExportVerificationDurationSec(verification: unknown): number | undefined {
   const valid = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
   if (!verification || typeof verification !== 'object') return undefined;

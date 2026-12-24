@@ -116,8 +116,8 @@ const LazySupportingAssetLightbox = preloadableLazyWithChunkReload(() =>
     ensureActiveLocaleNamespaces(['assets']).catch(() => {}),
   ]).then(([module]) => ({ default: module.SupportingAssetLightbox })),
 );
+import { isManualMotionSelection, mergeMotionDisplayFields, pruneRecoveredFailedExportIds, summarizeArtifactSnapshotState, updateFailedExportIds, type ChatSnapshotSource } from './motionDisplayMerge';
 import {
-  type ChatSnapshotSource,
   approveSuperAgentAction,
   closeSuperAgentBrowserTab,
   compactSuperAgentChat,
@@ -129,7 +129,6 @@ import {
   fetchWorkspaceResources,
   getSuperAgentChat,
   isStaleSuperAgentSnapshot,
-  mergeMotionDisplayFields,
   listSuperAgentChats,
   peekCachedSuperAgentChat,
   peekCachedSuperAgentChatList,
@@ -150,6 +149,7 @@ import {
   updateSuperAgentQueuedMessage,
 } from './superAgentClient';
 import './superAgent.css';
+import './superAgentMotionDeliverables.css';
 
 type InternalArtifactRoute =
   | { kind: 'artifact'; artifactId: string }
@@ -1052,8 +1052,7 @@ export function SuperAgentWorkspace({
     if (!active || !activeChat || activeChat.id !== chatId) return;
     const explicitIds = presentedAssetIds(activeChat);
     const latest = availableArtifacts(activeChat.artifacts).find(artifact => artifact.id === activeChat.activeArtifactId);
-    if (selectionSourceRef.current === 'user' && activeChat.artifacts.some(card =>
-      card.id === activeTabIdRef.current && (card.kind === 'motion-export' || card.kind === 'motion-project'))) return;
+    if (isManualMotionSelection(activeChat.artifacts, activeTabIdRef.current, selectionSourceRef.current)) return;
     if (!latest?.assetPresentationAt || !explicitIds.has(latest.id) || !hasAutoPreviewContent(activeChat)) return;
     const key = `motion.super-agent.viewed-presentation.${activeChat.id}`;
     const receipt = `${latest.id}:${latest.assetPresentationAt}`;
@@ -1411,6 +1410,9 @@ export function SuperAgentWorkspace({
     }
     const prevChat = latestSnapshot.current;
     next = mergeMotionDisplayFields(prevChat, next, source);
+    if (prevChat && prevChat.id === next.id) {
+      setFailedExportIds(prev => pruneRecoveredFailedExportIds(prev, prevChat.artifacts, next.artifacts));
+    }
     latestSnapshot.current = next;
     seedCachedSuperAgentChat(next, source); syncWorkflowAgentTaskFromChat(next);
     setActiveChat(next);
@@ -1438,23 +1440,8 @@ export function SuperAgentWorkspace({
     }
 
     const { artifacts, replaced } = presentChatArtifacts(availableArtifacts(next.artifacts));
-    const activeId = next.activeArtifactId
-      ? replaced.get(next.activeArtifactId) ?? next.activeArtifactId
-      : undefined;
-    const allIds = artifacts.map(item => item.id);
-    const presentedById: Record<string, number> = {};
-    const buildPhaseById: Record<string, string> = {};
-    for (const item of artifacts) {
-      if (typeof item.presentedAt === 'number') {
-        presentedById[item.id] = item.presentedAt;
-      }
-      if (item.buildPhase) {
-        buildPhaseById[item.id] = item.buildPhase;
-      }
-    }
-    const sig = artifacts
-      .map(item => `${item.id}:${item.revision ?? ''}:${item.buildPhase ?? ''}:${item.presentedAt ?? item.updatedAt}`)
-      .join('|');
+    const activeId = next.activeArtifactId ? replaced.get(next.activeArtifactId) ?? next.activeArtifactId : undefined;
+    const { allIds, presentedById, buildPhaseById, sig } = summarizeArtifactSnapshotState(artifacts);
     const prev = lastArtifactStateRef.current;
     const chatSwitched = prev.chatId !== next.id;
     const switchedBetweenChats = prev.chatId !== null && prev.chatId !== next.id;
@@ -1529,8 +1516,7 @@ export function SuperAgentWorkspace({
         && followedBuild.playedWhileWaiting
         && (followedBuild.artifactId ? activeId === followedBuild.artifactId : activeArtifact?.kind === 'game-project')
         && previewArtifactIdsRef.current.has(activeTabIdRef.current);
-      const keepSelection = (activeArtifact?.kind === 'motion-export' || activeArtifact?.kind === 'motion-project')
-        && selectionSourceRef.current === 'user' && allIds.includes(activeTabIdRef.current);
+      const keepSelection = isManualMotionSelection(artifacts, activeTabIdRef.current, selectionSourceRef.current);
       const shouldPresent = !keepSelection && !playingWhileWaiting && activeArtifact && !isPendingCloudGame(next, activeArtifact)
         && !pendingPublicTrials.current.has(activeArtifact.id) && !isMediaArtifact(activeArtifact.kind) && activeArtifact.kind !== 'workspace-file' && (
         activeRePresented
@@ -1840,7 +1826,7 @@ export function SuperAgentWorkspace({
     markMaterializedInPlace(conversation.id);
     onChatIdChange(conversation.id, true);
     return conversation;
-  }, [selection.runtimeId, selection.engine, requestedCreateModel, permissionMode, applyChatSnapshot, onChatIdChange, upsertGlobalConversation, setConversations]);
+  }, [selection.runtimeId, selection.engine, permissionMode, applyChatSnapshot, onChatIdChange, upsertGlobalConversation, setConversations]);
 
   const applyPendingHandoff = useCallback(() => {
     if (!active) return;
@@ -1951,7 +1937,7 @@ export function SuperAgentWorkspace({
       return activeChat;
     }
     return createChat(init);
-  }, [activeChat, createChat]);
+  }, [activeChat, applyChatSnapshot, createChat]);
 
   const handleCreateConversation = () => {
     pendingMaterializedRef.current = null;
@@ -4338,7 +4324,7 @@ export function SuperAgentWorkspace({
                 artifacts={viewerArtifacts}
                 openTabIds={openTabIds}
                 activeTabId={activeTabId}
-                onMotionExportPlaybackFailed={id => setFailedExportIds(prev => prev.has(id) ? prev : new Set(prev).add(id))}
+                onMotionExportPlaybackState={(id, failed) => setFailedExportIds(prev => updateFailedExportIds(prev, id, failed))}
                 collapseMotionProjectListOnOpen={activeTabId === automaticallyOpenedMotionId}
                 expanded={viewerExpanded}
                 workspaceItems={resourcesCatalog?.items ?? []}

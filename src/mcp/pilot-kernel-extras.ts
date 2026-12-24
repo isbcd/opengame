@@ -14,10 +14,7 @@ import {
   templateLibraryPreview,
 } from '../../shared/workspace-url.ts';
 import type { PilotTurnClaims } from '../auth/pilot-turn-token.ts';
-import {
-  hasMinRole,
-  type AuthContext,
-} from '../contracts/auth.ts';
+import { hasMinRole, type AuthContext } from '../contracts/auth.ts';
 import { CloudError, featureDeferredP2 } from '../contracts/errors.ts';
 import { pilotDesignReadSchema, pilotTurnToolsByName } from './pilot-game-kernel.ts';
 import type { CloudAssetIndexCall, McpDispatchContext, McpDomainPorts } from './tool-dispatcher.ts';
@@ -28,13 +25,7 @@ const BUILTIN_PROP_KIT_RE = /^opengame-kits:[a-z0-9_-]+\/[a-z0-9_-]+$/;
 const DESIGN_SYSTEM_CATALOG_PREFIX = 'design-system:';
 const SAFE_GAME_ASSET_PATH_RE = /^assets\/(?:[a-zA-Z0-9._-]+\/)*[a-zA-Z0-9._-]+$/;
 const WORKSPACE_SURFACE_FORBIDDEN_FIELDS = [
-  'projectId',
-  'sessionId',
-  'assetId',
-  'versionId',
-  'animation',
-  'expectedRevision',
-  'expectedVersionId',
+  'projectId', 'sessionId', 'assetId', 'versionId', 'animation', 'expectedRevision', 'expectedVersionId',
 ] as const;
 
 function isPlainRecord(value: unknown): value is Args {

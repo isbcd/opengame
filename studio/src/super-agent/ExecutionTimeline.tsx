@@ -65,7 +65,7 @@ import { DeliverablesTurnGroup } from './DeliverableKitBundleCard';
 import { isLightboxMediaArtifact } from './MediaPreviewLightbox';
 import { LiveMediaShelf, formatLiveMediaStageLabel } from './SupportingAssetsSection';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
-import { computeMotionExportVersionMeta, filterDuplicateTurnExportAssets, dedupeTurnProjectArtifacts, presentedAssetIds } from './assetPresentation';
+import { computeMotionExportVersionMeta, dedupeTurnProjectArtifacts, partitionTurnDeliverables, presentedAssetIds, resolveMotionExportTurnOwnership } from './assetPresentation';
 import { FilesChangedCard, UnifiedDiffView } from './ChangedFilesTree';
 import { InlineMentionChip } from './MentionNode';
 import { ResourceThumbImage, resourceIcon, resourceImagePreviewUrl, resourceKey } from './ResourcePickerDialog';
@@ -278,22 +278,7 @@ export function countConversationTurns(messages: readonly SuperAgentMessage[] | 
 function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): TurnGroup[] {
   const artifactsById = new Map(chat.artifacts.map(a => [a.id, a]));
   const rawTurns = splitMessagesIntoRawTurns(chat.messages);
-
-  const exportTurns = new Map<string, number>();
-  const turnByMessage = new Map(rawTurns.map((group, index) => [group.user?.id, index]));
-  for (const artifact of chat.artifacts) {
-    if (artifact.kind !== 'motion-export' || !artifact.originTurnMessageId) continue;
-    const origin = turnByMessage.get(artifact.originTurnMessageId);
-    if (origin !== undefined) exportTurns.set(artifact.id, origin);
-  }
-  // Older cards may appear in several status reads. The first explicit reference wins over a later update.
-  rawTurns.forEach((group, index) => {
-    for (const message of group.rest) {
-      for (const id of [message.toolEvent?.artifactId, ...(message.artifactIds ?? [])]) {
-        if (id && artifactsById.get(id)?.kind === 'motion-export' && !exportTurns.has(id)) exportTurns.set(id, index);
-      }
-    }
-  });
+  const exportTurns = resolveMotionExportTurnOwnership(chat.artifacts, artifactsById, rawTurns);
   const claimedArtifactIds = new Set<string>();
   return rawTurns.map((group, idx) => {
     const isCurrentRunningTurn = isChatActive && idx === rawTurns.length - 1;
@@ -2824,32 +2809,11 @@ export function ExecutionTimeline({
                 (chat.intent && chat.intent !== 'coding')
                 || (!chat.intent && chat.engine === 'pilot'),
               );
-              const primaryKinds = new Set<SuperAgentArtifact['kind']>([
-                'game-project',
-                'design-project',
-                'motion-project',
-                'motion-export',
-              ]);
-              const supportingKinds = new Set<SuperAgentArtifact['kind']>([
-                'asset-image',
-                'asset-audio',
-                'asset-video',
-                'asset-3d',
-              ]);
-              const primaryArtifacts = deliverableArtifacts.filter(artifact => primaryKinds.has(artifact.kind));
-              const hasPrimaryProject = primaryArtifacts.length > 0;
-              const heroDeliverables = hasPrimaryProject
-                ? [
-                    ...primaryArtifacts,
-                    ...deliverableArtifacts.filter(
-                      artifact => !primaryKinds.has(artifact.kind) && !supportingKinds.has(artifact.kind),
-                    ),
-                  ]
-                : deliverableArtifacts;
-              const supportingAssets = hasPrimaryProject
-                ? filterDuplicateTurnExportAssets(heroDeliverables,
-                    deliverableArtifacts.filter(artifact => supportingKinds.has(artifact.kind)), failedExportIds, cloud)
-                : [];
+              const { primaryArtifacts, hasPrimaryProject, heroDeliverables, supportingAssets } = partitionTurnDeliverables(
+                deliverableArtifacts,
+                failedExportIds,
+                cloud,
+              );
               const heroPreviewGallery = heroDeliverables.filter(isLightboxMediaArtifact);
               const useHeroSingleLayout =
                 heroDeliverables.length === 1

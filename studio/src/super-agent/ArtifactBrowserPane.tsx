@@ -106,7 +106,7 @@ import type { FeedTransitionDirection } from '../motion/game/gameFeedEngine';
 import { isMultiplayerGameArtifact, isPlayableGameCopy } from '../motion/game/gameSuperAgent';
 import { diagnosticsActive, recordBrowserDiagnostic } from '../motion/diagnostics';
 import { lazyWithChunkReload, preloadableLazyWithChunkReload } from '../utils/chunkReload';
-import { releaseMediaElement } from '../utils/releaseMediaElement';
+import { ManagedMediaElement } from './ManagedMediaElement';
 import { useDeferredIframeSource } from '../utils/useDeferredIframeSource';
 import {
   BrowserAnnotationOverlay,
@@ -243,21 +243,6 @@ function artifactAddressDisplay(artifact: SuperAgentArtifact): string {
 }
 function searchWebUrl(query: string): string {
   return `https://www.bing.com/search?q=${encodeURIComponent(query.trim())}`;
-}
-
-function ManagedMediaElement({ kind, src, onError }: { kind: 'video' | 'audio'; src: string; onError?: () => void }) {
-  const ref = useRef<HTMLVideoElement & HTMLAudioElement>(null);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    // Attach the source after the previous effect has released the player.
-    element.setAttribute('src', src);
-    element.load();
-    return () => releaseMediaElement(element);
-  }, [src, kind]);
-  return kind === 'video'
-    ? <video ref={ref} controls playsInline onError={onError} />
-    : <audio ref={ref} controls />;
 }
 
 function isInspectableGameFile(filePath: string): boolean {
@@ -2907,7 +2892,7 @@ export function ArtifactBrowserPane({
   expanded,
   workspaceItems,
   onSelectTab,
-  onMotionExportPlaybackFailed,
+  onMotionExportPlaybackState,
   onCloseTab,
   onNewTab,
   onOpenWebUrl,
@@ -2954,7 +2939,7 @@ export function ArtifactBrowserPane({
   expanded: boolean;
   workspaceItems: SuperAgentResourceAttachment[];
   onSelectTab: (tabId: string) => void;
-  onMotionExportPlaybackFailed?: (artifactId: string) => void;
+  onMotionExportPlaybackState?: (artifactId: string, failed: boolean) => void;
   onCloseTab: (tabId: string) => void;
   onNewTab: () => void;
   onOpenWebUrl: (url: string) => void;
@@ -5642,8 +5627,13 @@ export function ArtifactBrowserPane({
           />
         ) : activeArtifact.kind === 'motion-export' && motionExportPlayUrl ? (
           <div className="om-sa-media-stage" data-kind="video">
-            <ManagedMediaElement key={activeArtifact.id} kind="video" src={motionExportPlayUrl}
-              onError={() => onMotionExportPlaybackFailed?.(activeArtifact.id)} />
+            <ManagedMediaElement
+              key={activeArtifact.id}
+              kind="video"
+              src={motionExportPlayUrl}
+              onError={() => onMotionExportPlaybackState?.(activeArtifact.id, true)}
+              onCanPlay={() => onMotionExportPlaybackState?.(activeArtifact.id, false)}
+            />
           </div>
         ) : activeArtifact.kind === 'asset-3d' && resolvedMediaUrl ? (
           <ModelAssetPreview

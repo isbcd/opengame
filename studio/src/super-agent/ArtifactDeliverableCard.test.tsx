@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { apiUrl } from '../../../shared/api-paths';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { I18nProvider } from '../i18n/I18n';
@@ -84,13 +85,13 @@ describe('ArtifactDeliverableCard', () => {
     });
     const artifact: SuperAgentArtifact = {
       id: 'export:test', kind: 'motion-export', jobId: 'test', title: 'Film',
-      downloadUrl: '/api/exports/test/file', durationSec: cloud ? 65.2 : undefined,
+      downloadUrl: apiUrl('exports/test/file'), durationSec: cloud ? 65.2 : undefined,
       exportRequestedAt: '2026-10-05T10:15:00Z', createdAt: 10, updatedAt: 90000,
     };
     const { container, root, onOpenArtifactId } = renderCard(artifact, {
       layout: 'hero', motionExportMeta: { versionNumber: 1, totalVersions: 2, isLatest: false },
     });
-    expect(loads).toContain(cloud ? '/motion-api/exports/test/view?frame=1' : '/api/exports/test/file');
+    expect(loads).toContain(cloud ? apiUrl('exports/test/view?frame=1') : apiUrl('exports/test/file'));
     expect(container.querySelector('.om-sa-deliverable-stage video')).toBeNull();
     expect(container.textContent).toContain('V1');
     expect(container.textContent).toContain(new Date(artifact.exportRequestedAt!).toLocaleString('en', { dateStyle: 'short', timeStyle: 'short' }));

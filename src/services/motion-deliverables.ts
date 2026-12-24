@@ -8,8 +8,26 @@ import type { Database } from '../db/client.ts';
 import { assets, assetVersions } from '../db/schema/blobs-assets.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import { projects } from '../db/schema/projects.ts';
-import { requireExportFile } from './export-service.ts';
+import { CloudError } from '../contracts/errors.ts';
+import type { JobState } from '../contracts/jobs.ts';
+import { assertTenantScopedKey } from '../infra/storage.ts';
+import {
+  findAttachableMotionProject,
+  listAttachableMotionProjects,
+  type AttachableMotionProjectVisibility,
+} from './motion-attachment-catalog.ts';
 import { loadExportArchives } from './export-archive.ts';
+
+export function requireExportFile(
+  workspaceId: string, state: JobState, s3Key: unknown, sizeBytes: unknown, sha256: unknown,
+) {
+  if (state !== 'completed' || typeof s3Key !== 'string' || !s3Key || typeof sizeBytes !== 'number' || !sizeBytes
+    || typeof sha256 !== 'string' || !sha256) {
+    throw new CloudError('EXPORT_NOT_FOUND', 'Export output artifact is not available yet', { status: 404 });
+  }
+  assertTenantScopedKey(workspaceId, s3Key);
+  return { s3Key, sizeBytes, sha256 };
+}
 
 async function loadMotionMeta(db: Database, ...[owner, artifacts]: Parameters<MotionMetaResolver>): Promise<MotionMetaMap> {
   const result: MotionMetaMap = new Map();
@@ -50,7 +68,9 @@ async function loadMotionMeta(db: Database, ...[owner, artifacts]: Parameters<Mo
       try {
         requireExportFile(workspaceId, row.state, file.s3Key, file.bytes, file.sha256);
         exportAvailable = true;
-      } catch { /* Keep the library copy visible when the file route would reject this job. */ }
+      } catch {
+        // fail-open: keep the library copy visible when the file route would reject this job
+      }
     }
     const key = 'export:' + row.id;
     const archived = isUuid(archive?.assetId) && isUuid(archive.versionId)
@@ -85,6 +105,17 @@ async function loadMotionMeta(db: Database, ...[owner, artifacts]: Parameters<Mo
     if (archived && durationSec) result.get(archived)!.durationSec = durationSec;
   }
   return result;
+}
+
+export function createCloudBridgeMotionBindings(db: Database) {
+  return {
+    resolveMotionDeliverableMeta: ((owner, artifacts) => resolveMotionDeliverableMeta(db, owner, artifacts)) as MotionMetaResolver,
+    motionProjects: {
+      find: (workspaceId: string, projectId: string) => findAttachableMotionProject(db, workspaceId, projectId),
+      list: (workspaceId: string, visibility?: AttachableMotionProjectVisibility) =>
+        listAttachableMotionProjects(db, workspaceId, visibility),
+    },
+  };
 }
 
 export async function resolveMotionDeliverableMeta(db: Database, ...args: Parameters<MotionMetaResolver>): Promise<MotionMetaMap> {

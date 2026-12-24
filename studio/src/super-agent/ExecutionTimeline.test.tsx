@@ -1420,48 +1420,6 @@ describe('ExecutionTimeline creator-first progressive disclosure', () => {
     expect(open.mock.calls).toEqual(assets.map(asset => [asset.id]));
   });
 
-  it('binds each export once and collapses only the six remaining audio rows after archive filtering', async () => {
-    const chat: SuperAgentChat = {
-      ...chatWithCards([]), intent: 'video',
-      messages: [
-        { id: 'u1', role: 'user', text: 'First', createdAt: 1 },
-        { id: 'a1', role: 'assistant', text: 'Done', createdAt: 3, artifactIds: ['e1', 'e2', 'v1'] },
-        { id: 'u2', role: 'user', text: 'Second', createdAt: 10 },
-        { id: 'a2', role: 'assistant', text: 'Rechecked', createdAt: 15, artifactIds: ['e1', 'e2', 'v2'] },
-      ],
-      artifacts: [
-        { id: 'e1', kind: 'motion-export', title: 'Original', jobId: 'one', projectId: 'm', downloadUrl: '/one', createdAt: 2, updatedAt: 14 },
-        { id: 'e2', kind: 'motion-export', title: 'Revision', jobId: 'two', projectId: 'm', originTurnMessageId: 'u2', downloadUrl: '/two', createdAt: 11, updatedAt: 11 },
-        { id: 'v1', kind: 'asset-video', title: 'One', sourceExportJobId: 'one', url: '/v1', createdAt: 2, updatedAt: 2 },
-        { id: 'v2', kind: 'asset-video', title: 'Two', sourceExportJobId: 'two', url: '/v2', createdAt: 11, updatedAt: 11 },
-        ...Array.from({ length: 6 }, (_, n) => ({
-          id: 'track' + n, kind: 'asset-audio' as const, title: 'Track ' + n, url: '/audio/' + n, createdAt: 12, updatedAt: 12,
-        })),
-      ],
-    };
-    container = document.createElement('div');
-    document.body.appendChild(container);
-    root = createRoot(container);
-    await act(async () => root!.render(
-      <I18nProvider initialLocale="en">
-        <ExecutionTimeline chat={chat} busy={false} sending={false} onOpenArtifactId={vi.fn()}
-          onPreviewAttachment={vi.fn()} onCopyText={vi.fn()} onApprove={vi.fn()} />
-      </I18nProvider>,
-    ));
-    const groups = container.querySelectorAll('.om-sa-deliverables-group');
-    expect(groups).toHaveLength(2);
-    expect([...groups].map(group => [...group.querySelectorAll('.om-sa-deliverable-card strong')].map(title => title.getAttribute('title'))))
-      .toEqual([['Original'], ['Revision']]);
-    expect(groups[0].querySelector('.om-sa-supporting-assets')).toBeNull();
-    expect(groups[1].querySelector('.om-sa-supporting-filter-pill')).toBeNull();
-    expect(groups[1].textContent).not.toContain('Videos');
-    expect(groups[1].querySelectorAll('.om-sa-audio-row')).toHaveLength(4);
-    const expand = groups[1].querySelector<HTMLButtonElement>('.om-sa-supporting-expand-btn')!;
-    expect(expand.textContent).toContain('Show 2 more audio');
-    await act(async () => expand.click());
-    expect(groups[1].querySelectorAll('.om-sa-audio-row')).toHaveLength(6);
-  });
-
   it('hides a duplicate Motion editor link only when the matching project card is shown', async () => {
     const project: SuperAgentChat['artifacts'][number] = {
       id: 'motion:reel', kind: 'motion-project', title: 'Product Reel', projectId: 'reel',

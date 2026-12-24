@@ -27,7 +27,7 @@ import { projects } from '../db/schema/projects.ts';
 import type { QueueService } from '../infra/queues.ts';
 import { loadExportArchives, requestExportArchive, type ExportArchiveStatus } from './export-archive.ts';
 import { cancelChannel, jobChannel, projectChannel, type RedisEventBus } from '../infra/redis.ts';
-import { assertTenantScopedKey } from '../infra/storage.ts';
+import { requireExportFile } from './motion-deliverables.ts';
 import { assertAgentProjectAccess, loadProjectOrThrow } from './project-files-service.ts'; import { gatewayCallContextFromAuth } from './model-gateway.ts'; import type { LibraryQuotaGuard } from './library-quota-ledger.ts';
 export type ExportFormat = 'mp4' | 'mov' | 'webm' | 'gif';
 const EXPORT_FORMATS: ReadonlySet<string> = new Set(['mp4', 'mov', 'webm', 'gif']);
@@ -142,17 +142,6 @@ function isPgUniqueViolation(error: unknown): { isUnique: boolean; constraint?: 
   const code = err.code ?? err.cause?.code;
   if (code !== '23505') return { isUnique: false };
   return { isUnique: true, constraint: err.constraint ?? err.cause?.constraint };
-}
-
-export function requireExportFile(
-  workspaceId: string, state: JobState, s3Key: unknown, sizeBytes: unknown, sha256: unknown,
-) {
-  if (state !== 'completed' || typeof s3Key !== 'string' || !s3Key || typeof sizeBytes !== 'number' || !sizeBytes
-    || typeof sha256 !== 'string' || !sha256) {
-    throw new CloudError('EXPORT_NOT_FOUND', 'Export output artifact is not available yet', { status: 404 });
-  }
-  assertTenantScopedKey(workspaceId, s3Key);
-  return { s3Key, sizeBytes, sha256 };
 }
 
 function toExportJobRecord(row: typeof jobs.$inferSelect): ExportJobRecord {

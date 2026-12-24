@@ -27,6 +27,7 @@ import {
 } from './ModeComposerControls';
 import { SUPER_AGENT_MODES } from './ModeResourceShowcase';
 import { registerWorkspaceUploadTests } from './fixtures/workspaceUploadTests';
+import { registerWorkspaceMotionDeliverableTests } from './fixtures/workspaceMotionDeliverableTests';
 import { ConversationStream } from './ConversationStream';
 import { ArtifactBrowserPane } from './ArtifactBrowserPane';
 import { gamePublishActions, gamePublishSessionFor, resetGamePublishStore } from './gamePublish/gamePublishStore';
@@ -398,144 +399,12 @@ it('keeps each MP4 source playable when switching directly between export tabs',
   expect(player?.getAttribute('src')).toBeNull();
 });
 
-it.each(['missing', 'conflicting'])('keeps every MP4, preserves a manual tab on SSE updates and restores the archive on playback failure (%s PATCH metadata)', async mode => {
-  const chatId = '32b46dfe-acd6-4fa8-84da-21861c8bcdf5';
-  const motionExport = (jobId: string, projectId: string, createdAt: number, exportRequestedAt?: number): SuperAgentChat['artifacts'][number] => ({
-    id: `export:${jobId}`,
-    kind: 'motion-export',
-    title: jobId,
-    projectId,
-    jobId,
-    downloadUrl: `/api/exports/${jobId}/file`,
-    createdAt,
-    updatedAt: createdAt,
-    exportRequestedAt,
-  });
-  const first = motionExport('First review', 'motion-a', 2000);
-  const second = motionExport('Second review', 'motion-a', 3000);
-  const other = motionExport('Other project', 'motion-b', 4000);
-  const latest = motionExport('Final export', 'motion-a', 5000, 4500);
-  const late = motionExport('Older job reported late', 'motion-a', 6000, 4200);
-  const archive: SuperAgentChat['artifacts'][number] = {
-    id: 'asset:a:v', kind: 'asset-video', title: 'Archived reel', assetId: 'a', versionId: 'v',
-    sourceExportJobId: second.jobId, url: '/api/assets/a/versions/v/media', createdAt: 3001, updatedAt: 3001,
-  };
-  const initial: SuperAgentChat = {
-    ...sampleChat, id: chatId, state: 'idle', approvals: [],
-    messages: [{ id: 'export-prompt', role: 'user', text: 'Export the video', createdAt: 1000 }],
-    artifacts: [first, second, other, archive], activeArtifactId: first.id, updatedAt: 4000,
-  };
-  const baseFetch = globalThis.fetch;
-  const patch = Promise.withResolvers<Response>();
-  setClientCacheOverrideForTest(true);
-  onTestFinished(() => { setClientCacheOverrideForTest(null); clearSuperAgentCache(); });
-  let selected: string | undefined;
-  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (String(input) !== `${SUPER_AGENT_API}/chats/${chatId}`) return baseFetch(input, init);
-    if (!init?.method || init.method === 'GET') return Response.json({ conversation: initial });
-    if (init.method === 'PATCH') {
-      selected = JSON.parse(String(init.body)).activeArtifactId;
-      return patch.promise;
-    }
-    throw new Error('Unexpected conversation method');
-  });
-
-  await act(async () => root.render(
-    <I18nProvider initialLocale="en">
-      <SuperAgentWorkspace active chatId={chatId} onChatIdChange={vi.fn()}
-        onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
-        onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()}
-      />
-    </I18nProvider>,
-  ));
-  await flush();
-  const openViewer = container.querySelector<HTMLButtonElement>('[aria-label="Artifact Viewer"]')!;
-  await act(async () => openViewer.click());
-  const cards = () => [...container.querySelectorAll('.om-sa-deliverable-card[data-kind="motion-export"] strong')]
-    .map(item => item.getAttribute('title'));
-  const tabs = () => [...container.querySelectorAll('.om-sa-viewer-tabs [role="tab"]')]
-    .map(item => item.textContent);
-  const playing = () => container.querySelector('.om-sa-media-stage video')?.getAttribute('src');
-  await vi.waitFor(() => expect(playing()).toBe(first.downloadUrl));
-  expect(cards()).toEqual(['First review', 'Second review', 'Other project']);
-  expect(tabs()).toContain('First review');
-  await act(async () => container.querySelectorAll<HTMLButtonElement>('.om-sa-viewer-tabs [role="tab"]')[1].click());
-  expect(playing()).toBe(second.downloadUrl);
-  expect(container.querySelector('.om-sa-supporting-assets')).toBeNull();
-
-  const listeners = MockEventSource.instances.at(-1)!.listeners.get('chat')!;
-  expect(selected).toBe(second.id);
-  const enriched = { ...initial, updatedAt: 4500, activeArtifactId: second.id, artifacts: [
-    { ...first, exportAvailable: false },
-    { ...second, archiveAssetId: 'a', archiveVersionId: 'v', durationSec: 12, exportAvailable: true }, other, archive,
-  ] };
-  const push = (chat: SuperAgentChat) => act(async () => {
-    for (const listener of listeners) listener({ data: JSON.stringify(chat) } as MessageEvent);
-  });
-  await push(enriched);
-  expect(container.textContent).toContain('00:12');
-  const unavailable = { ...enriched, artifacts: [
-    enriched.artifacts[0], { ...enriched.artifacts[1], exportAvailable: false }, other, archive,
-  ] };
-  const archiveVisible = () => Boolean(container.querySelector('.om-sa-supporting-assets [aria-label="Preview: Archived reel"]'));
-  const conflict = mode === 'conflicting';
-  if (conflict) {
-    await push(unavailable);
-    expect(archiveVisible()).toBe(true);
-  }
-  const delayed = { ...enriched, pinned: true, artifacts: conflict
-    ? [first, { ...second, exportAvailable: true, durationSec: 13, archiveAssetId: 'old', archiveVersionId: 'old' },
-      other, { ...archive, sourceExportJobId: other.jobId }]
-    : [first, second, other, { ...archive, sourceExportJobId: undefined }],
-  };
-  await act(async () => patch.resolve(Response.json({ conversation: delayed })));
-  await flush();
-  expect.soft(container.textContent?.includes('00:12')).toBe(true);
-  expect.soft(archiveVisible()).toBe(conflict);
-  expect(peekCachedSuperAgentChat(chatId)?.pinned).toBe(true);
-  expect(peekCachedSuperAgentChat(chatId)?.artifacts).toEqual(conflict ? unavailable.artifacts : enriched.artifacts);
-  if (conflict) {
-    const restored = { ...enriched, artifacts: [
-      enriched.artifacts[0], { ...enriched.artifacts[1], durationSec: 14 }, other, archive,
-    ] };
-    await push(restored);
-    expect(archiveVisible()).toBe(false);
-    expect(container.textContent).toContain('00:14');
-    expect(peekCachedSuperAgentChat(chatId)?.artifacts).toEqual(restored.artifacts);
-  }
-
-  await act(async () => {
-    const next = { ...initial, artifacts: [...initial.artifacts, latest, late], activeArtifactId: late.id, updatedAt: 6000 };
-    for (const listener of listeners) listener({ data: JSON.stringify(next) } as MessageEvent);
-  });
-  await flush();
-  expect(cards()).toEqual(['First review', 'Second review', 'Other project', 'Final export', 'Older job reported late']);
-  expect(tabs()).toEqual(['First review', 'Second review', 'Other project', 'Archived reel', 'Final export', 'Older job reported late']);
-  expect(playing()).toBe(second.downloadUrl);
-  expect(container.querySelector('.om-sa-export-title strong')?.getAttribute('title')).toBe('Final export');
-  await act(async () => container.querySelector('.om-sa-media-stage video')!.dispatchEvent(new Event('error')));
-  expect(container.querySelector('.om-sa-supporting-assets [aria-label="Preview: Archived reel"]')).toBeTruthy();
-});
-
-it('returns from a hand-picked image to a newly presented Design project', async () => {
-  const [design, image] = sampleChat.artifacts;
-  await act(async () => root.render(<I18nProvider initialLocale="en">
-    <SuperAgentWorkspace active chatId={CHAT_ID} onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()}
-      onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()} onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} />
-  </I18nProvider>));
-  await flush();
-  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Artifact Viewer"]')!.click());
-  const tabs = '.om-sa-viewer-tabs [role="tab"]';
-  await act(async () => container.querySelectorAll<HTMLButtonElement>(tabs)[1].click());
-  await flush();
-  expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(image.url);
-  const presented = { ...sampleChat, updatedAt: 5000, artifacts: [{ ...design, presentedAt: 5000 }, image] };
-  await act(async () => {
-    for (const listener of MockEventSource.instances.at(-1)!.listeners.get('chat')!) {
-      listener({ data: JSON.stringify(presented) } as MessageEvent);
-    }
-  });
-  expect(container.querySelector(tabs + '[aria-selected="true"]')?.textContent).toContain(design.title);
+registerWorkspaceMotionDeliverableTests({
+  current: () => ({ root, container }),
+  chatId: CHAT_ID,
+  sampleChat,
+  flush,
+  latestEventSource: () => MockEventSource.instances.at(-1)!,
 });
 
 it('keeps the account card retryable when continuing the conversation is rejected', async () => {

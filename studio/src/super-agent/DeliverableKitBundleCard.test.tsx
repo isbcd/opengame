@@ -162,7 +162,7 @@ describe('DeliverableKitBundleCard', () => {
   it('puts a finished Motion export above the compact editor for the same project only', async () => {
     const open = vi.fn();
     const render = async (projectId: string) => {
-      const cards = [motionProjectArtifact, { ...motionExportArtifact, projectId, downloadUrl: '/api/exports/e/file' }];
+      const cards = [motionProjectArtifact, { ...motionExportArtifact, projectId, downloadUrl: apiUrl('exports/e/file') }];
       await act(async () => root.render(
         <I18nProvider initialLocale="en">
           <DeliverablesTurnGroup deliverableArtifacts={cards} heroDeliverables={cards} supportingAssets={[]}

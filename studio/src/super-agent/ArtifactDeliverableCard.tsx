@@ -1,5 +1,4 @@
-import { motionExportOrderTimestampMs } from '../../../shared/export-spec';
-import type { MotionExportVersionMeta } from './assetPresentation';
+import { formatMotionDeliverableSubtitle, MotionDeliverableCardTitle, resolveDeliverableStageVideoUrl } from './motionExportCardPresentation';
 import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { downloadGameFile } from './gameDownload';
 import { embeddedEditors } from '../gameHostBoundary/editor';
@@ -21,20 +20,13 @@ import { designClient } from '../design/designClient';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { modelDisplayLabel } from '../motion/generationLabels';
-import { isMediaArtifact } from './assetPresentation';
-import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
+import { isMediaArtifact, type MotionExportVersionMeta } from './assetPresentation';
+import { resolveMotionExportDownloadUrl } from './motionExportUrls';
 import { buildGamePublishOpenInput, resolveGameCloudTarget, resolvePublishableGameId } from './gamePublish/gamePublishEntry';
 import { gamePublishActions, useGamePublishSession } from './gamePublish/gamePublishStore';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { apiUrl } from '../../../shared/api-paths';
-import {
-  formatAudioClock,
-  isInlineAudioArtifact,
-  isLightboxMediaArtifact,
-  MediaPreviewLightbox,
-  resolveArtifactMediaUrl,
-  useInlineAudioPlayer,
-} from './MediaPreviewLightbox';
+import { formatAudioClock, isInlineAudioArtifact, isLightboxMediaArtifact, MediaPreviewLightbox, resolveArtifactMediaUrl, useInlineAudioPlayer } from './MediaPreviewLightbox';
 
 export type DeliverableTone = 'agent' | 'coding' | 'image' | 'video' | 'audio';
 
@@ -506,17 +498,8 @@ export function ArtifactDeliverableCard({
   const isHero = layout === 'hero';
   const unfinishedGame = isUnfinishedGameArtifact(artifact);
   const compactProject = layout === 'compact-motion-project';
-  const multiVersion = artifact.kind === 'motion-export' && motionExportMeta && motionExportMeta.totalVersions > 1;
-  const history = multiVersion && !motionExportMeta.isLatest
-    ? `V${motionExportMeta.versionNumber} · ${new Date(motionExportOrderTimestampMs(artifact)).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}`
-    : undefined;
-  const duration = artifact.durationSec && Number.isFinite(artifact.durationSec) && artifact.durationSec > 0
-    ? formatAudioClock(artifact.durationSec).padStart(5, '0') : undefined;
-  const subtitleText = compactProject ? t('Opens latest editable project')
-    : artifact.kind === 'motion-export' ? [history || t('Motion Video'), duration].filter(Boolean).join(' · ')
-    : unfinishedGame
-    ? t('The Agent stopped before finishing this game.')
-    : formatArtifactCardSubtitle(artifact, t);
+  const subtitleText = formatMotionDeliverableSubtitle(artifact, compactProject, motionExportMeta, locale, t, formatAudioClock)
+    ?? (unfinishedGame ? t('The Agent stopped before finishing this game.') : formatArtifactCardSubtitle(artifact, t));
   const cloud = useCloudDisklessMode();
   const cloudTarget = !unfinishedGame && (!cloud || artifact.kind === 'motion-project') ? resolveArtifactCloudTarget(artifact) : null;
   // Game publish wizard: only local workspace game projects can be packaged/published to platforms.
@@ -555,11 +538,7 @@ export function ArtifactDeliverableCard({
 
   const coverCandidates = buildCoverCandidates(artifact);
   const thumbUrl = unfinishedGame ? null : coverCandidates[coverIdx] ?? null;
-  const stageVideoUrl = !thumbUrl && (artifact.kind === 'motion-export' || artifact.kind === 'asset-video')
-    ? (artifact.kind === 'motion-export'
-        ? resolveMotionExportPlayUrl(artifact, cloud)
-        : gameResourceUrl((artifact.url || artifact.downloadUrl || '').replace(/^\/api\//, '/motion-api/'))) || null
-    : null;
+  const stageVideoUrl = resolveDeliverableStageVideoUrl(artifact, thumbUrl, cloud);
   const hasVisualStage = isHero && Boolean(thumbUrl || stageVideoUrl);
   const isPortraitCover = Boolean(thumbUrl && artifact.kind === 'game-project' && artifact.scenario === 'portrait');
   const isPortraitCapture = Boolean(isPortraitCover && thumbUrl && /\/assets\/cover\.png(?:$|\?)/i.test(thumbUrl));
@@ -714,13 +693,7 @@ export function ArtifactDeliverableCard({
     </div>
   ) : null;
 
-  const title = <strong title={artifact.title}>{artifact.title}</strong>;
-  const cardTitle = multiVersion && motionExportMeta.isLatest ? (
-    <span className="om-sa-export-title">
-      {title}
-      <span className="om-sa-export-latest">{t('Latest', {}, 'Motion export')}</span>
-    </span>
-  ) : title;
+  const cardTitle = <MotionDeliverableCardTitle artifact={artifact} motionExportMeta={motionExportMeta} t={t} />;
 
   const actionsBar = (
     <div className="om-sa-deliverable-actions" role="group" aria-label={t('Artifact actions')}>

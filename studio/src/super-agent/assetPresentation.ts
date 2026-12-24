@@ -214,6 +214,71 @@ export function computeMotionExportVersionMeta(artifacts: readonly SuperAgentArt
   return versions;
 }
 
+export function resolveMotionExportTurnOwnership(
+  artifacts: readonly SuperAgentArtifact[],
+  artifactsById: ReadonlyMap<string, SuperAgentArtifact>,
+  rawTurns: ReadonlyArray<{
+    user?: { id?: string };
+    rest: ReadonlyArray<{ toolEvent?: { artifactId?: string }; artifactIds?: readonly string[] }>;
+  }>,
+): Map<string, number> {
+  const exportTurns = new Map<string, number>();
+  const turnByMessage = new Map(rawTurns.map((group, index) => [group.user?.id, index]));
+  for (const artifact of artifacts) {
+    if (artifact.kind !== 'motion-export' || !artifact.originTurnMessageId) continue;
+    const origin = turnByMessage.get(artifact.originTurnMessageId);
+    if (origin !== undefined) exportTurns.set(artifact.id, origin);
+  }
+  // Older cards may appear in several status reads. The first explicit reference wins over a later update.
+  rawTurns.forEach((group, index) => {
+    for (const message of group.rest) {
+      for (const id of [message.toolEvent?.artifactId, ...(message.artifactIds ?? [])]) {
+        if (id && artifactsById.get(id)?.kind === 'motion-export' && !exportTurns.has(id)) exportTurns.set(id, index);
+      }
+    }
+  });
+  return exportTurns;
+}
+
+const PRIMARY_DELIVERABLE_KINDS = new Set<SuperAgentArtifact['kind']>([
+  'game-project',
+  'design-project',
+  'motion-project',
+  'motion-export',
+]);
+const SUPPORTING_DELIVERABLE_KINDS = new Set<SuperAgentArtifact['kind']>([
+  'asset-image',
+  'asset-audio',
+  'asset-video',
+  'asset-3d',
+]);
+
+export function partitionTurnDeliverables(
+  deliverableArtifacts: SuperAgentArtifact[],
+  failedExportIds: ReadonlySet<string> | undefined,
+  cloud: boolean,
+) {
+  const primaryArtifacts = deliverableArtifacts.filter(artifact => PRIMARY_DELIVERABLE_KINDS.has(artifact.kind));
+  const hasPrimaryProject = primaryArtifacts.length > 0;
+  const heroDeliverables = hasPrimaryProject
+    ? [
+        ...primaryArtifacts,
+        ...deliverableArtifacts.filter(
+          artifact => !PRIMARY_DELIVERABLE_KINDS.has(artifact.kind) && !SUPPORTING_DELIVERABLE_KINDS.has(artifact.kind),
+        ),
+      ]
+    : deliverableArtifacts;
+  const supportingAssets = hasPrimaryProject
+    ? filterDuplicateTurnExportAssets(
+        heroDeliverables,
+        deliverableArtifacts.filter(artifact => SUPPORTING_DELIVERABLE_KINDS.has(artifact.kind)),
+        failedExportIds,
+        cloud,
+      )
+    : [];
+  return { primaryArtifacts, hasPrimaryProject, heroDeliverables, supportingAssets };
+}
+
 export function filterDuplicateTurnExportAssets(
   turnDeliverables: readonly SuperAgentArtifact[],
   turnSupportingAssets: SuperAgentArtifact[],

@@ -22,6 +22,7 @@ import { Popover } from './ui/Popover';
 import { supportsHostedWebPublish, WebPublishApiError, webPublishClient, webPublishErrorKind, type WebPublishErrorKind } from './webPublishClient';
 import { WebPublishStatsStrip } from './WebPublishStatsStrip';
 import { normalizeWebPublishStats } from './webPublishStats';
+import { webPublishActionLabel, webPublishLinkAccessDescription, webPublishNotifyMessage, webPublishSignedOutDescription } from './webPublishMotionCopy';
 import './webPublishPopover.css';
 
 export interface WebPublishPopoverProps {
@@ -362,7 +363,7 @@ export function WebPublishPopover({
         statusGenerationRef.current += 1;
         setStatus(prev => mergePublicationStatus(prev, targetKind, targetId, stopped.publication, prev?.freshness ?? 'unknown'));
         reportPublish('stop', 'success');
-        onNotify?.(isMotion ? t('Project preview link disabled') : t('Share link disabled'), 'info');
+        onNotify?.(webPublishNotifyMessage('stop', isMotion, t), 'info');
         return;
       }
 
@@ -397,14 +398,14 @@ export function WebPublishPopover({
       reportPublish(op, 'success', { copied: copiedLink });
       if (copiedLink) {
         setPublishNotice('copied');
-        onNotify?.(isMotion ? t('Project preview published and link copied') : t('Deployed and copied share link'), 'info');
+        onNotify?.(webPublishNotifyMessage('copied', isMotion, t), 'info');
       } else if (published.url && copyOnSuccess) {
         setPublishNotice('ready_to_copy');
-        onNotify?.(isMotion ? t('Project preview published. Copy the link below.') : t('Published — click Copy share link'), 'info');
+        onNotify?.(webPublishNotifyMessage('ready_to_copy', isMotion, t), 'info');
       } else if (op === 'resume') {
-        onNotify?.(isMotion ? t('Previous snapshot restored on the same link') : t('Share link reopened'), 'info');
+        onNotify?.(webPublishNotifyMessage('resume', isMotion, t), 'info');
       } else {
-        onNotify?.(isMotion ? t('Project preview updated on the same link') : t('Cloud preview link updated'), 'info');
+        onNotify?.(webPublishNotifyMessage('update', isMotion, t), 'info');
       }
     } catch (err) {
       if (publishSession?.aborted) return;
@@ -682,13 +683,7 @@ export function WebPublishPopover({
           <div className="om-web-publish-row">
             <div className="om-web-publish-row-text">
               <strong>{t('Link access')}</strong>
-              <span>{!isMotion
-                ? t('Recipients can view and play this live preview — not your conversation or code.')
-                : isStopped
-                  ? t('Link disabled. Reopening restores the previously published snapshot on the same link. Publishing a new link uses your current saved project with a new address.')
-                  : isPublished
-                    ? t('Read-only preview of the published project snapshot. Viewers cannot edit. Updating keeps this link.')
-                    : t('Publishes a read-only browser preview of your current saved project. Viewers cannot edit it.')}</span>
+              <span>{webPublishLinkAccessDescription(isMotion, isStopped, isPublished, t)}</span>
             </div>
             <Button
               variant="plain"
@@ -821,7 +816,7 @@ export function WebPublishPopover({
                       size={15}
                       className={activeOp === 'publish' ? 'om-web-publish-spin' : undefined}
                     />
-                    <span>{activeOp === 'publish' ? t('Deploying update…') : isMotion ? t('Update preview link') : t('Update live link')}</span>
+                    <span>{activeOp === 'publish' ? t('Deploying update…') : webPublishActionLabel('update', isMotion, t)}</span>
                   </Button>
                 )}
               </>
@@ -840,7 +835,7 @@ export function WebPublishPopover({
                     size={15}
                     className={activeOp === 'resume' ? 'om-web-publish-spin' : undefined}
                   />
-                  <span>{activeOp === 'resume' ? t('Reopening link…') : isMotion ? t('Reopen previous snapshot') : t('Reopen share link')}</span>
+                  <span>{activeOp === 'resume' ? t('Reopening link…') : webPublishActionLabel('resume', isMotion, t)}</span>
                 </Button>
                 <Button
                   variant="ghost"
@@ -882,9 +877,7 @@ export function WebPublishPopover({
                   size={15}
                   className={activeOp === 'publish' ? 'om-web-publish-spin' : undefined}
                 />
-                <span>{activeOp === 'publish'
-                  ? t('Deploying to OpenDesign Cloud…')
-                  : isMotion ? t('Publish project preview & copy link') : t('Deploy & copy link')}</span>
+                <span>{activeOp === 'publish' ? t('Deploying to OpenDesign Cloud…') : webPublishActionLabel('publish', isMotion, t)}</span>
               </Button>
             )}
           </div>
@@ -893,11 +886,7 @@ export function WebPublishPopover({
         <>
           <div className="om-web-publish-row-text">
             <strong>{t('Link access')}</strong>
-            <span>
-              {isMotion
-                ? t('Sign in to OpenDesign to publish a read-only browser preview of your current saved project.')
-                : t('Sign in with your OpenDesign account to deploy this interactive preview and generate a shareable cloud link.')}
-            </span>
+            <span>{webPublishSignedOutDescription(isMotion, t)}</span>
           </div>
 
           {isPublished && pub?.url && (

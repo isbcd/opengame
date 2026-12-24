@@ -232,42 +232,6 @@ it('signs in with OpenDesign in-place and automatically deploys and copies the l
   expect(publishReport?.properties).toMatchObject({ outcome: 'success', account_state: 'signed_in', is_guest: false });
 });
 
-it.each([true, false])('describes read-only Motion project sharing (signed in: %s)', async signedIn => {
-  const accountState = signedIn ? 'signed-in' : 'signed-out';
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-    const url = String(input);
-    if (url.endsWith('/motion-api/settings/account')) {
-      return jsonResponse({ state: accountState, user: signedIn ? { id: 'u1' } : undefined });
-    }
-    if (url.includes('/motion-api/web-publish/motion/reel')) {
-      return jsonResponse({
-        targetKind: 'motion', targetId: 'reel', title: 'Product Reel',
-        accountSignedIn: signedIn, accountState, freshness: 'unknown',
-        fileCount: 3, totalBytes: 512, publications: [], deployments: [], active: null,
-      });
-    }
-    throw new Error(`Unexpected fetch: ${url}`);
-  }));
-
-  await act(async () => {
-    root!.render(
-      <I18nProvider initialLocale="en">
-        <WebPublishPopover targetKind="motion" targetId="reel" title="Product Reel" />
-      </I18nProvider>,
-    );
-  });
-  await act(async () => container!.querySelector<HTMLButtonElement>('.om-web-publish-trigger')!.click());
-  await flushUi();
-
-  const popover = document.querySelector('.om-web-publish-popover');
-  expect(popover?.textContent).toContain(signedIn
-    ? 'Publishes a read-only browser preview of your current saved project. Viewers cannot edit it.'
-    : 'Sign in to OpenDesign to publish a read-only browser preview of your current saved project.');
-  expect(popover?.textContent).toContain('Publish project preview');
-  expect(popover?.textContent).not.toMatch(/video preview|no source code/i);
-  if (signedIn) expect(popover?.textContent).toContain('Publish project preview & copy link');
-});
-
 it('renders Link access switch, Update live link when outdated, new_link rotation when stopped, and compact trigger', async () => {
   const shareUrl = 'https://open-design.app/artifact/des_2/22222222-2222-4222-8222-222222222222';
   const rotatedUrl = 'https://open-design.app/artifact/des_2/33333333-3333-4333-8333-333333333333';

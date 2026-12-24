@@ -12,7 +12,8 @@ import {
   buildExportArchiveJobId,
 } from '../../src/infra/queues.ts';
 import { createExportRoutes } from '../../src/routes/exports.ts';
-import { extractExportVerificationDurationSec, type SuperAgentArtifact } from '../../shared/super-agent.ts';
+import { extractExportVerificationDurationSec } from '../../shared/export-spec.ts';
+import type { SuperAgentArtifact } from '../../shared/super-agent.ts';
 import { resolveMotionDeliverableMeta } from '../../src/services/motion-deliverables.ts';
 import { ExportService } from '../../src/services/export-service.ts';
 import { CloudError } from '../../src/contracts/errors.ts';

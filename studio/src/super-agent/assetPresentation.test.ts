@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { apiUrl } from '../../../shared/api-paths';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import {
   collapseSupersededProjectArtifacts,
@@ -151,7 +152,7 @@ describe('project artifact deduplication', () => {
 
 describe('Motion export history', () => {
   const card = gameArtifact('export:one', {
-    kind: 'motion-export', jobId: 'one', url: undefined, downloadUrl: '/api/exports/one/file',
+    kind: 'motion-export', jobId: 'one', url: undefined, downloadUrl: apiUrl('exports/one/file'),
     archiveAssetId: 'asset', archiveVersionId: 'v', exportRequestedAt: '2026-01-01T00:00:00Z',
   });
   const asset = gameArtifact('video', { kind: 'asset-video', assetId: 'asset', versionId: 'v', sourceExportJobId: 'one' });
