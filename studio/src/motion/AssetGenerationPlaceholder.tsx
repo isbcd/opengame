@@ -169,23 +169,19 @@ export function AssetGenerationPlaceholder({
         <div className="om-placeholder-corner">
           {working ? (
             <Tooltip><TooltipTrigger render={<Button
-                variant="plain"
-                className="om-gen-icon-pill om-placeholder-close"
+                variant="secondary" size="sm" icon={<RiCloseLine size={14} />}
+                className="om-placeholder-close"
                 aria-label={t('Cancel')}
                 onClick={() => onCancel(job)}
-              >
-                <RiCloseLine size={14} />
-              </Button>} /><TooltipContent positionerClassName="z-200">{t('Cancel')}</TooltipContent></Tooltip>
+              />} /><TooltipContent positionerClassName="z-200">{t('Cancel')}</TooltipContent></Tooltip>
           ) : onDismiss ? (
             <Tooltip><TooltipTrigger render={<Button
-                variant="plain"
-                className="om-gen-icon-pill om-placeholder-close"
+                variant="secondary" size="sm" icon={<RiCloseLine size={14} />}
+                className="om-placeholder-close"
                 data-pinned="true"
                 aria-label={t('Dismiss')}
                 onClick={() => onDismiss(job.id)}
-              >
-                <RiCloseLine size={14} />
-              </Button>} /><TooltipContent positionerClassName="z-200">{t('Dismiss')}</TooltipContent></Tooltip>
+              />} /><TooltipContent positionerClassName="z-200">{t('Dismiss')}</TooltipContent></Tooltip>
           ) : null}
         </div>
 
@@ -210,27 +206,27 @@ export function AssetGenerationPlaceholder({
                 job={job}
                 pageName={pageName}
                 studioId={studioId}
-                className="om-gen-action-pill"
+                variant="secondary"
                 onRetryJob={onRetryJob}
                 onOpenBilling={openBilling}
               />
               {resumable && onResume && (
-                <Button variant="plain" className="om-gen-action-pill" disabled={retrying} onClick={() => void resume()}>
+                <Button variant="secondary" size="xs" disabled={retrying} onClick={() => void resume()}>
                   {t(accountImage ? (retrying ? 'Continuing download…' : 'Continue download') : (retrying ? 'Checking original task…' : 'Check original task'))}
                 </Button>
               )}
               {job.savePending && onRetrySave && (
-                <Button variant="plain" className="om-gen-action-pill" disabled={retrying} onClick={() => void retrySave()}>
+                <Button variant="secondary" size="xs" disabled={retrying} onClick={() => void retrySave()}>
                   {t(retrying ? 'Retrying save…' : 'Retry saving')}
                 </Button>
               )}
               {job.prompt && onReusePrompt && (
-                <Button variant="plain" className="om-gen-action-pill" onClick={() => onReusePrompt(job.prompt)}>
+                <Button variant="secondary" size="xs" onClick={() => onReusePrompt(job.prompt)}>
                   <RiRefreshLine size={12} />{t('Reuse prompt')}
                 </Button>
               )}
               {result && (
-                <Button variant="plain" className="om-gen-action-pill" onClick={() => onView(job)}>
+                <Button variant="secondary" size="xs" onClick={() => onView(job)}>
                   {t('View asset')}<RiArrowRightUpLine size={12} />
                 </Button>
               )}
@@ -260,7 +256,7 @@ export function AssetGenerationPlaceholder({
 
   if (variant === 'overlay') {
     return (
-      <div className="om-placeholder-tile om-placeholder-overlay-host" data-state={job.state} data-tone={job.modality}>
+      <div className="om-placeholder-tile om-placeholder-overlay-host" data-state={job.state} data-modality={job.modality}>
         {stage}
       </div>
     );
@@ -268,15 +264,15 @@ export function AssetGenerationPlaceholder({
 
   return (
     <article
-      className="om-asset-tile om-card om-placeholder-tile om-creation-job"
-      data-tone={job.modality}
+      className="om-asset-tile om-placeholder-tile om-creation-job"
+      data-modality={job.modality}
       data-state={job.state}
       data-aspect={job.modality === 'video' ? 'wide' : 'card'}
     >
       <div className="om-asset-preview">{stage}</div>
       <div className="om-asset-tile-caption">
         <Tooltip><TooltipTrigger render={<strong>{job.prompt || modelName || job.model.label}</strong>} /><TooltipContent positionerClassName="z-200">{job.prompt || modelName || job.model.label}</TooltipContent></Tooltip>
-        <span className="om-muted">{modelName || job.model.label}</span>
+        <span className="text-(--od-muted)">{modelName || job.model.label}</span>
       </div>
     </article>
   );

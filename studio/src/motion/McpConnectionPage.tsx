@@ -38,7 +38,7 @@ import { SiteFooter, type SiteFooterNavigation } from './SiteFooter';
 import * as tracking from './pageTracking';
 import { trackV2ElementClicked } from './trackingV2';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
-import { SettingsError, SettingsLoading } from './settingsPrimitives';
+import { McpError, McpLoading } from './McpLoadState';
 import { localizedSkillPrompt, motionSkills, skillShotPrompt, studioSkillDefaults } from './skillCatalog';
 import { useIntegrationInfo } from './useIntegrationInfo';
 import { readWorkspacePage, type WorkspacePage } from './workspacePageRouting';
@@ -362,8 +362,8 @@ export function McpConnectionPage({
   const renderSetup = (controls: ReactNode) => hostedGame ? (
     <McpHostedGameSteps key={client.id} agent={agent} tools={availableCloudTools} enabled={Boolean(httpTransport && supported)}
       onCopy={(text, capability) => copy(text, { kind: 'starter', capability, includesSetup: false }, t('Copied. Paste into your Agent.'))}>
-      {failed ? <SettingsError retry={retry} /> : info && !httpTransport ? (
-        <p className="om-muted">{t('Remote connection unavailable')}</p>
+      {failed ? <McpError retry={retry} /> : info && !httpTransport ? (
+        <p className="text-(--od-muted)">{t('Remote connection unavailable')}</p>
       ) : controls}
     </McpHostedGameSteps>
   ) : controls;
@@ -375,7 +375,7 @@ export function McpConnectionPage({
       render={
         <Container
           ref={page}
-          className="om-mcp-page"
+          className="om-mcp-page" data-odui-surface="mcp"
           data-media-guide={hostedGame || undefined}
           data-in-settings={inSettings || undefined}
           aria-labelledby="mcp-title"
@@ -389,7 +389,7 @@ export function McpConnectionPage({
         <div className="om-mcp-entitlement-strip">
           <span className="om-mcp-entitlement-dot" aria-hidden="true" />
           <span>{entitlementBefore}<strong>{t('available models and usage')}</strong>{entitlementAfter}</span>
-          <Button variant="plain" className="om-mcp-entitlement-cta" onClick={() => {
+          <Button variant="ghost" className="om-mcp-entitlement-cta" onClick={() => {
             click('mcp_resources', 'sign_in');
             if (cloudWeb && !isDesktopApp() && hasEntitlementModalListeners()) {
               openEntitlementModal({ mode: 'guest', hookId: 'mcp_oauth' });
@@ -411,7 +411,7 @@ export function McpConnectionPage({
           <HorizontalRail label="Agent client" viewportClassName="om-mcp-client-viewport" selection={client.id} plainArrows>
             <TabsList activateOnFocus className="om-mcp-client-dock" aria-label={t('Agent client')}>
               {primaryClients.map(item => (
-                <Tab value={item.id} key={item.id} className="om-mcp-client-tab">
+                <Tab value={item.id} key={item.id}>
                   <span className="om-mcp-client-ico"><McpClientAvatar client={item} inDock /></span>
                   <span>{t(item.name)}</span>
                 </Tab>
@@ -443,13 +443,13 @@ export function McpConnectionPage({
                 {heroLine2After.trim() ? <span>{heroLine2After.trim()}</span> : null}
               </span>
             </h1>
-            {hostedGame && <p className="om-muted om-mcp-media-lead">{t('Build games, share playable versions, and generate images, videos, and audio in your workspace.')}</p>}
+            {hostedGame && <p className="text-(--od-muted) om-mcp-media-lead">{t('Build games, share playable versions, and generate images, videos, and audio in your workspace.')}</p>}
             {renderSetup(<>
             {loadingHostedSetup && <div className="om-mcp-media-endpoint-loading" role="status" aria-label={t('Loading settings…')}><Skeleton className="size-full" /></div>}
             {httpTransport && (
-              <div className="om-settings-tags om-mcp-hero-endpoint" data-mcp-endpoint>
-                <span className="om-badge" data-active="true">Streamable HTTP · {httpTransport.url}</span>
-                <span className="om-badge">
+              <div className="flex flex-wrap items-center gap-2 om-mcp-hero-endpoint" data-mcp-endpoint>
+                <span className="inline-flex items-center text-[length:var(--od-text-xs)] text-(--od-muted)" data-active="true">Streamable HTTP · {httpTransport.url}</span>
+                <span className="inline-flex items-center text-[length:var(--od-text-xs)] text-(--od-muted)">
                   {httpTransport.auth.mode === 'dev'
                     ? t('Local Dev Mode')
                     : [httpTransport.auth.oauth2 && 'OAuth 2.1', httpTransport.auth.pat && 'PAT'].filter(Boolean).join(' · ')}
@@ -458,13 +458,13 @@ export function McpConnectionPage({
             )}
 
             {!supported && !loadingHostedSetup ? (
-              <div className="om-card om-mcp-unavailable om-mcp-unavailable-hero">
+              <div className="om-mcp-unavailable om-mcp-unavailable-hero">
                 <RiInformationLine size={28} />
                 <h2>{t(httpTransport ? 'HTTPS required for ChatGPT Cloud' : 'Remote connection unavailable')}</h2>
                 <p>{t(httpTransport
                   ? 'ChatGPT Cloud requires a public HTTPS Streamable HTTP /mcp endpoint with OAuth 2.1 enabled. Use Codex, Claude Code, Cursor or DeepSeek Harness with this local HTTP endpoint, or deploy OpenMotion behind HTTPS.'
                   : 'ChatGPT cloud cannot connect to this local workspace. Choose a local Agent above.')}</p>
-                <pre className="om-code-block">{manual}</pre>
+                <pre className="overflow-auto whitespace-pre-wrap break-words bg-(--od-inset) p-3 rounded-(--od-radius-lg) text-(--od-strong)">{manual}</pre>
                 <Button
                   variant="outline"
                   onClick={() => {
@@ -477,10 +477,10 @@ export function McpConnectionPage({
               </div>
             ) : (
               <>
-                {hostedGame && !desktop && !manualOpen && <p className="om-muted">{t('Send this instruction to your Agent to register the Streamable HTTP /mcp server and verify your workspace.')}</p>}
+                {hostedGame && !desktop && !manualOpen && <p className="text-(--od-muted)">{t('Send this instruction to your Agent to register the Streamable HTTP /mcp server and verify your workspace.')}</p>}
                 <div className="om-mcp-hero-cta-row">
                   <Button
-                    variant="plain"
+                    variant="primary" size="lg"
                     className="om-mcp-btn-primary"
                     aria-label={primaryCtaLabel}
                     aria-expanded={desktop ? manualOpen : undefined}
@@ -494,8 +494,7 @@ export function McpConnectionPage({
                   </Button>
                   {!desktop && (
                     <Button
-                      variant="plain"
-                      className="om-mcp-btn-secondary"
+                      variant="outline" size="lg"
                       disabled={loadingHostedSetup}
                       aria-expanded={manualOpen}
                       aria-controls={manualPanelId}
@@ -532,9 +531,9 @@ export function McpConnectionPage({
                   {manualOpen && <>
                     <div className="om-mcp-manual-pop">
                       {failed ? (
-                        <SettingsError retry={retry} />
+                        <McpError retry={retry} />
                       ) : !info ? (
-                        <SettingsLoading />
+                        <McpLoading />
                       ) : (
                         <McpManualConfiguration
                           key={client.id}
@@ -644,14 +643,14 @@ export function McpConnectionPage({
           <section
             id={`mcp-example-${matchedExample.id}`}
             tabIndex={-1}
-            className="om-card om-card-stack"
+            className="rounded-(--od-radius-lg) bg-(--od-inset) grid gap-3"
             data-mcp-featured-example={matchedExample.id}
             aria-label={t(matchedExample.title)}
           >
-            <div className="om-settings-row">
-              <div className="om-control-row">
-                <span className="om-badge" data-active="true">{agent} · OpenMotion MCP</span>
-                {'tag' in matchedExample && typeof matchedExample.tag === 'string' && matchedExample.tag ? <span className="om-badge">{t(matchedExample.tag)}</span> : null}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center text-[length:var(--od-text-xs)] text-(--od-muted)" data-active="true">{agent} · OpenMotion MCP</span>
+                {'tag' in matchedExample && typeof matchedExample.tag === 'string' && matchedExample.tag ? <span className="inline-flex items-center text-[length:var(--od-text-xs)] text-(--od-muted)">{t(matchedExample.tag)}</span> : null}
               </div>
               <Button
                 variant="ghost"
@@ -661,10 +660,10 @@ export function McpConnectionPage({
                 {t('Back to Explore')}
               </Button>
             </div>
-            <h2 className="om-subtitle">{t(matchedExample.title)}</h2>
-            <p className="om-muted">{t(matchedExample.description)}</p>
-            <pre className="om-code-block">{capabilityPrompt(matchedExample)}</pre>
-            <div className="om-control-row">
+            <h2 className="text-[length:var(--od-text-heading)] font-medium text-(--od-strong)">{t(matchedExample.title)}</h2>
+            <p className="text-(--od-muted)">{t(matchedExample.description)}</p>
+            <pre className="overflow-auto whitespace-pre-wrap break-words bg-(--od-inset) p-3 rounded-(--od-radius-lg) text-(--od-strong)">{capabilityPrompt(matchedExample)}</pre>
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant="primary" data-primary
                 onClick={() => void copyCapability(matchedExample)}
@@ -735,11 +734,11 @@ export function McpConnectionPage({
                 ? 'Connect, create, save and reuse—all in one guide.'
                 : 'Quick answers on setup, billing boundaries, local privacy and editable multi-track projects.')}</p>
               <div className="om-mcp-contact">
-                <a className="om-text-link" href={community.href} target="_blank" rel="noopener noreferrer" onClick={() => click('mcp_faq', 'community')}>
+                <a className="text-(--od-strong) hover:underline" href={community.href} target="_blank" rel="noopener noreferrer" onClick={() => click('mcp_faq', 'community')}>
                   {community.label}
                   <RiArrowRightUpLine size={14} />
                 </a>
-                <a className="om-text-link" data-quiet href={`https://github.com/nexu-io/openmotion/issues/new/choose`} target="_blank" rel="noreferrer" onClick={() => click('mcp_faq', 'report_issue')}>
+                <a className="text-(--od-strong) hover:underline" data-quiet href={`https://github.com/nexu-io/openmotion/issues/new/choose`} target="_blank" rel="noreferrer" onClick={() => click('mcp_faq', 'report_issue')}>
                   {t('Report an issue')}
                   <RiArrowRightUpLine size={14} />
                 </a>

@@ -90,9 +90,9 @@ function FeatureModuleCarousel({
         <h2>{moduleTitle}</h2>
       </div>
 
-      <TabsList activateOnFocus className="om-mcp-carousel-tabs bg-transparent p-0" aria-label={moduleTitle}>
+      <TabsList activateOnFocus className="om-mcp-carousel-tabs" aria-label={moduleTitle}>
         {slides.map(slide => (
-          <Tab key={slide.id} value={slide.id} className="om-mcp-carousel-tab">
+          <Tab key={slide.id} value={slide.id}>
             <span>{t(slide.content.tabLabel)}</span>
           </Tab>
         ))}
@@ -111,13 +111,11 @@ function FeatureModuleCarousel({
 
         <div className="om-mcp-carousel-shell">
           <Button
-            variant="plain"
+            variant="secondary" size="lg" icon={<RiArrowLeftLine size={18} />}
             className="om-mcp-carousel-nav om-mcp-carousel-nav-prev"
             aria-label={t('Previous showcase')}
             onClick={() => step(-1)}
-          >
-            <RiArrowLeftLine size={18} />
-          </Button>
+          />
 
           <article className="om-mcp-carousel-card">
             {playVideo ? (
@@ -149,8 +147,8 @@ function FeatureModuleCarousel({
               <div className="om-mcp-carousel-bottom">
                 <div className="om-mcp-carousel-actions">
                   <Button
-                    variant="plain"
-                    className="om-mcp-carousel-primary"
+                    variant="primary" size="lg"
+                    data-copy-instruction=""
                     data-copied={copiedId === current.id || undefined}
                     onClick={() => void handleCopy()}
                   >
@@ -171,13 +169,11 @@ function FeatureModuleCarousel({
           </article>
 
           <Button
-            variant="plain"
+            variant="secondary" size="lg" icon={<RiArrowRightLine size={18} />}
             className="om-mcp-carousel-nav om-mcp-carousel-nav-next"
             aria-label={t('Next showcase')}
             onClick={() => step(1)}
-          >
-            <RiArrowRightLine size={18} />
-          </Button>
+          />
         </div>
 
         <Button

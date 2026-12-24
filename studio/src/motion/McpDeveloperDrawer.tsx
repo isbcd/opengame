@@ -12,7 +12,7 @@ import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { GITHUB_REPOSITORY } from './githubRepository';
 import { mcpCapabilities, mcpClientComparison, mcpFaq, mcpReviewGuide, mcpScenarios, mcpWorkflowComparison } from './mcpCapabilities';
 import { cloudMcpCapabilities, cloudMcpClientComparison, cloudMcpFaq, cloudMcpReviewGuide, cloudMcpWorkflowComparison } from './mcpCloudGuide';
-import { SettingsError } from './settingsPrimitives';
+import { McpError } from './McpLoadState';
 
 const capabilityIcons = new Map([
   ['ads-studio-line', RiAdvertisementLine],
@@ -215,10 +215,10 @@ export function McpDeveloperDrawer({
 
   return (
     <section className="om-mcp-dev-section" id="dev-ref" aria-label={t('Developer technical reference')}>
-      <div className="om-mcp-dev-drawer" id="dev-drawer" data-open={open || undefined}>
+      <div className="om-mcp-dev-drawer" data-odui-surface="mcp" id="dev-drawer" data-open={open || undefined}>
         <Button
-          variant="plain"
-          className="om-mcp-dev-toggle"
+          variant="ghost"
+          className="om-mcp-dev-toggle text-start"
           aria-expanded={open}
           onClick={() => {
             const next = !open;
@@ -236,18 +236,18 @@ export function McpDeveloperDrawer({
           </span>
         </Button>
 
-        <Tabs value={tab} onValueChange={value => setTab(value as DevTab)} className="om-mcp-dev-body" data-open={open || undefined}>
-          <TabsList activateOnFocus className="om-mcp-dev-tabs bg-transparent" aria-label={t('Developer technical reference')}>
-            <Tab value="tools" className="om-mcp-dev-tab" data-active={tab === 'tools' || undefined}>
+        <Tabs variant="capsule" value={tab} onValueChange={value => setTab(value as DevTab)} className="om-mcp-dev-body" data-open={open || undefined}>
+          <TabsList activateOnFocus className="om-mcp-dev-tabs" aria-label={t('Developer technical reference')}>
+            <Tab value="tools" data-active={tab === 'tools' || undefined}>
               {t('MCP tool catalog')}
             </Tab>
-            <Tab value="compat" className="om-mcp-dev-tab" data-active={tab === 'compat' || undefined}>
+            <Tab value="compat" data-active={tab === 'compat' || undefined}>
               {t('Client compatibility')}
             </Tab>
-            <Tab value="privacy" className="om-mcp-dev-tab" data-active={tab === 'privacy' || undefined}>
+            <Tab value="privacy" data-active={tab === 'privacy' || undefined}>
               {t('Costs & local permissions')}
             </Tab>
-            <Tab value="faq" className="om-mcp-dev-tab" data-active={tab === 'faq' || undefined}>
+            <Tab value="faq" data-active={tab === 'faq' || undefined}>
               {t('More troubleshooting Q&A')}
             </Tab>
           </TabsList>
@@ -272,7 +272,7 @@ export function McpDeveloperDrawer({
 
             <div className="om-mcp-dev-subhead">
               <h3>{t('Your visual MCP guide')}</h3>
-              <p className="om-muted">{t(isHttp
+              <p className="text-(--od-muted)">{t(isHttp
                 ? 'Choose a task and copy its example into your connected Agent. Projects and assets stay in your cloud workspace; media generation uses OpenDesign Cloud models.'
                 : 'Choose a task and copy its example into your connected Agent. Projects and assets stay in your workspace; media generation uses your configured providers.')}</p>
             </div>
@@ -291,7 +291,7 @@ export function McpDeveloperDrawer({
                   )}
                   <p>{t(item.description)}</p>
                   {item.id === 'canvas-captions' && (
-                    <p className="om-muted">{t('Aspect ratio')}: {canvasPresets.map(preset => preset.ratio).join(' · ')}</p>
+                    <p className="text-(--od-muted)">{t('Aspect ratio')}: {canvasPresets.map(preset => preset.ratio).join(' · ')}</p>
                   )}
                   {item.id === 'review-comments' && (
                     <details className="om-mcp-tool-details w-full" data-review-guide>
@@ -307,10 +307,10 @@ export function McpDeveloperDrawer({
                       </div>
                     </details>
                   )}
-                  {item.id === 'review-comments' && failed && <SettingsError retry={retry} />}
+                  {item.id === 'review-comments' && failed && <McpError retry={retry} />}
                   <Button
-                    variant="plain"
-                    className="om-text-link"
+                    variant="ghost" size="sm"
+                    data-mcp-copy-example
                     disabled={item.id === 'review-comments' && !info}
                     onClick={() => void onCopyCapability(item)}
                   >
@@ -395,7 +395,7 @@ export function McpDeveloperDrawer({
                   <h3>{t(title)}</h3>
                   <p>{t(body)}</p>
                   <a
-                    className="om-text-link"
+                    className="text-(--od-strong) hover:underline"
                     href={`${GITHUB_REPOSITORY}/blob/main/${doc}`}
                     target="_blank"
                     rel="noreferrer"

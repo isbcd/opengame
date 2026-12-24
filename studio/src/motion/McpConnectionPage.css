@@ -19,17 +19,6 @@
   background: var(--od-brand);
   box-shadow: 0 0 8px var(--od-brand);
 }
-[data-motion-studio] .om-mcp-entitlement-cta {
-  background: transparent;
-  padding: 0;
-  height: auto;
-  border-radius: var(--od-radius-xs);
-}
-[data-motion-studio] .om-mcp-entitlement-cta {
-  color: var(--od-accent);
-  font-size: var(--od-text-sm);
-  font-weight: var(--od-weight-semibold);
-}
 
 /* Ambient matrix and client artwork */
 .om-mcp-ambient-canvas {
@@ -39,9 +28,7 @@
     transparent 96%);
 }
 [data-motion-studio] .om-mcp-client-ico { color: var(--od-strong); }
-[data-motion-studio] .om-mcp-client-ico .om-avatar { background: transparent; border: 0; }
 [data-motion-studio] .om-mcp-client-ico .om-mcp-generic-icon { color: inherit; border-radius: var(--od-radius-sm); }
-[data-motion-studio]:not([data-theme="paper"]) .om-mcp-client-ico [data-provider="cursor-agent"] img { filter: brightness(0) invert(1); }
 
 /* Spacious Hero H1 with inline Agent + OpenDesign brand pills */
 .om-mcp-hero-h1 {
@@ -60,8 +47,6 @@
   color: var(--od-strong);
   box-shadow: var(--od-shadow-md);
 }
-[data-motion-studio] .om-mcp-h1-logo .om-avatar { font-size: inherit; }
-[data-motion-studio] .om-mcp-h1-logo .om-avatar { background: transparent; border: 0; }
 [data-motion-studio] .om-mcp-h1-logo .om-mcp-generic-icon { color: var(--od-strong); }
 .om-mcp-h1-od {
   background: var(--od-brand);
@@ -69,32 +54,7 @@
   box-shadow: var(--od-shadow-md);
 }
 
-/* Dual equal-height 48px Hero CTAs */
-[data-motion-studio] .om-mcp-btn-primary {
-  border-radius: var(--od-radius-full);
-  background: var(--od-action);
-  color: var(--od-on-action);
-  font-size: 15px;
-  font-weight: var(--od-weight-semibold);
-  box-shadow: var(--od-shadow-sm);
-}
-[data-motion-studio] .om-mcp-btn-primary:is(:hover, [data-copied]) {
-  background-color: color-mix(in srgb, var(--od-action) 94%, var(--od-on-action));
-}
 [data-motion-studio] .om-mcp-btn-primary[aria-expanded='true'] svg { transform: rotate(180deg); }
-[data-motion-studio] .om-mcp-btn-secondary {
-  border-radius: var(--od-radius-full);
-  border: 1px solid var(--od-border);
-  background: transparent;
-  color: var(--od-muted);
-  font-size: 14.5px;
-  font-weight: var(--od-weight-medium);
-}
-[data-motion-studio] .om-mcp-btn-secondary:hover {
-  color: var(--od-strong);
-  border-color: var(--od-border-strong);
-  background: var(--od-hover);
-}
 
 .om-mcp-hero-note { font-size: var(--od-text-sm); line-height: 1.55; color: var(--od-muted); }
 
@@ -104,14 +64,6 @@
   border: 1px solid var(--od-border);
 }
 .om-mcp-manual-head .om-mcp-manual-title { margin: 0; font-size: var(--od-text-body); line-height: 1.4; letter-spacing: normal; color: var(--od-strong); font-weight: var(--od-weight-semibold); }
-[data-motion-studio] .om-mcp-manual-copy {
-  border-radius: var(--od-radius-full);
-  background: var(--od-brand);
-  color: var(--od-neutral-n11);
-  font-size: var(--od-text-md);
-  font-weight: var(--od-weight-semibold);
-}
-[data-motion-studio] .om-mcp-manual-copy:hover { background: color-mix(in srgb, var(--od-brand) 90%, var(--od-neutral-n11)); }
 .om-mcp-manual-code {
   border-radius: var(--od-radius-lg);
   background: var(--od-inset);
@@ -131,15 +83,6 @@
 .om-mcp-manual-note a:hover { color: var(--od-accent); }
 
 /* Hero Lower: Left 4-step rail + right visual showcase + bottom prompt bar */
-[data-motion-studio] .om-mcp-stage-step {
-  border-radius: var(--od-radius-xl);
-  border: 1px solid transparent;
-  background: color-mix(in srgb, var(--od-strong) 2.5%, transparent);
-  color: var(--od-muted);
-  text-align: left;
-}
-[data-motion-studio] .om-mcp-stage-step:hover { background: var(--od-hover); }
-[data-motion-studio] .om-mcp-stage-step[data-active] { background: light-dark(color-mix(in srgb, var(--od-strong) 9.5%, transparent), var(--od-chrome-active)); }
 .om-mcp-stage-step-head { font-size: var(--od-text-body); font-weight: var(--od-weight-semibold); color: var(--od-text); }
 .om-mcp-stage-step[data-active] .om-mcp-stage-step-head { color: var(--od-strong); }
 .om-mcp-stage-step-num { font-family: var(--od-font-mono); font-size: 11.5px; color: var(--od-dim); font-weight: var(--od-weight-bold); }
@@ -163,20 +106,7 @@
   color: var(--od-text);
 }
 
-/* 3 Higgsfield-style centered cinematic feature carousels */
-[data-motion-studio] .om-mcp-carousel-tab {
-  border-radius: var(--od-radius-full);
-  background: transparent;
-  color: var(--od-muted);
-  font-size: 13.5px;
-  font-weight: var(--od-weight-medium);
-}
-[data-motion-studio] .om-mcp-carousel-tab:hover { color: var(--od-strong); background: var(--od-hover); }
-[data-motion-studio] .om-mcp-carousel-tab[aria-selected=true] {
-  color: var(--od-strong);
-  font-weight: var(--od-weight-semibold);
-  background: var(--od-tab-selected-fill);
-}
+/* Feature carousels */
 [data-motion-studio] .om-mcp-carousel-peek {
   border-radius: 22px;
   background: var(--od-neutral-n11);
@@ -205,30 +135,6 @@
 }
 .om-mcp-carousel-prompt { font-size: 14.5px; line-height: 1.68; color: var(--od-neutral-n3); }
 .om-mcp-carousel-prompt .om-mcp-at-brand { color: var(--od-brand); }
-[data-motion-studio] .om-mcp-carousel-primary {
-  border-radius: var(--od-radius-xl);
-  background: var(--od-neutral-n0);
-  color: var(--od-neutral-n11);
-  font-size: var(--od-text-body);
-  font-weight: var(--od-weight-semibold);
-  box-shadow: var(--od-shadow-md);
-}
-[data-motion-studio] .om-mcp-carousel-primary:not([data-copied]):hover {
-  background: var(--od-neutral-n2);
-  color: var(--od-neutral-n11);
-}
-[data-motion-studio] .om-mcp-carousel-primary[data-copied] { background: var(--od-brand); color: var(--od-neutral-n11); }
-[data-motion-studio] .om-mcp-carousel-nav {
-  border-radius: var(--od-radius-full);
-  border: 1px solid var(--od-neutral-n8);
-  background: var(--od-neutral-n11);
-  color: var(--od-neutral-n0);
-  padding: 0;
-}
-[data-motion-studio] .om-mcp-carousel-nav:hover {
-  background: var(--od-neutral-n10);
-  border-color: var(--od-neutral-n6);
-}
 .om-mcp-model-pill {
   border-radius: var(--od-radius-full);
   background: var(--od-neutral-n11);
@@ -255,20 +161,12 @@
 .om-mcp-template-caption h3 { color: var(--od-strong); font-size: var(--od-text-heading); font-weight: var(--od-weight-semibold); line-height: 1.35; }
 .om-mcp-template-caption p { color: var(--od-muted); font-size: var(--od-text-md); line-height: var(--od-leading-body); }
 .om-mcp-demo-actions { border-top: 1px solid var(--od-border); }
-[data-motion-studio] :is(.om-mcp-demo-copy, .om-mcp-demo-library) { height: calc(var(--od-control) + var(--od-space-2)); padding-inline: var(--od-space-14); border-radius: var(--od-radius-full); font-size: var(--od-text-md); }
-[data-motion-studio] .om-mcp-demo-copy { border: 1px solid var(--od-border-strong); background: color-mix(in srgb, var(--od-strong) 4%, transparent); color: var(--od-strong); }
-[data-motion-studio] .om-mcp-demo-copy:hover { background: light-dark(color-mix(in srgb, var(--od-strong) 11%, transparent), var(--od-hover)); }
-[data-motion-studio] .om-mcp-demo-copy[data-copied] { border-color: var(--od-accent); background: var(--od-accent); color: var(--od-on-action); }
-[data-motion-studio] .om-mcp-demo-library { height: calc(var(--od-control) + var(--od-space-12)); padding-inline: var(--od-space-24); border: 1px solid var(--od-border-strong); background: var(--od-panel); color: var(--od-strong); font-size: var(--od-text-body); }
-[data-motion-studio] .om-mcp-demo-library:hover { background: var(--od-raised); }
 .om-mcp-demo-dialog[data-slot="modal-panel"] { width: min(800px, calc(100vw - var(--od-space-32))); }
 .om-mcp-demo-preview, .om-mcp-demo-prompt { border-radius: var(--od-radius-md); }
 .om-mcp-demo-preview { background: var(--od-inset); }
 .om-mcp-demo-prompt { margin-top: var(--od-space-12); padding: var(--od-space-16); background: var(--od-inset); }
 .om-mcp-demo-prompt > div { margin-bottom: var(--od-space-8); color: var(--od-muted); font-size: var(--od-text-xs); }
 .om-mcp-demo-prompt > p { margin: 0; color: var(--od-strong); font-size: 15px; line-height: 1.7; }
-[data-motion-studio] .om-mcp-demo-confirm:not([data-copied]) { background: var(--od-action); color: var(--od-on-action); font-weight: var(--od-weight-semibold); }
-[data-motion-studio] .om-mcp-demo-confirm:not([data-copied]):hover { background: var(--od-action-hover); }
 
 /* 3 Advantage Pillar Cards */
 .om-mcp-pillar { border-radius: var(--od-radius-lg); background: var(--od-panel); border: 1px solid var(--od-border); }
@@ -307,15 +205,11 @@
 
 /* Collapsed Developer Technical Reference Drawer */
 .om-mcp-dev-drawer { border-radius: var(--od-radius-lg); background: var(--od-panel); border: 1px solid var(--od-border); overflow: hidden; }
-[data-motion-studio] .om-mcp-dev-toggle { background: transparent; color: var(--od-strong); text-align: left; border-radius: 0; }
-[data-motion-studio] .om-mcp-dev-toggle:hover { background: var(--od-inset); }
 .om-mcp-dev-title { font-size: 15px; font-weight: var(--od-weight-semibold); }
 .om-mcp-dev-sub { font-size: var(--od-text-md); color: var(--od-muted); font-weight: var(--od-weight-regular); }
 .om-mcp-dev-chev { font-size: var(--od-text-md); color: var(--od-muted); }
 .om-mcp-dev-drawer[data-open] .om-mcp-dev-chev-ico { transform: rotate(180deg); }
 .om-mcp-dev-body { border-top: 1px solid var(--od-border); }
-[data-motion-studio] .om-mcp-dev-tab { border-radius: var(--od-radius-full); border: 1px solid var(--od-border); background: transparent; color: var(--od-muted); font-size: var(--od-text-sm); }
-[data-motion-studio] .om-mcp-dev-tab[data-active] { background: light-dark(var(--od-raised), var(--od-chrome-active)); color: var(--od-strong); border-color: var(--od-border-strong); font-weight: var(--od-weight-semibold); }
 .om-mcp-tool-chip { border-radius: var(--od-radius-sm); background: var(--od-inset); border: 1px solid var(--od-border); }
 .om-mcp-tool-chip code { font-family: var(--od-font-mono); font-size: var(--od-text-xs); color: var(--od-accent); }
 .om-mcp-tool-chip span { font-size: var(--od-text-xs); color: var(--od-muted); }
@@ -371,12 +265,9 @@
 [data-motion-studio] .om-mcp-contact .om-text-link[data-quiet] { color: var(--od-muted); }
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .om-mcp-btn-primary svg { transition: translate var(--od-duration-fast) var(--od-ease-out); }
-  .om-mcp-btn-primary:hover svg { translate: 2px -1px; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  [data-motion-studio] :is(.om-mcp-btn-primary, .om-mcp-carousel-primary) { transition: background-color var(--od-duration-fast) var(--od-ease-out); }
   .om-mcp-manual-reveal:not([hidden]) {
     transition: opacity var(--od-duration-fast) var(--od-ease-out);
     @starting-style { opacity: 0; }
@@ -430,7 +321,6 @@
   padding: var(--od-space-8) var(--od-space-20);
 }
 .om-mcp-entitlement-dot { width: 6px; height: 6px; flex: none; }
-.om-mcp-entitlement-cta { display: inline-flex; align-items: center; gap: var(--od-space-4); }
 
 /* Full-bleed Ambient Hero Zone */
 .om-mcp-ambient-wrap { position: relative; overflow: hidden; }
@@ -446,10 +336,8 @@
   padding: var(--od-space-56) var(--od-space-20) 0;
 }
 .om-mcp-client-viewport { overflow-x: auto; max-width: 100%; }
-.om-mcp-client-dock { position: relative; isolation: isolate; display: inline-flex; align-items: center; gap: var(--od-space-4); padding: var(--od-space-4); width: max-content; }
-.om-mcp-client-tab { position: relative; z-index: 1; height: var(--od-control); padding-inline: var(--od-space-12); display: inline-flex; align-items: center; gap: var(--od-space-6); flex: none; white-space: nowrap; }
+.om-mcp-client-dock { width: max-content; }
 .om-mcp-client-ico { width: 17px; height: 17px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
-[data-motion-studio] .om-mcp-client-ico .om-avatar { width: 17px; height: 17px; }
 [data-motion-studio] .om-mcp-client-ico :is(svg, img) { width: 16px; height: 16px; display: block; }
 
 /* Spacious Hero Centerpiece */
@@ -463,8 +351,6 @@
 .om-mcp-h1-name { display: inline-flex; align-items: center; gap: inherit; }
 .om-mcp-h1-agent { min-width: 0; }
 .om-mcp-h1-logo { display: inline-flex; align-items: center; justify-content: center; width: .96em; height: .96em; padding: .14em; flex: none; }
-[data-motion-studio] .om-mcp-h1-logo .om-avatar,
-[data-motion-studio] .om-mcp-h1-logo .om-provider-avatar img { width: 100%; height: 100%; }
 .om-mcp-h1-logo img, .om-mcp-h1-logo svg { width: 100%; height: 100%; display: block; object-fit: contain; }
 .om-mcp-h1-od { padding: .16em; }
 
@@ -480,8 +366,6 @@
 
 /* Dual Equal-Height 48px CTAs */
 .om-mcp-hero-cta-row { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--od-space-16); }
-.om-mcp-btn-primary { height: 48px; padding-inline: var(--od-space-26); display: inline-flex; align-items: center; justify-content: center; gap: var(--od-space-8); white-space: nowrap; }
-.om-mcp-btn-secondary { height: 48px; padding-inline: var(--od-space-22); display: inline-flex; align-items: center; justify-content: center; gap: var(--od-space-6); white-space: nowrap; }
 .om-mcp-hero-note { margin: 14px auto 0; max-width: 780px; display: inline-flex; align-items: flex-start; justify-content: center; gap: var(--od-space-6); text-align: center; }
 .om-mcp-hero-note > svg { flex: none; margin-top: 3px; }
 
@@ -489,7 +373,6 @@
 /* Post-copy bubble & manual config popover */
 .om-mcp-manual-pop { margin: 18px auto 0; max-width: 680px; text-align: left; padding: var(--od-space-16); }
 .om-mcp-manual-head { display: flex; align-items: center; justify-content: space-between; gap: var(--od-space-12); }
-.om-mcp-manual-copy { flex: none; display: inline-flex; align-items: center; gap: var(--od-space-6); padding-inline: var(--od-space-14); min-height: var(--od-control-sm); }
 .om-mcp-manual-code { margin: 12px 0 0; padding: 11px 13px; max-height: min(40vh, 280px); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .om-mcp-manual-code[data-preview] { white-space: pre; overflow: hidden; }
 .om-mcp-manual-code > code { display: block; font: inherit; }
@@ -506,7 +389,6 @@
 
 /* Hosted media setup keeps both steps in view, including inside Settings. */
 [data-media-guide] .om-mcp-client-subbar { padding-block-start: var(--od-space-32); }
-[data-motion-studio] [data-media-guide] .om-mcp-client-ico [data-provider="cursor-agent"] { background: transparent; }
 [data-media-guide] :is(.om-mcp-hero-top, .om-mcp-media-faq) { --guide-bottom: var(--od-space-40); }
 [data-media-guide] .om-mcp-hero-top { max-width: 1040px; padding-block: var(--od-space-32) var(--guide-bottom); }
 [data-media-guide] .om-mcp-hero-h1 { margin-block-end: 0; inset-block-start: auto; }
@@ -527,10 +409,9 @@
 .om-mcp-step-number { display: inline-grid; place-items: center; flex: none; width: var(--od-space-24); height: var(--od-space-24); border-radius: var(--od-radius-full); background: var(--od-inset); color: var(--od-muted); font: var(--od-weight-semibold) var(--od-text-body)/1 var(--od-font-mono); }
 .om-mcp-media-steps .om-mcp-hero-endpoint { justify-content: flex-start; margin: 0 0 var(--od-space-16); }
 .om-mcp-media-endpoint-loading { width: 75%; height: var(--od-space-24); margin-block-end: var(--od-space-16); }
-.om-mcp-media-steps .om-mcp-hero-endpoint .om-badge { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.om-mcp-media-steps .om-mcp-hero-endpoint > span { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .om-mcp-media-steps .om-mcp-hero-cta-row { justify-content: flex-start; gap: var(--od-space-8); }
 .om-mcp-media-steps .om-mcp-hero-cta-row button { max-width: 100%; height: auto; min-height: var(--od-control); padding: var(--od-space-8) var(--od-space-16); white-space: normal; font-size: var(--od-text-body); }
-.om-mcp-media-steps .om-mcp-btn-secondary { border: 0; }
 .om-mcp-media-steps .om-mcp-manual-pop { padding: var(--od-space-16) 0 0; border: 0; border-top: 1px solid var(--od-border-subtle); border-radius: 0; background: transparent; }
 .om-mcp-media-starters { display: grid; gap: var(--od-space-8); }
 .om-mcp-media-starter .om-mcp-stage-step-head { width: 100%; justify-content: space-between; }
@@ -579,12 +460,11 @@
 .om-mcp-stage-prompt-copy { flex: none; }
 .om-mcp-carousel-copy-fallback { width: min(680px, calc(100% - 44px)); margin-block-start: var(--od-space-12); }
 
-/* 3 Higgsfield-style centered cinematic feature carousels */
+/* Feature carousels */
 .om-mcp-carousel-modules { display: flex; flex-direction: column; gap: 100px; }
 .om-mcp-carousel-module { scroll-margin-top: 84px; display: flex; flex-direction: column; align-items: center; }
 .om-mcp-carousel-head { text-align: center; margin-bottom: 20px; }
-.om-mcp-carousel-tabs { position: relative; isolation: isolate; display: inline-flex; align-items: center; justify-content: center; gap: var(--od-space-8); flex-wrap: wrap; margin-bottom: 24px; }
-.om-mcp-carousel-tab { position: relative; z-index: 1; display: inline-flex; align-items: center; height: 38px; padding-inline: 15px; white-space: nowrap; }
+.om-mcp-carousel-tabs { max-width: 100%; flex-wrap: wrap; margin-inline: auto; }
 .om-mcp-carousel-viewport {
   position: relative;
   width: 100cqi;
@@ -610,8 +490,7 @@
 .om-mcp-carousel-prompt { margin: 0; }
 .om-mcp-carousel-bottom { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--od-space-20); flex-wrap: wrap; }
 .om-mcp-carousel-actions { display: flex; flex-direction: column; align-items: flex-start; gap: var(--od-space-10); }
-.om-mcp-carousel-primary { height: 42px; padding-inline: var(--od-space-20); display: inline-flex; align-items: center; gap: var(--od-space-8); white-space: nowrap; }
-.om-mcp-carousel-nav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 10; width: 42px; height: 42px; display: inline-flex; align-items: center; justify-content: center; }
+.om-mcp-carousel-nav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 10; }
 .om-mcp-carousel-nav-prev { inset-inline-start: -60px; }
 .om-mcp-carousel-nav-next { inset-inline-end: -60px; }
 .om-mcp-model-pills { display: inline-flex; align-items: center; gap: var(--od-space-6); flex-wrap: wrap; }
@@ -663,8 +542,7 @@
 .om-mcp-dev-chev-ico { display: inline-block; transition: transform .2s; }
 .om-mcp-dev-body { display: none; padding: 0 var(--od-space-26) var(--od-space-26); }
 .om-mcp-dev-body[data-open] { display: block; }
-.om-mcp-dev-tabs { display: flex; gap: var(--od-space-8); flex-wrap: wrap; padding: var(--od-space-18) 0 var(--od-space-18); }
-.om-mcp-dev-tab { height: 32px; padding-inline: var(--od-space-14); }
+.om-mcp-dev-tabs { flex-wrap: wrap; margin-block: var(--od-space-16); }
 .om-mcp-dev-pane { display: none; }
 .om-mcp-dev-pane[data-active] { display: block; }
 .om-mcp-tool-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--od-space-10); margin-bottom: 24px; }
@@ -704,7 +582,6 @@
 /* Responsive container queries */
 @container (max-width: 960px) {
   .om-mcp-client-subbar { padding: var(--od-space-22) var(--od-space-12) 0; }
-  [data-motion-studio] .om-mcp-page .om-mcp-client-tab { padding-inline: var(--od-space-10); gap: var(--od-space-6); font-size: var(--od-text-sm); }
   .om-mcp-hero-top { padding: var(--od-space-18) 0 var(--od-space-26); }
   .om-mcp-page .om-mcp-hero-h1 { font-size: 32px; }
   .om-application[data-has-bf-banner="true"] .om-mcp-page:not([data-media-guide]) .om-mcp-hero-h1 { inset-block-start: calc(-1 * var(--od-space-8)); }
@@ -753,7 +630,7 @@
 }
 .om-mcp-products .om-plugins-mcp-card-body { container-type: inline-size; }
 @container (max-width: 224px) {
-  .om-mcp-products .om-plugins-mcp-card-title .om-badge { display: none; }
+  .om-mcp-products .om-plugins-mcp-card-title > span { display: none; }
   .om-mcp-products .om-plugins-mcp-card-title strong { white-space: normal; }
 }
 

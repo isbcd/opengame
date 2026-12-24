@@ -1,3 +1,4 @@
+import { Badge } from 'open-design-ui-studio/badge';
 import { RiAddLine, RiDeleteBinLine, RiFolderOpenLine, RiLoginBoxLine, RiUpload2Line } from 'open-design-ui-studio/icons';
 import { useHubModelMatch } from './useHubModelMatch';
 import { hasUnseenJobOutput } from './unseenJobOutput';
@@ -995,7 +996,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const studioGuide = studio && <StudioIdeas destination={studio.destination} active={active} onPrompt={applyPrompt}
     featuredExample={isImageDockStudio || isVideoStudio ? undefined : draft.guideExample}
     modelName={(isImageDockStudio || !guide) && guideModel ? modelFamilyLabel(guideModel) : undefined} />;
-  const studioEmpty = layout === 'canvas' && !isImageDockStudio ? studioGuide : studio && <p className="om-muted">{t('No assets yet')}</p>;
+  const studioEmpty = layout === 'canvas' && !isImageDockStudio ? studioGuide : studio && <p className="text-(--od-muted)">{t('No assets yet')}</p>;
   const history = { tasks: hostedGuest ? [] : tasks, selectedKey, loading: !hostedGuest && historyLoading, error: hostedGuest ? undefined : historyError, onRetry: () => { setHistoryLoading(true); setHistoryRetry(value => value + 1); }, onSelect: (task: AssetTask) => { tracking.reportAssetsClick('asset_tasks', 'select_task', { task_mode: task.mode }); void selectTask(task); } };
   const taskMenu = <AssetTaskMenu {...history} disabled={selectingTask} />;
   const selectedJobInGallery = !selected && showGalleryPlaceholders
@@ -1180,7 +1181,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       />
     </div>
   ) : undefined;
-  return <div ref={pageRef} className="om-assets-page" data-community={communityView || undefined} data-scene={studio?.destination.scene.id} data-scene-layout={layout} data-image-dock={inImageDock && creating ? 'true' : undefined} data-dock-collapsed={canCollapseDock && dockCollapsed ? 'true' : undefined}
+  return <div ref={pageRef} className="om-assets-page" data-odui-surface="assets" data-community={communityView || undefined} data-scene={studio?.destination.scene.id} data-scene-layout={layout} data-image-dock={inImageDock && creating ? 'true' : undefined} data-dock-collapsed={canCollapseDock && dockCollapsed ? 'true' : undefined}
     data-studio-tab={studio && (communityView ? 'community' : guide ? 'guide' : 'library')}
     data-create-video-layout={(studio && usesCreateVideoLayout(studio.destination)) || undefined}
     data-video-panels={videoPanels || undefined} data-video-studio={isVideoStudio ? 'true' : undefined} data-creating={creating} data-previewing={Boolean(selected)} data-mobile-view={mobileView}>
@@ -1241,7 +1242,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         onNotify={message => toast.showToast(message, 'info')}
         onDownload={() => { tracking.reportAssetsClick('assets_library', 'download_asset', { modality: 'audio' }); toast.showToast(t('Download started'), 'info'); }}
       /> : <>
-    {creating && !isImageDockStudio && <div className="om-assets-view-switch" role="group" aria-label={t('Workspace assets')}><div className="om-choice-tabs">
+    {creating && !isImageDockStudio && <div className="om-assets-view-switch" role="group" aria-label={t('Workspace assets')}><div className="om-asset-view-tabs">
       <Button variant={mobileView === 'library' ? 'secondary' : 'ghost'} size="sm" aria-pressed={mobileView === 'library'} onClick={() => setMobileView('library')}>{t(hasGuide ? 'Guide & assets' : 'Asset library')}</Button>
       <Button variant={mobileView === 'create' ? 'secondary' : 'ghost'} size="sm" aria-pressed={mobileView === 'create'} onClick={() => setMobileView('create')}>{t('AI Create')}</Button>
     </div></div>}
@@ -1254,9 +1255,9 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     <main ref={gallery} className="om-assets-main" hidden={!active} onDragOver={e => { if (!mediaGenerations && e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={e => { if (!mediaGenerations && e.dataTransfer.files.length) { e.preventDefault(); if (hostedGuest) { openEntitlementModal({ mode: 'guest', hookId: 'assets_empty' }); return; } void importFiles(Array.from(e.dataTransfer.files), false, 'library_drop'); } }}>
       {audioStudio?.openCreate ? <AudioStudioLanding destination={audioStudio.destination} active={active} onPrompt={audioStudio.openCreate} onCreate={() => audioStudio.openCreate?.()} /> : (() => {
       const studioHeadingTabs = studio && (hasGuide || hasCommunity) ? (
-        <div className="om-choice-tabs" role="group" aria-label={t('Guide & assets')}>
+        <div className="om-asset-view-tabs" role="group" aria-label={t('Guide & assets')}>
           {hasGuide && <Button variant={guide ? 'secondary' : 'ghost'} size="sm" aria-pressed={guide} onClick={() => selectStudioTab('guide')}>{t('How it works')}</Button>}
-          <Button variant={!guide && !communityView ? 'secondary' : 'ghost'} size="sm" aria-pressed={!guide && !communityView} onClick={() => selectStudioTab('library')}>{t('Generations')}{activePlaceholderCount > 0 && <span className="om-badge om-tab-count" role="status">{activePlaceholderCount}</span>}</Button>
+          <Button variant={!guide && !communityView ? 'secondary' : 'ghost'} size="sm" aria-pressed={!guide && !communityView} onClick={() => selectStudioTab('library')}>{t('Generations')}{activePlaceholderCount > 0 && <Badge className="om-tab-count" role="status" size="sm" variant="neutral" count={activePlaceholderCount} />}</Button>
           {hasCommunity && <Button variant={communityView ? 'secondary' : 'ghost'} size="sm" aria-pressed={communityView} onClick={() => selectStudioTab('community', communityHub)}>{t('Community', undefined, 'home nav')}</Button>}
         </div>
       ) : undefined;
@@ -1265,7 +1266,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         <CategoryStrip label="Guide & assets" selection={guide ? 'guide' : communityView ? 'community' : 'library'} plainArrows>
           <div className="om-studio-bar-views">{studioHeadingTabs}</div>
         </CategoryStrip>, mediaHost,
-      ) : studio ? <header className={panelViewTabs ? 'om-assets-heading om-studio-bar-views' : 'om-assets-heading'}>{studioHeadingTabs ?? <h2 className="om-subtitle">{t('Generations')}</h2>}{!mediaGenerations && <div className="om-asset-actions">{taskMenu}</div>}</header> : <header className="om-assets-heading"><div><h1 className="om-title">{t(kind === 'trash' ? 'Trash' : 'Workspace assets')}</h1><p className="om-muted">{t('One library for every creation.')}</p></div><div className="om-asset-actions">{localGuestEntry && <Tooltip><TooltipTrigger render={<IconButton variant="ghost" aria-label={t('Trash')} icon={<RiDeleteBinLine size={16} />} onClick={() => setKind('trash')} />} /><TooltipContent positionerClassName="z-200">{t('Trash')}</TooltipContent></Tooltip>}{taskMenu}<Button variant="outline" disabled={uploading} onClick={() => { if (hostedGuest) { openEntitlementModal({ mode: 'guest', hookId: 'assets_empty' }); return; } tracking.reportAssetsClick('assets_library', 'upload'); upload.current?.click(); }}><RiUpload2Line size={16} />{t(uploading ? 'Uploading…' : 'Upload')}</Button><Button variant="primary" data-primary onClick={create}><RiAddLine size={16} />{t('AI Create')}</Button></div></header>}
+      ) : studio ? <header className={panelViewTabs ? 'om-assets-heading om-studio-bar-views' : 'om-assets-heading'}>{studioHeadingTabs ?? <h2 className="text-[length:var(--od-text-heading)] font-medium text-(--od-strong)">{t('Generations')}</h2>}{!mediaGenerations && <div className="om-asset-actions">{taskMenu}</div>}</header> : <header className="om-assets-heading"><div><h1 className="text-[length:var(--od-text-title)] font-semibold text-(--od-strong)">{t(kind === 'trash' ? 'Trash' : 'Workspace assets')}</h1><p className="text-(--od-muted)">{t('One library for every creation.')}</p></div><div className="om-asset-actions">{localGuestEntry && <Tooltip><TooltipTrigger render={<IconButton variant="ghost" aria-label={t('Trash')} icon={<RiDeleteBinLine size={16} />} onClick={() => setKind('trash')} />} /><TooltipContent positionerClassName="z-200">{t('Trash')}</TooltipContent></Tooltip>}{taskMenu}<Button variant="outline" disabled={uploading} onClick={() => { if (hostedGuest) { openEntitlementModal({ mode: 'guest', hookId: 'assets_empty' }); return; } tracking.reportAssetsClick('assets_library', 'upload'); upload.current?.click(); }}><RiUpload2Line size={16} />{t(uploading ? 'Uploading…' : 'Upload')}</Button><Button variant="primary" data-primary onClick={create}><RiAddLine size={16} />{t('AI Create')}</Button></div></header>}
 
       {communityView && studio && (studio.destination.scene.modality === 'image' || studio.destination.scene.modality === 'video') ? (
         <Suspense fallback={<div className="om-studio-community-loading"><Skeleton className="om-featured-template-skeleton" /></div>}>
@@ -1282,8 +1283,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       ) : signedOutLibrary && cloudWeb ? <AssetsGuestEmptyState /> : localGuestEntry ? (
         <section className="om-assets-guest-empty" aria-label={t('Sign in to generate with OpenDesign models')}>
           <div className="om-assets-guest-icon" aria-hidden="true"><RiFolderOpenLine size={28} /></div>
-          <h2 className="om-title">{t('Sign in to generate with OpenDesign models')}</h2>
-          <p className="om-muted">{t('Upload your own media or create an image, video or audio asset.')}</p>
+          <h2 className="text-[length:var(--od-text-title)] font-semibold text-(--od-strong)">{t('Sign in to generate with OpenDesign models')}</h2>
+          <p className="text-(--od-muted)">{t('Upload your own media or create an image, video or audio asset.')}</p>
           <Button variant="primary" data-primary onClick={openAccount}>
             <RiLoginBoxLine size={16} />{t('Sign in with OpenDesign')}
           </Button>

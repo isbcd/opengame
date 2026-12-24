@@ -172,7 +172,7 @@ export function McpTemplateShowcase({ enabled, brandKitEnabled, initialCategory,
                 <h3>{content(card).title}</h3>
                 <p title={content(card).prompt}>{content(card).prompt}</p>
                 <div className="om-mcp-demo-actions">
-                  <Button variant="plain" className="om-mcp-demo-copy" data-copied={copiedPrompt || undefined} onClick={() => void copyPrompt(card)}>
+                  <Button variant="secondary" data-copied={copiedPrompt || undefined} onClick={() => void copyPrompt(card)}>
                     {copiedPrompt ? t('Copied') : copyPromptLabel}
                   </Button>
                 </div>
@@ -184,7 +184,7 @@ export function McpTemplateShowcase({ enabled, brandKitEnabled, initialCategory,
       </TabPanel>
     </Tabs>
     <div className="om-mcp-gallery-more">
-      <Button variant="plain" className="om-mcp-demo-library" onClick={event => {
+      <Button variant="outline" className="om-mcp-demo-library" onClick={event => {
         trackV2ElementClicked(
           {
             page: routeCtx.page,
@@ -203,14 +203,13 @@ export function McpTemplateShowcase({ enabled, brandKitEnabled, initialCategory,
     </div>
     {preview && <Modal open={enabled} title={content(preview).title} labels={{ close: t('Close') }}
       onOpenChange={open => { if (!open) setPreview(null); }}
-      className="om-mcp-demo-dialog" size="lg"
+      className="om-studio-modal om-mcp-demo-dialog" size="lg"
       footer={<>
         {(() => {
           const target = cardTarget(preview, content(preview).title);
           return target && target.kind !== 'template' ? (
             <Button
-              variant="plain"
-              className="om-mcp-demo-copy"
+              variant="secondary"
               onClick={() => {
                 recordMcpGalleryPosition({ category, cardId: preview.id });
                 setPreview(null);
@@ -221,7 +220,7 @@ export function McpTemplateShowcase({ enabled, brandKitEnabled, initialCategory,
             </Button>
           ) : null;
         })()}
-        <Button variant="plain" className="om-mcp-demo-copy om-mcp-demo-confirm" data-copied={copiedCardId === preview.id || undefined} onClick={() => void copyPrompt(preview)}>
+        <Button variant="primary" data-copied={copiedCardId === preview.id || undefined} onClick={() => void copyPrompt(preview)}>
           {t(copiedCardId === preview.id ? 'Copied' : 'Copy Prompt')}
         </Button>
       </>}>

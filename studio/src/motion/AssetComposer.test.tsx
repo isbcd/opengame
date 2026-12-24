@@ -208,7 +208,7 @@ it('holds the text-to-video quick choice while a first frame is attached and res
   expect(container.textContent).toContain('Remove it to restore your text-to-video ratio.');
   await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
   expect(generate.mock.calls[0][0].parameters).toEqual({});
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-asset-references .om-badge')!.click());
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-asset-references .om-asset-reference-chip')!.click());
   expect(container.textContent).not.toContain('Aspect ratio follows the first frame.');
   expect(ratioTrigger().textContent).toContain('9:16');
   await act(async () => ratioTrigger().click());
@@ -619,11 +619,11 @@ it('renders quick parameter cards, slider duration ticks, resolution pills, and 
   expect(container.querySelectorAll('.om-video-param-card button[aria-haspopup]')).toHaveLength(1);
   await act(async () => settings().click());
   expect(panel().textContent).not.toContain(seedance.label);
-  expect(panel().classList.contains('om-parameter-popover')).toBe(true);
+  expect(panel().classList.contains('om-asset-parameters')).toBe(true);
   expect(panel().querySelectorAll('.om-parameter-choices[role="group"]')).toHaveLength(2);
   const header = panel().querySelector<HTMLElement>('.om-duration-header')!;
   const durationInput = header.querySelector<HTMLInputElement>('input[type="number"]')!;
-  expect(header.querySelector<HTMLLabelElement>('label.om-label')?.htmlFor).toBe(durationInput.id);
+  expect(header.querySelector<HTMLLabelElement>('label.om-asset-field-group')?.htmlFor).toBe(durationInput.id);
   expect(durationInput.value).toBe('5');
   expect(panel().querySelector('.om-duration-readout')).toBeNull();
   expect(panel().querySelector('[role="group"][aria-label="Aspect ratio"]')).not.toBeNull();
@@ -1196,11 +1196,11 @@ it.each(['free', 'plus'])('keeps the background removal draft through sign-in an
   await act(async () => root.render(<Harness />));
   const provider = container.querySelector<HTMLButtonElement>('button[aria-label="Provider"]')!;
   expect(provider.querySelector('.om-picker-trigger-label')?.textContent).toBe('OpenDesign');
-  expect(provider.querySelector('.om-badge')?.textContent).toBe('Signed out');
+  expect(provider.querySelector('.om-asset-tag')?.textContent).toBe('Signed out');
   await act(async () => provider.click());
   expect(optionNames()).toEqual(['OpenDesign', 'OpenDesign Cloud']);
   await act(async () => provider.click());
-  expect(container.querySelector('[aria-label="Generation model"] .om-account-offer')?.textContent).toBe('Plus and above');
+  expect(container.querySelector('[aria-label="Generation model"] [data-model-offer]')?.textContent).toBe('Plus and above');
   const submit = () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
   expect(submit().disabled).toBe(true);
   expect(container.querySelector('[data-generation-offer]')).toBeNull();
@@ -1293,7 +1293,7 @@ it.each([
   await render('cloud');
   expect(picker('Provider').textContent).toBe('OpenDesign Cloud');
   expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(false);
-  expect(container.querySelector('.om-account-offer')).toBeNull();
+  expect(container.querySelector('[data-model-offer]')).toBeNull();
 });
 
 it('keeps both provider setup actions in guest background removal and uses an existing Cloud key while signed out', async () => {
@@ -1326,7 +1326,7 @@ it('keeps both provider setup actions in guest background removal and uses an ex
   expect(gatewayRequest).not.toHaveBeenCalledWith('settings/account/login', 'POST', {});
   await render(true);
   expect(container.querySelector('[aria-label="Provider"]')?.textContent).toBe('OpenDesign Cloud');
-  expect(container.querySelector('.om-account-offer, .om-provider-setup, [data-generation-offer="sign_in"]')).toBeNull();
+  expect(container.querySelector('[data-model-offer], .om-provider-setup, [data-generation-offer="sign_in"]')).toBeNull();
   expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled).toBe(false);
 });
 
@@ -1623,7 +1623,7 @@ it('seeds 10s duration and composes camera/multi-shot prompts on video feature s
     catalog: { catalog, failed: false, retry: vi.fn() }, chooseModel: vi.fn(), remember: vi.fn(),
     destination: sceneDestination(studioScenes.find(item => item.id === 'video-multi-shot')!),
   }} />));
-  expect([...container.querySelectorAll('.om-relight-field .om-eyebrow')].map(node => node.textContent)).toEqual(['Shot count', 'Shot progression']);
+  expect([...container.querySelectorAll('.om-relight-field .om-asset-caption')].map(node => node.textContent)).toEqual(['Shot count', 'Shot progression']);
   expect(container.querySelectorAll('.om-relight-field button[aria-haspopup="menu"]')).toHaveLength(2);
   expect(container.querySelectorAll('.om-hero-model-card .om-picker-trigger:not([data-form-control])')).toHaveLength(2);
   expect(container.querySelector('button.om-video-param-strip')?.textContent).toContain('10s');

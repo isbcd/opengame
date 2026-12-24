@@ -14,7 +14,7 @@ export function McpClientGrid({ supportedClients, isHttpTransport, onSelect }: {
 }) {
   const { t } = useI18n();
   return (
-    <div className="om-plugins-mcp-grid">
+    <div className="om-plugins-mcp-grid" data-odui-surface="mcp">
       {supportedClients.map(client => {
         const meta = CLIENT_DESCRIPTIONS[client.id];
         const badge = isHttpTransport && meta.cloudBadge ? meta.cloudBadge : meta.badge;
@@ -22,18 +22,18 @@ export function McpClientGrid({ supportedClients, isHttpTransport, onSelect }: {
         return (
           <Button
             key={client.id}
-            variant="plain"
+            variant="ghost"
             type="button"
-            className="om-card om-plugins-mcp-card"
+            className="om-plugins-mcp-card h-auto"
             data-interactive
             data-client-id={client.id}
             onClick={event => onSelect(client.id, event.currentTarget)}
           >
-            <McpClientAvatar client={client} />
+            <McpClientAvatar size={40} client={client} />
             <div className="om-plugins-mcp-card-body">
               <div className="om-plugins-mcp-card-title">
                 <strong>{t(client.name)}</strong>
-                <span className="om-badge">{badge}</span>
+                <span className="inline-flex items-center text-[length:var(--od-text-xs)] text-(--od-muted)">{badge}</span>
               </div>
               <p className="om-plugins-mcp-card-desc" title={t(summary)}>{t(summary)}</p>
             </div>

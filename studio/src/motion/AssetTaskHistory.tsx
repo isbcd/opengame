@@ -1,3 +1,4 @@
+import { Badge } from 'open-design-ui-studio/badge';
 import { RiArrowDownSLine, RiArrowRightUpLine, RiChat1Line, RiChatCheckLine, RiCheckLine, RiCheckboxCircleLine, RiErrorWarningLine, RiHistoryLine, RiLoader4Line, RiRefreshLine, RiSearchLine, RiShieldCheckLine, RiSparklingLine, RiStackLine, RiStopCircleLine } from 'open-design-ui-studio/icons';
 import { Button } from "open-design-ui-studio/button";
 import { Tooltip, TooltipTrigger, TooltipContent } from 'open-design-ui-studio/tooltip';
@@ -20,7 +21,7 @@ export function AssetTaskMenu({ disabled, ...history }: Omit<ComponentProps<type
   const StatusIcon = spinning ? RiLoader4Line : state === 'waiting' ? RiShieldCheckLine : RiHistoryLine;
   return <AssetTaskHistory {...history} trigger={<Button variant="outline" className="om-task-history-trigger" data-state={state} disabled={disabled} aria-label={t('View tasks')}>
     <StatusIcon size={16} className={spinning ? 'animate-spin motion-reduce:animate-none' : undefined} />
-    <span>{t('Tasks')}</span>{count !== undefined && <span className="om-badge om-task-count" role="status">{count}</span>}<RiArrowDownSLine size={14} />
+    <span>{t('Tasks')}</span>{count !== undefined && <span className="om-task-count" role="status">{count}</span>}<RiArrowDownSLine size={14} />
   </Button>} />;
 }
 
@@ -40,18 +41,18 @@ export function AssetTaskHistory({ tasks, selectedKey, loading, error, onRetry, 
   const anchor = <PopoverTrigger render={trigger} />;
   return <Popover modal={false} open={open} onOpenChange={setOpen}>
     {tooltip ? <Tooltip><TooltipTrigger render={anchor} /><TooltipContent positionerClassName="z-200">{tooltip}</TooltipContent></Tooltip> : anchor}
-    <PopoverContent positionerClassName="z-200" align="end" aria-label={t('Task history')} className="om-task-history om-selection-panel">
-    <div className="om-task-history-heading"><span className="om-creation-icon" data-tone="agent"><RiHistoryLine size={16} /></span><strong>{t('Task history')}</strong><span className="om-badge">{tasks.length}</span></div>
+    <PopoverContent data-odui-surface="studio" positionerClassName="z-200" align="end" aria-label={t('Task history')} className="om-task-history">
+    <div className="om-task-history-heading"><RiHistoryLine size={16} /><strong>{t('Task history')}</strong><Badge variant="neutral" size="sm" count={tasks.length} showZero /></div>
     <Input prefix={<RiSearchLine size={15} />} aria-label={t('Search tasks')} placeholder={t('Search tasks')} value={query} onChange={event => setQuery(event.target.value)} />
     <div className="om-task-filters" role="group" aria-label={t('Task type')}>{(['all', 'direct', 'agent'] as const).map(value => <Button variant={filter === value ? 'secondary' : 'ghost'} size="sm" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value !== 'all' && (value === 'direct' ? <RiSparklingLine size={14} /> : <RiChat1Line size={14} />)}{t(value === 'all' ? 'All tasks' : value === 'direct' ? 'Generate' : 'Agent')}</Button>)}</div>
     {error && <div className="om-task-history-notice" role="status"><p>{t('Could not load task history')}</p><Button variant="ghost" onClick={onRetry}><RiRefreshLine size={14} />{t('Retry')}</Button></div>}
     <div className="om-task-history-list" aria-label={t('Tasks')} aria-busy={loading}>
-      {!visible.length && <p className="om-muted om-task-history-empty">{t(loading ? 'Loading tasks…' : query || filter !== 'all' ? 'No matching tasks' : 'Your creative tasks will appear here.')}</p>}
+      {!visible.length && <p className="text-(--od-muted) om-task-history-empty">{t(loading ? 'Loading tasks…' : query || filter !== 'all' ? 'No matching tasks' : 'Your creative tasks will appear here.')}</p>}
       {visible.map(task => {
         const KindIcon = task.mode === 'agent' ? RiChat1Line : creationIcons[task.tone];
         const StateIcon = taskIcons[taskStateIcon(task)];
-        return <Button variant="plain" className="om-task-item" key={task.key} data-state={task.state} aria-current={task.key === selectedKey ? 'true' : undefined} onClick={() => { setOpen(false); onSelect(task); }}>
-        <span className="om-creation-icon" data-tone={task.tone}><KindIcon size={17} /></span>
+        return <Button variant={task.key === selectedKey ? 'secondary' : 'ghost'} className="om-task-item h-auto" key={task.key} data-state={task.state} aria-current={task.key === selectedKey ? 'true' : undefined} onClick={() => { setOpen(false); onSelect(task); }}>
+        <KindIcon size={16} className="shrink-0" />
         <span className="om-task-item-copy"><Tooltip><TooltipTrigger render={<strong>{task.title}</strong>} /><TooltipContent positionerClassName="z-200">{task.title}</TooltipContent></Tooltip><span><span className="om-task-state"><StateIcon size={12} className={task.state === 'running' || task.state === 'queued' ? 'animate-spin motion-reduce:animate-none' : undefined} />{t(taskStateLabel(task))}</span><span className="om-task-item-detail">{task.mode === 'agent' ? t(task.detail) : task.detail}</span></span></span>
         <span className="om-task-item-end"><time dateTime={new Date(task.updatedAt).toISOString()}>{formatDate(task.updatedAt, { month: 'short', day: 'numeric' })}</time>{task.key === selectedKey ? <RiCheckLine size={14} /> : <RiArrowRightUpLine size={13} />}</span>
       </Button>;

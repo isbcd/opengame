@@ -44,17 +44,17 @@ export function AssetGalleryToolbar({ browser, onKindChange, games = false, onGa
           </Button>
         )}
       </nav>
-      {!games && !brandKits && <><span className="om-divider om-asset-toolbar-divider" aria-hidden="true" />
+      {!games && !brandKits && <><span className="bg-(--od-border-subtle) om-asset-toolbar-divider" aria-hidden="true" />
       <div className="om-asset-gallery-options">
         <Dropdown modal={false}>
           <DropdownTrigger render={<Button variant="ghost" size="sm" aria-label={t('Source')}>{sources.find(item => item.value === source)?.label}<RiArrowDownSLine size={14} /></Button>} />
-          <DropdownContent positionerClassName="z-200" aria-label={t('Source')} align="start">
+          <DropdownContent data-odui-surface="studio" positionerClassName="z-200" aria-label={t('Source')} align="start">
             <DropdownRadioGroup value={source} onValueChange={value => setSource(String(value))}>{sources.map(item => <DropdownRadioItem key={item.value} value={item.value} closeOnClick>{item.label}</DropdownRadioItem>)}</DropdownRadioGroup>
           </DropdownContent>
         </Dropdown>
         <Dropdown modal={false}>
           <DropdownTrigger render={<Button variant="ghost" size="sm" aria-label={t('Sort')}>{sorts.find(item => item.value === sort)?.label}<RiArrowDownSLine size={14} /></Button>} />
-          <DropdownContent positionerClassName="z-200" aria-label={t('Sort')} align="start">
+          <DropdownContent data-odui-surface="studio" positionerClassName="z-200" aria-label={t('Sort')} align="start">
             <DropdownRadioGroup value={sort} onValueChange={value => setSort(String(value))}>{sorts.map(item => <DropdownRadioItem key={item.value} value={item.value} closeOnClick>{item.label}</DropdownRadioItem>)}</DropdownRadioGroup>
           </DropdownContent>
         </Dropdown>

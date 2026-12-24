@@ -986,7 +986,7 @@ it('prepares a first-frame draft from a guide and an uploaded image without subm
   Object.defineProperty(input, 'files', { configurable: true, value: [file] });
   await act(async () => input.dispatchEvent(new Event('change', { bubbles: true }))); await flush();
   expect(remember.mock.lastCall?.[0].references).toEqual([{ name: imported.name, reference: { assetId: imported.id, versionId: imported.currentVersionId } }]);
-  const tab = container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-choice-tabs button')[1];
+  const tab = container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-asset-view-tabs button')[1];
   await act(async () => tab.click());
   expect(container.querySelector('.om-scene-guide')).toBeNull();
   expect(vi.mocked(assetRequest).mock.calls.some(([args]) => args.action === 'generate')).toBe(false);
@@ -1023,10 +1023,10 @@ it('opens Image Studio on its full-width Generations gallery with a floating doc
   expect(container.querySelector('.om-image-dock-shell')).not.toBeNull();
   expect(container.querySelector('.om-creator-pane')).toBeNull();
   expect(container.querySelector('.om-assets-main')!.textContent).toContain(records.get('A')!.name);
-  const howItWorks = container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-choice-tabs button')[0];
+  const howItWorks = container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-asset-view-tabs button')[0];
   await act(async () => howItWorks.click());
   expect(container.querySelector('.om-canvas-deck')).not.toBeNull();
-  const library = container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-choice-tabs button')[1];
+  const library = container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-asset-view-tabs button')[1];
   await act(async () => library.click());
   expect(container.querySelector('.om-canvas-deck')).toBeNull();
   expect(container.querySelector('.om-assets-main')!.textContent).toContain(records.get('A')!.name);
@@ -1042,7 +1042,7 @@ it.each([true, false])('opens the default image tab based on existing records (h
   expect(button('How it works').getAttribute('aria-pressed')).toBe(String(!hasRecords));
   expect(button('Generations').getAttribute('aria-pressed')).toBe(String(hasRecords));
   expect(Boolean(container.querySelector('.om-canvas-deck'))).toBe(!hasRecords);
-  const tabs = container.querySelector('.om-assets-main > .om-studio-bar-views .om-choice-tabs');
+  const tabs = container.querySelector('.om-assets-main > .om-studio-bar-views .om-asset-view-tabs');
   expect(tabs?.contains(button('Generations'))).toBe(true);
   if (hasRecords) await click('How it works');
   await click('Generations');
@@ -1165,7 +1165,7 @@ it('switches to Asset library on generate and shows blurred placeholder tiles at
   // Auto-switched to Asset library tab with live running badge and suppressed duplicate left-pane card.
   expect(container.querySelector('.om-canvas-deck')).toBeNull();
   expect(lastShowCurrentJob).toBe(false);
-  const libraryTab = container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-choice-tabs button')[1];
+  const libraryTab = container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-asset-view-tabs button')[1];
   expect(libraryTab.getAttribute('aria-pressed')).toBe('true');
   expect(libraryTab.querySelector('.om-tab-count')?.textContent).toBe('2');
   const tiles = [...container.querySelectorAll('.om-gen-flow .om-gen-card-pending')];
@@ -1233,7 +1233,7 @@ it('renders justified equal-height Generations flows for both Image and Video wi
     chooseModel: vi.fn(),
   };
   await act(async () => root.render(<AssetsPage active studio={imageStudio} />)); await flush();
-  const generationsTab = container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-choice-tabs button')[1];
+  const generationsTab = container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-asset-view-tabs button')[1];
   expect(generationsTab.textContent).toBe('Generations');
   // Generations belongs to generated outputs only — Upload stays in the top-right global Asset Library.
   expect(button('Upload')).toBeUndefined();
@@ -1281,7 +1281,7 @@ it('renders justified equal-height Generations flows for both Image and Video wi
     chooseModel: vi.fn(),
   };
   await act(async () => root.render(<AssetsPage key="video" active studio={videoStudio} />)); await flush();
-  const videoTab = container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-choice-tabs button')[1];
+  const videoTab = container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-asset-view-tabs button')[1];
   expect(videoTab.textContent).toBe('Generations');
   await act(async () => videoTab.click()); await flush();
   const videoHistory = container.querySelector<HTMLElement>('.om-gen-history')!;
@@ -1329,7 +1329,7 @@ it('routes the shared generation card menu to the card that opened it', async ()
   };
   await act(async () => root.render(<AssetsPage active studio={studio} />));
   await flush();
-  const generationsTab = container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-choice-tabs button')[1];
+  const generationsTab = container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-asset-view-tabs button')[1];
   expect(generationsTab.textContent).toBe('Generations');
   await act(async () => generationsTab.click());
   await flush();
@@ -1826,7 +1826,7 @@ it('attaches 4.5 MiB 2K generated assets from Generations lightbox and detail ac
     remember: rememberGen2k, chooseModel: vi.fn(), useAsFirstFrame,
   }} />)); await flush();
 
-  await act(async () => container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-choice-tabs button')[1].click()); await flush();
+  await act(async () => container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-asset-view-tabs button')[1].click()); await flush();
   await act(async () => { container.querySelector<HTMLButtonElement>('.om-gen-open')!.click(); }); await flush();
   const lightbox2k = container.querySelector<HTMLElement>('[role="dialog"].om-gen-lightbox')!;
   expect(lightbox2k).not.toBeNull();
@@ -1875,7 +1875,7 @@ it('attaches 4.5 MiB 2K generated assets from Generations lightbox and detail ac
   expect(document.body.textContent).not.toContain('The reference image is larger than the 30 MiB OpenDesign limit.');
   expect(rememberGen).toHaveBeenCalled();
 
-  await act(async () => container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-choice-tabs button')[1].click()); await flush();
+  await act(async () => container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-asset-view-tabs button')[1].click()); await flush();
   await act(async () => { container.querySelector<HTMLButtonElement>('.om-gen-open')!.click(); }); await flush();
   const lightbox = container.querySelector<HTMLElement>('[role="dialog"].om-gen-lightbox')!;
   expect(lightbox).not.toBeNull();
@@ -2116,7 +2116,7 @@ it('keeps video view tabs in the right panel when the workspace offers a header 
     <MediaTabsHost.Provider value={host}><AssetsPage active studio={studio} /></MediaTabsHost.Provider>,
   ));
   await flush();
-  const tabs = container.querySelector('.om-assets-main > .om-studio-bar-views .om-choice-tabs');
+  const tabs = container.querySelector('.om-assets-main > .om-studio-bar-views .om-asset-view-tabs');
   expect(tabs?.contains(button('Generations'))).toBe(true);
   expect(host.childElementCount).toBe(0);
   expect(container.querySelector('.om-video-panel-modes')).toBeNull();
@@ -2297,7 +2297,7 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
   await act(async () => { await vi.dynamicImportSettled(); });
   await flush();
 
-  const headingTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-choice-tabs button')];
+  const headingTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-asset-view-tabs button')];
   expect(headingTabs.map(tab => tab.textContent)).toEqual(['How it works', 'Generations', 'Community']);
   expect(headingTabs[2].getAttribute('aria-pressed')).toBe('true');
 
@@ -2345,7 +2345,7 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
   const generationsHeading = container.querySelector('.om-assets-main > header.om-assets-heading');
   expect(generationsHeading).not.toBeNull();
   expect(button('Generations').getAttribute('aria-pressed')).toBe('true');
-  expect([...generationsHeading!.querySelectorAll<HTMLButtonElement>('.om-choice-tabs button')].map(tab => tab.textContent)).toEqual(['How it works', 'Generations', 'Community']);
+  expect([...generationsHeading!.querySelectorAll<HTMLButtonElement>('.om-asset-view-tabs button')].map(tab => tab.textContent)).toEqual(['How it works', 'Generations', 'Community']);
 
   // Video studio with Happywan hub keeps composer model stable when browsing model tabs, and switches on remix.
   const videoModel = (provider: string, modelId: string, label: string) => ({
@@ -2832,7 +2832,7 @@ it('keeps sidebar composer layout and visible edit job tracking inside Image Stu
   expect(viewResultBtn).toBeDefined();
   await act(async () => viewResultBtn!.click());
   await flush();
-  expect(container.querySelector('.om-asset-workspace-header .om-badge')?.textContent).toBe('V2');
+  expect(container.querySelector('.om-asset-workspace-header .om-asset-tag')?.textContent).toBe('V2');
   expect(container.querySelector('.om-asset-inspector .om-creation-job')).toBeNull();
 });
 
@@ -3004,7 +3004,7 @@ it('keeps Nano Banana 3 unpinned on cloud Community arrivals/remixes and switche
     // Switching studio view tabs reveals the library/main pane on narrow screens.
     const pageEl = container.querySelector<HTMLElement>('.om-assets-page')!;
     expect(pageEl.dataset.mobileView).toBe('create');
-    const generationsTab = [...container.querySelectorAll<HTMLButtonElement>('.om-choice-tabs button')]
+    const generationsTab = [...container.querySelectorAll<HTMLButtonElement>('.om-asset-view-tabs button')]
       .find(btn => btn.textContent?.includes('Generations'))!;
     expect(generationsTab).not.toBeUndefined();
     await act(async () => generationsTab.click());

@@ -72,8 +72,8 @@ export function McpHeroShowcaseStage({
             return (
               <McpTiltCard key={beat.id}>
                 <Button
-                  variant="plain"
-                  className="om-mcp-stage-step"
+                  variant={isActive ? "secondary" : "ghost"}
+                  className="om-mcp-stage-step text-start"
                   data-active={isActive || undefined}
                   aria-pressed={isActive}
                   onClick={() => selectBeat(index)}

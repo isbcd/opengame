@@ -14,12 +14,12 @@ export function AssetChoice({ label, value, options, disabled, popupClassName, o
   const selected = options.find(option => option.value === value);
   return <Dropdown modal={false}>
     <DropdownTrigger disabled={disabled} render={
-      <Button variant="secondary" aria-label={label}>
-        {selected?.icon}{selected?.label}
+      <Button variant="secondary" aria-label={label} className="min-w-0 max-w-full">
+        {selected?.icon}<span className="truncate">{selected?.label}</span>
         <RiArrowDownSLine size={14} />
       </Button>
     } />
-    <DropdownContent positionerClassName="z-200" className={popupClassName} aria-label={label} align="start">
+    <DropdownContent data-odui-surface="studio" positionerClassName="z-200" className={popupClassName} aria-label={label} align="start">
       <DropdownRadioGroup value={value} onValueChange={next => onCommit(String(next))}>
         {options.map(option => <DropdownRadioItem key={option.value} value={option.value} disabled={option.disabled} closeOnClick>
           {option.icon}<span>{option.label}{option.description && <small className="block text-[var(--od-muted)]">{option.description}</small>}</span>

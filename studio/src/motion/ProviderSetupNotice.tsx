@@ -14,10 +14,10 @@ export { isUnifiedCloudGateway } from './imageMenuModels';
 export function ProviderSetupNotice({ message, children }: {
   message: string; children?: ReactNode;
 }) {
-  return <div className="om-creation-setup om-provider-setup" role="status">
+  return <div className="om-asset-setup om-provider-setup" role="status">
     <RiInformationLine size={18} />
-    <p className="om-muted">{message}</p>
-    {children ? <div className="om-control-row">{children}</div> : null}
+    <p className="text-(--od-muted)">{message}</p>
+    {children ? <div className="flex flex-wrap items-center gap-2">{children}</div> : null}
   </div>;
 }
 
@@ -79,10 +79,10 @@ export function CloudEmptyModelsNotice({
     );
   }
   return (
-    <div className="om-creation-setup" role="status" data-empty-models="true">
+    <div className="om-asset-setup" role="status" data-empty-models="true">
       <RiInformationLine size={18} />
-      <p className="om-muted">{message}</p>
-      <div className="om-control-row">{actions}</div>
+      <p className="text-(--od-muted)">{message}</p>
+      <div className="flex flex-wrap items-center gap-2">{actions}</div>
     </div>
   );
 }

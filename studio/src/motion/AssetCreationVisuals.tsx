@@ -20,7 +20,7 @@ export const creationKinds = [
 ] as const;
 export function CreationEmblem({ kind = 'agent', working = false }: { kind?: Modality | 'agent'; working?: boolean }) {
   const Emblem = working ? RiSparklingFill : creationIcons[kind];
-  return <div className="om-creation-emblem" data-tone={kind} data-working={working} aria-hidden="true"><div className="om-creation-orbit" /><div className="om-creation-orbit" /><span className="om-creation-emblem-core"><Emblem size={28} /></span><span className="om-creation-satellite"><RiSparklingFill size={12} /></span></div>;
+  return <div className="om-creation-emblem" data-modality={kind} data-working={working} aria-hidden="true"><div className="om-creation-orbit" /><div className="om-creation-orbit" /><span className="om-creation-emblem-core"><Emblem size={28} /></span><span className="om-creation-satellite"><RiSparklingFill size={12} /></span></div>;
 }
 export function WorkingIndicator() {
   return <span className="om-creation-wave" aria-hidden="true"><i /><i /><i /><i /><i /></span>;
@@ -47,12 +47,12 @@ export function AssetGenerationCard({ job, pageName = 'assets', studioId, onCanc
     && (job.model.provider === 'account' || job.model.provider === 'opendesign' || isCloudWebMode())
     && isInsufficientBalanceError(job.error);
   const statusText = t(saving && working ? 'Saving to assets' : working && job.phase === 'reconnecting' ? 'Reconnecting…' : queuedConcurrency ? 'Queued · waiting for slot…' : queuedBusy ? 'Service busy · retrying automatically…' : job.state);
-  return <section className="om-creation-job" data-tone={job.modality} data-state={job.state} aria-label={t('Generation activity')} aria-busy={working}>
+  return <section className="om-creation-job" data-modality={job.modality} data-state={job.state} aria-label={t('Generation activity')} aria-busy={working}>
     <div className="om-creation-job-row">
       <div className="om-creation-job-thumbnail" aria-hidden="true">
         {done && preview && preview !== failedPreview && job.modality === 'image' ? <img src={preview} onError={() => setFailedPreview(preview)} alt="" /> : working ? <WorkingIndicator /> : done ? <RiCheckboxCircleLine size={18} /> : job.state === 'failed' ? <RiErrorWarningLine size={18} /> : <RiPauseLine size={18} />}
       </div>
-      <div className="om-creation-job-copy"><div className="om-creation-job-title"><Tooltip><TooltipTrigger render={<span className="om-creation-status" role="status">{statusText}</span>} /><TooltipContent positionerClassName="z-200">{title}</TooltipContent></Tooltip><span className="om-eyebrow">{job.model.label}</span></div><Tooltip><TooltipTrigger render={<p className="om-muted om-creation-job-prompt">{job.prompt}</p>} /><TooltipContent positionerClassName="z-200">{job.prompt}</TooltipContent></Tooltip>{title !== statusText && <span className="om-sr-only">{title}</span>}</div>
+      <div className="om-creation-job-copy"><div className="om-creation-job-title"><Tooltip><TooltipTrigger render={<span className="om-creation-status" role="status">{statusText}</span>} /><TooltipContent positionerClassName="z-200">{title}</TooltipContent></Tooltip><span className="om-asset-caption">{job.model.label}</span></div><Tooltip><TooltipTrigger render={<p className="text-(--od-muted) om-creation-job-prompt">{job.prompt}</p>} /><TooltipContent positionerClassName="z-200">{job.prompt}</TooltipContent></Tooltip>{title !== statusText && <span className="sr-only">{title}</span>}</div>
       {working ? <Button variant="ghost" onClick={() => onCancel(job)}>{t('Cancel')}</Button> : <>
         {!legacyBalanceFailure && <FailureCardGateButton job={job} pageName={pageName} studioId={studioId} variant="ghost" onRetryJob={onRetryJob} onOpenBilling={onOpenBilling} />}
         {resumable && onResume && <Button variant="ghost" disabled={retrying} onClick={() => void resume()}>{t(accountImage ? retrying ? 'Continuing download…' : 'Continue download' : retrying ? 'Checking original task…' : 'Check original task')}</Button>}
@@ -61,9 +61,9 @@ export function AssetGenerationCard({ job, pageName = 'assets', studioId, onCanc
       </>}
     </div>
     {(working || done) && <ol className="om-creation-steps" aria-label={t('Generation progress')}>{['Submitted', 'Creating', 'Saved to assets'].map((label, i) => <li key={label} data-complete={done || i === 0 && job.state === 'running' || i === 1 && saving} data-current={working && (i === 0 && job.state === 'queued' || i === 1 && job.state === 'running' && !saving || i === 2 && saving)}><span>{done || i === 0 && job.state === 'running' || i === 1 && saving ? <RiCheckLine size={12} /> : i + 1}</span>{t(label)}</li>)}</ol>}
-    {job.savePending && !working && <p className="om-muted">{t('Retry saving without generating again.')}</p>}
-    {accountImage && job.download && !done && <p className="om-muted" role="status">{t('Downloaded')}: {(job.download.receivedBytes / 1024 / 1024).toFixed(1)} / {(job.download.totalBytes / 1024 / 1024).toFixed(1)} MB</p>}
-    {accountImage && (resumable || working && job.remoteId) && <p className="om-muted">{t('Download the original task image. Draft changes apply only to your next generation.')}</p>}
+    {job.savePending && !working && <p className="text-(--od-muted)">{t('Retry saving without generating again.')}</p>}
+    {accountImage && job.download && !done && <p className="text-(--od-muted)" role="status">{t('Downloaded')}: {(job.download.receivedBytes / 1024 / 1024).toFixed(1)} / {(job.download.totalBytes / 1024 / 1024).toFixed(1)} MB</p>}
+    {accountImage && (resumable || working && job.remoteId) && <p className="text-(--od-muted)">{t('Download the original task image. Draft changes apply only to your next generation.')}</p>}
     {legacyBalanceFailure && (
       <InsufficientBalanceFailureGate
         attribution={{
@@ -75,7 +75,7 @@ export function AssetGenerationCard({ job, pageName = 'assets', studioId, onCanc
       />
     )}
     {error && (job.state === 'failed' && errorCode
-      ? <p className="om-muted">{error}</p>
+      ? <p className="text-(--od-muted)">{error}</p>
       : <details className="om-creation-job-error" open={job.state === 'failed' || undefined}><summary>{t('Failure details')}</summary><p>{error}</p></details>)}
   </section>;
 }

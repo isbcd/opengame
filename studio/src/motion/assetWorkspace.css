@@ -1,7 +1,7 @@
 /* Asset workspace geometry. Materials and interaction states are package-owned. */
 .om-assets-library { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .om-assets-view-switch { display: none; flex: none; padding: var(--od-space-8) var(--od-space-16); }
-.om-assets-view-switch > .om-choice-tabs { width: 100%; }
+.om-assets-view-switch > .om-asset-view-tabs { width: 100%; }
 .om-assets-view-switch [data-odui-component="button"] { white-space: nowrap; }
 .om-assets-page { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
 .om-assets-main { container: asset-gallery / inline-size; flex: 1; min-width: 280px; overflow-y: auto; scrollbar-gutter: stable; padding: var(--od-space-12) var(--od-space-24) var(--od-space-24); }
@@ -29,7 +29,7 @@
 /* Virtualized rows are absolutely positioned against this block, so it reserves their total height. */
 .om-asset-grid-virtual { position: relative; width: 100%; }
 .om-assets-main .om-asset-grid { grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); }
-[data-motion-studio] .om-assets-page .om-asset-tile, [data-motion-studio] .om-asset-picker .om-asset-tile { padding: 0; overflow: hidden; min-width: 0; }
+[data-motion-studio] .om-assets-page .om-asset-tile, [data-motion-studio] .om-asset-picker .om-asset-tile { background: var(--od-panel); border-radius: var(--od-radius-lg); padding: 0; overflow: hidden; min-width: 0; }
 [data-motion-studio] .om-assets-page .om-asset-results .om-asset-grid > .om-asset-tile:nth-child(n+13) { content-visibility: auto; contain-intrinsic-block-size: auto 220px; }
 [data-motion-studio] .om-assets-page .om-asset-open, [data-motion-studio] .om-asset-picker .om-asset-open { display: flex; flex-direction: column; align-items: stretch; gap: var(--od-space-8); width: 100%; height: 100%; padding: var(--od-space-4); text-align: left; }
 .om-asset-preview { position: relative; display: grid; place-items: center; aspect-ratio: 4/3; width: 100%; overflow: hidden; }
@@ -37,7 +37,7 @@
 .om-asset-preview audio { width: calc(100% - var(--od-space-24)); }
 /* The checkerboard must cover only the picture, not the letterbox around it. */
 .om-asset-preview[data-transparent] > img { width: auto; height: auto; max-width: 100%; max-height: 100%; margin: auto; }
-.om-asset-preview .om-empty { padding: var(--od-space-12); }
+
 .om-asset-poster-skeleton { position: absolute; inset: 0; }
 .om-asset-media-symbol { display: grid; justify-items: center; gap: var(--od-space-12); }
 .om-asset-tile-caption { display: grid; gap: var(--od-space-4); padding: var(--od-space-12) var(--od-space-8); }
@@ -80,7 +80,7 @@
 [data-motion-studio] .om-asset-version small { color: var(--od-muted); font-size: var(--od-text-xs); }
 [data-motion-studio] .om-asset-versions, [data-motion-studio] .om-asset-inspector-footer { border-top: 1px solid var(--od-border-subtle); padding-top: var(--od-space-16); }
 [data-motion-studio] .om-asset-filmstrip .om-asset-open[aria-current="true"] { background: transparent; }
-[data-motion-studio] .om-asset-filmstrip .om-asset-tile:has(.om-asset-open[aria-current="true"]) { border-width: 1px; border-color: var(--od-border-selected); }
+[data-motion-studio] .om-asset-filmstrip .om-asset-tile:has(.om-asset-open[aria-current="true"]) { outline: 1px solid var(--od-border-selected); outline-offset: -1px; }
 [data-motion-studio] .om-asset-filmstrip .om-asset-tile-caption strong { font-size: var(--od-text-sm); font-weight: var(--od-weight-medium); }
 [data-motion-studio] .om-asset-starter-action { font-size: var(--od-text-sm); color: var(--od-muted); }
 [data-motion-studio] .om-asset-welcome h2 { font-size: var(--od-text-heading); }
@@ -90,20 +90,11 @@
 /* Compact task navigation is shared by model execution and Agent conversations. */
 [data-motion-studio] .om-task-toolbar { padding-bottom: var(--od-space-12); border-bottom: 1px solid var(--od-border-subtle); }
 [data-motion-studio] .om-task-modes { padding: var(--od-space-2); gap: var(--od-space-2); }
-[data-motion-studio] .om-task-modes [data-odui-component="button"] { min-height: var(--od-control-sm); padding: var(--od-space-4) var(--od-space-8); gap: var(--od-space-6); }
-[data-motion-studio] .om-task-modes [data-odui-component="button"][aria-pressed="true"] > svg { color: var(--od-accent); }
-[data-motion-studio] .om-task-picker { min-height: var(--od-control); padding: var(--od-space-4) var(--od-space-8); font-size: var(--od-text-sm); font-weight: var(--od-weight-medium); }
-[data-motion-studio] .om-task-history-trigger > svg:first-child { color: var(--od-accent); }
 [data-motion-studio] .om-task-active-dot { width: var(--od-space-6); height: var(--od-space-6); border-radius: var(--od-radius-full); background: var(--od-accent); }
 [data-motion-studio] .om-task-history-heading { color: var(--od-strong); font-size: var(--od-text-md); }
-[data-motion-studio] .om-task-filters [data-odui-component="button"] { padding: var(--od-space-4) var(--od-space-8); min-height: var(--od-control-sm); font-size: var(--od-text-sm); }
-[data-motion-studio] .om-task-filters [data-odui-component="button"][aria-pressed="true"] { color: var(--od-accent); background: color-mix(in srgb, var(--od-accent) 10%, var(--od-bg)); }
-[data-motion-studio] .om-task-item { padding: var(--od-space-8); border-radius: var(--od-radius-md); }
-[data-motion-studio] .om-task-item[aria-current="true"] { background: light-dark(var(--od-hover), var(--od-chrome-active)); }
 [data-motion-studio] .om-task-item-copy > strong,
 [data-motion-studio] .om-task-item-copy > :where(.contents) > strong { font-size: var(--od-text-sm); font-weight: var(--od-weight-medium); line-height: var(--od-leading-body); color: var(--od-strong); }
 [data-motion-studio] :is(.om-task-item-copy > span:not(:where(.contents)), .om-task-item-end, .om-task-history-footer) { font-size: var(--od-text-xs); color: var(--od-muted); }
-[data-motion-studio] .om-task-item-end > svg { color: var(--od-accent); }
 [data-motion-studio] .om-task-item[data-state="failed"] .om-task-state { color: var(--od-danger); }
 [data-motion-studio] .om-task-item[data-state="waiting"] .om-task-state { color: var(--od-warning); }
 [data-motion-studio] .om-task-item:is([data-state="running"], [data-state="queued"]) .om-task-state { color: var(--od-accent); }
@@ -111,8 +102,7 @@
 [data-motion-studio] .om-task-history-footer { padding-top: var(--od-space-10); border-top: 1px solid var(--od-border-subtle); }
 [data-motion-studio] .om-task-history-notice { padding: var(--od-space-8); border-radius: var(--od-radius-md); font-size: var(--od-text-sm); color: var(--od-danger); background: var(--od-panel); }
 
-/* Task availability remains visible when its detail panel is closed. */
-[data-motion-studio] .om-task-history-trigger .om-task-count { font-size: var(--od-text-xs); line-height: var(--od-leading-tight); font-variant-numeric: tabular-nums; }
-[data-motion-studio] .om-task-history-trigger[data-state="running"] .om-task-count { color: var(--od-accent); background: color-mix(in srgb, var(--od-accent) 10%, var(--od-bg)); border-color: color-mix(in srgb, var(--od-accent) 20%, var(--od-border-subtle)); }
-[data-motion-studio] .om-task-history-trigger[data-state="waiting"] :is(.om-task-count, svg:first-child) { color: var(--od-warning); }
-[data-motion-studio] .om-task-history-trigger[data-state="failed"] .om-task-count { color: var(--od-danger); }
+.om-asset-picker .om-asset-tile:has(.om-asset-open:is([aria-current="true"], [aria-pressed="true"])) {
+  outline: 1px solid var(--od-border-selected);
+  outline-offset: -1px;
+}
