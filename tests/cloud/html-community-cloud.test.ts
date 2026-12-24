@@ -132,7 +132,7 @@ test('cloud upload-deploy serves sandboxed snapshot, respects showShareShell tog
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        authorization: 'Bearer test',
+        cookie: 'om_session=test',
         'x-test-user': 'user-free-1',
         'x-test-role': 'viewer',
       },
@@ -177,7 +177,7 @@ test('cloud upload-deploy serves sandboxed snapshot, respects showShareShell tog
       method: 'PATCH',
       headers: {
         'content-type': 'application/json',
-        authorization: 'Bearer test',
+        cookie: 'om_session=test',
         'x-test-user': 'user-free-1',
       },
       body: JSON.stringify({ showShareShell: true }),
@@ -243,7 +243,7 @@ test('enforces trusted share URLs, Plus Private 402 gate, free quotas, S3 profil
     // Untrusted external shareUrl rejected
     const badUrl = await h.app.request(apiUrl('html-community/submissions'), {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer test', 'x-test-user': 'user-free-1' },
+      headers: { 'content-type': 'application/json', cookie: 'om_session=test', 'x-test-user': 'user-free-1' },
       body: JSON.stringify({ title: 'Phish', shareUrl: 'https://evil.example.net/steal' }),
     });
     assert.equal(badUrl.status, 400);
@@ -251,7 +251,7 @@ test('enforces trusted share URLs, Plus Private 402 gate, free quotas, S3 profil
     // Free user requesting Private visibility gets 402 PLAN_UPGRADE_REQUIRED
     const privFree = await h.app.request(apiUrl('html-community/upload-deploy'), {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer test', 'x-test-user': 'user-free-1' },
+      headers: { 'content-type': 'application/json', cookie: 'om_session=test', 'x-test-user': 'user-free-1' },
       body: JSON.stringify({ title: 'Secret Doc', htmlContent: VALID_HTML, visibility: 'private' }),
     });
     assert.equal(privFree.status, 402);
@@ -259,7 +259,7 @@ test('enforces trusted share URLs, Plus Private 402 gate, free quotas, S3 profil
     // Plus user requesting Private visibility succeeds
     const privPlus = await h.app.request(apiUrl('html-community/upload-deploy'), {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer test', 'x-test-user': 'user-plus-1' },
+      headers: { 'content-type': 'application/json', cookie: 'om_session=test', 'x-test-user': 'user-plus-1' },
       body: JSON.stringify({ title: 'Plus Secret', htmlContent: VALID_HTML, visibility: 'private' }),
     });
     assert.equal(privPlus.status, 201);
@@ -267,13 +267,13 @@ test('enforces trusted share URLs, Plus Private 402 gate, free quotas, S3 profil
     // Free daily deploy quota (set to 1 in harness): 1st succeeds, 2nd returns 429
     const first = await h.app.request(apiUrl('html-community/upload-deploy'), {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer test', 'x-test-user': 'user-free-1' },
+      headers: { 'content-type': 'application/json', cookie: 'om_session=test', 'x-test-user': 'user-free-1' },
       body: JSON.stringify({ title: 'First Free', htmlContent: VALID_HTML, visibility: 'unlisted' }),
     });
     assert.equal(first.status, 201);
     const second = await h.app.request(apiUrl('html-community/upload-deploy'), {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer test', 'x-test-user': 'user-free-1' },
+      headers: { 'content-type': 'application/json', cookie: 'om_session=test', 'x-test-user': 'user-free-1' },
       body: JSON.stringify({ title: 'Second Free', htmlContent: VALID_HTML, visibility: 'unlisted' }),
     });
     assert.equal(second.status, 429);
