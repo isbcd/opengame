@@ -802,8 +802,9 @@ export function useMotionGoogleOneTap({
       cancelRun();
       void refreshRef.current();
     };
-    const postOneTap = (path: string, init: RequestInit) => runWithRequestTimeout(async signal => {
+    const postOneTap = (path: string, init: RequestInit, onHeaders?: (ok: boolean) => void) => runWithRequestTimeout(async signal => {
       const response = await fetch(path, { ...init, signal });
+      if (!signal.aborted) onHeaders?.(response.ok);
       const body: unknown = response.status === 404 && path === '/auth/one-tap/challenge'
         ? null : await response.json().catch(() => null);
       return { response, body };
@@ -1007,7 +1008,8 @@ export function useMotionGoogleOneTap({
                 if (state === 'authenticated') return syncExistingSession();
                 if (state !== 'guest') return settleWithoutSignIn();
               }
-              ({ ok: exchangeOk, body: exchangeBody } = await postOneTap('/auth/one-tap', {
+              let accepted: boolean | undefined;
+              const exchange = await postOneTap('/auth/one-tap', {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: { 'content-type': 'application/json', ...v2Headers },
@@ -1027,13 +1029,17 @@ export function useMotionGoogleOneTap({
                       }
                     : {}),
                 }),
-              }).then(({ response, body }) => ({ ok: response.ok, body }), async error => {
-                if (isStale() || !isTimeoutLikeError(error)) throw error;
+              }, ok => { accepted = ok; }).then(({ response, body }) => ({ ok: response.ok, body }), async error => {
+                if (isStale() || accepted === false || !isTimeoutLikeError(error)) throw error;
                 // The browser can commit the cookie before the body arrives. Never replay the credential.
                 const state = await runWithRequestTimeout(probeBrowserSession, exchangeTimeoutMs, abortController.signal);
                 if (state !== 'authenticated') throw error;
-                return { ok: true, body: { authenticated: true } };
-              }));
+                // Without response headers a different tab may have established the session.
+                return accepted ? { ok: true, body: { authenticated: true } } : null;
+              });
+              if (isStale()) return;
+              if (!exchange) return syncExistingSession();
+              ({ ok: exchangeOk, body: exchangeBody } = exchange);
             } catch (err) {
               if (isStale()) return;
               const isTimeout = isTimeoutLikeError(err);

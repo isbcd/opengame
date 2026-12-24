@@ -1428,8 +1428,8 @@ it('ends a stalled One Tap challenge at the configured deadline', async () => {
   });
 });
 
-it.each(['authenticated', 'guest', 'unavailable'] as const)(
-  'checks the session once after a stalled One Tap exchange body (%s)',
+it.each(['authenticated', 'guest', 'unavailable', 'rejected', 'no headers'] as const)(
+  'attributes a stalled One Tap exchange only after a successful response and session check (%s)',
   async outcome => {
     let config: GoogleAccountsIdInitializeConfig | undefined;
     const onSuccess = vi.fn();
@@ -1446,12 +1446,13 @@ it.each(['authenticated', 'guest', 'unavailable'] as const)(
         if (!posts) return Response.json({ authenticated: false });
         probes++;
         return outcome === 'unavailable' ? new Response(null, { status: 503 })
-          : Response.json({ authenticated: outcome === 'authenticated' });
+          : Response.json({ authenticated: outcome !== 'guest' });
       }
       if (url === '/auth/one-tap/challenge') return Response.json({ challengeId: 'test', nonce: 'test', clientId: 'test' });
       if (url !== '/auth/one-tap') return Response.json({});
       posts++;
-      return new Response(new ReadableStream(), { status: 200 });
+      if (outcome === 'no headers') return new Promise<Response>(() => {});
+      return new Response(new ReadableStream(), { status: outcome === 'rejected' ? 403 : 200 });
     }));
     mountOneTap({ onSuccess, onError, refreshAccount, stayOnPage: true, exchangeTimeoutMs: 1000 });
     await act(async () => vi.advanceTimersByTimeAsync(MOTION_ONETAP_DELAY_MS));
@@ -1460,12 +1461,13 @@ it.each(['authenticated', 'guest', 'unavailable'] as const)(
       await vi.advanceTimersByTimeAsync(1500);
     });
     expect(posts).toBe(1);
-    expect(probes).toBe(1);
+    expect(probes).toBe(outcome === 'rejected' ? 0 : 1);
+    const syncOnly = outcome === 'no headers';
     const success = outcome === 'authenticated';
     expect(onSuccess).toHaveBeenCalledTimes(success ? 1 : 0);
-    expect(refreshAccount).toHaveBeenCalledTimes(success ? 1 : 0);
-    expect(onError).toHaveBeenCalledTimes(success ? 0 : 1);
-    expect(tracked.filter(e => e.event === 'onetap_login_failed')).toHaveLength(success ? 0 : 1);
+    expect(refreshAccount).toHaveBeenCalledTimes(success || syncOnly ? 1 : 0);
+    expect(onError).toHaveBeenCalledTimes(success || syncOnly ? 0 : 1);
+    expect(tracked.filter(e => e.event === 'onetap_login_failed')).toHaveLength(success || syncOnly ? 0 : 1);
     expect(tracked.filter(e => e.event === 'onetap_login_success')).toHaveLength(success ? 1 : 0);
   },
 );
