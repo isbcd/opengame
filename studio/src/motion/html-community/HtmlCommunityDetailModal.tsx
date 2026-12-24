@@ -26,6 +26,7 @@ import { resolveHtmlCoverSrc } from './HtmlItemThumb';
 import { htmlCommunityClient, localizeHtmlItem } from './htmlCommunityClient';
 import { assignUniquePixelAvatars } from './htmlCommunityVisuals';
 import { useHtmlFeedNavigation } from './htmlFeedEngine';
+import { trackHtmlExploreAction, trackHtmlExploreDetailViewed } from './htmlExploreTracking';
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -333,6 +334,7 @@ export function HtmlCommunityDetailModal({
 
   useEffect(() => {
     if (!activeItem) return;
+    trackHtmlExploreDetailViewed(activeItem);
     const prevTitle = document.title;
     const hasHtml = /\bhtml5?\b/i.test(localized.title);
     document.title = hasHtml
@@ -373,11 +375,13 @@ export function HtmlCommunityDetailModal({
 
   const toggleLike = () => {
     const next = !viewer.liked;
+    if (next && activeItem) trackHtmlExploreAction('like', { page: 'work_detail', area: 'modal', item: activeItem });
     void applyEngagement({ action: 'like', on: next }, prev => ({ ...prev, liked: next }));
   };
 
   const toggleBookmark = () => {
     const next = !viewer.bookmarked;
+    if (next && activeItem) trackHtmlExploreAction('favorite', { page: 'work_detail', area: 'modal', item: activeItem });
     void applyEngagement({ action: 'bookmark', on: next }, prev => ({ ...prev, bookmarked: next }));
   };
 
@@ -412,6 +416,7 @@ export function HtmlCommunityDetailModal({
 
   const recordShare = () => {
     if (!activeItem) return;
+    trackHtmlExploreAction('copy_link', { page: 'work_detail', area: 'modal', item: activeItem });
     void htmlCommunityClient.interact(activeItem.id, { action: 'share' })
       .catch(err => logNonCriticalError('track share', err));
   };
@@ -446,6 +451,7 @@ export function HtmlCommunityDetailModal({
   };
 
   const handleRemix = (target: HtmlCommunityItem) => {
+    trackHtmlExploreAction('remix', { page: 'work_detail', area: 'modal', item: target });
     void htmlCommunityClient.interact(target.id, { action: 'remix' })
       .catch(err => logNonCriticalError('track remix', err));
     onRemix(target);

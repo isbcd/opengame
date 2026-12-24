@@ -23,6 +23,11 @@ import { HtmlCommunityUploadDialog } from './HtmlCommunityUploadDialog';
 import { createHtmlFeedSessionSeed, htmlCommunityClient } from './htmlCommunityClient';
 import { assignUniquePixelAvatars } from './htmlCommunityVisuals';
 import { extractDroppedFiles, looksLikePasteableHtml } from './htmlDropIngestion';
+import {
+  trackHtmlExploreAction,
+  trackHtmlExploreHubViewed,
+  trackHtmlExploreSearch,
+} from './htmlExploreTracking';
 import './htmlCommunity.css';
 
 const HTML_FEED_PAGE_SIZE = 21;
@@ -290,6 +295,7 @@ export function HtmlCommunityPage({
 
   const copyItemLink = async (item: HtmlCommunityItem) => {
     const full = item.shareUrl.startsWith('/') ? `${window.location.origin}${item.shareUrl}` : item.shareUrl;
+    trackHtmlExploreAction('copy_link', { page: 'explore', area: 'explore_feed', item });
     // fail-open: clipboard API may be restricted in non-HTTPS or unfocused frames
     await navigator.clipboard.writeText(full).catch(() => {});
     // fail-open: share metric increment is best-effort telemetry
@@ -298,12 +304,28 @@ export function HtmlCommunityPage({
   };
 
   const handleRemixCard = (item: HtmlCommunityItem) => {
+    trackHtmlExploreAction('remix', { page: 'explore', area: 'explore_feed', item });
     // fail-open: remix counter telemetry must not block navigation into Super Agent
     void htmlCommunityClient.interact(item.id, { action: 'remix' }).catch(() => {});
     onRemixItem(item);
   };
 
-  const openFreshUpload = () => { setDroppedFiles(null); setPastedHtml(null); setUploadOpen(true); };
+  const openFreshUpload = () => {
+    trackHtmlExploreAction('create', { page: 'explore', area: 'explore_tabs', target: 'html_upload' });
+    setDroppedFiles(null); setPastedHtml(null); setUploadOpen(true);
+  };
+
+  useEffect(() => {
+    trackHtmlExploreHubViewed({
+      category: category === 'all' ? null : category,
+      tag: topic || null,
+    });
+  }, [category, topic]);
+
+  useEffect(() => {
+    if (!debouncedQuery.trim()) return;
+    trackHtmlExploreSearch(debouncedQuery, items.length);
+  }, [debouncedQuery, items.length]);
   const resetAllFilters = () => { setCategory('all'); setTopic(''); setQuery(''); setSort('for_you'); };
 
   const handleDropFiles = (dataTransfer: DataTransfer | null) => {
