@@ -37,14 +37,14 @@ export function trackingPolicy(error: unknown) {
 }
 
 // Inspect provider codes before redaction. Never carry the original body into telemetry.
-export function contentPolicyCategory(text: string) {
+export function contentPolicyCategory(text: string, knownPolicyCode = false) {
   if (isNonContentPolicyFault(text) || isExcludedPolicyText(text)) return;
   const stage = policyRejectionStage({ text });
   const sides = new Set(Array.from(text.matchAll(/(?<![a-z0-9])(input|output)(?:[_\s-]*policy|(?:image|text|prompt|audio|video)?sensitivecontentdetected)/gi),
     match => match[1].toLowerCase()));
   if (stage) sides.add(stage);
   if (sides.size === 1) return sides.has('input') ? 'input_policy_rejected' : 'output_policy_rejected';
-  if (sides.size || /content[_\s-]*(policy|filter|moderation)|safety[_\s-]*(check|filter|violation|system)|moderation|sensitive[_\s-]*content|内容审核|内容未通过审核|安全审核|nsfw|violates?\s+.*policy/i.test(text)) {
+  if (knownPolicyCode || sides.size || /content[_\s-]*(policy|filter|moderation)|safety[_\s-]*(check|filter|violation|system)|moderation|sensitive[_\s-]*content|内容审核|内容未通过审核|安全审核|nsfw|violates?\s+.*policy/i.test(text)) {
     return 'content_policy';
   }
 }

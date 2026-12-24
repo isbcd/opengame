@@ -1262,6 +1262,7 @@ describe('OPEND-8361 generation recovery', () => {
     ['safety_system_unavailable', 'Content safety system unavailable'],
     ['moderation_timeout', 'Content moderation timed out'],
     ['invalid_request', 'Invalid parameter: content_moderation'],
+    ['moderation_failed', 'Invalid parameter: moderation'],
     ['CONTENT_POLICY_VIOLATION', 'blocked', true],
     ['invalid_request', 'Input rejected by content moderation', true],
     ['', '参考素材未通过内容审核', true],

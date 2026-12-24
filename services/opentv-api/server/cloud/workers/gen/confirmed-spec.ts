@@ -44,10 +44,10 @@ function inCatalog(field: QuoteField, value: string, caps: CloudModelCapabilitie
 
 export function confirmedSpecFailure(rawCode: unknown, message: string, caps?: CloudModelCapabilities, editing = false) {
   const code = typeof rawCode === 'string' ? rawCode : '';
-  const policy = contentPolicyCategory(code + ' ' + message);
-  if (policy || isContentPolicyCode(code)) {
+  const policy = contentPolicyCategory(code + ' ' + message, isContentPolicyCode(code));
+  if (policy) {
     return { code: 'CONTENT_POLICY_VIOLATION',
-      message: policy && policy !== 'content_policy' ? policy : 'Content blocked by safety checks.' };
+      message: policy !== 'content_policy' ? policy : 'Content blocked by safety checks.' };
   }
   // Prefer concrete service errors over incidental mentions of media settings.
   const detail = (code + ' ' + message).replaceAll('_', ' ');
