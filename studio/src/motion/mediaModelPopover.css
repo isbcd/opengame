@@ -149,13 +149,6 @@
   flex-shrink: 0;
 }
 
-.om-sa-mode-param-avatar .om-avatar {
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  border: 0;
-}
-
 .om-sa-mode-popover {
   width: min(312px, calc(100vw - 24px));
   padding: 0;
@@ -244,13 +237,6 @@
   flex-shrink: 0;
   margin-top: 1px;
   overflow: hidden;
-}
-
-.om-sa-mode-model-avatar .om-avatar {
-  width: 24px;
-  height: 24px;
-  border-radius: var(--od-radius-xs);
-  border: 0;
 }
 
 .om-sa-mode-model-copy {

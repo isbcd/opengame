@@ -88,6 +88,7 @@ export function MediaModelPopover({
           {displayModel ? (
             <span className="om-sa-mode-param-avatar" aria-hidden="true">
               <ModelAvatar
+                size={16}
                 name={displayModel.label}
                 modelId={displayModel.modelId}
                 provider={{ id: displayModel.provider, custom: displayModel.source === 'custom' }}
