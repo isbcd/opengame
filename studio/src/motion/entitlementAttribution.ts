@@ -62,14 +62,7 @@ const validPlacementId = (value?: string | null) => value && PLACEMENT_ID_PATTER
 const pendingByKind = new Map<AttributionKind, PendingAttribution>();
 let activeTemplateAttribution: TemplateAttributionContext | null = null;
 
-// Distinguish repeated engagement with the same template, including when storage is unavailable.
-let templateAttributionRevision = 0;
-export function getTemplateAttributionRevision() {
-  return templateAttributionRevision;
-}
-
 function writeStoredTemplateAttribution(context: TemplateAttributionContext | null) {
-  templateAttributionRevision++;
   const storage = safeSessionStorage();
   if (!storage) return;
   try {
