@@ -142,5 +142,5 @@ export async function pgReview(t: TestContext, autoApproveEnabled = false,
     return (await response.json() as { toast: { content: string } }).toast.content;
   };
   const logs = async () => (await pool.query('SELECT actor_id, decision FROM html_community_moderation_log')).rows;
-  return { ...h, ...fake, next, run, db, pool, callbacks, cms, post, retry, logs };
+  return { ...h, ...fake, next, run, db, pool, callbacks, cms, post, retry, logs, screening: () => Promise.all(background) };
 }

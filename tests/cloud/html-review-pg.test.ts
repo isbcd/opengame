@@ -267,6 +267,29 @@ test('disabled delivery accepts submissions before migration 0037', pgOnly, asyn
   assert.equal((await h.pool.query("SELECT to_regclass('html_review_cards') AS name")).rows[0].name, null);
 });
 
+test('an invalid reviewer entry disables all review work while screening still records a hold on 0036', pgOnly, async t => {
+  const review = { ...config, FEISHU_HTML_REVIEW_OPEN_IDS: reviewerA + ',invalid' };
+  const h = await pgReview(t, true, {
+    enabled: true, model: 'fixture', apiKey: crypto.randomUUID(), baseUrl: 'https://example.invalid/internal/v1',
+    reserve: async () => true, fetchImpl: async () => Response.json({ choices: [{ message: { content: JSON.stringify({
+      category: 'other', tags: null, seoTitle: 'Orbital overview', seoDescription: null, seoOverview: null,
+      faqs: null, i18n: null, moderationHint: 'review',
+    }) } }] }),
+  }, { review, schemaVersion: 36 });
+  const finish = t.mock.method(h.store, 'finishReviewScreening');
+  const { submission } = await h.service.uploadAndDeploy(author, bundle);
+  await h.screening();
+  assert.equal(finish.mock.callCount(), 0);
+  const item = (await h.store.getSubmission(submission.id))!;
+  assert.equal(item.preflight?.listingReview?.reason, 'review');
+  const target = { submissionId: item.id, version: seoVersion(item) };
+  assert.equal(h.service.reviewerPreview, null);
+  await assert.rejects(h.service.createReviewerPreviewUrl(target), { code: 'REVIEW_UNAVAILABLE' });
+  assert.equal((await h.retry(target)).status, 404);
+  assert.equal((await h.callbacks.request('/feishu', signed(payload(target, 'message', 'approved')))).status, 404);
+  assert.equal(await h.store.countPendingModeration(), 1);
+});
+
 test('disabled delivery leaves no backlog and does not require writable review tables', pgOnly, async t => {
   const h = await pgReview(t, false, undefined, { review: {} });
   await h.pool.query('ALTER TABLE html_review_cards ADD CONSTRAINT unavailable CHECK (false)');
