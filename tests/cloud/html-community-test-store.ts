@@ -1,4 +1,4 @@
-import { assertOwnerMayEdit } from '../../src/services/html-community/policy.ts';
+import { assertOwnerMayEdit, HtmlCommunityError } from '../../src/services/html-community/policy.ts';
 import type {
   HtmlCommunityComment,
   HtmlCommunityItem,
@@ -58,10 +58,20 @@ export function createInMemoryHtmlCommunityStore(): HtmlCommunityStorePort {
       submissions.set(expected.id, saved);
       return saved;
     },
-    async upsertSubmission(item, actor = 'owner') {
-      if (actor !== 'moderator') assertOwnerMayEdit(submissions.get(item.id)?.moderationStatus);
-      submissions.set(item.id, item);
-      return item;
+    async upsertSubmission({ expected, ...item }, actor = 'owner') {
+      const current = submissions.get(item.id);
+      if (actor === 'owner') assertOwnerMayEdit(current?.moderationStatus);
+      if ((actor === 'moderator' && !expected) || (expected && (!current || current.updatedAt !== expected.updatedAt ||
+          current.snapshotRevision !== expected.snapshotRevision || current.visibility !== expected.visibility ||
+          current.moderationStatus !== expected.moderationStatus))) {
+        throw new HtmlCommunityError(409, 'SUBMISSION_CHANGED', 'The submission changed. Refresh and try again.');
+      }
+      const saved = actor === 'moderator' && current ? {
+        ...current, moderationStatus: item.moderationStatus, moderationReason: item.moderationReason,
+        reviewedAt: item.reviewedAt, editorialRank: item.editorialRank, preflight: item.preflight, updatedAt: item.updatedAt,
+      } : expected ? { ...item, seoEnrichment: undefined } : item;
+      submissions.set(item.id, saved);
+      return saved;
     },
     async deleteSubmission(id) {
       assertOwnerMayEdit(submissions.get(id)?.moderationStatus);

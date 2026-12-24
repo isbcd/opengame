@@ -41,7 +41,7 @@ export interface HtmlCommunityStorePort {
   getSubmission(idOrSlug: string): Promise<HtmlCommunityItem | null>;
   listSeoReviews(limit: number, offset: number): Promise<HtmlCommunityItem[]>;
   updateSeoDraft(expected: HtmlCommunityItem, draft: NonNullable<HtmlCommunityItem['seoEnrichment']>): Promise<HtmlCommunityItem | null>;
-  upsertSubmission(item: HtmlCommunityItem, actor?: 'owner' | 'moderator'): Promise<HtmlCommunityItem>;
+  upsertSubmission(item: HtmlCommunityItem & { expected?: HtmlCommunityItem }, actor?: 'owner' | 'moderator'): Promise<HtmlCommunityItem>;
   deleteSubmission(id: string): Promise<boolean>;
   getStatsByIds(itemIds: readonly string[]): Promise<Map<string, HtmlCommunityStats>>;
   getStats(itemId: string): Promise<HtmlCommunityStats | null>;

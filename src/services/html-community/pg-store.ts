@@ -249,7 +249,7 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
       return row ? rowToItem(row) : null;
     },
 
-    async upsertSubmission(item, actor = 'owner') {
+    async upsertSubmission({ expected, ...item }, actor = 'owner') {
       const payload = {
         id: item.id,
         slug: item.slug,
@@ -289,47 +289,43 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
         updatedAt: new Date(item.updatedAt),
         publishedAt: new Date(item.publishedAt),
       };
-      const saved = await exec
-        .insert(htmlCommunitySubmissions)
-        .values(asInsert(htmlCommunitySubmissions, payload))
-        .onConflictDoUpdate({
-          target: htmlCommunitySubmissions.id,
-          // Check the current row under the conflict lock, even for long-running uploads.
-          setWhere: actor === 'moderator' ? undefined : ne(htmlCommunitySubmissions.moderationStatus, 'taken_down'),
-          set: asUpdate(htmlCommunitySubmissions, {
-            title: payload.title,
-            description: payload.description,
-            category: payload.category,
-            tags: payload.tags,
-            shareUrl: payload.shareUrl,
-            previewUrl: payload.previewUrl,
-            coverUrl: payload.coverUrl,
-            sourceRepoUrl: payload.sourceRepoUrl,
-            sourceLicense: payload.sourceLicense,
-            visibility: payload.visibility,
-            moderationStatus: payload.moderationStatus,
-            moderationReason: payload.moderationReason,
-            reviewedAt: payload.reviewedAt,
-            editorialRank: payload.editorialRank,
-            showShareShell: payload.showShareShell,
-            snapshotRevision: payload.snapshotRevision,
-            contentFingerprint: payload.contentFingerprint,
-            fileCount: payload.fileCount,
-            totalBytes: payload.totalBytes,
-            allowRemix: payload.allowRemix,
-            qualityScore: payload.qualityScore,
-            entryPath: payload.entryPath,
-            webPublishJson: payload.webPublishJson,
-            preflightJson: payload.preflightJson,
-            seoEnrichmentJson: null,
-            i18nJson: payload.i18nJson ?? htmlCommunitySubmissions.i18nJson,
-            updatedAt: payload.updatedAt,
-            publishedAt: payload.publishedAt,
-          }),
-        })
-        .returning({ id: htmlCommunitySubmissions.id });
-      if (!saved.length) throw new HtmlCommunityError(410, 'PUBLICATION_TAKEN_DOWN', 'Publication unavailable.');
-      return item;
+      const table = htmlCommunitySubmissions;
+      // PostgreSQL rechecks the condition under the row lock after any competing write.
+      const review = {
+        moderationStatus: payload.moderationStatus,
+        moderationReason: payload.moderationReason,
+        reviewedAt: payload.reviewedAt,
+        editorialRank: payload.editorialRank,
+        preflightJson: payload.preflightJson,
+        updatedAt: payload.updatedAt,
+      };
+      if (!expected && actor === 'moderator') throw new HtmlCommunityError(409, 'SUBMISSION_CHANGED', 'Refresh the submission before review.');
+      const saved = expected
+        ? await exec.update(table)
+          .set(asUpdate(table, actor === 'moderator' ? review : {
+            ...review,
+            title: payload.title, description: payload.description, category: payload.category, tags: payload.tags,
+            shareUrl: payload.shareUrl, previewUrl: payload.previewUrl, coverUrl: payload.coverUrl,
+            sourceRepoUrl: payload.sourceRepoUrl, sourceLicense: payload.sourceLicense,
+            visibility: payload.visibility, showShareShell: payload.showShareShell,
+            snapshotRevision: payload.snapshotRevision, contentFingerprint: payload.contentFingerprint,
+            fileCount: payload.fileCount, totalBytes: payload.totalBytes, allowRemix: payload.allowRemix,
+            qualityScore: payload.qualityScore, entryPath: payload.entryPath, webPublishJson: payload.webPublishJson,
+            seoEnrichmentJson: null, i18nJson: payload.i18nJson ?? table.i18nJson, publishedAt: payload.publishedAt,
+          }))
+          .where(and(
+            eq(table.id, expected.id), eq(table.updatedAt, new Date(expected.updatedAt)),
+            eq(table.visibility, expected.visibility), eq(table.moderationStatus, expected.moderationStatus),
+            sql`${table.snapshotRevision} is not distinct from ${expected.snapshotRevision ?? null}`,
+            actor === 'owner' ? ne(table.moderationStatus, 'taken_down') : undefined,
+          )).returning()
+        : await exec.insert(table).values(asInsert(table, payload)).onConflictDoNothing().returning();
+      if (saved[0]) return rowToItem(saved[0]);
+      if (actor === 'owner') {
+        const [current] = await exec.select({ status: table.moderationStatus }).from(table).where(eq(table.id, item.id));
+        if (current?.status === 'taken_down') throw new HtmlCommunityError(410, 'PUBLICATION_TAKEN_DOWN', 'Publication unavailable.');
+      }
+      throw new HtmlCommunityError(409, 'SUBMISSION_CHANGED', 'The submission changed. Refresh and try again.');
     },
 
     async deleteSubmission(id) {

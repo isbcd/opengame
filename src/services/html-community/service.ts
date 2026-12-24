@@ -163,7 +163,9 @@ export class HtmlCommunityService {
         throw new HtmlCommunityError(409, 'SUBMISSION_CHANGED', 'The submission changed. Refresh and try again.');
       }
       await assertFreeQuotas(this.policy, store, viewer, item.visibility, current?.visibility);
-      return store.upsertSubmission(item);
+      return store.upsertSubmission({
+        ...item, updatedAt: Math.max(item.updatedAt, (current?.updatedAt ?? 0) + 1), expected: current ?? undefined,
+      });
     });
   }
 
@@ -903,7 +905,7 @@ export class HtmlCommunityService {
     this.assertAdminToken(input.providedToken);
     const existing = await this.store.getSubmission(input.itemId);
     if (!existing) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
-    const now = Date.now();
+    const now = Math.max(Date.now(), existing.updatedAt + 1);
     const updated: HtmlCommunityItem = {
       ...existing,
       moderationStatus: input.decision,
@@ -913,7 +915,7 @@ export class HtmlCommunityService {
       editorialRank: input.editorialRank !== undefined ? input.editorialRank : existing.editorialRank,
       updatedAt: now,
     };
-    await this.store.upsertSubmission(updated, 'moderator');
+    await this.store.upsertSubmission({ ...updated, expected: existing }, 'moderator');
     if (acceptsSeoDraft(updated)) {
       this.scheduleSeoEnrichment({ ...updated, seoEnrichment: undefined });
     }
