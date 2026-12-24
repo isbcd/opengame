@@ -1,4 +1,9 @@
 @import "tailwindcss";
+@import "open-design-ui/tokens.css";
+@import "open-design-ui/theme.css";
+@import "open-design-ui/styles.css";
+
+@source "../node_modules/open-design-ui/dist/chunks/*.js";
 
 :root {
   color-scheme: light;
