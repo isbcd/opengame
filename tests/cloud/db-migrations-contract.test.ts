@@ -173,6 +173,13 @@ describe('Database migrations contract', () => {
           for (const table of CORE_CLOUD_TABLES) {
             assert.ok(present.has(table), `Expected core cloud table "${table}" to exist after migrations`);
           }
+          const columns = await checkPool.query<{ column_name: string }>(
+            `SELECT column_name FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'html_community_submissions'
+               AND column_name IN ('i18n_json', 'seo_enrichment_json') AND data_type = 'jsonb'
+             ORDER BY column_name`,
+          );
+          assert.deepEqual(columns.rows.map(row => row.column_name), ['i18n_json', 'seo_enrichment_json']);
         } finally {
           await checkPool.end();
         }
@@ -260,7 +267,7 @@ describe('auth_sessions.lineage_root (merged-site sign-in lineage)', () => {
  */
 const ROLLBACK_SQL = [
   'DROP TABLE IF EXISTS "studio_products"',
-  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at IN (1798272000000, 1798358400000, 1798444800000, 1798531200000, 1798617600000)`,
+  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at IN (1798272000000, 1798358400000, 1798444800000, 1798531200000, 1798617600000, 1798704000000)`,
 ];
 
 const product = (id: string, overrides: Partial<StudioProduct> = {}): StudioProduct => ({
@@ -344,8 +351,8 @@ describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
           const migrated = await journalRows();
           assert.deepEqual(migrated.slice(0, original.length), original);
           assert.deepEqual(
-            migrated.slice(-4).map(row => Number(row.created_at)),
-            [1798358400000, 1798444800000, 1798531200000, 1798617600000],
+            migrated.slice(-5).map(row => Number(row.created_at)),
+            [1798358400000, 1798444800000, 1798531200000, 1798617600000, 1798704000000],
           );
           await runMigrations({ connectionString });
           assert.deepEqual(await journalRows(), migrated);
