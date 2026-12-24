@@ -2949,17 +2949,9 @@ it('keeps Nano Banana 3 unpinned on cloud Community arrivals/remixes and switche
   const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
   const { findModelHub } = await import('./modelHubs');
   accountState = 'signed-out';
-  const nb3Lite = {
-    id: 'opendesign:nano-banana-3-lite',
-    provider: 'opendesign',
-    modelId: 'nano-banana-3-lite',
-    label: 'Nano Banana 3 Lite',
-    modality: 'image' as const,
-    mode: 'text-to-image',
-    source: 'builtin' as const,
-    supportsImageReference: true,
-    maxInputImages: 1,
-  };
+  const { guestMediaCatalog } = await import('./guestMediaCatalog');
+  const nb3Lite = guestMediaCatalog.models.find(model => model.modelId === 'nano-banana-3-lite')!;
+  expect(nb3Lite.source).toBe('builtin');
   setCachedCloudDisklessMode(true);
   try {
     const chooseModel = vi.fn();
