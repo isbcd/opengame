@@ -37,6 +37,7 @@ import { set3dSpendBudgetStore } from '../../shared/spend-3d-budget.ts';
 import { RedisSpend3dBudgetStore } from '../services/spend-3d-budget-store.ts';
 import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
 import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
+import { SIGNUP_RESTRICTED } from '../services/signup-restriction.ts';
 import { signupGrantImageModel, signupGrantUpgradeUrl, signupUsageState, type SignupGrantModel } from '../../shared/signup-grant.ts';
 import { isGameTrialRequest } from '../../shared/game-trial-request.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
@@ -1123,7 +1124,9 @@ function createCloudMediaJobsPort(deps: {
     const blocked = await isMediaBalanceCircuitOpen(auth.workspaceId, { redis: deps.balanceCircuitRedis });
     const prior = blocked && hasRequestId ? await findExisting() : undefined;
     const actorUserId = auth.appUserId ?? auth.userId;
-    if (blocked && prior?.idempotencyKey !== requestId) {
+    const editTarget = Boolean(input.target || (input.assetId && input.parentVersionId));
+    const checkSignupGrant = modality === 'image' && !editTarget && (auth.entry === 'mcp' || input.requireSignupGrant === true);
+    const rejectForBalance = () => {
       const guidance = buildCloudBalanceLowGuidance({
         modality,
         entrySurface: context?.entrySurface ?? (auth.entry === 'mcp' ? 'mcp_assets_use' : 'studio'),
@@ -1142,7 +1145,8 @@ function createCloudMediaJobsPort(deps: {
           topup: guidance.topup,
         },
       });
-    }
+    };
+    if (blocked && !checkSignupGrant && prior?.idempotencyKey !== requestId) rejectForBalance();
     const requestedMode =
       input.mode === 'text-to-image' || input.mode === 'text-to-video' || input.mode === 'text-to-audio' || input.mode === 'text-to-speech'
         ? input.mode
@@ -1254,10 +1258,13 @@ function createCloudMediaJobsPort(deps: {
 
     // This flag can only restrict payment. AMR rechecks the actual policy
     // after queueing, even if the user's entitlement has since changed.
-    const editTarget = Boolean(input.target || (input.assetId && input.parentVersionId));
     let grantOnly = input.requireSignupGrant === true;
-    if (grantOnly && (modality !== 'image' || rawRefs.length > 0 || editTarget || (Array.isArray(parameters.images) && parameters.images.length))) {
-      throw new CloudError('INVALID_ARGUMENT', 'Signup credit requires text-to-image generation.', { status: 400, applied: false });
+    if (modality === 'image' && (rawRefs.length !== resolvedRefs.length
+      || (input.references !== undefined && !Array.isArray(input.references)))) {
+      throw new CloudError('INVALID_ARGUMENT', 'Use pinned image references.', { status: 400, applied: false });
+    }
+    if (grantOnly && (modality !== 'image' || editTarget || parameters.images !== undefined)) {
+      throw new CloudError('INVALID_ARGUMENT', 'Signup credit requires a new image using only pinned references.', { status: 400, applied: false });
     }
     const requestHash = createHash('sha256')
       .update(
@@ -1275,7 +1282,7 @@ function createCloudMediaJobsPort(deps: {
       .digest('hex');
 
     const existing = prior ?? await findExisting();
-    if (existing) {
+    if (existing?.idempotencyKey === requestId) {
       if (existing.requestHash && existing.requestHash !== requestHash) {
         throw new CloudError(
           'REQUEST_ID_CONFLICT',
@@ -1345,16 +1352,17 @@ function createCloudMediaJobsPort(deps: {
     // automatic funding on the new job, after replaying any accepted request.
     let signupGrantModelIds: string[] | undefined;
     let activeGrantRule: SignupGrantModel | undefined;
-    if ((auth.entry === 'mcp' || grantOnly) && modality === 'image' && !rawRefs.length && !editTarget
-      && !(Array.isArray(parameters.images) && parameters.images.length)) {
+    if (checkSignupGrant) {
       const billing = await deps.gateway.getBillingSummary?.(gatewayCallContextFromAuth(auth), { refresh: true });
-      if (billing && !billing.unavailable && billing.hasBalance === true) {
+      if (!blocked && billing && !billing.unavailable && billing.hasBalance === true) {
         await clearMediaBalanceCircuit(auth.workspaceId, { redis: deps.balanceCircuitRedis });
       }
       const grant = billing?.signupGrantUsage;
       if (grant?.models?.length) signupGrantModelIds = grant.models.map((m) => m.modelId).filter((id): id is string => typeof id === 'string');
       const rule = signupGrantImageModel(grant, modelId);
-      if (grant && rule) {
+      // Legacy offers only fund text prompts. Keep ordinary reference jobs on their existing route.
+      const referenceRequest = resolvedRefs.length > 0 || parameters.images !== undefined;
+      if (grant && rule && (grantOnly || !referenceRequest || rule.imageToImage === true)) {
         const state = signupUsageState(grant);
         const useSignupCredit = grantOnly || (billing?.plan === 'free' && !billing.unavailable
           && billing.mediaEntitlement === 'not-included');
@@ -1369,6 +1377,14 @@ function createCloudMediaJobsPort(deps: {
           });
         }
       }
+    }
+    // A paid-wallet cooldown must not prevent a verified grant-only submission.
+    if (blocked && !activeGrantRule) rejectForBalance();
+    if (grantOnly && !activeGrantRule) {
+      throw new CloudError('FORBIDDEN', 'No active signup credit is available for this model.', {
+        status: 403, applied: false, retryable: false,
+        details: { legacyCode: SIGNUP_RESTRICTED, upgradeUrl: signupGrantUpgradeUrl(deps.consoleUrl) },
+      });
     }
     const caller: V2Caller =
       auth.authMethod === 'pilot_turn'

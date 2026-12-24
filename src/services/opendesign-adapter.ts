@@ -117,7 +117,10 @@ function normalizeCapabilities(row: Record<string, unknown>): Partial<Model> {
       ? capabilities.max_input_images
       : undefined;
 
-  if (row.kind === 'image' && capabilities.edits === true) {
+  const grant = row.signup_grant_options;
+  const grantReference = grant && typeof grant === 'object' && 'image_to_image' in grant
+    && grant.image_to_image === true && 'max_input_images' in grant && grant.max_input_images === 1 && max === 1;
+  if (row.kind === 'image' && (capabilities.edits === true || grantReference)) {
     return {
       nativeOptions: capabilities,
       supportsImageReference: true,
@@ -726,7 +729,13 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       const imageIds = input.inputs.map((entry) => entry.remoteAssetId);
       const isEdit =
         imageIds.length > 0 || (Array.isArray(resolved.images) && resolved.images.length > 0);
-      endpoint = isEdit ? '/images/edits' : '/images/generations';
+      if (input.requireSignupGrant && (resolved.images !== undefined || imageIds.some(id => !id.trim()))) {
+        throw new GatewayError('invalid_request', 'Signup image references must use uploaded assets.', { status: 400 });
+      }
+      // Older generation handlers silently drop images. Never retry this as a paid edit.
+      endpoint = isEdit && input.requireSignupGrant
+        ? '/images/signup-grant/generations'
+        : isEdit ? '/images/edits' : '/images/generations';
       payload = {
         ...wireParams,
         model: input.modelId,

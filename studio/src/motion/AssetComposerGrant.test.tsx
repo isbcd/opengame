@@ -107,6 +107,7 @@ it('uses the hosted public offer for one sign-in action and saves the entered dr
 
 it.each([
   ['0.005', 'active', false, false, true],
+  ['0.005', 'active', true, false, true, null, '0', false, true],
   ['0.03', 'active', false, false],
   ['0.005', 'active', true, false],
   ['0.005', 'active', true, true],
@@ -118,7 +119,7 @@ it.each([
   ['0', 'ineligible', false, false, false, null, '30.38', true],
   ['0', 'exhausted', false, false, false, null, '15', true],
   ['0.005', 'active', false, false, false, '2000-01-01T00:00:00Z'],
-] as const)('uses the hosted signup policy for %s, %s (warning %s, locked settings %s)', async (balanceUsd, status, showWarning, checkLocks, withReference = false, expiresAt = null, wallet = balanceUsd, ordinaryAccess = false) => {
+] as const)('uses the hosted signup policy for %s, %s (warning %s, locked settings %s)', async (balanceUsd, status, showWarning, checkLocks, withReference = false, expiresAt = null, wallet = balanceUsd, ordinaryAccess = false, referenceGrant = false) => {
   const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
   const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
   const { generationOptions } = await import('../../../shared/generation-options');
@@ -135,7 +136,11 @@ it.each([
   setCachedCloudDisklessMode(true);
   resetAccountSummaryCacheForTest();
   // A workspace that never received a grant has no personal model catalog.
-  const offer = status === 'ineligible' ? { enabled: true, defaultImageModelId: null, models: [] } : hostedSignupOffer;
+  const offer = status === 'ineligible' ? { enabled: true, defaultImageModelId: null, models: [] } : referenceGrant
+    ? { ...hostedSignupOffer, models: hostedSignupOffer.models.map(model => ({
+      ...model, textToImage: false, imageToImage: true, maxInputImages: 1, maxOutputImages: 1,
+    })) }
+    : hostedSignupOffer;
   gatewayRequest.mockResolvedValue({ authenticated: true, user: { id: 'hosted-trial-user' }, billing: {
     plan: 'free', balanceUsd: wallet, hasBalance: Number(wallet) > 0,
     signupGrantUsage: { ...offer, status, balanceUsd, expiresAt },
@@ -147,14 +152,14 @@ it.each([
         catalog: { mode: 'opendesign', models: active || ordinaryAccess ? [live] : [], status: {
           routes: {}, providers: [{
             ...unifiedCloudProvider, available: active || ordinaryAccess || status === 'ineligible',
-            mediaEntitlement: withReference || ordinaryAccess ? 'included' : 'not-included',
+            mediaEntitlement: (withReference && !referenceGrant) || ordinaryAccess ? 'included' : 'not-included',
             ...(status === 'ineligible' && !ordinaryAccess ? { signupGrantState: 'none' as const, entitledModelIds: [] } : {}),
           }], capabilities: [], agents: [],
         } }, failed: false, retry: vi.fn(),
       },
     }} />));
     expect(Boolean(container.querySelector('[data-testid="trial-low-upgrade-bar"]'))).toBe(showWarning);
-    expect(Boolean(container.querySelector('[data-testid="picker-free-badge"]'))).toBe(active && !withReference);
+    expect(Boolean(container.querySelector('[data-testid="picker-free-badge"]'))).toBe(active && (!withReference || referenceGrant));
     if (checkLocks) {
       const modelPicker = container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!;
       await act(async () => modelPicker.click());
@@ -181,6 +186,12 @@ it.each([
     if (ordinaryAccess) {
       expect(generate).toHaveBeenCalledTimes(1);
       expect(generate.mock.calls[0][0]).not.toHaveProperty('requireSignupGrant');
+      expect(open).not.toHaveBeenCalled();
+    } else if (referenceGrant) {
+      expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        model: base.id, requireSignupGrant: true, references: [{ assetId: 'input', versionId: 'v1' }],
+        parameters: expect.objectContaining({ quality: 'medium', size: '1024x1024' }),
+      }));
       expect(open).not.toHaveBeenCalled();
     } else if (withReference) {
       expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({

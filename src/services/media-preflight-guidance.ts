@@ -1,5 +1,5 @@
 import { SIGNUP_RESTRICTED, signupRestrictionMessage } from './signup-restriction.ts';
-import { signupGrantUpgradeUrl, signupImageParameters, type SignupGrantModel } from '../../shared/signup-grant.ts';
+import { signupGrantSupportsImage, signupGrantUpgradeUrl, signupImageParameters, type SignupGrantModel } from '../../shared/signup-grant.ts';
 import { randomUUID } from 'node:crypto';
 import type { Model, Modality } from '../../shared/gateway.ts';
 import { getAmrImageReferenceCap } from '../../shared/amr-media-contract.ts';
@@ -553,18 +553,22 @@ export function runMediaGenerationPreflight(input: {
     });
     // Resolve pixel aliases before checking grant tiers, but prefer grant defaults over catalog defaults.
     let parameters = normalizeImagePixelSize(modelForValidation, input.parameters, hasInputRefs);
-    if (input.signup) {
+    function applyGrantLimits(candidate: Record<string, unknown>): Record<string, unknown> {
+      if (!input.signup) return candidate;
       const { rule, consoleUrl } = input.signup;
       const options = modelForValidation.generationOptions ?? generationOptions(modelForValidation);
-      const eligible = signupImageParameters(rule, parameters, !!options?.fields.some(field => field.key === 'resolution'));
-      if (!eligible) {
-        throw new CloudError('FORBIDDEN', signupRestrictionMessage(rule.parameters), {
-          status: 403, applied: false, retryable: false,
-          details: { legacyCode: SIGNUP_RESTRICTED, upgradeUrl: signupGrantUpgradeUrl(consoleUrl) },
-        });
-      }
-      parameters = eligible;
+      const eligible = signupImageParameters(rule, candidate, !!options?.fields.some(field => field.key === 'resolution'), resolvedRefs.length);
+      if (eligible) return eligible;
+      const invalidCount = [candidate.n, candidate.num_images].some(count => count !== undefined && count !== 1);
+      const message = invalidCount || !signupGrantSupportsImage(rule, resolvedRefs.length) || candidate.images !== undefined
+        ? 'Signup credit requires one output and a supported input. Use only pinned references for image-to-image.'
+        : signupRestrictionMessage(rule.parameters);
+      throw new CloudError('FORBIDDEN', message, {
+        status: 403, applied: false, retryable: false,
+        details: { legacyCode: SIGNUP_RESTRICTED, upgradeUrl: signupGrantUpgradeUrl(consoleUrl) },
+      });
     }
+    parameters = applyGrantLimits(parameters);
     const isProfileDependentUnmatchedImage =
       modelForValidation.modality === 'image'
       && !matchedCatalogModel
@@ -585,6 +589,8 @@ export function runMediaGenerationPreflight(input: {
       catalogModels,
     });
     const resolvedParams = resolveGenerationParameters(modelForValidation, normalizedParameters, resolvedRefs);
+    // Catalog defaults must not add raw image IDs or change the funded output after validation.
+    applyGrantLimits(resolvedParams);
     validateGenerationOptions(modelForValidation, resolvedParams, hasInputRefs);
     assertOpenDesignMediaRequestParameters(modelForValidation, resolvedParams, prompt);
     return normalizedParameters;

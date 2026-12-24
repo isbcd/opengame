@@ -13,6 +13,7 @@ import { signupUsageState, signupGrantImageModel, signupImageParameters, SIGNUP_
 type ComposerGrantOptions = Pick<ReturnType<typeof useCreationModels>, 'grant' | 'activeGrant'> & {
   account: ReturnType<typeof useAccountSummary>['account'];
   model?: Model;
+  referenceCount: number;
   available: readonly Model[];
   locale: ReturnType<typeof useI18n>['locale'];
   trackingPage: 'creative_studio' | 'assets';
@@ -21,7 +22,7 @@ type ComposerGrantOptions = Pick<ReturnType<typeof useCreationModels>, 'grant' |
 };
 
 export function useComposerGrant({
-  grant, activeGrant, account, model, available, locale, trackingPage, effectiveStudioId, onError,
+  grant, activeGrant, account, model, referenceCount, available, locale, trackingPage, effectiveStudioId, onError,
 }: ComposerGrantOptions) {
   const eligibleGrantModel = (model?: Model) => model?.provider === 'opendesign' && model.source === 'live'
     ? signupGrantImageModel(activeGrant, model.modelId) : undefined;
@@ -52,7 +53,7 @@ export function useComposerGrant({
     void openExternalUrl(url).catch(error => onError((error as Error).message));
   };
   const isLockedGrantParameter = (field: string, value: string) => Boolean(
-    currentGrantModel && !signupImageParameters(currentGrantModel, { [field]: value }, false),
+    currentGrantModel && !signupImageParameters(currentGrantModel, { [field]: value }, false, referenceCount),
   );
   const showGrantWarning = Boolean(currentGrantModel && activeGrant && Number(activeGrant.balanceUsd) > 0 && Number(activeGrant.balanceUsd) < SIGNUP_GRANT_LOW_BALANCE_USD);
   useEffect(() => {

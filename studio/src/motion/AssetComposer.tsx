@@ -5,7 +5,7 @@ import './signupGrant.css';
 import { trackNb3GiftJob } from './nb3GiftRefresh';
 import { getPrivateSwrIdentity } from './swrCache';
 import { NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL } from '../../../shared/signup-grant';
-import { signupGrantImageModel, signupImageParameters } from '../../../shared/signup-grant';
+import { signupGrantImageModel, signupGrantSupportsImage, signupImageParameters } from '../../../shared/signup-grant';
 import { useCreationModels } from './useCreationModels';
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
@@ -241,7 +241,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const {
     currentGrantModel, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, isLockedGrantParameter, showGrantWarning,
   } = useComposerGrant({
-    grant, activeGrant, account, model: selected ?? preferred, available, locale, trackingPage, effectiveStudioId, onError,
+    grant, activeGrant, account, model: selected ?? preferred, referenceCount: draft.references.length, available, locale, trackingPage, effectiveStudioId, onError,
   });
   const showStudioBatch = !currentGrantModel && !nb3SingleImage && !draft.target && (isDock || isVideoSidebar);
   const cloudMediaLocked = !hasGrantModel && !nb3Blocked && (needsUnifiedCloudMediaUpgrade(gateway?.status.providers)
@@ -270,9 +270,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const isLockedHighRes = (value: string) => highResLockedForPlan && /^(2k|4k|2160p|1440p)$/i.test(value.trim());
   const capabilityMaxReferences = scene?.id === 'text-to-video' ? undefined : activeCapability?.input.maxReferences;
   const referenceModel = selected ?? lockedPreview;
-  const referenceLimit = Math.min(referenceModel ? modelReferenceLimit(referenceModel) : 0, featureRule?.maxReferences ?? Infinity, capabilityMaxReferences ?? Infinity);
+  const grantLimit = currentGrantModel
+    ? signupGrantSupportsImage(currentGrantModel, 1) ? 1 : 0
+    : Infinity;
+  const referenceLimit = Math.min(grantLimit, referenceModel ? modelReferenceLimit(referenceModel) : 0, featureRule?.maxReferences ?? Infinity, capabilityMaxReferences ?? Infinity);
   const maximumReferences = selected ? referenceLimit : 0;
-  const attachableReferences = scene ? attachableReferenceLimit(resolvedModels, scene, runtimeCapabilities) : maximumReferences;
+  const attachableReferences = scene ? Math.min(grantLimit, attachableReferenceLimit(resolvedModels, scene, runtimeCapabilities)) : maximumReferences;
   const showReferenceSection = Boolean(scene && (needsImage(scene) || ((scene.modality === 'image' || scene.modality === 'video' || Boolean(videoFeature)) && maximumReferences > 0)));
   const gridReferences = Boolean(isDock || (mediaWorkspace && attachableReferences > 1));
   const [videoMediaMode, setVideoMediaMode] = useState<'reference' | 'frames'>(() => {
@@ -367,6 +370,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   };
   const capabilityBlocked = Boolean(activeCapability && (activeCapability.status !== 'live' || !activeCapability.channels.gui));
   const minimumReferences = Math.max(
+    currentGrantModel?.textToImage === false ? 1 : 0,
     activeCapability?.input.minReferences ?? 0,
     featureRule?.minReferences ?? (scene && needsImage(scene) ? 1 : 0),
   );
@@ -492,8 +496,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         throw new Error(t('One or more attached reference images are unavailable. Please re-attach and try again.'));
       }
       // Match MCP funding on the final request, including restored drafts and nested output resolution.
-      const coveredByGrant = currentGrantModel && !submittedReferences.length
-        && Boolean(signupImageParameters(currentGrantModel, submittedParameters, false));
+      const coveredByGrant = currentGrantModel && !draft.target
+        && Boolean(signupImageParameters(currentGrantModel, submittedParameters, false, submittedReferences.length));
       if (currentGrantModel && !coveredByGrant) {
         openGrantPricing('plan_locked');
         return;

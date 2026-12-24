@@ -18,7 +18,7 @@ export function useCreationModels(
 ) {
   const modelId = destination?.model ?? draft.model;
   const grantScene = cloudWeb && destination?.scene.id === 'text-to-image' && destination.studio.id === 'design'
-    && draft.modality === 'image' && !draft.target && draft.references.length === 0;
+    && draft.modality === 'image' && !draft.target;
   const grant = grantScene && account?.state === 'signed-in' && !account.billingUnavailable ? account.signupGrantUsage : undefined;
   // Included media uses ordinary authorization even when an earlier signup grant is still active.
   const activeGrant = hasIncludedMediaAccess(catalog?.status.providers) ? undefined : activeSignupGrant(grant);
