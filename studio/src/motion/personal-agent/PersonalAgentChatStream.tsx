@@ -9,7 +9,7 @@ import type {
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { ChannelPlatformIcon } from '../ChannelPlatformIcon';
-import { OdiMiniIcon } from '../PersonalAgentAvatar';
+import { OdiMiniIcon, PersonalAgentAvatar, type AgentExpression } from '../PersonalAgentAvatar';
 import { SettingsLoading } from '../settingsPrimitives';
 import { PersonalAgentMessageBubble } from './PersonalAgentMessageBubble';
 import { formatDividerTimestamp } from './drawerHelpers';
@@ -32,6 +32,10 @@ type PersonalAgentChatStreamProps = {
   loadingOlder: boolean;
   olderRemainingCount: number;
   displayName: string;
+  avatarExpression: AgentExpression;
+  statusText: string;
+  statusDot: string;
+  onAvatarActivate: () => void;
   highlightedMsgId: string | null;
   copiedMsgId: string | null;
   savedMsgId: string | null;
@@ -42,7 +46,6 @@ type PersonalAgentChatStreamProps = {
   uniqueActivePlatforms: ChannelPlatform[];
   onPickPlatform: (platform: ChannelPlatform) => void;
   onManageChannels: () => void;
-  onSetComposerText: (text: string) => void;
   onLoadOlderMessages: () => void;
   onCopyMessage: (msg: PersonalAgentMessage) => void;
   onCopyCode: (code: string) => void;
@@ -68,6 +71,10 @@ export function PersonalAgentChatStream({
   loadingOlder,
   olderRemainingCount,
   displayName,
+  avatarExpression,
+  statusText,
+  statusDot,
+  onAvatarActivate,
   highlightedMsgId,
   copiedMsgId,
   savedMsgId,
@@ -78,7 +85,6 @@ export function PersonalAgentChatStream({
   uniqueActivePlatforms,
   onPickPlatform,
   onManageChannels,
-  onSetComposerText,
   onLoadOlderMessages,
   onCopyMessage,
   onCopyCode,
@@ -101,27 +107,52 @@ export function PersonalAgentChatStream({
         .some((m) => m.role === 'user' && m.text.trim() === pendingUserText.trim()),
   );
 
+  const isEmpty = !(loading && !hasState) && messages.length === 0 && !pendingUserText;
+
   return (
-    <div className="om-pa-stream-scroll" ref={streamRef} role="log" aria-live="polite">
+    <div
+      className="om-pa-stream-scroll"
+      data-empty={isEmpty ? 'true' : undefined}
+      ref={streamRef}
+      role="log"
+      aria-live="polite"
+    >
       <div className="om-pa-column">
         {loading && !hasState ? (
           <SettingsLoading />
-        ) : messages.length === 0 && !pendingUserText ? (
+        ) : isEmpty ? (
           <div className="om-pa-empty">
+            <div className="om-pa-empty-identity">
+              <PersonalAgentAvatar
+                name={displayName}
+                expression={avatarExpression}
+                onActivate={onAvatarActivate}
+              />
+              <div className="om-pa-identity-info">
+                <span className="om-subtitle om-pa-identity-title-row">
+                  <span>{displayName}</span>
+                </span>
+                <span className="om-eyebrow om-pa-identity-meta" role="status" aria-live="polite">
+                  <span className="om-pa-state-dot" data-state={statusDot} aria-hidden="true" />
+                  <span>{statusText}</span>
+                </span>
+              </div>
+            </div>
+
             <div className="om-pa-empty-hero">
-              <h2 className="om-pa-empty-title">
+              <h2 className="om-title om-pa-empty-title">
                 {t('Bring OpenDesign into your messaging apps — create with a message')}
               </h2>
-              <p className="om-pa-empty-desc">
-                {t('Call image, video, short drama, design, and live shareable deploys from Feishu, Discord, or Slack — no UI required.')}
+              <p className="om-muted om-pa-empty-desc">
+                {t('Images, videos, short dramas, designs, and live deploys — just send a message.')}
               </p>
             </div>
 
             {enabledChannelCount === 0 ? (
               <section className="om-pa-im-card" aria-label={t('Connect a messaging app')}>
                 <div className="om-pa-im-head">
-                  <span className="om-pa-im-kicker">{t('Install {name} in your messaging app', { name: displayName })}</span>
-                  <Button variant="plain" type="button" className="om-pa-im-all-btn" onClick={onManageChannels}>
+                  <span className="om-subtitle om-pa-im-kicker">{t('Install {name} in your messaging app', { name: displayName })}</span>
+                  <Button variant="plain" type="button" className="om-muted om-pa-im-all-btn" data-quiet="" onClick={onManageChannels}>
                     <span>{t('Manage all channels')}</span>
                     <RemixIcon name="arrow-right-s-line" size={14} />
                   </Button>
@@ -145,7 +176,7 @@ export function PersonalAgentChatStream({
                     </Button>
                   ))}
                 </div>
-                <p className="om-pa-im-foot">
+                <p className="om-muted om-pa-im-foot" data-quiet="">
                   {t('Works in DMs and group @mentions — share links for feedback and stay synced with Web.')}
                 </p>
               </section>
@@ -156,57 +187,15 @@ export function PersonalAgentChatStream({
                     <ChannelPlatformIcon key={platform} platform={platform} size={16} />
                   ))}
                 </span>
-                <span className="om-pa-im-connected-text">
+                <span className="om-muted om-pa-im-connected-text">
                   {t('{count} messaging app connected — chat from your app or right here.', { count: enabledChannelCount })}
                 </span>
-                <Button variant="plain" type="button" className="om-pa-im-all-btn" onClick={onManageChannels}>
+                <Button variant="plain" type="button" className="om-muted om-pa-im-all-btn" data-quiet="" onClick={onManageChannels}>
                   <span>{t('Manage')}</span>
                   <RemixIcon name="arrow-right-s-line" size={14} />
                 </Button>
               </div>
             )}
-
-            <div className="om-pa-try-section">
-              <span className="om-pa-try-label">{t('Or try a prompt right here')}</span>
-              <div className="om-pa-starters">
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-pa-chip-btn"
-                  onClick={() => onSetComposerText(t('Generate a set of cyberpunk product launch posters'))}
-                >
-                  <RemixIcon name="image-line" size={13} />
-                  {t('Image · Launch poster')}
-                </Button>
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-pa-chip-btn"
-                  onClick={() => onSetComposerText(t('Storyboard and create a 15-second product promo video'))}
-                >
-                  <RemixIcon name="film-line" size={13} />
-                  {t('Video · 15s promo')}
-                </Button>
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-pa-chip-btn"
-                  onClick={() => onSetComposerText(t('Write a 30-second suspense short drama script with storyboard frames'))}
-                >
-                  <RemixIcon name="clapperboard-line" size={13} />
-                  {t('Short drama · Storyboard')}
-                </Button>
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-pa-chip-btn"
-                  onClick={() => onSetComposerText(t('Design a minimal tech landing page and publish a shareable link'))}
-                >
-                  <RemixIcon name="palette-line" size={13} />
-                  {t('Design · Live share link')}
-                </Button>
-              </div>
-            </div>
           </div>
         ) : (
           <>

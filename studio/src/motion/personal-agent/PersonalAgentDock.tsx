@@ -1,4 +1,4 @@
-import type { Dispatch, RefObject, SetStateAction } from 'react';
+import { useEffect, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { CHANNEL_PLATFORM_CATALOG, type ChannelPlatform } from '../../../../shared/channels';
@@ -16,8 +16,17 @@ import type { DrawerTab } from './PersonalAgentDrawer';
 import type { PaletteGroup, PaletteItem, PaletteTrigger } from './commandPalette';
 import { navigateInternal, type AttachedTarget } from './personalAgentHelpers';
 
+const ROTATING_PROMPT_PLACEHOLDERS = [
+  'Generate a set of cyberpunk product launch posters',
+  'Storyboard and create a 15-second product promo video',
+  'Write a 30-second suspense short drama script with storyboard frames',
+  'Design a minimal tech landing page and publish a shareable link',
+] as const;
+
 type PersonalAgentDockProps = {
   composerRef: RefObject<HTMLTextAreaElement | null>;
+  isEmpty?: boolean;
+  composerFocused?: boolean;
   showChannelBanner: boolean;
   hideChannelMenu?: boolean;
   onDismissBanner: () => void;
@@ -57,6 +66,8 @@ type PersonalAgentDockProps = {
 
 export function PersonalAgentDock({
   composerRef,
+  isEmpty = false,
+  composerFocused = false,
   showChannelBanner,
   hideChannelMenu = false,
   onDismissBanner,
@@ -94,6 +105,23 @@ export function PersonalAgentDock({
   onSend,
 }: PersonalAgentDockProps) {
   const { t } = useI18n();
+  const [promptIndex, setPromptIndex] = useState(0);
+
+  useEffect(() => {
+    if (!isEmpty || composerFocused || composerText.length > 0) return;
+    const prefersReduced = typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) return;
+    const timer = window.setInterval(() => {
+      setPromptIndex((prev) => (prev + 1) % ROTATING_PROMPT_PLACEHOLDERS.length);
+    }, 3600);
+    return () => window.clearInterval(timer);
+  }, [isEmpty, composerFocused, composerText]);
+
+  const composerPlaceholder = isEmpty
+    ? t(ROTATING_PROMPT_PLACEHOLDERS[promptIndex] ?? ROTATING_PROMPT_PLACEHOLDERS[0])
+    : t('Tell me what to create in plain language, or type / for commands…');
 
   return (
     <div className="om-pa-dock">
@@ -261,7 +289,7 @@ export function PersonalAgentDock({
             ref={composerRef}
             rows={1}
             value={composerText}
-            placeholder={t('Tell me what to create in plain language, or type / for commands…')}
+            placeholder={composerPlaceholder}
             onFocus={onComposerFocus}
             onBlur={onComposerBlur}
             onClick={(e) => onComposerCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}

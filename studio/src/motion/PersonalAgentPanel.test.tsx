@@ -399,7 +399,7 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     await flushMicrotasks();
 
     // Open Follow up (schedules) tab inside Odi modal -> check active preset schedule & suggested presets in zh-CN.
-    const openModalBtn = container.querySelector<HTMLButtonElement>('.om-pa-identity-btn');
+    const openModalBtn = container.querySelector<HTMLButtonElement>('.om-pa-drawer-trigger-wrap button');
     expect(openModalBtn).not.toBeNull();
     await act(async () => {
       openModalBtn!.click();
@@ -531,9 +531,9 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     await flushMicrotasks();
 
     // 1. Open Customize drawer, click edit persona, save WITHOUT changing -> must NOT PATCH profile.
-    const identityBtn = container.querySelector<HTMLButtonElement>('.om-pa-identity-btn');
+    const settingsBtn = container.querySelector<HTMLButtonElement>('.om-pa-drawer-trigger-wrap button');
     await act(async () => {
-      identityBtn!.click();
+      settingsBtn!.click();
     });
     await flushMicrotasks();
     const drawerTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-drawer-tab'));
@@ -585,7 +585,7 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     });
     await flushMicrotasks();
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('.om-pa-identity-btn')!.click();
+      container.querySelector<HTMLButtonElement>('.om-pa-drawer-trigger-wrap button')!.click();
     });
     await flushMicrotasks();
     await act(async () => {

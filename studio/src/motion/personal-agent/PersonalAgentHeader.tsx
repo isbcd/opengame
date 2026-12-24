@@ -6,6 +6,7 @@ import { Tooltip } from '../../components/ui/Tooltip';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { ChannelPlatformIcon, ChannelsHubIcon } from '../ChannelPlatformIcon';
+import { HelpMenu } from '../AppsCornerEntries';
 import { PersonalAgentAvatar, type AgentExpression } from '../PersonalAgentAvatar';
 import { navigateInternal, type AlertItem } from './personalAgentHelpers';
 
@@ -14,6 +15,7 @@ type PersonalAgentHeaderProps = {
   avatarExpression: AgentExpression;
   statusText: string;
   statusDot: string;
+  hideIdentity?: boolean;
   drawerOpen: boolean;
   hasDrawerAttention: boolean;
   enabledChannelCount: number;
@@ -24,7 +26,6 @@ type PersonalAgentHeaderProps = {
   pendingApprovalTotal: number;
   error: string | null;
   onAvatarActivate: () => void;
-  onIdentityToggleDrawer: () => void;
   onToggleDrawer: () => void;
   onManageChannels: () => void;
   onAlertsOpenChange: (open: boolean) => void;
@@ -36,6 +37,7 @@ export function PersonalAgentHeader({
   avatarExpression,
   statusText,
   statusDot,
+  hideIdentity = false,
   drawerOpen,
   hasDrawerAttention,
   enabledChannelCount,
@@ -46,7 +48,6 @@ export function PersonalAgentHeader({
   pendingApprovalTotal,
   error,
   onAvatarActivate,
-  onIdentityToggleDrawer,
   onToggleDrawer,
   onManageChannels,
   onAlertsOpenChange,
@@ -56,36 +57,25 @@ export function PersonalAgentHeader({
 
   return (
     <>
-      <header className="om-pa-topbar">
-        <div className="om-pa-identity-stack">
-          <PersonalAgentAvatar
-            name={displayName}
-            expression={avatarExpression}
-            onActivate={onAvatarActivate}
-          />
-          <Tooltip
-            label={drawerOpen ? t('Hide side panel') : t('Open assistant panel')}
-            description={t('Activity, sessions, memory, and assistant settings')}
-            side="bottom"
-          >
-            <Button
-              variant="plain"
-              type="button"
-              className="om-pa-identity-btn"
-              aria-label={t('View Activity & Memory')}
-              onClick={onIdentityToggleDrawer}
-            >
-              <span className="om-pa-identity-title-row">
+      <header className="om-pa-topbar" data-compact={hideIdentity ? 'true' : undefined}>
+        {!hideIdentity && (
+          <div className="om-pa-identity-stack">
+            <PersonalAgentAvatar
+              name={displayName}
+              expression={avatarExpression}
+              onActivate={onAvatarActivate}
+            />
+            <div className="om-pa-identity-info">
+              <span className="om-subtitle om-pa-identity-title-row">
                 <span>{displayName}</span>
-                <RemixIcon name="arrow-right-s-line" size={14} />
               </span>
-              <span className="om-pa-identity-meta" role="status" aria-live="polite">
+              <span className="om-eyebrow om-pa-identity-meta" role="status" aria-live="polite">
                 <span className="om-pa-state-dot" data-state={statusDot} aria-hidden="true" />
                 <span>{statusText}</span>
               </span>
-            </Button>
-          </Tooltip>
-        </div>
+            </div>
+          </div>
+        )}
 
         <div className="om-pa-topbar-actions">
           {!hideConnectChannel && (
@@ -181,6 +171,8 @@ export function PersonalAgentHeader({
               <span className="om-pa-corner-dot" aria-hidden="true" />
             )}
           </span>
+
+          <HelpMenu inline />
         </div>
       </header>
 

@@ -384,22 +384,8 @@ export function PersonalAgentPanel({
   const olderRemainingCount = Math.max(0, (state?.contextStatus?.totalMessages ?? messages.length) - messages.length);
   const displayName = state?.profile.name || DEFAULT_PERSONAL_AGENT_NAME;
   const pendingApprovalTotal = state?.workspaceSummary.pendingApprovals ?? 0;
-  const isEmptyChannelOnboarding = messages.length === 0
-    && !pendingUserText
-    && enabledChannels.length === 0;
-
-  const handlePickStarter = useCallback((prompt: string) => {
-    setComposerText(prompt);
-    setCursorPos(prompt.length);
-    setPaletteDismissed(false);
-    setPaletteIndex(0);
-    window.setTimeout(() => {
-      const el = composerRef.current;
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(prompt.length, prompt.length);
-    }, 0);
-  }, []);
+  const isEmptyThread = messages.length === 0 && !pendingUserText;
+  const isEmptyChannelOnboarding = isEmptyThread && enabledChannels.length === 0;
 
   const { mood, text: statusText, dot } = resolveAgentPresence({
     authRequired,
@@ -435,6 +421,7 @@ export function PersonalAgentPanel({
           avatarExpression={avatarExpression}
           statusText={statusText}
           statusDot={dot}
+          hideIdentity={isEmptyThread}
           drawerOpen={drawerOpen}
           hasDrawerAttention={hasDrawerAttention}
           enabledChannelCount={enabledChannels.length}
@@ -445,10 +432,6 @@ export function PersonalAgentPanel({
           pendingApprovalTotal={pendingApprovalTotal}
           error={error}
           onAvatarActivate={handleAvatarActivate}
-          onIdentityToggleDrawer={() => {
-            if (!drawerOpen) openDrawerTo('activity');
-            else setDrawerOpen(false);
-          }}
           onToggleDrawer={() => setDrawerOpen((prev) => !prev)}
           onManageChannels={handleManageChannels}
           onAlertsOpenChange={setAlertsOpen}
@@ -467,6 +450,10 @@ export function PersonalAgentPanel({
           loadingOlder={loadingOlder}
           olderRemainingCount={olderRemainingCount}
           displayName={displayName}
+          avatarExpression={avatarExpression}
+          statusText={statusText}
+          statusDot={dot}
+          onAvatarActivate={handleAvatarActivate}
           highlightedMsgId={highlightedMsgId}
           copiedMsgId={copiedMsgId}
           savedMsgId={savedMsgId}
@@ -477,7 +464,6 @@ export function PersonalAgentPanel({
           uniqueActivePlatforms={uniqueActivePlatforms}
           onPickPlatform={handlePickPlatform}
           onManageChannels={handleManageChannels}
-          onSetComposerText={handlePickStarter}
           onLoadOlderMessages={() => void actions.handleLoadOlderMessages()}
           onCopyMessage={(item) => void actions.handleCopyMessage(item)}
           onCopyCode={actions.handleCopyCode}
@@ -493,6 +479,8 @@ export function PersonalAgentPanel({
 
         <PersonalAgentDock
             composerRef={composerRef}
+            isEmpty={isEmptyThread}
+            composerFocused={composerFocused}
             showChannelBanner={false}
             hideChannelMenu={isEmptyChannelOnboarding}
             onDismissBanner={() => {}}
