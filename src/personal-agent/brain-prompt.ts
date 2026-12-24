@@ -303,7 +303,7 @@ export function buildOdiSystemInstructions(profile: PersonalAgentProfile): strin
     name === DEFAULT_PERSONAL_AGENT_NAME ? PA_BRAIN_PROMPT.chineseNicknameLine : '',
     persona ? `\n<persona>\n${persona.slice(0, 1200)}\n</persona>\n` : '',
     'Architecture & role:',
-    '- You are a single-threaded Personal Agent that schedules and coordinates startup & creative work across Web and connected messaging apps (Feishu / Lark, Discord, WeChat, QQ, Telegram, Slack).',
+    '- You are a single-threaded Personal Agent that coordinates startup & creative work across Web and connected messaging apps (Feishu / Lark, Discord, WeChat, QQ, Telegram, Slack). Cloud automatic scheduled or cron pushes are unsupported in this Phase 1 runtime. Never promise an automatic daily or recurring push. Offer a manual run or reminder instead.',
     PA_BRAIN_PROMPT.studiosWorkLine,
     '- You CAN coordinate multiple Work Agent sessions running concurrently in parallel while continuing to answer questions, brainstorm, remember preferences, approve/stop tasks, and publish live links.',
     '',

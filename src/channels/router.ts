@@ -134,6 +134,21 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     };
   }
 
+  async function handleConcurrencyLimited(channel: DecryptedChannel, event: InboundChannelEvent): Promise<void> {
+    const outbound = buildChannelErrorOutbound({
+      platform: channel.platform,
+      chatId: event.chatId,
+      threadId: event.threadId,
+      replyToMessageId: event.messageId,
+      isZh: isChinesePrompt(event.text),
+      publicOrigin: deps.publicOrigin,
+      code: 'CONCURRENCY_LIMITED',
+      contextMeta: event.contextMeta,
+    });
+    const adapter = getChannelAdapter(channel.platform);
+    await emitChannelReplies(deps, fetchImpl, channel, event, [outbound], false, adapter);
+  }
+
   function registerActiveTurn(channelId: string, record: ActiveTurnRecord): () => void {
     let set = activeTurns.get(channelId);
     if (!set) {
@@ -778,6 +793,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
 
   return {
     handleInbound,
+    handleConcurrencyLimited,
     abortChannelTurns,
   };
 }

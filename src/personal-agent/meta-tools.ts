@@ -45,6 +45,7 @@ export type PersonalAgentMetaToolContext = {
   sessions: PersonalAgentSessionsPort;
   deploy?: ChannelDeployPort;
   publicOrigin: string;
+  schedulerSupported?: boolean;
 };
 
 export type MetaToolResult<T> = {

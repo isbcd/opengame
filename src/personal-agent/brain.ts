@@ -550,6 +550,11 @@ export async function runOdiBrainTurn(params: {
       }
 
       if (name === 'schedule_create') {
+        if (metaCtx.schedulerSupported === false) {
+          const copy = paRuntimeMessages(hasChineseChars(asString(args.prompt) ?? ''));
+          toolCalls.push({ name: 'schedule_create', summary: 'Scheduling unavailable in cloud mode', ok: false });
+          return { ok: false, output: { error: copy.scheduleManualHint, manualOnly: true } };
+        }
         const title = asString(args.title);
         const prompt = asString(args.prompt);
         const rawCadence = asString(args.cadence) ?? 'daily';

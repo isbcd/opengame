@@ -165,6 +165,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       sessions: deps.sessions,
       deploy: deps.deploy,
       publicOrigin: deps.publicOrigin,
+      schedulerSupported,
     };
   }
 
