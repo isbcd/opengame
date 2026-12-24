@@ -22,7 +22,7 @@ import {
 
 export { buildBusinessInstructions, BUSINESS_INSTRUCTIONS_BODY, BUSINESS_INSTRUCTIONS_MAX_CHARS };
 
-export const PILOT_INSTRUCTIONS_VERSION = 44;
+export const PILOT_INSTRUCTIONS_VERSION = 45;
 
 /** Pilot accepts up to 32768 bytes; +10% headroom for TV Studio L1+L2 rules (`16384 -> 18022`). */
 export const PILOT_INSTRUCTIONS_MAX_BYTES = 18022;

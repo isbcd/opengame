@@ -622,6 +622,23 @@ function assertNoSocialUrlsInPayload(payload: unknown, options: { videoOnly?: bo
   }
 }
 
+// The generic media validator may recommend a direct URL. Adaptation accepts no remote video source.
+function assertUploadedAdaptationSource(input: Args, rawArgs: Args): void {
+  const texts: Array<{ field: string; text: string }> = [];
+  collectNestedTextStrings(input, texts);
+  if (typeof rawArgs.prompt === 'string') texts.push({ field: 'prompt', text: rawArgs.prompt });
+  const field = URL_CANDIDATE_KEYS.find(key => input[key] !== undefined || rawArgs[key] !== undefined)
+    ?? texts.find(entry => URL_CANDIDATE_KEYS.some(key => key === entry.field)
+      || (entry.field === 'storyText' && /^https?:\/\/\S+$/i.test(entry.text))
+      || findBlockedSocialUrlInText(entry.text, { videoOnly: true }))?.field;
+  if (field === undefined) return;
+  throw new CloudError('INVALID_ARGUMENT', 'Upload a local video file or provide a written story.', {
+    status: 422, applied: false,
+    details: { legacyCode: 'SOCIAL_VIDEO_URL_UNSUPPORTED', field,
+      actionRequired: 'upload_local_mp4', supportedInputs: ['uploadId', 'blobSha256', 'storyText'] },
+  });
+}
+
 function assertNoConfirmationBypass(params: Args): void {
   for (const key of CONFIRMATION_BYPASS_KEYS) {
     if (Object.hasOwn(params, key) && params[key] !== undefined && params[key] !== false) {
@@ -2237,16 +2254,7 @@ export async function dispatchPilotTvTool(
           : undefined;
         const adaptActor = pilotIdentity ? { ...actor, pilotIdentity } : actor;
         const input = { ...params };
-        const sourceField = URL_CANDIDATE_KEYS.find(key => input[key] !== undefined || rawArgs[key] !== undefined);
-        if (sourceField || (typeof input.storyText === 'string' && /^https?:\/\/\S+$/i.test(input.storyText.trim()))) {
-          throw new CloudError('INVALID_ARGUMENT', 'Upload a local video file or provide a written story.', {
-            status: 422, applied: false,
-            details: { legacyCode: 'SOCIAL_VIDEO_URL_UNSUPPORTED', field: sourceField ?? 'storyText',
-              actionRequired: 'upload_local_mp4', supportedInputs: ['uploadId', 'blobSha256', 'storyText'] },
-          });
-        }
-        assertNoSocialUrlsInPayload(input, { videoOnly: true });
-        assertNoSocialUrlsInText(rawArgs.prompt, 'prompt', { videoOnly: true });
+        assertUploadedAdaptationSource(input, rawArgs);
 
         const port = requireTvPort(tvPort);
         if (!port.adaptDrama) {

@@ -3086,6 +3086,24 @@ describe('Super Agent short-drama conversation', () => {
     assert.equal(mock.calls.adaptDrama, 0);
   });
 
+  it('gives the same upload-only guidance for nested references and top-level prompts', async () => {
+    const mock = createMockTvPort();
+    const story = { subAction: 'analyze', storyText: 'The train is late.' };
+    for (const request of [
+      args({ ...story, notes: { description: 'Adapt ' + videoUrl } }),
+      args({ ...story, notes: { videoUrl: 'https://cdn.example.com/file.mp4' } }),
+      { ...args(story), prompt: 'Adapt ' + videoUrl },
+    ]) {
+      await assert.rejects(dispatchPilotTvTool('opendesign_studio_action', request, auth, mock.port), error => {
+        assert.ok(error instanceof CloudError);
+        assert.match(error.message, /Upload a local video/);
+        assert.doesNotMatch(JSON.stringify(error.details), /direct_public_mp4_url/);
+        return true;
+      });
+    }
+    assert.equal(mock.calls.adaptDrama, 0);
+  });
+
   it('does not expand platform imports to nested prompts, credentials, unverified sessions or other actions', async () => {
     const mock = createMockTvPort();
     for (const [actor, params] of [
