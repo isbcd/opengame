@@ -15,7 +15,6 @@ import { Button } from 'open-design-ui/button';
 import { Checkbox } from 'open-design-ui/checkbox';
 import { Input } from 'open-design-ui/input';
 import { cn } from 'open-design-ui/cn';
-import { IconButton } from 'open-design-ui/icon-button';
 import { getCostSavingsBadge } from '@shared/model-presets';
 import { formatLocalApiError, formatProviderTestFailureMessage } from '@shared/provider-errors';
 import type { ProviderConfig, ProviderEndpointExpectation, ProviderKind } from '@shared/types';
@@ -434,7 +433,7 @@ export function ModelManagerPanel() {
                   </Button>
 
                   {p.id !== 'atlascloud' && p.id !== 'opendesign-account' && (
-                    <IconButton
+                    <Button
                       type="button"
                       variant="ghost"
                       size="lg"
@@ -466,7 +465,7 @@ export function ModelManagerPanel() {
                       onChange={(e) => setDraft(p, { apiKey: e.target.value })}
                       placeholder={p.hasApiKey ? p.apiKeyPreview ?? '••••••••' : 'Enter API key...'}
                       suffix={
-                        <IconButton
+                        <Button
                           type="button"
                           variant="ghost"
                           size="xs"

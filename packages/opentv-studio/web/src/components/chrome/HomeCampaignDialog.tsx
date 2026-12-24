@@ -1,7 +1,6 @@
 import './home-campaign.css';
 import { useEffect, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Modal } from 'open-design-ui/modal';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiArrowRightLine from 'open-design-ui/icons/arrow-right-line';
@@ -53,7 +52,7 @@ export function HomeCampaignBanner({ item, locale, onClose, onPricing }: Props) 
         {item.offer ? <><b>{item.offer.lead}</b>{item.offer.rest}</> : item.label}
       </span>
       <Button variant="plain" className="otv-campaign-link" onClick={onPricing}>{item.cta}</Button>
-      <IconButton variant="ghost" size="xs" className="otv-campaign-close" data-testid="dismiss-banner"
+      <Button variant="ghost" size="xs" className="otv-campaign-close" data-testid="dismiss-banner"
         aria-label={item.closeLabel || t.home.dismissBanner} icon={<RiCloseLine size={14} aria-hidden="true" />}
         onClick={() => { trackUiClick('home_banner', 'dismiss', item.tracking); onClose(); }} />
     </div>

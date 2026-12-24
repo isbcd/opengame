@@ -26,7 +26,6 @@ import { Avatar } from 'open-design-ui/avatar';
 import { Button } from 'open-design-ui/button';
 import { DarkMode } from 'open-design-ui/dark-mode';
 import { Divider } from 'open-design-ui/divider';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Popover, PopoverContent, PopoverTrigger } from 'open-design-ui/popover';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { preloadHomeTab } from '../../router/lazyPages';
@@ -563,18 +562,19 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
         </div>
       </main>
 
-      <IconButton
+      <Button
         type="button"
         variant="plain"
         className="otv-home-help-fab"
         title={t.app.help}
         aria-label={t.app.help}
-        icon={<RiQuestionLine size={16} aria-hidden="true" />}
         onClick={() => {
           trackUiClick('sidebar', 'open_help');
           openModal('help');
         }}
-      />
+      >
+        <RiQuestionLine size={16} aria-hidden="true" />
+      </Button>
     </div>
   );
 }

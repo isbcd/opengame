@@ -45,20 +45,18 @@ a[data-odui-component],
   text-decoration: none;
 }
 
-[data-odui-component='icon-button'] {
+[data-odui-component='button'][data-icon-only='true'] {
   flex-shrink: 0;
 }
 
 /* Keep disabled ghost buttons transparent so dark toolbars do not show bright gray discs. */
-[data-odui-component='button'].bg-transparent.border-transparent:disabled,
-[data-odui-component='icon-button'].bg-transparent.border-transparent:disabled {
+[data-odui-component='button'].bg-transparent.border-transparent:disabled {
   background-color: transparent;
   color: var(--od-dim);
   opacity: 0.45;
 }
 
-[data-odui-component='button'].bg-transparent.border-transparent[aria-busy='true']:disabled,
-[data-odui-component='icon-button'].bg-transparent.border-transparent[aria-busy='true']:disabled {
+[data-odui-component='button'].bg-transparent.border-transparent[aria-busy='true']:disabled {
   color: var(--otv-text-2);
   opacity: 0.72;
 }

@@ -17,7 +17,6 @@ import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
 import { ModelAssetIcon } from '@/components/common/ToolIcons';
 import { openMediaLightbox } from '@/utils/nodeVisuals';
 import { useI18n } from '@/store/useI18n';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Button } from 'open-design-ui/button';
 import { Input } from 'open-design-ui/input';
 import { cn } from 'open-design-ui/cn';
@@ -750,7 +749,7 @@ export const AssetLibraryDrawer: React.FC = () => {
                     <span className="otv-asset-name" title={asset.name}>{asset.name}</span>
                     <div className="otv-asset-actions">
                       {canExportToWorkspace && (
-                        <IconButton
+                        <Button
                           type="button"
                           variant="ghost"
                           size="xs"
@@ -778,7 +777,7 @@ export const AssetLibraryDrawer: React.FC = () => {
                           }
                         />
                       )}
-                      <IconButton
+                      <Button
                         type="button"
                         variant="secondary"
                         size="xs"

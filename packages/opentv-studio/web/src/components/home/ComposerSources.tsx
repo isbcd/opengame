@@ -6,7 +6,6 @@ import { LazyStyle } from '../common/LazyStyle';
 import stackCss from './composer-media.css?inline';
 import { use, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Modal } from 'open-design-ui/modal';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiFileTextLine from 'open-design-ui/icons/file-text-line';
@@ -111,9 +110,9 @@ export function ComposerSources({ busy, add, script, items: all, remove }: {
             <span>{script?.name ?? t.addScript}</span>
             {script?.detail && <small>{script.detail}</small>}
           </Button>
-          {script && <IconButton type="button" variant="plain" className="otv-script-remove"
-            disabled={busy} aria-label={app.delete + ' ' + script.name} icon={<RiCloseLine size={13} />}
-            onClick={() => remove(script.id)} />}
+          {script && <Button type="button" variant="plain" className="otv-script-remove"
+            disabled={busy} aria-label={app.delete + ' ' + script.name}
+            onClick={() => remove(script.id)}><RiCloseLine size={13} /></Button>}
         </div>
         <div ref={tray} className="otv-media-stack" data-open={open || undefined} data-has-items={all.length > 0 || undefined}
           onPointerLeave={event => {
@@ -138,12 +137,12 @@ export function ComposerSources({ busy, add, script, items: all, remove }: {
                     }}>
                     {/* Passing over a thumbnail on the way to the corner add button should not move it. */}
                     <Tooltip.Trigger delay={open ? 0 : 120} render={
-                      <IconButton type="button" variant="plain" className="otv-media-stack-thumb"
-                        aria-label={item.name} icon={<MediaArtwork item={item} />}
+                      <Button type="button" variant="plain" className="otv-media-stack-thumb"
+                        aria-label={item.name}
                         onClick={() => {
                           if (!open) setExpanded(true);
                           else setPreviewId(item.id);
-                        }} />
+                        }}><MediaArtwork item={item} /></Button>
                     } />
                     {open && settled && (
                       <Tooltip.Portal container={portal}>
@@ -157,10 +156,10 @@ export function ComposerSources({ busy, add, script, items: all, remove }: {
                     )}
                   </Tooltip.Root>
                   {open && (
-                    <IconButton type="button" variant="plain" className="otv-media-stack-remove"
-                      aria-label={app.delete + ' ' + item.name} icon={<RiCloseLine size={13} />}
+                    <Button type="button" variant="plain" className="otv-media-stack-remove"
+                      aria-label={app.delete + ' ' + item.name}
                       disabled={busy}
-                      onClick={() => remove(item.id)} />
+                      onClick={() => remove(item.id)}><RiCloseLine size={13} /></Button>
                   )}
                 </div>
               ))}
@@ -171,8 +170,8 @@ export function ComposerSources({ busy, add, script, items: all, remove }: {
             if (open) setMenuAnchor(pointerAnchor(event, trigger));
           }}>
             <DropdownTrigger render={all.length ? (
-              <IconButton type="button" variant="plain" className="otv-media-stack-add" disabled={busy}
-                aria-label={t.addMedia} icon={<RiAddLine size={19} />} />
+              <Button type="button" variant="plain" className="otv-media-stack-add" disabled={busy}
+                aria-label={t.addMedia}><RiAddLine size={19} /></Button>
             ) :
               <Button variant="plain" type="button" disabled={busy} className="otv-source-tile">
                 <RiImageAddLine size={19} aria-hidden="true" />

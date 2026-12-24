@@ -2,7 +2,6 @@ import { ModalDialog, ModalTitle } from './ModalDialog';
 import { useEffect, useState } from 'react';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import type {
   AgentExecutionMode,
   AgentPermissionMode,
@@ -424,7 +423,7 @@ export function ProviderSetupModal({ pendingAction }: ProviderSetupModalProps) {
                   : loadingModels ? t.app.loading : t.app.modelSelectionUnavailable
                 : modalSubtitle}</p>
           </div>
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="sm"

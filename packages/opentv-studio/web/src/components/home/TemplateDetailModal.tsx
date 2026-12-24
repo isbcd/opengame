@@ -13,9 +13,8 @@ import RiPlayFill from 'open-design-ui/icons/play-fill';
 import RiShareLine from 'open-design-ui/icons/share-line';
 import RiVolumeMuteLine from 'open-design-ui/icons/volume-mute-line';
 import RiVolumeUpLine from 'open-design-ui/icons/volume-up-line';
-import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
+import { Button, buttonClasses, buttonIconSizes, buttonSizes } from 'open-design-ui/button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownSeparator, DropdownTrigger } from 'open-design-ui/dropdown';
-import { IconButton, iconSizeStyles } from 'open-design-ui/icon-button';
 import { Modal } from 'open-design-ui/modal';
 import { Slider } from 'open-design-ui/slider';
 import { useHref } from 'react-router';
@@ -927,7 +926,7 @@ export function TemplateDetailModal({
                       )}
 
                       {!canOpenCanvas && (
-                        <IconButton
+                        <Button
                           type="button"
                           variant="secondary"
                           size="md"
@@ -941,7 +940,7 @@ export function TemplateDetailModal({
 
                       {item.sourceUrl && (
                         <a
-                          className={`${buttonClasses('secondary', iconSizeStyles.md)} otv-tpl-icon-link`}
+                          className={`${buttonClasses('secondary', buttonIconSizes.md)} otv-tpl-icon-link`}
                           href={item.sourceUrl}
                           target="_blank"
                           rel="noopener noreferrer"
@@ -954,7 +953,7 @@ export function TemplateDetailModal({
                         </a>
                       )}
 
-                      <IconButton
+                      <Button
                         type="button"
                         variant="secondary"
                         size="lg"

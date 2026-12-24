@@ -7,7 +7,6 @@ import RiDownload2Line from 'open-design-ui/icons/download-2-line';
 import { mediaFilename, projectMediaFile } from '@shared/media-download';
 import { getHost, mediaSave } from '@/host';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useI18n } from '@/store/useI18n';
 import type { MediaPreviewPayload } from '@/utils/nodeVisuals';
 import { SafeZoneOverlay } from '../common/SafeZoneOverlay';
@@ -91,7 +90,7 @@ export const MediaLightbox: React.FC = () => {
             )}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-6)', flexShrink: 0 }}>
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="sm"
@@ -120,7 +119,7 @@ export const MediaLightbox: React.FC = () => {
                 <span>{format}</span>
               </a>
             )}
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="sm"

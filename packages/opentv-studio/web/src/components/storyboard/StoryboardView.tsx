@@ -40,7 +40,6 @@ import { ASSET_UPLOAD_ACCEPT, inferAspectRatioFromDimensions } from '@shared/ass
 import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
 import { Divider } from 'open-design-ui/divider';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from 'open-design-ui/popover';
 import { useLocation, useNavigate } from 'react-router';
@@ -415,7 +414,7 @@ export const StoryboardView: React.FC = () => {
             <span className="otv-sb-section-count">{totalAudio}</span>
           </span>
         </div>
-        <IconButton
+        <Button
           type="button"
           variant="ghost"
           size="xs"
@@ -509,7 +508,7 @@ export const StoryboardView: React.FC = () => {
             ))}
           </div>
         </div>
-        <IconButton
+        <Button
           type="button"
           variant="ghost"
           size="xs"
@@ -610,7 +609,7 @@ export const StoryboardView: React.FC = () => {
             ))}
           </div>
         </div>
-        <IconButton
+        <Button
           type="button"
           variant="ghost"
           size="xs"
@@ -792,7 +791,7 @@ export const StoryboardView: React.FC = () => {
               {copy.backToAdaptation}
             </Button>
           )}
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"
@@ -802,7 +801,7 @@ export const StoryboardView: React.FC = () => {
             aria-label={copy.back}
             icon={<RiArrowLeftSLine size={15} aria-hidden="true" />}
           />
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"
@@ -824,7 +823,7 @@ export const StoryboardView: React.FC = () => {
               className="otv-sb-search-box"
               prefix={<RiSearchLine size={13} className="otv-subtle" aria-hidden="true" />}
               suffix={
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   size="xs"
@@ -848,7 +847,7 @@ export const StoryboardView: React.FC = () => {
               aria-label={copy.searchProjectMedia}
             />
           ) : (
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="xs"
@@ -865,7 +864,7 @@ export const StoryboardView: React.FC = () => {
           <Popover open={addMenuOpen} onOpenChange={setAddMenuOpen}>
             <PopoverTrigger
               render={
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   size="xs"
@@ -964,7 +963,7 @@ export const StoryboardView: React.FC = () => {
           <Popover open={sortMenuOpen} onOpenChange={setSortMenuOpen}>
             <PopoverTrigger
               render={
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   size="xs"
@@ -1081,7 +1080,7 @@ export const StoryboardView: React.FC = () => {
               </div>
 
               <div className="otv-sb-detail-actions">
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   size="xs"
@@ -1092,7 +1091,7 @@ export const StoryboardView: React.FC = () => {
                 />
 
                 {selectedUrl && selectedItem.kind !== 'audio' && (
-                  <IconButton
+                  <Button
                     type="button"
                     variant="ghost"
                     size="xs"
@@ -1126,7 +1125,7 @@ export const StoryboardView: React.FC = () => {
                 <Popover open={moreMenuOpen} onOpenChange={setMoreMenuOpen}>
                   <PopoverTrigger
                     render={
-                      <IconButton
+                      <Button
                         type="button"
                         variant="ghost"
                         size="xs"
@@ -1242,7 +1241,7 @@ export const StoryboardView: React.FC = () => {
                   </PopoverContent>
                 </Popover>
 
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   size="xs"

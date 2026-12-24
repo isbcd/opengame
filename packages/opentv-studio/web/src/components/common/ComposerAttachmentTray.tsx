@@ -12,7 +12,6 @@ import RiMusic2Line from 'open-design-ui/icons/music-2-line';
 import { ModelAssetIcon } from '@/components/common/ToolIcons';
 import type { AssetKind } from '@shared/types';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import {
   formatFileSize,
   getFileVisualKind,
@@ -147,14 +146,15 @@ export function ComposerAttachmentTray({
               </span>
             )}
             {!readOnly && onRemove && (
-              <IconButton
+              <Button
                 variant="plain"
                 type="button"
                 className="otv-att-chip-remove"
                 aria-label={isZh ? `移除 ${item.name}` : `Remove ${item.name}`}
                 onClick={() => onRemove(item.id)}
-                icon={<RiCloseLine size={11} />}
-              />
+              >
+                <RiCloseLine size={11} />
+              </Button>
             )}
           </div>
         );

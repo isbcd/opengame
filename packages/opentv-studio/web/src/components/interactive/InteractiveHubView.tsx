@@ -3,7 +3,6 @@ import { getInteractiveStudioCopy } from '@/i18n/interactive-studio';
 import { use, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownSeparator, DropdownTrigger } from 'open-design-ui/dropdown';
 import { Modal } from 'open-design-ui/modal';
 import RiMoreLine from 'open-design-ui/icons/more-line';
@@ -310,7 +309,7 @@ export function InteractiveHubView() {
       actions: (
         <div className="otv-film-menu">
           <Dropdown>
-            <DropdownTrigger render={<IconButton size="sm" variant="ghost" icon={<RiMoreLine />} disabled={busy}
+            <DropdownTrigger render={<Button size="sm" variant="ghost" icon={<RiMoreLine />} disabled={busy}
               aria-label={t.workspace.moreActions} title={t.workspace.moreActions} data-testid={`interactive-more-${item.id}`} />} />
             <DropdownContent container={portal} placement="bottom-end" positionerClassName="otv-od-positioner">
               <DropdownItem icon={<RiPlayFill />} data-testid={`interactive-play-${item.id}`}

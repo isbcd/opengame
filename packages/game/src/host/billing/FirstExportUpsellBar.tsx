@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { getGameHost } from '../binding.ts';
 import { planMediaEntitlement } from '../../../../../shared/account-plan.ts';
 import { gameAccount } from '../account/index.ts';
@@ -39,8 +38,8 @@ export function FirstExportUpsellBar({ studioId, className }: { studioId: 'game'
           <RiSparklingLine size={13} />
           {t('Upgrade to Plus')}
         </Button>
-        <IconButton type="button" size="sm" variant="plain" aria-label={t('Dismiss')}
-          icon={<RiCloseLine size={14} />} onClick={dismiss} />
+        <Button type="button" size="sm" variant="plain" aria-label={t('Dismiss')}
+          onClick={dismiss}><RiCloseLine size={14} /></Button>
       </div>
     </div>
   );

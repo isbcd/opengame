@@ -27,7 +27,6 @@ import Upload from 'open-design-ui/icons/upload-line';
 import { DuplicateIcon } from '@/components/common/ToolIcons';
 import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import { useStore } from 'zustand';
@@ -2719,7 +2718,7 @@ export function AdaptStudio() {
                         </span>
                       )}
                       {draft.characters.length > 1 && (
-                        <IconButton
+                        <Button
                           type="button"
                           variant="secondary"
                           size="sm"
@@ -2884,7 +2883,7 @@ export function AdaptStudio() {
                       </span>
                       {shot.stage && <span className="adp-shot-stage">{STAGE_LABEL[shot.stage]}</span>}
                       {!scriptLocked && draft.shots.length > 2 && (
-                        <IconButton
+                        <Button
                           type="button"
                           variant="ghost"
                           size="sm"

@@ -15,7 +15,6 @@ import RiHome4Line from 'open-design-ui/icons/home-4-line';
 import { Button } from 'open-design-ui/button';
 import { Divider } from 'open-design-ui/divider';
 import { ProjectSwitcher } from '@/components/chrome/ProjectSwitcherEntry';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { LazyStyle } from '../common/LazyStyle';
 import projectTabBarCss from './project-tab-bar.css?inline';
@@ -186,7 +185,7 @@ export function ProjectTabBar() {
               <span className="otv-wordmark">{BRAND.displayName}</span>
             </Link>
           ) : (
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="xs"
@@ -287,7 +286,7 @@ export function ProjectTabBar() {
             handleQuickNew={handleQuickNew}
             navigateToProject={navigateToProject}
             trigger={
-              <IconButton
+              <Button
                 type="button"
                 variant="ghost"
                 size="xs"
@@ -311,7 +310,7 @@ export function ProjectTabBar() {
 
         {parsedWorkspace && (
           <>
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="xs"
@@ -373,7 +372,7 @@ export function ProjectTabBar() {
               <RiArrowRightLine size={13} aria-hidden="true" />
             </Button>
           </div>
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"

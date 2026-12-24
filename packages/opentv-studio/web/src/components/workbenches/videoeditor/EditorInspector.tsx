@@ -16,7 +16,6 @@ import RiVolumeMuteLine from 'open-design-ui/icons/volume-mute-line';
 import RiVolumeUpLine from 'open-design-ui/icons/volume-up-line';
 import { Button } from 'open-design-ui/button';
 import { Checkbox } from 'open-design-ui/checkbox';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { InputNumber } from 'open-design-ui/input-number';
 import { Slider } from 'open-design-ui/slider';
@@ -175,7 +174,7 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
       {editorPackaging.settings}
     </Button>
   ) : (
-    <IconButton
+    <Button
       type="button"
       variant="ghost"
       size="xs"
@@ -416,7 +415,7 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
                   }
                 />
               </div>
-              <IconButton
+              <Button
                 type="button"
                 size="xs"
                 variant="ghost"
@@ -797,7 +796,7 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
                     }
                   />
                 </div>
-                <IconButton
+                <Button
                   type="button"
                   size="xs"
                   variant="ghost"

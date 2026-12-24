@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { useEffect, useState } from 'react';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import { getHost } from '../../host';
 import { connectionLabels } from '../../i18n/connection';
 import { useAppStore } from '../../store/useAppStore';
@@ -63,7 +63,7 @@ export function ConnectionStatus() {
     <div role="status" aria-atomic="true" className="otv-connection" data-connection={state}>
       {state && t[state].replace('{shortcut}', shortcut)}
       {state === 'slow' && (
-        <IconButton type="button" variant="ghost" size="xs" aria-label={t.close}
+        <Button type="button" variant="ghost" size="xs" aria-label={t.close}
           icon={<span aria-hidden="true">×</span>} onClick={() => setSlow(false)} />
       )}
     </div>

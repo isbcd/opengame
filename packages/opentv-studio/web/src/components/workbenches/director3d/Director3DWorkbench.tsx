@@ -38,7 +38,6 @@ import { DirectorChairIcon, DuplicateIcon } from '@/components/common/ToolIcons'
 import { Badge } from 'open-design-ui/badge';
 import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { InputNumber } from 'open-design-ui/input-number';
 import { Slider } from 'open-design-ui/slider';
@@ -1230,7 +1229,7 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
         data-window-inset={Boolean(windowInsets?.paddingLeft || windowInsets?.paddingRight) || undefined}
       >
         <div className="otv-d3d-header-left">
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="sm"
@@ -1253,7 +1252,7 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
             )}
           </div>
           <div className="otv-d3d-divider-v" />
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             className="otv-editor-toggle"
@@ -1264,7 +1263,7 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
             title={isZh ? '展开/收起左侧资源栏' : 'Toggle left panel'}
             icon={<RiLayoutLeftLine size={15} aria-hidden="true" />}
           />
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="sm"
@@ -1274,7 +1273,7 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
             title={isZh ? '撤销 (Ctrl/Cmd+Z)' : 'Undo (Ctrl/Cmd+Z)'}
             icon={<RiArrowGoBackLine size={15} aria-hidden="true" />}
           />
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="sm"
@@ -1438,7 +1437,7 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                 <div className="otv-d3d-tree-group">
                   <div className="otv-d3d-tree-group-title">
                     <span>{isZh ? '角色' : 'Actors'} ({filteredActors.length})</span>
-                    <IconButton
+                    <Button
                       type="button"
                       variant="ghost"
                       size="xs"
@@ -1469,7 +1468,7 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                           </svg>
                           <span className="otv-d3d-tree-label">{actor.label}</span>
                         </Button>
-                        <IconButton
+                        <Button
                           type="button"
                           variant="ghost"
                           size="xs"
@@ -1488,7 +1487,7 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                           }
                         />
                         {stage.actors.length > 1 && (
-                          <IconButton
+                          <Button
                             type="button"
                             variant="ghost"
                             size="xs"
@@ -1506,7 +1505,7 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                 <div className="otv-d3d-tree-group">
                   <div className="otv-d3d-tree-group-title">
                     <span>{isZh ? '道具与白模' : 'Props & Sets'} ({filteredProps.length})</span>
-                    <IconButton
+                    <Button
                       type="button"
                       variant="ghost"
                       size="xs"
@@ -1540,7 +1539,7 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                             <RiBox3Line size={12} aria-hidden="true" />
                             <span className="otv-d3d-tree-label">{prop.label}</span>
                           </Button>
-                          <IconButton
+                          <Button
                             type="button"
                             variant="ghost"
                             size="xs"
@@ -1558,7 +1557,7 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                               )
                             }
                           />
-                          <IconButton
+                          <Button
                             type="button"
                             variant="ghost"
                             size="xs"
@@ -1566,7 +1565,7 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                             aria-label={isZh ? '复制' : 'Duplicate'}
                             icon={<DuplicateIcon size={12} aria-hidden="true" />}
                           />
-                          <IconButton
+                          <Button
                             type="button"
                             variant="ghost"
                             size="xs"
@@ -1584,7 +1583,7 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                 <div className="otv-d3d-tree-group">
                   <div className="otv-d3d-tree-group-title">
                     <span>{isZh ? '机位' : 'Cameras'} ({filteredCameras.length})</span>
-                    <IconButton
+                    <Button
                       type="button"
                       variant="ghost"
                       size="xs"
@@ -1620,7 +1619,7 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                           )}
                         </Button>
                         {stage.cameras.length > 1 && (
-                          <IconButton
+                          <Button
                             type="button"
                             variant="ghost"
                             size="xs"
@@ -2138,7 +2137,7 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
                           )}
                           <div className="otv-d3d-snap-meta">
                             <span className="otv-d3d-snap-label">{snap.label}</span>
-                            <IconButton
+                            <Button
                               type="button"
                               variant="ghost"
                               size="xs"

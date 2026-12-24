@@ -13,7 +13,6 @@ import RiStopFill from 'open-design-ui/icons/stop-fill';
 import RiTimeLine from 'open-design-ui/icons/time-line';
 import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
-import { IconButton } from 'open-design-ui/icon-button';
 import { PopoverTitle } from 'open-design-ui/popover';
 import { mediaLimitMessage } from '@shared/media-limit';
 import type { AgentTaskSummary, CanvasDocument, CanvasNode, ProjectMetadata, WorkflowJob } from '@shared/types';
@@ -302,7 +301,7 @@ export const TaskQueuePopover: React.FC<TaskQueuePopoverProps> = ({
                   </span>
                 </Button>
                 {task.state === 'running' && (
-                  <IconButton
+                  <Button
                     type="button"
                     variant="ghost"
                     size="xs"
@@ -626,7 +625,7 @@ export const TaskQueuePopover: React.FC<TaskQueuePopoverProps> = ({
                         <span>{statusLabel}</span>
                       </span>
                       {job.cancellable !== false && (isRunningRow || isQueuedRow) && (
-                        <IconButton
+                        <Button
                           type="button"
                           variant="ghost"
                           size="xs"

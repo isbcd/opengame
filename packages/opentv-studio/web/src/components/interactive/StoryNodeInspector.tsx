@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { Checkbox } from 'open-design-ui/checkbox';
 import { Divider } from 'open-design-ui/divider';
-import { IconButton } from 'open-design-ui/icon-button';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
 import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
@@ -72,7 +71,7 @@ function Target({ story, copy, value, change, label }: Fields & {
 }
 
 export function RemoveItem({ label, remove, disabled }: { label: string; remove: () => void; disabled?: boolean }) {
-  return <IconButton variant="ghost" size="xs" aria-label={label} title={label} icon={<RiDeleteBinLine />}
+  return <Button variant="ghost" size="xs" aria-label={label} title={label} icon={<RiDeleteBinLine />}
     disabled={disabled} onClick={remove} />;
 }
 
@@ -418,7 +417,7 @@ export function StoryNodeInspector(props: StoryNodeInspectorProps) {
   return <aside className="otv-ig-side" data-testid="story-inspector">
     <header className="otv-ig-actions">
       <Button size="sm" icon={<RiPlayLine />} onClick={() => props.onPlayFromNode(node.id)}>{copy.playHere}</Button>
-      <IconButton variant="ghost" size="xs" icon={<RiFileCopyLine />} aria-label={copy.duplicateScene}
+      <Button variant="ghost" size="xs" icon={<RiFileCopyLine />} aria-label={copy.duplicateScene}
         onClick={() => props.onDuplicateNode(node.id)} />
       <RemoveItem label={copy.deleteScene} remove={() => props.onDeleteNode(node.id)} />
     </header>

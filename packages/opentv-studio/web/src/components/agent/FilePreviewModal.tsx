@@ -11,7 +11,6 @@ import { useAppStore } from '@/store/useAppStore';
 import { getFileVisualKind } from '@/utils/composerFiles';
 import { formatUserError } from '@/utils/errorDisplay';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 
 function isTextPreviewable(filePath: string): boolean {
   const lower = filePath.toLowerCase();
@@ -108,14 +107,15 @@ export const FilePreviewModal: React.FC<{ isZh?: boolean }> = ({ isZh = true }) 
                 <span>{isZh ? '下载' : 'Download'}</span>
               </a>
             )}
-            <IconButton
+            <Button
               variant="plain"
               type="button"
               className="otv-icon-action"
               aria-label={isZh ? '关闭预览' : 'Close preview'}
               onClick={closeFilePreview}
-              icon={<RiCloseLine size={15} />}
-            />
+            >
+              <RiCloseLine size={15} />
+            </Button>
           </div>
         </div>
 

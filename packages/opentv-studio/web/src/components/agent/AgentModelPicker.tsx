@@ -35,7 +35,6 @@ import { useAppStore } from '@/store/useAppStore';
 import { AgentAvatar, ModelAvatar } from '@/components/common/BrandIcons';
 import { getLocalAgentProbeCopy } from '@/i18n/local-agents';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { trackUiClick } from '@/tracking/tracert';
 import { useElementViewed } from '@/tracking/useElementViewed';
@@ -690,7 +689,7 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
                   suffix={
                     <span className="otv-picker-search-actions">
                       {search && (
-                        <IconButton
+                        <Button
                           variant="plain"
                           className="otv-picker-search-action"
                           aria-label={isZh ? '清空搜索' : 'Clear search'}
@@ -698,17 +697,19 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
                             setSearch('');
                             searchInputRef.current?.focus();
                           }}
-                          icon={<RiCloseLine size={12} />}
-                        />
+                        >
+                          <RiCloseLine size={12} />
+                        </Button>
                       )}
-                      <IconButton
+                      <Button
                         variant="plain"
                         className="otv-picker-search-action"
                         title={isZh ? '重新探测模型与登录状态' : 'Refresh models & auth'}
                         aria-label={isZh ? '重新探测模型与登录状态' : 'Refresh models & auth'}
                         onClick={() => void handleRefresh()}
-                        icon={<RiRefreshLine size={12} className={refreshing ? 'otv-spin' : ''} />}
-                      />
+                      >
+                        <RiRefreshLine size={12} className={refreshing ? 'otv-spin' : ''} />
+                      </Button>
                     </span>
                   }
                 />
@@ -780,7 +781,7 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
                               </span>
                             </Button>
                             <div className="otv-picker-model-end">
-                              <IconButton
+                              <Button
                                 variant="plain"
                                 className="otv-picker-fav-btn"
                                 data-favorited={isFav || undefined}
@@ -789,8 +790,9 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
                                   e.stopPropagation();
                                   toggleFavorite(ag.id, item.id);
                                 }}
-                                icon={<RiBookmarkLine size={12} />}
-                              />
+                              >
+                                <RiBookmarkLine size={12} />
+                              </Button>
                               {isSelected && <RiCheckLine size={13} className="otv-picker-check" />}
                             </div>
                           </div>
@@ -1088,7 +1090,7 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
                                     </span>
                                   </Button>
                                   <div className="otv-picker-model-end">
-                                    <IconButton
+                                    <Button
                                       variant="plain"
                                       disabled={isDisabledModel}
                                       className="otv-picker-fav-btn"
@@ -1115,8 +1117,9 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
                                         e.stopPropagation();
                                         toggleFavorite(browsingAgent.id, item.id);
                                       }}
-                                      icon={<RiBookmarkLine size={12} />}
-                                    />
+                                    >
+                                      <RiBookmarkLine size={12} />
+                                    </Button>
                                     {isSelected && <RiCheckLine size={13} className="otv-picker-check" />}
                                   </div>
                                 </div>

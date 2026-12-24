@@ -3,7 +3,6 @@ import RiBookmarkLine from 'open-design-ui/icons/bookmark-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import { Button } from 'open-design-ui/button';
 import { Checkbox } from 'open-design-ui/checkbox';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { isWorkflowSnippetTemplate } from '@shared/subgraph-snippet';
 import { useAppStore } from '@/store/useAppStore';
@@ -94,7 +93,7 @@ export const SaveSubgraphDialog: React.FC<SaveSubgraphDialogProps> = ({
             <RiBookmarkLine size={15} aria-hidden="true" />
             <span>{isZh ? '沉淀为可复用工作流片段' : 'Save Reusable Workflow Snippet'}</span>
           </div>
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"

@@ -3,7 +3,6 @@ import RiAddLine from 'open-design-ui/icons/add-line';
 import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
 import RiUserAddLine from 'open-design-ui/icons/user-add-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import {
@@ -296,7 +295,7 @@ export const MaterialSquareDrawer: React.FC = () => {
                 <MaterialVisualPreview preset={preset} category={category} variant="card" />
                 {preset.source === 'user' && (
                   <div className="otv-material-card-actions">
-                    <IconButton
+                    <Button
                       type="button"
                       variant="secondary"
                       size="xs"

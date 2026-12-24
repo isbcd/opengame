@@ -15,7 +15,6 @@ import RiTerminalBoxLine from 'open-design-ui/icons/terminal-box-line';
 import { resolveAgentBrandId } from '@shared/brand-icons';
 import { formatReasoningLabel, getAgentModelItems, getLocalAgentProbeState } from '@shared/agent-utils';
 import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import type { LocalAgentInfo } from '@shared/types';
 import { useAppStore } from '../../store/useAppStore';
@@ -270,7 +269,7 @@ export function LocalAgentsSection() {
               onChange={(e) => setAgentQuery(e.target.value)}
               placeholder={isZh ? '搜索 Agent...' : 'Search Agents...'}
             />
-            <IconButton
+            <Button
               type="button"
               variant={onlyInstalled ? 'primary' : 'secondary'}
               size="sm"
@@ -285,7 +284,7 @@ export function LocalAgentsSection() {
             <span>
               {isZh ? '本机 Agent' : 'Local Agents'} · {filteredAgents.length}
             </span>
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="xs"
@@ -610,7 +609,7 @@ export function LocalAgentsSection() {
                     >
                       <span>{probeCopy.rescanInstalled}</span>
                     </Button>
-                    <IconButton
+                    <Button
                       type="button"
                       variant="secondary"
                       size="sm"

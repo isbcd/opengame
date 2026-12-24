@@ -3,7 +3,6 @@ import { usePricingImpression } from '../tracking/usePricingImpression';
 import { MembershipView } from '../components/billing/MembershipView';
 import { apiFetch, productMediaUrl } from '../api/transport';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import snapshot from '../components/billing/go-pricing.json';
@@ -113,8 +112,8 @@ export default function PricingPage() {
     if (warning || failure?.source !== source) return null;
     return <div className="tv-checkout-error" ref={errorNotice} role="alert">
       <span>{t[failure.reason]}</span>
-      <IconButton type="button" variant="plain" icon={<RiCloseLine size={14} />} aria-label={t.dismiss}
-        onClick={() => setFailure(undefined)} />
+      <Button type="button" variant="plain" aria-label={t.dismiss}
+        onClick={() => setFailure(undefined)}><RiCloseLine size={14} /></Button>
     </div>;
   }
   const disabled = busy || stale || forbidden || (signedIn && !wallet);
@@ -345,13 +344,14 @@ export default function PricingPage() {
           >
             {t.resumeAction.replace('{amount}', usd(pendingRecharge.amount))}
           </Button>
-          <IconButton
+          <Button
             type="button"
             variant="plain"
-            icon={<RiCloseLine size={14} />}
             aria-label={t.dismiss}
             onClick={clearPendingRecharge}
-          />
+          >
+            <RiCloseLine size={14} />
+          </Button>
         </div>
       </div>
     )}

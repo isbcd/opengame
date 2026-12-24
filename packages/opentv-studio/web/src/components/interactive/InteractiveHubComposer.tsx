@@ -1,7 +1,6 @@
 import { use, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownSeparator, DropdownTrigger } from 'open-design-ui/dropdown';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
@@ -221,7 +220,7 @@ export function InteractiveHubComposer({ zh, busy: disabled, setCreating, onImpo
         <div className="otv-composer-controls">
           <div className="otv-composer-settings" role="group" aria-label={t.home.creationSettings}>
             <Dropdown modal={false}>
-              <DropdownTrigger render={<IconButton type="button" variant="ghost" size="sm" className="rounded-full"
+              <DropdownTrigger render={<Button type="button" variant="ghost" size="sm" className="rounded-full"
                 disabled={disabled} aria-label={hub.attach} icon={<RiAddLine size={20} />} />} />
               <DropdownContent container={portal} placement="bottom-start" positionerClassName="otv-od-positioner">
                 <DropdownItem icon={<RiAttachment2 />} onClick={() => picker.current?.click()}>{hub.attach}</DropdownItem>
@@ -262,7 +261,7 @@ export function InteractiveHubComposer({ zh, busy: disabled, setCreating, onImpo
               onClick={() => setSettings(!settings)}>
               <RiShieldCheckLine size={11} /><span>{permissionMode === 'on-request' ? t.agentStatus.step : t.agentStatus.auto}</span>
             </Button>
-            <IconButton type="button" variant="primary" size="sm" className="rounded-full" data-testid="interactive-composer-launch"
+            <Button type="button" variant="primary" size="sm" className="rounded-full" data-testid="interactive-composer-launch"
               aria-label={t.home.composerLaunch} icon={<RiArrowUpLine size={17} />} disabled={!canSend} onClick={() => void launch()} />
           </div>
         </div>

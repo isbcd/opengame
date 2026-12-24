@@ -2,7 +2,6 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState, type CSSPropertie
 import { Badge } from 'open-design-ui/badge';
 import { Button } from 'open-design-ui/button';
 import { Checkbox } from 'open-design-ui/checkbox';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Modal } from 'open-design-ui/modal';
 import RiCheckLine from 'open-design-ui/icons/check-line';
@@ -392,7 +391,7 @@ export function InteractiveShareModal({
                         </span>
                       )}
                       {active && (
-                        <IconButton
+                        <Button
                           size="xs"
                           variant="ghost"
                           icon={<RiRefreshLine size={14} />}
@@ -440,7 +439,7 @@ export function InteractiveShareModal({
                         >
                           {copied ? copy.copiedBtn : copy.copyLink}
                         </Button>
-                        <IconButton
+                        <Button
                           size="sm"
                           variant="secondary"
                           icon={<RiExternalLinkLine size={14} />}

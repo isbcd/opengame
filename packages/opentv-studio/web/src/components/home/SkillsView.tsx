@@ -9,7 +9,6 @@ import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiSearchLine from 'open-design-ui/icons/search-line';
 import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui/dropdown';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Modal } from 'open-design-ui/modal';
 import { useNavigate } from 'react-router';
@@ -326,7 +325,7 @@ export function SkillsView() {
             prefix={<RiSearchLine size={14} aria-hidden="true" />}
             suffix={
               search ? (
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   size="xs"
@@ -357,7 +356,7 @@ export function SkillsView() {
               <Dropdown>
                 <DropdownTrigger
                   render={
-                    <IconButton
+                    <Button
                       type="button"
                       variant="ghost"
                       size="md"
@@ -388,7 +387,7 @@ export function SkillsView() {
               </Dropdown>
             </>
           ) : (
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="md"
@@ -641,7 +640,7 @@ export function SkillsView() {
                         <p className="otv-skills-starter-text">
                           {isZh ? detailSkill.starterPromptZh : detailSkill.starterPromptEn}
                         </p>
-                        <IconButton
+                        <Button
                           type="button"
                           variant="ghost"
                           size="xs"
@@ -716,7 +715,7 @@ export function SkillsView() {
                         </Button>
                       </div>
                       <div className="otv-skills-detail-tab-tools">
-                        <IconButton
+                        <Button
                           type="button"
                           variant="ghost"
                           size="xs"
@@ -806,7 +805,7 @@ export function SkillsView() {
                       <Dropdown>
                         <DropdownTrigger
                           render={
-                            <IconButton
+                            <Button
                               type="button"
                               variant="secondary"
                               size="lg"

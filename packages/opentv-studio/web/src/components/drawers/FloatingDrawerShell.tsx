@@ -6,7 +6,7 @@ import RiLayoutLeftLine from 'open-design-ui/icons/layout-left-line';
 import RiUnpinLine from 'open-design-ui/icons/unpin-line';
 import { Badge } from 'open-design-ui/badge';
 import { cn } from 'open-design-ui/cn';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import { useAppStore } from '@/store/useAppStore';
 import { LazyStyle } from '../common/LazyStyle';
 import floatingDrawersCss from './floating-drawers.css?inline';
@@ -115,7 +115,7 @@ export const FloatingDrawerShell: React.FC<FloatingDrawerShellProps> = ({
         <div className="otv-drawer-header-actions">
           {headerActions}
           {expandable && (
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="xs"
@@ -134,7 +134,7 @@ export const FloatingDrawerShell: React.FC<FloatingDrawerShellProps> = ({
               onClick={toggleDrawerExpanded}
             />
           )}
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"
@@ -152,7 +152,7 @@ export const FloatingDrawerShell: React.FC<FloatingDrawerShellProps> = ({
             }
             onClick={toggleDrawerPinned}
           />
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"

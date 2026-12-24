@@ -18,7 +18,6 @@ import RiStackLine from 'open-design-ui/icons/stack-line';
 import RiSunLine from 'open-design-ui/icons/sun-line';
 import { Button } from 'open-design-ui/button';
 import { Checkbox } from 'open-design-ui/checkbox';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import type {
   AssetItem,
@@ -476,7 +475,7 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
                 ]}
               />
             )}
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="md"

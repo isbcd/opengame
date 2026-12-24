@@ -13,7 +13,6 @@ import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
 import { Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigger } from 'open-design-ui/popover';
 import { Modal } from 'open-design-ui/modal';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import type { AssetItem, AssetRef, ProjectArchiveMode } from '@shared/types';
@@ -299,10 +298,10 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
                     </div>
                     {!result && sources.length > 0 && (
                       <div className="otv-export-strip">
-                        <IconButton type="button" variant="ghost" size="xs" aria-label={zh ? '上一镜' : 'Previous shot'}
+                        <Button type="button" variant="ghost" size="xs" aria-label={zh ? '上一镜' : 'Previous shot'}
                           disabled={current <= 0} icon={<RiArrowLeftSLine size={14} aria-hidden="true" />} onClick={() => setIndex(current - 1)} />
                         <span aria-live="polite">{zh ? '素材预览' : 'Source preview'} · {current + 1} / {sources.length}</span>
-                        <IconButton type="button" variant="ghost" size="xs" aria-label={zh ? '下一镜' : 'Next shot'}
+                        <Button type="button" variant="ghost" size="xs" aria-label={zh ? '下一镜' : 'Next shot'}
                           disabled={current + 1 >= sources.length} icon={<RiArrowRightSLine size={14} aria-hidden="true" />} onClick={() => setIndex(current + 1)} />
                       </div>
                     )}

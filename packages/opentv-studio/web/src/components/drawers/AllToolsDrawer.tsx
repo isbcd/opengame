@@ -12,7 +12,6 @@ import { GenerationModeIcon } from '../canvas/GenerationModeIcon';
 import { Badge } from 'open-design-ui/badge';
 import { Button } from 'open-design-ui/button';
 import { Divider } from 'open-design-ui/divider';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { useNavigate } from 'react-router';
 import type { WorkflowTemplate } from '@shared/types';
@@ -628,7 +627,7 @@ export const AllToolsDrawer: React.FC = () => {
                               {tpl.aspectRatio} · {tpl.nodeCount ?? tpl.nodes.length} {isZh ? '节点' : 'nodes'}
                             </span>
                             {!tpl.builtin && (
-                              <IconButton
+                              <Button
                                 type="button"
                                 variant="ghost"
                                 size="xs"

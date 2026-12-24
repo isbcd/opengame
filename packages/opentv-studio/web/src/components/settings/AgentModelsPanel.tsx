@@ -3,7 +3,6 @@ import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 
 import RiArrowGoBackLine from 'open-design-ui/icons/arrow-go-back-line';
 import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Modal } from 'open-design-ui/modal';
 import type {
   AgentId,
@@ -205,7 +204,7 @@ export function AgentModelsPanel({ status, setStatus }: {
         <div className="otv-sc-card-head">
           <div className="otv-sc-row-actions">
             <h2 className="otv-sc-card-title">{zh ? '本机 Agent' : 'Local Agents'}</h2>
-            <IconButton variant="ghost" size="sm" title={refreshLabel} aria-label={refreshLabel}
+            <Button variant="ghost" size="sm" title={refreshLabel} aria-label={refreshLabel}
               icon={<RiRefreshLine size={13} />} disabled={busy} onClick={() => setRefresh((n) => n + 1)} />
           </div>
           <Button variant="secondary" icon={<RiArrowGoBackLine size={13} />}

@@ -1026,7 +1026,7 @@
   color: var(--otv-text-3);
 }
 
-.otv-edge-delete-btn > svg {
+.otv-edge-delete-btn svg {
   width: var(--od-space-12);
   height: var(--od-space-12);
 }

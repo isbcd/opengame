@@ -4,7 +4,6 @@ import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiSearchLine from 'open-design-ui/icons/search-line';
 import { FeaturedTemplateCard } from './FeaturedTemplateCard';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { LazyStyle } from '../common/LazyStyle';
 import featuredTemplateWallCss from './featured-template-wall.css?inline';
@@ -446,7 +445,7 @@ export function FeaturedTemplateWall({
               prefix={<RiSearchLine size={14} className="otv-subtle" aria-hidden="true" />}
               suffix={
                 searchQuery ? (
-                  <IconButton
+                  <Button
                     type="button"
                     variant="ghost"
                     size="xs"

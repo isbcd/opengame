@@ -66,7 +66,6 @@ import { Badge } from 'open-design-ui/badge';
 import { Button } from 'open-design-ui/button';
 import { Checkbox } from 'open-design-ui/checkbox';
 import { cn } from 'open-design-ui/cn';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { InputNumber } from 'open-design-ui/input-number';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
@@ -2913,7 +2912,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                         {(typeof activeHoveredRefItem.removableIndex === 'number' ||
                           (activeHoveredRefItem.sourceKind === 'node' &&
                             Boolean(activeHoveredRefItem.nodeId))) && (
-                          <IconButton
+                          <Button
                             type="button"
                             variant="ghost"
                             size="xs"
@@ -3207,7 +3206,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                                 <span>{entry.label}</span>
                               </span>
                             </Button>
-                            <IconButton
+                            <Button
                               type="button"
                               variant="ghost"
                               size="xs"
@@ -3273,7 +3272,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                     <span className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)', fontWeight: 600 }}>
                       {isZh ? '画布节点 & 本地资产引用' : 'Canvas Nodes & Assets'}
                     </span>
-                    <IconButton
+                    <Button
                       type="button"
                       variant="ghost"
                       size="xs"

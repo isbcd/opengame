@@ -4,7 +4,6 @@ import { folder, getHost } from '../../host';
 import { useState } from 'react';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { useNavigate } from 'react-router';
 import { buildWorkspacePath } from '../../router/paths';
@@ -64,7 +63,7 @@ export function LinkFolderModal() {
       <ConfirmDialogStyles />
         <div className="otv-modal-header">
             <ModalTitle className="otv-modal-title">{t.modals.linkFolderTitle}</ModalTitle>
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"

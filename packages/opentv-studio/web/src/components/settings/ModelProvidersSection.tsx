@@ -12,7 +12,6 @@ import { SettingsSearch } from './SettingsSearch';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import { isModelAvailable } from '@shared/model-capabilities';
@@ -459,7 +458,7 @@ export function ModelProvidersSection() {
               testId="settings-provider-search"
               disabled={mutating}
             />
-            <IconButton
+            <Button
               type="button"
               variant={onlyConfigured ? 'primary' : 'secondary'}
               size="sm"
@@ -811,7 +810,7 @@ export function ModelProvidersSection() {
                               : 'sk-...'
                           }
                           suffix={
-                            <IconButton
+                            <Button
                               type="button"
                               variant="ghost"
                               size="xs"

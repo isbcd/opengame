@@ -8,7 +8,6 @@ import RiVipDiamondLine from 'open-design-ui/icons/vip-diamond-line';
 import { Avatar } from 'open-design-ui/avatar';
 import { Button } from 'open-design-ui/button';
 import { Divider } from 'open-design-ui/divider';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from 'open-design-ui/popover';
 import { pricingLabels } from '../../i18n/pricing';
 import { PortalContainer } from '../../productRoot';
@@ -209,7 +208,7 @@ export function GlobalAccountMenu() {
                 {planLabel && <span className="otv-badge">{planLabel}</span>}
               </div>
               {standalone && accountStatus?.signedIn && (
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   size="sm"

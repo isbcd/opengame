@@ -10,7 +10,6 @@ import RiSearchLine from 'open-design-ui/icons/search-line';
 import RiStackLine from 'open-design-ui/icons/stack-line';
 import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import { LazyStyle } from '../common/LazyStyle';
@@ -326,7 +325,7 @@ export function ProjectsView() {
                 )}
                 <div className="otv-project-actions">
                   <ProjectDownload projectId={p.id} projectLabel={label} />
-                  <IconButton
+                  <Button
                     type="button"
                     variant="ghost"
                     size="sm"
@@ -340,7 +339,7 @@ export function ProjectsView() {
                     aria-label={`${isZh ? '重命名' : 'Rename'} ${label}`}
                     icon={<RiPencilLine size={13} aria-hidden="true" />}
                   />
-                  <IconButton
+                  <Button
                     type="button"
                     variant="ghost"
                     size="sm"
@@ -392,7 +391,7 @@ export function ProjectsView() {
             <ModalTitle className="otv-modal-title">
               {isZh ? '重命名项目' : 'Rename Project'}
             </ModalTitle>
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="sm"
