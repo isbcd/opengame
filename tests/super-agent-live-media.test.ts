@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { AssetAgentRpc } from '../gateway/asset-chat.ts';
-import { scheduleLocalQueueGraceTimer, type LiveMediaTurnState } from '../gateway/cloud/pilot/live-media-coordinator.ts';
+import { cleanupActiveLiveMediaResources, scheduleLocalQueueGraceTimer, type LiveMediaTurnState } from '../gateway/cloud/pilot/live-media-coordinator.ts';
 import { gatewayFor } from '../gateway/service.ts';
 import { SuperAgentConversations } from '../gateway/super-agent.ts';
 import type { SuperAgentChat } from '../shared/super-agent.ts';
@@ -94,6 +94,47 @@ for (const scenario of ['early callback', 'later acceptance', 'stopped', 'delete
       t.mock.timers.tick(1);
       assert.equal(queued.mock.callCount(), 1);
     }
+    assert.equal(active.liveMediaTimers?.size, 0);
+  });
+}
+
+for (const scenario of ['clock restored', 'cancelled', 'completed']) {
+  test(`local queue grace bounds retries after a 30-day rollback: ${scenario}`, t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const timers = t.mock.method(globalThis, 'setTimeout');
+    const acceptedAt = 1_700_000_000_000;
+    let now = acceptedAt;
+    t.mock.method(Date, 'now', () => now);
+    const key = 'local-job';
+    const active: LiveMediaTurnState = {
+      chat: {},
+      liveMediaJobs: new Map([[key, {
+        id: key, title: 'Local job', modality: 'audio', state: 'running', stage: 'submitting',
+        startedAt: acceptedAt, updatedAt: acceptedAt, acceptedAt,
+      }]]),
+    };
+    const queued = t.mock.fn();
+    scheduleLocalQueueGraceTimer({
+      active, key, jobId: key, acceptedAt, isUuid: false,
+      getJob: async () => assert.fail('Unexpected gateway lookup'),
+      onJob: () => assert.fail('Unexpected gateway update'),
+      onFallbackQueued: queued,
+    });
+
+    now -= 30 * 86_400_000;
+    t.mock.timers.tick(1_500);
+    t.mock.timers.tick(1_500);
+    assert.deepEqual(timers.mock.calls.map(call => call.arguments[1]), [1_500, 1_500, 1_500]);
+    assert.equal(queued.mock.callCount(), 0);
+    assert.equal(active.liveMediaJobs!.get(key)!.acceptedAt, acceptedAt);
+
+    if (scenario === 'cancelled') cleanupActiveLiveMediaResources(active);
+    if (scenario === 'completed') active.liveMediaJobs!.get(key)!.stage = 'completed';
+    now = acceptedAt + 3_000;
+    t.mock.timers.tick(1_500);
+    t.mock.timers.tick(5_000);
+    assert.equal(queued.mock.callCount(), scenario === 'clock restored' ? 1 : 0);
+    assert.equal(timers.mock.callCount(), 3);
     assert.equal(active.liveMediaTimers?.size, 0);
   });
 }
