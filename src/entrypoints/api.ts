@@ -415,6 +415,7 @@ import { createArchivesRouter, emitMotionArchiveExportFinished } from '../routes
 import { mountCloudBridgeRoutes } from '../routes/cloud-bridge.ts';
 import { createAssetRoutes } from '../routes/assets.ts';
 import { injectServerProductLibraryMeta, mountStudioProductRoutes } from '../routes/studio-products.ts';
+import { mountWorkflowAppsApi } from '../services/workflow-app-runtime.ts';
 import { createCatalogRoutes } from '../routes/catalog.ts';
 import { createExportRoutes } from '../routes/exports.ts';
 import { createModelRoutes, type MediaJobPort, type MediaJobSubmissionContext } from '../routes/models.ts';
@@ -876,6 +877,7 @@ export interface CreateApiAppDeps {
   readonly pilotSkillBundleStore?: PilotSkillBundleStore;
   readonly welcomeBootstrap?: WelcomeBootstrapService;
   readonly disableWelcomeBootstrap?: boolean;
+  readonly startWorkflowAppRunner?: boolean;
   readonly requireBearerOnDevMcp?: boolean;
   readonly logger?: Logger;
   readonly lens?: NodeLensClient;
@@ -2799,6 +2801,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   lens: NodeLensClient;
   sentryWebEnabled: boolean;
   unregisterShelfBridge: () => void;
+  stopWorkflowAppRunner: () => Promise<void>;
 } {
   const { config, db, storage, queues, eventBus } = deps;
   let resolvedLogger: Logger | undefined = deps.logger;
@@ -5087,27 +5090,12 @@ export function createApiApp(deps: CreateApiAppDeps): {
       ? deps.resolveActiveAgentTurn(auth, projectId)
       : findActiveMotionAgentTurn(db, auth.workspaceId, projectId);
 
-  app.route(
-    '/',
-    createProjectsRouter({
-      workspace,
-      files,
-      history,
-      assetNames,
-      workRounds,
-      archives,
-      catalog,
-      exports: exportsService,
-      resolveActiveAgentTurn,
-      authStore,
-      cloudTracking,
-      workUsableMilestones,
-    }),
-  );
+  app.route('/', createProjectsRouter({ workspace, files, history, assetNames, workRounds, archives, catalog, exports: exportsService, resolveActiveAgentTurn, authStore, cloudTracking, workUsableMilestones }));
   app.route('/', createSessionsRouter({ workspace, catalog, exports: exportsService, cloudTracking, workUsableMilestones }));
   app.route('/', createArchivesRouter({ archives, cloudTracking, workUsableMilestones }));
   app.route('/motion-api/assets', createAssetRoutes({ assetService: assets }));
   mountStudioProductRoutes(app, { config, authenticate: authWithWelcome, db });
+  const workflowAppsRuntime = mountWorkflowAppsApi(app, { authenticate: authWithWelcome, db, assets, mediaJobs, listModels: (auth) => gateway.listMediaModels(gatewayCallContextFromAuth(auth)), storage, logger, startBackgroundLoop: Boolean(deps.startWorkflowAppRunner) });
   app.route('/', createLibraryUsageRoutes({ db, guard: assets.libraryQuota, auth: authWithWelcome }));
   app.route('/motion-api', createExportRoutes({ exportService: exportsService }));
   app.route(
@@ -6008,6 +5996,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     lens,
     sentryWebEnabled: Boolean(browserObservabilityConfig),
     unregisterShelfBridge,
+    stopWorkflowAppRunner: workflowAppsRuntime.stopRunner,
   };
 }
 
@@ -6135,10 +6124,11 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   const trailerRuntime = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain'
     ? createTrailerDispatch(broker, queues, eventBus, redisCmd)
     : undefined;
-  const { app, services, cloudTracking, sentryWebEnabled, unregisterShelfBridge } = createApiApp({
+  const { app, services, cloudTracking, sentryWebEnabled, unregisterShelfBridge, stopWorkflowAppRunner } = createApiApp({
     trailerRuntime,
     config,
     db: dbHandle.db,
+    startWorkflowAppRunner: true,
     gameReplayStore,
     starsCache: redisStarsCache(redisCache, operation => logger.warn('GitHub stars cache unavailable', { operation })),
     chatTickets: redisCmd,
@@ -6166,6 +6156,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     await lens.shutdown(3000);
   });
   shutdown.register('cloud-tracking', () => cloudTracking.shutdown({ timeoutMs: 3000 }));
+  shutdown.register('workflow-app-runner', () => stopWorkflowAppRunner());
 
   // In AUTH_MODE=dev, eagerly provision the dev tenant & welcome project (non-fatal if catalog isn't synced yet).
   if (config.AUTH_MODE === 'dev') {
