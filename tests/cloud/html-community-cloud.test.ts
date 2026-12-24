@@ -54,7 +54,7 @@ function makeAuth(overrides: Partial<AuthContext> = {}): AuthContext {
   };
 }
 
-async function createHarness(options?: { autoApproveEnabled?: boolean; freeDailyDeployLimit?: number; freeMaxPublicLinks?: number; freeMaxBundleBytes?: number }) {
+async function createHarness(options?: { billing?: { plan: string; unavailable?: boolean }; autoApproveEnabled?: boolean; freeDailyDeployLimit?: number; freeMaxPublicLinks?: number; freeMaxBundleBytes?: number }) {
   const dir = await mkdtemp(path.join(tmpdir(), 'html-explore-cloud-'));
   const shareOrigin = 'https://share.open-design.ai';
   const appOrigin = 'https://open-design.ai';
@@ -96,6 +96,7 @@ async function createHarness(options?: { autoApproveEnabled?: boolean; freeDaily
     createHtmlCommunityRoutes({
       service,
       authenticate,
+      gateway: options?.billing ? { getBillingSummary: async () => ({ ...options.billing!, mediaEntitlement: 'unknown' as const }) } : {},
       authStore: {
         findUserById: async (id) => (users.get(id) as never) ?? null,
       },
@@ -172,7 +173,8 @@ test('cloud upload-deploy serves sandboxed snapshot, respects showShareShell tog
     assert.equal(htmlRes.headers.get('x-robots-tag'), 'noindex, nofollow');
     assert.equal(htmlRes.headers.get('origin-agent-cluster'), '?1');
 
-    // 4. Enable showShareShell via PATCH — root now renders review shell linking to /html-explore/:slug
+    // 4. Enable showShareShell via PATCH — both `/share/html/:slug` AND `/share/html/:slug/` (real shareUrl)
+    // render review shell linking to `/html-explore/:slug`, while `?embed=1` serves raw HTML for iframe previews.
     const patchRes = await h.app.request(apiUrl(`html-community/submissions/${uploaded.submission.id}`), {
       method: 'PATCH',
       headers: {
@@ -183,12 +185,19 @@ test('cloud upload-deploy serves sandboxed snapshot, respects showShareShell tog
       body: JSON.stringify({ showShareShell: true }),
     });
     assert.equal(patchRes.status, 200);
-    const shellRes = await h.app.request(`/share/html/${slug}`);
-    assert.equal(shellRes.status, 200);
-    const shellBody = await shellRes.text();
-    assert.match(shellBody, /OpenDesign Explore/);
-    assert.match(shellBody, /\/html-explore\//);
-    assert.doesNotMatch(shellBody, /allow-same-origin/);
+    for (const sharePath of [`/share/html/${slug}`, `/share/html/${slug}/`]) {
+      const shellRes = await h.app.request(sharePath);
+      assert.equal(shellRes.status, 200, `Expected review shell on ${sharePath}`);
+      const shellBody = await shellRes.text();
+      assert.match(shellBody, /<iframe /);
+      assert.doesNotMatch(shellBody, /\/html-explore\//);
+      assert.doesNotMatch(shellBody, /allow-same-origin/);
+    }
+    const embedRes = await h.app.request(`/share/html/${slug}/?embed=1`);
+    assert.equal(embedRes.status, 200);
+    const embedBody = await embedRes.text();
+    assert.match(embedBody, /Solar Orbit/);
+    assert.doesNotMatch(embedBody, /OpenDesign Explore/);
 
     // 5. Public API must NOT expose moderation endpoint
     const noMod = await h.app.request(apiUrl(`html-community/submissions/${uploaded.submission.id}/moderate`), {
@@ -215,6 +224,12 @@ test('cloud upload-deploy serves sandboxed snapshot, respects showShareShell tog
       body: JSON.stringify({ decision: 'featured', editorialRank: 1 }),
     });
     assert.equal(approveRes.status, 200);
+
+    for (const path of [uploaded.submission.shareUrl, `/share/html/${slug}`]) {
+      const shellBody = await (await h.app.request(path)).text();
+      assert.match(shellBody, /OpenDesign Explore/);
+      assert.match(shellBody, /\/html-explore\//);
+    }
 
     // An approved snapshot remains indexable without being stored by caches
     const approvedSnap = await h.app.request(`/share/html/${slug}/index.html`);
@@ -271,6 +286,13 @@ test('enforces trusted share URLs, Plus Private 402 gate, free quotas, S3 profil
       body: JSON.stringify({ title: 'First Free', htmlContent: VALID_HTML, visibility: 'unlisted' }),
     });
     assert.equal(first.status, 201);
+    const firstBody = (await first.json()) as { submission: { slug: string } };
+    // Unlisted item resolves for direct `/html-explore/<slug>` SSR (HTTP 200 + noindex), while Private stays 404.
+    const unlistedSeo = await h.service.findSeoItem(firstBody.submission.slug);
+    assert.equal(unlistedSeo?.slug, firstBody.submission.slug);
+    const privBody = (await privPlus.json()) as { submission: { slug: string } };
+    assert.equal(await h.service.findSeoItem(privBody.submission.slug), null);
+
     const second = await h.app.request(apiUrl('html-community/upload-deploy'), {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: 'om_session=test', 'x-test-user': 'user-free-1' },
@@ -342,7 +364,7 @@ test('Cloud MCP tools read HTML publications and refuse publishing and moderatio
     await assert.rejects(
       dispatchHtmlCommunityPublish(auth, h.service, {
         target: 'cloud_web', action: 'publish', params: { targetKind: 'html' },
-      }),
+      }, {}),
       { status: 403 },
     );
 
@@ -352,7 +374,7 @@ test('Cloud MCP tools read HTML publications and refuse publishing and moderatio
         target: 'html_community',
         action: 'review',
         params: { submissionId: 'sub-1', decision: 'approved' },
-      }),
+      }, {}),
       /Unsupported html_community action/i,
     );
 
@@ -360,7 +382,7 @@ test('Cloud MCP tools read HTML publications and refuse publishing and moderatio
       kind: 'html_community',
       action: 'search',
       limit: 5,
-    });
+    }, {});
     assert.equal(catalog.kind, 'html_community');
     assert.ok(Array.isArray(catalog.items) && catalog.items.length > 0);
   } finally {
@@ -600,4 +622,180 @@ test('the cloud upload endpoint declines legacy local preview requests', async (
   });
   assert.equal(response.status, 400);
   assert.equal(upload.mock.callCount(), 0);
+});
+
+for (const action of ['create', 'deploy', 'settings', 'submit', 'daily']) {
+  test(`author quotas serialize concurrent ${action} requests`, async t => {
+    const daily = action === 'daily';
+    const h = await createHarness({ freeMaxPublicLinks: 1, freeDailyDeployLimit: daily ? 1 : 10 });
+    t.after(h.cleanup);
+    const pending = action === 'create' || daily ? [] : await Promise.all(
+      [1, 2].map(() => h.service.uploadAndDeploy(freeOwner, { ...bundle, visibility: 'unlisted' })),
+    );
+    const publish = (index: number) => {
+      const submissionId = pending[index]?.submission.id;
+      const visibility = daily ? 'unlisted' : 'public';
+      if (action === 'settings') return h.service.updateSubmissionSettings(freeOwner, submissionId!, { visibility });
+      if (action === 'submit') return h.service.createSubmission(freeOwner, { submissionId, visibility });
+      return h.service.uploadAndDeploy(freeOwner, { ...bundle, visibility, submissionId });
+    };
+    const results = await Promise.allSettled([publish(0), publish(1)]);
+    assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+    const rejected = results.find(r => r.status === 'rejected');
+    assert.equal(rejected?.reason.code, daily ? 'DAILY_DEPLOY_QUOTA_EXCEEDED' : 'PUBLIC_LINK_QUOTA_EXCEEDED');
+    const saved = await h.store.listAuthorSubmissions(freeOwner.userId);
+    assert.equal(saved.filter(item => daily || item.visibility === 'public').length, 1);
+    assert.equal((await h.service.uploadAndDeploy(owner, bundle)).submission.visibility, 'public');
+  });
+}
+
+test('the upload endpoint accepts the full free bundle allowance and explains excess bytes', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const limit = 20 * 1024 * 1024;
+  const upload = (size: number) => {
+    const bytes = Buffer.alloc(size, 32);
+    bytes.write(VALID_HTML);
+    return h.app.request(apiUrl('html-community/upload-deploy'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-test-user': freeOwner.userId },
+      body: JSON.stringify({ files: [{ path: 'index.html', contentBase64: bytes.toString('base64') }] }),
+    });
+  };
+  const accepted = await upload(limit);
+  assert.equal(accepted.status, 201);
+  assert.equal((await accepted.json()).optimization.keptBytes, limit);
+  const excess = await upload(limit + 1);
+  assert.equal(excess.status, 413);
+  const { error } = await excess.json();
+  assert.equal(error.code, 'BUNDLE_TOO_LARGE');
+  assert.match(error.message, /20 MiB/);
+});
+
+test('direct detail links respect the current publication state', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const { submission } = await h.service.uploadAndDeploy(owner, { ...bundle, visibility: 'private' });
+  const { id, slug } = submission;
+  const open = () => h.service.getItem(freeOwner, slug);
+  await assert.rejects(open, { status: 404 });
+  await h.service.updateSubmissionSettings(owner, id, { visibility: 'public' });
+  const review = { actorId: 'reviewer', providedToken: h.adminToken, itemId: id };
+  await h.service.moderateSubmission({ ...review, decision: 'approved' });
+  assert.equal((await open()).item.id, id);
+  await h.service.moderateSubmission({ ...review, decision: 'taken_down' });
+  await assert.rejects(open, { status: 404 });
+});
+
+test('a renewed community submission waits for approval and uses a public slot', async t => {
+  const h = await createHarness({ freeMaxPublicLinks: 1 });
+  t.after(h.cleanup);
+  const { submission } = await h.service.uploadAndDeploy(freeOwner, bundle);
+  const { id, title, shareUrl } = submission;
+  await h.service.withdrawSubmission(freeOwner, id);
+  const submit = () => h.app.request(apiUrl('html-community/submissions'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-test-user': freeOwner.userId },
+    body: JSON.stringify({ submissionId: id, title, shareUrl }),
+  });
+  const second = await h.service.uploadAndDeploy(freeOwner, bundle);
+  assert.equal((await submit()).status, 402);
+  await h.service.withdrawSubmission(freeOwner, second.submission.id);
+  const result = await submit();
+  assert.equal(result.status, 201);
+  const pending = (await result.json()).submission;
+  assert.equal(pending.visibility, 'public');
+  assert.equal(pending.moderationStatus, 'pending');
+  assert.equal((await h.store.listPublicSubmissions()).length, 0);
+  await h.service.moderateSubmission({ actorId: 'reviewer', providedToken: h.adminToken, itemId: id, decision: 'approved' });
+  assert.deepEqual((await h.store.listPublicSubmissions()).map(item => item.id), [id]);
+});
+
+for (const [local, billing, expected] of [
+  ['free', { plan: 'plus' }, 'plus'],
+  ['plus', { plan: 'free' }, 'free'],
+  ['plus', { plan: 'unknown', unavailable: true }, 'unknown'],
+  ['plus', undefined, 'plus'],
+] as const) {
+  test(`community uses the account plan for ${local} with ${billing?.plan ?? 'local fallback'}`, async t => {
+    const h = await createHarness({ billing });
+    t.after(h.cleanup);
+    const headers = { 'content-type': 'application/json', 'x-test-user': `user-${local}-1`, cookie: 'om_session=test' };
+    const profile = await h.app.request(apiUrl('html-community/profile'), { headers });
+    assert.equal((await profile.json()).account.plan, expected);
+    const result = await h.app.request(apiUrl('html-community/upload-deploy'), {
+      method: 'POST', headers, body: JSON.stringify({ ...bundle, visibility: 'private' }),
+    });
+    assert.equal(result.status, expected === 'plus' ? 201 : 402);
+  });
+}
+
+test('pending share pages keep the author detail available without offering a public detail link', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const { submission } = await h.service.uploadAndDeploy(owner, bundle);
+  assert.equal(submission.moderationStatus, 'pending');
+  assert.equal((await h.service.getItem(owner, submission.slug!)).item.id, submission.id);
+  await assert.rejects(h.service.getItem(freeOwner, submission.slug!), { status: 404 });
+  const response = await h.app.request(submission.shareUrl);
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /<iframe /);
+  assert.doesNotMatch(html, /href="[^"]*\/html-explore\//);
+});
+
+test('static bundled resources resolve inside the published creation', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const files = [
+    { path: 'index.html', text: VALID_HTML.replace('</body>', `
+      <link rel="stylesheet" href="/assets/theme.css">
+      <script type="module" src="/assets/main.js?v=1"></script>
+      <img src="/assets/star.svg#icon"><img src="/missing.png">
+      <script type="module">import '/assets/orbit.js';</script></body>`) },
+    { path: 'assets/main.js', text: "import { orbit } from '/assets/orbit.js'; export * from '/assets/orbit.js'; import('/assets/orbit.js'); const path = '/assets/orbit.js'; import('/assets/orbit.js' + path); import '/assets/orbit.js'" },
+    { path: 'assets/orbit.js', text: 'export const orbit = 1;' },
+    { path: 'assets/theme.css', text: "body { background: url('/assets/star.svg#icon'); }" },
+    { path: 'assets/star.svg', text: '<svg></svg>' },
+  ];
+  const { submission } = await h.service.uploadAndDeploy(owner, { files });
+  const read = async (path: string) => {
+    const response = await h.app.request(new URL(path, submission.shareUrl).href);
+    assert.equal(response.status, 200, path);
+    return response.text();
+  };
+  const html = await read('index.html');
+  assert.match(html, /src="(?:\.\/)?assets\/main\.js\?v=1"/);
+  assert.match(html, /href="(?:\.\/)?assets\/theme\.css"/);
+  assert.match(html, /import '(?:\.\/)?assets\/orbit\.js'/);
+  assert.match(html, /src="\/missing\.png"/);
+  const script = await read('assets/main.js');
+  assert.equal(script.match(/'\.\/orbit\.js'/g)?.length, 4);
+  assert.ok(script.includes("const path = '/assets/orbit.js'; import('/assets/orbit.js' + path)"));
+  assert.match(await read('assets/theme.css'), /url\('\.?\/?star\.svg#icon'\)/);
+  assert.match(await read('assets/orbit.js'), /orbit = 1/);
+  assert.equal(await read('assets/star.svg'), '<svg></svg>');
+});
+
+test('encoded uploads report the request limit before processing oversized content', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const result = await h.app.request(apiUrl('html-community/upload-deploy'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-test-user': owner.userId },
+    body: JSON.stringify({ zipBase64: 'A'.repeat(32 * 1024 * 1024) }),
+  });
+  assert.equal(result.status, 413);
+  assert.match((await result.json()).error.message, /32 MiB/);
+});
+
+test('private creation details open only for the signed-in owner', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const { submission } = await h.service.uploadAndDeploy(owner, { ...bundle, visibility: 'private' });
+  const url = apiUrl(`html-community/items/${submission.id}`);
+  const open = (userId: string) => h.app.request(url, { headers: { authorization: 'session', 'x-test-user': userId } });
+  assert.equal((await open(owner.userId)).status, 200);
+  assert.equal((await open(freeOwner.userId)).status, 404);
+  assert.equal((await h.app.request(url)).status, 404);
 });

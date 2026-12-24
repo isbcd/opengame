@@ -48,7 +48,7 @@ const VISIBILITY_OPTIONS: ReadonlyArray<{
 }> = [
   { mode: 'public', title: 'Public · Community', badge: 'FREE', desc: 'Direct link works right away; listed in the public gallery after review.' },
   { mode: 'unlisted', title: 'Unlisted · Direct link', badge: 'FREE', desc: 'Only people with the link can open and review; hidden from community feed.' },
-  { mode: 'private', title: 'Private · Team only', badge: 'Plus', tone: 'plus', desc: 'Restrict access to invited teammates and password-protected reviews.' },
+  { mode: 'private', title: 'Private · Only you', badge: 'Plus', tone: 'plus', desc: 'Only you can view this creation.' },
 ];
 
 export function LiveCoverFrame({
@@ -381,7 +381,7 @@ export function HtmlUploadMetadataForm({
 
         {draft.privateRequested && (
           <div className="om-html-private-gate" role="note">
-            <span>{t('Private HTML hosting is included in OpenDesign Plus. Use Public or Unlisted for free, or upgrade to unlock private team links.')}</span>
+            <span>{t('Private hosting is included in Plus.')}</span>
             <a
               href={campaignPricingUrl(locale, studioFreeGateSource, entryId, { placementId: 'html_community_private_gate' })}
               target="_blank"

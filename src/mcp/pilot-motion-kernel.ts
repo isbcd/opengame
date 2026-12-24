@@ -377,7 +377,7 @@ export async function dispatchCloudCatalog(
 
   if (kind === 'html_community') {
     if (!ports.htmlCommunity) throw new CloudError('SERVICE_UNAVAILABLE', 'OpenDesign Explore service is unavailable.', { status: 503, applied: false });
-    return dispatchHtmlCommunityCatalog(auth, ports.htmlCommunity, args);
+    return dispatchHtmlCommunityCatalog(auth, ports.htmlCommunity, args, ports);
   }
   const design = designCatalog();
   if (kind === 'scenarios') {

@@ -1,3 +1,4 @@
+import { htmlCommunityAvailable } from './utils/htmlCommunityAvailable';
 import { StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -176,7 +177,7 @@ function mountStudio() {
   });
 }
 
-const initialHtmlRoute = parseLocalizedHtmlCommunityPath(studioPathname());
+const initialHtmlRoute = htmlCommunityAvailable() ? parseLocalizedHtmlCommunityPath(studioPathname()) : null;
 const initialModelHubLocale = parseLocalizedModelHubPath(studioPathname())?.locale
   ?? (initialHtmlRoute?.explicitLocalePrefix ? initialHtmlRoute.locale : undefined);
 const initialLocale = initialModelHubLocale ?? readLocale();

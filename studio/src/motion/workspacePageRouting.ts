@@ -1,3 +1,4 @@
+import { htmlCommunityAvailable } from '../utils/htmlCommunityAvailable';
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import { findTemplateCollection, type TemplateCollection } from './templateCollectionRoutes';
 import { skillCategories, type SkillCategory } from './skillCategories';
@@ -90,7 +91,7 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
   pathname = studioPathname(pathname);
   const runtimeCreateRoute = capabilities && unresolvedCreateSceneId(search, hash, pathname)
     && isStandaloneSpaPath(pathname, search, hash, capabilities);
-  if (!runtimeCreateRoute && isNotFoundSpaPath(pathname, search, hash)) {
+  if (!runtimeCreateRoute && isNotFoundSpaPath(pathname, search, hash, htmlCommunityAvailable())) {
     return {
       notFound: true,
       motion: false,
@@ -261,7 +262,7 @@ export function workspacePageHref(
   const pathProject = editorProjectIdFromPath(originalPathname);
   const rawRetainedProject = pathProject ?? url.searchParams.get('project') ?? parseProjectIdFromHash(url.hash);
   const retainedProject = rawRetainedProject && isValidProjectId(rawRetainedProject) ? rawRetainedProject : null;
-  const isSpaRoute = originalPathname !== '/' && isSpaRoutePath(originalPathname);
+  const isSpaRoute = originalPathname !== '/' && isSpaRoutePath(originalPathname, htmlCommunityAvailable());
   const currentSearchPage = new URLSearchParams(
     isSpaRoute ? spaPathnameToSearch(originalPathname, url.search) : url.search,
   ).get('page');

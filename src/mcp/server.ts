@@ -168,7 +168,7 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
   const pilotTurn = options.auth.authMethod === 'pilot_turn' ? options.auth.pilotTurn : undefined;
   const tools = options.hostedOpenGame
     ? discoverExternalTools(options.auth, htmlAgent)
-    : pilotTurn ? pilotTurnTools(registry.tools) : registry.tools;
+    : pilotTurn ? pilotTurnTools(registry.tools, options.dispatcher.supportsHtmlCommunity) : registry.tools;
   const envLine = `Connected cloud server origin: ${options.publicOrigin.replace(/\/+$/, '')} (workspace: ${options.auth.workspaceId}, auth: ${options.auth.authMode}).`;
   const instructions = (pilotTurn
     ? [

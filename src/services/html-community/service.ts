@@ -23,7 +23,12 @@ import {
   type HtmlUserProfile,
   type HtmlUserProfileResponse,
 } from '../../../shared/html-community.ts';
-import { normalizeHtmlCategory, normalizeHtmlTags } from './helpers.ts';
+import {
+  buildDefaultHtmlProfile as defaultProfile,
+  mergeHtmlCommunityStats as mergeStats,
+  normalizeHtmlCategory,
+  normalizeHtmlTags,
+} from './helpers.ts';
 import {
   computeHotHtmlItems,
   computeHotHtmlTopics,
@@ -61,43 +66,6 @@ function canViewItem(item: HtmlCommunityItem, viewer: HtmlCloudViewer): boolean 
     return item.moderationStatus === 'approved' || item.moderationStatus === 'featured';
   }
   return true;
-}
-
-function defaultProfile(viewer: HtmlCloudViewer): HtmlUserProfile {
-  return {
-    viewerId: viewer.userId ?? 'guest',
-    displayName: viewer.displayName || 'Creator',
-    handle: viewer.handle || 'creator',
-    bio: '',
-    avatarUrl: viewer.avatarUrl ?? null,
-    coverUrl: null,
-    coverPreset: 'aurora',
-    website: null,
-    follows: { categories: [], topics: [], authors: [] },
-    likedIds: [],
-    bookmarkedIds: [],
-    notInterestedIds: [],
-    reactions: {},
-    engagements: [],
-    updatedAt: Date.now(),
-  };
-}
-
-function mergeStats(base: HtmlCommunityStats, persisted?: HtmlCommunityStats | null): HtmlCommunityStats {
-  if (!persisted) return base;
-  const reactions: Record<string, number> = { ...base.reactions };
-  for (const [key, count] of Object.entries(persisted.reactions ?? {})) {
-    reactions[key] = Math.max(0, (reactions[key] ?? 0) + count);
-  }
-  return {
-    views: Math.max(0, base.views + persisted.views),
-    plays: Math.max(0, base.plays + persisted.plays),
-    likes: Math.max(0, base.likes + persisted.likes),
-    remixes: Math.max(0, base.remixes + persisted.remixes),
-    comments: Math.max(0, base.comments + persisted.comments),
-    shares: Math.max(0, base.shares + persisted.shares),
-    reactions,
-  };
 }
 
 export class HtmlCommunityService {
@@ -170,10 +138,34 @@ export class HtmlCommunityService {
     return (await store.getProfile(viewer.userId)) ?? defaultProfile(viewer);
   }
 
-  private async assertFreeQuotas(viewer: HtmlCloudViewer, visibility: HtmlCommunityVisibility, previousVisibility: HtmlCommunityVisibility | undefined): Promise<void> {
+  private async saveOwnerSubmission(
+    viewer: HtmlCloudViewer, item: HtmlCommunityItem, previous: HtmlCommunityItem | null, expectedRevision?: string,
+  ) {
+    if (!viewer.userId || item.authorId !== viewer.userId) {
+      throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can save this submission');
+    }
+    return this.store.withUserLock(viewer.userId, async store => {
+      const current = await store.getSubmission(item.id);
+      this.assertApprovedRevision(current, expectedRevision);
+      assertOwnerMayEdit(current?.moderationStatus);
+      if (current?.authorId !== previous?.authorId || current?.updatedAt !== previous?.updatedAt
+        || current?.visibility !== previous?.visibility || current?.snapshotRevision !== previous?.snapshotRevision) {
+        throw new HtmlCommunityError(409, 'SUBMISSION_CHANGED', 'The submission changed. Refresh and try again.');
+      }
+      await this.assertFreeQuotas(store, viewer, item.visibility, current?.visibility);
+      return store.upsertSubmission(item);
+    });
+  }
+
+  private async assertFreeQuotas(
+    store: HtmlCommunityStorePort,
+    viewer: HtmlCloudViewer,
+    visibility: HtmlCommunityVisibility,
+    previousVisibility: HtmlCommunityVisibility | undefined,
+  ): Promise<void> {
     if (!viewer.userId || this.policy.isPaidViewer(viewer)) return;
     if (previousVisibility === undefined) {
-      const daily = await this.store.countAuthorDailyDeploys(viewer.userId, Date.now() - DAY_MS);
+      const daily = await store.countAuthorDailyDeploys(viewer.userId, Date.now() - DAY_MS);
       if (daily >= this.policy.limits.freeDailyDeployLimit) {
         throw new HtmlCommunityError(
           429,
@@ -183,7 +175,7 @@ export class HtmlCommunityService {
       }
     }
     if (visibility === 'public' && previousVisibility !== 'public') {
-      const publicCount = await this.store.countAuthorPublicLinks(viewer.userId);
+      const publicCount = await store.countAuthorPublicLinks(viewer.userId);
       if (publicCount >= this.policy.limits.freeMaxPublicLinks) {
         throw new HtmlCommunityError(
           402,
@@ -204,8 +196,17 @@ export class HtmlCommunityService {
     const normalized = idOrSlug.trim();
     if (!normalized) return null;
     const resolved = await this.resolveSingleItem(normalized);
-    if (!resolved || !isVisibleInPublicHtmlCommunity(resolved.item)) return null;
-    return resolved.item;
+    if (!resolved) return null;
+    const { item } = resolved;
+    if (
+      item.visibility === 'private'
+      || item.moderationStatus === 'rejected'
+      || item.moderationStatus === 'taken_down'
+      || needsManualReview(item)
+    ) {
+      return null;
+    }
+    return item;
   }
 
   async getSnapshotAccess(slugOrId: string): Promise<{
@@ -354,7 +355,8 @@ export class HtmlCommunityService {
         store: this.store,
         publisher: this.publisher,
         policy: this.policy,
-        assertFreeQuotas: (v, vis, previous) => this.assertFreeQuotas(v, vis, previous),
+        checkUploadQuota: (visibility, previous) => this.assertFreeQuotas(this.store, viewer, visibility, previous),
+        saveSubmission: (item, previous) => this.saveOwnerSubmission(viewer, item, previous, expectedRevision),
       },
       viewer,
       input,
@@ -391,9 +393,8 @@ export class HtmlCommunityService {
     }
     assertOwnerMayEdit(existing?.moderationStatus);
 
-    const visibility: HtmlCommunityVisibility = input.visibility ?? existing?.visibility ?? 'public';
+    const visibility: HtmlCommunityVisibility = input.visibility ?? (existing?.visibility === 'private' ? 'private' : 'public');
     this.policy.assertCanUseVisibility(viewer, visibility);
-    await this.assertFreeQuotas(viewer, visibility, existing?.visibility);
 
     const resolvedTitle = (input.title ?? existing?.title ?? '').trim();
     const resolvedShareUrl = (input.shareUrl ?? existing?.shareUrl ?? '').trim();
@@ -462,8 +463,7 @@ export class HtmlCommunityService {
       publishedAt: existing?.publishedAt ?? now,
       stats: (await this.store.getStats(id)) ?? emptyHtmlStats(),
     };
-    await this.store.upsertSubmission(item);
-    return { submission: item };
+    return { submission: await this.saveOwnerSubmission(viewer, item, existing) };
   }
 
   async updateSubmissionSettings(
@@ -487,10 +487,8 @@ export class HtmlCommunityService {
       throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can update this submission');
     }
     assertOwnerMayEdit(existing?.moderationStatus);
-    this.assertApprovedRevision(existing, expectedRevision);
     const nextVisibility = patch.visibility ?? existing.visibility;
     this.policy.assertCanUseVisibility(viewer, nextVisibility);
-    await this.assertFreeQuotas(viewer, nextVisibility, existing.visibility);
 
     const nextModeration: HtmlCommunityModerationStatus =
       nextVisibility === 'public' && existing.moderationStatus === 'none'
@@ -509,8 +507,7 @@ export class HtmlCommunityService {
       allowRemix: patch.allowRemix ?? existing.allowRemix,
       updatedAt: Date.now(),
     };
-    await this.store.upsertSubmission(updated);
-    return { submission: updated };
+    return { submission: await this.saveOwnerSubmission(viewer, updated, existing, expectedRevision) };
   }
 
   async withdrawSubmission(viewer: HtmlCloudViewer, id: string, expectedRevision?: string): Promise<{ submission: HtmlCommunityItem }> {
@@ -519,22 +516,22 @@ export class HtmlCommunityService {
     if (!existing) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
     if (existing.authorId !== viewer.userId) throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can withdraw this submission');
     assertOwnerMayEdit(existing?.moderationStatus);
-    this.assertApprovedRevision(existing, expectedRevision);
     const updated: HtmlCommunityItem = {
       ...existing, visibility: 'unlisted', updatedAt: Date.now(),
       moderationStatus: needsManualReview(existing) ? 'pending' : 'none',
     };
-    await this.store.upsertSubmission(updated);
-    return { submission: updated };
+    return { submission: await this.saveOwnerSubmission(viewer, updated, existing, expectedRevision) };
   }
 
   async deleteSubmission(viewer: HtmlCloudViewer, id: string): Promise<{ deleted: boolean }> {
     if (!viewer.signedIn || !viewer.userId) throw new HtmlCommunityError(401, 'UNAUTHORIZED', 'Sign in required');
-    const existing = await this.store.getSubmission(id);
-    if (!existing) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
-    if (existing.authorId !== viewer.userId) throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can delete this submission');
-    assertOwnerMayEdit(existing?.moderationStatus);
-    return { deleted: await this.store.deleteSubmission(existing.id) };
+    return this.store.withUserLock(viewer.userId, async store => {
+      const existing = await store.getSubmission(id);
+      if (!existing) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
+      if (existing.authorId !== viewer.userId) throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can delete this submission');
+      assertOwnerMayEdit(existing?.moderationStatus);
+      return { deleted: await store.deleteSubmission(existing.id) };
+    });
   }
 
   async interact(

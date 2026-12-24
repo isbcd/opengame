@@ -2,8 +2,9 @@ import type { PublishApprovals } from '../../../shared/publish-approval.ts';
 import type { AuthContext } from '../../contracts/auth.ts';
 import { createHtmlApprovalGate } from '../../services/html-community/agent-approval.ts';
 import { createHtmlAgentUploads } from '../../services/html-community/agent-upload.ts';
-import { resolveHtmlViewer } from '../../services/html-community/viewer.ts';
+import { resolveHtmlCloudViewer } from '../../services/html-community/viewer.ts';
 import type { Hono, MiddlewareHandler } from 'hono';
+import { isVisibleInPublicHtmlCommunity } from '../../../shared/html-community.ts';
 import { parseLocalizedHtmlCommunityPath } from '../../../shared/localized-html-community.ts';
 import type { AuthEnv } from '../../auth/middleware.ts';
 import type { AuthStore } from '../../auth/store.ts';
@@ -83,11 +84,12 @@ export function createHtmlCommunityRuntime(deps: {
 
 export function createHtmlAgentRuntime(deps: Parameters<typeof createHtmlAgentUploads>[0] & {
   authStore: Pick<AuthStore, 'findUserById'>;
+  gateway?: import('../../services/account-plan.ts').AccountPlanSource['gateway'];
   publishApprovals: PublishApprovals;
 }) {
   return {
     uploads: createHtmlAgentUploads(deps),
-    resolveViewer: (auth: AuthContext) => resolveHtmlViewer(auth, deps.authStore),
+    resolveViewer: (auth: AuthContext) => resolveHtmlCloudViewer(auth, deps),
     requireApproval: createHtmlApprovalGate(deps.publishApprovals, deps.origin),
   };
 }
@@ -105,6 +107,7 @@ export function mountHtmlCommunityApiRoutes(
     service: HtmlCommunityService;
     authenticate: MiddlewareHandler<AuthEnv>;
     authStore: AuthStore;
+    gateway: import('../../services/model-gateway.ts').PlatformModelGateway;
     limiter: WindowedRateLimiter;
     config: HtmlMountConfig;
     shareOrigin: string;
@@ -118,6 +121,7 @@ export function mountHtmlCommunityApiRoutes(
       service: deps.service,
       authenticate: deps.authenticate,
       authStore: deps.authStore,
+      gateway: deps.gateway,
       limiter: deps.limiter,
       trustProxyHops: deps.config.TRUST_PROXY_HOPS,
       playOrigin: deps.shareOrigin,
@@ -186,8 +190,9 @@ export async function applyHtmlCommunitySeoToDocument(deps: {
     notFound: missingItem,
   });
   const itemHasLocale = !seoItem || !htmlRoute || getItemIndexableLocales(seoItem).includes(htmlRoute.locale);
+  const itemIndexable = !seoItem || isVisibleInPublicHtmlCommunity(seoItem);
   const robotsHeaders: Record<string, string> =
-    missingItem || !isProductionSeoOrigin(deps.appPublicOrigin) || !itemHasLocale
+    missingItem || !isProductionSeoOrigin(deps.appPublicOrigin) || !itemHasLocale || !itemIndexable
       ? { 'X-Robots-Tag': 'noindex, nofollow' }
       : {};
   return { html, notFound: missingItem, robotsHeaders };

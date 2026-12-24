@@ -1,5 +1,5 @@
 import { htmlPublishTool } from '../../../../shared/html-community-mcp';
-import { htmlCommunityAvailable } from '../../utils/cloudFeatures';
+import { htmlCommunityAvailable } from '../../utils/htmlCommunityAvailable';
 import { integrationConfig, type IntegrationInfo } from '../../../../shared/integration';
 import { buildRemoteMcpConfigs, MCP_HTTP_PATH, type McpHttpStatus } from '../../../../shared/mcp-http';
 

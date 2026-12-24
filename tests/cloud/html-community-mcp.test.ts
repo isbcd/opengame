@@ -21,7 +21,7 @@ const origin = 'http://127.0.0.1:4173';
 const html = Buffer.from('<!doctype html><html><head><title>Orbit</title></head><body><h1>Orbit</h1></body></html>');
 const target = 'html_community';
 
-async function setup(t: TestContext, paid = false, enabled = true, product = 'openmotion') {
+async function setup(t: TestContext, paid = false, enabled = true, product = 'openmotion', billingPlan?: string) {
   const config = parseConfig({ APP_PRODUCT: product, HTML_COMMUNITY_ENABLED: String(enabled), APP_PUBLIC_ORIGIN: origin, AUTH_MODE: 'oidc', OIDC_ISSUER: origin, OIDC_CLIENT_ID: 'test', SESSION_SECRET: randomUUID(),
     DATABASE_URL: 'postgres://localhost/test', REDIS_URL: 'redis://localhost', PAT_AUTH_ENABLED: 'true', MODEL_GATEWAY_MODE: 'mock' });
   const authStore = new InMemoryAuthStore();
@@ -47,7 +47,7 @@ async function setup(t: TestContext, paid = false, enabled = true, product = 'op
   const authDeps = { config, store: authStore };
   const authenticate = createAuthMiddleware(authDeps);
   const app = new Hono<AuthEnv>();
-  const { htmlAgent, objects } = testHtmlAgent(origin, authStore, approvals);
+  const { htmlAgent, objects } = testHtmlAgent(origin, authStore, approvals, billingPlan);
   const dispatcher = new McpToolDispatcher(config, { htmlCommunity: service, htmlAgent, publishApprovals: approvals });
   app.route('/', createHtmlAgentUploadRoutes({ ...htmlAgent, authenticate: createMcpBearerAuthMiddleware(authDeps) }));
   app.route('/', createMcpHttpRoutes({ config, dispatcher, auth: authDeps, sessionStore: new InMemoryMcpSessionStore() }));
@@ -199,4 +199,38 @@ test('the same HTML change works in Pilot with a separate browser decision', asy
   assert.equal(h.publish.mock.callCount(), 0);
   await h.approve(pending.approvalId);
   assert.equal((await h.invoke('publish', params, pending.approvalId, pilot)).submission.title, 'Orbit');
+});
+
+test('the approved publication revision is checked inside the account transaction', async t => {
+  const h = await setup(t);
+  const { submission } = await (await h.studio()).json() as any;
+  const params = { submissionId: submission.id };
+  const pending = await h.invoke('submit', params);
+  await h.approve(pending.approvalId);
+  const lock = h.store.withUserLock.bind(h.store);
+  h.store.withUserLock = async (id, save) => lock(id, async scoped => {
+    await scoped.upsertSubmission({ ...submission, title: 'Revised' });
+    return save(scoped);
+  });
+  assert.equal((await h.invoke('submit', params, pending.approvalId)).error.status, 409);
+  const saved = await h.store.getSubmission(submission.id);
+  assert.equal(saved?.title, 'Revised');
+  assert.equal(saved?.visibility, 'unlisted');
+});
+
+test('the account publication tools enforce project permissions', async t => {
+  const h = await setup(t);
+  const reader = { ...h.auth, scopes: ['mcp:tools', 'projects:read'] as const };
+  assert.deepEqual((await h.invoke('list', {}, undefined, reader)).publications, []);
+  const input = { kind: 'html', filename: 'index.html', sizeBytes: html.length };
+  assert.equal((await h.invoke('prepare_upload', input, undefined, reader)).error.status, 403);
+  assert.equal((await h.invoke('list', {}, undefined, { ...h.auth, scopes: [] })).error.status, 403);
+});
+
+test('MCP uses the billing plan when it differs from the local profile', async t => {
+  const paid = await setup(t, false, true, 'opengame', 'plus');
+  const free = await setup(t, true, true, 'opengame', 'free');
+  const input = { kind: 'zip', filename: 'Garden.zip', sizeBytes: 50 * 1024 * 1024 };
+  assert.equal((await paid.invoke('prepare_upload', input)).maxBytes, input.sizeBytes);
+  assert.equal((await free.invoke('prepare_upload', input)).error.status, 413);
 });

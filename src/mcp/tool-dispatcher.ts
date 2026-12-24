@@ -27,7 +27,7 @@ import {
   pilotDesignCreation,
   pilotGameCreation,
   pilotGameOperation,
-  pilotTurnToolsByName,
+  pilotTurnToolsByName, standardPilotToolsByName,
   type PilotDesignCreation,
   type PilotGameCreation,
 } from './pilot-game-kernel.ts';
@@ -38,6 +38,7 @@ import {
   handlePilotPresent,
   handlePilotPublishCloudWeb,
 } from './pilot-kernel-extras.ts';
+import type { AccountPlanSource } from '../services/account-plan.ts';
 import { isHtmlCommunityPublishCall, dispatchHtmlCommunityPublish, type HtmlAgentPorts } from './html-community-tools.ts';
 import {
   dispatchCloudCatalog,
@@ -97,7 +98,7 @@ export type CloudAssetIndexCall = { revisions: PilotShelfRevisions; checkJobId?:
   | { outputPath: string; gameId?: never; paths?: never }
 );
 
-export interface McpDomainPorts {
+export interface McpDomainPorts extends AccountPlanSource {
   publishApprovals?: PublishApprovals;
   customizeGame?: (owner: { workspaceId: string; userId: string }, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
   wechatPublish?: import('../services/wechat-cloud-publish.ts').WechatCloudPublishService;
@@ -350,7 +351,8 @@ export class McpToolDispatcher {
   }
 
   get supportsGameCustomize() { return Boolean(this.ports.customizeGame); }
-  get supportsHtmlAgent() { return this.config.HTML_COMMUNITY_ENABLED !== false && Boolean(this.ports.htmlCommunity && this.ports.htmlAgent); }
+  get supportsHtmlCommunity() { return this.config.HTML_COMMUNITY_ENABLED !== false && Boolean(this.ports.htmlCommunity); }
+  get supportsHtmlAgent() { return this.supportsHtmlCommunity && Boolean(this.ports.htmlAgent); }
   get supportsWechatPublish() { return Boolean(this.ports.wechatPublish); }
 
   async dispatch(
@@ -366,7 +368,7 @@ export class McpToolDispatcher {
     let accepted = false;
     const pilotTurn = ctx.auth.authMethod === 'pilot_turn' ? ctx.auth.pilotTurn : undefined;
     const externalTool = ctx.externalGame?.definition;
-    const definition = pilotTurn ? pilotTurnToolsByName.get(name)
+    const definition = pilotTurn ? (this.supportsHtmlCommunity ? pilotTurnToolsByName : standardPilotToolsByName).get(name)
       : externalTool?.name === name ? externalTool : this.phase1ByName.get(name);
     // Studio's manual phase-one bridge checks project locks against the original arguments.
     const agentCall = pilotTurn || ctx.auth.entry === 'mcp' || ctx.externalGame;
@@ -516,7 +518,7 @@ export class McpToolDispatcher {
         const service = this.ports.htmlCommunity;
         if (!service) throw new CloudError('SERVICE_UNAVAILABLE', 'Explore is unavailable.', { applied: false });
         accepted = true;
-        const result = await dispatchHtmlCommunityPublish(ctx.auth, service, argsObj, this.ports.htmlAgent);
+        const result = await dispatchHtmlCommunityPublish(ctx.auth, service, argsObj, this.ports, this.ports.htmlAgent);
         const pending = publishApprovalMcpResult(result, undefined);
         if (pending && 'content' in pending) {
           emitToolFinished('failure', { failureCode: 'policy_blocked', failureCategory: 'policy', metricOutcome: 'ok' });

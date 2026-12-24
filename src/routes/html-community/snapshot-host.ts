@@ -32,11 +32,11 @@ function buildHtmlSnapshotCsp(assetsPrefix: string, appOrigin: string): string {
 function buildReviewShellHtml(params: {
   title: string;
   iframeSrc: string;
-  exploreDetailUrl: string;
+  exploreDetailUrl: string | null;
 }): string {
   const safeTitle = escapeHtml(params.title);
   const safeSrc = escapeHtml(params.iframeSrc);
-  const safeExplore = escapeHtml(params.exploreDetailUrl);
+  const safeExplore = params.exploreDetailUrl ? escapeHtml(params.exploreDetailUrl) : null;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -55,11 +55,37 @@ function buildReviewShellHtml(params: {
 <body>
   <header>
     <span>${safeTitle}</span>
-    <a href="${safeExplore}" target="_blank" rel="noopener noreferrer">Open in OpenDesign Explore &amp; Pin Comments</a>
+    ${safeExplore ? `<a href="${safeExplore}" target="_blank" rel="noopener noreferrer">Open in OpenDesign Explore &amp; Pin Comments</a>` : ''}
   </header>
   <iframe src="${safeSrc}" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" referrerpolicy="no-referrer"></iframe>
 </body>
 </html>`;
+}
+
+function buildReviewShellResponse(params: {
+  title: string;
+  iframeSrc: string;
+  exploreDetailUrl: string | null;
+  appOrigin: string;
+}): Response {
+  const shellHtml = buildReviewShellHtml({
+    title: params.title,
+    iframeSrc: params.iframeSrc,
+    exploreDetailUrl: params.exploreDetailUrl,
+  });
+  return new Response(shellHtml, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'CDN-Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow',
+      'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; frame-ancestors 'self' ${params.appOrigin}`,
+      'Origin-Agent-Cluster': '?1',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
 }
 
 function unavailableHtmlResponse(status: 404 | 410, message: string): Response {
@@ -111,21 +137,11 @@ export function createHtmlSnapshotHostRoutes(deps: {
       const wantsRaw = c.req.query('embed') === '1' || c.req.query('raw') === '1';
 
       if (access.item.showShareShell && !wantsRaw) {
-        const shellHtml = buildReviewShellHtml({
+        return buildReviewShellResponse({
           title: access.item.title,
           iframeSrc: `${directTarget}?embed=1`,
-          exploreDetailUrl: `${cleanAppOrigin}/html-explore/${encodeURIComponent(access.item.slug || access.item.id)}`,
-        });
-        return new Response(shellHtml, {
-          status: 200,
-          headers: {
-            'Content-Type': 'text/html; charset=utf-8',
-            'X-Robots-Tag': 'noindex, nofollow',
-            'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; frame-ancestors 'self' ${cleanAppOrigin}`,
-            'Origin-Agent-Cluster': '?1',
-            'Referrer-Policy': 'no-referrer',
-            'X-Content-Type-Options': 'nosniff',
-          },
+          exploreDetailUrl: access.item.moderationStatus === 'pending' ? null : `${cleanAppOrigin}/html-explore/${encodeURIComponent(access.item.slug || access.item.id)}`,
+          appOrigin: cleanAppOrigin,
         });
       }
 
@@ -159,7 +175,20 @@ export function createHtmlSnapshotHostRoutes(deps: {
       if (!access || !access.item.snapshotRevision) {
         return unavailableHtmlResponse(404, 'This HTML publication could not be found.');
       }
-      const fileName = relative || access.item.entryPath || 'index.html';
+
+      const entryPath = access.item.entryPath || 'index.html';
+      const wantsRaw = c.req.query('embed') === '1' || c.req.query('raw') === '1';
+      if (!relative && access.item.showShareShell && !wantsRaw) {
+        const encodedEntry = entryPath.split('/').map(encodeURIComponent).join('/');
+        return buildReviewShellResponse({
+          title: access.item.title,
+          iframeSrc: `/share/html/${encodeURIComponent(slug)}/${encodedEntry}?embed=1`,
+          exploreDetailUrl: access.item.moderationStatus === 'pending' ? null : `${cleanAppOrigin}/html-explore/${encodeURIComponent(access.item.slug || access.item.id)}`,
+          appOrigin: cleanAppOrigin,
+        });
+      }
+
+      const fileName = relative || entryPath;
       const bytes = await deps.service.readSnapshotFile(access.item.snapshotRevision, fileName);
       const assetsPrefix = `${cleanShareOrigin}/share/html/${encodeURIComponent(slug)}/`;
       const headers: Record<string, string> = {

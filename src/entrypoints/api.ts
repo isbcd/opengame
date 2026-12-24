@@ -2684,7 +2684,7 @@ export function createMcpDomainPorts(deps: {
 
     mediaJobs: deps.mediaJobs,
     importAssets: deps.importAssets,
-    gateway: deps.gateway,
+    authStore: deps.authStore, gateway: deps.gateway,
     async getWorkspaceDefaultModels(workspaceId) {
       const ws = await deps.authStore.findWorkspaceById(workspaceId);
       return (ws?.defaultModels ?? {}) as Record<string, string | undefined>;
@@ -3454,7 +3454,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const htmlAgent = htmlCommunityEnabled && config.objectStorageConfigured && deps.chatTickets
     ? createHtmlAgentRuntime({
         origin: appOriginUrl.origin, storage, tickets: deps.chatTickets, policy: htmlPolicy,
-        authStore, publishApprovals, limiter: requestRateLimiter,
+        authStore, gateway, publishApprovals, limiter: requestRateLimiter,
       })
     : undefined;
   const cloudTools = cloudPhase1Tools(config.APP_PUBLIC_ORIGIN, Boolean(wechatPublish), isCloudBridgeEnabled(config), Boolean(htmlAgent));
@@ -4598,7 +4598,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   }));
 
   if (htmlAgent) app.route('/', createHtmlAgentUploadRoutes({ ...htmlAgent, authenticate: createMcpBearerAuthMiddleware(authDeps) }));
-  if (htmlCommunityEnabled) mountHtmlCommunityApiRoutes(app, { service: htmlCommunityService, authenticate: authMiddleware, authStore, limiter: requestRateLimiter, config, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin, previewHostIsolationEnabled });
+  if (htmlCommunityEnabled) mountHtmlCommunityApiRoutes(app, { service: htmlCommunityService, authenticate: authMiddleware, authStore, gateway, limiter: requestRateLimiter, config, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin, previewHostIsolationEnabled });
 
   // POST /motion-api/feedback — Authoritative server persistence + `feedback_submitted` emission.
   // Stores optional free-text `note` strictly in first-party PG (`work_feedback`) and NEVER emits it to analytics.
@@ -5864,7 +5864,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     if (!publicOrigin) return c.body(null, 403);
     const legacyHtmlRedirect = htmlCommunityEnabled ? resolveHtmlCommunityLegacyRedirect(pathname, requestUrl.search) : null;
     if (legacyHtmlRedirect) return c.redirect(legacyHtmlRedirect, 301);
-    let notFoundRoute = isNotFoundSpaPath(pathname, requestUrl.search);
+    let notFoundRoute = isNotFoundSpaPath(pathname, requestUrl.search, '', htmlCommunityEnabled);
 
     const page = await preparePage(c);
     if (page.redirect) return page.redirect;

@@ -17,14 +17,14 @@ import type { AuthEnv } from '../../auth/middleware.ts';
 import { parseCookies, readBrowserSessionToken } from '../../auth/session.ts';
 import type { AuthStore } from '../../auth/store.ts';
 import { isCloudPublishBrowserActor } from '../../services/publish-approval.ts';
-import { resolveHtmlViewer } from '../../services/html-community/viewer.ts';
 import { buildGamePlayCsp } from '../../infra/game-play-csp.ts';
 import { resolveTrustedClientIp, type WindowedRateLimiter } from '../../infra/request-rate-limit.ts';
 import {
   HtmlCommunityError,
   type HtmlCommunityService,
 } from '../../services/html-community/service.ts';
-import type { HtmlCloudViewer } from '../../services/html-community/ports.ts';
+import type { AccountPlanSource } from '../../services/account-plan.ts';
+import { resolveHtmlCloudViewer } from '../../services/html-community/viewer.ts';
 
 const safeUrlSchema = z
   .string()
@@ -63,6 +63,9 @@ const submissionSettingsSchema = z.object({
   allowRemix: z.boolean().optional(),
 });
 
+const MAX_UPLOAD_REQUEST_BYTES = 32 * 1024 * 1024;
+const uploadContent = z.string().max(MAX_UPLOAD_REQUEST_BYTES).optional();
+
 const uploadDeployBodySchema = z
   .object({
     allowLocalFallback: z.literal(false).optional(),
@@ -76,14 +79,14 @@ const uploadDeployBodySchema = z
     showShareShell: z.boolean().optional(),
     allowRemix: z.boolean().optional(),
     entryPath: z.string().trim().max(256).optional(),
-    htmlContent: z.string().max(12_000_000).optional(),
-    zipBase64: z.string().max(32_000_000).optional(),
+    htmlContent: uploadContent,
+    zipBase64: uploadContent,
     files: z
       .array(
         z.object({
           path: z.string().trim().min(1).max(256),
-          contentBase64: z.string().max(24_000_000).optional(),
-          text: z.string().max(12_000_000).optional(),
+          contentBase64: uploadContent,
+          text: uploadContent,
         }),
       )
       .max(1500)
@@ -173,6 +176,7 @@ export function createHtmlCommunityRoutes(deps: {
   service: HtmlCommunityService;
   authenticate: MiddlewareHandler<AuthEnv>;
   authStore: Pick<AuthStore, 'findUserById'>;
+  gateway?: AccountPlanSource['gateway'];
   limiter: Pick<WindowedRateLimiter, 'allow'>;
   trustProxyHops: number;
   playOrigin: string;
@@ -197,10 +201,8 @@ export function createHtmlCommunityRoutes(deps: {
     }
   }
 
-  async function resolveViewer(c: Context<AuthEnv>): Promise<HtmlCloudViewer> {
-    const auth = c.get('auth');
-    if (!auth) return { userId: null, displayName: 'Guest', handle: 'guest', signedIn: false };
-    return resolveHtmlViewer(auth, deps.authStore);
+  function resolveViewer(c: Context<AuthEnv>) {
+    return resolveHtmlCloudViewer(c.get('auth'), deps, c.req.raw.signal);
   }
 
   async function checkLimit(c: Context<AuthEnv>, bucket: string, limit: number): Promise<boolean> {
@@ -308,7 +310,10 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.post('/upload-deploy', bodyLimit({ maxSize: 32 * 1024 * 1024 }), deps.authenticate, requirePublishBrowser, async (c) => {
+  app.post('/upload-deploy', bodyLimit({
+    maxSize: MAX_UPLOAD_REQUEST_BYTES,
+    onError: c => c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'The encoded upload exceeds 32 MiB. Compress the files or reduce their size.' } }, 413),
+  }), deps.authenticate, requirePublishBrowser, async (c) => {
     if (!(await checkLimit(c, 'html-community-upload', 15))) {
       return c.json({ error: { code: 'RATE_LIMITED', message: 'Too many uploads' } }, 429);
     }

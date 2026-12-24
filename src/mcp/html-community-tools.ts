@@ -1,7 +1,8 @@
 import { sha256Canonical } from '../../shared/idempotency-key.ts';
 import { htmlPublishTool } from '../../shared/html-community-mcp.ts';
 import { validateInput } from '../../shared/phase1-tools.ts';
-import { resolveHtmlViewer } from '../services/html-community/viewer.ts';
+import type { AccountPlanSource } from '../services/account-plan.ts';
+import { resolveHtmlCloudViewer } from '../services/html-community/viewer.ts';
 import { requireToolScopes } from './tool-scopes.ts';
 import type { HtmlAgentUploads } from '../services/html-community/agent-upload.ts';
 import type { createHtmlApprovalGate } from '../services/html-community/agent-approval.ts';
@@ -27,7 +28,9 @@ function mapHtmlCommunityError(err: unknown): never {
           ? 'QUOTA_EXCEEDED'
           : err.status === 403
             ? 'FORBIDDEN'
-            : err.status === 404
+            : err.status === 409
+              ? 'REVISION_CONFLICT'
+              : err.status === 404
               ? 'NOT_FOUND'
               : 'INVALID_ARGUMENT',
       err.message,
@@ -51,8 +54,9 @@ export async function dispatchHtmlCommunityCatalog(
   auth: AuthContext,
   service: HtmlCommunityService,
   args: Args,
+  account: AccountPlanSource,
 ): Promise<Args> {
-  const viewer = await resolveHtmlViewer(auth);
+  const viewer = await resolveHtmlCloudViewer(auth, account);
   const action = String(args.action ?? 'search');
   try {
     if (action === 'get') {
@@ -133,7 +137,7 @@ async function changePublication(
 }
 
 export async function dispatchHtmlCommunityPublish(
-  auth: AuthContext, service: HtmlCommunityService, args: Args, agent?: HtmlAgentPorts,
+  auth: AuthContext, service: HtmlCommunityService, args: Args, account: AccountPlanSource, agent?: HtmlAgentPorts,
 ): Promise<Args> {
   const { target, approvalId } = args;
   const params = (args.params ?? {}) as Args;
@@ -149,7 +153,7 @@ export async function dispatchHtmlCommunityPublish(
   }
   requireToolScopes(auth, read ? ['projects:read'] : ['projects:write']);
   validateInput(htmlPublishTool.inputSchema, args);
-  const viewer = await (agent?.resolveViewer(auth) ?? resolveHtmlViewer(auth));
+  const viewer = await (agent?.resolveViewer(auth) ?? resolveHtmlCloudViewer(auth, account));
   if (!viewer.signedIn || !viewer.userId || auth.authMethod === 'preview_token' || auth.authMethod === 'dev_bypass') {
     throw new CloudError('UNAUTHORIZED', 'Sign in to manage HTML publications.', { status: 401, applied: false });
   }

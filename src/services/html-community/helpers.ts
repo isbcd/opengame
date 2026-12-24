@@ -1,7 +1,10 @@
 import {
   HTML_COMMUNITY_CATEGORIES,
   type HtmlCommunityCategory,
+  type HtmlCommunityStats,
+  type HtmlUserProfile,
 } from '../../../shared/html-community.ts';
+import type { HtmlCloudViewer } from './ports.ts';
 
 export const HTML_COMMUNITY_DEFAULT_QUOTAS = Object.freeze({
   freeMaxBundleBytes: 20 * 1024 * 1024,
@@ -57,4 +60,44 @@ export function normalizeHtmlTags(tags: unknown, maxTags = 12): string[] {
     if (result.length >= maxTags) break;
   }
   return result;
+}
+
+export function buildDefaultHtmlProfile(viewer: HtmlCloudViewer): HtmlUserProfile {
+  return {
+    viewerId: viewer.userId ?? 'guest',
+    displayName: viewer.displayName || 'Creator',
+    handle: viewer.handle || 'creator',
+    bio: '',
+    avatarUrl: viewer.avatarUrl ?? null,
+    coverUrl: null,
+    coverPreset: 'aurora',
+    website: null,
+    follows: { categories: [], topics: [], authors: [] },
+    likedIds: [],
+    bookmarkedIds: [],
+    notInterestedIds: [],
+    reactions: {},
+    engagements: [],
+    updatedAt: Date.now(),
+  };
+}
+
+export function mergeHtmlCommunityStats(
+  base: HtmlCommunityStats,
+  persisted?: HtmlCommunityStats | null,
+): HtmlCommunityStats {
+  if (!persisted) return base;
+  const reactions: Record<string, number> = { ...base.reactions };
+  for (const [key, count] of Object.entries(persisted.reactions ?? {})) {
+    reactions[key] = Math.max(0, (reactions[key] ?? 0) + count);
+  }
+  return {
+    views: Math.max(0, base.views + persisted.views),
+    plays: Math.max(0, base.plays + persisted.plays),
+    likes: Math.max(0, base.likes + persisted.likes),
+    remixes: Math.max(0, base.remixes + persisted.remixes),
+    comments: Math.max(0, base.comments + persisted.comments),
+    shares: Math.max(0, base.shares + persisted.shares),
+    reactions,
+  };
 }
