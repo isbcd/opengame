@@ -22,7 +22,7 @@ import { parseProdHostList, resolveTrackingEnvironmentGate } from '../../trackin
 import { cloudTrackingLockReason } from '../cloud-tracking.ts';
 import { normalizeTemplateFrameAncestors } from './game-play-csp.ts';
 import { normalizeStrictHttpsCspOrigin } from './studio-csp.ts';
-import { mergedSiteEnvSchema, validateMergedSiteConfig } from './merged-site.ts';
+import { mergedSiteEnvSchema, mergedSiteOrigins, validateMergedSiteConfig } from './merged-site.ts';
 
 const booleanEnv = z.preprocess((value) => {
   if (typeof value === 'boolean') return value;
@@ -84,6 +84,7 @@ const rawConfigSchema = z.object({
   // Optional comma/whitespace-separated extra HTTPS origins appended to Studio CSP `frame-src`.
   STUDIO_CSP_EXTRA_FRAME_ORIGINS: optionalNonEmptyString,
   STUDIO_CSP_ENFORCE: booleanEnv.optional(),
+  STUDIO_CSP_ENFORCE_ORIGIN: z.string().min(1).optional(),
   AMR_EMBEDDED_AUTH_ENABLED: booleanEnv.default(false),
   // Runtime kill switch for the post-sign-in AMR browser session sync (`/auth/amr-session/sync`).
   AMR_SESSION_SYNC_ENABLED: booleanEnv.default(true),
@@ -232,6 +233,7 @@ const rawConfigSchema = z.object({
   APP_MEDIA_QUEUED_CAP_PER_WORKSPACE: z.coerce.number().int().min(1).max(1000).default(100),
   APP_MEDIA_RUNNING_CAP_PER_WORKSPACE: z.coerce.number().int().min(1).max(100).default(12),
   APP_MEDIA_BUSY_QUEUE_WINDOW_MS: z.coerce.number().int().min(1000).max(24 * 60 * 60_000).default(75 * 60_000),
+  KUBERNETES_SERVICE_HOST: z.string().optional(),
   RENDER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
   TRAILER_RECORDING_MODE: z.enum(['legacy', 'drain', 'scoped']).optional(),
   TRAILER_BROKER_ORIGIN: optionalNonEmptyString,
@@ -351,7 +353,8 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const rawNodeEnv = (env.NODE_ENV ?? '').trim().toLowerCase();
   const isExplicitNonProdNodeEnv = rawNodeEnv === 'development' || rawNodeEnv === 'test';
   // Test deployments exercise the enforcing policy before production opts in.
-  config.STUDIO_CSP_ENFORCE ??= config.APP_DEPLOYMENT_MODE === 'cloud' && normalizedTrackingEnv === 'test' && config.NODE_ENV !== 'test';
+  config.STUDIO_CSP_ENFORCE ??= !config.STUDIO_CSP_ENFORCE_ORIGIN &&
+    config.APP_DEPLOYMENT_MODE === 'cloud' && normalizedTrackingEnv === 'test' && config.NODE_ENV !== 'test';
   if (config.STUDIO_CSP_ENFORCE && !hasIsolatedStudioContentOrigins(config)) {
     throw new Error('INVALID_CONFIG: STUDIO_CSP_ENFORCE requires HTTPS app, preview and publication origins on separate app/content hostnames.');
   }
@@ -370,7 +373,26 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       (!NON_PROD_CLOUD_TRACKING_ENVS.has(normalizedTrackingEnv) && !isExplicitNonProdNodeEnv)
     );
   const gameTestVerifier = gameTestConfig(env, config, isProductionCloud);
+  // Split-prefix mode can discard a multi-origin setting during validation.
+  if (config.STUDIO_CSP_ENFORCE_ORIGIN && config.APP_MERGED_SITE_ORIGIN && !config.APP_MERGED_SITE_PASSTHROUGH) {
+    throw new Error('INVALID_CONFIG: STUDIO_CSP_ENFORCE_ORIGIN requires passthrough for merged sites.');
+  }
   config.APP_MERGED_SITE_ORIGIN = validateMergedSiteConfig(config, isProductionCloud);
+  if (config.STUDIO_CSP_ENFORCE_ORIGIN) {
+    const origin = config.STUDIO_CSP_ENFORCE_ORIGIN;
+    if (config.STUDIO_CSP_ENFORCE) {
+      throw new Error('INVALID_CONFIG: STUDIO_CSP_ENFORCE_ORIGIN cannot be combined with STUDIO_CSP_ENFORCE=true.');
+    }
+    if (normalizeStrictHttpsCspOrigin(origin) !== origin ||
+        (origin !== normalizeStrictHttpsCspOrigin(config.APP_PUBLIC_ORIGIN) &&
+          !mergedSiteOrigins(config.APP_MERGED_SITE_ORIGIN).includes(origin))) {
+      throw new Error('INVALID_CONFIG: STUDIO_CSP_ENFORCE_ORIGIN must be one exact HTTPS application or merged-site origin.');
+    }
+    if (!hasIsolatedStudioContentOrigins(config) ||
+        !hasIsolatedStudioContentOrigins({ ...config, APP_PUBLIC_ORIGIN: origin })) {
+      throw new Error('INVALID_CONFIG: STUDIO_CSP_ENFORCE_ORIGIN requires isolated HTTPS app and content hostnames.');
+    }
+  }
   if (isProductionCloud) {
     if (config.ALLOW_INSECURE_DEV_AUTH === true) {
       throw new Error('INVALID_CONFIG: ALLOW_INSECURE_DEV_AUTH cannot be enabled in production cloud mode.');

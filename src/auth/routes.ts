@@ -5,7 +5,7 @@ import {
 import { updateAccountSwitch, type AccountSwitchAction } from '../../shared/account-switch.ts';
 import { redirectWithAccountSwitch, renderAuthPopupCallbackResponse, serializeScriptJson } from './browser-handoff.ts';
 import { isPublicPricingTargetPath, normalizePricingTicket } from './pricing-ticket.ts';
-import { LOCALIZED_PRICING_PREFIXES } from '../../shared/pricing-locales.ts';
+import { canonicalPricingHref, LOCALIZED_PRICING_PREFIXES } from '../../shared/pricing-locales.ts';
 import { LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
 import { createHmac, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
@@ -133,11 +133,10 @@ const UPGRADE_ATTRIBUTION_QUERY_KEYS = [
   'od_ref_work',
   'ref',
   'test_run_id',
-  'od_placement_id',
+  'od_placement_id', 'od_campaign_id',
   'game_id',
-  'template_id',
-  // The plan a Studio gate recommends on Pricing; only known plan tiers pass sanitizeUpgradeAttributionValue.
-  'plan',
+  'template_id', 'hub_id',
+  'plan', 'plan_id', 'billing_cycle', 'interval', 'billing_interval', 'checkout',
   ...LANDING_ATTRIBUTION_KEYS,
 ] as const;
 
@@ -158,16 +157,17 @@ function resolveGuestPricingRedirectUrl(targetPath: string, config: AppConfig): 
     const baseUrl = new URL(baseSource);
     const pathname = parsedTarget.pathname === '/plans' ? '/pricing' : parsedTarget.pathname;
     const dest = new URL(`${pathname}${parsedTarget.search}`, baseUrl.origin);
-    return isSafeOpenDesignHandoffUrl(dest.toString(), config) ? dest.toString() : null;
+    return isSafeOpenDesignHandoffUrl(dest.href, config) ? canonicalPricingHref(dest) : null;
   } catch {
     return null;
   }
 }
 
-const RECOMMENDED_PLAN_VALUES = new Set(['plus', 'pro', 'max']);
-
+const RECOMMENDED_PLAN_VALUES = new Set(['go', 'plus', 'pro', 'max', 'ultra']), BILLING_CYCLE_VALUES = new Set(['monthly', 'yearly']);
 function sanitizeUpgradeAttributionValue(key: string, value: string | null): string | undefined {
-  if (key === 'plan') return value && RECOMMENDED_PLAN_VALUES.has(value.trim()) ? value.trim() : undefined;
+  if (key === 'plan' || key === 'plan_id') return value && RECOMMENDED_PLAN_VALUES.has(value.trim()) ? value.trim() : undefined;
+  if (key === 'billing_cycle' || key === 'interval' || key === 'billing_interval') return value && BILLING_CYCLE_VALUES.has(value.trim()) ? value.trim() : undefined;
+  if (key === 'checkout') return value?.trim() === 'auto' ? 'auto' : undefined;
   const landingKey = LANDING_ATTRIBUTION_KEYS.find(candidate => candidate === key);
   return landingKey ? sanitizeLandingAttributionValue(landingKey, value) : sanitizeOptionalShortString(value, 256);
 }
@@ -245,7 +245,7 @@ function resolveFallbackUpgradeRedirectUrl(targetPath: string, config: AppConfig
         ? `${basePrefix}${pathname}`
         : pathname;
     const dest = new URL(`${resolvedPathname}${parsedTarget.search}`, baseUrl.origin);
-    return isSafeOpenDesignHandoffUrl(dest.toString(), config) ? dest.toString() : null;
+    return isSafeOpenDesignHandoffUrl(dest.href, config) ? canonicalPricingHref(dest) : null;
   } catch {
     return null;
   }

@@ -2,6 +2,7 @@ import type { CreativePage } from '../motion/exploreTracking';
 import type { SettingsSection, WorkspacePage } from '../motion/workspacePageRouting';
 import type { V2Page, V2PageScene, V2Studio, V2WorkType } from '../../../tracking/v2/enums.ts';
 import { normalizeStudio, normalizeWorkType, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
+import { designScenarioToV2WorkType } from '../../../shared/cloud-tracking-bridge.ts';
 
 export type WorkspaceRouteId =
   | 'templates'
@@ -15,10 +16,12 @@ export type WorkspaceRouteId =
   | 'model-hub'
   | 'studio'
   | 'motion'
+  | 'short-drama'
   | 'cinema'
   | 'design'
   | 'scenarios'
   | 'scenario'
+  | 'apps'
   | 'game'
   | 'skills'
   | 'plugins'
@@ -185,6 +188,13 @@ export const workspaceRouteRegistry: readonly WorkspaceRouteDefinition[] = [
     matches: page => page.motion,
   },
   {
+    id: 'short-drama',
+    keepAlive: false,
+    standalone: true,
+    trackingPage: 'creative_studio',
+    matches: page => Boolean(page.shortDrama),
+  },
+  {
     id: 'cinema',
     keepAlive: false,
     standalone: true,
@@ -211,6 +221,13 @@ export const workspaceRouteRegistry: readonly WorkspaceRouteDefinition[] = [
     standalone: true,
     trackingPage: 'creative_studio',
     matches: page => Boolean(page.scenario),
+  },
+  {
+    id: 'apps',
+    keepAlive: false,
+    standalone: true,
+    trackingPage: 'creative_studio',
+    matches: page => Boolean(page.workflowApps),
   },
   {
     id: 'game',
@@ -288,6 +305,7 @@ export function isWorkspacePageOpen(page: WorkspacePage, templatesPage: boolean)
     || page.superAgent
     || page.notFound
     || page.motion
+    || Boolean(page.shortDrama)
     || Boolean(page.cinemaLanding)
     || Boolean(page.designScene)
     || Boolean(page.modelOverview)
@@ -296,6 +314,7 @@ export function isWorkspacePageOpen(page: WorkspacePage, templatesPage: boolean)
     || page.explore
     || page.scenarioHub
     || Boolean(page.scenario)
+    || Boolean(page.workflowApps)
     || page.assets
     || page.skills
     || page.plugins
@@ -315,23 +334,14 @@ export function resolveRouteArrival(page: WorkspacePage, templatesPage: boolean)
   if (page.superAgent && !page.settings) return 'agent';
   if (page.scenarioHub) return 'workflows';
   if (page.scenario) return 'workflow:' + page.scenario;
+  if (page.workflowApps) return page.workflowAppSlug ? 'app:' + page.workflowAppSlug : 'apps';
   if (page.specialty?.id === 'game' && !page.skills) return 'game';
   if (page.designProject) return 'design:project';
   if (page.designScene === 'projects') return 'design:projects';
   return null;
 }
 
-/** The creative-studio dimensions reported for an arrival key returned by `resolveRouteArrival`. */
-export function routeArrivalTarget(view: string, page: WorkspacePage): { studio?: string; scene?: string; landing?: boolean } {
-  if (view === 'motion' || view === 'design' || view === 'cinema') return { studio: view, landing: true };
-  if (view === 'agent') return { studio: 'super-agent', ...(page.superAgentMode ? { scene: page.superAgentMode } : {}) };
-  if (view === 'workflows') return { studio: 'workflows', landing: true };
-  if (view.startsWith('workflow:')) return { studio: 'workflows', scene: view.slice('workflow:'.length) };
-  if (view === 'game') return { studio: 'game', landing: true };
-  if (view === 'design:projects') return { studio: 'design', scene: 'projects' };
-  if (view === 'design:project') return { studio: 'design', scene: 'project-editor' };
-  return {};
-}
+export { routeArrivalTarget, mapCreativePageToV2Page } from './routeArrivalHelpers';
 
 export interface V2RouteArrivalDescriptor {
   readonly arrivalKey: string;
@@ -343,36 +353,46 @@ export interface V2RouteArrivalDescriptor {
   readonly templateId?: string;
 }
 
-/**
- * Maps any legacy `CreativePage` identifier to the closed Tracking v2 `V2Page` enum.
- *
- * @deprecated Prefer `useV2RouteContext()` or `resolveV2PageArrival()` for runtime callers.
- * Retained as a fallback for isolated component tests and legacy call sites.
- */
-export function mapCreativePageToV2Page(creativePage: string | undefined): V2Page {
-  switch (creativePage) {
-    case 'explore':
-    case 'skills':
-    case 'model_overview':
-    case 'model_hub':
-      return 'explore';
-    case 'studio':
-    case 'creative_studio':
-      return 'studio';
-    case 'assets':
-    case 'projects':
-      return 'home';
-    case 'settings':
-    case 'mcp':
-    case 'brand_kit':
-      return 'settings';
-    case 'pricing':
-      return 'pricing';
-    case 'account':
-      return 'account';
-    default:
-      return 'explore';
+function resolveV2GameStudioArrival(
+  page: WorkspacePage,
+  defaultArrivalKey: string,
+): V2RouteArrivalDescriptor {
+  const gameWorkId = sanitizeV2EntityId(page.gameId);
+  if (gameWorkId) {
+    return {
+      arrivalKey: `work_detail:game:${gameWorkId}`,
+      page: 'work_detail',
+      scene: 'game',
+      studio: 'game',
+      workType: 'game',
+      workId: gameWorkId,
+    };
   }
+  if (page.gameNews) {
+    return {
+      arrivalKey: 'studio:game:community',
+      page: 'studio',
+      scene: 'community',
+      studio: 'game',
+      workType: 'game',
+    };
+  }
+  if (page.gameTemplates) {
+    return {
+      arrivalKey: 'studio:game:templates',
+      page: 'studio',
+      scene: 'templates',
+      studio: 'game',
+      workType: 'game',
+    };
+  }
+  return {
+    arrivalKey: defaultArrivalKey,
+    page: 'studio',
+    scene: 'game',
+    studio: 'game',
+    workType: 'game',
+  };
 }
 
 /**
@@ -433,16 +453,8 @@ export function resolveV2PageArrival(
         workType: 'motion',
       };
     case 'agent': {
-      const agentGameWorkId = sanitizeV2EntityId(page.gameId);
-      if (agentGameWorkId) {
-        return {
-          arrivalKey: `work_detail:game:${agentGameWorkId}`,
-          page: 'work_detail',
-          scene: 'game',
-          studio: 'game',
-          workType: 'game',
-          workId: agentGameWorkId,
-        };
+      if (sanitizeV2EntityId(page.gameId)) {
+        return resolveV2GameStudioArrival(page, 'studio:agent:game');
       }
       let scene: V2PageScene;
       let workType: V2WorkType;
@@ -452,8 +464,48 @@ export function resolveV2PageArrival(
           workType = 'game';
           break;
         case 'design':
-          scene = 'design';
-          workType = 'design';
+          switch (page.superAgentDesignModule) {
+            case 'image':
+              scene = 'image';
+              workType = 'design';
+              break;
+            case 'prototype':
+              scene = 'prototype';
+              workType = 'prototype';
+              break;
+            case 'mobile-app':
+              scene = 'mobile_app';
+              workType = 'prototype';
+              break;
+            case 'deck':
+              scene = 'deck';
+              workType = 'ppt';
+              break;
+            case 'document':
+              scene = 'document';
+              workType = 'design';
+              break;
+            case 'poster':
+              scene = 'poster';
+              workType = 'design';
+              break;
+            case 'web-clone':
+              scene = 'web_clone';
+              workType = 'website';
+              break;
+            case 'live-artifact':
+              scene = 'live_artifact';
+              workType = 'prototype';
+              break;
+            case 'webgl':
+              scene = 'webgl';
+              workType = 'prototype';
+              break;
+            default:
+              scene = 'design';
+              workType = designScenarioToV2WorkType(page.superAgentDesignModule);
+              break;
+          }
           break;
         case 'motion':
         case 'media':
@@ -506,6 +558,22 @@ export function resolveV2PageArrival(
           workType,
         };
       }
+      if (page.superAgentMode === 'game') {
+        return resolveV2GameStudioArrival(page, 'studio:agent:game');
+      }
+      if (page.superAgentMode === 'motion' || page.superAgentMode === 'design') {
+        const designModuleSuffix =
+          page.superAgentMode === 'design' && page.superAgentDesignModule
+            ? `:${page.superAgentDesignModule}`
+            : '';
+        return {
+          arrivalKey: `studio:agent:${page.superAgentMode}${designModuleSuffix}`,
+          page: 'studio',
+          scene,
+          studio: page.superAgentMode,
+          workType,
+        };
+      }
       return {
         arrivalKey: page.superAgentMode ? `home:agent:${page.superAgentMode}` : 'home:agent',
         page: 'home',
@@ -514,44 +582,8 @@ export function resolveV2PageArrival(
         workType,
       };
     }
-    case 'game': {
-      const gameWorkId = sanitizeV2EntityId(page.gameId);
-      if (gameWorkId) {
-        return {
-          arrivalKey: `work_detail:game:${gameWorkId}`,
-          page: 'work_detail',
-          scene: 'game',
-          studio: 'game',
-          workType: 'game',
-          workId: gameWorkId,
-        };
-      }
-      if (page.gameNews) {
-        return {
-          arrivalKey: 'studio:game:community',
-          page: 'studio',
-          scene: 'community',
-          studio: 'game',
-          workType: 'game',
-        };
-      }
-      if (page.gameTemplates) {
-        return {
-          arrivalKey: 'studio:game:templates',
-          page: 'studio',
-          scene: 'templates',
-          studio: 'game',
-          workType: 'game',
-        };
-      }
-      return {
-        arrivalKey: 'studio:game',
-        page: 'studio',
-        scene: 'game',
-        studio: 'game',
-        workType: 'game',
-      };
-    }
+    case 'game':
+      return resolveV2GameStudioArrival(page, 'studio:game');
     case 'motion':
       return {
         arrivalKey: 'studio:motion',
@@ -622,9 +654,10 @@ export function resolveV2PageArrival(
         workType,
       };
     }
+    case 'short-drama':
     case 'cinema':
       return {
-        arrivalKey: 'studio:cinema',
+        arrivalKey: `studio:${route.id}`,
         page: 'studio',
         scene: 'video',
         studio: 'motion',
@@ -639,11 +672,27 @@ export function resolveV2PageArrival(
         studio: 'motion',
         workType: 'motion',
       };
+    case 'apps':
+      return {
+        arrivalKey: page.workflowAppSlug ? `studio:apps:${page.workflowAppSlug}` : 'studio:apps',
+        page: 'studio',
+        scene: 'workflows',
+        studio: 'motion',
+        workType: 'motion',
+      };
     case 'skills':
       return {
         arrivalKey: 'explore:skills',
         page: 'explore',
         scene: 'skills',
+        studio: 'none',
+        workType: 'none',
+      };
+    case 'plugins':
+      return {
+        arrivalKey: 'explore:plugins',
+        page: 'explore',
+        scene: 'plugins',
         studio: 'none',
         workType: 'none',
       };
