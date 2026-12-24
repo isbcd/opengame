@@ -796,6 +796,11 @@ describe('@openmotion/observability/browser', () => {
   it('resolves product_domain across unified open-design-web routes and pages with safe route normalization', () => {
     expect(normalizeObservabilityRoute('/studio/agent/00f65aa7-ef4d-4c62-aaa4-921fa3d117dc?foo=bar')).toBe('/studio/agent/:id');
     expect(normalizeObservabilityRoute('/models/gemini-4')).toBe('/models/:id');
+    expect(normalizeObservabilityRoute('/models/hub/demo-client')).toBe('/models/hub/:id');
+    expect(normalizeObservabilityRoute('/models/hub')).toBe('/models/hub');
+    expect(normalizeObservabilityRoute('/studio/models/demo-model')).toBe('/studio/models/:id');
+    expect(normalizeObservabilityRoute('/studio/models/hub')).toBe('/studio/models/hub');
+    expect(normalizeObservabilityRoute('/studio/models/hub/demo-client')).toBe('/studio/models/hub/:id');
     expect(normalizeObservabilityRoute('/studio/studios/secret-user-input')).toBe('/studio/studios/:id');
     expect(normalizeObservabilityRoute('/studio/studios/secret-user-input/canvas/abc')).toBe('/studio/studios/:id');
     expect(normalizeObservabilityRoute('/studios/shorts')).toBe('/studios/shorts');
@@ -867,6 +872,41 @@ describe('@openmotion/observability/browser', () => {
     expect(domainFor('/cinema')).toBe('media');
     expect(domainFor('/sound')).toBe('media');
     expect(domainFor('/explore')).toBe('platform');
+  });
+
+  it('preserves the literal hub segment on Studio model hub routes in outgoing crash events', async () => {
+    const { sdk } = createFakeSdk();
+    const sendEvent = vi.fn();
+    const beforeSend = vi.fn((event: unknown) => event);
+    vi.mocked(sdk.init).mockReturnValue({
+      sendEvent,
+      getOptions: () => ({ beforeSend, sampleRate: 1 }),
+    } as unknown as ReturnType<typeof sdk.init>);
+    vi.stubGlobal('location', new URL('https://open-design.ai/studio/models/hub/demo-client'));
+    try {
+      initBrowserObservability({
+        sdk,
+        config: {
+          dsn: TEST_DSN,
+          environment: 'production',
+          release: 'openmotion@1.0.0',
+          tracesSampleRate: 0,
+          errorSampleRate: 1,
+        },
+      });
+      expect(captureStudioRenderCrash(new Error('hub model crash'), 'RouteErrorBoundary')).toBe('unknown');
+      await Promise.resolve();
+      expect(sendEvent).toHaveBeenCalledTimes(1);
+      const sent = sendEvent.mock.calls[0]?.[0] as {
+        transaction?: string;
+        tags?: Record<string, unknown>;
+      };
+      expect(sent.transaction).toBe('/studio/models/hub/:id');
+      expect(sent.tags?.route_template).toBe('/studio/models/hub/:id');
+      expect(JSON.stringify(sent)).not.toContain('demo-client');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('overrides stale transition scope product_domain in beforeSend using live pathname and tracks lazy-boot context', () => {

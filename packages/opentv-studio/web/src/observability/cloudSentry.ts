@@ -274,6 +274,27 @@ export function sanitizeCloudUrl(rawUrl: string): string {
   }
 }
 
+/**
+ * Sanitizes the outgoing `request.url` with the same unknown-root route boundary as
+ * `normalizeRouteTag`, so unknown paths become `/:unknown` instead of leaking raw slugs.
+ */
+function sanitizeCloudRequestUrl(rawUrl: string): string {
+  if (!rawUrl) return rawUrl;
+  const trimmed = rawUrl.trim();
+  const isRelative = trimmed.startsWith('/');
+  try {
+    const parsed = new URL(trimmed, isRelative ? 'https://opentv.invalid' : undefined);
+    parsed.username = '';
+    parsed.password = '';
+    parsed.search = '';
+    parsed.hash = '';
+    const safePath = normalizeRouteTag(parsed.pathname);
+    return isRelative ? safePath : `${parsed.origin}${safePath}`;
+  } catch {
+    return sanitizeCloudUrl(rawUrl);
+  }
+}
+
 export function sanitizeCloudText(value: string): string {
   return String(value)
     .replace(PREVIEW_CREDENTIAL_RE, REDACTED)
@@ -759,7 +780,7 @@ export function createCloudSentryReporter(
         ],
       },
       ...(debugImages ? { debug_meta: { images: debugImages } } : {}),
-      ...(locationUrl ? { request: { url: sanitizeCloudUrl(locationUrl) } } : {}),
+      ...(locationUrl ? { request: { url: sanitizeCloudRequestUrl(locationUrl) } } : {}),
       ...(userId ? { user: { id: userId } } : {}),
       tags: {
         ...safeCustomTags,

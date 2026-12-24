@@ -132,7 +132,7 @@ const UUID_SEGMENT_RE =
 const PREVIEW_CREDENTIAL_RE = /(?:om_pt_[\w-]+\.[\w-]+|om_pl_[\w-]{43})/g;
 const EMAIL_SEGMENT_RE = /\/[^/?#]*(?:@|%40)[^/?#]*/gi;
 const DYNAMIC_ROUTE_SEGMENT_RE =
-  /\/(projects|canvases|canvas|storyboard|interactive|stories|releases|remake|adapt|materials|jobs|sessions|nodes|assets|templates|skills|plugins|agent|super-agent|chats|runs|games|brand-kit|editor|play|versions|r|scenarios|model-hub|model-overview|models|creators|collections|auth)\/(?!:id(?:\/|$))[^/?#]+/gi;
+  /\/(projects|canvases|canvas|storyboard|interactive|stories|releases|remake|adapt|materials|jobs|sessions|nodes|assets|templates|skills|plugins|agent|super-agent|chats|runs|games|brand-kit|editor|play|versions|r|scenarios|model-hub|model-overview|creators|collections|auth)\/(?!:id(?:\/|$))[^/?#]+/gi;
 const KNOWN_STUDIO_ROUTE_SEGMENTS = new Set([
   'design',
   'motion',
@@ -292,6 +292,17 @@ export function normalizeObservabilityRoute(
           ? `${prefix}/${seg}/:id/${remaining.join('/')}`
           : `${prefix}/${seg}/:id`;
       },
+    )
+    // Studio model hub routes keep the literal `hub` segment while redacting the model slug:
+    // `/studio/models/hub/<slug>` -> `/studio/models/hub/:id`.
+    .replace(
+      /^((?:\/studio)?\/models\/hub)(?:\/([^?#]+))?/i,
+      (_match, prefix: string, tail: string | undefined) => (tail ? `${prefix}/:id` : prefix),
+    )
+    // Direct model overview routes (`/models/<slug>`, `/studio/models/<slug>`) redact the model segment.
+    .replace(
+      /^((?:\/studio)?\/models)\/(?!hub(?:\/|$))[^/?#]+/i,
+      (_match, prefix: string) => `${prefix}/:id`,
     );
   // Loop so adjacent dynamic segments (e.g. /editor/my-proj/versions/v2) both normalize.
   for (let i = 0; i < 4; i += 1) {

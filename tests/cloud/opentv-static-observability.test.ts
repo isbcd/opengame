@@ -431,6 +431,62 @@ test('sanitizeCloudText normalizes relative routes without query or fragment and
   );
 });
 
+test('cloudSentry folds unknown request URL roots to /:unknown on outgoing events', () => {
+  const cases = [
+    {
+      locationUrl: 'https://opentv.example.com/unlisted/demo-private-path?secret=1',
+      routeTemplate: '/unlisted/demo-private-path',
+      expectedRequestUrl: 'https://opentv.example.com/:unknown',
+    },
+    {
+      locationUrl: 'https://opentv.example.com/studio/unlisted/demo-private-path?secret=1',
+      routeTemplate: '/studio/unlisted/demo-private-path',
+      expectedRequestUrl: 'https://opentv.example.com/:unknown',
+    },
+  ];
+  for (const [index, testCase] of cases.entries()) {
+    const capturedBodies: string[] = [];
+    const reporter = createCloudSentryReporter(
+      {
+        dsn: 'https://pub123@o100.ingest.sentry.io/42',
+        environment: 'test',
+        sampleRate: 1,
+        product: 'opentv',
+        surface: 'cloud',
+        app: 'opentv-cloud-web',
+      },
+      {
+        fetchImpl: async (_input, init) => {
+          capturedBodies.push(String(init?.body ?? ''));
+          return new Response('', { status: 200 });
+        },
+        random: () => 0.1,
+        now: () => 1_700_000_000_000 + index * 60_000,
+        isDnt: () => false,
+        storage: createMemoryStorage(),
+        getSessionId: () => `44444444-5555-4666-8777-88888888888${index}`,
+        getLocationUrl: () => testCase.locationUrl,
+        getRouteTemplate: () => testCase.routeTemplate,
+      },
+    );
+    assert.ok(reporter);
+    assert.equal(reporter.capture(new Error('unlisted route crash'), { kind: 'route_boundary' }), true);
+    assert.equal(capturedBodies.length, 1);
+    const lines = capturedBodies[0].split('\n');
+    const event = JSON.parse(lines[2]) as {
+      transaction: string;
+      tags: Record<string, string>;
+      request: { url: string };
+    };
+    assert.equal(event.transaction, '/:unknown');
+    assert.equal(event.tags.route, '/:unknown');
+    assert.equal(event.request.url, testCase.expectedRequestUrl);
+    const serialized = JSON.stringify(event);
+    assert.doesNotMatch(serialized, /demo-private-path/);
+    assert.doesNotMatch(serialized, /secret=1/);
+  }
+});
+
 test('cloudSentry marks unhandled_rejection events as unhandled in the Sentry mechanism', () => {
   const expectedHandled: Record<CloudExceptionMeta['kind'], boolean> = {
     window_error: false,
