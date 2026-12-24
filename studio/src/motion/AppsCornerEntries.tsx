@@ -28,7 +28,7 @@ export function TopBarRouterLink({ trackingPage }: { trackingPage: CreativePage 
       target="_blank"
       rel="noopener noreferrer"
       data-testid="topbar-router-link"
-      aria-label={t('Enterprise Token')}
+      aria-label={t('Router')}
       onClick={event => {
         trackV2ElementClicked({
           page: routeCtx.page,
@@ -44,7 +44,7 @@ export function TopBarRouterLink({ trackingPage }: { trackingPage: CreativePage 
       }}
     >
       <RiBuildingLine size={14} aria-hidden="true" />
-      <span>{t('Enterprise Token')}</span>
+      <span>{t('Router')}</span>
     </a>
   );
 }

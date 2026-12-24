@@ -100,11 +100,14 @@ describe('StageTopRightBar single commercial entry', () => {
     expect(pricingLink!.textContent).not.toContain('-60%');
   });
 
-  it('shows Upgrade and 60% off in English', () => {
+  it('shows Router, Upgrade and 60% off in English', () => {
     const bar = renderTopRightBar(
       { state: 'signed-in', plan: 'pro', balance: '100.00', consoleUrl: 'https://open-design.ai/cloud' },
       'en',
     );
+    const routerLink = bar.querySelector('[data-testid="topbar-router-link"]');
+    expect(routerLink?.textContent).toBe('Router');
+    expect(routerLink?.getAttribute('aria-label')).toBe('Router');
     const pricingLink = bar.querySelector<HTMLAnchorElement>('a[data-campaign="year-end"]');
     expect(pricingLink).not.toBeNull();
     expect(pricingLink!.textContent).toContain('Upgrade');
