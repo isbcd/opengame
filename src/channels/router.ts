@@ -34,9 +34,7 @@ import {
   type InboundChannelEvent,
   type OutboundChannelMessage,
 } from './types.ts';
-
 export type { ChannelActorAction, ChannelRouterDeps };
-
 type ActiveTurnRecord = {
   controller: AbortController;
   workspaceId: string;

@@ -17,7 +17,7 @@
   border-radius: var(--motion-radius-pill);
   background: var(--motion-inset);
   color: var(--motion-muted);
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   font-weight: var(--motion-weight-medium);
   cursor: pointer;
   transition:
@@ -41,7 +41,7 @@
 }
 
 .om-pa-filter-count {
-  font-size: 11px;
+  font-size: var(--motion-text-xs);
   opacity: 0.8;
 }
 
@@ -64,22 +64,22 @@
 }
 
 .om-pa-sched-sheet-title {
-  font-size: 13px;
+  font-size: var(--motion-text-md);
   font-weight: var(--motion-weight-semibold);
-  color: var(--motion-text);
+  color: var(--motion-strong);
 }
 
 .om-pa-sched-textarea {
   width: 100%;
   min-width: 0;
-  padding: 10px 12px;
+  padding: var(--motion-space-10) var(--motion-space-12);
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--motion-radius-lg);
   background: var(--motion-panel);
   color: var(--motion-text);
   font-family: inherit;
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: var(--motion-text-md);
+  line-height: var(--motion-leading-body);
   resize: vertical;
   box-sizing: border-box;
   outline: none;
@@ -87,6 +87,10 @@
   transition:
     border-color var(--motion-duration-fast) var(--motion-ease-out),
     background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-pa-sched-textarea::placeholder {
+  color: var(--motion-placeholder);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-sched-textarea:hover:not(:disabled):not(:focus) {
@@ -122,10 +126,10 @@
 .om-pa-sched-card {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  padding: 14px 16px;
+  gap: var(--motion-space-12);
+  padding: var(--motion-space-16);
   border: 0;
-  border-radius: 18px;
+  border-radius: var(--motion-radius-xl);
   background: var(--motion-inset);
   box-sizing: border-box;
 }
@@ -158,34 +162,34 @@
 }
 
 .om-pa-sched-title {
-  font-size: 14px;
+  font-size: var(--motion-text-body);
   font-weight: var(--motion-weight-semibold);
-  color: var(--motion-text);
+  color: var(--motion-strong);
 }
 
 .om-pa-sched-cadence {
-  padding: 2px 8px;
+  padding: var(--motion-space-2) var(--motion-space-8);
   border-radius: var(--motion-radius-pill);
   background: var(--motion-panel);
-  color: var(--motion-muted);
-  font-size: 11px;
+  color: var(--motion-dim);
+  font-size: var(--motion-text-xs);
   font-weight: var(--motion-weight-medium);
 }
 
 .om-pa-sched-desc {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--motion-text-md);
   color: var(--motion-muted);
-  line-height: 1.45;
+  line-height: var(--motion-leading-body);
 }
 
 .om-pa-sched-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--motion-space-6);
   flex-wrap: wrap;
-  font-size: 11px;
-  color: var(--motion-muted);
+  font-size: var(--motion-text-xs);
+  color: var(--motion-dim);
 }
 
 .om-pa-sched-actions {
@@ -225,14 +229,14 @@
 }
 
 .om-pa-digest-title {
-  font-size: 14px;
+  font-size: var(--motion-text-body);
   font-weight: var(--motion-weight-semibold);
   color: var(--motion-text);
 }
 
 .om-pa-digest-body {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--motion-text-md);
   line-height: 1.62;
   color: var(--motion-muted);
 }
@@ -259,7 +263,7 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 14px;
+  font-size: var(--motion-text-body);
   font-weight: var(--motion-weight-semibold);
   color: var(--motion-text);
 }
@@ -275,7 +279,7 @@
   border-radius: var(--motion-radius-md);
   background: transparent;
   color: var(--motion-muted);
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   font-weight: var(--motion-weight-medium);
   cursor: pointer;
   transition:
@@ -304,7 +308,7 @@
 }
 
 .om-pa-kpi-label {
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   font-weight: var(--motion-weight-medium);
   color: var(--motion-muted);
 }
@@ -322,7 +326,7 @@
 }
 
 .om-pa-kpi-value {
-  font-size: 24px;
+  font-size: var(--motion-text-section);
   font-weight: var(--motion-weight-semibold);
   color: var(--motion-text);
   line-height: 1.1;
@@ -353,7 +357,7 @@
 }
 
 .om-pa-about-session-title {
-  font-size: 13px;
+  font-size: var(--motion-text-md);
   font-weight: var(--motion-weight-medium);
   color: var(--motion-text);
   overflow: hidden;
@@ -375,7 +379,7 @@
 
 .om-pa-persona-prose {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--motion-text-md);
   line-height: 1.58;
   color: var(--motion-muted);
   white-space: pre-line;
@@ -405,7 +409,7 @@
   border-radius: var(--motion-radius-pill);
   background: var(--motion-panel);
   color: var(--motion-text);
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   font-weight: var(--motion-weight-medium);
   cursor: pointer;
   transition: background var(--motion-duration-fast) var(--motion-ease-out);
@@ -434,7 +438,7 @@
 .om-pa-msg-body {
   min-width: 0;
   color: var(--motion-text);
-  font-size: 14px;
+  font-size: var(--motion-text-body);
   line-height: 1.62;
 }
 
@@ -452,7 +456,7 @@
 
 .om-pa-msg-body .om-sa-md-heading {
   margin: 4px 0 0;
-  font-size: 14px;
+  font-size: var(--motion-text-body);
   font-weight: var(--motion-weight-semibold);
   line-height: 1.4;
   color: var(--motion-text);
@@ -478,7 +482,7 @@
   border-radius: var(--motion-radius-sm);
   background: var(--motion-panel);
   font-family: var(--motion-font-mono);
-  font-size: 12.5px;
+  font-size: var(--motion-text-md);
 }
 
 .om-pa-msg-body .om-sa-md-link,
@@ -502,7 +506,7 @@
 .om-pa-msg-body .om-sa-md-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: var(--motion-text-md);
 }
 
 .om-pa-msg-body .om-sa-md-table th,
@@ -602,12 +606,12 @@
   gap: 6px;
   min-width: 0;
   flex: 1 1 auto;
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   color: var(--motion-text);
 }
 
 .om-pa-art-title {
-  font-size: 12.5px;
+  font-size: var(--motion-text-md);
   font-weight: var(--motion-weight-medium);
   color: var(--motion-text);
   overflow: hidden;
@@ -617,7 +621,7 @@
 
 .om-pa-art-dim,
 .om-pa-art-sub {
-  font-size: 11px;
+  font-size: var(--motion-text-xs);
   color: var(--motion-muted);
   white-space: nowrap;
   flex-shrink: 0;
@@ -641,7 +645,7 @@
   border-radius: var(--motion-radius-md);
   background: color-mix(in srgb, var(--motion-text) 8%, transparent);
   color: var(--motion-text);
-  font-size: 11.5px;
+  font-size: var(--motion-text-sm);
   font-weight: var(--motion-weight-medium);
   text-decoration: none;
   white-space: nowrap;
@@ -778,7 +782,7 @@
 }
 
 .om-pa-thinking-label {
-  font-size: 13px;
+  font-size: var(--motion-text-md);
   line-height: 1.35;
   color: var(--motion-muted);
   white-space: nowrap;
@@ -845,7 +849,7 @@
   border-radius: var(--motion-radius-full);
   background: var(--motion-inset);
   color: var(--motion-muted);
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
@@ -893,7 +897,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   color: var(--motion-muted);
 }
 
@@ -906,7 +910,7 @@
 
 .om-pa-digest-disclosure > summary {
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   font-weight: 500;
   color: var(--motion-text);
   list-style: none;
@@ -924,7 +928,7 @@
 
 .om-pa-digest-disclosure .om-pa-digest-body {
   margin: 8px 0 0;
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   line-height: 1.5;
   color: var(--motion-muted);
   white-space: pre-wrap;
@@ -1011,12 +1015,12 @@
 }
 
 .om-pa-archive-hit-meta {
-  font-size: 11px;
+  font-size: var(--motion-text-xs);
   color: var(--motion-muted);
 }
 
 .om-pa-archive-hit-snippet {
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   line-height: 1.4;
   color: var(--motion-text);
   display: -webkit-box;
@@ -1052,4 +1056,138 @@
   font-size: var(--motion-text-xs);
   line-height: 1.4;
   color: var(--motion-muted);
+}
+
+/* IM-first onboarding hero + capability tryout empty state */
+.om-pa-empty-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--motion-space-8);
+}
+
+.om-pa-empty-title {
+  letter-spacing: -0.015em;
+}
+
+.om-pa-im-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-12);
+  width: 100%;
+  max-width: 620px;
+  padding: var(--motion-space-16);
+  border: 0;
+  border-radius: var(--motion-radius-xl);
+  background: light-dark(var(--motion-panel), var(--motion-gallery-surface));
+  text-align: left;
+  box-sizing: border-box;
+}
+
+.om-pa-im-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--motion-space-10);
+}
+
+.om-pa-im-kicker {
+  font-size: var(--motion-text-md);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-im-all-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--motion-space-2);
+  padding: var(--motion-space-2) var(--motion-space-6);
+  border: 0;
+  border-radius: var(--motion-radius-md);
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-im-all-btn:hover {
+  color: var(--motion-strong);
+}
+
+.om-pa-im-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--motion-space-8);
+}
+
+@container (max-width: 440px) {
+  .om-pa-im-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-im-platform-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--motion-space-8);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--motion-space-10) var(--motion-space-12);
+  border: 0;
+  border-radius: var(--motion-radius-lg);
+  background: light-dark(var(--motion-raised), var(--design-card));
+  color: var(--motion-strong);
+  cursor: pointer;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-im-platform-btn:hover {
+  background: light-dark(var(--motion-hover), var(--motion-panel));
+}
+
+:root[data-motion-ui][data-motion-studio] .om-pa-im-platform-btn:hover .om-pa-im-platform-cta {
+  color: var(--motion-strong);
+}
+
+.om-pa-im-platform-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+  min-width: 0;
+}
+
+.om-pa-im-platform-name {
+  font-size: var(--motion-text-md);
+  font-weight: var(--motion-weight-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.om-pa-im-platform-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--motion-space-2);
+  color: var(--motion-dim);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-pa-im-foot {
+  margin: 0;
+}
+
+.om-pa-im-connected {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--motion-space-10);
+  padding: var(--motion-space-8) var(--motion-space-12) var(--motion-space-8) var(--motion-space-16);
+  border: 0;
+  border-radius: var(--motion-radius-pill);
+  background: var(--motion-panel);
+  max-width: 100%;
+}
+
+.om-pa-im-connected-text {
+  color: var(--motion-text);
 }

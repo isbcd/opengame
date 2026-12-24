@@ -12,7 +12,6 @@ import {
   localizeScheduleTask,
   sessionStateLabel,
   type AttachedTarget,
-  type MainView,
 } from './personalAgentHelpers';
 
 type UsePersonalAgentPaletteArgs = {
@@ -28,7 +27,6 @@ type UsePersonalAgentPaletteArgs = {
   setPaletteDismissed: (dismissed: boolean) => void;
   setPaletteIndex: (index: number) => void;
   setAttachedTarget: (target: AttachedTarget | null) => void;
-  setMainView: (view: MainView) => void;
   setAlertsOpen: (open: boolean) => void;
   setScheduleComposerOpen: (open: boolean) => void;
   handleSend: (overrideText?: string) => Promise<void>;
@@ -50,7 +48,6 @@ export function usePersonalAgentPalette({
   setPaletteDismissed,
   setPaletteIndex,
   setAttachedTarget,
-  setMainView,
   setAlertsOpen,
   setScheduleComposerOpen,
   handleSend,
@@ -136,18 +133,6 @@ export function usePersonalAgentPalette({
   const slashPaletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [
       {
-        id: 'slash-for-you',
-        trigger: '/',
-        category: 'views',
-        token: '/for-you',
-        title: t('Picked for you'),
-        description: t('Browse proactive briefs, approvals, and creative sparks'),
-        badge: 'UI surface',
-        icon: 'sparkling-line',
-        aliases: ['briefs', 'ideas', 'picked'],
-        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => setMainView('briefs')),
-      },
-      {
         id: 'slash-follow-up',
         trigger: '/',
         category: 'views',
@@ -157,7 +142,7 @@ export function usePersonalAgentPalette({
         badge: 'UI surface',
         icon: 'time-line',
         aliases: ['routines', 'cron', 'schedule'],
-        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => setMainView('schedules')),
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => paletteActionsRef.current.openDrawerTo('schedules')),
       },
       {
         id: 'slash-about',
@@ -169,7 +154,7 @@ export function usePersonalAgentPalette({
         badge: 'UI surface',
         icon: 'user-3-line',
         aliases: ['profile', 'overview', 'digest'],
-        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => setMainView('about')),
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => paletteActionsRef.current.openDrawerTo('memory')),
       },
       {
         id: 'slash-tasks',
@@ -352,7 +337,7 @@ export function usePersonalAgentPalette({
         aliases: ['timer', 'daily', 'weekly'],
         onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => {
           setScheduleComposerOpen(true);
-          setMainView('schedules');
+          paletteActionsRef.current.openDrawerTo('schedules');
         }),
       },
       {
@@ -438,7 +423,7 @@ export function usePersonalAgentPalette({
       });
     }
     return items;
-  }, [connectedPlatforms, setAlertsOpen, setMainView, setScheduleComposerOpen, t]);
+  }, [connectedPlatforms, setAlertsOpen, setScheduleComposerOpen, t]);
 
   const mentionPaletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [];
