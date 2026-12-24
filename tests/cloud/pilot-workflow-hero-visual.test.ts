@@ -112,6 +112,8 @@ test('Hero Visual workflowChannel enforces single-poster scope in bound, compact
       label: `Product Reference Angle ${idx} ${'X'.repeat(60)}`,
       ref: { type: 'asset' as const, assetId, versionId },
       source: 'upload' as const,
+      stepId: 'upload',
+      pinned: false,
       tags: ['product'],
       addedAt: 1000 + idx,
     };
