@@ -266,6 +266,7 @@ export function EntitlementModalHost() {
       pendingRedirectDraft={request.pendingRedirectDraft}
       onBeforeAuthRedirect={request.onBeforeAuthRedirect}
       onAuthSuccess={request.onAuthSuccess}
+      onOfferContinue={request.onOfferContinue}
       onCompleted={clearIfCurrent}
       onClose={() => {
         // Dismissing the guest sign-in prompt cancels the login intent saved by the click.

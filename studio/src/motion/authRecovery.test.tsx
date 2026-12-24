@@ -23,6 +23,7 @@ import {
   clearGuestStudioAutoSubmit,
   hasPendingGuestStudioAutoSubmit,
 } from './authRecoveryStore';
+import { getPrivateStorageEpoch, setPrivateSwrIdentity } from './swrCache';
 import { WORKSPACE_LOCATION_CHANGED } from '../utils/workspaceHistory';
 import { assetRequest } from './assetClient';
 import { AssetBrowserContent, useAssetBrowser } from './AssetBrowser';
@@ -47,6 +48,41 @@ afterEach(() => {
 });
 
 describe('authRecovery (A01 / A03)', () => {
+  it.each(['open_editor', 'use_template'] as const)('offers %s once and rejects a late click after switching accounts', async action => {
+    const draft = {
+      action, templateId: action === 'use_template' ? 'custom-agents' : undefined,
+      returnTo: '/', idempotencyKey: 'original-click', savedAt: Date.now(),
+    };
+    history.replaceState(null, '', '/');
+    setPrivateSwrIdentity({ userId: 'first' });
+    const opening = { draft, epoch: getPrivateStorageEpoch() };
+    const dismiss = vi.fn();
+    const creation = Promise.withResolvers<boolean>();
+    const resume = vi.fn(() => creation.promise);
+    try {
+      await act(async () => root.render(
+        <I18nProvider initialLocale="en">
+          <AuthRecoveryNotice opening={opening} onDismissOpening={dismiss} onResumePendingDraft={resume} />
+        </I18nProvider>,
+      ));
+      const button = host.querySelector<HTMLButtonElement>('[data-kind="pending_draft"] button')!;
+      expect(button.textContent).toContain('Continue');
+      expect(resume).not.toHaveBeenCalled();
+      await act(async () => { button.click(); button.click(); });
+      expect(resume).toHaveBeenCalledExactlyOnceWith(draft);
+      await act(async () => creation.resolve(true));
+      expect(dismiss).toHaveBeenCalledOnce();
+      // A stale DOM click must be safe even before the account change has re-rendered the notice.
+      setPrivateSwrIdentity({ userId: 'second' });
+      await act(async () => button.click());
+      expect(resume).toHaveBeenCalledOnce();
+      expect(dismiss).toHaveBeenCalledTimes(2);
+      expect(readAuthPendingDraft()).toBeNull();
+    } finally {
+      setPrivateSwrIdentity(null);
+    }
+  });
+
   it('classifies 401 auth_required and 503 auth_unavailable distinctly', () => {
     expect(classifyAuthHttpError(401, { code: 'UNAUTHORIZED', errorCode: 'auth_required' })?.kind).toBe('auth_required');
     expect(classifyAuthHttpError(503, { code: 'AUTH_UNAVAILABLE', errorCode: 'auth_unavailable' })?.kind).toBe('auth_unavailable');

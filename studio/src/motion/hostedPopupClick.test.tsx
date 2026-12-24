@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { openEntitlementModal, subscribeEntitlementModal } from './entitlementModalBus';
 import { EmbeddedLoginModal } from './EmbeddedLoginModal';
+import { getPrivateStorageEpoch } from './swrCache';
+import { readAuthPendingDraft } from './authRecoveryStore';
 import { trackMotion } from './tracking';
 import { trackV2ElementClicked } from './trackingV2';
 
@@ -12,11 +14,15 @@ vi.mock('../utils/hostedPopup', async original => ({
 }));
 vi.mock('./tracking', async original => ({ ...await original<typeof import('./tracking')>(), trackMotion: vi.fn() }));
 vi.mock('./trackingV2', async original => ({ ...await original<typeof import('./trackingV2')>(), trackV2ElementClicked: vi.fn() }));
+let exchange: Parameters<typeof import('./hostedPopupLogin').beginStudioLogin>[0];
 vi.mock('./hostedPopupLogin', () => ({
-  beginStudioLogin: (options: { disconnect: () => void }) => ({
-    providers: async () => ({ providers: ['github', 'email'], turnstile: { enabled: false } }),
-    signal: new AbortController().signal, abort: vi.fn(), current: () => true, popup: options.disconnect,
-  }),
+  beginStudioLogin: (options: typeof exchange) => {
+    exchange = options;
+    return {
+      providers: async () => ({ providers: ['github', 'email'], turnstile: { enabled: false } }),
+      signal: new AbortController().signal, abort: vi.fn(), current: () => true, popup: options.disconnect,
+    };
+  },
 }));
 vi.mock('../api/directEmail', () => ({
   directEmail: () => ({ transport: { start: async () => ({ kind: 'password' }) } }),
@@ -88,3 +94,37 @@ it.each([false, true])('shares a single primary click across email, change and p
     host.remove();
   }
 });
+
+it.each(['email', 'provider', 'cancel', 'change address', 'provider retry', 'stale account'])(
+  'offers a manual workspace action only for the original completed login (%s)', async method => {
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    const offer = vi.fn();
+    try {
+      await act(async () => root.render(<EmbeddedLoginModal open mode="guest" hookId="template_use"
+        onOfferContinue={offer} onClose={() => {}} />));
+      const email = method === 'email' || method === 'change address' || method === 'stale account';
+      if (email) {
+        await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+        expect(host.querySelector('input[type=password]')).toBeTruthy();
+      }
+      if (method === 'cancel') await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click());
+      if (method === 'provider retry' || method === 'provider') {
+        const provider = host.querySelector<HTMLButtonElement>('[data-auth-provider=github]')!;
+        await act(async () => provider.click());
+        if (method === 'provider retry') await act(async () => provider.click());
+      }
+      if (method === 'change address') await act(async () => host.querySelector<HTMLButtonElement>('.om-auth-account button')!.click());
+      expect(offer).not.toHaveBeenCalled();
+      const result = email && method !== 'change address'
+        ? { method: 'email' as const, ownerEpoch: getPrivateStorageEpoch() + Number(method === 'stale account') }
+        : { method: 'provider' as const };
+      await act(async () => { await exchange.complete(result); await exchange.complete(result); });
+      expect(offer).toHaveBeenCalledTimes(method === 'email' || method === 'provider' ? 1 : 0);
+      expect(readAuthPendingDraft()).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  },
+);

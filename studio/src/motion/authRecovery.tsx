@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { isCurrentPrivateStorageEpoch } from './swrCache';
 import { Button } from 'open-design-ui/button';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
@@ -28,6 +29,8 @@ export * from './authRecoveryStore';
 
 export interface AuthRecoveryNoticeProps {
   readonly signedIn?: boolean;
+  readonly opening?: { draft: AuthPendingDraft; epoch: number } | null;
+  readonly onDismissOpening?: () => void;
   readonly onRetry?: () => void;
   readonly onResumePendingDraft?: (draft: AuthPendingDraft) => Promise<boolean> | boolean;
   readonly onLoginNavigate?: (url: string) => void;
@@ -45,17 +48,21 @@ export interface AuthRecoveryNoticeProps {
  */
 export function AuthRecoveryNotice({
   signedIn = true,
+  opening,
+  onDismissOpening,
   onRetry,
   onResumePendingDraft,
   onLoginNavigate,
 }: AuthRecoveryNoticeProps) {
   const { t } = useI18n();
   const [recovery, setRecovery] = useState<AuthRecoveryDetail | null>(null);
-  const [pendingDraft, setPendingDraft] = useState<AuthPendingDraft | null>(() => {
+  const [storedDraft, setPendingDraft] = useState<AuthPendingDraft | null>(() => {
     const draft = readAuthPendingDraft();
     restoreHomeDraftIfMissing(draft);
     return draft;
   });
+  const pendingDraft = recovery ? storedDraft : opening?.draft ?? storedDraft;
+  const submitting = useRef(false);
   const [resuming, setResuming] = useState(false);
 
   useEffect(() => {
@@ -137,23 +144,28 @@ export function AuthRecoveryNotice({
   }, [onRetry]);
 
   const handleResumeDraft = useCallback(async () => {
-    if (!pendingDraft || resuming || !matchesAuthReturnPath(pendingDraft.returnTo)) return;
+    if (!pendingDraft || submitting.current || !matchesAuthReturnPath(pendingDraft.returnTo)) return;
+    if (opening && !isCurrentPrivateStorageEpoch(opening.epoch)) return onDismissOpening?.();
+    submitting.current = true;
     setResuming(true);
     try {
       const ok = onResumePendingDraft ? await onResumePendingDraft(pendingDraft) : true;
-      if (ok) {
+      if (ok && opening) onDismissOpening?.();
+      else if (ok) {
         clearAuthPendingDraft();
         setPendingDraft(null);
       }
     } finally {
+      submitting.current = false;
       setResuming(false);
     }
-  }, [pendingDraft, resuming, onResumePendingDraft]);
+  }, [pendingDraft, opening, onDismissOpening, onResumePendingDraft]);
 
   const handleDiscardDraft = useCallback(() => {
+    if (opening) return onDismissOpening?.();
     clearAuthPendingDraft();
     setPendingDraft(null);
-  }, []);
+  }, [opening, onDismissOpening]);
 
   if (recovery) {
     const isUnavailable = recovery.kind === 'auth_unavailable';

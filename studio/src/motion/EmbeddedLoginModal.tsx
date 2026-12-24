@@ -113,8 +113,9 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const committed = useRef(false);
   // The signal identifies one email attempt in memory. A restart cannot reclaim a consumed click.
   const interactionOwner = useRef<'guest' | AbortSignal | null>('guest');
+  const openingProviderStarted = useRef(false);
   const cancelInteraction = () => {
-    if (!isGameInteraction(props.pendingRedirectDraft)) return;
+    if (!props.onOfferContinue && !isGameInteraction(props.pendingRedirectDraft)) return;
     interactionOwner.current = null;
     cancelAuthPendingIntent();
   };
@@ -188,7 +189,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   useEffect(() => {
     setEmailExpired(false);
     setProviderFailed(false);
-    if (!props.open) { interactionOwner.current = 'guest'; setSavedEmail(''); return; }
+    if (!props.open) { openingProviderStarted.current = false; interactionOwner.current = 'guest'; setSavedEmail(''); return; }
     setConfiguration(null);
     setFailed(recordingBlocked.current);
     setGoogleError(false);
@@ -204,6 +205,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     clearGuestStudioAutoSubmit();
     if (hostedPopupApi) {
       const originalInteraction = latest.current.onAuthSuccess;
+      const offer = latest.current.onOfferContinue;
       const attempt = beginStudioLogin({
         returnTo, hookId: props.hookId, entryId, studioId: props.attribution?.studioId, workType: props.attribution?.workType,
         onEmailExpired: () => setEmailExpired(true),
@@ -228,7 +230,11 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
             ? owner === 'guest'
             : owner === attempt.signal && result.ownerEpoch !== undefined
               && current.onAuthSuccess === originalInteraction && isCurrentPrivateStorageEpoch(result.ownerEpoch);
-          if (mayResume) await resumeGameInteraction(current);
+          if (mayResume && offer && current.onOfferContinue === offer) {
+            try { await offer(); } catch {
+              // fail-open: Navigation failures must not undo a confirmed login.
+            }
+          } else if (mayResume) await resumeGameInteraction(current);
           if (!closed.current) (current.onCompleted ?? current.onClose)();
         },
       });
@@ -271,7 +277,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     else saveInteraction();
   };
   const restart = (address?: string) => {
-    if (direct && savedEmail) cancelInteraction();
+    if (direct && (savedEmail || props.onOfferContinue)) cancelInteraction();
     setSavedEmail(address ?? '');
     direct?.abort();
     setConfiguration(null);
@@ -371,7 +377,8 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           onAuthenticated={direct?.finish ?? authenticated}
           onEmailStart={direct ? address => {
             setProviderFailed(false);
-            if (isGameInteraction(props.pendingRedirectDraft)) {
+            if (openingProviderStarted.current) cancelInteraction();
+            if (props.onOfferContinue || isGameInteraction(props.pendingRedirectDraft)) {
               if (interactionOwner.current === 'guest') interactionOwner.current = direct.signal;
               else if (savedEmail.toLowerCase() !== address.toLowerCase()) interactionOwner.current = null;
               cancelAuthPendingIntent();
@@ -381,7 +388,10 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           } : undefined}
           onProvider={direct ? provider => {
             setProviderFailed(false);
-            if (interactionOwner.current !== 'guest') cancelInteraction();
+            // A provider may sever its opener while the same login is still in progress.
+            // Retire the opening click only when the user actually starts another attempt.
+            if (openingProviderStarted.current || interactionOwner.current !== 'guest') cancelInteraction();
+            openingProviderStarted.current = Boolean(props.onOfferContinue);
             reportPrimaryClick();
             setRedirecting(true);
             void direct.popup(provider);

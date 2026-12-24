@@ -53,6 +53,8 @@ export interface EntitlementModalRequest {
   onBeforeAuthRedirect?: () => void;
   /** Called in place after popup sign-in refreshes the session, before closing the modal. */
   onAuthSuccess?: () => void | Promise<void>;
+  /** Offer an opening action for manual confirmation in the originating page. */
+  onOfferContinue?: () => void | Promise<void>;
   /** Called when the user dismisses the guest sign-in prompt without signing in. */
   onAuthCancel?: () => void;
 }
