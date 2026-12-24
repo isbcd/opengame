@@ -30,6 +30,7 @@ import { DEFAULT_CLOUD_LLM_MODEL, discoverDefaultPilotModel } from './llm-client
 export { DEFAULT_CLOUD_LLM_MODEL, discoverDefaultPilotModel, resetDefaultPilotModelCacheForTests } from './llm-client-helpers.ts';
 
 export type HttpLlmOwnerIdentity = {
+  authUserId?: string;
   appUserId: string;
   externalWorkspaceId: string;
   amrWorkspaceMemberId: string;
@@ -100,9 +101,9 @@ export function resolveEnvLlmConfig(
     if (!targetBase) return null;
     const internalToken =
       env.OPENDESIGN_INTERNAL_API_TOKEN?.trim()
-      || env[LEGACY_INTERNAL_TOKEN_ENV]?.trim()
-      || env.AMR_INTERNAL_TOKEN?.trim()
       || env.OPENDESIGN_S2S_API_KEY?.trim()
+      || env.AMR_INTERNAL_TOKEN?.trim()
+      || env[LEGACY_INTERNAL_TOKEN_ENV]?.trim()
       || '';
     const cleanBase = targetBase.replace(/\/+$/, '');
     const explicitModel = env[PA_MODEL_ENV]?.trim();
@@ -367,7 +368,7 @@ function buildOpenAiHeaders(
           amrWorkspaceRole: ownerIdentity.amrWorkspaceRole,
           amrWorkspaceLifecycleState: ownerIdentity.amrWorkspaceLifecycleState,
           appUserId: ownerIdentity.appUserId,
-          externalUserId: owner.ownerId,
+          externalUserId: ownerIdentity.authUserId || owner.ownerId,
         },
         { 'x-request-id': requestId },
       );

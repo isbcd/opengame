@@ -148,9 +148,9 @@ function parsePositiveIntEnv(raw: string | undefined, fallback: number): number 
 function resolveWorkerInternalToken(env: EnvSource): string | undefined {
   return (
     env.OPENDESIGN_INTERNAL_API_TOKEN?.trim()
-    || env[LEGACY_INTERNAL_TOKEN_ENV]?.trim()
-    || env.AMR_INTERNAL_TOKEN?.trim()
     || env.OPENDESIGN_S2S_API_KEY?.trim()
+    || env.AMR_INTERNAL_TOKEN?.trim()
+    || env[LEGACY_INTERNAL_TOKEN_ENV]?.trim()
     || undefined
   );
 }
@@ -422,7 +422,7 @@ export async function bootstrapChannelsWorkerFromEnv(
     : undefined;
 
   const personalAgentBrain = createCloudAmrBrainPort({
-    amrApiInternalUrl: env.AMR_API_INTERNAL_URL,
+    amrApiInternalUrl: env.AMR_API_INTERNAL_URL?.trim() || env.OPENDESIGN_API_URL?.trim(),
     linkUrl: env.OPENDESIGN_LINK_URL,
     pilotUrls: env.PILOT_URLS,
     internalToken,

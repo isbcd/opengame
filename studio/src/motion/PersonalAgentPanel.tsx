@@ -17,7 +17,12 @@ import { buildLoginUrl } from './accountLogin';
 import { currentReturnToPath } from './authRecoveryStore';
 import { gatewayRequest, type CloudApiError } from './gatewayClient';
 import { isOdSilentSignInPending, useOdSilentSignInPending } from './odSilentSignIn';
-import { subscribePrivateAccountChanged } from './swrCache';
+import {
+  getPrivateSwrIdentity,
+  isPrivateAccountSignOutDispatch,
+  subscribePrivateAccountChanged,
+  subscribePrivateSwrIdentity,
+} from './swrCache';
 import { PersonalAgentChatStream } from './personal-agent/PersonalAgentChatStream';
 import { PersonalAgentDock } from './personal-agent/PersonalAgentDock';
 import { PersonalAgentDrawer, type DrawerTab } from './personal-agent/PersonalAgentDrawer';
@@ -29,7 +34,10 @@ import {
   type AlertItem,
   type AttachedTarget,
 } from './personal-agent/personalAgentHelpers';
-import { publishPersonalAgentPresence } from './personal-agent/personalAgentPresence';
+import {
+  publishPersonalAgentAuthRequired,
+  publishPersonalAgentPresence,
+} from './personal-agent/personalAgentPresence';
 import { usePersonalAgentActions } from './personal-agent/usePersonalAgentActions';
 import { usePersonalAgentPalette } from './personal-agent/usePersonalAgentPalette';
 import './personalAgent.css';
@@ -115,6 +123,10 @@ export function PersonalAgentPanel({
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const sendingRef = useRef(false);
   const sendEpochRef = useRef(0);
+  const accountEpochRef = useRef(0);
+  const lastAccountIdentityRef = useRef<string | null>(getPrivateSwrIdentity());
+  const authRequiredRef = useRef(authRequired);
+  authRequiredRef.current = authRequired;
   const previousState = useRef<PersonalAgentStateSnapshot | null>(null);
   const skipNextAutoScrollRef = useRef(false);
 
@@ -145,8 +157,12 @@ export function PersonalAgentPanel({
   }, [state]);
 
   useEffect(() => {
-    if (state) publishPersonalAgentPresence(state, channels);
-  }, [state, channels]);
+    if (authRequired) {
+      publishPersonalAgentAuthRequired(true);
+    } else if (state) {
+      publishPersonalAgentPresence(state, channels);
+    }
+  }, [authRequired, state, channels]);
 
   const enabledChannels = useMemo(
     () => channels.filter((c) => c.enabled),
@@ -172,6 +188,7 @@ export function PersonalAgentPanel({
   const loadState = useCallback(async (quiet = false) => {
     if (quiet && sendingRef.current) return;
     const requestEpoch = sendEpochRef.current;
+    const accountEpoch = accountEpochRef.current;
     if (!quiet) {
       setLoading(true);
       setError(null);
@@ -180,6 +197,7 @@ export function PersonalAgentPanel({
       const data = await odiRequest<PersonalAgentStateSnapshot>('personal-agent', 'GET', undefined, {
         suppressAuthRecovery: true,
       });
+      if (accountEpoch !== accountEpochRef.current) return;
       if (quiet && (sendingRef.current || requestEpoch !== sendEpochRef.current)) return;
       if (!data || !data.profile || !Array.isArray(data.messages)) {
         if (!quiet) setError(t('Could not load Personal Agent.'));
@@ -190,6 +208,7 @@ export function PersonalAgentPanel({
       setAuthRequired(false);
       setError(null);
     } catch (err) {
+      if (accountEpoch !== accountEpochRef.current) return;
       const apiErr = err as CloudApiError;
       if (apiErr.status === 401) {
         if (isOdSilentSignInPending()) {
@@ -201,7 +220,11 @@ export function PersonalAgentPanel({
         setError(apiErr.message || t('Could not load Personal Agent.'));
       }
     } finally {
-      if (!quiet && !(deferredForSilentAuthRef.current && isOdSilentSignInPending())) {
+      if (
+        accountEpoch === accountEpochRef.current
+        && !quiet
+        && !(deferredForSilentAuthRef.current && isOdSilentSignInPending())
+      ) {
         setLoading(false);
       }
     }
@@ -221,10 +244,55 @@ export function PersonalAgentPanel({
   }, [loadState, silentSignInPending]);
 
   useEffect(() => {
-    return subscribePrivateAccountChanged(() => {
+    const handleAccountBoundary = () => {
+      const signedOut = isPrivateAccountSignOutDispatch();
+      const nextIdentity = getPrivateSwrIdentity();
+      const identityChanged = nextIdentity !== lastAccountIdentityRef.current;
+      lastAccountIdentityRef.current = nextIdentity;
+
+      if (!signedOut && !identityChanged) {
+        // Same-account balance/plan updates fire bare account-changed events; preserve
+        // archived history and composer reply/attachment context unless recovering from 401.
+        if (authRequiredRef.current) {
+          accountEpochRef.current += 1;
+          sendEpochRef.current += 1;
+          deferredForSilentAuthRef.current = false;
+          setAuthRequired(false);
+          void loadState(false);
+        }
+        return;
+      }
+
+      accountEpochRef.current += 1;
+      sendEpochRef.current += 1;
+      sendingRef.current = false;
       deferredForSilentAuthRef.current = false;
+      setSending(false);
+      setPendingUserText(null);
+      setPendingReplyTo(null);
+      setPendingBaselineCount(0);
+      setArchivedPrefix([]);
+      setArchivedHasMore(null);
+      setReplyTarget(null);
+      setAttachedTarget(null);
+      if (signedOut) {
+        setState(null);
+        setAuthRequired(true);
+        setError(null);
+        setLoading(false);
+        return;
+      }
+      setState(null);
+      setAuthRequired(false);
       void loadState(false);
-    });
+    };
+
+    const unsubAccount = subscribePrivateAccountChanged(handleAccountBoundary);
+    const unsubIdentity = subscribePrivateSwrIdentity(handleAccountBoundary);
+    return () => {
+      unsubAccount();
+      unsubIdentity();
+    };
   }, [loadState]);
 
   const hasActiveBackgroundWork = useMemo(

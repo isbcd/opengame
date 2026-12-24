@@ -23,7 +23,10 @@ import {
   ownerOf,
   parseSlashCommand,
   parseUnpairedDmClaimCommand,
+  resetChannelSessionKeys,
+  resolveExistingChannelSession,
   sanitizeSessionContextMeta,
+  upsertSessionWithGroupAlias,
 } from './router-helpers.ts';
 import {
   PERSONAL_AGENT_SESSION_ID,
@@ -373,7 +376,8 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     const actionKind = event.interactionAction?.kind;
     const cmd = actionKind ?? parsed?.command;
     const cmdArgs = event.interactionAction?.targetId ?? parsed?.args ?? '';
-    const existingSession = await store.getSession(channel.id, event.threadKey);
+    const { session: existingSession, fallbackThreadKey, resolvedViaChatAlias } =
+      await resolveExistingChannelSession(store, channel.id, event, cmd);
 
     const isCollaborator = (channel.config.collaboratorSenders ?? []).includes(event.senderId);
     const shouldRoutePersonalAgent = Boolean(deps.personalAgent)
@@ -634,7 +638,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     let promptText = event.text.trim();
     if (cmd === 'new') {
       if (!dryRun) {
-        await store.deleteSession(channel.id, event.threadKey);
+        await resetChannelSessionKeys(store, channel.id, event, fallbackThreadKey, existingSession, resolvedViaChatAlias);
       }
       activeChatId = undefined;
       promptText = cmdArgs.trim();
@@ -737,7 +741,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       );
       directTrackedChatId = result.chatId;
 
-      await store.upsertSession({
+      await upsertSessionWithGroupAlias(store, {
         channelId: channel.id,
         externalThreadKey: event.threadKey,
         externalChatId: event.chatId,
@@ -745,7 +749,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         externalSenderName: event.senderName ?? null,
         superAgentChatId: result.chatId,
         contextMeta: sanitizeSessionContextMeta(event.contextMeta),
-      });
+      }, event, fallbackThreadKey);
 
       const isAsyncTurnHandoff = result.state === 'running'
         && !result.assistantText.trim()
@@ -765,25 +769,12 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       }
 
       const outbound = await formatDirectTurnResult(deps, owner, event, result, dryRun);
-      const tone = result.state === 'failed'
-        ? 'error'
-        : result.state === 'waiting'
-          ? 'approval'
-          : 'done';
+      const tone = result.state === 'failed' ? 'error' : result.state === 'waiting' ? 'approval' : 'done';
       await directInteraction.finish(outbound, { tone });
-      return {
-        handled: true,
-        superAgentChatId: result.chatId,
-        replies: [toSimulateReply(outbound)],
-      };
+      return { handled: true, superAgentChatId: result.chatId, replies: [toSimulateReply(outbound)] };
     } catch (error) {
       return handleTurnError({
-        channel,
-        event,
-        isZh: isZhPrompt,
-        error,
-        interaction: directInteraction,
-        logLabel: 'Direct channel turn failed',
+        channel, event, isZh: isZhPrompt, error, interaction: directInteraction, logLabel: 'Direct channel turn failed',
       });
     } finally {
       unregisterDirect();
