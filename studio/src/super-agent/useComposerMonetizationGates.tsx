@@ -108,7 +108,7 @@ export function useComposerMonetizationGates({
       return { kind: 'plus', label: 'Plus', locked: true };
     }
     return { kind: 'none', locked: false };
-  }, [cloudGuest, freeTrialActive, isFreePlanUser, isModelFreeEntitled, isPlusPlanUser, isProOrAbove, providers, signedInAccount, unifiedCloud]);
+  }, [cloudGuest, freeTrialActive, isFreePlanUser, isModelFreeEntitled, isPlusPlanUser, isProOrAbove, signedInAccount, unifiedCloud]);
 
   const activeModelMenuModality: Modality | null =
     openMenu === 'image-model' ? 'image'
