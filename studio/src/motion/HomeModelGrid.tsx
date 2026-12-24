@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { isModelRunnableOnProvider, type Model } from '../../../shared/gateway';
 import { openDesignModels } from '../../../shared/opendesign-models';
 import { currentProductId } from '../../../shared/product-identity';
@@ -124,17 +124,33 @@ function CampaignCard({ active, promoConfig, onExpire, onMarkCheckoutReturn }: {
       entry_id: entryId,
     });
   }, [active, entryId]);
+  const onExpireRef = useRef(onExpire);
+  onExpireRef.current = onExpire;
   useEffect(() => {
     if (!active || !hasCountdown) return;
+    let fired = false;
+    let timer = 0;
     const tick = () => {
       const expired = endsAtMs !== undefined ? Date.now() >= endsAtMs : !yearEndHeroActive();
-      if (expired) { onExpire(); return; }
+      if (expired) {
+        if (timer) {
+          window.clearInterval(timer);
+          timer = 0;
+        }
+        if (!fired) {
+          fired = true;
+          onExpireRef.current();
+        }
+        return;
+      }
       setTime(endsAtMs !== undefined ? computeCountdownUntil(endsAtMs) : readYearEndCountdown());
     };
-    const timer = window.setInterval(tick, 1000);
+    timer = window.setInterval(tick, 1000);
     tick();
-    return () => window.clearInterval(timer);
-  }, [active, endsAtMs, hasCountdown, onExpire]);
+    return () => {
+      if (timer) window.clearInterval(timer);
+    };
+  }, [active, endsAtMs, hasCountdown]);
   const pricingContext = trackedCampaignId
     ? { campaign: true, campaignId: trackedCampaignId }
     : { campaign: false };
@@ -221,6 +237,10 @@ export function HomeModelGrid({ active, showCampaign, yearEnd = true, exploreCon
     ? (exploreConfig.modelGrid?.items ?? []).map(item => ({ ...item, prelocalized: true }))
     : GRID_MODELS;
   const gridSectionLabel = (prismLoaded ? exploreConfig.modelGrid?.sectionLabel : undefined) || t('Generate with a model');
+  const handleExpireCampaign = useCallback(() => {
+    if (prismLoaded) setScheduleTick(prev => prev + 1);
+    onExpireCampaign();
+  }, [onExpireCampaign, prismLoaded]);
   if (!showYearEndCard && gridItems.length === 0) return null;
   // Every visitor sees all six tiles (guests, accounts without Cloud media, a catalogue that failed to load): the
   // catalogue only decides where a click lands. A served runnable model opens with that exact entry picked. Otherwise
@@ -252,7 +272,7 @@ export function HomeModelGrid({ active, showCampaign, yearEnd = true, exploreCon
   return (
     <section className="om-home-model-grid" data-campaign={showYearEndCard || undefined} data-tiles={gridItems.length > 0 || undefined}
       aria-label={gridSectionLabel}>
-      {showYearEndCard && <CampaignCard active={active} promoConfig={promoConfig} onExpire={() => { setScheduleTick(prev => prev + 1); onExpireCampaign(); }} onMarkCheckoutReturn={onMarkCheckoutReturn} />}
+      {showYearEndCard && <CampaignCard active={active} promoConfig={promoConfig} onExpire={handleExpireCampaign} onMarkCheckoutReturn={onMarkCheckoutReturn} />}
       {gridItems.length > 0 && (
         <div className="om-home-model-grid-tiles">
           {gridItems.map((entry, index) => {
