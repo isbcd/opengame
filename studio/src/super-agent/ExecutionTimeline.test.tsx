@@ -3737,3 +3737,37 @@ it('renders TV adaptation results in chat and defers to a native choice card whe
   expect(container.querySelector('.om-sa-tv-adaptation')?.textContent).toContain('One letter changes everything.');
   expect(container.querySelector('.om-sa-tv-adaptation button')).toBeNull();
 });
+
+it('keeps TV quotes in their original turns even when the next stage reuses the batch ID', async () => {
+  const chat = chatWithCards([]);
+  const onContinue = vi.fn();
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 404 }));
+  chat.messages = [];
+  for (const [i, name] of ['Character', 'Storyboard', 'Video'].entries()) {
+    const createdAt = chat.createdAt + i * 10;
+    const quote = {
+      quoteId: String(i + 1).repeat(128), canvasId: 'canvas', batchId: 'stage-default', expectedRevision: String(i + 1),
+      baselineCost: String(200 + i), retakeCap: '40', confirmed: i === 0,
+      nodeId: name, pricedNodeIds: [name], pricedNodeLabels: { [name]: name }, totalCanvasNodeCount: 3,
+    };
+    chat.messages.push(
+      { id: 'u' + i, role: 'user', text: 'Request ' + name, createdAt },
+      { id: 't' + i, role: 'tool', text: 'Quote', createdAt: createdAt + 1, toolEvent: {
+        tool: 'opendesign_studio_action', label: 'Quote', callId: 'q' + i, status: 'completed', startedAt: createdAt,
+        outputPreview: JSON.stringify({ studio: 'tv', action: 'stage_produce', projectId: 'proj', dryRun: true, confirmationRequired: true, quote }),
+      } },
+      { id: 'a' + i, role: 'assistant', text: 'Review ' + name, createdAt: createdAt + 2 },
+    );
+  }
+  container = document.body.appendChild(document.createElement('div'));
+  root = createRoot(container);
+  await act(async () => root!.render(<I18nProvider initialLocale="en">
+    <ExecutionTimeline {...timelineCallbacks} chat={chat} busy={false} sending={false} onContinueTvWorkflow={onContinue} />
+  </I18nProvider>));
+  const cards = [...container.querySelectorAll('.om-sa-tv-quote')];
+  expect(cards.map(c => c.getAttribute('data-tv-quote-state'))).toEqual(['confirmed', 'history', 'ready']);
+  expect(cards.slice(0, 2).every(c => !c.querySelector('[data-primary]'))).toBe(true);
+  expect(cards[2].textContent).toContain('202 credits');
+  expect(onContinue).not.toHaveBeenCalled();
+  expect(fetchSpy.mock.calls.filter(([, init]) => init?.method === 'POST')).toEqual([]);
+});

@@ -13188,13 +13188,104 @@ button.om-sa-stream-title:hover:not(:disabled) {
   gap: var(--motion-space-8);
 }
 
-.om-super-agent .om-sa-approval.om-sa-tv-quote[data-tv-quote-state='confirmed'] {
-  background: color-mix(in srgb, var(--motion-success) 9%, var(--motion-inset));
+/* The current quote is actionable. Prior quotes stay compact in their own turns. */
+.om-super-agent .om-sa-approval.om-sa-tv-quote {
+  background: var(--design-card);
+  gap: var(--motion-space-10);
 }
 
-.om-sa-approval.om-sa-tv-quote[data-tv-quote-state='confirmed'] .om-sa-approval-icon {
-  background: color-mix(in srgb, var(--motion-success) 16%, transparent);
+.om-sa-tv-quote .om-sa-approval-title-row {
+  color: var(--motion-accent);
+}
+
+.om-sa-tv-quote .om-sa-approval-title {
+  flex: 1;
+  font-size: var(--motion-text-body);
+  overflow-wrap: anywhere;
+}
+
+.om-sa-tv-quote .om-sa-approval-btn {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  padding-block: var(--motion-space-6);
+}
+
+.om-sa-tv-quote .om-sa-approval-btn[data-primary] {
+  flex: 1 0 auto;
+}
+
+.om-sa-tv-trial {
+  align-self: center;
+}
+
+.om-sa-tv-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--motion-space-4) var(--motion-space-12);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  color: var(--motion-text);
+  font-size: var(--motion-text-sm);
+  overflow-wrap: anywhere;
+}
+
+.om-sa-tv-cost,
+.om-sa-tv-record .om-sa-approval-details-toggle {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--motion-space-4) var(--motion-space-8);
+  font-variant-numeric: tabular-nums;
+}
+
+.om-sa-tv-cost:empty {
+  display: none;
+}
+
+.om-sa-tv-cost {
+  font-size: var(--motion-text-md);
+  border-top: 1px solid var(--motion-border-subtle);
+  padding-top: var(--motion-space-12);
+  color: var(--motion-strong);
+}
+
+.om-sa-tv-note {
+  font-size: var(--motion-text-xs);
+  color: var(--motion-muted);
+}
+
+.om-sa-tv-record .om-sa-approval-details-toggle {
+  align-items: center;
+  font-size: var(--motion-text-sm);
+  padding-block: var(--motion-space-8);
+  overflow-wrap: anywhere;
+}
+
+.om-sa-tv-record .om-sa-approval-details-toggle strong {
+  margin-inline-start: auto;
+  font-weight: var(--motion-weight-medium);
+  color: var(--motion-text);
+}
+
+.om-sa-tv-record .om-sa-approval-details-toggle svg:first-child {
   color: var(--motion-success);
+  transform: none;
+}
+
+.om-sa-tv-record .om-sa-approval-actions:not(:empty),
+.om-sa-tv-record .om-sa-tv-note,
+.om-sa-tv-quote details .om-sa-tv-items {
+  margin-top: var(--motion-space-8);
+}
+
+.om-sa-tv-quote details .om-sa-tv-items {
+  display: grid;
+  max-height: 12em;
+  overflow-y: auto;
 }
 
 .om-sa-tv-quote-error {
