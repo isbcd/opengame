@@ -524,6 +524,12 @@ export const en = {
     disconnect: 'Disconnect',
     disconnectedToast: 'Disconnected script-to-anchor edge',
   },
+  editorPackaging: {
+    settings: 'Titles & settings', presets: 'Title presets', opening: 'Opening', ending: 'Ending',
+    off: 'Off', modern: 'Modern', guofeng: 'Chinese', title: 'Title', episode: 'Episode',
+    subtitle: 'Opening subtitle', endingTitle: 'Ending text', next: 'Next episode', endText: 'To be continued',
+    speaker: 'Speaker captions', speakerName: 'Speaker name', tag: 'Speaker label', color: 'Speaker color',
+  },
   editorGuardrails: {
     safeZoneShow: 'Show safe zone guides',
     safeZoneHide: 'Hide safe zone guides',

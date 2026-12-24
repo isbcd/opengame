@@ -1,3 +1,5 @@
+import { PackagingControls, SpeakerControls } from './EditorPackaging';
+import { isCloud } from '@/api/cloud';
 import { useI18n } from '../../../store/useI18n';
 import { useStore, type StoreApi } from 'zustand';
 import React from 'react';
@@ -41,6 +43,8 @@ import {
 
 export interface EditorInspectorProps {
   timeline: EditorTimelineState;
+  title: string;
+  onSeek: (seconds: number) => void;
   selection: EditorSelection;
   playhead: StoreApi<number>;
   isZh: boolean;
@@ -90,13 +94,15 @@ const SUBTITLE_STYLES: ReadonlyArray<{
 export const EditorInspector: React.FC<EditorInspectorProps> = ({
   timeline,
   selection,
+  title,
+  onSeek,
   playhead,
   isZh,
   onChangeTimeline,
   onApplyStyleToAll,
   onSelect,
 }) => {
-  const { editorCaptions, editorGuardrails } = useI18n();
+  const { editorCaptions, editorGuardrails, editorPackaging } = useI18n();
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const selectedClip =
     selection?.kind === 'clip'
@@ -160,7 +166,12 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
     onSelect(null);
   };
 
-  const renderBackToSettingsButton = () => (
+  const renderBackToSettingsButton = () => isCloud() ? (
+    <Button type="button" size="xs" variant="ghost" onClick={() => onSelect(null)}
+      icon={<RiEqualizerLine size={13} aria-hidden="true" />}>
+      {editorPackaging.settings}
+    </Button>
+  ) : (
     <IconButton
       type="button"
       variant="ghost"
@@ -210,6 +221,8 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
               placeholder={isZh ? '输入台词或旁白字幕…' : 'Enter subtitle text…'}
             />
           </div>
+
+          {isCloud() && <SpeakerControls timeline={timeline} change={onChangeTimeline} cue={selectedSubtitle} />}
 
           <div className="otv-ve-field">
             <span className="otv-ve-label">{isZh ? '字幕样式' : 'Subtitle Style'}</span>
@@ -1180,6 +1193,8 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
           <span className="otv-ve-status-text">{summaryLabel}</span>
           <span className="otv-ve-pill-badge is-neutral">{totalSec.toFixed(1)}s</span>
         </div>
+
+        {isCloud() && <PackagingControls timeline={timeline} change={onChangeTimeline} title={title} onSeek={onSeek} />}
 
         <div className="otv-ve-toggle-list">
           <label

@@ -1,4 +1,5 @@
-import { subtitleInk } from '@shared/editor-subtitle';
+import { cardOpacity, cardWindows, speakerAppearance } from './packagingPreview';
+import { cardInk, subtitleInk } from '@shared/editor-subtitle';
 import { useStore, type StoreApi } from 'zustand';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import RiArrowLeftSLine from 'open-design-ui/icons/arrow-left-s-line';
@@ -127,6 +128,10 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
   playingRef.current = playing;
   onPlayingRef.current = onPlayingChange;
 
+  const windows = useMemo(() => cardWindows(timeline), [timeline]);
+  const { titleCard, endingCard } = timeline.packaging ?? {};
+  const titleOpacity = cardOpacity(playheadSec, windows.title);
+  const endingOpacity = cardOpacity(playheadSec, windows.ending, true);
   const actualEnd = useMemo(() => computeActualContentEndSec(timeline), [timeline]);
   const totalDuration = actualEnd > 0 ? actualEnd : 0;
   const snapshot = useMemo(
@@ -367,7 +372,16 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
         <div className="otv-ve-stage-bounds">
           <div
             className="otv-ve-stage-frame"
-            style={{ '--ve-aspect': String(aspectNumeric) } as React.CSSProperties}
+            style={{
+              '--ve-aspect': String(aspectNumeric),
+              '--card-white': subtitleInk.white,
+              '--card-black': subtitleInk.black,
+              '--card-guofeng': cardInk.guofeng,
+              '--card-outline': cardInk.outline,
+              '--card-subtitle': cardInk.subtitle,
+              '--card-episode': cardInk.episode,
+              '--card-badge': cardInk.badge,
+            } as React.CSSProperties}
             data-aspect={timeline.aspectRatio}
           >
             {outgoingClip && outgoingUrl && (
@@ -515,6 +529,20 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
 
             {showSafeZone && <SafeZoneOverlay aspectNumeric={aspectNumeric} />}
 
+            {activeClip && titleOpacity > 0 && titleCard?.title?.trim() && (
+              <div className="otv-ve-card" data-style={titleCard.style} style={{ opacity: titleOpacity }}>
+                {titleCard.episode?.trim() && <span className="otv-ve-episode">{titleCard.episode.trim()}</span>}
+                {titleCard.title.trim()}
+                {titleCard.subtitle?.trim() && <small>{titleCard.subtitle.trim()}</small>}
+              </div>
+            )}
+            {activeClip && endingOpacity > 0 && endingCard?.text?.trim() && (
+              <div className="otv-ve-card is-ending" data-style={endingCard.style} style={{ opacity: endingOpacity }}>
+                {endingCard.text.trim()}
+                {endingCard.subtitle?.trim() && <small>{endingCard.subtitle.trim()}</small>}
+              </div>
+            )}
+
             {snapshot.subtitles.length > 0 && (
               <div className="otv-ve-subtitle-overlay" aria-live="polite" style={{
                 '--caption-white': subtitleInk.white,
@@ -524,13 +552,15 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
                 '--caption-yellow': subtitleInk.yellow,
               } as React.CSSProperties}>
                 {snapshot.subtitles.map((sub) => {
+                  const { color, tag } = speakerAppearance(sub, timeline.packaging);
                   const styleKind = sub.style ?? timeline.defaultSubtitleStyle ?? 'classic';
                   return (
                     <div
                       key={sub.id}
+                      style={{ color }}
                       className={`otv-ve-subtitle-cue style-${styleKind}`}
                     >
-                      {sub.text}
+                      {tag && '\u3010' + tag + '\u3011'}{sub.text}
                     </div>
                   );
                 })}

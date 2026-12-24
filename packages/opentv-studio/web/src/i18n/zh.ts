@@ -528,6 +528,12 @@ export const zh = {
     disconnect: '断开',
     disconnectedToast: '已断开脚本直连设定锚点的连线',
   },
+  editorPackaging: {
+    settings: '包装与设置', presets: '包装预设', opening: '片头', ending: '片尾',
+    off: '关闭', modern: '现代', guofeng: '国风', title: '片名', episode: '集标',
+    subtitle: '片头副标题', endingTitle: '片尾文案', next: '下集提示', endText: '未完待续',
+    speaker: '角色字幕', speakerName: '角色名', tag: '该角色的字幕标签', color: '该角色的字幕颜色',
+  },
   editorGuardrails: {
     safeZoneShow: '显示安全区辅助线',
     safeZoneHide: '隐藏安全区辅助线',

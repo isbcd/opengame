@@ -340,7 +340,16 @@ export interface EditorTimelineClip {
   thumbnailUrl?: string;
 }
 
+export type EditorCardStyle = 'modern' | 'guofeng';
+export interface EditorPackaging {
+  titleCard?: { title: string; episode?: string; subtitle?: string; startSec?: number; durationSec?: number; style?: EditorCardStyle } | null;
+  endingCard?: { text: string; subtitle?: string; durationSec?: number; style?: EditorCardStyle } | null;
+  speakerStyles?: Record<string, { tag?: string; color?: string }>;
+  subtitlePreset?: 'default' | 'guofeng' | 'cinematic' | 'bold';
+}
+
 export interface EditorTimelineState {
+  packaging?: EditorPackaging;
   aspectRatio: '16:9' | '9:16' | '1:1' | '4:3';
   fps: number;
   resolution: '720p' | '1080p';
@@ -437,6 +446,7 @@ export interface CanvasNodeData extends Record<string, unknown> {
   audioTrackKind?: 'voiceover' | 'bgm' | 'sfx';
   stage3d?: Stage3DState;
   editorTimeline?: EditorTimelineState;
+  packaging?: EditorPackaging;
 }
 
 export interface CanvasNode {
