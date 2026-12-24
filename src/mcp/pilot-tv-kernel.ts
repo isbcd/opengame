@@ -693,7 +693,7 @@ const TV_INTERACTIVE_CREATE_HINT =
   'production: { stylePreset: "anime_2d", stylePrompt: "Dawn light" }, nodes: [{ id: "s1", title: "Opening", role: "branch", ' +
   'characterIds: ["lead"], choiceTrigger: { mode: "at_end", countdownMs: 5000, timeoutChoiceId: "c1" }, ' +
   'choices: [{ id: "c1", label: "Leave", targetNodeId: "e1" }] }, { id: "e1", title: "Ending", role: "ending" }] } } }. ' +
-  'Cast: no external image URLs; use project referenceAssetPath only. stylePreset: cinematic_realism, anime_2d, guofeng_3d, cyberpunk_noir, suspense_thriller, commercial_clean.';
+  'Use project referenceAssetPath for portraits. Set countdownMs only for timed choices.';
 
 function parseNonNegativeBigInt(raw: string | number | undefined, field: string): bigint {
   if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0) return BigInt(raw);
@@ -2480,6 +2480,10 @@ export async function dispatchPilotTvTool(
             ? { ...baseParams, canvasId: rawArgs.canvasId.trim() }
             : baseParams;
         const storyResult = await port.interactiveStory(actor, { projectId, subAction, params: forwardedParams });
+        // Check the persisted revision, not the input patch or a later read. Keep drafts editable.
+        const audit = isPlainRecord(storyResult.story) && Array.isArray(storyResult.story.nodes)
+          ? runTvInteractiveAudit(storyResult.story as unknown as TvInternalInteractiveStoryGraph)
+          : undefined;
         const rawStoryId =
           typeof storyResult.storyId === 'string' && storyResult.storyId.trim()
             ? storyResult.storyId.trim()
@@ -2511,6 +2515,11 @@ export async function dispatchPilotTvTool(
             action: 'interactive_story',
             subAction,
             ...storyResult,
+            ...(audit ? { audit: {
+              passed: audit.passed,
+              summary: audit.summary,
+              issues: audit.issues.filter(issue => issue.severity === 'error').slice(0, 5),
+            } } : {}),
             ...(embedPath ? { embedPath } : {}),
           },
         };

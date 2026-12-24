@@ -3834,7 +3834,8 @@ test('a text-only interactive TV launch reaches Pilot without a clarification lo
     const user = done.messages.find(message => message.role === 'user');
     assert.equal(user?.interactionTrack, 'creative-align');
     assert.equal(user?.supportsChoiceCard, true);
-    assert.match(pilot.texts[0], /<opendesign_tv_interactive>/);
+    assert.match(pilot.texts[0], /<default_options>.*<option key="tvScenario">interactive-drama<[/]option>.*<[/]default_options>/s);
+    assert.doesNotMatch(pilot.texts[0], /<opendesign_tv_interactive>|adapt_drama|choiceTrigger/);
     assert.doesNotMatch(pilot.texts[0], /<clarification>|<opendesign_tv_adaptation>/);
   });
 }));

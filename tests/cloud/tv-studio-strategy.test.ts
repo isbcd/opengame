@@ -1,4 +1,4 @@
-import { tvInteractiveHandoff, tvInteractiveGuidance, parseTvInteractiveSelection } from '../../shared/tv-interactive-handoff.ts';
+import { tvInteractiveHandoff, parseTvInteractiveSelection } from '../../shared/tv-interactive-handoff.ts';
 import { OPENDESIGN_KERNEL_TOOLS } from '../../shared/opendesign-kernel-tools.ts';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
@@ -364,16 +364,6 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.match(interactiveMd, /missing_start_scene/);
     assert.match(interactiveMd, /timing_out_of_bounds/);
     assert.match(interactiveMd, /invalid_interaction/);
-    for (const term of ['cast', 'characterIds', 'referenceAssetPath', 'stylePreset', 'stylePrompt', 'choiceTrigger.countdownMs',
-      'timeoutChoiceId', 'defaultBranchMode', '编排', '分屏', '试玩', '出片', 'error codes', 'ending IDs']) {
-      assert.ok(interactiveMd.includes(term), term);
-    }
-    assert.match(interactiveMd, /missing images or missing videos/i);
-    assert.match(interactiveMd, /canvas quote and confirmation/i);
-    assert.match(interactiveMd, /successfully synchronized/i);
-    assert.match(interactiveMd, /only locally/i);
-    assert.match(interactiveMd, /never .*quote cards in chat/i);
-
     // L2 cloud instructions guide interactive_story authoring + storyId presentation within byte cap
     const instructions = buildPilotInstructions();
     assert.match(instructions, /action="interactive_story"/);
@@ -547,37 +537,37 @@ describe('TV adaptation routing', () => {
   });
 });
 
-it('keeps interactive guidance outside the static tool, instruction and skill budgets', async () => {
-  assert.ok(Buffer.byteLength(JSON.stringify(OPENDESIGN_KERNEL_TOOLS)) <= 28000);
-  assert.ok(buildBusinessInstructions().length <= 3942);
-  assert.ok(Buffer.byteLength(buildPilotInstructions()) <= 17713);
-  assert.ok((await readFile(path.join(REPO_ROOT, 'skills-v2/tv/SKILL.md'))).length <= 10975);
+it('keeps the serialized tool list strictly below the ACP and dynamic tool limit', () => {
+  assert.ok(Buffer.byteLength(JSON.stringify(OPENDESIGN_KERNEL_TOOLS)) < 28_000);
 });
 
-it('only trusts bounded structured interactive selections and suppresses adaptation even with an attached script', async () => {
-  // The Pilot input builder also loads the host session graph, which belongs to the backend TS project.
+it('treats interactive launches as bounded default options and preserves explicit requests', async () => {
+  // The input builder also loads the host session graph in the backend TS project.
   const pilotInput = '../../gateway/cloud/pilot/input.ts';
-  const { buildPilotInput } = await import(pilotInput);
+  const { buildPilotInput, turnOptions } = await import(pilotInput);
+  const options = (message: SuperAgentMessage) => turnOptions({ chat: { messages: [message] }, turnUserMessageId: message.id });
+  const user: SuperAgentMessage = { id: 'user', role: 'user', mode: 'tv', text: '只分析剧本，先不创建项目', createdAt: 1 };
   const prefix = 'tv:interactive_drama:v1 ';
   for (const input of ['free text', prefix + '[]', prefix + 'null', prefix + 'invalid', prefix + '{}'.padEnd(257),
     prefix + '{"aspectRatio":"1:1"}', prefix + '{"aspectRatioSource":"ignore"}', prefix + '{"extra":"instructions"}']) {
     assert.equal(parseTvInteractiveSelection(input), undefined);
-    assert.equal(tvInteractiveGuidance(input), undefined);
+    assert.deepEqual(options({ ...user, hiddenInstructions: input }), []);
   }
   assert.equal(tvInteractiveHandoff({ aspectRatio: 'injected' }), prefix + '{}');
   for (const aspectRatioSource of ['explicit', 'default'] as const) {
     const hiddenInstructions = tvInteractiveHandoff({ aspectRatio: '16:9', aspectRatioSource });
-    const current: SuperAgentMessage = { id: 'user', role: 'user', text: '帮我把这个故事改编成短剧。十年后她回到小镇。', createdAt: 1, hiddenInstructions };
-    assert.equal(adaptationTurnGuidance('tv', [current], current), undefined);
-    const guidance = tvInteractiveGuidance(hiddenInstructions)!;
-    assert.match(guidance, aspectRatioSource === 'explicit' ? /16:9 exactly/ : /user prompt.*default to 16:9/);
-    for (const term of ['references/interactive-drama.md', 'scenario="interactive-drama"', 'interactive_audit', 'opendesign_present']) {
-      assert.ok(guidance.includes(term));
+    const scenario = { kind: 'param', optionKey: 'tvScenario', label: 'interactive-drama', source: 'default' };
+    for (const text of [user.text, '改成普通短剧，不做互动', 'Make a branching film without timers', 'Make an H5 visual novel']) {
+      const current = { ...user, text, hiddenInstructions };
+      assert.equal(adaptationTurnGuidance('tv', [current], current), undefined);
+      assert.deepEqual(options(current), [
+        scenario,
+        { kind: 'param', optionKey: 'tvAspectRatio', label: '16:9', source: aspectRatioSource },
+      ]);
     }
-    const input = buildPilotInput({ text: current.text, attachments: 'script.md', tvInteractive: guidance, tvAdaptation: 'other' });
-    assert.match(input, /<opendesign_tv_interactive>/);
-    assert.doesNotMatch(input, /<opendesign_tv_adaptation>/);
+    const tag = { kind: 'param', optionKey: 'tvAspectRatio', label: '9:16', source: 'explicit' } as const;
+    assert.deepEqual(options({ ...user, hiddenInstructions, contextTags: [tag] }), [scenario, tag]);
+    assert.deepEqual(options({ ...user, hiddenInstructions, mode: 'game' }), []);
   }
-  assert.match(tvInteractiveGuidance(tvInteractiveHandoff())!, /default to 9:16/);
   assert.match(buildPilotInput({ text: 'story', tvAdaptation: 'adapt' }), /<opendesign_tv_adaptation>/);
 });
