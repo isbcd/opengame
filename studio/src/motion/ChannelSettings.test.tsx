@@ -1304,7 +1304,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
       feishuRadio.click();
     });
     await flushMicrotasks();
-    expect(editor.querySelector('.om-channel-feedback[data-tone="success"]')).not.toBeNull();
+    expect(editor.querySelector('.om-channel-feedback[data-tone="success"]')).toBeNull();
     expect(editor.querySelector<HTMLAnchorElement>('.om-channel-external-link')?.getAttribute('href')).toBe(
       `${FEISHU_OPEN_ORIGIN}/app`,
     );
