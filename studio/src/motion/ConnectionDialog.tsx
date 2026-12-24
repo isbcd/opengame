@@ -1,5 +1,6 @@
 import { Button } from "open-design-ui/button";
 import { IconButton } from "open-design-ui/icon-button";
+import { Input } from "open-design-ui/input";
 import { useMvpEditor } from "./StudioHost";
 import { useI18n } from '../i18n/I18n';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
@@ -72,7 +73,7 @@ function LegacyConnectionDialog(props: Props) {
     <div className="connection-dialog-bar">
       <h2 id="connection-dialog-title">{t(mvp ? "Template library" : "MCP connection · Templates")}</h2>
       <div className="connection-dialog-tools">
-        <input id="template-search" className="ui-input connection-search" type="search" maxLength={200} placeholder={t("Search templates, creators, styles…")} aria-label={t("Search templates")} />
+        <Input id="template-search" className="connection-search" type="search" maxLength={200} placeholder={t("Search templates, creators, styles…")} aria-label={t("Search templates")} />
         <Button variant="plain" id="connection-templates" className="ui-button ui-button--ghost ui-button--sm" onClick={() => controller.current?.showTemplates()}>{t("View all templates")}</Button>
       </div>
       <IconButton variant="plain" id="close-connections" className="ui-button ui-button--ghost ui-button--icon" aria-label={t(mvp ? "Close template library" : "Close MCP connection")} disabled={props.busy} onClick={props.onClose} icon={<RiCloseLine className="motion-icon" />} />

@@ -2,6 +2,7 @@ import { SectionErrorBoundary } from '../../components/SectionErrorBoundary';
 import { Modal } from 'open-design-ui/modal';
 import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
+import { Checkbox } from 'open-design-ui/checkbox';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
@@ -1003,7 +1004,7 @@ export function GameStudio({
               {(['landscape', 'portrait'] as const).map(id => <Button key={id} variant="plain" role="radio" className="om-game-ratio-option" aria-checked={orientation === id} onClick={() => pickOrientation(id)}>
                 {id === 'portrait' ? <RiSmartphoneLine size={15} /> : <RiComputerLine size={15} />}{t(id === 'portrait' ? 'Portrait' : 'Landscape')}</Button>)}
             </span>
-            {orientation === 'portrait' && <label className="om-game-switch"><input type="checkbox" role="switch" checked={playableAd} onChange={event => { reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'playable_ad', selected: event.target.checked }); explicitGameOptions.current.add('gamePlayableAd'); setPlayableAd(event.target.checked); }} /><span aria-hidden="true" />{t('Playable ad')}</label>}
+            {orientation === 'portrait' && <Checkbox className="om-game-switch" role="switch" checked={playableAd} onChange={event => { reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'playable_ad', selected: event.target.checked }); explicitGameOptions.current.add('gamePlayableAd'); setPlayableAd(event.target.checked); }}>{t('Playable ad')}</Checkbox>}
             <IconButton size="xs" variant="ghost" className="om-game-send" aria-label={t('Start building')} disabled={!brief || submitting} onClick={() => { reportGameClick('game_composer', 'submit_game'); void submit(); }}
               icon={(submitting ? <RiLoader4Line size={18} /> : <RiArrowUpLine size={18} />)} />
           </div>
@@ -1947,7 +1948,7 @@ function GameSidebar({ games, openId, onOpen }: { games: GameCard[]; openId: str
       {!collapsed && <h2 className="om-game-sidebar-title">{t('My games')}</h2>}
       <Tooltip label={toggleLabel} wrap><IconButton size="xs" variant="ghost" type="button" className="motion-icon-button" aria-expanded={!collapsed} aria-label={toggleLabel} onClick={() => setCollapsed(!collapsed)} icon={<RiSideBarLine size={16} className="motion-icon" />} /></Tooltip>
     </div>
-    {!collapsed && games.length > 0 && <span className="om-field om-game-sidebar-search"><RiSearchLine size={15} /><input value={query} placeholder={t('Search my games')} aria-label={t('Search my games')} onChange={event => setQuery(event.target.value)} /></span>}
+    {!collapsed && games.length > 0 && <Input size="default" className="om-game-sidebar-search" prefix={<RiSearchLine size={15} className="text-text-muted" />} value={query} placeholder={t('Search my games')} aria-label={t('Search my games')} onChange={event => setQuery(event.target.value)} />}
     <nav className="om-game-sidebar-list">
       {shown.map(game => {
         const cover = coverUrl(game) ?? genreCovers[game.genre];

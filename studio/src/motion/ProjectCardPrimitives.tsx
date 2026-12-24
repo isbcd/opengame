@@ -1,5 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Modal } from 'open-design-ui/modal';
 import { useEffect, useState } from 'react';
 import { Menu, MenuItem, MenuSeparator } from '../components/ui/Menu';
@@ -289,16 +290,14 @@ export function ProjectRenameDialog({
           if (trimmed && !busy) onSubmit(trimmed);
         }}
       >
-        <label className="om-field">
-          <input
-            autoFocus
-            type="text"
-            value={draft}
-            maxLength={120}
-            aria-label={isZh ? '项目名称' : 'Project name'}
-            onChange={event => setDraft(event.currentTarget.value)}
-          />
-        </label>
+        <Input
+          autoFocus
+          type="text"
+          value={draft}
+          maxLength={120}
+          aria-label={isZh ? '项目名称' : 'Project name'}
+          onChange={event => setDraft(event.currentTarget.value)}
+        />
         {error && <p className="om-asset-action-dialog-error" role="alert">{error}</p>}
         <div className="om-asset-action-dialog-foot">
           <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={onClose}>

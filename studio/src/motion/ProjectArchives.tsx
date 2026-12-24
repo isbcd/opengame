@@ -6,6 +6,7 @@ import { useI18n } from '../i18n/I18n';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { Checkbox } from '../components/ui/Checkbox';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { Popover } from '../components/ui/Popover';
 import { Tabs, TabsList, Tab, TabPanel } from '../components/ui/Tabs';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -279,7 +280,7 @@ export function useProjectArchives(
           </div>}
         </div>
         <TabPanel key={tab} value={tab} className="om-project-manager-panel">
-          <label className="om-field"><RiSearchLine size={16} /><input type="search" aria-label={t('Search all projects')} placeholder={t('Search projects…')} value={query} onChange={event => setQuery(event.target.value)} /></label>
+          <Input size="default" type="search" prefix={<RiSearchLine size={16} className="text-text-muted" />} aria-label={t('Search all projects')} placeholder={t('Search projects…')} value={query} onChange={event => setQuery(event.target.value)} />
           <div className="om-project-manager-toolbar om-project-selection">
             <div className="om-settings-actions">
               <Checkbox aria-label={t('Select visible projects')} checked={allVisibleSelected} mixed={visibleSelected > 0 && !allVisibleSelected} disabled={locked || !visible.length} onCheckedChange={checked => toggleSelection(visible.map(project => project.id), checked)} />
@@ -322,7 +323,7 @@ export function useProjectArchives(
     </SettingsDialog>}
     {renameDraft && <SettingsDialog title={t('Rename project')} onClose={() => setRenameDraft(null)} returnFocus={renameDraft.returnFocus}>
       <form className="om-project-edit-form" onSubmit={event => { event.preventDefault(); void renameProject(renameDraft, name); }}>
-        <label className="om-label">{t('Project name')}<span className="om-field"><input autoFocus maxLength={100} value={name} disabled={locked} onFocus={event => event.target.select()} onChange={event => setName(event.target.value)} /></span></label>
+        <label className="om-label">{t('Project name')}<Input autoFocus maxLength={100} value={name} disabled={locked} onFocus={event => event.target.select()} onChange={event => setName(event.target.value)} /></label>
         <div className="om-settings-actions"><Button size="sm" variant="ghost" type="button" className="om-button h-auto" onClick={() => setRenameDraft(null)}>{t('Cancel')}</Button><Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={locked || !name.trim()}>{t(busy === 'rename' ? 'Saving…' : 'Save')}</Button></div>
       </form>
     </SettingsDialog>}

@@ -5,6 +5,7 @@ import '../../../packages/design-system/studio/discovery.css';
 import '../../../packages/design-system/studio/media-detail.css';
 import { withTemplateAttribution } from '../../../shared/template-prompts';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { CategoryStrip } from './CategoryStrip';
 import { TemplateIndustryMenu } from './TemplateIndustryMenu';
 import { collectionFacet, formatCategories, industryCollection, type TemplateCollection } from './templateCollections';
@@ -688,21 +689,20 @@ export function TemplateLibraryDialog(props: Props) {
   const searchPlaceholder = t(blackFriday ? 'Search templates…' : props.creators && !props.creator ? 'Search creators' : 'Search templates, creators, styles…');
   const searchLabel = t(props.creators && !props.creator ? 'Search creators' : 'Search templates');
   const useInlineSearch = !chrome || !props.inWorkspace || Boolean(props.creators) || blackFriday;
-  const searchField = <label className="om-field om-search-field">
-    <RiSearchLine size={16} className="motion-icon" />
-    <input ref={search} type="search" maxLength={200} value={query} placeholder={searchPlaceholder} aria-label={searchLabel}
-      onChange={event => setQuery(event.target.value)}
-      onFocus={() => { currentSearchContext.current.activity(); tracking.reportRecoveryAction('search_focus', listContext()); }}
-      onCompositionStart={() => { composing.current = true; setSearchComposing(true); }}
-      onCompositionEnd={event => {
-        composing.current = false;
-        setQuery(event.currentTarget.value);
-        setSearchComposing(false);
-        setSettle(value => value + 1);
-      }}
-      onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) confirmSearch(); }} />
-    {useInlineSearch && <kbd>{searchShortcut}</kbd>}
-  </label>;
+  const searchField = <Input ref={search} size="default" type="search" className="om-search-field"
+    prefix={<RiSearchLine size={16} className="motion-icon text-text-muted" />}
+    suffix={useInlineSearch ? <kbd>{searchShortcut}</kbd> : undefined}
+    maxLength={200} value={query} placeholder={searchPlaceholder} aria-label={searchLabel}
+    onChange={event => setQuery(event.target.value)}
+    onFocus={() => { currentSearchContext.current.activity(); tracking.reportRecoveryAction('search_focus', listContext()); }}
+    onCompositionStart={() => { composing.current = true; setSearchComposing(true); }}
+    onCompositionEnd={event => {
+      composing.current = false;
+      setQuery(event.currentTarget.value);
+      setSearchComposing(false);
+      setSettle(value => value + 1);
+    }}
+    onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) confirmSearch(); }} />;
   const closeLabel = t(props.creators ? 'Close' : 'Close template library');
   const searchActions = <div className="om-control-row om-gallery-header-actions">
     {useInlineSearch && searchField}

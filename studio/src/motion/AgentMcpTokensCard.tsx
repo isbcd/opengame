@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { useCallback, useEffect, useState } from 'react';
 import {
   MCP_STATUS_API,
@@ -158,17 +159,16 @@ export function AgentMcpTokensCard({
       )}
 
       <div className="om-runtime-inline-form">
-        <label className="om-field om-runtime-label-input">
-          <RiShieldCheckLine size={15} />
-          <input
-            type="text"
-            maxLength={80}
-            value={label}
-            onChange={event => setLabel(event.target.value)}
-            placeholder={t('Client label (e.g. Cloud Agent)')}
-            aria-label={t('MCP token label')}
-          />
-        </label>
+        <Input
+          className="om-runtime-label-input"
+          prefix={<RiShieldCheckLine size={15} className="text-text-muted" />}
+          type="text"
+          maxLength={80}
+          value={label}
+          onChange={event => setLabel(event.target.value)}
+          placeholder={t('Client label (e.g. Cloud Agent)')}
+          aria-label={t('MCP token label')}
+        />
         <Select
           label={t('Scope')}
           value={scope}

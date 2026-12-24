@@ -28,6 +28,7 @@ export { buildLoginUrl } from './accountLogin';
 import { Avatar } from 'open-design-ui/avatar';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import * as tracking from './pageTracking';
 import type { StudioDestination } from './creativeStudios';
 import { destinationTarget, reportCreativeClick } from './exploreTracking';
@@ -1376,16 +1377,14 @@ function WorkspaceTokens({ showToast }: { showToast: ShowToast }) {
         <div className="om-settings-row">
           <label className="om-label" style={{ flex: 1 }}>
             {t('Token name')}
-            <span className="om-field">
-              <input
-                type="text"
-                value={tokenName}
-                onChange={event => setTokenName(event.target.value)}
-                placeholder={t('e.g. Cursor laptop or CI runner')}
-                aria-label={t('Token name')}
-                maxLength={80}
-              />
-            </span>
+            <Input
+              type="text"
+              value={tokenName}
+              onChange={event => setTokenName(event.target.value)}
+              placeholder={t('e.g. Cursor laptop or CI runner')}
+              aria-label={t('Token name')}
+              maxLength={80}
+            />
           </label>
           <div className="om-label">
             {t('Expiration')}

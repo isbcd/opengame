@@ -48,9 +48,9 @@
 .motion-sidebar [aria-current="page"] { background: var(--motion-accent-soft); color: var(--motion-accent); }
 .motion-sidebar button:disabled { cursor: default; opacity: .5; }
 .motion-session-heading { display: flex; align-items: center; justify-content: space-between; padding-inline: var(--motion-space-4); color: var(--motion-dim); font-size: var(--motion-text-xs); }
-.motion-session-search, .motion-template-search { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--motion-border); border-radius: var(--motion-radius-step-7); color: var(--motion-dim); }
+.motion-session-search { display: flex; align-items: center; gap: var(--motion-space-8); padding: var(--motion-space-6) var(--motion-space-10); border: 1px solid var(--motion-border); border-radius: var(--motion-radius-step-7); color: var(--motion-dim); }
 .motion-session-search { margin: 12px 0 8px; }
-.motion-session-search input, .motion-template-search input { background: transparent; border: 0; color: var(--motion-text); width: 100%; min-width: 0; font-size: var(--motion-text-sm); outline-offset: 4px; }
+.motion-session-search input { background: transparent; border: 0; color: var(--motion-text); width: 100%; min-width: 0; font-size: var(--motion-text-sm); outline-offset: 4px; }
 .motion-session-list { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto; gap: 4px; }
 .motion-session { flex-shrink: 0; }
 .motion-session-dot { width: 5px; height: 5px; flex: 0 0 5px; border-radius: 50%; background: currentColor; }

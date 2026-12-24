@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_CAPTION_SETTINGS, type CaptionSettings } from '../../../shared/caption-style';
 import type { TranscriptDocument } from '../../../shared/transcript';
 import { Button } from 'open-design-ui/button';
+import { InputNumber } from 'open-design-ui/input-number';
 import { Select } from '../components/ui/Select';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Checkbox } from '../components/ui/Checkbox';
@@ -161,7 +162,7 @@ function CaptionControls() {
           </div>}
           {current?.locked && <p className="text-step-11 text-text-3">{t('Unlock the caption track before changing it')}</p>}
           <CaptionAppearance settings={appearance} disabled={blocked || Boolean(current?.locked)} existing={Boolean(current)} onChange={updateAppearance} onRecreate={current && doc ? pacing => { setSettings({ ...current.settings, pacing }); setSource(current.id); setTarget('new'); } : undefined} />
-          {!current && <details className="border-t border-border pt-3"><summary className="cursor-pointer text-step-11 font-medium text-text-2">{t('Caption timing')}</summary><div className="mt-2 grid grid-cols-1 gap-2 @min-[300px]:grid-cols-2">{(['sourceStart', 'sourceEnd', 'timelineStart', 'playbackRate'] as const).map((key, i) => <label key={key} className="flex min-w-0 flex-col gap-1 text-step-11 text-text-3">{t(['Source in (seconds)', 'Source out (seconds)', 'Timeline start (seconds)', 'Playback rate'][i])}<span className="om-field"><input type="number" step="0.01" min={key === 'playbackRate' ? 0.1 : 0} disabled={blocked} aria-label={t(['Source in (seconds)', 'Source out (seconds)', 'Timeline start (seconds)', 'Playback rate'][i])} value={Number.isFinite(placement[key]) ? placement[key] : ''} onChange={event => setPlacement(value => ({ ...value, [key]: event.target.value === '' ? NaN : Number(event.target.value) }))} /></span></label>)}</div></details>}
+          {!current && <details className="border-t border-border pt-3"><summary className="cursor-pointer text-step-11 font-medium text-text-2">{t('Caption timing')}</summary><div className="mt-2 grid grid-cols-1 gap-2 @min-[300px]:grid-cols-2">{(['sourceStart', 'sourceEnd', 'timelineStart', 'playbackRate'] as const).map((key, i) => <label key={key} className="flex min-w-0 flex-col gap-1 text-step-11 text-text-3">{t(['Source in (seconds)', 'Source out (seconds)', 'Timeline start (seconds)', 'Playback rate'][i])}<InputNumber size="small" controls={false} step={0.01} precision={2} min={key === 'playbackRate' ? 0.1 : 0} disabled={blocked} aria-label={t(['Source in (seconds)', 'Source out (seconds)', 'Timeline start (seconds)', 'Playback rate'][i])} value={Number.isFinite(placement[key]) ? placement[key] : null} onValueChange={next => setPlacement(value => ({ ...value, [key]: next ?? NaN }))} /></label>)}</div></details>}
         </div>}
     </div>
     {!loading && !failed && (current || doc) && <div className="flex shrink-0 flex-col gap-2 border-t border-border p-3">

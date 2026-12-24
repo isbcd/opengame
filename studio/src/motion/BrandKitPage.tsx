@@ -1,5 +1,6 @@
 import { Button } from "open-design-ui/button";
 import { IconButton } from "open-design-ui/icon-button";
+import { Input } from "open-design-ui/input";
 import { Modal } from "open-design-ui/modal";
 import { brandCard } from "./brandKitClient";
 import { Dialog } from "@base-ui/react/dialog";
@@ -394,17 +395,17 @@ export function BrandKitPage({
               </nav>
             </div>
             <div className="om-asset-gallery-tools">
-              <label className="om-field om-asset-search">
-                <RiSearchLine size={16} />
-                <input
-                  type="search"
-                  aria-label={t('Search brand kits')}
-                  placeholder={t('Search brand kits')}
-                  value={query}
-                  onChange={event => setQuery(event.target.value)}
-                  maxLength={200}
-                />
-              </label>
+              <Input
+                size="default"
+                type="search"
+                className="om-asset-search"
+                prefix={<RiSearchLine size={16} className="text-text-muted" />}
+                aria-label={t('Search brand kits')}
+                placeholder={t('Search brand kits')}
+                value={query}
+                onChange={event => setQuery(event.target.value)}
+                maxLength={200}
+              />
               <Tooltip label={t('Trash')}>
                 <IconButton
                   size="sm"
@@ -507,18 +508,16 @@ function BrandKitCreate({
           void onCreate(url).catch(() => {});
         }}
       >
-        <label className="om-field">
-          <RiLink size={18} />
-          <input
-            required
-            maxLength={2048}
-            aria-label={t("Website address")}
-            placeholder="yourbrand.com"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            disabled={busy}
-          />
-        </label>
+        <Input
+          prefix={<RiLink size={18} className="text-text-muted" />}
+          required
+          maxLength={2048}
+          aria-label={t("Website address")}
+          placeholder="yourbrand.com"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          disabled={busy}
+        />
         <Button size="sm" variant="ghost"
           className="om-button h-auto"
           data-primary

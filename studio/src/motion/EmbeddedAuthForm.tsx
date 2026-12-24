@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { AuthProviderIcon } from '../../../packages/design-system/react/AuthProviderIcon';
 import { authCaptureAttributes } from '../../../packages/observability/auth-privacy';
 import { EmbeddedTurnstile } from './EmbeddedTurnstile';
@@ -184,7 +185,7 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
         <div className="om-auth-offer">{english
           ? <>Sign up with your work email for <strong>2× free credits.</strong></>
           : t('Sign up with your work email for 2× free credits.')}</div>
-        <input className="om-field om-auth-control" type="email" name="email"
+        <Input className="om-auth-control" type="email" name="email"
           aria-invalid={errorCode === 'EMAIL_DOMAIN_BLOCKED'} autoComplete="email" required maxLength={254}
           aria-label={t(english ? 'Email address' : 'Email')} placeholder={t(props.compact || !english ? 'Enter your email address' : 'Enter your email address (work email recommended)')}
           value={email} onChange={event => { setErrorCode(''); setEmail(event.target.value); }} disabled={locked} />
@@ -193,24 +194,24 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
       </div>}
       {verifying && <>
         <p>{t('Enter the verification code sent to your email.')}</p>
-        <input className="om-field om-auth-control" aria-label={t('Verification code')} inputMode="numeric"
+        <Input className="om-auth-control" aria-label={t('Verification code')} inputMode="numeric"
           required autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} disabled={locked}
           value={otp} onChange={event => { setErrorCode(''); setOtp(event.target.value); }} />
         <Button size="sm" type="button" variant="ghost" disabled={locked || remaining > 0 || missingToken} onClick={() => void submit(true)}>
           {remaining ? t('Resend in {seconds}s', { seconds: String(remaining) }) : t('Resend code')}
         </Button>
       </>}
-      {profile && needsName && <input className="om-field om-auth-control" aria-label={t(english ? 'Nickname' : 'Your name')} placeholder={t(english ? 'Nickname' : 'Your name')}
+      {profile && needsName && <Input className="om-auth-control" aria-label={t(english ? 'Nickname' : 'Your name')} placeholder={t(english ? 'Nickname' : 'Your name')}
         autoComplete="nickname" required pattern=".*\S.*" maxLength={128} value={name} disabled={locked} onChange={event => setName(event.target.value)} />}
       {(profile || step === 'password') && <>
         {!profile && <p>{t('Enter your password to continue.')}</p>}
         <div className="om-auth-password">
-          <input className="om-field om-auth-control" aria-label={t('Password')} placeholder={t('Password')}
+          <Input className="om-auth-control" aria-label={t('Password')} placeholder={t('Password')}
             type={visible ? 'text' : 'password'} autoComplete={profile ? 'new-password' : 'current-password'}
             required minLength={profile ? 8 : 1} maxLength={128} disabled={locked} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined}
-            value={password} onChange={event => { setErrorCode(''); setPassword(event.target.value); }} />
-          <IconButton size="xs" type="button" variant="ghost" aria-label={t(visible ? 'Hide password' : 'Show password')}
-            icon={visible ? <RiEyeOffLine size={16} /> : <RiEyeLine size={16} />} onClick={() => setVisible(!visible)} />
+            value={password} onChange={event => { setErrorCode(''); setPassword(event.target.value); }}
+            suffix={<IconButton size="xs" type="button" variant="ghost" aria-label={t(visible ? 'Hide password' : 'Show password')}
+              icon={visible ? <RiEyeOffLine size={16} /> : <RiEyeLine size={16} />} onClick={() => setVisible(!visible)} />} />
         </div>
       </>}
       {turnstile.enabled && turnstile.siteKey && !profile && !busy && !restart &&

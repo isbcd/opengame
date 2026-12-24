@@ -2,6 +2,7 @@ import { workspaceSearchTargets } from './workspaceSearchTargets';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Component, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useEffectiveStudioContext } from './useEffectiveStudioContext';
 import { createPortal } from 'react-dom';
@@ -358,7 +359,9 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
             void commitRename(item.id);
           }}
         >
-          <input
+          <Input
+            className="h-auto rounded-none border-0 bg-transparent shadow-none ring-0 focus-within:ring-0"
+            inputClassName="px-0"
             autoFocus
             maxLength={100}
             value={draftTitle}

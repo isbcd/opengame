@@ -3,6 +3,8 @@ import { applyVideoDisplayedDefaults, isValidDraftOptionValue } from './videoSub
 import { RatioGlyph } from './RatioGlyph';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
+import { InputNumber } from 'open-design-ui/input-number';
 import { Slider } from 'open-design-ui/slider';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { modelReferenceLimit, type Model } from '../../../shared/gateway';
@@ -186,23 +188,22 @@ export function DurationControl({
     <div className="om-duration-control">
       <div className="om-creation-row om-duration-header">
         {inlineLabel ?? <span className="om-duration-readout">{displayValue !== undefined ? seconds.format(displayValue) : t('Auto')}</span>}
-        {showInput && <label className="om-field om-duration-input" data-form-field={boxed ? 'compact' : undefined}>
-          <input
-            data-form-control={boxed ? 'embedded' : undefined}
-            id={inputId ?? generatedId}
-            aria-label={t(field.label)}
-            type="number"
-            min={min}
-            max={max}
-            step={step}
-            placeholder={t('Auto')}
-            value={typeof displayValue === 'number' ? displayValue : ''}
-            onChange={e => {
-              setPreview(null);
-              onCommit(e.target.value === '' ? undefined : Number(e.target.value));
-            }}
-          />
-        </label>}
+        {showInput && <InputNumber
+          size="small"
+          controls={false}
+          className="om-duration-input"
+          id={inputId ?? generatedId}
+          aria-label={t(field.label)}
+          min={min}
+          max={max}
+          step={step}
+          placeholder={t('Auto')}
+          value={typeof displayValue === 'number' && Number.isFinite(displayValue) ? displayValue : null}
+          onValueChange={next => {
+            setPreview(null);
+            onCommit(next === null ? undefined : next);
+          }}
+        />}
       </div>
       <div className="om-duration-track">
         <Slider
@@ -567,11 +568,19 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
     const max = field.max === undefined ? undefined : field.max / unit;
     const step = field.step === undefined ? undefined : field.step / unit;
     return <div className="om-generation-number">
-      <label className="om-field" data-form-field={boxed ? 'regular' : undefined}>
-        <input data-form-control={boxed ? 'embedded' : undefined} id={`generation-${field.key}`} aria-label={t(field.label)} type="number"
-          min={min} max={max} step={step} placeholder={t('Auto')} value={typeof current === 'number' ? current / unit : ''}
-          onChange={e => set(field, e.target.value === '' ? undefined : Number(e.target.value) * unit)} />
-      </label>
+      <InputNumber
+        size="default"
+        controls={false}
+        id={`generation-${field.key}`}
+        aria-label={t(field.label)}
+        min={min}
+        max={max}
+        step={step}
+        precision={step === undefined ? 4 : undefined}
+        placeholder={t('Auto')}
+        value={typeof current === 'number' && Number.isFinite(current) ? current / unit : null}
+        onValueChange={next => set(field, next === null ? undefined : next * unit)}
+      />
       {min !== undefined && max !== undefined && <Slider label={t(field.label)} min={min} max={max} step={step}
         value={typeof current === 'number' ? current / unit : min} onCommit={next => set(field, next * unit)} />}
     </div>;
@@ -612,10 +621,12 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
             {field.kind === 'choice' && ((field.presentation === 'ratio' || (isVideoStrip && field === ratioField)) ? renderRatioTiles(field) : isVideo && field.key === 'resolution' && (isVideoStrip || (field.choices?.length ?? 0) <= 4) ? renderChoicePills(field) : fieldSelect(field))}
             {field.kind === 'boolean' && <button className="om-switch" role="switch" aria-label={t(field.label)} aria-checked={Boolean(value(field))} onClick={() => set(field, !value(field))}><span /></button>}
             {field.kind === 'number' && renderNumberField(field)}
-            {field.kind === 'text' && <label className="om-field" data-form-field={boxed ? 'regular' : undefined}>
-              <input data-form-control={boxed ? 'embedded' : undefined} id={`generation-${field.key}`}
-                aria-label={t(field.label)} value={String(value(field) ?? '')} onChange={e => set(field, e.target.value || undefined)} />
-            </label>}
+            {field.kind === 'text' && <Input
+              id={`generation-${field.key}`}
+              aria-label={t(field.label)}
+              value={String(value(field) ?? '')}
+              onChange={e => set(field, e.target.value || undefined)}
+            />}
           </>}
     </div>;
   };
@@ -813,10 +824,16 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
         open={openPopover === 'count'} onOpenChange={popoverOpenChange('count')}
         trigger={<Button variant="plain" className="om-nav-item"><RiStackLine size={16} />×{label(count)}</Button>}>
         <label className="om-label">{t('Output count')}
-          <div className="om-field" data-form-field={boxed ? 'regular' : undefined}>
-            <input data-form-control={boxed ? 'embedded' : undefined} aria-label={t('Output count')} type="number" min={1} max={count.max} step={1}
-              value={Number(value(count) ?? 1)} onChange={e => set(count, e.target.value === '' ? undefined : Number(e.target.value))} />
-          </div>
+          <InputNumber
+            size="default"
+            controls={false}
+            aria-label={t('Output count')}
+            min={1}
+            max={count.max}
+            step={1}
+            value={typeof value(count) === 'number' && Number.isFinite(value(count) as number) ? value(count) as number : 1}
+            onValueChange={next => set(count, next === null ? undefined : next)}
+          />
         </label>
       </Popover>}
     </div>}

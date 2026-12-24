@@ -1,6 +1,7 @@
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { copyTextWithMethod } from '../utils/clipboard';
@@ -163,7 +164,7 @@ export function TemplateSearchRecovery(props: RequestCallbacks & (SearchRecovery
         <Button variant="plain" className="om-button om-filter-pill" type="button" aria-pressed={source === 'link'} disabled={copying} onClick={() => selectSource('link')}>{t('Video link')}</Button>
         <Button variant="plain" className="om-button om-filter-pill" type="button" aria-pressed={source === 'local'} disabled={copying} onClick={() => selectSource('local')}>{t('Local video')}</Button>
       </div>
-      {source === 'link' ? <label className="om-label">{t('Reference video')}<span className={`om-field ${styles.recoveryField}`}><input autoComplete="off" type="url" required maxLength={2000} value={reference} disabled={copying} onChange={event => { setReference(event.target.value); setManual(null); }} placeholder="https://…" /></span></label>
+      {source === 'link' ? <label className="om-label">{t('Reference video')}<Input autoComplete="off" type="url" required maxLength={2000} value={reference} disabled={copying} onChange={event => { setReference(event.target.value); setManual(null); }} placeholder="https://…" /></label>
         : <div className={styles.referenceFile}>
           <input ref={filePicker} type="file" accept="video/*" hidden onChange={event => {
             const file = event.currentTarget.files?.[0];

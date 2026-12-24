@@ -1,5 +1,6 @@
 import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
+import { Input } from "open-design-ui/input";
 import { Modal } from "open-design-ui/modal";
 import { memo, useEffect, useRef, useState, type RefObject } from "react";
 import { Dialog } from "@base-ui/react/dialog";
@@ -219,26 +220,22 @@ function BrandStyleEditor({
       >
         <label>
           {t("Brand name")}
-          <span className="om-field">
-            <input
-              required
-              maxLength={100}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </span>
+          <Input
+            required
+            maxLength={100}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
         </label>
         {Object.entries(style).map(([key, value]) => (
           <label key={key}>
             {t(styleLabels[key as keyof BrandStyle])}
-            <span className="om-field">
-              <input
-                required
-                value={value}
-                maxLength={key === "gradient" ? 2000 : 160}
-                onChange={(e) => setStyle({ ...style, [key]: e.target.value })}
-              />
-            </span>
+            <Input
+              required
+              value={value}
+              maxLength={key === "gradient" ? 2000 : 160}
+              onChange={(e) => setStyle({ ...style, [key]: e.target.value })}
+            />
           </label>
         ))}
         <div className="om-brand-actions">

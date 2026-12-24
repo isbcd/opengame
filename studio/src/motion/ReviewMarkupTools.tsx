@@ -1,3 +1,4 @@
+import { Input } from 'open-design-ui/input';
 import { IconButton, Tooltip } from '../components/ui';
 import { Menu, MenuItem, MenuSeparator } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
@@ -30,7 +31,7 @@ export function ReviewAnnotationLabel({ draft }: { draft: ReviewMarkupDraft }) {
   const { t } = useI18n();
   const store = useReviewMarkupStore.getState();
   return <div className="motion-review-label-input flex items-center gap-1 p-2">
-      <input autoFocus className="om-field w-full min-w-0" aria-label={t('Annotation label')} placeholder={t('Enter a label, then click the frame to place it.')} value={draft.label} maxLength={160} disabled={draft.locked}
+      <Input autoFocus size="small" className="w-full min-w-0" aria-label={t('Annotation label')} placeholder={t('Enter a label, then click the frame to place it.')} value={draft.label} maxLength={160} disabled={draft.locked}
         onChange={event => store.patch({ label: event.target.value })} onKeyDown={event => { if (event.key === 'Enter' && draft.label.trim()) { event.preventDefault(); useReviewPresentationStore.setState({ composerOpen: false }); } }} />
       <Tooltip label={t('Place label')}><IconButton size="xs" className="size-ctl-sm" aria-label={t('Place label')} disabled={!draft.label.trim()} icon={<RiCheckLine size={14} />} onClick={() => useReviewPresentationStore.setState({ composerOpen: false })} /></Tooltip>
     </div>;

@@ -1,6 +1,7 @@
 import './assets.css';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { assetMediaUrl, assetVersion, type AssetVersion, type LibraryAsset } from '../../../shared/asset-library';
 import { classifyAudioKind, type AudioKind } from '../../../shared/audio-kind';
@@ -1280,17 +1281,17 @@ export function SoundStudioWorkspace({
                     </div>
                   )}
 
-                  <label className="om-field om-sound-search">
-                    <RiSearchLine size={15} />
-                    <input
-                      type="search"
-                      aria-label={t('Search audio')}
-                      placeholder={t('Search audio...')}
-                      value={browser.query}
-                      onChange={event => browser.setQuery(event.target.value)}
-                      maxLength={200}
-                    />
-                  </label>
+                  <Input
+                    size="default"
+                    type="search"
+                    className="om-sound-search"
+                    prefix={<RiSearchLine size={15} className="text-text-muted" />}
+                    aria-label={t('Search audio')}
+                    placeholder={t('Search audio...')}
+                    value={browser.query}
+                    onChange={event => browser.setQuery(event.target.value)}
+                    maxLength={200}
+                  />
 
                   <div className="om-sound-select">
                     <Select

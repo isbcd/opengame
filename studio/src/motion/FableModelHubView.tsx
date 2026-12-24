@@ -1,5 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { preconnect } from 'react-dom';
 import type { GameCard } from '../../../shared/game-contract';
@@ -396,19 +397,13 @@ export function FableModelHubView({
           </div>
 
           <div className="om-control-row om-gallery-header-actions">
-            <label className="om-field om-search-field">
-              <RiSearchLine size={16} />
-              <input
-                ref={searchRef}
-                type="search"
-                maxLength={200}
-                value={query}
-                onChange={event => setQuery(event.target.value)}
-                onFocus={() => trackHub('hub_header', 'search_focus')}
-                placeholder={t('Search games, creators…')}
-                aria-label={t('Search games')}
-              />
-              {query ? (
+            <Input
+              ref={searchRef}
+              size="default"
+              type="search"
+              className="om-search-field"
+              prefix={<RiSearchLine size={16} className="text-text-muted" />}
+              suffix={query ? (
                 <IconButton
                   variant="plain"
                   type="button"
@@ -419,7 +414,13 @@ export function FableModelHubView({
               ) : (
                 <kbd>{searchShortcut}</kbd>
               )}
-            </label>
+              maxLength={200}
+              value={query}
+              onChange={event => setQuery(event.target.value)}
+              onFocus={() => trackHub('hub_header', 'search_focus')}
+              placeholder={t('Search games, creators…')}
+              aria-label={t('Search games')}
+            />
 
             <Button size="sm"
               type="button"

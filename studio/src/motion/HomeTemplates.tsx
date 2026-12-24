@@ -2,6 +2,7 @@ import { copyTextToClipboard } from '../utils/clipboard';
 import { withTemplateAttribution } from '../../../shared/template-prompts';
 import { slugField } from './reporting';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { Modal } from 'open-design-ui/modal';
 import { useEffect, useState } from 'react';
 import { isEditableTemplate, formatTemplateViews, type GalleryTemplate, type TemplatePage } from '../../../shared/catalog';
@@ -115,7 +116,7 @@ export function HomeTemplates({ onSelect }: { onSelect?: (template: GalleryTempl
       <div className="motion-template-filters" role="group" aria-label={t('Template categories')}>
         {categories.map(([id, label]) => <Button variant="plain" key={id} aria-pressed={category === id} onClick={() => filter(id)}>{id === 'builtin' && <RiScissorsLine size={14} className="motion-icon" />}{t(label)}</Button>)}
       </div>
-      <label className="motion-template-search"><RiSearchLine className="motion-icon" /><input type="search" maxLength={200} value={query} placeholder={t('Search templates…')} aria-label={t('Search templates')} onChange={event => filter(category, event.target.value)} /></label>
+      <Input size="default" type="search" className="motion-template-search" prefix={<RiSearchLine size={15} className="motion-icon text-text-muted" />} maxLength={200} value={query} placeholder={t('Search templates…')} aria-label={t('Search templates')} onChange={event => filter(category, event.target.value)} />
     </div>
     {category !== 'builtin' && !onSelect && <label className="motion-template-agent">{t('Copy instruction for')}<select aria-label={t('Agent for template instructions')} value={host} onChange={event => setHost(event.target.value as IntegrationHost)}>{(['codex', 'claude', 'deepseek', 'mcp'] as const).map(id => <option key={id} value={id}>{hostNames[id]}</option>)}</select></label>}
     {feedback && <p className="motion-template-feedback" role="status">{feedback}</p>}

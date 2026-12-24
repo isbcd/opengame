@@ -622,7 +622,7 @@ it('renders quick parameter cards, slider duration ticks, resolution pills, and 
   expect(panel().classList.contains('om-parameter-popover')).toBe(true);
   expect(panel().querySelectorAll('.om-parameter-choices[role="group"]')).toHaveLength(2);
   const header = panel().querySelector<HTMLElement>('.om-duration-header')!;
-  const durationInput = header.querySelector<HTMLInputElement>('input[type="number"]')!;
+  const durationInput = header.querySelector<HTMLInputElement>('[data-odui-component="input-number"] input')!;
   expect(header.querySelector<HTMLLabelElement>('label.om-label')?.htmlFor).toBe(durationInput.id);
   expect(durationInput.value).toBe('5');
   expect(panel().querySelector('.om-duration-readout')).toBeNull();

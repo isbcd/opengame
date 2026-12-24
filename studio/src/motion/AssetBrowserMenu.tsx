@@ -1,5 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import type { ReactNode } from 'react';
 import { assetSourceLabel, assetVersion, type AssetVersion, type LibraryAsset } from '../../../shared/asset-library';
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../components/ui/Menu';
@@ -19,21 +20,21 @@ export function AssetSearchInput({
 }) {
   const { t } = useI18n();
   return (
-    <label className="om-field om-asset-search">
-      <RiSearchLine size={16} />
-      <input
-        type="search"
-        aria-label={t('Search assets')}
-        placeholder={t('Search assets...')}
-        value={query}
-        onChange={event => setQuery(event.currentTarget.value)}
-        onBlur={event => setQuery(event.currentTarget.value)}
-        onKeyDown={event => {
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing) submitQuery(event.currentTarget.value);
-        }}
-        maxLength={200}
-      />
-    </label>
+    <Input
+      size="default"
+      type="search"
+      className="om-asset-search"
+      prefix={<RiSearchLine size={16} className="text-text-muted" />}
+      aria-label={t('Search assets')}
+      placeholder={t('Search assets...')}
+      value={query}
+      onChange={event => setQuery(event.currentTarget.value)}
+      onBlur={event => setQuery(event.currentTarget.value)}
+      onKeyDown={event => {
+        if (event.key === 'Enter' && !event.nativeEvent.isComposing) submitQuery(event.currentTarget.value);
+      }}
+      maxLength={200}
+    />
   );
 }
 
