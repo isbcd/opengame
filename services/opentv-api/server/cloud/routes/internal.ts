@@ -67,6 +67,7 @@ import {
   sessions as adaptSessions,
   validDraft as validAdaptDraft,
 } from './adapt/store.ts';
+import { pilotAdapt, type PilotAdaptOptions } from './adapt/pilot.ts';
 import { build as buildAdaptWorkflow } from './adapt/workflow.ts';
 import {
   importCanvas as importCanvasToInteractiveStory,
@@ -616,6 +617,7 @@ function verifyInternalToken(actual: string | undefined, expected: string): bool
 }
 
 export interface InternalSuperAgentRoutesOptions {
+  readonly adaptation?: PilotAdaptOptions;
   /** Secret used to sign quote preview IDs (defaults to serviceToken when omitted). */
   readonly quoteSecret?: string;
   /** Optional Redis/BullMQ transport for real-time SSE & media job dispatch. */
@@ -3669,7 +3671,9 @@ export function internalSuperAgentRoutes(
     return c.json(outcome.body, outcome.status);
   });
 
-  // 9. Adapt drama (real adapt/store.ts & adapt/workflow.ts + honest 501 for cookie-gated async workers)
+  // 9. Verified Pilot turns use the same Adapt service and queue as browser clients.
+  const pilot = options.adaptation && pilotAdapt(db, options.adaptation, options.storage);
+  if (pilot) app.post('/adapt/ingest', pilot.limit, pilot.ingest);
   async function handleInternalAdapt(c: Context) {
     const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
     if (!raw || typeof raw !== 'object') return c.json({ error: 'invalid_input' }, 400);
@@ -3692,11 +3696,18 @@ export function internalSuperAgentRoutes(
         db,
         scope,
         routeProjectId,
-        subAction === 'build_workflow' ? 'write' : 'read',
+        ['list', 'get', 'status'].includes(subAction) ? 'read' : 'write',
       );
       if (!projAccess.ok) return c.json(projAccess.body, projAccess.status);
     }
 
+    const pilotHeaders = ['x-od-pilot-turn-id', 'x-od-auth-user-id', 'x-od-app-user-id']
+      .some(name => c.req.header(name) !== undefined);
+    if (pilot && (pilotHeaders || !['list', 'get', 'build_workflow'].includes(subAction))) {
+      return pilot.invoke(c, { ...scope, role }, subAction, params);
+    }
+
+    // Preserve the existing S2S contract for non-Pilot callers.
     if (subAction === 'list') {
       const listed = await adaptSessions(db, workspaceId, undefined, scope);
       return c.json({ sessions: listed });

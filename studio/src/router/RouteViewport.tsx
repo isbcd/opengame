@@ -1,3 +1,4 @@
+import { tvAdaptationHandoff } from '../../../shared/tv-adaptation-handoff';
 import type { ExploreCampaign } from '../motion/campaignAttribution';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { DeferredHomeTemplateGallery } from './DeferredHomeTemplateGallery';
@@ -938,13 +939,14 @@ export function RouteViewport({
                   prompt: prompt || (files.length > 0 ? t('Create a video from the attached reference') : ''),
                   title,
                   mode: 'tv',
+                  ...(launch.intent === 'adapt_drama' ? { hiddenInstructions: tvAdaptationHandoff(launch.adaptation, launch.aspectRatio) } : {}),
                   newChat: true,
                   autoSend: shouldAutoSend,
                   ...(attachments.length > 0 ? { attachments } : {}),
                   ...(contextTags.length > 0 ? { contextTags } : {}),
                   ...(launch.permissionMode ? { permissionMode: launch.permissionMode } : {}),
                   ...(launch.modelId ? { modelId: launch.modelId } : {}),
-                  interactionTrack: isZeroToOneWithoutAttachments ? 'creative-align' : 'direct',
+                  interactionTrack: isZeroToOneWithoutAttachments && launch.intent !== 'adapt_drama' ? 'creative-align' : 'direct',
                   supportsChoiceCard: isZeroToOneWithoutAttachments,
                   ...(hasTvCanvas
                     ? {

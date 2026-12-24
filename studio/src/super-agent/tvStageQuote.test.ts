@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SuperAgentArtifact, SuperAgentMessage, SuperAgentToolEvent } from '../../../shared/super-agent';
+import { tvAdaptationSelection } from '../../../shared/tv-adaptation-handoff';
 import {
   buildTvQuoteConfirmRequestBody,
   collectExecutedTvQuoteIds,
@@ -59,6 +60,71 @@ function makeQuoteEvent(overrides: Partial<SuperAgentToolEvent> = {}): SuperAgen
     ...overrides,
   };
 }
+
+describe('TV adaptation estimate scope', () => {
+  const user: SuperAgentMessage = { role: 'user', id: 'u', createdAt: 0, text: '看看我改编的短剧拍完整集要多少积分，先别生成。' };
+  const canvas = { projectId: 'proj-drama-1', canvasId: 'canvas-1' };
+  const nodeIds = ['shot-1', 'shot-2', 'shot-3', 'shot-4'];
+  const costs = ['40121', '7480', '10200', '9521', '12920'];
+  function quote(i: number, overrides: Record<string, unknown> = {}): SuperAgentMessage {
+    const nodeId = nodeIds[i - 1];
+    const toolEvent = makeQuoteEvent({
+      callId: 'call-' + i,
+      inputPreview: JSON.stringify({ studio: 'tv', ...canvas, action: 'stage_produce', params: { dryRun: true, nodeId } }),
+      outputPreview: JSON.stringify({
+        studio: 'tv', action: 'stage_produce', dryRun: true, confirmationRequired: true,
+        quote: {
+          quoteId: 'abcde'[i].repeat(128), baselineCost: costs[i], retakeCap: String(Math.floor(Number(costs[i]) / 5)),
+          canvasId: canvas.canvasId, expectedRevision: '1', batchId: 'stage-default', totalCanvasNodeCount: 4,
+          nodeId, pricedNodeIds: nodeId ? [nodeId] : nodeIds, ...overrides,
+        },
+      }),
+    });
+    return { id: 'q' + i, role: 'tool', text: '', createdAt: i + 1, toolEvent };
+  }
+  const pricing = costs.map((_, i) => quote(i));
+  const cards = (items = pricing, turn = user, executed = new Set<string>()) =>
+    extractTurnTvStageQuotes(items, [TV_ARTIFACT], executed, turn);
+
+  it('keeps the exact signed all-shot quote when the agent also looked up every shot in a resumed turn', () => {
+    const result = cards();
+    expect(result).toHaveLength(1);
+    expect(result[0]).toEqual(parseTvStageQuoteFromToolEvent(pricing[0].toolEvent, [TV_ARTIFACT]));
+    expect(buildTvQuoteConfirmRequestBody(result[0])).toEqual({
+      canvasId: 'canvas-1', expectedRevision: '1', batchId: 'stage-default',
+    });
+  });
+
+  it('binds a script button to its own run and canvas even without an episode keyword', () => {
+    const scope = { analysisId: 'analysis-1', runId: 'run-1', subAction: 'build_workflow' } as const;
+    const button = { ...user, text: 'Show the estimate.', hiddenInstructions: tvAdaptationSelection(scope) };
+    const workflow = (runId: string) => ({ ...pricing[0], toolEvent: makeQuoteEvent({
+      outputPreview: JSON.stringify({ studio: 'tv', action: 'adapt_drama', ...scope, runId, ...canvas, status: 'succeeded' }),
+    }) });
+    expect(cards([workflow('run-1'), ...pricing], button)[0].quoteId).toBe(QUOTE_ID_A);
+    expect(cards([workflow('run-2'), ...pricing], button).at(-1)?.nodeId).toBe('shot-4');
+  });
+
+  it.each(['报价', '别算整集，只看最后一镜', 'Quote shot 4, not the full episode', '只要第四镜'])(
+    'does not widen a single-shot or ambiguous request (%s)', text => {
+      const result = cards(pricing, { ...user, text });
+      expect(result).toHaveLength(5);
+      expect(result.at(-1)?.nodeId).toBe('shot-4');
+    },
+  );
+
+  it('never promotes stale, invalid, already-used or incompletely verified estimates', () => {
+    for (const overrides of [{ expectedRevision: '2' }, { projectId: 'other' }, { totalCanvasNodeCount: 5 },
+      { stage: 'other' }, { baselineCost: '2' }, { confirmed: true }, { pricedNodeIds: ['shot-2'] }]) {
+      expect(cards([pricing[0], quote(1, overrides), ...pricing.slice(2)]).at(-1)?.nodeId).toBe('shot-4');
+    }
+    expect(cards(pricing, user, new Set([QUOTE_ID_A])).at(-1)?.nodeId).toBe('shot-4');
+    expect(cards(pricing.slice(0, 4)).at(-1)?.nodeId).toBe('shot-3');
+    expect(cards([pricing[0], pricing[1], ...pricing.slice(1)]).at(-1)?.nodeId).toBe('shot-4');
+    expect(cards([pricing[0], { ...pricing[1], toolEvent: makeQuoteEvent({ status: 'failed' }) },
+      ...pricing.slice(1)]).at(-1)?.nodeId).toBe('shot-4');
+  });
+});
 
 describe('tvStageQuote parser & confirmation client (OPEND-8429)', () => {
   it('parses a complete subset dry-run quote and builds a strict confirm body', () => {

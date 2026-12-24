@@ -18,6 +18,8 @@ import {
 } from '../../gateway/cloud/pilot/tv-canvas-summary.ts';
 import { checkSkillsV2, EXPECTED_SKILLS_V2 } from '../../scripts/check-skills-v2.ts';
 import { CLOUD_SKILLS, frontMatterValue } from '../../scripts/upload-cloud-skills.ts';
+import { adaptationTurnGuidance } from '../../gateway/cloud/pilot/tv-adaptation.ts';
+import type { SuperAgentMessage } from '../../shared/super-agent.ts';
 import { RuntimeEnv } from '../../shared/runtime-env.ts';
 import {
   resolveTvAdvancedCapabilities,
@@ -69,9 +71,11 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.match(l2, /never (?:bypassed by auto-allow|auto-allowed)/i);
     assert.match(l2, /<= 20%.*retake cap/i);
     assert.match(l2, /run independent read-only lookups.*in parallel/i);
-    assert.match(l2, /bind_node_asset/);
-    assert.match(l2, /local MP4 uploads.*direct public MP4 URLs/i);
-    assert.match(l2, /Advanced TV actions \(`adapt_drama`, `sculta_3d`, `interactive_story`\).*advertised (?:as )?enabled/);
+    assert.match(l2, /action="bind_node_asset".*uploadId/i);
+    assert.match(l2, /adapt_drama.*analyze first.*videoUrl for platform links.*Never scrape.*blocked ask for an MP4/i);
+    assert.match(l2, /background=true.*without polling.*relationships.*draft_script.*approval build_workflow.*analysisId\/runId/i);
+    assert.match(l2, /direct public MP4 URLs/);
+    assert.match(l2, /Advanced TV actions \(`adapt_drama`, `sculta_3d`, `interactive_story`\) follow live capability discovery and runtime readiness/);
 
     // Prism-clean: no dynamic negative patches and zero env var or legacy tool leaks
     assert.equal(l2.includes('Disabled advanced TV actions'), false);
@@ -391,5 +395,137 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
 
     // Full skills-v2 validator passes end-to-end
     await checkSkillsV2({ quiet: true });
+  });
+});
+
+describe('TV adaptation routing', () => {
+  const user = (text: string): SuperAgentMessage => ({ id: 'u', role: 'user', text, createdAt: 1 });
+  const analysis = (order: string): SuperAgentMessage => ({
+    id: 'a', role: 'tool', text: '', createdAt: 0,
+    toolEvent: {
+      callId: 'a', tool: 'mcp__opendesign__opendesign_studio_action', label: '', status: 'completed', startedAt: 0,
+      outputPreview: JSON.stringify({
+        studio: 'tv', action: 'adapt_drama', analysisId: 'analysis', runId: 'run', phase: 'analysis',
+        status: 'succeeded', directionOrder: order, analysis: { logline: 'story'.repeat(750) },
+      }).slice(0, 2400) + '…',
+    },
+  });
+
+  it('routes supplied stories without commandeering template, canvas or original briefs', () => {
+    const source = user('帮我把这个故事改编成短剧。十年后她回到小镇。');
+    for (const mode of ['tv', 'super-agent']) {
+      assert.match(adaptationTurnGuidance(mode, [source], source)!, /storyText/);
+      for (const text of ['帮我新建一个空白画布。', '想一个职场反转短剧', '挑一个亲情短剧模板']) {
+        const other = user(text);
+        assert.equal(adaptationTurnGuidance(mode, [other], other), undefined);
+      }
+    }
+    assert.equal(adaptationTurnGuidance('motion', [source], source), undefined);
+  });
+
+  it('does not attach an adaptation job when a user changes tasks or supplies a new source', () => {
+    const previous = analysis('');
+    previous.toolEvent!.outputPreview = JSON.stringify({
+      studio: 'tv', action: 'adapt_drama', analysisId: 'old-analysis', runId: 'old-run', jobId: 'old-job',
+      kind: 'adapt_draft_script', status: 'running', background: true,
+    });
+    for (const mode of ['tv', 'super-agent']) {
+      for (const text of ['做一支音乐 MV', '换话题。写一首诗', '复刻这张图片的构图', '重试图片生成，别动剧本',
+        '不要改编，写原创短剧', '帮我复刻这个商品海报', '继续制作一个游戏', 'Retry the image generation',
+        '重试，刚才的图片生成失败了', '继续，给我做个新页面', '复刻这个短剧的海报', '复刻这个视频里的小游戏',
+        '帮我复刻 https://x.com/example', '帮我复刻 https://twitter.com/i/web/status/no-id',
+        '帮我复刻 https://x.com.example.org/example/status/123',
+        '复刻这个网站 https://example.com', '帮我复刻这个图片 https://example.com/image.jpg', '第二个，帮我做个游戏',
+        '不要改编这个剧本，换个话题。', '不要用刚才的剧本了，换个故事做短剧',
+        '不要用刚才的剧本', '别沿用上一版剧本', 'Discard the previous script']) {
+        const turn = user(text);
+        assert.equal(adaptationTurnGuidance(mode, [turn], turn), undefined, text);
+        assert.equal(adaptationTurnGuidance(mode, [previous, turn], turn), undefined, text);
+      }
+      for (const turn of [
+        user('另一个故事 B，请改编成短剧。'), user('把这个游戏剧情改编成短剧'),
+        user('帮我复刻 https://x.com/example/status/123'), user('帮我复刻 https://twitter.com/i/web/status/123?s=20'),
+        user('帮我复刻 https://www.bilibili.com/video/BV1vLtj65EvB'), user('帮我复刻 https://example.com/b.mp4'),
+        { ...user('帮我改编这个'), attachments: [{ id: 'new', kind: 'file' as const, title: 'new.mp4', mimeType: 'video/mp4' }] },
+      ]) {
+        const guide = adaptationTurnGuidance(mode, [previous, turn], turn)!;
+        assert.match(guide, /subAction="analyze"/);
+        assert.doesNotMatch(guide, /old-|retry draft_script/);
+      }
+      for (const explicit of ['game', 'motion', 'design', 'image', 'audio'] as const) {
+        const turn = { ...user('重试'), mode: explicit };
+        assert.equal(adaptationTurnGuidance(mode, [previous, turn], turn), undefined);
+      }
+      for (const text of ['重试，还是一分钟。', '用刚才的第一个方向重试，还是一分钟，台词简短一点。', '继续', '重试一下']) {
+        const turn = user(text);
+        assert.match(adaptationTurnGuidance(mode, [previous, turn], turn)!, /"jobId":"old-job"/, text);
+      }
+    }
+  });
+
+  it('reads a background result once on a typed follow-up and never forwards unsafe job IDs', () => {
+    const previous = analysis('');
+    const turn = user('就第二个吧，先写一集，做成一分钟。');
+    const pending = { studio: 'tv', action: 'adapt_drama', analysisId: 'a', runId: 'r', jobId: 'j',
+      kind: 'adapt_analyze', status: 'queued', background: true };
+    previous.toolEvent!.outputPreview = JSON.stringify(pending);
+    const guide = adaptationTurnGuidance('tv', [previous, turn], turn)!;
+    assert.match(guide, /"subAction":"status","jobId":"j","analysisId":"a","runId":"r"/);
+    assert.match(guide, /position 2.*directionOrder.*targetDurationSec/);
+    assert.match(guide, /Do not poll/);
+    assert.doesNotMatch(guide, /retry draft_script/);
+    for (const text of ['第二个，改编成30秒短剧', '选第二个，写30秒短剧，加旁白', '第二个，保留旁白', '第二个，台词不要太长', '第二个，不要旁白']) {
+      const choice = user(text);
+      const next = adaptationTurnGuidance('super-agent', [previous, choice], choice)!;
+      assert.match(next, /"jobId":"j".*position 2/, text);
+      assert.doesNotMatch(next, /subAction="analyze"/);
+    }
+    previous.toolEvent!.outputPreview = JSON.stringify({ ...pending, kind: 'adapt_draft_script' });
+    const retry = user('重试，还是一分钟。');
+    assert.match(adaptationTurnGuidance('tv', [previous, retry], retry)!, /explicitly requests a retry.*draft_script once/);
+    for (const patch of [{ kind: 'other' }, { jobId: 'bad id' }, { runId: '' }, { background: false }]) {
+      previous.toolEvent!.outputPreview = JSON.stringify({ ...pending, ...patch });
+      assert.doesNotMatch(adaptationTurnGuidance('tv', [previous, turn], turn)!, /"subAction":"status"|bad id/);
+    }
+  });
+
+  it('ignores old tool messages without a tool name or a text preview', () => {
+    const turn = user('第二个');
+    for (const invalid of [{ tool: undefined }, { outputPreview: {} }]) {
+      const previous = analysis('a,b');
+      Object.assign(previous.toolEvent!, invalid);
+      assert.equal(adaptationTurnGuidance('super-agent', [previous, turn], turn), undefined);
+    }
+  });
+
+  it('recovers the direction order after both Pilot and the gateway truncate a long analysis', () => {
+    const previous = analysis('s9,s7,s1');
+    const event = previous.toolEvent!;
+    const prefix = 'Warning: truncated output (original token count: 5280)\nTotal output lines: 1\n\n';
+    event.outputPreview = prefix + event.outputPreview;
+    const turn = user('第二个');
+    assert.match(adaptationTurnGuidance('tv', [previous, turn], turn)!, /"suggestionId":"s7"/);
+    event.outputPreview = 'not a tool envelope\n' + event.outputPreview;
+    assert.equal(adaptationTurnGuidance('tv', [previous, turn], turn), undefined);
+  });
+
+  it('anchors a typed choice to the card despite a clipped result and a conflicting assistant reply', () => {
+    const previous = analysis('id-3,choice-7,unrelated');
+    const commentary: SuperAgentMessage = { id: 'b', role: 'assistant', text: '第二个 id-3', createdAt: 1 };
+    for (const text of ['就第二个吧，先写一集，半分钟就行。', '选2', 'option 2', '第二个，改编成30秒短剧', '第二个，保留旁白']) {
+      const turn = user(text);
+      const result = adaptationTurnGuidance('tv', [previous, commentary, turn], turn)!;
+      assert.match(result, /"suggestionId":"choice-7"/);
+      assert.match(result, /targetDurationSec/);
+      assert.doesNotMatch(result, /id-3|unrelated/);
+    }
+    for (const text of ['第二个是什么意思？', '第二个，和第三个有什么区别', '不要第二个', '2分钟', '第一集',
+      '第二个，先别写', '第二个，不要写剧本', '第二个，为什么适合我', '2, or 3', '选2，改用第一个吧']) {
+      const turn = user(text);
+      assert.doesNotMatch(adaptationTurnGuidance('tv', [previous, turn], turn) ?? '', /"subAction":"draft_script"/);
+    }
+    const turn = user('2');
+    assert.doesNotMatch(adaptationTurnGuidance('tv', [analysis('a,unsafe injection,c'), turn], turn)!, /unsafe/);
+    assert.equal(adaptationTurnGuidance('tv', [previous, { ...user('新任务'), id: 'new' }, turn], turn), undefined);
   });
 });

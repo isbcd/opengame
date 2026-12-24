@@ -39,6 +39,37 @@ describe('TV Studio Deterministic Read-Only Verifiers', () => {
     assert.equal(report.stats.totalVideoDurationSec, 5);
   });
 
+  it('canvas_audit separates explicit anchor errors from inferred scene warnings and shot dependencies', () => {
+    const report = runTvCanvasAudit({
+      nodes: [
+        { id: 'script', type: 'script', data: { prompt: 'Episode one' } },
+        { id: 'director', type: 'director', data: { scriptShots: [{ imageNodeId: 'scene-01' }] } },
+        { id: 'adapt-char-1', type: 'image', data: { label: '角色定妆 · 林夜', prompt: 'Blue coat' } },
+        { id: 'adapt-scene-1', type: 'image', data: { label: '场景设定 · 天台', prompt: 'Neon rooftop' } },
+        { id: 'location', type: 'image', data: { role: 'scene', text: 'Alley' } },
+        { id: 'sheet', type: 'image', data: { imageScenarioId: 'scene-concept-sheet', prompt: 'Market' } },
+        { id: 'scene-01', type: 'image', data: { label: 'Scene reference shot', prompt: 'The hero enters the alley' } },
+        { id: 'still', type: 'image', data: { prompt: 'A passing car' } },
+      ],
+      edges: [
+        { id: 'cast', source: 'script', target: 'adapt-char-1' },
+        { id: 'set', source: 'script', target: 'adapt-scene-1' },
+        { id: 'alley', source: 'director', target: 'location' },
+        { id: 'market', source: 'director', target: 'sheet' },
+        { id: 'shot', source: 'director', target: 'scene-01' },
+        { id: 'plain', source: 'script', target: 'still' },
+        { id: 'ref-shot', source: 'adapt-char-1', target: 'scene-01', targetHandle: 'ref_image' },
+        { id: 'ref-still', source: 'adapt-char-1', target: 'still', targetHandle: 'ref_image' },
+        { id: 'manual-prompt', source: 'director', target: 'sheet', targetHandle: 'prompt' },
+        { id: 'manual-text', source: 'director', target: 'adapt-scene-1', targetHandle: 'text' },
+      ],
+    });
+    assert.equal(report.passed, false, JSON.stringify(report.issues));
+    const pollution = report.issues.filter(issue => issue.code === 'script_anchor_pollution');
+    assert.deepEqual(pollution.filter(i => i.severity === 'error').map(i => i.edgeId).sort(), ['alley', 'cast']);
+    assert.deepEqual(pollution.filter(i => i.severity === 'warning').map(i => i.edgeId).sort(), ['market', 'set']);
+  });
+
   it('canvas_audit catches dangling edges, broken node refs, missing media inputs, model/mode mismatch, aspect drift, and duration budget violations', () => {
     const brokenGraph: TvCanvasGraphDocument = {
       aspectRatio: '9:16',

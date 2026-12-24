@@ -5,6 +5,7 @@ import type { PoolClient } from 'pg';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { planSteps } from '../../workers/gen/plan.ts';
 import { createProject } from '../projects/templates.ts';
+import { durationMismatch, durationUnsupported, fitsDuration } from './direction/duration.ts';
 import { motionAtCut } from './direction/continuity.ts';
 import { mediaUrl, save, type Document, type Draft } from './store.ts';
 
@@ -64,17 +65,22 @@ export async function build(tx: PoolClient, actor: WorkspaceActor, doc: Document
   const adaptedTitle = draft.adaptedTitle ?? doc.analysis.sourceTitle;
   const model = draft.videoModelMode === 'auto' && draft.recommendedVideoModel
     ? draft.recommendedVideoModel : videoModel || draft.recommendedVideoModel || 'auto';
+  const target = doc.runs[run]?.draft?.targetDurationSec ?? doc.runs[run]?.targetDurationSec ?? draft.targetDurationSec;
+  const profile = doc.runs[run]?.draft;
+  if (target && profile?.allowedTakeSeconds && model !== profile.recommendedVideoModel) throw new Denied(409, durationUnsupported);
   const shots = shootingShots(draft.shots ?? []);
+  if (!fitsDuration(shots, target, profile?.allowedTakeSeconds)) throw new Denied(409, durationMismatch);
+  const aspectRatio = draft.aspectRatio ?? doc.analysis.aspectRatio;
   const nodes = shots.map((shot, i) => ({
     id: 'shot-' + (i + 1), type: 'video' as const, position: { x: 360 * i, y: 0 },
     data: {
       nodeType: 'video' as const, label: shot.title ?? String(shot.index), status: 'idle' as const,
       model, prompt: takePrompt(shots, i, draft.characters),
-      durationSec: shot.durationSec, aspectRatio: draft.aspectRatio ?? doc.analysis.aspectRatio,
+      durationSec: shot.durationSec, aspectRatio,
     },
   }));
   const edges = nodes.slice(1).map((node, i) => ({ id: 'cut-' + i, source: nodes[i].id, target: node.id }));
-  const graph = { nodes, edges };
+  const graph = { nodes, edges, aspectRatio };
   planSteps(graph);
   const project = await createProject(tx, ws, memberId, adaptedTitle, actor.workspaceType);
   const canvasId = randomUUID();
@@ -91,7 +97,7 @@ export async function build(tx: PoolClient, actor: WorkspaceActor, doc: Document
       WHERE workspace_id=$1 AND material_id=ANY($4) AND material_id LIKE 'cast-%'`, [ws, project.id, doc.analysis.id, cast]);
   await tx.query(`UPDATE tv_adapt_runs SET project_id=$4,status='ready'
     WHERE workspace_id=$1 AND source_id=$2 AND run_id=$3`, [ws, doc.analysis.id, run, project.id]);
-  const workflow = { ...draft, characters, shots, runId: run, projectId: project.id, canvasId, adaptedTitle,
+  const workflow = { ...draft, characters, shots, aspectRatio, runId: run, projectId: project.id, canvasId, adaptedTitle,
     videoModel: model, nodeCount: nodes.length, edgeCount: edges.length };
   doc.runs[run] = { draft, workflow };
   await save(tx, ws, doc);

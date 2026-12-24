@@ -216,6 +216,23 @@ function hasPromptOrText(data: Record<string, unknown>): boolean {
   );
 }
 
+function isSceneAnchorNode(
+  node: TvCanvasGraphNode,
+  directorShotImageIds: ReadonlySet<string>,
+  feedsVideoOrTimeline: boolean,
+): boolean {
+  if (nodeTypeOf(node) !== 'image') return false;
+  const data = node.data ?? {};
+  const role = str(data.role).toLowerCase();
+  if (KEYFRAME_ROLE_VALUES.has(role)) return false;
+  if (SCENE_ANCHOR_ROLE_VALUES.has(role) || str(data.entityKind).toLowerCase() === 'scene') return true;
+  // Adapted scenes can have only a label. A shot that mentions the set is still a shot.
+  if (directorShotImageIds.has(node.id) || str(data.stage).toLowerCase() === 'keyframes' || feedsVideoOrTimeline) return false;
+  return str(data.imageScenarioId) === 'scene-concept-sheet'
+    || /场景(?:设定|参考|锚点)|(?:scene|environment)\s*(?:concept|sheet|ref|anchor)/i.test(str(data.label))
+    || (!SHOT_KEYFRAME_ID_RE.test(node.id) && /(?:^|[-_])scene[-_](?:anchor|sheet|ref)(?:[-_]|$)/i.test(node.id));
+}
+
 function isCharacterTurnaroundNode(
   node: TvCanvasGraphNode,
   lockedCharNodeIds: ReadonlySet<string>,
@@ -499,12 +516,9 @@ export function runTvCanvasAudit(
     if (isCharacterTurnaroundNode(node, lockedCharNodeIds, directorShotImageIds, feedsFrame)) {
       castingNodes.push(node);
       castingNodeIds.add(node.id);
-    } else if (nodeTypeOf(node) === 'image' && !feedsFrame) {
-      const nodeData = (node.data && typeof node.data === 'object' ? node.data : {}) as Record<string, unknown>;
-      if (SCENE_ANCHOR_ROLE_VALUES.has(str(nodeData.role).toLowerCase())) {
-        sceneAnchorNodes.push(node);
-        sceneAnchorNodeIds.add(node.id);
-      }
+    } else if (!feedsFrame && isSceneAnchorNode(node, directorShotImageIds, feedsFrame)) {
+      sceneAnchorNodes.push(node);
+      sceneAnchorNodeIds.add(node.id);
     }
   }
 
@@ -650,15 +664,19 @@ export function runTvCanvasAudit(
     if (type === 'image') {
       const imageRole = str(data.role).toLowerCase();
       const isExplicitVisualAnchor = VISUAL_ANCHOR_ROLE_VALUES.has(imageRole) || isPureTurnaroundSheet(node.id);
-      if (isExplicitVisualAnchor) {
+      // A legacy scene inferred only from its label should warn, not block
+      // a build. Explicit anchors retain the pre-spend validation policy.
+      const inferredScene = !isExplicitVisualAnchor && sceneAnchorNodeIds.has(node.id) && hasPromptOrText(data);
+      if (isExplicitVisualAnchor || inferredScene) {
         const scriptOrDirectorEdges = incoming.filter(item => {
+          if (inferredScene && ['prompt', 'text'].includes(str(item.edge.targetHandle).toLowerCase())) return false;
           const srcType = nodeTypeOf(item.sourceNode);
           return srcType === 'script' || srcType === 'director';
         });
         for (const polluted of scriptOrDirectorEdges) {
           issues.push({
             code: 'script_anchor_pollution',
-            severity: 'error',
+            severity: inferredScene ? 'warning' : 'error',
             nodeId: node.id,
             ...(str(polluted.edge.id) ? { edgeId: str(polluted.edge.id) } : {}),
             message: `Visual anchor "${node.id}" receives an incoming edge from ${nodeTypeOf(polluted.sourceNode)} node "${polluted.sourceNode.id}", which injects full script prose into the anchor prompt.`,

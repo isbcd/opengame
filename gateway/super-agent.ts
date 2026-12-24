@@ -224,6 +224,7 @@ import { adoptAgentProcess, agentInvocation, claudeCliInvocation, normalizeAgent
 import { agentRuntimesFor, deploymentMode, isLocalDirectEnabled, resolvePublicOrigin } from './agent-runtimes.ts';
 import { clientDirectory } from './client-directory.ts';
 import { dataDirKey } from '../shared/cloud-data-dir.ts';
+import { builtAdaptationCanvas } from './cloud/pilot/tv-adaptation.ts';
 import { withPilotGrant, type PilotAccess, type PilotGrantLease } from './cloud/pilot/authorization.ts';
 import type { AmrPilotGrant } from '../src/auth/amr-pilot-auth.ts';
 import {
@@ -12262,7 +12263,9 @@ export class SuperAgentConversations {
     const isCloudPilotTurn = active.runtimeId === PILOT_RUNTIME_ID
       || active.chat.runtimeId === PILOT_RUNTIME_ID
       || Boolean(active.pilotGrant);
-    if (
+    const builtCanvas = isCloudPilotTurn && name === 'opendesign_studio_action'
+      ? builtAdaptationCanvas(value) : undefined;
+    if (builtCanvas || (
       (
         name === 'openmotion_present_artifact'
         || name === 'opendesign_present'
@@ -12270,8 +12273,8 @@ export class SuperAgentConversations {
         || (name === 'opendesign_asset_write' && String(args.action).trim() === 'acquire_catalog')
       )
       && value.artifact?.id
-    ) {
-      const candidate = value.artifact as SuperAgentArtifact;
+    )) {
+      const candidate: SuperAgentArtifact = builtCanvas ?? value.artifact;
       const existingArtifact = active.chat.artifacts.find(item => item.id === candidate.id);
       const revisionAdvanced = (
         candidate.kind === 'design-project'

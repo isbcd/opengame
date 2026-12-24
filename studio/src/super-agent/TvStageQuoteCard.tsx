@@ -135,10 +135,20 @@ const STAGE_LABEL_KEYS: Record<string, string> = {
 
 function formatCreditCount(raw: string, formatNumber: (n: number) => string): string {
   const num = Number(raw);
-  return Number.isFinite(num) ? formatNumber(num) : raw;
+  return Number.isSafeInteger(num) ? formatNumber(num) : raw;
 }
 
-export function TvStageQuoteCard({
+export function TvStageQuoteCard(props: TvStageQuoteCardProps) {
+  const { account, refresh } = useAccountSummary();
+  const accountWorkspaceId = account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null;
+  const workspaceId = resolveTvQuoteWorkspaceId(props.card, accountWorkspaceId);
+  // A timeline update can recreate a card without changing the signed quote.
+  return <TvStageQuoteSession key={JSON.stringify([workspaceId, props.card.quoteId])} {...props}
+    workspaceId={workspaceId} account={account} refresh={refresh} />;
+}
+
+function TvStageQuoteSession({
+  workspaceId, account, refresh,
   card,
   isLatest = false,
   continueDisabled = false,
@@ -146,22 +156,18 @@ export function TvStageQuoteCard({
   onFocusTvCanvasNodes,
   onContinueTvWorkflow,
   onNotify,
-}: TvStageQuoteCardProps) {
+}: TvStageQuoteCardProps & Pick<ReturnType<typeof useAccountSummary>, 'account' | 'refresh'> & { workspaceId?: string }) {
   const { t, formatNumber } = useI18n();
-  const { account, refresh } = useAccountSummary();
   const cloudWeb = useCloudWebMode();
   const routeCtx = useV2RouteContext({ page: 'chat' });
   const campaign = useBlackFridayActive();
   const e07DescriptionId = useId();
-  const accountWorkspaceId = account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null;
-  const workspaceId = resolveTvQuoteWorkspaceId(card, accountWorkspaceId);
-
-  const [activeCard, setActiveCard] = useState<TvStageQuoteCardData>(card);
+  const [updatedCard, setActiveCard] = useState<TvStageQuoteCardData>();
+  const activeCard = updatedCard ?? card;
   const [refreshing, setRefreshing] = useState(false);
-
-  const [state, setState] = useState<CardState>(() => (
-    card.alreadyExecutedInChat || isTvQuoteConfirmedCached(card.quoteId, workspaceId) ? 'confirmed' : 'ready'
-  ));
+  const [localState, setState] = useState<CardState>('ready');
+  const state = card.alreadyExecutedInChat || isTvQuoteConfirmedCached(activeCard.quoteId, workspaceId)
+    ? 'confirmed' : activeCard.allCovered ? 'covered' : localState;
   const [errorInfo, setErrorInfo] = useState<{ kind: TvQuoteConfirmErrorKind; message: string } | null>(null);
   const [balanceBlockedByConfirm, setBalanceBlockedByConfirm] = useState(false);
   const [entryId, setEntryId] = useState(newCampaignEntryId);
@@ -186,19 +192,6 @@ export function TvStageQuoteCard({
       mountedRef.current = false;
     };
   }, []);
-
-  useEffect(() => {
-    setActiveCard(card);
-    setRefreshing(false);
-    if (card.alreadyExecutedInChat || isTvQuoteConfirmedCached(card.quoteId, workspaceId)) {
-      setState('confirmed');
-      setErrorInfo(null);
-      setBalanceBlockedByConfirm(false);
-      return;
-    }
-    setState('ready');
-    setErrorInfo(null);
-  }, [card, workspaceId]);
 
   useEffect(() => {
     setBalanceBlockedByConfirm(false);
@@ -272,7 +265,7 @@ export function TvStageQuoteCard({
         if (live.kind === 'revision_stale') {
           if (live.activeNodeIds.length > 0 || live.completedNodeIds.length > 0) {
             setActiveCard((prev) => ({
-              ...prev,
+              ...(prev ?? card),
               activeNodeIds: live.activeNodeIds,
               completedNodeIds: live.completedNodeIds,
             }));
@@ -285,7 +278,7 @@ export function TvStageQuoteCard({
         }
         if (live.kind === 'ready' && (live.activeNodeIds.length > 0 || live.completedNodeIds.length > 0)) {
           setActiveCard((prev) => ({
-            ...prev,
+            ...(prev ?? card),
             activeNodeIds: live.activeNodeIds,
             completedNodeIds: live.completedNodeIds,
           }));
@@ -733,7 +726,7 @@ export function TvStageQuoteCard({
   };
 
   const handleConfirm = async () => {
-    if (!workspaceId || state === 'confirming' || state === 'confirmed' || refreshing) return;
+    if (!workspaceId || state !== 'ready' || !activeCard.canConfirmInChat || refreshing) return;
     setState('confirming');
     setErrorInfo(null);
     const result = await confirmTvStageQuote(activeCard, workspaceId);
@@ -867,7 +860,10 @@ export function TvStageQuoteCard({
               credits: creditsLabel,
               retakeCapPercent,
             })))
-      : t('Estimated {credits} credits. Open the TV canvas to review the full node list and confirm.', { credits: creditsLabel });
+      : (hasRetakeCap
+        ? t('Base estimate of {credits} credits, plus up to {retakeCap} credits for retakes.', { credits: creditsLabel, retakeCap: retakeCapLabel })
+        : t('Base estimate of {credits} credits.', { credits: creditsLabel })) + ' ' +
+          t('Open the TV canvas to review the full node list and confirm.');
 
   const showContinueRemaining = isPartial && remainingNodes !== 0 && isLatest && Boolean(onContinueTvWorkflow);
 
@@ -906,7 +902,7 @@ export function TvStageQuoteCard({
         </div>
       )}
 
-      {errorInfo && (
+      {!isSettled && errorInfo && (
         <div className="om-sa-tv-quote-error" role="alert">
           <RiAlertLine size={14} aria-hidden="true" />
           <span>{errorInfo.message}</span>

@@ -28,6 +28,7 @@ const suggestions = 'suggestions [{id,title,genreTag,hookPitch,characterShifts:s
 const shot = '{index:number,title,sceneId,characterIds:string[],durationSec:number,camera,visualPrompt,motionPrompt,dialogue}';
 const instructions = {
   adapt_analyze: (timed: boolean) => 'Analyze the story or video contact sheet. Return a single flat JSON object at the top level (do not wrap inside an analysis key) with: ' +
+    (timed ? 'Use compact JSON. Cover the complete source through the final beat. Use short, distinct phrases for each beat field, avoid repeating the summary in other fields. Keep precise times, actions, reactions, key lines and causal links. ' : '') +
     'logline, viralFormula {openingHook,coreConflict,turningPoint,pacingNote}, ' +
     'characters [{id,name,archetype,appearance,motivation,arc}], relationships [{from,to,label,tension}], ' +
     'beats [{index,' + (timed ? 'startSec:number,endSec:number,' : '') +
@@ -296,8 +297,12 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
           ? opts.streamOverride
           : (isReader(effectiveModel) || effectiveModel === 'deepseek-v4.1-flash-1214');
         const key = phase === 'write' ? ticket : { ...ticket, jobId: ticket.jobId + '-' + phase };
+        // The writer's budget includes reasoning. Keep enough space for all
+        // timed turns in a long episode, without raising repair or review limits.
+        const longDraft = phase === 'write' && ticket.kind === 'adapt_draft_script' &&
+          typeof ticket.input.targetDurationSec === 'number' && ticket.input.targetDurationSec > 30;
         const maxTokens = effectiveModel === 'deepseek-v4.1-flash-1214' && (ticket.kind === 'adapt_draft_script' || ticket.kind === 'adapt_replan')
-          ? 24576
+          ? (longDraft ? 32768 : 24576)
           : ticket.kind === 'adapt_analyze' && /gemini/i.test(effectiveModel)
             ? 16384
             : undefined;
