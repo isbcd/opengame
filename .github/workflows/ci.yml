@@ -23,8 +23,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    # Fork PR safety depends on repo fork-pr-contributor-approval=all_external_contributors; the expression also keeps forks on GitHub-hosted.
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    # Fork PRs use GitHub-hosted runners and still require repository approval for all external contributors.
+    runs-on: ubuntu-24.04
     timeout-minutes: 7
     outputs:
       daily_sdk: ${{ steps.daily.outputs.trusted }}
@@ -898,8 +898,8 @@ jobs:
     permissions:
       contents: read
       actions: read
-    # Fork PR safety depends on repo fork-pr-contributor-approval=all_external_contributors; the expression also keeps forks on GitHub-hosted.
-    runs-on: ${{ needs.policy.outputs.windows_shim == 'true' && 'windows-2025' || ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04')) }}
+    # Fork PRs use GitHub-hosted runners and still require repository approval for all external contributors.
+    runs-on: ${{ needs.policy.outputs.windows_shim == 'true' && 'windows-2025' || 'ubuntu-24.04' }}
     timeout-minutes: 7
     steps:
       - name: Record Windows validation start
