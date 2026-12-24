@@ -2472,6 +2472,7 @@ export function ExecutionTimeline({
   onOpenArtifactId,
   onFocusTvCanvasNodes,
   onContinueTvWorkflow,
+  onAdjustTvQuote,
   onOpenChangedFile,
   onPreviewAttachment,
   onOpenFilePath,
@@ -2510,6 +2511,7 @@ export function ExecutionTimeline({
   activeViewerArtifactId?: string | null;
   onOpenArtifactId: (artifactId: string) => void;
   onFocusTvCanvasNodes?: (payload: TvStageQuoteFocusPayload) => void;
+  onAdjustTvQuote?: (draft: string) => void;
   onContinueTvWorkflow?: (prompt: string, hiddenInstructions?: string) => void;
   onOpenChangedFile?: (file: SuperAgentFileOperation) => void;
   onPreviewAttachment: (attachment: SuperAgentResourceAttachment) => void;
@@ -2672,16 +2674,6 @@ export function ExecutionTimeline({
       if (cards.length > 0) return cards[cards.length - 1]!.id;
     }
     return null;
-  }, [turns]);
-  // Keep only the latest quote card per `(canvasId, batchId)` active across turns so older quotes never compete.
-  const latestTvQuoteIdByScope = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const turn of turns) {
-      for (const card of turn.tvQuoteCards) {
-        map.set(`${card.canvasId}:${card.batchId || card.id}`, card.id);
-      }
-    }
-    return map;
   }, [turns]);
   const explicitIds = useMemo(() => presentedAssetIds(chat), [chat]);
   const lastTurn = turns[turns.length - 1];
@@ -2994,29 +2986,23 @@ export function ExecutionTimeline({
                     </div>
                   )}
 
-                  {turn.tvQuoteCards.length > 0 && (() => {
-                    const activeQuotes = turn.tvQuoteCards.filter((card) => {
-                      const scopeKey = `${card.canvasId}:${card.batchId || card.id}`;
-                      return latestTvQuoteIdByScope.get(scopeKey) === card.id;
-                    });
-                    if (activeQuotes.length === 0) return null;
-                    return (
-                      <div className="om-sa-tv-quote-cards">
-                        {activeQuotes.map(card => (
-                          <TvStageQuoteCard
-                            key={card.id}
-                            card={card}
-                            isLatest={isLastTurn}
-                            continueDisabled={continueDisabled}
-                            onOpenArtifactId={onOpenArtifactId}
-                            onFocusTvCanvasNodes={onFocusTvCanvasNodes}
-                            onContinueTvWorkflow={onContinueTvWorkflow}
-                            onNotify={onNotify}
-                          />
-                        ))}
-                      </div>
-                    );
-                  })()}
+                  {turn.tvQuoteCards.length > 0 && (
+                    <div className="om-sa-tv-quote-cards">
+                      {turn.tvQuoteCards.map((card, index) => (
+                        <TvStageQuoteCard
+                          key={card.id}
+                          card={card}
+                          isLatest={isLastTurn && index === turn.tvQuoteCards.length - 1}
+                          continueDisabled={continueDisabled || busy || sending}
+                          onAdjustTvQuote={onAdjustTvQuote}
+                          onOpenArtifactId={onOpenArtifactId}
+                          onFocusTvCanvasNodes={onFocusTvCanvasNodes}
+                          onContinueTvWorkflow={onContinueTvWorkflow}
+                          onNotify={onNotify}
+                        />
+                      ))}
+                    </div>
+                  )}
 
                   {turn.tuningCards.length > 0 && (
                     <div className="om-sa-tuning-cards">
