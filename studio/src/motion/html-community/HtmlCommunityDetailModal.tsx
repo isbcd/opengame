@@ -1692,7 +1692,7 @@ export function HtmlCommunityDetailModal({
                                   {rel.coverUrl ? (
                                     <img src={rel.coverUrl} alt="" loading="lazy" />
                                   ) : (
-                                    <RemixIcon name={CATEGORY_VISUAL_META[rel.category].icon as never} size={16} />
+                                    <RemixIcon name={CATEGORY_VISUAL_META[rel.category].lineIcon as never} size={16} />
                                   )}
                                 </span>
                                 <span className="om-html-detail-related-copy">
