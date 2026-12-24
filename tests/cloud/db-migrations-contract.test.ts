@@ -331,7 +331,7 @@ describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
           await runMigrations({ connectionString });
           const migrated = await journalRows();
           assert.deepEqual(migrated.slice(0, original.length), original);
-          assert.deepEqual(migrated.slice(-2).map(row => Number(row.created_at)), [1798358400000, 1798444800000]);
+          assert.deepEqual(migrated.slice(-2).map(row => Number(row.created_at)), [1798444800000, 1798531200000]);
           await runMigrations({ connectionString });
           assert.deepEqual(await journalRows(), migrated);
           assert.deepEqual(await products(), existing);

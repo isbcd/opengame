@@ -2,7 +2,8 @@ import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { parseLocalizedHtmlCommunityPath } from '../../../../shared/localized-html-community';
+import { localizedHtmlCommunityPath, parseLocalizedHtmlCommunityPath } from '../../../../shared/localized-html-community';
+import { useCloudWebMode } from '../entitlementModalBus';
 import {
   HTML_COMMUNITY_CATEGORY_META,
   type HtmlCommunityCategory,
@@ -116,6 +117,8 @@ export function HtmlCommunityPage({
   onNotify?: (message: string, variant?: 'info' | 'error') => void;
 }) {
   const { t, locale } = useI18n();
+  const cloudWeb = useCloudWebMode();
+  const routeLocale = (typeof window !== 'undefined' ? parseLocalizedHtmlCommunityPath(window.location.pathname)?.locale : null) ?? 'en';
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [sort, setSort] = useState<HtmlCommunitySortMode>('for_you');
   const [category, setCategory] = useState<HtmlCommunityCategory | 'all'>(() =>
@@ -511,7 +514,7 @@ export function HtmlCommunityPage({
 
         <div className="om-html-card-body">
           <a
-            href={`/html/${encodeURIComponent(item.id)}`}
+            href={localizedHtmlCommunityPath(routeLocale, item.id)}
             className="om-html-card-head-btn"
             onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); setDetailId(item.id); } }}
           >
@@ -856,7 +859,7 @@ export function HtmlCommunityPage({
           </p>
 
           <div className="om-html-hero-actions">
-            <Button
+            {!cloudWeb && <Button
               type="button"
               variant="plain"
               className="om-html-hero-cta"
@@ -869,7 +872,7 @@ export function HtmlCommunityPage({
               <RemixIcon name="upload-2-line" size={16} />
               <span>{t('Upload & Publish HTML')}</span>
               <span className="om-html-free-badge">{t('FREE')}</span>
-            </Button>
+            </Button>}
             <Button
               type="button"
               variant="plain"

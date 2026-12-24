@@ -19,6 +19,7 @@ import {
   findScenarioStepId,
 } from './routingMeta';
 import { isLocalizedModelHubSlug, localizedModelHubPath, localizedModelHubRedirect, parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
+import { localizedHtmlCommunityPath, parseLocalizedHtmlCommunityPath } from '../../../shared/localized-html-community';
 import { readLocale } from '../i18n/localePreference';
 import { resolveModelHubRoute } from './modelHubRoutes';
 import { findMediaShowcaseHubTarget, type MediaShowcaseHubId } from './mediaHubTargets';
@@ -415,7 +416,8 @@ export function workspacePageHref(
   } else if (page.explore) {
     url.pathname = '/explore';
   } else if (page.htmlCommunity) {
-    url.pathname = page.htmlCommunityItem ? `/html/${encodeURIComponent(page.htmlCommunityItem)}` : '/html';
+    const htmlLocale = parseLocalizedHtmlCommunityPath(originalPathname)?.locale ?? 'en';
+    url.pathname = localizedHtmlCommunityPath(htmlLocale, page.htmlCommunityItem);
     if (page.htmlCommunityTopic) url.searchParams.set('topic', page.htmlCommunityTopic);
   } else if (page.profile) {
     url.pathname = page.profileTab ? `/profile/${encodeURIComponent(page.profileTab)}` : '/profile';

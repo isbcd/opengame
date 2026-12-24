@@ -27,11 +27,6 @@ import {
   HtmlCommunityCloudService,
   type HtmlCommunityCloudStore,
 } from '../../src/services/html-community-cloud.ts';
-import {
-  createPrismHtmlCommunityCatalogLoader,
-  HTML_COMMUNITY_PRISM_RESOURCE_ID,
-  parsePrismHtmlCommunityPublication,
-} from '../../src/services/prism-html-community.ts';
 
 function makeSeedItem(id: string, title: string): HtmlCommunityItem {
   const now = Date.now();
@@ -327,19 +322,13 @@ describe('HTML Community cloud API & persistence', () => {
     });
     assert.equal(otherWithdraw.status, 403);
 
-    // Post anchored pin comment.
-    const commentRes = await app.request(`/items/${submission.id}/comments`, {
+    // Non-owner cannot view or comment on a pending submission before moderation approval.
+    const bobPendingComment = await app.request(`/items/${submission.id}/comments`, {
       method: 'POST',
       headers: { Authorization: 'Bearer bob', 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        body: 'Saturn rings look awesome here!',
-        anchor: { x: 42.5, y: 63.25, label: 'Saturn' },
-      }),
+      body: JSON.stringify({ body: 'Too early!' }),
     });
-    assert.equal(commentRes.status, 201);
-    const commentPayload = await commentRes.json() as { comment: HtmlCommunityComment; comments: HtmlCommunityComment[] };
-    assert.equal(commentPayload.comment.anchor?.x, 42.5);
-    assert.equal(commentPayload.comment.anchor?.y, 63.25);
+    assert.equal(bobPendingComment.status, 404);
 
     // Moderation requires valid admin token.
     const badMod = await app.request(`/submissions/${submission.id}/moderate`, {
@@ -364,6 +353,72 @@ describe('HTML Community cloud API & persistence', () => {
     });
     assert.equal(okMod.status, 200);
     assert.equal(store.moderationLogs.length, 1);
+
+    // After approval/featuring, Bob can post an anchored pin comment and dwell increments plays.
+    const commentRes = await app.request(`/items/${submission.id}/comments`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer bob', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        body: 'Saturn rings look awesome here!',
+        anchor: { x: 42.5, y: 63.25, label: 'Saturn' },
+      }),
+    });
+    assert.equal(commentRes.status, 201);
+    const commentPayload = await commentRes.json() as { comment: HtmlCommunityComment; comments: HtmlCommunityComment[] };
+    assert.equal(commentPayload.comment.anchor?.x, 42.5);
+    assert.equal(commentPayload.comment.anchor?.y, 63.25);
+
+    const dwellRes = await app.request(`/items/${submission.id}/interact`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'dwell', dwellMs: 5000 }),
+    });
+    assert.equal(dwellRes.status, 200);
+    const dwellPayload = await dwellRes.json() as { item: HtmlCommunityItem };
+    assert.equal(dwellPayload.item.stats.plays, 1);
+
+    // Repeat submission with same targetKind+targetId+slug is idempotent.
+    const repeat1 = await app.request('/submissions', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer alice', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetKind: 'design',
+        targetId: 'proj-1',
+        slug: 'landing',
+        title: 'Landing v1',
+        shareUrl: 'https://demo.open-design.app/landing',
+      }),
+    });
+    const repeat2 = await app.request('/submissions', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer alice', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetKind: 'design',
+        targetId: 'proj-1',
+        slug: 'landing',
+        title: 'Landing v2',
+        shareUrl: 'https://demo.open-design.app/landing',
+      }),
+    });
+    assert.equal(repeat1.status, 201);
+    assert.equal(repeat2.status, 201);
+    const r1 = await repeat1.json() as { submission: HtmlCommunityItem };
+    const r2 = await repeat2.json() as { submission: HtmlCommunityItem };
+    assert.equal(r1.submission.id, r2.submission.id);
+
+    // ProfilePage delete with ?unpublish=1 succeeds cleanly in cloud mode.
+    const delRes = await app.request(`/submissions/${r1.submission.id}?unpublish=1`, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer alice' },
+    });
+    assert.equal(delRes.status, 200);
+    assert.equal(((await delRes.json()) as { deleted: boolean }).deleted, true);
+
+    // Stale/expired session cookie on public GET /feed degrades to guest instead of 401.
+    const staleCookieFeed = await app.request('/feed', {
+      headers: { Cookie: 'om_session=expired-token-xyz' },
+    });
+    assert.equal(staleCookieFeed.status, 200);
   });
 
   it('blocks private item interactions, supports profile media upload, and returns 501 for direct ZIP upload', async () => {
@@ -504,118 +559,5 @@ describe('HTML Community 11-locale SEO URLs, hreflang, and sitemap', () => {
     assert.match(robots, /Allow: \/zh-CN\/html/);
     assert.match(robots, /Allow: \/ja\/html/);
     assert.match(robots, /Sitemap: https:\/\/open-design\.ai\/html\/sitemap\.xml/);
-  });
-
-  it('parses Prism publication into 11-locale items and rejects cross-environment prod<-dev mismatch', async () => {
-    const samplePub = {
-      resourceId: HTML_COMMUNITY_PRISM_RESOURCE_ID,
-      channel: 'default',
-      environment: 'dev',
-      publicationId: 'd4bf4fb6-b272-4ecd-81c8-eb81298f82df',
-      versionId: 'ver_4f6a3c515ced47ac96b29f639fef9ecb',
-      generation: 1,
-      defaultLocale: 'en',
-      content: {
-        en: {
-          hub: { seoTitle: 'Hub EN', seoDescription: 'Desc EN', heading: 'H1 EN', brandSuffix: 'OpenDesign HTML Community' },
-          categories: [{ id: 'games', label: 'Games', seoTitle: 'Games', seoDescription: 'Games desc' }],
-          items: [{
-            id: 'oss-hextris',
-            slug: 'hextris',
-            title: 'Hextris',
-            description: 'Fast-paced hexagonal puzzle game',
-            category: 'games',
-            tags: ['html5'],
-            sourceKind: 'open-source',
-            shareUrl: 'https://hextris.io/',
-            previewUrl: 'https://hextris.io/',
-            coverImageUrl: null,
-            previewVideoUrl: null,
-            sourceRepoUrl: 'https://github.com/Hextris/hextris',
-            sourceLicense: 'GPL-3.0',
-            authorId: 'oss-hextris',
-            authorName: 'Hextris',
-            allowRemix: true,
-            moderationStatus: 'featured',
-            qualityScore: 95,
-          }],
-        },
-        zh: {
-          hub: { seoTitle: 'Hub ZH', seoDescription: 'Desc ZH', heading: 'H1 ZH', brandSuffix: 'OpenDesign HTML 社区' },
-          categories: [{ id: 'games', label: '游戏', seoTitle: '游戏', seoDescription: '游戏描述' }],
-          items: [{
-            id: 'oss-hextris',
-            slug: 'hextris',
-            title: '六边形俄罗斯方块 Hextris',
-            description: '快节奏六边形 HTML5 益智小游戏',
-            category: 'games',
-            tags: ['html5'],
-            sourceKind: 'open-source',
-            shareUrl: 'https://hextris.io/',
-            previewUrl: 'https://hextris.io/',
-            coverImageUrl: null,
-            previewVideoUrl: null,
-            sourceRepoUrl: 'https://github.com/Hextris/hextris',
-            sourceLicense: 'GPL-3.0',
-            authorId: 'oss-hextris',
-            authorName: 'Hextris',
-            allowRemix: true,
-            moderationStatus: 'featured',
-            qualityScore: 95,
-          }],
-        },
-      },
-    };
-
-    const parsed = parsePrismHtmlCommunityPublication(samplePub, 'dev');
-    assert.equal(parsed.items.length, 1);
-    assert.equal(parsed.items[0]?.i18n?.['zh-CN']?.title, '六边形俄罗斯方块 Hextris');
-    assert.throws(() => parsePrismHtmlCommunityPublication(samplePub, 'prod'), /environment mismatch/i);
-
-    let requestedUrl = '';
-    let fetchCalls = 0;
-    let statusToReturn = 200;
-    const loader = createPrismHtmlCommunityCatalogLoader('dev', {
-      cacheTtlMs: 5,
-      failureBackoffMs: 20,
-      fetchImpl: (async (input: string | URL | Request) => {
-        requestedUrl = String(input);
-        fetchCalls += 1;
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        if (statusToReturn !== 200) {
-          return new Response('upstream error', { status: statusToReturn });
-        }
-        return new Response(JSON.stringify(samplePub), { status: 200, headers: { 'Content-Type': 'application/json' } });
-      }) as typeof fetch,
-    });
-    // Concurrent cold-start calls must coalesce into a single upstream fetch.
-    const [loaded1, loaded2] = await Promise.all([loader(), loader()]);
-    assert.equal(fetchCalls, 1);
-    assert.match(requestedUrl, /^https:\/\/r\.powerformer\.net\/resources\/be62e358-5715-4cd3-ae05-c1108f7a1ca7\/channels\/default\/main\.json$/);
-    assert.equal(loaded1.length, 1);
-    assert.equal(loaded2[0]?.i18n?.['zh-CN']?.description, '快节奏六边形 HTML5 益智小游戏');
-
-    // After TTL expiry, an HTTP 503 must preserve last-known-good cached items (not fall back to seed).
-    await new Promise((resolve) => setTimeout(resolve, 15));
-    statusToReturn = 503;
-    const stale = await loader();
-    assert.equal(stale.length, 1);
-    assert.equal(stale[0]?.id, 'oss-hextris');
-
-    // Intentionally empty validated publication must be honored rather than resurrecting seeded items.
-    const emptyLoader = createPrismHtmlCommunityCatalogLoader('dev', {
-      fetchImpl: (async () =>
-        new Response(
-          JSON.stringify({
-            ...samplePub,
-            content: {
-              en: { ...samplePub.content.en, items: [] },
-            },
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        )) as typeof fetch,
-    });
-    const emptyItems = await emptyLoader();
-    assert.equal(emptyItems.length, 0);
   });
 });

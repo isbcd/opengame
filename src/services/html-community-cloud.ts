@@ -1,4 +1,4 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { loadSeededHtmlCommunityCatalog } from '../../gateway/html-community-catalog.ts';
 import {
   HTML_COMMUNITY_REACTIONS,
@@ -68,7 +68,7 @@ function safeSlug(raw: string): string {
 
 function canViewItem(item: HtmlCommunityItem, viewer: HtmlCloudViewer): boolean {
   if (viewer.userId && item.authorId === viewer.userId) return true;
-  return item.visibility !== 'private' && item.moderationStatus !== 'rejected';
+  return isVisibleInPublicHtmlCommunity(item);
 }
 
 function defaultProfile(viewer: HtmlCloudViewer): HtmlUserProfile {
@@ -298,6 +298,10 @@ export class HtmlCommunityCloudService {
     viewer: HtmlCloudViewer,
     input: {
       submissionId?: string;
+      targetKind?: 'design' | 'game' | 'html' | 'motion';
+      targetId?: string;
+      filePath?: string;
+      slug?: string;
       title?: string;
       description?: string;
       category?: HtmlCommunityCategory;
@@ -314,7 +318,18 @@ export class HtmlCommunityCloudService {
     if (!viewer.signedIn || !viewer.userId) {
       throw new HtmlCommunityCloudError(401, 'UNAUTHORIZED', 'Sign in to publish to HTML Community');
     }
-    const existing = input.submissionId ? await this.store.getSubmission(input.submissionId) : null;
+    const deterministicKey = !input.submissionId
+      ? (input.targetKind && input.targetId
+          ? `${viewer.userId}:${input.targetKind}:${input.targetId}:${input.slug || input.filePath || 'index.html'}`
+          : input.shareUrl
+            ? `${viewer.userId}:url:${input.shareUrl.trim()}`
+            : null)
+      : null;
+    const derivedId = deterministicKey
+      ? `sub-${createHash('sha256').update(deterministicKey).digest('hex').slice(0, 12)}`
+      : undefined;
+    const lookupId = input.submissionId ?? derivedId;
+    const existing = lookupId ? await this.store.getSubmission(lookupId) : null;
     if (input.submissionId && !existing) {
       throw new HtmlCommunityCloudError(404, 'NOT_FOUND', 'Submission not found');
     }
@@ -329,8 +344,8 @@ export class HtmlCommunityCloudService {
 
     const now = Date.now();
     // Use `sub-` prefix so Studio ProfilePage preview/withdraw/resubmit actions recognize cloud submissions.
-    const id = existing?.id ?? `sub-${randomUUID().slice(0, 12)}`;
-    const slug = existing?.slug ?? `${safeSlug(resolvedTitle)}-${id.slice(-6)}`;
+    const id = existing?.id ?? derivedId ?? `sub-${randomUUID().slice(0, 12)}`;
+    const slug = existing?.slug ?? `${safeSlug(input.slug || resolvedTitle)}-${id.slice(-6)}`;
     const visibility: HtmlCommunityVisibility = input.visibility ?? (existing ? 'public' : 'public');
     const tags = normalizeHtmlTags(input.tags ?? existing?.tags ?? []);
     const category = input.category
@@ -433,6 +448,7 @@ export class HtmlCommunityCloudService {
       const delta: HtmlStatsDelta = {};
 
       if (input.action === 'view') delta.views = 1;
+      else if (input.action === 'dwell') delta.plays = 1;
       else if (input.action === 'share') delta.shares = 1;
       else if (input.action === 'remix') delta.remixes = 1;
       else if (input.action === 'like') {

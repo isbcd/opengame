@@ -35,6 +35,10 @@ const safeUrlSchema = z
 const submissionBodySchema = z
   .object({
     submissionId: z.string().trim().max(128).optional(),
+    targetKind: z.enum(['design', 'game', 'html', 'motion']).optional(),
+    targetId: z.string().trim().max(128).optional(),
+    filePath: z.string().trim().max(512).optional(),
+    slug: z.string().trim().max(128).optional(),
     title: z.string().trim().min(1).max(160).optional(),
     description: z.string().trim().max(2000).optional(),
     category: z.enum(HTML_COMMUNITY_CATEGORIES).optional(),
@@ -150,9 +154,30 @@ export function createHtmlCommunityRoutes(deps: {
 }) {
   const app = new Hono<AuthEnv>();
 
-  const optionalAuth: MiddlewareHandler<AuthEnv> = (c, next) => {
-    if (c.req.header('authorization') !== undefined || readBrowserSessionToken(parseCookies(c.req.header('cookie')))) {
+  const optionalAuth: MiddlewareHandler<AuthEnv> = async (c, next) => {
+    const hasAuthHeader = c.req.header('authorization') !== undefined;
+    const hasCookieSession = Boolean(readBrowserSessionToken(parseCookies(c.req.header('cookie'))));
+    if (hasAuthHeader) {
       return deps.authenticate(c, next);
+    }
+    if (hasCookieSession) {
+      // Degrade stale/revoked browser session cookies to guest on public routes instead of 401.
+      let passed = false;
+      try {
+        const res = await deps.authenticate(c, async () => {
+          passed = true;
+          await next();
+        });
+        if (passed) return res;
+        if (res && res.status === 401) {
+          c.set('auth', undefined as unknown as AuthEnv['Variables']['auth']);
+          return next();
+        }
+        return res;
+      } catch {
+        c.set('auth', undefined as unknown as AuthEnv['Variables']['auth']);
+        return next();
+      }
     }
     return next();
   };
@@ -304,17 +329,6 @@ export function createHtmlCommunityRoutes(deps: {
   });
 
   app.delete('/submissions/:id', deps.authenticate, requireWriteAccess, async (c) => {
-    if (c.req.query('unpublish') === '1') {
-      return c.json(
-        {
-          error: {
-            code: 'UNPUBLISH_NOT_SUPPORTED',
-            message: 'Stop the live cloud publication from the Share popover first, then remove the community listing.',
-          },
-        },
-        501,
-      );
-    }
     try {
       const viewer = await resolveViewer(c);
       const result = await deps.service.deleteSubmission(viewer, c.req.param('id'));
