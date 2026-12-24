@@ -1,6 +1,7 @@
 import { privateSessionEnabled, summaryChange, verifyPrivateSession, type Identity } from './privateSession';
 import { hasOneTapGuestEvidence, isOneTapAccountCheckPending, pauseAutomaticOneTap, probeBrowserSession, publishOneTapAccount } from './oneTapAccountCheck';
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
+import { confirmCredentialAccount } from './useOneTimeCredential';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
 import { deferLogoutNavigation, motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
@@ -265,6 +266,7 @@ function publishHostedAccount(value: CloudAccountSummary | null, guest?: boolean
     if (!motionLaneEnabled()) resetOdSilentSignInAfterSignIn();
     noteOdSessionAccount(value.userId);
   }
+  if (value && (guest || value.state === 'signed-in')) confirmCredentialAccount(value);
   hostedAccountSummary = value;
   publishOneTapAccount(value?.state !== 'signed-out' || guest === undefined ? 'unknown' : guest ? 'guest' : 'invalid');
   setHostedSubscriptionAccount(value);
@@ -346,6 +348,7 @@ function readFreshCloudSummary(billing: boolean): { value: CloudSummaryApiRespon
   return null;
 }
 export function resetAccountSummaryCacheForTest() {
+  confirmCredentialAccount(DEFAULT_CLOUD_GUEST_ACCOUNT);
   invalidateCloudAccountSummary();
   invalidateCloudBillingSummary();
   pendingMergedSessionSignOut = null;
@@ -534,6 +537,10 @@ function confirmHostedLogout() {
 }
 
 export function markHostedAccountSignedOut(): void {
+  confirmCredentialAccount(DEFAULT_CLOUD_GUEST_ACCOUNT);
+  clearHostedAccount();
+}
+function clearHostedAccount() {
   advanceHostedAccount();
   syncAccountAttributionBoundary(DEFAULT_CLOUD_GUEST_ACCOUNT);
   invalidateCloudAccountSummary();
@@ -610,7 +617,7 @@ subscribeRemoteAccountChange(change => {
     });
   } else if (change === 'scope-cleared') {
     // A scope transition alone cannot confirm logout.
-    markHostedAccountSignedOut();
+    clearHostedAccount();
   } else {
     // Reject summary reads from the previous generation.
     rereadHostedAccount();
@@ -711,7 +718,11 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
     () => null,
   );
   const account = cloud ? hostedAccount : localAccount;
-  const updateAccount = cloud ? publishHostedAccount : setLocalAccount;
+  const updateLocalAccount = useCallback((value: AccountSummary) => {
+    confirmCredentialAccount(value);
+    setLocalAccount(value);
+  }, []);
+  const updateAccount = cloud ? publishHostedAccount : updateLocalAccount;
   const request = useRef(0);
   const setAccount = useCallback((value: AccountSummary, guest?: boolean) => { request.current++; syncAccountAttributionBoundary(value); setMotionSignedIn(value.state === 'signed-in'); updateAccount(value, guest); setError(false); }, [updateAccount]);
   const refresh = useCallback(async (billing = false, coalesce = false, knownGuest = false) => {
@@ -769,8 +780,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
           userId: value.userId ?? value.user?.email ?? 'signed-in', workspaceId: value.activeWorkspace?.id ?? 'default',
         } : null);
       }
-      if (cloud) publishHostedAccount(value, result?.confirmedGuest);
-      else setLocalAccount(value);
+      updateAccount(value, result?.confirmedGuest);
       setError(false);
       if (identityChanged) {
         if (motionLaneEnabled() && value.state === 'signed-in' && rawForCache?.authenticated === true) {
@@ -806,7 +816,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       stamp.resumeOneTap?.();
       if (cloud && checkingLogout === pendingMergedSessionSignOut && !superseded()) pendingMergedSessionSignOut = null;
     }
-  }, [cloud, setAccount]);
+  }, [cloud, setAccount, updateAccount]);
   useEffect(() => {
     if (!enabled) return;
     if (eager) {

@@ -14,6 +14,7 @@ import {
 import { Select } from '../components/ui/Select';
 import type { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
+import { useOneTimeCredential } from './useOneTimeCredential';
 import { RemixIcon } from '../icons/RemixIcons';
 
 function WebhookInstructions({ trigger, secret }: { trigger: TriggerSummary; secret?: string }) {
@@ -78,7 +79,7 @@ export function AgentAutomationCard({
   const [newTriggerKind, setNewTriggerKind] = useState<TriggerKind>('manual');
   const [newTriggerTool, setNewTriggerTool] = useState('openmotion_get_project');
   const [creatingTrigger, setCreatingTrigger] = useState(false);
-  const [createdWebhook, setCreatedWebhook] = useState<{ trigger: TriggerSummary; secret: string } | null>(null);
+  const [createdWebhook, setCreatedWebhook, isCurrent] = useOneTimeCredential<{ trigger: TriggerSummary; secret: string }>();
 
   const refreshAll = useCallback(async () => {
     try {
@@ -202,6 +203,7 @@ export function AgentAutomationCard({
         throw new Error(err?.error || 'Could not create trigger');
       }
       const data = await response.json();
+      if (!isCurrent()) return;
       if (data?.trigger?.kind === 'webhook' && typeof data.webhookSecret === 'string') {
         setCreatedWebhook({ trigger: data.trigger, secret: data.webhookSecret });
       }
@@ -209,6 +211,7 @@ export function AgentAutomationCard({
       showToast(t('Automation trigger created'), 'info');
       void refreshAll();
     } catch (error) {
+      if (!isCurrent()) return;
       showToast(error instanceof Error ? error.message : t('Could not create trigger'), 'error');
     } finally {
       setCreatingTrigger(false);
