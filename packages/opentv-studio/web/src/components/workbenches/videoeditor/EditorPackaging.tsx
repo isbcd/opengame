@@ -29,13 +29,17 @@ export function PackagingControls({ timeline, change, title, onSeek }: Props & {
     }
     const updated = { ...timeline, packaging: next };
     const windows = cardWindows(updated);
-    // Fit default cards to short cuts without changing authored timing.
-    if (next.titleCard && next.endingCard && !next.titleCard.startSec &&
-        !next.titleCard.durationSec && !next.endingCard.durationSec &&
-        windows.title.end > windows.ending.start && windows.ending.end >= 1) {
-      const durationSec = windows.ending.end / 2;
-      next.titleCard = { ...next.titleCard, durationSec };
-      next.endingCard = { ...next.endingCard, durationSec };
+    // Split a short cut between defaults. A re-enabled card gets the remaining time.
+    if (next.titleCard && next.endingCard && windows.title.end > windows.ending.start) {
+      const cutEnd = windows.ending.end;
+      const split = next.titleCard.durationSec ? windows.title.end
+        : next.endingCard.durationSec ? windows.ending.start
+        : (windows.title.start + cutEnd) / 2;
+      // The renderer enforces a minimum of half a second per card.
+      if (split - windows.title.start >= 0.5 && cutEnd - split >= 0.5) {
+        if (!next.titleCard.durationSec) next.titleCard = { ...next.titleCard, durationSec: split - windows.title.start };
+        if (!next.endingCard.durationSec) next.endingCard = { ...next.endingCard, durationSec: cutEnd - split };
+      }
     }
     change(updated);
     const timing = cardWindows(updated);

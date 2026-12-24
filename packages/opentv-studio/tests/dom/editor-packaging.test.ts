@@ -47,6 +47,15 @@ it.each([8, 4])('sends both presets from the cloud inspector for a %is timeline'
     choose(0, 0);
     expect(body()?.packaging?.titleCard).toBeNull();
     expect(body()?.packaging?.endingCard).toBeTruthy();
+    choose(0, 1);
+    if (durationSec === 4) {
+      expect(body()?.packaging?.titleCard?.durationSec).toBe(2);
+      expect(onSeek).toHaveBeenLastCalledWith(1);
+      choose(1, 0);
+      choose(1, 2);
+      expect(body()?.packaging?.endingCard?.durationSec).toBe(2);
+      expect(onSeek).toHaveBeenLastCalledWith(3);
+    }
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();
