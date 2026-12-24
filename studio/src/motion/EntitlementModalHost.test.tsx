@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createPublicBase, renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
@@ -9,6 +9,8 @@ import { omEvents, studioEvents } from '../../../tracking/events';
 import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config';
 import { V2RouteContext } from '../router/V2RouteContext';
 import { EntitlementModalHost, preloadEntitlementPromoModal } from './EntitlementModalHost';
+import { closeMonetizationGate, getMonetizationGateSnapshot } from './monetization/monetizationGateBus';
+import { cancelActiveAuthPopup } from './popupAuth';
 import {
   configureTrackingV2,
   flushTrackingV2,
@@ -35,6 +37,8 @@ vi.mock('./tracking', () => ({ trackMotion: mocks.trackMotion, isBrowserTracking
 let root: Root | undefined;
 
 afterEach(() => {
+  cancelActiveAuthPopup();
+  closeMonetizationGate();
   act(() => root?.unmount());
   root = undefined;
   document.body.innerHTML = '';
@@ -75,10 +79,14 @@ describe.each(['', '/studio'])('guest sign-in under "%s"', prefix => {
   );
 });
 
+function fireWindowEvent(event: Event) {
+  window.dispatchEvent(event);
+}
+
 async function triggerWindowReturn() {
   Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
   await act(async () => {
-    window.dispatchEvent(new Event('focus'));
+    fireWindowEvent(new Event('focus'));
     await new Promise(resolve => setTimeout(resolve, 0));
   });
 }
@@ -275,5 +283,97 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
       resetTrackingV2ForTests();
       vi.unstubAllGlobals();
     }
+  });
+
+  it('starts popup sign-in synchronously inside the click gesture on a cold host without waiting for a dynamic chunk', () => {
+    const mockPopup = { closed: false, close: vi.fn(), focus: vi.fn() };
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(mockPopup as unknown as Window);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    try {
+      act(() => root!.render(<StrictMode><EntitlementModalHost /></StrictMode>));
+      // Synchronous call inside the click tick — no preload, no await!
+      act(() => {
+        openEntitlementModal({ mode: 'guest', hookId: 'community_signin', preferPopup: true });
+      });
+      expect(openSpy).toHaveBeenCalledTimes(1);
+      expect(String(openSpy.mock.calls[0]?.[0])).toContain('/auth/login?');
+      expect(String(openSpy.mock.calls[0]?.[0])).toContain('popup=1');
+      expect(isEntitlementModalOpen()).toBe(true);
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+
+  it('synchronously flushes .motion-loading and OpenDesignLoadingMark before window.location.assign and closes on bfcache pageshow', () => {
+    let overlayReadyDuringAssign = false;
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {
+      overlayReadyDuringAssign = document.querySelector('.motion-loading[data-full-page] .motion-loading-mark[data-opendesign-loading] img') !== null;
+    });
+    const onAuthCancel = vi.fn();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    try {
+      act(() => root!.render(<StrictMode><EntitlementModalHost /></StrictMode>));
+      act(() => {
+        openEntitlementModal({ mode: 'guest', hookId: 'studio_generate', onAuthCancel });
+      });
+      expect(assign).toHaveBeenCalledTimes(1);
+      expect(overlayReadyDuringAssign).toBe(true);
+      expect(isEntitlementModalOpen()).toBe(true);
+
+      // Browser Back (bfcache restore) closes the modal cleanly so sign-in can be triggered again.
+      act(() => {
+        fireWindowEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+      });
+      expect(isEntitlementModalOpen()).toBe(false);
+      expect(document.querySelector('.motion-loading')).toBeNull();
+      expect(onAuthCancel).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' });
+      });
+      expect(assign).toHaveBeenCalledTimes(2);
+      expect(isEntitlementModalOpen()).toBe(true);
+    } finally {
+      assign.mockRestore();
+    }
+  });
+
+  it('routes InsufficientBalanceFailureGate top-up requests synchronously to openBalanceGate with attribution', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    act(() => root!.render(<EntitlementModalHost />));
+
+    act(() => {
+      openEntitlementModal({
+        mode: 'upgrade',
+        hookId: 'failure_card_topup',
+        entryId: 'topup-entry-9',
+        attribution: {
+          gateReason: 'insufficient_credits',
+          studioId: 'design',
+          modality: 'image',
+          templateId: 'tpl-9',
+          subGate: 'failure_topup',
+        },
+      });
+    });
+
+    expect(isEntitlementModalOpen()).toBe(false);
+    expect(getMonetizationGateSnapshot()).toMatchObject({
+      kind: 'balance',
+      reason: 'insufficient_balance',
+      mediaFailure: true,
+      hookId: 'failure_card_topup',
+      entryId: 'topup-entry-9',
+      studioId: 'design',
+      modality: 'image',
+      templateId: 'tpl-9',
+      subGate: 'failure_topup',
+    });
   });
 });
