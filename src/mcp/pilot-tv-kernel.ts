@@ -51,7 +51,6 @@ import {
   findBlockedSocialUrlInText,
   findForbiddenTvOutputSlotWrites,
   inspectTvReferenceUrl,
-  isTvAdaptPlatformPage,
   isTvAdvancedActionEnabled,
   isTvAdvancedActionId,
   TV_CANVAS_SUMMARY_MAX_BYTES,
@@ -2238,25 +2237,15 @@ export async function dispatchPilotTvTool(
           : undefined;
         const adaptActor = pilotIdentity ? { ...actor, pilotIdentity } : actor;
         const input = { ...params };
-        // Only the designated source of an authenticated Pilot analysis may use
-        // the TV platform importer. OpenTV enforces its flag, DNS and redirect policy.
-        if (subAction === 'analyze' && input.referenceUrl !== undefined && input.videoUrl === undefined) {
-          input.videoUrl = input.referenceUrl;
-          delete input.referenceUrl;
+        const sourceField = URL_CANDIDATE_KEYS.find(key => input[key] !== undefined || rawArgs[key] !== undefined);
+        if (sourceField || (typeof input.storyText === 'string' && /^https?:\/\/\S+$/i.test(input.storyText.trim()))) {
+          throw new CloudError('INVALID_ARGUMENT', 'Upload a local video file or provide a written story.', {
+            status: 422, applied: false,
+            details: { legacyCode: 'SOCIAL_VIDEO_URL_UNSUPPORTED', field: sourceField ?? 'storyText',
+              actionRequired: 'upload_local_mp4', supportedInputs: ['uploadId', 'blobSha256', 'storyText'] },
+          });
         }
-        const { videoUrl, ...otherFields } = input;
-        const url = typeof videoUrl === 'string' && videoUrl.trim() ? URL.parse(videoUrl) : null;
-        if (url?.username || url?.password) {
-          throw new ToolInputError('Remove credentials from the public video URL.', 'params.videoUrl', 'invalid_format');
-        }
-        const platformSource = pilotIdentity && subAction === 'analyze' && url
-          && !url.port && /^https?:$/.test(url.protocol)
-          && !/\.(mp4|mov|webm|m4v|mkv)$/i.test(url.pathname)
-          && isTvAdaptPlatformPage(url);
-        const checked = platformSource ? otherFields : input;
-        assertValidTvUrlFields(checked, { videoOnly: true });
-        assertValidTvUrlFields(rawArgs, { videoOnly: true });
-        assertNoSocialUrlsInPayload(checked, { videoOnly: true });
+        assertNoSocialUrlsInPayload(input, { videoOnly: true });
         assertNoSocialUrlsInText(rawArgs.prompt, 'prompt', { videoOnly: true });
 
         const port = requireTvPort(tvPort);
@@ -2264,9 +2253,9 @@ export async function dispatchPilotTvTool(
           throw new CloudError('SERVICE_UNAVAILABLE', 'TV drama adaptation service is unavailable.', { status: 503, applied: false });
         }
         if (subAction === 'analyze') {
-          const sources = [videoUrl, input.storyText, input.blobSha256, input.uploadId];
+          const sources = [input.storyText, input.blobSha256, input.uploadId];
           if (sources.filter(value => typeof value === 'string' && value.trim()).length !== 1) {
-            throw new ToolInputError('Provide one videoUrl, storyText, blobSha256 or uploadId.', 'params', 'invalid_format');
+            throw new ToolInputError('Provide one storyText, blobSha256 or uploadId.', 'params', 'invalid_format');
           }
           if (input.blobSha256 !== undefined) {
             requireTvScopes(auth, ['assets:read']);

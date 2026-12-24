@@ -197,7 +197,7 @@ export function cloudApp(
 
   const hasAdaptDirector = directorAvailable(env);
   const adaptRoutes = adapt(db, undefined, production(db, amr, env), hasAdaptDirector,
-    env.OPENTV_ADAPT_PLATFORM_IMPORT === '1', async ticket => {
+    'uploads', async ticket => {
       const bus = getGenBus();
       if (bus) await publishJobSnapshots(db, bus.client, ticket.workspaceId, [ticket.jobId]);
     });
