@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { createHtmlCommunityRoutes } from '../../src/routes/html-community/index.ts';
+import { WindowedRateLimiter } from '../../src/infra/request-rate-limit.ts';
 import type { HtmlCommunityItem } from '../../shared/html-community.ts';
 import { HtmlCommunityService } from '../../src/services/html-community/service.ts';
 import { createInMemoryHtmlCommunityStore } from './html-community-test-store.ts';
@@ -643,4 +645,45 @@ it('does not overwrite a newer draft between review and save', async () => {
   };
   assert.equal((await f.decide(entry!)).status, 409);
   assert.equal((await f.service.findSeoItem(f.item.id))?.seoDisplay, undefined);
+});
+
+const detailShell = '<html lang="en"><head><!-- studio:metadata --><!-- /studio:metadata --></head><body><div id="root"></div><script></script></body></html>';
+
+it('renders the same approved text in the public API, localized metadata and escaped structured data', async () => {
+  const question = 'Planets < Earth & Mars >?';
+  const f = await seoFixture(sampleItem(), async () => completion({
+    ...publicDraft, seoOverview: 'Compare <orbits> & stars', faqs: [{ question, answer: 'Two & three' }],
+  }));
+  await f.run();
+  const app = createHtmlCommunityRoutes({
+    service: f.service, authenticate: async (_, next) => next(), authStore: { findUserById: async () => null },
+    limiter: new WindowedRateLimiter(), trustProxyHops: 0, playOrigin: 'https://example.org', frameAncestors: "'self'",
+  });
+  for (const path of ['/items/' + f.item.id, '/feed?category=motion-3d&q=astronomy']) {
+    const res = await app.request(path);
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.match(text, /Compare <orbits>/);
+    assert.doesNotMatch(text, /seoEnrichment|contentHash|failureReason|moderationHint|enrichedAt|suggestedTags|"model":/);
+    assert.equal((JSON.parse(text).item ?? JSON.parse(text).items[0]).qualityScore, f.item.qualityScore);
+  }
+  const found = await f.service.findSeoItem(f.item.id);
+  const origin = 'https://example.org';
+  const path = '/html-explore/' + f.item.slug;
+  const html = injectHtmlCommunitySeo(detailShell, path, origin, found);
+  assert.match(html, /Compare &lt;orbits&gt; &amp; stars/);
+  assert.match(html, /Planets &lt; Earth &amp; Mars &gt;/);
+  assert.doesNotMatch(html, /<orbits>|Planets < Earth/);
+  const ld = JSON.parse(html.match(/<script type="application\/ld\+json">(.+?)<\/script>/)![1]!);
+  assert.equal(ld['@graph'].find((node: Record<string, string>) => node['@type'] === 'FAQPage').mainEntity[0].name, question);
+  assert.match(injectHtmlCommunitySeo(detailShell, '/zh' + path, origin, found), /行星图集/);
+  assert.ok(renderHtmlCommunitySitemapXml(origin, [found!]).includes('/zh' + path));
+});
+
+it('keeps pending copy out of rendered pages and sitemap alternates', async () => {
+  const f = await pendingReview();
+  const found = await f.service.findSeoItem(f.item.id);
+  const html = injectHtmlCommunitySeo(detailShell, '/html-explore/' + f.item.slug, 'https://example.org', found);
+  assert.doesNotMatch(html, /行星图集|How do I rotate|A guided tour/);
+  assert.ok(!renderHtmlCommunitySitemapXml('https://example.org', [found!]).includes('/zh/html-explore/' + f.item.slug));
 });
