@@ -86,3 +86,31 @@ it.each(['original', 'edited', 'new text', 'new attachment', 'quota', 'auto'])(
     } finally { await close(); }
   },
 );
+
+it.each(['skew1', 'skew2', 'skew3', 'different workspace', 'unpublished', 'restored', 'normal'])(
+  'uses one verified account for the homepage and the submission on %s', async mode => {
+    const { mount, workspace, notice, close } = setup();
+    const { setPrivateSwrIdentity } = await import('../motion/swrCache');
+    const publish = (userId: string) => setPrivateSwrIdentity({ userId, workspaceId: mode === 'different workspace' ? 'another' : workspace });
+    try {
+      if (mode !== 'unpublished') publish(mode.startsWith('skew') ? 'B' : 'A');
+      if (mode === 'skew1') publish('A');
+      if (mode === 'skew3') mocks.account.mockResolvedValue({ state: 'signed-in', userId: 'B', appUserId: 'app-B', activeWorkspace: { id: workspace } });
+      const entry = await mount(1);
+      if (['skew2', 'skew3', 'different workspace'].includes(mode)) {
+        expect(mocks.hold).not.toHaveBeenCalled();
+        expect(mocks.upload).not.toHaveBeenCalled();
+        expect(mocks.remove).not.toHaveBeenCalled();
+        expect(notice).toHaveBeenCalledWith('Switch back to the original account and workspace to retrieve your prompt.');
+        return;
+      }
+      expect(entry.submission?.binding.owner).toEqual({ user: 'A', workspace });
+      expect(mocks.hold).toHaveBeenCalledTimes(1);
+      if (mode === 'restored') {
+        mocks.href = 'https://example.test/agent';
+        const restored = await mount(2);
+        expect(restored.submission?.binding.owner).toEqual({ user: 'A', workspace });
+      }
+    } finally { await close(); setPrivateSwrIdentity(null); }
+  },
+);

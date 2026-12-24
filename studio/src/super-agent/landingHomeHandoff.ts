@@ -65,15 +65,16 @@ interface StoredHandoffFile {
   blob: Blob;
 }
 
-export type HostedAccountIdentity = { appUserId: string; workspaceId: string };
+export type HostedAccountIdentity = { appUserId: string; workspaceId: string; userId?: string };
 
 export function sameHostedAccountIdentity(a: HostedAccountIdentity | null, b: HostedAccountIdentity | null) {
-  return a?.appUserId === b?.appUserId && a?.workspaceId === b?.workspaceId;
+  return a?.appUserId === b?.appUserId && a?.workspaceId === b?.workspaceId &&
+    (!a?.userId || !b?.userId || a.userId === b.userId);
 }
 
 // A missing workspace can be filled in later. Never replace a known user or workspace.
 export function conflictsWithLandingOwner(bound: HostedAccountIdentity, current: HostedAccountIdentity) {
-  return bound.appUserId !== current.appUserId ||
+  return bound.appUserId !== current.appUserId || Boolean(bound.userId && current.userId && bound.userId !== current.userId) ||
     Boolean(bound.workspaceId && current.workspaceId && bound.workspaceId !== current.workspaceId);
 }
 

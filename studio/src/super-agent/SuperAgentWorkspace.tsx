@@ -1838,8 +1838,6 @@ export function SuperAgentWorkspace({
     const entry = consumeSuperAgentHandoffEntry();
     if (!entry) return;
     const { payload } = entry;
-    // A prefilled homepage draft keeps its verified owner until the user sends it.
-    if (landingCommit in payload || silentLandingRestore in payload) payload.submission ??= captureChatSubmission();
     const seq = ++handoffSeqRef.current;
     if (payload.existingChatId) {
       // A publish panel opened outside its conversation (a standalone preview): go there first.

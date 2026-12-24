@@ -3,10 +3,20 @@ import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { STUDIO_LOGOUT_REVISION } from '../../../shared/draft-carry';
 import { currentGameUrl } from '../gameHostBoundary/chrome';
 import { holdSuperAgentHandoff } from '../motion/superAgentHandoff';
-import { subscribePrivateStorageInvalidation } from '../motion/swrCache';
+import { getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { landingRequest, silentLandingRestore, type LandingEntry } from './optimisticHandoff';
 import { peekLandingHomeHandoffId, sameHostedAccountIdentity, type HostedAccountIdentity } from './landingHomeHandoff';
+
+export function pageOwnerChanged(owner: HostedAccountIdentity) {
+  const page = getPrivateSwrIdentity();
+  return Boolean(page && owner.userId && owner.workspaceId && page !== `${owner.userId}:${owner.workspaceId}`);
+}
+
+// Only the summary that proved ownership may supply the chat headers.
+export function landingSubmission(owner: HostedAccountIdentity) {
+  return { binding: { owner: { user: owner.userId!, workspace: owner.workspaceId } } };
+}
 
 export type LandingEditor = {
   requestId?: string;
@@ -113,11 +123,11 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     return draft?.submitted?.id === requestId ? draft.payload.requestId! : requestId;
   }, []);
 
-  const restore = useCallback((saved: StoredDraft) => {
+  const restore = useCallback((saved: StoredDraft, owner: HostedAccountIdentity) => {
     current.current = saved;
     const { prompt, attachments, requestId, mode, contextTags, hiddenInstructions } = saved.payload;
     const entry = { prompt, attachments, requestId, mode, contextTags, hiddenInstructions, autoSend: false,
-      newChat: true, [silentLandingRestore]: true, [landingRequest]: prepare(saved) };
+      newChat: true, submission: landingSubmission(owner), [silentLandingRestore]: true, [landingRequest]: prepare(saved) };
     holdSuperAgentHandoff(entry);
     latest.current.applyPendingHandoff();
   }, [prepare]);
@@ -126,9 +136,9 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     const snapshot = editor.current;
     if (snapshot?.occupied || snapshot?.hasLandingInput?.() || (!queued && snapshot?.busy)) return true;
     const stored = owner && !window.opener ? readDraft() : null;
-    if (!stored || stored.payload.requestId === id || !sameHostedAccountIdentity(stored.owner, owner)) return false;
+    if (!owner || !stored || stored.payload.requestId === id || !sameHostedAccountIdentity(stored.owner, owner)) return false;
     // A previous visit can have a saved draft even before this page has rendered its text.
-    restore(stored);
+    restore(stored, owner);
     return true;
   }, [restore]);
 
@@ -147,7 +157,11 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
       if (readDraft()?.payload.requestId !== saved.payload.requestId) return;
       if (owner === 'signed-out' || !sameHostedAccountIdentity(owner, saved.owner)) { leave(); return; }
       if (current.current || editor.current?.busy || editor.current?.occupied) return;
-      restore(saved);
+      if (pageOwnerChanged(owner)) {
+        latest.current.onNotice?.('Switch back to the original account and workspace to retrieve your prompt.');
+        return;
+      }
+      restore(saved, owner);
     });
     return () => { cancelled = true; };
   }, [active, chatId, cloudAccountEpoch, cloudGuest, identify, leave, restore]);

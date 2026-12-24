@@ -91,7 +91,7 @@ describe('useLandingHomeHandoff', () => {
     const record = { id, ownerKind: 'authenticated', ownerAccountId: 'first', prompt: 'original', files: [], media: {} };
     mocks.readLandingHomeHandoff.mockResolvedValue(record);
     mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: false });
-    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } });
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', userId: 'studio-user', appUserId: 'first', activeWorkspace: { id: 'space' } });
     const controls = {} as HandoffHarnessControls;
     await act(async () => root.render(<HandoffHarness controls={controls} applyPendingHandoff={vi.fn()} />));
     await flush();
@@ -118,7 +118,7 @@ describe('useLandingHomeHandoff', () => {
       files: [new File(['a'], 'a.txt')], media: {}, rolloutAutoSend: true };
     mocks.readLandingHomeHandoff.mockResolvedValue(record);
     mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
-    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } });
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', userId: 'studio-user', appUserId: 'first', activeWorkspace: { id: 'space' } });
     mocks.uploadSuperAgentFile.mockResolvedValue({ id: 'a', kind: 'file', title: 'a.txt' });
     await act(async () => root.render(<HandoffHarness controls={{} as HandoffHarnessControls} applyPendingHandoff={vi.fn()} />));
     await flush();
@@ -141,7 +141,7 @@ describe('useLandingHomeHandoff', () => {
     const next = { id: 'b', kind: 'file', title: 'b.txt' };
     mocks.readLandingHomeHandoff.mockResolvedValue(record);
     mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: false, uploads: [first, null] });
-    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } });
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', userId: 'studio-user', appUserId: 'first', activeWorkspace: { id: 'space' } });
     mocks.uploadSuperAgentFile.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(next);
     const controls = {} as HandoffHarnessControls;
     const mount = async (key: number) => {
@@ -182,7 +182,7 @@ describe('useLandingHomeHandoff', () => {
       return scenario === 'expired' ? 'expired' : record;
     });
     mocks.readHostedAccountSummary.mockResolvedValue(scenario === 'guest' ? { state: 'unavailable' } :
-      { state: 'signed-in', appUserId: scenario.endsWith('owner') ? 'other' : 'private-account', activeWorkspace: { id: 'private-space' } });
+      { state: 'signed-in', userId: 'studio-user', appUserId: scenario.endsWith('owner') ? 'other' : 'private-account', activeWorkspace: { id: 'private-space' } });
     mocks.claimLandingHomeHandoff.mockResolvedValue({ record, canAutoSend: false, writeFailed: scenario === 'claim',
       status: scenario === 'other' ? 'claimed-by-other' : scenario === 'consumed' ? 'missing' :
         scenario.startsWith('claim') ? 'unavailable' :
@@ -304,7 +304,7 @@ describe('useLandingHomeHandoff', () => {
     const pending = scenario.endsWith('pending') && scenario !== 'queued pending';
     const mismatch = scenario.endsWith('mismatch');
     if (pending || mismatch) {
-      const signedIn = { state: 'signed-in', activeWorkspace: { id: 'workspace' }, appUserId: 'app-user-1' };
+      const signedIn = { state: 'signed-in', userId: 'studio-internal-id', activeWorkspace: { id: 'workspace' }, appUserId: 'app-user-1' };
       mocks.readHostedAccountSummary.mockResolvedValueOnce(signedIn);
       if (scenario.startsWith('model')) mocks.readHostedAccountSummary.mockResolvedValueOnce(signedIn);
       if (pending) mocks.readHostedAccountSummary.mockRejectedValueOnce(new Error('unavailable'));
@@ -411,7 +411,7 @@ describe('useLandingHomeHandoff', () => {
       if (scenario.startsWith('queued')) {
         if (scenario === 'queued pending') mocks.readHostedAccountSummary.mockRejectedValueOnce(new Error('unavailable'));
         else mocks.readHostedAccountSummary.mockResolvedValueOnce({ state: 'signed-in',
-          appUserId: scenario === 'queued account' ? 'other' : 'app-user-1',
+          userId: 'studio-internal-id', appUserId: scenario === 'queued account' ? 'other' : 'app-user-1',
           activeWorkspace: { id: scenario === 'queued workspace' ? 'other' : 'workspace' } });
       }
       expect(await guard!()).toBe(scenario === 'explicit');
@@ -484,12 +484,12 @@ describe('useLandingHomeHandoff', () => {
       reads++;
       if (reads === 2 && scenario === 'reauthGuest') return { state: 'reauth-required' };
       if (scenario === 'noAccount') return { state: 'signed-in', activeWorkspace: { id: workspace } };
-      if (scenario === 'noWorkspace' || (scenario === 'emptyAfter' && reads >= 2)) return { state: 'signed-in', appUserId: account };
+      if (scenario === 'noWorkspace' || (scenario === 'emptyAfter' && reads >= 2)) return { state: 'signed-in', userId: 'studio-user', appUserId: account };
       if (scenario === 'offline' && reads >= 2) throw new Error('unavailable');
       if (reads === 3 && ['early', 'after', 'guest'].includes(scenario)) {
         return new Promise((_, reject) => { rejectRead = reject; });
       }
-      return { state: 'signed-in', appUserId: account, activeWorkspace: { id: workspace } };
+      return { state: 'signed-in', userId: 'studio-user', appUserId: account, activeWorkspace: { id: workspace } };
     });
     mocks.readLandingHomeHandoff.mockResolvedValue(record);
     mocks.claimLandingHomeHandoff.mockImplementation(async () => ({ status: 'claimed', record, canAutoSend: ++claims === 1 }));
@@ -518,7 +518,7 @@ describe('useLandingHomeHandoff', () => {
       expect(onExpired).toHaveBeenCalledTimes(scenario === 'model expired' ? 1 : 0);
       if (scenario === 'catalog') {
         expect(mocks.claimLandingHomeHandoff).toHaveBeenCalledWith(id, expect.any(String),
-          { appUserId: 'first', workspaceId: 'original' }, true);
+          { userId: 'studio-user', appUserId: 'first', workspaceId: 'original' }, true);
       }
       if (scenario === 'catalog' || scenario === 'stale url') {
         account = 'second';
@@ -569,7 +569,7 @@ describe('useLandingHomeHandoff', () => {
       media: {}, files: [], rolloutAutoSend: phase !== 'prefill' };
     mocks.readLandingHomeHandoff.mockResolvedValue(record);
     mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
-    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } });
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', userId: 'studio-user', appUserId: 'first', activeWorkspace: { id: 'space' } });
     mocks.holdSuperAgentHandoff.mockImplementationOnce(() => {});
     const controls = {} as HandoffHarnessControls;
     await act(async () => root.render(<HandoffHarness controls={controls} applyPendingHandoff={vi.fn()} />));
@@ -594,7 +594,7 @@ describe('useLandingHomeHandoff', () => {
       const record = { id, ownerKind: 'authenticated', ownerAccountId: 'first', createdAt: Date.now(), ownerWorkspaceId: 'space',
         prompt: 'incoming', files: [], media: {}, rolloutAutoSend: scenario !== 'closed', model: scenario === 'model' ? 'waiting' : undefined };
       mocks.currentHref = 'https://example.test/agent?' + (scenario === 'legacy' ? 'prompt=legacy' : 'home_handoff=conflict&prompt=backup');
-      const owner = { state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } };
+      const owner = { state: 'signed-in', userId: 'studio-user', appUserId: 'first', activeWorkspace: { id: 'space' } };
       const edit = () => controls.onEdit?.({ prompt: scenario === 'text' ? '   ' : '',
         attachments: scenario === 'file' ? [{ id: 'a', kind: 'file', title: 'file' }] : [],
         busy: scenario === 'upload', occupied: scenario !== 'upload' });
@@ -646,7 +646,7 @@ describe('useLandingHomeHandoff', () => {
       const auto = ['queued', 'sending', 'confirmed', 'disabled', 'corrupt', 'reload before claim'].includes(scenario);
       const record = { id, createdAt: Date.now(), ownerKind: 'authenticated', ownerAccountId: 'first', ownerWorkspaceId: 'space',
         rolloutAutoSend: auto, prompt, files: [], media: {} };
-      const account = { state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } };
+      const account = { state: 'signed-in', userId: 'studio-user', appUserId: 'first', activeWorkspace: { id: 'space' } };
       const storage = safeSessionStorage()!;
       const key = 'om:studio:landing-draft:v1';
       mocks.currentHref = 'https://example.test/agent?home_handoff=restore';
@@ -699,7 +699,7 @@ describe('useLandingHomeHandoff', () => {
     const id = 'h-model-1';
     const record = { id, ownerKind: 'authenticated', ownerAccountId: 'original', createdAt: Date.now(),
       prompt: 'private', files: [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')], media: {} };
-    const owner = { state: 'signed-in', appUserId: 'original', activeWorkspace: { id: 'space' } };
+    const owner = { state: 'signed-in', userId: 'studio-user', appUserId: 'original', activeWorkspace: { id: 'space' } };
     const changed = scenario.endsWith('Space') ? { ...owner, activeWorkspace: { id: 'other' } } : { ...owner, appUserId: 'other' };
     const late = scenario.startsWith('partialLate');
     mocks.readLandingHomeHandoff.mockResolvedValue(record);
@@ -724,7 +724,7 @@ describe('useLandingHomeHandoff', () => {
     const retried = { id: 'retry', kind: 'file', title: 'first' };
     mocks.readLandingHomeHandoff.mockResolvedValue(record);
     mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: false, uploads: [null, uploaded] });
-    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } });
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', userId: 'studio-user', appUserId: 'first', activeWorkspace: { id: 'space' } });
     if (scenario === 'manual') mocks.uploadSuperAgentFile.mockRejectedValueOnce(new Error('retry'));
     else mocks.uploadSuperAgentFile.mockResolvedValue(retried);
     const controls = {} as HandoffHarnessControls;
@@ -751,7 +751,7 @@ describe('useLandingHomeHandoff', () => {
     try {
       mocks.readLandingHomeHandoff.mockResolvedValue({ id, ownerKind: 'guest', prompt: 'private', rolloutAutoSend: true,
         files: scenario === 'text' ? [] : [new File(['secret'], 'private.txt')] });
-      mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'later', activeWorkspace: { id: 'space' } });
+      mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', userId: 'studio-user', appUserId: 'later', activeWorkspace: { id: 'space' } });
       if (scenario === 'text' || scenario === 'files') mocks.readHostedAccountSummary.mockRejectedValueOnce(new Error('offline'));
       mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'unverified-guest' });
       const controls = {} as HandoffHarnessControls;
@@ -778,7 +778,7 @@ describe('useLandingHomeHandoff', () => {
       mocks.readLandingHomeHandoff.mockResolvedValue(record);
       mocks.claimLandingHomeHandoff.mockImplementation(async (_id, _tab, _owner, bindOnly) =>
         bindOnly ? { status: 'bound' } : { status: 'claimed', record, canAutoSend: true });
-      const account = { state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'original' } };
+      const account = { state: 'signed-in', userId: 'studio-user', appUserId: 'first', activeWorkspace: { id: 'original' } };
       if (scenario.startsWith('failed')) mocks.readHostedAccountSummary.mockRejectedValueOnce(new Error('offline'));
       if (scenario.startsWith('partial')) mocks.readHostedAccountSummary.mockResolvedValueOnce({ ...account, activeWorkspace: null });
       if (scenario === 'cold login') mocks.readHostedAccountSummary.mockResolvedValueOnce({ state: 'signed-out' });
@@ -1300,7 +1300,7 @@ describe('useLandingHomeHandoff', () => {
     };
     mocks.currentHref = 'https://open-design.ai/studio/agent?home_handoff=h-claim-missing&prompt=fallback+prompt';
     mocks.readLandingHomeHandoff.mockResolvedValue(record);
-    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } });
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', userId: 'studio-user', appUserId: 'first', activeWorkspace: { id: 'space' } });
     mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'missing' });
     mocks.deleteLandingHomeHandoff.mockResolvedValue(undefined);
 

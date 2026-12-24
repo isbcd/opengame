@@ -48,7 +48,7 @@ it.each(['503', 'offline', 'timeout', 'database', 'recovered', 'navigated', 'swi
       return record;
     });
     mocks.claim.mockResolvedValue({ status: 'claimed', record, canAutoSend: false });
-    const owner = { state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } };
+    const owner = { state: 'signed-in', userId: 'studio-user', appUserId: 'first', activeWorkspace: { id: 'space' } };
     mocks.account.mockImplementation(async () => {
       if (scenario === 'offline') throw new TypeError('offline');
       if (scenario === 'timeout') throw new DOMException('Timeout', 'TimeoutError');
@@ -132,7 +132,7 @@ it.each(['recovery', 'failure', 'repeated refresh', 'stale confirmation', 'accou
     safeSessionStorage()?.clear();
     mocks.url = 'https://example.test/agent?home_handoff=draft';
     const ownerWorkspaceId = crypto.randomUUID();
-    const owner = { state: 'signed-in', appUserId: 'first', activeWorkspace: { id: ownerWorkspaceId } };
+    const owner = { state: 'signed-in', userId: 'studio-user', appUserId: 'first', activeWorkspace: { id: ownerWorkspaceId } };
     const record = { id: 'draft', ownerKind: 'authenticated', ownerAccountId: 'first', ownerWorkspaceId,
       createdAt: Date.now(), prompt: 'original', files: [], media: {}, rolloutAutoSend: true };
     const rollout = { flowId: 'landing-prompt-to-studio', operationRef: crypto.randomUUID(), variant: 'new',
