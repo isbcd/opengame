@@ -77,8 +77,9 @@ export function useStudioEntryTracking(
       if (!(editor instanceof HTMLElement) || !editor.matches('.om-sa-composer-editor')) return;
       if (event.type === 'paste' && !(event as ClipboardEvent).clipboardData?.types.includes('text/plain')) return;
       const selection = editor.ownerDocument.getSelection();
-      replace ||= !!selection && !selection.isCollapsed && editor.contains(selection.anchorNode)
-        && editor.contains(selection.focusNode) && selection.toString() === editor.textContent;
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+      replace ||= !!range && !range.collapsed && editor.contains(range.startContainer)
+        && editor.contains(range.endContainer) && range.cloneContents().textContent === editor.textContent;
       if (event.type === 'paste' || (event as InputEvent).inputType === 'insertFromPaste') pending = 'paste';
       else pending ??= 'manual';
       setTimeout(() => { pending = undefined; replace = false; }, 0);

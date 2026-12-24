@@ -100,6 +100,17 @@ it('distinguishes scene toggles, native edits, clearing and scope resets without
   input(false);
   input(true, 'insertFromPaste');
   handle.current!.send('send_enter', 'image');
+  handle.current!.template('tpl-2', 2);
+  editor.innerHTML = '<p>first line</p><p>second line</p>';
+  const range = document.createRange();
+  range.selectNodeContents(editor);
+  const selection = document.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  editor.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'replacement', bubbles: true }));
+  handle.current!.recordEdit.current?.(true);
+  handle.current!.send('send_button', 'image');
+  selection.removeAllRanges();
   await act(async () => root.render(<Harness scope="b" />));
   handle.current!.send('send_button', 'image');
   await act(async () => root.render(<Harness suppressed />));
@@ -109,7 +120,8 @@ it('distinguishes scene toggles, native edits, clearing and scope resets without
   expect(events.map(({ properties: p }) => [p.element, p.option_value, p.template_id])).toEqual([
     ['scene_select', 'logo', undefined], ['scene_clear', 'logo', undefined], ['use_template', undefined, 'tpl-1'],
     ['send_button', 'use_template', 'tpl-1'], ['send_enter', 'use_template_edited', 'tpl-1'],
-    ['send_enter', 'paste', undefined], ['send_button', 'unknown', undefined],
+    ['send_enter', 'paste', undefined], ['use_template', undefined, 'tpl-2'],
+    ['send_button', 'manual', undefined], ['send_button', 'unknown', undefined],
   ]);
   expect(JSON.stringify(events)).not.toContain('private text');
 });
