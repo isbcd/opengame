@@ -332,7 +332,7 @@ export type FeishuRegistrationPollResult = {
  * ADD_REACTIONS (64) | VIEW_CHANNEL (1024) | SEND_MESSAGES (2048)
  * | EMBED_LINKS (16384) | ATTACH_FILES (32768) | READ_MESSAGE_HISTORY (65536) = 117824.
  */
-export const DISCORD_BOT_INVITE_PERMISSIONS = '117824';
+const DISCORD_BOT_INVITE_PERMISSIONS = '117824';
 
 /**
  * Builds a 1-click Discord OAuth2 bot invite link once the bot's numeric application/user ID is known.
@@ -344,7 +344,7 @@ export function buildDiscordBotInviteUrl(botId?: string | null): string | null {
   return `https://discord.com/oauth2/authorize?client_id=${encodeURIComponent(trimmed)}&scope=bot&permissions=${DISCORD_BOT_INVITE_PERMISSIONS}`;
 }
 
-export const SLACK_APP_MANIFEST = {
+const SLACK_APP_MANIFEST = {
   display_information: {
     name: 'Odi Bot',
   },
@@ -387,7 +387,7 @@ export const SLACK_APP_MANIFEST = {
   },
 } as const;
 
-export const SLACK_APP_MANIFEST_JSON = JSON.stringify(SLACK_APP_MANIFEST, null, 2);
+const _SLACK_APP_MANIFEST_JSON = JSON.stringify(SLACK_APP_MANIFEST, null, 2);
 
 /**
  * Builds a 1-click prefilled Slack App creation URL using the canonical Socket Mode manifest.

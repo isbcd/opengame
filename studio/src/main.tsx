@@ -190,3 +190,4 @@ if (isLocaleLoaded(initialLocale, initialNamespaces)) {
   // core + route namespace chunks download so first paint is localized without an English flash.
   void ensureLocaleNamespaces(initialLocale, initialNamespaces).catch(() => {}).finally(mountStudio);
 }
+import './motion/channelSettings-overflow.css';

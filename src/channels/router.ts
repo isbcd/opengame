@@ -798,4 +798,3 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
   };
 }
 
-export type ChannelRouter = ReturnType<typeof createChannelRouter>;
