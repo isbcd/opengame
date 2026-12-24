@@ -66,7 +66,7 @@ it('blocks a recovered upload beyond the attachment limit without clearing or pr
   expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toContain('Keep my draft');
 });
 
-it.each(['success', 'copy failure', 'turn failure', 'retry', 'cancel', 'replace', 'reselect', 'edit', 'pending upload'])(
+it.each(['success', 'copy failure', 'retry copy', 'turn failure', 'retry', 'cancel', 'replace', 'reselect', 'edit', 'pending upload'])(
   'hands a landing draft to the built-in template flow on Send: %s', async scenario => {
     const template = gameCatalog.bundledGames.find(game => game.id === 'apex-drift-3d')!;
     const publicationId = 'ebefbc63-f55e-4d9f-95b7-202570c11aef';
@@ -82,7 +82,7 @@ it.each(['success', 'copy failure', 'turn failure', 'retry', 'cancel', 'replace'
       if (init?.method === 'POST' && url.includes('/games/' + card.id + '/remix')) {
         requests.push(JSON.parse(String(init.body)).requestId);
         storedAtCopy.push(storage.getItem(key));
-        if (scenario === 'copy failure' && requests.length === 1) throw new TypeError('lost copy response');
+        if (['copy failure', 'retry copy'].includes(scenario) && requests.length === 1) throw new TypeError('lost copy response');
         return Response.json({
           game: { ...card, id: card.id + '-copy', source: 'mine', remixOf: card.id, status: 'ready' },
           agentInstruction: 'Edit the copy',
@@ -137,14 +137,20 @@ it.each(['success', 'copy failure', 'turn failure', 'retry', 'cancel', 'replace'
       }
       expect(storedAtCopy).toEqual([null]);
       expect(requests[0]).toMatch(/^og-first:/);
-      if (scenario === 'copy failure') expect(first.sends).toHaveLength(0);
+      if (['copy failure', 'retry copy'].includes(scenario)) expect(first.sends).toHaveLength(0);
       else expect(first.sends[0].meta?.requestId).toBe(requests[0]);
       if (scenario !== 'success') {
         expect(editor().textContent).toBe(text);
         expect(chip()?.textContent).toBe('Apex Drift 3D game');
         expect(container!.querySelector('.om-sa-attachment-chip')?.textContent).toContain(file.title);
       }
-      if (scenario === 'cancel') {
+      if (scenario === 'retry copy') {
+        await clickSend();
+        expect(requests).toEqual([requests[0], requests[0]]);
+        expect(first.sends[0].meta).toMatchObject({
+          requestId: requests[0], overrideAttachments: [file, { id: template.id + '-copy' }],
+        });
+      } else if (scenario === 'cancel') {
         await act(async () => chip()!.querySelector<HTMLButtonElement>('.om-sa-chip-remove')!.click());
         expect(chip()).toBeNull();
         await clickSend();
@@ -185,6 +191,22 @@ it.each(['success', 'copy failure', 'turn failure', 'retry', 'cancel', 'replace'
     }
   },
 );
+
+it('keeps the landing draft when the template cannot fit in a full attachment tray', async () => {
+  const attachments = Array.from({ length: 30 }, (_, i) => ({ id: String(i), kind: 'file' as const, title: i + '.png' }));
+  const consumeLanding = vi.fn(() => true);
+  const brief = renderForSubmit({
+    ...landingOptions, onSendResult: true, attachments,
+    draftSeed: { text: 'Keep all files', requestId: 'landing', prepareLanding: () => 'landing', consumeLanding },
+  });
+  await flush();
+  await pickHomeCard('Apex Drift 3D game');
+  await clickSend();
+  expect(brief.errors).toEqual(['Remove an attachment to make room for the template.']);
+  expect(brief.sends).toHaveLength(0);
+  expect(consumeLanding).not.toHaveBeenCalled();
+  expect(brief.onAttachmentsChange).not.toHaveBeenCalled();
+});
 
 it('sends all remaining files after removing one from a recovered tray of 31', async () => {
   const attachments = Array.from({ length: 31 }, (_, i) => ({ id: String(i), kind: 'file' as const, title: i + '.png' }));

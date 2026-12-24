@@ -66,14 +66,7 @@ function renderForSubmit(options: {
   requestedDesignModule?: SuperAgentDesignModuleId;
   attachments?: SuperAgentResourceAttachment[];
   promptText?: string;
-  draftSeed?: {
-    requestId?: string;
-    prepareLanding?: import('./optimisticHandoff').SuperAgentDraftSeed['prepareLanding'];
-    text: string;
-    mode?: SuperAgentCreationModeId;
-    hiddenInstructions?: string;
-    motionOptions?: { aspect?: '16:9' | '9:16' | '1:1' | '4:5'; duration?: '5s' | '10s' | '15s' | '20s' | '30s' };
-  };
+  draftSeed?: Omit<import('./optimisticHandoff').SuperAgentDraftSeed, 'id'>;
   gameTemplateSeed?: { id: number; game: GameCard };
 }) {
   const sends: { text: string; meta?: Record<string, unknown> }[] = [];

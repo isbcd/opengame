@@ -170,3 +170,27 @@ it('ignores unrelated completions and consumes only the active landing draft on 
     expect(mocks.hold).not.toHaveBeenCalled();
   } finally { await close(); }
 });
+
+it.each(['upload', 'storage'])('handles a retained homepage source after %s failure on template Send', async failure => {
+  const { mount, storage, notice, close } = setup();
+  try {
+    if (failure === 'upload') mocks.upload.mockRejectedValueOnce(new Error('offline'));
+    else vi.spyOn(storage, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+    const entry = await mount(1);
+    const seed = buildHandoffDraftSeed(1, entry);
+    expect(seed.landing!.accept(false)).toBe(true);
+    expect(mocks.remove).not.toHaveBeenCalled();
+    expect(seed.consumeLanding!()).toBe(failure === 'storage');
+    if (failure === 'storage') {
+      expect(mocks.remove).toHaveBeenCalledExactlyOnceWith('homepage');
+      expect(mocks.href).not.toContain('home_handoff');
+    } else {
+      expect(notice).toHaveBeenCalledWith('Your prompt could not be transferred. Resubmit it from the homepage.');
+      expect(mocks.remove).not.toHaveBeenCalled();
+      expect(mocks.href).toContain('home_handoff=homepage');
+      const retry = await mount(2);
+      expect(retry.attachments).toEqual([{ kind: 'file', id: 'file', title: 'a.txt' }]);
+      expect(retry.prompt).toBe('original');
+    }
+  } finally { await close(); }
+});

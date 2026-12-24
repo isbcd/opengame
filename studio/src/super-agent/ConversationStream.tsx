@@ -2233,8 +2233,7 @@ export function ConversationStream({
       }
       if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       const templatePrompt = submitMode?.id === 'game' && selectedGameTemplate ? getGameRemixPrompt(selectedGameTemplate) : '';
-      // Only a local template copy is made before the first turn in the cloud: the cloud Agent creates every other
-      // game itself, with the composer's options in its turn context. Local agents also scaffold community remixes.
+      // Cloud agents only pre-scaffold local templates. Local agents also scaffold community remixes.
       const isLocalTemplateRemix = Boolean(selectedGameTemplate && !selectedGameTemplate.external);
       // A new game's first send keeps one request ID across retries and sign-in, so it starts one conversation.
       let gameFirstSendId: string | undefined;
@@ -2253,9 +2252,10 @@ export function ConversationStream({
         return;
       }
       // A built-in template owns its retries from this click, including any restored editor snapshot.
-      if (canScaffoldGame && isLocalTemplateRemix && submittedDraftRequest?.consumeLanding) {
+      if (canScaffoldGame && isLocalTemplateRemix && activeModeOptions.gameTemplate?.source === 'template' && submittedDraftRequest?.consumeLanding) {
         if (!submittedDraftRequest.consumeLanding()) return;
-        draftSnapshot.request = pendingDraftRequestIdRef.current = null;
+        draftSnapshot.request = null;
+        pendingDraftRequestIdRef.current = null;
       }
       if (scaffold) {
         const selectedTemplate = selectedGameTemplate;
