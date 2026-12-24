@@ -1523,20 +1523,8 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           sanitizeBrowserDeviceId(rawBody.deviceId) ??
           sanitizeBrowserDeviceId(c.req.header(V2_HEADER_NAMES.deviceId)) ??
           sanitizeBrowserDeviceId(cookies[V2_COOKIE_NAMES.deviceId]));
-      const explicitV2HookId =
-        baseAttribution?.hookId ??
-        sanitizeHookId(typeof rawBody.hookId === 'string' ? rawBody.hookId : undefined) ??
-        sanitizeHookId(c.req.header(V2_HEADER_NAMES.hookId));
-      const v2HookId = explicitV2HookId ?? 'onetap_prompt';
-      const explicitV2EntryId =
-        baseAttribution?.entryId ??
-        sanitizeEntryId(typeof rawBody.entryId === 'string' ? rawBody.entryId : undefined) ??
-        sanitizeEntryId(c.req.header(V2_HEADER_NAMES.entryId));
-      // AMR's v2 signin_finished validator strictly requires `entry_id` whenever `hook_id` is sent.
-      const v2EntryId = explicitV2EntryId ?? (v2HookId ? randomUUID() : undefined);
-      const v2AttemptId =
-        sanitizeV2EntityId(typeof rawBody.attemptId === 'string' ? rawBody.attemptId : undefined) ??
-        sanitizeV2EntityId(c.req.header(V2_HEADER_NAMES.attemptId));
+      const { explicitV2HookId, explicitV2EntryId, v2HookId, v2EntryId, v2AttemptId } =
+        authJourney.oneTapIdentifiers(c, rawBody, baseAttribution);
       const v2Studio = c.req.header(V2_HEADER_NAMES.studio)
         ? normalizeStudio(c.req.header(V2_HEADER_NAMES.studio))
         : undefined;

@@ -96,13 +96,13 @@ async function harness(configOverrides: Record<string, string | undefined> = {})
   return { app, config, store, cache, amrIdentity, tracking, cloudTracking, attempts, cleanup: async () => { await cloudTracking.shutdown({ timeoutMs: 2000 }); await rm(tmpRoot, { recursive: true, force: true }); } };
 }
 
-async function oneTapLogin(app: Hono<AuthEnv>, options: { attemptId?: string; headers?: Record<string, string>; query?: string } = {}) {
+async function oneTapLogin(app: Hono<AuthEnv>, options: { attemptId?: string; headers?: Record<string, string>; query?: string; exchangeQuery?: string } = {}) {
   const challenge = await app.request(`/auth/one-tap/challenge${options.query ?? ''}`, { method: 'POST', headers: { Origin: PUBLIC_ORIGIN, 'content-type': 'application/json', ...options.headers }, body: JSON.stringify(options.attemptId === undefined ? {} : { attemptId: options.attemptId }) });
   assert.equal(challenge.status, 200);
   const { challengeId } = await challenge.json() as { challengeId: string };
   const challengeName = oneTapChallengeCookieName(challengeId);
   const challengeToken = cookie(challenge.headers.getSetCookie(), challengeName);
-  const exchange = await app.request(`/auth/one-tap${options.query ?? ''}`, { method: 'POST', headers: { Origin: PUBLIC_ORIGIN, 'content-type': 'application/json', ...options.headers, Cookie: `${challengeName}=${challengeToken}` }, body: JSON.stringify({ challengeId, idToken: 'id-token' }) });
+  const exchange = await app.request(`/auth/one-tap${options.exchangeQuery ?? options.query ?? ''}`, { method: 'POST', headers: { Origin: PUBLIC_ORIGIN, 'content-type': 'application/json', ...options.headers, Cookie: `${challengeName}=${challengeToken}` }, body: JSON.stringify({ challengeId, idToken: 'id-token' }) });
   assert.equal(exchange.status, 200);
   return { challenge, exchange, sessionToken: cookie(exchange.headers.getSetCookie(), SESSION_COOKIE_NAME) };
 }
@@ -155,6 +155,18 @@ describe('One Tap auth journey instrumentation', () => {
       assert.equal(stages.length, 2);
       assert.equal(stages[0].properties.attempt_id, h.attempts[0]);
       assert.equal(stages[1].properties.attempt_id, h.attempts[0]);
+    } finally { await h.cleanup(); }
+  });
+
+  it('drops email-shaped identifiers and honors an opt-out at exchange', async () => {
+    const h = await harness();
+    try {
+      await oneTapLogin(h.app as Hono<AuthEnv>, { attemptId: 'visitor@example.test', exchangeQuery: '?tracking=off' });
+      await h.cloudTracking.shutdown({ timeoutMs: 2000 });
+      const stages = h.tracking.events.filter(event => event.event === 'auth_journey_stage_reached');
+      assert.deepEqual(stages.map(event => event.properties.stage), ['entry_start']);
+      assert.equal(stages[0].properties.attempt_id, undefined);
+      assert.doesNotMatch(JSON.stringify(stages), /visitor@example|journey@example|Journey User|id-token/);
     } finally { await h.cleanup(); }
   });
 
