@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isUuid } from '../../shared/project-validation.ts';
 import { sanitizeBrowserDeviceId, sanitizeEntryId, sanitizeHookId } from '../cloud-tracking-identifiers.ts';
-import type { CloudTrackingHandle } from '../cloud-tracking.ts';
+import type { CloudTrackingHandle, V2ServerActorContext } from '../cloud-tracking.ts';
 import type { AuthKeyValueCache } from './key-value-cache.ts';
 import { readBrowserSessionToken } from './session.ts';
 import { sha256Hex, type MembershipResolution } from './store.ts';
@@ -16,9 +16,11 @@ export function isAuthJourneyTrackingSuppressed(dnt: string | undefined, gpc: st
   return dnt === '1' || gpc === '1' || tracking === 'off';
 }
 
+type JourneyActor = Pick<V2ServerActorContext, 'accountId' | 'workspaceId' | 'workspaceType' | 'email' | 'deviceId'>;
+
 export type AuthJourneyEmitter = (
   event: OidcJourneyStageEvent,
-  context?: { deviceId?: string; accountId?: string; workspaceId?: string },
+  context?: JourneyActor,
 ) => void;
 
 export function createAuthJourneyEmitter(tracking: CloudTrackingHandle | undefined): AuthJourneyEmitter {
@@ -58,7 +60,7 @@ export function createOidcLoginJourney(
 export function emitAuthJourneyStage(
   tracking: CloudTrackingHandle | undefined,
   event: OidcJourneyStageEvent,
-  context: { deviceId?: string; accountId?: string; workspaceId?: string } = {},
+  context: JourneyActor = {},
 ): void {
   if (!tracking || !isUuid(event.journeyId)) return;
   const hookId = sanitizeHookId(event.hookId);
@@ -66,9 +68,7 @@ export function emitAuthJourneyStage(
   const attemptId = sanitizeV2EntityId(event.attemptId);
   tracking.trackAuthJourneyStage(
     {
-      ...(context.accountId ? { accountId: context.accountId } : {}),
-      ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
-      ...(context.deviceId ? { deviceId: context.deviceId } : {}),
+      ...context,
       ...(!context.accountId && !context.deviceId ? { anonymousKey: event.journeyId } : {}),
     },
     {
@@ -104,6 +104,9 @@ export function established(
   emit({ ...journey, stage: 'session_established' }, {
     accountId: membership.user.appUserId ?? membership.user.id,
     workspaceId: membership.workspace.externalWorkspaceId ?? undefined,
+    workspaceType: membership.workspace.workspaceType === 'team' ? 'team' : 'personal',
+    // Only the server-side internal account matcher needs the email. Keep it out of journey data.
+    email: membership.user.email ?? null,
   });
   void saveJourney(cache, sessionHash, journey, 60);
 }

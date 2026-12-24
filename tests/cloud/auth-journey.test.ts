@@ -16,13 +16,21 @@ import {
 } from '../../src/auth/index.ts';
 import { saveJourney } from '../../src/auth/journey.ts';
 import { OidcAttempt } from '../../src/auth/oidc-diagnostics.ts';
-import type { CloudTrackingHandle } from '../../src/cloud-tracking.ts';
+import { createCloudTracking, type CloudTrackingHandle } from '../../src/cloud-tracking.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import { createBrowserSession } from '../../src/auth/session.ts';
 import { createApiApp, type ApiEventBusPort, type ApiQueuesPort } from '../../src/entrypoints/api.ts';
 import { MockModelGateway } from '../../src/services/mock-model-adapter.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
 import type { Database } from '../../src/db/client.ts';
+
+const trackingEnv = {
+  APP_TRACKING_ENABLED: '1',
+  APP_POSTHOG_TOKEN: 'phc_test_fixture',
+  APP_POSTHOG_HOST: 'https://us.i.posthog.com',
+  APP_TRACKING_ENV: 'test',
+  APP_TRACKING_TEST_RUN_ID: '44444444-4444-4444-8444-444444444444',
+};
 
 function makeConfig(overrides: Record<string, string | undefined> = {}): AppConfig {
   return parseConfig({
@@ -121,13 +129,7 @@ describe('Auth journey instrumentation', () => {
       oidc,
       gateway: new MockModelGateway(),
       runtimeRoot: tmpRoot,
-      trackingEnv: {
-        APP_TRACKING_ENABLED: '1',
-        APP_POSTHOG_TOKEN: 'phc_test_fixture',
-        APP_POSTHOG_HOST: 'https://us.i.posthog.com',
-        APP_TRACKING_ENV: 'test',
-        APP_TRACKING_TEST_RUN_ID: '44444444-4444-4444-8444-444444444444',
-      },
+      trackingEnv,
       trackingOptions: {
         posthogFetch: async (_input, init) => {
           const body = JSON.parse(String(init?.body ?? '{}')) as { batch?: Array<{ event: string; properties: Record<string, unknown> }> };
@@ -258,22 +260,27 @@ describe('Auth journey instrumentation', () => {
     assert.equal(transaction.journeyId, journeyId);
   });
 
-  for (const hasAmrIdentity of [true, false]) {
-    it(`uses ${hasAmrIdentity ? 'AMR identities' : 'the fallback user ID without a workspace'} for session_established`, async () => {
-      const actors: unknown[] = [];
-      const { app, store, setLatestNonce } = await createOidcHarness({
-        cloudTracking: {
-          trackAuthJourneyStage(actor, props) {
-            if (props.stage === 'session_established') actors.push(actor);
-            return true;
-          },
+  for (const [workspaceType, internal] of [
+    ['team', true], ['personal', false], ['personal', true], [undefined, false],
+  ] as const) {
+    it(`emits a private session_established record for ${workspaceType ?? 'missing external IDs'} (internal=${internal})`, async t => {
+      const events: Array<{ event: string; properties: Record<string, unknown> }> = [];
+      const cloudTracking = createCloudTracking('1.0.0', {
+        ...trackingEnv,
+        APP_TRACKING_INTERNAL_EMAIL_DOMAINS: internal ? 'example.test' : 'staff.test',
+      }, {
+        posthogFetch: async (_input, init) => {
+          events.push(...JSON.parse(String(init?.body)).batch);
+          return Response.json({ status: 1 });
         },
       });
+      t.after(() => cloudTracking.shutdown({ timeoutMs: 2000 }));
+      const { app, store, setLatestNonce } = await createOidcHarness({ cloudTracking });
       const oidcSub = 'journey-user-sub';
-      const membership = hasAmrIdentity
+      const membership = workspaceType
         ? await store.projectAmrUserAndWorkspace({
             oidcSub, appUserId: 'usr_journey', displayName: 'Journey Player',
-            externalWorkspaceId: 'ws_journey', workspaceName: 'Journey Workspace', role: 'owner',
+            workspaceType, externalWorkspaceId: 'ws_journey', workspaceName: 'Journey Workspace', role: 'owner',
           })
         : store.seedWorkspace({ oidcSub });
       const login = await app.request('/auth/login?returnTo=/explore');
@@ -283,9 +290,16 @@ describe('Auth journey instrumentation', () => {
         headers: { Cookie: login.headers.getSetCookie().map(value => value.split(';')[0]).join('; ') },
       });
       assert.equal(callback.status, 302);
-      assert.deepEqual(actors, [hasAmrIdentity
-        ? { accountId: 'usr_journey', workspaceId: 'ws_journey' }
-        : { accountId: membership.user.id }]);
+      await cloudTracking.shutdown({ timeoutMs: 2000 });
+      const sessions = events.filter(e => e.event === 'auth_journey_stage_reached' && e.properties.stage === 'session_established');
+      assert.equal(sessions.length, 1);
+      const props = sessions[0].properties;
+      assert.equal(props.account_id, workspaceType ? 'usr_journey' : membership.user.id);
+      assert.equal(props.distinct_id, props.account_id);
+      assert.equal(props.workspace_id, workspaceType ? 'ws_journey' : null);
+      assert.equal(props.workspace_type, workspaceType ?? 'personal');
+      assert.equal(props.is_internal, internal);
+      assert.doesNotMatch(JSON.stringify(events), /journey@example\.test|"email"/i);
     });
   }
 
