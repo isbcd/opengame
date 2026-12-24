@@ -1,3 +1,4 @@
+import { amrAccountResolveUrl } from '../../shared/api-paths.ts';
 import {
   AUTH_POPUP_CHANNEL_NAME,
   AUTH_POPUP_MESSAGE_TYPE,
@@ -38,7 +39,7 @@ window.location.replace(${serializeScriptJson(destination)});`;
   // Wait for provisioning before OIDC looks up the identity. Do not forward any account data.
   const handoff = hosted ? `(async () => {
     try {
-      const response = await fetch(${serializeScriptJson(hosted.apiOrigin + '/api/auth/account/resolve')}, {
+      const response = await fetch(${serializeScriptJson(amrAccountResolveUrl(hosted.apiOrigin))}, {
         credentials: 'include', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(12000)
       });
       if (!response.ok || !(await response.json()).current?.appUserId) throw new Error();

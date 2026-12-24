@@ -1,3 +1,4 @@
+import { amrAccountResolveUrl } from '../../shared/api-paths.ts';
 import { hostedPopup } from '../../src/auth/hosted-popup.ts';
 import { createRedisAuthCache } from '../../src/auth/key-value-cache.ts';
 import { InMemoryAuthStore } from '../../src/auth/store.ts';
@@ -179,7 +180,7 @@ for (const gameShell of [undefined, 'true']) {
     assert.equal(response.status, 200);
     assert.ok(response.headers.get('content-security-policy')?.includes('connect-src ' + api + ';'));
     const html = await response.text();
-    assert.ok(html.includes(api + '/api/auth/account/resolve'));
+    assert.ok(html.includes(amrAccountResolveUrl(api)));
     assert.ok(html.includes('/studio/auth/popup-error/studio_current_attempt'));
     assert.equal(html.includes('window.localStorage'), Boolean(gameShell));
     const ordinary = [

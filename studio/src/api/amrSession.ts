@@ -1,3 +1,4 @@
+import { amrAccountResolveUrl } from '../../../shared/api-paths';
 import { runWithRequestTimeout } from '../motion/requestTimeout';
 
 export interface AmrSessionTarget {
@@ -39,12 +40,16 @@ export async function resolveAmrSession(
   const binding = mode === 'binding';
   try {
     const { response, raw } = await runWithRequestTimeout(async signal => {
-      const response = await fetcher(`${origin}/api/auth/account/resolve`, {
+      const response = await fetcher(amrAccountResolveUrl(origin), {
         method: 'GET', credentials: 'include', cache: 'no-store', ...(binding && { redirect: 'error' }), headers: { Accept: 'application/json' }, signal,
       });
-      // Preserve legacy rechecks on invalid JSON. A binding treats this as a failed lookup below.
-      const raw: unknown = response.ok ? await response.json().catch(() => null) : null;
-      return { response, raw };
+      if (!response.ok) return { response, raw: null };
+      try {
+        return { response, raw: await response.json() as unknown };
+      } catch {
+        // fail-open: An unreadable body has no target for legacy rechecks. Binding still fails below.
+        return { response, raw: null };
+      }
     }, AMR_RESOLVE_TIMEOUT_MS);
     if (response.status === 401) return { target: null, failed: false, ...(binding && { absent: true }) };
     if (response.status === 404) return { target: null, failed: binding };
