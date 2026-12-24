@@ -67,6 +67,7 @@ export function beginStudioLogin(options: Options) {
     options.onEmailExpired();
   }, 10 * 60_000);
   signal.addEventListener('abort', () => {
+    retirePopup();
     unsubscribe();
     window.clearTimeout(deadline);
   }, { once: true });
@@ -130,7 +131,7 @@ export function beginStudioLogin(options: Options) {
     retirePopup();
     waitingForProvider = true;
     activePopup = new AbortController();
-    const popupSignal = AbortSignal.any([signal, activePopup.signal]);
+    const popupSignal = activePopup.signal;
     const providerClient = hostedPopupClient(popupSignal);
     const id = 'studio_' + createAuthPopupAttemptId();
     const owns = () => current() && !popupSignal.aborted;

@@ -1,3 +1,5 @@
+import { runWithRequestTimeout } from '../motion/requestTimeout';
+
 export interface AmrSessionTarget {
   readonly appUserId: string;
   readonly sessionId: string;
@@ -15,8 +17,7 @@ export const AMR_RESOLVE_TIMEOUT_MS = 2_000;
 const AMR_SIGNOUT_TIMEOUT_MS = 5_000;
 
 async function fetchWithTimeout(fetcher: typeof fetch, input: string, init: RequestInit, timeoutMs: number): Promise<Response> {
-  const timeout = AbortSignal.timeout(timeoutMs);
-  return fetcher(input, { ...init, signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout });
+  return runWithRequestTimeout(signal => fetcher(input, { ...init, signal }), timeoutMs, init.signal ?? undefined);
 }
 
 function parseAmrSession(raw: unknown, binding: boolean): AmrSessionTarget | null {
@@ -37,16 +38,17 @@ export async function resolveAmrSession(
 ): Promise<{ target: AmrSessionTarget | null; failed: boolean; absent?: boolean }> {
   const binding = mode === 'binding';
   try {
-    const response = await fetchWithTimeout(fetcher, `${origin}/api/auth/account/resolve`, {
-      method: 'GET', credentials: 'include', cache: 'no-store', ...(binding && { redirect: 'error' }), headers: { Accept: 'application/json' },
+    const { response, raw } = await runWithRequestTimeout(async signal => {
+      const response = await fetcher(`${origin}/api/auth/account/resolve`, {
+        method: 'GET', credentials: 'include', cache: 'no-store', ...(binding && { redirect: 'error' }), headers: { Accept: 'application/json' }, signal,
+      });
+      // Preserve legacy rechecks on invalid JSON. A binding treats this as a failed lookup below.
+      const raw: unknown = response.ok ? await response.json().catch(() => null) : null;
+      return { response, raw };
     }, AMR_RESOLVE_TIMEOUT_MS);
     if (response.status === 401) return { target: null, failed: false, ...(binding && { absent: true }) };
     if (response.status === 404) return { target: null, failed: binding };
     if (!response.ok) throw new Error(`AMR account resolve failed (${response.status})`);
-    const raw: unknown = await response.json().catch(() => {
-      // fail-open: preserve legacy rechecks. A binding treats this as a failed lookup below.
-      return null;
-    });
     if (binding && raw && typeof raw === 'object' && 'current' in raw && raw.current === null
       && !('appUserId' in raw) && !('sessionId' in raw)) {
       return { target: null, failed: false, absent: true };

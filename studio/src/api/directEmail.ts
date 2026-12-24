@@ -1,3 +1,4 @@
+import { runWithRequestTimeout } from '../motion/requestTimeout';
 import type { EmbeddedAuthTransport } from '../motion/EmbeddedAuthForm';
 import { hostedPopupApi } from '../utils/hostedPopup';
 
@@ -105,23 +106,27 @@ export function directEmail(attempt: Attempt, fetcher: typeof fetch = fetch) {
     };
     // Expiry may abort a send after it reached the server but before any response.
     const releaseSend = path === 'email-flow/start' ? rememberSend(email) : undefined;
-    const response = await fetcher(`${hostedPopupApi}/api/auth/${path}${suffix}`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-      credentials: 'include', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-    }).catch(interrupted);
+    // Keep the deadline active through JSON parsing. A stalled body is also an uncertain delivery.
+    const { response, data } = await runWithRequestTimeout(async requestSignal => {
+      const response = await fetcher(`${hostedPopupApi}/api/auth/${path}${suffix}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+        credentials: 'include', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
+        signal: requestSignal,
+      });
+      // Never consume a successful credential response, even if the request completed late.
+      if (requestSignal.aborted || !current() || (response.ok && terminal)) return { response, data: null };
+      const data = await response.json().catch(error => {
+        // Rate limits may carry only a Retry-After header.
+        if (response.status === 429) return {};
+        throw error;
+      });
+      return { response, data };
+    }, 15_000, signal).catch(interrupted);
     if (signal.aborted || !current()) throw unavailable;
-    // Only 200 confirms completion. Never consume the credential response on any 2xx.
     if (response.ok && terminal) {
       if (response.status !== 200) return interrupted();
       return;
     }
-    const data = await response.json().catch(() => {
-      // Rate limits may carry only a Retry-After header.
-      if (response.status === 429) return {};
-      return interrupted();
-    });
-    if (signal.aborted || !current()) throw unavailable;
     if (!response.ok) {
       if (confirmedNoSend.has(data?.code)) releaseSend?.();
       if (data?.code === 'TURNSTILE_UNAVAILABLE') throw new FormFailure('CHALLENGE_UNAVAILABLE', response.status);

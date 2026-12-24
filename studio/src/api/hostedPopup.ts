@@ -1,3 +1,4 @@
+import { isRequestTimeoutError, runWithRequestTimeout } from '../motion/requestTimeout';
 import { hostedPopupApi } from '../utils/hostedPopup';
 import { publicUrl } from '../utils/publicBase';
 
@@ -34,20 +35,22 @@ export function hostedPopupClient(signal: AbortSignal, fetcher: typeof fetch = f
   async function request(path: 'v1/auth/providers' | 'auth/account/resolve' | 'auth/sign-in/social', body?: object, query?: URLSearchParams) {
     if (!hostedPopupApi || signal.aborted) throw new Error('Login unavailable');
     const suffix = query?.size ? '?' + query.toString() : '';
-    const response = await fetcher(`${hostedPopupApi}/api/${path}${suffix}`, {
-      credentials: 'include', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
-      ...(body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
-    });
-    if (!response.ok || signal.aborted) throw new Error('Login unavailable');
-    return response.json();
+    return runWithRequestTimeout(async requestSignal => {
+      const response = await fetcher(`${hostedPopupApi}/api/${path}${suffix}`, {
+        credentials: 'include', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
+        signal: requestSignal,
+        ...(body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      });
+      if (!response.ok || requestSignal.aborted) throw new Error('Login unavailable');
+      return response.json();
+    }, 12_000, signal);
   }
   return {
     async providers() {
       try {
         return await request('v1/auth/providers');
       } catch (error) {
-        if (error instanceof TypeError || (error instanceof DOMException && ['TimeoutError', 'AbortError'].includes(error.name))) {
+        if (error instanceof TypeError || isRequestTimeoutError(error) || (error instanceof DOMException && error.name === 'AbortError')) {
           throw new ProviderNetworkError();
         }
         throw error;
@@ -71,11 +74,13 @@ export function hostedPopupClient(signal: AbortSignal, fetcher: typeof fetch = f
       return url.href;
     },
     async ready(id: string) {
-      const response = await fetcher(publicUrl('/auth/session'), {
-        headers: { 'x-studio-popup-id': id }, credentials: 'same-origin', cache: 'no-store', redirect: 'error',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
-      });
-      return response.ok && (await response.json()).popupReady === true;
+      return runWithRequestTimeout(async requestSignal => {
+        const response = await fetcher(publicUrl('/auth/session'), {
+          headers: { 'x-studio-popup-id': id }, credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+          signal: requestSignal,
+        });
+        return response.ok && (await response.json()).popupReady === true;
+      }, 8000, signal);
     },
   };
 }

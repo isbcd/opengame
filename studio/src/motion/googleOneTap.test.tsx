@@ -1413,3 +1413,17 @@ it.each(['dismiss', 'eligible-success'] as const)('settles the registration bonu
     expect(tracked.at(-1)?.properties.post_login_action).toBe('in_place');
   }
 });
+
+it('ends a stalled One Tap challenge at the configured deadline', async () => {
+  const fetcher = vi.fn<typeof fetch>(() => new Promise<Response>(() => {}));
+  vi.stubGlobal('fetch', fetcher);
+  mountOneTap({ exchangeTimeoutMs: 15000 });
+  await act(async () => vi.advanceTimersByTimeAsync(14999));
+  const signal = fetcher.mock.calls.find(([url]) => url === '/auth/one-tap/challenge')?.[1]?.signal;
+  expect(signal?.aborted).toBe(false);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(signal?.aborted).toBe(true);
+  expect(tracked.find(e => e.event === 'onetap_prompt_observed')?.properties).toMatchObject({
+    outcome: 'challenge_failed', reason: 'NETWORK_TIMEOUT',
+  });
+});

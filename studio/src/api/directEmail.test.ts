@@ -297,3 +297,64 @@ it.each([201, 202, 204, 206])('treats terminal HTTP %i as unconfirmed without re
     expect(fallback).not.toHaveBeenCalled();
   }
 });
+
+it.each(['start', 'resend', 'verify', 'complete', 'password'] as const)(
+  'cancels a stalled %s after 15 seconds without replaying the request',
+  async step => {
+    const { fetcher, transport, finish, exchange, fallback } = await setup();
+    if (step !== 'start') {
+      fetcher.mockResolvedValueOnce(Response.json(step === 'password' ? known : register));
+      await transport.start(start);
+    }
+    if (step === 'complete') {
+      fetcher.mockResolvedValueOnce(Response.json(profile));
+      await transport.verify({ otp: '123456' });
+    }
+    if (step === 'resend') await vi.advanceTimersByTimeAsync(60_000);
+    const before = fetcher.mock.calls.length;
+    const pending = Promise.withResolvers<Response>();
+    fetcher.mockReturnValueOnce(pending.promise);
+    const call = {
+      start: () => transport.start(start),
+      resend: () => transport.start({ ...start, resend: true }),
+      verify: () => transport.verify({ otp: '123456' }),
+      complete: () => transport.complete(password),
+      password: () => transport.password(password),
+    }[step];
+    const outcome = call().catch(error => error);
+    const signal = fetcher.mock.calls[before][1]?.signal;
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(signal?.aborted).toBe(true);
+    const terminal = step === 'complete' || step === 'password';
+    expect(await outcome).toMatchObject({ code: terminal ? 'RESULT_UNKNOWN' : 'NETWORK_ERROR' });
+    pending.resolve(Response.json(step === 'verify' ? profile : known));
+    await vi.advanceTimersByTimeAsync(0);
+    await finish();
+    expect(exchange).not.toHaveBeenCalled();
+    expect(fallback).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledTimes(before + 1);
+    if (step === 'start' || step === 'resend') {
+      await expect(call()).rejects.toMatchObject({ code: 'OTP_RATE_LIMITED', retryAfterSeconds: 60 });
+      expect(fetcher).toHaveBeenCalledTimes(before + 1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      fetcher.mockResolvedValueOnce(Response.json(register));
+      await expect(call()).resolves.toEqual({ kind: 'register' });
+    } else if (step === 'verify') {
+      fetcher.mockResolvedValueOnce(Response.json(profile));
+      await expect(call()).resolves.toMatchObject({ stage: 'profile' });
+    }
+  },
+);
+
+it('bounds the response body read and leaves a timed-out address on cooldown', async () => {
+  const { fetcher, transport } = await setup();
+  const response = Response.json(register);
+  vi.spyOn(response, 'json').mockReturnValue(new Promise(() => {}));
+  fetcher.mockResolvedValueOnce(response);
+  const outcome = transport.start(start).catch(error => error);
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  expect(await outcome).toMatchObject({ code: 'NETWORK_ERROR', retryAfterSeconds: 60 });
+});
