@@ -1,4 +1,4 @@
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
@@ -32,7 +32,7 @@ import {
   type StoryAspectRatio,
   type StoryNode,
 } from '../../../../../packages/opentv-shared/interactive-types.ts';
-import type { WorkflowTemplate } from '../../../../../packages/opentv-shared/types.ts';
+import type { CanvasEdge, CanvasNode, WorkflowTemplate } from '../../../../../packages/opentv-shared/types.ts';
 import { digest } from '../auth/amr.ts';
 import { Denied, id as strictId } from '../pilot/access.ts';
 import {
@@ -40,18 +40,18 @@ import {
   validateAuthoredNodeModels,
 } from '../pilot/catalog-guard.ts';
 import { adaptCanvasNodesForCloud, prepareMediaEstimateSpec, type CloudCatalogModelEntry } from '../pilot/media.ts';
-import { NodePricingDenied, priceNodesWithDedup } from '../pilot/quote-pricing.ts';
+import { NodePricingDenied, normalizeBatchCount, priceNodesWithDedup } from '../pilot/quote-pricing.ts';
 import {
   buildQuoteDisplayMetadata,
+  canonicalQuoteNodeScope,
   classifyNodeOverlap,
-  computeTransitiveParents,
   countRemainingUnfinishedPricedNodes,
   findActiveCanvasJobNodeIds,
   findAutoReadyEditorNodeIds,
   fingerprint,
   hasPricedModel,
-  isNodeInQuoteScope,
   parseQuoteNodeScope,
+  planQuotedSteps,
   priceSelectedCanvasNodes,
   resolveAudioEstimateTextForGraph,
   resolveQuoteBatchSelection,
@@ -59,8 +59,8 @@ import {
   signQuoteCard,
   type QuoteMediaEstimator,
 } from '../pilot/quotes.ts';
-import { isRenderableEditorNode, orderKey } from '../workers/gen/plan.ts';
-import { channel, transport, type Transport } from '../workers/gen/queue.ts';
+import { InvalidGraph, isRenderableEditorNode, orderKey } from '../workers/gen/plan.ts';
+import { advance, channel, transport, type Transport } from '../workers/gen/queue.ts';
 import {
   draftSchema as adaptDraftSchema,
   session as adaptSession,
@@ -523,6 +523,44 @@ function computeInternalFingerprint(input: {
     },
     serialized,
   );
+}
+
+// Worker writes bump the canvas revision. Undo only attributable writeNodeFailure/writeTake
+// fields for fingerprint verification, keeping PostgreSQL's exact JSONB number representation.
+// Any overwritten input we cannot reconstruct must still fail the original quote fingerprint.
+async function graphBeforeWorkerUpdates(
+  client: PoolClient,
+  input: { workspaceId: string; projectId: string; canvasId: string; expectedRevision: string },
+  runId: string,
+  allowCompletedMedia: boolean,
+) {
+  const { rows } = await client.query<{ graph_text: string }>(
+    `WITH canvas AS (
+       SELECT graph, revision, workspace_id, project_id, canvas_id FROM tv_canvases
+       WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3
+     ), patches AS (
+       SELECT n.item, n.idx,
+         CASE WHEN j.run_id = $4 AND n.item #>> '{data,errorCode}' = 'INVALID_GENERATION_PLAN'
+                   AND n.item #>> '{data,status}' = 'error'
+              THEN ARRAY['status','errorCode','errorMessage','lastJobId']
+              WHEN $5 AND j.status = 'succeeded' AND n.item #>> '{data,status}' = 'completed'
+                   AND n.item #>> '{data,outputAssets,0,id}' = j.job_id
+              THEN ARRAY['status','lastJobId','takes','takeHistory','activeOrderSeq','activeTakeIndex','outputAssets']
+         END AS fields
+       FROM canvas c
+       CROSS JOIN LATERAL jsonb_array_elements(c.graph->'nodes') WITH ORDINALITY n(item, idx)
+       LEFT JOIN (tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id))
+         ON j.workspace_id = c.workspace_id AND r.project_id = c.project_id AND r.canvas_id = c.canvas_id
+           AND j.job_id = n.item #>> '{data,lastJobId}' AND j.node_id = n.item->>'id'
+     )
+     SELECT jsonb_set((SELECT graph FROM canvas), '{nodes}', jsonb_agg(
+       CASE WHEN fields IS NULL THEN item ELSE jsonb_set(item, '{data}', ((item->'data') - fields) || initial) END
+       ORDER BY idx))::text AS graph_text
+     FROM patches CROSS JOIN (VALUES ('{}'::jsonb), ('{"status":"idle"}'::jsonb)) AS defaults(initial)
+     GROUP BY initial HAVING count(fields) > 0 AND count(fields) = (SELECT revision FROM canvas) - $6::numeric`,
+    [input.workspaceId, input.projectId, input.canvasId, runId, allowCompletedMedia, input.expectedRevision],
+  );
+  return rows.map(row => row.graph_text);
 }
 
 function embedPathFor(projectId: string, canvasId: string): string {
@@ -1963,61 +2001,13 @@ export function internalSuperAgentRoutes(
     const resolved = resolveInternalScope(c, input);
     if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
     const { scope } = resolved;
-    const preAccess = await checkInternalProjectAccess(db, scope, input.projectId, 'write');
-    if (!preAccess.ok) return c.json(preAccess.body, preAccess.status);
     const isRetake = input.stage === 'retake';
     if (isRetake && !input.targetNodeId) {
       return c.json({ error: 'INVALID_RETAKE', code: 'INVALID_RETAKE' }, 400);
     }
 
-    // Compute server-side retake cost OUTSIDE PostgreSQL row locks so pricing network calls never hold locks.
-    let preSnapshotGraphText: string | undefined;
-    let serverRetakeCost: bigint | undefined;
-    if (isRetake) {
-      const { rows: [preCanvas] } = await db.query<{
-        graph: TvCanvasGraphDocument;
-        graph_text?: string;
-        revision: string;
-      }>(
-        `SELECT graph, graph::text AS graph_text, revision::text FROM tv_canvases
-         WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3`,
-        [input.workspaceId, input.projectId, input.canvasId],
-      );
-      if (!preCanvas) return c.json({ error: 'CANVAS_NOT_FOUND' }, 404);
-      if (String(preCanvas.revision) !== input.expectedRevision) {
-        return c.json({ error: 'REVISION_CONFLICT', currentRevision: String(preCanvas.revision) }, 409);
-      }
-      preSnapshotGraphText = preCanvas.graph_text;
-      const preNodes = Array.isArray(preCanvas.graph?.nodes) ? preCanvas.graph.nodes : [];
-      const targetNode = preNodes.find(n => n.id === input.targetNodeId && Boolean(n.data?.model));
-      if (!targetNode) {
-        return c.json({ error: 'INVALID_RETAKE', code: 'INVALID_RETAKE' }, 400);
-      }
-      try {
-        serverRetakeCost = await estimateCredits(targetNode, {
-          workspaceId: input.workspaceId,
-          memberId: input.memberId,
-          role: input.role ?? 'editor',
-        });
-        if (serverRetakeCost < 0n) {
-          throw new Denied(409, 'EXACT_PRICE_REQUIRED');
-        }
-      } catch (error) {
-        const mapped = mapRouteError(error);
-        if (mapped) return c.json(mapped.body, mapped.status);
-        throw error;
-      }
-    }
-
-    type DispatchPlan = {
-      runId: string;
-      sessionHash: string;
-      steps: Array<{ nodeId: string; parents: string[]; body: string }>;
-      enqueueJobs: Array<{ id: string; nodeId: string }>;
-    };
-    const dispatchRef: { current: DispatchPlan | null } = { current: null };
-
-    const outcome = await transaction(db, async client => {
+    // Read the same authorization snapshot before external lookups and again under the staging lock.
+    const readConfirmed = async (client: PoolClient) => {
       const txAccess = await checkInternalProjectAccess(client, scope, input.projectId, 'write');
       if (!txAccess.ok) return { status: txAccess.status, body: txAccess.body };
       const { rows: [canvas] } = await client.query<{
@@ -2030,25 +2020,17 @@ export function internalSuperAgentRoutes(
         [input.workspaceId, input.projectId, input.canvasId],
       );
       if (!canvas) return { status: 404 as const, body: { error: 'CANVAS_NOT_FOUND' } };
-      if (
-        canvas.revision !== input.expectedRevision
-        || (preSnapshotGraphText !== undefined && canvas.graph_text !== undefined && canvas.graph_text !== preSnapshotGraphText)
-      ) {
-        return { status: 409 as const, body: { error: 'REVISION_CONFLICT', currentRevision: canvas.revision } };
-      }
 
       const normalizedQuoteId = /^[0-9a-f]{128}$/.test(input.quoteId) ? input.quoteId.slice(0, 64) : input.quoteId;
       const quoteRes = await client.query<{
         quote_id: string;
         node_id?: string | null;
         input_fingerprint: string;
-        baseline_cost: string;
-        reserved_cost: string;
         execution_id: string;
         auth_user_id?: string | null;
         session_sha256?: string | null;
       }>(
-        `SELECT quote_id, node_id, input_fingerprint, baseline_cost::text, reserved_cost::text, execution_id,
+        `SELECT quote_id, node_id, input_fingerprint, execution_id,
                 auth_user_id, session_sha256
          FROM tv_quote_confirmations
          WHERE workspace_id = $1 AND project_id = $2 AND (quote_id = $3 OR quote_id = $5) AND member_id = $4
@@ -2059,53 +2041,120 @@ export function internalSuperAgentRoutes(
       if (!quoteRes.rowCount) {
         return { status: 409 as const, body: { error: 'QUOTE_CONFIRMATION_REQUIRED' } };
       }
-      const graphNodes = Array.isArray(canvas.graph?.nodes) ? canvas.graph.nodes : [];
-      const graphEdges = Array.isArray(canvas.graph?.edges) ? canvas.graph.edges : [];
       const quoteRow = quoteRes.rows[0];
       const dbQuoteId = quoteRow.quote_id ?? normalizedQuoteId;
-      const confirmedNodeScope = quoteRow.node_id ?? undefined;
-      const hasExplicitScope = Boolean(input.nodeId || input.nodeIds !== undefined);
-      let requestedNodeScope: string | undefined;
-      if (!isRetake && hasExplicitScope) {
-        try {
-          requestedNodeScope = resolveQuoteBatchSelection(graphNodes, {
-            nodeId: input.nodeId,
-            nodeIds: input.nodeIds,
-          }).nodeScope;
-        } catch (error) {
-          if (error instanceof Denied) {
-            return {
-              status: error.status,
-              body: {
-                error: error.message,
-                code: error.message,
-                ...(error.detail ? { message: error.detail } : {}),
-                ...(error.missingNodeIds?.length ? { missingNodeIds: error.missingNodeIds } : {}),
-                ...(error.unpricedNodeIds?.length ? { unpricedNodeIds: error.unpricedNodeIds } : {}),
-              },
-            };
-          }
-          throw error;
+      const nodeScope = quoteRow.node_id ?? undefined;
+      const graph = canvas.graph;
+      if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges ?? [])) throw new InvalidGraph();
+      const fullGraph = graph as unknown as { nodes: CanvasNode[]; edges: CanvasEdge[]; aspectRatio?: string };
+      const editors = new Set(fullGraph.nodes.filter(n => isRenderableEditorNode(fullGraph, n)).map(n => n.id));
+      if (!isRetake && (input.nodeId || input.nodeIds !== undefined)) {
+        const requested = input.nodeIds ?? [input.nodeId!];
+        const requestedScope = requested.every(id => editors.has(id))
+          ? canonicalQuoteNodeScope(input.nodeId, input.nodeIds, [...graph.nodes.filter(hasPricedModel).map(n => n.id), ...editors])
+          : resolveQuoteBatchSelection(graph.nodes, input).nodeScope;
+        if (requestedScope !== nodeScope) throw new Denied(409, 'QUOTE_FINGERPRINT_MISMATCH');
+      }
+      const runId = isRetake
+        ? digest(JSON.stringify(['retake', dbQuoteId, input.requestId]))
+        : quoteRow.execution_id;
+      const changed = canvas.revision !== input.expectedRevision;
+      const candidates = changed
+        ? await graphBeforeWorkerUpdates(client, input, runId, !isRetake && !!nodeScope && editors.size > 0)
+        : [canvas.graph_text];
+      const expectedFingerprint = quoteRow.input_fingerprint;
+      const matches = candidates.some(graphText =>
+        computeInternalFingerprint({ ...input, nodeId: nodeScope, graph, graphText }) === expectedFingerprint);
+      if (!quoteRow.execution_id || !matches) {
+        if (changed) return { status: 409 as const, body: { error: 'REVISION_CONFLICT', currentRevision: canvas.revision } };
+        throw new Denied(409, 'QUOTE_FINGERPRINT_MISMATCH');
+      }
+      const { rows: jobs } = await client.query<{
+        job_id: string;
+        node_id: string;
+        has_order: boolean;
+        status: string;
+        binding_mismatch: boolean;
+        error_code: string | null;
+        pending_hash: string | null;
+        modality: string | null;
+        order_seq: string;
+        prior_attempt: boolean;
+      }>(
+        `SELECT j.job_id, j.node_id, j.status, j.error_code,
+           (r.project_id <> $3 OR r.canvas_id <> $4 OR j.amr_workspace_member_id <> $5 OR
+             (o.pending AND (o.project_id <> $3 OR o.canvas_id <> $4 OR o.node_id <> j.node_id OR
+               o.quote_id IS DISTINCT FROM $6 OR o.execution_id IS DISTINCT FROM $2))) AS binding_mismatch,
+           o.job_id IS NOT NULL AS has_order, o.modality, o.order_seq,
+           CASE WHEN o.pending THEN o.request_body_sha256 END AS pending_hash,
+           o.pending AND (o.task_id IS NOT NULL OR o.uncertain_since IS NOT NULL OR EXISTS (
+             SELECT 1 FROM tv_video_orders prior WHERE prior.workspace_id = j.workspace_id
+               AND prior.job_id = j.job_id AND prior.order_seq < o.order_seq
+           )) AS prior_attempt
+         FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
+         LEFT JOIN LATERAL (
+           SELECT v.*, ((j.status = 'queued' AND v.status = 'queued') OR
+             (j.status = 'failed' AND v.status = 'failed'
+               AND j.error_code IN ('GENERATION_PLAN_MISSING', 'INVALID_GENERATION_PLAN'))) AS pending
+           FROM tv_video_orders v WHERE v.workspace_id = j.workspace_id AND v.job_id = j.job_id
+           ORDER BY v.order_seq DESC LIMIT 1
+         ) o ON true
+         WHERE j.workspace_id = $1 AND j.run_id = $2
+         ORDER BY j.job_id FOR UPDATE OF j`,
+        [input.workspaceId, runId, input.projectId, input.canvasId, input.memberId, dbQuoteId],
+      );
+      // A worker-only revision can repair an existing order or add a free editor, never fund a new run.
+      if (changed && (!jobs.length || jobs.some(job => !job.has_order))) {
+        return { status: 409 as const, body: { error: 'REVISION_CONFLICT', currentRevision: canvas.revision } };
+      }
+      if (jobs.some(job => job.binding_mismatch)) throw new Denied(409, 'BATCH_MISMATCH');
+      if (isRetake && jobs.some(job => job.node_id !== input.targetNodeId)) {
+        throw new Denied(409, 'REQUEST_ID_CONFLICT');
+      }
+      const response: TvInternalProduceResponse = {
+        executedRunId: runId, quoteId: input.quoteId, projectId: input.projectId,
+        canvasId: input.canvasId, revision: input.expectedRevision,
+        ...(input.stage ? { stage: input.stage } : {}),
+        ...(isRetake ? { retake: true } : {}),
+        jobIds: jobs.map(job => job.job_id),
+      };
+      const selected = !nodeScope && editors.size && !graph.nodes.some(hasPricedModel)
+        ? graph.nodes.filter(n => editors.has(n.id))
+        : selectQuotedNodes(graph.nodes, nodeScope, editors);
+      const target = isRetake ? selected.find(n => n.id === input.targetNodeId && hasPricedModel(n)) : undefined;
+      if (isRetake && !target) throw new Denied(400, 'INVALID_RETAKE');
+      const ids = new Set(target ? [target.id] : selected.map(node => node.id));
+      const autoEditors = new Set(!target && nodeScope ? findAutoReadyEditorNodeIds(fullGraph, ids, editors) : []);
+      if (!target) {
+        for (const id of nodeScope ? autoEditors : editors) ids.add(id);
+        // Mixed confirmations store only paid IDs in the scope. The confirmed run records explicit local edits.
+        for (const job of jobs) if (editors.has(job.node_id)) ids.add(job.node_id);
+      }
+
+      // Never use pre-staged rows as authorization for additional nodes or output copies.
+      const byNode = new Map<string, typeof jobs>();
+      for (const job of jobs) {
+        if (!ids.has(job.node_id) || (!job.has_order && job.status !== 'queued')) {
+          throw new Denied(409, 'BATCH_MISMATCH');
+        }
+        const group = byNode.get(job.node_id) ?? [];
+        group.push(job);
+        byNode.set(job.node_id, group);
+      }
+      if (jobs.length) {
+        for (const node of graph.nodes) {
+          if (!ids.has(node.id) || (!byNode.has(node.id) && autoEditors.has(node.id))) continue;
+          const kind = String(node.type ?? node.data?.nodeType ?? '').trim().toLowerCase();
+          const count = !target && ['image', 'video', 'audio'].includes(kind)
+            ? normalizeBatchCount(node.data.batchCount) : 1;
+          if (byNode.get(node.id)?.length !== count) throw new Denied(409, 'BATCH_MISMATCH');
         }
       }
-      const fingerprintNodeScope = isRetake
-        ? confirmedNodeScope
-        : hasExplicitScope
-          ? requestedNodeScope
-          : confirmedNodeScope;
 
-      const expectedFingerprint = computeInternalFingerprint({
-        projectId: input.projectId,
-        canvasId: input.canvasId,
-        expectedRevision: input.expectedRevision,
-        batchId: input.batchId,
-        nodeId: fingerprintNodeScope,
-        graph: canvas.graph ?? { nodes: [], edges: [] },
-        graphText: canvas.graph_text,
-      });
-
-      if (quoteRow.input_fingerprint !== expectedFingerprint) {
-        return { status: 409 as const, body: { error: 'QUOTE_FINGERPRINT_MISMATCH' } };
+      // A newly ready editor still needs an order even when every existing job has one.
+      const ordered = byNode.size === ids.size && jobs.length > 0 && jobs.every(job => job.has_order);
+      if (ordered && !jobs.some(job => job.pending_hash)) {
+        return { status: 202 as const, body: response };
       }
 
       const resolveConfirmedSessionHash = async (): Promise<string> => {
@@ -2137,313 +2186,187 @@ export function internalSuperAgentRoutes(
         throw new Denied(403, 'SESSION_REVOKED');
       };
 
-      const buildNodeBody = (node: { id: string; type?: string; data?: Record<string, unknown> }) =>
-        JSON.stringify({
-          model: String(node.data?.model ?? ''),
-          prompt: String(node.data?.prompt ?? ''),
-          ...(typeof node.data?.aspectRatio === 'string' ? { aspectRatio: node.data.aspectRatio } : {}),
-          ...(typeof node.data?.resolution === 'string' ? { resolution: node.data.resolution } : {}),
-          ...(typeof node.data?.durationSec === 'number' ? { durationSec: node.data.durationSec } : {}),
-        });
+      const sessionHash = await resolveConfirmedSessionHash();
+      return {
+        graph, fullGraph, ids, target, byNode, ordered, runId, dbQuoteId,
+        expectedFingerprint, sessionHash, response, revision: canvas.revision,
+      };
+    };
 
-      if (isRetake) {
-        const targetNodeId = input.targetNodeId!;
-        // Strictly verify targetNodeId belongs to the confirmed quote scope (single-node, subset, or full batch).
-        if (confirmedNodeScope) {
-          if (!isNodeInQuoteScope(confirmedNodeScope, targetNodeId)) {
-            return {
-              status: 400 as const,
-              body: {
-                error: 'INVALID_RETAKE',
-                code: 'INVALID_RETAKE',
-                message: `INVALID_RETAKE: targetNodeId "${targetNodeId}" is outside the confirmed quote scope "${confirmedNodeScope}".`,
-              },
-            };
-          }
+    const produce = async () => {
+      const snapshot = await transaction(db, readConfirmed);
+      if (snapshot.status) return snapshot;
+      const { graph, fullGraph, ids, target } = snapshot;
+      const bus = getBus();
+      if (!bus) throw new Denied(503, 'GENERATION_QUEUE_UNAVAILABLE');
+      const previous = snapshot.byNode.size
+        ? await bus.load(input.workspaceId, snapshot.runId).catch(() => {
+            throw new Denied(503, 'GENERATION_QUEUE_UNAVAILABLE');
+          })
+        : null;
+      const saved = new Map(previous?.steps.map(step => [step.nodeId, step]));
+      if (snapshot.ordered && previous) {
+        const intact = [...snapshot.byNode.values()].every(group => group.every(job => {
+          if (!job.pending_hash) return true;
+          const step = saved.get(job.node_id);
+          return job.status === 'queued' && step && step.modality === job.modality && digest(step.body) === job.pending_hash;
+        }));
+        if (intact) return { status: 202 as const, body: snapshot.response };
+      }
+      const actor = {
+        workspaceId: input.workspaceId, memberId: input.memberId, role: input.role ?? 'editor',
+        appUserId: input.memberId, writable: true,
+      };
+      const needsCatalog = graph.nodes.some(node => ids.has(node.id) && hasPricedModel(node));
+      const loadCatalog = options.listCloudModels ?? options.media?.catalog;
+      const catalog = needsCatalog && loadCatalog ? await loadCatalog(actor) : [];
+      if (!catalog) throw new Denied(503, 'CATALOG_UNAVAILABLE');
+      // A retake reuses the full graph for references, but authorizes only one output.
+      const unit = target && { ...target, data: { ...target.data, batchCount: 1 } };
+      const executionGraph = unit
+        ? { ...fullGraph, nodes: fullGraph.nodes.map(node => node.id === unit.id ? unit as unknown as CanvasNode : node) }
+        : fullGraph;
+      const steps = planQuotedSteps(executionGraph, ids, catalog);
+      if (steps.length !== ids.size || steps.some(step => !step.modality)) throw new InvalidGraph();
+
+      let retakeCost = 0n;
+      if (unit && !snapshot.byNode.size) {
+        if (options.media) {
+          const estimator = { ...options.media, catalog: async () => [...catalog] };
+          retakeCost = (await priceSelectedCanvasNodes(graph, [unit], estimator, actor)).baseline;
         } else {
-          const quotedNodes = selectQuotedNodes(graphNodes);
-          if (!quotedNodes.some(n => n.id === targetNodeId)) {
-            return { status: 400 as const, body: { error: 'INVALID_RETAKE', code: 'INVALID_RETAKE' } };
-          }
+          retakeCost = await estimateCredits(unit, actor);
         }
-
-        const latestSeqRow = await client.query<{ seq: string }>(
-          `SELECT COALESCE(max(o.order_seq), 0)::text AS seq FROM tv_video_orders o
-           JOIN tv_jobs j USING (workspace_id, job_id) JOIN tv_dag_runs r USING (workspace_id, run_id)
-           WHERE r.workspace_id = $1 AND r.project_id = $2 AND r.canvas_id = $3`,
-          [input.workspaceId, input.projectId, input.canvasId],
-        );
-        let seq = BigInt(latestSeqRow.rows[0]?.seq ?? '0');
-
-        const retakeCost = serverRetakeCost!;
-        const runId = createHash('sha256')
-          .update(JSON.stringify(['retake', input.quoteId, input.requestId]))
-          .digest('hex');
-        const created = await client.query(
-          `INSERT INTO tv_dag_runs (workspace_id, project_id, canvas_id, run_id, revision)
-           VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
-          [input.workspaceId, input.projectId, input.canvasId, runId, input.expectedRevision],
-        );
-        const jobIds: string[] = [];
-        if (created.rowCount) {
-          const confirmedSessionHash = await resolveConfirmedSessionHash();
-          const reserved = await client.query(
-            `UPDATE tv_quote_confirmations SET reserved_cost = reserved_cost + $5
-             WHERE workspace_id = $1 AND project_id = $2 AND quote_id = $3 AND member_id = $4
-               AND revoked_at IS NULL AND expires_at > clock_timestamp()
-               AND $5::bigint >= 0 AND ($5::bigint = 0 OR $5 <= baseline_cost / 5 - reserved_cost)`,
-            [input.workspaceId, input.projectId, dbQuoteId, input.memberId, String(retakeCost)],
-          );
-          if (!reserved.rowCount) {
-            throw new Denied(409, 'RETAKE_BUDGET_EXCEEDED');
-          }
-          const jobId = randomUUID();
-          const targetNode = graphNodes.find(n => n.id === targetNodeId)!;
-          const stepBody = buildNodeBody(targetNode);
-          const orderSeq = String(++seq);
-          await client.query(
-            `INSERT INTO tv_jobs (workspace_id, job_id, run_id, node_id, amr_workspace_member_id, amr_workspace_role)
-             VALUES ($1, $2, $3, $4, $5, $6)`,
-            [input.workspaceId, jobId, runId, targetNodeId, input.memberId, input.role ?? 'editor'],
-          );
-          await client.query(
-            `INSERT INTO tv_video_orders (workspace_id, job_id, project_id, canvas_id, node_id, order_seq, idempotency_key, request_body_sha256, quote_id, execution_id, retry_reason, status, inspect_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'user_confirmed_regenerate', 'queued', now())
-             ON CONFLICT DO NOTHING`,
-            [
-              input.workspaceId,
-              jobId,
-              input.projectId,
-              input.canvasId,
-              targetNodeId,
-              orderSeq,
-              orderKey(input.workspaceId, jobId, orderSeq),
-              digest(stepBody),
-              input.quoteId,
-              runId,
-            ],
-          );
-          jobIds.push(jobId);
-          dispatchRef.current = {
-            runId,
-            sessionHash: confirmedSessionHash,
-            steps: [{ nodeId: targetNodeId, parents: [], body: stepBody }],
-            enqueueJobs: [{ id: jobId, nodeId: targetNodeId }],
-          };
-        } else {
-          const prior = await client.query<{ job_id: string }>(
-            `SELECT job_id FROM tv_jobs WHERE workspace_id = $1 AND run_id = $2 AND node_id = $3`,
-            [input.workspaceId, runId, targetNodeId],
-          );
-          if (!prior.rowCount) {
-            throw new Denied(409, 'REQUEST_ID_CONFLICT');
-          }
-          for (const row of prior.rows) jobIds.push(row.job_id);
-        }
-        const response: TvInternalProduceResponse = {
-          executedRunId: runId,
-          quoteId: input.quoteId,
-          projectId: input.projectId,
-          canvasId: input.canvasId,
-          revision: input.expectedRevision,
-          stage: 'retake',
-          jobIds,
-          retake: true,
-        };
-        return { status: 202 as const, body: response };
+        if (retakeCost < 0n) throw new Denied(409, 'EXACT_PRICE_REQUIRED');
       }
 
-      const latestSeqRow = await client.query<{ seq: string }>(
-        `SELECT COALESCE(max(o.order_seq), 0)::text AS seq FROM tv_video_orders o
-         JOIN tv_jobs j USING (workspace_id, job_id) JOIN tv_dag_runs r USING (workspace_id, run_id)
-         WHERE r.workspace_id = $1 AND r.project_id = $2 AND r.canvas_id = $3`,
-        [input.workspaceId, input.projectId, input.canvasId],
-      );
-      let seq = BigInt(latestSeqRow.rows[0]?.seq ?? '0');
-
-      const existingJobs = await client.query<{
-        job_id: string;
-        node_id?: string | null;
-        has_order?: boolean | null;
-      }>(
-        `SELECT j.job_id, j.node_id, (o.job_id IS NOT NULL) AS has_order
-         FROM tv_jobs j
-         LEFT JOIN tv_video_orders o ON o.workspace_id = j.workspace_id AND o.job_id = j.job_id
-         WHERE j.workspace_id = $1 AND j.run_id = $2
-         ORDER BY j.job_id`,
-        [input.workspaceId, quoteRow.execution_id],
-      );
-      const jobIds = existingJobs.rows.map(r => r.job_id);
-      if (jobIds.length === 0) {
-        const selectedNodes = selectQuotedNodes(graphNodes, fingerprintNodeScope);
-        const fullCanvasGraph = {
-          nodes: graphNodes as unknown as import('../../../../../packages/opentv-shared/types.ts').CanvasNode[],
-          edges: graphEdges as unknown as import('../../../../../packages/opentv-shared/types.ts').CanvasEdge[],
-        };
-        const renderableEditorIds = new Set(
-          fullCanvasGraph.nodes
-            .filter(n => isRenderableEditorNode(fullCanvasGraph, n))
-            .map(n => n.id),
-        );
-        const selectedIdSet = new Set(selectedNodes.map(n => n.id));
-        const extraEditorIds = !fingerprintNodeScope
-          ? [...renderableEditorIds].filter(id => !selectedIdSet.has(id))
-          : findAutoReadyEditorNodeIds(fullCanvasGraph, selectedIdSet, renderableEditorIds);
-        const extraEditorNodes = extraEditorIds
-          .map(id => graphNodes.find(n => n.id === id))
-          .filter((n): n is (typeof graphNodes)[number] => Boolean(n));
-        const executionNodes = [...selectedNodes, ...extraEditorNodes];
-        if (executionNodes.length > 0) {
-          const confirmedSessionHash = await resolveConfirmedSessionHash();
-          await client.query(
+      const staged = await transaction(db, async client => {
+        const current = await readConfirmed(client);
+        if (current.status) return current;
+        const { byNode, response, runId, dbQuoteId, sessionHash } = current;
+        if (current.revision !== snapshot.revision || current.expectedFingerprint !== snapshot.expectedFingerprint ||
+            runId !== snapshot.runId || dbQuoteId !== snapshot.dbQuoteId || sessionHash !== snapshot.sessionHash) {
+          throw new Denied(409, 'QUOTE_FINGERPRINT_MISMATCH');
+        }
+        // The competing transaction committed its orders, but plan publication happens after commit.
+        if (current.ordered && !snapshot.ordered) throw new Denied(503, 'GENERATION_QUEUE_UNAVAILABLE');
+        if (byNode.size !== snapshot.byNode.size || (snapshot.ordered && !current.ordered)) {
+          throw new Denied(409, 'BATCH_MISMATCH');
+        }
+        // One Redis step serves all copies. Keep the original, verified inputs for any queued order.
+        const reconciled = steps.map(step => {
+          const pending = byNode.get(step.nodeId)?.filter(job => job.pending_hash) ?? [];
+          if (!pending.length) return step;
+          const cached = saved.get(step.nodeId);
+          // Dispatch may have rejected the cached body itself. Rebuild only against the durable order hash.
+          const invalid = cached && pending.some(job => job.status === 'failed' &&
+            job.error_code === 'INVALID_GENERATION_PLAN' && job.pending_hash !== digest(cached.body));
+          const original = invalid ? undefined : cached;
+          const candidate = original ?? step;
+          const bodyHash = digest(candidate.body);
+          if (candidate.modality !== step.modality ||
+              pending.some(job => job.pending_hash !== bodyHash || job.modality !== candidate.modality ||
+                (job.prior_attempt && (!original || job.status === 'failed')))) {
+            throw new Denied(409, 'INVALID_GENERATION_PLAN');
+          }
+          return { ...candidate, parents: step.parents, batchCount: step.batchCount };
+        });
+        // Reuse the same order and reservation even if the queue reconciler already observed the lost plan.
+        for (const group of byNode.values()) {
+          for (const job of group) {
+            if (!job.pending_hash || job.status !== 'failed') continue;
+            const restored = await client.query(
+              `UPDATE tv_video_orders SET status = 'queued', inspect_at = now()
+               WHERE workspace_id = $1 AND job_id = $2 AND order_seq = $3 AND status = 'failed'
+                 AND quote_id = $4 AND execution_id = $5 AND request_body_sha256 = $6
+                 AND task_id IS NULL AND uncertain_since IS NULL`,
+              [input.workspaceId, job.job_id, job.order_seq, dbQuoteId, runId, job.pending_hash],
+            );
+            const resumed = await client.query(
+              `UPDATE tv_jobs SET status = 'queued', error_code = NULL, error_message = NULL
+               WHERE workspace_id = $1 AND job_id = $2 AND status = 'failed'
+                 AND error_code IN ('GENERATION_PLAN_MISSING', 'INVALID_GENERATION_PLAN')`,
+              [input.workspaceId, job.job_id],
+            );
+            if (!restored.rowCount || !resumed.rowCount) throw new Denied(409, 'ORDER_CONFLICT');
+          }
+        }
+        if (!byNode.size) {
+          const created = await client.query(
             `INSERT INTO tv_dag_runs (workspace_id, project_id, canvas_id, run_id, revision)
              VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
-            [input.workspaceId, input.projectId, input.canvasId, quoteRow.execution_id, input.expectedRevision],
+            [input.workspaceId, input.projectId, input.canvasId, runId, input.expectedRevision],
           );
-          const selectedSet = new Set(executionNodes.map(n => n.id));
-          const parentsByNode = computeTransitiveParents(graphEdges, selectedSet);
-          const steps: Array<{ nodeId: string; parents: string[]; body: string }> = [];
-          const enqueueJobs: Array<{ id: string; nodeId: string }> = [];
-          for (const node of executionNodes) {
-            const jobId = randomUUID();
-            const orderSeq = String(++seq);
-            const stepBody = buildNodeBody(node);
-            const parents = parentsByNode.get(node.id) ?? [];
-            await client.query(
-              `INSERT INTO tv_jobs (workspace_id, job_id, run_id, node_id, amr_workspace_member_id, amr_workspace_role)
-               VALUES ($1, $2, $3, $4, $5, $6)`,
-              [input.workspaceId, jobId, quoteRow.execution_id, node.id, input.memberId, input.role ?? 'editor'],
+          if (target) {
+            if (!created.rowCount) throw new Denied(409, 'REQUEST_ID_CONFLICT');
+            const reserved = await client.query(
+              `UPDATE tv_quote_confirmations SET reserved_cost = reserved_cost + $5
+               WHERE workspace_id = $1 AND project_id = $2 AND quote_id = $3 AND member_id = $4
+                 AND revoked_at IS NULL AND expires_at > clock_timestamp()
+                 AND $5::bigint >= 0 AND ($5::bigint = 0 OR $5 <= baseline_cost / 5 - reserved_cost)`,
+              [input.workspaceId, input.projectId, dbQuoteId, input.memberId, String(retakeCost)],
             );
-            await client.query(
-              `INSERT INTO tv_video_orders (workspace_id, job_id, project_id, canvas_id, node_id, order_seq, idempotency_key, request_body_sha256, quote_id, execution_id, status, inspect_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'queued', now())
-               ON CONFLICT DO NOTHING`,
-              [
-                input.workspaceId,
-                jobId,
-                input.projectId,
-                input.canvasId,
-                node.id,
-                orderSeq,
-                orderKey(input.workspaceId, jobId, orderSeq),
-                digest(stepBody),
-                input.quoteId,
-                quoteRow.execution_id,
-              ],
-            );
-            jobIds.push(jobId);
-            steps.push({ nodeId: node.id, parents, body: stepBody });
-            if (parents.length === 0) enqueueJobs.push({ id: jobId, nodeId: node.id });
+            if (!reserved.rowCount) throw new Denied(409, 'RETAKE_BUDGET_EXCEEDED');
           }
-          dispatchRef.current = {
-            runId: quoteRow.execution_id,
-            sessionHash: confirmedSessionHash,
-            steps,
-            enqueueJobs,
-          };
         }
-      } else {
-        // Dispatch jobs pre-staged by pilot quote-confirmations that do not yet have video orders / BullMQ dispatch.
-        const undispatched = existingJobs.rows.filter(
-          (r): r is { job_id: string; node_id: string; has_order: boolean } =>
-            typeof r.node_id === 'string' && r.node_id.length > 0 && r.has_order === false,
+        const latest = await client.query<{ seq: string }>(
+          `SELECT COALESCE(max(o.order_seq), 0)::text AS seq FROM tv_video_orders o
+           WHERE o.workspace_id = $1 AND o.project_id = $2 AND o.canvas_id = $3`,
+          [input.workspaceId, input.projectId, input.canvasId],
         );
-        if (undispatched.length > 0) {
-          const confirmedSessionHash = await resolveConfirmedSessionHash();
-          const nodeById = new Map(graphNodes.map(n => [n.id, n]));
-          const selectedSet = new Set(undispatched.map(r => r.node_id));
-          const parentsByNode = computeTransitiveParents(graphEdges, selectedSet);
-          const steps: Array<{ nodeId: string; parents: string[]; body: string }> = [];
-          const enqueueJobs: Array<{ id: string; nodeId: string }> = [];
-          for (const row of undispatched) {
-            const node = nodeById.get(row.node_id) ?? { id: row.node_id, data: {} };
+        let seq = BigInt(latest.rows[0]?.seq ?? '0');
+        for (const step of reconciled) {
+          const group = byNode.get(step.nodeId);
+          let hasOrder = group?.some(job => job.has_order) ?? false;
+          for (let copy = 0; copy < (step.batchCount ?? 1); copy++) {
+            const existing = group?.[copy];
+            if (group && !existing) throw new Denied(409, 'BATCH_MISMATCH');
+            if (existing?.has_order) continue;
+            const jobId = existing?.job_id ?? randomUUID();
+            if (!existing) {
+              await client.query(
+                `INSERT INTO tv_jobs (workspace_id, job_id, run_id, node_id, amr_workspace_member_id, amr_workspace_role)
+                 VALUES ($1, $2, $3, $4, $5, $6)`,
+                [input.workspaceId, jobId, runId, step.nodeId, input.memberId, actor.role],
+              );
+              response.jobIds.push(jobId);
+            }
             const orderSeq = String(++seq);
-            const stepBody = buildNodeBody(node);
-            const parents = parentsByNode.get(row.node_id) ?? [];
-            await client.query(
-              `INSERT INTO tv_video_orders (workspace_id, job_id, project_id, canvas_id, node_id, order_seq, idempotency_key, request_body_sha256, quote_id, execution_id, status, inspect_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'queued', now())
+            const insertOrder = (reason: string | null) => client.query(
+              `INSERT INTO tv_video_orders (workspace_id, job_id, project_id, canvas_id, node_id, order_seq,
+                 idempotency_key, request_body_sha256, quote_id, execution_id, modality, batch_id, retry_reason, status, inspect_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'queued', now())
                ON CONFLICT DO NOTHING`,
-              [
-                input.workspaceId,
-                row.job_id,
-                input.projectId,
-                input.canvasId,
-                row.node_id,
-                orderSeq,
-                orderKey(input.workspaceId, row.job_id, orderSeq),
-                digest(stepBody),
-                input.quoteId,
-                quoteRow.execution_id,
-              ],
+              [input.workspaceId, jobId, input.projectId, input.canvasId, step.nodeId, orderSeq,
+                orderKey(input.workspaceId, jobId, orderSeq), digest(step.body), dbQuoteId, runId, step.modality,
+                input.batchId, reason],
             );
-            steps.push({ nodeId: row.node_id, parents, body: stepBody });
-            if (parents.length === 0) enqueueJobs.push({ id: row.job_id, nodeId: row.node_id });
+            // Match pilot confirmation when an earlier run holds the active node/body index.
+            const reason = target || hasOrder ? 'user_confirmed_regenerate' : null;
+            let inserted = await insertOrder(reason);
+            if (!inserted.rowCount && !reason) inserted = await insertOrder('user_confirmed_regenerate');
+            if (!inserted.rowCount) throw new Denied(409, 'ORDER_CONFLICT');
+            hasOrder = true;
           }
-          dispatchRef.current = {
-            runId: quoteRow.execution_id,
-            sessionHash: confirmedSessionHash,
-            steps,
-            enqueueJobs,
-          };
         }
-      }
+        return { status: 202 as const, body: response, plan: { sessionHash, steps: reconciled } };
+      });
 
-      const response: TvInternalProduceResponse = {
-        executedRunId: quoteRow.execution_id,
-        quoteId: input.quoteId,
-        projectId: input.projectId,
-        canvasId: input.canvasId,
-        revision: input.expectedRevision,
-        ...(input.stage ? { stage: input.stage } : {}),
-        jobIds,
-      };
-      return { status: 202 as const, body: response };
-    }).catch(error => {
-      const mapped = mapRouteError(error);
+      if ('plan' in staged && staged.plan) {
+        await bus.save(input.workspaceId, snapshot.runId, staged.plan).catch(() => {
+          throw new Denied(503, 'GENERATION_QUEUE_UNAVAILABLE');
+        });
+        await advance(db, bus, input.workspaceId, snapshot.runId);
+      }
+      return staged;
+    };
+
+    const outcome = await produce().catch(error => {
+      if (error?.code === '23505') return { status: 409 as const, body: { error: 'ORDER_CONFLICT' } };
+      const mapped = mapRouteError(error instanceof InvalidGraph ? new Denied(400, 'INVALID_GRAPH') : error);
       if (mapped) return mapped;
       throw error;
     });
-
-    const dispatchPlan = dispatchRef.current;
-    if (outcome.status === 202 && dispatchPlan) {
-      const bus = getBus();
-      if (bus) {
-        await bus.save(input.workspaceId, dispatchPlan.runId, {
-          sessionHash: dispatchPlan.sessionHash,
-          steps: dispatchPlan.steps,
-        });
-        for (const job of dispatchPlan.enqueueJobs) {
-          await bus.enqueue(input.workspaceId, job.id);
-          await bus.client
-            .publish(
-              channel(input.workspaceId) + 'proj:' + input.projectId,
-              JSON.stringify({
-                type: 'job:progress',
-                projectId: input.projectId,
-                canvasId: input.canvasId,
-                nodeId: job.nodeId,
-                jobId: job.id,
-                payload: {
-                  job: {
-                    id: job.id,
-                    runId: dispatchPlan.runId,
-                    projectId: input.projectId,
-                    canvasId: input.canvasId,
-                    nodeId: job.nodeId,
-                    status: 'queued',
-                  },
-                },
-                timestamp: new Date().toISOString(),
-              }),
-            )
-            .catch(() => {
-              // fail-open: SSE notification failure must not undo queued BullMQ job
-            });
-        }
-      }
-    }
-
     return c.json(outcome.body, outcome.status);
   });
 
