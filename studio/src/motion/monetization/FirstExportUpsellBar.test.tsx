@@ -424,4 +424,35 @@ describe('FirstExportUpsellBar', () => {
     expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).toBeNull();
     expect(host.querySelector('[data-testid="first-export-annual-upsell-bar"]')).toBeNull();
   });
+
+  it.each([
+    [
+      'motion',
+      'Upgrade to Plus to unlock hosted image, video & audio generation',
+      'Includes hosted AI image, video, audio & 3D models.',
+    ],
+    [
+      'game',
+      'Upgrade to Plus to unlock AI game art, SFX & music',
+      'Includes hosted AI image, audio & 3D generation models.',
+    ],
+    [
+      'design',
+      'Upgrade to Plus to unlock hosted AI image & video generation',
+      'Includes hosted AI image, video & audio models.',
+    ],
+  ] as const)('renders live Plus entitlement copy for %s studio without stale claims', async (studioId, expectedTitle, expectedSubtitle) => {
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <FirstExportUpsellBar studioId={studioId} pageName="creative_studio" />
+        </I18nProvider>,
+      );
+    });
+
+    const text = host.querySelector('[data-testid="first-export-upsell-bar"]')?.textContent ?? '';
+    expect(text).toContain(expectedTitle);
+    expect(text).toContain(expectedSubtitle);
+    expect(text).not.toMatch(/20 concurrent|30\+ flagship|3 cloud deploys/i);
+  });
 });

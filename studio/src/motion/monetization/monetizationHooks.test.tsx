@@ -1090,6 +1090,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
       expect(dialog?.textContent).toContain(
         'Upgrade to Pro, Max, or Ultra to generate higher-resolution images up to 2K / 4K directly (available resolutions vary by model and plan).',
       );
+      expect(dialog?.textContent).not.toContain('8K');
     } finally {
       closeMonetizationGate();
     }

@@ -122,15 +122,15 @@ export function resetFirstExportUpsellDismissal(): void {
 const STUDIO_COPY: Record<'motion' | 'game' | 'design', { title: string; subtitle: string }> = {
   motion: {
     title: 'Upgrade to Plus to unlock hosted image, video & audio generation',
-    subtitle: 'Includes 20 concurrent tasks and 30+ flagship models.',
+    subtitle: 'Includes hosted AI image, video, audio & 3D models.',
   },
   game: {
     title: 'Upgrade to Plus to unlock AI game art, SFX & music',
-    subtitle: 'Includes 20 concurrent tasks and hosted multimodal models.',
+    subtitle: 'Includes hosted AI image, audio & 3D generation models.',
   },
   design: {
-    title: 'Upgrade to Plus to unlock flagship models & cloud deploys',
-    subtitle: 'Includes hosted image generation and 3 cloud deploys/mo.',
+    title: 'Upgrade to Plus to unlock hosted AI image & video generation',
+    subtitle: 'Includes hosted AI image, video & audio models.',
   },
 };
 
