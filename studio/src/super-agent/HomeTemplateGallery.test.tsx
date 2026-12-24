@@ -279,8 +279,8 @@ test('cards open the corresponding game, Motion preview, Design preview or popul
 test('game recommendations use the eight spotlight covers while the Game tab browses the live catalog', async () => {
   const covers = [...group('game').querySelectorAll<HTMLImageElement>('.om-home-game-cover')];
   expect(covers.map(img => img.getAttribute('src'))).toEqual([
-    'plants-vs-zombies', 'fire-water-duo', 'big-hero-squad', 'dream-kitchen-chef',
-    'hoop-dunk-master', 'gold-miner', 'fruit-slash-frenzy', 'billiards-3d-pro',
+    'plants-vs-zombies', 'boba-tea-adventure', 'assault-duel-combat', 'zuma-marble-blast',
+    'dream-kitchen-chef', 'heroes-tactics-war', 'bear-dash-runner', 'billiards-3d-pro',
   ].map(id => '/motion-api/games/' + id + '/play/cover.webp'));
   await click('[data-tab-id="game"]');
   expect(group('game').querySelectorAll('article')).toHaveLength(1);
@@ -420,8 +420,9 @@ test('PromptCard stops playing when a focused video card leaves the message scro
 
 test('hydrates missing featured games via cloudCard when cloud builds prune bundledGames', async () => {
   const originalBundled = [...bundledGames];
-  const goldMiner = originalBundled.find(item => item.id === 'gold-miner')!;
-  bundledGames.splice(0, bundledGames.length, goldMiner);
+  const bundledId = featuredGameIds[0];
+  const bundledFeatured = originalBundled.find(item => item.id === bundledId)!;
+  bundledGames.splice(0, bundledGames.length, bundledFeatured);
   const cloudCardSpy = vi.spyOn(gameApi, 'cloudCard').mockImplementation(async (id: string) => {
     const match = originalBundled.find(item => item.id === id)!;
     return { ...match, cover: `https://r.open-design.ai/files/${id}.webp` };
@@ -437,8 +438,8 @@ test('hydrates missing featured games via cloudCard when cloud builds prune bund
     const covers = [...group('game').querySelectorAll<HTMLImageElement>('.om-home-game-cover')];
     expect(covers).toHaveLength(featuredGameIds.length);
     expect(covers.map(img => img.getAttribute('src'))).toEqual(
-      featuredGameIds.map(id => (id === 'gold-miner'
-        ? coverUrl({ id: 'gold-miner', cover: 'cover.webp' })
+      featuredGameIds.map(id => (id === bundledId
+        ? coverUrl({ id: bundledId, cover: 'cover.webp' })
         : `https://r.open-design.ai/files/${id}.webp`)),
     );
   } finally {
