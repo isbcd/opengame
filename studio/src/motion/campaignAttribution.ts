@@ -3,6 +3,7 @@ import { appendStudioReturnPage } from './billingReturn';
 import { appendLandingAttribution } from '../../../tracking/browser-attribution';
 import { useCallback, useEffect, useState } from 'react';
 import { attributedEntryId, buildPlacementId, currentProductId, directAttributedBillingUrl, type MonetizationModality } from '../../../shared/product-identity';
+import { toPlacementContext } from '../../../shared/template-attribution';
 import type { EntitlementHookId } from '../../../tracking/events.ts';
 import { pricingLocalePrefix } from '../../../shared/pricing-locales';
 import { isDesktopApp } from '../utils/platformHost';
@@ -290,6 +291,9 @@ export type CampaignPricingContext = {
   templateId?: string;
   recommendedPlan?: CampaignPricingPlan;
   billingInterval?: CampaignBillingIntervalInput;
+  hubId?: string;
+  skillId?: string;
+  subGate?: string;
   billingCycle?: 'monthly' | 'yearly';
   utmContent?: string;
   at?: Date;
@@ -362,7 +366,7 @@ export function campaignPricingUrl(
   entryId: string,
   atOrContext?: Date | CampaignPricingContext,
   campaignOverride?: boolean,
-  contextOverride?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId'>,
+  contextOverride?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId' | 'hubId' | 'skillId' | 'subGate' | 'placementId'>,
 ) {
   const direct = publicCampaignPricingUrl(locale, source, entryId, atOrContext, campaignOverride, contextOverride);
   const context = atOrContext instanceof Date ? undefined : atOrContext;
@@ -376,31 +380,34 @@ function publicCampaignPricingUrl(
   entryId: string,
   atOrContext?: Date | CampaignPricingContext,
   campaignOverride?: boolean,
-  contextOverride?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId'>,
+  contextOverride?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId' | 'hubId' | 'skillId' | 'subGate' | 'placementId'>,
 ) {
   const isDate = atOrContext instanceof Date;
   const context: CampaignPricingContext | undefined = isDate ? contextOverride : (atOrContext ?? contextOverride);
   const at = isDate ? atOrContext : (context?.at ?? new Date());
   const campaignId = context?.campaignId ?? YEAR_END_CAMPAIGN;
   const campaign = context?.campaignId ? true : (campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime()));
-  const { gameId, templateId } = resolveTemplateAttribution(context) ?? {};
+  const { gameId, templateId, hubId, skillId } = resolveTemplateAttribution(context) ?? {};
   const normalizedInterval = normalizeCampaignBillingInterval(context?.billingInterval ?? context?.billingCycle);
-  const url = new URL(pricingTargetPath(locale) + '/', siteOrigin());
+  const effectiveHookId = context?.hookId ?? entrySourceHookId[source];
   const customPlacementId = context?.placementId?.trim();
-  const safePlacementId = customPlacementId && /^[a-z0-9_-]{1,128}$/i.test(customPlacementId)
-    ? customPlacementId.toLowerCase()
-    : undefined;
+  const placementId =
+    customPlacementId && /^[A-Za-z0-9_-]{1,128}$/.test(customPlacementId)
+      ? customPlacementId
+      : buildPlacementId(
+          'gui',
+          'studio',
+          context?.studioId ?? defaultStudioForSource[source],
+          context?.modality ?? 'all',
+          toPlacementContext({ gameId, templateId, hubId, skillId, subGate: context?.subGate }),
+        );
+  const url = new URL(pricingTargetPath(locale) + '/', siteOrigin());
   const searchParams = new URLSearchParams({
     od_origin: currentProductId(),
-    od_entry_source: context?.hookId ?? entrySourceHookId[source],
+    od_entry_source: effectiveHookId,
     od_entry_id: attributedEntryId(entryId),
     od_entry_at: at.toISOString(),
-    od_placement_id: safePlacementId ?? buildPlacementId(
-      'gui',
-      'studio',
-      context?.studioId ?? defaultStudioForSource[source],
-      context?.modality ?? 'all',
-    ),
+    od_placement_id: placementId,
     ...(campaign ? { od_campaign_id: campaignId } : {}),
     ...(context?.recommendedPlan ? { plan: context.recommendedPlan, plan_id: context.recommendedPlan } : {}),
     ...(normalizedInterval
@@ -412,13 +419,14 @@ function publicCampaignPricingUrl(
       : {}),
     ...(gameId ? { game_id: gameId } : {}),
     ...(templateId ? { template_id: templateId } : {}),
+    ...(hubId ? { hub_id: hubId } : {}),
   });
   appendLandingAttribution(searchParams);
   if (context?.utmContent?.trim() && !searchParams.has('utm_content')) {
     searchParams.set('utm_content', context.utmContent.trim());
   }
   appendV2CheckoutParams(searchParams, {
-    hookId: context?.hookId ?? entrySourceHookId[source],
+    hookId: effectiveHookId,
     entryId,
     studio: context?.studioId ?? defaultStudioForSource[source],
     workType: context?.modality === 'video' ? 'motion' : context?.studioId === 'game' ? 'game' : undefined,
@@ -536,9 +544,12 @@ export function campaignPricingHref(
 export function campaignPlansAttribution(
   source: CampaignEntrySource,
   entryId: string,
-  context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'placementId' | 'recommendedPlan' | 'billingCycle' | 'gameId' | 'templateId' | 'hookId'>,
+  context?: Pick<
+    CampaignPricingContext,
+    'studioId' | 'modality' | 'placementId' | 'recommendedPlan' | 'billingCycle' | 'gameId' | 'templateId' | 'hubId' | 'skillId' | 'subGate' | 'campaignId' | 'hookId'
+  >,
 ) {
-  const { gameId, templateId } = resolveTemplateAttribution(context) ?? {};
+  const { gameId, templateId, hubId, skillId } = resolveTemplateAttribution(context) ?? {};
   return {
     hookId: context?.hookId ?? entrySourceHookId[source],
     entryId,
@@ -549,6 +560,10 @@ export function campaignPlansAttribution(
     ...(context?.billingCycle ? { billingCycle: context.billingCycle } : {}),
     ...(gameId ? { gameId } : {}),
     ...(templateId ? { templateId } : {}),
+    ...(hubId ? { hubId } : {}),
+    ...(skillId ? { skillId } : {}),
+    ...(context?.subGate ? { subGate: context.subGate } : {}),
+    ...(context?.campaignId ? { campaignId: context.campaignId } : {}),
   };
 }
 
