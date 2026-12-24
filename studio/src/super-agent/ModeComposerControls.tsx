@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { designScenarios, findDesignScenario, type DesignScenarioId } from '../../../shared/design-project';
 import {
@@ -1487,10 +1488,11 @@ export function ModeComposerTopBar({
       <div className="om-sa-mode-field">
         <span className="om-sa-popover-label">{t('Reference website URL')}</span>
         <div className="om-sa-mode-url-row">
-          <input
+          <Input
             type="url"
             aria-label={t('Reference website URL')}
-            className="om-sa-mode-url-input"
+            className="h-auto min-w-0 flex-1 overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+            inputClassName="om-sa-mode-url-input px-0"
             aria-invalid={(isWebClone && hasUrl && !cloneHost) || undefined}
             value={isWebClone ? options.webReferenceUrl : urlDraft}
             placeholder="https://example.com"
@@ -3155,9 +3157,11 @@ export function ModeComposerTopBar({
             <div className="om-sa-mode-field">
               <span className="om-sa-popover-label">{t('Reference website URL')}</span>
               <div className="om-sa-mode-url-row">
-                <input
+                <Input
                   type="url"
-                  className="om-sa-mode-url-input"
+                  aria-label={t('Reference website URL')}
+                  className="h-auto min-w-0 flex-1 overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                  inputClassName="om-sa-mode-url-input px-0"
                   value={urlDraft}
                   placeholder="https://example.com"
                   onChange={event => setUrlDraft(event.target.value)}
@@ -3263,9 +3267,11 @@ export function ModeComposerTopBar({
             <div className="om-sa-mode-field">
               <span className="om-sa-popover-label">{t('Local project folder path')}</span>
               <div className="om-sa-mode-url-row">
-                <input
+                <Input
                   type="text"
-                  className="om-sa-mode-url-input"
+                  aria-label={t('Local project folder path')}
+                  className="h-auto min-w-0 flex-1 overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                  inputClassName="om-sa-mode-url-input px-0"
                   value={workdirDraft}
                   placeholder="/path/to/repo"
                   onChange={event => setWorkdirDraft(event.target.value)}

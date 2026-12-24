@@ -224,7 +224,7 @@ describe("preview field and key gesture counting", () => {
   it("counts a grid spacing edit once when the field settles", () => {
     const { root } = renderToolbar();
     act(() => document.querySelector<HTMLButtonElement>('[aria-label="Grid options"]')!.click());
-    const input = document.querySelector<HTMLInputElement>('input[type="number"]')!;
+    const input = document.querySelector<HTMLInputElement>('[data-slot="input-number-group"] input')!;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
     act(() => input.focus());
     for (const value of ["20", "200"]) {
@@ -271,14 +271,14 @@ describe("preview field and key gesture counting", () => {
 it("counts a changed field when click-away dismisses it before blur", () => {
   const { root } = renderToolbar();
   act(() => document.querySelector<HTMLButtonElement>('[aria-label="Grid options"]')!.click());
-  const input = document.querySelector<HTMLInputElement>('input[type="number"]')!;
+  const input = document.querySelector<HTMLInputElement>('[data-slot="input-number-group"] input')!;
   act(() => input.focus());
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "230");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   act(() => document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
-  expect(document.querySelector('input[type="number"]')).toBeNull();
+  expect(document.querySelector('[data-slot="input-number-group"] input')).toBeNull();
   expect(trackStudioEvent).toHaveBeenCalledExactlyOnceWith("feature_used", {
     feature: "grid_spacing",
     surface: "preview",

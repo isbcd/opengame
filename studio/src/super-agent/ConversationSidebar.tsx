@@ -1,5 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Modal } from 'open-design-ui/modal';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { describeExternalMcpOrigin } from '../../../shared/external-mcp-origin';
@@ -292,9 +293,11 @@ export function ConversationSidebar({
             void commitRename(item.id);
           }}
         >
-          <input
+          <Input
             autoFocus
             maxLength={100}
+            className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+            inputClassName="px-0"
             value={draftTitle}
             aria-label={t('Conversation name')}
             onFocus={event => event.currentTarget.select()}
@@ -495,9 +498,11 @@ export function ConversationSidebar({
         <div onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
           <div className="om-sa-search-modal-head">
             <RiSearchLine size={16} />
-            <input
+            <Input
               autoFocus
               type="search"
+              className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+              inputClassName="px-0"
               value={query}
               onChange={event => setQuery(event.target.value)}
               placeholder={t('Search conversations…')}

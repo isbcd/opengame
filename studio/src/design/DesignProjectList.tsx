@@ -8,6 +8,7 @@ import {
   type DesignEditorApp, type DesignProject, type DesignScenarioId,
 } from '../../../shared/design-project';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Modal } from 'open-design-ui/modal';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
@@ -127,9 +128,12 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
         <div className="om-design-card-body">
           {isEditingTitle ? (
             <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <input
-                className="om-design-input"
-                style={{ flex: 1, minWidth: 0 }}
+              <Input
+                size="default"
+                className="om-design-input min-w-0 flex-1"
+                inputClassName="px-0"
+                style={{ minWidth: 0 }}
+                aria-label={t('Project title')}
                 autoFocus
                 value={renaming.draft}
                 onChange={e => onRenameDraftChange(e.target.value)}
@@ -519,9 +523,11 @@ export function DesignProjectList({
       {!compact && (
         <div className="om-design-section-head">
           <div className="om-design-header-group">
-            <input
+            <Input
               type="search"
-              className="om-design-input"
+              size="default"
+              className="om-design-input w-auto"
+              inputClassName="px-0"
               placeholder={t('Search design projects…')}
               aria-label={t('Search design projects…')}
               value={query}

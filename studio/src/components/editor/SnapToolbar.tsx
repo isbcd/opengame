@@ -1,4 +1,6 @@
+import { Checkbox } from "open-design-ui/checkbox";
 import { IconButton } from "open-design-ui/icon-button";
+import { InputNumber } from "open-design-ui/input-number";
 import { useI18n } from "../../i18n/I18n";
 import { trackPreviewFeatureUsed } from "../../utils/previewFeatureUsage";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
@@ -194,12 +196,14 @@ export const SnapToolbar = memo(function SnapToolbar() {
           >
             <label className="mb-2 flex items-center justify-between gap-2 text-xs">
               <span>{t("Grid spacing")}</span>
-              <input
-                type="number"
+              <InputNumber
+                controls={false}
+                size="mini"
                 min={10}
                 max={500}
                 step={10}
                 value={prefs.gridSpacing}
+                aria-label={t("Grid spacing")}
                 onFocus={() => {
                   gridSpacingAtFocus.current = prefs.gridSpacing;
                 }}
@@ -207,32 +211,31 @@ export const SnapToolbar = memo(function SnapToolbar() {
                 onKeyDown={(e) => {
                   if (e.key === "Enter") e.currentTarget.blur();
                 }}
-                onChange={(e) => {
-                  const val = Number.parseInt(e.target.value, 10);
+                onValueChange={(val) => {
                   if (
+                    val !== null &&
                     Number.isFinite(val) &&
                     val >= 10 &&
                     val <= 500 &&
                     val !== prefs.gridSpacing
                   ) {
-                    updatePrefs({ gridSpacing: val });
+                    updatePrefs({ gridSpacing: Math.round(val) });
                   }
                 }}
-                className="w-16 rounded-sm border border-border bg-bg-0 px-1.5 py-0.5 text-right text-xs text-text-0 tabular-nums outline-hidden focus:border-studio-accent"
+                className="w-16 *:data-[slot=input-number-group]:h-auto *:data-[slot=input-number-group]:rounded-sm *:data-[slot=input-number-group]:border-border *:data-[slot=input-number-group]:bg-bg-0 *:data-[slot=input-number-group]:px-1.5 *:data-[slot=input-number-group]:py-0.5 *:data-[slot=input-number-group]:ring-0 *:data-[slot=input-number-group]:focus-within:border-studio-accent"
+                inputClassName="text-right text-xs text-text-0 tabular-nums"
               />
             </label>
-            <label className="flex cursor-pointer items-center gap-2 text-xs">
-              <input
-                type="checkbox"
-                checked={prefs.snapToGrid}
-                onChange={() => {
-                  updatePrefs({ snapToGrid: !prefs.snapToGrid });
-                  trackPreviewFeatureUsed("snap_to_grid", "button");
-                }}
-                className="accent-studio-accent"
-              />
+            <Checkbox
+              checked={prefs.snapToGrid}
+              onChange={() => {
+                updatePrefs({ snapToGrid: !prefs.snapToGrid });
+                trackPreviewFeatureUsed("snap_to_grid", "button");
+              }}
+              className="text-xs text-text-0"
+            >
               <span>{t("Snap to grid")}</span>
-            </label>
+            </Checkbox>
           </div>
         )}
       </div>

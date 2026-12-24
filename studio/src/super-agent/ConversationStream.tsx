@@ -1,4 +1,5 @@
 import { SuspenseMountSignal } from './SuspenseMountSignal';
+import { Input } from 'open-design-ui/input';
 import { SessionActions } from '../contexts/SessionActions';
 import { buildResendTurnOptions, resolveFallbackCloudModel, type TurnRecoveryMode } from './pilotFallbackModel';
 import { ComposerAttachmentChip } from './ComposerAttachmentChip';
@@ -3356,9 +3357,11 @@ export function ConversationStream({
               }}
             >
               {headerIntentIcon}
-              <input
+              <Input
                 autoFocus
                 maxLength={100}
+                className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                inputClassName="px-0"
                 value={draftTitle}
                 aria-label={t('Conversation name')}
                 onFocus={event => event.currentTarget.select()}

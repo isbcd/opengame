@@ -1,4 +1,5 @@
 import { resolveLiveMediaStudioId } from './chatStudioId';
+import { Input } from 'open-design-ui/input';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -3174,9 +3175,10 @@ export function ExecutionTimeline({
                               })}
                             </div>
                             <div className="om-sa-feedback-input-row">
-                              <input
+                              <Input
                                 type="text"
-                                className="om-sa-feedback-note-input"
+                                className="h-auto min-w-0 flex-1 overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                                inputClassName="om-sa-feedback-note-input px-0"
                                 value={openFeedback.note}
                                 maxLength={500}
                                 aria-label={t('Add a reason (optional)…')}

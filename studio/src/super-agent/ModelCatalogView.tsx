@@ -6,6 +6,7 @@ import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Skeleton } from '../components/ui/Skeleton';
 import { useI18n } from '../i18n/I18n';
 import { newTrackingId } from '../motion/reporting';
@@ -381,7 +382,16 @@ export function ModelCatalogView({ query, dimension, conversationId, onAskAgent,
       search(draft);
     }}>
       <div className="om-field om-search-field"><RiSearchLine size={16} />
-        <input type="search" maxLength={200} value={draft} onChange={e => setDraft(e.target.value)} aria-label={t('Search assets')} placeholder={t('Search assets')} />
+        <Input
+          type="search"
+          maxLength={200}
+          className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+          inputClassName="px-0"
+          value={draft}
+          onChange={e => setDraft(e.target.value)}
+          aria-label={t('Search assets')}
+          placeholder={t('Search assets')}
+        />
         {(draft || query) && <IconButton type="button" variant="ghost" size="xs" className="size-ctl-sm" aria-label={t('Clear search')} icon={<RiCloseLine size={14} />} onClick={() => search('')} />}
       </div>
       <Button type="submit" variant="primary" size="md" className="shrink-0">{t('Search')}</Button>

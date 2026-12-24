@@ -9316,10 +9316,11 @@ it('drives Image SSOT model switching, collapsible advanced parameters, paramete
   expect(moodTrigger.textContent).toBe('Warm');
   expect(settings.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain('FLUX Schnell');
 
-  const outputCount = document.querySelector<HTMLInputElement>('input[type="number"][aria-label="Output count"]');
-  expect(outputCount?.min).toBe('1');
-  expect(outputCount?.max).toBe('4');
-  expect(outputCount?.step).toBe('1');
+  const outputCount = document.querySelector<HTMLInputElement>('[data-slot="input-number-group"] input[aria-label="Output count"]');
+  const outputCountFormInput = outputCount?.closest('[data-slot="input-number"]')?.nextElementSibling as HTMLInputElement | null;
+  expect(outputCountFormInput?.min).toBe('1');
+  expect(outputCountFormInput?.max).toBe('4');
+  expect(outputCountFormInput?.step).toBe('1');
 
   const advDetails = document.querySelector('details.om-sa-adv-params') as HTMLDetailsElement;
   expect(advDetails).toBeTruthy();
@@ -9333,7 +9334,7 @@ it('drives Image SSOT model switching, collapsible advanced parameters, paramete
   await act(async () => pngPill.click());
   await flush();
 
-  const seedInput = document.querySelector('input[type="number"][aria-label="Seed"]') as HTMLInputElement;
+  const seedInput = document.querySelector('[data-slot="input-number-group"] input[aria-label="Seed"]') as HTMLInputElement;
   expect(seedInput).toBeTruthy();
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
@@ -9531,7 +9532,7 @@ it('drives Audio SSOT sub-type switching, speech model parameters, and Voiceover
   const advDetails = document.querySelector('details.om-sa-adv-params') as HTMLDetailsElement;
   expect(advDetails.open).toBe(true);
 
-  const speedInput = document.querySelector('input[type="number"][aria-label="Speech speed"]') as HTMLInputElement;
+  const speedInput = document.querySelector('[data-slot="input-number-group"] input[aria-label="Speech speed"]') as HTMLInputElement;
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     setter.call(speedInput, '1.2');
@@ -10919,7 +10920,7 @@ it('clamps out-of-range bounded numeric SSOT parameters on blur and emits clampe
   await act(async () => advSummary.click());
   await flush();
 
-  const framesInput = document.querySelector('input[type="number"][aria-label="Frames"]') as HTMLInputElement;
+  const framesInput = document.querySelector('[data-slot="input-number-group"] input[aria-label="Frames"]') as HTMLInputElement;
   expect(framesInput).toBeTruthy();
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;

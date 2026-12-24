@@ -1,5 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { useRef, type ChangeEvent, type DragEvent } from 'react';
 import type { Model, ProviderState } from '../../../shared/gateway';
 import type { activeSignupGrant } from '../../../shared/signup-grant';
@@ -196,9 +197,10 @@ export function DramaAdIntakePanel({
           <div className="od-wa-editor">
             <div className="od-wa-editor-head">
               {drafts.length === 1 && renderDraftCheckbox(activeDraft)}
-              <input
+              <Input
                 type="text"
-                className="od-wa-editor-title"
+                className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                inputClassName="od-wa-editor-title px-0"
                 value={activeDraft.title}
                 onChange={(e) => onUpdateActiveDraft({ title: e.target.value })}
                 aria-label={t('Script title')}

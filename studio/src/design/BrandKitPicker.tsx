@@ -3,6 +3,7 @@ import { Popover } from '@base-ui/react/popover';
 import { Button } from 'open-design-ui/button';
 import { brandCatalogFile, type BrandCatalog, type BrandCatalogEntry } from '../../../shared/brand-catalog';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Modal } from 'open-design-ui/modal';
 import { useI18n } from '../i18n/I18n';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
@@ -141,10 +142,13 @@ export function BrandKitPicker({
             <Popover.Popup className="om-design-popover om-design-bk-popover">
               <div className="om-design-bk-split">
                 <div className="om-design-bk-list-col">
-                  <input
+                  <Input
                     type="search"
+                    size="default"
                     className="om-design-input"
+                    inputClassName="px-0"
                     style={{ minWidth: 0, width: '100%' }}
+                    aria-label={t('Search Brand Kits…')}
                     placeholder={t('Search Brand Kits…')}
                     value={query}
                     onChange={e => setQuery(e.target.value)}

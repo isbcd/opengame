@@ -1,4 +1,5 @@
 import { DraftRecoveryContext } from '../../../packages/opendesign-studio/src/components/cloud/draftRecovery';
+import { Checkbox } from 'open-design-ui/checkbox';
 import { useDesignDraftRecovery } from '../opendesign/useDesignDraftRecovery';
 import { artifactKindFromContentType } from './artifactContentType';
 import { SessionActionsInViewer } from '../contexts/SessionActions';
@@ -5504,14 +5505,13 @@ export function SuperAgentWorkspace({
           />
 
           {activeChat && (
-            <label className="om-sa-feedback-check">
-              <input
-                type="checkbox"
-                checked={feedbackIncludeLogs}
-                onChange={event => setFeedbackIncludeLogs(event.target.checked)}
-              />
+            <Checkbox
+              className="om-sa-feedback-check"
+              checked={feedbackIncludeLogs}
+              onChange={event => setFeedbackIncludeLogs(event.target.checked)}
+            >
               <span>{t('Include current session log for debugging')}</span>
-            </label>
+            </Checkbox>
           )}
 
           <div className="om-sa-feedback-actions">

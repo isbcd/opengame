@@ -2,6 +2,7 @@ import { SessionActions } from '../contexts/SessionActions';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   NEW_VIEWER_TAB_ID,
@@ -338,9 +339,11 @@ export function GameStudioTopbar({
                     }}
                   >
                     {normalizedDraft ? <RiGlobalLine size={14} /> : <RiSearchLine size={14} />}
-                    <input
+                    <Input
                       ref={urlInputRef}
                       data-panel-search-input=""
+                      className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                      inputClassName="px-0"
                       value={addressDraft}
                       placeholder={t('Search web, artifacts, or enter a URL')}
                       aria-label={t('Artifact address bar')}

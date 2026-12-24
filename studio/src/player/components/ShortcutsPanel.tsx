@@ -1,5 +1,6 @@
 import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
+import { Input } from "open-design-ui/input";
 import { useI18n } from "../../i18n/I18n";
 import { useState, useCallback, useRef, memo } from "react";
 import { formatTime, frameToSeconds } from "../lib/time";
@@ -103,7 +104,8 @@ export const ShortcutsPanel = memo(function ShortcutsPanel({
             <p className="text-[9px] font-medium text-neutral-500 uppercase tracking-wider mb-1.5">
               {t("Jump to frame")}</p>
             <form onSubmit={handleJumpSubmit} className="flex items-center gap-1.5">
-              <input
+              <Input
+                size="mini"
                 value={jumpFrame}
                 onChange={(e) => setJumpFrame(e.target.value)}
                 disabled={disabled}
@@ -111,7 +113,8 @@ export const ShortcutsPanel = memo(function ShortcutsPanel({
                 pattern="[0-9]*"
                 aria-label={t("Jump to frame")}
                 placeholder={t("frame number")}
-                className="h-6 flex-1 rounded-sm border border-neutral-700 bg-neutral-900 px-2 text-[10px] font-mono tabular-nums text-neutral-200 outline-hidden transition-colors placeholder:text-neutral-600 focus:border-studio-accent/60"
+                className="h-6 min-w-0 flex-1 rounded-sm border-neutral-700 bg-neutral-900 ring-0 transition-colors focus-within:border-studio-accent/60 focus-within:ring-0"
+                inputClassName="px-2 font-mono text-step-10 tabular-nums text-neutral-200 placeholder:text-neutral-600"
                 onKeyDown={handleJumpKeyDown}
                 onBlur={commitJumpFrame}
               />

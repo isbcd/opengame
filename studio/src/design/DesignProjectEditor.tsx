@@ -14,6 +14,7 @@ import {
 } from '../../../shared/design-project';
 import type { ReviewAnnotation, ReviewPoint } from '../../../shared/review-comments';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Tooltip } from '../components/ui';
 import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -1433,10 +1434,10 @@ export function DesignProjectEditor({
   );
 
   const embeddedTitle = embedded && (
-    <input
-      className="om-design-title-input om-design-title-input-inline"
+    <Input
+      className="size-auto overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+      inputClassName="om-design-title-input om-design-title-input-inline px-0"
       aria-label={t('Project title')}
-      size={Math.max(6, Math.min(26, (titleDraft || project.title).length))}
       value={titleDraft}
       onChange={e => setTitleDraft(e.target.value)}
       onBlur={commitTitle}
@@ -1664,10 +1665,10 @@ export function DesignProjectEditor({
             <Tooltip label={t('Back to projects')}>
               <IconButton size="xs" aria-label={t('Back to projects')} icon={<RiArrowLeftLine size={16} />} onClick={onBack} />
             </Tooltip>
-            <input
-              className="om-design-title-input"
+            <Input
+              className="size-auto overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+              inputClassName="om-design-title-input px-0"
               aria-label={t('Project title')}
-              size={Math.max(6, Math.min(32, (titleDraft || project.title).length))}
               value={titleDraft}
               onChange={e => setTitleDraft(e.target.value)}
               onBlur={commitTitle}

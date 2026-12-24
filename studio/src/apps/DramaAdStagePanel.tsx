@@ -1,5 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { useMemo } from 'react';
 import type { Model } from '../../../shared/gateway';
 import {
@@ -531,9 +532,12 @@ export function DramaAdStagePanel({
                   ))}
                 </div>
                 <div className="od-wa-inline-row">
-                  <input
+                  <Input
                     type="text"
-                    className="od-wa-input-text"
+                    size="default"
+                    className="od-wa-input-text min-w-0 flex-1"
+                    inputClassName="px-0"
+                    aria-label={t('Optional refinement note for turnaround...')}
                     value={castAdjustNote}
                     onChange={(e) => onCastAdjustNoteChange(e.target.value)}
                     placeholder={t('Optional refinement note for turnaround...')}

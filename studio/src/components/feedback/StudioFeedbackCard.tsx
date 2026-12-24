@@ -1,5 +1,6 @@
 import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
+import { Input } from "open-design-ui/input";
 import { useI18n } from "../../i18n/I18n";
 import { memo, useState, useCallback, useRef, useEffect } from "react";
 import { ErrorNotice } from "../ui/ErrorNotice";
@@ -335,8 +336,9 @@ export const StudioFeedbackCard = memo(function StudioFeedbackCard() {
               {t(hint ?? "Tap one, or write your own.")}
             </p>
             <div className="flex items-center gap-2">
-              <input
+              <Input
                 ref={inputRef}
+                size="small"
                 type="text"
                 value={comment}
                 onChange={(e) => setComment(e.target.value)}
@@ -346,7 +348,8 @@ export const StudioFeedbackCard = memo(function StudioFeedbackCard() {
                 placeholder={t(followUp.placeholder)}
                 aria-label={t(followUp.prompt)}
                 maxLength={500}
-                className="h-7 min-w-0 flex-1 rounded-md border border-border bg-input px-2 text-[11px] text-neutral-100 outline-hidden transition-colors duration-150 placeholder:text-neutral-500 focus:border-ring"
+                className="h-7 min-w-0 flex-1 rounded-md border-border bg-input ring-0 transition-colors duration-150 focus-within:border-ring focus-within:ring-0"
+                inputClassName="px-2 text-step-11 text-neutral-100 placeholder:text-neutral-500"
               />
               <Button variant="plain"
                 type="button"

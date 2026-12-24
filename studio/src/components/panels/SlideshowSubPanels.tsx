@@ -1,5 +1,7 @@
 import { Button } from "open-design-ui/button";
+import { Checkbox } from "open-design-ui/checkbox";
 import { IconButton } from "open-design-ui/icon-button";
+import { Input } from "open-design-ui/input";
 import { useI18n } from "../../i18n/I18n";
 /**
  * SlideshowSubPanels — internal sub-surface components for SlideshowPanel.
@@ -86,13 +88,12 @@ export function SlideList({
               }
             }}
           >
-            <input
-              type="checkbox"
+            <Checkbox
               aria-label={t("Include {value0} as main-line slide", { value0: scene.label })}
               checked={isSlide}
               onChange={() => onToggle(scene.id)}
               onClick={(e) => e.stopPropagation()}
-              className="accent-studio-accent shrink-0"
+              className="shrink-0"
             />
             <span className="flex-1 truncate">{scene.label || scene.id}</span>
             {isSlide && (
@@ -247,10 +248,12 @@ export function BranchTree({
   return (
     <div className="flex flex-col gap-3 px-3 py-2">
       <div className="flex gap-1.5">
-        <input
+        <Input
           id={inputId}
+          size="mini"
           type="text"
-          className="flex-1 bg-neutral-800 border border-neutral-700 rounded-sm px-2 py-1 text-[11px] text-text-0 placeholder-neutral-600 focus:border-studio-accent/60 focus:outline-hidden"
+          className="h-auto min-w-0 flex-1 rounded-sm border-neutral-700 bg-neutral-800 ring-0 focus-within:border-studio-accent/60 focus-within:ring-0"
+          inputClassName="px-2 py-1 text-step-11 text-text-0 placeholder:text-neutral-600"
           placeholder={t("New branch name...")}
           value={newLabel}
           onChange={(e) => setNewLabel(e.target.value)}
@@ -326,8 +329,10 @@ function BranchItem({
     <div className="border border-neutral-700/60 rounded-sm p-2 flex flex-col gap-2">
       <div className="flex items-center gap-1">
         {editing ? (
-          <input
-            className="flex-1 bg-neutral-800 border border-neutral-600 rounded-sm px-1.5 py-0.5 text-[11px] text-text-0 focus:border-studio-accent/60 focus:outline-hidden"
+          <Input
+            size="mini"
+            className="h-auto min-w-0 flex-1 rounded-sm border-neutral-600 bg-neutral-800 ring-0 focus-within:border-studio-accent/60 focus-within:ring-0"
+            inputClassName="px-1.5 py-0.5 text-step-11 text-text-0"
             value={draft}
             autoFocus
             onChange={(e) => setDraft(e.target.value)}
@@ -393,12 +398,11 @@ function BranchItem({
               key={scene.id}
               className="flex items-center gap-1.5 py-0.5 text-[11px] text-neutral-400"
             >
-              <input
-                type="checkbox"
+              <Checkbox
                 aria-label={t("Assign {value0} to branch {value1}", { value0: scene.label || scene.id, value1: seq.label })}
                 checked={assigned}
                 onChange={(e) => onAssign(seq.id, scene.id, e.target.checked)}
-                className="accent-studio-accent shrink-0"
+                className="shrink-0"
               />
               {assigned ? (
                 <Button variant="plain"
@@ -485,9 +489,11 @@ export function HotspotTool({
             {t("Create a branch in the Branches section first. Hotspots jump to a branch.")}</p>
         )}
         <label className="text-[11px] text-neutral-400">{t("Hotspot label")}</label>
-        <input
+        <Input
+          size="mini"
           type="text"
-          className="bg-neutral-800 border border-neutral-700 rounded-sm px-2 py-1 text-[11px] text-text-0 placeholder-neutral-600 focus:border-studio-accent/60 focus:outline-hidden"
+          className="h-auto w-full rounded-sm border-neutral-700 bg-neutral-800 ring-0 focus-within:border-studio-accent/60 focus-within:ring-0"
+          inputClassName="px-2 py-1 text-step-11 text-text-0 placeholder:text-neutral-600"
           placeholder={t("Button label...")}
           value={hotspotLabel}
           onChange={(e) => setHotspotLabel(e.target.value)}

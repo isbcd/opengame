@@ -1,4 +1,5 @@
 import { Button } from "open-design-ui/button";
+import { Input } from "open-design-ui/input";
 import { useI18n } from "../../i18n/I18n";
 import { trackStudioClick } from "../../motion/editorTracking";
 /**
@@ -114,13 +115,15 @@ function GroupNameDialog({
       }}
     >
       <p className="mb-1.5 font-medium text-[var(--timeline-text-solid)]">{t("Name this group")}</p>
-      <input
+      <Input
         ref={inputRef}
+        size="mini"
         type="text"
         aria-label={t("Group name")}
         value={label}
         onChange={(event) => setLabel(event.currentTarget.value)}
-        className="w-full rounded-sm border border-[var(--timeline-border-strong)] bg-[var(--timeline-input-bg)] px-1.5 py-1 text-[11px] text-[var(--timeline-text-solid)] outline-hidden focus:border-[var(--timeline-accent)]"
+        className="h-auto w-full rounded-sm border-(--timeline-border-strong) bg-(--timeline-input-bg) ring-0 focus-within:border-(--timeline-accent) focus-within:ring-0"
+        inputClassName="px-1.5 py-1 text-step-11 text-(--timeline-text-solid)"
       />
       {/* The sentence. No jargon, and it names both things a bus does. */}
       <p className="mt-2 leading-snug">

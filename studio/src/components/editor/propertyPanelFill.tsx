@@ -1,4 +1,5 @@
 import { Button } from "open-design-ui/button";
+import { Checkbox } from "open-design-ui/checkbox";
 import { IconButton } from "open-design-ui/icon-button";
 import { NativeSelect } from "../ui/FormField";
 import { useI18n } from "../../i18n/I18n";
@@ -359,18 +360,17 @@ export function GradientField({
               { label: "Conic", value: "conic" },
             ]}
           />
-          <label className="flex items-center gap-2 text-[11px] font-medium text-neutral-400">
-            <input
-              type="checkbox"
-              checked={parsed.repeating}
-              disabled={disabled}
-              onChange={(e) => {
-                track("toggle", "Repeat gradient");
-                patch({ repeating: e.target.checked });
-              }}
-              className="h-4 w-4 rounded-sm border-neutral-700 bg-neutral-950 text-accent-ink focus:ring-panel-accent"
-            />
-            {t("Repeat")}</label>
+          <Checkbox
+            checked={parsed.repeating}
+            disabled={disabled}
+            onChange={(e) => {
+              track("toggle", "Repeat gradient");
+              patch({ repeating: e.target.checked });
+            }}
+            className="text-step-11 font-medium text-neutral-400"
+          >
+            {t("Repeat")}
+          </Checkbox>
           <Button variant="plain"
             type="button"
             disabled={disabled}

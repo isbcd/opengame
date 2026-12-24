@@ -1,5 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   BrowserInspectResult,
@@ -770,10 +771,11 @@ export function BrowserAnnotationOverlay({
           style={{ left: bubblePosition.left, top: bubblePosition.top, width: bubblePosition.width }}
         >
           <RiSparklingLine size={14} />
-          <input
+          <Input
             ref={commentInputRef}
             type="text"
-            className="om-sa-annot-input"
+            className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+            inputClassName="om-sa-annot-input px-0"
             value={comment}
             disabled={submitting}
             placeholder={t('Describe what to change…')}

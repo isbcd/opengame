@@ -6,6 +6,7 @@ import { Button } from 'open-design-ui/button';
 import { gameFetch, gameResourceUrl } from '../gameHostBoundary/api';
 import { subscribeAccountChanged } from '../gameHostBoundary/account';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { ensureActiveLocaleNamespaces } from '../i18n/messages';
@@ -5275,8 +5276,10 @@ export function ArtifactBrowserPane({
                   }}
                 >
                   <RemixIcon name={activeArtifact ? artifactTabIcon(activeArtifact.kind) : 'search-line'} size={14} />
-                  <input
+                  <Input
                     ref={addressInputRef}
+                    className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                    inputClassName="px-0"
                     value={addressDraft}
                     placeholder={t('Search web, artifacts, or enter a URL')}
                     aria-label={t('Artifact address bar')}
@@ -5511,8 +5514,10 @@ export function ArtifactBrowserPane({
                 }}
               >
                 <RiSearchLine size={16} />
-                <input
+                <Input
                   ref={newTabInputRef}
+                  className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                  inputClassName="px-0"
                   value={newTabQuery}
                   onChange={event => setNewTabQuery(event.target.value)}
                   placeholder={t('Search web, artifacts, or enter a URL')}

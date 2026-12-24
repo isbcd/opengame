@@ -7,6 +7,7 @@ import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateS
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Popover } from '../components/ui/Popover';
 import { useI18n } from '../i18n/I18n';
 import { captureStorageScope } from '../gameHostBoundary/storage';
@@ -268,8 +269,10 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
             </div>
           ) : (
             <>
-              <input
+              <Input
                 type="text"
+                className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                inputClassName="px-0"
                 value={prompt}
                 maxLength={80}
                 placeholder={t('Describe a theme, e.g. cyberpunk night market')}

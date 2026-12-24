@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import type { WorkflowAppDefinition, WorkflowAppRunRecord } from '../../../shared/workflow-apps';
 import { Select } from '../components/ui/Select';
 import { useI18n } from '../i18n/I18n';
@@ -53,10 +54,12 @@ export function SchemaWorkflowAppMain({
             <label className="od-wa-field-lbl" htmlFor="od-wa-run-title">
               {t('Run title')}
             </label>
-            <input
+            <Input
               id="od-wa-run-title"
               type="text"
+              size="default"
               className="od-wa-input-text"
+              inputClassName="px-0"
               value={formTitle}
               onChange={(e) => onFormTitleChange(e.target.value)}
               placeholder={t(activeApp.name)}
@@ -87,10 +90,12 @@ export function SchemaWorkflowAppMain({
                   onChange={(e) => onFormValueChange(field.key, e.target.value)}
                 />
               ) : (
-                <input
+                <Input
                   id={`od-wa-field-${field.key}`}
                   type="text"
+                  size="default"
                   className="od-wa-input-text"
+                  inputClassName="px-0"
                   value={formValues[field.key] ?? ''}
                   placeholder={field.placeholder ? t(field.placeholder) : undefined}
                   onChange={(e) => onFormValueChange(field.key, e.target.value)}
