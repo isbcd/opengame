@@ -44,6 +44,7 @@ type HtmlMountConfig = ReviewConfig & {
   TRUST_PROXY_HOPS: number;
   APP_PUBLIC_ORIGIN: string;
   HTML_COMMUNITY_ENABLED?: boolean;
+  HTML_COMMUNITY_REVIEW_PREVIEW_SECRET?: string;
   OPENDESIGN_HTML_MODERATION_TOKEN?: string;
   OPENDESIGN_HTML_COMMUNITY_ADMIN_TOKEN?: string;
   HTML_COMMUNITY_AUTO_APPROVE?: boolean;
@@ -106,6 +107,11 @@ export function createHtmlCommunityRuntime(deps: {
     publisher,
     policy,
     catalog,
+    reviewConfig: enabled ? {
+      secret: deps.config.HTML_COMMUNITY_REVIEW_PREVIEW_SECRET,
+      previewOrigin: deps.config.PREVIEW_PUBLIC_ORIGIN,
+      appOrigin: deps.appOrigin,
+    } : undefined,
     adminToken: deps.config.OPENDESIGN_HTML_MODERATION_TOKEN || deps.config.OPENDESIGN_HTML_COMMUNITY_ADMIN_TOKEN,
     seoLlmConfig: {
       enabled: deps.config.HTML_COMMUNITY_SEO_LLM_ENABLED && Boolean(deps.config.HTML_COMMUNITY_SEO_LLM_PROVIDER_ID?.trim()),

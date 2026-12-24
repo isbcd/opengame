@@ -35,6 +35,7 @@ import {
   computeSuggestedAuthors,
   rankHtmlCommunityFeed,
 } from '../../../shared/html-community-ranking.ts';
+import { createReviewerPreview, type ReviewConfig, type ReviewTarget } from './reviewer-preview.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
 import { automaticReviewSource, retainListingReview, savePublication, canViewItem, readReviewSource, assertFreeQuotas, assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, linkPreflight, needsManualReview, publicationReview, reviewedPreflight, assertProfileVersion } from './policy.ts';
 import { acceptsSeoDraft, currentSeoDraft, displayHtmlItem, seoVersion, stageSeoDraft } from './seo-review.ts';
@@ -65,6 +66,7 @@ export { HtmlCommunityError, type UploadAndDeployInput };
 const STATEFUL_TOGGLE_ACTIONS = new Set<HtmlUserEngagementAction>(['like', 'bookmark', 'reaction', 'not_interested']);
 
 export class HtmlCommunityService {
+  readonly reviewerPreview: ReturnType<typeof createReviewerPreview>;
   private readonly store: HtmlCommunityStorePort;
   private readonly publisher: HtmlArtifactPublisherPort;
   private readonly policy: HtmlPolicyPort;
@@ -78,9 +80,11 @@ export class HtmlCommunityService {
     policy?: HtmlPolicyPort;
     catalog?: HtmlCatalogPort;
     adminToken?: string;
+    reviewConfig?: ReviewConfig;
     seoLlmConfig?: HtmlSeoLlmConfig;
   }) {
     this.store = options.store;
+    this.reviewerPreview = createReviewerPreview(this.store, options.reviewConfig);
     this.publisher = options.publisher;
     this.policy = options.policy ?? createHtmlCommunityPolicy();
     this.catalog = options.catalog ?? createCloudHtmlCatalog();
@@ -192,6 +196,12 @@ export class HtmlCommunityService {
     };
   }
 
+  readonly createReviewerPreviewUrl = async (target: ReviewTarget): Promise<string> => {
+    const url = await this.reviewerPreview?.createReviewerPreviewUrl(target);
+    if (!url) throw new HtmlCommunityError(404, 'REVIEW_UNAVAILABLE', 'Review preview unavailable.');
+    return url;
+  };
+
   async getSnapshotAccess(slugOrId: string): Promise<{
     item: HtmlCommunityItem;
     allowIndex: boolean;
@@ -210,8 +220,8 @@ export class HtmlCommunityService {
     };
   }
 
-  readSnapshotFile(snapshotRevision: string, relativePath: string): Promise<Buffer> {
-    return this.publisher.readSnapshotFile(snapshotRevision, relativePath);
+  readSnapshotFile(snapshotRevision: string, relativePath: string, maxBytes?: number): Promise<Buffer> {
+    return this.publisher.readSnapshotFile(snapshotRevision, relativePath, maxBytes);
   }
 
   readProfileMedia(key: string): Promise<{ bytes: Buffer; contentType: string } | null> {

@@ -135,8 +135,8 @@ export function createCloudHtmlArtifactPublisher(options: {
       };
     },
 
-    readSnapshotFile(snapshotRevision, relativePath) {
-      return snapshotStorage.read(snapshotRevision, relativePath);
+    readSnapshotFile(snapshotRevision, relativePath, maxBytes) {
+      return snapshotStorage.read(snapshotRevision, relativePath, maxBytes);
     },
 
     async uploadProfileMedia(input) {
