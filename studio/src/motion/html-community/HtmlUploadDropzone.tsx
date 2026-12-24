@@ -60,6 +60,7 @@ const ALT_SOURCE_CHIPS: ReadonlyArray<{
 
 const AGENT_CONNECT_TABS: ReadonlyArray<readonly [HtmlMcpTabId, string, string]> = [
   ['remote', 'plug-line', 'Cloud Remote MCP'],
+  ['prompt', 'code-s-slash-line', 'Full Agent Prompt'],
   ['local', 'code-s-slash-line', 'Local Stdio'],
   ['cli', 'terminal-box-line', 'CLI One-Liner'],
 ];

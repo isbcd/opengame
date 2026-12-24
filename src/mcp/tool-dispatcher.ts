@@ -1,6 +1,6 @@
 import { requireToolScopes } from './tool-scopes.ts';
 import { balanceStopResult, isBalanceRefusal, isFailedBalanceJob } from './media-balance-result.ts';
-import { pilotGameToolError } from './tool-errors.ts';
+import { formatErrorResult, pilotGameToolError } from './tool-errors.ts';
 import {
   classifyMcpToolError,
   resolveMcpToolTimeoutMs,
@@ -39,7 +39,7 @@ import {
   handlePilotPublishCloudWeb,
 } from './pilot-kernel-extras.ts';
 import type { AccountPlanSource } from '../services/account-plan.ts';
-import { isHtmlCommunityPublishCall, runHtmlCommunityPublishCall } from './html-community-tools.ts';
+import { isHtmlCommunityPublishCall, dispatchHtmlCommunityPublish, type HtmlAgentPorts } from './html-community-tools.ts';
 import {
   dispatchCloudCatalog,
   handleDesignCatalog,
@@ -77,7 +77,7 @@ import {
   isCloudError,
 } from '../contracts/errors.ts';
 import type { AppConfig } from '../infra/config.ts';
-import { GatewayError, buildGatewayStatus, gatewayCallContextFromAuth, type PlatformModelGateway } from '../services/model-gateway.ts';
+import { buildGatewayStatus, gatewayCallContextFromAuth, type PlatformModelGateway } from '../services/model-gateway.ts';
 import { clearMediaBalanceCircuit } from '../services/media-balance-circuit.ts';
 import type { CloudImportAssetsService } from './import-assets.ts';
 import {
@@ -105,6 +105,7 @@ export interface McpDomainPorts extends AccountPlanSource {
   designPublication?: import('../services/design-web-publish.ts').DesignWebPublishService;
   motionPublication?: import('../services/motion-web-publish.ts').MotionWebPublishService;
   gamePublication?: import('../services/game-web-publish.ts').GameWebPublishService;
+  htmlAgent?: HtmlAgentPorts;
   htmlCommunity?: import('../services/html-community/service.ts').HtmlCommunityService;
   componentFiles?: MotionComponentFiles;
   projects?: {
@@ -255,80 +256,7 @@ const DEFERRED_P2_DESIGN_TOOLS = new Set([
   'openmotion_design_comments',
 ]);
 
-export function formatErrorResult(error: unknown): McpToolCallResponse {
-  if (error instanceof ToolInputError) {
-    const payload = {
-      error: {
-        code: error.code,
-        status: 400,
-        message: error.message,
-        invalid_field: error.invalid_field,
-        validation_rule: error.validation_rule,
-        applied: false,
-      },
-    };
-    return {
-      isError: true,
-      content: [{ type: 'text', text: error.message }],
-      structuredContent: payload,
-    };
-  }
-
-  if (isCloudError(error)) {
-    const legacyCode =
-      typeof error.details?.legacyCode === 'string' ? error.details.legacyCode : undefined;
-    const payload = {
-      error: {
-        code: legacyCode ?? error.code,
-        status: error.status,
-        message: error.message,
-        applied: error.applied ?? false,
-        ...(error.retryable !== undefined ? { retryable: error.retryable } : {}),
-        ...(error.details ? { details: error.details } : {}),
-      },
-    };
-    return {
-      isError: true,
-      content: [{ type: 'text', text: error.message }],
-      structuredContent: payload,
-    };
-  }
-
-  if (error instanceof GatewayError) {
-    const payload = {
-      error: {
-        code: error.code,
-        status: error.status ?? 502,
-        message: error.message,
-        retryable: error.retryable,
-        outcomeUnknown: error.outcomeUnknown,
-        applied: error.outcomeUnknown ? 'unknown' : false,
-      },
-    };
-    return {
-      isError: true,
-      content: [{ type: 'text', text: error.message }],
-      structuredContent: payload,
-    };
-  }
-
-  const message = error instanceof Error ? error.message : 'Tool execution failed';
-  const rawCode =
-    (error as { code?: string })?.code ?? /^([A-Z][A-Z0-9_]+):?/.exec(message)?.[1] ?? 'TOOL_FAILED';
-  const payload = {
-    error: {
-      code: rawCode,
-      status: 500,
-      message,
-      applied: 'unknown',
-    },
-  };
-  return {
-    isError: true,
-    content: [{ type: 'text', text: message }],
-    structuredContent: payload,
-  };
-}
+export { formatErrorResult };
 
 export class McpToolDispatcher {
   private readonly config: AppConfig;
@@ -346,10 +274,12 @@ export class McpToolDispatcher {
     this.ports = ports;
     this.cloudTracking = options?.cloudTracking;
     this.toolTimeoutMs = options?.toolTimeoutMs;
-    this.phase1ByName = new Map(cloudPhase1Tools(config.APP_PUBLIC_ORIGIN, Boolean(ports.wechatPublish), Boolean(ports.customizeGame)).map(tool => [tool.name, tool]));
+    this.phase1ByName = new Map(cloudPhase1Tools(config.APP_PUBLIC_ORIGIN, Boolean(ports.wechatPublish), Boolean(ports.customizeGame), this.supportsHtmlAgent).map(tool => [tool.name, tool]));
   }
+
   get supportsGameCustomize() { return Boolean(this.ports.customizeGame); }
   get supportsHtmlCommunity() { return this.config.HTML_COMMUNITY_ENABLED !== false && Boolean(this.ports.htmlCommunity); }
+  get supportsHtmlAgent() { return this.supportsHtmlCommunity && Boolean(this.ports.htmlAgent); }
   get supportsWechatPublish() { return Boolean(this.ports.wechatPublish); }
 
   async dispatch(
@@ -508,6 +438,22 @@ export class McpToolDispatcher {
       return balanceStopResult(result, error);
     };
     const execute = async (): Promise<McpToolCallResponse> => {
+      if (definition && isHtmlCommunityPublishCall(name, argsObj)) {
+        if (this.config.HTML_COMMUNITY_ENABLED === false) {
+          throw new CloudError('NOT_FOUND', 'MCP_TOOL_NOT_EXPOSED: opendesign_publish', { status: 404, applied: false });
+        }
+        const service = this.ports.htmlCommunity;
+        if (!service) throw new CloudError('SERVICE_UNAVAILABLE', 'Explore is unavailable.', { applied: false });
+        accepted = true;
+        const result = await dispatchHtmlCommunityPublish(ctx.auth, service, argsObj, this.ports, this.ports.htmlAgent);
+        const pending = publishApprovalMcpResult(result, undefined);
+        if (pending && 'content' in pending) {
+          emitToolFinished('failure', { failureCode: 'policy_blocked', failureCategory: 'policy', metricOutcome: 'ok' });
+          return pending as McpToolCallResponse;
+        }
+        emitToolFinished('success');
+        return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
+      }
       // Cloud Pilot turns run strictly against the unified OpenDesign Kernel v2 surface (`opendesign_*`):
       // Game operations run against the Shelf revision Pilot committed (OPEND-6188/OPEND-6489), Motion operations
       // run against workspace project/export services, and Catalog queries serve read-only Motion/Design/Game catalogs.
@@ -518,6 +464,7 @@ export class McpToolDispatcher {
             applied: false,
           });
         }
+
         if (name === 'opendesign_catalog') {
           const catalogInput = normalizeCloudCatalogArgs(argsObj) as Record<string, unknown>;
           validateInput(definition.inputSchema, catalogInput);
@@ -607,13 +554,6 @@ export class McpToolDispatcher {
           };
         }
 
-        if (this.supportsHtmlCommunity && isHtmlCommunityPublishCall(name, argsObj)) {
-          accepted = true;
-          const rawResult = await runHtmlCommunityPublishCall({ auth: ctx.auth, service: this.ports.htmlCommunity, account: this.ports, argsObj, requireScopes: requireToolScopes });
-          const result = publicToolResult(rawResult) as Record<string, unknown>;
-          emitToolFinished('success');
-          return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
-        }
         if (name === 'opendesign_publish' && argsObj.target === 'cloud_web') {
           accepted = true;
           const { result: rawResult, workId } = await handlePilotPublishCloudWeb(ctx, this.ports, argsObj, claims, pilotGameToolError);

@@ -16,7 +16,7 @@ import {
 import type { AuthEnv } from '../../auth/middleware.ts';
 import { parseCookies, readBrowserSessionToken } from '../../auth/session.ts';
 import type { AuthStore } from '../../auth/store.ts';
-import { hasScope } from '../../contracts/auth.ts';
+import { isCloudPublishBrowserActor } from '../../services/publish-approval.ts';
 import { buildGamePlayCsp } from '../../infra/game-play-csp.ts';
 import { resolveTrustedClientIp, type WindowedRateLimiter } from '../../infra/request-rate-limit.ts';
 import {
@@ -161,13 +161,13 @@ const requireSignedIn: MiddlewareHandler<AuthEnv> = async (c, next) => {
   return next();
 };
 
-const requirePublishScope: MiddlewareHandler<AuthEnv> = async (c, next) => {
+const requirePublishBrowser: MiddlewareHandler<AuthEnv> = async (c, next) => {
   const auth = c.get('auth');
   if (!auth) {
     return c.json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } }, 401);
   }
-  if (auth.authMethod !== 'session_cookie' && auth.authMethod !== 'dev_bypass' && !hasScope(auth, 'projects:write')) {
-    return c.json({ error: { code: 'INSUFFICIENT_SCOPE', message: "Missing required scope 'projects:write'" } }, 403);
+  if (!isCloudPublishBrowserActor(auth, c.req.header('Authorization'))) {
+    return c.json({ error: { code: 'FORBIDDEN', message: 'Use the publication approval workflow.' } }, 403);
   }
   return next();
 };
@@ -313,7 +313,7 @@ export function createHtmlCommunityRoutes(deps: {
   app.post('/upload-deploy', bodyLimit({
     maxSize: MAX_UPLOAD_REQUEST_BYTES,
     onError: c => c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'The encoded upload exceeds 32 MiB. Compress the files or reduce their size.' } }, 413),
-  }), deps.authenticate, requirePublishScope, async (c) => {
+  }), deps.authenticate, requirePublishBrowser, async (c) => {
     if (!(await checkLimit(c, 'html-community-upload', 15))) {
       return c.json({ error: { code: 'RATE_LIMITED', message: 'Too many uploads' } }, 429);
     }
@@ -328,7 +328,7 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.post('/submissions', bodyLimit({ maxSize: 64 * 1024 }), deps.authenticate, requirePublishScope, async (c) => {
+  app.post('/submissions', bodyLimit({ maxSize: 64 * 1024 }), deps.authenticate, requirePublishBrowser, async (c) => {
     if (!(await checkLimit(c, 'html-community-submit', 15))) {
       return c.json({ error: { code: 'RATE_LIMITED', message: 'Too many requests' } }, 429);
     }
@@ -341,7 +341,7 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.patch('/submissions/:id', bodyLimit({ maxSize: 32 * 1024 }), deps.authenticate, requirePublishScope, async (c) => {
+  app.patch('/submissions/:id', bodyLimit({ maxSize: 32 * 1024 }), deps.authenticate, requirePublishBrowser, async (c) => {
     const parsed = submissionSettingsSchema.safeParse(await readJsonBody(c));
     if (!parsed.success) return c.json({ error: { code: 'INVALID_ARGUMENT', message: 'Invalid settings payload' } }, 400);
     try {
@@ -351,7 +351,7 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.post('/submissions/:id/withdraw', deps.authenticate, requirePublishScope, async (c) => {
+  app.post('/submissions/:id/withdraw', deps.authenticate, requirePublishBrowser, async (c) => {
     try {
       return c.json(await deps.service.withdrawSubmission(await resolveViewer(c), c.req.param('id')));
     } catch (err) {
@@ -359,7 +359,7 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.delete('/submissions/:id', deps.authenticate, requirePublishScope, async (c) => {
+  app.delete('/submissions/:id', deps.authenticate, requirePublishBrowser, async (c) => {
     try {
       return c.json(await deps.service.deleteSubmission(await resolveViewer(c), c.req.param('id')));
     } catch (err) {

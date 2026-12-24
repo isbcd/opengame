@@ -1,16 +1,33 @@
-# OpenDesign Explore HTML workflow
+# HTML publishing with cloud MCP
 
-## Publish in Studio
+Connect a Streamable HTTP client to the Studio MCP endpoint and sign in. Use the same account in the browser. Check that `tools/list` includes `opendesign_publish` with target `html_community`. Use a connection with project read and write access. Keep credentials in the client's secure configuration and the upload environment. Never paste a token into a conversation or tool arguments.
 
-Prepare a standalone HTML file, folder or ZIP and open **Upload & Publish HTML** in Explore. Preview the draft, choose its visibility, and ask the user to confirm publication in Studio. Manage submissions and withdrawals in Studio as well.
+## Stage a file
 
-Wait for moderation when automated checks cannot finish. Private snapshots are unavailable on the anonymous share host.
+1. Use a standalone UTF-8 HTML document or a ZIP. For a directory, package the contents as a ZIP with relative paths and an `index.html` entry. Include only the files intended for publication. Preserve subdirectories and exclude symbolic links.
+2. Call `opendesign_publish` with the exact file size in bytes. For ZIPs, change `kind` to `zip` and supply the ZIP filename and byte count.
 
-## Read in Pilot
+```json
+{"target":"html_community","action":"prepare_upload","params":{"kind":"html","filename":"index.html","sizeBytes":1234}}
+```
 
-Check the session's tool list before making a call. These read operations are available in cloud Pilot sessions that expose the corresponding targets.
+3. Check that the returned `uploadUrl` has the configured Studio origin. Send the file bytes once using HTTP PUT with the same account's Bearer authorization. Do not follow redirects. Keep `uploadId` for the next call. If the ticket expires or transfer fails, request another ticket.
 
-- Use `opendesign_catalog` with `kind="html_community"` and `action="search"` or `action="list"` to browse creations. Use `action="get"` with an `id` to read details.
-- Use `opendesign_publish` with `target="html_community"` and `action="list"` for the account's publications. Use `action="status"` with `params.submissionId` to inspect a submission.
+## Publish and manage the listing
 
-External clients should use the tools advertised by their own connection and direct the user to Studio for HTML publishing.
+Call the same tool with the returned upload ID. Set `params.submissionId` to update an existing work. The default is unlisted. Anyone with an available unlisted link can open it. Public listings may require moderation.
+
+```json
+{"target":"html_community","action":"publish","params":{"uploadId":"<uploadId>","title":"Garden","visibility":"unlisted"}}
+```
+
+For **publish**, **submit** and **withdraw**, show the returned `approvalUrl` to the user. Wait for the user to confirm in their signed-in Studio browser. Retry the identical call with the returned `approvalId` at the top level. A pending decision has `code=PUBLISH_APPROVAL_REQUIRED` and `applied=false`. Stop on decline. Changed or expired requests need fresh confirmation. After an uncertain response, check the account list or status before retrying.
+
+Use `submission.id` from the publication result in subsequent calls. Submit requests public listing in Explore. Withdraw removes the listing and keeps the link unlisted. Check `visibility` and `moderationStatus` before reporting availability.
+
+```json
+{"target":"html_community","action":"list"}
+{"target":"html_community","action":"status","params":{"submissionId":"<id>"}}
+{"target":"html_community","action":"submit","params":{"submissionId":"<id>"}}
+{"target":"html_community","action":"withdraw","params":{"submissionId":"<id>"}}
+```

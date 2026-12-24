@@ -115,6 +115,7 @@ import {
   type AttachableMotionProjectVisibility,
   type MotionAttachmentCatalogSource,
 } from '../services/motion-attachment-catalog.ts';
+import { htmlPublishTool } from '../../shared/html-community-mcp.ts';
 import { cloudPhase1Tools, cloudPhase1McpCapabilities } from '../../shared/cloud-phase1-tools.ts';
 import { MAX_GENERATION_PROMPT_LENGTH } from '../../shared/asset-limits.ts';
 import { assetMediaUrl } from '../../shared/asset-library.ts';
@@ -874,7 +875,7 @@ export interface CreateApiAppDeps {
   readonly rateLimiter?: RateLimiter;
   readonly authStore?: AuthStore;
   readonly starsCache?: StarsCache;
-  readonly chatTickets?: Pick<Redis, 'set' | 'getdel'>;
+  readonly chatTickets?: Pick<Redis, 'set' | 'get' | 'getdel'>;
   readonly seoRedis?: Pick<Redis, 'eval'>;
   readonly gameReplayStore?: Redis;
   readonly authCache?: AuthKeyValueCache;
@@ -3438,19 +3439,20 @@ export function createApiApp(deps: CreateApiAppDeps): {
     storage: shareSnapshotStorage,
     cloudTracking,
   });
-  const { enabled: htmlCommunityEnabled, service: htmlCommunityService } = createHtmlCommunityRuntime({
+  const requestRateLimiter = new WindowedRateLimiter({ rateLimiter: deps.rateLimiter });
+  const publishApprovals = new PublishApprovals(deps.publishApprovalStore ?? new LocalPublishApprovalStore());
+  const { enabled: htmlCommunityEnabled, service: htmlCommunityService, htmlAgent } = createHtmlCommunityRuntime({
     redis: deps.seoRedis,
     db, storage, config, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin,
+    tickets: deps.chatTickets, authStore, gateway, publishApprovals, limiter: requestRateLimiter,
   });
   const wechatPublish = bundleFiles && shelfGames ? new WechatCloudPublishService({
     projects: deps.gameProjectReadPort ?? shelfGames, files: bundleFiles, store: new WechatPublishStore(db),
     runner: deps.wechatCiRunner, cipher: new WechatCredentialCipher(config), egressIp: config.WECHAT_EGRESS_IP,
     cloudTracking,
   }) : undefined;
-  const mcpCapabilities = wechatPublish || isCloudBridgeEnabled(config)
-    ? { ...cloudPhase1McpCapabilities, tools: cloudPhase1Tools(config.APP_PUBLIC_ORIGIN, Boolean(wechatPublish), isCloudBridgeEnabled(config)).map(tool => tool.name) }
-    : cloudPhase1McpCapabilities;
-  const publishApprovals = new PublishApprovals(deps.publishApprovalStore ?? new LocalPublishApprovalStore());
+  const cloudTools = cloudPhase1Tools(config.APP_PUBLIC_ORIGIN, Boolean(wechatPublish), isCloudBridgeEnabled(config), Boolean(htmlAgent));
+  const mcpCapabilities = { ...cloudPhase1McpCapabilities, tools: cloudTools.map(tool => tool.name) };
   const scenarioStores = createPgScenarioStores(db, storage);
   cloudScenarioStores = scenarioStores;
   const designStudioEnabled = isCloudBridgeEnabled(config) && cloudDesignStudioEnabled(config, Boolean(db));
@@ -3463,7 +3465,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       designProjectsFor: designStudioEnabled
         ? async (owner) => (await loadCloudBridge(config, authStore, authCache, db)).designProjectsFor?.(owner) ?? null
         : undefined,
-    }), gamePublication: publication, motionPublication, designPublication, htmlCommunity: htmlCommunityEnabled ? htmlCommunityService : undefined, wechatPublish, publishApprovals,
+    }), gamePublication: publication, motionPublication, designPublication, htmlCommunity: htmlCommunityEnabled ? htmlCommunityService : undefined, htmlAgent, wechatPublish, publishApprovals,
     // The cloud Pilot Agent's game tools run in the bridge against the Shelf revision Pilot committed (OPEND-6188).
     ...(isCloudBridgeEnabled(config)
       ? {
@@ -3838,7 +3840,6 @@ export function createApiApp(deps: CreateApiAppDeps): {
   }
   // Tracking ingestion, public share beacons, and guest game plays share one limiter and one
   // client-IP resolver so proxy hops, header fallbacks and bucket eviction never drift across surfaces.
-  const requestRateLimiter = new WindowedRateLimiter({ rateLimiter: deps.rateLimiter });
   const sharePreviewTrackingOptions = { cloudTracking, rateLimiter: requestRateLimiter, trustProxyHops: config.TRUST_PROXY_HOPS };
   app.route('/share/motion', publicPreviewRoutes('motion', motionPublication, appOriginUrl.origin, sharePreviewTrackingOptions));
   app.route('/share/design', publicPreviewRoutes('design', designPublication, appOriginUrl.origin, sharePreviewTrackingOptions));
@@ -4067,7 +4068,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const motionLane = isGame && ((config.APP_MOTION_LANE_ENABLED ?? config.APP_GAME_SHELL_ENABLED) ||
     appOriginUrl.hostname.split('.')[0] === `${runtimeProductId}-ogsd`);
   const externalMcpCapabilities = isGame
-    ? { protocol: 1, tools: hostedOpenGameTools.map(tool => tool.name) }
+    ? { protocol: 1, tools: [...hostedOpenGameTools, ...(htmlAgent ? [htmlPublishTool] : [])].map(tool => tool.name) }
     : mcpCapabilities;
 
   const checkReadiness = async () => {
@@ -4331,7 +4332,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       patEnabled: config.PAT_AUTH_ENABLED,
       authorizationServerUrl: oauth21.issuer,
       resourceMetadataUrl: oauth21.resourceMetadataUrl,
-      tools: cloudPhase1Tools(config.APP_PUBLIC_ORIGIN, Boolean(wechatPublish), isCloudBridgeEnabled(config)).map(tool => ({ name: tool.name, description: tool.description })),
+      tools: cloudTools.map(tool => ({ name: tool.name, description: tool.description })),
     });
 
   app.get('/motion-api/integration', authWithWelcome, (c) => {
@@ -4590,7 +4591,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     save: createFeedbackStore(db),
   }));
 
-  if (htmlCommunityEnabled) mountHtmlCommunityApiRoutes(app, { service: htmlCommunityService, authenticate: authMiddleware, authStore, gateway, limiter: requestRateLimiter, config, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin, previewHostIsolationEnabled });
+  if (htmlCommunityEnabled) mountHtmlCommunityApiRoutes(app, { htmlAgent, authDeps, service: htmlCommunityService, authenticate: authMiddleware, authStore, gateway, limiter: requestRateLimiter, config, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin, previewHostIsolationEnabled });
 
   // POST /motion-api/feedback — Authoritative server persistence + `feedback_submitted` emission.
   // Stores optional free-text `note` strictly in first-party PG (`work_feedback`) and NEVER emits it to analytics.
