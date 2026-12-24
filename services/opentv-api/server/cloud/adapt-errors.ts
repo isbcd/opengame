@@ -66,7 +66,7 @@ const ADAPT_FAILURE_MESSAGES = new Set([
 export function adaptErrorCode(value: unknown) {
   if (typeof value !== 'string') return undefined;
   if (value === 'MODEL_TIMEOUT' || value === 'INSUFFICIENT_BALANCE' || value === 'ADAPT_ANALYSIS_FAILED' ||
-      value === 'ADAPT_TARGET_DURATION_UNSUPPORTED' || value === 'ADAPT_TARGET_DURATION_MISMATCH' ||
+      value === 'ADAPT_DIALOGUE_TIMING_CONFLICT' || value === 'ADAPT_TARGET_DURATION_UNSUPPORTED' || value === 'ADAPT_TARGET_DURATION_MISMATCH' ||
       downloads.has(value) || mediaFailures.has(value)) {
     return value;
   }

@@ -1631,6 +1631,7 @@
   "I couldn’t open the link. Attach a video file to continue.": "링크를 열 수 없어요. 동영상 파일을 첨부하면 계속할 수 있어요.",
   "Adaptation failed. Ask me to try again.": "각색에 실패했어요. 다시 시도해 달라고 말씀해 주세요.",
   "This model cannot fit the requested duration. Choose a different duration or model.": "이 모델은 요청한 길이를 지원하지 않아요. 길이를 변경하거나 다른 모델을 선택해 주세요.",
+  "A line finishes too close to a cut. Ask me to shorten the dialogue or adjust the timing.": "대사가 끝나자마자 화면이 전환돼요. 대사를 줄이거나 타이밍을 조정해 달라고 요청해 주세요.",
   "The script did not match the requested duration. Ask me to try again.": "대본 길이가 요청한 길이와 달라요. 다시 시도해 달라고 말씀해 주세요.",
   "Script draft": "대본 초안",
   "Story breakdown": "줄거리 분석",

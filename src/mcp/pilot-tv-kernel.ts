@@ -2074,6 +2074,12 @@ export async function dispatchPilotTvTool(
             }),
             ...(workId && canvasId ? { projectId: workId, canvasId, embedPath: buildTvEmbedPath(workId, canvasId) } : {}),
             ...adapted,
+            ...(adapted.status === 'failed' && {
+              nextStep: (adapted.errorCode === 'ADAPT_DIALOGUE_TIMING_CONFLICT'
+                ? 'The closing dialogue did not leave enough time before a cut. Offer to shorten dialogue or change the timing. '
+                : 'Explain the failed step and offer a next action. ') +
+                'Stop here. Do not poll, resubmit, or switch directions in this turn. Wait for a new user request.',
+            }),
           },
         };
       }

@@ -10,11 +10,12 @@ const id = (value: unknown) => /^[\w-]{1,128}$/.test(text(value)) ? text(value) 
 
 type Phase = 'analysis' | 'draft';
 type Reference = { analysisId: string; runId: string; phase: Phase; revision?: number };
-type Failure = 'upload' | 'failed' | 'cancelled' | 'durationUnsupported' | 'durationMismatch';
+type Failure = 'upload' | 'failed' | 'cancelled' | 'durationUnsupported' | 'durationMismatch' | 'dialogueTiming';
 
 function failure(data: Row): Failure {
   if (data.status === 'cancelled') return 'cancelled';
   const code = text(data.errorCode ?? record(data.error)?.code);
+  if (code === 'ADAPT_DIALOGUE_TIMING_CONFLICT') return 'dialogueTiming';
   if (code === 'ADAPT_TARGET_DURATION_UNSUPPORTED') return 'durationUnsupported';
   if (code === 'ADAPT_TARGET_DURATION_MISMATCH') return 'durationMismatch';
   return /^VIDEO_(RESTRICTED|LOGIN_REQUIRED|GONE|RATE_LIMITED|NETWORK_ERROR|UNSUPPORTED|FORMAT_UNAVAILABLE)$/.test(code)

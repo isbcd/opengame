@@ -197,3 +197,59 @@ it('keeps the 60-second ceiling and flexible pacing when no duration was request
   await assert.rejects(directDraft(context, {}, [option], 'writer', false,
     async () => draftSeconds(10,10,10,10,10,10,5)), /Invalid shooting plan/);
 });
+
+it('borrows silence for the last exchange without speeding up speech, changing words or adding a repair call', async () => {
+  const draft = draftSeconds(10,10,10,10,10,10);
+  const lines = [
+    { speakerName: '小安', text: '等等。', startSec: 1, endSec: 2 },
+    { speakerName: '小安', text: '这信是谁写的？', startSec: 6, endSec: 7.9 },
+    { speakerName: '来客', text: '你要找的人就在门外。', startSec: 8.1, endSec: 9.9 },
+  ];
+  draft.characters = [...draft.characters, { ...actor, id: 'b', name: '来客' }];
+  draft.shots[5].characterIds = ['a','b'];
+  draft.shots[5].lines = lines;
+  const calls: string[] = [];
+  const result = await directDraft(context, { targetDurationSec: 60, shotCount: 6 }, [option], 'writer', false, async phase => {
+    calls.push(phase);
+    return phase === 'review' ? { edits: [] } : draft;
+  });
+  assert.deepEqual(calls, ['write','review']);
+  assert.deepEqual(result.shots.map(s => s.durationSec), [10,10,10,10,10,10]);
+  const last = result.shots[5];
+  assert.deepEqual(last.lines[0], lines[0]);
+  assert.equal(last.lines[2].endSec, 9);
+  for (const [i, line] of last.lines.entries()) {
+    assert.equal(line.speakerName, lines[i].speakerName);
+    assert.equal(line.text, lines[i].text);
+    assert.ok(line.startSec >= (last.lines[i - 1]?.endSec ?? 0));
+    assert.ok(Math.abs(line.endSec - line.startSec - (lines[i].endSec - lines[i].startSec)) < 1e-8);
+  }
+  assert.match(takePrompt(shootingShots(result.shots), 5, []), /7\.2–9秒 来客.*你要找的人就在门外/);
+});
+
+it('keeps the first camera setup intact and reserves the correct tail for returning speakers', async () => {
+  for (const [text, startSec, endSec] of [['等等。', 7.6, 9.6], ['真正的回信就在门外。', 7.2, 9.2]] as const) {
+    const first = { speakerName: '小安', text: '到了。', startSec: 4, endSec: 5 };
+    const shots = [{ ...take, lines: [first] },
+      { ...take, lines: [{ speakerName: '小安', text, startSec: 3, endSec: 5 }] }];
+    const result = await directDraft(context, {}, [option], 'writer', false, async phase =>
+      phase === 'write' ? { ...raw, shots } : { edits: [] });
+    assert.equal(result.shots.length, 1);
+    assert.equal(result.shots[0].durationSec, 10);
+    assert.deepEqual(result.shots[0].lines, [first,
+      { speakerName: '小安', text, startSec, endSec }]);
+  }
+});
+
+it('never moves dialogue across joined camera sections or squeezes a full take to fake a safe cut', async () => {
+  const line = { speakerName: '小安', text: '真正的回信就在门外。', startSec: 0, endSec: 5 };
+  for (const opening of [[], [{ ...take, lines: [] }]]) {
+    const calls: string[] = [];
+    const shots = [...opening, { ...take, lines: [line] }];
+    await assert.rejects(directDraft(context, {}, [option], 'writer', false, async phase => {
+      calls.push(phase);
+      return { ...raw, shots };
+    }), { message: 'ADAPT_DIALOGUE_TIMING_CONFLICT' });
+    assert.deepEqual(calls, ['write','repair']);
+  }
+});

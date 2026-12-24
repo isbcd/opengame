@@ -2776,6 +2776,9 @@ describe('Super Agent short-drama conversation', () => {
         requests.push(params);
         if (subAction === 'get') return Response.json({ analysis, activeRunId: ids.runId, runStatus: 'analyzed', status: 'succeeded' });
         if (subAction === 'build_workflow') return Response.json({ workflow: { ...draft, projectId: 'proj-1', canvasId: 'canvas-1' } });
+        if (subAction === 'status' && params.jobId === 'job-failed') return Response.json({
+          ...ids, status: 'failed', kind: 'adapt_draft_script', jobId: params.jobId, errorCode: 'ADAPT_DIALOGUE_TIMING_CONFLICT',
+        });
         if (subAction === 'status') return Response.json({
           analysis, ...ids, jobId: params.jobId, status: 'succeeded', ...(params.jobId === 'job-b' ? { draft } : {}),
         });
@@ -2816,7 +2819,10 @@ describe('Super Agent short-drama conversation', () => {
     assert.equal(canvas.revision, ready.revision);
     assert.equal(canvas.canvasId, 'canvas-1');
     assert.equal(canvas.embedPath, '/opentv-app/projects/proj-1/canvas/canvas-1?cloud=1&embed=studio');
-    assert.deepEqual(called, ['analyze', 'status', 'get', 'draft_script', 'status', 'build_workflow']);
+    const conflict = await send({ subAction: 'status', ...ids, jobId: 'job-failed' });
+    assert.match(String(conflict.nextStep), /closing dialogue/);
+    assert.match(String(conflict.nextStep), /Do not poll, resubmit/);
+    assert.deepEqual(called, ['analyze', 'status', 'get', 'draft_script', 'status', 'build_workflow', 'status']);
   });
 
   it('binds only a verified video in the active chat and verifies the transferred bytes', async () => {

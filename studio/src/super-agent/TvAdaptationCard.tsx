@@ -72,6 +72,7 @@ export function TvAdaptationCard({ card, disabled, poll = true, onContinue }: Pr
           upload: t('I couldn’t open the link. Attach a video file to continue.'),
           cancelled: t('Cancelled'),
           durationUnsupported: t('This model cannot fit the requested duration. Choose a different duration or model.'),
+          dialogueTiming: t('A line finishes too close to a cut. Ask me to shorten the dialogue or adjust the timing.'),
           durationMismatch: t('The script did not match the requested duration. Ask me to try again.'),
           failed: t('Adaptation failed. Ask me to try again.'),
         }[resolved.failure]}

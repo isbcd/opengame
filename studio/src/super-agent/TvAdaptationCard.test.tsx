@@ -156,6 +156,8 @@ describe('TV adaptation in Super Agent', () => {
 
   it('distinguishes unavailable model durations from a script that failed the duration check', async () => {
     const failed = { ...envelope, subAction: 'status', phase: undefined, kind: 'adapt_draft_script', status: 'failed' };
+    await render({ ...failed, errorCode: 'ADAPT_DIALOGUE_TIMING_CONFLICT' });
+    expect(container.textContent).toContain('A line finishes too close to a cut.');
     await render({ ...failed, errorCode: 'ADAPT_TARGET_DURATION_UNSUPPORTED' });
     expect(container.textContent).toContain('Choose a different duration or model.');
     expect(container.querySelector('button')).toBeNull();

@@ -1636,6 +1636,7 @@
   "I couldn’t open the link. Attach a video file to continue.": "Не удалось открыть ссылку. Прикрепите видеофайл, чтобы продолжить.",
   "Adaptation failed. Ask me to try again.": "Не удалось выполнить адаптацию. Попросите меня повторить попытку.",
   "This model cannot fit the requested duration. Choose a different duration or model.": "Эта модель не поддерживает указанную длительность. Выберите другую длительность или модель.",
+  "A line finishes too close to a cut. Ask me to shorten the dialogue or adjust the timing.": "Реплика заканчивается слишком близко к склейке. Попросите меня сократить диалог или изменить тайминг.",
   "The script did not match the requested duration. Ask me to try again.": "Длительность сценария не совпадает с указанной. Попросите меня попробовать ещё раз.",
   "Script draft": "Черновик сценария",
   "Story breakdown": "Разбор сюжета",

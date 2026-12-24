@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { episodeLimitWarning, runtimeSec } from '../../../../../../../packages/opentv-shared/adapt-timing.ts';
-import { dialogueText, prepareSceneDialogue } from '../../../../../../../packages/opentv-shared/scene-dialogue.ts';
+import { dialogueSections, dialogueText, prepareSceneDialogue } from '../../../../../../../packages/opentv-shared/scene-dialogue.ts';
 import copy from './scene-plan-copy.json' with { type: 'json' };
 import { motionAtCut } from './continuity.ts';
 import { loadCreativeSopBundle } from './creative-sop.ts';
@@ -213,26 +213,40 @@ export function parseScenes(data: unknown, times: number[], options: { alignTimi
     }
   }
   if (assignments) {
-    const crowded = grouped.flatMap((take, i) => {
-      const last = take.lines.at(-1);
-      const deadline = take.durationSec - speechTail(take.lines);
-      if (!last || last.endSec <= deadline) return [];
-      // Only release slack. A dense line needs the writer to move its
-      // start and the corresponding action, never a faster playback rate.
-      if (!prepareSceneDialogue(dialogueText([last]), [], deadline - last.startSec).ok ||
-          deadline - last.startSec < 0.35) return [i + 1];
-      last.endSec = deadline;
-      return [];
-    });
+    const crowded = grouped.flatMap((take, i) => reserveSpeechTail(take) ? [] : [i + 1]);
     if (crowded.length || castIssue) {
       const timing = crowded.length ? copy.crowded.replace('{takes}', crowded.join(', ')) + tailDirection : '';
-      return { error: (castIssue ?? '') + timing };
+      return { error: (castIssue ?? '') + timing, timingConflict: !castIssue && crowded.length > 0 };
     }
   }
   return { value: { ...plan, shots: grouped.map(s => ({ ...s, dialogue: dialogueText(s.lines) })) } };
 }
 
 type Take = z.infer<typeof schema>['shots'][number];
+
+// Work backwards from the cut, using only silence in the final camera
+// section. Moving a whole turn preserves its delivery and subtitle window.
+// Never commit a partial adjustment if the exchange cannot fit.
+function reserveSpeechTail(take: Take) {
+  const { lines, durationSec } = take;
+  const deadline = durationSec - speechTail(lines);
+  if (!lines.length || lines.at(-1)!.endSec <= deadline) return true;
+  const sections = dialogueSections(take);
+  const floor = durationSec - (sections?.at(-1) ?? durationSec);
+  const moved = lines.slice();
+  let cursor = deadline;
+  for (let i = lines.length - 1; i >= 0 && lines[i].endSec > cursor; i--) {
+    const line = lines[i];
+    const startSec = +(cursor - (line.endSec - line.startSec)).toFixed(9);
+    if (startSec < floor) return false;
+    moved[i] = { ...line, startSec, endSec: cursor };
+    cursor = startSec;
+  }
+  if (sceneDialogueProblem(moved, durationSec) ||
+      !prepareSceneDialogue(dialogueText(moved), moved, durationSec, sections).ok) return false;
+  take.lines = moved;
+  return true;
+}
 
 // A camera cut does not require another render. Keep each piece's action
 // clock local, but all speech and subtitle cues on one take-relative clock.

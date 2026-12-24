@@ -78,7 +78,10 @@ export async function directDraft(context: object, input: Record<string, unknown
     raw = prepare(await ask('repair', system + '\n' + repair, user + '\n初稿\n' + JSON.stringify(raw)));
     plan = check(raw, true);
   }
-  if (!plan.value) throw new Error(plan.durationMismatch ? durationMismatch : 'Invalid shooting plan: ' + plan.error);
+  if (!plan.value) {
+    if ('timingConflict' in plan && plan.timingConflict) throw new Error('ADAPT_DIALOGUE_TIMING_CONFLICT');
+    throw new Error(plan.durationMismatch ? durationMismatch : 'Invalid shooting plan: ' + plan.error);
+  }
   // Creative changes are allowed only before the user's first edit. Both
   // paths finish with the same independent review and validation.
   const directed = director && !replan && raw.screenplay === 'inline'
