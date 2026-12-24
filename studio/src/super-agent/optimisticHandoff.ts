@@ -43,9 +43,15 @@ export type QueuedAutoSendHandoff = {
 // Only in-memory homepage entries carry a commit check. Never serialize it with a turn.
 export const landingCommit = Symbol('landing prefill');
 export const silentLandingRestore = Symbol('silent landing restore');
-export type LandingEntry = SuperAgentHandoffPayload & { [landingCommit]?: (occupied: boolean) => boolean };
+export const landingRequest = Symbol('prepare landing request');
+type PrepareLanding = (prompt: string, attachments: SuperAgentResourceAttachment[]) => string | false;
+export type LandingEntry = SuperAgentHandoffPayload & {
+  [landingCommit]?: (occupied: boolean) => boolean;
+  [landingRequest]?: PrepareLanding;
+};
 
 export type SuperAgentDraftSeed = {
+  prepareLanding?: PrepareLanding;
   landing?: { accept: (occupied: boolean) => boolean; attachments: SuperAgentResourceAttachment[] };
   homepage?: boolean;
   restoreOnly?: boolean;
@@ -71,6 +77,7 @@ export function buildHandoffDraftSeed(
   return {
     id,
     text: payload.prompt,
+    ...(payload[landingRequest] && { prepareLanding: payload[landingRequest] }),
     ...(payload[landingCommit] ? { landing: { accept: payload[landingCommit], attachments: payload.attachments ?? [] } } : {}),
     ...(landingCommit in payload || silentLandingRestore in payload ? { homepage: true } : {}),
     submission: payload.submission,
