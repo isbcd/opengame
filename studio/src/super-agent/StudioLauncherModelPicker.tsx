@@ -127,6 +127,7 @@ export function StudioLauncherModelPicker({
     if (!runtimesDir) return;
     const update = resolveRuntimeSelectionUpdate({
       runtimesDir,
+      runtimesLoading,
       availableRuntimes,
       selection: { runtimeId: selection.runtimeId, engine: selection.engine, model: selection.model },
       agents,
@@ -148,7 +149,7 @@ export function StudioLauncherModelPicker({
       model: update.model,
       reasoning: update.reasoning,
     });
-  }, [runtimesDir, availableRuntimes, selection.runtimeId, selection.engine, selection.model, agentDir, agents, lastCloudModel]);
+  }, [runtimesDir, runtimesLoading, availableRuntimes, selection.runtimeId, selection.engine, selection.model, agentDir, agents, lastCloudModel]);
 
   useEffect(() => {
     setBrowsingEngine(selection.engine);

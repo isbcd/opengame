@@ -44,7 +44,13 @@ import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
 import { AccountHandoffCard } from './AccountHandoffCard';
 import { BalanceGateActionCard, type ResolvedGateStudio } from './BalanceGateActionCard';
 import { PilotFailureCard } from './PilotFailureCard';
-import { classifyMonetizationGateError } from '../../../shared/monetization-gate';
+import {
+  FallbackModelSwitchButton,
+  isQuotaOrRateLimitedTurnError,
+  resolveSwitchFallbackMode,
+  type FallbackCloudModel,
+  type SwitchModelRetryMode,
+} from './pilotFallbackModel';
 import type { AccountHandoffResume } from './useAccountHandoff';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { openBalanceGate, openConcurrencyGate } from '../motion/monetization/monetizationGateBus';
@@ -2440,6 +2446,8 @@ export function ExecutionTimeline({
   onContinue,
   onExpandMarketingKit,
   onChooseModel,
+  fallbackCloudModel,
+  onSwitchModelAndRetry,
   onSubmitChoiceCard,
   onChoiceCardDraftChange,
   agentRecovery,
@@ -2476,6 +2484,8 @@ export function ExecutionTimeline({
   onContinue?: () => void;
   onExpandMarketingKit?: (heroArtifact: SuperAgentArtifact) => void;
   onChooseModel?: () => void;
+  fallbackCloudModel?: FallbackCloudModel;
+  onSwitchModelAndRetry?: (modelId: string, mode: SwitchModelRetryMode) => void;
   onSubmitChoiceCard?: (submission: SuperAgentChoiceCardSubmit) => Promise<boolean> | boolean;
   onChoiceCardDraftChange?: (draft: SuperAgentChoiceCardDraft | null) => void;
   /** Recovery details for a turn that failed because the local Agent is not signed in (errorCode AUTH_ERROR). */
@@ -2628,7 +2638,9 @@ export function ExecutionTimeline({
   const lastTurnActionCards = (lastTurn?.actionCards ?? []).filter(card => billingAvailable || !isBillingActionCard(card));
   const hasTopUpActionCard = lastTurnActionCards.some(card => card.kind === 'top_up');
   const blocked = chat.state === 'failed' && chat.pilotFailure?.canContinue === false;
-  const pilotFailure = billingAvailable && blocked ? chat.pilotFailure : undefined;
+  const pilotFailure = blocked && (billingAvailable || chat.pilotFailure?.guidance === 'choose_model') ? chat.pilotFailure : undefined;
+  const switchToFallbackMode = resolveSwitchFallbackMode(lastTurn);
+  const canSwitchToFallbackModel = Boolean(fallbackCloudModel && onSwitchModelAndRetry);
   const suppressMonetizationErrorCard = shouldSuppressPausedCardForMonetization(chat, lastTurnActionCards);
   const showAgentAuthError = Boolean(chat.error && chat.errorCode === 'AUTH_ERROR' && !isPilotModelAuthFailedMessage(chat.error));
   const showInterruptedCard = !busy && !sending && !chat.error && (
@@ -3160,11 +3172,11 @@ export function ExecutionTimeline({
 
       {pilotFailure && pilotFailure.guidance !== 'top_up' && (
         <PilotFailureCard
-          key={`pilot-failure:${chat.id}:${chat.updatedAt}`}
-          failure={pilotFailure}
-          message={chat.error}
-          studioId={resolvedChatStudio}
-          onChooseModel={onChooseModel}
+          key={`pilot-failure:${chat.id}:${chat.updatedAt}`} failure={pilotFailure} message={chat.error}
+          studioId={resolvedChatStudio} onChooseModel={onChooseModel}
+          fallbackModelLabel={canSwitchToFallbackModel ? fallbackCloudModel?.label : undefined}
+          onSwitchToFallbackModel={canSwitchToFallbackModel && fallbackCloudModel && onSwitchModelAndRetry ? () => onSwitchModelAndRetry(fallbackCloudModel.id, switchToFallbackMode) : undefined}
+          disabled={Boolean(continueDisabled || busy || sending)}
         />
       )}
 
@@ -3191,6 +3203,7 @@ export function ExecutionTimeline({
         }
         if (!turnFailure) return null;
         const formattedErr = formatConsumerChatError(turnFailure, t);
+        const showErrorCardFallbackModelSwitch = !blocked && canSwitchToFallbackModel && (chat.errorCode === 'MODEL_ERROR' || quotaOrRateLimited === 'rate_limited');
         return (
           <div className="om-sa-error-card" role="alert">
             <span className="om-sa-error-icon" aria-hidden="true">
@@ -3212,6 +3225,9 @@ export function ExecutionTimeline({
               >
                 <span>{t('Check plan & credits')}</span>
               </Button>
+            )}
+            {showErrorCardFallbackModelSwitch && fallbackCloudModel && onSwitchModelAndRetry && (
+              <FallbackModelSwitchButton fallbackModel={fallbackCloudModel} disabled={continueDisabled || busy || sending} studioId={resolvedChatStudio} onClick={() => onSwitchModelAndRetry(fallbackCloudModel.id, switchToFallbackMode)} />
             )}
             {!blocked && onContinue && (
               <Button variant="plain" className="om-sa-continue-btn"
@@ -3264,28 +3280,6 @@ export function ExecutionTimeline({
     </div>
     </PreviewLinkContext.Provider>
   );
-}
-
-function isQuotaOrRateLimitedTurnError(
-  rawError: string,
-  errorCode?: string,
-): 'quota' | 'rate_limited' | null {
-  const normalizedCode = (errorCode ?? '').trim().toLowerCase();
-  if (normalizedCode === 'payment_required' || normalizedCode === 'http_402') {
-    return 'quota';
-  }
-  const classified = classifyMonetizationGateError(
-    { code: errorCode, message: rawError },
-    { provider: 'opendesign' },
-  );
-  if (classified?.kind === 'balance') {
-    return 'quota';
-  }
-  const lower = rawError.toLowerCase();
-  if (errorCode === 'RATE_LIMITED' || lower.includes('rate_limited') || lower.includes('rate limit')) {
-    return 'rate_limited';
-  }
-  return null;
 }
 
 function isBillingActionCard(card: SuperAgentActionCard) {

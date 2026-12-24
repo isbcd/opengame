@@ -111,6 +111,7 @@ export type RuntimeSelectionUpdate =
 
 export function resolveRuntimeSelectionUpdate(options: {
   runtimesDir: { defaultRuntimeId?: string | null; localDirectAvailable?: boolean };
+  runtimesLoading?: boolean;
   availableRuntimes: AgentRuntimeInfo[];
   selection: { runtimeId?: string; engine: SuperAgentEngine; model: string };
   agents: LocalAgent[];
@@ -123,6 +124,7 @@ export function resolveRuntimeSelectionUpdate(options: {
 }): RuntimeSelectionUpdate | null {
   const {
     runtimesDir,
+    runtimesLoading = false,
     availableRuntimes,
     selection,
     agents,
@@ -141,7 +143,7 @@ export function resolveRuntimeSelectionUpdate(options: {
   );
 
   const current = selection.runtimeId ? online.find(item => item.id === selection.runtimeId) : undefined;
-  if (current?.id === PILOT_RUNTIME_ID && allowCloudDraftSync && !userPicked && lastCloudModel !== undefined) {
+  if (current?.id === PILOT_RUNTIME_ID && !runtimesLoading && allowCloudDraftSync && !userPicked && lastCloudModel !== undefined) {
     // A draft shows the user's last pick, else follows the latest Pilot default until the user picks a model (OPEND-6233).
     const draftModel = preferredCloudModel(current, selection.engine, lastCloudModel);
     if (draftModel && selection.model !== draftModel) {
@@ -162,8 +164,8 @@ export function resolveRuntimeSelectionUpdate(options: {
     ?? (!runtimesDir.localDirectAvailable ? online.find(item => item.runnableAgentIds.length > 0) ?? online[0] : undefined);
   if (!preferred) return null;
 
-  // Wait for the user's last pick so the picker does not show Pilot's default first (OPEND-6233).
-  if (preferred.id === PILOT_RUNTIME_ID && lastCloudModel === undefined) return null;
+  // Wait for the user's last pick (and any in-flight runtime refresh after sign-in) so the picker never stamps a stale guest default (OPEND-6233).
+  if (preferred.id === PILOT_RUNTIME_ID && (lastCloudModel === undefined || runtimesLoading)) return null;
   const firstEngine = engineFor(preferred) ?? selection.engine;
   const cloudDefault = preferred.id === PILOT_RUNTIME_ID
     ? preferredCloudModel(preferred, firstEngine, lastCloudModel)
