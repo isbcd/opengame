@@ -1713,5 +1713,6 @@
   "Interior slow push-in": "Travelling avant lent intérieur",
   "Warm window light product shot": "Plan produit lumière fenêtre chaude",
   "Product light reveal": "Révélation lumineuse du produit",
-  "Could not save the product. Please try again.": "Impossible d’enregistrer le produit. Veuillez réessayer."
+  "Could not save the product. Please try again.": "Impossible d’enregistrer le produit. Veuillez réessayer.",
+  "No configured models yet. Connect a provider in Settings.": "Aucun modèle configuré pour le moment. Connectez un fournisseur dans les paramètres."
 }

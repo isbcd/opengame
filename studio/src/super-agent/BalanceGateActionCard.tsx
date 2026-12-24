@@ -31,6 +31,7 @@ export interface BalanceGateTeamMemberNotice {
 
 export interface BalanceGateActionCardProps {
   descriptionId: string;
+  modelQuota?: boolean;
   hookId: EntitlementHookId;
   entryId: string;
   resolvedStudio: ResolvedGateStudio;
@@ -57,6 +58,7 @@ export interface BalanceGateActionCardProps {
  */
 export function BalanceGateActionCard({
   descriptionId,
+  modelQuota,
   hookId,
   entryId,
   resolvedStudio,
@@ -97,7 +99,9 @@ export function BalanceGateActionCard({
   const title = isTeamMember ? t('Workspace credits depleted') : t('Credits required to continue');
   const description = isTeamMember
     ? t('This team workspace is out of credits. Contact the workspace owner to top up credits, then click Check balance to continue.')
-    : t('Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.');
+    : modelQuota
+      ? t('Your cloud model balance or plan quota is used up.')
+      : t('Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.');
 
   const v2HookId = normalizeHookId(hookId) ?? 'insufficient_balance_gate';
   const checkoutPendingHookId = isEntitlementHookId(hookId) ? hookId : 'failure_card_topup';

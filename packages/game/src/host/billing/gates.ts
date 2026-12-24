@@ -104,6 +104,7 @@ export function handleMonetizationGateError(error: unknown, context?: Monetizati
 type GateOptions = Omit<MonetizationGateRequest, 'kind'>;
 export const openBalanceGate = (options: GateOptions = {}) => openGate({ kind: 'balance', ...options });
 export const openConcurrencyGate = (options: GateOptions = {}) => openGate({ kind: 'concurrency', ...options });
+export const openResolutionGate = (options: GateOptions = {}) => openGate({ kind: 'resolution', ...options });
 
 export function resolveWorkspaceBillingNotice(
   account?: { activeWorkspace?: { workspaceType?: 'personal' | 'team'; role?: 'owner' | 'admin' | 'editor' | 'viewer'; name?: string } | null } | null,

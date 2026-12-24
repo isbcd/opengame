@@ -10,15 +10,15 @@ import { cn } from '../components/ui/cn';
 import { useI18n } from '../i18n/I18n';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
-import { pickerPricingHref } from '../super-agent/pickerPricingHref';
-import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount, type HostedSubscriptionAccount } from './accountOffer';
+import { safeSessionStorage } from '../utils/safeStorage';
+import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount, openResolutionGate, resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
+import type { HostedSubscriptionAccount } from './accountOffer';
 import { useAccountSummary, type CloudAccountSummary } from './AccountSettings';
 import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { markExternalCheckoutPending, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 import { isOpenDesignProvider, openDesignImageModelTier } from './imageMenuModels';
-import { openResolutionGate, resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
-import { isResolutionLockedForComposer } from './ResolutionLockBadge';
+import { isResolutionLockedForComposer } from '../../../shared/image-resolution-cap';
 import { reportEntitlementGateClick } from './pageTracking';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { isUltraPlanTier, normalizePlanTier } from './yearEndFlagships';
@@ -160,27 +160,29 @@ export function ModelPickerRow({
 }
 
 const YEAR_END_BAR_DISMISSED_KEY = 'om.modelPicker.yearendDismissed.v1';
-const YEAR_END_BAR_DISMISSED_EVENT = 'motion:model-picker-yearend-dismissed';
+const yearEndBarDismissListeners = new Set<() => void>();
 
 function readYearEndBarDismissed(): boolean {
   try {
-    return typeof window !== 'undefined' && window.sessionStorage.getItem(YEAR_END_BAR_DISMISSED_KEY) === '1';
+    return safeSessionStorage()?.getItem(YEAR_END_BAR_DISMISSED_KEY) === '1';
   } catch {
+    // fail-open: private browsing or restricted sessionStorage defaults to undismissed
     return false;
   }
 }
 
 function writeYearEndBarDismissed(): void {
   try {
-    if (typeof window !== 'undefined') {
-      window.sessionStorage.setItem(YEAR_END_BAR_DISMISSED_KEY, '1');
-    }
+    safeSessionStorage()?.setItem(YEAR_END_BAR_DISMISSED_KEY, '1');
   } catch {
-    // Ignore storage quota / private mode failures
+    // fail-open: storage quota or private mode failures do not block dismissal
   }
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new Event(YEAR_END_BAR_DISMISSED_EVENT));
-  }
+  for (const listener of yearEndBarDismissListeners) listener();
+}
+
+function subscribeYearEndBarDismissed(listener: () => void): () => void {
+  yearEndBarDismissListeners.add(listener);
+  return () => { yearEndBarDismissListeners.delete(listener); };
 }
 
 /**
@@ -234,18 +236,28 @@ export function openModelPickerPricing({
       ...(pickerModality !== 'all' ? { modality: pickerModality } : {}),
     });
     if (isDesktopApp()) {
+      // fail-open: desktop shell external URL open is best-effort
       void openExternalUrl(amrPlansHref).catch(() => {});
       return amrPlansHref;
     }
-    const page = window.open(amrPlansHref, '_blank', 'noopener,noreferrer');
+    const page = window.open(amrPlansHref, '_blank');
     if (page) {
-      try { page.opener = null; } catch {}
+      try {
+        page.opener = null;
+      } catch {
+        // fail-open: cross-origin opener clearing can throw in restricted browsers
+      }
       return amrPlansHref;
     }
-    try { window.location.assign(amrPlansHref); } catch {}
+    try {
+      window.location.assign(amrPlansHref);
+    } catch {
+      // fail-open: non-browser test environments may disallow location.assign
+    }
     return amrPlansHref;
   }
 
+  // fail-open: fallback to external browser if in-app plans dialog fails to open
   void openPlansDialogWith(attribution).catch(() => openExternalUrl(amrPlansHref)).catch(() => {});
   return amrPlansHref;
 }
@@ -282,11 +294,7 @@ export function ModelPickerYearEndBar({
   const [dismissed, setDismissed] = useState<boolean>(readYearEndBarDismissed);
   const wasOpen = useRef(false);
 
-  useEffect(() => {
-    const sync = () => setDismissed(readYearEndBarDismissed());
-    window.addEventListener(YEAR_END_BAR_DISMISSED_EVENT, sync);
-    return () => window.removeEventListener(YEAR_END_BAR_DISMISSED_EVENT, sync);
-  }, []);
+  useEffect(() => subscribeYearEndBarDismissed(() => setDismissed(readYearEndBarDismissed())), []);
 
   useEffect(() => {
     if (open) {
@@ -321,15 +329,17 @@ export function ModelPickerYearEndBar({
   const resolveHref = (id: string, persistAuthContext = false) => {
     try {
       if (surface === 'agent') {
-        return pickerPricingHref({
-          locale,
-          source: yearEndSource,
-          entryId: id,
-          studioId,
-          account: (account as CloudAccountSummary | null) ?? null,
-          cloudWeb,
-          persistAuthContext,
-        });
+        const href = yearEndHandoff
+          ? campaignPricingHref(locale, yearEndSource, id, true, { ...yearEndBinding, studioId, persistAuthContext })
+          : campaignPricingUrl(locale, yearEndSource, id, {
+              studioId,
+              modality: 'all',
+              account: (account as CloudAccountSummary | null) ?? null,
+              persistAuthContext,
+            });
+        const url = new URL(href);
+        url.searchParams.set('studio_id', studioId);
+        return url.href;
       }
       return yearEndHandoff
         ? campaignPricingHref(locale, yearEndSource, id, true, { ...yearEndBinding, ...(persistAuthContext ? { persistAuthContext: true } : {}) })
@@ -340,6 +350,7 @@ export function ModelPickerYearEndBar({
             ...(persistAuthContext ? { persistAuthContext: true } : {}),
           });
     } catch {
+      // fail-open: invalid base origin falls back to inert pricing anchor
       return '#pricing';
     }
   };
@@ -442,6 +453,7 @@ export function ModelPickerUpgradeBar({
   onClick,
   previewHover = false,
   className,
+  buttonClassName,
 }: {
   copy: string;
   ctaLabel?: string;
@@ -449,15 +461,12 @@ export function ModelPickerUpgradeBar({
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
   previewHover?: boolean;
   className?: string;
+  buttonClassName?: string;
 }) {
   const { t } = useI18n();
   const [dismissed, setDismissed] = useState<boolean>(readYearEndBarDismissed);
 
-  useEffect(() => {
-    const sync = () => setDismissed(readYearEndBarDismissed());
-    window.addEventListener(YEAR_END_BAR_DISMISSED_EVENT, sync);
-    return () => window.removeEventListener(YEAR_END_BAR_DISMISSED_EVENT, sync);
-  }, []);
+  useEffect(() => subscribeYearEndBarDismissed(() => setDismissed(readYearEndBarDismissed())), []);
 
   if (dismissed) return null;
 
@@ -466,7 +475,7 @@ export function ModelPickerUpgradeBar({
       <Button
         variant="plain"
         type="button"
-        className="om-sa-model-yearend-bar"
+        className={cn('om-sa-model-yearend-bar', buttonClassName)}
         onClick={onClick}
       >
         {exposure}

@@ -1713,5 +1713,6 @@
   "Interior slow push-in": "İç Mekân Yavaş Yaklaşma",
   "Warm window light product shot": "Sıcak Pencere Işığında Ürün Çekimi",
   "Product light reveal": "Ürün Işıkla Ortaya Çıkışı",
-  "Could not save the product. Please try again.": "Ürün kaydedilemedi. Lütfen tekrar deneyin."
+  "Could not save the product. Please try again.": "Ürün kaydedilemedi. Lütfen tekrar deneyin.",
+  "No configured models yet. Connect a provider in Settings.": "Henüz yapılandırılmış model yok. Ayarlar bölümünden bir sağlayıcı bağlayın."
 }

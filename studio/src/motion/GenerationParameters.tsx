@@ -20,7 +20,7 @@ import { useI18n } from '../i18n/I18n';
 import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
 import { peekCachedGateway } from './gatewayCache';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndClickV2, reportYearEndView, reportYearEndViewV2, yearEndExposureKey, yearEndFields } from './yearEndTracking';
-import { RiAddLine, RiArrowDownSLine, RiArrowRightSLine, RiCheckLine, RiEqualizerLine, RiFlashlightFill, RiLockLine, RiRefreshLine, RiRulerLine, RiStackLine, RiTimeLine, RiVolumeMuteLine, RiVolumeUpLine } from 'open-design-ui/icons';
+import { RiAddLine, RiArrowDownSLine, RiArrowRightSLine, RiCheckLine, RiEqualizerLine, RiLockLine, RiRefreshLine, RiRulerLine, RiStackLine, RiTimeLine, RiVolumeMuteLine, RiVolumeUpLine } from 'open-design-ui/icons';
 
 export type ParameterDraft = { values: Record<string, unknown>; advanced: string };
 export const emptyParameters: ParameterDraft = { values: {}, advanced: '{}' };
@@ -423,6 +423,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
     return (
       <ModelPickerUpgradeBar
         className="om-sa-resolution-yearend-wrap"
+        buttonClassName="om-resolution-yearend-hint"
         copy={t('Year-End 60% off · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })}
         exposure={openPopover !== null ? (
           <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `resolution_hint|${resolutionHintEntryId}`)} report={() => {
@@ -473,38 +474,6 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
           })}
         </div>
         {renderLockedResolutionHint(field, options)}
-      </>
-    );
-  };
-
-  const renderVerticalChoices = (field: GenerationOption) => {
-    const current = value(field);
-    const list = choicesFor(field);
-    if (field.key === 'resolution') return renderResolutionList(field, list, true);
-    return (
-      <>
-        <div className="om-vertical-menu" role="group" aria-label={t(field.label)}>
-          {list.map(option => {
-            const locked = lockedChoice(field, option.value);
-            const active = !locked && current === option.value;
-            const displayLabel = t(option.label);
-            return (
-              <Button
-                variant="plain"
-                key={String(option.value)}
-                className="om-vertical-option"
-                disabled={constraints[field.key] !== undefined && constraints[field.key] !== option.value}
-                aria-pressed={active}
-                data-locked={locked || undefined}
-                onClick={() => set(field, option.value, true)}
-              >
-                <span className="om-vertical-option-label">{displayLabel}</span>
-                {locked ? <LockedTierBadge fieldKey={field.key} value={option.value} iconSize={12} /> : active ? <RiCheckLine size={14} /> : null}
-              </Button>
-            );
-          })}
-        </div>
-        {renderLockedResolutionHint(field, list)}
       </>
     );
   };

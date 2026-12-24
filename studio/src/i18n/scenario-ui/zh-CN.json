@@ -1713,5 +1713,6 @@
   "Interior slow push-in": "室内首帧缓推",
   "Warm window light product shot": "暖窗光产品镜头",
   "Product light reveal": "产品光影揭示",
-  "Could not save the product. Please try again.": "产品没有保存成功，请重试。"
+  "Could not save the product. Please try again.": "产品没有保存成功，请重试。",
+  "No configured models yet. Connect a provider in Settings.": "暂无已配置的模型，请前往设置连接模型服务商。"
 }

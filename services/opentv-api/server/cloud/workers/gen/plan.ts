@@ -26,6 +26,10 @@ export interface StepMediaInput {
   sourceNodeId: string;
   role: StepMediaRole;
   targetHandle?: string;
+  /** When bound at quote confirmation time, the upstream node must still point to this exact asset ID. */
+  expectedAssetId?: string;
+  /** When bound at quote confirmation time, the upstream asset bytes must still match this SHA-256. */
+  expectedSha256?: string;
 }
 
 export interface StepStaticAsset {
@@ -242,6 +246,8 @@ function classifyMediaRole(
   const handle = normalizeHandle(rawHandle);
   const isTextTarget = targetKind === 'text' || targetKind === 'script';
   if (VIDEO_SOURCE_KINDS.has(sourceKind)) {
+    // Adapt cuts preserve DAG order without importing a different scene.
+    if (targetKind === 'video' && handle === 'adapt_sequence') return null;
     return targetKind === 'video' || isTextTarget ? 'video_ref' : null;
   }
   if (!IMAGE_SOURCE_KINDS.has(sourceKind)) return null;

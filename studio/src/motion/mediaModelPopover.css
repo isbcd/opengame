@@ -314,6 +314,7 @@
 }
 
 :is(.om-sa-creation-settings, .om-sa-motion-settings) .om-sa-mode-menu-head {
+  flex: 0 0 auto;
   min-height: var(--motion-space-24);
   padding: 0;
 }
