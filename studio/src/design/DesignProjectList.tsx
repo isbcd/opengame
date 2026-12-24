@@ -8,7 +8,7 @@ import {
   type DesignEditorApp, type DesignProject, type DesignScenarioId,
 } from '../../../shared/design-project';
 import { IconButton } from 'open-design-ui/icon-button';
-import { SettingsDialog } from '../motion/settingsPrimitives';
+import { Modal } from 'open-design-ui/modal';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
@@ -699,31 +699,29 @@ export function DesignProjectList({
         )}
       </Popover.Root>
       {confirmProjectAction && (
-        <SettingsDialog
-          onClose={() => { if (!confirmingProjectAction) setConfirmProjectAction(null); }}
+        <Modal
+          open
+          size="sm"
           title={confirmProjectAction.kind === 'trash' ? t('Move to Trash') : t('Delete project')}
+          confirmVariant="danger"
+          confirmLoading={confirmingProjectAction}
+          labels={{
+            cancel: t('Cancel'),
+            confirm: confirmProjectAction.kind === 'trash' ? t('Move to Trash') : t('Delete'),
+            close: t('Close'),
+          }}
+          onOpenChange={open => { if (!open && !confirmingProjectAction) setConfirmProjectAction(null); }}
+          onConfirm={async () => {
+            await executeConfirmedProjectAction();
+            return false;
+          }}
         >
-          <div className="om-asset-action-dialog">
-            <p className="om-muted">
-              {confirmProjectAction.kind === 'trash'
-                ? t('Move "{title}" to trash?', { title: confirmProjectAction.project.title })
-                : t('Delete "{title}"? This cannot be undone.', { title: confirmProjectAction.project.title })}
-            </p>
-            <div className="om-asset-action-dialog-foot">
-              <Button size="sm" type="button" variant="ghost" disabled={confirmingProjectAction} onClick={() => setConfirmProjectAction(null)}>
-                {t('Cancel')}
-              </Button>
-              <Button size="sm"
-                type="button"
-                variant="danger"
-                loading={confirmingProjectAction}
-                onClick={() => void executeConfirmedProjectAction()}
-              >
-                {confirmProjectAction.kind === 'trash' ? t('Move to Trash') : t('Delete')}
-              </Button>
-            </div>
-          </div>
-        </SettingsDialog>
+          <p className="m-0 text-text-muted">
+            {confirmProjectAction.kind === 'trash'
+              ? t('Move "{title}" to trash?', { title: confirmProjectAction.project.title })
+              : t('Delete "{title}"? This cannot be undone.', { title: confirmProjectAction.project.title })}
+          </p>
+        </Modal>
       )}
       <StudioToastViewport {...toast} />
     </div>
