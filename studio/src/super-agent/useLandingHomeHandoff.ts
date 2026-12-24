@@ -27,7 +27,7 @@ import {
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
 import { landingTerminal } from './landingTerminal';
 import { landingCommit, type LandingEntry } from './optimisticHandoff';
-import { useLandingDraft } from './useLandingDraft';
+import { pageOwnerChanged, useLandingDraft } from './useLandingDraft';
 import { uploadSuperAgentFile } from './superAgentClient';
 
 // Object spread keeps this guard through queueing. JSON serialization never carries it.
@@ -90,7 +90,8 @@ async function readHostedAccountIdentity(): Promise<HostedAccountIdentity | 'sig
     if (account.state !== 'signed-in') return null;
     const appUserId = account.appUserId?.trim();
     const workspaceId = account.activeWorkspace?.id?.trim();
-    return appUserId ? { appUserId, workspaceId: workspaceId ?? '' } : null;
+    const userId = account.userId?.trim();
+    return appUserId ? { appUserId, userId, workspaceId: userId ? workspaceId ?? '' : '' } : null;
   } catch {
     console.warn('[useLandingHomeHandoff] Waiting for a verified account.');
     return null;
@@ -262,7 +263,7 @@ function useStudioLandingHomeHandoff({
       const current = owner && refresh ? await readHostedAccountIdentity() : owner;
       if (!stillHere()) return 'left';
       if (current === 'signed-out' || (owner && !current?.workspaceId) || epoch !== latestRef.current.cloudAccountEpoch) return 'wait';
-      if (!sameHostedAccountIdentity(owner, current)) {
+      if (!sameHostedAccountIdentity(owner, current) || (owner && pageOwnerChanged(owner))) {
         stopForOwner(handoffId, urlHref);
         return 'stop';
       }
@@ -288,6 +289,10 @@ function useStudioLandingHomeHandoff({
     let submitted = false;
     payload[landingCommit] = occupied => {
       // After submission, any new input belongs to the next turn. Even a failed request must not replace it.
+      if (owner && pageOwnerChanged(owner)) {
+        if (!submitted) stopForOwner(handoffId, urlHref);
+        return false;
+      }
       if (submitted) return !occupied;
       if (occupied) return !conflict(handoffId, urlHref, owner, true, true);
       event.expectEditor();
@@ -470,7 +475,7 @@ function useStudioLandingHomeHandoff({
           const prior = claimedRef.current?.id === homeHandoffId ? claimedRef.current : null;
           if (prior?.guestIdentityUncertain && !prior.owner) return explainGuestFailure();
           if ((prior?.owner && owner && conflictsWithLandingOwner(prior.owner, owner)) ||
-              landingOwnerAccess(peeked, owner) === 'mismatch') {
+              landingOwnerAccess(peeked, owner) === 'mismatch' || (owner && pageOwnerChanged(owner))) {
             stopForOwner(homeHandoffId, url.href);
             return;
           }
@@ -529,6 +534,7 @@ function useStudioLandingHomeHandoff({
           if (accountEpochChanged()) { unavailable = true; return; }
 
           let matchedModelId: string | null = null;
+          if (owner && pageOwnerChanged(owner)) return stopForOwner(homeHandoffId, url.href);
           const liveSelection = latestRef.current.selection;
           if (record.model) {
             const wanted = record.model.trim().toLowerCase();
@@ -568,7 +574,7 @@ function useStudioLandingHomeHandoff({
               unavailable = true;
               return;
             }
-            if (!sameHostedAccountIdentity(owner, accountAfterUpload)) {
+            if (!sameHostedAccountIdentity(owner, accountAfterUpload) || pageOwnerChanged(owner)) {
               stopForOwner(homeHandoffId, url.href);
               return;
             }

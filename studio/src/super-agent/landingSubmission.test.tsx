@@ -104,3 +104,15 @@ it('does not restore or resubmit a successfully sent manual draft after a fresh 
     expect(mocks.claim).toHaveBeenCalledTimes(1);
   } finally { await close(); }
 });
+
+it('rejects a different Studio user even when the app account and workspace match', async () => {
+  const { mount, workspace, close } = setup();
+  try {
+    await mount(1);
+    mocks.href = 'https://example.test/agent';
+    mocks.hold.mockClear();
+    mocks.account.mockResolvedValue({ state: 'signed-in', appUserId: 'app-A', userId: 'B', activeWorkspace: { id: workspace } });
+    await mount(2);
+    expect(mocks.hold).not.toHaveBeenCalled();
+  } finally { await close(); }
+});

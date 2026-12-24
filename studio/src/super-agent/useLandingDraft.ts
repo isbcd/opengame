@@ -3,10 +3,15 @@ import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { STUDIO_LOGOUT_REVISION } from '../../../shared/draft-carry';
 import { currentGameUrl } from '../gameHostBoundary/chrome';
 import { holdSuperAgentHandoff } from '../motion/superAgentHandoff';
-import { subscribePrivateStorageInvalidation } from '../motion/swrCache';
+import { getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { landingRequest, silentLandingRestore, type LandingEntry } from './optimisticHandoff';
 import { peekLandingHomeHandoffId, sameHostedAccountIdentity, type HostedAccountIdentity } from './landingHomeHandoff';
+
+export function pageOwnerChanged(owner: HostedAccountIdentity) {
+  const page = getPrivateSwrIdentity();
+  return Boolean(page && owner.userId && owner.workspaceId && page !== `${owner.userId}:${owner.workspaceId}`);
+}
 
 export type LandingEditor = {
   requestId?: string;
@@ -126,7 +131,7 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     const snapshot = editor.current;
     if (snapshot?.occupied || snapshot?.hasLandingInput?.() || (!queued && snapshot?.busy)) return true;
     const stored = owner && !window.opener ? readDraft() : null;
-    if (!stored || stored.payload.requestId === id || !sameHostedAccountIdentity(stored.owner, owner)) return false;
+    if (!owner || !stored || stored.payload.requestId === id || !sameHostedAccountIdentity(stored.owner, owner)) return false;
     // A previous visit can have a saved draft even before this page has rendered its text.
     restore(stored);
     return true;
@@ -147,6 +152,10 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
       if (readDraft()?.payload.requestId !== saved.payload.requestId) return;
       if (owner === 'signed-out' || !sameHostedAccountIdentity(owner, saved.owner)) { leave(); return; }
       if (current.current || editor.current?.busy || editor.current?.occupied) return;
+      if (pageOwnerChanged(owner)) {
+        latest.current.onNotice?.('Switch back to the original account and workspace to retrieve your prompt.');
+        return;
+      }
       restore(saved);
     });
     return () => { cancelled = true; };
