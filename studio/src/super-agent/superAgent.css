@@ -2516,14 +2516,6 @@ button.om-sa-stream-title:hover:not(:disabled) {
   display: none;
 }
 
-.om-sa-model-rail-sep {
-  width: 20px;
-  height: 1px;
-  background: var(--motion-border-subtle);
-  margin: 2px 0;
-  flex: 0 0 auto;
-}
-
 .om-sa-model-rail-btn {
   position: relative;
   display: inline-flex;
@@ -2678,13 +2670,6 @@ button.om-sa-stream-title:hover:not(:disabled) {
   overscroll-behavior: contain;
 }
 
-.om-sa-model-section-label {
-  padding: var(--motion-space-6) var(--motion-space-10);
-  color: var(--motion-muted);
-  font-size: var(--motion-text-xs);
-  font-weight: var(--motion-weight-semibold);
-}
-
 .om-sa-model-loading {
   display: flex;
   flex-direction: column;
@@ -2834,48 +2819,6 @@ button.om-sa-stream-title:hover:not(:disabled) {
   gap: 2px;
   padding-right: var(--motion-space-6);
   flex: 0 0 auto;
-}
-
-.om-sa-model-fav-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--motion-radius-sm);
-  background: transparent;
-  color: var(--motion-muted);
-  opacity: 0.42;
-  line-height: 0;
-  transition: opacity var(--motion-duration-fast) var(--motion-ease-out), color var(--motion-duration-fast) var(--motion-ease-out);
-}
-
-.om-sa-model-row[data-active] .om-sa-model-fav-btn {
-  opacity: 0.72;
-}
-
-.om-sa-model-row:hover .om-sa-model-fav-btn,
-.om-sa-model-row:focus-within .om-sa-model-fav-btn,
-.om-sa-model-fav-btn[data-favorited] {
-  opacity: 1;
-}
-
-.om-sa-model-fav-btn:hover,
-.om-sa-model-fav-btn:active,
-[data-motion-studio] .om-sa-model-fav-btn:hover,
-[data-motion-studio] .om-sa-model-fav-btn:active {
-  background: transparent;
-  box-shadow: none;
-  color: var(--motion-text);
-  transform: none;
-}
-
-.om-sa-model-fav-btn[data-favorited] {
-  color: var(--motion-accent);
 }
 
 .om-sa-model-check {
@@ -3163,12 +3106,6 @@ button.om-sa-stream-title:hover:not(:disabled) {
     border-bottom: 1px solid var(--motion-border-subtle);
   }
 
-  .om-sa-model-rail-sep {
-    width: 1px;
-    height: 18px;
-    margin: 0 2px;
-  }
-
   .om-sa-model-rail-btn[data-active]::before {
     left: 6px;
     right: 6px;
@@ -3210,7 +3147,6 @@ button.om-sa-stream-title:hover:not(:disabled) {
 @media (prefers-reduced-motion: reduce) {
   .om-sa-model-rail-btn,
   .om-sa-model-row,
-  .om-sa-model-fav-btn,
   .om-sa-model-empty-cta,
   .om-sa-model-thinking-option,
   .om-sa-model-foot-btn {

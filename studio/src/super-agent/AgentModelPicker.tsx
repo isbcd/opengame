@@ -1,6 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { agentSupportsOpenMotionTools, type AgentModel, type LocalAgent } from '../../../shared/local-agents';
@@ -34,43 +34,14 @@ export type EngineChoice = {
   ready: boolean;
 };
 
-type FavoriteModelEntry = {
-  engine: SuperAgentEngine;
-  model: string;
-};
-
 type AgentMemoryEntry = {
   model: string;
   reasoning: string;
 };
 
-const FAVORITES_STORAGE_KEY = 'om.superAgent.favoriteModels.v1';
 const AGENT_MEMORY_STORAGE_KEY = 'om.superAgent.agentMemory.v1';
-const FAVORITES_TAB_ID = '__favorites__';
 
 export { formatReasoningLabel, matchSupportedReasoning, resolveReasoningForModel } from './agentModelReasoning';
-
-function readFavoriteModels(): FavoriteModelEntry[] {
-  try {
-    const raw = readStorage('local', FAVORITES_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((item): item is FavoriteModelEntry => Boolean(item && typeof item.engine === 'string' && typeof item.model === 'string'))
-      .slice(0, 40);
-  } catch {
-    return [];
-  }
-}
-
-function writeFavoriteModels(items: FavoriteModelEntry[]): void {
-  try {
-    writeStorage('local', FAVORITES_STORAGE_KEY, JSON.stringify(items.slice(0, 40)));
-  } catch {
-    // Ignore storage quota / private mode failures
-  }
-}
 
 function readAgentMemory(): Record<string, AgentMemoryEntry> {
   try {
@@ -90,10 +61,6 @@ function writeAgentMemory(map: Record<string, AgentMemoryEntry>): void {
   } catch {
     // Ignore storage quota / private mode failures
   }
-}
-
-function favoriteKey(engine: string, model: string): string {
-  return `${engine}\0${model}`;
 }
 
 export function AgentModelPicker({
@@ -161,7 +128,6 @@ export function AgentModelPicker({
   const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId, modality: 'all' }, { enabled: campaign && !isUltra && !cloudWeb });
   const [activeTab, setActiveTab] = useState<string>(() => browsingEngine);
   const [search, setSearch] = useState('');
-  const [favorites, setFavorites] = useState<FavoriteModelEntry[]>(() => readFavoriteModels());
   const [agentMemory, setAgentMemory] = useState<Record<string, AgentMemoryEntry>>(() => readAgentMemory());
   const searchInputRef = useRef<HTMLInputElement>(null);
   const wasOpenRef = useRef(false);
@@ -175,11 +141,6 @@ export function AgentModelPicker({
     if (!open && wasOpenRef.current) setCampaignEntryId(newCampaignEntryId());
     wasOpenRef.current = open;
   }, [open, selection.engine, browsingEngine]);
-
-  const favoriteSet = useMemo(
-    () => new Set(favorites.map(item => favoriteKey(item.engine, item.model))),
-    [favorites],
-  );
 
   const selectedModelMeta = activeAgent?.models.find(m => m.id === selection.model);
   const selectedModelReasoning = selectedModelMeta?.reasoning ?? [];
@@ -240,18 +201,6 @@ export function AgentModelPicker({
     });
   };
 
-  const toggleFavorite = (engine: SuperAgentEngine, model: string) => {
-    setFavorites(prev => {
-      const key = favoriteKey(engine, model);
-      const exists = prev.some(item => favoriteKey(item.engine, item.model) === key);
-      const next = exists
-        ? prev.filter(item => favoriteKey(item.engine, item.model) !== key)
-        : [{ engine, model }, ...prev].slice(0, 40);
-      writeFavoriteModels(next);
-      return next;
-    });
-  };
-
   const selectModel = (
     choice: EngineChoice,
     model: AgentModel | null,
@@ -305,44 +254,12 @@ export function AgentModelPicker({
     onOpenChange(false);
   };
 
-  const isFavoritesTab = activeTab === FAVORITES_TAB_ID;
-  const activeRailChoice = !isFavoritesTab
-    ? engineChoices.find(item => item.id === activeTab) ?? engineChoices.find(item => item.id === browsingEngine) ?? engineChoices[0]
-    : undefined;
+  const activeRailChoice = engineChoices.find(item => item.id === activeTab)
+    ?? engineChoices.find(item => item.id === browsingEngine)
+    ?? engineChoices[0];
   const currentEngineChoice = engineChoices.find(item => item.id === selection.engine);
 
   const query = search.trim().toLowerCase();
-  const canBookmarkCurrent = Boolean(!query && currentEngineChoice?.ready && selectedModelMeta);
-
-  // Favorites / Cross-agent model entries when viewing Favorites tab
-  const favoriteRows = useMemo(() => {
-    if (!isFavoritesTab) return [];
-    const byEngine = new Map(engineChoices.map(c => [c.id, c]));
-    if (query) {
-      const matches: Array<{ choice: EngineChoice; model: AgentModel }> = [];
-      for (const choice of engineChoices) {
-        if (!choice.ready) continue;
-        for (const model of choice.agent?.models ?? []) {
-          if (
-            model.label.toLowerCase().includes(query)
-            || model.id.toLowerCase().includes(query)
-            || choice.label.toLowerCase().includes(query)
-          ) {
-            matches.push({ choice, model });
-          }
-        }
-      }
-      return matches;
-    }
-    const saved: Array<{ choice: EngineChoice; model: AgentModel }> = [];
-    for (const fav of favorites) {
-      const choice = byEngine.get(fav.engine);
-      if (!choice?.ready) continue;
-      const found = choice.agent?.models.find(m => m.id === fav.model);
-      if (found) saved.push({ choice, model: found });
-    }
-    return saved;
-  }, [isFavoritesTab, engineChoices, favorites, query]);
 
   // Right-hand Thinking Level target: always bound to the active selected model when it supports reasoning
   const thinkingTarget = useMemo<{
@@ -466,29 +383,10 @@ export function AgentModelPicker({
         )}
 
         <div className="om-sa-model-grid" data-has-thinking={hasThinkingColumn || undefined} data-single-agent={cloud || undefined}>
-          {/* Left rail: Favorites + Installed Agents */}
+          {/* Left rail: Installed Agents */}
           {!cloud && <div className="om-sa-model-rail" role="tablist" aria-label={t('Local Agent')}>
-            <Button
-              variant="plain"
-              type="button"
-              role="tab"
-              aria-selected={isFavoritesTab}
-              aria-label={t('Favorites')}
-              title={t('Favorites')}
-              data-active={isFavoritesTab || undefined}
-              className="om-sa-model-rail-btn"
-              onClick={() => {
-                setActiveTab(FAVORITES_TAB_ID);
-                setSearch('');
-              }}
-            >
-              <RemixIcon name={isFavoritesTab ? 'bookmark-fill' : 'bookmark-line'} size={16} />
-            </Button>
-
-            <span className="om-sa-model-rail-sep" aria-hidden="true" />
-
             {engineChoices.map(choice => {
-              const isTabActive = !isFavoritesTab && activeRailChoice?.id === choice.id;
+              const isTabActive = activeRailChoice?.id === choice.id;
               const isCurrentEngine = selection.engine === choice.id;
               const statusHint = choice.ready
                 ? !mediaToolsExpected || agentSupportsOpenMotionTools(choice.agent ?? { id: choice.id })
@@ -558,82 +456,7 @@ export function AgentModelPicker({
               )}
             </div>
 
-            {isFavoritesTab ? (
-              <div className="om-sa-model-list" role="listbox" aria-label={t('Favorites')}>
-                {favoriteRows.length === 0 ? (
-                  <div className="om-sa-model-unavailable">
-                    <p className="om-muted">
-                      {query
-                        ? t('No matching models')
-                        : t('Bookmark models to switch across Agents in one click.')}
-                    </p>
-                    {canBookmarkCurrent && selectedModelMeta && (
-                      <Button
-                        variant="plain"
-                        type="button"
-                        className="om-sa-model-empty-cta"
-                        onClick={() => toggleFavorite(selection.engine, selectedModelMeta.id)}
-                      >
-                        <RemixIcon name="bookmark-line" size={13} />
-                        <span>{t('Bookmark {model}', { model: selectedModelMeta.label })}</span>
-                      </Button>
-                    )}
-                  </div>
-                ) : (
-                  favoriteRows.map(({ choice, model }) => {
-                    const isSelected = selection.engine === choice.id && selection.model === model.id;
-                    const isFav = favoriteSet.has(favoriteKey(choice.id, model.id));
-                    const providerRef = { id: choice.agent?.icon ?? choice.id, custom: false };
-                    const hasReasoning = Boolean(model.reasoning?.length);
-                    return (
-                      <div
-                        key={`${choice.id}:${model.id}`}
-                        className="om-sa-model-row"
-                        data-active={isSelected || undefined}
-                      >
-                        <Button
-                          variant="plain"
-                          type="button"
-                          role="option"
-                          aria-selected={isSelected}
-                          className="om-sa-model-row-main"
-                          onClick={() => selectModel(choice, model)}
-                        >
-                          <span className="om-sa-model-avatar" data-engine={choice.id} aria-hidden="true">
-                            <ModelAvatar name={model.label} modelId={model.id} provider={providerRef} preferMark />
-                          </span>
-                          <span className="om-sa-model-option-text">
-                            <strong>{model.label}</strong>
-                            {!cloud && <span className="om-sa-model-tag" data-tone={choice.id}>{choice.label}</span>}
-                            {hasReasoning && (
-                              <span className="om-sa-model-tag" data-tone="reasoning" aria-hidden="true">
-                                <RemixIcon name="sparkling-fill" size={10} />
-                              </span>
-                            )}
-                          </span>
-                        </Button>
-                        <div className="om-sa-model-row-end">
-                          <IconButton
-                            variant="plain"
-                            className="om-sa-model-fav-btn"
-                            data-favorited={isFav || undefined}
-                            aria-label={t(isFav ? 'Remove from favorites' : 'Add to favorites')}
-                            title={t(isFav ? 'Remove from favorites' : 'Add to favorites')}
-                            aria-pressed={isFav}
-                            onClick={event => {
-                              event.stopPropagation();
-                              toggleFavorite(choice.id, model.id);
-                            }}
-                            icon={<RemixIcon name={isFav ? 'bookmark-fill' : 'bookmark-line'} size={13} />}
-                          />
-                          {isSelected && <RemixIcon name="check-line" size={14} className="om-sa-model-check" />}
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            ) : activeRailChoice ? (() => {
+            {activeRailChoice ? (() => {
               const choice = activeRailChoice;
               const allModels = choice.ready ? (choice.agent?.models ?? []) : [];
               const available = onGuestPick ? allModels.filter(m => !locked.some(row => row.id === m.id)) : allModels;
@@ -646,9 +469,6 @@ export function AgentModelPicker({
                     || m.id.toLowerCase().includes(query),
                   )
                 : available;
-              const isBookmarked = (model: AgentModel) => favoriteSet.has(favoriteKey(choice.id, model.id));
-              const pinned = cloud && !query ? filteredModels.filter(isBookmarked) : [];
-              const models = pinned.length ? [...pinned, ...filteredModels.filter(model => !isBookmarked(model))] : filteredModels;
               const providerRef = { id: choice.agent?.icon ?? choice.id, custom: false };
               const isDefaultSelected = selection.engine === choice.id && selection.model === 'default';
               const showDefaultRow = !cloud && (!query || choice.label.toLowerCase().includes(query) || 'default'.includes(query));
@@ -782,57 +602,41 @@ export function AgentModelPicker({
                         </div>
                       )}
 
-                      {models.map((model, index) => {
+                      {filteredModels.map(model => {
                         const isSelected = selection.engine === choice.id && selection.model === model.id;
-                        const isFav = isBookmarked(model);
                         const hasReasoning = Boolean(model.reasoning?.length);
                         return (
-                          <Fragment key={`${choice.id}:${model.id}`}>
-                            {pinned.length > 0 && (index === 0 || index === pinned.length) && (
-                              <div className="om-sa-model-section-label" role="presentation">{t(index === 0 ? 'Favorites' : 'All')}</div>
-                            )}
-                            <div
-                              className="om-sa-model-row"
-                              data-active={isSelected || undefined}
+                          <div
+                            key={`${choice.id}:${model.id}`}
+                            className="om-sa-model-row"
+                            data-active={isSelected || undefined}
+                          >
+                            <Button
+                              variant="plain"
+                              type="button"
+                              role="option"
+                              aria-selected={isSelected}
+                              className="om-sa-model-row-main"
+                              onClick={() => selectModel(choice, model)}
                             >
-                              <Button
-                                variant="plain"
-                                type="button"
-                                role="option"
-                                aria-selected={isSelected}
-                                className="om-sa-model-row-main"
-                                onClick={() => selectModel(choice, model)}
-                              >
-                                <span className="om-sa-model-avatar" data-engine={choice.id} aria-hidden="true">
-                                  <ModelAvatar name={model.label} modelId={model.id} provider={providerRef} preferMark />
-                                </span>
-                                <span className="om-sa-model-option-text">
-                                  <strong>{model.label}</strong>
-                                  {hasReasoning && (
-                                    <span className="om-sa-model-tag" data-tone="reasoning" aria-hidden="true">
-                                      <RemixIcon name="sparkling-fill" size={10} />
-                                    </span>
-                                  )}
-                                </span>
-                              </Button>
+                              <span className="om-sa-model-avatar" data-engine={choice.id} aria-hidden="true">
+                                <ModelAvatar name={model.label} modelId={model.id} provider={providerRef} preferMark />
+                              </span>
+                              <span className="om-sa-model-option-text">
+                                <strong>{model.label}</strong>
+                                {hasReasoning && (
+                                  <span className="om-sa-model-tag" data-tone="reasoning" aria-hidden="true">
+                                    <RemixIcon name="sparkling-fill" size={10} />
+                                  </span>
+                                )}
+                              </span>
+                            </Button>
+                            {isSelected && (
                               <div className="om-sa-model-row-end">
-                                <IconButton
-                                  variant="plain"
-                                  className="om-sa-model-fav-btn"
-                                  data-favorited={isFav || undefined}
-                                  aria-label={t(isFav ? 'Remove from favorites' : 'Add to favorites')}
-                                  title={t(isFav ? 'Remove from favorites' : 'Add to favorites')}
-                                  aria-pressed={isFav}
-                                  onClick={event => {
-                                    event.stopPropagation();
-                                    toggleFavorite(choice.id, model.id);
-                                  }}
-                                  icon={<RemixIcon name={isFav ? 'bookmark-fill' : 'bookmark-line'} size={13} />}
-                                />
-                                {isSelected && <RemixIcon name="check-line" size={14} className="om-sa-model-check" />}
+                                <RemixIcon name="check-line" size={14} className="om-sa-model-check" />
                               </div>
-                            </div>
-                          </Fragment>
+                            )}
+                          </div>
                         );
                       })}
 

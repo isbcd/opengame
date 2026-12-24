@@ -11430,8 +11430,7 @@ it('opens Visualization with type quick-switch, Engine & Data pills, skill pinni
   }
 });
 
-it('switches Agent, model, thinking level across Antigravity/Claude/Codex and bookmarks favorites in the 3-column model picker', async () => {
-  localStorage.removeItem('om.superAgent.favoriteModels.v1');
+it('switches Agent, model, and thinking level across Antigravity/Claude/Codex in the 3-column model picker', async () => {
   localStorage.removeItem('om.superAgent.agentMemory.v1');
   const turnBodies: any[] = [];
   let chatCounter = 0;
@@ -11589,19 +11588,8 @@ it('switches Agent, model, thinking level across Antigravity/Claude/Codex and bo
   expect(codexModel?.querySelector('[data-provider="codex"][data-mark="true"] img')?.getAttribute('src')).toContain('codex-mark');
   expect(document.querySelector('.om-sa-model-row-main [data-provider="openai"][data-monochrome="true"]')).not.toBeNull();
 
-  // Open Favorites tab while empty -> one-click CTA bookmarks the active model (Gemini 4 Neon)
-  const favTabInitial = document.querySelector<HTMLButtonElement>('.om-sa-model-rail-btn[aria-label="Favorites"]')!;
-  expect(favTabInitial).toBeTruthy();
-  await act(async () => favTabInitial.click());
-  await flush();
-  const emptyBookmarkCta = document.querySelector<HTMLButtonElement>('.om-sa-model-empty-cta')!;
-  expect(emptyBookmarkCta).toBeTruthy();
-  expect(emptyBookmarkCta.textContent).toContain('Bookmark Gemini 4 Neon');
-  await act(async () => emptyBookmarkCta.click());
-  await flush();
-  expect(document.querySelector('.om-sa-model-empty-cta')).toBeNull();
-  expect(document.querySelector('.om-sa-model-row-main')?.textContent).toContain('Gemini 4 Neon');
-  expect(document.querySelector<HTMLButtonElement>('.om-sa-model-fav-btn')?.getAttribute('title')).toBe('Remove from favorites');
+  expect(document.querySelector('.om-sa-model-rail-btn[aria-label="Favorites"]')).toBeNull();
+  expect(document.querySelector('.om-sa-model-fav-btn')).toBeNull();
 
   // Switch left rail to Claude Code, search "Opus", pick Claude Opus 4.6 -> preserves compatible 'high' thinking level
   const claudeTab = document.querySelector<HTMLButtonElement>('.om-sa-model-rail-btn[aria-label="Claude Code"]')!;
@@ -11633,15 +11621,15 @@ it('switches Agent, model, thinking level across Antigravity/Claude/Codex and bo
   ]);
   expect(document.querySelector('.om-sa-model-thinking-option[data-active]')?.textContent?.trim()).toBe('High');
 
-  // Switch to Favorites tab -> click bookmarked Gemini 4 Neon -> pick Extra (xhigh) thinking level
-  const favTab = document.querySelector<HTMLButtonElement>('.om-sa-model-rail-btn[aria-label="Favorites"]')!;
-  await act(async () => favTab.click());
+  // Switch back to Antigravity tab -> click Gemini 4 Neon -> pick Extra (xhigh) thinking level
+  const agTab = document.querySelector<HTMLButtonElement>('.om-sa-model-rail-btn[aria-label="Antigravity"]')!;
+  await act(async () => agTab.click());
   await flush();
-  const favNeonRow = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-model-row-main')].find(
+  const neonRow = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-model-row-main')].find(
     el => el.textContent?.includes('Gemini 4 Neon'),
   )!;
-  expect(favNeonRow).toBeTruthy();
-  await act(async () => favNeonRow.click());
+  expect(neonRow).toBeTruthy();
+  await act(async () => neonRow.click());
   await flush();
 
   const extraOption = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-model-thinking-option')].find(

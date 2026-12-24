@@ -161,36 +161,27 @@ it('uses model artwork in the composer and the cloud list regardless of the rout
   }
 });
 
-it('pins bookmarked cloud models once, searches the full list, and removes empty group labels', async () => {
+it('renders cloud models in catalog order without favorite buttons or section labels and searches the full list', async () => {
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCachedCloudDisklessMode(true);
-  localStorage.setItem('om.superAgent.favoriteModels.v1', JSON.stringify([{ engine: 'pi', model: 'beta' }]));
-  try {
-    await mount({ mediaToolsExpected: false, models: [
-      { id: 'alpha', label: 'Alpha', source: 'alias' },
-      { id: 'beta', label: 'Beta', source: 'alias' },
-    ] });
-    const models = () => [...document.querySelectorAll('.om-sa-model-list [role=option]')].map(row => row.textContent);
-    const labels = () => [...document.querySelectorAll('.om-sa-model-section-label')].map(label => label.textContent);
-    expect(document.querySelector('.om-sa-model-rail')).toBeNull();
-    expect(models()).toEqual(['Beta', 'Alpha']);
-    expect(labels()).toEqual(['Favorites', 'All']);
+  await mount({ mediaToolsExpected: false, models: [
+    { id: 'alpha', label: 'Alpha', source: 'alias' },
+    { id: 'beta', label: 'Beta', source: 'alias' },
+  ] });
+  const models = () => [...document.querySelectorAll('.om-sa-model-list [role=option]')].map(row => row.textContent);
+  expect(document.querySelector('.om-sa-model-rail')).toBeNull();
+  expect(document.querySelector('.om-sa-model-fav-btn')).toBeNull();
+  expect(document.querySelector('.om-sa-model-section-label')).toBeNull();
+  expect(models()).toEqual(['Alpha', 'Beta']);
 
-    const search = document.querySelector<HTMLInputElement>('.om-sa-model-search input')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'alpha');
-      search.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    expect(models()).toEqual(['Alpha']);
-    expect(labels()).toEqual([]);
-    await act(async () => document.querySelector<HTMLButtonElement>('.om-sa-model-search-clear')!.click());
-    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Remove from favorites"]')!.click());
-    expect(models()).toEqual(['Alpha', 'Beta']);
-    expect(labels()).toEqual([]);
-    expect(localStorage.getItem('om.superAgent.favoriteModels.v1')).toBe('[]');
-  } finally {
-    localStorage.removeItem('om.superAgent.favoriteModels.v1');
-  }
+  const search = document.querySelector<HTMLInputElement>('.om-sa-model-search input')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'alpha');
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(models()).toEqual(['Alpha']);
+  await act(async () => document.querySelector<HTMLButtonElement>('.om-sa-model-search-clear')!.click());
+  expect(models()).toEqual(['Alpha', 'Beta']);
 });
 
 it('renders the model picker popover with the opaque floating-surface override class (OPEND-6659)', async () => {
