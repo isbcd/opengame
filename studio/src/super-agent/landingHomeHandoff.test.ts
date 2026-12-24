@@ -211,3 +211,21 @@ describe('landingHomeHandoff', () => {
     expect(cleaned).toBe('/studio/agent?utm_source=kol');
   });
 });
+
+it.each([
+  ['elevenlabs-sound-v3', 'duration_seconds', '5s', '5s'],
+  ['elevenlabs-sound-effects-v3', 'duration_seconds', '0.5s', '0.5s'],
+  ['elevenlabs-music-v2', 'music_length_ms', '5s', '5s'],
+  ['elevenlabs-music-v2', 'music_length_ms', '5000ms', '5s'],
+])('replaces the landing duration for %s using the composer key %s (%s)', (model, field, duration, label) => {
+  const payload = buildLandingHomeHandoffPayload({
+    id: 'sound', ownerKind: 'authenticated', ownerAccountId: 'a', rolloutAutoSend: false,
+    mode: 'audio', model, prompt: 'test', media: { duration }, files: [],
+  }, []);
+  const optionKey = `audioParams.${field}`;
+  expect(payload.contextTags).toContainEqual({ kind: 'param', label, source: 'explicit', optionKey });
+  const tag = { kind: 'param', label: '10s', source: 'explicit', optionKey } as const;
+  const tags = mergeSeededOptionTags(payload.contextTags, [tag], new Set([optionKey]), false);
+  expect(tags?.filter(item => item.optionKey !== 'audioModelId')).toEqual([tag]);
+  expect(payload.hiddenInstructions).toBeUndefined();
+});

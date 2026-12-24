@@ -1,3 +1,4 @@
+import { isSfxModel } from '../../../shared/audio-kind';
 import { landingRollout } from '../../../shared/landing-flow';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { openDesignModels } from '../../../shared/opendesign-models';
@@ -571,10 +572,17 @@ export function buildLandingHomeHandoffPayload(
     instructionLines.push(`Preferred model selected on landing page: ${canonicalModel}`);
   }
   for (const [key, label] of MEDIA_PARAM_LABELS) {
-    const value = handoff.media[key];
+    let value = handoff.media[key];
     if (!value) continue;
-    const field = key === 'ratio' && modality === 'image' ? 'aspect_ratio'
+    let field = key === 'ratio' && modality === 'image' ? 'aspect_ratio'
       : key === 'sampleRate' ? 'sample_rate' : key === 'format' && modality === 'image' ? 'output_format' : key;
+    if (key === 'duration' && mediaModel?.modality === 'audio') {
+      if (isSfxModel(mediaModel)) field = 'duration_seconds';
+      else if (mediaModel.modelId === 'elevenlabs-music-v2') field = 'music_length_ms';
+      // Option keys use the model's wire units. Composer context labels always display seconds.
+      const duration = /^(\d+(?:\.\d+)?)\s*(ms|s)?$/i.exec(value);
+      if (duration) value = `${Number(duration[1]) / (duration[2]?.toLowerCase() === 'ms' ? 1000 : 1)}s`;
+    }
     contextTags.push({
       kind: 'param',
       label: value,
