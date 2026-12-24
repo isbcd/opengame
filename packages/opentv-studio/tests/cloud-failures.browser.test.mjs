@@ -39,7 +39,7 @@ before(async () => {
         api.listJobs = async projectId => [workflowJob({ ...row, projectId })];
         Object.assign(window, { store, api, row, workflowJob, send, mount, getTranslations, remakeErrorMessage, pollCloudResult });
         createRoot(document.querySelector('#root')).render(
-          <ReactFlowProvider><NodeFrame id="n" nodeType="image" selected={false}
+          <ReactFlowProvider><NodeFrame id="n" nodeType={window.fixtureData?.nodeType ?? "image"} selected={false}
             data={window.fixtureData ?? {status:'completed',label:'Previous image'}}>
             <img alt="Previous result" src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs="/>
           </NodeFrame></ReactFlowProvider>);
@@ -219,7 +219,6 @@ test('all Adapt jobs localize terminal codes and hide missing or unrecognized re
   for (const locale of ['en-US', 'zh-CN']) {
     const messages = await page.evaluate(async locale => {
       const copy = window.getTranslations(locale).remake.studio.linkErrors;
-      const results = [];
       for (const kind of ['adapt_analyze', 'adapt_regenerate_suggestions', 'adapt_draft_script',
         'adapt_replan', 'adapt_revise_shot', 'adapt_cast_generate']) {
         for (const snapshot of [
@@ -532,3 +531,48 @@ test('legacy boolean notices allow one upgrade and the upgraded record survives 
   await pending.evaluate(() => window.send({ errorCode: 'invalid_request' }));
   assert.deepEqual((await feedback(pending)).messages, [retryMessage]);
 });
+
+const rejectedResolution = 'Resolution unavailable. Available options include 480p, 720p, 1080p. Adjust the settings and request a new quote.';
+
+for (const locale of ['zh-CN', 'en-US']) {
+  for (const errorCode of ['QUOTE_SPEC_UNAVAILABLE', 'INPUT_POLICY_REJECTED']) {
+    test('narrow nodes show the full ' + errorCode + ' next to Retry in ' + locale, async t => {
+      const page = await fixture(t, { ...staleNode, errorCode, errorMessage: rejectedResolution });
+      await page.addStyleTag({ path: fileURLToPath(import.meta.resolve('open-design-ui/styles.css')) });
+      for (const file of ['styles/tokens.css', 'components/canvas/workspace-panels.css']) {
+        await page.addStyleTag({ path: src + file });
+      }
+      await page.addStyleTag({ content: '.otv-node { width: 220px }' });
+      await page.evaluate(({ locale, errorCode }) => {
+        document.documentElement.setAttribute('data-od-ui', '');
+        window.mount.setLocale(locale);
+        window.send({ errorCode, errorMessage: null });
+      }, { locale, errorCode });
+      const summary = page.locator('.otv-node-error-summary[data-wrap-error]');
+      await summary.waitFor();
+      await page.getByTestId('node-retry-btn-n').waitFor();
+      if (errorCode === 'QUOTE_SPEC_UNAVAILABLE') assert.match(await summary.textContent(), /480p.*720p.*1080p/);
+      for (const theme of ['light', 'dark']) {
+        await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+        const size = await summary.evaluate(el => {
+          const retry = document.querySelector('.otv-node-error-retry-btn');
+          return { clipped: el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth,
+            overlap: el.getBoundingClientRect().right > retry.getBoundingClientRect().left };
+        });
+        assert.deepEqual(size, { clipped: false, overlap: false }, theme);
+      }
+    });
+  }
+}
+
+for (const nodeType of ['audio', 'text']) {
+  test('a code-only ' + nodeType + ' failure retains the matching output rejection stage', async t => {
+    const page = await fixture(t, { ...staleNode, nodeType, errorCode: 'CONTENT_POLICY_VIOLATION',
+      errorMessage: 'output_policy_rejected' });
+    await page.evaluate(() => window.send({ errorCode: 'CONTENT_POLICY_VIOLATION', errorMessage: null }));
+    assert.equal((await feedback(page)).strip, 'The generated content did not pass safety checks. Adjust your prompt and try again.');
+    await page.evaluate(() => window.send({ id: 'next', runId: 'next', errorCode: 'CONTENT_POLICY_VIOLATION',
+      runCreatedAt: new Date().toISOString() }));
+    assert.equal((await feedback(page)).strip, await page.evaluate(() => window.getTranslations('en-US').cloud.contentPolicy));
+  });
+}

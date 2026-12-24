@@ -1061,13 +1061,10 @@
   background: color-mix(in srgb, var(--otv-danger) 20%, transparent);
 }
 
-.otv-node-error-summary[data-wrap-error] {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
+.otv-node-error-summary[data-wrap-error],
 .otv-node-error-strip[data-variant='warning'] .otv-node-error-summary {
   display: block;
+  -webkit-line-clamp: unset;
   white-space: normal;
   overflow-wrap: anywhere;
 }
