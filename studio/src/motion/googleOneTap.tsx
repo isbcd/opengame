@@ -986,7 +986,7 @@ export function useMotionGoogleOneTap({
             const { attribution, referralCode, utmSource, utmMedium, utmCampaign, utmContent, utmTerm } =
               collectOneTapAttribution();
 
-            let exchangeRes: Response;
+            let exchangeOk: boolean;
             let exchangeBody: unknown;
             try {
               const v2Active = isTrackingV2Active();
@@ -1007,7 +1007,7 @@ export function useMotionGoogleOneTap({
                 if (state === 'authenticated') return syncExistingSession();
                 if (state !== 'guest') return settleWithoutSignIn();
               }
-              ({ response: exchangeRes, body: exchangeBody } = await postOneTap('/auth/one-tap', {
+              ({ ok: exchangeOk, body: exchangeBody } = await postOneTap('/auth/one-tap', {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: { 'content-type': 'application/json', ...v2Headers },
@@ -1027,6 +1027,12 @@ export function useMotionGoogleOneTap({
                       }
                     : {}),
                 }),
+              }).then(({ response, body }) => ({ ok: response.ok, body }), async error => {
+                if (isStale() || !isTimeoutLikeError(error)) throw error;
+                // The browser can commit the cookie before the body arrives. Never replay the credential.
+                const state = await runWithRequestTimeout(probeBrowserSession, exchangeTimeoutMs, abortController.signal);
+                if (state !== 'authenticated') throw error;
+                return { ok: true, body: { authenticated: true } };
               }));
             } catch (err) {
               if (isStale()) return;
@@ -1059,7 +1065,7 @@ export function useMotionGoogleOneTap({
             } | null;
 
             if (!explicitButton && data?.code === 'SESSION_ACTIVE') return syncExistingSession();
-            if (!exchangeRes.ok || !data?.authenticated) {
+            if (!exchangeOk || !data?.authenticated) {
               const errorCode = normalizeLoginErrorCode(data?.code);
               void trackMotion('onetap_login_failed', {
                 surface: 'motion_web',
