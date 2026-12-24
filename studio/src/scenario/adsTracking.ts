@@ -16,6 +16,26 @@ export type AdsArea = Extract<
 
 const ADS_PAGE = { page_name: 'creative_studio', studio_id: 'ads' } as const;
 
+const ADS_V2_OPTION_ALIASES: Readonly<Record<string, string>> = {
+  'bf-studio': 'style_studio',
+  bf_studio: 'style_studio',
+  'bf-luxury': 'style_luxury',
+  bf_luxury: 'style_luxury',
+  'bf-bold': 'style_bold',
+  bf_bold: 'style_bold',
+  'bf-lifestyle': 'style_lifestyle',
+  bf_lifestyle: 'style_lifestyle',
+  'black-friday': 'marketing_campaign',
+  black_friday: 'marketing_campaign',
+};
+
+function toAdsV2Option(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim().toLowerCase();
+  const mapped = ADS_V2_OPTION_ALIASES[trimmed] ?? raw;
+  return sanitizeSnakeEnum(mapped);
+}
+
 /** One page_view per Ads Studio hub activation (v2 page_viewed is centralized in WorkspaceFrame.tsx). */
 export function reportAdsHubPageView(hasProject: boolean): void {
   send('page_view', {
@@ -136,7 +156,7 @@ export function reportAdsClick(
       ? 'recreate_template'
       : (sanitizeSnakeEnum(element) ?? 'other');
   const validTemplateId = sanitizeV2EntityId(templateId);
-  const optionValue = sanitizeSnakeEnum(resolvedFilter ?? templateAction ?? sceneId);
+  const optionValue = toAdsV2Option(resolvedFilter ?? templateAction ?? sceneId);
   const v2Position = position === undefined ? undefined : Math.max(0, Math.floor(position)) + 1;
   trackV2ElementClicked({
     page: area === 'ads_recreate' ? 'template_detail' : 'studio',
@@ -153,7 +173,7 @@ export function reportAdsComposerV2Click(
   element: 'filter' | 'upload_asset' | 'dismiss',
   optionValue?: string,
 ): void {
-  const option = sanitizeSnakeEnum(optionValue);
+  const option = toAdsV2Option(optionValue);
   trackV2ElementClicked(
     {
       page: 'studio',

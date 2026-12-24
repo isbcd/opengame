@@ -13,6 +13,7 @@ import { HERO_CHANNEL_OPTIONS, HERO_STYLE_OPTIONS } from './adsHubOptions';
 import { AdsTemplateRecreateDialog, type AdsTemplateDraft } from './AdsTemplateRecreateDialog';
 import {
   reportAdsClick,
+  reportAdsComposerV2Click,
   reportAdsHubPageView,
   reportAdsRecreateModalShown,
   reportAdsReferenceUpload,
@@ -271,6 +272,7 @@ it('emits v2 Ads Studio events with template_id, 1-based position, composer area
     reportAdsClick('ads_hero', 'try_prompt', { sceneId: 'black-friday', filterValue: 'quick-hero', promptEdited: true });
     reportAdsClick('ads_templates', 'open_template', { templateId: 'curated-ambre-perfume', position: 0 });
     reportAdsClick('ads_recreate', 'open_studio', { templateId: 'curated-ambre-perfume', templateAction: 'open_edit' });
+    reportAdsClick('ads_workbench', 'select_chapter', { sceneId: 'black-friday' });
     await flushTrackingV2();
 
     expect(sent.find(e => e.event_name === 'element_viewed')).toMatchObject({
@@ -290,6 +292,7 @@ it('emits v2 Ads Studio events with template_id, 1-based position, composer area
         expect.objectContaining({ page: 'studio', area: 'composer', element: 'try_prompt', option_value: 'quick_hero' }),
         expect.objectContaining({ page: 'studio', area: 'template_library', element: 'open_template', template_id: 'curated-ambre-perfume', position: 1 }),
         expect.objectContaining({ page: 'template_detail', area: 'template_detail', element: 'recreate_template', template_id: 'curated-ambre-perfume', option_value: 'open_edit' }),
+        expect.objectContaining({ page: 'studio', area: 'studio_toolbar', element: 'select_chapter', option_value: 'marketing_campaign' }),
       ]),
     );
     expect(clicks[1]).not.toHaveProperty('work_id');
@@ -388,6 +391,10 @@ it('emits v2 Ads Studio events with template_id, 1-based position, composer area
     await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Remove product photo"]')!.click());
     await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Remove style reference"]')!.click());
     await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Product"]')!.click());
+    reportAdsComposerV2Click('filter', 'bf-studio');
+    reportAdsComposerV2Click('filter', 'bf-luxury');
+    reportAdsComposerV2Click('filter', 'bf-bold');
+    reportAdsComposerV2Click('filter', 'bf-lifestyle');
     await flushTrackingV2();
 
     expect(onRemoveHeroPhoto).toHaveBeenCalledOnce();
@@ -397,6 +404,10 @@ it('emits v2 Ads Studio events with template_id, 1-based position, composer area
         expect.objectContaining({ page: 'studio', area: 'composer', element: 'dismiss', option_value: 'product_photo' }),
         expect.objectContaining({ page: 'studio', area: 'composer', element: 'dismiss', option_value: 'style_template' }),
         expect.objectContaining({ page: 'studio', area: 'composer', element: 'upload_asset' }),
+        expect.objectContaining({ page: 'studio', area: 'composer', element: 'filter', option_value: 'style_studio' }),
+        expect.objectContaining({ page: 'studio', area: 'composer', element: 'filter', option_value: 'style_luxury' }),
+        expect.objectContaining({ page: 'studio', area: 'composer', element: 'filter', option_value: 'style_bold' }),
+        expect.objectContaining({ page: 'studio', area: 'composer', element: 'filter', option_value: 'style_lifestyle' }),
       ]),
     );
   } finally {
