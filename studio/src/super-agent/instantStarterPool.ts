@@ -23,8 +23,12 @@ import type {
   SuperAgentMessage,
   SuperAgentResourceAttachment,
 } from '../../../shared/super-agent';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
+import type { V2Page, V2PageScene, V2Studio, V2WorkType } from '../../../tracking/v2/enums.ts';
 import type { Translate } from '../i18n/messages';
 import {
+  DEFAULT_RANDOM_INSPIRATION_IDS,
+  HOME_PLACEHOLDER_IDS,
   HOME_PLACEHOLDER_PROMPTS,
   MOTION_PLACEHOLDER_PROMPTS,
   RANDOM_INSPIRATIONS,
@@ -462,28 +466,28 @@ const GAME_KITTY_FISHING: InstantStarterDeliverable = {
 };
 
 const INSTANT_BINDINGS: readonly StarterBindingSpec[] = [
-  // ── Creation Home 9 placeholders (Plan X) ──
-  { id: 'home_x_pitch_deck', studio: 'default', canonicalEn: HOME_PLACEHOLDER_PROMPTS[0], deliverable: DESIGN_PITCH_DECK },
-  { id: 'home_x_live_dashboard', studio: 'default', canonicalEn: HOME_PLACEHOLDER_PROMPTS[1], deliverable: DESIGN_LIVE_DASHBOARD },
-  { id: 'home_x_social_carousel', studio: 'default', canonicalEn: HOME_PLACEHOLDER_PROMPTS[2], deliverable: DESIGN_XHS_CAROUSEL },
-  { id: 'home_x_product_highlight_video', studio: 'default', canonicalEn: HOME_PLACEHOLDER_PROMPTS[3], deliverable: MOTION_AUDIO },
-  { id: 'home_x_vertical_promo', studio: 'default', canonicalEn: HOME_PLACEHOLDER_PROMPTS[4], deliverable: MOTION_WALLET },
-  { id: 'home_x_gold_miner_game', studio: 'default', canonicalEn: HOME_PLACEHOLDER_PROMPTS[5], deliverable: GAME_GOLD_MINER },
-  { id: 'home_x_brand_site', studio: 'default', canonicalEn: HOME_PLACEHOLDER_PROMPTS[6], deliverable: DESIGN_BRAND_SITE },
-  { id: 'home_x_data_story_motion', studio: 'default', canonicalEn: HOME_PLACEHOLDER_PROMPTS[7], deliverable: MOTION_NYT_GRAPH },
-  { id: 'home_x_starter_ideas', studio: 'default', canonicalEn: HOME_PLACEHOLDER_PROMPTS[8], deliverable: { kind: 'text', poolKey: 'viral_ideas', intent: 'chat' } },
+  // ── Creation Home 9 placeholders (Plan X — IDs aligned 1:1 with HOME_PLACEHOLDER_IDS) ──
+  { id: HOME_PLACEHOLDER_IDS[0], studio: 'default', canonicalEn: HOME_PLACEHOLDER_PROMPTS[0], deliverable: DESIGN_PITCH_DECK },
+  { id: HOME_PLACEHOLDER_IDS[1], studio: 'default', canonicalEn: HOME_PLACEHOLDER_PROMPTS[1], deliverable: DESIGN_LIVE_DASHBOARD },
+  { id: HOME_PLACEHOLDER_IDS[2], studio: 'default', canonicalEn: HOME_PLACEHOLDER_PROMPTS[2], deliverable: DESIGN_XHS_CAROUSEL },
+  { id: HOME_PLACEHOLDER_IDS[3], studio: 'default', canonicalEn: HOME_PLACEHOLDER_PROMPTS[3], deliverable: MOTION_AUDIO },
+  { id: HOME_PLACEHOLDER_IDS[4], studio: 'default', canonicalEn: HOME_PLACEHOLDER_PROMPTS[4], deliverable: MOTION_WALLET },
+  { id: HOME_PLACEHOLDER_IDS[5], studio: 'default', canonicalEn: HOME_PLACEHOLDER_PROMPTS[5], deliverable: GAME_GOLD_MINER },
+  { id: HOME_PLACEHOLDER_IDS[6], studio: 'default', canonicalEn: HOME_PLACEHOLDER_PROMPTS[6], deliverable: DESIGN_BRAND_SITE },
+  { id: HOME_PLACEHOLDER_IDS[7], studio: 'default', canonicalEn: HOME_PLACEHOLDER_PROMPTS[7], deliverable: MOTION_NYT_GRAPH },
+  { id: HOME_PLACEHOLDER_IDS[8], studio: 'default', canonicalEn: HOME_PLACEHOLDER_PROMPTS[8], deliverable: { kind: 'text', poolKey: 'viral_ideas', intent: 'chat' } },
 
-  // ── Creation Home Random Inspirations (10 items) ──
-  { id: 'default_ri_viral_ideas', studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[0], canonicalZh: RANDOM_INSPIRATIONS.default.zh[0], deliverable: { kind: 'text', poolKey: 'viral_ideas', intent: 'chat' } },
-  { id: 'default_ri_capabilities', studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[1], canonicalZh: RANDOM_INSPIRATIONS.default.zh[1], deliverable: { kind: 'text', poolKey: 'capabilities', intent: 'chat' } },
-  { id: 'default_ri_hook_breakdown', studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[2], canonicalZh: RANDOM_INSPIRATIONS.default.zh[2], deliverable: { kind: 'text', poolKey: 'hook_breakdown', intent: 'chat' } },
-  { id: 'default_ri_swiss_deck', studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[3], canonicalZh: RANDOM_INSPIRATIONS.default.zh[3], deliverable: DESIGN_SWISS_DECK },
-  { id: 'default_ri_social_analytics', studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[4], canonicalZh: RANDOM_INSPIRATIONS.default.zh[4], deliverable: DESIGN_SOCIAL_ANALYTICS },
-  { id: 'default_ri_social_carousel', studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[5], canonicalZh: RANDOM_INSPIRATIONS.default.zh[5], deliverable: DESIGN_SOCIAL_CAROUSEL },
-  { id: 'default_ri_saas_landing', studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[6], canonicalZh: RANDOM_INSPIRATIONS.default.zh[6], deliverable: DESIGN_SAAS_LANDING },
-  { id: 'default_ri_motion_slides', studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[7], canonicalZh: RANDOM_INSPIRATIONS.default.zh[7], deliverable: MOTION_SLIDES },
-  { id: 'default_ri_motion_serum', studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[8], canonicalZh: RANDOM_INSPIRATIONS.default.zh[8], deliverable: MOTION_SERUM },
-  { id: 'default_ri_roguelike_game', studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[9], canonicalZh: RANDOM_INSPIRATIONS.default.zh[9], deliverable: GAME_ROGUE_HORDE },
+  // ── Creation Home Random Inspirations (10 items — IDs aligned 1:1 with DEFAULT_RANDOM_INSPIRATION_IDS) ──
+  { id: DEFAULT_RANDOM_INSPIRATION_IDS[0], studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[0], canonicalZh: RANDOM_INSPIRATIONS.default.zh[0], deliverable: { kind: 'text', poolKey: 'viral_ideas', intent: 'chat' } },
+  { id: DEFAULT_RANDOM_INSPIRATION_IDS[1], studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[1], canonicalZh: RANDOM_INSPIRATIONS.default.zh[1], deliverable: { kind: 'text', poolKey: 'capabilities', intent: 'chat' } },
+  { id: DEFAULT_RANDOM_INSPIRATION_IDS[2], studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[2], canonicalZh: RANDOM_INSPIRATIONS.default.zh[2], deliverable: { kind: 'text', poolKey: 'hook_breakdown', intent: 'chat' } },
+  { id: DEFAULT_RANDOM_INSPIRATION_IDS[3], studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[3], canonicalZh: RANDOM_INSPIRATIONS.default.zh[3], deliverable: DESIGN_SWISS_DECK },
+  { id: DEFAULT_RANDOM_INSPIRATION_IDS[4], studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[4], canonicalZh: RANDOM_INSPIRATIONS.default.zh[4], deliverable: DESIGN_SOCIAL_ANALYTICS },
+  { id: DEFAULT_RANDOM_INSPIRATION_IDS[5], studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[5], canonicalZh: RANDOM_INSPIRATIONS.default.zh[5], deliverable: DESIGN_SOCIAL_CAROUSEL },
+  { id: DEFAULT_RANDOM_INSPIRATION_IDS[6], studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[6], canonicalZh: RANDOM_INSPIRATIONS.default.zh[6], deliverable: DESIGN_SAAS_LANDING },
+  { id: DEFAULT_RANDOM_INSPIRATION_IDS[7], studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[7], canonicalZh: RANDOM_INSPIRATIONS.default.zh[7], deliverable: MOTION_SLIDES },
+  { id: DEFAULT_RANDOM_INSPIRATION_IDS[8], studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[8], canonicalZh: RANDOM_INSPIRATIONS.default.zh[8], deliverable: MOTION_SERUM },
+  { id: DEFAULT_RANDOM_INSPIRATION_IDS[9], studio: 'default', canonicalEn: RANDOM_INSPIRATIONS.default.en[9], canonicalZh: RANDOM_INSPIRATIONS.default.zh[9], deliverable: GAME_ROGUE_HORDE },
 
   // ── Game Studio (top 5 bound 1:1 to bundled playable templates) ──
   { id: 'game_ri_gold_miner', studio: 'game', canonicalEn: RANDOM_INSPIRATIONS.game.en[0], canonicalZh: RANDOM_INSPIRATIONS.game.zh[0], deliverable: GAME_GOLD_MINER },
@@ -755,11 +759,99 @@ const LAYER_A_POOL: Record<'viral_ideas' | 'capabilities' | 'hook_breakdown', re
   ],
 };
 
+export type InstantStarterTrackingMeta = {
+  /** Controlled snake_case starter ID shared 1:1 across pick -> send -> customize. */
+  starterId: string;
+  /** Canonical v2 workspace studio (`super_agent` | `game` | `motion` | `design`). */
+  studio: V2Studio;
+  /** Canonical v2 deliverable work_type (`ppt` | `website` | `design` | `motion` | `game` | `none`). */
+  workType: V2WorkType;
+  /** Optional bundled template/game entity ID (Layer B only; undefined for Layer A text). */
+  templateId?: string;
+  layer: 'A' | 'B';
+};
+
+export type InstantStarterRunOrigin = {
+  entryId: string;
+  page: V2Page;
+  scene?: V2PageScene;
+};
+
+/**
+ * Resolves orthogonal Tracking v2 metadata (`studio`, `work_type`, `template_id`, `starterId`)
+ * for an instant starter match without leaking any raw prompt text.
+ */
+export function resolveInstantStarterTrackingMeta(match: InstantStarterMatch): InstantStarterTrackingMeta {
+  const studio: V2Studio =
+    match.studio === 'game' || match.studio === 'motion' || match.studio === 'design'
+      ? match.studio
+      : 'super_agent';
+  const starterId = sanitizeSnakeEnum(match.id) ?? 'instant_starter';
+  const d = match.deliverable;
+  if (d.kind === 'game') {
+    return {
+      starterId,
+      studio,
+      workType: 'game',
+      templateId: sanitizeV2EntityId(d.gameId),
+      layer: match.layer,
+    };
+  }
+  if (d.kind === 'motion') {
+    return {
+      starterId,
+      studio,
+      workType: 'motion',
+      templateId: sanitizeV2EntityId(d.templateId),
+      layer: match.layer,
+    };
+  }
+  if (d.kind === 'design') {
+    const workType: V2WorkType =
+      d.scenario === 'deck'
+        ? 'ppt'
+        : d.scenario === 'prototype' || d.scenario === 'live-artifact'
+          ? 'website'
+          : 'design';
+    return {
+      starterId,
+      studio,
+      workType,
+      templateId: sanitizeV2EntityId(d.templateId),
+      layer: match.layer,
+    };
+  }
+  return {
+    starterId,
+    studio,
+    workType: 'none',
+    layer: match.layer,
+  };
+}
+
+/**
+ * Builds a single-underscore snake_case `option_value` (`<=128` chars) combining
+ * starter ID + controlled customization action (never raw user text).
+ */
+export function formatInstantCustomizeOptionValue(starterId: string, action?: string): string {
+  const cleanStarter = sanitizeSnakeEnum(starterId) ?? 'instant_starter';
+  const cleanAction = sanitizeSnakeEnum(action) ?? 'default';
+  const combined = `${cleanStarter}_${cleanAction}`;
+  if (combined.length <= 128) return combined;
+  return combined.slice(0, 128).replace(/_+$/, '') || cleanStarter;
+}
+
 export type InstantStarterHandoff = {
   prompt: string;
   modeId?: SuperAgentCreationModeId;
   projectTemplate?: { kind: 'design-template' | 'motion-template'; id: string; title: string; scenario?: DesignScenarioId };
   gameTemplateId?: string;
+  /** Paired Tracking v2 context linking send -> preview view -> customize click -> AMR signin_finished. */
+  tracking?: InstantStarterTrackingMeta & {
+    entryId: string;
+    originPage: V2Page;
+    originScene?: V2PageScene;
+  };
 };
 
 /**

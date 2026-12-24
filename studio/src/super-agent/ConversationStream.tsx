@@ -52,7 +52,7 @@ import type { SuperAgentChoiceCardDraft } from './ChoiceCard';
 import { readV2ShareReferral, trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { useV2RouteContext } from '../router/V2RouteContext';
-import { normalizeStudio, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
+import { generateRandomUuid, normalizeStudio, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { getRemixState } from '../motion/game/gameSkins';
 import { ComposerSurface } from './ComposerSurface';
 import { DockableModeComposer, type DockableComposerHandle } from './DockableModeComposer';
@@ -90,10 +90,13 @@ import {
   type StudioPromptStarter,
 } from './studioPromptStarters';
 import {
+  formatInstantCustomizeOptionValue,
   isInstantStarterChat,
   resolveInstantStarterMatch,
+  resolveInstantStarterTrackingMeta,
   type InstantStarterHandoff,
   type InstantStarterMatch,
+  type InstantStarterRunOrigin,
 } from './instantStarterPool';
 import { findStarterBundledGame } from '../motion/game/starterBundledGames';
 import guideHandUrl from '../motion/game/art/guide-hand.webp';
@@ -442,7 +445,7 @@ export function ConversationStream({
       choiceCardResponse?: SuperAgentChoiceCardResponse;
     },
   ) => Promise<boolean>;
-  onRunInstantStarter?: (promptText: string, match: InstantStarterMatch) => void;
+  onRunInstantStarter?: (promptText: string, match: InstantStarterMatch, origin?: InstantStarterRunOrigin) => void;
   onResolveInstantHandoff?: (input: { choiceOptionId?: string; customFollowUpText?: string }) => InstantStarterHandoff | null;
   onHandoffInstantStarter?: (handoff: InstantStarterHandoff) => Promise<boolean>;
   onUpdateQueued?: (
@@ -1269,11 +1272,14 @@ export function ConversationStream({
     if (!picked) return;
     const pickedIndex = randomInspirations.indexOf(picked);
     const studioKey = sanitizeSnakeEnum(starterStudio ?? activeMode?.id ?? 'agent') ?? 'agent';
-    const pickedOptionValue = starterStudio === 'default' && pickedIndex >= 0
-      ? DEFAULT_RANDOM_INSPIRATION_IDS[pickedIndex] ?? `${studioKey}_${pickedIndex + 1}`
-      : pickedIndex >= 0
-        ? `${studioKey}_${pickedIndex + 1}`
-        : studioKey;
+    const pickedMatch = resolveInstantStarterMatch({ text: picked, studio: starterStudio, locale, translateFn: t });
+    const pickedMeta = pickedMatch ? resolveInstantStarterTrackingMeta(pickedMatch) : null;
+    const pickedOptionValue = pickedMeta?.starterId
+      ?? (starterStudio === 'default' && pickedIndex >= 0
+        ? DEFAULT_RANDOM_INSPIRATION_IDS[pickedIndex] ?? `${studioKey}_${pickedIndex + 1}`
+        : pickedIndex >= 0
+          ? `${studioKey}_${pickedIndex + 1}`
+          : studioKey);
     trackV2ElementClicked(
       {
         page: isHomeComposer ? 'home' : routeCtx.page,
@@ -1281,9 +1287,13 @@ export function ConversationStream({
         area: 'prompt_starters',
         element: 'random_inspiration',
         option_value: pickedOptionValue,
+        ...(pickedMeta?.templateId ? { template_id: pickedMeta.templateId } : {}),
         ...(pickedIndex >= 0 ? { position: pickedIndex + 1 } : {}),
       },
-      { studio: routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio },
+      {
+        studio: pickedMeta?.studio ?? (routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio),
+        ...(pickedMeta ? { workType: pickedMeta.workType } : {}),
+      },
     );
     setStarterHandDismissed(true);
     lastRandomPromptRef.current = picked;
@@ -1293,7 +1303,7 @@ export function ConversationStream({
     }
     setSelectedStarter(null);
     fillStudioStarter(picked);
-  }, [applyHomeExample, fillStudioStarter, isHomeComposer, randomInspirations, routeCtx.page, routeCtx.scene, routeCtx.studio, text, sending, scaffoldingGame]);
+  }, [activeMode?.id, applyHomeExample, fillStudioStarter, isHomeComposer, locale, randomInspirations, routeCtx.page, routeCtx.scene, routeCtx.studio, scaffoldingGame, sending, starterStudio, t, text]);
   const queuedMessages = chat?.queuedMessages ?? [];
 
   useEffect(() => {
@@ -1366,18 +1376,41 @@ export function ConversationStream({
   async function startSignInToSend(pickerEntryId?: string, instantHandoffOverride?: InstantStarterHandoff) {
     const resolvedInstantHandoff = instantHandoffOverride
       ?? (isInstantPreviewMode && onResolveInstantHandoff ? onResolveInstantHandoff({ customFollowUpText: text }) : null);
+    const instantTracking = resolvedInstantHandoff?.tracking;
+    let instantTrackingAlreadyReported = Boolean(instantHandoffOverride?.tracking);
+    if (!instantTrackingAlreadyReported && instantTracking) {
+      trackV2ElementClicked(
+        {
+          page: instantTracking.originPage,
+          ...(instantTracking.originScene ? { scene: instantTracking.originScene } : {}),
+          area: 'chat_action_card',
+          element: 'instant_starter_customize',
+          option_value: formatInstantCustomizeOptionValue(instantTracking.starterId, 'custom_followup'),
+          ...(instantTracking.templateId ? { template_id: instantTracking.templateId } : {}),
+          hook_id: 'onboarding_signin',
+          entry_id: instantTracking.entryId,
+        },
+        {
+          studio: instantTracking.studio,
+          workType: instantTracking.workType,
+        },
+      );
+      instantTrackingAlreadyReported = true;
+    }
     const effectiveDraftText = resolvedInstantHandoff?.prompt || text;
     const effectiveGameTemplate = resolvedInstantHandoff?.gameTemplateId
       ? (findStarterBundledGame(resolvedInstantHandoff.gameTemplateId) ?? gameTemplate)
       : gameTemplate;
     const effectiveModeIdForDraft = resolvedInstantHandoff?.modeId ?? activeMode?.id ?? null;
     const hookId = pickerEntryId ? 'model_picker_upgrade' : 'studio_generate';
-    const entryId = pickerEntryId ?? newTrackingId();
-    const studioId = pickerEntryId ? pickerStudioId : effectiveModeIdForDraft === 'game' ? 'game' : undefined;
+    const entryId = pickerEntryId ?? instantTracking?.entryId ?? newTrackingId();
+    const studioId = pickerEntryId
+      ? pickerStudioId
+      : instantTracking?.studio ?? (effectiveModeIdForDraft === 'game' ? 'game' : undefined);
     const mediaDraft = effectiveModeIdForDraft === 'image' || effectiveModeIdForDraft === 'audio'
       || effectiveModeIdForDraft === 'motion' || effectiveModeIdForDraft === 'media'
       || (effectiveModeIdForDraft === 'design' && modeOptions.designFormat === 'image');
-    if (!pickerEntryId) {
+    if (!pickerEntryId && !instantTrackingAlreadyReported) {
       sendMotionReport('ui_click', {
         page_name: 'creative_studio',
         area: studioId ? 'game_composer' : 'asset_create',
@@ -1410,6 +1443,12 @@ export function ConversationStream({
         if (hasSavedDraft) writeStorage('session', GUEST_SEND_DRAFT_KEY, serializedDraft);
       } catch { /* storage unavailable: sign in without keeping the draft */ }
     };
+    const modalAttribution = (studioId || instantTracking?.templateId)
+      ? {
+          ...(studioId ? { studioId } : {}),
+          ...(instantTracking?.templateId ? { templateId: instantTracking.templateId } : {}),
+        }
+      : undefined;
     if (pickerEntryId || mediaDraft || hasEntitlementModalListeners()) {
       guestSignInIntentRef.current = entryId;
       const isCurrentDraft = () => mountedRef.current && activeRef.current
@@ -1420,7 +1459,7 @@ export function ConversationStream({
         entryId,
         ...(pickerEntryId || mediaDraft ? { preferPopup: true } : {}),
         returnTo: currentReturnToPath(),
-        ...(studioId ? { attribution: { studioId } } : {}),
+        ...(modalAttribution ? { attribution: modalAttribution } : {}),
         onBeforeAuthRedirect: () => {
           if (isCurrentDraft()) saveRedirectDraft();
         },
@@ -1436,7 +1475,12 @@ export function ConversationStream({
     saveRedirectDraft();
     setStartingSignIn(true);
     try {
-      await startAccountLogin({ hookId, entryId, ...(studioId ? { studioId } : {}) });
+      await startAccountLogin({
+        hookId,
+        entryId,
+        ...(studioId ? { studioId } : {}),
+        ...(instantTracking?.workType && instantTracking.workType !== 'none' ? { workType: instantTracking.workType } : {}),
+      });
     } catch {
       const message = t('Could not update account');
       if (onNotify) onNotify(message, 'error'); else onError(message);
@@ -2134,9 +2178,32 @@ export function ConversationStream({
       ) {
         const matched = resolveInstantStarterMatch({ text: snapText, studio: starterStudio, locale, translateFn: t });
         if (matched) {
+          const entryId = generateRandomUuid();
+          const originPage = isHomeComposer ? 'home' : routeCtx.page;
+          const originScene = routeCtx.scene;
+          const meta = resolveInstantStarterTrackingMeta(matched);
+          trackV2ElementClicked(
+            {
+              page: originPage,
+              ...(originScene ? { scene: originScene } : {}),
+              area: 'prompt_starters',
+              element: 'instant_starter_send',
+              option_value: meta.starterId,
+              ...(meta.templateId ? { template_id: meta.templateId } : {}),
+              entry_id: entryId,
+            },
+            {
+              studio: meta.studio,
+              workType: meta.workType,
+            },
+          );
           clearComposerAfterSubmit({ clearAttachments: true });
           followRef.current = true;
-          onRunInstantStarter(snapText.trim(), matched);
+          onRunInstantStarter(snapText.trim(), matched, {
+            entryId,
+            page: originPage,
+            ...(originScene ? { scene: originScene } : {}),
+          });
           return;
         }
       }
@@ -2145,6 +2212,23 @@ export function ConversationStream({
       if (isInstantPreviewMode && onResolveInstantHandoff && onHandoffInstantStarter) {
         const handoff = onResolveInstantHandoff({ customFollowUpText: snapText.trim() });
         if (handoff) {
+          if (handoff.tracking) {
+            trackV2ElementClicked(
+              {
+                page: handoff.tracking.originPage,
+                ...(handoff.tracking.originScene ? { scene: handoff.tracking.originScene } : {}),
+                area: 'chat_action_card',
+                element: 'instant_starter_customize',
+                option_value: formatInstantCustomizeOptionValue(handoff.tracking.starterId, 'custom_followup'),
+                ...(handoff.tracking.templateId ? { template_id: handoff.tracking.templateId } : {}),
+                entry_id: handoff.tracking.entryId,
+              },
+              {
+                studio: handoff.tracking.studio,
+                workType: handoff.tracking.workType,
+              },
+            );
+          }
           clearComposerAfterSubmit({ clearAttachments: true });
           followRef.current = true;
           const ok = await onHandoffInstantStarter(handoff);
@@ -3083,6 +3167,22 @@ export function ConversationStream({
     && !remixBorderGlow && !scaffoldingGame && starterPlaceholderIndex >= 0 && placeholderPrompts.length > 0
     ? motionTab?.prompt ?? placeholderPrompts[starterPlaceholderIndex % placeholderPrompts.length]
     : undefined;
+  const hasVisibleStarterPlaceholder = Boolean(examplePrompt);
+  useEffect(() => {
+    if (!active || !hasVisibleStarterPlaceholder || routeCtx.suppressed) return;
+    trackV2ElementViewed(
+      {
+        page: isHomeComposer ? 'home' : routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'composer',
+        element: 'starter_prompt',
+      },
+      {
+        studio: routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio,
+        viewKey: `composer_starter_prompt_${starterStudio ?? 'default'}`,
+      },
+    );
+  }, [active, hasVisibleStarterPlaceholder, isHomeComposer, routeCtx.page, routeCtx.scene, routeCtx.studio, routeCtx.suppressed, starterStudio]);
   // Motion's opaque input sits above the dock and its starter row. Sweep only the input.
   const landingComposer = activeMode?.id === 'coding' || (!activeMode && !isHomeComposer)
     ? composerPlacement
@@ -3591,6 +3691,27 @@ export function ConversationStream({
                   const pickedOptionId = Array.isArray(pickedGroup) ? pickedGroup[0] : undefined;
                   const instantHandoff = onResolveInstantHandoff({ choiceOptionId: pickedOptionId });
                   if (instantHandoff) {
+                    if (instantHandoff.tracking) {
+                      trackV2ElementClicked(
+                        {
+                          page: instantHandoff.tracking.originPage,
+                          ...(instantHandoff.tracking.originScene ? { scene: instantHandoff.tracking.originScene } : {}),
+                          area: 'chat_action_card',
+                          element: 'instant_starter_customize',
+                          option_value: formatInstantCustomizeOptionValue(
+                            instantHandoff.tracking.starterId,
+                            pickedOptionId ?? 'default',
+                          ),
+                          ...(instantHandoff.tracking.templateId ? { template_id: instantHandoff.tracking.templateId } : {}),
+                          ...(cloudGuest ? { hook_id: 'onboarding_signin' as const } : {}),
+                          entry_id: instantHandoff.tracking.entryId,
+                        },
+                        {
+                          studio: instantHandoff.tracking.studio,
+                          workType: instantHandoff.tracking.workType,
+                        },
+                      );
+                    }
                     if (cloudGuest) {
                       void startSignInToSend(undefined, instantHandoff);
                       return false;
@@ -4253,9 +4374,12 @@ export function ConversationStream({
                   onAccept: () => {
                     const placeholderIdx = motionTab ? motionTabIndex : starterPlaceholderIndex % placeholderPrompts.length;
                     const studioKey = sanitizeSnakeEnum(starterStudio ?? activeMode?.id ?? 'agent') ?? 'agent';
-                    const optionValue = isHomeComposer
-                      ? HOME_PLACEHOLDER_IDS[placeholderIdx] ?? `home_placeholder_${placeholderIdx + 1}`
-                      : `${defaultMotionPrompt ? 'motion_default' : studioKey}_${placeholderIdx + 1}`;
+                    const acceptedMatch = resolveInstantStarterMatch({ text: examplePrompt, studio: starterStudio, locale, translateFn: t });
+                    const acceptedMeta = acceptedMatch ? resolveInstantStarterTrackingMeta(acceptedMatch) : null;
+                    const optionValue = acceptedMeta?.starterId
+                      ?? (isHomeComposer
+                        ? HOME_PLACEHOLDER_IDS[placeholderIdx] ?? `home_placeholder_${placeholderIdx + 1}`
+                        : `${defaultMotionPrompt ? 'motion_default' : studioKey}_${placeholderIdx + 1}`);
                     trackV2ElementClicked(
                       {
                         page: isHomeComposer ? 'home' : routeCtx.page,
@@ -4263,9 +4387,13 @@ export function ConversationStream({
                         area: 'composer',
                         element: 'starter_prompt',
                         option_value: optionValue,
+                        ...(acceptedMeta?.templateId ? { template_id: acceptedMeta.templateId } : {}),
                         position: placeholderIdx + 1,
                       },
-                      { studio: routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio },
+                      {
+                        studio: acceptedMeta?.studio ?? (routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio),
+                        ...(acceptedMeta ? { workType: acceptedMeta.workType } : {}),
+                      },
                     );
                     setStarterHandDismissed(true);
                     setSelectedStarter(null);

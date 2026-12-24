@@ -98,9 +98,14 @@ import {
   buildInstantStarterChatSnapshot,
   buildInstantStarterTemplateAttachment,
   resolveInstantStarterHandoff,
+  resolveInstantStarterTrackingMeta,
   type InstantStarterHandoff,
   type InstantStarterMatch,
+  type InstantStarterRunOrigin,
 } from './instantStarterPool';
+import { getV2ActivePageContext, trackV2ElementViewed } from '../motion/trackingV2';
+import { generateRandomUuid } from '../../../tracking/v2/contract.ts';
+import type { V2Page, V2PageScene } from '../../../tracking/v2/enums.ts';
 import { loadLastCloudModel, saveLastCloudModel, savedPermissionMode, savePermissionMode, useFollowUpBehavior } from '../utils/superAgentPreferences';
 import { useBackgroundTasksPolling, useOptionalAgentTasks } from './AgentTasksContext';
 import { upsertChatSummary } from './chatSummaryHelpers';
@@ -918,6 +923,9 @@ export function SuperAgentWorkspace({
     match: InstantStarterMatch;
     chat: SuperAgentChat;
     variantIndex: number;
+    entryId: string;
+    originPage: V2Page;
+    originScene?: V2PageScene;
   } | null>(null);
   const instantPreviewRef = useRef(instantPreview);
   instantPreviewRef.current = instantPreview;
@@ -2165,12 +2173,17 @@ export function SuperAgentWorkspace({
     if (sendingCountRef.current === 0) setSending(false);
   }, []);
 
-  const handleRunInstantStarter = useCallback((promptText: string, match: InstantStarterMatch) => {
+  const handleRunInstantStarter = useCallback((promptText: string, match: InstantStarterMatch, origin?: InstantStarterRunOrigin) => {
     clearInstantPreviewTimers();
     const now = Date.now();
     const isZh = locale.toLowerCase().startsWith('zh');
     const variantIndex = instantVariantCounterRef.current;
     instantVariantCounterRef.current += 1;
+    const activeCtx = getV2ActivePageContext();
+    const entryId = origin?.entryId ?? generateRandomUuid();
+    const originPage: V2Page = origin?.page ?? activeCtx?.page ?? 'chat';
+    const originScene: V2PageScene | undefined = origin?.scene ?? activeCtx?.scene;
+    const trackingMeta = resolveInstantStarterTrackingMeta(match);
     const artifact = buildInstantStarterArtifact(match, isZh, now);
 
     const loadingChat = buildInstantStarterChatSnapshot({
@@ -2183,7 +2196,7 @@ export function SuperAgentWorkspace({
       now,
       artifact: null,
     });
-    setInstantPreview({ match, chat: loadingChat, variantIndex });
+    setInstantPreview({ match, chat: loadingChat, variantIndex, entryId, originPage, originScene });
 
     const readyTimer = window.setTimeout(() => {
       const readyChat = buildInstantStarterChatSnapshot({
@@ -2196,7 +2209,23 @@ export function SuperAgentWorkspace({
         now,
         artifact,
       });
-      setInstantPreview({ match, chat: readyChat, variantIndex });
+      setInstantPreview({ match, chat: readyChat, variantIndex, entryId, originPage, originScene });
+      trackV2ElementViewed(
+        {
+          page: originPage,
+          ...(originScene ? { scene: originScene } : {}),
+          area: 'chat_action_card',
+          element: 'instant_starter_preview',
+          ...(trackingMeta.templateId ? { template_id: trackingMeta.templateId } : {}),
+          ...(cloudGuest ? { hook_id: 'onboarding_signin' as const } : {}),
+          entry_id: entryId,
+        },
+        {
+          studio: trackingMeta.studio,
+          workType: trackingMeta.workType,
+          viewKey: `instant_starter_preview_${trackingMeta.starterId}_${entryId}`,
+        },
+      );
       if (artifact) {
         setOpenTabIds(prev => (prev.includes(artifact.id) ? prev : [...prev, artifact.id]));
         setActiveTabId(artifact.id);
@@ -2210,13 +2239,22 @@ export function SuperAgentWorkspace({
   const handleResolveInstantHandoff = useCallback((input: { choiceOptionId?: string; customFollowUpText?: string }) => {
     const current = instantPreviewRef.current;
     if (!current) return null;
-    return resolveInstantStarterHandoff({
+    const handoff = resolveInstantStarterHandoff({
       match: current.match,
       isZh: locale.toLowerCase().startsWith('zh'),
       choiceOptionId: input.choiceOptionId,
       customFollowUpText: input.customFollowUpText,
       variantIndex: current.variantIndex,
     });
+    return {
+      ...handoff,
+      tracking: {
+        ...resolveInstantStarterTrackingMeta(current.match),
+        entryId: current.entryId,
+        originPage: current.originPage,
+        ...(current.originScene ? { originScene: current.originScene } : {}),
+      },
+    };
   }, [locale]);
 
   const handleHandoffInstantStarter = useCallback(async (handoff: InstantStarterHandoff): Promise<boolean> => {
