@@ -153,3 +153,26 @@ it('keeps a guest draft blocked after a failed first account read even when the 
     expect(mocks.remove).not.toHaveBeenCalled();
   } finally { await close(); }
 });
+
+it('persists the template copy ID across a lost response and consumes only its own draft on success', async () => {
+  const { mount, controls, storage, close } = setup();
+  try {
+    const entry = await mount(1);
+    const game = { id: 'og-first:' + crypto.randomUUID(), key: 'apex-drift-3d' };
+    const seed = buildHandoffDraftSeed(1, entry);
+    expect(seed.prepareLanding!(entry.prompt, entry.attachments!, game)).toBe(game.id);
+    await controls.onSent!('og-first:' + crypto.randomUUID());
+    mocks.href = 'https://example.test/agent';
+    const restored = await mount(2);
+    const retry = buildHandoffDraftSeed(2, restored);
+    expect(retry.prepareLanding!(restored.prompt, restored.attachments!)).toBe(game.id);
+    expect(retry.prepareLanding!(restored.prompt, restored.attachments!, {
+      ...game, id: 'og-first:' + crypto.randomUUID(),
+    })).toBe(game.id);
+    await controls.onSent!(game.id);
+    expect(storage.getItem('om:studio:landing-draft:v1')).toBeNull();
+    mocks.hold.mockClear();
+    await mount(3);
+    expect(mocks.hold).not.toHaveBeenCalled();
+  } finally { await close(); }
+});

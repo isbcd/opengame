@@ -26,7 +26,7 @@ type StoredDraft = {
   payload: SuperAgentHandoffPayload;
   revision: string | null;
   uploadedSlots?: number[];
-  submitted?: { id: string; prompt: string; files: string };
+  submitted?: { id: string; prompt: string; files: string; gameKey?: string };
 };
 type DraftOptions = {
   active: boolean;
@@ -103,14 +103,14 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
   }, []);
 
   // Record the click before clearing the editor. A reload can outlive the response.
-  const prepare = useCallback((draft: StoredDraft): NonNullable<LandingEntry[typeof landingRequest]> => (prompt, attachments) => {
+  const prepare = useCallback((draft: StoredDraft): NonNullable<LandingEntry[typeof landingRequest]> => (prompt, attachments, game) => {
     if (draft !== current.current || !draft.payload.requestId) return false;
     const files = JSON.stringify(attachments);
     const prior = draft.submitted;
-    const id = !prior ? draft.payload.requestId :
-      prior.prompt === prompt && prior.files === files ? prior.id : crypto.randomUUID();
+    const same = prior && prior.prompt === prompt && prior.files === files && (!game || prior.gameKey === game.key);
+    const id = same ? prior.id : game?.id ?? (prior ? crypto.randomUUID() : draft.payload.requestId);
     draft.payload = { ...draft.payload, prompt, attachments };
-    draft.submitted = { id, prompt, files };
+    draft.submitted = { id, prompt, files, gameKey: same ? prior.gameKey : game?.key };
     return persist(draft) && id;
   }, [persist]);
 

@@ -44,7 +44,9 @@ export type QueuedAutoSendHandoff = {
 export const landingCommit = Symbol('landing prefill');
 export const silentLandingRestore = Symbol('silent landing restore');
 export const landingRequest = Symbol('prepare landing request');
-type PrepareLanding = (prompt: string, attachments: SuperAgentResourceAttachment[]) => string | false;
+type PrepareLanding = (
+  prompt: string, attachments: SuperAgentResourceAttachment[], game?: { key: string; id: string },
+) => string | false;
 export type LandingEntry = SuperAgentHandoffPayload & {
   [landingCommit]?: (occupied: boolean) => boolean;
   [landingRequest]?: PrepareLanding;

@@ -2020,6 +2020,7 @@ export function ConversationStream({
 
   const clearComposerAfterSubmit = (options?: { clearAttachments?: boolean; resetMode?: boolean }) => {
     invalidatePendingUploads();
+    pendingDraftRequestIdRef.current = null;
     setText('');
     setSegments([]);
     setInlineMentions([]);
@@ -2040,7 +2041,7 @@ export function ConversationStream({
     }
   };
 
-  const restoreComposerDraft = (snapshot: ComposerDraft & { scopeKey: string; editingQueuedId?: string | null }) => {
+  const restoreComposerDraft = (snapshot: ComposerDraft & { scopeKey: string; request: typeof pendingDraftRequestIdRef.current; editingQueuedId?: string | null }) => {
     if (!mountedRef.current || effectiveScopeKeyRef.current !== snapshot.scopeKey) {
       return;
     }
@@ -2054,6 +2055,7 @@ export function ConversationStream({
     if (snapshot.editingQueuedId !== undefined) {
       setEditingQueuedId(snapshot.editingQueuedId);
     }
+    pendingDraftRequestIdRef.current = snapshot.request;
     applyComposerDraft(snapshot);
   };
 
@@ -2062,7 +2064,6 @@ export function ConversationStream({
     submittingRef.current = true;
     const scopeAtStart = effectiveScopeKeyRef.current;
     const submittedDraftRequest = pendingDraftRequestIdRef.current;
-    pendingDraftRequestIdRef.current = null;
     const submittedBrief = pendingGameBrief.current;
     pendingGameBrief.current = null;
     try {
@@ -2104,6 +2105,7 @@ export function ConversationStream({
       const resources = (activeModeId === 'design' || isHomeComposer) ? keepLatestDesignTemplate(mergedAttachments) : mergedAttachments;
       let cappedAttachments = resources.slice(0, MAX_TURN_ATTACHMENTS);
       const draftSnapshot = {
+        request: submittedDraftRequest,
         scopeKey: scopeAtStart,
         ...captureComposerDraft({ ...snap, text: snapText }, cappedAttachments),
       };
@@ -2199,6 +2201,8 @@ export function ConversationStream({
             )
           : undefined;
         const effectiveFollowUp = isRunning ? (overrideBehavior ?? followUpBehavior) : undefined;
+        const prepared = submittedDraftRequest?.prepare?.(snapText, cappedAttachments);
+        if (prepared === false) return;
         clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
         followRef.current = true;
         const ok = await onSend(trimmedInput || buildGameUserPrompt(remixCopy, locale), {
@@ -2208,6 +2212,7 @@ export function ConversationStream({
           mode: 'game',
           overrideAttachments: cappedAttachments,
           ...(effectiveFollowUp ? { followUpBehavior: effectiveFollowUp } : {}),
+          ...(prepared ? { requestId: prepared } : {}),
           initialArtifact: toGameArtifact(remixCopy, displayTitle),
           interactionTrack: 'direct',
           supportsChoiceCard: false,
@@ -2250,7 +2255,10 @@ export function ConversationStream({
           return;
         }
         const selectedTemplate = selectedGameTemplate;
-        const firstSendId = gameFirstSendId!;
+        // Persist the copy key before the first network write. A reload can outlive either response.
+        const prepared = submittedDraftRequest?.prepare?.(snapText, cappedAttachments, firstSendRef.current!);
+        if (prepared === false) return;
+        const firstSendId = prepared ?? gameFirstSendId!;
         const pendingGameText = getCachedCloudDisklessMode() ? snapText.trim() || (selectedTemplate
           ? homeGameLabel ?? t('Remix · {title}', { title: localizedGameTitle(selectedTemplate, locale) }) : gameBrief) : '';
         if (pendingGameText) {
@@ -2741,7 +2749,7 @@ export function ConversationStream({
         activeChoiceCardDraftRef.current = null;
       }
       const prepared = submittedDraftRequest?.prepare?.(snapText, outgoingAttachments);
-      if (prepared === false) { pendingDraftRequestIdRef.current = submittedDraftRequest; return; }
+      if (prepared === false) return;
       const matchedDraftRequestId = prepared ?? (submittedDraftRequest?.text.trim() === snapText.trim() ? submittedDraftRequest.requestId : undefined);
       const effectiveRequestId = prepared ?? cloudGameFirstSendId ?? matchedDraftRequestId;
       const effectiveFollowUp = isRunning ? (overrideBehavior ?? followUpBehavior) : undefined;
@@ -2779,9 +2787,6 @@ export function ConversationStream({
         if (!ok) {
           if (canMergeChoiceCardDraft && activeCardDraft) {
             activeChoiceCardDraftRef.current = activeCardDraft;
-          }
-          if (matchedDraftRequestId && effectiveScopeKeyRef.current === scopeAtStart) {
-            pendingDraftRequestIdRef.current = submittedDraftRequest;
           }
           restoreComposerDraft(draftSnapshot);
         } else if (cloudGameFirstSendId && effectiveScopeKeyRef.current === scopeAtStart) {
