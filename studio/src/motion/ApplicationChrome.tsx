@@ -12,16 +12,21 @@ import { Menu, MenuItem, MenuSeparator, MenuSubmenu, MenuRadioGroup, MenuRadioIt
 import { Tooltip } from '../components/ui/Tooltip';
 import { languages, useI18n, type Locale } from '../i18n/I18n';
 import { setStudioTheme, useStudioThemePreference } from '../utils/studioTheme';
-import { exportDesktopDiagnosticBundle, getDesktopBridge, isDesktopApp } from '../utils/platformHost';
+import { exportDesktopDiagnosticBundle, getDesktopBridge, isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { useOdSilentSignInPending } from './odSilentSignIn';
 import { signOutHostedAccount, useAccountSummary } from './AccountSettings';
 import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
 import type { CreativePage } from './exploreTracking';
 import { send } from './reporting';
-import { repositorySupportLinks } from './githubRepository';
-import { openDesignLocalizedUrl, siteOrigin } from './navigationUrls';
+import { GitHubMark } from '../../../packages/design-system/react/GitHubMark';
+import { OPENDESIGN_GITHUB_REPOSITORY, repositorySupportLinks } from './githubRepository';
+import { openDesignLocalizedUrl, routerUrl, siteOrigin } from './navigationUrls';
 import type { SettingsSection } from './workspacePageRouting';
 import { useEffect, useRef } from 'react';
+import { useToast } from '../hooks/useToast';
+import { StudioToastViewport } from '../components/StudioToastViewport';
+import { isSigningOut, useSigningOut } from './hostedSignout';
+import { mergedSignoutEnabled } from './odSessionChannel';
 import { StartEntry } from './StartEntry';
 import { AccountAvatar, BalanceMenuItem, YearEndAccountMenuItem, planLabel, quotaShare } from './BalanceEntry';
 import balanceStyles from './BalanceEntry.module.css';
@@ -56,14 +61,17 @@ export function ApplicationAccountMenu({
   settings,
   openSettings,
   trackingPage,
+  sessionLinks = false,
   variant = 'header',
 }: {
   settings: SettingsSection | null;
   openSettings: (section: SettingsSection) => void;
   trackingPage?: CreativePage;
+  sessionLinks?: boolean;
   variant?: 'header' | 'sidebar';
 }) {
   const { t, locale, setLocale } = useI18n();
+  const routerHref = sessionLinks ? routerUrl(locale) : null;
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const desktopApp = isDesktopApp();
   const silentSignInPending = useOdSilentSignInPending();
@@ -110,11 +118,16 @@ export function ApplicationAccountMenu({
   }, [showAccountBilling, accountState, refresh]);
   const userName = account?.user?.name?.trim() || account?.user?.email?.trim() || t('Account');
   const avatarInitial = avatarSegmenter.segment(userName)[Symbol.iterator]().next().value?.segment;
+  const merged = mergedSignoutEnabled();
+  const signingOut = useSigningOut();
+  const toast = useToast();
   async function signOut() {
+    if (isSigningOut()) return;
     try {
       await signOutHostedAccount({ account });
     } catch {
-      openSettings('account');
+      if (merged) toast.showToast(t('Sign-out failed. Please try again.'), 'error');
+      else openSettings('account');
     }
   }
 
@@ -143,7 +156,7 @@ export function ApplicationAccountMenu({
         trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'manage_subscription', nav_target: 'account' });
         if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_subscription' });
         openSettings('subscription');
-      }}><span className="om-menu-label"><RemixIcon name="user-3-line" size={16} /><span className={balanceStyles.identity}><strong>{userName}</strong>{planText && <span className={balanceStyles.plan}>{planText}</span>}</span><RemixIcon className="om-menu-external" name="arrow-right-s-line" size={14} /></span></MenuItem>
+      }}><span className="om-menu-label"><RemixIcon name="user-3-line" size={16} /><span className={balanceStyles.identity}><strong data-clarity-mask="true">{userName}</strong>{planText && <span className={balanceStyles.plan}>{planText}</span>}</span><RemixIcon className="om-menu-external" name="arrow-right-s-line" size={14} /></span></MenuItem>
       {canUpgrade && <MenuItem className="om-account-upgrade" onClick={() => {
         trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'upgrade', hook_id: 'plan_tier_gate', nav_target: 'account' });
         if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_upgrade' });
@@ -185,6 +198,20 @@ export function ApplicationAccountMenu({
         <MenuRadioGroup value={locale} onValueChange={value => setLocale(value as Locale)}>{languages.map(language => <MenuRadioItem key={language.locale} value={language.locale} closeOnClick>{language.label}</MenuRadioItem>)}</MenuRadioGroup>
       </MenuSubmenu>
       <MenuSeparator />
+      {routerHref && <MenuItem
+        render={<a href={routerHref} target="_blank" rel="noopener noreferrer" />}
+        onClick={event => {
+          trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', nav_target: 'router' });
+          if (desktopApp) {
+            event.preventDefault();
+            void openExternalUrl(routerHref);
+          }
+        }}
+      ><span className="om-menu-label">{t('Router')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>}
+      {sessionLinks && <MenuItem
+        render={<a href={OPENDESIGN_GITHUB_REPOSITORY} target="_blank" rel="noopener noreferrer" />}
+        onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'github_link', nav_target: 'external' })}
+      ><span className="om-menu-label"><GitHubMark />GitHub<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>}
       <MenuItem
         render={<a href={openDesignLocalizedUrl(locale, '/updates/')} target="_blank" rel="noopener noreferrer" />}
       ><span className="om-menu-label"><RemixIcon name="history-line" size={16} />{t("What's new")}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
@@ -206,7 +233,9 @@ export function ApplicationAccountMenu({
       {account?.authMode === 'oidc' && signedIn && (
         <>
           <MenuSeparator />
-          <MenuItem onClick={() => void signOut()}><span className="om-menu-label"><RemixIcon name="login-box-line" mirrored size={16} />{t('Sign out')}</span></MenuItem>
+          <MenuItem closeOnClick={!merged} disabled={signingOut} aria-busy={signingOut} onClick={() => void signOut()}>
+            <span className="om-menu-label"><RemixIcon name="login-box-line" mirrored size={16} />{signingOut ? t('Signing out…') : t('Sign out')}</span>
+          </MenuItem>
         </>
       )}
     </>
@@ -255,7 +284,8 @@ export function ApplicationAccountMenu({
       );
     }
 
-    return (
+    return (<>
+      <StudioToastViewport {...toast} />
       <Menu
         modal={false}
         side="top"
@@ -276,7 +306,7 @@ export function ApplicationAccountMenu({
               {avatarGlyph}
             </span>
             {!showGuestAvatar && <span className="om-app-sidebar-account-copy">
-              <strong>{userName}</strong>
+              <strong data-clarity-mask="true">{userName}</strong>
               {planText && <small>{planText}</small>}
             </span>}
             {!showGuestAvatar && <RemixIcon name="more-2-line" size={14} className="om-app-sidebar-account-chevron" />}
@@ -285,7 +315,7 @@ export function ApplicationAccountMenu({
       >
         {menuBody}
       </Menu>
-    );
+    </>);
   }
 
   // Not signed in: the avatar becomes the sign-in call to action. While the account loads the avatar stays, so it never flashes.
@@ -293,7 +323,10 @@ export function ApplicationAccountMenu({
   const headerTooltip = signedIn && share !== null
     ? `${t('Plan quota')} · ${t('Remaining')} ${Math.round(share * 100)}%`
     : t('Account menu');
-  return <Menu tooltip={headerTooltip} modal={false} side="bottom" align="end" aria-label={t('Account menu')} className="om-account-menu om-selection-panel om-menu-panel" trigger={<Button variant="plain" type="button" className="om-nav-item om-account-trigger" aria-current={settings === 'account' || settings === 'subscription' ? 'page' : undefined} aria-label={t('Account menu')} onPointerEnter={() => preloadWorkspacePage('settings')} onFocus={() => preloadWorkspacePage('settings')}><span className="om-avatar" aria-hidden="true" data-round={signedIn || silentSignInPending || undefined}>{avatarGlyph}</span></Button>}>
+  return <>
+    <StudioToastViewport {...toast} />
+    <Menu tooltip={headerTooltip} modal={false} side="bottom" align="end" aria-label={t('Account menu')} className="om-account-menu om-selection-panel om-menu-panel" trigger={<Button variant="plain" type="button" className="om-nav-item om-account-trigger" aria-current={settings === 'account' || settings === 'subscription' ? 'page' : undefined} aria-label={t('Account menu')} onPointerEnter={() => preloadWorkspacePage('settings')} onFocus={() => preloadWorkspacePage('settings')}><span className="om-avatar" aria-hidden="true" data-round={signedIn || silentSignInPending || undefined}>{avatarGlyph}</span></Button>}>
       {menuBody}
-    </Menu>;
+    </Menu>
+  </>;
 }
