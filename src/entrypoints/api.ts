@@ -4633,7 +4633,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       'Cache-Control': 'public, max-age=600',
     });
   };
-  app.get('/html/sitemap.xml', serveHtmlSitemap);
+  app.get('/html-explore/sitemap.xml', serveHtmlSitemap);
   app.get('/sitemap-html-community.xml', serveHtmlSitemap);
 
   // POST /motion-api/feedback — Authoritative server persistence + `feedback_submitted` emission.

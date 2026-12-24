@@ -301,26 +301,26 @@ export function normalizeHtmlCommunityLocale(raw: string | null | undefined): Ht
 
 /**
  * Canonical path for HTML Community pages:
- * - Default English (`en`): `/html` and `/html/:slug`
- * - Non-English locales: `/:locale/html` and `/:locale/html/:slug`
+ * - Default English (`en`): `/html-explore` and `/html-explore/:slug`
+ * - Non-English locales: `/:locale/html-explore` and `/:locale/html-explore/:slug`
  */
 export function localizedHtmlCommunityPath(locale: HtmlCommunityLocale, slug?: string | null): string {
   const cleanSlug = slug?.trim();
-  const base = locale === 'en' ? '/html' : `/${locale}/html`;
+  const base = locale === 'en' ? '/html-explore' : `/${locale}/html-explore`;
   return cleanSlug ? `${base}/${encodeURIComponent(cleanSlug)}` : base;
 }
 
 export function localizedHtmlCategoryPath(locale: HtmlCommunityLocale, category: HtmlCommunityCategory): string {
-  const base = locale === 'en' ? '/html' : `/${locale}/html`;
+  const base = locale === 'en' ? '/html-explore' : `/${locale}/html-explore`;
   return `${base}/category/${encodeURIComponent(category)}`;
 }
 
 export function parseLocalizedHtmlCommunityPath(pathname: string): LocalizedHtmlCommunityRoute | null {
   const normalized = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
-  if (normalized === '/html') {
+  if (normalized === '/html-explore') {
     return { locale: 'en', slug: null, category: null, explicitLocalePrefix: false };
   }
-  const directCatMatch = /^\/html\/category\/([^/]+)$/.exec(normalized);
+  const directCatMatch = /^\/html-explore\/category\/([^/]+)$/.exec(normalized);
   if (directCatMatch) {
     const cat = decodeSegment(directCatMatch[1]);
     if ((HTML_COMMUNITY_CATEGORIES as readonly string[]).includes(cat)) {
@@ -328,11 +328,11 @@ export function parseLocalizedHtmlCommunityPath(pathname: string): LocalizedHtml
     }
     return null;
   }
-  const directMatch = /^\/html\/([^/]+)$/.exec(normalized);
+  const directMatch = /^\/html-explore\/([^/]+)$/.exec(normalized);
   if (directMatch) {
     return { locale: 'en', slug: decodeSegment(directMatch[1]), category: null, explicitLocalePrefix: false };
   }
-  const localizedCatMatch = /^\/([^/]+)\/html\/category\/([^/]+)$/.exec(normalized);
+  const localizedCatMatch = /^\/([^/]+)\/html-explore\/category\/([^/]+)$/.exec(normalized);
   if (localizedCatMatch) {
     const locale = normalizeHtmlCommunityLocale(localizedCatMatch[1]);
     const cat = decodeSegment(localizedCatMatch[2]);
@@ -341,7 +341,7 @@ export function parseLocalizedHtmlCommunityPath(pathname: string): LocalizedHtml
     }
     return null;
   }
-  const localizedMatch = /^\/([^/]+)\/html(?:\/([^/]+))?$/.exec(normalized);
+  const localizedMatch = /^\/([^/]+)\/html-explore(?:\/([^/]+))?$/.exec(normalized);
   if (!localizedMatch) return null;
   const locale = normalizeHtmlCommunityLocale(localizedMatch[1]);
   if (!locale) return null;
