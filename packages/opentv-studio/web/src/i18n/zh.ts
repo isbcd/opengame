@@ -1,3 +1,4 @@
+import { quoteSpec } from './quote-spec.ts';
 import { zhRemakeInput } from './remake-input.ts';
 import { mcpZh } from './mcp-session.ts';
 import { zhTelemetry } from './telemetry.ts';
@@ -9,6 +10,7 @@ import { zhStageActors, zhStageRecording } from './stage3d.ts';
 import { openskydiveZh, voiceCompanionZh, voiceLauncherZh } from './openskydive.ts';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
 export const zh = {
+  quoteSpec: quoteSpec['zh-CN'],
   review: { captions: '字幕', version: '版本', download: '下载' },
   exportTask: zhExportTask, editorSave: zhEditorSave, stageActors: zhStageActors,
   editorCaptions: { applyAll: '应用到全部字幕', burnHint: '合成 MP4 时将字幕烧录到画面并生成 .srt 字幕文件' },

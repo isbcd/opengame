@@ -61,6 +61,7 @@ RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=false
 WORKDIR /workspace
 COPY packages/opentv-contracts packages/opentv-contracts
 COPY packages/opentv-shared packages/opentv-shared
+COPY tracking/v2/policy-rejection.ts tracking/v2/
 COPY shared/public-base.ts shared/public-base.ts
 COPY shared/tv-route.ts shared/tv-route.ts
 COPY packages/opentv-studio packages/opentv-studio

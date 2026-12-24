@@ -3,7 +3,9 @@ import { describe, it } from 'node:test';
 import type { CanvasDocument, CanvasNode, WorkflowJob } from '../../opentv-shared/types.ts';
 import { normalizeCloudStitchJob, normalizeWorkflowJob, workflowJob, type JobRow } from '../web/src/api/cloudJobs.ts';
 import { locales } from '../web/src/i18n/locale.ts';
+import { unconfirmedResult } from '../web/src/i18n/cloud.ts';
 import { getTaskQueueCopy } from '../web/src/i18n/task-queue.ts';
+import { latestNodeJobs } from '../web/src/store/cloudFailures.ts';
 import { executeCloudQuoteRun, type CloudQuoteCopy } from '../web/src/store/cloudQuotePlan.ts';
 import {
   buildQueueDisplayModel,
@@ -866,5 +868,97 @@ describe('OPEND-8766: Billing-safe retry batch collection & quote guard', () => 
       highWater: 99,
     });
     assert.equal(resReset.percent, 99);
+  });
+});
+
+describe('Unconfirmed cloud results in the task queue', () => {
+  const context = { projectId: 'p-1', canvasId: 'c-1', locale: 'zh-CN', isCloudMode: true } as const;
+  const failed = (nodeId: string, errorCode: string) => workflowJob({
+    id: 'job-' + nodeId, nodeId, projectId: 'p-1', canvasId: 'c-1', status: 'failed', errorCode,
+  });
+
+  it('shows refresh guidance and hides single retry for an unconfirmed task', () => {
+    const node = makeNode('a', 'video');
+    const jobs = [failed('a', 'GENERATION_RESULT_UNCONFIRMED')];
+    const canvas = makeCanvas([node]);
+    const projection = projectCanvasTaskState({ ...context, canvas, jobs });
+    const model = buildQueueDisplayModel({
+      projectId: canvas.projectId, activeCanvasId: canvas.id, loadedCanvases: { 'p-1:c-1': canvas },
+      jobs, projection, statusFilter: 'all', mediaFilter: 'all', resolveJobTitle: j => j.id,
+    });
+    assert.equal(model.pinnedFailures[0].errorMessage, unconfirmedResult['zh-CN']);
+    assert.equal(model.pinnedFailures[0].canRetry, false);
+    assert.equal(projectNodeTaskState({ ...context, node, jobs }).canRetry, false);
+    for (const locale of locales) assert.equal(formatQueueJobError(jobs[0], locale), unconfirmedResult[locale]);
+  });
+
+  it('excludes unconfirmed jobs from the retry count and keeps definite failures retryable', () => {
+    const canvas = makeCanvas(['a', 'b', 'c'].map(id => makeNode(id, 'video', { model: 'video' })));
+    const jobs = [failed('a', 'UPSTREAM_TASK_TIMEOUT'), failed('b', 'MODEL_REJECTED'), failed('c', 'INVALID_RESOLUTION')];
+    const projection = projectCanvasTaskState({ ...context, canvas, jobs });
+    const batch = collectRetryableFailedNodeIds(projection, canvas);
+    assert.equal(projection.unresolvedFailedCount, 3);
+    assert.equal(batch.allIds.length, 2);
+    assert.deepEqual(batch.billableIds.sort(), ['b', 'c']);
+    assert.equal(projection.nodeStates.b.canRetry, true);
+    assert.equal(projection.nodeStates.c.canRetry, true);
+  });
+
+  it('keeps cold unconfirmed nodes out of retry before jobs hydrate', () => {
+    const node = makeNode('a', 'video', { status: 'error', model: 'video' });
+    Object.assign(node.data, { errorCode: 'UPSTREAM_TIMEOUT', errorMessage: 'private diagnostic' });
+    const canvas = makeCanvas([node]);
+    const projection = projectCanvasTaskState({ ...context, canvas, jobs: [] });
+    assert.equal(projection.unresolvedFailures[0].errorMessage, unconfirmedResult['zh-CN']);
+    assert.equal(projectNodeTaskState({ ...context, node, jobs: [] }).canRetry, false);
+    assert.deepEqual(collectRetryableFailedNodeIds(projection, canvas).allIds, []);
+  });
+
+  it('restores retry when refresh confirms a definite failure for the same job', () => {
+    const node = makeNode('a', 'video', { status: 'error', model: 'video' });
+    Object.assign(node.data, { errorCode: 'UPSTREAM_TIMEOUT' });
+    const canvas = makeCanvas([node]);
+    const before = [failed('a', 'UPSTREAM_TIMEOUT')];
+    assert.equal(projectNodeTaskState({ ...context, node, jobs: before }).canRetry, false);
+    const jobs = mergeJobSnapshot(before, canvas.projectId, [failed('a', 'INVALID_RESOLUTION')]);
+    const projection = projectCanvasTaskState({ ...context, canvas, jobs });
+    assert.equal(projection.nodeStates.a.canRetry, true);
+    assert.equal(projection.nodeStates.a.errorMessage, getTaskQueueCopy('zh-CN').errors.invalidResolution);
+    assert.deepEqual(collectRetryableFailedNodeIds(projection, canvas).allIds, ['a']);
+  });
+
+  const take = (id: string, errorCode: string) => workflowJob({
+    id, runId: 'run', nodeId: 'a', projectId: 'p-1', canvasId: 'c-1', status: 'failed', errorCode,
+  });
+
+  for (const [uncertainId, failedId] of [['a', 'z'], ['z', 'a']]) {
+    it(`blocks single and batch retry when unconfirmed take ${uncertainId} shares a run with failed take ${failedId}`, () => {
+      const node = makeNode('a', 'video', { model: 'video' });
+      const canvas = makeCanvas([node]);
+      const jobs = [take(failedId, 'INVALID_RESOLUTION'), take(uncertainId, 'UPSTREAM_TASK_TIMEOUT')];
+      for (const order of [jobs, [...jobs].reverse()]) {
+        const single = projectNodeTaskState({ ...context, node, jobs: order });
+        const projection = projectCanvasTaskState({ ...context, canvas, jobs: order });
+        assert.equal([...latestNodeJobs(order).values()][0].id, uncertainId);
+        assert.equal(single.failedJob?.id, uncertainId);
+        assert.equal(single.canRetry, false);
+        assert.equal(projection.unresolvedFailures[0].errorMessage, unconfirmedResult['zh-CN']);
+        assert.equal(projection.unresolvedFailures[0].canRetry, false);
+        assert.deepEqual(collectRetryableFailedNodeIds(projection, canvas).allIds, []);
+      }
+    });
+  }
+
+  it('restores retry for a failed sibling once the unconfirmed take is resolved', () => {
+    const node = makeNode('a', 'video', { model: 'video' });
+    const canvas = makeCanvas([node]);
+    const failedTake = take('a', 'INVALID_RESOLUTION');
+    const before = [failedTake, take('z', 'GENERATION_RESULT_UNCONFIRMED')];
+    assert.equal(projectNodeTaskState({ ...context, node, jobs: before }).canRetry, false);
+    const jobs = mergeJobSnapshot(before, canvas.projectId, [failedTake, take('z', 'MODEL_REJECTED')]);
+    const projection = projectCanvasTaskState({ ...context, canvas, jobs });
+    assert.equal(projectNodeTaskState({ ...context, node, jobs }).canRetry, true);
+    assert.equal(projection.unresolvedFailures[0].jobId, failedTake.id);
+    assert.deepEqual(collectRetryableFailedNodeIds(projection, canvas).allIds, ['a']);
   });
 });

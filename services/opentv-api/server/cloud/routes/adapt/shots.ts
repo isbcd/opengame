@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { extractCloudModelCapabilities } from '../../pilot/model-capabilities.ts';
 import { Denied } from '../../pilot/access.ts';
 import type { Step } from '../../workers/gen/plan.ts';
 
@@ -17,12 +18,17 @@ export const productionScript = z.object({
     voiceStyle: z.string().optional(), libraryItemId: z.string().optional() })).default([]),
   shots: z.array(shot).min(1).max(60),
 });
+const videoTake = z.object({
+  id: z.string().min(1), outputAssets: z.tuple([z.object({ id: z.string(), kind: z.literal('video') })]),
+});
 const graph = z.object({
   nodes: z.array(z.object({ id: z.string(), type: z.string(), data: z.object({
     prompt: z.string().trim().min(1), aspectRatio: z.enum(['16:9', '9:16', '1:1']),
     durationSec: z.number().int().positive(), model: z.string(),
     status: z.string().optional(), stale: z.boolean().optional(),
     outputAssets: z.array(z.object({ id: z.string(), kind: z.string() })).optional(),
+    activeTakeIndex: z.number().int().nonnegative().optional(),
+    takeHistory: z.array(z.unknown()).optional(), lastJobId: z.string().optional(),
   }) })),
 });
 const profile = z.object({
@@ -40,6 +46,10 @@ const imageRoles = z.object({ input_schema: z.object({ properties: z.object({
 }) }) });
 
 export function videoOptions(raw: unknown) {
+  return videoOptionsWithCapabilities(raw).map(({ quoteCapabilities: _, ...option }) => option);
+}
+
+export function videoOptionsWithCapabilities(raw: unknown) {
   return z.array(z.unknown()).parse(raw).flatMap(row => {
     const parsed = profile.safeParse(row);
     if (!parsed.success || parsed.data.kind !== 'video' || parsed.data.enabled === false) return [];
@@ -52,7 +62,9 @@ export function videoOptions(raw: unknown) {
     const roles = imageRoles.safeParse(row).data?.input_schema.properties.images.items.properties.role.enum;
     const limit = typeof max === 'number' && Number.isSafeInteger(max) && max > 2 &&
       (!roles || roles.includes('reference')) ? Math.min(max, 8) : 0;
-    return [{ model, label: display_name || model, resolution, ratios: caps.ratios.values,
+    const quoteCapabilities = extractCloudModelCapabilities(row as Record<string, unknown>);
+    if (!quoteCapabilities.audio && caps.supports_audio_toggle) quoteCapabilities.audio = { values: ['on', 'off'] };
+    return [{ model, label: display_name || model, resolution, ratios: caps.ratios.values, quoteCapabilities,
       ...(limit > 0 && { castReferenceLimit: limit }),
       durations: caps.durations.values, audio: caps.supports_audio_toggle === true }];
   });
@@ -69,12 +81,19 @@ export function orderedShots(script: z.infer<typeof productionScript>, input: un
     const node = nodes.find(n => n.id === 'shot-' + (i + 1));
     if (!node || node.type !== 'video') throw new Denied(409, 'CANVAS_CHANGED');
     const { prompt, aspectRatio, durationSec, status, outputAssets, stale } = node.data;
+    // writeNodeFailure marks the last attempt, while writeTake keeps the selected
+    // clip until a replacement succeeds. Only reuse that exact recorded video.
+    const { activeTakeIndex, takeHistory, lastJobId } = node.data;
+    const selected = activeTakeIndex === undefined ? undefined : videoTake.safeParse(takeHistory?.[activeTakeIndex]).data;
+    const retained = status === 'error' && lastJobId && selected && lastJobId !== selected.id &&
+      outputAssets?.length === 1 && selected.outputAssets[0].id === outputAssets[0].id;
     // Never treat a stale take or an altered canvas as permission to buy a replacement.
-    if (stale || (outputAssets?.length && (status !== 'completed' || outputAssets[0].kind !== 'video'))) {
+    const hasTake = status === 'completed' || retained;
+    if (stale || (outputAssets?.length && (!hasTake || outputAssets[0].kind !== 'video'))) {
       throw new Denied(409, 'CANVAS_CHANGED');
     }
-    const asset = status === 'completed' ? outputAssets?.[0]?.id : undefined;
-    if (status === 'completed' && !asset) throw new Denied(409, 'CANVAS_CHANGED');
+    const asset = hasTake ? outputAssets?.[0]?.id : undefined;
+    if (hasTake && !asset) throw new Denied(409, 'CANVAS_CHANGED');
     const scene = script.scenes.find(s => s.id === shot.sceneId);
     const setting = scene && [...new Set([scene.name, scene.visualPrompt, scene.description].filter(Boolean))].join(' · ');
     const actors = script.characters.filter(c => shot.characterIds.includes(c.id));

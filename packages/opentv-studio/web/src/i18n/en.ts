@@ -1,3 +1,4 @@
+import { quoteSpec } from './quote-spec.ts';
 import { enRemakeInput } from './remake-input.ts';
 import { mcpEn } from './mcp-session.ts';
 import { enTelemetry } from './telemetry.ts';
@@ -9,6 +10,7 @@ import { enStageActors, enStageRecording } from './stage3d.ts';
 import { openskydiveEn, voiceCompanionEn, voiceLauncherEn } from './openskydive.ts';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
 export const en = {
+  quoteSpec: quoteSpec['en-US'],
   review: { captions: 'Subtitles', version: 'Version', download: 'Download' },
   exportTask: enExportTask, editorSave: enEditorSave, stageActors: enStageActors,
   editorCaptions: { applyAll: 'Apply to all subtitles', burnHint: 'Burn subtitles into MP4 and save a separate .srt' },

@@ -372,6 +372,8 @@ export interface TvInternalEditorStitchResponse {
 }
 
 export interface TvInternalJobRecord {
+  errorCode?: string;
+  errorMessage?: string;
   jobId: string;
   runId: string;
   projectId: string;
