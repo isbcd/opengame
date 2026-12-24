@@ -32,21 +32,22 @@ type StoredDraft = {
   pendingUploads?: boolean;
   submitted?: { id: string; prompt: string; files: string; gameKey?: string; example?: ComposerExample };
 };
-function originalPrompt(text: string, submitted?: StoredDraft['submitted']) {
-  if (!submitted?.example || submitted.prompt !== text) return text;
-  return manualDraft({ text, mentions: [], segments: [{ type: 'text', text }] }, submitted.example).text;
-}
 
 function restoreGame(entry: LandingEntry, submitted?: StoredDraft['submitted']) {
-  if (!submitted?.gameKey || entry.prompt !== originalPrompt(submitted.prompt, submitted)) return;
+  if (!submitted?.gameKey || entry.prompt !== submitted.prompt) return;
   try {
     // The first-send key captures the selected card, including its publication and cover.
     const [, options]: [string, ModeComposerOptions] = JSON.parse(submitted.gameKey);
     const template = options.gameTemplate;
     if (template?.source !== 'template' || template.external || template.multiplayer ||
       !normalizeGameSummaries([template]).length || options.explicitOptionKeys?.some(key => typeof key !== 'string')) return;
+    // Keep the live text in storage so a later deletion of just the example cannot match the retry.
+    const text = entry.prompt;
+    if (submitted.example) {
+      entry.prompt = manualDraft({ text, mentions: [], segments: [{ type: 'text', text }] }, submitted.example).text;
+    }
     entry[landingGame] = {
-      text: submitted.prompt, example: submitted.example,
+      text, example: submitted.example,
       options: {
         gameTemplate: template,
         gameGenre: options.gameGenre, gameOrientation: options.gameOrientation,
@@ -55,7 +56,7 @@ function restoreGame(entry: LandingEntry, submitted?: StoredDraft['submitted']) 
       },
     };
   } catch {
-    // Older drafts may only have a template ID. Keep the editable prompt.
+    // fail-open: a legacy key may be a bare template ID. Keep the editable prompt intact.
   }
 }
 
@@ -141,7 +142,7 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     const same = prior && prior.prompt === prompt && prior.files === files && (!game || prior.gameKey === game.key);
     const id = same ? prior.id : game?.id ?? (prior ? crypto.randomUUID() : draft.payload.requestId);
     draft.submitted = { id, prompt, files, gameKey: same ? prior.gameKey : game?.key, example: game?.example ?? undefined };
-    draft.payload = { ...draft.payload, prompt: originalPrompt(prompt, draft.submitted), attachments };
+    draft.payload = { ...draft.payload, prompt, attachments };
     return persist(draft) && id;
   }, [persist]);
 
@@ -243,8 +244,7 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
       draft.payload = { requestId: state.requestId, prompt: '', autoSend: false, newChat: true };
       return;
     }
-    const { attachments } = state;
-    const prompt = originalPrompt(state.prompt, draft.submitted);
+    const { prompt, attachments } = state;
     if (!failed.current && draft.payload.prompt === prompt && draft.payload.attachments === attachments) return true;
     draft.payload = { ...draft.payload, prompt, attachments };
     return persist(draft);
