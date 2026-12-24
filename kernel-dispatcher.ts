@@ -1681,6 +1681,11 @@ export async function dispatchKernelTool(
         }
         const targetKind = rest.targetKind ?? args.studio;
         const targetId = rest.targetId ?? args.projectId;
+        const filePath = typeof rest.filePath === 'string' ? rest.filePath : undefined;
+        const slug = typeof rest.slug === 'string' ? rest.slug : undefined;
+        const description = typeof rest.description === 'string' ? rest.description : undefined;
+        const tags = Array.isArray(rest.tags) ? rest.tags.filter((t): t is string => typeof t === 'string') : undefined;
+        const allowRemix = typeof rest.allowRemix === 'boolean' ? rest.allowRemix : true;
         return phase1.runSerialized(async () => {
           const service = options.webPublishService ?? webPublishFor(rootDir);
           const { requireLocalPublishApproval } = await import('./gateway/publish-approval.ts');
@@ -1692,8 +1697,13 @@ export async function dispatchKernelTool(
               submissionId,
               targetKind,
               targetId,
+              filePath,
+              slug,
               title: rest.title,
+              description,
               category: rest.category,
+              tags,
+              allowRemix,
             },
           }, rest.approvalId);
           if (approval.required) return approval.required;
@@ -1701,11 +1711,13 @@ export async function dispatchKernelTool(
             submissionId,
             targetKind: targetKind as any,
             targetId,
+            filePath,
+            slug,
             title: typeof rest.title === 'string' ? rest.title : undefined,
-            description: typeof rest.description === 'string' ? rest.description : undefined,
+            description,
             category: typeof rest.category === 'string' ? rest.category as any : undefined,
-            tags: Array.isArray(rest.tags) ? rest.tags : undefined,
-            allowRemix: typeof rest.allowRemix === 'boolean' ? rest.allowRemix : undefined,
+            tags,
+            allowRemix,
           });
           return {
             submission: record,

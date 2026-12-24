@@ -614,6 +614,10 @@ export async function webPublishOperation(
         publishToCommunity: Boolean(input.publishToCommunity),
         allowRemix: typeof input.allowRemix === 'boolean' ? input.allowRemix : true,
         communityCategory: typeof input.category === 'string' ? input.category : undefined,
+        communityDescription: typeof input.description === 'string' ? input.description : undefined,
+        communityTags: Array.isArray(input.tags)
+          ? input.tags.filter((item): item is string => typeof item === 'string')
+          : undefined,
         workspaceId: typeof input.workspaceId === 'string' ? input.workspaceId : undefined,
         mode: typeof input.deployMode === 'string' ? input.deployMode : 'publish' },
     }, input.approvalId);

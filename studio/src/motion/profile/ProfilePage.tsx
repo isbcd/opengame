@@ -370,6 +370,7 @@ export function ProfilePage({
         submissionId: item.id.startsWith('sub-') ? item.id : undefined,
         targetKind: item.webPublish?.targetKind,
         targetId: item.webPublish?.targetId,
+        slug: item.webPublish?.slug || item.slug,
         title: item.title,
         category: item.category,
         tags: item.tags,

@@ -1513,6 +1513,8 @@ function finalizeSummary(input: {
 /**
  * Synchronous dependency-graph tree-shaker for in-memory HTML bundles (`Map<path, Uint8Array>`).
  */
+const DYNAMIC_ASSET_EXPR = /`[^`]*\$\{[^}]+\}[^`]*\$\{[^}]+\}[^`]*\.(?:png|jpe?g|webp|gif|svg|avif|mp3|wav|ogg|mp4|webm|glb|gltf|json|wasm)`/i;
+
 export function treeShakeHtmlBundle(
   files: ReadonlyMap<string, Uint8Array>,
   options?: TreeShakeOptions,
@@ -1605,12 +1607,14 @@ export function treeShakeHtmlBundle(
   const queue: string[] = [entryPath];
   const missingRefs: string[] = [];
 
+  let hasComputedAssetPaths = false;
   for (let head = 0; head < queue.length; head += 1) {
     const current = queue[head]!;
     if (!isGraphTraversable(current)) continue;
     const data = activeMap.get(current);
     if (!data) continue;
     const text = decodeUtf8(data);
+    if (DYNAMIC_ASSET_EXPR.test(text)) hasComputedAssetPaths = true;
     const extracted = extractDepsForFile(current, text, entryPath, importMaps, resolver, filteredPathsLookup);
     if (extracted.missingRefs.length > 0) missingRefs.push(...extracted.missingRefs);
     for (const dep of extracted.deps) {
@@ -1619,6 +1623,9 @@ export function treeShakeHtmlBundle(
         queue.push(dep);
       }
     }
+  }
+  if (hasComputedAssetPaths) {
+    for (const p of activePaths) visited.add(p);
   }
 
   const keptRawPaths = [...visited].sort((a, b) => a.localeCompare(b));
@@ -1749,11 +1756,13 @@ export async function treeShakeHtmlBundleLazy(
   const queue: string[] = [entryPath];
   const missingRefs: string[] = [];
 
+  let hasComputedAssetPaths = false;
   for (let head = 0; head < queue.length; head += 1) {
     const current = queue[head]!;
     if (!isGraphTraversable(current)) continue;
     if (!activeEntryByPath.has(current)) continue;
     const text = await readTextByPath(current);
+    if (DYNAMIC_ASSET_EXPR.test(text)) hasComputedAssetPaths = true;
     const extracted = extractDepsForFile(current, text, entryPath, importMaps, resolver, filteredPathsLookup);
     if (extracted.missingRefs.length > 0) missingRefs.push(...extracted.missingRefs);
     for (const dep of extracted.deps) {
@@ -1762,6 +1771,9 @@ export async function treeShakeHtmlBundleLazy(
         queue.push(dep);
       }
     }
+  }
+  if (hasComputedAssetPaths) {
+    for (const p of activePaths) visited.add(p);
   }
 
   const keptActivePaths = [...visited].sort((a, b) => a.localeCompare(b));
