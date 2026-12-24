@@ -17,6 +17,7 @@ type OpenSourceHtmlSeed = {
   authorName: string;
   authorHandle: string;
   stars: number;
+  coverUrl?: string | null;
 };
 
 const OPEN_SOURCE_HTML_SHOWCASE = curatedShowcaseJson as readonly OpenSourceHtmlSeed[];
@@ -28,8 +29,7 @@ function buildOpenSourceShowcaseItems(): HtmlCommunityItem[] {
   cachedShowcase = OPEN_SOURCE_HTML_SHOWCASE.map((entry, idx) => {
     const publishedAt = 1_765_000_000_000 - idx * 86_400_000;
     const studioMode = entry.category === 'games' ? 'game' : entry.category === 'motion-3d' ? 'motion' : 'design';
-    const repoSlugMatch = /^https:\/\/github\.com\/([^/]+\/[^/]+)/i.exec(entry.repoUrl);
-    const coverUrl = repoSlugMatch ? `https://opengraph.githubassets.com/1/${repoSlugMatch[1]}` : null;
+    const coverUrl = entry.coverUrl ?? null;
     return {
       id: `oss-${entry.id}`,
       slug: normalizeHtmlExploreSeoSlug(entry.id, entry.title),
