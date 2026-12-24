@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readBuiltInKitPreview } from './gateway/game-prop-catalog.ts';
 import { GameError, markSafeClientHttpError, gameHttp, attachGameRooms, gameProjectsFor } from './game-projects.ts';
 import { startLocalGamePreview } from './gateway/local-game-preview.ts';
