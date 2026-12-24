@@ -1,11 +1,11 @@
 import { collectSceneScripts, createScriptMerger, versionLargeScript } from './preview-scripts.ts';
 import { compactScriptBodies } from './preview-script-bodies.ts';
-import { hasPendingPreviewSources, previewInlineBudget } from './preview-sources.ts';
+import { previewInlineBudget } from './preview-sources.ts';
 import { isRelativeUrl, withRootPathsRelative } from './preview-root-paths.ts';
 import { formatFileVersion } from '../etag.ts';
 import { standaloneHtmlSources } from './standalone-html-sources.ts';
 import { isPassivePreviewTag, isPreviewDataScript, staticPreviewHtmlSources } from './preview-html-sources.ts';
-import { verifiedPreviewLiveEdits } from './preview-live-edits.ts';
+import { preparePreviewEdits } from './preview-live-edits.ts';
 import { bridgeDocumentTags, previewBuildBusyScript } from './preview-bridge.ts';
 import { posix } from 'node:path';
 import { decodeAuthoredAttribute, scanHtmlOpeningTags } from '@hyperframes/parsers';
@@ -656,12 +656,14 @@ function independentSceneFiles(doc: Document, mounted: ReadonlySet<string>): str
   return files.length > 1 ? files : undefined;
 }
 
-async function applyStudioPreviewAugmentations(
+function applyStudioPreviewAugmentations(
   html: string,
   project: VirtualProjectReader,
   activeCompositionPath: string,
+  edits: NonNullable<Awaited<ReturnType<typeof preparePreviewEdits>>>,
   options: { capture: boolean; gsapBaseUrl: string; scripts: ReturnType<typeof compactScriptBodies>; standalone?: boolean; bridgeOrigin?: string; studioOrigin?: string; canRebindTiming?: boolean; declarativePlacement?: boolean; smallMountedSources?: string[]; independentSceneFiles?: () => string[] | undefined; htmlSources?: string[]; variables?: Record<string, unknown> | null },
-): Promise<string> {
+): string {
+  const { motionManifest, manualEditsManifest, authoredLayout, reviewed } = edits;
   let out = repairCodeExtrudeMaterial(html);
   let bridgeScript: string | undefined;
 
@@ -684,11 +686,7 @@ async function applyStudioPreviewAugmentations(
   if (options.bridgeOrigin) {
     let liveEdits;
     let independentSceneFiles;
-    // Runtime overrides can own the same properties as an authored pixel box.
-    const authoredLayout = !options.capture && !Object.keys(options.variables ?? {}).length &&
-      !project.exists(STUDIO_MOTION_PATH) && !project.exists(STUDIO_MANUAL_EDITS_PATH);
     if (authoredLayout && !options.canRebindTiming) {
-      const reviewed = await verifiedPreviewLiveEdits(project);
       liveEdits = options.declarativePlacement ? { ...reviewed, position: true as const, cssLayoutOffset: true as const } : reviewed;
       if (reviewed?.position || (options.htmlSources && options.declarativePlacement)) independentSceneFiles = options.independentSceneFiles?.();
     }
@@ -719,7 +717,6 @@ async function applyStudioPreviewAugmentations(
   if (!scripts.some(source => source.includes(GSAP_FALLBACK_ATTR))) out = injectGsapCdnFallback(out, options.gsapBaseUrl);
 
   // 4. Studio motion manifest (.hyperframes/studio-motion.json)
-  const motionManifest = project.readText(STUDIO_MOTION_PATH) ?? '';
   if (motionManifest.trim()) {
     const motionScript = createStudioMotionRenderBodyScript(motionManifest, {
       activeCompositionPath,
@@ -745,7 +742,6 @@ async function applyStudioPreviewAugmentations(
   }
 
   // 5. Studio manual edits manifest (.hyperframes/studio-manual-edits.json)
-  const manualEditsManifest = project.readText(STUDIO_MANUAL_EDITS_PATH) ?? '';
   if (manualEditsManifest.trim()) {
     const manualEditsScript = createStudioManualEditsRenderBodyScript(manualEditsManifest, {
       activeCompositionPath,
@@ -928,7 +924,8 @@ export async function bundlePreviewInMemory(
     sourceDir, project, account,
   });
 
-  if (hasPendingPreviewSources(project)) return null;
+  const edits = await preparePreviewEdits(project, options, canRebindTiming);
+  if (!edits) return null;
   emitVariablesByCompScript(document, subCompResult.variablesByComp);
 
   const compStyles: CompositionStyle[] = subCompResult.styles;
@@ -1007,7 +1004,7 @@ export async function bundlePreviewInMemory(
   html = withPreviewBase(html, baseHref, options.apiPrefix);
   const fonts = await applyDeterministicFonts(html, options);
   html = ensureHfIds(fonts.html);
-  html = await applyStudioPreviewAugmentations(html, project, entryFile, {
+  html = applyStudioPreviewAugmentations(html, project, entryFile, edits, {
     capture: Boolean(options.capture),
     gsapBaseUrl,
     variables: options.variables,
@@ -1110,7 +1107,8 @@ export async function buildSubCompositionHtmlInMemory(
       if (jsPath && versionLargeScript(el, project, jsPath, baseHref) && scriptsDoc.head.contains(el)) headChanged = true;
     }
   }
-  if (hasPendingPreviewSources(project)) return null;
+  const edits = await preparePreviewEdits(project, options);
+  if (!edits) return null;
   if (headChanged) headContent = scriptsDoc.head.innerHTML;
   // Only the inherited and authored head suppresses the default GSAP tag. Snapshot it
   // before deferring body scripts, which may insert a fallback into the DOM head.
@@ -1138,7 +1136,7 @@ export async function buildSubCompositionHtmlInMemory(
   html = withPreviewBase(html, baseHref, options.apiPrefix);
   const fonts = await applyDeterministicFonts(html, options);
   html = ensureHfIds(fonts.html);
-  html = await applyStudioPreviewAugmentations(html, project, compPath, {
+  html = applyStudioPreviewAugmentations(html, project, compPath, edits, {
     scripts, standalone: true,
     capture: Boolean(options.capture),
     gsapBaseUrl,

@@ -20,9 +20,14 @@ export function previewInlineBudget() {
 }
 
 // A discovery pass can stop before script compilation and font fetching.
-const discovering = new WeakSet<VirtualProjectReader>();
+type DiscoverSiblings = (files: readonly VirtualFileRecord[]) => void;
+const discovering = new WeakMap<VirtualProjectReader, DiscoverSiblings>();
 export function hasPendingPreviewSources(reader: VirtualProjectReader) {
   return discovering.has(reader);
+}
+
+export function discoverPreviewSiblings(reader: VirtualProjectReader, files: readonly VirtualFileRecord[]) {
+  discovering.get(reader)?.(files);
 }
 
 // The compiler only needs the identity of a large data URL. Restore the original bytes
@@ -58,6 +63,19 @@ export async function withPreviewSources(
     return source;
   }
 
+  // A declaration may be rejected before reading all its inputs. Only queue
+  // speculative siblings that fit alongside the files already needed.
+  function discoverSiblings(files: readonly VirtualFileRecord[]) {
+    let size = bytes;
+    for (const file of pending.values()) size += file.sizeBytes;
+    for (const file of files) {
+      if (!file.isText || sources.has(file.path) || pending.has(file.path)) continue;
+      size += file.sizeBytes;
+      if (size > MAX_PREVIEW_SOURCE_BYTES) break;
+      pending.set(file.path, file);
+    }
+  }
+
   const reader: VirtualProjectReader = {
     projectId: project.projectId, projectName: project.projectName, templateId: project.templateId,
     revision: project.revision,
@@ -73,7 +91,7 @@ export async function withPreviewSources(
       const text = project.readText(path);
       if (text === null) {
         // Leave a hole so the compiler can discover sibling dependencies in the same pass.
-        discovering.add(reader);
+        discovering.set(reader, discoverSiblings);
         pending.set(file.path, file);
         return null;
       }
@@ -88,7 +106,10 @@ export async function withPreviewSources(
       const files = [...pending.values()];
       if (files.reduce((size, file) => size + file.sizeBytes, bytes) > MAX_PREVIEW_SOURCE_BYTES) throw previewSizeError();
       for (let i = 0; i < files.length; i += 8) {
-        await Promise.all(files.slice(i, i + 8).map(async file => remember(file, await load(file))));
+        const batch = files.slice(i, i + 8);
+        const contents = await Promise.all(batch.map(file => load(file)));
+        // Media markers affect the scene fingerprint. Assign them in discovery order.
+        batch.forEach((file, index) => remember(file, contents[index]));
       }
       pending.clear();
       discovering.delete(reader);

@@ -3,6 +3,7 @@ import { runInNewContext } from 'node:vm';
 import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import type { StudioVariables } from '../../src/studio/context.ts';
+import { WELCOME_TEMPLATE_ID } from '../../src/services/builtin-template-source.ts';
 import { withPreviewSources } from '../../src/studio/engine/preview-sources.ts';
 import { it } from 'node:test';
 import { parseHTMLContent } from '@hyperframes/core/compiler';
@@ -11,9 +12,9 @@ import { PREVIEW_BRIDGE_SOURCE } from '../../studio/src/player/lib/previewAdapte
 import { buildProjectApiPath } from '../../studio/src/utils/projectRouting.ts';
 import type { createStudioTestEnv } from './studio-diskless.test.ts';
 
-function fixture(sources: Record<string, string>, preload = true) {
+function fixture(sources: Record<string, string>, preload = true, templateId?: string) {
   return new InMemoryVirtualProject({
-    projectId: 'fixture', projectName: 'Fixture', revision: 'a'.repeat(64),
+    projectId: 'fixture', projectName: 'Fixture', templateId, revision: 'a'.repeat(64),
     textContents: preload ? sources : {},
     files: Object.entries(sources).map(([path, content]) => ({
       path, blobScope: 'workspace', sha256: sha256Hex(content), sizeBytes: Buffer.byteLength(content),
@@ -214,6 +215,60 @@ export function registerPreviewMemoryCases(createEnv: typeof createStudioTestEnv
     const map = parseHTMLContent(html).querySelector('script[type="importmap"]')!;
     assert.equal(JSON.parse(map.textContent!).imports.clip, '/preview/clip.js');
   });
+
+  it('assigns embedded media markers in discovery order even when sibling reads finish in reverse', async () => {
+    const sources: Record<string, string> = {
+      'first.html': 'data:image/png;base64,' + 'a'.repeat(5 * 1024 * 1024),
+      'second.css': 'data:image/png;base64,' + 'b'.repeat(5 * 1024 * 1024),
+    };
+    const slow = async (path: string) => withPreviewSources(fixture(sources, false), async file => {
+      if (file.path === path) await Promise.resolve();
+      return sources[file.path];
+    }, async reader => {
+      const first = reader.readText('first.html');
+      const second = reader.readText('second.css');
+      return JSON.stringify([first?.length, second?.length]);
+    });
+    const sizes = await slow('second.css');
+    assert.equal(await slow('first.html'), sizes);
+    const [first, second] = JSON.parse(sizes!);
+    assert.equal(first, sources['first.html'].length);
+    assert.ok(second < 128);
+  });
+
+  for (const standalone of [false, true]) {
+    it(`discovers edit inputs before requesting fonts (standalone=${standalone})`, async () => {
+      const family = 'Probe ' + randomUUID();
+      const sources: Record<string, string> = {
+        'index.html': `<html><head><style>body{font-family:"${family}"}</style></head><body><script>run()</script></body></html>`,
+        'clip.html': '<div data-composition-id="clip">Clip</div>',
+      };
+      if (standalone) {
+        sources['.hyperframes/studio-motion.json'] = '{}';
+        sources['.hyperframes/studio-manual-edits.json'] = '{}';
+      } else {
+        // A Welcome copy without its own declaration still verifies all startup scripts.
+        for (let i = 0; i < 12; i++) sources[`other${i}.html`] = '<div>Other</div>';
+      }
+      const reads = new Set<string>();
+      let builds = 0;
+      const fontReads: number[] = [];
+      const html = await withPreviewSources(fixture(sources, false, standalone ? undefined : WELCOME_TEMPLATE_ID), async file => {
+        reads.add(file.path);
+        return sources[file.path];
+      }, reader => {
+        builds++;
+        const options = { bridgeOrigin: 'https://preview.test', fetchImpl: async () => {
+          fontReads.push(reads.size);
+          return new Response(null, { status: 404 });
+        } };
+        return standalone ? buildSubCompositionHtmlInMemory(reader, 'clip.html', options) : bundlePreviewInMemory(reader, options);
+      });
+      assert.ok(html);
+      assert.ok(fontReads.length && fontReads.every(count => count === Object.keys(sources).length));
+      assert.ok(builds <= 4, `expected at most four builds, got ${builds}`);
+    });
+  }
 
   it('hydrates two hundred scripts in one batch of dependencies without rebuilding per file', async () => {
     const sources: Record<string, string> = { 'index.html': '<html><body>' };
