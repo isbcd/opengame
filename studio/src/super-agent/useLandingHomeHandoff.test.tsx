@@ -720,6 +720,48 @@ describe('useLandingHomeHandoff', () => {
     expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(late ? 2 : 0);
   });
 
+  it('only consumes a partial upload after manual success and ignores late tabs for that draft alone', async () => {
+    const id = 'partial-manual';
+    const url = 'https://example.test/agent?home_handoff=';
+    mocks.currentHref = url + id;
+    const record = { id, createdAt: Date.now(), ownerKind: 'authenticated', ownerAccountId: 'first',
+      prompt: 'original', files: [new File(['a'], 'first'), new File(['b'], 'second')], media: {} };
+    const uploaded = { id: 'done', kind: 'file', title: 'first' };
+    const send = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', send);
+    const rollout = { flowId: 'landing-prompt-to-studio', operationRef: crypto.randomUUID(),
+      variant: 'new', reason: 'full', revision: '1', autoSend: false };
+    mocks.readLandingHomeHandoff.mockImplementation(async (_, observe) => { observe(rollout); return record; });
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: false, uploads: [uploaded, null] });
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', userId: 'studio-user', appUserId: 'first', activeWorkspace: { id: 'space' } });
+    mocks.uploadSuperAgentFile.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline'));
+    const controls = {} as HandoffHarnessControls;
+    const mount = async (key: number) => {
+      await act(async () => root.render(<HandoffHarness key={key} controls={controls} applyPendingHandoff={vi.fn()} />));
+      await flush();
+    };
+    await mount(1);
+    await mount(2);
+    expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(2);
+    expect(mocks.holdSuperAgentHandoff).toHaveBeenLastCalledWith(expect.objectContaining({
+      autoSend: false, prompt: 'original', attachments: [uploaded],
+    }));
+    expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(send.mock.calls[0][1].body)).toMatchObject({ reason_code: 'unknown', operation_ref: rollout.operationRef });
+    await controls.onSent?.(id);
+    expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledExactlyOnceWith(id);
+    safeSessionStorage()?.clear();
+    mocks.readLandingHomeHandoff.mockResolvedValue(null);
+    mocks.currentHref = url + id;
+    await mount(3);
+    expect(send).toHaveBeenCalledTimes(1);
+    mocks.currentHref = url + 'never-existed';
+    await mount(4);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(send.mock.calls[1][1].body)).toMatchObject({ reason_code: 'not_found', operation_ref: null });
+  });
+
   it.each(['retry', 'manual'])('keeps only pending file work on %s', async scenario => {
     const id = 'h-model-1';
     const record = { id, createdAt: Date.now(), ownerKind: 'authenticated', ownerAccountId: 'first', rolloutAutoSend: true,
