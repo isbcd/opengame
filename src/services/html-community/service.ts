@@ -207,6 +207,16 @@ export class HtmlCommunityService {
     return resolved.item;
   }
 
+  getLocalizedSeoOverrides(locale: string, category: HtmlCommunityCategory | null): {
+    hubCopyOverride: { seoTitle: string; seoDescription: string; heading: string; brandSuffix: string } | null;
+    categoryCopyOverride: { label: string; seoTitle: string; seoDescription: string } | null;
+  } {
+    return {
+      hubCopyOverride: this.catalog.getCachedHubCopy?.(locale) ?? null,
+      categoryCopyOverride: category ? (this.catalog.getCachedCategoryCopy?.(locale, category) ?? null) : null,
+    };
+  }
+
   async getSnapshotAccess(slugOrId: string): Promise<{
     item: HtmlCommunityItem;
     allowIndex: boolean;

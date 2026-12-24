@@ -1,6 +1,6 @@
 import type { HtmlCommunityCategory, HtmlCommunityItem } from '../../../shared/html-community.ts';
 import curatedShowcaseJson from './curated-showcase.json' with { type: 'json' };
-import { normalizeHtmlTags } from './helpers.ts';
+import { normalizeHtmlExploreSeoSlug, normalizeHtmlTags } from './helpers.ts';
 import type { HtmlCatalogPort } from './ports.ts';
 
 type OpenSourceHtmlSeed = {
@@ -32,7 +32,7 @@ function buildOpenSourceShowcaseItems(): HtmlCommunityItem[] {
     const coverUrl = repoSlugMatch ? `https://opengraph.githubassets.com/1/${repoSlugMatch[1]}` : null;
     return {
       id: `oss-${entry.id}`,
-      slug: `oss-${entry.id}`,
+      slug: normalizeHtmlExploreSeoSlug(entry.id, entry.title),
       title: entry.title,
       description: entry.description,
       category: entry.category,

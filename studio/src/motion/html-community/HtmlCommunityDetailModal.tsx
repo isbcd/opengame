@@ -304,7 +304,7 @@ export function HtmlCommunityDetailModal({
 
   useEffect(() => {
     if (!activeId || typeof Image === 'undefined') return;
-    const index = effectivePool.findIndex(entry => entry.id === activeId);
+    const index = effectivePool.findIndex(entry => entry.id === activeId || entry.slug === activeId);
     if (index < 0) return;
     for (const candidate of [effectivePool[index + 1], effectivePool[index + 2], effectivePool[index - 1]]) {
       const src = candidate ? resolveHtmlCoverSrc(candidate) : null;
@@ -316,10 +316,10 @@ export function HtmlCommunityDetailModal({
   }, [activeId, effectivePool]);
 
   const poolItem = useMemo(
-    () => (activeId ? effectivePool.find(entry => entry.id === activeId) ?? null : null),
+    () => (activeId ? effectivePool.find(entry => entry.id === activeId || entry.slug === activeId) ?? null : null),
     [activeId, effectivePool],
   );
-  const activeItem = item?.id === activeId ? item : poolItem;
+  const activeItem = (item?.id === activeId || item?.slug === activeId) ? item : poolItem;
   const localized = activeItem ? localizeHtmlItem(activeItem, locale) : { title: '', description: '' };
 
   const commentAvatarMap = useMemo(
