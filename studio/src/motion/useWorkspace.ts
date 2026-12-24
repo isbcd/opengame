@@ -24,6 +24,11 @@ import { apiUrl } from '../../../shared/api-paths';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, setCloudAuthHint, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { readV2ShareReferral } from './trackingV2';
 import { studioPathname, publicUrl } from '../utils/publicBase';
+import {
+  clearActiveTemplateAttribution,
+  rememberActiveTemplateAttribution,
+  syncTemplateAttributionForProject,
+} from './entitlementAttribution';
 
 const WORKSPACE_CATALOG_CACHE_KEY = 'workspace-catalog';
 
@@ -482,10 +487,12 @@ export function useWorkspace(
         // The cached catalog may belong to the account that created the bookmark.
         const catalog = await motionApi<ProjectCatalog>('/projects', { cache: 'no-store' });
         if (!ownsDraft() || !hasProjectCatalog(catalog) || epoch !== getPrivateCacheEpoch()) return false;
-        if (!catalog.projects.some(item => item.id === prepared.projectId && !item.trashedAt)) {
+        const project = catalog.projects.find(item => item.id === prepared.projectId && !item.trashedAt);
+        if (!project) {
           clearAuthPendingDraft();
           return false;
         }
+        syncTemplateAttributionForProject({ templateId: project.templateId ?? prepared.templateId });
       }
       if (!path) { navigate('/'); return true; }
       if (path === '/projects' && !options?.instruction) {
@@ -544,6 +551,12 @@ export function useWorkspace(
     finally { acting.current = false; setBusy(false); }
   }, [waitForSaves, effectiveProjectId, request, navigate]);
   const open = useCallback((kind: 'templates' | 'projects', id: string, prepared?: AuthPendingDraft) => {
+    if (kind === 'templates') {
+      rememberActiveTemplateAttribution({ templateId: id, hookOrigin: 'template_open' });
+    } else if (!prepared) {
+      const targetProject = projectsRef.current.find(item => item.id === id);
+      syncTemplateAttributionForProject(targetProject ? { templateId: targetProject.templateId } : null);
+    }
     const shareReferral = kind === 'templates' ? readV2ShareReferral() : {};
     return transition(
       `/${kind}/${encodeURIComponent(id)}/open`,
@@ -553,6 +566,7 @@ export function useWorkspace(
   }, [transition]);
   const followActiveProject = useCallback((id: string) => navigate(projectHref(id), true), [navigate]);
   const create = useCallback((instruction?: string, requestId?: string) => {
+    clearActiveTemplateAttribution();
     const payload: { instruction?: string; requestId?: string; refShareId?: string } = { ...readV2ShareReferral() };
     if (instruction?.trim()) payload.instruction = instruction.trim();
     if (requestId) payload.requestId = requestId;
@@ -561,6 +575,7 @@ export function useWorkspace(
   const home = useCallback(() => transition(), [transition]);
   const startSession = useCallback(async (instruction?: string, templateId?: string, mode: CreationMode = 'motion', requestId?: string) => {
     if (acting.current) return false;
+    syncTemplateAttributionForProject(templateId ? { templateId, hookOrigin: 'start_session' } : null);
     acting.current = true; setBusy(true); setError('');
     let createdId: string | undefined;
     const options = { mode, ...(instruction?.trim() ? { instruction: instruction.trim() } : {}), ...(templateId ? { templateId } : {}) };
@@ -620,6 +635,7 @@ export function useWorkspace(
   }, [waitForSaves, request, navigate]);
   const openSession = useCallback((id: string, artifactProjectId?: string) => transition(`/sessions/${encodeURIComponent(id)}/open`, artifactProjectId ? { projectId: artifactProjectId } : undefined, { session: true, revealArtifact: Boolean(artifactProjectId), existing: { sessionId: id, projectId: artifactProjectId } }), [transition]);
   const createArtifact = useCallback((id: string, templateId?: string, requestId?: string) => {
+    syncTemplateAttributionForProject(templateId ? { templateId, hookOrigin: 'create_artifact' } : null);
     const payload: { templateId?: string; requestId?: string; refShareId?: string } = { ...readV2ShareReferral() };
     if (templateId) payload.templateId = templateId;
     if (requestId) payload.requestId = requestId;

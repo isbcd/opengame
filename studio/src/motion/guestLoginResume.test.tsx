@@ -16,6 +16,7 @@ import { collectDraftCarry, decodeDraftCarry, draftCarryFragment } from '../../.
 import { safeSessionStorage } from '../utils/safeStorage';
 import { applyDraftCarry } from '../utils/draftCarry';
 import { legacyDraftHandoff } from '../../tests/legacyDraftTestHarness';
+import { clearActiveTemplateAttribution, readActiveTemplateAttribution } from './entitlementAttribution';
 import { MotionApp } from './MotionApp';
 import { setPrivateSwrIdentity } from './swrCache';
 
@@ -53,6 +54,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearActiveTemplateAttribution();
   act(() => root?.unmount());
   host?.remove();
   assign.mockRestore();
@@ -199,6 +201,9 @@ function stubGameApi(failFirstChat = false) {
 }
 
 it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a hosted Home brief to Pilot as general Super Agent without forcing game mode after %s', async entry => {
+  // Exercise the standard Home brief outside the year-end models-first layout.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-09T12:00:00+08:00'));
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCloudFeatureOverridesForTest({ gameStudio: true });
   const guest = entry === 'guest sign-in' || entry === 'cancelled sign-in';
@@ -210,7 +215,7 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
   await mountApp();
   const findHomePromptInput = () =>
     host.querySelector<HTMLTextAreaElement | HTMLInputElement>(
-      'textarea[aria-label="Create anything"], [data-arcade-hero="yearend-purple"] input[type="text"]',
+      'textarea[aria-label="Create anything"]',
     )!;
   const input = findHomePromptInput();
   const prompt = 'Race gliders through a canyon.';
@@ -220,7 +225,7 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   const send = () => host.querySelector<HTMLButtonElement>(
-    '.om-home-agent button[aria-label="Send"], [data-arcade-hero="yearend-purple"] form button[type="submit"]',
+    '.om-home-agent button[aria-label="Send"]',
   )!;
   let expectedKey: string | undefined;
   if (guest) {
@@ -275,6 +280,9 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
 });
 
 it('restores a legacy Home auto-resume draft without sending or navigating', async () => {
+  // Exercise the standard Home brief outside the year-end models-first layout.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-09T12:00:00+08:00'));
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCloudFeatureOverridesForTest({ gameStudio: true });
   setCloudAuthHint('authenticated');
@@ -289,7 +297,7 @@ it('restores a legacy Home auto-resume draft without sending or navigating', asy
   await settle();
   expect(location.pathname).toBe('/explore');
   expect(host.querySelector<HTMLTextAreaElement | HTMLInputElement>(
-    '.om-home-agent-input, [data-arcade-hero="yearend-purple"] input[type="text"]',
+    '.om-home-agent-input',
   )?.value).toBe(prompt);
   expect(readAuthPendingDraft()?.autoResume).toBeUndefined();
   expect(writes).toEqual([]);
@@ -465,6 +473,7 @@ it('signs in from the prepared template recovery button and opens the same proje
   const api = await returnFromLogin(returnTo);
   await settle(() => location.pathname === `/editor/${SAMPLE}`);
   expect(location.pathname).toBe(`/editor/${SAMPLE}`);
+  expect(readActiveTemplateAttribution()?.templateId).toBe(TEMPLATE.id);
   const projectActions = api.calls.filter(call => call.method === 'POST' && /^\/motion-api\/(projects|sessions)(\/|$)/.test(call.path));
   expect(projectActions.map(call => openedProjectId(call.path))).toEqual([SAMPLE]);
   expect(api.createdProjects()).toEqual([]);
@@ -494,14 +503,26 @@ it('does not submit a prepared project when another account signs in before conf
   expect(projectPosts(api.calls)).toEqual([]);
 });
 
+it.each([undefined, 'verified-template'])('attributes a prepared project with catalog template %s', async templateId => {
+  history.replaceState(null, '', '/explore');
+  saveAuthPendingDraft({ ...preparedIntent, returnTo: '/explore', autoResume: true });
+  const api = stubSignedInApi();
+  Object.assign(api.catalog.projects[0]!, { templateId });
+  await mountApp();
+  await settle(() => location.pathname === '/editor/' + SAMPLE);
+  expect(projectPosts(api.calls)).toEqual([SAMPLE]);
+  expect(readActiveTemplateAttribution()?.templateId).toBe(templateId ?? TEMPLATE.id);
+});
+
 it('checks the current workspace before opening a prepared project', async () => {
-  history.replaceState(null, '', preparedIntent.returnTo);
-  saveAuthPendingDraft({ ...preparedIntent, autoResume: true });
+  history.replaceState(null, '', '/explore');
+  saveAuthPendingDraft({ ...preparedIntent, returnTo: '/explore', autoResume: true });
   const api = stubSignedInApi();
   api.catalog.projects[0]!.id = CREATED;
   api.catalog.activeId = CREATED;
   api.catalog.sessions = [];
   await mountApp();
+  expect(readActiveTemplateAttribution()).toBeNull();
   expect(projectPosts(api.calls)).toEqual([]);
   expect(readAuthPendingDraft()).toBeNull();
 });
