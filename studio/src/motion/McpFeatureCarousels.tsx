@@ -90,13 +90,13 @@ function FeatureModuleCarousel({
         <h2>{moduleTitle}</h2>
       </div>
 
-      <TabsList className="om-mcp-carousel-tabs bg-transparent p-0" aria-label={moduleTitle}>
+      <TabsList activateOnFocus className="om-mcp-carousel-tabs bg-transparent p-0" aria-label={moduleTitle}>
         {slides.map(slide => (
           <Tab key={slide.id} value={slide.id} className="om-mcp-carousel-tab">
             <span>{t(slide.content.tabLabel)}</span>
           </Tab>
         ))}
-        <TabsIndicator className="om-mcp-tab-indicator" aria-hidden="true" />
+        <TabsIndicator aria-hidden="true" />
       </TabsList>
 
       <TabPanel value={current.id} className="om-mcp-carousel-viewport">

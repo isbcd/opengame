@@ -1,5 +1,6 @@
 import { RiAddLine, RiArrowLeftLine, RiCheckLine, RiClapperboardLine, RiDeleteBinLine, RiDownload2Line, RiEditLine, RiFilmLine, RiHistoryLine, RiLinksLine, RiLoader4Line, RiSparklingLine, RiUpload2Line } from 'open-design-ui-studio/icons';
-import { Button } from 'open-design-ui-studio/button';
+import { Input } from 'open-design-ui-studio/input';
+import { Button, buttonClasses, buttonSizes } from 'open-design-ui-studio/button';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { assetMediaUrl, assetSourceLabel, assetVersion, type AssetReference, type LibraryAsset } from '../../../shared/asset-library';
 import { useI18n } from '../i18n/I18n';
@@ -48,17 +49,17 @@ function AssetNameEditor({ name, saving, onRename }: { name: string; saving: boo
     finally { submitting.current = false; setPending(false); }
   };
   return <div className="om-asset-name" aria-busy={pending}>
-    {editing ? <label className="om-field"><input ref={input} aria-label={t('Asset name')} maxLength={200} value={draft} readOnly={saving || pending}
+    {editing ? <Input className="w-full" ref={input} aria-label={t('Asset name')} maxLength={200} value={draft} readOnly={saving || pending}
       onChange={event => setDraft(event.target.value)} onBlur={() => void save(false)}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); void save(true); }
         if (event.key === 'Escape' && !submitting.current) { event.preventDefault(); event.stopPropagation(); finish(true); }
-      }} /></label>
-      : <h2 className="om-subtitle" aria-label={name}><Tooltip disabled={!overflow}><TooltipTrigger delay={200} render={<Button variant="plain" ref={trigger} className="om-nav-item om-asset-name-display" aria-label={t('Rename')} disabled={saving}
+      }} />
+      : <h2 className="om-subtitle" aria-label={name}><Tooltip disabled={!overflow}><TooltipTrigger delay={200} render={<Button variant="plain" ref={trigger} className="om-asset-name-display" aria-label={t('Rename')} disabled={saving}
         onClick={() => { setDraft(name); finished.current = false; setEditing(true); }}>
         <span ref={label}>{name}</span><RiEditLine size={16} />
-      </Button>} /><TooltipContent>{name}</TooltipContent></Tooltip></h2>}
+      </Button>} /><TooltipContent positionerClassName="z-200">{name}</TooltipContent></Tooltip></h2>}
   </div>;
 }
 
@@ -73,7 +74,7 @@ function AssetVersionAction({ label, icon, primary = false, onClick }: { label: 
     document.fonts?.addEventListener('loadingdone', measure);
     return () => { observer.disconnect(); document.fonts?.removeEventListener('loadingdone', measure); };
   }, [label]);
-  return <Tooltip disabled={!overflow}><TooltipTrigger delay={200} render={<Button variant="ghost" className="om-button h-auto" data-primary={primary || undefined} onClick={onClick}>{icon}<span className="om-asset-version-action-label" ref={text}>{label}</span></Button>} /><TooltipContent>{label}</TooltipContent></Tooltip>;
+  return <Tooltip disabled={!overflow}><TooltipTrigger delay={200} render={<Button variant={primary ? 'primary' : 'outline'} onClick={onClick}>{icon}<span className="om-asset-version-action-label" ref={text}>{label}</span></Button>} /><TooltipContent positionerClassName="z-200">{label}</TooltipContent></Tooltip>;
 }
 
 function AssetVersionItem({ preview, selected, onSelect, children }: { preview: ReactNode; selected: boolean; onSelect: () => void; children: ReactNode }) {
@@ -89,7 +90,7 @@ function AssetVersionItem({ preview, selected, onSelect, children }: { preview: 
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  return <Button variant="plain" className="om-nav-item om-asset-version" aria-pressed={selected} onClick={onSelect}
+  return <Button variant="plain" className="om-asset-version" aria-pressed={selected} onClick={onSelect}
     style={previewSize ? { '--asset-version-preview-size': `${previewSize}px` } as CSSProperties : undefined}>
     {preview}<span ref={details}>{children}</span>{selected && <RiCheckLine size={14} />}
   </Button>;
@@ -118,9 +119,9 @@ export function AssetDetailWorkspace({ asset, versionId, active, uploading, savi
   const update = async (changes: Record<string, unknown>) => { if (!saving) await onUpdate(changes); };
   return <section className="om-asset-workspace" aria-label={t('Asset preview')} data-editing={editing}>
     <header className="om-asset-workspace-header">
-      <Button variant="plain" className="om-nav-item" onClick={onBack}><RiArrowLeftLine size={16} />{backLabel ?? t('All assets')}</Button>
-      <Tooltip><TooltipTrigger render={<strong>{asset.name}</strong>} /><TooltipContent>{asset.name}</TooltipContent></Tooltip><span className="om-badge">V{number}</span>
-      <div className="om-asset-workspace-actions">{taskControls}<a className="om-button" href={assetMediaUrl(asset.id, version.id) + '?download=1'} download onClick={onDownload}><RiDownload2Line size={15} />{t('Download')}</a></div>
+      <Button variant="ghost" onClick={onBack}><RiArrowLeftLine size={16} />{backLabel ?? t('All assets')}</Button>
+      <Tooltip><TooltipTrigger render={<strong>{asset.name}</strong>} /><TooltipContent positionerClassName="z-200">{asset.name}</TooltipContent></Tooltip><span className="om-badge">V{number}</span>
+      <div className="om-asset-workspace-actions">{taskControls}<a className={buttonClasses('outline', buttonSizes.md)} href={assetMediaUrl(asset.id, version.id) + '?download=1'} download onClick={onDownload}><RiDownload2Line size={15} />{t('Download')}</a></div>
     </header>
     <div className="om-asset-workspace-body">
       <ResizablePane className="om-asset-filmstrip om-surface-divider" storageKey="motion-asset-filmstrip-width" initial={150} min={112} max={280} edge="right" label={t('Resize asset navigation')}>
@@ -136,14 +137,14 @@ export function AssetDetailWorkspace({ asset, versionId, active, uploading, savi
           {activity}
           <dl className="om-asset-metadata"><dt>{t('Created')}</dt><dd>{formatDate(version.createdAt, { dateStyle: 'medium', timeStyle: 'short' })}</dd>{durationLabel && <><dt>{t('Duration')}</dt><dd>{durationLabel}</dd></>}<dt>{t('Format')}</dt><dd>{version.mimeType}</dd><dt>{t('Source')}</dt><dd>{t(assetSourceLabel(version.source, version.mimeType))}{version.game ? ` · ${version.game.title}` : ''}{version.project ? ` · ${assetProjectLabel(version.project, t)}` : ''}</dd>{version.model && <><dt>{t('Generation model')}</dt><dd>{modelDisplayName ?? version.model}</dd></>}{voiceName && <><dt>{t('Voice')}</dt><dd>{voiceName}</dd></>}{version.parentVersionId && <><dt>{t('Based on')}</dt><dd>V{asset.versions.findIndex(v => v.id === version.parentVersionId) + 1}</dd></>}</dl>
           {version.prompt && <section className="om-asset-provenance"><h3 className="om-eyebrow">{t('Prompt')}</h3><p>{version.prompt}</p></section>}
-          {version.parameters && Object.keys(version.parameters).length > 0 && <details className="om-asset-provenance"><summary className="om-nav-item">{t('Generation settings')}</summary><pre>{JSON.stringify(version.parameters, null, 2)}</pre></details>}
-          {version.references.length > 0 && <section className="om-asset-provenance"><h3 className="om-eyebrow">{t('References')}</h3>{version.references.map(ref => <Button variant="plain" className="om-nav-item" key={`${ref.assetId}/${ref.versionId}`} onClick={() => onOpenReference(ref)}><RiLinksLine size={14} />{t('View reference')} · {ref.assetId.slice(0, 8)}</Button>)}</section>}
+          {version.parameters && Object.keys(version.parameters).length > 0 && <details className="om-asset-provenance"><summary className="cursor-pointer text-(--od-muted) hover:text-(--od-strong)">{t('Generation settings')}</summary><pre>{JSON.stringify(version.parameters, null, 2)}</pre></details>}
+          {version.references.length > 0 && <section className="om-asset-provenance"><h3 className="om-eyebrow">{t('References')}</h3>{version.references.map(ref => <Button variant="ghost" key={`${ref.assetId}/${ref.versionId}`} onClick={() => onOpenReference(ref)}><RiLinksLine size={14} />{t('View reference')} · {ref.assetId.slice(0, 8)}</Button>)}</section>}
           {!asset.trashedAt && (asset.modality !== '3d' || onReference || onFirstFrame || onContinueFromLastFrame) && <div className="om-asset-version-actions">{asset.modality !== '3d' && <AssetVersionAction label={editLabel ?? t('Edit as new version')} icon={<RiSparklingLine size={16} />} primary onClick={onEdit} />}{onReference && <AssetVersionAction label={t('Use as reference')} icon={<RiAddLine size={16} />} onClick={onReference} />}{onFirstFrame && <AssetVersionAction label={t('Use as first frame')} icon={<RiFilmLine size={16} />} onClick={onFirstFrame} />}{onContinueFromLastFrame && <AssetVersionAction label={t(continuingLastFrame ? 'Extracting last frame…' : 'Continue from last frame')} icon={continuingLastFrame ? <RiLoader4Line size={16} /> : <RiClapperboardLine size={16} />} onClick={onContinueFromLastFrame} />}</div>}
           <section className="om-asset-versions" aria-label={t('Version history')}><div className="om-asset-inspector-title"><h3 className="om-subtitle">{t('Version history')}</h3><span className="om-eyebrow">{asset.versions.length}</span></div>
             <div className="om-asset-version-list">{[...asset.versions].reverse().map((item, i) => <AssetVersionItem key={item.id} preview={<AssetPreview asset={asset} version={item} />} selected={item.id === version.id} onSelect={() => onVersion(item.id)}><strong>V{asset.versions.length - i}{item.id === asset.currentVersionId && <span className="om-badge">{t('Current')}</span>}</strong><small>{formatDate(item.createdAt, { dateStyle: 'medium', timeStyle: 'short' })}</small><small>{t(assetSourceLabel(item.source, item.mimeType))}{item.parentVersionId ? ` · ${t('Based on')} V${asset.versions.findIndex(v => v.id === item.parentVersionId) + 1}` : ''}</small></AssetVersionItem>)}</div>
-            {version.id !== asset.currentVersionId && <Button variant="ghost" className="om-button h-auto" disabled={saving} onClick={() => void update({ currentVersionId: version.id })}><RiHistoryLine size={15} />{t('Make current version')}</Button>}
+            {version.id !== asset.currentVersionId && <Button variant="outline" disabled={saving} onClick={() => void update({ currentVersionId: version.id })}><RiHistoryLine size={15} />{t('Make current version')}</Button>}
           </section>
-          <div className="om-asset-inspector-footer">{!asset.trashedAt && <Button variant="plain" className="om-nav-item" disabled={uploading} onClick={onUpload}><RiUpload2Line size={15} />{t('Upload new version')}</Button>}<Button variant="plain" className="om-nav-item" disabled={saving} onClick={() => void update({ trashed: !asset.trashedAt })}>{asset.trashedAt ? <RiHistoryLine size={15} /> : <RiDeleteBinLine size={15} />}{t(asset.trashedAt ? 'Restore asset' : 'Move to trash')}</Button></div>
+          <div className="om-asset-inspector-footer">{!asset.trashedAt && <Button variant="ghost" disabled={uploading} onClick={onUpload}><RiUpload2Line size={15} />{t('Upload new version')}</Button>}<Button variant="ghost" disabled={saving} onClick={() => void update({ trashed: !asset.trashedAt })}>{asset.trashedAt ? <RiHistoryLine size={15} /> : <RiDeleteBinLine size={15} />}{t(asset.trashedAt ? 'Restore asset' : 'Move to trash')}</Button></div>
         </aside>}
       </ResizablePane>
     </div>

@@ -42,7 +42,7 @@ export function McpHostedGameSteps({ agent, children, tools, enabled, onCopy }: 
             </Button>
           ))}
         </div>
-        {fallback && <textarea className="om-field w-full" aria-label={t('Creation instruction')} rows={3} readOnly value={fallback} onFocus={event => event.currentTarget.select()} />}
+        {fallback && <textarea className="om-mcp-copy-text" aria-label={t('Creation instruction')} rows={3} readOnly value={fallback} onFocus={event => event.currentTarget.select()} />}
       </li>
     </ol>
   );

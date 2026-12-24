@@ -38,7 +38,7 @@ import { AssetAudioPreview } from './AssetAudioPreview';
 import { ModelAssetPreview } from './ModelAssetPreview';
 import { AssetHoverVideo } from './AssetHoverVideo';
 import { releaseMediaElement } from '../utils/releaseMediaElement';
-import { SettingsDialog } from './settingsPrimitives';
+import { Modal } from 'open-design-ui-studio/modal';
 import { useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
 import { assetRequest } from './assetClient';
@@ -64,7 +64,7 @@ function AssetPreviewContent({ asset, version, controls, previewing, autoPlay }:
   // Transparent results sit on a checkerboard so their cut-out edges stay visible.
   const transparent = asset.modality === 'image' && version.parameters?.background === 'transparent';
   return <div className="om-asset-preview om-media-surface" data-kind={asset.modality} data-transparent={transparent || undefined}>
-    {failed ? <div className="om-empty"><RiErrorWarningLine size={24} /><span>{t('Preview unavailable')}</span>{controls && <Button variant="ghost" className="om-button h-auto" onClick={e => { e.stopPropagation(); setFailed(false); }}>{t('Retry')}</Button>}</div>
+    {failed ? <div className="om-empty"><RiErrorWarningLine size={24} /><span>{t('Preview unavailable')}</span>{controls && <Button variant="outline" onClick={e => { e.stopPropagation(); setFailed(false); }}>{t('Retry')}</Button>}</div>
       : asset.modality === '3d' ? (controls ? <ModelAssetPreview src={src} title={asset.name} /> : <div className="om-asset-media-symbol"><RiFolderOpenLine size={40} /><span>GLB</span></div>)
       : asset.modality === 'image' ? <>{!loaded && <Skeleton className="om-asset-poster-skeleton" />}<img ref={image} className={transparent ? 'motion-color-checkerboard' : undefined} src={imageSrc} alt={asset.name} width={version.width} height={version.height} loading={controls ? 'eager' : 'lazy'} decoding="async" onLoad={() => setLoaded(true)} onError={() => { if (imageSrc !== src) setThumbFailed(true); else setFailed(true); }} /></>
       : controls ? asset.modality === 'video' ? <video ref={video} src={src} controls autoPlay={autoPlay} playsInline preload="metadata" onError={() => setFailed(true)} /> : <AssetAudioPreview src={src} autoPlay={autoPlay} onError={() => setFailed(true)} />
@@ -115,7 +115,7 @@ function AssetTitle({ name }: { name: string }) {
     if (!element) return;
     return observeTitleOverflow(element, measure);
   }, [name, measure]);
-  return <Tooltip disabled={!overflow}><TooltipTrigger delay={200} render={<strong ref={ref} onPointerEnter={measure} onFocus={measure}>{name}</strong>} /><TooltipContent>{name}</TooltipContent></Tooltip>;
+  return <Tooltip disabled={!overflow}><TooltipTrigger delay={200} render={<strong ref={ref} onPointerEnter={measure} onFocus={measure}>{name}</strong>} /><TooltipContent positionerClassName="z-200">{name}</TooltipContent></Tooltip>;
 }
 /** The gallery and detail filmstrip share one loaded collection and filter state. */
 export function useAssetBrowser({ kind, revision = 0, active = true, lockedSource }: { kind: AssetKind; revision?: number; active?: boolean; lockedSource?: 'generated' | 'upload' }) {
@@ -326,7 +326,7 @@ function UploadPickerFilters({ browser, imageOnly, setKind }: {
     <AssetSearch browser={browser} />
     <Dropdown modal={false}>
       <DropdownTrigger render={<Button variant="secondary" icon={<RiFilter3Line size={16} />}>{t('Filter')}</Button>} />
-      <DropdownContent align="end" aria-label={t('Filter')} className="om-filter-menu om-upload-picker-menu">
+      <DropdownContent positionerClassName="z-200" align="end" aria-label={t('Filter')} className="om-filter-menu om-upload-picker-menu">
       <DropdownGroup>
         <DropdownGroupLabel>{t('Sort')}</DropdownGroupLabel>
         <DropdownRadioGroup value={browser.sort} onValueChange={value => browser.setSort(String(value))}>
@@ -449,7 +449,7 @@ export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, com
     const current = assetVersion(asset);
     const game = !compact && !minimalTiles && onOpenGame && current?.source === 'game' ? current.game : undefined;
     const isSelected = selectedId === asset.id || Boolean(selectedIds?.has(asset.id));
-    return <div key={asset.id} className="om-asset-tile om-card" data-attached={isAttached || undefined} data-minimal={minimalTiles || undefined}><Button variant="plain" className="om-nav-item om-asset-open" onClick={() => onOpen(asset)} title={minimalTiles ? asset.name : undefined} aria-label={asset.name} aria-current={selectedId === asset.id ? 'true' : undefined} aria-pressed={selectedIds ? selectedIds.has(asset.id) : undefined}
+    return <div key={asset.id} className="om-asset-tile om-card" data-attached={isAttached || undefined} data-minimal={minimalTiles || undefined}><Button variant="plain" className="om-asset-open" onClick={() => onOpen(asset)} title={minimalTiles ? asset.name : undefined} aria-label={asset.name} aria-current={selectedId === asset.id ? 'true' : undefined} aria-pressed={selectedIds ? selectedIds.has(asset.id) : undefined}
     onPointerEnter={event => { if (event.pointerType !== 'touch') preview(asset); }} onPointerLeave={() => setPreviewId(undefined)} onPointerCancel={() => setPreviewId(undefined)}
     onFocus={event => { if (event.currentTarget.matches(':focus-visible')) preview(asset); }} onBlur={() => setPreviewId(undefined)}>
     <AssetPreview asset={asset} previewing={canPreview && previewId === asset.id} />
@@ -462,7 +462,7 @@ export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, com
     ) : (
       <span className="om-asset-tile-caption"><AssetTitle name={asset.name} />{!compact && (isAttached ? <span className="om-muted">{t('Already attached')}</span> : <AssetTileSource version={current} position={asset.versions.findIndex(v => v.id === asset.currentVersionId) + 1} />)}</span>
     )}
-  </Button>{game && <Tooltip><TooltipTrigger render={<IconButton size="sm" variant="plain" className="om-asset-game-link" aria-label={t('Open {title} in Game Studio', { title: game.title })} icon={<RiExternalLinkLine size={14} />} onClick={() => onOpenGame?.(game)} />} /><TooltipContent>{t('Open {title} in Game Studio', { title: game.title })}</TooltipContent></Tooltip>}</div>;
+  </Button>{game && <Tooltip><TooltipTrigger render={<IconButton size="sm" variant="plain" className="om-asset-game-link" aria-label={t('Open {title} in Game Studio', { title: game.title })} icon={<RiExternalLinkLine size={14} />} onClick={() => onOpenGame?.(game)} />} /><TooltipContent positionerClassName="z-200">{t('Open {title} in Game Studio', { title: game.title })}</TooltipContent></Tooltip>}</div>;
   };
 
   return <section data-compact={compact} aria-label={t('Asset library')}>
@@ -510,10 +510,10 @@ export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, com
         <><AssetChoice label={t('Source')} value={source} onCommit={setSource} options={sourceOptions} />
         <AssetChoice label={t('Sort')} value={sort} onCommit={setSort} options={[{ value: 'newest', label: t('Newest first') }, { value: 'oldest', label: t('Oldest first') }, { value: 'name', label: t('Name') }]} /></>
       ))}
-      {(query || (!minimalTiles && source !== 'all')) && <Button variant="plain" className="om-nav-item" onClick={() => { setQuery(''); setSource('all'); }}>{t('Clear filters')}</Button>}
+      {(query || (!minimalTiles && source !== 'all')) && <Button variant="ghost" onClick={() => { setQuery(''); setSource('all'); }}>{t('Clear filters')}</Button>}
     </div>}
     <div className="om-asset-results" aria-busy={loading} inert={stale && !error}>
-      {browser.authRequired ? <AssetsGuestEmptyState /> : error && !leadingTiles ? <div className="om-empty"><RiErrorWarningLine size={32} /><p>{t('Could not load assets')}</p><Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>
+      {browser.authRequired ? <AssetsGuestEmptyState /> : error && !leadingTiles ? <div className="om-empty"><RiErrorWarningLine size={32} /><p>{t('Could not load assets')}</p><Button variant="outline" onClick={retry}>{t('Retry')}</Button></div>
         : !data && !leadingTiles ? <>
           {!compact && <Skeleton className="om-asset-count-skeleton" />}
           <div ref={virtualMetrics.containerRef} className="om-asset-grid" style={{ gridTemplateColumns: fixedGridTemplate }}>
@@ -579,7 +579,7 @@ export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, com
           <div ref={virtualMetrics.containerRef} className="om-asset-grid" style={{ gridTemplateColumns: fixedGridTemplate }}>
             {!virtualRows.pending && <>{leadingTiles}{assetList.map(renderAssetTile)}</>}
           </div>
-        )}{data && (page > 0 || data.nextOffset !== null) && <div className="om-asset-pagination"><Button variant="ghost" className="om-button h-auto" disabled={!page || loading} onClick={() => setPage(v => v - 1)}>{t('Previous')}</Button><span className="om-muted">{page + 1}</span><Button variant="ghost" className="om-button h-auto" disabled={data.nextOffset === null || loading} onClick={() => setPage(v => v + 1)}>{t('Next')}</Button></div>}</>}
+        )}{data && (page > 0 || data.nextOffset !== null) && <div className="om-asset-pagination"><Button variant="outline" disabled={!page || loading} onClick={() => setPage(v => v - 1)}>{t('Previous')}</Button><span className="om-muted">{page + 1}</span><Button variant="outline" disabled={data.nextOffset === null || loading} onClick={() => setPage(v => v + 1)}>{t('Next')}</Button></div>}</>}
     </div>
   </section>;
 }
@@ -750,7 +750,7 @@ export function AssetPicker({
       <Button
         variant="plain"
         type="button"
-        className="om-nav-item om-asset-open om-picker-upload-trigger"
+        className="om-asset-open om-picker-upload-trigger"
         disabled={effectiveBusy}
         aria-busy={uploading || undefined}
         onClick={() => uploadInputRef.current?.click()}
@@ -775,9 +775,9 @@ export function AssetPicker({
     attachedIds={attachedIds}
     onLoadedAssets={multiple || Boolean(attachedVersionKeys?.size) ? setLoadedAssets : undefined}
   />;
-  const sourceTabs = hasSourceTabs && <TabsList className="om-picker-source-tabs" aria-label={t('Source')}>
-    <Tab className="om-nav-item" data-tab-id="upload" value="upload">{t('Local upload')}</Tab>
-    <Tab className="om-nav-item" data-tab-id="generated" value="generated">{t('AI generated')}</Tab>
+  const sourceTabs = hasSourceTabs && <TabsList activateOnFocus className="om-picker-source-tabs" aria-label={t('Source')}>
+    <Tab data-tab-id="upload" value="upload">{t('Local upload')}</Tab>
+    <Tab data-tab-id="generated" value="generated">{t('AI generated')}</Tab>
   </TabsList>;
   const contents = <div className="om-asset-picker">
     {onUploadFiles && (
@@ -797,7 +797,7 @@ export function AssetPicker({
     )}
     {!imageOnly && (!hasSourceTabs || multiple) && (
       <div className="om-asset-picker-toolbar">
-        {!hasSourceTabs && <div className="om-asset-tabs">{assetKinds.map(item => <Button variant="plain" key={item.id} className="om-nav-item" disabled={effectiveBusy} aria-pressed={kind === item.id} onClick={() => setKind(item.id)}>{t(item.label)}</Button>)}</div>}
+        {!hasSourceTabs && <div className="om-asset-tabs">{assetKinds.map(item => <Button variant={kind === item.id ? 'secondary' : 'ghost'} size="sm" key={item.id} disabled={effectiveBusy} aria-pressed={kind === item.id} onClick={() => setKind(item.id)}>{t(item.label)}</Button>)}</div>}
         {multiple && (
           <div className="om-asset-picker-bulk">
             <Button variant="secondary" size="sm" type="button" disabled={effectiveBusy || selectableLoadedAssets.length === 0} onClick={toggleSelectAllLoaded}>
@@ -865,22 +865,25 @@ export function AssetPicker({
           </Button>
         </div>
       </div>
-    ) : selected && <div className="om-asset-picker-selection"><strong>{selected.name}</strong><AssetChoice disabled={busy} label={t('Version')} value={version} onCommit={setVersion} options={selected.versions.map((v, i) => ({ value: v.id, label: `V${i + 1}` }))} /><Button variant="ghost" className="om-button h-auto" data-primary disabled={busy} aria-busy={busy} onClick={() => onPick?.({ assetId: selected.id, versionId: version }, selected)}>{busy && <RiLoader4Line size={16} className="animate-spin motion-reduce:animate-none" />}{t(busy ? busyLabel : confirmLabel)}</Button></div>}
+    ) : selected && <div className="om-asset-picker-selection"><strong>{selected.name}</strong><AssetChoice disabled={busy} label={t('Version')} value={version} onCommit={setVersion} options={selected.versions.map((v, i) => ({ value: v.id, label: `V${i + 1}` }))} /><Button variant="primary" data-primary disabled={busy} aria-busy={busy} onClick={() => onPick?.({ assetId: selected.id, versionId: version }, selected)}>{busy && <RiLoader4Line size={16} className="animate-spin motion-reduce:animate-none" />}{t(busy ? busyLabel : confirmLabel)}</Button></div>}
   </div>;
   const anchor = sidebarAnchor ?? dockAnchor;
   const dialog = anchor ? (
     <Popover open modal={false} onOpenChange={open => { if (!open) onClose(); }}>
       <PopoverContent anchor={anchor} positionMethod="fixed" side={sidebarAnchor ? 'right' : 'top'} align={sidebarAnchor ? 'start' : 'center'}
-          sideOffset={6} collisionPadding={8} collisionAvoidance={{ side: 'none', align: 'shift' }} positionerClassName="z-200" className={sidebarAnchor ? 'om-dialog om-settings-dialog om-upload-picker-dialog om-video-picker-flyout' : 'om-dialog om-image-picker-flyout'} aria-label={t(title)}>
+          sideOffset={6} collisionPadding={8} collisionAvoidance={{ side: 'none', align: 'shift' }} positionerClassName="z-200" className={sidebarAnchor ? 'om-upload-picker-dialog om-video-picker-flyout' : 'om-image-picker-flyout'} aria-label={t(title)}>
             <header className="om-settings-row">
               {sourceTabs || <PopoverTitle className="om-subtitle">{t(title)}</PopoverTitle>}
-              <PopoverClose className="motion-icon-button" aria-label={t('Close')}><RiCloseLine size={20} /></PopoverClose>
+              <PopoverClose render={<IconButton variant="ghost" aria-label={t('Close')} icon={<RiCloseLine size={20} />} />} />
             </header>
             {contents}
       </PopoverContent>
     </Popover>
-  ) : <SettingsDialog title={t(title)} onClose={onClose} className={imageOnly && onUploadFiles ? 'om-compact-image-upload' : onUploadFiles ? 'om-upload-picker-dialog' : undefined} headerContent={sourceTabs}>
+  ) : <Modal open title={t(title)} labels={{ close: t('Close') }} size="lg" footer={null}
+    onOpenChange={open => { if (!open) onClose(); }}
+    className={imageOnly && onUploadFiles ? 'om-compact-image-upload' : onUploadFiles ? 'om-upload-picker-dialog' : undefined}>
+    {sourceTabs}
     {contents}
-  </SettingsDialog>;
+  </Modal>;
   return hasSourceTabs ? <Tabs value={sourceTab} onValueChange={value => setSourceTab(value === 'generated' ? 'generated' : 'upload')}>{dialog}</Tabs> : dialog;
 }

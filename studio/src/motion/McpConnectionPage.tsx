@@ -1,6 +1,5 @@
 import { RiArrowDownSLine, RiArrowLeftLine, RiArrowRightSLine, RiArrowRightUpLine, RiFileCopyLine, RiInformationLine, RiPlugLine } from 'open-design-ui-studio/icons';
 import { buildCursorDeeplink, DSH_PLUGIN_URL } from './mcpInstallLinks';
-import { Collapsible } from '@base-ui/react/collapsible';
 import { Button } from 'open-design-ui-studio/button';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { currentProductId } from '../../../shared/product-identity';
@@ -410,14 +409,14 @@ export function McpConnectionPage({
 
         <div className="om-mcp-client-subbar">
           <HorizontalRail label="Agent client" viewportClassName="om-mcp-client-viewport" selection={client.id} plainArrows>
-            <TabsList className="om-mcp-client-dock" aria-label={t('Agent client')}>
+            <TabsList activateOnFocus className="om-mcp-client-dock" aria-label={t('Agent client')}>
               {primaryClients.map(item => (
                 <Tab value={item.id} key={item.id} className="om-mcp-client-tab">
                   <span className="om-mcp-client-ico"><McpClientAvatar client={item} inDock /></span>
                   <span>{t(item.name)}</span>
                 </Tab>
               ))}
-              <TabsIndicator className="om-mcp-tab-indicator" aria-hidden="true" />
+              <TabsIndicator aria-hidden="true" />
             </TabsList>
           </HorizontalRail>
         </div>
@@ -467,8 +466,7 @@ export function McpConnectionPage({
                   : 'ChatGPT cloud cannot connect to this local workspace. Choose a local Agent above.')}</p>
                 <pre className="om-code-block">{manual}</pre>
                 <Button
-                  variant="ghost"
-                  className="om-button h-auto"
+                  variant="outline"
                   onClick={() => {
                     click('mcp_setup', 'use_local_agent');
                     setClientId('codex');
@@ -520,7 +518,7 @@ export function McpConnectionPage({
                 {feedback?.fallbackPrompt && (
                   <div className="om-mcp-manual-pop">
                     <textarea
-                      className="om-field w-full"
+                      className="om-mcp-copy-text"
                       aria-label={t('Connection instruction')}
                       rows={5}
                       readOnly
@@ -530,8 +528,8 @@ export function McpConnectionPage({
                   </div>
                 )}
 
-                <Collapsible.Root open={manualOpen}>
-                  <Collapsible.Panel id={manualPanelId} className="om-mcp-manual-reveal" inert={!manualOpen}>
+                <div id={manualPanelId} hidden={!manualOpen} className="om-mcp-manual-reveal">
+                  {manualOpen && <>
                     <div className="om-mcp-manual-pop">
                       {failed ? (
                         <SettingsError retry={retry} />
@@ -615,8 +613,8 @@ export function McpConnectionPage({
                         </div>
                       )}
                     </div>
-                  </Collapsible.Panel>
-                </Collapsible.Root>
+                  </>}
+                </div>
               </>
             )}
             </>)}
@@ -656,8 +654,7 @@ export function McpConnectionPage({
                 {'tag' in matchedExample && typeof matchedExample.tag === 'string' && matchedExample.tag ? <span className="om-badge">{t(matchedExample.tag)}</span> : null}
               </div>
               <Button
-                variant="plain"
-                className="om-nav-item"
+                variant="ghost"
                 onClick={() => changeRoute({ explore: true, settings: null, mcpExample: null })}
               >
                 <RiArrowLeftLine size={15} aria-hidden="true" />
@@ -669,17 +666,14 @@ export function McpConnectionPage({
             <pre className="om-code-block">{capabilityPrompt(matchedExample)}</pre>
             <div className="om-control-row">
               <Button
-                variant="ghost"
-                className="om-button h-auto"
-                data-primary
+                variant="primary" data-primary
                 onClick={() => void copyCapability(matchedExample)}
               >
                 <RiFileCopyLine size={15} aria-hidden="true" />
                 {t('Copy prompt')}
               </Button>
               <Button
-                variant="ghost"
-                className="om-button h-auto"
+                variant="outline"
                 onClick={() => heading.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}
               >
                 <RiPlugLine size={15} aria-hidden="true" />

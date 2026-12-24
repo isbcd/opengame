@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { Button } from 'open-design-ui/button';
-import { RemixIcon } from '../icons/RemixIcons';
+import { Button } from 'open-design-ui-studio/button';
+import { RiExternalLinkLine, RiFlashlightLine } from 'open-design-ui-studio/icons';
 import { useI18n } from '../i18n/I18n';
 import * as tracking from './pageTracking';
 import { clearActiveTemplateAttribution, setPendingAttribution, type EntryAttribution } from './entitlementAttribution';
@@ -171,19 +171,16 @@ export function McpAccountRecoveryBanner({
       </div>
       <div className="om-settings-actions shrink-0">
         <Button
-          variant="plain"
-          type="button"
-          className="om-button h-auto whitespace-nowrap"
-          data-primary
+          variant="primary" type="button" data-primary
           data-testid="mcp-upgrade-handoff-cta"
           disabled={busy}
           onClick={handleCta}
         >
-          <RemixIcon name="flashlight-line" size={15} />
+          <RiFlashlightLine size={15} />
           {signedIn
             ? (landing.hookId === 'mcp_balance_low' ? t('Top up or upgrade') : t('Upgrade plan'))
             : (landing.hookId === 'mcp_balance_low' ? t('Sign in to top up or upgrade') : t('Sign in to upgrade'))}
-          <RemixIcon name="external-link-line" size={15} />
+          <RiExternalLinkLine size={15} />
         </Button>
         {!subscription && fallbackLink}
       </div>

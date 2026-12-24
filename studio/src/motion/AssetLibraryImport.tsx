@@ -113,9 +113,9 @@ function ProjectAssetImportMenu({ projectId, importing, onUpload, onImported }: 
       <IconButton type="button" className="shrink-0" disabled={pending || chrome?.switchingDisabled} aria-busy={pending} aria-label={t(pending ? 'Importing…' : 'Import media')}
         icon={pending ? <RiLoader4Line size={16} className={pending ? 'animate-spin motion-reduce:animate-none' : undefined} /> : <RiUpload2Line size={16} className={pending ? 'animate-spin motion-reduce:animate-none' : undefined} />} />
         } />} />
-        <TooltipContent>{t(pending ? 'Importing…' : 'Import media')}</TooltipContent>
+        <TooltipContent positionerClassName="z-200">{t(pending ? 'Importing…' : 'Import media')}</TooltipContent>
       </Tooltip>
-      <DropdownContent align="end" aria-label={t('Import media')}>
+      <DropdownContent positionerClassName="z-200" align="end" aria-label={t('Import media')}>
       <DropdownItem onClick={onUpload}><span className="om-menu-label"><RiUpload2Line size={16} />{t('Upload from computer')}</span></DropdownItem>
       {chrome && onImported && <DropdownItem onClick={() => setOpen(true)}><span className="om-menu-label"><RiFolderOpenLine size={16} />{t('Import from asset library')}</span></DropdownItem>}
     </DropdownContent>

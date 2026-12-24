@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { canvasPresets } from '../../../shared/composition-canvas';
 import { platformExportTargets } from '../../../shared/platform-export';
 import { isStreamableHttpTransport, type IntegrationInfo } from '../../../shared/integration';
-import { PlatformIcon } from '../../../packages/design-system/react/PlatformIcon';
+import { designSystemAsset, platformIcons } from '../../../packages/design-system/index.js';
 import { Tab, TabPanel, Tabs, TabsList } from 'open-design-ui-studio/tabs';
 import { useI18n } from '../i18n/I18n';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -237,7 +237,7 @@ export function McpDeveloperDrawer({
         </Button>
 
         <Tabs value={tab} onValueChange={value => setTab(value as DevTab)} className="om-mcp-dev-body" data-open={open || undefined}>
-          <TabsList className="om-mcp-dev-tabs bg-transparent" aria-label={t('Developer technical reference')}>
+          <TabsList activateOnFocus className="om-mcp-dev-tabs bg-transparent" aria-label={t('Developer technical reference')}>
             <Tab value="tools" className="om-mcp-dev-tab" data-active={tab === 'tools' || undefined}>
               {t('MCP tool catalog')}
             </Tab>
@@ -285,7 +285,7 @@ export function McpDeveloperDrawer({
                   {item.id === 'platform-export' && (
                     <div className="flex flex-wrap gap-1.5">
                       {platformExportTargets.map(platform => (
-                        <span key={platform.id} title={t(platform.label)}><PlatformIcon platform={platform.id} /></span>
+                        <span key={platform.id} title={t(platform.label)}><img className="om-mcp-platform-art" src={designSystemAsset(platformIcons[platform.id])} alt="" draggable={false} /></span>
                       ))}
                     </div>
                   )}
@@ -319,7 +319,7 @@ export function McpDeveloperDrawer({
                   </Button>
                   {manualScenario?.id === item.id && (
                     <textarea
-                      className="om-field w-full"
+                      className="om-mcp-copy-text"
                       aria-label={t(
                         item.id === 'search-recovery'
                           ? 'Creation instruction'
@@ -367,7 +367,7 @@ export function McpDeveloperDrawer({
                 <ul>
                   {costs.map(text => <li key={text}>{t(text)}</li>)}
                 </ul>
-                <Button variant="ghost" className="om-button h-auto" onClick={onOpenProviders}>
+                <Button variant="outline" onClick={onOpenProviders}>
                   <RiSparklingLine size={16} />
                   {t(isHttp ? 'Model settings' : 'Manage providers')}
                 </Button>

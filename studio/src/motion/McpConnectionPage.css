@@ -261,16 +261,12 @@
 [data-motion-studio] .om-mcp-demo-copy[data-copied] { border-color: var(--od-accent); background: var(--od-accent); color: var(--od-on-action); }
 [data-motion-studio] .om-mcp-demo-library { height: calc(var(--od-control) + var(--od-space-12)); padding-inline: var(--od-space-24); border: 1px solid var(--od-border-strong); background: var(--od-panel); color: var(--od-strong); font-size: var(--od-text-body); }
 [data-motion-studio] .om-mcp-demo-library:hover { background: var(--od-raised); }
-[data-motion-studio] .om-mcp-demo-dialog { padding: var(--od-space-24); background: var(--od-panel); border-color: var(--od-border-strong); border-radius: var(--od-radius-xl); }
-.om-mcp-demo-dialog h2 { margin: 0; font-size: 18px; color: var(--od-strong); }
-[data-motion-studio] .om-mcp-demo-dismiss { width: var(--od-space-32); height: var(--od-space-32); padding: 0; border-radius: var(--od-radius-full); border: 1px solid var(--od-border); color: var(--od-muted); }
-[data-motion-studio] .om-mcp-demo-dismiss:hover { background: var(--od-raised); color: var(--od-strong); }
-.om-mcp-demo-preview, .om-mcp-demo-prompt { border: 1px solid var(--od-border); border-radius: var(--od-radius-md); }
+.om-mcp-demo-dialog[data-slot="modal-panel"] { width: min(800px, calc(100vw - var(--od-space-32))); }
+.om-mcp-demo-preview, .om-mcp-demo-prompt { border-radius: var(--od-radius-md); }
 .om-mcp-demo-preview { background: var(--od-inset); }
-.om-mcp-demo-prompt { padding: var(--od-space-20); background: var(--od-panel); }
+.om-mcp-demo-prompt { margin-top: var(--od-space-12); padding: var(--od-space-16); background: var(--od-inset); }
 .om-mcp-demo-prompt > div { margin-bottom: var(--od-space-8); color: var(--od-muted); font-size: var(--od-text-xs); }
 .om-mcp-demo-prompt > p { margin: 0; color: var(--od-strong); font-size: 15px; line-height: 1.7; }
-[data-motion-studio] .om-mcp-demo-dialog footer .om-mcp-demo-copy { height: calc(var(--od-control) + var(--od-space-8)); padding-inline: var(--od-space-18); font-size: var(--od-text-body); }
 [data-motion-studio] .om-mcp-demo-confirm:not([data-copied]) { background: var(--od-action); color: var(--od-on-action); font-weight: var(--od-weight-semibold); }
 [data-motion-studio] .om-mcp-demo-confirm:not([data-copied]):hover { background: var(--od-action-hover); }
 
@@ -380,17 +376,11 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :is(.om-mcp-client-dock, .om-mcp-carousel-tabs):not(:has([role=tab]:focus-visible)) .om-mcp-tab-indicator {
-    transition: transform var(--od-duration-normal) var(--od-ease-out), width var(--od-duration-normal) var(--od-ease-out);
-  }
   [data-motion-studio] :is(.om-mcp-btn-primary, .om-mcp-carousel-primary) { transition: background-color var(--od-duration-fast) var(--od-ease-out); }
   .om-mcp-manual-reveal:not([hidden]) {
-    display: flow-root;
-    overflow: clip;
-    height: var(--collapsible-panel-height);
-    transition: height var(--od-duration-normal) var(--od-ease-out), opacity var(--od-duration-fast) var(--od-ease-out);
+    transition: opacity var(--od-duration-fast) var(--od-ease-out);
+    @starting-style { opacity: 0; }
   }
-  .om-mcp-manual-reveal:is([data-starting-style], [data-ending-style]) { height: 0; opacity: 0; }
   .om-mcp-pillar h3 { transition: color var(--od-duration-normal) var(--od-ease-out); }
   .om-mcp-tilt {
     --mcp-tilt-transition: transform var(--mcp-tilt-duration, var(--od-duration-normal)) var(--od-ease-out);
@@ -458,14 +448,6 @@
 .om-mcp-client-viewport { overflow-x: auto; max-width: 100%; }
 .om-mcp-client-dock { position: relative; isolation: isolate; display: inline-flex; align-items: center; gap: var(--od-space-4); padding: var(--od-space-4); width: max-content; }
 .om-mcp-client-tab { position: relative; z-index: 1; height: var(--od-control); padding-inline: var(--od-space-12); display: inline-flex; align-items: center; gap: var(--od-space-6); flex: none; white-space: nowrap; }
-.om-mcp-tab-indicator {
-  position: absolute;
-  inset: 0 auto auto 0;
-  width: var(--active-tab-width);
-  height: var(--active-tab-height);
-  transform: translate(var(--active-tab-left), var(--active-tab-top));
-  pointer-events: none;
-}
 .om-mcp-client-ico { width: 17px; height: 17px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 [data-motion-studio] .om-mcp-client-ico .om-avatar { width: 17px; height: 17px; }
 [data-motion-studio] .om-mcp-client-ico :is(svg, img) { width: 16px; height: 16px; display: block; }
@@ -655,10 +637,6 @@
 .om-mcp-demo-library { display: inline-flex; align-items: center; gap: var(--od-space-8); max-inline-size: 100%; white-space: nowrap; }
 .om-mcp-demo-library span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
 .om-mcp-demo-library svg { flex: none; }
-.om-mcp-demo-dialog { position: fixed; z-index: 201; top: calc(50% + var(--om-desktop-safe-top, 0px) / 2); left: 50%; translate: -50% -50%; width: min(800px, calc(100vw - 32px)); max-height: calc(100dvh - var(--om-desktop-safe-top, 0px) - 32px); overflow: auto; display: flex; flex-direction: column; gap: var(--od-space-16); }
-.om-mcp-demo-dialog > * { flex: none; }
-.om-mcp-demo-dialog > header, .om-mcp-demo-dialog > footer { display: flex; align-items: center; justify-content: space-between; gap: var(--od-space-8); }
-.om-mcp-demo-dialog > footer { justify-content: flex-end; }
 .om-mcp-demo-preview { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; }
 .om-mcp-demo-preview > img, .om-mcp-demo-preview > video, .om-mcp-demo-preview > iframe { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border: 0; display: block; }
 .om-mcp-demo-prompt > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--od-space-8); }
@@ -778,3 +756,16 @@
   .om-mcp-products .om-plugins-mcp-card-title .om-badge { display: none; }
   .om-mcp-products .om-plugins-mcp-card-title strong { white-space: normal; }
 }
+
+.om-mcp-platform-art { width: var(--od-space-16); height: var(--od-space-16); }
+.om-mcp-copy-text {
+  width: 100%;
+  padding: var(--od-space-12);
+  resize: vertical;
+  border: 0;
+  border-radius: var(--od-radius-md);
+  color: var(--od-text);
+  background: var(--od-inset);
+  font: inherit;
+}
+.om-mcp-copy-text:focus-visible { outline: 2px solid var(--od-focus); }

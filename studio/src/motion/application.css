@@ -902,7 +902,6 @@
 .om-skills-host[hidden] { display: none; }
 .om-assets-host { container: asset-workspace / inline-size; flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; contain: layout style; }
 .om-assets-host[hidden] { display: none; }
-.om-asset-pagination { display: flex; justify-content: center; align-items: center; gap: var(--motion-space-16); margin-block: var(--motion-space-24); }
 /* Shared media hover video and agent settings popover primitives used in SuperAgent and lazy galleries. */
 .om-asset-hover-video { position: absolute; inset: 0; pointer-events: none; }
 .om-agent-settings-popover { width: 300px; max-width: calc(100vw - 32px); display: grid; gap: var(--motion-space-16); }

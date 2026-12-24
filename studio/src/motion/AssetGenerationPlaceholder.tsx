@@ -175,7 +175,7 @@ export function AssetGenerationPlaceholder({
                 onClick={() => onCancel(job)}
               >
                 <RiCloseLine size={14} />
-              </Button>} /><TooltipContent>{t('Cancel')}</TooltipContent></Tooltip>
+              </Button>} /><TooltipContent positionerClassName="z-200">{t('Cancel')}</TooltipContent></Tooltip>
           ) : onDismiss ? (
             <Tooltip><TooltipTrigger render={<Button
                 variant="plain"
@@ -185,7 +185,7 @@ export function AssetGenerationPlaceholder({
                 onClick={() => onDismiss(job.id)}
               >
                 <RiCloseLine size={14} />
-              </Button>} /><TooltipContent>{t('Dismiss')}</TooltipContent></Tooltip>
+              </Button>} /><TooltipContent positionerClassName="z-200">{t('Dismiss')}</TooltipContent></Tooltip>
           ) : null}
         </div>
 
@@ -202,7 +202,7 @@ export function AssetGenerationPlaceholder({
             </span>
           )}
           {!working && !done && errorText && (
-            <Tooltip><TooltipTrigger render={<span className="om-placeholder-error">{errorText}</span>} /><TooltipContent>{errorText}</TooltipContent></Tooltip>
+            <Tooltip><TooltipTrigger render={<span className="om-placeholder-error">{errorText}</span>} /><TooltipContent positionerClassName="z-200">{errorText}</TooltipContent></Tooltip>
           )}
           {!working && !done && (
             <div className="om-placeholder-actions">
@@ -240,7 +240,7 @@ export function AssetGenerationPlaceholder({
 
         {showTaskInfo && (
           <div className="om-placeholder-meta">
-            <Tooltip><TooltipTrigger render={<strong className="om-placeholder-prompt">{taskTitle}</strong>} /><TooltipContent>{taskTitle}</TooltipContent></Tooltip>
+            <Tooltip><TooltipTrigger render={<strong className="om-placeholder-prompt">{taskTitle}</strong>} /><TooltipContent positionerClassName="z-200">{taskTitle}</TooltipContent></Tooltip>
             {taskMeta && <span className="om-placeholder-meta-sub">{taskMeta}</span>}
           </div>
         )}
@@ -275,7 +275,7 @@ export function AssetGenerationPlaceholder({
     >
       <div className="om-asset-preview">{stage}</div>
       <div className="om-asset-tile-caption">
-        <Tooltip><TooltipTrigger render={<strong>{job.prompt || modelName || job.model.label}</strong>} /><TooltipContent>{job.prompt || modelName || job.model.label}</TooltipContent></Tooltip>
+        <Tooltip><TooltipTrigger render={<strong>{job.prompt || modelName || job.model.label}</strong>} /><TooltipContent positionerClassName="z-200">{job.prompt || modelName || job.model.label}</TooltipContent></Tooltip>
         <span className="om-muted">{modelName || job.model.label}</span>
       </div>
     </article>

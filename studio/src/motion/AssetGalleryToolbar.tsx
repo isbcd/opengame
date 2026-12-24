@@ -29,12 +29,12 @@ export function AssetGalleryToolbar({ browser, onKindChange, games = false, onGa
   return <div className="om-asset-gallery-toolbar">
     <div className="om-asset-gallery-browse">
       <nav className="om-asset-tabs" aria-label={t('Asset types')}>
-        {assetKinds.map(item => <Button variant="plain" key={item.id} className="om-nav-item" aria-current={kind === item.id && !games && !brandKits ? 'page' : undefined} onClick={() => onKindChange(item.id)}>{t(item.id === 'all' ? 'All' : item.label)}</Button>)}
-        {onGames && <Button variant="plain" className="om-nav-item" aria-current={games ? 'page' : undefined} onClick={onGames}>{t('Games')}</Button>}
+        {assetKinds.map(item => <Button variant={kind === item.id && !games && !brandKits ? 'secondary' : 'ghost'} size="sm" key={item.id} aria-current={kind === item.id && !games && !brandKits ? 'page' : undefined} onClick={() => onKindChange(item.id)}>{t(item.id === 'all' ? 'All' : item.label)}</Button>)}
+        {onGames && <Button variant={games ? 'secondary' : 'ghost'} size="sm" aria-current={games ? 'page' : undefined} onClick={onGames}>{t('Games')}</Button>}
         {onBrandKits && (
           <Button
-            variant="plain"
-            className="om-nav-item"
+            variant={brandKits ? 'secondary' : 'ghost'}
+            size="sm"
             aria-current={brandKits ? 'page' : undefined}
             onPointerEnter={() => preloadWorkspacePage('brandKit')}
             onFocus={() => preloadWorkspacePage('brandKit')}
@@ -47,14 +47,14 @@ export function AssetGalleryToolbar({ browser, onKindChange, games = false, onGa
       {!games && !brandKits && <><span className="om-divider om-asset-toolbar-divider" aria-hidden="true" />
       <div className="om-asset-gallery-options">
         <Dropdown modal={false}>
-          <DropdownTrigger render={<Button variant="plain" className="om-nav-item" data-compact aria-label={t('Source')}>{sources.find(item => item.value === source)?.label}<RiArrowDownSLine size={14} /></Button>} />
-          <DropdownContent aria-label={t('Source')} align="start">
+          <DropdownTrigger render={<Button variant="ghost" size="sm" aria-label={t('Source')}>{sources.find(item => item.value === source)?.label}<RiArrowDownSLine size={14} /></Button>} />
+          <DropdownContent positionerClassName="z-200" aria-label={t('Source')} align="start">
             <DropdownRadioGroup value={source} onValueChange={value => setSource(String(value))}>{sources.map(item => <DropdownRadioItem key={item.value} value={item.value} closeOnClick>{item.label}</DropdownRadioItem>)}</DropdownRadioGroup>
           </DropdownContent>
         </Dropdown>
         <Dropdown modal={false}>
-          <DropdownTrigger render={<Button variant="plain" className="om-nav-item" data-compact aria-label={t('Sort')}>{sorts.find(item => item.value === sort)?.label}<RiArrowDownSLine size={14} /></Button>} />
-          <DropdownContent aria-label={t('Sort')} align="start">
+          <DropdownTrigger render={<Button variant="ghost" size="sm" aria-label={t('Sort')}>{sorts.find(item => item.value === sort)?.label}<RiArrowDownSLine size={14} /></Button>} />
+          <DropdownContent positionerClassName="z-200" aria-label={t('Sort')} align="start">
             <DropdownRadioGroup value={sort} onValueChange={value => setSort(String(value))}>{sorts.map(item => <DropdownRadioItem key={item.value} value={item.value} closeOnClick>{item.label}</DropdownRadioItem>)}</DropdownRadioGroup>
           </DropdownContent>
         </Dropdown>
@@ -76,8 +76,8 @@ export function AssetGalleryToolbar({ browser, onKindChange, games = false, onGa
         }}
         maxLength={200}
       />
-      <Tooltip><TooltipTrigger render={<IconButton size="lg" variant={kind === 'trash' && !games && !brandKits ? 'secondary' : 'ghost'} aria-label={t('Trash')} aria-pressed={kind === 'trash' && !games && !brandKits} icon={<RiDeleteBinLine size={16} />} onClick={() => onKindChange('trash')} />} /><TooltipContent>{t('Trash')}</TooltipContent></Tooltip>
+      <Tooltip><TooltipTrigger render={<IconButton size="lg" variant={kind === 'trash' && !games && !brandKits ? 'secondary' : 'ghost'} aria-label={t('Trash')} aria-pressed={kind === 'trash' && !games && !brandKits} icon={<RiDeleteBinLine size={16} />} onClick={() => onKindChange('trash')} />} /><TooltipContent positionerClassName="z-200">{t('Trash')}</TooltipContent></Tooltip>
     </div>
-    {(query || (source !== 'all' && !games && !brandKits)) && <div className="om-asset-gallery-clear"><Button variant="plain" className="om-nav-item" onClick={() => { setQuery(''); setSource('all'); }}>{t('Clear filters')}</Button></div>}
+    {(query || (source !== 'all' && !games && !brandKits)) && <div className="om-asset-gallery-clear"><Button variant="ghost" onClick={() => { setQuery(''); setSource('all'); }}>{t('Clear filters')}</Button></div>}
   </div>;
 }
