@@ -11,10 +11,12 @@ import { useMediaCatalog } from './useMediaCatalog';
 import { modelFamilyLabel, providerReady } from './imageMenuModels';
 import { modelFields, send } from './reporting';
 import {
+  BLACK_FRIDAY_STARTS_AT,
   YEAR_END_CAMPAIGN,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
+  readRollingCountdown,
   readYearEndCountdown,
   yearEndHeroActive,
 } from './campaignAttribution';
@@ -65,20 +67,6 @@ function resolveYearEndGridCopy(t: Translate) {
   };
 }
 
-function computeCountdownUntil(endsAtMs: number, now = Date.now()) {
-  const remainingMs = Math.max(0, endsAtMs - now);
-  if (remainingMs <= 0) {
-    return { hours: '00', minutes: '00', seconds: '00', datetime: 'PT00H00M00S' };
-  }
-  const cycleSec = 12 * 60 * 60;
-  const untilEndSec = Math.floor((remainingMs - 1) / 1000);
-  const remaining = Math.min(untilEndSec % cycleSec, untilEndSec);
-  const hh = String(Math.floor(remaining / 3600)).padStart(2, '0');
-  const mm = String(Math.floor((remaining % 3600) / 60)).padStart(2, '0');
-  const ss = String(remaining % 60).padStart(2, '0');
-  return { hours: hh, minutes: mm, seconds: ss, datetime: `PT${hh}H${mm}M${ss}S` };
-}
-
 /** Compact Year-End campaign card beside the model tiles, with its own entry id. */
 function CampaignCard({ active, promoConfig, onExpire, onMarkCheckoutReturn }: {
   active: boolean;
@@ -101,12 +89,17 @@ function CampaignCard({ active, promoConfig, onExpire, onMarkCheckoutReturn }: {
   const campaignId = promoConfig?.campaignId || YEAR_END_CAMPAIGN;
   const trackedCampaignId =
     campaignId === 'black_friday_2026' || campaignId === YEAR_END_CAMPAIGN ? campaignId : undefined;
+  const startsAtMs = promoConfig?.startsAt && Number.isFinite(Date.parse(promoConfig.startsAt))
+    ? Date.parse(promoConfig.startsAt)
+    : undefined;
   const endsAtMs = promoConfig?.endsAt && Number.isFinite(Date.parse(promoConfig.endsAt))
     ? Date.parse(promoConfig.endsAt)
     : undefined;
   const hasCountdown = promoConfig ? endsAtMs !== undefined : true;
   const [time, setTime] = useState(() =>
-    endsAtMs !== undefined ? computeCountdownUntil(endsAtMs) : readYearEndCountdown(),
+    endsAtMs !== undefined
+      ? readRollingCountdown(endsAtMs, Date.now(), startsAtMs ?? BLACK_FRIDAY_STARTS_AT)
+      : readYearEndCountdown(),
   );
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const viewReportedRef = useRef(false);
@@ -143,14 +136,18 @@ function CampaignCard({ active, promoConfig, onExpire, onMarkCheckoutReturn }: {
         }
         return;
       }
-      setTime(endsAtMs !== undefined ? computeCountdownUntil(endsAtMs) : readYearEndCountdown());
+      setTime(
+        endsAtMs !== undefined
+          ? readRollingCountdown(endsAtMs, Date.now(), startsAtMs ?? BLACK_FRIDAY_STARTS_AT)
+          : readYearEndCountdown(),
+      );
     };
     timer = window.setInterval(tick, 1000);
     tick();
     return () => {
       if (timer) window.clearInterval(timer);
     };
-  }, [active, endsAtMs, hasCountdown]);
+  }, [active, startsAtMs, endsAtMs, hasCountdown]);
   const pricingContext = trackedCampaignId
     ? { campaign: true, campaignId: trackedCampaignId }
     : { campaign: false };
@@ -238,7 +235,10 @@ export function HomeModelGrid({ active, showCampaign, yearEnd = true, exploreCon
     : GRID_MODELS;
   const gridSectionLabel = (prismLoaded ? exploreConfig.modelGrid?.sectionLabel : undefined) || t('Generate with a model');
   const handleExpireCampaign = useCallback(() => {
-    if (prismLoaded) setScheduleTick(prev => prev + 1);
+    if (prismLoaded) {
+      setScheduleTick(prev => prev + 1);
+      return;
+    }
     onExpireCampaign();
   }, [onExpireCampaign, prismLoaded]);
   if (!showYearEndCard && gridItems.length === 0) return null;

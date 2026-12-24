@@ -22,6 +22,7 @@ import {
 } from './explorePageClient';
 import { HomeLanding } from './HomeLanding';
 import { HomeModelGrid } from './HomeModelGrid';
+import { readBlackFridayCountdown } from './campaignAttribution';
 import * as trackingModule from './tracking';
 import * as upgradeRoutingModule from './upgradeRouting';
 
@@ -434,12 +435,13 @@ describe('explorePageClient', () => {
         modelGrid: { items: [{ modelId: 'magi-2', medium: 'video', note: 'Video' }] },
       };
 
+      const onExpireCampaign = vi.fn();
       await mount(
         <HomeModelGrid
           active
           showCampaign={false}
           exploreConfig={scheduledConfig}
-          onExpireCampaign={vi.fn()}
+          onExpireCampaign={onExpireCampaign}
           onNavigate={vi.fn()}
         />,
       );
@@ -455,6 +457,8 @@ describe('explorePageClient', () => {
         vi.advanceTimersByTime(4500);
       });
       expect(container.querySelector('.om-home-grid-campaign')).toBeNull();
+      // CMS promoCard expiration must only update HomeModelGrid locally without flipping parent hero state.
+      expect(onExpireCampaign).not.toHaveBeenCalled();
 
       // Without endsAt, promoCard stays visible and hides the countdown widget.
       const evergreenConfig: ExplorePageContent = {
@@ -560,6 +564,43 @@ describe('explorePageClient', () => {
     } finally {
       routeSpy.mockRestore();
       trackSpy.mockRestore();
+    }
+  });
+
+  it('keeps Prism promoCard 12h rolling countdown synchronized with the top campaign banner', async () => {
+    vi.useFakeTimers();
+    try {
+      const nowMs = Date.parse('2026-12-24T16:50:20+08:00');
+      vi.setSystemTime(nowMs);
+      const expected = readBlackFridayCountdown(nowMs);
+
+      const yearEndConfig: ExplorePageContent = {
+        promoCard: {
+          campaignId: 'year_end_2026',
+          startsAt: '2026-12-10T17:00:00+08:00',
+          endsAt: '2027-01-01T00:00:00+08:00',
+          sectionLabel: 'Year End',
+          titleLead: 'YEAR-END',
+          titleHighlight: 'UP TO 60% OFF',
+          headline: 'Sync test',
+          primaryCta: 'Claim',
+        },
+      };
+      await mount(
+        <HomeModelGrid
+          active
+          showCampaign={false}
+          exploreConfig={yearEndConfig}
+          onExpireCampaign={vi.fn()}
+          onNavigate={vi.fn()}
+        />,
+      );
+
+      const timeEl = container.querySelector<HTMLTimeElement>('.om-home-grid-countdown');
+      expect(timeEl?.getAttribute('dateTime')).toBe(expected.datetime);
+      expect(timeEl?.textContent).toBe(`${expected.hours}h${expected.minutes}m${expected.seconds}s`);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });
