@@ -9250,32 +9250,22 @@ export class SuperAgentConversations {
         active.reasoningStartedAt?.delete(msgId);
         active.chat.messages = active.chat.messages.filter(message => message.id !== msgId);
         void this.persist(active, true);
-      } else if (ev.type === 'reasoning.delta') {
-        active.stage = 'turn';
+      } else if (ev.type === 'reasoning.delta' || ev.type === 'reasoning.complete') {
         const msgId = `reasoning:${ev.messageId || 'default'}`;
         const existing = active.chat.messages.find(m => m.id === msgId);
         const started = active.reasoningStartedAt?.get(msgId) ?? existing?.createdAt ?? Date.now();
-        active.reasoningStartedAt?.set(msgId, started);
-        this.updateActivity(active, { phase: 'thinking' }, false);
-        this.pushMessage(active, {
-          id: msgId,
-          role: 'reasoning',
-          text: ev.replace ? ev.delta : (existing?.text ?? '') + ev.delta,
-          createdAt: started,
-          status: 'streaming',
-        });
-      } else if (ev.type === 'reasoning.complete') {
-        const msgId = `reasoning:${ev.messageId || 'default'}`;
-        const existing = active.chat.messages.find(m => m.id === msgId);
-        const started = active.reasoningStartedAt?.get(msgId) ?? existing?.createdAt ?? Date.now();
-        this.pushMessage(active, {
-          id: msgId,
-          role: 'reasoning',
-          text: ev.text || existing?.text || '',
-          createdAt: started,
-          status: 'completed',
-          durationMs: ev.durationMs ?? Math.max(0, Date.now() - started),
-        }, true);
+        const step = { id: msgId, role: 'reasoning' as const, createdAt: started };
+        if (ev.type === 'reasoning.delta') {
+          active.stage = 'turn';
+          active.reasoningStartedAt?.set(msgId, started);
+          this.updateActivity(active, { phase: 'thinking' }, false);
+          const text = ev.replace ? ev.delta : (existing?.text ?? '') + ev.delta;
+          this.pushMessage(active, { ...step, text, status: 'streaming' });
+        } else {
+          const durationMs = ev.durationMs ?? Math.max(0, Date.now() - started);
+          const text = ev.text || existing?.text || '';
+          this.pushMessage(active, { ...step, text, status: 'completed', durationMs }, true);
+        }
       } else if (ev.type === 'plan.update') {
         this.updateActivity(active, { plan: ev.entries }, true);
       } else if (ev.type === 'usage.update') {

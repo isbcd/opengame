@@ -1,5 +1,5 @@
 import { resolveLiveMediaStudioId } from './chatStudioId';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { editorProjectIdFromPath } from '../../../shared/spa-routes';
@@ -68,6 +68,9 @@ import { dedupeTurnProjectArtifacts, presentedAssetIds } from './assetPresentati
 import { FilesChangedCard, UnifiedDiffView } from './ChangedFilesTree';
 import { InlineMentionChip } from './MentionNode';
 import { ResourceThumbImage, resourceIcon, resourceImagePreviewUrl, resourceKey } from './ResourcePickerDialog';
+import { ReasoningStepRow } from './ReasoningStepRow';
+import { formatElapsedDuration, useLiveElapsedMs } from './executionTime';
+export { formatElapsedDuration } from './executionTime';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import { PreviewLink, PreviewLinkContext } from './PreviewLink';
 import { taptapStoreImages } from './gamePublish/taptapStoreImages';
@@ -94,16 +97,6 @@ type TurnGroup = {
   durationMs?: number;
 };
 
-export function formatElapsedDuration(ms?: number): string {
-  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return '';
-  if (ms < 1) return '<1ms';
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`;
-  const seconds = Math.round(ms / 1000);
-  if (seconds < 60) return `${seconds}s`;
-  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-}
-
 function formatWorkingDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '1s';
   const totalSecs = Math.max(1, Math.floor(ms / 1000));
@@ -111,23 +104,6 @@ function formatWorkingDuration(ms: number): string {
   const mins = Math.floor(totalSecs / 60);
   const remSecs = totalSecs % 60;
   return `${mins}m ${remSecs}s`;
-}
-
-function useLiveElapsedMs(startedAt: number | undefined, active: boolean, intervalMs = 500): number {
-  const [elapsedMs, setElapsedMs] = useState(() =>
-    active && typeof startedAt === 'number' ? Math.max(0, Date.now() - startedAt) : 0,
-  );
-  useEffect(() => {
-    if (!active || typeof startedAt !== 'number') {
-      setElapsedMs(0);
-      return;
-    }
-    const tick = () => setElapsedMs(Math.max(0, Date.now() - startedAt));
-    tick();
-    const timer = window.setInterval(tick, intervalMs);
-    return () => window.clearInterval(timer);
-  }, [active, startedAt, intervalMs]);
-  return elapsedMs;
 }
 
 function isWorkItem(message: SuperAgentMessage): boolean {
@@ -1381,113 +1357,6 @@ function PrepStepsGroupRow({
       isConsumerCreativeTurn={isConsumerCreativeTurn}
       onOpenArtifactId={onOpenArtifactId}
     />
-  );
-}
-
-function ReasoningStepRow({
-  message,
-  isStreaming: isStreamingProp,
-  isPilot,
-  onCopyText,
-  onOpenWebUrl,
-  onOpenFilePath,
-}: {
-  message: SuperAgentMessage;
-  isStreaming?: boolean;
-  isPilot: boolean;
-  onCopyText?: (text: string) => void;
-  onOpenWebUrl?: (url: string) => void;
-  onOpenFilePath?: (filePath: string, label?: string) => void;
-}) {
-  const { t } = useI18n();
-  const isStreaming = isStreamingProp ?? message.status === 'streaming';
-  const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
-  const liveElapsedMs = useLiveElapsedMs(message.createdAt, isStreaming);
-  const hasBody = Boolean(message.text?.trim());
-  const expanded = hasBody && (userExpanded ?? isStreaming);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
-  useEffect(() => {
-    if (isPilot && !isStreaming) setUserExpanded(null);
-  }, [isPilot, isStreaming]);
-  useLayoutEffect(() => {
-    const body = bodyRef.current;
-    if (!body || !isStreaming || !isPilot) {
-      follow.current = true;
-      return;
-    }
-    if (follow.current) body.scrollTop = body.scrollHeight;
-  }, [expanded, isStreaming, isPilot, message.text]);
-  const durationLabel = !isStreaming && message.durationMs !== undefined
-    ? t('Thought for {duration}', { duration: formatElapsedDuration(message.durationMs) })
-    : isStreaming
-      ? (liveElapsedMs >= 1000
-          ? `${t('Thinking…')} · ${formatElapsedDuration(liveElapsedMs)}`
-          : t('Thinking…'))
-      : t('Reasoning');
-
-  const headerContent = (
-    <>
-      <span className="om-sa-reasoning-icon" data-streaming={isStreaming || undefined}>
-        <RemixIcon name={isStreaming ? 'loader-4-line' : 'sparkling-line'} size={14} />
-      </span>
-      <span className={isStreaming ? 'om-sa-reasoning-label om-sa-shimmer-text' : 'om-sa-reasoning-label'}>
-        {durationLabel}
-      </span>
-      {!isPilot && !isStreaming && message.text && (
-        <span className="om-sa-tool-summary">{message.text.slice(0, 120)}</span>
-      )}
-      {hasBody && (
-        <span className="om-sa-step-trail">
-          <span className="om-sa-step-chevron" aria-hidden="true">
-            <RemixIcon name="arrow-down-s-line" size={14} />
-          </span>
-        </span>
-      )}
-    </>
-  );
-
-  return (
-    <div className="om-sa-reasoning-row" data-open={expanded || undefined}>
-      {hasBody ? (
-        <Button
-          variant="plain"
-          type="button"
-          className="om-sa-reasoning-trigger"
-          aria-expanded={expanded}
-          onClick={() => setUserExpanded(prev => !(prev ?? isStreaming))}
-        >
-          {headerContent}
-        </Button>
-      ) : (
-        <div className="om-sa-reasoning-trigger" data-static="true">
-          {headerContent}
-        </div>
-      )}
-      {expanded && message.text && (
-        <div
-          ref={bodyRef}
-          className="om-sa-reasoning-body"
-          data-live={(isPilot && isStreaming) || undefined}
-          onScroll={event => {
-            const body = event.currentTarget;
-            follow.current = body.scrollHeight - body.clientHeight - body.scrollTop <= 12;
-          }}
-        >
-          {isPilot ? (
-            <div className="om-sa-reasoning-para">{message.text.trim()}</div>
-          ) : (
-            <SimpleMarkdown
-              content={message.text.trim()}
-              compact
-              onCopyCode={onCopyText}
-              onOpenWebUrl={onOpenWebUrl}
-              onOpenFilePath={onOpenFilePath}
-            />
-          )}
-        </div>
-      )}
-    </div>
   );
 }
 
