@@ -122,8 +122,12 @@ const CONFIRMED_BUSY_CODES = new Set([
 export function paidSubmissionError(error: GatewayError): GatewayError {
   const { status, code, upstreamCode } = error;
   const busy = status === 503 && CONFIRMED_BUSY_CODES.has(upstreamCode ?? code);
-  if (!error.outcomeUnknown && code !== 'upstream_timeout' && (status === undefined || status < 500 || busy)) {
+  const rejected = status !== undefined && status >= 400 && status < 500;
+  if (!error.outcomeUnknown && code !== 'upstream_timeout' && (rejected || busy)) {
     return error;
+  }
+  if (code === 'provider_error' && (status === undefined || status < 400)) {
+    return new GatewayError('request_state_unknown', undefined, { status, outcomeUnknown: true });
   }
   return new GatewayError(code, error.message, { ...error, outcomeUnknown: true, retryable: false });
 }

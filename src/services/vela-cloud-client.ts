@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import type { GatewayCallContext } from './model-gateway.ts';
+import { GatewayError, type GatewayCallContext } from './model-gateway.ts';
 import type { VelaPrepareClient } from './vela-prepare.ts';
 
 type Factory = (options: {
@@ -28,8 +28,12 @@ export function createVelaCloudClient(options: {
   // No per-user state, pending requests or credentials may cross this boundary.
   return ctx => {
     const { 'x-internal-token': internalToken, ...headers } = options.headers(ctx);
-    if (!internalToken || !ctx.externalWorkspaceId || !ctx.amrWorkspaceMemberId || !ctx.amrWorkspaceRole) {
-      throw new Error('Vela media requires an authenticated workspace member');
+    const missingIdentity = 'Vela media requires an authenticated workspace member';
+    if (!internalToken?.trim()) {
+      throw new GatewayError('unauthorized', missingIdentity, { status: 401 });
+    }
+    if (!ctx.externalWorkspaceId?.trim() || !ctx.amrWorkspaceMemberId?.trim() || !ctx.amrWorkspaceRole?.trim()) {
+      throw new GatewayError('forbidden_api_key', missingIdentity, { status: 403 });
     }
     const client = factory({
       baseUrl: options.apiUrl,

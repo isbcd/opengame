@@ -778,8 +778,9 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         err.message = signupRestrictionMessage(signupGrantImageModel(await this.getSignupGrantOffer(ctx.signal), input.modelId)?.parameters);
       }
       if (err instanceof GatewayError) throw paidSubmissionError(err);
-      if (ctx.signal?.aborted || !isTimeoutErrorLike(err)) throw err;
-      throw new GatewayError('upstream_timeout', undefined, { outcomeUnknown: true });
+      if (ctx.signal?.aborted) throw err;
+      const code = isTimeoutErrorLike(err) ? 'upstream_timeout' : 'request_state_unknown';
+      throw new GatewayError(code, undefined, { outcomeUnknown: true });
     }
 
     if (typeof submitted.task_id !== 'string' || !VALID_REMOTE_ID_REGEX.test(submitted.task_id)) {
@@ -788,7 +789,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         const error = classifyGatewayError(details);
         throw paidSubmissionError(new GatewayError(error.code, error.message, { ...error, status: details.status }));
       }
-      throw new GatewayError('provider_error', 'OpenDesign gateway did not return a valid task ID');
+      throw new GatewayError('request_state_unknown', undefined, { outcomeUnknown: true });
     }
 
     return { remoteTaskId: submitted.task_id };

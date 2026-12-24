@@ -17,13 +17,23 @@ Both `api` and `worker-render` bake the exact same `/app/fonts/` catalog (bundle
 
 Service images built from this repository default to `APP_PRODUCT=opengame`. The Docker build argument selects the product for both the Vite Studio bundle and the Node service environment. To build OpenMotion, pass `--build-arg APP_PRODUCT=openmotion` to each target, including `studio-sourcemaps` when exporting matching source maps. The OpenMotion-only container publishing workflow passes this argument explicitly.
 
+### Optional private Vela SDK
+
+The API validates media parameters and the media worker submits queued jobs. Build both `api` and `worker-media` with the same approved, self-contained npm tarball. Add `--secret id=vela_sdk,src="$VELA_SDK_ARCHIVE" --build-arg VELA_SDK_INTEGRITY="$APPROVED_SHA512_INTEGRITY"` to each private BuildKit build. Keep the archive outside the checkout and use the approved npm pack integrity value. The render and catalog images do not inherit the SDK.
+
+The switch defaults to `false`. Deploy the matching AMR prepare endpoint and both SDK-equipped images before enabling it with `MODEL_GATEWAY_MODE=opendesign`. The OpenDesign gateway fails at startup if enabled without the package.
+
+- For Compose, set `OPENMOTION_API_IMAGE` and `OPENMOTION_WORKER_MEDIA_IMAGE` to the prebuilt images and `OPENDESIGN_VELA_SDK_ENABLED=true` in `deploy/.env.services`. Use `up -d --no-build` with all images available locally. The standard Compose build omits the private archive.
+- For Kubernetes, set `OPENDESIGN_VELA_SDK_ENABLED` to `"true"` in `openmotion-config` and restart both Deployments. Compose and Kubernetes runtime values override the image default.
+
+To roll back, set the switch to `false` and recreate both services. Keep existing remote task IDs.
+
 ## Local Docker Compose Quick Start (`AUTH_MODE=dev`)
 
 ### Prerequisites
 
 - Docker Engine + Docker Compose v2+.
 - A builder with network access to the internal SDK registry. Export `OPENGAME_NPM_REGISTRY` with the credential-free HTTPS URL supplied by the cloud maintainer. Compose passes it to BuildKit for dependency installation. For GitHub Actions, set the repository variable of the same name under **Settings → Secrets and variables → Actions → Variables**.
-- The API image can optionally use a private, self-contained Vela SDK tarball. Pass `--secret id=vela_sdk,src="$VELA_SDK_ARCHIVE" --build-arg VELA_SDK_INTEGRITY="$APPROVED_SHA512_INTEGRITY"` to the API build with the approved npm pack integrity value. Keep archives outside the checkout. The SDK is disabled by default. After deploying the matching media prepare endpoint, enable `OPENDESIGN_VELA_SDK_ENABLED=true` for the API at runtime or as a build argument for an isolated lane. A missing SDK fails startup when enabled. Set the flag to false to roll back and keep existing remote task IDs.
 - The Pilot and Shelf SDKs (`@powerformer-internal/*`) are optional dependencies: a public source checkout installs, builds and runs in local mode without them, and npm skips them when the private registry is unreachable. `scripts/cloud-npm-ci.sh` and `scripts/warp-npm-ci.mjs` fail if either SDK is missing after installation, and a cloud process that configures Pilot or Shelf (or any production cloud process) refuses to start without them.
 - **Memory recommendation (Colima / Docker Desktop):** Allocate at least **8 GiB RAM** to your Linux VM for smooth 1080p Chromium + FFmpeg exports (e.g., `colima start --cpu 4 --memory 8`). On smaller 3.8 GiB Colima dev VMs, the default Compose limits (`RENDER_SHM_SIZE=512m`, `RENDER_MEM_LIMIT=2g`) remain bootable; raise them to `RENDER_SHM_SIZE=1g` and `RENDER_MEM_LIMIT=4g` on `>= 8 GiB` hosts.
 

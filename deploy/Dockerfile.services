@@ -185,10 +185,8 @@ RUN if [ -n "${APP_COMMIT}" ]; then \
       node -e "const c = (process.argv[1] || '').trim().toLowerCase(); if (/^[0-9a-f]{7,40}$/.test(c)) require('node:fs').writeFileSync('shared/build-info.json', JSON.stringify({ commit: c.slice(0, 7) }) + '\n');" "${APP_COMMIT}"; \
     fi
 
-# -----------------------------------------------------------------------------
-# Target 1: api — stateless, diskless HTTP/SSE/MCP server (NO Chromium/FFmpeg)
-# -----------------------------------------------------------------------------
-FROM prod-base AS api
+# Only API preflight and media submission need the private SDK.
+FROM prod-base AS media-gateway
 ARG VELA_SDK_INTEGRITY
 ARG OPENDESIGN_VELA_SDK_ENABLED=false
 RUN --mount=type=secret,id=vela_sdk \
@@ -196,6 +194,11 @@ RUN --mount=type=secret,id=vela_sdk \
     sh /install-vela-sdk.sh /run/secrets/vela_sdk "$VELA_SDK_INTEGRITY" \
     && { [ "$OPENDESIGN_VELA_SDK_ENABLED" = false ] || { [ "$OPENDESIGN_VELA_SDK_ENABLED" = true ] && [ -n "$VELA_SDK_INTEGRITY" ]; }; }
 ENV OPENDESIGN_VELA_SDK_ENABLED=${OPENDESIGN_VELA_SDK_ENABLED}
+
+# -----------------------------------------------------------------------------
+# Target 1: api — stateless, diskless HTTP/SSE/MCP server (NO Chromium/FFmpeg)
+# -----------------------------------------------------------------------------
+FROM media-gateway AS api
 # The managed public endpoint is restricted to first-party cloud origins.
 # Self-hosters can provide their own build or runtime DSN. Empty disables the image endpoint.
 ARG OPENGAME_SENTRY_DSN=managed
@@ -240,7 +243,7 @@ CMD ["node", "--experimental-strip-types", "src/entrypoints/api.ts"]
 # Target 2: worker-media — media ingest, probing, thumbnails, generation, GC
 # Node + FFmpeg/ffprobe ONLY (NO Chromium)
 # -----------------------------------------------------------------------------
-FROM prod-base AS worker-media
+FROM media-gateway AS worker-media
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     ffmpeg \
