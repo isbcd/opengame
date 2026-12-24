@@ -16,6 +16,9 @@ import { Button } from 'open-design-ui/button';
 import { Divider } from 'open-design-ui/divider';
 import { ProjectSwitcher } from '@/components/chrome/ProjectSwitcherEntry';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
+import { LazyStyle } from '../common/LazyStyle';
+import projectTabBarCss from './project-tab-bar.css?inline';
 import GitHubIcon from 'open-design-ui/icons/github-fill';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { buildWorkspacePath, parseWorkspacePath, pathToHomeTab } from '../../router/paths';
@@ -235,9 +238,10 @@ export function ProjectTabBar() {
               >
                 <RiKanbanView size={12} aria-hidden="true" />
                 {isActive ? (
-                  <input
+                  <Input
                     key={proj.name}
-                    className="otv-tab-label otv-project-title"
+                    className="otv-project-title-wrap"
+                    inputClassName="otv-tab-label otv-project-title"
                     defaultValue={proj.name}
                     aria-label={locale === 'zh-CN' ? '项目名称' : 'Project title'}
                     data-testid="project-title-input"
@@ -329,6 +333,7 @@ export function ProjectTabBar() {
 
   return (
     <>
+      <LazyStyle id="project-tab-bar" css={projectTabBarCss} />
       {notices.length > 0 && (
         <aside ref={observeNoticeHeight} className="otv-announcement" style={windowInsets} data-testid="runtime-notices">
           <div className="otv-announcement-content" role="status" style={{ flexDirection: 'column', overflowWrap: 'anywhere' }}>

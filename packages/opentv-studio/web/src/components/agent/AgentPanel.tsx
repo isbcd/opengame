@@ -89,6 +89,7 @@ import { hasConfiguredRemoteProvider } from '../../utils/providerReadiness';
 import { SelectDropdown } from '../common/SelectDropdown';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from 'open-design-ui/popover';
 import { PortalContainer } from '../../productRoot';
 import { AgentModelPicker } from './AgentModelPicker';
@@ -1684,9 +1685,11 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                 {queuedMessages.map((q) => (
                   <div key={q.id} className="otv-queue-item">
                     {editingQueueId === q.id ? (
-                      <input
+                      <Input
+                        size="mini"
                         type="text"
                         className="otv-session-rename-input"
+                        inputClassName="otv-session-rename-field"
                         value={editingQueueText}
                         autoFocus
                         onChange={(e) => setEditingQueueText(e.target.value)}

@@ -28,6 +28,7 @@ import { DuplicateIcon } from '@/components/common/ToolIcons';
 import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import { useStore } from 'zustand';
 import { useLocation, useNavigate } from 'react-router';
@@ -1823,8 +1824,9 @@ export function AdaptStudio() {
 
             {sourceTab === 'story' && (
               <label className="otv-composer-card adp-story-title-field">
-                <input
-                  className="adp-story-title"
+                <Input
+                  className="adp-story-title-wrap"
+                  inputClassName="adp-story-title"
                   type="text"
                   onKeyDown={example.onKeyDown}
                   value={storyTitle}
@@ -2348,7 +2350,8 @@ export function AdaptStudio() {
                 <span className="adp-note">挑一个灵感，或者完全按自己的想法写</span>
               </div>
               <div className="adp-refresh">
-                <input
+                <Input
+                  size="small"
                   className="adp-refresh-input"
                   type="text"
                   value={preferenceHint}
@@ -2618,8 +2621,9 @@ export function AdaptStudio() {
               <span className="adp-kicker">
                 {draft.genreTag} · {draft.aspectRatio} · {draft.shots.length} 镜 · 约 {draftRuntime}s
               </span>
-              <input
-                className="adp-inline adp-inline-title"
+              <Input
+                className="adp-inline adp-inline-input adp-inline-title"
+                inputClassName="adp-inline-field"
                 type="text"
                 value={draft.adaptedTitle}
                 readOnly={scriptLocked}
@@ -2730,8 +2734,9 @@ export function AdaptStudio() {
                     </div>
 
                     <div className="adp-cast-body">
-                      <input
-                        className="adp-inline adp-cast-name"
+                      <Input
+                        className="adp-inline adp-inline-input adp-cast-name"
+                        inputClassName="adp-inline-field"
                         type="text"
                         value={char.name}
                         readOnly={scriptLocked || castBusy}
@@ -2895,8 +2900,9 @@ export function AdaptStudio() {
                       )}
                     </header>
 
-                    <input
-                      className="adp-inline adp-shot-title"
+                    <Input
+                      className="adp-inline adp-inline-input adp-shot-title"
+                      inputClassName="adp-inline-field"
                       type="text"
                       value={shot.title}
                       readOnly={scriptLocked}

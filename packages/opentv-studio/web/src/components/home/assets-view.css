@@ -48,3 +48,8 @@
   object-fit: contain;
   background: var(--otv-inset);
 }
+
+.otv-assets-search {
+  width: min(240px, 100%);
+  max-width: 100%;
+}

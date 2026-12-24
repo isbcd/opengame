@@ -19,6 +19,7 @@ import RiSearchLine from 'open-design-ui/icons/search-line';
 import RiShareForwardLine from 'open-design-ui/icons/share-forward-line';
 import { ModelAssetIcon } from '@/components/common/ToolIcons';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { Modal } from 'open-design-ui/modal';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import { useNavigate } from 'react-router';
@@ -329,21 +330,20 @@ export function AssetsView() {
           </TabsList>
         </Tabs>
 
-        <div className="otv-search-wrap" style={{ width: 'min(240px, 100%)', maxWidth: '100%' }}>
-          <RiSearchLine size={14} className="otv-subtle" />
-          <input
-            type="text"
-            placeholder={
-              isWorkspaceScope
-                ? isZh
-                  ? '搜索设计 / 游戏 / Motion 资产...'
-                  : 'Search cross-studio assets...'
-                : t.app.search
-            }
-            value={query}
-            onChange={(e) => { setQuery(e.target.value); setPage(0); }}
-          />
-        </div>
+        <Input
+          type="text"
+          className="otv-assets-search"
+          prefix={<RiSearchLine size={14} className="otv-subtle" aria-hidden="true" />}
+          placeholder={
+            isWorkspaceScope
+              ? isZh
+                ? '搜索设计 / 游戏 / Motion 资产...'
+                : 'Search cross-studio assets...'
+              : t.app.search
+          }
+          value={query}
+          onChange={(e) => { setQuery(e.target.value); setPage(0); }}
+        />
       </div>
 
       {!isWorkspaceScope && pages > 1 && (

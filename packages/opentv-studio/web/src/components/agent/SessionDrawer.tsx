@@ -20,6 +20,7 @@ import {
 import { api } from '@/api/client';
 import { useAppStore } from '@/store/useAppStore';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 
 export interface SessionDrawerProps {
   open: boolean;
@@ -207,16 +208,16 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
         </div>
       </div>
 
-      <div className="otv-session-search-wrap">
-        <RiSearchLine size={12} />
-        <input
-          type="text"
-          data-panel-search-input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={isZh ? '搜索历史会话或项目...' : 'Search sessions...'}
-        />
-      </div>
+      <Input
+        size="small"
+        type="text"
+        className="otv-session-search-wrap"
+        data-panel-search-input
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder={isZh ? '搜索历史会话或项目...' : 'Search sessions...'}
+        prefix={<RiSearchLine size={12} aria-hidden="true" />}
+      />
 
       <div className="otv-session-list">
         {items.length === 0 ? (
@@ -246,9 +247,11 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
               >
                 {isEditing ? (
                   <div className="otv-session-rename-row">
-                    <input
+                    <Input
+                      size="mini"
                       type="text"
                       className="otv-session-rename-input"
+                      inputClassName="otv-session-rename-field"
                       value={renameText}
                       autoFocus
                       onChange={(e) => setRenameText(e.target.value)}

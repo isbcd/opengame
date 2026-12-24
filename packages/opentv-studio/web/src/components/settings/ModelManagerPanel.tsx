@@ -12,6 +12,8 @@ import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiSearchLine from 'open-design-ui/icons/search-line';
 import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
 import { Button } from 'open-design-ui/button';
+import { Checkbox } from 'open-design-ui/checkbox';
+import { Input } from 'open-design-ui/input';
 import { cn } from 'open-design-ui/cn';
 import { IconButton } from 'open-design-ui/icon-button';
 import { getCostSavingsBadge } from '@shared/model-presets';
@@ -310,8 +312,7 @@ export function ModelManagerPanel() {
                 <label className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>
                   {locale === 'zh-CN' ? '供应商名称' : 'Provider Name'}
                 </label>
-                <input
-                  className="otv-input"
+                <Input
                   value={newName}
                   disabled={creatingSubmitting}
                   onChange={(e) => setNewName(e.target.value)}
@@ -340,8 +341,7 @@ export function ModelManagerPanel() {
               </div>
               <div className="otv-form-stack">
                 <label className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>Base URL</label>
-                <input
-                  className="otv-input"
+                <Input
                   value={newBaseUrl}
                   disabled={creatingSubmitting}
                   onChange={(e) => setNewBaseUrl(e.target.value)}
@@ -349,8 +349,7 @@ export function ModelManagerPanel() {
               </div>
               <div className="otv-form-stack">
                 <label className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>API Key</label>
-                <input
-                  className="otv-input"
+                <Input
                   type="password"
                   value={newApiKey}
                   disabled={creatingSubmitting}
@@ -403,15 +402,13 @@ export function ModelManagerPanel() {
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-8)' }}>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-6)', fontSize: 'var(--od-text-sm)', cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={d.enabled}
-                      disabled={saving}
-                      onChange={(e) => setDraft(p, { enabled: e.target.checked })}
-                    />
+                  <Checkbox
+                    checked={d.enabled}
+                    disabled={saving}
+                    onChange={(e) => setDraft(p, { enabled: e.target.checked })}
+                  >
                     <span>{d.enabled ? 'Enabled' : 'Disabled'}</span>
-                  </label>
+                  </Checkbox>
 
                   <Button
                     type="button"
@@ -461,29 +458,29 @@ export function ModelManagerPanel() {
                 <div className="otv-grid-2">
                   <div className="otv-form-stack">
                     <label className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>API Key</label>
-                    <div className="otv-search-wrap" style={{ background: 'var(--otv-panel, var(--otv-inset))' }}>
-                      <input
-                        type={revealed ? 'text' : 'password'}
-                        value={d.apiKey}
-                        disabled={saving}
-                        onChange={(e) => setDraft(p, { apiKey: e.target.value })}
-                        placeholder={p.hasApiKey ? p.apiKeyPreview ?? '••••••••' : 'Enter API key...'}
-                      />
-                      <IconButton
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setRevealedKeys((prev) => ({ ...prev, [p.id]: !revealed }))}
-                        aria-label={revealed ? (locale === 'zh-CN' ? '隐藏密钥' : 'Hide API key') : (locale === 'zh-CN' ? '显示密钥' : 'Show API key')}
-                        icon={revealed ? <RiEyeOffLine size={13} aria-hidden="true" /> : <RiEyeLine size={13} aria-hidden="true" />}
-                      />
-                    </div>
+                    <Input
+                      className="otv-sc-secret-input"
+                      type={revealed ? 'text' : 'password'}
+                      value={d.apiKey}
+                      disabled={saving}
+                      onChange={(e) => setDraft(p, { apiKey: e.target.value })}
+                      placeholder={p.hasApiKey ? p.apiKeyPreview ?? '••••••••' : 'Enter API key...'}
+                      suffix={
+                        <IconButton
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => setRevealedKeys((prev) => ({ ...prev, [p.id]: !revealed }))}
+                          aria-label={revealed ? (locale === 'zh-CN' ? '隐藏密钥' : 'Hide API key') : (locale === 'zh-CN' ? '显示密钥' : 'Show API key')}
+                          icon={revealed ? <RiEyeOffLine size={13} aria-hidden="true" /> : <RiEyeLine size={13} aria-hidden="true" />}
+                        />
+                      }
+                    />
                   </div>
 
                   <div className="otv-form-stack">
                     <label className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>Base URL</label>
-                    <input
-                      className="otv-input"
+                    <Input
                       value={d.baseUrl}
                       disabled={saving}
                       onChange={(e) => setDraft(p, { baseUrl: e.target.value })}
@@ -542,15 +539,14 @@ export function ModelManagerPanel() {
             )}
           </div>
 
-          <div className="otv-search-wrap" style={{ width: 240 }}>
-            <RiSearchLine size={14} className="otv-subtle" />
-            <input
-              type="text"
-              placeholder={t.settings.searchModels}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
+          <Input
+            type="text"
+            className="otv-sc-catalog-search"
+            prefix={<RiSearchLine size={14} className="otv-subtle" aria-hidden="true" />}
+            placeholder={t.settings.searchModels}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-6)', maxHeight: 280, overflowY: 'auto' }}>

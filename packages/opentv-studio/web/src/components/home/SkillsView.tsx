@@ -10,6 +10,7 @@ import RiSearchLine from 'open-design-ui/icons/search-line';
 import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui/dropdown';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Modal } from 'open-design-ui/modal';
 import { useNavigate } from 'react-router';
 import {
@@ -319,28 +320,28 @@ export function SkillsView() {
       <header className="otv-skills-header">
         <h1 className="otv-skills-title">{t.app.skills}</h1>
         <div className="otv-skills-actions">
-          <div className="otv-skills-search">
-            <RiSearchLine size={14} aria-hidden="true" />
-            <input
-              type="text"
-              className="otv-skills-search-input"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={isZh ? '搜索技能' : 'Search skills'}
-              aria-label={isZh ? '搜索技能' : 'Search skills'}
-              data-testid="skills-search-input"
-            />
-            {search && (
-              <IconButton
-                type="button"
-                variant="ghost"
-                size="xs"
-                aria-label={isZh ? '清除搜索' : 'Clear search'}
-                icon={<RiCloseLine size={12} aria-hidden="true" />}
-                onClick={() => setSearch('')}
-              />
-            )}
-          </div>
+          <Input
+            type="text"
+            className="otv-skills-search"
+            prefix={<RiSearchLine size={14} aria-hidden="true" />}
+            suffix={
+              search ? (
+                <IconButton
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  aria-label={isZh ? '清除搜索' : 'Clear search'}
+                  icon={<RiCloseLine size={12} aria-hidden="true" />}
+                  onClick={() => setSearch('')}
+                />
+              ) : undefined
+            }
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={isZh ? '搜索技能' : 'Search skills'}
+            aria-label={isZh ? '搜索技能' : 'Search skills'}
+            data-testid="skills-search-input"
+          />
 
           {standalone ? (
             <>
@@ -912,10 +913,9 @@ export function SkillsView() {
               <label className="otv-skills-field-label" htmlFor="skill-import-dir">
                 {isZh ? '包含 SKILL.md 的目录绝对路径' : 'Absolute directory path containing SKILL.md'}
               </label>
-              <input
+              <Input
                 id="skill-import-dir"
                 type="text"
-                className="otv-input"
                 value={importDir}
                 onChange={(e) => setImportDir(e.target.value)}
                 placeholder="~/.agents/skills/my-skill"

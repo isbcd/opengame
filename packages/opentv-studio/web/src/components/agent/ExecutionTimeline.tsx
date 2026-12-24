@@ -64,6 +64,7 @@ import { BillingNotice } from '@/components/common/BillingNotice';
 import { useAppStore } from '@/store/useAppStore';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { ChangedFilesTree } from './ChangedFilesTree';
 import { ChoiceCard, type AgentChoiceCardDraft } from './ChoiceCard';
 import { SimpleMarkdown } from './SimpleMarkdown';
@@ -1575,7 +1576,8 @@ const TurnFooter = React.memo<{
             })}
           </div>
           <div className="otv-feedback-input-row">
-            <input
+            <Input
+              size="small"
               type="text"
               className="otv-feedback-note-input"
               value={note}

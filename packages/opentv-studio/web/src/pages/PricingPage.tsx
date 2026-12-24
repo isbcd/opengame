@@ -4,6 +4,7 @@ import { MembershipView } from '../components/billing/MembershipView';
 import { apiFetch, productMediaUrl } from '../api/transport';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import snapshot from '../components/billing/go-pricing.json';
 import { useEffect, useRef, useState } from 'react';
@@ -407,7 +408,7 @@ export default function PricingPage() {
           repeat ? t.threshold.replace('{threshold}', usd(repeatThreshold)) : minimumLabel}</span>
       </div>
       $
-      <input id="tv-amount" placeholder={minimumLabel} inputMode="numeric" value={custom} aria-invalid={!valid} readOnly={pending === 'custom'}
+      <Input id="tv-amount" size="large" className="tv-custom-amount" placeholder={minimumLabel} inputMode="numeric" value={custom} aria-invalid={!valid} readOnly={pending === 'custom'}
         onChange={e => {
           focusWallet();
           if (failure?.source === 'custom') setFailure(undefined);

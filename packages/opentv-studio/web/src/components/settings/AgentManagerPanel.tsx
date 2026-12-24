@@ -3,6 +3,7 @@ import { useState } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 import { AgentAvatar } from '../common/BrandIcons';
@@ -81,8 +82,7 @@ export function AgentManagerPanel() {
           <div className="otv-grid-2">
             <div className="otv-form-stack">
               <label className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>Label</label>
-              <input
-                className="otv-input"
+              <Input
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
                 placeholder="My Local Agent"
@@ -90,8 +90,7 @@ export function AgentManagerPanel() {
             </div>
             <div className="otv-form-stack">
               <label className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>Binary / Command</label>
-              <input
-                className="otv-input"
+              <Input
                 value={bin}
                 onChange={(e) => setBin(e.target.value)}
                 placeholder="/usr/local/bin/my-agent"
@@ -99,16 +98,14 @@ export function AgentManagerPanel() {
             </div>
             <div className="otv-form-stack">
               <label className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>Args Template</label>
-              <input
-                className="otv-input"
+              <Input
                 value={args}
                 onChange={(e) => setArgs(e.target.value)}
               />
             </div>
             <div className="otv-form-stack">
               <label className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>Description</label>
-              <input
-                className="otv-input"
+              <Input
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
               />

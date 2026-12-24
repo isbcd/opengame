@@ -28,6 +28,7 @@ import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
 import { Dropdown, DropdownContent, DropdownItem, DropdownSeparator, DropdownTrigger } from 'open-design-ui/dropdown';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from 'open-design-ui/popover';
 import { useLocation, useNavigate } from 'react-router';
 import { buildWorkspacePath, parseWorkspacePath } from '../../router/paths';
@@ -715,8 +716,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
             }}
           >
             <PopoverTitle style={{ fontSize: 'var(--od-text-sm)' }}>{t.workspace.saveTemplate}</PopoverTitle>
-            <input
-              className="otv-input"
+            <Input
               value={templateName}
               disabled={savingTemplate}
               onChange={(e) => {
@@ -725,8 +725,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
               }}
               placeholder={copy.templateName}
             />
-            <input
-              className="otv-input"
+            <Input
               value={templateDesc}
               disabled={savingTemplate}
               onChange={(e) => setTemplateDesc(e.target.value)}

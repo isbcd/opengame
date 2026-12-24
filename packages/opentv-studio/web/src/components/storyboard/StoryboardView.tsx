@@ -41,6 +41,7 @@ import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
 import { Divider } from 'open-design-ui/divider';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from 'open-design-ui/popover';
 import { useLocation, useNavigate } from 'react-router';
 import { api } from '@/api/client';
@@ -816,35 +817,36 @@ export const StoryboardView: React.FC = () => {
 
         <div className="otv-sb-topbar-right">
           {searchOpen || searchQuery ? (
-            <div className="otv-sb-search-box">
-              <RiSearchLine size={13} className="otv-subtle" aria-hidden="true" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                className="otv-sb-search-input"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
+            <Input
+              ref={searchInputRef}
+              size="small"
+              type="text"
+              className="otv-sb-search-box"
+              prefix={<RiSearchLine size={13} className="otv-subtle" aria-hidden="true" />}
+              suffix={
+                <IconButton
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  aria-label={copy.clearSearch}
+                  icon={<RiCloseLine size={12} aria-hidden="true" />}
+                  onClick={() => {
                     setSearchQuery('');
                     setSearchOpen(false);
-                  }
-                }}
-                placeholder={copy.searchPlaceholder}
-                aria-label={copy.searchProjectMedia}
-              />
-              <IconButton
-                type="button"
-                variant="ghost"
-                size="xs"
-                aria-label={copy.clearSearch}
-                icon={<RiCloseLine size={12} aria-hidden="true" />}
-                onClick={() => {
+                  }}
+                />
+              }
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
                   setSearchQuery('');
                   setSearchOpen(false);
-                }}
-              />
-            </div>
+                }
+              }}
+              placeholder={copy.searchPlaceholder}
+              aria-label={copy.searchProjectMedia}
+            />
           ) : (
             <IconButton
               type="button"
@@ -1032,9 +1034,10 @@ export const StoryboardView: React.FC = () => {
             <div className="otv-sb-detail-header">
               <div className="otv-sb-detail-title-wrap">
                 {selectedItem.node ? (
-                  <input
+                  <Input
                     type="text"
                     className="otv-sb-detail-title-input"
+                    inputClassName="otv-sb-detail-title-field"
                     value={titleDraft}
                     onChange={(e) => setTitleDraft(e.target.value)}
                     onBlur={commitTitle}

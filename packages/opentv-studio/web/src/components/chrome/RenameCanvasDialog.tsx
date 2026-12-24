@@ -1,6 +1,7 @@
 import { ConfirmDialogStyles } from '../common/ConfirmDialogStyles';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { Modal } from 'open-design-ui/modal';
 import type { CanvasDocument } from '@shared/types';
 import { api } from '../../api/client';
@@ -106,7 +107,7 @@ export function RenameCanvasDialog({ projectId, id, isZh, onClose, returnFocus }
             </p>
             <label>
               {isZh ? '我的名称' : 'My name for this canvas'}
-              <input ref={input} className="otv-input" data-testid="canvas-name-input" value={value}
+              <Input ref={input} data-testid="canvas-name-input" value={value}
                 readOnly={!base || saving} onChange={e => setValue(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter' && e.nativeEvent.isComposing) e.preventDefault(); }} />
             </label>
