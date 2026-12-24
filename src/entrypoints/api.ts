@@ -261,6 +261,7 @@ import { createFeedbackStore, createUserFeedbackRoutes } from '../routes/user-fe
 import { createHtmlCommunityRoutes } from '../routes/html-community.ts';
 import { HtmlCommunityCloudService } from '../services/html-community-cloud.ts';
 import { createPgHtmlCommunityStore } from '../services/html-community-store.ts';
+import { createPrismHtmlCommunityCatalogLoader } from '../services/prism-html-community.ts';
 import {
   extractHtmlCommunityCategoryParam,
   extractHtmlCommunityItemParam,
@@ -4613,6 +4614,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
   const htmlCommunityService = new HtmlCommunityCloudService({
     store: createPgHtmlCommunityStore(db),
+    loadCatalog: config.PRISM_CONTENT_ENV
+      ? createPrismHtmlCommunityCatalogLoader(config.PRISM_CONTENT_ENV)
+      : undefined,
     adminToken: process.env.OPENDESIGN_HTML_COMMUNITY_ADMIN_TOKEN,
   });
   app.route('/motion-api/html-community', createHtmlCommunityRoutes({

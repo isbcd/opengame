@@ -27,6 +27,11 @@ import {
   HtmlCommunityCloudService,
   type HtmlCommunityCloudStore,
 } from '../../src/services/html-community-cloud.ts';
+import {
+  createPrismHtmlCommunityCatalogLoader,
+  HTML_COMMUNITY_PRISM_RESOURCE_ID,
+  parsePrismHtmlCommunityPublication,
+} from '../../src/services/prism-html-community.ts';
 
 function makeSeedItem(id: string, title: string): HtmlCommunityItem {
   const now = Date.now();
@@ -499,5 +504,84 @@ describe('HTML Community 11-locale SEO URLs, hreflang, and sitemap', () => {
     assert.match(robots, /Allow: \/zh-CN\/html/);
     assert.match(robots, /Allow: \/ja\/html/);
     assert.match(robots, /Sitemap: https:\/\/open-design\.ai\/html\/sitemap\.xml/);
+  });
+
+  it('parses Prism publication into 11-locale items and rejects cross-environment prod<-dev mismatch', async () => {
+    const samplePub = {
+      resourceId: HTML_COMMUNITY_PRISM_RESOURCE_ID,
+      channel: 'default',
+      environment: 'dev',
+      publicationId: 'd4bf4fb6-b272-4ecd-81c8-eb81298f82df',
+      versionId: 'ver_4f6a3c515ced47ac96b29f639fef9ecb',
+      generation: 1,
+      defaultLocale: 'en',
+      content: {
+        en: {
+          hub: { seoTitle: 'Hub EN', seoDescription: 'Desc EN', heading: 'H1 EN', brandSuffix: 'OpenDesign HTML Community' },
+          categories: [{ id: 'games', label: 'Games', seoTitle: 'Games', seoDescription: 'Games desc' }],
+          items: [{
+            id: 'oss-hextris',
+            slug: 'hextris',
+            title: 'Hextris',
+            description: 'Fast-paced hexagonal puzzle game',
+            category: 'games',
+            tags: ['html5'],
+            sourceKind: 'open-source',
+            shareUrl: 'https://hextris.io/',
+            previewUrl: 'https://hextris.io/',
+            coverImageUrl: null,
+            previewVideoUrl: null,
+            sourceRepoUrl: 'https://github.com/Hextris/hextris',
+            sourceLicense: 'GPL-3.0',
+            authorId: 'oss-hextris',
+            authorName: 'Hextris',
+            allowRemix: true,
+            moderationStatus: 'featured',
+            qualityScore: 95,
+          }],
+        },
+        zh: {
+          hub: { seoTitle: 'Hub ZH', seoDescription: 'Desc ZH', heading: 'H1 ZH', brandSuffix: 'OpenDesign HTML 社区' },
+          categories: [{ id: 'games', label: '游戏', seoTitle: '游戏', seoDescription: '游戏描述' }],
+          items: [{
+            id: 'oss-hextris',
+            slug: 'hextris',
+            title: '六边形俄罗斯方块 Hextris',
+            description: '快节奏六边形 HTML5 益智小游戏',
+            category: 'games',
+            tags: ['html5'],
+            sourceKind: 'open-source',
+            shareUrl: 'https://hextris.io/',
+            previewUrl: 'https://hextris.io/',
+            coverImageUrl: null,
+            previewVideoUrl: null,
+            sourceRepoUrl: 'https://github.com/Hextris/hextris',
+            sourceLicense: 'GPL-3.0',
+            authorId: 'oss-hextris',
+            authorName: 'Hextris',
+            allowRemix: true,
+            moderationStatus: 'featured',
+            qualityScore: 95,
+          }],
+        },
+      },
+    };
+
+    const parsed = parsePrismHtmlCommunityPublication(samplePub, 'dev');
+    assert.equal(parsed.items.length, 1);
+    assert.equal(parsed.items[0]?.i18n?.['zh-CN']?.title, '六边形俄罗斯方块 Hextris');
+    assert.throws(() => parsePrismHtmlCommunityPublication(samplePub, 'prod'), /environment mismatch/i);
+
+    let requestedUrl = '';
+    const loader = createPrismHtmlCommunityCatalogLoader('dev', {
+      fetchImpl: (async (input: string | URL | Request) => {
+        requestedUrl = String(input);
+        return new Response(JSON.stringify(samplePub), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }) as typeof fetch,
+    });
+    const loaded = await loader();
+    assert.match(requestedUrl, /^https:\/\/r\.powerformer\.net\/resources\/be62e358-5715-4cd3-ae05-c1108f7a1ca7\/channels\/default\/main\.json$/);
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0]?.i18n?.['zh-CN']?.description, '快节奏六边形 HTML5 益智小游戏');
   });
 });
