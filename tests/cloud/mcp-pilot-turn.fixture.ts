@@ -65,6 +65,7 @@ export function amrWorkspace(effectiveWriteAccess: AmrWorkspaceSnapshot['effecti
 export function setup(options: {
   active?: boolean; activeError?: Error; withBridge?: boolean; bridgeError?: Error; role?: WorkspaceRole;
   omitGetDesign?: boolean;
+  htmlCommunity?: import('../../src/services/html-community/service.ts').HtmlCommunityService;
   /** AMR's live answer for the person's workspace; without it the turn uses the local membership only. */
   amr?: () => Promise<AmrIdentityLookupResult>;
 } = {}) {
@@ -121,6 +122,7 @@ export function setup(options: {
     return { ok: true, name };
   };
   const dispatcher = new McpToolDispatcher(config, {
+    htmlCommunity: options.htmlCommunity,
     projects: {
       getProject: motion('getProject'),
       createProject: motion('createProject'),

@@ -335,23 +335,16 @@ test('enforces trusted share URLs, Plus Private 402 gate, free quotas, S3 profil
   }
 });
 
-test('Cloud MCP tools deploy HTML, query Explore catalog, and refuse moderation actions', async () => {
+test('Cloud MCP tools read HTML publications and refuse publishing and moderation actions', async () => {
   const h = await createHarness();
   try {
     const auth = makeAuth({ userId: 'user-plus-1', appUserId: 'user-plus-1', role: 'owner' });
-    const deployed = await dispatchHtmlCommunityPublish(auth, h.service, {
-      target: 'cloud_web',
-      action: 'publish',
-      params: {
-        targetKind: 'html',
-        title: 'MCP Deployed Widget',
-        htmlContent: VALID_HTML,
-        publishToCommunity: false,
-        showShareShell: true,
-      },
-    });
-    assert.equal(deployed.targetKind, 'html');
-    assert.ok(String(deployed.url).startsWith(`${h.shareOrigin}/share/html/`));
+    await assert.rejects(
+      dispatchHtmlCommunityPublish(auth, h.service, {
+        target: 'cloud_web', action: 'publish', params: { targetKind: 'html' },
+      }),
+      { status: 403 },
+    );
 
     // Moderation must NEVER be callable from MCP
     await assert.rejects(

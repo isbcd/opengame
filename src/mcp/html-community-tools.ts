@@ -1,9 +1,7 @@
 import {
   HTML_COMMUNITY_CATEGORIES,
   type HtmlCommunityCategory,
-  type HtmlCommunityVisibility,
 } from '../../shared/html-community.ts';
-import { HTML_COMMUNITY_VISIBILITIES } from '../services/html-community/helpers.ts';
 import type { AuthContext, PatScope } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { HtmlCommunityError, type HtmlCommunityService } from '../services/html-community/service.ts';
@@ -56,12 +54,6 @@ function asCategory(value: unknown): HtmlCommunityCategory | undefined {
     : undefined;
 }
 
-function asVisibility(value: unknown): HtmlCommunityVisibility | undefined {
-  return typeof value === 'string' && (HTML_COMMUNITY_VISIBILITIES as readonly string[]).includes(value)
-    ? (value as HtmlCommunityVisibility)
-    : undefined;
-}
-
 /**
  * Handles `opendesign_catalog(kind="html_community", action="search"|"list"|"get")`.
  * Strictly read-only public OpenDesign Explore discovery.
@@ -105,7 +97,7 @@ export async function dispatchHtmlCommunityCatalog(
 
 /**
  * Handles `opendesign_publish(target="cloud_web", params={targetKind:"html", ...})`
- * and `opendesign_publish(target="html_community", action="list"|"status"|"submit"|"withdraw")`.
+ * and `opendesign_publish(target="html_community", action="list"|"status")`.
  * Note: moderation/review is NEVER exposed on MCP; it lives exclusively on internal CMS endpoints.
  */
 export async function dispatchHtmlCommunityPublish(
@@ -119,6 +111,13 @@ export async function dispatchHtmlCommunityPublish(
     ? args.params
     : {}) as Args;
   const action = String(args.action ?? params.action ?? 'list');
+  if (['publish', 'deploy', 'unpublish', 'submit', 'withdraw'].includes(action)) {
+    throw new CloudError(
+      'FORBIDDEN',
+      'Confirm changes to HTML publications in Studio.',
+      { status: 403, applied: false, details: { legacyCode: 'CLOUD_PUBLISH_REQUIRES_STUDIO_APPROVAL' } },
+    );
+  }
 
   try {
     if (target === 'cloud_web') {
@@ -132,44 +131,9 @@ export async function dispatchHtmlCommunityPublish(
         };
       }
 
-      if (action === 'publish' || action === 'deploy') {
-        const files = Array.isArray(params.files)
-          ? params.files
-              .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object'))
-              .map((f) => ({
-                path: String(f.path ?? ''),
-                ...(typeof f.contentBase64 === 'string' ? { contentBase64: f.contentBase64 } : {}),
-                ...(typeof f.text === 'string' ? { text: f.text } : {}),
-              }))
-          : undefined;
-        const deployed = await service.uploadAndDeploy(viewer, {
-          submissionId: typeof params.submissionId === 'string' ? params.submissionId : undefined,
-          title: typeof params.title === 'string' ? params.title : undefined,
-          description: typeof params.description === 'string' ? params.description : undefined,
-          category: asCategory(params.category),
-          tags: Array.isArray(params.tags) ? params.tags.map(String) : undefined,
-          visibility: asVisibility(params.visibility),
-          publishToCommunity: typeof params.publishToCommunity === 'boolean' ? params.publishToCommunity : false,
-          showShareShell: typeof params.showShareShell === 'boolean' ? params.showShareShell : false,
-          allowRemix: typeof params.allowRemix === 'boolean' ? params.allowRemix : true,
-          entryPath: typeof params.entryPath === 'string' ? params.entryPath : undefined,
-          htmlContent: typeof params.htmlContent === 'string' ? params.htmlContent : undefined,
-          zipBase64: typeof params.zipBase64 === 'string' ? params.zipBase64 : undefined,
-          files,
-        });
-        return {
-          target: 'cloud_web',
-          targetKind: 'html',
-          url: deployed.submission.shareUrl,
-          previewUrl: deployed.submission.previewUrl,
-          submission: deployed.submission,
-          optimization: deployed.optimization,
-        };
-      }
-
       throw new CloudError(
         'INVALID_ARGUMENT',
-        `Unsupported HTML cloud_web action "${action}". Use "publish", "status", or "list".`,
+        `Unsupported HTML cloud_web action "${action}". Use "status" or "list".`,
         { status: 400, applied: false },
       );
     }
@@ -193,33 +157,9 @@ export async function dispatchHtmlCommunityPublish(
       };
     }
 
-    if (action === 'submit') {
-      const result = await service.createSubmission(viewer, {
-        submissionId: typeof params.submissionId === 'string' ? params.submissionId : undefined,
-        title: typeof params.title === 'string' ? params.title : undefined,
-        description: typeof params.description === 'string' ? params.description : undefined,
-        category: asCategory(params.category),
-        tags: Array.isArray(params.tags) ? params.tags.map(String) : undefined,
-        shareUrl: typeof params.shareUrl === 'string' ? params.shareUrl : undefined,
-        previewUrl: typeof params.previewUrl === 'string' ? params.previewUrl : undefined,
-        visibility: asVisibility(params.visibility) ?? 'public',
-        showShareShell: typeof params.showShareShell === 'boolean' ? params.showShareShell : undefined,
-        allowRemix: typeof params.allowRemix === 'boolean' ? params.allowRemix : undefined,
-      });
-      return { target: 'html_community', ...result };
-    }
-
-    if (action === 'withdraw') {
-      const submissionId = typeof params.submissionId === 'string' ? params.submissionId.trim() : '';
-      if (!submissionId) {
-        throw new CloudError('INVALID_ARGUMENT', 'params.submissionId is required for withdraw.', { status: 400, applied: false });
-      }
-      return { target: 'html_community', ...(await service.withdrawSubmission(viewer, submissionId)) };
-    }
-
     throw new CloudError(
       'INVALID_ARGUMENT',
-      `Unsupported html_community action "${action}". Allowed actions: list, status, submit, withdraw.`,
+      `Unsupported html_community action "${action}". Allowed actions: list, status.`,
       { status: 400, applied: false },
     );
   } catch (err) {
@@ -246,8 +186,6 @@ export async function runHtmlCommunityPublishCall(opts: {
   if (!opts.service) {
     throw new CloudError('SERVICE_UNAVAILABLE', 'OpenDesign Explore service is unavailable.', { status: 503, applied: false });
   }
-  const action = String(opts.argsObj.action ?? (opts.argsObj.target === 'cloud_web' ? 'publish' : ''));
-  const readOnly = action === 'list' || action === 'status' || (opts.argsObj.target === 'cloud_web' && action === 'deploy_status');
-  opts.requireScopes(opts.auth, [readOnly ? 'projects:read' : 'projects:write']);
+  opts.requireScopes(opts.auth, ['projects:read']);
   return dispatchHtmlCommunityPublish(opts.auth, opts.service, opts.argsObj);
 }

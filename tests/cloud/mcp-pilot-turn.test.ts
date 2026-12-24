@@ -1309,3 +1309,21 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(motionCalls.length, 0);
   });
 });
+
+for (const action of ['publish', 'deploy', 'submit', 'withdraw']) {
+  it(`requires Studio approval for HTML ${action} before service writes`, async () => {
+    let writes = 0;
+    const write = async () => { writes++; return {}; };
+    const htmlCommunity = {
+      uploadAndDeploy: write, createSubmission: write, withdrawSubmission: write,
+    } as unknown as import('../../src/services/html-community/service.ts').HtmlCommunityService;
+    const { app, token } = setup({ htmlCommunity });
+    const { result } = await callTool(app, token, 'opendesign_publish', {
+      target: ['publish', 'deploy'].includes(action) ? 'cloud_web' : 'html_community',
+      action, params: { targetKind: 'html', submissionId: 'example' },
+    }, null);
+    assert.equal(writes, 0);
+    assert.equal(result.structuredContent.error?.status, 403);
+    assert.equal(result.structuredContent.error?.code, 'CLOUD_PUBLISH_REQUIRES_STUDIO_APPROVAL');
+  });
+}
