@@ -1,3 +1,5 @@
+import { motionExportOrderTimestampMs } from '../../../shared/export-spec';
+import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import type { SuperAgentArtifact, SuperAgentChat, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 
 export const assetKindForModality = {
@@ -189,22 +191,46 @@ export function dedupeTurnProjectArtifacts(artifacts: readonly SuperAgentArtifac
 }
 
 export function presentChatArtifacts(artifacts: SuperAgentArtifact[]) {
-  const { artifacts: withoutSupersededProjects, replaced } = collapseSupersededProjectArtifacts(artifacts);
-  const motionExports = withoutSupersededProjects.filter((item): item is SuperAgentArtifact & { projectId: string } =>
-    item.kind === 'motion-export' && Boolean(item.projectId && item.downloadUrl));
-  const latestByProject = new Map<string, SuperAgentArtifact>();
-  for (const item of motionExports) {
-    const latest = latestByProject.get(item.projectId);
-    if (!latest || (item.exportRequestedAt ?? item.createdAt) >= (latest.exportRequestedAt ?? latest.createdAt)) {
-      latestByProject.set(item.projectId, item);
-    }
+  return collapseSupersededProjectArtifacts(artifacts);
+}
+
+export type MotionExportVersionMeta = { versionNumber: number; totalVersions: number; isLatest: boolean };
+
+export function computeMotionExportVersionMeta(artifacts: readonly SuperAgentArtifact[]) {
+  const groups = new Map<string, SuperAgentArtifact[]>();
+  for (const card of artifacts) {
+    if (card.kind !== 'motion-export' || !card.projectId) continue;
+    const group = groups.get(card.projectId) ?? [];
+    group.push(card);
+    groups.set(card.projectId, group);
   }
-  for (const item of motionExports) {
-    const latest = latestByProject.get(item.projectId);
-    if (latest && latest.id !== item.id) replaced.set(item.id, latest.id);
+  const versions = new Map<string, MotionExportVersionMeta>();
+  for (const group of groups.values()) {
+    group.sort((a, b) => motionExportOrderTimestampMs(a) - motionExportOrderTimestampMs(b));
+    group.forEach(({ id }, index) => versions.set(id, {
+      versionNumber: index + 1, totalVersions: group.length, isLatest: index === group.length - 1,
+    }));
   }
-  return {
-    artifacts: replaced.size ? artifacts.filter(item => !replaced.has(item.id)) : artifacts,
-    replaced,
-  };
+  return versions;
+}
+
+export function filterDuplicateTurnExportAssets(
+  turnDeliverables: readonly SuperAgentArtifact[],
+  turnSupportingAssets: SuperAgentArtifact[],
+  failedExportIds: ReadonlySet<string> = new Set(),
+  cloud = false,
+): SuperAgentArtifact[] {
+  const exports = turnDeliverables.filter(card => card.kind === 'motion-export'
+    && card.exportAvailable !== false && !failedExportIds.has(card.id)
+    && (resolveMotionExportPlayUrl(card, cloud) || resolveMotionExportDownloadUrl(card, cloud)));
+  if (!exports.length) return turnSupportingAssets;
+  return turnSupportingAssets.filter(asset => asset.kind !== 'asset-video' || !exports.some(card => {
+    const hasSource = Boolean(asset.sourceExportJobId?.trim() && card.jobId?.trim());
+    const hasArchive = Boolean(card.archiveAssetId?.trim() && card.archiveVersionId?.trim()
+      && asset.assetId?.trim() && asset.versionId?.trim());
+    const sameSource = hasSource && asset.sourceExportJobId === card.jobId;
+    const sameArchive = hasArchive && card.archiveAssetId === asset.assetId && card.archiveVersionId === asset.versionId;
+    if (hasSource && hasArchive && sameSource !== sameArchive) return false;
+    return sameSource || sameArchive;
+  }));
 }

@@ -305,6 +305,13 @@
   white-space: nowrap;
 }
 
+.om-web-publish-motion .om-web-publish-full {
+  height: auto;
+  padding-block: var(--motion-space-6);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .om-web-publish-auth-box {
   display: flex;
   flex-direction: column;

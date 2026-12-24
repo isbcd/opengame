@@ -48,6 +48,7 @@ function renderCard(artifact: SuperAgentArtifact, handlers: Partial<Parameters<t
           previewGallery={handlers.previewGallery}
           chatId={handlers.chatId}
           layout={handlers.layout}
+          motionExportMeta={handlers.motionExportMeta}
           isActiveInViewer={handlers.isActiveInViewer}
           onOpenArtifactId={onOpenArtifactId}
           onCopyText={onCopyText}
@@ -75,6 +76,32 @@ function renderCard(artifact: SuperAgentArtifact, handlers: Partial<Parameters<t
 }
 
 describe('ArtifactDeliverableCard', () => {
+  it.each([true, false])('extracts the MP4 cover independently of playback and shows only media duration (cloud=%s)', cloud => {
+    setCachedCloudDisklessMode(cloud);
+    const loads: string[] = [];
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+      loads.push(this.getAttribute('src') || '');
+    });
+    const artifact: SuperAgentArtifact = {
+      id: 'export:test', kind: 'motion-export', jobId: 'test', title: 'Film',
+      downloadUrl: '/api/exports/test/file', durationSec: cloud ? 65.2 : undefined,
+      exportRequestedAt: '2026-10-05T10:15:00Z', createdAt: 10, updatedAt: 90000,
+    };
+    const { container, root, onOpenArtifactId } = renderCard(artifact, {
+      layout: 'hero', motionExportMeta: { versionNumber: 1, totalVersions: 2, isLatest: false },
+    });
+    expect(loads).toContain(cloud ? '/motion-api/exports/test/view?frame=1' : '/api/exports/test/file');
+    expect(container.querySelector('.om-sa-deliverable-stage video')).toBeNull();
+    expect(container.textContent).toContain('V1');
+    expect(container.textContent).toContain(new Date(artifact.exportRequestedAt!).toLocaleString('en', { dateStyle: 'short', timeStyle: 'short' }));
+    expect(container.textContent?.includes('01:05')).toBe(cloud);
+    expect(container.textContent).not.toContain('01:30');
+    expect(container.textContent).toContain('Download');
+    act(() => container.querySelector<HTMLButtonElement>('.om-sa-deliverable-stage')!.click());
+    expect(onOpenArtifactId).toHaveBeenCalledWith(artifact.id);
+    act(() => root.unmount());
+  });
+
   it('renders Play, Cloud deploy, and Export ZIP for game-project without eager account fetches', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(new Uint8Array([0x50, 0x4b, 0x05, 0x06]), {
@@ -178,7 +205,7 @@ describe('ArtifactDeliverableCard', () => {
           createdAt: 1,
           updatedAt: 2,
         },
-        expected: ['Open editor', 'Share'],
+        expected: ['Open editor', 'Publish project preview'],
       },
       {
         artifact: {
@@ -252,7 +279,7 @@ describe('ArtifactDeliverableCard', () => {
       const { root, container } = renderCard({
         id: 'artifact', kind, title: 'Reel', projectId: 'motion-reel', createdAt: 1, updatedAt: 1,
       });
-      expect(Boolean(container.querySelector('button[aria-label="Share"]'))).toBe(kind === 'motion-project');
+      expect(Boolean(container.querySelector('button[aria-label="Publish project preview"]'))).toBe(kind === 'motion-project');
       act(() => root.unmount());
     },
   );

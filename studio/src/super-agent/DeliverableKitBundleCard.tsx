@@ -1,3 +1,4 @@
+import type { MotionExportVersionMeta } from './assetPresentation';
 import { useCallback, useMemo, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
@@ -71,13 +72,14 @@ export function shouldRenderDeliverableKitBundle(
 
 export type DeliverablesTurnGroupProps = Omit<
   ArtifactDeliverableCardProps,
-  'artifact' | 'previewGallery' | 'layout' | 'isActiveInViewer'
+  'artifact' | 'previewGallery' | 'layout' | 'isActiveInViewer' | 'motionExportMeta'
 > & {
   deliverableArtifacts: SuperAgentArtifact[];
   heroDeliverables: SuperAgentArtifact[];
   supportingAssets: SuperAgentArtifact[];
   heroPreviewGallery: SuperAgentArtifact[];
   useHeroSingleLayout: boolean;
+  motionExportMetaById?: ReadonlyMap<string, MotionExportVersionMeta>;
   preserveIndividualCards?: boolean;
   chatTitle?: string;
   activeViewerArtifactId?: string | null;
@@ -378,6 +380,7 @@ export function DeliverablesTurnGroup({
   supportingAssets,
   heroPreviewGallery,
   useHeroSingleLayout,
+  motionExportMetaById,
   preserveIndividualCards = false,
   chatId,
   chatTitle,
@@ -395,11 +398,28 @@ export function DeliverablesTurnGroup({
   const useKitBundle = shouldRenderDeliverableKitBundle(heroDeliverables, supportingAssets, {
     preserveIndividualCards,
   });
+  const pairedProjects = new Set<string>();
+  if (!useKitBundle && heroDeliverables.every(card => card.kind === 'motion-project' || card.kind === 'motion-export')) {
+    const projects = new Set(heroDeliverables.filter(card => card.kind === 'motion-project').map(card => card.projectId));
+    for (const card of heroDeliverables) {
+      if (card.kind === 'motion-export' && card.projectId && projects.has(card.projectId)) pairedProjects.add(card.projectId);
+    }
+  }
+  const motionPair = pairedProjects.size > 0;
+  const cards = motionPair
+    ? [...heroDeliverables].sort((a, b) => Number(a.kind === 'motion-project') - Number(b.kind === 'motion-project'))
+    : heroDeliverables;
+  const layoutFor = (card: SuperAgentArtifact) => {
+    if (card.projectId && pairedProjects.has(card.projectId)) {
+      return card.kind === 'motion-export' ? 'hero' : 'compact-motion-project';
+    }
+    return useHeroSingleLayout ? 'hero' : 'default';
+  };
 
   return (
     <div
       className="om-sa-deliverables-group"
-      data-layout={useHeroSingleLayout ? 'hero' : useKitBundle ? 'kit-bundle' : undefined}
+      data-layout={useHeroSingleLayout || motionPair ? 'hero' : useKitBundle ? 'kit-bundle' : undefined}
     >
       {useKitBundle ? (
         <DeliverableKitBundleCard
@@ -416,15 +436,16 @@ export function DeliverablesTurnGroup({
         <div
           className="om-sa-deliverables"
           data-count={heroDeliverables.length === 1 ? 'single' : 'multi'}
-          data-layout={useHeroSingleLayout ? 'hero' : undefined}
+          data-layout={useHeroSingleLayout || motionPair ? 'hero' : undefined}
         >
-          {heroDeliverables.map(artifact => (
+          {cards.map(artifact => (
             <ArtifactDeliverableCard
               key={artifact.id}
               artifact={artifact}
               previewGallery={heroPreviewGallery}
               chatId={chatId}
-              layout={useHeroSingleLayout ? 'hero' : 'default'}
+              motionExportMeta={motionExportMetaById?.get(artifact.id)}
+              layout={layoutFor(artifact)}
               isActiveInViewer={Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id)}
               onOpenArtifactId={onOpenArtifactId}
               onCopyText={onCopyText}

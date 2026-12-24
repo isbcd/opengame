@@ -9673,6 +9673,40 @@ button.om-sa-stream-title:hover:not(:disabled) {
     0 0 0 1px color-mix(in srgb, var(--motion-overlay-ink) 36%, transparent);
 }
 
+.om-sa-export-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.om-sa-export-latest {
+  flex-shrink: 0;
+  margin-inline-start: var(--motion-space-8);
+  padding: var(--motion-space-2) var(--motion-space-6);
+  border-radius: var(--motion-radius-md);
+  background: var(--motion-hover);
+  color: var(--motion-text);
+  font-size: var(--motion-text-xs);
+}
+
+.om-sa-deliverable-card[data-layout='compact-motion-project'] .om-sa-deliverable-hero-compact {
+  padding: 0;
+  gap: var(--motion-space-6);
+}
+
+.om-sa-deliverable-card[data-layout='compact-motion-project'] .om-sa-deliverable-main {
+  flex: 1 1 200px;
+}
+
+.om-sa-deliverable-card[data-layout='compact-motion-project'] .om-sa-deliverable-actions {
+  padding: 0;
+}
+
+.om-sa-deliverable-card[data-kind='motion-export'] .om-sa-deliverable-meta small,
+.om-sa-deliverable-card[data-layout='compact-motion-project'] .om-sa-deliverable-meta small {
+  white-space: normal;
+}
+
 .om-sa-deliverable-hero-footer {
   display: flex;
   align-items: center;

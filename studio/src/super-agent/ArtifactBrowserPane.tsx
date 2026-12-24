@@ -245,7 +245,7 @@ function searchWebUrl(query: string): string {
   return `https://www.bing.com/search?q=${encodeURIComponent(query.trim())}`;
 }
 
-function ManagedMediaElement({ kind, src }: { kind: 'video' | 'audio'; src: string }) {
+function ManagedMediaElement({ kind, src, onError }: { kind: 'video' | 'audio'; src: string; onError?: () => void }) {
   const ref = useRef<HTMLVideoElement & HTMLAudioElement>(null);
   useEffect(() => {
     const element = ref.current;
@@ -256,7 +256,7 @@ function ManagedMediaElement({ kind, src }: { kind: 'video' | 'audio'; src: stri
     return () => releaseMediaElement(element);
   }, [src, kind]);
   return kind === 'video'
-    ? <video ref={ref} controls playsInline />
+    ? <video ref={ref} controls playsInline onError={onError} />
     : <audio ref={ref} controls />;
 }
 
@@ -2907,6 +2907,7 @@ export function ArtifactBrowserPane({
   expanded,
   workspaceItems,
   onSelectTab,
+  onMotionExportPlaybackFailed,
   onCloseTab,
   onNewTab,
   onOpenWebUrl,
@@ -2953,6 +2954,7 @@ export function ArtifactBrowserPane({
   expanded: boolean;
   workspaceItems: SuperAgentResourceAttachment[];
   onSelectTab: (tabId: string) => void;
+  onMotionExportPlaybackFailed?: (artifactId: string) => void;
   onCloseTab: (tabId: string) => void;
   onNewTab: () => void;
   onOpenWebUrl: (url: string) => void;
@@ -4288,6 +4290,7 @@ export function ArtifactBrowserPane({
       pinRevision={Boolean(gameCloudTarget?.revision)}
       filePath={activeArtifact.kind === 'game-project' ? gameCloudTarget?.filePath : activeArtifact.entry}
       title={activeArtifact.title}
+      triggerLabel={activeArtifact.kind === 'motion-project' ? t('Publish project preview') : undefined}
       triggerClassName={hasTrialActionRail ? 'om-gf-action-btn' : 'om-sa-share-trigger'}
       triggerIcon={activeArtifact.kind === 'motion-project' || (isGameStudio && !hasTrialActionRail) ? null : undefined}
       showTriggerTitle={!isGameStudio}
@@ -5639,7 +5642,8 @@ export function ArtifactBrowserPane({
           />
         ) : activeArtifact.kind === 'motion-export' && motionExportPlayUrl ? (
           <div className="om-sa-media-stage" data-kind="video">
-            <ManagedMediaElement kind="video" src={motionExportPlayUrl} />
+            <ManagedMediaElement key={activeArtifact.id} kind="video" src={motionExportPlayUrl}
+              onError={() => onMotionExportPlaybackFailed?.(activeArtifact.id)} />
           </div>
         ) : activeArtifact.kind === 'asset-3d' && resolvedMediaUrl ? (
           <ModelAssetPreview

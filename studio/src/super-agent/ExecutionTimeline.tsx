@@ -64,7 +64,8 @@ import { normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contrac
 import { DeliverablesTurnGroup } from './DeliverableKitBundleCard';
 import { isLightboxMediaArtifact } from './MediaPreviewLightbox';
 import { LiveMediaShelf, formatLiveMediaStageLabel } from './SupportingAssetsSection';
-import { dedupeTurnProjectArtifacts, presentedAssetIds } from './assetPresentation';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import { computeMotionExportVersionMeta, filterDuplicateTurnExportAssets, dedupeTurnProjectArtifacts, presentedAssetIds } from './assetPresentation';
 import { FilesChangedCard, UnifiedDiffView } from './ChangedFilesTree';
 import { InlineMentionChip } from './MentionNode';
 import { ResourceThumbImage, resourceIcon, resourceImagePreviewUrl, resourceKey } from './ResourcePickerDialog';
@@ -278,6 +279,21 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
   const artifactsById = new Map(chat.artifacts.map(a => [a.id, a]));
   const rawTurns = splitMessagesIntoRawTurns(chat.messages);
 
+  const exportTurns = new Map<string, number>();
+  const turnByMessage = new Map(rawTurns.map((group, index) => [group.user?.id, index]));
+  for (const artifact of chat.artifacts) {
+    if (artifact.kind !== 'motion-export' || !artifact.originTurnMessageId) continue;
+    const origin = turnByMessage.get(artifact.originTurnMessageId);
+    if (origin !== undefined) exportTurns.set(artifact.id, origin);
+  }
+  // Older cards may appear in several status reads. The first explicit reference wins over a later update.
+  rawTurns.forEach((group, index) => {
+    for (const message of group.rest) {
+      for (const id of [message.toolEvent?.artifactId, ...(message.artifactIds ?? [])]) {
+        if (id && artifactsById.get(id)?.kind === 'motion-export' && !exportTurns.has(id)) exportTurns.set(id, index);
+      }
+    }
+  });
   const claimedArtifactIds = new Set<string>();
   return rawTurns.map((group, idx) => {
     const isCurrentRunningTurn = isChatActive && idx === rawTurns.length - 1;
@@ -347,23 +363,19 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
     );
     const artifactIds = new Set<string>();
     for (const m of group.rest) {
-      if (m.toolEvent?.artifactId) {
-        artifactIds.add(m.toolEvent.artifactId);
-        claimedArtifactIds.add(m.toolEvent.artifactId);
-      }
-      if (m.artifactIds) {
-        for (const id of m.artifactIds) {
-          artifactIds.add(id);
-          claimedArtifactIds.add(id);
-        }
+      for (const id of [m.toolEvent?.artifactId, ...(m.artifactIds ?? [])]) {
+        if (!id || (exportTurns.has(id) && exportTurns.get(id) !== idx)) continue;
+        artifactIds.add(id);
+        claimedArtifactIds.add(id);
       }
     }
     const turnStart = group.user?.createdAt ?? group.rest[0]?.createdAt ?? 0;
     const nextTurnStart = rawTurns[idx + 1]?.user?.createdAt ?? rawTurns[idx + 1]?.rest[0]?.createdAt;
     for (const artifact of chat.artifacts) {
       if (claimedArtifactIds.has(artifact.id)) continue;
-      const ts = artifact.updatedAt || artifact.createdAt;
-      if (ts >= turnStart && (nextTurnStart === undefined || ts < nextTurnStart)) {
+      const owner = exportTurns.get(artifact.id);
+      const ts = artifact.kind === 'motion-export' ? artifact.createdAt : artifact.updatedAt || artifact.createdAt;
+      if (owner !== undefined ? owner === idx : ts >= turnStart && (nextTurnStart === undefined || ts < nextTurnStart)) {
         artifactIds.add(artifact.id);
         claimedArtifactIds.add(artifact.id);
       }
@@ -2459,6 +2471,7 @@ export function ExecutionTimeline({
   continueDisabled,
   engineLabel,
   activeViewerArtifactId = null,
+  failedExportIds,
   onOpenArtifactId,
   onOpenChangedFile,
   onPreviewAttachment,
@@ -2496,6 +2509,7 @@ export function ExecutionTimeline({
   continueDisabled?: boolean;
   engineLabel?: string;
   activeViewerArtifactId?: string | null;
+  failedExportIds?: ReadonlySet<string>;
   onOpenArtifactId: (artifactId: string) => void;
   onOpenChangedFile?: (file: SuperAgentFileOperation) => void;
   onPreviewAttachment: (attachment: SuperAgentResourceAttachment) => void;
@@ -2650,6 +2664,8 @@ export function ExecutionTimeline({
     }
   };
   const isChatActive = busy || sending;
+  const cloud = useCloudDisklessMode();
+  const motionExportMetaById = useMemo(() => computeMotionExportVersionMeta(chat.artifacts), [chat.artifacts]);
   const turns = useMemo(() => groupMessagesIntoTurns(chat, isChatActive), [chat, isChatActive]);
   const latestTuningCardId = useMemo(() => {
     for (let i = turns.length - 1; i >= 0; i--) {
@@ -2831,7 +2847,8 @@ export function ExecutionTimeline({
                   ]
                 : deliverableArtifacts;
               const supportingAssets = hasPrimaryProject
-                ? deliverableArtifacts.filter(artifact => supportingKinds.has(artifact.kind))
+                ? filterDuplicateTurnExportAssets(heroDeliverables,
+                    deliverableArtifacts.filter(artifact => supportingKinds.has(artifact.kind)), failedExportIds, cloud)
                 : [];
               const heroPreviewGallery = heroDeliverables.filter(isLightboxMediaArtifact);
               const useHeroSingleLayout =
@@ -2858,6 +2875,7 @@ export function ExecutionTimeline({
                   deliverableArtifacts={deliverableArtifacts}
                   heroDeliverables={heroDeliverables}
                   supportingAssets={supportingAssets}
+                  motionExportMetaById={motionExportMetaById}
                   heroPreviewGallery={heroPreviewGallery}
                   useHeroSingleLayout={useHeroSingleLayout}
                   preserveIndividualCards={Boolean((storeImages && storeImages.length > 0) || chat.intent === 'game')}

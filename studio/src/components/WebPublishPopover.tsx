@@ -173,6 +173,7 @@ export function WebPublishPopover({
 }: WebPublishPopoverProps) {
   const { t, locale } = useI18n();
   const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
+  const isMotion = targetKind === 'motion';
   const showPlayStats = targetKind === 'game' && sharePlayStatsEnabled;
   const [open, setOpenState] = useState(false);
   const onOpenChangeRef = useRef(onOpenChange);
@@ -361,7 +362,7 @@ export function WebPublishPopover({
         statusGenerationRef.current += 1;
         setStatus(prev => mergePublicationStatus(prev, targetKind, targetId, stopped.publication, prev?.freshness ?? 'unknown'));
         reportPublish('stop', 'success');
-        onNotify?.(t('Share link disabled'), 'info');
+        onNotify?.(isMotion ? t('Project preview link disabled') : t('Share link disabled'), 'info');
         return;
       }
 
@@ -396,14 +397,14 @@ export function WebPublishPopover({
       reportPublish(op, 'success', { copied: copiedLink });
       if (copiedLink) {
         setPublishNotice('copied');
-        onNotify?.(t('Deployed and copied share link'), 'info');
+        onNotify?.(isMotion ? t('Project preview published and link copied') : t('Deployed and copied share link'), 'info');
       } else if (published.url && copyOnSuccess) {
         setPublishNotice('ready_to_copy');
-        onNotify?.(t('Published — click Copy share link'), 'info');
+        onNotify?.(isMotion ? t('Project preview published. Copy the link below.') : t('Published — click Copy share link'), 'info');
       } else if (op === 'resume') {
-        onNotify?.(t('Share link reopened'), 'info');
+        onNotify?.(isMotion ? t('Previous snapshot restored on the same link') : t('Share link reopened'), 'info');
       } else {
-        onNotify?.(t('Cloud preview link updated'), 'info');
+        onNotify?.(isMotion ? t('Project preview updated on the same link') : t('Cloud preview link updated'), 'info');
       }
     } catch (err) {
       if (publishSession?.aborted) return;
@@ -421,7 +422,7 @@ export function WebPublishPopover({
     } finally {
       if (!publishSession?.aborted) setActiveOp(null);
     }
-  }, [publishSession, hosted, usesWebSession, revision, pinRevision, activeOp, copyUrl, currentTargetKey, embedUrl, filePath, onNotify, refreshAccount, refreshStatus, reportPublish, sourcePath, t, targetId, targetKind, title]);
+  }, [isMotion, publishSession, hosted, usesWebSession, revision, pinRevision, activeOp, copyUrl, currentTargetKey, embedUrl, filePath, onNotify, refreshAccount, refreshStatus, reportPublish, sourcePath, t, targetId, targetKind, title]);
 
   // Automatically continue deploying as soon as an in-popover OpenDesign sign-in completes for this exact target.
   useEffect(() => {
@@ -579,7 +580,8 @@ export function WebPublishPopover({
       ? triggerPlaysCount
       : 0;
   const triggerLive = isPublished || (!status && typeof triggerPlaysCount === 'number');
-  const shareLabel = triggerLabel ?? t('Share');
+  const heading = isMotion ? t('Publish project preview') : t('Share');
+  const shareLabel = triggerLabel ?? heading;
   const shareQrUrl = useMemo(() => (isPublished && pub?.url ? buildShareQrDataUrl(pub.url) : null), [isPublished, pub?.url]);
 
   return (
@@ -589,8 +591,8 @@ export function WebPublishPopover({
       side={side}
       align={align}
       initialFocus={false}
-      aria-label={t('Cloud share')}
-      className="om-web-publish-popover"
+      aria-label={isMotion ? heading : t('Cloud share')}
+      className={isMotion ? 'om-web-publish-popover om-web-publish-motion' : 'om-web-publish-popover'}
       tooltip={iconOnly ? shareLabel : undefined}
       trigger={iconOnly ? (
         <IconButton
@@ -636,7 +638,7 @@ export function WebPublishPopover({
     >
       <div className="om-web-publish-head">
         <div className="om-web-publish-head-title">
-          <strong>{t('Share')}</strong>
+          <strong>{heading}</strong>
           {isPublished && status?.freshness === 'outdated' && (
             <span className="om-web-publish-freshness" data-state="outdated">
               {t('Changes pending')}
@@ -671,7 +673,7 @@ export function WebPublishPopover({
 
       {signedIn ? (
         <>
-          {isStopped && (
+          {isStopped && !isMotion && (
             <p className="om-web-publish-banner" role="status">
               {t('The link is disabled. Turn Link access back on to reopen this preview.')}
             </p>
@@ -680,9 +682,13 @@ export function WebPublishPopover({
           <div className="om-web-publish-row">
             <div className="om-web-publish-row-text">
               <strong>{t('Link access')}</strong>
-              <span>{targetKind === 'motion'
-                ? t('Anyone with the link can watch the video preview in a browser.')
-                : t('Recipients can view and play this live preview — not your conversation or code.')}</span>
+              <span>{!isMotion
+                ? t('Recipients can view and play this live preview — not your conversation or code.')
+                : isStopped
+                  ? t('Link disabled. Reopening restores the previously published snapshot on the same link. Publishing a new link uses your current saved project with a new address.')
+                  : isPublished
+                    ? t('Read-only preview of the published project snapshot. Viewers cannot edit. Updating keeps this link.')
+                    : t('Publishes a read-only browser preview of your current saved project. Viewers cannot edit it.')}</span>
             </div>
             <Button
               variant="plain"
@@ -698,7 +704,7 @@ export function WebPublishPopover({
             </Button>
           </div>
 
-          {isPublished && pub?.url && publishNotice && (
+          {!isMotion && isPublished && pub?.url && publishNotice && (
             <div className="om-web-publish-confirm" role="status" data-state={publishNotice}>
               <RemixIcon name="checkbox-circle-line" size={14} />
               <span>
@@ -799,6 +805,9 @@ export function WebPublishPopover({
                   <RemixIcon name="share-forward-line" size={15} />
                   <span>{t('Share on X')}</span>
                 </a>
+                {isMotion && status?.freshness === 'outdated' && (
+                  <div className="om-web-publish-row-text"><span>{t('Updates this link with your current saved project.')}</span></div>
+                )}
                 {status?.freshness === 'outdated' && (
                   <Button
                     variant="ghost"
@@ -812,7 +821,7 @@ export function WebPublishPopover({
                       size={15}
                       className={activeOp === 'publish' ? 'om-web-publish-spin' : undefined}
                     />
-                    <span>{t(activeOp === 'publish' ? 'Deploying update…' : 'Update live link')}</span>
+                    <span>{activeOp === 'publish' ? t('Deploying update…') : isMotion ? t('Update preview link') : t('Update live link')}</span>
                   </Button>
                 )}
               </>
@@ -831,7 +840,7 @@ export function WebPublishPopover({
                     size={15}
                     className={activeOp === 'resume' ? 'om-web-publish-spin' : undefined}
                   />
-                  <span>{t(activeOp === 'resume' ? 'Reopening link…' : 'Reopen share link')}</span>
+                  <span>{activeOp === 'resume' ? t('Reopening link…') : isMotion ? t('Reopen previous snapshot') : t('Reopen share link')}</span>
                 </Button>
                 <Button
                   variant="ghost"
@@ -875,7 +884,7 @@ export function WebPublishPopover({
                 />
                 <span>{activeOp === 'publish'
                   ? t('Deploying to OpenDesign Cloud…')
-                  : targetKind === 'motion' ? t('Publish preview & copy link') : t('Deploy & copy link')}</span>
+                  : isMotion ? t('Publish project preview & copy link') : t('Deploy & copy link')}</span>
               </Button>
             )}
           </div>
@@ -885,8 +894,8 @@ export function WebPublishPopover({
           <div className="om-web-publish-row-text">
             <strong>{t('Link access')}</strong>
             <span>
-              {targetKind === 'motion'
-                ? t('Sign in to OpenDesign to publish the video preview and get a share link.')
+              {isMotion
+                ? t('Sign in to OpenDesign to publish a read-only browser preview of your current saved project.')
                 : t('Sign in with your OpenDesign account to deploy this interactive preview and generate a shareable cloud link.')}
             </span>
           </div>

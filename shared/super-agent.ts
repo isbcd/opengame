@@ -463,6 +463,8 @@ export type SuperAgentLiveMediaJob = SuperAgentLiveMediaRemoteFields & {
   errorSummary?: string;
 };
 
+export { extractExportVerificationDurationSec, motionExportOrderTimestampMs, parseArtifactTimestampMs } from './export-spec.ts';
+
 export type SuperAgentArtifact = {
   id: string;
   kind: SuperAgentArtifactKind;
@@ -485,7 +487,12 @@ export type SuperAgentArtifact = {
   animation?: string;
   kitId?: string;
   jobId?: string;
-  exportRequestedAt?: number;
+  exportRequestedAt?: number | string;
+  archiveAssetId?: string;
+  archiveVersionId?: string;
+  sourceExportJobId?: string;
+  exportAvailable?: boolean;
+  originTurnMessageId?: string;
   url?: string;
   previewUrl?: string;
   downloadUrl?: string;

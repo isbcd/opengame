@@ -159,6 +159,31 @@ describe('DeliverableKitBundleCard', () => {
     vi.restoreAllMocks();
   });
 
+  it('puts a finished Motion export above the compact editor for the same project only', async () => {
+    const open = vi.fn();
+    const render = async (projectId: string) => {
+      const cards = [motionProjectArtifact, { ...motionExportArtifact, projectId, downloadUrl: '/api/exports/e/file' }];
+      await act(async () => root.render(
+        <I18nProvider initialLocale="en">
+          <DeliverablesTurnGroup deliverableArtifacts={cards} heroDeliverables={cards} supportingAssets={[]}
+            heroPreviewGallery={[]} useHeroSingleLayout={false} onOpenArtifactId={open} />
+        </I18nProvider>,
+      ));
+    };
+    await render('m1');
+    const cards = host.querySelectorAll<HTMLElement>('.om-sa-deliverable-card');
+    expect([...cards].map(card => [card.dataset.kind, card.dataset.layout])).toEqual([
+      ['motion-export', 'hero'], ['motion-project', 'compact-motion-project'],
+    ]);
+    expect(cards[1].textContent).toContain('Opens latest editable project');
+    expect(cards[1].textContent).toContain('Open editor');
+    expect(cards[1].querySelector('[aria-label="Publish project preview"]')).toBeTruthy();
+    await act(async () => cards[0].querySelector<HTMLButtonElement>('[data-primary]')!.click());
+    expect(open).toHaveBeenCalledWith(motionExportArtifact.id);
+    await render('other');
+    expect(host.querySelector('.om-sa-deliverable-card[data-layout]')).toBeNull();
+  });
+
   it('activates for full kits including multi-asset media kits while leaving single, 2-image, preserveIndividualCards, or plain motion runs untouched', () => {
     const secondImage: SuperAgentArtifact = { ...imageArtifact, id: 'img:2', title: 'Detail Shot' };
     const thirdImage: SuperAgentArtifact = { ...imageArtifact, id: 'img:3', title: 'Lifestyle Shot' };

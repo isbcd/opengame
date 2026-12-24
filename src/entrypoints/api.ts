@@ -136,6 +136,8 @@ import {
   templateLibraryPreview,
 } from '../../shared/workspace-url.ts';
 import { CLOUD_P1_FEATURES } from '../../shared/cloud-features.ts';
+import type { MotionMetaResolver } from '../../gateway/cloud/motion-deliverables.ts';
+import { resolveMotionDeliverableMeta } from '../services/motion-deliverables.ts';
 import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import { communityGames } from '../../shared/community-games.ts';
 import { gameGalleryPage, slimGameCardsForLocale } from '../../shared/game-gallery.ts';
@@ -607,6 +609,7 @@ interface CloudBridgeModule {
       skill(id: string): Promise<{ title: string; technique?: string; repository?: string } | null>;
       template(id: string): Promise<{ title: string } | null>;
     };
+    resolveMotionDeliverableMeta?: MotionMetaResolver;
     motionProjects?: {
       find(workspaceId: string, projectId: string): Promise<{ title: string } | null>;
       list?(workspaceId: string, visibility?: AttachableMotionProjectVisibility): Promise<Array<{ id: string; title: string; templateId?: string }>>;
@@ -829,6 +832,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
             // Which projects each conversation may read or write; game tools of a Pilot turn check it (OPEND-6489).
             projects: createPgChatProjectStores(db),
             // Attached Motion projects are listed and checked against the workspace's projects (OPEND-6673, OPEND-6781).
+            resolveMotionDeliverableMeta: (owner, artifacts) => resolveMotionDeliverableMeta(db, owner, artifacts),
             motionProjects: {
               find: (workspaceId: string, projectId: string) => findAttachableMotionProject(db, workspaceId, projectId),
               list: (workspaceId: string, visibility?: AttachableMotionProjectVisibility) =>

@@ -12,7 +12,7 @@ import { assetConversations } from './gateway/asset-chat.ts';
 import { agentRuntimesFor, deploymentMode, isHostAllowed, isLocalDirectEnabled, resolvePublicOrigin } from './gateway/agent-runtimes.ts';
 import type { PilotAccess } from './gateway/cloud/pilot/authorization.ts';
 import { CloudTurnError } from './gateway/cloud/pilot/models.ts';
-import { isSuperAgentId, SUPER_AGENT_API } from './shared/super-agent.ts';
+import { isSuperAgentId, SUPER_AGENT_API, type SuperAgentChat } from './shared/super-agent.ts';
 import { renderBridgeInstallPowerShellScript, renderBridgeInstallShellScript, renderStandaloneBridgeScript } from './gateway/agent-bridge-script.ts';
 import { isDirectLoopback, mcpHttpFor } from './gateway/mcp-http.ts';
 import { contentBatchesFor } from './gateway/content-batch.ts';
@@ -1385,6 +1385,8 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         }
         return json(res, 405, { error: 'Unsupported Super Agent preferences request' });
       }
+      const sendConversation = async (conversation: SuperAgentChat, details?: Record<string, unknown>) =>
+        json(res, 200, { ...details, conversation: await superAgent.enrichChatForDisplay(conversation) });
       if (url.pathname === '/api/super-agent/chats') {
         if (req.method === 'GET') {
           const gameId = url.searchParams.get('gameId') ?? undefined;
@@ -1397,9 +1399,9 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           try {
             const { turn, ...createInput } = data;
             // `turnStarted` lets a client tell this server from one that ignores `turn` during a rolling deploy.
-            return json(res, 200, turn
-              ? { conversation: await superAgent.createAndStart(createInput, turn, superAgentRuntime()), turnStarted: true }
-              : { conversation: await superAgent.create(createInput) });
+            return turn
+              ? sendConversation(await superAgent.createAndStart(createInput, turn, superAgentRuntime()), { turnStarted: true })
+              : sendConversation(await superAgent.create(createInput));
           } catch (error) {
             const status = typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : undefined;
             const code = typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : undefined;
@@ -1531,22 +1533,18 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         await superAgent.resumePilot(id, superAgentRuntime());
         if (!queueId && req.method === 'POST') {
           const payload = await input(req, 512 * 1024);
-          return json(res, 200, {
-            conversation: await superAgent.start(id, { ...payload, followUpBehavior: 'queue' }, superAgentRuntime()),
-          });
+          return sendConversation(await superAgent.start(id, { ...payload, followUpBehavior: 'queue' }, superAgentRuntime()));
         }
         if (queueId && !action) {
           if (req.method === 'PATCH') {
-            return json(res, 200, { conversation: await superAgent.updateQueuedMessage(id, queueId, await input(req, 512 * 1024)) });
+            return sendConversation(await superAgent.updateQueuedMessage(id, queueId, await input(req, 512 * 1024)));
           }
           if (req.method === 'DELETE') {
-            return json(res, 200, { conversation: await superAgent.removeQueuedMessage(id, queueId) });
+            return sendConversation(await superAgent.removeQueuedMessage(id, queueId));
           }
         }
         if (queueId && action === 'send' && req.method === 'POST') {
-          return json(res, 200, {
-            conversation: await superAgent.sendQueuedMessageNow(id, queueId, superAgentRuntime()),
-          });
+          return sendConversation(await superAgent.sendQueuedMessageNow(id, queueId, superAgentRuntime()));
         }
         return json(res, 405, { error: 'Unsupported Super Agent queue request' });
       }
@@ -1560,8 +1558,8 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         // A cloud turn left running by a restart is picked up by the first request for its conversation.
         await superAgent.resumePilot(id, superAgentRuntime());
         if (!action) {
-          if (req.method === 'GET') return json(res, 200, { conversation: await superAgent.get(id) });
-          if (req.method === 'PATCH') return json(res, 200, { conversation: await superAgent.update(id, await input(req, 64 * 1024)) });
+          if (req.method === 'GET') return sendConversation(await superAgent.get(id));
+          if (req.method === 'PATCH') return sendConversation(await superAgent.update(id, await input(req, 64 * 1024)));
           if (req.method === 'DELETE') { await superAgent.remove(id, pilotAccess); return json(res, 200, { deleted: true }); }
         }
         if (action === 'events' && req.method === 'GET') { await superAgent.subscribe(id, res); return; }
@@ -1579,18 +1577,17 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         if (req.method === 'POST') {
           const data = req.headers['content-type']?.includes('application/json') ? await input(req, 512 * 1024) : {};
           if (action === 'turn') {
-            return json(res, 200, {
-              conversation: await superAgent.start(id, data, superAgentRuntime()),
-            });
+            return sendConversation(await superAgent.start(id, data, superAgentRuntime()));
           }
           if (action === 'model') {
-            return json(res, 200, {
-              conversation: await superAgent.switchModel(id, data, superAgentRuntime()),
-            });
+            return sendConversation(await superAgent.switchModel(id, data, superAgentRuntime()));
           }
-          if (action === 'stop') return json(res, 200, { conversation: await superAgent.stop(id, undefined, 'cancelled', { userCancelled: true }) });
-          if (action === 'approve') return json(res, 200, { conversation: await superAgent.answer(id, data.approvalId, data.accepted, Boolean(data.alwaysAllow)) });
-          if (action === 'compact') return json(res, 200, await superAgent.compact(id));
+          if (action === 'stop') return sendConversation(await superAgent.stop(id, undefined, 'cancelled', { userCancelled: true }));
+          if (action === 'approve') return sendConversation(await superAgent.answer(id, data.approvalId, data.accepted, Boolean(data.alwaysAllow)));
+          if (action === 'compact') {
+            const { conversation, ...details } = await superAgent.compact(id);
+            return sendConversation(conversation, details);
+          }
         }
       }
       return json(res, 405, { error: 'Unsupported Super Agent request' });

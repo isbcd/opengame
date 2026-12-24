@@ -268,6 +268,7 @@ export function ConversationStream({
   sidebarOpen,
   viewerOpen,
   activeViewerArtifactId = null,
+  failedExportIds,
   counts,
   attachments,
   draftSeed = null,
@@ -367,6 +368,7 @@ export function ConversationStream({
   sidebarOpen: boolean;
   viewerOpen: boolean;
   activeViewerArtifactId?: string | null;
+  failedExportIds?: ReadonlySet<string>;
   counts: SuperAgentResourceCounts | null;
   attachments: SuperAgentResourceAttachment[];
   draftSeed?: {
@@ -3500,6 +3502,7 @@ export function ConversationStream({
               continueDisabled={sending || scaffoldingGame || busy || hasPendingApproval || runnableEngines.length === 0}
               engineLabel={agentLabelFor(displayChat.engine, displayChat.model)}
               activeViewerArtifactId={activeViewerArtifactId}
+              failedExportIds={failedExportIds}
               onOpenArtifactId={onOpenArtifactId}
               onOpenChangedFile={onOpenChangedFile}
               onPreviewAttachment={onPreviewAttachment}

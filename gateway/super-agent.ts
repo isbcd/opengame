@@ -240,7 +240,8 @@ import {
   PILOT_SETTINGS_DEADLINE_MS,
 } from './cloud/pilot/settings.ts';
 import { conversationDigest } from './conversation-digest.ts';
-import { SUPER_AGENT_API } from '../shared/super-agent.ts';
+import { SUPER_AGENT_API, extractExportVerificationDurationSec, parseArtifactTimestampMs } from '../shared/super-agent.ts';
+import { motionDeliverableLookupFor, motionMetaKey, type MotionMetaMap } from './cloud/motion-deliverables.ts';
 import {
   applyChatPatch,
   chatStreamSnapshot,
@@ -310,7 +311,7 @@ import {
 import { chatProjectStoreFor } from './chat-project-bindings.ts';
 import { gameShelf } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
-import { motionProjectLookupFor } from './cloud/motion-projects.ts';
+import { currentMotionProjectScope, motionProjectLookupFor, runWithMotionProjectScope } from './cloud/motion-projects.ts';
 import { cloudScenarioDesignStudioEnabled, createCloudWorkflowRunLookup, indexAndWriteBackPilotTurnOutputs, preserveUnsettledWorkflowOutputsBaseline, snapshotWorkflowOutputsBeforeTurn, validateWorkflowAttachments } from './cloud/scenario-runs.ts';
 import { diskAttachmentStore, type AttachmentLocation, type AttachmentStore } from './super-agent-attachments.ts';
 import { preparePilotAttachments, withMotionTitles, type CatalogKind, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
@@ -2635,6 +2636,7 @@ async function buildLibraryAssetArtifactDraft(
     ...(sizeBytes !== undefined ? { sizeBytes } : {}),
     ...(width !== undefined && height !== undefined ? { width, height } : {}),
     ...(durationSec !== undefined ? { durationSec } : {}),
+    ...(kind === 'asset-video' && version?.project?.exportJobId ? { sourceExportJobId: version.project.exportJobId } : {}),
     ...(waveform ? { waveform } : {}),
     ...(resolvedAudioKind ? { audioKind: resolvedAudioKind } : {}),
     ...(transparent ? { transparent } : {}),
@@ -3081,9 +3083,13 @@ export class SuperAgentConversations {
   private startingPilot = new Map<string, { access: PilotAccess; abort: AbortController }>();
   private queuedPilot = new Map<string, { chatId: string; access: PilotAccess }>();
   private steering = new Set<string>();
-  private listeners = new Map<string, Set<ServerResponse>>();
+  private listeners = new Map<string, Map<ServerResponse, {
+    owner?: string;
+    initializing: boolean;
+    latest?: SuperAgentChat;
+  }>>();
   /** What the last event of each subscribed conversation carried; the next event sends only what changed. */
-  private streamStates = new Map<string, ChatStreamState>();
+  private streamStates = new Map<string, Map<string | undefined, ChatStreamState>>();
   private streamEventSeq = 0;
   /** Stream patch base tracked by the turn-holding replica for cross-replica Redis Pub/Sub fan-out. */
   private clusterStreamStates = new Map<string, ChatStreamState>();
@@ -3109,6 +3115,13 @@ export class SuperAgentConversations {
   private readonly bootedAt = Date.now();
   /** Conversations being created for a request ID, so concurrent resends share one creation. */
   private readonly creatingChats = new Map<string, Promise<SuperAgentChat>>();
+  private readonly displayMotionMetaCache = new Map<string, {
+    signature: string;
+    expires: number;
+    meta: MotionMetaMap;
+    pending?: Promise<MotionMetaMap>;
+    latestStream?: SuperAgentChat;
+  }>();
   /** In-flight single-chat reads (e.g. concurrent GET + SSE subscribe on cold open / SPA switch, OPEND-6708). */
   private readonly inflightGets = new Map<string, Promise<SuperAgentChat>>();
   /** Serializes concurrent model switches per conversation so sequence numbers and records stay ordered. */
@@ -3160,10 +3173,10 @@ export class SuperAgentConversations {
     this.heartbeatTimer = setInterval(() => {
       void this.renewHolds();
       for (const [id, set] of this.listeners) {
-        for (const res of set) {
+        for (const [res, subscriber] of set) {
           if (res.destroyed) {
             set.delete(res);
-          } else if (res.writableLength < 2 * 1024 * 1024) {
+          } else if (!subscriber.initializing && res.writableLength < 2 * 1024 * 1024) {
             res.write(': ping\n\n');
           }
         }
@@ -3327,7 +3340,7 @@ export class SuperAgentConversations {
         }
         const set = this.listeners.get(id);
         if (set) {
-          for (const res of set) res.end();
+          for (const res of set.keys()) res.end();
           this.listeners.delete(id);
           this.streamStates.delete(id);
         }
@@ -3850,6 +3863,73 @@ export class SuperAgentConversations {
     } finally {
       if (this.inflightGets.get(id) === run) this.inflightGets.delete(id);
     }
+  }
+
+  async getForDisplay(id: string): Promise<SuperAgentChat> {
+    return this.enrichChatForDisplay(await this.get(id));
+  }
+
+  private displayMotionMeta(chat: SuperAgentChat, owner: string | undefined) {
+    const lookup = motionDeliverableLookupFor(this.store.directory);
+    if (!lookup) return;
+    const cards = chat.artifacts.filter(card => motionMetaKey(card));
+    const signature = cards.map(motionMetaKey).sort().join('|');
+    // The service is bound to one workspace and user. OAuth requests further restrict project visibility.
+    const key = owner === undefined ? chat.id : chat.id + ':' + owner;
+    const cached = this.displayMotionMetaCache.get(key);
+    if (!signature) {
+      this.displayMotionMetaCache.delete(key);
+      return;
+    }
+    if (cached?.signature === signature && (cached.pending || cached.expires > Date.now())) return cached;
+    const entry: NonNullable<typeof cached> = { signature, expires: 0, meta: cached?.meta ?? new Map() };
+    this.displayMotionMetaCache.delete(key);
+    if (this.displayMotionMetaCache.size >= 128) {
+      this.displayMotionMetaCache.delete(this.displayMotionMetaCache.keys().next().value!);
+    }
+    this.displayMotionMetaCache.set(key, entry);
+    entry.pending = Promise.resolve().then(() =>
+      runWithMotionProjectScope(owner === undefined ? undefined : { restrictToOwnerUserId: owner }, () => lookup(cards)),
+    ).catch(() => new Map()).then(meta => {
+      entry.meta = meta;
+      entry.expires = Date.now() + 15_000;
+      entry.pending = undefined;
+      const latest = entry.latestStream;
+      entry.latestStream = undefined;
+      if (latest && this.displayMotionMetaCache.get(key) === entry) this.deliverLocalStream(chat.id, latest, { owner });
+      return meta;
+    });
+    return entry;
+  }
+
+  private mergeDisplayMeta(chat: SuperAgentChat, meta: MotionMetaMap | undefined, owner: string | undefined): SuperAgentChat {
+    const restricted = owner !== undefined;
+    if (!meta?.size && !restricted) return chat;
+    return { ...chat, artifacts: chat.artifacts.map(card => {
+      const key = motionMetaKey(card);
+      const fields = key ? meta?.get(key) : undefined;
+      // Stored cards can predate the requesting user's scope. Only expose verified metadata on restricted reads.
+      if (card.kind === 'motion-export' && (fields?.exportAvailable === false || (restricted && !fields?.exportAvailable))) {
+        const display = { ...card, exportAvailable: false };
+        delete display.archiveAssetId;
+        delete display.archiveVersionId;
+        delete display.durationSec;
+        return restricted ? display : { ...display, ...fields };
+      }
+      if (restricted && card.kind === 'asset-video') {
+        const display = { ...card };
+        delete display.sourceExportJobId;
+        delete display.durationSec;
+        return { ...display, ...fields };
+      }
+      return fields ? { ...card, ...fields } : card;
+    }) };
+  }
+
+  async enrichChatForDisplay(chat: SuperAgentChat): Promise<SuperAgentChat> {
+    const owner = currentMotionProjectScope()?.restrictToOwnerUserId;
+    const entry = this.displayMotionMeta(chat, owner);
+    return this.mergeDisplayMeta(chat, entry?.pending ? await entry.pending : entry?.meta, owner);
   }
 
   private async loadSingleChat(id: string): Promise<SuperAgentChat> {
@@ -4634,7 +4714,7 @@ export class SuperAgentConversations {
     }
     const set = this.listeners.get(id);
     if (set) {
-      for (const res of set) res.end();
+      for (const res of set.keys()) res.end();
       this.listeners.delete(id);
       this.streamStates.delete(id);
     }
@@ -4645,6 +4725,9 @@ export class SuperAgentConversations {
       this.emitTimers.delete(id);
     }
     void reset3dSpendLedgerAsync(this.store.directory, `conv:${id}`).catch(() => {});
+    for (const key of this.displayMotionMetaCache.keys()) {
+      if (key === id || key.startsWith(id + ':')) this.displayMotionMetaCache.delete(key);
+    }
     await this.stores.chats.remove(id);
     if (existingBeforeDelete) {
       const handoffGameId = existingBeforeDelete.externalHandoff?.projectId;
@@ -5379,32 +5462,53 @@ export class SuperAgentConversations {
   }
 
   async subscribe(id: string, res: ServerResponse): Promise<void> {
-    const snapshot = await this.get(id);
-    // The browser left while the conversation was read: its close event has already fired.
     if (res.destroyed) return;
-    const reconcileMs = this.options.clusterReconcileMs ?? CLUSTER_EXTERNAL_RECONCILE_MS;
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-store',
-      Connection: 'keep-alive',
-    });
+    const owner = currentMotionProjectScope()?.restrictToOwnerUserId;
     let set = this.listeners.get(id);
     if (!set) {
-      set = new Set();
+      set = new Map();
       this.listeners.set(id, set);
     }
-    set.add(res);
+    // Buffer full snapshots until the first lookup completes. No patch can precede the initial frame.
+    const subscriber = { owner, initializing: true, latest: undefined as SuperAgentChat | undefined };
+    set.set(res, subscriber);
     const mirror = this.ensureRemoteMirror(id);
-    // A running conversation is sent as of its last event, so the next change can follow as a patch.
-    const streamState = (this.active.has(id) || Boolean(mirror?.lastEventId))
-      ? this.streamStates.get(id)
-      : undefined;
-    if (streamState) {
-      res.write(`id: ${streamState.eventId}\nevent: chat\ndata: ${chatStreamSnapshot(streamState)}\n\n`);
-    } else {
+    const removeListener = () => {
+      if (!set.delete(res) || set.size) return;
+      this.listeners.delete(id);
       this.streamStates.delete(id);
-      res.write(`event: chat\ndata: ${JSON.stringify(snapshot)}\n\n`);
+      this.releaseRemoteMirrorIfUnused(id);
+    };
+    let snapshot: SuperAgentChat;
+    try {
+      snapshot = await this.get(id);
+      do {
+        if (res.destroyed || !set.has(res)) return;
+        if (subscriber.latest) {
+          const latest = subscriber.latest;
+          snapshot = this.prepareLiveDisplaySnapshot(latest, this.active.has(id) || latest.state === 'running' || latest.state === 'waiting');
+          subscriber.latest = undefined;
+        }
+        snapshot = await this.enrichChatForDisplay(snapshot);
+      } while (subscriber.latest);
+      if (res.destroyed || !set.has(res)) return;
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-store',
+        Connection: 'keep-alive',
+      });
+      const streamState = (this.active.has(id) || mirror?.lastEventId) && this.streamStates.get(id)?.get(owner);
+      if (streamState && streamState.fields.get('artifacts') === JSON.stringify(snapshot.artifacts)) {
+        res.write(`id: ${streamState.eventId}\nevent: chat\ndata: ${chatStreamSnapshot(streamState)}\n\n`);
+      } else {
+        this.streamStates.get(id)?.delete(owner);
+        res.write(`event: chat\ndata: ${JSON.stringify(snapshot)}\n\n`);
+      }
+      subscriber.initializing = false;
+    } finally {
+      if (subscriber.initializing) removeListener();
     }
+    const reconcileMs = this.options.clusterReconcileMs ?? CLUSTER_EXTERNAL_RECONCILE_MS;
     let externalPoll: NodeJS.Timeout | undefined;
     let lastUpdatedAt = snapshot.updatedAt;
     let lastState = snapshot.state;
@@ -5448,7 +5552,7 @@ export class SuperAgentConversations {
               lastUpdatedAt = latest.updatedAt;
               lastState = latest.state;
               if (res.writableLength < 2 * 1024 * 1024) {
-                const displayLatest = this.prepareLiveDisplaySnapshot(latest, activeExternally);
+                const displayLatest = this.prepareLiveDisplaySnapshot(this.streamDisplaySnapshot(latest, owner), activeExternally);
                 res.write(`event: chat\ndata: ${JSON.stringify(displayLatest)}\n\n`);
               }
             }
@@ -5494,15 +5598,7 @@ export class SuperAgentConversations {
         reconcilers.delete(ensureReconcile);
         if (!reconcilers.size) this.remoteReconcilers.delete(id);
       }
-      const current = this.listeners.get(id);
-      if (current) {
-        current.delete(res);
-        if (!current.size) {
-          this.listeners.delete(id);
-          this.streamStates.delete(id);
-          this.releaseRemoteMirrorIfUnused(id);
-        }
-      }
+      removeListener();
     };
     res.once('close', detach);
     res.once('error', detach);
@@ -5516,23 +5612,43 @@ export class SuperAgentConversations {
     });
   }
 
-  private deliverLocalStream(id: string, snapshot: SuperAgentChat): void {
+  private streamDisplaySnapshot(snapshot: SuperAgentChat, owner: string | undefined): SuperAgentChat {
+    const entry = this.displayMotionMeta(snapshot, owner);
+    if (entry?.pending) entry.latestStream = snapshot;
+    return this.mergeDisplayMeta(snapshot, entry?.meta, owner);
+  }
+
+  private deliverLocalStream(id: string, snapshot: SuperAgentChat, only?: { owner?: string }): void {
     const set = this.listeners.get(id);
     if (!set || !set.size) {
       this.streamStates.delete(id);
       return;
     }
     const isLive = this.active.has(id) || snapshot.state === 'running' || snapshot.state === 'waiting';
-    const display = this.prepareLiveDisplaySnapshot(snapshot, isLive);
-    this.streamEventSeq += 1;
-    const { state, update } = chatStreamUpdate(this.streamStates.get(id), display, String(this.streamEventSeq));
-    this.streamStates.set(id, state);
-    // A subscriber whose write is skipped below misses this event; its next patch names a state it does not
-    // hold, so it reconnects for the whole conversation.
-    const payload = `id: ${state.eventId}\nevent: ${update.event}\ndata: ${update.data}\n\n`;
-    for (const res of set) {
-      if (res.destroyed) set.delete(res);
-      else if (res.writableLength < 2 * 1024 * 1024) res.write(payload);
+    const states = this.streamStates.get(id) ?? new Map<string | undefined, ChatStreamState>();
+    this.streamStates.set(id, states);
+    const payloads = new Map<string | undefined, string>();
+    for (const [res, subscriber] of set) {
+      const { owner } = subscriber;
+      if (only && only.owner !== owner) continue;
+      if (res.destroyed) {
+        set.delete(res);
+        continue;
+      }
+      if (subscriber.initializing) {
+        subscriber.latest = snapshot;
+        continue;
+      }
+      // One patch base per visibility scope, independent of the writer's request context.
+      let payload = payloads.get(owner);
+      if (!payload) {
+        const display = this.prepareLiveDisplaySnapshot(this.streamDisplaySnapshot(snapshot, owner), isLive);
+        const { state, update } = chatStreamUpdate(states.get(owner), display, String(++this.streamEventSeq));
+        states.set(owner, state);
+        payload = `id: ${state.eventId}\nevent: ${update.event}\ndata: ${update.data}\n\n`;
+        payloads.set(owner, payload);
+      }
+      if (res.writableLength < 2 * 1024 * 1024) res.write(payload);
     }
   }
 
@@ -11759,6 +11875,7 @@ export class SuperAgentConversations {
         subtitle: 'Motion export',
         jobId: job.id,
         exportRequestedAt: job.createdAt,
+        durationSec: extractExportVerificationDurationSec(job.verification),
         projectId: job.projectId,
         downloadUrl: `/api/exports/${encodeURIComponent(job.id)}/file`,
         mimeType: 'video/mp4',
@@ -12235,19 +12352,38 @@ export class SuperAgentConversations {
           ? value.job
           : null;
     if (motionExportJob) {
+      const id = `export:${motionExportJob.id}`;
+      const existing = active.chat.artifacts.find(item => item.id === id);
+      const requestedAt = parseArtifactTimestampMs(motionExportJob.createdAt);
+      const readOnly = name === 'openmotion_get_project' || name === 'opendesign_project_read' || name === 'opendesign_job_read';
+      const isHistoricalRequery = (existing && (
+        (existing.originTurnMessageId && active.turnUserMessageId && existing.originTurnMessageId !== active.turnUserMessageId)
+        || !active.turnArtifactIds?.has(existing.id)
+      )) || (readOnly && requestedAt !== undefined && requestedAt < active.turnStartedAt);
+      const archive = motionExportJob.archive;
+      const durationSec = Number.isFinite(motionExportJob.mediaDurationSec) && motionExportJob.mediaDurationSec > 0
+        ? motionExportJob.mediaDurationSec : extractExportVerificationDurationSec(motionExportJob.verification);
+      const meta = {
+        ...(typeof archive?.assetId === 'string' && archive.assetId && typeof archive.versionId === 'string' && archive.versionId
+          ? { archiveAssetId: archive.assetId, archiveVersionId: archive.versionId } : {}),
+        ...(durationSec ? { durationSec } : {}),
+      };
+      if (isHistoricalRequery) {
+        if (existing) Object.assign(existing, meta);
+        return undefined;
+      }
       const encodedJobId = encodeURIComponent(motionExportJob.id);
       const deliveredMotionProjectId = value.projectId ?? motionExportJob.projectId;
-      if (deliveredMotionProjectId && motionExportJob.id) {
-        const createdAtMs = typeof motionExportJob.createdAt === 'string' ? Date.parse(motionExportJob.createdAt) : Number.NaN;
-        if (!Number.isFinite(createdAtMs) || createdAtMs >= active.turnStartedAt) {
-          (active.deliveredMotionIds ??= new Set()).add(deliveredMotionProjectId);
-        }
+      if (deliveredMotionProjectId && motionExportJob.id && (requestedAt === undefined || requestedAt >= active.turnStartedAt)) {
+        (active.deliveredMotionIds ??= new Set()).add(deliveredMotionProjectId);
       }
-      if (motionExportJob.id && typeof motionExportJob.createdAt === 'string' && Date.parse(motionExportJob.createdAt) >= active.turnStartedAt) {
-        active.pilotDelivery?.candidates.set(`export:${motionExportJob.id}`, motionExportJob.id);
+      if (motionExportJob.id && requestedAt !== undefined && requestedAt >= active.turnStartedAt) {
+        active.pilotDelivery?.candidates.set(id, motionExportJob.id);
       }
       const stored = this.upsertTurnArtifact(active, {
-        id: `export:${motionExportJob.id}`,
+        id,
+        ...meta,
+        originTurnMessageId: existing?.originTurnMessageId ?? active.turnUserMessageId,
         kind: 'motion-export',
         title: `${value.project?.title || 'Motion'} · MP4`,
         subtitle: 'Exported MP4',
@@ -13984,7 +14120,7 @@ export class SuperAgentConversations {
   /** Ends every open event stream; clients reconnect and read the conversation from another server. */
   endEventStreams(): void {
     for (const set of this.listeners.values()) {
-      for (const res of set) res.end();
+      for (const res of set.keys()) res.end();
     }
     this.listeners.clear();
     this.streamStates.clear();

@@ -140,11 +140,38 @@ export function isStaleSuperAgentSnapshot(
   return false;
 }
 
-export function seedCachedSuperAgentChat(chat: SuperAgentChat): void {
+export type ChatSnapshotSource = 'snapshot' | 'http-patch';
+
+// A PATCH receipt can come from a gateway with older metadata than the stream for the same write.
+export function mergeMotionDisplayFields(
+  current: SuperAgentChat | null | undefined, next: SuperAgentChat, source: ChatSnapshotSource = 'snapshot',
+): SuperAgentChat {
+  if (current === next || current?.id !== next.id || current.updatedAt !== next.updatedAt) return next;
+  const previous = new Map(current.artifacts.map(card => [card.id, card]));
+  let changed = false;
+  const artifacts = next.artifacts.map(card => {
+    if (card.kind !== 'motion-export' && card.kind !== 'asset-video') return card;
+    const prior = previous.get(card.id);
+    if (!prior || prior.kind !== card.kind || prior.jobId !== card.jobId
+      || prior.assetId !== card.assetId || prior.versionId !== card.versionId) return card;
+    let merged = card;
+    for (const key of ['archiveAssetId', 'archiveVersionId', 'sourceExportJobId', 'durationSec', 'exportAvailable'] as const) {
+      if ((source === 'http-patch' || card[key] === undefined) && prior[key] !== undefined && prior[key] !== card[key]) {
+        merged = { ...merged, [key]: prior[key] };
+        changed = true;
+      }
+    }
+    return merged;
+  });
+  return changed ? { ...next, artifacts } : next;
+}
+
+export function seedCachedSuperAgentChat(chat: SuperAgentChat, source: ChatSnapshotSource = 'snapshot'): void {
   synchronizeCacheOwner();
   if (!isClientCacheEnabled()) return;
   const existing = chatCache.get(chat.id)?.value;
   if (isStaleSuperAgentSnapshot(existing, chat)) return;
+  chat = mergeMotionDisplayFields(existing, chat, source);
   chatCache.delete(chat.id);
   chatCache.set(chat.id, { value: chat, expiresAt: Date.now() + CHAT_CACHE_TTL_MS });
   while (chatCache.size > MAX_CACHED_CHATS) {
@@ -458,7 +485,7 @@ export async function updateSuperAgentChat(
 ) {
   invalidateChatListCache();
   const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}`, 'PATCH', patch);
-  if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
+  if (res?.conversation) seedCachedSuperAgentChat(res.conversation, 'http-patch');
   return res;
 }
 
@@ -505,7 +532,7 @@ export async function updateSuperAgentQueuedMessage(
     'PATCH',
     patch,
   );
-  if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
+  if (res?.conversation) seedCachedSuperAgentChat(res.conversation, 'http-patch');
   return res;
 }
 

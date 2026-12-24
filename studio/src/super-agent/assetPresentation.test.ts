@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import {
   collapseSupersededProjectArtifacts,
+  presentChatArtifacts, computeMotionExportVersionMeta, filterDuplicateTurnExportAssets,
   dedupeTurnProjectArtifacts,
 } from './assetPresentation';
 
@@ -145,5 +146,39 @@ describe('project artifact deduplication', () => {
 
     const deduped = dedupeTurnProjectArtifacts([oldRev, imageAsset, readyRev, newerReadyRev]);
     expect(deduped.map(item => item.id)).toEqual(['game:p1@5', 'asset:img-1:v1']);
+  });
+});
+
+describe('Motion export history', () => {
+  const card = gameArtifact('export:one', {
+    kind: 'motion-export', jobId: 'one', url: undefined, downloadUrl: '/api/exports/one/file',
+    archiveAssetId: 'asset', archiveVersionId: 'v', exportRequestedAt: '2026-01-01T00:00:00Z',
+  });
+  const asset = gameArtifact('video', { kind: 'asset-video', assetId: 'asset', versionId: 'v', sourceExportJobId: 'one' });
+  it('retains exports and orders ISO and numeric requests independently of completion', () => {
+    const next = { ...card, id: 'export:two', exportRequestedAt: Date.parse('2026-01-02'), createdAt: 10 };
+    const other = { ...card, id: 'other', projectId: 'p2' };
+    const all = [next, card, other];
+    expect(presentChatArtifacts(all).artifacts).toEqual(all);
+    const meta = computeMotionExportVersionMeta(all);
+    expect(meta.get(card.id)).toEqual({ versionNumber: 1, totalVersions: 2, isLatest: false });
+    expect(meta.get(next.id)?.isLatest).toBe(true);
+    expect(meta.get(other.id)?.totalVersions).toBe(1);
+  });
+  it('requires exact consistent evidence and an available export in this turn', () => {
+    const filter = (a: Partial<SuperAgentArtifact>, e: Partial<SuperAgentArtifact> = {}) =>
+      filterDuplicateTurnExportAssets([{ ...card, ...e }], [{ ...asset, ...a }], new Set());
+    expect(filter({})).toEqual([]);
+    expect(filter({ sourceExportJobId: undefined })).toEqual([]);
+    expect(filter({ versionId: undefined })).toEqual([]);
+    expect(filter({ versionId: 'other' })).toHaveLength(1);
+    expect(filter({ sourceExportJobId: 'other' })).toHaveLength(1);
+    expect(filter({ sourceExportJobId: undefined, versionId: undefined })).toHaveLength(1);
+    expect(filter({ sourceExportJobId: 'other', assetId: 'other' })).toHaveLength(1);
+    expect(filter({ kind: 'asset-audio' })).toHaveLength(1);
+    expect(filter({}, { exportAvailable: false })).toHaveLength(1);
+    expect(filter({}, { downloadUrl: undefined, jobId: undefined })).toHaveLength(1);
+    expect(filterDuplicateTurnExportAssets([card], [asset], new Set([card.id]))).toEqual([asset]);
+    expect(filterDuplicateTurnExportAssets([], [asset], new Set())).toEqual([asset]);
   });
 });

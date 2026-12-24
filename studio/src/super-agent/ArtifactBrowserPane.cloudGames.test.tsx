@@ -287,11 +287,11 @@ it('opens cloud sharing from the Motion project viewer', async () => {
   const pane = renderNewTabPane({ artifacts: [artifact], activeTabId: artifact.id });
   try {
     await pane.render();
-    const share = pane.container.querySelector<HTMLButtonElement>('button[aria-label="Share"]');
+    const share = pane.container.querySelector<HTMLButtonElement>('button[aria-label="Publish project preview"]');
     expect(share).toBeTruthy();
     await act(async () => share!.click());
     expect(fetch.mock.calls.some(([url]) => String(url).startsWith('/motion-api/web-publish/motion/project-id'))).toBe(true);
-    expect(document.body.textContent).toContain('Publish preview & copy link');
+    expect(document.body.textContent).toContain('Publish project preview & copy link');
   } finally {
     await act(async () => pane.root.unmount());
   }

@@ -167,6 +167,10 @@ export async function handlePilotPresent(
       subtitle: model || modality,
       assetId,
       versionId: resolvedVersionId,
+      ...(modality === 'video' && isPlainRecord(matchedVersion?.project) && typeof matchedVersion.project.exportJobId === 'string'
+        ? { sourceExportJobId: matchedVersion.project.exportJobId } : {}),
+      ...(modality === 'video' && typeof matchedVersion?.duration === 'number' && Number.isFinite(matchedVersion.duration) && matchedVersion.duration > 0
+        ? { durationSec: matchedVersion.duration } : {}),
       ...(animation ? { animation } : {}),
       ...(mimeType ? { mimeType } : {}),
       url,

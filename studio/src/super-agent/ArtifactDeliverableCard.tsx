@@ -1,3 +1,6 @@
+import { motionExportOrderTimestampMs } from '../../../shared/export-spec';
+import type { MotionExportVersionMeta } from './assetPresentation';
+import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { downloadGameFile } from './gameDownload';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { gamePortalRoot } from '../gameHostBoundary/chrome';
@@ -391,7 +394,8 @@ export type ArtifactDeliverableCardProps = {
   artifact: SuperAgentArtifact;
   previewGallery?: SuperAgentArtifact[];
   chatId?: string | null;
-  layout?: 'default' | 'hero';
+  layout?: 'default' | 'hero' | 'compact-motion-project';
+  motionExportMeta?: MotionExportVersionMeta;
   isActiveInViewer?: boolean;
   onOpenArtifactId: (artifactId: string) => void;
   onCopyText?: (text: string) => void;
@@ -477,6 +481,7 @@ export function ArtifactDeliverableCard({
   previewGallery,
   chatId = null,
   layout = 'default',
+  motionExportMeta,
   isActiveInViewer = false,
   onOpenArtifactId,
   onCopyText,
@@ -487,7 +492,7 @@ export function ArtifactDeliverableCard({
   onOpenInAssets,
   onOpenInBrandKit,
 }: ArtifactDeliverableCardProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [exportBusy, setExportBusy] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [coverIdx, setCoverIdx] = useState(0);
@@ -500,7 +505,16 @@ export function ArtifactDeliverableCard({
   const meta = artifactDeliverableMeta(artifact);
   const isHero = layout === 'hero';
   const unfinishedGame = isUnfinishedGameArtifact(artifact);
-  const subtitleText = unfinishedGame
+  const compactProject = layout === 'compact-motion-project';
+  const multiVersion = artifact.kind === 'motion-export' && motionExportMeta && motionExportMeta.totalVersions > 1;
+  const history = multiVersion && !motionExportMeta.isLatest
+    ? `V${motionExportMeta.versionNumber} · ${new Date(motionExportOrderTimestampMs(artifact)).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}`
+    : undefined;
+  const duration = artifact.durationSec && Number.isFinite(artifact.durationSec) && artifact.durationSec > 0
+    ? formatAudioClock(artifact.durationSec).padStart(5, '0') : undefined;
+  const subtitleText = compactProject ? t('Opens latest editable project')
+    : artifact.kind === 'motion-export' ? [history || t('Motion Video'), duration].filter(Boolean).join(' · ')
+    : unfinishedGame
     ? t('The Agent stopped before finishing this game.')
     : formatArtifactCardSubtitle(artifact, t);
   const cloud = useCloudDisklessMode();
@@ -542,8 +556,8 @@ export function ArtifactDeliverableCard({
   const coverCandidates = buildCoverCandidates(artifact);
   const thumbUrl = unfinishedGame ? null : coverCandidates[coverIdx] ?? null;
   const stageVideoUrl = !thumbUrl && (artifact.kind === 'motion-export' || artifact.kind === 'asset-video')
-    ? (artifact.kind === 'motion-export' && cloud
-        ? resolveMotionExportPlayUrl(artifact, true)
+    ? (artifact.kind === 'motion-export'
+        ? resolveMotionExportPlayUrl(artifact, cloud)
         : gameResourceUrl((artifact.url || artifact.downloadUrl || '').replace(/^\/api\//, '/motion-api/'))) || null
     : null;
   const hasVisualStage = isHero && Boolean(thumbUrl || stageVideoUrl);
@@ -700,6 +714,14 @@ export function ArtifactDeliverableCard({
     </div>
   ) : null;
 
+  const title = <strong title={artifact.title}>{artifact.title}</strong>;
+  const cardTitle = multiVersion && motionExportMeta.isLatest ? (
+    <span className="om-sa-export-title">
+      {title}
+      <span className="om-sa-export-latest">{t('Latest', {}, 'Motion export')}</span>
+    </span>
+  ) : title;
+
   const actionsBar = (
     <div className="om-sa-deliverable-actions" role="group" aria-label={t('Artifact actions')}>
       <Button
@@ -744,7 +766,7 @@ export function ArtifactDeliverableCard({
           filePath={cloudTarget.filePath}
           title={artifact.title}
           revisionKey={artifact.revision ?? String(artifact.updatedAt)}
-          triggerLabel={t('Share')}
+          triggerLabel={cloudTarget.targetKind === 'motion' ? t('Publish project preview') : t('Share')}
           triggerIcon="share-forward-line"
           triggerClassName="om-sa-deliverable-btn"
           onOpenAccount={onOpenAccountSettings}
@@ -893,7 +915,7 @@ export function ArtifactDeliverableCard({
         className="om-sa-deliverable-card"
         data-kind={artifact.kind}
         data-unfinished={unfinishedGame || undefined}
-        data-layout={isHero ? 'hero' : undefined}
+        data-layout={layout === 'default' ? undefined : layout}
         data-has-stage={hasVisualStage || undefined}
         data-wide-cover={isWideThumb || undefined}
         data-portrait-cover={isPortraitCover || undefined}
@@ -953,6 +975,8 @@ export function ArtifactDeliverableCard({
                     onError={() => setCoverIdx(idx => idx + 1)}
                   />
                 )
+              ) : stageVideoUrl && artifact.kind === 'motion-export' ? (
+                <VideoFrameThumbnail src={stageVideoUrl} />
               ) : stageVideoUrl ? (
                 <video
                   className="om-sa-deliverable-stage-img"
@@ -977,14 +1001,14 @@ export function ArtifactDeliverableCard({
                 onClick={handlePrimaryAction}
               >
                 <span className="om-sa-deliverable-meta">
-                  <strong title={artifact.title}>{artifact.title}</strong>
+                  {cardTitle}
                   <small>{subtitleText}</small>
                 </span>
               </Button>
               {actionsBar}
             </div>
           </>
-        ) : isHero ? (
+        ) : isHero || compactProject ? (
           <div className="om-sa-deliverable-hero-compact">
             <Button
               variant="plain"
@@ -994,7 +1018,7 @@ export function ArtifactDeliverableCard({
             >
               {coverVisual}
               <span className="om-sa-deliverable-meta">
-                <strong title={artifact.title}>{artifact.title}</strong>
+                {cardTitle}
                 <small>{subtitleText}</small>
               </span>
             </Button>
@@ -1011,7 +1035,7 @@ export function ArtifactDeliverableCard({
             >
               {coverVisual}
               <span className="om-sa-deliverable-meta">
-                <strong title={artifact.title}>{artifact.title}</strong>
+                {cardTitle}
                 <small>{subtitleText}</small>
               </span>
               {!usesInlinePreview && (
