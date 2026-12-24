@@ -33,6 +33,7 @@ interface Order extends Attribution {
   uncertain_since?: string | Date | null;
   uncertain_ms?: number | null;
   run_age_ms?: number | null;
+  upstream_phase?: string | null;
   prior_error_code?: string | null;
   pendingReconciliation?: boolean;
 }
@@ -214,16 +215,7 @@ async function loadReceiptRef(
   return fallback;
 }
 
-function extractTaskIdFromUnknown409Text(rawText: string): string | null {
-  let parsed: Record<string, unknown> | undefined;
-  try {
-    const json = JSON.parse(rawText);
-    if (json && typeof json === 'object' && !Array.isArray(json)) {
-      parsed = json as Record<string, unknown>;
-    }
-  } catch {
-    // plain text
-  }
+function responseTaskId(parsed: Record<string, unknown> | null): string | null {
   const nestedData = parsed?.data && typeof parsed.data === 'object' ? (parsed.data as Record<string, unknown>) : undefined;
   const nestedErr = parsed?.error && typeof parsed.error === 'object' ? (parsed.error as Record<string, unknown>) : undefined;
   const rawTaskId =
@@ -232,8 +224,7 @@ function extractTaskIdFromUnknown409Text(rawText: string): string | null {
     ?? nestedData?.task_id
     ?? nestedData?.taskId
     ?? nestedErr?.task_id
-    ?? nestedErr?.taskId
-    ?? rawText.match(/\b(?:vwt|iwt|awt)_[A-Za-z0-9_-]+\b/)?.[0];
+    ?? nestedErr?.taskId;
   if (typeof rawTaskId !== 'string') return null;
   const trimmed = rawTaskId.trim();
   return trimmed && trimmed !== '.' && trimmed !== '..' ? trimmed : null;
@@ -804,9 +795,9 @@ async function finish(
     const { rows: [current] } = await cx.query('SELECT status FROM tv_jobs WHERE workspace_id=$1 AND job_id=$2 FOR UPDATE', [ws, job]);
     if (!current || ['succeeded', 'failed', 'cancelled', 'skipped_upstream_failed'].includes(current.status)) return false;
     if (order.status === 'queued' && !order.task_id && current.status !== 'queued') return false;
-    const result = await cx.query(`UPDATE tv_video_orders SET status=$2, task_id=$3
+    const result = await cx.query(`UPDATE tv_video_orders SET status=$2, task_id=$3, upstream_phase=$4
       WHERE idempotency_key=$1 AND status IN ('submitting','running','queued','cancelling')
-      AND (task_id IS NULL OR task_id=$3) RETURNING status`, [order.idempotency_key, state, task]);
+      AND (task_id IS NULL OR task_id=$3) RETURNING status`, [order.idempotency_key, state, task, order.upstream_phase ?? null]);
     if (!result.rowCount) return false;
     await cx.query(
       'UPDATE tv_jobs SET status=$3, error_code=$4, error_message=$5 WHERE workspace_id=$1 AND job_id=$2',
@@ -900,6 +891,17 @@ function completionText(payload: Record<string, unknown>): string {
   return content.map(part => part?.type === 'text' && typeof part.text === 'string' ? part.text : '').join('');
 }
 
+async function finishUnknownRequest(
+  db: Pool, order: Order, services: Services | undefined, modality: AmrMediaModality, task: string | null,
+) {
+  // ADR 0005: an unknown submission may have been billed, even when AMR returns a task ID.
+  order.upstream_phase = 'needs_reconciliation';
+  await finish(db, order, 'failed', task, services, { modality }, {
+    code: 'request_state_unknown',
+    message: 'OpenDesign could not confirm whether this request ran, so it was not resubmitted. Inspect the original task before retrying.',
+  });
+}
+
 async function persist(
   db: Pool,
   order: Order,
@@ -909,35 +911,17 @@ async function persist(
   phase: 'submit' | 'poll',
 ) {
   if (!response.ok) {
-    // On HTTP 409 request_state_unknown during submit, AMR may already include a created task_id
-    // in the body. Bind it immediately so the 2.5s poller tracks the live task instead of losing it.
-    let recovered409TaskId: string | null = null;
-    if (phase === 'submit' && response.status === 409 && !order.task_id && modality !== 'text') {
-      try {
-        const clonedText = await response.clone().text();
-        recovered409TaskId = extractTaskIdFromUnknown409Text(clonedText);
-      } catch {
-        recovered409TaskId = null;
+    const { rawCode, rawMessage, payload } = await parseUpstreamErrorBody(response);
+    const failure = upstreamFailure(response.status, rawCode, rawMessage);
+    if (response.status === 409) {
+      const code = failure.code.trim().toLowerCase();
+      const task = order.task_id ?? responseTaskId(payload);
+      if (code === 'request_state_unknown' || payload?.error === 'request_state_unknown') {
+        return finishUnknownRequest(db, order, services, modality, task);
       }
-    }
-    const failure = await extractAmrError(response);
-    if (recovered409TaskId && /request_state_unknown/i.test(failure.code)) {
-      await db.query(`WITH locked AS (
-        SELECT j.workspace_id, j.job_id FROM tv_jobs j JOIN tv_video_orders o USING (workspace_id,job_id)
-        WHERE o.idempotency_key=$1 FOR UPDATE OF j
-      ), changed AS (
-        UPDATE tv_video_orders o SET task_id=$2, status=CASE WHEN o.status='cancelling' THEN o.status ELSE 'running' END,
-          uncertain_since=NULL, inspect_at=now()+interval '2.5 seconds'
-        FROM locked l WHERE o.workspace_id=l.workspace_id AND o.job_id=l.job_id AND o.idempotency_key=$1
-          AND (o.status=$3 OR o.status='cancelling') AND (o.task_id IS NULL OR o.task_id=$2)
-        RETURNING o.workspace_id,o.job_id
-      )
-      UPDATE tv_jobs j SET status='running', error_code=NULL, error_message=NULL FROM changed c
-        WHERE j.workspace_id=c.workspace_id AND j.job_id=c.job_id
-          AND (j.status='submitting' OR (j.status='running' AND j.error_code IS NOT NULL))`,
-        [order.idempotency_key, recovered409TaskId, order.status]);
-      if (services) await advance(db, services.bus, order.workspaceId, order.run_id);
-      return;
+      if (phase === 'submit' && modality !== 'text' && task && code === 'in_progress') {
+        return trackTask(db, order, services, task, 'running');
+      }
     }
     // Receipt poll 404 with explicit AMR `*_submission_not_found`: AMR definitively confirmed no
     // task or charge exists for this idempotency key. Requeue once on transient pre-receipt drops
@@ -1021,6 +1005,17 @@ async function persist(
     return;
   }
 
+  if (order.task_id && typeof payload.task_id === 'string' && payload.task_id !== order.task_id) {
+    return recordUncertainOutcome(db, order, services, modality, {
+      code: 'INVALID_UPSTREAM_TASK', message: 'Generation returned a mismatched task ID.',
+    });
+  }
+  const upstreamPhase = typeof payload.phase === 'string' ? payload.phase.trim().toLowerCase() : '';
+  order.upstream_phase = /^[a-z0-9_-]{1,80}$/.test(upstreamPhase) ? upstreamPhase : null;
+  if (order.upstream_phase === 'needs_reconciliation') {
+    return finishUnknownRequest(db, order, services, modality, order.task_id ?? responseTaskId(payload));
+  }
+
   const assets = Array.isArray(payload.assets)
     ? (payload.assets as Array<{ url?: string; content_type?: string }>)
     : Array.isArray(payload.data)
@@ -1051,7 +1046,7 @@ async function persist(
     await finish(db, order, 'failed', null, services, { modality }, failure, phase);
     return;
   }
-  if (!id || id === '.' || id === '..' || (order.task_id && order.task_id !== id)) {
+  if (!id || id === '.' || id === '..') {
     await recordUncertainOutcome(db, order, services, modality, {
       code: 'INVALID_UPSTREAM_TASK', message: 'Generation returned a missing or mismatched task ID.',
     });
@@ -1087,15 +1082,17 @@ async function persist(
     && Number.isFinite(order.run_age_ms)
     && order.run_age_ms >= resolveMaxAsyncTaskRuntimeMs()
   ) {
-    if (services) {
-      await services.media.cancel(order, id).catch(() => {
-        // fail-open: best-effort upstream cancel when watchdog times out a stuck task
-      });
+    const cancelling = order.status === 'cancelling';
+    let cancelled = cancelling && modality !== 'video';
+    if (services && modality === 'video' && !(cancelling && order.task_id)) {
+      const outcome = await services.media.cancel(order, id);
+      if (outcome === 'cancelled') order.upstream_phase = 'cancelled';
+      cancelled = cancelling && outcome === 'cancelled';
     }
     await finish(
       db,
       order,
-      order.status === 'cancelling' ? 'cancelled' : 'failed',
+      cancelled ? 'cancelled' : 'failed',
       id,
       services,
       { modality },
@@ -1107,13 +1104,17 @@ async function persist(
     return;
   }
 
+  await trackTask(db, order, services, id, normalizedState);
+}
+
+async function trackTask(db: Pool, order: Order, services: Services | undefined, id: string, normalizedState: 'queued' | 'running') {
   // Keep a late task ID even if cancel raced the POST. Never revive a cancelled job.
   await db.query(`WITH locked AS (
     SELECT j.workspace_id, j.job_id FROM tv_jobs j JOIN tv_video_orders o USING (workspace_id,job_id)
     WHERE o.idempotency_key=$1 FOR UPDATE OF j
   ), changed AS (
     UPDATE tv_video_orders o SET task_id=$2, status=CASE WHEN o.status='cancelling' THEN o.status ELSE $3 END,
-      uncertain_since=NULL, inspect_at=now()+interval '2.5 seconds'
+      upstream_phase=$5, uncertain_since=NULL, inspect_at=now()+interval '2.5 seconds'
     FROM locked l WHERE o.workspace_id=l.workspace_id AND o.job_id=l.job_id AND o.idempotency_key=$1
       AND (o.status=$4 OR o.status='cancelling') AND (o.task_id IS NULL OR o.task_id=$2)
     RETURNING o.workspace_id,o.job_id
@@ -1121,7 +1122,7 @@ async function persist(
   UPDATE tv_jobs j SET status='running', error_code=NULL, error_message=NULL FROM changed c
     WHERE j.workspace_id=c.workspace_id AND j.job_id=c.job_id
       AND (j.status='submitting' OR (j.status='running' AND j.error_code IS NOT NULL))`,
-    [order.idempotency_key, id, normalizedState, order.status]);
+    [order.idempotency_key, id, normalizedState, order.status, order.upstream_phase ?? null]);
   if (services && !order.task_id) await advance(db, services.bus, order.workspaceId, order.run_id);
 }
 
@@ -1683,14 +1684,13 @@ export async function inspectDue(db: Pool, api: Amr, services?: Services, pollOn
         });
         return;
       }
-      let cancelError: unknown;
-      if (order.task_id && order.status === 'cancelling' && services) {
-        // A cancellation transport error must not hide an already paid result.
-        try {
-          await services.media.cancel(order, order.task_id);
-        } catch (error) {
-          cancelError = error;
+      if (modality === 'video' && order.task_id && order.status === 'cancelling' && services) {
+        const outcome = await services.media.cancel(order, order.task_id);
+        if (outcome === 'cancelled') {
+          order.upstream_phase = 'cancelled';
+          return finish(db, order, 'cancelled', order.task_id, services, { modality });
         }
+        // A rejected or failed cancellation can still have a paid result.
       }
       let response: Response;
       try {
@@ -1705,7 +1705,6 @@ export async function inspectDue(db: Pool, api: Amr, services?: Services, pollOn
         throw error;
       }
       await persistResponse(db, order, response, services, modality, 'poll');
-      if (cancelError) throw cancelError;
     };
     const runTracked = async () => {
       try {
