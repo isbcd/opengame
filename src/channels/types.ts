@@ -1,3 +1,4 @@
+import type { AmrWorkspaceRole, EffectiveWriteAccess } from '../contracts/auth.ts';
 import {
   CHANNEL_PLATFORM_CATALOG,
   CHANNEL_PLATFORMS,
@@ -68,6 +69,10 @@ export type ChannelOwner = {
   ownerId: string;
   appUserId?: string | null;
   externalWorkspaceId?: string | null;
+  amrWorkspaceMemberId?: string | null;
+  amrWorkspaceRole?: AmrWorkspaceRole | null;
+  amrWorkspaceLifecycleState?: string | null;
+  effectiveWriteAccess?: EffectiveWriteAccess;
 };
 
 export type StoredChannelRecord = {

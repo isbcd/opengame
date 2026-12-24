@@ -114,6 +114,9 @@ export type CreateChannelsAndOdiWiringInput = {
   config: ChannelCipherConfig & {
     AUTH_MODE: AuthContext['authMode'];
     AMR_API_INTERNAL_URL?: string;
+    OPENDESIGN_API_URL?: string;
+    OPENDESIGN_INTERNAL_API_TOKEN?: string;
+    OPENDESIGN_S2S_API_KEY?: string;
     OPENDESIGN_LINK_URL?: string;
     PILOT_URLS?: string;
     PREVIEW_PUBLIC_ORIGIN?: string | null;
@@ -208,11 +211,18 @@ export function createChannelsAndOdiWiring(input: CreateChannelsAndOdiWiringInpu
   });
 
   const personalAgentStore = deps.personalAgentStore ?? createPgPersonalAgentStore(db);
+  // AMR billing preflight (`/api/internal/billing/summary/:appUserId`) and OpenDesign Link
+  // require AMR's internal token (`OPENDESIGN_INTERNAL_API_TOKEN` / `OPENDESIGN_S2S_API_KEY`),
+  // not OpenGame's `OPENGAME_INTERNAL_API_TOKEN` (matching `amrIdentityFromConfig` and `worker-channels`).
+  const amrInternalToken = config.OPENDESIGN_INTERNAL_API_TOKEN?.trim()
+    || config.OPENDESIGN_S2S_API_KEY?.trim()
+    || input.internalServiceToken?.trim()
+    || undefined;
   const personalAgentBrain: PersonalAgentBrainPort | undefined = deps.personalAgentBrain ?? createCloudAmrBrainPort({
-    amrApiInternalUrl: config.AMR_API_INTERNAL_URL,
+    amrApiInternalUrl: config.AMR_API_INTERNAL_URL ?? config.OPENDESIGN_API_URL,
     linkUrl: config.OPENDESIGN_LINK_URL,
     pilotUrls: config.PILOT_URLS,
-    internalToken: input.internalServiceToken,
+    internalToken: amrInternalToken,
     resolveOwnerIdentity: ownerIdentityResolver,
     fetchImpl: channelFetch,
     onPreflightBlocked: (ev) => {

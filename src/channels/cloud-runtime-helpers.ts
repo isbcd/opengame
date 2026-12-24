@@ -49,17 +49,22 @@ export function createOwnerAmrIdentityResolver(
     if (!amrIdentity) return null;
     if (authMode && authMode !== 'oidc') return null;
 
-    // Web/Odi auth already projects the AMR identity onto AuthContext. Preserve
-    // that projection through the Personal Agent owner so billing preflight can
-    // use the authenticated internal summary endpoint without a second lookup.
-    if (owner.appUserId?.trim() && owner.externalWorkspaceId?.trim()) {
+    // Web/Odi auth already projects the canonical AMR 4-tuple onto AuthContext.
+    // Reuse it directly only when complete (including amrWorkspaceMemberId and
+    // server-verified effectiveWriteAccess); otherwise fall back to live lookupIdentity.
+    if (
+      owner.appUserId?.trim()
+      && owner.externalWorkspaceId?.trim()
+      && owner.amrWorkspaceMemberId?.trim()
+      && owner.effectiveWriteAccess !== undefined
+    ) {
       return {
         appUserId: owner.appUserId.trim(),
         externalWorkspaceId: owner.externalWorkspaceId.trim(),
-        amrWorkspaceMemberId: '',
-        amrWorkspaceRole: 'member',
-        amrWorkspaceLifecycleState: 'active',
-        effectiveWriteAccess: 'writable',
+        amrWorkspaceMemberId: owner.amrWorkspaceMemberId.trim(),
+        amrWorkspaceRole: owner.amrWorkspaceRole ?? 'member',
+        amrWorkspaceLifecycleState: owner.amrWorkspaceLifecycleState?.trim() || 'active',
+        effectiveWriteAccess: owner.effectiveWriteAccess,
       };
     }
 
@@ -113,10 +118,12 @@ export function createOwnerPilotSession(
   owner: ChannelOwner,
   resolveOwnerIdentity: OwnerAmrIdentityResolver,
 ): AmrPilotSession {
+  const baseOwner: ChannelOwner = { workspaceId: owner.workspaceId, ownerId: owner.ownerId };
   return {
     key: channelPilotSessionKey(owner),
     async readIdentity() {
-      const identity = await resolveOwnerIdentity(owner);
+      // Always re-verify live membership and AMR status for Pilot grant issuance and renewals.
+      const identity = await resolveOwnerIdentity(baseOwner);
       if (!identity || identity.effectiveWriteAccess !== 'writable') {
         return null;
       }

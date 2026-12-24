@@ -438,7 +438,7 @@ export async function formatDirectTurnResult(
     links,
     brandPortals: buildOpenDesignStudioPortals(publicOrigin, isZh),
     ...(media.length > 0 ? { media } : {}),
-    ...(hasDeployableProject ? { actions: [{ id: result.chatId, label: copy.btnPublishLive, kind: 'deploy' }] } : {}),
+    ...(hasDeployableProject ? { actions: [{ id: result.chatId, sessionId: result.chatId, label: copy.btnPublishLive, kind: 'deploy' }] } : {}),
     contextMeta: baseMeta,
   };
 }

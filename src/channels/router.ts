@@ -373,7 +373,16 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     const actionKind = event.interactionAction?.kind;
     const cmd = actionKind ?? parsed?.command;
     const cmdArgs = event.interactionAction?.targetId ?? parsed?.args ?? '';
-    const existingSession = await store.getSession(channel.id, event.threadKey);
+    const rawFallbackThreadKey = typeof event.contextMeta?.fallbackThreadKey === 'string'
+      ? event.contextMeta.fallbackThreadKey.trim()
+      : '';
+    const fallbackThreadKey = rawFallbackThreadKey && rawFallbackThreadKey.startsWith(`${event.chatId}:`)
+      ? rawFallbackThreadKey
+      : undefined;
+    const existingSession = (await store.getSession(channel.id, event.threadKey))
+      ?? (fallbackThreadKey && fallbackThreadKey !== event.threadKey
+        ? await store.getSession(channel.id, fallbackThreadKey)
+        : null);
 
     const isCollaborator = (channel.config.collaboratorSenders ?? []).includes(event.senderId);
     const shouldRoutePersonalAgent = Boolean(deps.personalAgent)
@@ -626,6 +635,9 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     if (cmd === 'new') {
       if (!dryRun) {
         await store.deleteSession(channel.id, event.threadKey);
+        if (fallbackThreadKey && fallbackThreadKey !== event.threadKey) {
+          await store.deleteSession(channel.id, fallbackThreadKey);
+        }
       }
       activeChatId = undefined;
       promptText = cmdArgs.trim();
@@ -766,25 +778,12 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       }
 
       const outbound = await formatDirectTurnResult(deps, owner, event, result, dryRun);
-      const tone = result.state === 'failed'
-        ? 'error'
-        : result.state === 'waiting'
-          ? 'approval'
-          : 'done';
+      const tone = result.state === 'failed' ? 'error' : result.state === 'waiting' ? 'approval' : 'done';
       await directInteraction.finish(outbound, { tone });
-      return {
-        handled: true,
-        superAgentChatId: result.chatId,
-        replies: [toSimulateReply(outbound)],
-      };
+      return { handled: true, superAgentChatId: result.chatId, replies: [toSimulateReply(outbound)] };
     } catch (error) {
       return handleTurnError({
-        channel,
-        event,
-        isZh: isZhPrompt,
-        error,
-        interaction: directInteraction,
-        logLabel: 'Direct channel turn failed',
+        channel, event, isZh: isZhPrompt, error, interaction: directInteraction, logLabel: 'Direct channel turn failed',
       });
     } finally {
       unregisterDirect();

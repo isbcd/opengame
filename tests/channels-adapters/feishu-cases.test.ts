@@ -214,5 +214,165 @@ test('Feishu adapter isolates group threads via message.thread_id and keeps cons
   assert.equal(fileCall?.body.reply_in_thread, true, 'Supplementary file in omt_* topic must set reply_in_thread');
 });
 
+test('Feishu regular group isolates root messages and preserves root session when follow-up enters a thread (OPEND-8921)', async () => {
+  const feishuChannel = makeTestChannel({
+    platform: 'feishu',
+    transport: 'feishu_ws',
+    config: normalizeChannelConfig('feishu', {
+      domain: 'feishu',
+      accessPolicy: 'allowlist',
+      allowedSenders: ['ou_tester'],
+    }),
+  });
+
+  const sessions = new Map<string, {
+    channelId: string;
+    externalThreadKey: string;
+    externalChatId: string;
+    externalSenderId: string;
+    superAgentChatId: string;
+    contextMeta?: Record<string, unknown> | null;
+  }>();
+  const seenTurns: Array<{ chatId?: string; text: string }> = [];
+  let chatCounter = 0;
+
+  const router = createChannelRouter({
+    store: {
+      getSession: async (channelId, threadKey) => sessions.get(`${channelId}:${threadKey}`) ?? null,
+      upsertSession: async (input) => {
+        sessions.set(`${input.channelId}:${input.externalThreadKey}`, input);
+        return input as never;
+      },
+      deleteSession: async (channelId, threadKey) => {
+        sessions.delete(`${channelId}:${threadKey}`);
+      },
+      recordMessage: async () => ({}) as never,
+      updateRuntimeState: async () => {},
+    } as never,
+    coordinator: createLocalChannelCoordinator(),
+    runner: {
+      runTurn: async (_owner, input) => {
+        seenTurns.push({ chatId: input.chatId, text: input.text });
+        const chatId = input.chatId ?? `chat_${++chatCounter}`;
+        return { chatId, state: 'idle', assistantText: `reply:${chatId}`, artifacts: [], approvals: [] };
+      },
+      stopTurn: async () => {},
+      answerApproval: async () => ({ chatId: 'c1', state: 'idle', assistantText: '', artifacts: [], approvals: [] }),
+      getChat: async () => null,
+    },
+    publicOrigin: 'https://studio.example.test',
+  });
+  const captureAdapter = {
+    ...getChannelAdapter('feishu'),
+    sendMessage: async () => ({ messageId: 'om_bot_1' }),
+    updateMessage: async () => {},
+    addReaction: async () => null,
+    removeReaction: async () => {},
+  };
+
+  // 1. Regular group root A (no thread_id, no root_id)
+  const rootA = parseFeishuEventPayload(feishuChannel, {
+    header: { event_id: 'ev-reg-a', event_type: 'im.message.receive_v1' },
+    event: {
+      sender: { sender_type: 'user', sender_id: { open_id: 'ou_tester' } },
+      message: {
+        message_id: 'om_root_a',
+        chat_id: 'oc_group_reg',
+        chat_type: 'group',
+        message_type: 'text',
+        content: JSON.stringify({ text: '@_user_1 codename PHOENIX-X' }),
+        mentions: [{ key: '@_user_1', id: { open_id: 'bot_1' } }],
+      },
+    },
+  }, 'bot_1');
+  assert.equal(rootA?.threadKey, 'oc_group_reg:om_root_a');
+  await router.handleInbound(feishuChannel, rootA!, { adapter: captureAdapter });
+
+  // 2. Regular group root B (no thread_id, no root_id) starts a distinct session
+  const rootB = parseFeishuEventPayload(feishuChannel, {
+    header: { event_id: 'ev-reg-b', event_type: 'im.message.receive_v1' },
+    event: {
+      sender: { sender_type: 'user', sender_id: { open_id: 'ou_tester' } },
+      message: {
+        message_id: 'om_root_b',
+        chat_id: 'oc_group_reg',
+        chat_type: 'group',
+        message_type: 'text',
+        content: JSON.stringify({ text: '@_user_1 codename ORION-Y' }),
+        mentions: [{ key: '@_user_1', id: { open_id: 'bot_1' } }],
+      },
+    },
+  }, 'bot_1');
+  assert.equal(rootB?.threadKey, 'oc_group_reg:om_root_b');
+  await router.handleInbound(feishuChannel, rootB!, { adapter: captureAdapter });
+
+  // 3. Thread A reply carries thread_id omt_a AND root_id om_root_a -> must reuse root A's chat_1, not lose context or collide with B
+  const replyA = parseFeishuEventPayload(feishuChannel, {
+    header: { event_id: 'ev-reg-a2', event_type: 'im.message.receive_v1' },
+    event: {
+      sender: { sender_type: 'user', sender_id: { open_id: 'ou_tester' } },
+      message: {
+        message_id: 'om_reply_a2',
+        root_id: 'om_root_a',
+        parent_id: 'om_root_a',
+        thread_id: 'omt_a',
+        chat_id: 'oc_group_reg',
+        chat_type: 'group',
+        message_type: 'text',
+        content: JSON.stringify({ text: '@_user_1 what is the codename?' }),
+        mentions: [{ key: '@_user_1', id: { open_id: 'bot_1' } }],
+      },
+    },
+  }, 'bot_1');
+  assert.equal(replyA?.threadKey, 'oc_group_reg:omt_a');
+  assert.equal(replyA?.contextMeta?.fallbackThreadKey, 'oc_group_reg:om_root_a');
+  await router.handleInbound(feishuChannel, replyA!, { adapter: captureAdapter });
+
+  assert.equal(seenTurns.length, 3);
+  assert.equal(seenTurns[0]!.chatId, undefined, 'Root A creates chat_1');
+  assert.equal(seenTurns[1]!.chatId, undefined, 'Root B creates distinct chat_2 without overwriting Root A');
+  assert.equal(seenTurns[2]!.chatId, 'chat_1', 'Thread A follow-up must continue Root A session chat_1');
+
+  // 4. Bare `/new` inside Thread A deletes both omt_a and fallback root key so the next message starts fresh (no resurrection).
+  const resetA = parseFeishuEventPayload(feishuChannel, {
+    header: { event_id: 'ev-reg-a-new', event_type: 'im.message.receive_v1' },
+    event: {
+      sender: { sender_type: 'user', sender_id: { open_id: 'ou_tester' } },
+      message: {
+        message_id: 'om_reply_a_new',
+        root_id: 'om_root_a',
+        parent_id: 'om_root_a',
+        thread_id: 'omt_a',
+        chat_id: 'oc_group_reg',
+        chat_type: 'group',
+        message_type: 'text',
+        content: JSON.stringify({ text: '@_user_1 /new' }),
+        mentions: [{ key: '@_user_1', id: { open_id: 'bot_1' } }],
+      },
+    },
+  }, 'bot_1');
+  await router.handleInbound(feishuChannel, resetA!, { adapter: captureAdapter });
+
+  const afterResetA = parseFeishuEventPayload(feishuChannel, {
+    header: { event_id: 'ev-reg-a-fresh', event_type: 'im.message.receive_v1' },
+    event: {
+      sender: { sender_type: 'user', sender_id: { open_id: 'ou_tester' } },
+      message: {
+        message_id: 'om_reply_a_fresh',
+        root_id: 'om_root_a',
+        parent_id: 'om_root_a',
+        thread_id: 'omt_a',
+        chat_id: 'oc_group_reg',
+        chat_type: 'group',
+        message_type: 'text',
+        content: JSON.stringify({ text: '@_user_1 start fresh topic' }),
+        mentions: [{ key: '@_user_1', id: { open_id: 'bot_1' } }],
+      },
+    },
+  }, 'bot_1');
+  await router.handleInbound(feishuChannel, afterResetA!, { adapter: captureAdapter });
+  assert.equal(seenTurns[3]!.chatId, undefined, 'Message after bare /new must start a fresh session, not resurrect root chat_1');
+});
+
 
 }

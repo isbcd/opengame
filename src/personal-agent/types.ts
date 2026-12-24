@@ -7,6 +7,7 @@
  * remaining 100% structurally compatible at Stage 3 integration.
  */
 import type { ChannelPlatform } from '../../shared/channels.ts';
+import type { AmrWorkspaceRole, EffectiveWriteAccess } from '../contracts/auth.ts';
 import type {
   ManagedSessionDetail,
   ManagedSessionSummary,
@@ -94,6 +95,10 @@ export type PersonalAgentOwner = {
   /** Canonical AMR identity projected by Web/Odi authentication when available. */
   appUserId?: string | null;
   externalWorkspaceId?: string | null;
+  amrWorkspaceMemberId?: string | null;
+  amrWorkspaceRole?: AmrWorkspaceRole | null;
+  amrWorkspaceLifecycleState?: string | null;
+  effectiveWriteAccess?: EffectiveWriteAccess;
 };
 
 /**

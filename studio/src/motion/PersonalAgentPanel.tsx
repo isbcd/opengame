@@ -12,7 +12,7 @@ import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { useI18n } from '../i18n/I18n';
 import { gatewayRequest, type CloudApiError } from './gatewayClient';
 import { isOdSilentSignInPending, useOdSilentSignInPending } from './odSilentSignIn';
-import { subscribePrivateAccountChanged } from './swrCache';
+import { isPrivateAccountSignOutDispatch, subscribePrivateAccountChanged } from './swrCache';
 import { PersonalAgentChatStream } from './personal-agent/PersonalAgentChatStream';
 import { PersonalAgentDock } from './personal-agent/PersonalAgentDock';
 import { PersonalAgentDrawer, type DrawerTab } from './personal-agent/PersonalAgentDrawer';
@@ -24,7 +24,10 @@ import {
   type AlertItem,
   type AttachedTarget,
 } from './personal-agent/personalAgentHelpers';
-import { publishPersonalAgentPresence } from './personal-agent/personalAgentPresence';
+import {
+  publishPersonalAgentAuthRequired,
+  publishPersonalAgentPresence,
+} from './personal-agent/personalAgentPresence';
 import { usePersonalAgentActions } from './personal-agent/usePersonalAgentActions';
 import { usePersonalAgentPalette } from './personal-agent/usePersonalAgentPalette';
 import './personalAgent.css';
@@ -138,8 +141,12 @@ export function PersonalAgentPanel({
   }, [state]);
 
   useEffect(() => {
-    if (state) publishPersonalAgentPresence(state, channels);
-  }, [state, channels]);
+    if (authRequired) {
+      publishPersonalAgentAuthRequired(true);
+    } else if (state) {
+      publishPersonalAgentPresence(state, channels);
+    }
+  }, [authRequired, state, channels]);
 
   const enabledChannels = useMemo(
     () => channels.filter((c) => c.enabled),
@@ -216,6 +223,17 @@ export function PersonalAgentPanel({
   useEffect(() => {
     return subscribePrivateAccountChanged(() => {
       deferredForSilentAuthRef.current = false;
+      setArchivedPrefix([]);
+      setArchivedHasMore(null);
+      setReplyTarget(null);
+      setAttachedTarget(null);
+      if (isPrivateAccountSignOutDispatch()) {
+        setState(null);
+        setAuthRequired(true);
+        setError(null);
+        setLoading(false);
+        return;
+      }
       void loadState(false);
     });
   }, [loadState]);
