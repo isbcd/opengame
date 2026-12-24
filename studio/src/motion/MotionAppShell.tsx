@@ -1,6 +1,6 @@
+import { htmlCommunityAvailable } from '../utils/htmlCommunityAvailable';
 import { lazy, useEffect, type ReactNode } from 'react';
 import { WebPublishCommunityAction } from '../components/WebPublishCommunityAction';
-import { htmlCommunityAvailable } from '../utils/cloudFeatures';
 import { SubmitToExploreButton } from './html-community/SubmitToExploreButton';
 import { StudioErrorBoundary } from '../components/StudioErrorBoundary';
 import { I18nProvider, type Locale } from '../i18n/I18n';

@@ -1,4 +1,4 @@
-import { htmlCommunityAvailable } from '../utils/cloudFeatures';
+import { htmlCommunityAvailable } from '../utils/htmlCommunityAvailable';
 import { mergedStudioPath, specialtyStudios } from '../../../shared/merged-studio-path';
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {

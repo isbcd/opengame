@@ -1,3 +1,4 @@
+import { htmlCommunityAvailable } from '../utils/htmlCommunityAvailable';
 import type { ExploreCampaign } from '../motion/campaignAttribution';
 import { Suspense, useCallback, useMemo, useRef, useState, type RefObject } from 'react';
 import type { AdsStudioDraft } from '../scenario/ScenarioHub';
@@ -47,7 +48,7 @@ import { KeepAliveSlot, useKeepAliveVisited } from './KeepAliveOutlet';
 import { RouteLoadingFallback, RouteSurface, RouteViewportSettings } from './RouteViewportSettings';
 import { HtmlCommunityRoutes } from './HtmlCommunityRoutes';
 import { resolveActiveWorkspaceRoute } from './routeRegistry';
-import { htmlCommunityAvailable, useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
+import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { GameBuildReadyNotice } from '../super-agent/GameBuildReadyNotice';
 
 export type RouteViewportProps = {

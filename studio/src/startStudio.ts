@@ -1,4 +1,4 @@
-import { htmlCommunityAvailable } from './utils/cloudFeatures';
+import { htmlCommunityAvailable } from './utils/htmlCommunityAvailable';
 // Must stay first: installs the merged-site URL translation. Tracking wraps fetch later and still sees internal paths.
 import './publicBaseBoot';
 // Then write back drafts carried from the original host and clear `#og_carry`, before anything reads the address bar.

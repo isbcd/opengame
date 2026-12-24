@@ -1,4 +1,4 @@
-import { htmlCommunityAvailable } from '../utils/cloudFeatures';
+import { htmlCommunityAvailable } from '../utils/htmlCommunityAvailable';
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import { findTemplateCollection, type TemplateCollection } from './templateCollectionRoutes';
 import { skillCategories, type SkillCategory } from './skillCategories';

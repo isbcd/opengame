@@ -1,4 +1,4 @@
-import { htmlCommunityAvailable } from '../utils/cloudFeatures';
+import { htmlCommunityAvailable } from '../utils/htmlCommunityAvailable';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ensureActiveLocaleNamespaces,

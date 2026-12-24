@@ -1,4 +1,4 @@
-import { htmlCommunityAvailable } from './utils/cloudFeatures';
+import { htmlCommunityAvailable } from './utils/htmlCommunityAvailable';
 import { StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import {
