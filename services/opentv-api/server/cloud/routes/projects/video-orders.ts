@@ -121,7 +121,12 @@ export async function recoverCloudVideoOrder(
         const data = (await upstream.json().catch(() => ({}))) as {
           task_id?: unknown;
           status?: unknown;
+          phase?: unknown;
         };
+        if (typeof data.phase === 'string' && data.phase.trim().toLowerCase() === 'needs_reconciliation') {
+          // The worker woken above owns terminal writeback, slot release and DAG advancement.
+          return c.json({ status: 'pending', waitTimedOut: 'needs_reconciliation' });
+        }
         const upstreamTaskId = typeof data.task_id === 'string' && data.task_id.trim()
           ? data.task_id.trim()
           : row.taskId;

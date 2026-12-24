@@ -145,6 +145,16 @@ test('OPEND-8424: POST /projects/:id/video-orders/:orderId/recover reconciles su
   assert.equal(receiptCalled, 1);
   assert.ok(executedSql.some(s => s.includes('SET task_id = COALESCE(task_id, $3)')));
 
+  currentOrder.taskId = 'amr-task-77';
+  fakeAmr.inspect = async () => Response.json({
+    task_id: currentOrder.taskId, status: 'running', phase: 'needs_reconciliation',
+  });
+  executedSql.length = 0;
+  const pending = await app.request('/projects/proj-1/video-orders/job-1/recover', { method: 'POST', body: '{}' });
+  assert.deepEqual(await pending.json(), { status: 'pending', waitTimedOut: 'needs_reconciliation' });
+  assert.ok(executedSql.some(sql => sql.includes('SET inspect_at = now()')));
+  assert.ok(!executedSql.some(sql => sql.includes('UPDATE tv_jobs') || sql.includes('SET task_id')));
+
   // 3. Already succeeded order -> 200 saved with canvas snapshot
   currentOrder = { ...currentOrder, orderStatus: 'succeeded', jobStatus: 'succeeded', taskId: 'amr-task-77' };
   const savedRes = await app.request('/projects/proj-1/video-orders/job-1/recover', { method: 'POST', body: '{}' });
