@@ -14,6 +14,11 @@ import {
 import { createWorkerTurnJobBridge } from '../channels/cloud-turn-job-bridge.ts';
 import { ChannelCredentialCipher } from '../channels/crypto.ts';
 import { createChannelGatewayManager } from '../channels/gateway-manager.ts';
+import {
+  buildSupersededPlaceholderMessage,
+  isChinesePrompt,
+  markProgressMessageFinalized,
+} from '../channels/interaction.ts';
 import { createChannelRouter } from '../channels/router.ts';
 import { createPgChannelStore } from '../channels/stores/pg-store.ts';
 import {
@@ -29,7 +34,13 @@ import {
   type CallbackDelivery,
   type CloudTurnJobPort,
 } from '../channels/turn-job-port.ts';
-import type { ChannelStorePort, OutboundChannelMessage } from '../channels/types.ts';
+import type {
+  ChannelAdapter,
+  ChannelReactionEmoji,
+  ChannelStorePort,
+  DecryptedChannel,
+  OutboundChannelMessage,
+} from '../channels/types.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import { createDbHandle } from '../db/client.ts';
 import { createRedisClient, RedisEventBus } from '../infra/redis.ts';
@@ -183,6 +194,36 @@ export type DeliverChannelCallbackDeps = {
   retryMaxMs?: number;
 };
 
+async function swapCallbackReaction(
+  adapter: ChannelAdapter,
+  channel: DecryptedChannel,
+  outbound: OutboundChannelMessage,
+  fetchImpl: typeof fetch,
+): Promise<void> {
+  const replyToMessageId = typeof outbound.replyToMessageId === 'string' && outbound.replyToMessageId.trim()
+    ? outbound.replyToMessageId.trim()
+    : '';
+  if (!replyToMessageId) return;
+  const target = { chatId: outbound.chatId, messageId: replyToMessageId, threadId: outbound.threadId };
+  const handle = outbound.workingReactionHandle;
+  if (handle && typeof handle.emoji === 'string' && adapter.removeReaction) {
+    await adapter.removeReaction(channel, target, handle, fetchImpl).catch(() => {
+      // fail-open: clearing the working reaction is cosmetic after final delivery.
+    });
+  }
+  if (adapter.addReaction) {
+    const emoji: ChannelReactionEmoji = outbound.cardTone === 'error'
+      ? 'error'
+      : outbound.cardTone === 'approval'
+        ? 'waiting'
+        : 'done';
+    await adapter.addReaction(channel, target, emoji, fetchImpl).catch(() => {
+      // fail-open: adding the terminal reaction is cosmetic after final delivery.
+      return null;
+    });
+  }
+}
+
 /**
  * Delivers one claimed turn-job callback to a webhook URL or platform adapter.
  * Transient failures are scheduled for bounded exponential backoff retry until
@@ -241,7 +282,31 @@ export async function deliverChannelCallback(
       if (!channel) {
         throw new Error(`Channel ${cb.channelId} not found for callback delivery`);
       }
-      await getChannelAdapter(channel.platform).sendMessage(channel, cb.payload as OutboundChannelMessage, fetchImpl);
+      const adapter = getChannelAdapter(channel.platform);
+      const outbound = cb.payload as OutboundChannelMessage;
+      const progressMessageId = typeof outbound.progressMessageId === 'string' && outbound.progressMessageId.trim()
+        ? outbound.progressMessageId.trim()
+        : undefined;
+      if (progressMessageId && typeof adapter.updateMessage === 'function') {
+        try {
+          await adapter.updateMessage(channel, progressMessageId, outbound, fetchImpl);
+        } catch {
+          await adapter.sendMessage(channel, outbound, fetchImpl);
+          const supersededCard = buildSupersededPlaceholderMessage({
+            chatId: outbound.chatId,
+            threadId: outbound.threadId,
+            contextMeta: outbound.contextMeta,
+            isZh: isChinesePrompt(`${outbound.title ?? ''} ${outbound.text ?? ''}`),
+          });
+          await adapter.updateMessage(channel, progressMessageId, supersededCard, fetchImpl).catch(() => {
+            // fail-open: best-effort placeholder closure after fallback sendMessage.
+          });
+        }
+        markProgressMessageFinalized(progressMessageId);
+      } else {
+        await adapter.sendMessage(channel, outbound, fetchImpl);
+      }
+      await swapCallbackReaction(adapter, channel, outbound, fetchImpl);
     }
     await deps.turnJobs.markCallbackDelivered?.(cb.deliveryId);
     await recordAudit('sent');

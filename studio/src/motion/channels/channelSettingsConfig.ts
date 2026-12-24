@@ -7,6 +7,7 @@ import {
   type ChannelPairingRecord,
   type ChannelPlatform,
   type ChannelSummary,
+  type ChannelTestResult,
   type ChannelTransport,
   type FeishuRegistrationDomain,
 } from '../../../../shared/channels';
@@ -207,4 +208,28 @@ export function statusLabel(tone: ReturnType<typeof statusTone>): string {
 
 export function isSupportedPlatform(value: unknown): value is ChannelPlatform {
   return typeof value === 'string' && (CHANNEL_PLATFORMS as readonly string[]).includes(value);
+}
+
+export function formatChannelTestSuccessMessage(
+  result: ChannelTestResult,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): string {
+  const identity = result.botIdentity;
+  const team = identity?.teamName?.trim();
+  const username = identity?.botUsername?.trim();
+  const name = identity?.botName?.trim();
+  const botHandle = username || name || identity?.botId?.trim();
+  if (team && botHandle) {
+    return t('Connected to {team} as @{bot}', { team, bot: botHandle });
+  }
+  if (username) {
+    return t('Connected as @{bot}', { bot: username });
+  }
+  if (name) {
+    return t('Connected to {name}', { name });
+  }
+  if (team) {
+    return t('Connected to {name}', { name: team });
+  }
+  return t('Connection verified');
 }

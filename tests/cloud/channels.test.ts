@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { uuidForRequest } from '../../gateway/request-uuid.ts';
+import { normalizeChannelConfig } from '../../shared/channels.ts';
 import {
   createCloudChannelBridgeMethods,
 } from '../../src/channels/cloud-bridge-turn.ts';
@@ -19,7 +20,7 @@ import {
 } from '../../src/channels/codecs/turn-job-media.ts';
 import { createLocalChannelCoordinator } from '../../src/channels/stores/redis-coord.ts';
 import { createInMemoryCloudTurnJobPort } from '../../src/channels/turn-job-port.ts';
-import { PERSONAL_AGENT_SESSION_ID, type ChannelUploadedAttachment, type OutboundChannelMessage } from '../../src/channels/types.ts';
+import { PERSONAL_AGENT_SESSION_ID, type ChannelUploadedAttachment, type DecryptedChannel, type OutboundChannelMessage } from '../../src/channels/types.ts';
 import {
   deliverChannelCallback,
   startChannelsWorker,
@@ -798,4 +799,311 @@ test('startAsyncSession and createCloudChannelBridgeMethods derive the exact sam
   );
   assert.equal(receivedCreateMeta[0]?.requestId, requestId);
   assert.equal(result.chatId, expectedChatId, 'Final Super-Agent chatId must match initial progress card chatId');
+});
+
+test('deliverChannelCallback patches Feishu placeholder card in place and swaps Typing reaction to DONE (OPEND-8996)', async () => {
+  const port = createInMemoryCloudTurnJobPort();
+  const now = new Date().toISOString();
+  const feishuChannel: DecryptedChannel = {
+    id: 'ch-feishu-8996',
+    workspaceId: 'ws-1',
+    ownerId: 'owner-1',
+    platform: 'feishu',
+    name: 'Feishu Bot',
+    enabled: true,
+    transport: 'feishu_ws',
+    status: 'connected',
+    lastError: null,
+    lastConnectedAt: now,
+    lastEventAt: null,
+    botIdentity: { botId: 'bot-1', botName: 'Odi' },
+    config: normalizeChannelConfig('feishu', { accessPolicy: 'allowlist', allowedSenders: ['ou_u1'] }),
+    credentialsKeyVersion: 1,
+    credentialsEncrypted: '',
+    credentials: { appId: 'cli_test_8996', appSecret: ['sec', '8996', 'val'].join('_') },
+    webhookSecretHash: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const requests: Array<{ method: string; url: string; body?: Record<string, unknown> }> = [];
+  const makeFeishuFetch = (failInitialPatch: boolean): typeof fetch => {
+    let patchCount = 0;
+    return (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const body = typeof init?.body === 'string' && init.body.trim()
+        ? (JSON.parse(init.body) as Record<string, unknown>)
+        : undefined;
+      requests.push({ method, url, body });
+      if (url.includes('/tenant_access_token/')) {
+        return Response.json({ code: 0, tenant_access_token: 'tok-8996', expire: 7200 });
+      }
+      if (method === 'PATCH' && url.includes('/im/v1/messages/')) {
+        patchCount += 1;
+        if (failInitialPatch && patchCount === 1) {
+          return Response.json({ code: 230099, msg: 'card patch rejected' }, { status: 400 });
+        }
+        return Response.json({ code: 0 });
+      }
+      if (method === 'POST' && url.includes('/reactions')) {
+        return Response.json({ code: 0, data: { reaction_id: 'rx-done-1' } });
+      }
+      if (method === 'DELETE' && url.includes('/reactions/')) {
+        return Response.json({ code: 0 });
+      }
+      return Response.json({ code: 0, data: { message_id: 'om_fallback_final_1' } });
+    }) as typeof fetch;
+  };
+
+  // 1. Happy path: PATCH updates placeholder card in place without posting a 2nd card, and swaps Typing -> DONE.
+  const cbInPlace = await port.enqueueCallback!({
+    deliveryId: 'cb-8996-inplace',
+    jobId: 'job-8996-inplace',
+    channelId: feishuChannel.id,
+    payload: {
+      chatId: 'oc_group_1',
+      threadId: 'omt_topic_1',
+      replyToMessageId: 'om_user_1',
+      progressMessageId: 'om_placeholder_1',
+      workingReactionHandle: { emoji: 'Typing', reactionId: 'rx-typing-1' },
+      title: 'OpenDesign · Done',
+      text: 'Project codename is PHOENIX.',
+      cardTone: 'done',
+      forceCard: true,
+    } satisfies OutboundChannelMessage,
+  });
+
+  const outcome1 = await deliverChannelCallback(cbInPlace, {
+    turnJobs: port,
+    store: { getByIdPublic: async () => feishuChannel },
+    workerId: 'worker-test',
+    fetchImpl: makeFeishuFetch(false),
+  });
+  assert.equal(outcome1, 'delivered');
+  assert.ok(
+    requests.some((r) => r.method === 'PATCH' && r.url.endsWith('/open-apis/im/v1/messages/om_placeholder_1')),
+    'Must PATCH the original placeholder card in place',
+  );
+  assert.equal(
+    requests.some((r) => r.method === 'POST' && (r.url.includes('/im/v1/messages?') || r.url.includes('/reply'))),
+    false,
+    'Must not post a duplicate second card when in-place PATCH succeeds',
+  );
+  assert.ok(
+    requests.some((r) => r.method === 'DELETE' && r.url.includes('/im/v1/messages/om_user_1/reactions/rx-typing-1')),
+    'Must remove the Typing reaction on the user message',
+  );
+  assert.ok(
+    requests.some(
+      (r) =>
+        r.method === 'POST'
+        && r.url.includes('/im/v1/messages/om_user_1/reactions')
+        && (r.body?.reaction_type as { emoji_type?: string } | undefined)?.emoji_type === 'DONE',
+    ),
+    'Must add the DONE reaction on the user message',
+  );
+
+  // 2. Fallback path: when in-place PATCH fails, falls back to sendMessage AND closes the placeholder card.
+  requests.length = 0;
+  const cbFallback = await port.enqueueCallback!({
+    deliveryId: 'cb-8996-fallback',
+    jobId: 'job-8996-fallback',
+    channelId: feishuChannel.id,
+    payload: {
+      chatId: 'oc_group_1',
+      threadId: 'omt_topic_1',
+      replyToMessageId: 'om_user_2',
+      progressMessageId: 'om_placeholder_2',
+      workingReactionHandle: { emoji: 'Typing', reactionId: 'rx-typing-2' },
+      title: 'OpenDesign · 已完成',
+      text: '最终结果已准备好。',
+      cardTone: 'done',
+      forceCard: true,
+    } satisfies OutboundChannelMessage,
+  });
+
+  const outcome2 = await deliverChannelCallback(cbFallback, {
+    turnJobs: port,
+    store: { getByIdPublic: async () => feishuChannel },
+    workerId: 'worker-test',
+    fetchImpl: makeFeishuFetch(true),
+  });
+  assert.equal(outcome2, 'delivered');
+  const patchCalls = requests.filter((r) => r.method === 'PATCH' && r.url.endsWith('/open-apis/im/v1/messages/om_placeholder_2'));
+  assert.equal(patchCalls.length, 2, 'Should attempt in-place PATCH and then PATCH placeholder to superseded done state');
+  assert.ok(
+    requests.some((r) => r.method === 'POST' && r.url.includes('/im/v1/messages/om_user_2/reply')),
+    'Fallback must send the final card as a reply',
+  );
+  assert.match(
+    String(patchCalls[1]?.body?.content ?? ''),
+    /已完成/,
+    'Superseded placeholder card must transition out of processing state',
+  );
+  assert.ok(
+    requests.some((r) => r.method === 'DELETE' && r.url.includes('/im/v1/messages/om_user_2/reactions/rx-typing-2')),
+    'Fallback delivery must still clear Typing reaction',
+  );
+});
+
+test('turn-job bridge propagates progressMessageId and workingReactionHandle into pa_start_async callbacks and detached error callbacks (OPEND-8996)', async () => {
+  const port = createInMemoryCloudTurnJobPort();
+  const bridge = createWorkerTurnJobBridge(port, { syncTimeoutMs: 50, asyncTimeoutMs: 1_000, asyncPollIntervalMs: 10 });
+
+  const owner = { workspaceId: 'ws-1', ownerId: 'owner-1' };
+  const handle = { emoji: 'Typing', reactionId: 'rx-pa-1' };
+  await runWithChannelInboundContext(
+    {
+      platform: 'feishu',
+      chatId: 'oc_group_pa',
+      threadKey: 'oc_group_pa:omt_1',
+      threadId: 'omt_1',
+      messageId: 'om_user_pa_1',
+      senderId: 'ou_1',
+      chatType: 'group',
+      durableCallbackHandled: false,
+      awaitInitialAck: async () => ({ progressMessageId: 'om_card_pa_1', workingReactionHandle: handle }),
+    },
+    () =>
+      bridge.sessions.startAsyncSession!(
+        owner,
+        { title: 'Topic check', text: 'What is the codename?', requestId: 'pa-8996-ok-01', channelId: 'ch-1' },
+        async () => {},
+      ),
+  );
+
+  const consumerHandler = createTurnJobConsumerHandler({
+    turnJobs: port,
+    routerDeps: {
+      store: {
+        upsertSession: async () => ({}) as never,
+      } as never,
+      coordinator: createLocalChannelCoordinator(),
+      runner: {
+        runTurn: async () => { throw new Error('unused'); },
+        stopTurn: async () => {},
+        answerApproval: async () => { throw new Error('unused'); },
+        getChat: async () => null,
+      },
+      publicOrigin: 'https://studio.example.test',
+    },
+    runner: {
+      runTurn: async () => { throw new Error('unused'); },
+      stopTurn: async () => {},
+      answerApproval: async () => { throw new Error('unused'); },
+      getChat: async () => null,
+    },
+    sessions: {
+      listSessions: async () => [],
+      inspectSession: async () => null,
+      searchSessions: async () => [],
+      createAndRunSession: async (_owner, input) => {
+        if (input.requestId === 'pa-8996-fail-02') {
+          throw new Error('upstream runner failed');
+        }
+        return {
+          chatId: 'chat-pa-1',
+          state: 'idle',
+          assistantText: 'Codename is ORION.',
+          artifacts: [],
+          approvals: [],
+        };
+      },
+      sendToSession: async () => { throw new Error('unused'); },
+      stopSession: async () => {},
+      answerSessionApproval: async () => { throw new Error('unused'); },
+      renameSession: async () => true,
+    },
+  });
+
+  const job1 = (await port.claimNextJob!())!;
+  await consumerHandler(job1);
+  // Wait briefly for detached pa_start_async IIFE to enqueue callback
+  let callbacks = await port.claimPendingCallbacks!(5);
+  for (let i = 0; i < 20 && callbacks.length === 0; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    callbacks = await port.claimPendingCallbacks!(5);
+  }
+  assert.equal(callbacks.length, 1);
+  const cbPayload1 = callbacks[0]!.payload as OutboundChannelMessage;
+  assert.equal(cbPayload1.progressMessageId, 'om_card_pa_1');
+  assert.deepEqual(cbPayload1.workingReactionHandle, handle);
+  assert.equal(cbPayload1.replyToMessageId, 'om_user_pa_1');
+
+  // Detached pa_start_async failure must also enqueue an error callback with progressMessageId so the card never stays stuck.
+  await runWithChannelInboundContext(
+    {
+      platform: 'feishu',
+      chatId: 'oc_group_pa',
+      threadKey: 'oc_group_pa:omt_2',
+      threadId: 'omt_2',
+      messageId: 'om_user_pa_2',
+      senderId: 'ou_1',
+      chatType: 'group',
+      durableCallbackHandled: false,
+      awaitInitialAck: async () => ({ progressMessageId: 'om_card_pa_2', workingReactionHandle: handle }),
+    },
+    () =>
+      bridge.sessions.startAsyncSession!(
+        owner,
+        { title: 'Failing task', text: 'Trigger failure', requestId: 'pa-8996-fail-02', channelId: 'ch-1' },
+        async () => {},
+      ),
+  );
+  const job2 = (await port.claimNextJob!())!;
+  await consumerHandler(job2);
+  let failCallbacks = await port.claimPendingCallbacks!(5);
+  for (let i = 0; i < 20 && failCallbacks.length === 0; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    failCallbacks = await port.claimPendingCallbacks!(5);
+  }
+  assert.equal(failCallbacks.length, 1);
+  const cbPayload2 = failCallbacks[0]!.payload as OutboundChannelMessage;
+  assert.equal(cbPayload2.progressMessageId, 'om_card_pa_2');
+  assert.equal(cbPayload2.cardTone, 'error');
+
+  // Parallel second dispatch in the same turn must not steal/clobber the first job's progressMessageId,
+  // and isSubmittedJobStillRunning reflects durable job completion across replicas.
+  const sharedCtx: {
+    platform: 'feishu';
+    chatId: string;
+    threadKey: string;
+    messageId: string;
+    senderId: string;
+    chatType: 'dm';
+    durableCallbackHandled: boolean;
+    awaitInitialAck: () => Promise<{ progressMessageId: string; workingReactionHandle: { emoji: string; reactionId: string } }>;
+    isSubmittedJobStillRunning?: () => Promise<boolean>;
+  } = {
+    platform: 'feishu',
+    chatId: 'oc_dm_multi',
+    threadKey: 'oc_dm_multi',
+    messageId: 'om_user_multi',
+    senderId: 'ou_1',
+    chatType: 'dm',
+    durableCallbackHandled: false,
+    awaitInitialAck: async () => ({ progressMessageId: 'om_card_primary', workingReactionHandle: handle }),
+  };
+  await runWithChannelInboundContext(sharedCtx, async () => {
+    await bridge.sessions.startAsyncSession!(
+      owner,
+      { title: 'Job A', text: 'First task', requestId: 'pa-8996-multi-a', channelId: 'ch-1' },
+      async () => {},
+    );
+    await bridge.sessions.startAsyncSession!(
+      owner,
+      { title: 'Job B', text: 'Second task', requestId: 'pa-8996-multi-b', channelId: 'ch-1' },
+      async () => {},
+    );
+  });
+  assert.equal(await sharedCtx.isSubmittedJobStillRunning?.(), true);
+  const jobA = (await port.claimNextJob!())!;
+  const jobB = (await port.claimNextJob!())!;
+  const inputA = (jobA.payload as { input: { inboundContext?: { progressMessageId?: string } } }).input;
+  const inputB = (jobB.payload as { input: { inboundContext?: { progressMessageId?: string } } }).input;
+  assert.equal(inputA.inboundContext?.progressMessageId, 'om_card_primary');
+  assert.equal(inputB.inboundContext?.progressMessageId, undefined, 'Second parallel dispatch must not reuse progressMessageId');
+  await port.completeJob!(jobA.id, { chatId: 'chat-a', state: 'idle', assistantText: 'done', artifacts: [], approvals: [] });
+  assert.equal(await sharedCtx.isSubmittedJobStillRunning?.(), false, 'Durable status check must report false once job completes');
 });

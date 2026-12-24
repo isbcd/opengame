@@ -519,17 +519,24 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
 
       try {
         const uploadedAttachments = await uploadInboundAttachments(owner, event);
-        const inboundCtx = {
-          platform: channel.platform,
-          chatId: event.chatId,
-          threadKey: event.threadKey,
-          threadId: event.threadId,
-          messageId: event.messageId,
-          senderId: event.senderId,
-          senderName: event.senderName,
-          chatType: event.chatType,
-          contextMeta: event.contextMeta,
-          durableCallbackHandled: false,
+        const inboundCtx: {
+          platform: typeof channel.platform;
+          chatId: string;
+          threadKey: string;
+          threadId?: string;
+          messageId?: string;
+          senderId: string;
+          senderName?: string;
+          chatType: 'dm' | 'group';
+          contextMeta?: Record<string, unknown>;
+          durableCallbackHandled: boolean;
+          awaitInitialAck: () => ReturnType<typeof interaction.awaitInitialAck>;
+          isSubmittedJobStillRunning?: () => Promise<boolean>;
+        } = {
+          platform: channel.platform, chatId: event.chatId, threadKey: event.threadKey, threadId: event.threadId,
+          messageId: event.messageId, senderId: event.senderId, senderName: event.senderName,
+          chatType: event.chatType, contextMeta: event.contextMeta, durableCallbackHandled: false,
+          awaitInitialAck: () => interaction.awaitInitialAck(1500),
         };
         const paRes = await runWithChannelInboundContext(inboundCtx, () =>
           deps.personalAgent!.handleChannelTurn(owner, {
@@ -579,7 +586,9 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         if (paRes.dispatchedBackground) {
           await interaction.handOffBackground(
             outbound,
-            inboundCtx.durableCallbackHandled ? { releaseTimers: true } : undefined,
+            inboundCtx.durableCallbackHandled
+              ? { releaseTimers: true, checkStillRunning: inboundCtx.isSubmittedJobStillRunning }
+              : undefined,
           );
         } else {
           await interaction.finish(outbound, { tone: 'done' });
@@ -704,30 +713,28 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     const uploadedAttachments = await uploadInboundAttachments(owner, event, activeChatId);
 
     try {
-      const result = await runner.runTurn(owner, {
-        channelId: channel.id,
-        chatId: activeChatId,
-        title: `[${channel.name}] ${promptText.slice(0, 48)}`,
-        text: promptText,
-        hiddenInstructions: buildHiddenInstructions(channel),
-        requestId: `ch-${channel.id.slice(0, 8)}-${event.eventId ? event.eventId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) : randomUUID().slice(0, 16)}`,
-        model: channel.config.defaultModel,
-        paidGenerationPolicy: channel.config.paidGenerationPolicy,
-        ...(uploadedAttachments.length > 0 ? { attachments: uploadedAttachments } : {}),
-        inboundContext: {
-          platform: channel.platform,
-          chatId: event.chatId,
-          threadKey: event.threadKey,
-          threadId: event.threadId,
-          messageId: event.messageId,
-          senderId: event.senderId,
-          senderName: event.senderName,
-          chatType: event.chatType,
-          contextMeta: event.contextMeta,
-        },
-        onProgress: (label: string) => directInteraction.reportProgress(label),
-        signal: directAbort.signal,
-      });
+      const directInboundCtx = {
+        platform: channel.platform, chatId: event.chatId, threadKey: event.threadKey, threadId: event.threadId,
+        messageId: event.messageId, senderId: event.senderId, senderName: event.senderName,
+        chatType: event.chatType, contextMeta: event.contextMeta,
+      };
+      const result = await runWithChannelInboundContext(
+        { ...directInboundCtx, awaitInitialAck: () => directInteraction.awaitInitialAck(1500) },
+        () => runner.runTurn(owner, {
+          channelId: channel.id,
+          chatId: activeChatId,
+          title: `[${channel.name}] ${promptText.slice(0, 48)}`,
+          text: promptText,
+          hiddenInstructions: buildHiddenInstructions(channel),
+          requestId: `ch-${channel.id.slice(0, 8)}-${event.eventId ? event.eventId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) : randomUUID().slice(0, 16)}`,
+          model: channel.config.defaultModel,
+          paidGenerationPolicy: channel.config.paidGenerationPolicy,
+          ...(uploadedAttachments.length > 0 ? { attachments: uploadedAttachments } : {}),
+          inboundContext: directInboundCtx,
+          onProgress: (label: string) => directInteraction.reportProgress(label),
+          signal: directAbort.signal,
+        }),
+      );
       directTrackedChatId = result.chatId;
 
       await store.upsertSession({
@@ -747,22 +754,14 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       if (isAsyncTurnHandoff) {
         await directInteraction.handOffBackground(
           {
-            chatId: event.chatId,
-            threadId: event.threadId,
-            replyToMessageId: event.messageId,
+            chatId: event.chatId, threadId: event.threadId, replyToMessageId: event.messageId,
             title: formatChannelTemplate(promptCopy.progressTitle, { assistantName: DEFAULT_PERSONAL_AGENT_NAME }),
-            statusLabel: promptCopy.statusWorking,
-            cardTone: 'working',
-            text: promptCopy.progressReading,
+            statusLabel: promptCopy.statusWorking, cardTone: 'working', text: promptCopy.progressReading,
             contextMeta: event.contextMeta,
           },
-          { releaseTimers: true },
+          { releaseTimers: true, skipPatch: true },
         );
-        return {
-          handled: true,
-          superAgentChatId: result.chatId,
-          replies: [],
-        };
+        return { handled: true, superAgentChatId: result.chatId, replies: [] };
       }
 
       const outbound = await formatDirectTurnResult(deps, owner, event, result, dryRun);

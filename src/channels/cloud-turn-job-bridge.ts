@@ -33,6 +33,7 @@ import {
   type ChannelDeployPort,
   type ChannelDeployResult,
   type ChannelOwner,
+  type ChannelReactionHandle,
   type ChannelSuperAgentRunner,
   type ChannelSuperAgentTurnResult,
   type ChannelTurnInboundContext,
@@ -41,11 +42,30 @@ import {
   type OutboundChannelMessage,
 } from './types.ts';
 
+type InteractionAckSnapshot = {
+  progressMessageId?: string;
+  workingReactionHandle?: ChannelReactionHandle;
+};
+
 type TrackedInboundContext = ChannelTurnInboundContext & {
   durableCallbackHandled?: boolean;
+  awaitInitialAck?: () => Promise<InteractionAckSnapshot>;
+  isSubmittedJobStillRunning?: () => Promise<boolean>;
 };
 
 const inboundContextStorage = new AsyncLocalStorage<TrackedInboundContext>();
+
+function attachCallbackInteractionMeta(
+  outbound: OutboundChannelMessage,
+  inboundCtx: ChannelTurnInboundContext,
+): OutboundChannelMessage {
+  return {
+    ...outbound,
+    ...(outbound.replyToMessageId || !inboundCtx.messageId ? {} : { replyToMessageId: inboundCtx.messageId }),
+    ...(inboundCtx.progressMessageId ? { progressMessageId: inboundCtx.progressMessageId } : {}),
+    ...(inboundCtx.workingReactionHandle ? { workingReactionHandle: inboundCtx.workingReactionHandle } : {}),
+  };
+}
 
 /**
  * Propagates inbound chat metadata across `personalAgent.handleChannelTurn` so
@@ -78,6 +98,24 @@ export function createWorkerTurnJobBridge(
 
   const runner: ChannelSuperAgentRunner = {
     async runTurn(owner, input) {
+      const activeCtx = inboundContextStorage.getStore();
+      const ack = activeCtx?.awaitInitialAck
+        ? await activeCtx.awaitInitialAck().catch((): InteractionAckSnapshot => {
+            // fail-open: initial ack metadata is optional; callback falls back to sendMessage.
+            return {};
+          })
+        : undefined;
+      const inboundContext: ChannelTurnInboundContext | undefined = input.inboundContext
+        ? {
+            ...input.inboundContext,
+            ...(ack?.progressMessageId && !input.inboundContext.progressMessageId
+              ? { progressMessageId: ack.progressMessageId }
+              : {}),
+            ...(ack?.workingReactionHandle && !input.inboundContext.workingReactionHandle
+              ? { workingReactionHandle: ack.workingReactionHandle }
+              : {}),
+          }
+        : undefined;
       const job = await turnJobs.submit({
         idempotencyKey: input.requestId,
         workspaceId: owner.workspaceId,
@@ -95,7 +133,7 @@ export function createWorkerTurnJobBridge(
             model: input.model,
             paidGenerationPolicy: input.paidGenerationPolicy,
             ...(input.attachments?.length ? { attachments: input.attachments } : {}),
-            inboundContext: input.inboundContext,
+            inboundContext,
           },
         } satisfies TurnJobPayload,
       });
@@ -263,6 +301,19 @@ export function createWorkerTurnJobBridge(
       ),
     async startAsyncSession(owner, input, onSettled) {
       const activeCtx = inboundContextStorage.getStore();
+      const claimPrimaryProgress = Boolean(activeCtx && !activeCtx.durableCallbackHandled);
+      const ack = claimPrimaryProgress && activeCtx?.awaitInitialAck
+        ? await activeCtx.awaitInitialAck().catch((): InteractionAckSnapshot => {
+            // fail-open: initial ack metadata is optional; callback falls back to sendMessage.
+            return {};
+          })
+        : undefined;
+      const primaryProgressId = claimPrimaryProgress
+        ? (ack?.progressMessageId ?? activeCtx?.progressMessageId)
+        : undefined;
+      const primaryReactionHandle = claimPrimaryProgress
+        ? (ack?.workingReactionHandle ?? activeCtx?.workingReactionHandle)
+        : undefined;
       const inboundContext: ChannelTurnInboundContext | undefined = activeCtx
         ? {
             platform: activeCtx.platform,
@@ -270,6 +321,8 @@ export function createWorkerTurnJobBridge(
             threadKey: activeCtx.threadKey,
             threadId: activeCtx.threadId,
             messageId: activeCtx.messageId,
+            ...(primaryProgressId ? { progressMessageId: primaryProgressId } : {}),
+            ...(primaryReactionHandle ? { workingReactionHandle: primaryReactionHandle } : {}),
             senderId: activeCtx.senderId,
             senderName: activeCtx.senderName,
             chatType: activeCtx.chatType,
@@ -297,8 +350,12 @@ export function createWorkerTurnJobBridge(
           },
         } satisfies TurnJobPayload,
       });
-      if (activeCtx) {
+      if (activeCtx && claimPrimaryProgress) {
         activeCtx.durableCallbackHandled = true;
+        activeCtx.isSubmittedJobStillRunning = async () => {
+          const current = await turnJobs.getJob?.(job.id);
+          return !current || (current.status !== 'completed' && current.status !== 'failed' && current.status !== 'cancelled');
+        };
       }
       const chatId = input.chatId
         ?? (isClientRequestId(input.requestId) ? uuidForRequest('og-chat', input.requestId) : job.id);
@@ -423,17 +480,20 @@ export function createTurnJobConsumerHandler(deps: TurnJobConsumerDeps): (job: C
         const reason = authz.reason ?? 'forbidden';
         await turnJobs.failJob?.(job.id, reason);
         if (isCallbackEligible && inboundCtx) {
-          const forbiddenOutbound: OutboundChannelMessage = ensureOdiWorkspaceLink(buildChannelErrorOutbound({
-            platform: inboundCtx.platform,
-            chatId: inboundCtx.chatId,
-            threadId: inboundCtx.threadId,
-            replyToMessageId: inboundCtx.messageId,
-            isZh: isChinesePrompt(promptText),
-            publicOrigin: routerDeps.publicOrigin,
-            code: reason === 'owner_only' ? 'DEPLOY_OWNER_ONLY' : 'WORKSPACE_WRITE_FORBIDDEN',
-            httpStatus: 403,
-            contextMeta: inboundCtx.contextMeta,
-          }));
+          const forbiddenOutbound: OutboundChannelMessage = attachCallbackInteractionMeta(
+            ensureOdiWorkspaceLink(buildChannelErrorOutbound({
+              platform: inboundCtx.platform,
+              chatId: inboundCtx.chatId,
+              threadId: inboundCtx.threadId,
+              replyToMessageId: inboundCtx.messageId,
+              isZh: isChinesePrompt(promptText),
+              publicOrigin: routerDeps.publicOrigin,
+              code: reason === 'owner_only' ? 'DEPLOY_OWNER_ONLY' : 'WORKSPACE_WRITE_FORBIDDEN',
+              httpStatus: 403,
+              contextMeta: inboundCtx.contextMeta,
+            })),
+            inboundCtx,
+          );
           await turnJobs.enqueueCallback?.({
             deliveryId: `cb-${job.id}`,
             jobId: job.id,
@@ -499,7 +559,10 @@ export function createTurnJobConsumerHandler(deps: TurnJobConsumerDeps): (job: C
             }).catch(() => {
               // fail-open: session pointer update is non-fatal before callback enqueue.
             });
-            const outbound = await formatDirectTurnResult(routerDeps, payload.owner, event, result, false);
+            const outbound = attachCallbackInteractionMeta(
+              await formatDirectTurnResult(routerDeps, payload.owner, event, result, false),
+              inboundCtx,
+            );
             await turnJobs.enqueueCallback?.({
               deliveryId: `cb-${job.id}`,
               jobId: job.id,
@@ -628,8 +691,11 @@ export function createTurnJobConsumerHandler(deps: TurnJobConsumerDeps): (job: C
                 }).catch(() => {
                   // fail-open: session pointer update is non-fatal before callback enqueue.
                 });
-                const outbound = ensureOdiWorkspaceLink(
-                  await formatDirectTurnResult(routerDeps, payload.owner, event, result, false),
+                const outbound = attachCallbackInteractionMeta(
+                  ensureOdiWorkspaceLink(
+                    await formatDirectTurnResult(routerDeps, payload.owner, event, result, false),
+                  ),
+                  inboundCtx,
                 );
                 await turnJobs.enqueueCallback?.({
                   deliveryId: `cb-${job.id}`,
@@ -640,9 +706,33 @@ export function createTurnJobConsumerHandler(deps: TurnJobConsumerDeps): (job: C
               }
               await turnJobs.completeJob?.(job.id, result);
             } catch (error) {
-              await Promise.resolve(turnJobs.failJob?.(job.id, error instanceof Error ? error.message : String(error))).catch(() => {
+              const errMsg = error instanceof Error ? error.message : String(error);
+              await Promise.resolve(turnJobs.failJob?.(job.id, errMsg)).catch(() => {
                 // fail-open: detached failure cleanup must never create an unhandled rejection.
               });
+              if (inboundCtx) {
+                const failOutbound = attachCallbackInteractionMeta(
+                  ensureOdiWorkspaceLink(buildChannelErrorOutbound({
+                    platform: inboundCtx.platform,
+                    chatId: inboundCtx.chatId,
+                    threadId: inboundCtx.threadId,
+                    replyToMessageId: inboundCtx.messageId,
+                    isZh: isChinesePrompt(promptText),
+                    publicOrigin: routerDeps.publicOrigin,
+                    error,
+                    contextMeta: inboundCtx.contextMeta,
+                  })),
+                  inboundCtx,
+                );
+                await Promise.resolve(turnJobs.enqueueCallback?.({
+                  deliveryId: `cb-${job.id}`,
+                  jobId: job.id,
+                  channelId: job.channelId,
+                  payload: failOutbound,
+                })).catch(() => {
+                  // fail-open: detached error callback enqueue must never create an unhandled rejection.
+                });
+              }
             } finally {
               clearInterval(heartbeatTimer);
             }
@@ -675,16 +765,19 @@ export function createTurnJobConsumerHandler(deps: TurnJobConsumerDeps): (job: C
       logger?.warn('Turn job execution failed', { jobId: job.id, kind: payload.kind, error: errMsg });
       await turnJobs.failJob?.(job.id, errMsg);
       if (isCallbackEligible && inboundCtx) {
-        const failOutbound: OutboundChannelMessage = ensureOdiWorkspaceLink(buildChannelErrorOutbound({
-          platform: inboundCtx.platform,
-          chatId: inboundCtx.chatId,
-          threadId: inboundCtx.threadId,
-          replyToMessageId: inboundCtx.messageId,
-          isZh: isChinesePrompt(promptText),
-          publicOrigin: routerDeps.publicOrigin,
-          error,
-          contextMeta: inboundCtx.contextMeta,
-        }));
+        const failOutbound: OutboundChannelMessage = attachCallbackInteractionMeta(
+          ensureOdiWorkspaceLink(buildChannelErrorOutbound({
+            platform: inboundCtx.platform,
+            chatId: inboundCtx.chatId,
+            threadId: inboundCtx.threadId,
+            replyToMessageId: inboundCtx.messageId,
+            isZh: isChinesePrompt(promptText),
+            publicOrigin: routerDeps.publicOrigin,
+            error,
+            contextMeta: inboundCtx.contextMeta,
+          })),
+          inboundCtx,
+        );
         await turnJobs.enqueueCallback?.({
           deliveryId: `cb-${job.id}`,
           jobId: job.id,

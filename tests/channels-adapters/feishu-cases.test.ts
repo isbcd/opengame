@@ -4,8 +4,9 @@ import { normalizeChannelConfig } from '../../shared/channels.ts';
 import { buildFeishuCardPayload } from '../../src/channels/adapters/feishu-cards.ts';
 import { parseFeishuEventPayload } from '../../src/channels/adapters/feishu.ts';
 import { getChannelAdapter } from '../../src/channels/adapters/index.ts';
+import { createChannelInteraction, markProgressMessageFinalized } from '../../src/channels/interaction.ts';
 import { createLocalChannelCoordinator } from '../../src/channels/stores/redis-coord.ts';
-import type { DecryptedChannel } from '../../src/channels/types.ts';
+import type { ChannelAdapter, DecryptedChannel, OutboundChannelMessage } from '../../src/channels/types.ts';
 import { createChannelRouter } from '../../src/channels/router.ts';
 
 export function registerFeishuAdapterTests() {
@@ -212,6 +213,176 @@ test('Feishu adapter isolates group threads via message.thread_id and keeps cons
   const fileCall = feishuCalls.find((c) => c.body.msg_type === 'file');
   assert.equal(imgCall?.body.reply_in_thread, true, 'Fallback image in omt_* topic must set reply_in_thread');
   assert.equal(fileCall?.body.reply_in_thread, true, 'Supplementary file in omt_* topic must set reply_in_thread');
+});
+
+test('channel interaction awaitInitialAck exposes placeholder/reaction, guards late handoff overwrite, and closes placeholder on fallback send (OPEND-8996)', async () => {
+  const feishuChannel = makeTestChannel();
+  const sent: OutboundChannelMessage[] = [];
+  const updated: Array<{ messageId: string; msg: OutboundChannelMessage }> = [];
+  let failFinalUpdateOnce = true;
+
+  const stubAdapter: ChannelAdapter = {
+    platform: 'feishu',
+    testConnection: async () => ({ ok: true }),
+    sendMessage: async (_ch, msg) => {
+      sent.push(msg);
+      return { messageId: `om_card_${sent.length}` };
+    },
+    updateMessage: async (_ch, messageId, msg) => {
+      if (failFinalUpdateOnce && msg.text === 'Final deliverable') {
+        failFinalUpdateOnce = false;
+        throw new Error('card update rejected');
+      }
+      updated.push({ messageId, msg });
+    },
+    addReaction: async () => ({ emoji: 'Typing', reactionId: 'rx_1' }),
+    removeReaction: async () => {},
+  };
+
+  // 1. awaitInitialAck returns initial placeholder + working reaction handle, and late handOffBackground does not overwrite finalized card.
+  const interaction1 = createChannelInteraction({
+    channel: feishuChannel,
+    event: {
+      channelId: feishuChannel.id,
+      platform: 'feishu',
+      eventId: 'ev-ack-1',
+      chatId: 'oc_1',
+      threadKey: 'oc_1',
+      messageId: 'om_user_1',
+      senderId: 'ou_1',
+      chatType: 'dm',
+      isMentioned: true,
+      text: '帮我查一下进度',
+    },
+    adapter: stubAdapter,
+    fetchImpl: fetch,
+    dryRun: false,
+    ackDelayMs: 0,
+  });
+  await interaction1.start();
+  const ack = await interaction1.awaitInitialAck(500);
+  assert.equal(ack.progressMessageId, 'om_card_1');
+  assert.deepEqual(ack.workingReactionHandle, { emoji: 'Typing', reactionId: 'rx_1' });
+
+  markProgressMessageFinalized('om_card_1');
+  const updatesBeforeLateHandoff = updated.length;
+  await interaction1.handOffBackground(
+    { chatId: 'oc_1', text: 'Late working intro', cardTone: 'working' },
+    { releaseTimers: true },
+  );
+  assert.equal(updated.length, updatesBeforeLateHandoff, 'Late handOffBackground must not overwrite a finalized progress card');
+
+  // 2. When finish() updateMessage fails and falls back to sendMessage, placeholder is patched to superseded done state.
+  const interaction2 = createChannelInteraction({
+    channel: feishuChannel,
+    event: {
+      channelId: feishuChannel.id,
+      platform: 'feishu',
+      eventId: 'ev-fallback-2',
+      chatId: 'oc_1',
+      threadKey: 'oc_1',
+      messageId: 'om_user_2',
+      senderId: 'ou_1',
+      chatType: 'dm',
+      isMentioned: true,
+      text: '帮我总结一下',
+    },
+    adapter: stubAdapter,
+    fetchImpl: fetch,
+    dryRun: false,
+    ackDelayMs: 0,
+  });
+  await interaction2.start();
+  await interaction2.awaitInitialAck(500);
+  await interaction2.finish({
+    chatId: 'oc_1',
+    replyToMessageId: 'om_user_2',
+    title: 'Done',
+    text: 'Final deliverable',
+    cardTone: 'done',
+    forceCard: true,
+  });
+  assert.ok(sent.some((m) => m.text === 'Final deliverable'), 'Fallback sendMessage must deliver the final reply');
+  const supersededUpdate = updated.find((u) => u.messageId === 'om_card_2' && u.msg.cardTone === 'done');
+  assert.ok(supersededUpdate, 'Placeholder card must be updated out of working state after fallback send');
+
+  // 3. When initial card fails (awaitInitialAck yields no progressMessageId), durable handOffBackground must NOT post an orphaned working card.
+  let sendAttempts = 0;
+  const failFirstSendAdapter: ChannelAdapter = {
+    platform: 'feishu',
+    testConnection: async () => ({ ok: true }),
+    sendMessage: async () => {
+      sendAttempts += 1;
+      if (sendAttempts === 1) throw new Error('transient send error');
+      return { messageId: 'om_orphan_should_not_exist' };
+    },
+    updateMessage: async () => {},
+  };
+  const interaction3 = createChannelInteraction({
+    channel: feishuChannel,
+    event: {
+      channelId: feishuChannel.id,
+      platform: 'feishu',
+      eventId: 'ev-no-orphan-3',
+      chatId: 'oc_1',
+      threadKey: 'oc_1',
+      messageId: 'om_user_3',
+      senderId: 'ou_1',
+      chatType: 'dm',
+      isMentioned: true,
+      text: '测试不创建孤儿卡',
+    },
+    adapter: failFirstSendAdapter,
+    fetchImpl: fetch,
+    dryRun: false,
+    ackDelayMs: 0,
+  });
+  await interaction3.start();
+  const ack3 = await interaction3.awaitInitialAck(500);
+  assert.equal(ack3.progressMessageId, undefined);
+  await interaction3.handOffBackground(
+    { chatId: 'oc_1', text: 'Working intro', cardTone: 'working' },
+    { releaseTimers: true },
+  );
+  assert.equal(sendAttempts, 1, 'Durable handoff must not create a new working card when awaitInitialAck had no progressMessageId');
+
+  // 4. Cross-replica guard: checkStillRunning returning false prevents handOffBackground from overwriting a card finalized on another replica.
+  let crossReplicaPatches = 0;
+  const crossReplicaAdapter: ChannelAdapter = {
+    platform: 'feishu',
+    testConnection: async () => ({ ok: true }),
+    sendMessage: async () => ({ messageId: 'om_card_cross_replica' }),
+    updateMessage: async () => {
+      crossReplicaPatches += 1;
+    },
+  };
+  const interaction4 = createChannelInteraction({
+    channel: feishuChannel,
+    event: {
+      channelId: feishuChannel.id,
+      platform: 'feishu',
+      eventId: 'ev-cross-4',
+      chatId: 'oc_1',
+      threadKey: 'oc_1',
+      messageId: 'om_user_4',
+      senderId: 'ou_1',
+      chatType: 'dm',
+      isMentioned: true,
+      text: '测试跨副本防覆盖',
+    },
+    adapter: crossReplicaAdapter,
+    fetchImpl: fetch,
+    dryRun: false,
+    ackDelayMs: 0,
+  });
+  await interaction4.start();
+  const ack4 = await interaction4.awaitInitialAck(500);
+  assert.equal(ack4.progressMessageId, 'om_card_cross_replica');
+  await interaction4.handOffBackground(
+    { chatId: 'oc_1', text: 'Late working intro', cardTone: 'working' },
+    { releaseTimers: true, checkStillRunning: async () => false },
+  );
+  assert.equal(crossReplicaPatches, 0, 'handOffBackground must not patch once checkStillRunning reports job is terminal');
 });
 
 
