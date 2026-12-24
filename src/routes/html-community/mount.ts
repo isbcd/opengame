@@ -1,4 +1,5 @@
 import type { Hono, MiddlewareHandler } from 'hono';
+import { isVisibleInPublicHtmlCommunity } from '../../../shared/html-community.ts';
 import { parseLocalizedHtmlCommunityPath } from '../../../shared/localized-html-community.ts';
 import type { AuthEnv } from '../../auth/middleware.ts';
 import type { AuthStore } from '../../auth/store.ts';
@@ -170,8 +171,9 @@ export async function applyHtmlCommunitySeoToDocument(deps: {
     notFound: missingItem,
   });
   const itemHasLocale = !seoItem || !htmlRoute || getItemIndexableLocales(seoItem).includes(htmlRoute.locale);
+  const itemIndexable = !seoItem || isVisibleInPublicHtmlCommunity(seoItem);
   const robotsHeaders: Record<string, string> =
-    missingItem || !isProductionSeoOrigin(deps.appPublicOrigin) || !itemHasLocale
+    missingItem || !isProductionSeoOrigin(deps.appPublicOrigin) || !itemHasLocale || !itemIndexable
       ? { 'X-Robots-Tag': 'noindex, nofollow' }
       : {};
   return { html, notFound: missingItem, robotsHeaders };

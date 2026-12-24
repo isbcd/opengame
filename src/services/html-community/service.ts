@@ -22,7 +22,12 @@ import {
   type HtmlUserProfile,
   type HtmlUserProfileResponse,
 } from '../../../shared/html-community.ts';
-import { normalizeHtmlCategory, normalizeHtmlTags } from './helpers.ts';
+import {
+  buildDefaultHtmlProfile as defaultProfile,
+  mergeHtmlCommunityStats as mergeStats,
+  normalizeHtmlCategory,
+  normalizeHtmlTags,
+} from './helpers.ts';
 import {
   computeHotHtmlItems,
   computeHotHtmlTopics,
@@ -60,43 +65,6 @@ function canViewItem(item: HtmlCommunityItem, viewer: HtmlCloudViewer): boolean 
     return item.moderationStatus === 'approved' || item.moderationStatus === 'featured';
   }
   return true;
-}
-
-function defaultProfile(viewer: HtmlCloudViewer): HtmlUserProfile {
-  return {
-    viewerId: viewer.userId ?? 'guest',
-    displayName: viewer.displayName || 'Creator',
-    handle: viewer.handle || 'creator',
-    bio: '',
-    avatarUrl: viewer.avatarUrl ?? null,
-    coverUrl: null,
-    coverPreset: 'aurora',
-    website: null,
-    follows: { categories: [], topics: [], authors: [] },
-    likedIds: [],
-    bookmarkedIds: [],
-    notInterestedIds: [],
-    reactions: {},
-    engagements: [],
-    updatedAt: Date.now(),
-  };
-}
-
-function mergeStats(base: HtmlCommunityStats, persisted?: HtmlCommunityStats | null): HtmlCommunityStats {
-  if (!persisted) return base;
-  const reactions: Record<string, number> = { ...base.reactions };
-  for (const [key, count] of Object.entries(persisted.reactions ?? {})) {
-    reactions[key] = Math.max(0, (reactions[key] ?? 0) + count);
-  }
-  return {
-    views: Math.max(0, base.views + persisted.views),
-    plays: Math.max(0, base.plays + persisted.plays),
-    likes: Math.max(0, base.likes + persisted.likes),
-    remixes: Math.max(0, base.remixes + persisted.remixes),
-    comments: Math.max(0, base.comments + persisted.comments),
-    shares: Math.max(0, base.shares + persisted.shares),
-    reactions,
-  };
 }
 
 export class HtmlCommunityService {
@@ -203,8 +171,17 @@ export class HtmlCommunityService {
     const normalized = idOrSlug.trim();
     if (!normalized) return null;
     const resolved = await this.resolveSingleItem(normalized);
-    if (!resolved || !isVisibleInPublicHtmlCommunity(resolved.item)) return null;
-    return resolved.item;
+    if (!resolved) return null;
+    const { item } = resolved;
+    if (
+      item.visibility === 'private'
+      || item.moderationStatus === 'rejected'
+      || item.moderationStatus === 'taken_down'
+      || needsManualReview(item)
+    ) {
+      return null;
+    }
+    return item;
   }
 
   async getSnapshotAccess(slugOrId: string): Promise<{

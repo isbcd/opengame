@@ -62,6 +62,32 @@ function buildReviewShellHtml(params: {
 </html>`;
 }
 
+function buildReviewShellResponse(params: {
+  title: string;
+  iframeSrc: string;
+  exploreDetailUrl: string;
+  appOrigin: string;
+}): Response {
+  const shellHtml = buildReviewShellHtml({
+    title: params.title,
+    iframeSrc: params.iframeSrc,
+    exploreDetailUrl: params.exploreDetailUrl,
+  });
+  return new Response(shellHtml, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'CDN-Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow',
+      'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; frame-ancestors 'self' ${params.appOrigin}`,
+      'Origin-Agent-Cluster': '?1',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
 function unavailableHtmlResponse(status: 404 | 410, message: string): Response {
   return new Response(
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex, nofollow"><title>${status}</title></head><body style="font-family:system-ui,sans-serif;background:#0c0d0e;color:#e5e7eb;display:grid;place-items:center;min-height:100vh;margin:0"><main><h1>${status}</h1><p>${escapeHtml(message)}</p></main></body></html>`,
@@ -111,21 +137,11 @@ export function createHtmlSnapshotHostRoutes(deps: {
       const wantsRaw = c.req.query('embed') === '1' || c.req.query('raw') === '1';
 
       if (access.item.showShareShell && !wantsRaw) {
-        const shellHtml = buildReviewShellHtml({
+        return buildReviewShellResponse({
           title: access.item.title,
           iframeSrc: `${directTarget}?embed=1`,
           exploreDetailUrl: `${cleanAppOrigin}/html-explore/${encodeURIComponent(access.item.slug || access.item.id)}`,
-        });
-        return new Response(shellHtml, {
-          status: 200,
-          headers: {
-            'Content-Type': 'text/html; charset=utf-8',
-            'X-Robots-Tag': 'noindex, nofollow',
-            'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; frame-ancestors 'self' ${cleanAppOrigin}`,
-            'Origin-Agent-Cluster': '?1',
-            'Referrer-Policy': 'no-referrer',
-            'X-Content-Type-Options': 'nosniff',
-          },
+          appOrigin: cleanAppOrigin,
         });
       }
 
@@ -159,7 +175,20 @@ export function createHtmlSnapshotHostRoutes(deps: {
       if (!access || !access.item.snapshotRevision) {
         return unavailableHtmlResponse(404, 'This HTML publication could not be found.');
       }
-      const fileName = relative || access.item.entryPath || 'index.html';
+
+      const entryPath = access.item.entryPath || 'index.html';
+      const wantsRaw = c.req.query('embed') === '1' || c.req.query('raw') === '1';
+      if (!relative && access.item.showShareShell && !wantsRaw) {
+        const encodedEntry = entryPath.split('/').map(encodeURIComponent).join('/');
+        return buildReviewShellResponse({
+          title: access.item.title,
+          iframeSrc: `/share/html/${encodeURIComponent(slug)}/${encodedEntry}?embed=1`,
+          exploreDetailUrl: `${cleanAppOrigin}/html-explore/${encodeURIComponent(access.item.slug || access.item.id)}`,
+          appOrigin: cleanAppOrigin,
+        });
+      }
+
+      const fileName = relative || entryPath;
       const bytes = await deps.service.readSnapshotFile(access.item.snapshotRevision, fileName);
       const assetsPrefix = `${cleanShareOrigin}/share/html/${encodeURIComponent(slug)}/`;
       const headers: Record<string, string> = {

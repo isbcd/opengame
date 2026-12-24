@@ -172,7 +172,8 @@ test('cloud upload-deploy serves sandboxed snapshot, respects showShareShell tog
     assert.equal(htmlRes.headers.get('x-robots-tag'), 'noindex, nofollow');
     assert.equal(htmlRes.headers.get('origin-agent-cluster'), '?1');
 
-    // 4. Enable showShareShell via PATCH — root now renders review shell linking to /html-explore/:slug
+    // 4. Enable showShareShell via PATCH — both `/share/html/:slug` AND `/share/html/:slug/` (real shareUrl)
+    // render review shell linking to `/html-explore/:slug`, while `?embed=1` serves raw HTML for iframe previews.
     const patchRes = await h.app.request(apiUrl(`html-community/submissions/${uploaded.submission.id}`), {
       method: 'PATCH',
       headers: {
@@ -183,12 +184,19 @@ test('cloud upload-deploy serves sandboxed snapshot, respects showShareShell tog
       body: JSON.stringify({ showShareShell: true }),
     });
     assert.equal(patchRes.status, 200);
-    const shellRes = await h.app.request(`/share/html/${slug}`);
-    assert.equal(shellRes.status, 200);
-    const shellBody = await shellRes.text();
-    assert.match(shellBody, /OpenDesign Explore/);
-    assert.match(shellBody, /\/html-explore\//);
-    assert.doesNotMatch(shellBody, /allow-same-origin/);
+    for (const sharePath of [`/share/html/${slug}`, `/share/html/${slug}/`]) {
+      const shellRes = await h.app.request(sharePath);
+      assert.equal(shellRes.status, 200, `Expected review shell on ${sharePath}`);
+      const shellBody = await shellRes.text();
+      assert.match(shellBody, /OpenDesign Explore/);
+      assert.match(shellBody, /\/html-explore\//);
+      assert.doesNotMatch(shellBody, /allow-same-origin/);
+    }
+    const embedRes = await h.app.request(`/share/html/${slug}/?embed=1`);
+    assert.equal(embedRes.status, 200);
+    const embedBody = await embedRes.text();
+    assert.match(embedBody, /Solar Orbit/);
+    assert.doesNotMatch(embedBody, /OpenDesign Explore/);
 
     // 5. Public API must NOT expose moderation endpoint
     const noMod = await h.app.request(apiUrl(`html-community/submissions/${uploaded.submission.id}/moderate`), {
@@ -271,6 +279,13 @@ test('enforces trusted share URLs, Plus Private 402 gate, free quotas, S3 profil
       body: JSON.stringify({ title: 'First Free', htmlContent: VALID_HTML, visibility: 'unlisted' }),
     });
     assert.equal(first.status, 201);
+    const firstBody = (await first.json()) as { submission: { slug: string } };
+    // Unlisted item resolves for direct `/html-explore/<slug>` SSR (HTTP 200 + noindex), while Private stays 404.
+    const unlistedSeo = await h.service.findSeoItem(firstBody.submission.slug);
+    assert.equal(unlistedSeo?.slug, firstBody.submission.slug);
+    const privBody = (await privPlus.json()) as { submission: { slug: string } };
+    assert.equal(await h.service.findSeoItem(privBody.submission.slug), null);
+
     const second = await h.app.request(apiUrl('html-community/upload-deploy'), {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: 'Bearer test', 'x-test-user': 'user-free-1' },
