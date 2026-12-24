@@ -349,6 +349,7 @@ test('cloudSentry strips queries/fragments, shares session-scoped quota across r
   assert.match(header.event_id, /^[0-9a-f]{32}$/);
   assert.equal(itemHeader.type, 'event');
   assert.equal(payload.tags.product, 'opentv');
+  assert.equal(payload.tags.product_domain, 'opentv');
   assert.equal(payload.tags.surface, 'cloud');
   assert.equal(payload.tags.app, 'opentv-cloud-web');
   assert.equal(payload.tags.embedded, 'true');
@@ -582,8 +583,9 @@ test('cloudSentry prioritizes errorSampleRate, captures fatal render crashes at 
     manyDebugIds[`Error\n    at https://apps.open-design.ai/opentv-app/assets/vendor-${i}.js:1:1`] =
       `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
   }
-  manyDebugIds['Error\n    at https://apps.open-design.ai/opentv-app/assets/CanvasSubBar-lazy99.js:1:10'] =
-    '11111111-2222-4333-8444-555555555555';
+  manyDebugIds[
+    'Error\n    at https://apps.open-design.ai/opentv-app/assets/CanvasSubBar-lazy99.js:1:10\n    at https://apps.open-design.ai/opentv-app/assets/vendor-0.js:5:2'
+  ] = '11111111-2222-4333-8444-555555555555';
   manyDebugIds['renderRow@https://apps.open-design.ai/opentv-app/assets/SafariChunk-77.js:1:1'] =
     '22222222-3333-4444-8555-666666666666';
   manyDebugIds['@https://apps.open-design.ai/opentv-app/assets/FirefoxAnon-88.js:12:4'] =

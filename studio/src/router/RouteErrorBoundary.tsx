@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { Component, type ReactNode } from 'react';
+import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { captureStudioRenderCrash, rememberStudioCrashFrame } from '@openmotion/observability/browser';
 import { RecoveryScreen } from '../components/RecoveryScreen';
 import { errorNoticeMessage } from '../components/ui/errorNoticeMessage';
@@ -14,7 +14,10 @@ import { RiExternalLinkLine } from 'open-design-ui/icons';
  * in one page shows a generic recovery surface that fills the content area,
  * while the App Shell and the other mounted routes keep working.
  */
-export class RouteErrorBoundary extends Component<{ children: ReactNode }, { message: string | null }> {
+export class RouteErrorBoundary extends Component<
+  { children: ReactNode; surface?: string; keepAlive?: boolean },
+  { message: string | null }
+> {
   state: { message: string | null } = { message: null };
   static getDerivedStateFromError(error: unknown) {
     rememberStudioCrashFrame(error);
@@ -26,8 +29,12 @@ export class RouteErrorBoundary extends Component<{ children: ReactNode }, { mes
     } catch { /* A thrown value may not expose a readable message. */ }
     return { message: 'Something went wrong' };
   }
-  componentDidCatch(error: unknown) {
-    const site = captureStudioRenderCrash(error, 'RouteErrorBoundary');
+  componentDidCatch(error: unknown, info: ErrorInfo) {
+    const site = captureStudioRenderCrash(error, 'RouteErrorBoundary', {
+      surface: this.props.surface,
+      keepAlive: this.props.keepAlive,
+      componentStack: info?.componentStack,
+    });
     recordBrowserDiagnostic('route_error', 'Route render failed', site, 'route_error:' + site);
   }
   render() {

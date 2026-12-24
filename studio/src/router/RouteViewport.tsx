@@ -76,8 +76,16 @@ function RouteLoadingFallback() {
 }
 
 /** Non-settings routes recover through the generic page boundary; Settings keeps its own. */
-function RouteSurface({ children }: { children: ReactNode }) {
-  return <RouteErrorBoundary>{children}</RouteErrorBoundary>;
+function RouteSurface({
+  children,
+  surface,
+  keepAlive,
+}: {
+  children: ReactNode;
+  surface: string;
+  keepAlive?: boolean;
+}) {
+  return <RouteErrorBoundary surface={surface} keepAlive={keepAlive}>{children}</RouteErrorBoundary>;
 }
 
 export type RouteViewportProps = {
@@ -330,14 +338,14 @@ export function RouteViewport({
   return (
     <>
     <Suspense fallback={<RouteLoadingFallback />}>
-      {page.notFound && !templatesPage && <RouteSurface><LazyNotFoundPage onExplore={openHome} /></RouteSurface>}
+      {page.notFound && !templatesPage && <RouteSurface surface="not_found"><LazyNotFoundPage onExplore={openHome} /></RouteSurface>}
       <KeepAliveSlot
         routeId="explore"
         active={page.explore && !templatesPage}
         visited={keepAliveVisited}
         className="om-explore-host"
       >
-        <RouteSurface>
+        <RouteSurface surface="explore" keepAlive>
           <LazyExploreStudios
             campaign={exploreCampaign}
             onMarkHeroCheckoutReturn={markHeroCheckoutReturn}
@@ -395,7 +403,7 @@ export function RouteViewport({
 
       {((workflowsEnabled && page.scenarioHub) || adsStudioActive) && !templatesPage && !settings && (
         <div className="om-explore-host om-route-surface">
-          <RouteSurface>
+          <RouteSurface surface="scenario_hub">
             <LazyScenarioHub
               key={adsStudioActive ? `ads-${accountEpoch}` : 'workflows'}
               draft={adsStudioActive ? adsDraft : undefined}
@@ -416,7 +424,7 @@ export function RouteViewport({
 
       {workflowsEnabled && page.scenario && !templatesPage && !settings && (
         <div className={`om-assets-host om-scenario-host${designWorkflowEntry ? '' : ' om-route-surface'}`} style={{ padding: 0 }}>
-          <RouteSurface>
+          <RouteSurface surface="scenario">
             <LazyScenarioWorkspace
               key={designWorkflowEntry ? `${page.scenario}:design` : page.scenario}
               scenarioId={page.scenario}
@@ -485,7 +493,7 @@ export function RouteViewport({
 
       {page.cinemaLanding && !templatesPage && !settings && (
         <div className="om-explore-host om-route-surface">
-          <RouteSurface>
+          <RouteSurface surface="cinema">
             <LazyCinemaStudioPage
               onStart={() => openStudioFromPage(mediaEditorDestination('text-to-video'))}
               onTemplate={(template, position) => {
@@ -513,7 +521,7 @@ export function RouteViewport({
 
       {motionTemplatesOpen && (
         <div className="om-explore-host om-route-surface">
-          <RouteSurface>
+          <RouteSurface surface="motion">
             <LazyMotionStudioPage
               active={!connectionsOpen}
               onOpenEditor={openMotionEditor}
@@ -528,7 +536,7 @@ export function RouteViewport({
 
       {page.modelHub && (gameStudioEnabled || page.modelHub !== 'fable-5-2') && !templatesPage && (
         <div className="om-explore-host om-route-surface">
-          <RouteSurface>
+          <RouteSurface surface="model_hub">
             <LazyModelHub
               id={page.modelHub}
               hasProject={Boolean(projectId)}
@@ -563,7 +571,7 @@ export function RouteViewport({
 
       {page.modelOverview && !templatesPage && (
         <div className="om-explore-host om-route-surface">
-          <RouteSurface>
+          <RouteSurface surface="model_overview">
             <LazyModelOverview
               id={page.modelOverview}
               source={source}
@@ -594,7 +602,7 @@ export function RouteViewport({
 
       {page.studio && (openAdsEnabled || page.studio.studio.id !== 'ads') && (gameStudioEnabled || page.studio.studio.id !== 'game') && (
         <div className="om-workspace-layer" hidden={templatesPage} aria-hidden={templatesPage} inert={templatesPage}>
-          <RouteSurface>
+          <RouteSurface surface="creative_studio">
             <LazyCreativeWorkspace
               onOpenBrandKit={hostChrome && brandKitEnabled ? () => openSettings('brand-kit') : undefined}
               soundTab={page.soundTab ?? null}
@@ -652,7 +660,7 @@ export function RouteViewport({
 
       {designStudioEnabled && page.designScene && !templatesPage && !designStudioCloudActive && (
         <div className="om-assets-host om-route-surface" style={{ padding: 0 }}>
-          <RouteSurface>
+          <RouteSurface surface="design">
             {page.designProject ? (
               <LazyDesignProjectEditor
                 projectId={page.designProject}
@@ -684,7 +692,7 @@ export function RouteViewport({
         visited={keepAliveVisited}
         className="om-assets-host"
       >
-        <RouteSurface>
+        <RouteSurface surface="assets" keepAlive>
           <LazyAssetsPage
             hasProject={Boolean(projectId)}
             active={assetsOpen && !settings && !templatesPage}
@@ -705,7 +713,7 @@ export function RouteViewport({
         visited={keepAliveVisited}
         className="om-super-agent-host"
       >
-        <RouteSurface>
+        <RouteSurface surface="agent" keepAlive>
           <LazySuperAgentWorkspace
             active={unifiedSuperAgentActive}
             chatId={gameStudioActive || designStudioCloudActive || tvCanvasCompanionActive ? null : page.superAgentChat}
@@ -815,7 +823,7 @@ export function RouteViewport({
         visited={keepAliveVisited}
         className="om-tv-studio-host"
       >
-        <RouteSurface>
+        <RouteSurface surface="tv" keepAlive>
           <LazyTvStudioPage
             active={tvStudioActive}
             subPath={tvCanvasCompanionActive ? '/' : (page.tvPath ?? null)}
@@ -985,7 +993,7 @@ export function RouteViewport({
         !settings &&
         !templatesPage && (
           <div className="om-skills-host om-route-surface">
-            <RouteSurface>
+            <RouteSurface surface="skills">
               <LazySkillsPage
                 previewsEnabled={!connectionsOpen}
                 briefs={skillBriefs.current}
@@ -1006,7 +1014,7 @@ export function RouteViewport({
 
       {page.plugins && !settings && !templatesPage && (
         <div className="om-skills-host om-route-surface">
-          <RouteSurface>
+          <RouteSurface surface="plugins">
             <LazyPluginsPage
               previewsEnabled={!connectionsOpen}
               skillId={page.skill}
@@ -1019,10 +1027,10 @@ export function RouteViewport({
         </div>
       )}
 
-      {standaloneMcp && !templatesPage && <SettingsSurfaceBoundary>{mcpPage}</SettingsSurfaceBoundary>}
+      {standaloneMcp && !templatesPage && <SettingsSurfaceBoundary surface="mcp">{mcpPage}</SettingsSurfaceBoundary>}
 
       {visibleSettings === 'brand-kit' && brandKitEnabled ? (
-        <SettingsSurfaceBoundary key="brand-kit">
+        <SettingsSurfaceBoundary key="brand-kit" surface="brand-kit">
           <LazyBrandKitPage
             inWorkspace={!hostChrome}
             onClose={source?.sidebarSearch ? returnToExplore : openHome}
@@ -1035,7 +1043,7 @@ export function RouteViewport({
         </SettingsSurfaceBoundary>
       ) : (
         visibleSettings && visibleSettings !== 'brand-kit' && (
-          <SettingsSurfaceBoundary key="settings">
+          <SettingsSurfaceBoundary key="settings" surface={`settings:${visibleSettings}`}>
             <LazySettingsCenter hasProject={Boolean(projectId)}
               section={visibleSettings}
               onBack={closeSettings}

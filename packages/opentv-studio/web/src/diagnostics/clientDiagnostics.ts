@@ -36,13 +36,46 @@ const MAX_CLIENT_ERRORS = 50;
 const clientErrors: ClientDiagnosticErrorEntry[] = [];
 let globalInstalled = false;
 
+const CLIENT_KNOWN_ROUTE_ROOTS = new Set([
+  '',
+  'opentv',
+  'opentv-app',
+  'tv',
+  'studios',
+  'projects',
+  'canvases',
+  'canvas',
+  'storyboard',
+  'interactive',
+  'stories',
+  'releases',
+  'remake',
+  'adapt',
+  'materials',
+  'jobs',
+  'sessions',
+  'nodes',
+  'assets',
+  'templates',
+  'skills',
+  'settings',
+  'auth',
+  'r',
+  '404',
+]);
+
 export function normalizeClientRoute(pathname?: string): string | undefined {
   const raw = pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '');
   if (!raw || !raw.startsWith('/')) return undefined;
-  return raw
-    .split('?')[0]
-    .split('#')[0]
-    .replace(/\/(projects|canvases|canvas|storyboard|interactive|stories|releases|remake|adapt|materials|jobs|sessions|nodes|assets|templates|skills)\/[^/]+/g, '/$1/:id')
+  const cleaned = raw.split('?')[0].split('#')[0].replace(/\/{2,}/g, '/');
+  const effectivePath = cleaned.replace(/^\/studio(?=\/|$)/i, '') || '/';
+  const effectiveFirstSegment = effectivePath.split('/')[1]?.toLowerCase() ?? '';
+  if (!CLIENT_KNOWN_ROUTE_ROOTS.has(effectiveFirstSegment)) return '/:unknown';
+  return cleaned
+    .replace(/(?:om_pt_[\w-]+\.[\w-]+|om_pl_[\w-]{43})/g, ':id')
+    .replace(/\/[^/?#]*(?:@|%40)[^/?#]*/gi, '/:id')
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ':id')
+    .replace(/\/(projects|canvases|canvas|storyboard|interactive|stories|releases|remake|adapt|materials|jobs|sessions|nodes|assets|templates|skills|r)\/[^/]+/g, '/$1/:id')
     .slice(0, 120);
 }
 
