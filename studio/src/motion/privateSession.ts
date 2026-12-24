@@ -157,6 +157,8 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
     if (document.hidden) clearTimeout(retry);
     else if (event.type !== 'focus' || performance.now() - lastProbe > 250) verifyPrivateSession();
   };
+  const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) onReturn(event); };
+  window.addEventListener('pageshow', onPageShow);
   window.addEventListener('focus', onReturn);
   window.addEventListener('online', onReturn);
   document.addEventListener('visibilitychange', onReturn);
@@ -165,6 +167,7 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
     probeGeneration++;
     controller?.abort();
     clearTimeout(retry);
+    window.removeEventListener('pageshow', onPageShow);
     window.removeEventListener('focus', onReturn);
     window.removeEventListener('online', onReturn);
     document.removeEventListener('visibilitychange', onReturn);

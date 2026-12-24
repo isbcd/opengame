@@ -216,3 +216,13 @@ it('rebinds workspace data without resetting an open project for the same user',
   expect(verified).toHaveBeenLastCalledWith(expect.objectContaining({ activeWorkspaceId: 'second' }), true);
   expect(readPrivateView().revision).toBe(0);
 });
+
+it('rechecks the account when a cached page is restored without a focus event', async () => {
+  network.mockResolvedValueOnce(me('one')).mockResolvedValueOnce(me('two'));
+  await studioApiFetch(summary);
+  window.dispatchEvent(new PageTransitionEvent('pageshow'));
+  expect(network).toHaveBeenCalledOnce();
+  window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  expect(network).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(readPrivateView()).toMatchObject({ owner: 'two', revision: 1 }));
+});
