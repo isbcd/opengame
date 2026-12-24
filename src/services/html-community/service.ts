@@ -1,3 +1,4 @@
+import { warnSeo } from './seo-client.ts';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { HtmlBundleOptimizationSummary } from '../../../shared/html-bundle-treeshake.ts';
 import {
@@ -341,7 +342,7 @@ export class HtmlCommunityService {
 
   private scheduleSeoEnrichment(item: HtmlCommunityItem, htmlSource?: string | null): void {
     void this.runSeoEnrichment(item, htmlSource).catch(() => {
-      // fail-open: background SEO enrichment must never reject user submission flows
+      warnSeo('background');
     });
   }
 

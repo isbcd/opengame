@@ -126,6 +126,7 @@ export type HtmlCommunitySeoEnrichment = {
   faqs?: HtmlCommunitySeoFaq[];
   suggestedCategory?: HtmlCommunityCategory;
   suggestedTags?: string[];
+  failureReason?: string;
   contentHash?: string;
   suggestedTranslations?: HtmlCommunityItem['i18n'];
   techSignals?: string[];

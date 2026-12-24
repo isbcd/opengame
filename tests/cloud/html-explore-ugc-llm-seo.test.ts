@@ -6,6 +6,7 @@ import {
   applySeoEnrichmentToItem,
   enrichHtmlSubmissionSeo,
   extractHtmlSeoSignals,
+  seoOutput,
 } from '../../src/services/html-community/seo-enrichment.ts';
 
 function sampleItem(): HtmlCommunityItem {
@@ -80,7 +81,6 @@ describe('UGC HTML LLM SEO auto-tagging & enrichment', () => {
                 description: '在浏览器中实时探索 3D 行星轨道的 WebGL 交互作品。',
               },
             },
-            qualityScore: 91,
             moderationHint: 'clean',
           }),
         },
@@ -259,7 +259,7 @@ it('keeps valid fields and treats the submission as untrusted data', async () =>
     enabled: true, baseUrl: 'https://example.invalid/internal/v1', model: sampleItem().id, apiKey: crypto.randomUUID(),
     fetchImpl: async (_, init) => {
       prompt = JSON.parse(String(init?.body)).messages[0].content;
-      const content = JSON.stringify({ seoTitle: 'Orbit', faqs: [
+      const content = JSON.stringify({ ...draftFields, seoTitle: 'Orbit', faqs: [
         { question: 'How?', answer: 'Open the page' }, { question: 'Where?', answer: 'a'.repeat(501) },
       ] });
       return Response.json({ choices: [{ message: { content } }] });
@@ -295,7 +295,7 @@ it('reuses a completed draft until submission content changes', async () => {
   let calls = 0;
   const { store, run, item } = await seoFixture(sampleItem(), async () => {
     calls++;
-    return Response.json({ choices: [{ message: { content: JSON.stringify({ seoTitle: 'Orbit' }) } }] });
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ ...draftFields, seoTitle: 'Orbit' }) } }] });
   });
   await run();
   await run();
@@ -304,4 +304,94 @@ it('reuses a completed draft until submission content changes', async () => {
   await store.upsertSubmission({ ...current!, title: 'Planets' });
   await run();
   assert.equal(calls, 2);
+});
+
+const draftFields = {
+  category: null, tags: null, seoTitle: 'Orbit', seoDescription: null,
+  seoOverview: null, faqs: null, i18n: null, moderationHint: null,
+};
+function serviceConfig(fetchImpl: typeof fetch) {
+  return {
+    enabled: true, baseUrl: 'https://example.invalid/internal/v1', model: 'primary', providerId: 'first',
+    fallbackModel: 'secondary', fallbackProviderId: 'second', apiKey: crypto.randomUUID(), fetchImpl,
+  };
+}
+function completion(value: unknown = draftFields, finish = 'stop') {
+  return Response.json({ choices: [{ finish_reason: finish, message: { content: JSON.stringify(value) } }] });
+}
+
+it('sends the strict schema generated from the validation contract', async () => {
+  let body;
+  const result = await enrichHtmlSubmissionSeo(sampleItem(), serviceConfig(async (url, init) => {
+    assert.equal(String(url), 'https://example.invalid/internal/v1/chat/completions');
+    body = JSON.parse(String(init?.body));
+    return completion();
+  }));
+  assert.equal(result.enrichment.source, 'llm');
+  const request = body as unknown as { response_format: { type: string; json_schema: { strict: boolean; schema: object } } };
+  assert.equal(request.response_format.type, 'json_schema');
+  assert.equal(request.response_format.json_schema.strict, true);
+  const schema = request.response_format.json_schema.schema;
+  assert.deepEqual(Object.keys(seoOutput.shape), Object.keys((schema as { properties: object }).properties));
+  function inspect(entry: unknown) {
+    if (!entry || typeof entry !== 'object') return;
+    if ('properties' in entry) {
+      assert.equal(Reflect.get(entry, 'additionalProperties'), false);
+      assert.deepEqual(Reflect.get(entry, 'required'), Object.keys(entry.properties as object));
+    }
+    Object.values(entry).forEach(inspect);
+  }
+  inspect(schema);
+  assert.ok(JSON.stringify(schema).length < 128 * 1024);
+  assert.doesNotMatch(JSON.stringify(schema), /maxLength|minLength|maxItems/);
+});
+
+it('rejects incomplete, empty or truncated completions', async () => {
+  for (const response of [completion({ seoTitle: 'Orbit' }), completion(draftFields, 'length'), completion(null),
+    Response.json({ choices: [{ message: { content: '' } }] }), new Response('')]) {
+    const result = await enrichHtmlSubmissionSeo(sampleItem(), serviceConfig(async () => response));
+    assert.equal(result.enrichment.source, 'heuristic');
+    assert.ok(result.enrichment.failureReason);
+  }
+});
+
+it('stops on client errors and pauses on authorization and budget errors', async () => {
+  for (const status of [400, 401, 402, 403, 413, 422]) {
+    let count = 0;
+    let paused = 0;
+    const reset = new Date(Date.now() + 60000).toISOString();
+    const result = await enrichHtmlSubmissionSeo(sampleItem(), {
+      ...serviceConfig(async () => {
+        count++;
+        return Response.json({ error: { code: status === 402 ? 'service_budget_exceeded' : 'invalid_api_key',
+          details: { reset_at: reset } } }, { status, headers: { 'x-should-retry': 'false' } });
+      }),
+      pause: async ms => { paused = ms; },
+    });
+    assert.equal(count, 1);
+    assert.equal(paused > 0, [401, 402, 403].includes(status));
+    if (status === 402) assert.ok(paused <= 60000 && paused > 50000);
+    assert.ok(result.enrichment.failureReason);
+  }
+});
+
+it('bounds retries and selects the configured route for each attempt', async () => {
+  for (const status of [404, 429, 500, 502, 503, 504, 0, -1]) {
+    const attempts: string[] = [];
+    const waits: number[] = [];
+    const result = await enrichHtmlSubmissionSeo(sampleItem(), {
+      ...serviceConfig(async (_, init) => {
+        const body = JSON.parse(String(init?.body));
+        attempts.push(body.model + '/' + body.provider_id);
+        if (attempts.length === 2) return new Response('', { status: 502 });
+        if (status <= 0) throw new DOMException('', status ? 'TimeoutError' : 'NetworkError');
+        return Response.json({ error: { code: status === 429 ? 'rate_limit_exceeded' : 'model_not_found' } },
+          { status, headers: { 'Retry-After': '2' } });
+      }),
+      delay: async ms => { waits.push(ms); },
+    });
+    assert.deepEqual(attempts, ['primary/first', status === 429 ? 'primary/first' : 'secondary/second']);
+    assert.deepEqual(waits, status === 429 ? [2000] : []);
+    assert.equal(result.enrichment.source, 'heuristic');
+  }
 });

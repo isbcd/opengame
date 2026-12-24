@@ -49,6 +49,11 @@ type HtmlMountConfig = {
   HTML_COMMUNITY_SEO_LLM_SITE_DAILY_LIMIT?: number;
   HTML_COMMUNITY_SEO_LLM_BASE_URL?: string;
   HTML_COMMUNITY_SEO_LLM_API_KEY?: string;
+  HTML_COMMUNITY_SEO_LLM_PROVIDER_ID?: string;
+  HTML_COMMUNITY_SEO_LLM_FALLBACK_MODEL?: string;
+  HTML_COMMUNITY_SEO_LLM_FALLBACK_PROVIDER_ID?: string;
+  HTML_COMMUNITY_SEO_LLM_FORMAT?: 'json_schema' | 'json_object' | 'off';
+  HTML_COMMUNITY_SEO_LLM_TIMEOUT_MS?: number;
   HTML_COMMUNITY_SEO_LLM_MODEL?: string;
 };
 
@@ -95,6 +100,11 @@ export function createHtmlCommunityRuntime(deps: {
         deps.config.HTML_COMMUNITY_SEO_LLM_SITE_DAILY_LIMIT) : {}),
       baseUrl: deps.config.HTML_COMMUNITY_SEO_LLM_BASE_URL,
       apiKey: deps.config.HTML_COMMUNITY_SEO_LLM_API_KEY,
+      providerId: deps.config.HTML_COMMUNITY_SEO_LLM_PROVIDER_ID,
+      fallbackModel: deps.config.HTML_COMMUNITY_SEO_LLM_FALLBACK_MODEL,
+      fallbackProviderId: deps.config.HTML_COMMUNITY_SEO_LLM_FALLBACK_PROVIDER_ID,
+      format: deps.config.HTML_COMMUNITY_SEO_LLM_FORMAT,
+      timeoutMs: deps.config.HTML_COMMUNITY_SEO_LLM_TIMEOUT_MS,
       model: deps.config.HTML_COMMUNITY_SEO_LLM_MODEL,
     },
   });

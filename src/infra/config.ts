@@ -311,6 +311,11 @@ const rawConfigSchema = z.object({
   HTML_COMMUNITY_SEO_LLM_SITE_DAILY_LIMIT: z.coerce.number().int().nonnegative().default(50),
   HTML_COMMUNITY_SEO_LLM_BASE_URL: optionalUrl,
   HTML_COMMUNITY_SEO_LLM_API_KEY: optionalNonEmptyString,
+  HTML_COMMUNITY_SEO_LLM_PROVIDER_ID: optionalNonEmptyString,
+  HTML_COMMUNITY_SEO_LLM_FALLBACK_MODEL: optionalNonEmptyString,
+  HTML_COMMUNITY_SEO_LLM_FALLBACK_PROVIDER_ID: optionalNonEmptyString,
+  HTML_COMMUNITY_SEO_LLM_FORMAT: z.enum(['json_schema', 'json_object', 'off']).default('json_schema'),
+  HTML_COMMUNITY_SEO_LLM_TIMEOUT_MS: z.coerce.number().int().positive().max(120_000).default(25_000),
   HTML_COMMUNITY_SEO_LLM_MODEL: optionalNonEmptyString,
 });
 
