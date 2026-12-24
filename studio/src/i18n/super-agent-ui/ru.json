@@ -1673,6 +1673,16 @@
   "Reading project files…": "Читаем файлы проекта…",
   "Finished thinking": "Обдумано",
   "Wrote {target}": "Записан файл {target}",
+  "Request {target} ({tool})": "Запрос к {target} ({tool})",
+  "Resolve {target}": "Определение IP для {target}",
+  "List {target}": "Просмотр каталога {target}",
+  "Check {tool} version": "Проверка версии {tool}",
+  "List current directory": "Просмотр текущего каталога",
+  "Check system time": "Проверка системного времени",
+  "Check environment variables": "Проверка переменных окружения",
+  "Locate {tools}": "Поиск {tools}",
+  "Check network routes": "Проверка маршрутов сети",
+  "Run {command}": "Запуск {command}",
   "Command failed": "Ошибка выполнения команды",
   "Tool result unavailable": "Результат инструмента не получен"
 }

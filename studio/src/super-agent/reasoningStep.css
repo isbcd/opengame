@@ -211,6 +211,11 @@
   margin-inline-start: 2px;
 }
 
+.om-sa-work-log[data-pilot] .om-sa-tool-status[data-category='command'] + .om-sa-tool-label {
+  max-width: none;
+  flex-shrink: 1;
+}
+
 .om-sa-work-log[data-pilot] .om-sa-tool-status[data-status='completed'],
 .om-sa-work-log[data-pilot] .om-sa-reasoning-icon:not([data-streaming]) {
   color: var(--motion-muted);

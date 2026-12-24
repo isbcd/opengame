@@ -200,6 +200,47 @@ describe('Pilot execution timeline', () => {
     expect(items().querySelectorAll('.om-sa-reasoning-row')).toHaveLength(4);
   });
 
+  it('names live and completed commands from their inputs without quoting scripts, credentials or output', async () => {
+    const now = Date.now();
+    const inputs = [
+      'curl -s "https://user:private@example.org/api/credential?key=secret"',
+      'date -u; date',
+      'cd /workspace && node -e "\nfetch(\'https://example.org/query?token=secret\')"',
+      'node -e "const dns=require(\'dns\');dns.lookup(\'cdn.example.org\', callback)"',
+      'env | grep -i proxy',
+      'python3 -c "print(\'private\')"',
+      'npm run build -- --token=secret',
+      'node --check main.js',
+      'ls -la /workspace',
+      'git status --short',
+      'curl https://%invalid',
+      'node -v',
+      'bash -lc "node scripts/build.js --token=secret"',
+      'node -e "console.log(\'private\')"',
+    ];
+    const chat: SuperAgentChat = {
+      id: 'actions', title: 'Check', model: 'default', permissionMode: 'auto', state: 'running',
+      createdAt: now, updatedAt: now, artifacts: [], approvals: [], engine: 'pilot', intent: 'coding',
+      messages: [{ id: 'u', role: 'user', text: 'Check the project', createdAt: now }],
+    };
+    inputs.forEach((command, i) => {
+      const id = String(i);
+      chat.messages.push({ id, role: 'tool', text: 'bash', createdAt: now + i,
+        toolEvent: { callId: id, tool: 'bash', category: 'command', command, startedAt: now + i,
+          label: i === 9 ? 'Inspect release changes' : 'Executed command',
+          status: i === inputs.length - 1 ? 'running' : 'completed', outputPreview: 'private-output' } });
+    });
+    await render(<ExecutionTimeline {...timelineCallbacks} chat={chat} busy sending={false} />);
+    const labels = [...container!.querySelectorAll('.om-sa-tool-label')].map(el => el.textContent);
+    expect(labels).toEqual([
+      'Request example.org (curl)', 'Check system time', 'Request example.org (Node.js)',
+      'Resolve cdn.example.org', 'Check environment variables', 'Run python3 -c',
+      'Run npm run build', 'Run node --check main.js', 'List /workspace',
+      'Inspect release changes', 'Run curl', 'Check Node.js version', 'Run node scripts/build.js', 'Run node -e',
+    ]);
+    expect(container!.textContent).not.toMatch(/private|secret|credential/);
+  });
+
   it('keeps failed Pilot work accessible after a manual collapse and hides raw JSON or redundant Kernel v2 enum summaries (OPEND-6920)', async () => {
     const now = Date.now();
     const chat: SuperAgentChat = {
@@ -316,7 +357,7 @@ describe('Pilot execution timeline', () => {
     expect(expanded!.textContent).not.toContain('legacy-raw-json');
     expect(expanded!.textContent).not.toContain('set_status');
     expect(expanded!.textContent).toContain('[media_error:quota] Out of credit');
-    expect(expanded!.textContent).toContain('命令执行失败');
+    expect(expanded!.textContent).toContain('命令执行失败 · 查看当前目录');
     expect(expanded!.textContent).not.toContain('shell-output-raw');
     const command = expanded!.querySelector<HTMLElement>('[data-category="command"]')!.closest('button')!;
     await act(async () => command.click());

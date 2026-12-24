@@ -1668,6 +1668,16 @@
   "Reading project files…": "プロジェクトファイルを読み込み中…",
   "Finished thinking": "思考完了",
   "Wrote {target}": "{target} に書き込みました",
+  "Request {target} ({tool})": "{target} にリクエスト（{tool}）",
+  "Resolve {target}": "{target} の名前解決",
+  "List {target}": "{target} の一覧を表示",
+  "Check {tool} version": "{tool} のバージョンを確認",
+  "List current directory": "現在のディレクトリを表示",
+  "Check system time": "システム時刻を確認",
+  "Check environment variables": "環境変数を確認",
+  "Locate {tools}": "{tools} を検索",
+  "Check network routes": "ネットワーク経路を確認",
+  "Run {command}": "{command} を実行",
   "Command failed": "コマンドの実行に失敗しました",
   "Tool result unavailable": "ツールの結果を受信できませんでした"
 }

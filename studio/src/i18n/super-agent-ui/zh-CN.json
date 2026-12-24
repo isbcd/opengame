@@ -1668,6 +1668,16 @@
   "Reading project files…": "正在读取项目文件…",
   "Finished thinking": "已思考",
   "Wrote {target}": "已写入 {target}",
+  "Request {target} ({tool})": "请求 {target}（{tool}）",
+  "Resolve {target}": "解析域名 {target}",
+  "List {target}": "查看目录 {target}",
+  "Check {tool} version": "查看 {tool} 版本",
+  "List current directory": "查看当前目录",
+  "Check system time": "查看系统时间",
+  "Check environment variables": "检查环境变量",
+  "Locate {tools}": "查找工具 {tools}",
+  "Check network routes": "查看网络路由",
+  "Run {command}": "运行 {command}",
   "Command failed": "命令执行失败",
   "Tool result unavailable": "未收到工具结果"
 }

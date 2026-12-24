@@ -3031,7 +3031,7 @@ describe('failed turn recovery cards', () => {
     expect(text).not.toContain('Created config.js');
   });
 
-  it('collapses consecutive sandbox file edits and commands into expandable groups and folds Pilot skill reads into prep', async () => {
+  it('keeps individual Pilot commands visible in history alongside grouped file edits and skill reads', async () => {
     const now = Date.now();
     const chat: SuperAgentChat = {
       id: 'chat-sandbox-groups',
@@ -3193,8 +3193,7 @@ describe('failed turn recovery cards', () => {
     expect(prepGroup?.textContent).toContain('2 checks');
     expect(fileGroup?.textContent).toContain('Updated project files');
     expect(fileGroup?.textContent).toContain('3 files');
-    expect(cmdGroup?.textContent).toContain('Ran workspace commands');
-    expect(cmdGroup?.textContent).toContain('2 commands');
+    expect(cmdGroup).toBeNull();
 
     // Individual sandbox file rows stay collapsed until clicked.
     expect(fileGroup?.textContent).not.toContain('Wrote config.js');
@@ -3205,13 +3204,7 @@ describe('failed turn recovery cards', () => {
     expect(fileGroup?.textContent).toContain('Edited main.js');
     expect(fileGroup?.textContent).toContain('Edited style.css');
 
-    // Individual commands stay collapsed until clicked.
-    expect(cmdGroup?.textContent).not.toContain('Executed command');
-    await act(async () => {
-      cmdGroup!.querySelector<HTMLButtonElement>('.om-sa-prep-group-trigger')!.click();
-    });
-    expect(cmdGroup?.textContent).toContain('Executed command');
-    expect(cmdGroup?.textContent).toContain('110ms');
+    expect(container!.textContent).toMatch(/node --check main.js.*110ms.*npm test.*240ms/);
   });
 
   it('collapses duplicate versioned game-project cards within one turn while keeping per-turn snapshots', async () => {

@@ -69,6 +69,7 @@ import { FilesChangedCard, UnifiedDiffView } from './ChangedFilesTree';
 import { InlineMentionChip } from './MentionNode';
 import { ResourceThumbImage, resourceIcon, resourceImagePreviewUrl, resourceKey } from './ResourcePickerDialog';
 import { ReasoningStepRow } from './ReasoningStepRow';
+import { pilotCommandLabel } from './pilotCommandLabel';
 import { PilotSummary, usePilotFollow } from './PilotProgress';
 import { formatElapsedDuration, useLiveElapsedMs } from './executionTime';
 export { formatElapsedDuration } from './executionTime';
@@ -1114,11 +1115,18 @@ function ToolStepRow({
     : rawDurationMs;
   const pilotCommand = isPilot && ev.category === 'command';
   const labelText = (() => {
+    if (failedValidation && !selfHealed) return t('Game validation failed');
+    if (pilotCommand && !isMemoryProbe && ev.label !== 'Tool result unavailable') {
+      const command = unwrapPosixShellCommand(sanitizeUserHomePath(ev.command) ?? '');
+      const action = ev.label && ev.label !== 'Executed command' && ev.label !== ev.tool && ev.label !== ev.command
+        ? localizeToolLabel(ev.label, t)
+        : pilotCommandLabel(command, t);
+      if (status === 'failed') return action ? t('Command failed') + ' · ' + action : t('Command failed');
+      return action ?? (isRunning ? t('Running workspace command…') : t('Run command'));
+    }
     if (isPilot && isRunning) {
       return ev.category === 'file_read' ? t('Reading project files…') : presentProgressiveToolStatus(t, ev.tool, ev);
     }
-    if (failedValidation && !selfHealed) return t('Game validation failed');
-    if (pilotCommand && status === 'failed' && ev.outputPreview) return t('Command failed');
     if (isPilot && fileOp && ev.status === 'failed') return t('Failed') + ' · ' + fileOp.path;
     // A write can replace an existing file. Only the workspace knows whether it was new.
     if (isPilot && ev.category === 'file_write' && ev.status === 'completed' && ev.label?.startsWith('Created ')) {
@@ -1129,7 +1137,7 @@ function ToolStepRow({
   const hideDetails = isPilot && (isRunning || pilotCommand || (fileOp && status === 'completed'));
   const detail = selfHealed
     ? t('Adjusted parameters and retried automatically')
-    : ev.status === 'blocked' && ev.summary ? t(ev.summary)
+    : ev.status === 'blocked' && ev.summary && !(pilotCommand && ev.summary === ev.command) ? t(ev.summary)
       : hideDetails ? '' : formatToolSummaryDetail(ev, t, { isConsumerCreativeTurn });
   const showExitPill = ev.exitCode !== undefined && !((isPilot || isMemoryProbe) && ev.exitCode === 0);
 
@@ -1812,7 +1820,7 @@ function WorkLogSection({
                 }
               }
 
-              if (!showIndividualSteps && isGroupableSandboxCommandEntry(item)) {
+              if (!isPilot && isGroupableSandboxCommandEntry(item)) {
                 let j = i + 1;
                 while (j < entries.length && isGroupableSandboxCommandEntry(entries[j])) {
                   j += 1;
