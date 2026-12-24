@@ -753,7 +753,7 @@ test('static bundled resources resolve inside the published creation', async t =
       <script type="module" src="/assets/main.js?v=1"></script>
       <img src="/assets/star.svg#icon"><img src="/missing.png">
       <script type="module">import '/assets/orbit.js';</script></body>`) },
-    { path: 'assets/main.js', text: "import { orbit } from '/assets/orbit.js'; export * from '/assets/orbit.js'; import('/assets/orbit.js'); const path = '/assets/orbit.js'; import('/assets/orbit.js' + path);" },
+    { path: 'assets/main.js', text: "import { orbit } from '/assets/orbit.js'; export * from '/assets/orbit.js'; import('/assets/orbit.js'); const path = '/assets/orbit.js'; import('/assets/orbit.js' + path); import '/assets/orbit.js'" },
     { path: 'assets/orbit.js', text: 'export const orbit = 1;' },
     { path: 'assets/theme.css', text: "body { background: url('/assets/star.svg#icon'); }" },
     { path: 'assets/star.svg', text: '<svg></svg>' },
@@ -770,7 +770,7 @@ test('static bundled resources resolve inside the published creation', async t =
   assert.match(html, /import '(?:\.\/)?assets\/orbit\.js'/);
   assert.match(html, /src="\/missing\.png"/);
   const script = await read('assets/main.js');
-  assert.equal(script.match(/'\.\/orbit\.js'/g)?.length, 3);
+  assert.equal(script.match(/'\.\/orbit\.js'/g)?.length, 4);
   assert.ok(script.includes("const path = '/assets/orbit.js'; import('/assets/orbit.js' + path)"));
   assert.match(await read('assets/theme.css'), /url\('\.?\/?star\.svg#icon'\)/);
   assert.match(await read('assets/orbit.js'), /orbit = 1/);

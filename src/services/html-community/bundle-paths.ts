@@ -1,9 +1,45 @@
 import { relativePosixPath } from '../../../gateway/publish-asset-refs.ts';
-import { rewriteStaticModulePaths } from '../../../shared/html-treeshake/js-scanner.ts';
+import { tokenizer, type Token } from '../../../shared/vendor/acorn.mjs';
 import { stripQueryAndHash } from '../../../shared/html-treeshake/paths.ts';
 import { HtmlCommunityError } from './policy.ts';
 
 type Resolve = (url: string) => string;
+
+function rewriteStaticModulePaths(code: string, resolve: Resolve) {
+  if (!code.includes('/') || !/\b(?:import|from)\b/.test(code)) return code;
+  const parts: string[] = [];
+  let offset = 0;
+  let importCall = false;
+  let before: Token | undefined;
+  let previous: Token | undefined;
+  try {
+    const tokens = tokenizer(code, { ecmaVersion: 'latest', sourceType: 'module' });
+    for (;;) {
+      const token = tokens.getToken();
+      if (previous?.type.label === 'string' && before) {
+        const raw = code.slice(previous.start + 1, previous.end - 1);
+        const literal = code.slice(before.start, before.end);
+        if (raw.startsWith('/') && (literal === 'import' || literal === 'from'
+          || (literal === '(' && importCall && [')', ','].includes(token.type.label)))) {
+          const updated = resolve(raw);
+          if (updated !== raw) {
+            parts.push(code.slice(offset, previous.start + 1), updated);
+            offset = previous.end - 1;
+          }
+        }
+      }
+      if (token.type.label === 'eof') break;
+      if (token.type.label === '(') importCall = previous?.type.label === 'import';
+      before = previous;
+      previous = token;
+    }
+  } catch (err) {
+    // Keep malformed scripts intact for the mandatory preflight review.
+    if (err instanceof SyntaxError) return code;
+    throw err;
+  }
+  return offset ? parts.join('') + code.slice(offset) : code;
+}
 
 function rewriteCss(css: string, resolve: Resolve) {
   return css.replace(/(\burl\(\s*|@import\s+)(["']?)(\/[^"'\s)]+)\2/gi,
