@@ -777,7 +777,7 @@ button.om-app-brand {
 }
 /* Reserve inner top clearance inside non-hero scrollers and utility surfaces so controls never collide. */
 .om-app-stage-body :is(
-  .om-explore:not(.om-ads-framer-hub, .om-cinema-home),
+  .om-explore:not(.om-ads-framer-hub, .om-cinema-home, .om-design-template-page),
   .om-game-scroll,
   .om-mcp-page:not([data-in-settings])
 ):not([hidden], [hidden] *) {
@@ -786,28 +786,25 @@ button.om-app-brand {
   scroll-padding-block-start: var(--stage-inset, 0px);
 }
 .om-app-stage-body .om-super-agent-host:not([hidden]) .om-super-agent:not([data-viewer-open]) .om-sa-stream[data-mode]:not(:has(.om-sa-home)):not(:has(.om-sa-mode-showcase)),
-.om-app-stage-body .om-assets-host:not([hidden]) .om-assets-page:is([data-image-dock="true"], [data-create-video-layout]) .om-assets-library {
-  box-sizing: border-box;
-  padding-block-start: var(--stage-inset, 0px);
-}
-.om-app-stage-body .om-assets-host:not([hidden]) .om-assets-page:not([data-image-dock="true"]):not([data-create-video-layout]) .om-assets-main {
-  padding-block-start: calc(var(--stage-inset, 0px) + var(--motion-space-12));
-}
-.om-app-stage-body:has([data-media-tabs]:not(:empty)) .om-creative-workspace:not(:has(.om-assets-page:is([data-image-dock="true"], [data-create-video-layout]))) {
-  box-sizing: border-box;
-  padding-block-start: var(--stage-inset, 0px);
-}
-.om-app-stage-body .om-settings-center :is(.om-settings-main, .om-provider-detail),
-.om-app-stage-body :is(.om-design-workspace-shell, .om-gallery-surface[data-workspace-gallery], .om-skills-main),
+.om-app-stage-body .om-assets-host:not([hidden]) .om-assets-page:is([data-image-dock="true"], [data-create-video-layout]) .om-assets-library,
+.om-app-stage-body .om-assets-host:not(.om-creative-workspace):not([hidden]) .om-assets-page:not([data-image-dock="true"]):not([data-create-video-layout]),
+.om-app-stage-body .om-creative-workspace:not(:has(.om-assets-page:is([data-image-dock="true"], [data-create-video-layout]))),
+.om-app-stage-body .om-settings-center .om-settings-main,
+.om-app-stage-body :is(.om-design-shell:not([data-embedded]), .om-gallery-surface[data-workspace-gallery], .om-skills-page),
 .om-app-stage-body .om-scenario-host > :is(.om-scenario-workspace, .om-ads-workspace) {
   box-sizing: border-box;
   padding-block-start: var(--stage-inset, 0px);
+}
+@container app-stage (min-width: 781px) {
+  .om-app-stage-body:has(> .om-app-collapsed-bar[data-variant='bar']:not([data-under-top-nav='true'])) .om-settings-center .om-settings-navigation {
+    padding-block-start: calc(var(--stage-inset, 0px) + var(--motion-space-12));
+  }
 }
 @container app-stage (max-width: 780px) {
   .om-app-stage-body .om-settings-center .om-settings-navigation {
     padding-block-start: calc(var(--stage-inset, 0px) + var(--motion-space-6));
   }
-  .om-app-stage-body .om-settings-center :is(.om-settings-main, .om-provider-detail) {
+  .om-app-stage-body .om-settings-center .om-settings-main {
     padding-block-start: 0;
   }
 }
