@@ -1,8 +1,8 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Database } from '../../db/client.ts';
 import { asUpdate } from '../../db/helpers.ts';
-import { htmlReviewCards as cards, htmlReviewReceipts as receipts } from '../../db/schema/html-community.ts';
-import { createPgHtmlCommunityStore } from './pg-store.ts';
+import { htmlReviewCards as cards, htmlReviewReceipts as receipts } from '../../db/schema/html-review.ts';
+import { createTransactionalHtmlCommunityStore } from './pg-store.ts';
 import type { ReviewAction, ReviewResult, ReviewTarget } from './review-card.ts';
 import type { HtmlCommunityService } from './service.ts';
 
@@ -27,7 +27,7 @@ export async function applyReviewAction(db: Database, service: HtmlCommunityServ
     const [receipt] = await tx.insert(receipts).values({ eventId: input.eventId, nonce: input.nonce })
       .onConflictDoNothing().returning();
     if (!receipt) return { status: 'replay' } as const;
-    const updated = await service.moderateReviewCard(createPgHtmlCommunityStore(tx), input);
+    const updated = await service.moderateReviewCard(createTransactionalHtmlCommunityStore(tx), input);
     const result: ReviewResult = {
       decision: updated ? input.decision : 'expired', actorId: input.actorId, at: updated?.updatedAt ?? Date.now(),
     };

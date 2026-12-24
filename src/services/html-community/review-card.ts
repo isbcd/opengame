@@ -1,5 +1,5 @@
 import type { HtmlCommunityItem } from '../../../shared/html-community.ts';
-import type { htmlReviewCards } from '../../db/schema/html-community.ts';
+import type { htmlReviewCards } from '../../db/schema/html-review.ts';
 import type { AppConfig } from '../../infra/config.ts';
 import { createFeishuClient } from '../feishu-client.ts';
 import { seoVersion } from './seo-review.ts';
@@ -7,7 +7,7 @@ import { seoVersion } from './seo-review.ts';
 export type ReviewConfig = Pick<AppConfig, 'FEISHU_APP_ID' | 'FEISHU_APP_SECRET' | 'FEISHU_HTML_REVIEW_CHAT_ID' |
   'FEISHU_HTML_REVIEW_OPEN_IDS' | 'FEISHU_HTML_REVIEW_ENCRYPT_KEY' | 'FEISHU_HTML_REVIEW_VERIFICATION_TOKEN'>;
 export type ReviewTarget = { submissionId: string; version: string };
-export type CreateReviewerPreviewUrl = (input: ReviewTarget) => Promise<string> | string;
+export type CreateReviewerPreviewUrl = (input: ReviewTarget) => Promise<string>;
 export type ReviewJob = typeof htmlReviewCards.$inferSelect;
 export type ReviewResult = NonNullable<ReviewJob['result']>;
 export type ReviewAction = ReviewTarget & {
@@ -30,10 +30,11 @@ const card = (title: string, template: string, elements: unknown[]) => ({
   header: { title: plain(title), template }, body: { elements },
 });
 
-export function pendingCard(item: HtmlCommunityItem, preview: string) {
+export function pendingCard(item: HtmlCommunityItem, preview: string, hint?: string | null) {
   const check = item.preflight;
-  const summary = check ? [check.ok ? '预检通过' : '需复核', check.autoScore + ' 分',
-    ...check.blockers ?? [], ...check.warnings].join(' · ').slice(0, 500) : '需要人工检查';
+  const reason = hint === 'thin' ? '内容太少' : hint === 'incomplete' ? '自动审核未完成' : '需复核';
+  const summary = check ? [reason, check.ok ? '预检通过' : '预检未通过', check.autoScore + ' 分',
+    ...(check.blockers ?? []), ...check.warnings].join(' · ').slice(0, 500) : '需要人工检查';
   const target = { submissionId: item.id, version: seoVersion(item) };
   return card('HTML 投稿待审核', 'blue', [
     { tag: 'div', text: { ...plain(item.title), text_size: 'heading-2' } },
@@ -53,7 +54,7 @@ export function resultCard(submissionId: string, result: ReviewResult) {
   const expired = result.decision === 'expired';
   return card(labels[result.decision], expired ? 'grey' : result.decision === 'approved' ? 'green' : 'red', [
     { tag: 'div', text: plain('作品 ' + submissionId) },
-    ...expired ? [] : [{ tag: 'div', text: plain('操作人 ' + result.actorId + '\n时间 ' + new Date(result.at).toISOString()) }],
+    ...(expired ? [] : [{ tag: 'div', text: plain('操作人 ' + result.actorId + '\n时间 ' + new Date(result.at).toISOString()) }]),
   ]);
 }
 
@@ -71,15 +72,21 @@ export function createCardSender(settings: NonNullable<ReturnType<typeof reviewS
     if (job.messageId || !item || item.id !== job.submissionId || item.visibility !== 'public' ||
         item.moderationStatus !== 'pending' || seoVersion(item) !== job.version) return { status: 'closed' };
     let preview: string;
+    let timeout: NodeJS.Timeout | undefined;
     try {
-      preview = await createReviewerPreviewUrl({ submissionId: job.submissionId, version: job.version });
+      preview = await Promise.race([
+        createReviewerPreviewUrl({ submissionId: job.submissionId, version: job.version }),
+        new Promise<never>((_, reject) => { timeout = setTimeout(reject, 5000); }),
+      ]);
       if (new URL(preview).protocol !== 'https:') throw new Error('Invalid review origin');
     } catch {
       return { status: 'retry', ambiguous: false };
+    } finally {
+      clearTimeout(timeout);
     }
     const reply = await send('/im/v1/messages?receive_id_type=chat_id', {
       receive_id: settings.chatId, msg_type: 'interactive', uuid: job.id,
-      content: JSON.stringify(pendingCard(item, preview)),
+      content: JSON.stringify(pendingCard(item, preview, job.screeningHint)),
     });
     if (reply.error) return { status: 'retry', ambiguous: reply.ambiguous };
     const messageId = reply.data?.message_id;

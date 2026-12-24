@@ -1,14 +1,11 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { createHarness } from './html-community.fixture.ts';
 import { pendingCard, reviewSettings } from '../../src/services/html-community/review-card.ts';
 import { seoVersion } from '../../src/services/html-community/seo-review.ts';
-
-const author = { userId: 'creator', signedIn: true, plan: 'free', displayName: 'Creator', handle: 'creator' };
-const bundle = {
-  title: 'Orbit', description: 'Explore planets and moons in an interactive sky chart.',
-  htmlContent: '<!doctype html><html><head><title>Orbit</title></head><body><main>Orbit<canvas></canvas></main></body></html>',
-};
+import { createFeishuReviewRoutes } from '../../src/routes/html-community/feishu-review.ts';
+import { author, bundle, config, fakeFeishu, payload, settings, signed } from './html-review.fixture.ts';
 
 test('manual submissions enqueue the saved version without Feishu credentials', async t => {
   const h = await createHarness();
@@ -39,4 +36,53 @@ test('automatic approval skips review cards', async t => {
   h.store.enqueueReviewCard = async () => { assert.fail('automatic approval enqueued a card'); };
   const { submission } = await h.service.uploadAndDeploy(author, bundle);
   assert.equal(submission.moderationStatus, 'approved');
+});
+
+test('callbacks require current authenticated ciphertext and the correct application context', async () => {
+  const route = createFeishuReviewRoutes(config, async () => { assert.fail('unexpected moderation'); });
+  const data = payload({ submissionId: 'item', version: 'a'.repeat(64) }, 'message', 'approved');
+  const invalid = signed(data);
+  invalid.headers['X-Lark-Signature'] = '0'.repeat(64);
+  for (const req of [invalid, signed(data, { seconds: -600 }), signed(data, { seconds: 600 }),
+    signed(data, { plaintext: true }), signed(data, { wrongKey: true }),
+    signed({ ...data, header: { ...data.header, token: randomUUID() } }),
+    signed({ ...data, header: { ...data.header, app_id: randomUUID() } }),
+    signed({ ...data, event: { ...data.event, context: { ...data.event.context, open_chat_id: randomUUID() } } }),
+    signed({ ...data, event: { ...data.event, action: { tag: 'button', value: { ...data.event.action.value, decision: 'featured' } } } }),
+  ]) assert.equal((await route.request('/feishu', req)).status, 403);
+  const challenge = randomUUID();
+  const request = signed({ type: 'url_verification', challenge, token: settings.token });
+  assert.deepEqual(await (await route.request('/feishu', request)).json(), { challenge });
+  const disabled = createFeishuReviewRoutes({ ...config, FEISHU_HTML_REVIEW_OPEN_IDS: '' }, async () => 'invalid');
+  assert.equal((await disabled.request('/feishu', request)).status, 404);
+});
+
+test('slow persistence returns a pending toast within the callback deadline', async () => {
+  const route = createFeishuReviewRoutes(config, () => new Promise(() => {}));
+  const request = signed(payload({ submissionId: 'item', version: 'a'.repeat(64) }, 'message', 'approved'));
+  const start = performance.now();
+  const response = await route.request('/feishu', request);
+  assert.ok(performance.now() - start < 3000);
+  assert.match(await response.text(), /处理中/);
+});
+
+test('a memory store and local sender bind review decisions to the current version', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const fake = await fakeFeishu(t);
+  const { submission } = await h.service.uploadAndDeploy(author, bundle);
+  const target = { submissionId: submission.id, version: seoVersion(submission) };
+  const job = { ...target, id: randomUUID(), lease: randomUUID(), screeningHint: null, status: 'sending', attempts: 1, nextAttemptAt: new Date(),
+    messageId: null, result: null, uncertainSince: null };
+  const sent = await fake.send(job, submission);
+  assert.equal(sent.status, 'sent');
+  const log: string[] = [];
+  h.store.appendModerationLog = async input => { log.push(input.actorId); };
+  const results = await Promise.all(['reviewer-a', 'reviewer-b'].map(actorId =>
+    h.service.moderateReviewCard(h.store, { ...target, actorId, decision: 'approved' })));
+  assert.equal(results.filter(Boolean).length, 1);
+  assert.equal(log.length, 1);
+  assert.equal(await h.service.moderateReviewCard(h.store, { ...target, actorId: 'reviewer-b', decision: 'taken_down' }), null);
+  assert.deepEqual(await fake.send(job, await h.store.getSubmission(submission.id)), { status: 'closed' });
+  assert.equal(fake.requests.length, 1);
 });

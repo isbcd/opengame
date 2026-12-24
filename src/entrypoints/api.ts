@@ -6009,7 +6009,6 @@ export function createApiApp(deps: CreateApiAppDeps): {
 // ---------------------------------------------------------------------------
 
 export interface StartApiServerOptions {
-  readonly createReviewerPreviewUrl?: CreateReviewerPreviewUrl;
   readonly config?: AppConfig;
   readonly logger?: Logger;
   readonly lens?: NodeLensClient;
@@ -6163,7 +6162,8 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   });
   shutdown.register('cloud-tracking', () => cloudTracking.shutdown({ timeoutMs: 3000 }));
   shutdown.register('workflow-app-runner', () => stopWorkflowAppRunner());
-  const stopReviewSync = startReviewSync(config, dbHandle.db, logger, options.createReviewerPreviewUrl);
+  const reviewServices: ApiAppServices & { createReviewerPreviewUrl?: CreateReviewerPreviewUrl } = services;
+  const stopReviewSync = startReviewSync(config, dbHandle.db, logger, reviewServices.createReviewerPreviewUrl);
   if (stopReviewSync) shutdown.register('html-review-sync', stopReviewSync);
 
   // In AUTH_MODE=dev, eagerly provision the dev tenant & welcome project (non-fatal if catalog isn't synced yet).

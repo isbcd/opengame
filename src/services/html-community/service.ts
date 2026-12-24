@@ -319,8 +319,9 @@ export class HtmlCommunityService {
   }
 
   private scheduleSeoEnrichment(item: HtmlCommunityItem, htmlSource?: string | null, screening = false): void {
-    void this.runSeoEnrichment(item, htmlSource, screening).finally(async () => {
-      if (screening) await this.store.finishReviewScreening(item.id, seoVersion(item));
+    let hint: 'review' | 'thin' | 'incomplete' = 'incomplete';
+    void this.runSeoEnrichment(item, htmlSource, screening, value => { hint = value; }).finally(async () => {
+      if (screening) await this.store.finishReviewScreening(item.id, seoVersion(item), hint);
     }).catch(() => {
       warnSeo('background');
     });
@@ -329,6 +330,7 @@ export class HtmlCommunityService {
   private async runSeoEnrichment(
     item: HtmlCommunityItem,
     htmlSource?: string | null, screening = false,
+    reportHint?: (hint: 'review' | 'thin') => void,
   ): Promise<HtmlCommunityItem> {
     const eligible = (row: HtmlCommunityItem) => screening
       ? row.visibility === 'public' && row.moderationStatus === 'pending' : acceptsSeoDraft(row);
@@ -369,6 +371,8 @@ export class HtmlCommunityService {
     );
     if (denied) return current;
     result.enrichment.contentHash = hash;
+    const hint = result.enrichment.moderationHint;
+    if (screening && result.enrichment.source === 'llm' && (hint === 'review' || hint === 'thin')) reportHint?.(hint);
     if (screening && (result.enrichment.source !== 'llm' || result.enrichment.partial ||
         result.enrichment.moderationHint !== 'clean' || result.enrichment.failureReason)) return current;
     const approvedAt = screening ? Math.max(Date.now(), current.updatedAt + 1) : undefined;

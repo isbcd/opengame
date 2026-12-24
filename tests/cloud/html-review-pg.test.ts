@@ -1,0 +1,249 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { seoVersion } from '../../src/services/html-community/seo-review.ts';
+import { author, bundle, payload, pgOnly, pgReview, signed } from './html-review.fixture.ts';
+
+for (const decision of ['approved', 'rejected', 'taken_down'] as const) {
+  test('PostgreSQL delivers once and records the authenticated ' + decision + ' decision', pgOnly, async t => {
+    const h = await pgReview(t);
+    const { submission } = await h.service.uploadAndDeploy(author, bundle);
+    const target = { submissionId: submission.id, version: seoVersion(submission) };
+    await h.store.enqueueReviewCard(submission.id, target.version, false);
+    assert.deepEqual((await Promise.all([h.next(), h.next()])).sort(), [false, true]);
+    assert.deepEqual(h.previews, [target]);
+    assert.equal(h.requests.length, 1);
+    assert.equal((await h.retry(target)).status, 409);
+    const message = h.messages.get(h.requests[0].uuid)!;
+    const values = JSON.parse(h.requests[0].content).body.elements[3].columns;
+    const button = values.find((v: typeof values[number]) => v.elements[0].behaviors[0].value.decision === decision);
+    assert.deepEqual(button.elements[0].behaviors[0].value, { ...target, decision });
+    const data = payload(target, message, decision);
+    assert.match(await h.post(signed(payload(target, message, decision, 'visitor'))), /没有审核权限/);
+    assert.deepEqual(await h.logs(), []);
+    assert.equal((await h.store.getSubmission(submission.id))?.moderationStatus, 'pending');
+    const request = signed(data);
+    assert.match(await h.post(request), /审核已完成/);
+    assert.match(await h.post(request), /已处理/);
+    assert.match(await h.post(signed(payload(target, message, 'rejected', 'reviewer-b'))), /已处理/);
+    assert.deepEqual(await h.logs(), [{ actor_id: 'reviewer-a', decision }]);
+    assert.equal((await h.store.getSubmission(submission.id))?.moderationStatus, decision);
+    assert.equal((await h.store.listPublicSubmissions()).length, decision === 'approved' ? 1 : 0);
+    assert.equal(await h.next(), true);
+    assert.equal(await h.next(), false);
+    assert.equal(h.requests[1].path, '/open-apis/im/v1/messages/' + message);
+    assert.match(h.requests[1].content, /reviewer-a/);
+    assert.match(h.requests[1].content, /T\d\d:\d\d:/);
+    assert.ok(!h.requests[1].content.includes('callback'));
+    assert.equal(h.tokens(), 1);
+  });
+}
+
+test('concurrent card decisions have one winner and one audit record', pgOnly, async t => {
+  const h = await pgReview(t);
+  await h.service.uploadAndDeploy(author, bundle);
+  await h.next();
+  const message = h.messages.get(h.requests[0].uuid)!;
+  const results = await Promise.all([
+    h.post(signed(payload(h.previews[0], message, 'approved'))),
+    h.post(signed(payload(h.previews[0], message, 'rejected', 'reviewer-b'))),
+  ]);
+  const won = results.findIndex(value => value.includes('审核已完成'));
+  assert.ok(won >= 0);
+  assert.match(results[1 - won], /已处理/);
+  assert.deepEqual(await h.logs(), [won === 0 ? { actor_id: 'reviewer-a', decision: 'approved' }
+    : { actor_id: 'reviewer-b', decision: 'rejected' }]);
+});
+
+for (const change of ['replace', 'withdraw', 'moderate']) {
+  test('an old card expires after ' + change, pgOnly, async t => {
+    const h = await pgReview(t);
+    const { submission } = await h.service.uploadAndDeploy(author, bundle);
+    await h.next();
+    const message = h.messages.get(h.requests[0].uuid)!;
+    if (change === 'replace') await h.service.uploadAndDeploy(author, {
+      ...bundle, submissionId: submission.id, htmlContent: bundle.htmlContent.replaceAll('Orbit', 'Moon'),
+    });
+    if (change === 'withdraw') await h.service.withdrawSubmission(author, submission.id);
+    if (change === 'moderate') await h.service.moderateSubmission({
+      providedToken: h.adminToken, itemId: submission.id, decision: 'rejected', actorId: 'other',
+    });
+    const before = await h.store.getSubmission(submission.id);
+    assert.match(await h.post(signed(payload(h.previews[0], message, 'approved'))), /已过期，请看新卡片/);
+    assert.deepEqual(await h.store.getSubmission(submission.id), before);
+    assert.equal((await h.logs()).length, change === 'moderate' ? 1 : 0);
+    await h.next();
+    if (change === 'replace') {
+      await h.next();
+      assert.equal(h.messages.size, 2);
+      assert.notEqual(h.previews[0].version, h.previews[1].version);
+    }
+    assert.match(h.requests.find(req => req.method === 'PATCH')!.content, /已过期，请看新卡片/);
+  });
+}
+
+test('failed sends back off and CMS retries cannot duplicate an ambiguous create', pgOnly, async t => {
+  const h = await pgReview(t);
+  await h.service.uploadAndDeploy(author, bundle);
+  h.failures.push('error', 'lost');
+  assert.equal(await h.next(), true);
+  assert.equal(await h.next(), false);
+  assert.equal(h.messages.size, 0);
+  const target = h.previews[0];
+  assert.equal((await h.retry(target, 'invalid')).status, 403);
+  assert.equal((await h.retry(target)).status, 202);
+  assert.equal(await h.next(), true);
+  assert.equal(h.messages.size, 1);
+  assert.equal(await h.next(), false);
+  assert.equal((await h.retry(target)).status, 202);
+  await h.next();
+  assert.equal(h.messages.size, 1);
+  assert.equal(new Set(h.requests.map(r => r.uuid)).size, 1);
+  assert.equal((await h.retry(target)).status, 409);
+  const message = h.messages.get(h.requests[0].uuid)!;
+  assert.match(await h.post(signed(payload(target, message, 'approved'))), /审核已完成/);
+  h.failures.push('error');
+  await h.next();
+  assert.equal((await h.retry(target)).status, 202);
+  await h.next();
+  assert.equal(h.requests.length, 5);
+  assert.deepEqual(h.requests[3], h.requests[4]);
+  assert.equal(h.requests[4].method, 'PATCH');
+});
+
+test('expired ambiguous leases require reconciliation before any further send', pgOnly, async t => {
+  const h = await pgReview(t);
+  await h.service.uploadAndDeploy(author, bundle);
+  h.failures.push('lost');
+  await h.next();
+  await h.pool.query("UPDATE html_review_cards SET uncertain_since = now() - interval '2 hours'");
+  assert.equal((await h.retry(h.previews[0])).status, 202);
+  await h.next();
+  assert.equal(h.requests.length, 1);
+  assert.equal((await h.retry(h.previews[0])).status, 409);
+  assert.equal((await h.pool.query('SELECT status FROM html_review_cards')).rows[0].status, 'unknown');
+});
+
+test('nonce and event receipts span replicas and cannot be reused on another card', pgOnly, async t => {
+  const h = await pgReview(t);
+  await h.service.uploadAndDeploy(author, bundle);
+  await h.next();
+  const first = payload(h.previews[0], h.messages.get(h.requests[0].uuid)!, 'rejected');
+  const request = signed(first);
+  await h.post(request);
+  await h.next();
+  const current = (await h.store.getSubmission(h.previews[0].submissionId))!;
+  await h.service.createSubmission(author, { submissionId: current.id, shareUrl: current.shareUrl,
+    snapshotRevision: current.snapshotRevision!, updatedAt: current.updatedAt });
+  await h.next();
+  const message = h.messages.get(h.requests[2].uuid)!;
+  const second = payload(h.previews[1], message, 'approved');
+  assert.match(await h.post(signed(second, { nonce: request.headers['X-Lark-Request-Nonce'] })), /重复/);
+  second.header.event_id = first.header.event_id;
+  assert.match(await h.post(signed(second)), /重复/);
+  assert.match(await h.post(signed(payload(h.previews[0], message, 'approved'))), /无效/);
+  assert.equal((await h.logs()).length, 1);
+  assert.equal((await h.store.getSubmission(current.id))?.moderationStatus, 'pending');
+});
+
+test('a failed audit rolls back the decision and receipt together', pgOnly, async t => {
+  const h = await pgReview(t);
+  await h.service.uploadAndDeploy(author, bundle);
+  await h.next();
+  const request = signed(payload(h.previews[0], h.messages.get(h.requests[0].uuid)!, 'approved'));
+  await h.pool.query('ALTER TABLE html_community_moderation_log ADD CONSTRAINT unavailable CHECK (false)');
+  assert.match(await h.post(request), /请重试/);
+  assert.equal((await h.store.getSubmission(h.previews[0].submissionId))?.moderationStatus, 'pending');
+  await h.pool.query('ALTER TABLE html_community_moderation_log DROP CONSTRAINT unavailable');
+  assert.match(await h.post(request), /审核已完成/);
+  assert.equal((await h.logs()).length, 1);
+});
+
+test('pending snapshots and their outbox rows commit together', pgOnly, async t => {
+  const h = await pgReview(t);
+  await h.pool.query('ALTER TABLE html_review_cards ADD CONSTRAINT unavailable CHECK (false)');
+  await assert.rejects(h.service.uploadAndDeploy(author, bundle));
+  assert.equal(await h.store.countPendingModeration(), 0);
+});
+
+test('the sender skips stale unsent jobs and immediate approvals', pgOnly, async t => {
+  const h = await pgReview(t, true);
+  const auto = await h.service.uploadAndDeploy(author, bundle);
+  assert.equal(auto.submission.moderationStatus, 'approved');
+  assert.equal(await h.next(), false);
+  const manual = await h.service.uploadAndDeploy(author, { ...bundle, description: '' });
+  assert.equal(manual.submission.moderationStatus, 'pending');
+  await h.service.withdrawSubmission(author, manual.submission.id);
+  assert.equal(await h.next(), true);
+  assert.equal(h.requests.length, 0);
+});
+
+for (const hint of ['clean', 'review', 'thin']) {
+  test('automatic screening finishes before card delivery for ' + hint, pgOnly, async t => {
+    const response = Promise.withResolvers<Response>();
+    const h = await pgReview(t, true, {
+      enabled: true, model: 'fixture', apiKey: crypto.randomUUID(), baseUrl: 'https://example.invalid/internal/v1',
+      reserve: async () => true, fetchImpl: () => response.promise,
+    });
+    const released = Promise.withResolvers<void>();
+    const finish = h.store.finishReviewScreening;
+    h.store.finishReviewScreening = async (...args) => {
+      await finish(...args);
+      released.resolve();
+    };
+    const { submission } = await h.service.uploadAndDeploy(author, bundle);
+    assert.equal(submission.moderationStatus, 'pending');
+    assert.equal(await h.next(), false);
+    response.resolve(Response.json({ choices: [{ message: { content: JSON.stringify({
+      category: 'other', tags: null, seoTitle: 'Orbital overview', seoDescription: null, seoOverview: null,
+      faqs: null, i18n: null, moderationHint: hint,
+    }) } }] }));
+    await released.promise;
+    await h.next();
+    assert.equal(h.messages.size, hint === 'clean' ? 0 : 1);
+    if (hint !== 'clean') assert.match(h.requests[0].content, hint === 'thin' ? /内容太少/ : /需复核/);
+  });
+}
+
+test('the retry budget stops automatic sends and manual retry reuses the job', pgOnly, async t => {
+  const h = await pgReview(t);
+  await h.service.uploadAndDeploy(author, bundle);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    h.failures.push('error');
+    await h.pool.query("UPDATE html_review_cards SET next_attempt_at = now()");
+    assert.equal(await h.next(), true);
+    assert.equal(await h.next(), false);
+  }
+  const { rows } = await h.pool.query('SELECT status, attempts FROM html_review_cards');
+  assert.deepEqual(rows, [{ status: 'failed', attempts: 5 }]);
+  assert.equal((await h.retry(h.previews[0])).status, 202);
+  assert.equal(await h.next(), true);
+  assert.equal(new Set(h.requests.map(req => req.uuid)).size, 1);
+  assert.equal(h.messages.size, 1);
+});
+
+test('an old lease cannot overwrite a later delivery after manual retry', pgOnly, async t => {
+  const h = await pgReview(t);
+  const { submission } = await h.service.uploadAndDeploy(author, bundle);
+  const target = { submissionId: submission.id, version: seoVersion(submission) };
+  const release = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const old = h.run(async () => {
+    started.resolve();
+    await release.promise;
+    return { status: 'retry', ambiguous: true };
+  });
+  await started.promise;
+  assert.equal((await h.retry(target)).status, 409);
+  await h.pool.query("UPDATE html_review_cards SET next_attempt_at = now()");
+  h.failures.push('error');
+  assert.equal(await h.next(), true);
+  assert.equal((await h.retry(target)).status, 202);
+  await h.run(async (job, item) => {
+    release.resolve();
+    await old;
+    return h.send(job, item);
+  });
+  assert.equal(await h.next(), false);
+  assert.equal((await h.pool.query('SELECT status FROM html_review_cards')).rows[0].status, 'sent');
+  assert.equal(h.messages.size, 1);
+});

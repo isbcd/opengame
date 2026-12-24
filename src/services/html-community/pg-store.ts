@@ -14,12 +14,12 @@ import type { Database, DbTransaction } from '../../db/client.ts';
 import { asInsert, asUpdate } from '../../db/helpers.ts';
 import {
   htmlCommunityComments,
-  htmlReviewCards,
   htmlCommunityModerationLog,
   htmlCommunityProfiles,
   htmlCommunityStats,
   htmlCommunitySubmissions,
 } from '../../db/schema/html-community.ts';
+import { htmlReviewCards } from '../../db/schema/html-review.ts';
 import type { HtmlCommunityStorePort } from './ports.ts';
 
 function emptyStats(): HtmlCommunityStats {
@@ -342,8 +342,8 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
       })).onConflictDoNothing({ target: [htmlReviewCards.submissionId, htmlReviewCards.version] });
     },
 
-    async finishReviewScreening(submissionId, version) {
-      await exec.update(htmlReviewCards).set(asUpdate(htmlReviewCards, { status: 'ready', nextAttemptAt: sql`now()` }))
+    async finishReviewScreening(submissionId, version, screeningHint) {
+      await exec.update(htmlReviewCards).set(asUpdate(htmlReviewCards, { status: 'ready', screeningHint, nextAttemptAt: sql`now()` }))
         .where(and(eq(htmlReviewCards.submissionId, submissionId), eq(htmlReviewCards.version, version),
           eq(htmlReviewCards.status, 'screening')));
     },
@@ -576,6 +576,10 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
   return store;
 }
 
-export function createPgHtmlCommunityStore(db: Database | DbTransaction): HtmlCommunityStorePort {
-  return createStoreOnExecutor(db as DbExecutor, !('$client' in db));
+export function createPgHtmlCommunityStore(db: Database): HtmlCommunityStorePort {
+  return createStoreOnExecutor(db, false);
+}
+
+export function createTransactionalHtmlCommunityStore(tx: DbTransaction): HtmlCommunityStorePort {
+  return createStoreOnExecutor(tx as DbExecutor, true);
 }
