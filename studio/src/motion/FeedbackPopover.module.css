@@ -162,10 +162,8 @@
   border-color: var(--motion-border-strong);
 }
 
-.textarea:focus,
-.input:focus,
-.textarea:focus-visible,
-.input:focus-visible {
+:global(:root[data-motion-ui]) .textarea:is(:focus, :focus-visible),
+:global(:root[data-motion-ui]) .input:is(:focus, :focus-visible) {
   outline: none;
   box-shadow: none;
   border-color: var(--motion-focus);
