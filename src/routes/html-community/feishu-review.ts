@@ -18,24 +18,26 @@ const callback = z.object({
     }) }),
   }),
 });
-const challenge = z.object({ type: z.literal('url_verification'), challenge: id, token: id });
+const envelope = z.object({ encrypt: z.string() }).strict();
+const challenge = z.object({ type: z.literal('url_verification'), challenge: id, token: id }).strict();
 
 function equal(a: string, b: string) {
-  const left = Buffer.from(a);
-  const right = Buffer.from(b);
-  return left.length === right.length && timingSafeEqual(left, right);
+  const digest = (value: string) => createHash('sha256').update(value).digest();
+  return timingSafeEqual(digest(a), digest(b));
 }
 
 function decode(headers: Headers, body: Buffer, key: string) {
   const timestamp = headers.get('X-Lark-Request-Timestamp') ?? '';
-  const nonce = headers.get('X-Lark-Request-Nonce');
   const signature = headers.get('X-Lark-Signature');
-  if (!nonce || nonce.length > 128 || !signature || !/^\d{10}$/.test(timestamp) ||
-      Math.abs(Date.now() - Number(timestamp) * 1000) > 300_000) return;
-  const digest = createHash('sha256').update(timestamp).update(nonce).update(key).update(body).digest('hex');
-  if (!equal(signature, digest)) return;
-  const { encrypt } = JSON.parse(body.toString('utf8'));
-  if (typeof encrypt !== 'string') return;
+  let nonce: string | null = null;
+  if (signature !== null) {
+    nonce = headers.get('X-Lark-Request-Nonce');
+    if (!nonce || nonce.length > 128 || !/^\d{10}$/.test(timestamp) ||
+        Math.abs(Date.now() - Number(timestamp) * 1000) > 300_000) return;
+    const digest = createHash('sha256').update(timestamp).update(nonce).update(key).update(body).digest('hex');
+    if (!equal(signature, digest)) return;
+  }
+  const { encrypt } = envelope.parse(JSON.parse(body.toString('utf8')));
   const bytes = Buffer.from(encrypt, 'base64');
   if (bytes.length < 32 || bytes.length % 16 || bytes.toString('base64') !== encrypt) return;
   const decipher = createDecipheriv('aes-256-cbc', createHash('sha256').update(key).digest(), bytes.subarray(0, 16));
@@ -57,10 +59,12 @@ export function createFeishuReviewRoutes(config: ReviewConfig, apply: Apply) {
       return c.body(null, 403);
     }
     if (!request) return c.body(null, 403);
-    const verification = challenge.safeParse(request.payload);
-    if (verification.success && equal(verification.data.token, settings.token)) {
+    if (request.payload && typeof request.payload === 'object' && 'type' in request.payload) {
+      const verification = challenge.safeParse(request.payload);
+      if (!verification.success || !equal(verification.data.token, settings.token)) return c.body(null, 403);
       return c.json({ challenge: verification.data.challenge });
     }
+    if (!request.nonce) return c.body(null, 403);
     const parsed = callback.safeParse(request.payload);
     if (!parsed.success) return c.body(null, 403);
     const { event, header } = parsed.data;

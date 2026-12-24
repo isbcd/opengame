@@ -58,6 +58,63 @@ test('callbacks require current authenticated ciphertext and the correct applica
   assert.equal((await disabled.request('/feishu', request)).status, 404);
 });
 
+function verificationOnly() {
+  const calls: unknown[] = [];
+  const route = createFeishuReviewRoutes(config, async action => {
+    calls.push(action);
+    return 'accepted';
+  });
+  return async (request: RequestInit) => {
+    const response = await route.request('/feishu', request);
+    assert.deepEqual(calls, []);
+    return response;
+  };
+}
+
+function withoutSignature(request: ReturnType<typeof signed>) {
+  return { ...request, headers: { 'Content-Type': 'application/json' } };
+}
+
+test('address verification returns only the requested challenge', async () => {
+  const post = verificationOnly();
+  const challenge = randomUUID();
+  const request = signed({ type: 'url_verification', challenge, token: settings.token });
+  for (const req of [withoutSignature(request), request]) {
+    const response = await post(req);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { challenge });
+  }
+});
+
+test('address verification validates the complete request', async () => {
+  const post = verificationOnly();
+  const data = { type: 'url_verification', challenge: randomUUID(), token: settings.token };
+  const card = payload({ submissionId: 'item', version: 'a'.repeat(64) }, 'message', 'approved');
+  for (const req of [
+    signed({ ...data, token: randomUUID() }), signed(data, { plaintext: true }), signed(data, { wrongKey: true }),
+    signed({ ...data, type: 'other' }), signed({ ...data, action: card.event.action }),
+    signed({ ...data, event: card.event }), signed({ ...data, ...card }),
+  ]) {
+    assert.equal((await post(withoutSignature(req))).status, 403);
+    assert.equal((await post(req)).status, 403);
+  }
+  for (const signature of ['', '0'.repeat(64)]) {
+    const req = signed(data);
+    req.headers['X-Lark-Signature'] = signature;
+    assert.equal((await post(req)).status, 403);
+  }
+});
+
+for (const kind of ['incomplete', 'invalid', 'expired'] as const) {
+  test('review actions reject ' + kind + ' request metadata', async () => {
+    const post = verificationOnly();
+    const data = payload({ submissionId: 'item', version: 'a'.repeat(64) }, 'message', 'approved');
+    const req = signed(data, { seconds: kind === 'expired' ? -600 : 0 });
+    if (kind === 'invalid') req.headers['X-Lark-Signature'] = '0'.repeat(64);
+    assert.equal((await post(kind === 'incomplete' ? withoutSignature(req) : req)).status, 403);
+  });
+}
+
 test('slow persistence returns a pending toast within the callback deadline', async () => {
   const route = createFeishuReviewRoutes(config, () => new Promise(() => {}));
   const request = signed(payload({ submissionId: 'item', version: 'a'.repeat(64) }, 'message', 'approved'));
