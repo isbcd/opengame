@@ -676,16 +676,19 @@
   color: var(--wa-dim);
   font-size: 11px;
   font-weight: 600;
-  white-space: nowrap;
 }
 
-.od-wa-price-tbl th:nth-child(3),
-.od-wa-price-tbl td:nth-child(3) {
+.od-wa-price-tbl :is(th, td) {
+  overflow-wrap: anywhere;
+}
+
+.od-wa-price-tbl :is(th, td):last-child {
+  width: 36%;
   text-align: right;
-  white-space: nowrap;
 }
 
-.od-wa-price-tbl td:nth-child(2) {
+.od-wa-price-tbl th:last-child,
+.od-wa-price-tbl .od-wa-mono {
   white-space: nowrap;
 }
 
