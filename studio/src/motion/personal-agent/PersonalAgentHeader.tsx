@@ -30,6 +30,8 @@ type PersonalAgentHeaderProps = {
   onManageChannels: () => void;
   onAlertsOpenChange: (open: boolean) => void;
   onRefresh: () => void;
+  authRequired?: boolean;
+  onSignIn?: () => void;
 };
 
 export function PersonalAgentHeader({
@@ -52,6 +54,8 @@ export function PersonalAgentHeader({
   onManageChannels,
   onAlertsOpenChange,
   onRefresh,
+  authRequired = false,
+  onSignIn,
 }: PersonalAgentHeaderProps) {
   const { t } = useI18n();
 
@@ -175,6 +179,20 @@ export function PersonalAgentHeader({
           <HelpMenu inline />
         </div>
       </header>
+
+      {authRequired && (
+        <div className="om-pa-error-bar" role="alert">
+          <span className="om-pa-error-copy">
+            <RemixIcon name="lock-line" size={15} />
+            <span>{t('Sign in to use your Personal Agent.')}</span>
+          </span>
+          {onSignIn && (
+            <Button variant="plain" type="button" className="om-pa-action-btn" onClick={onSignIn}>
+              {t('Sign in')}
+            </Button>
+          )}
+        </div>
+      )}
 
       {error && (
         <div className="om-pa-error-bar" role="alert">

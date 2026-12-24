@@ -226,14 +226,12 @@ export function FeishuQuickConnectCard({
           <strong>{t('Auto-create a personal bot')}</strong>
           <FeishuVisibilityPopover domain={domain} triggerLabel={t('Visible to you only')} />
         </div>
-        <div className="om-channel-region-segmented" role="radiogroup" aria-label={t('Service region')}>
+        <div className="om-segmented om-channel-region-segmented" role="group" aria-label={t('Service region')}>
           <Button
             variant="plain"
             type="button"
-            role="radio"
-            aria-checked={!isLark}
-            data-active={!isLark ? 'true' : 'false'}
-            className="om-channel-region-option"
+            className="om-nav-item"
+            aria-pressed={!isLark}
             onClick={() => handleSelectDomain('feishu')}
           >
             {t('Feishu (China)')}
@@ -241,10 +239,8 @@ export function FeishuQuickConnectCard({
           <Button
             variant="plain"
             type="button"
-            role="radio"
-            aria-checked={isLark}
-            data-active={isLark ? 'true' : 'false'}
-            className="om-channel-region-option"
+            className="om-nav-item"
+            aria-pressed={isLark}
             onClick={() => handleSelectDomain('lark')}
           >
             {t('Lark (International)')}
@@ -255,9 +251,10 @@ export function FeishuQuickConnectCard({
       {phase === 'idle' && (
         <div className="om-channel-quick-cta-row">
           <Button
-            variant="plain"
+            variant="ghost"
             type="button"
-            className="om-channels-primary-btn"
+            className="om-button"
+            data-primary=""
             onClick={() => void handleStart()}
           >
             <RemixIcon name="flashlight-line" size={14} />
@@ -290,15 +287,16 @@ export function FeishuQuickConnectCard({
                 href={session.verificationUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="om-channels-primary-btn om-channel-link-btn"
+                className="om-button om-channel-link-btn"
+                data-primary=""
               >
                 <RemixIcon name="external-link-line" size={14} />
                 <span>{isLark ? t('Open in Lark') : t('Open in Feishu')}</span>
               </a>
               <Button
-                variant="plain"
+                variant="ghost"
                 type="button"
-                className="om-channels-tonal-btn"
+                className="om-button"
                 onClick={() => void handleStart()}
               >
                 <RemixIcon name="refresh-line" size={14} />
@@ -330,9 +328,9 @@ export function FeishuQuickConnectCard({
                   : (errorMessage || (isLark ? t('Could not complete Lark 1-click connect.') : t('Could not complete Feishu 1-click connect.')))}
             </p>
             <Button
-              variant="plain"
+              variant="ghost"
               type="button"
-              className="om-channels-tonal-btn"
+              className="om-button"
               onClick={() => void handleStart()}
             >
               <RemixIcon name="refresh-line" size={14} />

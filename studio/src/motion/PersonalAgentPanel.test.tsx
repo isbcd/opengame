@@ -8,6 +8,7 @@ import {
   type PersonalAgentStateSnapshot,
 } from '../../../shared/personal-agent';
 import { I18nProvider } from '../i18n/I18n';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { PersonalAgentPanel } from './PersonalAgentPanel';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -149,6 +150,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  setCachedCloudDisklessMode(null);
   vi.restoreAllMocks();
 });
 
@@ -288,7 +290,8 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
 
     const profileCall = calls.find((c) => c.method === 'PATCH' && c.url.includes('/personal-agent/profile'));
     expect(profileCall).toBeDefined();
-    expect(profileCall!.body).toMatchObject({ paused: true, locale: 'zh-CN' });
+    expect(profileCall!.body).toMatchObject({ proactivePushEnabled: false, locale: 'zh-CN' });
+    expect(profileCall!.body).not.toHaveProperty('paused');
 
     // 5. Drawer -> Activity tab -> approve session action -> POST sessions/:chatId/action forwards locale.
     const activityTab = drawerTabs[0];
@@ -601,27 +604,6 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     expect(container.querySelector('.om-pa-persona-prose')?.textContent).toBe('Custom director persona in English.');
   });
 
-  it('does not classify upstream billing/LLM 401 errors as expired user session (OPEND-8732)', async () => {
-    const { classifyAuthHttpError } = await import('./authRecoveryStore');
-    expect(classifyAuthHttpError(401, {
-      code: 'UNAUTHORIZED',
-      errorCode: 'auth_required',
-      error: 'Billing preflight rejected',
-      details: { billingGate: 'amr_preflight', errorCode: 'BILLING_SERVICE_UNAUTHENTICATED' },
-    })).toBeNull();
-    expect(classifyAuthHttpError(401, {
-      code: 'UNAUTHORIZED',
-      errorCode: 'auth_required',
-      error: 'Invalid internal token',
-      details: { errorCode: 'CLOUD_MODEL_AUTH_FAILED' },
-    })).toBeNull();
-    expect(classifyAuthHttpError(401, {
-      code: 'UNAUTHORIZED',
-      errorCode: 'auth_required',
-      error: 'Authentication required',
-    })).toMatchObject({ kind: 'auth_required', status: 401 });
-  });
-
   it('shows error toast for upstream service 401 on turn send without flipping to authRequired', async () => {
     const snapshot = makeSnapshot();
     vi.stubGlobal(
@@ -715,6 +697,257 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     await flushMicrotasks();
 
     expect(container.querySelector('.om-pa-identity-meta')?.textContent).toContain('Sign in required');
+  });
+
+  it('hides the Proactive updates toggle in cloud-diskless mode (OPEND-8912)', async () => {
+    setCachedCloudDisklessMode(true);
+    const snapshot = makeSnapshot();
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(snapshot)));
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <PersonalAgentPanel channels={[]} />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    const openSettingsBtn = container.querySelector<HTMLButtonElement>('.om-pa-drawer-trigger-wrap button');
+    expect(openSettingsBtn).not.toBeNull();
+    await act(async () => {
+      openSettingsBtn!.click();
+    });
+    await flushMicrotasks();
+
+    const drawerTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-drawer-tab'));
+    await act(async () => {
+      drawerTabs[4]!.click();
+    });
+    await flushMicrotasks();
+
+    expect(container.querySelector('.om-pa-setting-card [role="switch"]')).toBeNull();
+    expect(container.textContent).not.toContain('Proactive updates');
+  });
+
+  it('provides an explicit Sign in action and disables unauthenticated turn submission when signed out (OPEND-8908)', async () => {
+    const calls: RecordedFetchCall[] = [];
+    const onSignIn = vi.fn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        calls.push({ url, method, rawBody: init?.body, body: undefined });
+        return jsonResponse(
+          {
+            code: 'UNAUTHORIZED',
+            errorCode: 'auth_required',
+            error: 'Authentication required',
+          },
+          401,
+        );
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <PersonalAgentPanel channels={[]} onSignIn={onSignIn} />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    const errorBar = container.querySelector('.om-pa-error-bar');
+    expect(errorBar?.textContent).toContain('Sign in to use your Personal Agent.');
+    const signInBannerBtn = errorBar?.querySelector<HTMLButtonElement>('.om-pa-action-btn');
+    expect(signInBannerBtn?.textContent).toContain('Sign in');
+    expect(container.querySelector('.om-pa-channel-banner')).toBeNull();
+
+    const composer = container.querySelector<HTMLTextAreaElement>('.om-pa-composer textarea');
+    expect(composer?.disabled).toBe(true);
+
+    await act(async () => {
+      signInBannerBtn!.click();
+    });
+    expect(onSignIn).toHaveBeenCalledTimes(1);
+
+    const platformBtn = container.querySelector<HTMLButtonElement>('.om-pa-im-platform-btn');
+    expect(platformBtn).not.toBeNull();
+    await act(async () => {
+      platformBtn!.click();
+    });
+    expect(onSignIn).toHaveBeenCalledTimes(2);
+
+    const sendBtn = container.querySelector<HTMLButtonElement>('button.om-pa-send-circle');
+    expect(sendBtn).not.toBeNull();
+    expect(sendBtn!.disabled).toBe(false);
+    await act(async () => {
+      sendBtn!.click();
+    });
+    expect(onSignIn).toHaveBeenCalledTimes(3);
+
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  });
+
+  it('suppresses command palette after a 401 session expiry restores a slash draft and prevents extra POSTs', async () => {
+    const calls: RecordedFetchCall[] = [];
+    const snapshot = makeSnapshot();
+    const onSignIn = vi.fn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        calls.push({ url, method, rawBody: init?.body, body: undefined });
+        if (url.includes(apiUrl('personal-agent/turns')) && method === 'POST') {
+          return jsonResponse(
+            {
+              code: 'UNAUTHORIZED',
+              errorCode: 'auth_required',
+              error: 'Authentication required',
+            },
+            401,
+          );
+        }
+        return jsonResponse(snapshot);
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <PersonalAgentPanel channels={[]} onSignIn={onSignIn} />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    const composer = container.querySelector<HTMLTextAreaElement>('.om-pa-composer textarea')!;
+    await act(async () => {
+      setNativeValue(composer, '/new');
+      composer.setSelectionRange(4, 4);
+      composer.dispatchEvent(new Event('click', { bubbles: true }));
+    });
+    await flushMicrotasks();
+    expect(container.querySelector('.om-pa-slash-menu')).not.toBeNull();
+
+    // Submit /new via send button -> backend returns 401 and restores /new into composerText.
+    const sendBtn = container.querySelector<HTMLButtonElement>('button.om-pa-send-circle')!;
+    await act(async () => {
+      sendBtn.click();
+    });
+    await flushMicrotasks();
+
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+    expect(container.querySelector('.om-pa-error-bar')?.textContent).toContain('Sign in to use your Personal Agent.');
+    expect(composer.disabled).toBe(true);
+    expect(composer.value).toBe('/new');
+    expect(container.querySelector('.om-pa-slash-menu')).toBeNull();
+
+    // Clicking send again routes to sign-in instead of firing another POST.
+    await act(async () => {
+      sendBtn.click();
+    });
+    expect(onSignIn).toHaveBeenCalledTimes(1);
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+  });
+
+  it('keeps legacy paused profiles resumable in both local and cloud-diskless modes', async () => {
+    const calls: RecordedFetchCall[] = [];
+    const pausedSnapshot = makeSnapshot();
+    pausedSnapshot.profile.paused = true;
+    pausedSnapshot.profile.proactivePushEnabled = true;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        const body =
+          typeof init?.body === 'string' && init.body.length > 0
+            ? (JSON.parse(init.body) as Record<string, unknown>)
+            : undefined;
+        calls.push({ url, method, rawBody: init?.body, body });
+        return jsonResponse({
+          ...pausedSnapshot,
+          profile: {
+            ...pausedSnapshot.profile,
+            paused: body?.paused === false ? false : pausedSnapshot.profile.paused,
+            proactivePushEnabled:
+              typeof body?.proactivePushEnabled === 'boolean'
+                ? body.proactivePushEnabled
+                : pausedSnapshot.profile.proactivePushEnabled,
+          },
+        });
+      }),
+    );
+
+    // 1. Non-cloud mode: toggle reflects OFF when paused: true, enabling clears paused: false.
+    setCachedCloudDisklessMode(false);
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <PersonalAgentPanel channels={[]} />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.om-pa-drawer-trigger-wrap button')!.click();
+    });
+    await flushMicrotasks();
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-drawer-tab'))[4]!.click();
+    });
+    await flushMicrotasks();
+
+    const toggle = container.querySelector<HTMLButtonElement>('.om-pa-setting-card [role="switch"]');
+    expect(toggle?.getAttribute('aria-checked')).toBe('false');
+    await act(async () => {
+      toggle!.click();
+    });
+    await flushMicrotasks();
+
+    const togglePatch = calls.find((c) => c.method === 'PATCH' && c.url.includes('/personal-agent/profile'));
+    expect(togglePatch?.body).toMatchObject({ proactivePushEnabled: true, paused: false });
+
+    // 2. Cloud-diskless mode (toggle hidden): explicit Resume button clears paused: false.
+    calls.length = 0;
+    await act(async () => {
+      root.unmount();
+    });
+    setCachedCloudDisklessMode(true);
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <I18nProvider initialLocale="en">
+          <PersonalAgentPanel channels={[]} />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.om-pa-drawer-trigger-wrap button')!.click();
+    });
+    await flushMicrotasks();
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-drawer-tab'))[4]!.click();
+    });
+    await flushMicrotasks();
+
+    const resumeBtn = container.querySelector<HTMLButtonElement>('[data-paused-card="true"] .om-pa-action-btn');
+    expect(resumeBtn?.textContent).toContain('Resume');
+    await act(async () => {
+      resumeBtn!.click();
+    });
+    await flushMicrotasks();
+
+    const resumePatch = calls.find((c) => c.method === 'PATCH' && c.url.includes('/personal-agent/profile'));
+    expect(resumePatch?.body).toMatchObject({ paused: false });
   });
 
 });

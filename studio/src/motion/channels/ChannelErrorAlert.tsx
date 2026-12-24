@@ -107,9 +107,9 @@ export function ChannelErrorAlert({
             <div className="om-channel-error-alert-actions">
               {onOpenGuide && (hasGuideAction || alert.guideStepHint) && (
                 <Button
-                  variant="plain"
+                  variant="ghost"
                   type="button"
-                  className="om-channels-tonal-btn"
+                  className="om-button"
                   onClick={() => onOpenGuide(alert.guideStepHint)}
                 >
                   <RemixIcon name="book-open-line" size={13} />
@@ -131,9 +131,9 @@ export function ChannelErrorAlert({
 
               {compact && hasDetails && (
                 <Button
-                  variant="plain"
+                  variant="ghost"
                   type="button"
-                  className="om-channels-tonal-btn"
+                  className="om-button"
                   aria-expanded={expanded}
                   onClick={() => setExpanded((prev) => !prev)}
                 >

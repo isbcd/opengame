@@ -163,6 +163,8 @@ export type OutboundChannelMessage = {
   chatId: string;
   threadId?: string;
   replyToMessageId?: string;
+  progressMessageId?: string;
+  workingReactionHandle?: ChannelReactionHandle;
   title?: string;
   subtitle?: string;
   statusLabel?: string;
@@ -387,6 +389,8 @@ export type ChannelTurnInboundContext = {
   threadKey: string;
   threadId?: string;
   messageId?: string;
+  progressMessageId?: string;
+  workingReactionHandle?: ChannelReactionHandle;
   senderId: string;
   senderName?: string;
   chatType: 'dm' | 'group';
