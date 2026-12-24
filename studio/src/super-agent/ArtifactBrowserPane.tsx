@@ -4046,11 +4046,12 @@ export function ArtifactBrowserPane({
   const sourceUpdateAnchor = useOptionalWorkspaceChrome()?.setSourceUpdateAnchor;
   const linkOnly = !embeddedEditors && !isOpenDesignCloudArtifact && ['web', 'design-project', 'motion-project'].includes(activeArtifact?.kind ?? '');
   const hasModeSwitch = (embeddedEditors && !isOpenDesignCloudArtifact && activeArtifact?.kind === 'design-project') || Boolean(activeGameProjectId && !isGameTrial);
+  const isGameOwner = gameMeta?.game?.isOwner !== false && gameSnapshot?.isOwner !== false;
   const canCloudShare = !showNewTab && (
     (embeddedEditors && activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId) && !chatRunning)
     || (!cloud && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId))
     // A game still building its placeholder or stopped before finishing has nothing to share yet (OPEND-6782).
-    || (Boolean(gameCloudTarget) && (!cloud || Boolean(publishGameId)) && !previewBuild.stalledBuild && !previewBuild.isBuilding)
+    || (Boolean(gameCloudTarget) && isGameOwner && (!cloud || Boolean(publishGameId)) && !previewBuild.stalledBuild && !previewBuild.isBuilding)
   );
   const activeDeviceIcon = activeArtifact?.kind === 'web'
     ? (webDevicePreset === 'mobile' ? 'smartphone-line' : webDevicePreset === 'tablet' ? 'tablet-line' : 'computer-line')
@@ -4476,7 +4477,7 @@ export function ArtifactBrowserPane({
     </Tooltip>
   ) : null;
 
-  const publishTriggerNode = !showNewTab && activeArtifact?.kind === 'game-project' && publishGameId && !previewBuild.stalledBuild && !previewBuild.isBuilding ? (
+  const publishTriggerNode = !showNewTab && activeArtifact?.kind === 'game-project' && publishGameId && isGameOwner && !previewBuild.stalledBuild && !previewBuild.isBuilding ? (
     <Button
       variant="plain"
       type="button"

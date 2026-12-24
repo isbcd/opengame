@@ -373,16 +373,39 @@ export function ApplicationAccountMenu({
               detail={activeWorkspace?.name ?? workspaces[0]?.name}
             >
               <MenuRadioGroup value={activeWorkspace?.id ?? workspaces[0]?.id ?? ''}>
-                {workspaces.map(ws => (
-                  <MenuRadioItem
-                    key={ws.id}
-                    value={ws.id}
-                    closeOnClick
-                    onClick={() => void switchWorkspace(ws.id)}
-                  >
-                    {ws.name}
-                  </MenuRadioItem>
-                ))}
+                {workspaces.map(ws => {
+                  const typeLabel = ws.workspaceType === 'team' ? t('Team') : ws.workspaceType === 'personal' ? t('Personal') : null;
+                  const roleLabel = ws.role === 'owner'
+                    ? t('Owner')
+                    : ws.role === 'admin'
+                      ? t('Admin')
+                      : ws.role === 'viewer'
+                        ? t('Viewer')
+                        : ws.role === 'editor'
+                          ? t('Member')
+                          : null;
+                  const meta = [typeLabel, roleLabel].filter(Boolean).join(' · ');
+                  return (
+                    <MenuRadioItem
+                      key={ws.id}
+                      value={ws.id}
+                      closeOnClick
+                      onClick={() => void switchWorkspace(ws.id)}
+                    >
+                      <span className={balanceStyles.workspaceMenuRow}>
+                        <span className={balanceStyles.workspaceMenuName}>{ws.name}</span>
+                        {meta && (
+                          <span
+                            data-testid={`workspace-menu-meta-${ws.id}`}
+                            className={balanceStyles.workspaceMenuMeta}
+                          >
+                            {meta}
+                          </span>
+                        )}
+                      </span>
+                    </MenuRadioItem>
+                  );
+                })}
               </MenuRadioGroup>
               <MenuSeparator />
               <MenuItem onClick={() => openTeamConsole('create')}>
