@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { STUDIO_LOGOUT_REVISION } from '../../../shared/draft-carry';
 import { currentGameUrl } from '../gameHostBoundary/chrome';
@@ -6,7 +6,7 @@ import { holdSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { landingRequest, silentLandingRestore, type LandingEntry } from './optimisticHandoff';
-import { peekLandingHomeHandoffId, sameHostedAccountIdentity, type HostedAccountIdentity } from './landingHomeHandoff';
+import { peekLandingHomeHandoffId, readLandingHomeHandoff, sameHostedAccountIdentity, type HostedAccountIdentity } from './landingHomeHandoff';
 
 export function pageOwnerChanged(owner: HostedAccountIdentity) {
   const page = getPrivateSwrIdentity();
@@ -31,6 +31,7 @@ type StoredDraft = {
   submitted?: { id: string; prompt: string; files: string };
 };
 
+export const reattachFiles = 'Text added. Please add the attachments again here.';
 export const transferFailed = 'Your prompt could not be transferred. Resubmit it from the homepage.';
 
 type DraftOptions = {
@@ -108,13 +109,41 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     return saved;
   }, []);
 
+  const [recovery, setRecovery] = useState(0);
+  const recoverPending = useCallback((id: string) => {
+    const saved = !window.opener && readDraft();
+    if (!saved || !saved.pendingUploads || saved.payload.requestId !== id) return false;
+    // Reuse the normal account-checked restore after the expired link has been removed.
+    setRecovery(value => value + 1);
+    return true;
+  }, []);
+
+  useEffect(() => () => { current.current = null; }, []);
+  const checkUploads = useCallback(async (draft: StoredDraft, blocked = false) => {
+    const id = draft.payload.requestId;
+    if (!draft.pendingUploads || !id) return;
+    let found = false;
+    const source = await readLandingHomeHandoff(id, () => { found = true; }).catch(() => 'unavailable');
+    if (current.current !== draft || !draft.pendingUploads || latest.current.cloudGuest || pageOwnerChanged(draft.owner)) return;
+    if (!blocked && source === 'unavailable') latest.current.onNotice?.(transferFailed);
+    // A present but unreadable record is not proof of absence.
+    if (source !== 'expired' && (source !== null || found)) return;
+    const saved = readDraft();
+    if (saved && (saved.payload.requestId !== id || !sameHostedAccountIdentity(saved.owner, draft.owner))) return;
+    // Preserve both the editor snapshot and the ID of any unconfirmed submission.
+    draft.pendingUploads = false;
+    persist(draft);
+    latest.current.onNotice?.(reattachFiles);
+  }, [persist]);
+
   const submissionSource = useCallback((draft: StoredDraft) => {
     if (draft !== current.current || !draft.payload.requestId || draft.pendingUploads) {
       latest.current.onNotice?.(transferFailed);
+      if (draft === current.current) void checkUploads(draft, true);
       return false;
     }
     return draft.payload.requestId;
-  }, []);
+  }, [checkUploads]);
 
   const actions = useCallback((draft: StoredDraft): NonNullable<LandingEntry[typeof landingRequest]> => ({
     consumeLanding() {
@@ -150,7 +179,8 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
       newChat: true, [silentLandingRestore]: true, [landingRequest]: actions(saved) };
     holdSuperAgentHandoff(entry);
     latest.current.applyPendingHandoff();
-  }, [actions]);
+    void checkUploads(saved);
+  }, [actions, checkUploads]);
 
   const keepExisting = useCallback((id: string, owner: HostedAccountIdentity | null, queued: boolean) => {
     const snapshot = editor.current;
@@ -184,7 +214,7 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
       restore(saved);
     });
     return () => { cancelled = true; };
-  }, [active, chatId, cloudAccountEpoch, cloudGuest, identify, leave, restore]);
+  }, [active, chatId, cloudAccountEpoch, cloudGuest, identify, leave, recovery, restore]);
 
   const remember = useCallback((
     owner: HostedAccountIdentity, payload: LandingEntry, temporary: boolean,
@@ -241,5 +271,5 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     return persist(draft);
   }, [clear, persist]);
 
-  return { remember, clear, onEditor, keepExisting, sourceId };
+  return { remember, clear, onEditor, keepExisting, sourceId, recoverPending };
 }
