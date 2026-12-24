@@ -86,7 +86,7 @@ export function orderedShots(script: z.infer<typeof productionScript>, input: un
     const { activeTakeIndex, takeHistory, lastJobId } = node.data;
     const selected = activeTakeIndex === undefined ? undefined : videoTake.safeParse(takeHistory?.[activeTakeIndex]).data;
     const retained = status === 'error' && lastJobId && selected && lastJobId !== selected.id &&
-      outputAssets?.length === 1 && selected.id === outputAssets[0].id && selected.outputAssets[0].id === selected.id;
+      outputAssets?.length === 1 && selected.outputAssets[0].id === outputAssets[0].id;
     // Never treat a stale take or an altered canvas as permission to buy a replacement.
     const hasTake = status === 'completed' || retained;
     if (stale || (outputAssets?.length && (!hasTake || outputAssets[0].kind !== 'video'))) {

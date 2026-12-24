@@ -1243,7 +1243,25 @@ describe('OPEND-8361 generation recovery', () => {
     });
   }
 
+  it('persists only the confirmed moderation stage without provider detail', async () => {
+    for (const [code, message, stage] of [
+      ['CONTENT_POLICY_VIOLATION', 'private OutputImageSensitiveContentDetected', 'output'],
+      ['invalid_request', 'private output_policy', 'output'],
+      ['output_moderation_blocked', 'private', 'output'],
+      ['input_moderation_blocked', 'private', 'input'],
+    ]) {
+      const f = fixture('video');
+      Object.assign(f.order, { quote_id: 'confirmed' });
+      await f.send(() => Response.json({ error: { code, message } }, { status: 400 }));
+      assert.equal(f.job.errorCode, 'CONTENT_POLICY_VIOLATION');
+      assert.equal(f.job.errorMessage, stage + '_policy_rejected');
+    }
+  });
+
   for (const [code, message, policy] of [
+    ['safety_system_unavailable', 'Content safety system unavailable'],
+    ['moderation_timeout', 'Content moderation timed out'],
+    ['invalid_request', 'Invalid parameter: content_moderation'],
     ['CONTENT_POLICY_VIOLATION', 'blocked', true],
     ['invalid_request', 'Input rejected by content moderation', true],
     ['', '参考素材未通过内容审核', true],

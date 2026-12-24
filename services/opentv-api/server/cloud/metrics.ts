@@ -1,3 +1,4 @@
+import { isNonContentPolicyFault } from '../../../../packages/opentv-shared/content-policy.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -43,10 +44,6 @@ const ALLOWED_FAILURE_CODES = new Set<string>([
   'quote_required', 'not_found', 'conflict', 'rate_limited', 'timeout',
   'upstream_error', 'service_unavailable', 'other',
 ]);
-// Availability, timeout, billing/quota/rate-limit and risk-policy faults share tokens with content
-// moderation codes but are never content-policy rejections. Applied before the positive match.
-const NON_CONTENT_POLICY_CODE_RE =
-  /(?:unavailable|timeout|timed_out|service_error|internal_error|bad_gateway|unreachable|overload|rate_limit|quota|billing|risk_policy|insufficient)/;
 // Underscore is a valid token boundary so prefixed codes like `input_moderation_blocked`,
 // `output_policy_violation` and `output_nsfw` match. Concatenated provider codes
 // (`InputImageSensitiveContentDetected`, `DataInspectionFailed`) are matched unanchored.
@@ -157,7 +154,7 @@ export function sanitizeTraceCarrier(
 export function isContentPolicyCode(raw?: string | null): boolean {
   if (!raw) return false;
   const normalized = raw.trim().toLowerCase().replace(/-/g, '_');
-  if (!normalized || NON_CONTENT_POLICY_CODE_RE.test(normalized)) return false;
+  if (!normalized || isNonContentPolicyFault(normalized)) return false;
   return CONTENT_POLICY_CODE_RE.test(normalized);
 }
 

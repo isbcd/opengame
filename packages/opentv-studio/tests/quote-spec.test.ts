@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { contentPolicyCategory } from '../../opentv-shared/content-policy.ts';
 import { quoteSpecCode, quoteSpecMessage } from '../../opentv-shared/quote-spec.ts';
 import { getTranslations } from '../web/src/i18n/index.ts';
 import { locales } from '../web/src/i18n/locale.ts';
@@ -74,6 +75,19 @@ const moderationNotices = {
   'ja-JP': '生成されたコンテンツが安全性チェックに合格しませんでした。プロンプトを調整して、もう一度お試しください。',
   'ko-KR': '생성된 콘텐츠가 안전성 검사를 통과하지 못했습니다. 프롬프트를 수정한 후 다시 시도해 주세요.',
 };
+
+test('stage-named moderation and finish reasons select the matching notice', () => {
+  assert.equal(contentPolicyCategory('input_moderation_blocked'), 'input_policy_rejected');
+  for (const raw of ['output_moderation_blocked', 'finish_reason: content_filter', 'output_policy_rejected']) {
+    assert.equal(formatUserError(raw, 'en-US', { errorCode: 'CONTENT_POLICY_VIOLATION' }), moderationNotices['en-US']);
+  }
+});
+
+test('safety outages and validation errors do not offer prompt edits', () => {
+  for (const raw of ['Content safety system unavailable', 'Content moderation timed out', 'Invalid parameter: content_moderation']) {
+    assert.equal(isContentSafetyError(raw), false);
+  }
+});
 
 for (const locale of ['zh-CN', 'en-US', 'ja-JP', 'ko-KR'] as const) {
   const errorCode = 'CONTENT_POLICY_VIOLATION';

@@ -127,3 +127,16 @@ it('only keeps the selected video after a failed replacement and never buys it a
     assert.throws(() => read(patch), /CANVAS_CHANGED/);
   }
 });
+
+it('retains a dropped video after a failed retake but rejects asset drift and the failed job itself', () => {
+  const outputAssets = [{ id: 'clip', kind: 'video' }];
+  const take = { id: 'drop-clip-1', outputAssets };
+  const read = (patch = {}) => orderedShots(script, {
+    nodes: nodes.map(n => n.id === 'shot-1' ? { ...n, data: { ...n.data, status: 'error', lastJobId: 'failed',
+      outputAssets, activeTakeIndex: 0, takeHistory: [take], ...patch } } : n),
+  });
+  assert.equal(read()[0].asset, 'clip');
+  assert.deepEqual(planMissing(read(), option, false).map(s => s.nodeId), ['shot-2', 'shot-3']);
+  assert.throws(() => read({ outputAssets: [{ id: 'changed', kind: 'video' }] }), /CANVAS_CHANGED/);
+  assert.throws(() => read({ lastJobId: take.id }), /CANVAS_CHANGED/);
+});
