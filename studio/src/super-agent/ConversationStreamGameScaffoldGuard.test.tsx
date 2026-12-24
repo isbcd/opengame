@@ -94,6 +94,8 @@ function renderForSubmit(options: {
   attachments?: SuperAgentResourceAttachment[];
   promptText?: string;
   draftSeed?: {
+    requestId?: string;
+    prepareLanding?: () => string;
     text: string;
     mode?: SuperAgentCreationModeId;
     hiddenInstructions?: string;
@@ -1487,4 +1489,17 @@ it('retains original option sources and only replaces a manually edited field on
   expect(update).toHaveBeenLastCalledWith('q', expect.objectContaining({ contextTags: [
     saved[0], saved[2], expect.objectContaining({ optionKey: 'motionDuration', source: 'explicit', label: '30s' }),
   ] }));
+});
+
+it('landing regression: uses the prepared landing ID on a manual cloud game turn', async () => {
+  setCachedCloudDisklessMode(true);
+  try {
+    const agents: LocalAgent[] = [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }];
+    const brief = renderForSubmit({ agents, engine: 'codex', onSendResult: true,
+      draftSeed: { text: 'Cyberpunk', mode: 'game', requestId: 'landing', prepareLanding: () => 'landing' } });
+    await clickSend();
+    expect(brief.sends[0]?.meta).toMatchObject({ mode: 'game', requestId: 'landing' });
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
 });
