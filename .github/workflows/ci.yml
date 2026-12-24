@@ -341,7 +341,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/opentv-npm-cache
-          key: opentv-npm-${{ runner.os }}-${{ hashFiles('services/opentv-api/package-lock.json') }}
+          key: opentv-npm-${{ runner.os }}-${{ hashFiles('services/opentv-api/package-lock.json', 'packages/opentv-studio/package-lock.json') }}
           restore-keys: opentv-npm-${{ runner.os }}-
       - name: Check source and Studio types
         if: needs.policy.outputs.full == 'true'
@@ -351,6 +351,8 @@ jobs:
           (
             npm run typecheck:backend &&
             npm --prefix services/opentv-api ci --cache "$RUNNER_TEMP/opentv-npm-cache" --prefer-offline --no-fund --no-audit --ignore-scripts &&
+            # The full job has a root installation, so Studio cannot resolve the API job's sibling dependencies.
+            npm --prefix packages/opentv-studio ci --cache "$RUNNER_TEMP/opentv-npm-cache" --prefer-offline --no-fund --no-audit --ignore-scripts &&
             npm run typecheck:opentv:cloud &&
             npm run test:opentv:cloud
           ) &

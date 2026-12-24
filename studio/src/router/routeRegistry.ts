@@ -3,6 +3,7 @@ import type { SettingsSection, WorkspacePage } from '../motion/workspacePageRout
 import type { ProductDomain } from '@openmotion/observability/browser';
 import type { V2Page, V2PageScene, V2Studio, V2WorkType } from '../../../tracking/v2/enums.ts';
 import { normalizeStudio, normalizeWorkType, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
+import { designScenarioToV2WorkType } from '../../../shared/cloud-tracking-bridge.ts';
 
 export type WorkspaceRouteId =
   | 'templates'
@@ -21,6 +22,7 @@ export type WorkspaceRouteId =
   | 'design'
   | 'scenarios'
   | 'scenario'
+  | 'apps'
   | 'game'
   | 'tv'
   | 'skills'
@@ -240,6 +242,14 @@ export const workspaceRouteRegistry: readonly WorkspaceRouteDefinition[] = [
     matches: page => Boolean(page.scenario),
   },
   {
+    id: 'apps',
+    keepAlive: false,
+    standalone: true,
+    trackingPage: 'creative_studio',
+    productDomain: 'platform',
+    matches: page => Boolean(page.workflowApps),
+  },
+  {
     id: 'game',
     keepAlive: false,
     standalone: true,
@@ -336,6 +346,11 @@ export function resolveWorkspaceRouteDomain(
   if (route.id === 'skills' && page.specialty?.id === 'ads') {
     return 'media';
   }
+  if (route.id === 'apps') {
+    if (page.workflowAppSlug === 'drama-ad') return 'opentv';
+    if (page.workflowAppSlug === 'game') return 'game';
+    return 'platform';
+  }
   return route.productDomain;
 }
 
@@ -353,6 +368,7 @@ export function isWorkspacePageOpen(page: WorkspacePage, templatesPage: boolean)
     || page.explore
     || page.scenarioHub
     || Boolean(page.scenario)
+    || Boolean(page.workflowApps)
     || page.assets
     || page.skills
     || page.plugins
@@ -372,23 +388,14 @@ export function resolveRouteArrival(page: WorkspacePage, templatesPage: boolean)
   if (page.superAgent && !page.settings) return 'agent';
   if (page.scenarioHub) return 'workflows';
   if (page.scenario) return 'workflow:' + page.scenario;
+  if (page.workflowApps) return page.workflowAppSlug ? 'app:' + page.workflowAppSlug : 'apps';
   if (page.specialty?.id === 'game' && !page.skills) return 'game';
   if (page.designProject) return 'design:project';
   if (page.designScene === 'projects') return 'design:projects';
   return null;
 }
 
-/** The creative-studio dimensions reported for an arrival key returned by `resolveRouteArrival`. */
-export function routeArrivalTarget(view: string, page: WorkspacePage): { studio?: string; scene?: string; landing?: boolean } {
-  if (view === 'motion' || view === 'design' || view === 'cinema') return { studio: view, landing: true };
-  if (view === 'agent') return { studio: 'super-agent', ...(page.superAgentMode ? { scene: page.superAgentMode } : {}) };
-  if (view === 'workflows') return { studio: 'workflows', landing: true };
-  if (view.startsWith('workflow:')) return { studio: 'workflows', scene: view.slice('workflow:'.length) };
-  if (view === 'game') return { studio: 'game', landing: true };
-  if (view === 'design:projects') return { studio: 'design', scene: 'projects' };
-  if (view === 'design:project') return { studio: 'design', scene: 'project-editor' };
-  return {};
-}
+export { routeArrivalTarget, mapCreativePageToV2Page } from './routeArrivalHelpers';
 
 export interface V2RouteArrivalDescriptor {
   readonly arrivalKey: string;
@@ -398,38 +405,6 @@ export interface V2RouteArrivalDescriptor {
   readonly workType: V2WorkType;
   readonly workId?: string;
   readonly templateId?: string;
-}
-
-/**
- * Maps any legacy `CreativePage` identifier to the closed Tracking v2 `V2Page` enum.
- *
- * @deprecated Prefer `useV2RouteContext()` or `resolveV2PageArrival()` for runtime callers.
- * Retained as a fallback for isolated component tests and legacy call sites.
- */
-export function mapCreativePageToV2Page(creativePage: string | undefined): V2Page {
-  switch (creativePage) {
-    case 'explore':
-    case 'skills':
-    case 'model_overview':
-    case 'model_hub':
-      return 'explore';
-    case 'studio':
-    case 'creative_studio':
-      return 'studio';
-    case 'assets':
-    case 'projects':
-      return 'home';
-    case 'settings':
-    case 'mcp':
-    case 'brand_kit':
-      return 'settings';
-    case 'pricing':
-      return 'pricing';
-    case 'account':
-      return 'account';
-    default:
-      return 'explore';
-  }
 }
 
 function resolveV2GameStudioArrival(
@@ -543,8 +518,48 @@ export function resolveV2PageArrival(
           workType = 'game';
           break;
         case 'design':
-          scene = 'design';
-          workType = 'design';
+          switch (page.superAgentDesignModule) {
+            case 'image':
+              scene = 'image';
+              workType = 'design';
+              break;
+            case 'prototype':
+              scene = 'prototype';
+              workType = 'prototype';
+              break;
+            case 'mobile-app':
+              scene = 'mobile_app';
+              workType = 'prototype';
+              break;
+            case 'deck':
+              scene = 'deck';
+              workType = 'ppt';
+              break;
+            case 'document':
+              scene = 'document';
+              workType = 'design';
+              break;
+            case 'poster':
+              scene = 'poster';
+              workType = 'design';
+              break;
+            case 'web-clone':
+              scene = 'web_clone';
+              workType = 'website';
+              break;
+            case 'live-artifact':
+              scene = 'live_artifact';
+              workType = 'prototype';
+              break;
+            case 'webgl':
+              scene = 'webgl';
+              workType = 'prototype';
+              break;
+            default:
+              scene = 'design';
+              workType = designScenarioToV2WorkType(page.superAgentDesignModule);
+              break;
+          }
           break;
         case 'motion':
         case 'media':
@@ -701,9 +716,10 @@ export function resolveV2PageArrival(
         workType,
       };
     }
+    case 'short-drama':
     case 'cinema':
       return {
-        arrivalKey: 'studio:cinema',
+        arrivalKey: `studio:${route.id}`,
         page: 'studio',
         scene: 'video',
         studio: 'motion',
@@ -713,6 +729,14 @@ export function resolveV2PageArrival(
     case 'scenario':
       return {
         arrivalKey: page.scenario ? `studio:scenario:${page.scenario}` : 'studio:scenarios',
+        page: 'studio',
+        scene: 'workflows',
+        studio: 'motion',
+        workType: 'motion',
+      };
+    case 'apps':
+      return {
+        arrivalKey: page.workflowAppSlug ? `studio:apps:${page.workflowAppSlug}` : 'studio:apps',
         page: 'studio',
         scene: 'workflows',
         studio: 'motion',
