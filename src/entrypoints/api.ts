@@ -262,12 +262,15 @@ import { createHtmlCommunityRoutes } from '../routes/html-community.ts';
 import { HtmlCommunityCloudService } from '../services/html-community-cloud.ts';
 import { createPgHtmlCommunityStore } from '../services/html-community-store.ts';
 import {
+  extractHtmlCommunityCategoryParam,
   extractHtmlCommunityItemParam,
+  getItemIndexableLocales,
   injectHtmlCommunitySeo,
   isHtmlCommunitySeoPath,
-  renderHtmlCommunityRobotsTxt,
+  isProductionSeoOrigin,
   renderHtmlCommunitySitemapXml,
 } from '../../gateway/html-community-seo.ts';
+import { parseLocalizedHtmlCommunityPath } from '../../shared/localized-html-community.ts';
 import { modelPreviewExcludedOrigins, modelPreviewTickets, type ReadModelFile } from '../routes/games/model-preview.ts';
 import { createGamesRouter } from '../routes/games/index.ts';
 import {
@@ -4623,19 +4626,15 @@ export function createApiApp(deps: CreateApiAppDeps): {
     isolatedPreview: Boolean(previewHostIsolationEnabled),
   }));
 
-  app.get('/robots.txt', (c) => {
-    return c.text(renderHtmlCommunityRobotsTxt(config.APP_PUBLIC_ORIGIN), 200, {
-      'Cache-Control': 'public, max-age=3600',
-    });
-  });
-
-  app.get('/sitemap.xml', async (c) => {
+  const serveHtmlSitemap = async (c: { body: (data: string, status: 200, headers: Record<string, string>) => Response }) => {
     const items = await htmlCommunityService.listPublicSeoItems().catch(() => []);
     return c.body(renderHtmlCommunitySitemapXml(config.APP_PUBLIC_ORIGIN, items), 200, {
       'Content-Type': 'application/xml; charset=utf-8',
       'Cache-Control': 'public, max-age=600',
     });
-  });
+  };
+  app.get('/html/sitemap.xml', serveHtmlSitemap);
+  app.get('/sitemap-html-community.xml', serveHtmlSitemap);
 
   // POST /motion-api/feedback — Authoritative server persistence + `feedback_submitted` emission.
   // Stores optional free-text `note` strictly in first-party PG (`work_feedback`) and NEVER emits it to analytics.
@@ -5914,7 +5913,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
     const publicOrigin = studioDocumentOrigin(c, appOriginUrl, Boolean(config.STUDIO_CSP_ENFORCE_ORIGIN));
     if (!publicOrigin) return c.body(null, 403);
-    const notFoundRoute = isNotFoundSpaPath(pathname, requestUrl.search);
+    let notFoundRoute = isNotFoundSpaPath(pathname, requestUrl.search);
 
     const page = await preparePage(c);
     if (page.redirect) return page.redirect;
@@ -5927,12 +5926,39 @@ export function createApiApp(deps: CreateApiAppDeps): {
       let localizedHtml = localizeStudioDocument(
         rawHtml, pathname, config.APP_PUBLIC_ORIGIN, c.req.header('accept-language'),
       );
+      let htmlRobotsHeaders: Record<string, string> = {};
       if (isHtmlCommunitySeoPath(pathname)) {
         const itemParam = extractHtmlCommunityItemParam(pathname);
+        const categoryParam = extractHtmlCommunityCategoryParam(pathname);
+        const htmlRoute = parseLocalizedHtmlCommunityPath(pathname);
         const seoItem = itemParam
           ? await htmlCommunityService.findSeoItem(itemParam).catch(() => null)
           : null;
-        localizedHtml = injectHtmlCommunitySeo(localizedHtml, pathname, config.APP_PUBLIC_ORIGIN, seoItem);
+        const missingItem = Boolean(itemParam && !seoItem);
+        if (missingItem) {
+          notFoundRoute = true;
+        }
+        const allPublicItems = !missingItem
+          ? await htmlCommunityService.listPublicSeoItems().catch(() => [])
+          : [];
+        const listItems = !itemParam
+          ? (categoryParam ? allPublicItems.filter((entry) => entry.category === categoryParam) : allPublicItems)
+          : undefined;
+        const relatedItems = seoItem
+          ? allPublicItems
+              .filter((entry) => entry.id !== seoItem.id)
+              .sort((a, b) => Number(b.category === seoItem.category) - Number(a.category === seoItem.category) || b.stats.likes - a.stats.likes)
+              .slice(0, 6)
+          : undefined;
+        localizedHtml = injectHtmlCommunitySeo(localizedHtml, pathname, config.APP_PUBLIC_ORIGIN, seoItem, {
+          listItems,
+          relatedItems,
+          notFound: missingItem,
+        });
+        const itemHasLocale = !seoItem || !htmlRoute || getItemIndexableLocales(seoItem).includes(htmlRoute.locale);
+        if (missingItem || !isProductionSeoOrigin(config.APP_PUBLIC_ORIGIN) || !itemHasLocale) {
+          htmlRobotsHeaders = { 'X-Robots-Tag': 'noindex, nofollow' };
+        }
       }
       const renderedHtml = injectTrackingRuntimeConfigIntoHtml(
         injectRuntimeConfigIntoHtml(localizedHtml, browserObservabilityConfig),
@@ -6026,6 +6052,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
           ...htmlCacheHeaders,
           ...(notFoundRoute ? { 'Cache-Control': 'no-store' } : { ETag: etag }),
           'X-Content-Type-Options': 'nosniff',
+          ...htmlRobotsHeaders,
           ...originAgentClusterHeaders,
         },
       }));

@@ -22,6 +22,7 @@ import { closeWebPublishFor, webPublishFor } from './gateway/web-publish.ts';
 import { closeDesignDeployFor } from './gateway/design-deploy.ts';
 import { closeHtmlCommunityFor, htmlCommunityFor, htmlCommunityHttp } from './gateway/html-community.ts';
 import {
+  extractHtmlCommunityCategoryParam,
   extractHtmlCommunityItemParam,
   injectHtmlCommunitySeo,
   isHtmlCommunitySeoPath,
@@ -2328,7 +2329,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       res.end(body);
       return;
     }
-    if (url.pathname === '/sitemap.xml') {
+    if (url.pathname === '/sitemap.xml' || url.pathname === '/html/sitemap.xml' || url.pathname === '/sitemap-html-community.xml') {
       const items = await htmlCommunityFor((store.workspaceStore ?? store).directory).listPublicItemsForSeo().catch(() => []);
       const body = renderHtmlCommunitySitemapXml(`${proto}://${host || 'localhost'}`, items);
       res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=600' });
@@ -2337,17 +2338,34 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     }
     if (isHtmlCommunitySeoPath(url.pathname)) {
       const reqOrigin = `${proto}://${host || 'localhost'}`;
+      const communitySvc = htmlCommunityFor((store.workspaceStore ?? store).directory);
       const itemParam = extractHtmlCommunityItemParam(url.pathname);
+      const categoryParam = extractHtmlCommunityCategoryParam(url.pathname);
       const seoItem = itemParam
-        ? await htmlCommunityFor((store.workspaceStore ?? store).directory).findItemForSeo(itemParam).catch(() => null)
+        ? await communitySvc.findItemForSeo(itemParam).catch(() => null)
         : null;
+      const missingItem = Boolean(itemParam && !seoItem);
+      const allPublicItems = !missingItem ? await communitySvc.listPublicItemsForSeo().catch(() => []) : [];
+      const listItems = !itemParam
+        ? (categoryParam ? allPublicItems.filter(entry => entry.category === categoryParam) : allPublicItems)
+        : undefined;
+      const relatedItems = seoItem
+        ? allPublicItems
+            .filter(entry => entry.id !== seoItem.id)
+            .sort((a, b) => Number(b.category === seoItem.category) - Number(a.category === seoItem.category) || b.stats.likes - a.stats.likes)
+            .slice(0, 6)
+        : undefined;
       const etagSuffix = createHash('sha256')
-        .update(`${reqOrigin}\0${url.pathname}\0${seoItem?.id ?? ''}\0${seoItem?.updatedAt ?? 0}`)
+        .update(`${reqOrigin}\0${url.pathname}\0${seoItem?.id ?? ''}\0${seoItem?.updatedAt ?? 0}\0${missingItem ? '404' : '200'}`)
         .digest('base64url')
         .slice(0, 24);
       if (await serveEditorFile(url, res, req, {
         etagSuffix,
-        transformStudioHtml: html => injectHtmlCommunitySeo(html, url.pathname, reqOrigin, seoItem),
+        transformStudioHtml: html => injectHtmlCommunitySeo(html, url.pathname, reqOrigin, seoItem, {
+          listItems,
+          relatedItems,
+          notFound: missingItem,
+        }),
       })) return;
     }
     if (await serveEditorFile(url, res, req)) return;

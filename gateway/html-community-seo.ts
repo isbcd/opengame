@@ -1,7 +1,8 @@
-import type { HtmlCommunityItem } from '../shared/html-community.ts';
+import { HTML_COMMUNITY_CATEGORIES, type HtmlCommunityCategory, type HtmlCommunityItem } from '../shared/html-community.ts';
 import {
   getHtmlCommunityLocaleCopy,
   HTML_COMMUNITY_LOCALES,
+  localizedHtmlCategoryPath,
   localizedHtmlCommunityPath,
   localizedHtmlCommunitySeoLinks,
   parseLocalizedHtmlCommunityPath,
@@ -10,6 +11,8 @@ import {
 
 const DEFAULT_OG_IMAGE =
   'https://releases.open-design.ai/open-motion/media/sha256/730e1d6235820d39ba8adde42810d1165377992136a3b20290ad5d504abb527b.jpg';
+
+const PROD_SEO_HOSTS = new Set(['open-design.ai', 'www.open-design.ai']);
 
 function escapeHtml(raw: string): string {
   return raw
@@ -41,6 +44,36 @@ function serializeJsonLd(data: Record<string, unknown>): string {
   return JSON.stringify(data).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
 }
 
+/**
+ * Only official production origins are indexable; staging, preview, and localhost
+ * automatically receive `noindex, nofollow` (and `X-Robots-Tag` in HTTP handlers).
+ */
+export function isProductionSeoOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    return parsed.protocol === 'https:' && PROD_SEO_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns the locales that have genuine translated copy for an item (`en` is always included).
+ * Prevents emitting fake-i18n duplicate pages where non-English URLs fall back to English text.
+ */
+export function getItemIndexableLocales(item: HtmlCommunityItem): HtmlCommunityLocale[] {
+  const locales: HtmlCommunityLocale[] = ['en'];
+  if (!item.i18n) return locales;
+  for (const locale of HTML_COMMUNITY_LOCALES) {
+    if (locale === 'en') continue;
+    const entry = item.i18n[locale];
+    if (entry?.title?.trim() && entry?.description?.trim()) {
+      locales.push(locale);
+    }
+  }
+  return locales;
+}
+
 function localizedItemText(item: HtmlCommunityItem, locale: HtmlCommunityLocale): { title: string; description: string } {
   const translated = item.i18n?.[locale];
   return {
@@ -57,78 +90,127 @@ export function extractHtmlCommunityItemParam(pathname: string): string | null {
   return parseLocalizedHtmlCommunityPath(pathname)?.slug ?? null;
 }
 
+export function extractHtmlCommunityCategoryParam(pathname: string): HtmlCommunityCategory | null {
+  return parseLocalizedHtmlCommunityPath(pathname)?.category ?? null;
+}
+
+export type InjectHtmlCommunitySeoOptions = {
+  /** Featured or category items rendered as crawlable `<a href>` links in SSR HTML. */
+  listItems?: readonly HtmlCommunityItem[];
+  /** Related items rendered as crawlable `<a href>` links on detail pages. */
+  relatedItems?: readonly HtmlCommunityItem[];
+  /** True when the requested detail slug does not exist (emits noindex, nofollow). */
+  notFound?: boolean;
+  /** Override production-indexable detection (defaults to `isProductionSeoOrigin(origin)`). */
+  allowIndexing?: boolean;
+};
+
 export function injectHtmlCommunitySeo(
   html: string,
   pathname: string,
   origin: string,
   item?: HtmlCommunityItem | null,
+  options: InjectHtmlCommunitySeoOptions = {},
 ): string {
   const cleanOrigin = origin.replace(/\/+$/, '');
   const parsed = parseLocalizedHtmlCommunityPath(pathname) ?? {
     locale: 'en' as HtmlCommunityLocale,
     slug: null,
+    category: null,
     explicitLocalePrefix: false,
   };
   const locale = parsed.locale;
   const copy = getHtmlCommunityLocaleCopy(locale);
 
   const isDetail = Boolean(item);
+  const isCategory = !isDetail && Boolean(parsed.category);
+  const isNotFound = Boolean(options.notFound);
+  const itemLocales = isDetail ? getItemIndexableLocales(item!) : HTML_COMMUNITY_LOCALES;
+  const hasRealTranslation = !isDetail || itemLocales.includes(locale);
+
+  const prodAllowed = options.allowIndexing ?? isProductionSeoOrigin(cleanOrigin);
+  const robotsContent = !isNotFound && prodAllowed && hasRealTranslation
+    ? 'index, follow'
+    : 'noindex, nofollow';
+
   const localizedItem = item ? localizedItemText(item, locale) : null;
-  const itemCategoryLabel = item ? copy.categoryLabel(item.category) : '';
-  const title = isDetail
-    ? `${localizedItem!.title} — ${copy.brandSuffix}`
-    : copy.hubTitle;
-  const description = isDetail
-    ? (localizedItem!.description?.trim() || copy.defaultDetailDescription(itemCategoryLabel, item!.authorName))
-    : copy.hubDescription;
+  const activeCategory: HtmlCommunityCategory | null = isDetail ? item!.category : parsed.category;
+  const activeCategoryLabel = activeCategory ? copy.categoryLabel(activeCategory) : '';
+
+  const title = isNotFound
+    ? `404 — ${copy.brandSuffix}`
+    : isDetail
+      ? `${localizedItem!.title} — ${copy.brandSuffix}`
+      : isCategory
+        ? `${activeCategoryLabel} — ${copy.brandSuffix}`
+        : copy.hubTitle;
+
+  const description = isNotFound
+    ? copy.hubDescription
+    : isDetail
+      ? (localizedItem!.description?.trim() || copy.defaultDetailDescription(activeCategoryLabel, item!.authorName))
+      : isCategory
+        ? `${activeCategoryLabel}: ${copy.hubDescription}`
+        : copy.hubDescription;
 
   const canonicalSlug = isDetail ? item!.id : null;
-  const seoLinks = localizedHtmlCommunitySeoLinks(pathname, cleanOrigin, canonicalSlug);
+  const seoLinks = isNotFound
+    ? []
+    : localizedHtmlCommunitySeoLinks(pathname, cleanOrigin, canonicalSlug, itemLocales);
   const canonicalUrl =
     seoLinks.find((link) => link.rel === 'canonical')?.href
-    ?? `${cleanOrigin}${localizedHtmlCommunityPath(locale, canonicalSlug)}`;
+    ?? `${cleanOrigin}${isCategory && activeCategory ? localizedHtmlCategoryPath(locale, activeCategory) : localizedHtmlCommunityPath(locale, canonicalSlug)}`;
   const ogImage = resolveAbsoluteUrl(item?.coverUrl, cleanOrigin);
   const ogType = isDetail ? 'article' : 'website';
 
-  const jsonLd: Record<string, unknown> = isDetail
+  const hubUrl = `${cleanOrigin}${localizedHtmlCommunityPath(locale, null)}`;
+  const categoryUrl = activeCategory ? `${cleanOrigin}${localizedHtmlCategoryPath(locale, activeCategory)}` : null;
+
+  const breadcrumbItems: Array<Record<string, unknown>> = [
+    { '@type': 'ListItem', position: 1, name: 'OpenDesign', item: cleanOrigin },
+    { '@type': 'ListItem', position: 2, name: copy.brandSuffix, item: hubUrl },
+  ];
+  if (activeCategory && categoryUrl) {
+    breadcrumbItems.push({ '@type': 'ListItem', position: 3, name: activeCategoryLabel, item: categoryUrl });
+  }
+  if (isDetail) {
+    breadcrumbItems.push({ '@type': 'ListItem', position: breadcrumbItems.length + 1, name: localizedItem!.title, item: canonicalUrl });
+  }
+
+  const primarySchema: Record<string, unknown> = isDetail
     ? {
-        '@context': 'https://schema.org',
         '@type': 'WebApplication',
-        inLanguage: locale,
+        inLanguage: hasRealTranslation ? locale : 'en',
         name: localizedItem!.title,
         description,
         url: canonicalUrl,
-        applicationCategory: itemCategoryLabel,
+        applicationCategory: activeCategoryLabel,
         operatingSystem: 'Web Browser',
         image: ogImage,
-        author: {
-          '@type': 'Person',
-          name: item!.authorName,
-        },
+        author: { '@type': 'Person', name: item!.authorName },
         keywords: item!.tags.join(', '),
         datePublished: new Date(item!.publishedAt || item!.createdAt).toISOString(),
         dateModified: new Date(item!.updatedAt || item!.publishedAt || item!.createdAt).toISOString(),
         ...(item!.sourceRepoUrl ? { codeRepository: item!.sourceRepoUrl } : {}),
         ...(item!.sourceLicense ? { license: item!.sourceLicense } : {}),
-        offers: {
-          '@type': 'Offer',
-          price: '0',
-          priceCurrency: 'USD',
-        },
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
       }
     : {
-        '@context': 'https://schema.org',
         '@type': 'CollectionPage',
         inLanguage: locale,
-        name: copy.hubTitle,
-        description: copy.hubDescription,
+        name: title,
+        description,
         url: canonicalUrl,
-        isPartOf: {
-          '@type': 'WebSite',
-          name: 'OpenDesign',
-          url: cleanOrigin,
-        },
+        isPartOf: { '@type': 'WebSite', name: 'OpenDesign', url: cleanOrigin },
       };
+
+  const jsonLd: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      primarySchema,
+      { '@type': 'BreadcrumbList', itemListElement: breadcrumbItems },
+    ],
+  };
 
   const linkTags = seoLinks.map(({ rel, href, hreflang }) =>
     hreflang
@@ -142,7 +224,7 @@ export function injectHtmlCommunitySeo(
     `<meta name="description" content="${escapeHtml(description)}" />`,
     '<meta name="application-name" content="OpenDesign" />',
     '<meta name="apple-mobile-web-app-title" content="OpenDesign" />',
-    '<meta name="robots" content="index, follow" />',
+    `<meta name="robots" content="${robotsContent}" />`,
     ...linkTags,
     '<meta name="color-scheme" content="light dark" />',
     '<meta name="twitter:card" content="summary_large_image" />',
@@ -150,7 +232,7 @@ export function injectHtmlCommunitySeo(
     `<meta name="twitter:description" content="${escapeHtml(description)}" />`,
     `<meta name="twitter:image" content="${escapeHtml(ogImage)}" />`,
     `<meta property="og:type" content="${ogType}" />`,
-    `<meta property="og:locale" content="${escapeHtml(locale.replace('-', '_'))}" />`,
+    `<meta property="og:locale" content="${escapeHtml((hasRealTranslation ? locale : 'en').replace('-', '_'))}" />`,
     '<meta property="og:site_name" content="OpenDesign" />',
     `<meta property="og:title" content="${escapeHtml(title)}" />`,
     `<meta property="og:description" content="${escapeHtml(description)}" />`,
@@ -160,7 +242,7 @@ export function injectHtmlCommunitySeo(
     '<link rel="icon" type="image/svg+xml" sizes="any" href="/design-system/brand/favicon.svg?v=2" />',
     '<link rel="apple-touch-icon" sizes="180x180" href="/design-system/brand/apple-touch-icon.png" />',
     '<meta name="theme-color" content="#0c0d0e" data-light="#f4f4f4" data-dark="#0c0d0e" />',
-    `<script type="application/ld+json">${serializeJsonLd(jsonLd)}</script>`,
+    ...(isNotFound ? [] : [`<script type="application/ld+json">${serializeJsonLd(jsonLd)}</script>`]),
     '<!-- /openmotion:metadata -->',
   ].join('\n');
 
@@ -169,26 +251,57 @@ export function injectHtmlCommunitySeo(
     metadataBlock,
   );
 
-  next = next.replace(/<html\s+lang="[^"]*"/i, `<html lang="${escapeHtml(locale)}"`);
+  next = next.replace(/<html\s+lang="[^"]*"/i, `<html lang="${escapeHtml(hasRealTranslation ? locale : 'en')}"`);
 
-  // Inject crawlable semantic summary inside #root (replaced automatically when React mounts).
-  const ssrSummary = isDetail
+  const itemHref = (target: HtmlCommunityItem) => {
+    const targetLocales = getItemIndexableLocales(target);
+    const targetLocale: HtmlCommunityLocale = targetLocales.includes(locale) ? locale : 'en';
+    return localizedHtmlCommunityPath(targetLocale, target.id);
+  };
+
+  const categoryNavHtml = `<nav aria-label="Categories">${HTML_COMMUNITY_CATEGORIES.map(
+    (cat) => `<a href="${escapeHtml(localizedHtmlCategoryPath(locale, cat))}">${escapeHtml(copy.categoryLabel(cat))}</a>`,
+  ).join(' · ')}</nav>`;
+
+  const renderItemLinks = (entries: readonly HtmlCommunityItem[], maxCount: number) => {
+    const slice = entries.slice(0, maxCount);
+    if (slice.length === 0) return '';
+    return `<ul>${slice
+      .map((entry) => {
+        const text = localizedItemText(entry, locale);
+        return `<li><a href="${escapeHtml(itemHref(entry))}">${escapeHtml(text.title)}</a> — ${escapeHtml(text.description.slice(0, 140))}</li>`;
+      })
+      .join('')}</ul>`;
+  };
+
+  const ssrSummary = isNotFound
     ? [
         '<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;">',
-        `<h1>${escapeHtml(localizedItem!.title)}</h1>`,
-        `<p>${escapeHtml(description)}</p>`,
-        `<p>${escapeHtml(copy.byAuthor(item!.authorName))} · ${escapeHtml(copy.categoryPrefix)}: ${escapeHtml(itemCategoryLabel)}${item!.tags.length ? ` · ${escapeHtml(copy.tagsLabel)}: ${escapeHtml(item!.tags.join(', '))}` : ''}</p>`,
-        item!.sourceRepoUrl
-          ? `<p>${escapeHtml(copy.openSourceRepoLabel)}: <a href="${escapeHtml(item!.sourceRepoUrl)}" rel="noopener noreferrer">${escapeHtml(item!.sourceRepoUrl)}</a>${item!.sourceLicense ? ` (${escapeHtml(item!.sourceLicense)})` : ''}</p>`
-          : '',
+        `<h1>404 — ${escapeHtml(copy.brandSuffix)}</h1>`,
+        `<p><a href="${escapeHtml(localizedHtmlCommunityPath(locale, null))}">${escapeHtml(copy.hubHeading)}</a></p>`,
         '</main>',
       ].join('')
-    : [
-        '<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;">',
-        `<h1>${escapeHtml(copy.hubHeading)}</h1>`,
-        `<p>${escapeHtml(copy.hubDescription)}</p>`,
-        '</main>',
-      ].join('');
+    : isDetail
+      ? [
+          '<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;">',
+          `<nav aria-label="Breadcrumb"><a href="${escapeHtml(localizedHtmlCommunityPath(locale, null))}">${escapeHtml(copy.brandSuffix)}</a> / <a href="${escapeHtml(localizedHtmlCategoryPath(locale, item!.category))}">${escapeHtml(activeCategoryLabel)}</a></nav>`,
+          `<h1>${escapeHtml(localizedItem!.title)}</h1>`,
+          `<p>${escapeHtml(description)}</p>`,
+          `<p>${escapeHtml(copy.byAuthor(item!.authorName))} · ${escapeHtml(copy.categoryPrefix)}: ${escapeHtml(activeCategoryLabel)}${item!.tags.length ? ` · ${escapeHtml(copy.tagsLabel)}: ${escapeHtml(item!.tags.join(', '))}` : ''}</p>`,
+          item!.sourceRepoUrl
+            ? `<p>${escapeHtml(copy.openSourceRepoLabel)}: <a href="${escapeHtml(item!.sourceRepoUrl)}" rel="noopener noreferrer">${escapeHtml(item!.sourceRepoUrl)}</a>${item!.sourceLicense ? ` (${escapeHtml(item!.sourceLicense)})` : ''}</p>`
+            : '',
+          options.relatedItems?.length ? renderItemLinks(options.relatedItems, 6) : '',
+          '</main>',
+        ].join('')
+      : [
+          '<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;">',
+          `<h1>${escapeHtml(isCategory ? activeCategoryLabel : copy.hubHeading)}</h1>`,
+          `<p>${escapeHtml(description)}</p>`,
+          categoryNavHtml,
+          options.listItems?.length ? renderItemLinks(options.listItems, 48) : '',
+          '</main>',
+        ].join('');
 
   next = next.replace(
     /<div id="root">[\s\S]*?<\/div>\s*<script/,
@@ -217,17 +330,21 @@ export function renderHtmlCommunityRobotsTxt(origin: string): string {
     'Disallow: /settings',
     'Disallow: /mcp',
     '',
-    `Sitemap: ${cleanOrigin}/sitemap.xml`,
+    `Sitemap: ${cleanOrigin}/html/sitemap.xml`,
     '',
   ].join('\n');
 }
 
-function renderAlternatesXml(cleanOrigin: string, slug?: string | null): string {
-  const lines = HTML_COMMUNITY_LOCALES.map((locale) => {
-    const href = `${cleanOrigin}${localizedHtmlCommunityPath(locale, slug)}`;
+function renderAlternatesXml(
+  cleanOrigin: string,
+  locales: readonly HtmlCommunityLocale[],
+  pathFor: (locale: HtmlCommunityLocale) => string,
+): string {
+  const lines = locales.map((locale) => {
+    const href = `${cleanOrigin}${pathFor(locale)}`;
     return `    <xhtml:link rel="alternate" hreflang="${escapeXml(locale)}" href="${escapeXml(href)}" />`;
   });
-  const defaultHref = `${cleanOrigin}${localizedHtmlCommunityPath('en', slug)}`;
+  const defaultHref = `${cleanOrigin}${pathFor('en')}`;
   lines.push(`    <xhtml:link rel="alternate" hreflang="x-default" href="${escapeXml(defaultHref)}" />`);
   return lines.join('\n');
 }
@@ -237,7 +354,8 @@ export function renderHtmlCommunitySitemapXml(origin: string, items: readonly Ht
   const nowIso = new Date().toISOString();
   const urls: string[] = [];
 
-  const hubAlternates = renderAlternatesXml(cleanOrigin, null);
+  // 1. All 11 localized hub pages (fully translated copy in shared/localized-html-community.ts).
+  const hubAlternates = renderAlternatesXml(cleanOrigin, HTML_COMMUNITY_LOCALES, (l) => localizedHtmlCommunityPath(l, null));
   for (const locale of HTML_COMMUNITY_LOCALES) {
     const loc = `${cleanOrigin}${localizedHtmlCommunityPath(locale, null)}`;
     urls.push(
@@ -245,15 +363,28 @@ export function renderHtmlCommunitySitemapXml(origin: string, items: readonly Ht
     );
   }
 
+  // 2. All 6 category hub pages across all 11 locales (fully translated category labels & hub copy).
+  for (const category of HTML_COMMUNITY_CATEGORIES) {
+    const catAlternates = renderAlternatesXml(cleanOrigin, HTML_COMMUNITY_LOCALES, (l) => localizedHtmlCategoryPath(l, category));
+    for (const locale of HTML_COMMUNITY_LOCALES) {
+      const loc = `${cleanOrigin}${localizedHtmlCategoryPath(locale, category)}`;
+      urls.push(
+        `  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>0.8</priority>\n${catAlternates}\n  </url>`,
+      );
+    }
+  }
+
+  // 3. Public detail pages: only include locales with real translated copy (no English-fallback duplicates).
   const seen = new Set<string>();
   for (const item of items) {
     if (!item?.id || seen.has(item.id)) continue;
     if (item.visibility === 'private') continue;
     seen.add(item.id);
     const lastmod = new Date(item.updatedAt || item.publishedAt || item.createdAt || Date.now()).toISOString();
-    const itemAlternates = renderAlternatesXml(cleanOrigin, item.id);
+    const indexableLocales = getItemIndexableLocales(item);
+    const itemAlternates = renderAlternatesXml(cleanOrigin, indexableLocales, (l) => localizedHtmlCommunityPath(l, item.id));
     const priority = item.moderationStatus === 'featured' ? '0.8' : '0.6';
-    for (const locale of HTML_COMMUNITY_LOCALES) {
+    for (const locale of indexableLocales) {
       const loc = `${cleanOrigin}${localizedHtmlCommunityPath(locale, item.id)}`;
       urls.push(
         `  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>${priority}</priority>\n${itemAlternates}\n  </url>`,

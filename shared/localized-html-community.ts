@@ -1,4 +1,4 @@
-import type { HtmlCommunityCategory } from './html-community.ts';
+import { HTML_COMMUNITY_CATEGORIES, type HtmlCommunityCategory } from './html-community.ts';
 
 // Mirrors MODEL_HUB_LOCALES in shared/localized-model-hub.ts (11 supported Studio locales).
 export const HTML_COMMUNITY_LOCALES = [
@@ -20,6 +20,7 @@ export type HtmlCommunityLocale = typeof HTML_COMMUNITY_LOCALES[number];
 export type LocalizedHtmlCommunityRoute = {
   locale: HtmlCommunityLocale;
   slug: string | null;
+  category: HtmlCommunityCategory | null;
   explicitLocalePrefix: boolean;
 };
 
@@ -309,14 +310,36 @@ export function localizedHtmlCommunityPath(locale: HtmlCommunityLocale, slug?: s
   return cleanSlug ? `${base}/${encodeURIComponent(cleanSlug)}` : base;
 }
 
+export function localizedHtmlCategoryPath(locale: HtmlCommunityLocale, category: HtmlCommunityCategory): string {
+  const base = locale === 'en' ? '/html' : `/${locale}/html`;
+  return `${base}/category/${encodeURIComponent(category)}`;
+}
+
 export function parseLocalizedHtmlCommunityPath(pathname: string): LocalizedHtmlCommunityRoute | null {
   const normalized = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
   if (normalized === '/html') {
-    return { locale: 'en', slug: null, explicitLocalePrefix: false };
+    return { locale: 'en', slug: null, category: null, explicitLocalePrefix: false };
+  }
+  const directCatMatch = /^\/html\/category\/([^/]+)$/.exec(normalized);
+  if (directCatMatch) {
+    const cat = decodeSegment(directCatMatch[1]);
+    if ((HTML_COMMUNITY_CATEGORIES as readonly string[]).includes(cat)) {
+      return { locale: 'en', slug: null, category: cat as HtmlCommunityCategory, explicitLocalePrefix: false };
+    }
+    return null;
   }
   const directMatch = /^\/html\/([^/]+)$/.exec(normalized);
   if (directMatch) {
-    return { locale: 'en', slug: decodeSegment(directMatch[1]), explicitLocalePrefix: false };
+    return { locale: 'en', slug: decodeSegment(directMatch[1]), category: null, explicitLocalePrefix: false };
+  }
+  const localizedCatMatch = /^\/([^/]+)\/html\/category\/([^/]+)$/.exec(normalized);
+  if (localizedCatMatch) {
+    const locale = normalizeHtmlCommunityLocale(localizedCatMatch[1]);
+    const cat = decodeSegment(localizedCatMatch[2]);
+    if (locale && (HTML_COMMUNITY_CATEGORIES as readonly string[]).includes(cat)) {
+      return { locale, slug: null, category: cat as HtmlCommunityCategory, explicitLocalePrefix: true };
+    }
+    return null;
   }
   const localizedMatch = /^\/([^/]+)\/html(?:\/([^/]+))?$/.exec(normalized);
   if (!localizedMatch) return null;
@@ -325,6 +348,7 @@ export function parseLocalizedHtmlCommunityPath(pathname: string): LocalizedHtml
   return {
     locale,
     slug: localizedMatch[2] ? decodeSegment(localizedMatch[2]) : null,
+    category: null,
     explicitLocalePrefix: true,
   };
 }
@@ -333,20 +357,26 @@ export function localizedHtmlCommunitySeoLinks(
   pathname: string,
   origin: string,
   canonicalSlug?: string | null,
+  availableLocales: readonly HtmlCommunityLocale[] = HTML_COMMUNITY_LOCALES,
 ): HtmlCommunitySeoLink[] {
   const route = parseLocalizedHtmlCommunityPath(pathname);
   if (!route) return [];
   const cleanOrigin = origin.replace(/\/+$/, '');
-  const effectiveSlug = canonicalSlug !== undefined ? canonicalSlug : route.slug;
-  const href = (locale: HtmlCommunityLocale) => `${cleanOrigin}${localizedHtmlCommunityPath(locale, effectiveSlug)}`;
+  const locales = availableLocales.length > 0 ? availableLocales : (['en'] as const);
+  const hrefFor = (locale: HtmlCommunityLocale) => {
+    if (route.category) return `${cleanOrigin}${localizedHtmlCategoryPath(locale, route.category)}`;
+    const effectiveSlug = canonicalSlug !== undefined ? canonicalSlug : route.slug;
+    return `${cleanOrigin}${localizedHtmlCommunityPath(locale, effectiveSlug)}`;
+  };
+  const canonicalLocale: HtmlCommunityLocale = locales.includes(route.locale) ? route.locale : 'en';
   return [
-    { rel: 'canonical', href: href(route.locale) },
-    ...HTML_COMMUNITY_LOCALES.map((locale) => ({
+    { rel: 'canonical', href: hrefFor(canonicalLocale) },
+    ...locales.map((locale) => ({
       rel: 'alternate' as const,
       hreflang: locale,
-      href: href(locale),
+      href: hrefFor(locale),
     })),
-    { rel: 'alternate', hreflang: 'x-default', href: href('en') },
+    { rel: 'alternate', hreflang: 'x-default', href: hrefFor('en') },
   ];
 }
 

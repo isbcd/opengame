@@ -689,7 +689,7 @@ export function HtmlCommunityDetailModal({
                   aria-expanded={asideOpen}
                   onClick={() => setAsideOpen(prev => !prev)}
                 >
-                  <Dialog.Title className="om-html-detail-bar-title">
+                  <Dialog.Title render={<h1 />} className="om-html-detail-bar-title">
                     {localized.title || t('Loading preview…')}
                   </Dialog.Title>
                   <RemixIcon name="information-line" size={14} className="om-html-detail-title-cue" />

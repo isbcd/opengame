@@ -2,6 +2,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { parseLocalizedHtmlCommunityPath } from '../../../../shared/localized-html-community';
 import {
   HTML_COMMUNITY_CATEGORY_META,
   type HtmlCommunityCategory,
@@ -117,7 +118,9 @@ export function HtmlCommunityPage({
   const { t, locale } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [sort, setSort] = useState<HtmlCommunitySortMode>('for_you');
-  const [category, setCategory] = useState<HtmlCommunityCategory | 'all'>('all');
+  const [category, setCategory] = useState<HtmlCommunityCategory | 'all'>(() =>
+    (typeof window !== 'undefined' ? parseLocalizedHtmlCommunityPath(window.location.pathname)?.category : null) ?? 'all',
+  );
   const [topic, setTopic] = useState<string>(initialTopic ?? '');
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -507,7 +510,11 @@ export function HtmlCommunityPage({
         </div>
 
         <div className="om-html-card-body">
-          <Button type="button" variant="plain" className="om-html-card-head-btn" onClick={() => setDetailId(item.id)}>
+          <a
+            href={`/html/${encodeURIComponent(item.id)}`}
+            className="om-html-card-head-btn"
+            onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); setDetailId(item.id); } }}
+          >
             <div className="om-html-card-head">
               <h3 className="om-html-card-title" title={localized.title}>
                 {localized.title}
@@ -516,7 +523,7 @@ export function HtmlCommunityPage({
                 <p className="om-html-card-desc">{localized.description}</p>
               )}
             </div>
-          </Button>
+          </a>
 
           <div className="om-html-card-subline">
             <span className="om-html-card-cat-text">{t(catMeta.label)}</span>
@@ -841,7 +848,9 @@ export function HtmlCommunityPage({
             </div>
           </div>
 
-          <h1 className="om-html-hero-title">{t('Free HTML Hosting & Interactive Creation Community')}</h1>
+          {detailId
+            ? <div className="om-html-hero-title">{t('Free HTML Hosting & Interactive Creation Community')}</div>
+            : <h1 className="om-html-hero-title">{t('Free HTML Hosting & Interactive Creation Community')}</h1>}
           <p className="om-html-hero-sub">
             {t('Explore open-source HTML works, games, prototypes, slide decks, and dashboards. Upload any HTML, folder, or ZIP for free cloud hosting, live preview, review comments, and one-click remix.')}
           </p>

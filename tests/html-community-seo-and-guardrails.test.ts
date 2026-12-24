@@ -54,7 +54,7 @@ test('injectHtmlCommunitySeo outputs indexable metadata, JSON-LD, and crawlable 
 test('robots.txt and sitemap.xml include /html and public creations while excluding private items', async () => {
   const robots = renderHtmlCommunityRobotsTxt('https://open-design.ai');
   assert.match(robots, /Allow: \/html/);
-  assert.match(robots, /Sitemap: https:\/\/open-design\.ai\/sitemap\.xml/);
+  assert.match(robots, /Sitemap: https:\/\/open-design\.ai\/html\/sitemap\.xml/);
 
   const catalog = await loadSeededHtmlCommunityCatalog();
   const xml = renderHtmlCommunitySitemapXml('https://open-design.ai', catalog);
