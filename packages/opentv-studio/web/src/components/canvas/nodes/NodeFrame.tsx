@@ -5,6 +5,7 @@ import { displayNodeLabel } from '@/utils/nodeVisuals';
 import { animateSpinner } from '@/utils/animateSpinner';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Handle, Position, useStore, useUpdateNodeInternals } from '@xyflow/react';
+import RiAlertLine from 'open-design-ui/icons/alert-line';
 import RiArrowRightUpLine from 'open-design-ui/icons/arrow-right-up-line';
 import RiErrorWarningLine from 'open-design-ui/icons/error-warning-line';
 import RiKey2Line from 'open-design-ui/icons/key-2-line';
@@ -37,6 +38,7 @@ import { NodeGenerationOverlay } from '../../common/LoadingStates';
 import { resolveTrackedSmoothProgress, useSmoothProgressClock } from '../../common/useSmoothProgress';
 import { focusCanvasNode, getNodeTypeIcon } from '../../drawers/NodeListDrawer';
 import { useCanvasInteraction } from '../CanvasInteractionContext';
+import { getScriptToAnchorViolation } from '../canvasGuardrails';
 import { useNodeRunAvailability } from '../useMissingAccountModel';
 import { NodeActions } from './NodeActions';
 import { RecoverableMedia } from './RecoverableMedia';
@@ -51,6 +53,11 @@ interface NodeFrameProps {
   widthOverride?: number;
   layoutSignature?: string;
   eyebrowRight?: string;
+  eyebrowAlert?: {
+    label: string;
+    title: string;
+    testId?: string;
+  };
   onPreview?: () => void;
   retryPreview?: () => void;
   children: React.ReactNode;
@@ -66,6 +73,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   widthOverride,
   layoutSignature,
   eyebrowRight,
+  eyebrowAlert,
   onPreview,
   retryPreview,
   children,
@@ -273,23 +281,34 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
     updateNodeInternals(id);
   }, [id, hasInput, hasOutput, widthOverride, layoutSignature, updateNodeInternals]);
 
+  const activeConnectNode = useMemo(
+    () =>
+      activeConnect
+        ? activeCanvas?.nodes.find((n) => n.id === activeConnect.nodeId)
+        : undefined,
+    [activeCanvas?.nodes, activeConnect],
+  );
+
+  const isPairAllowed = (direction: 'target' | 'source'): boolean => {
+    if (!activeConnect) return false;
+    if (direction === 'target' && activeConnect.handleType === 'source') {
+      if (!canNodesConnect(activeConnect.nodeType, nodeType, portMode)) return false;
+      return !getScriptToAnchorViolation(activeConnectNode, nodeSnapshot, activeCanvas, activeEntities);
+    }
+    if (direction === 'source' && activeConnect.handleType === 'target') {
+      if (!canNodesConnect(nodeType, activeConnect.nodeType, activeConnect.nodeMode)) return false;
+      return !getScriptToAnchorViolation(nodeSnapshot, activeConnectNode, activeCanvas, activeEntities);
+    }
+    return false;
+  };
+
   const getPortCompatClass = (
     direction: 'target' | 'source',
   ): 'compatible' | 'incompatible' | '' => {
     if (!activeConnect) return '';
     if (activeConnect.nodeId === id) return '';
     if (activeConnect.handleType === direction) return 'incompatible';
-    if (direction === 'target' && activeConnect.handleType === 'source') {
-      return canNodesConnect(activeConnect.nodeType, nodeType, portMode)
-        ? 'compatible'
-        : 'incompatible';
-    }
-    if (direction === 'source' && activeConnect.handleType === 'target') {
-      return canNodesConnect(nodeType, activeConnect.nodeType, activeConnect.nodeMode)
-        ? 'compatible'
-        : 'incompatible';
-    }
-    return '';
+    return isPairAllowed(direction) ? 'compatible' : 'incompatible';
   };
 
   const isPortPending = (direction: 'downstream' | 'upstream'): boolean =>
@@ -303,8 +322,8 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
     activeConnect &&
       activeConnect.nodeId !== id &&
       (activeConnect.handleType === 'source'
-        ? canNodesConnect(activeConnect.nodeType, nodeType, portMode)
-        : canNodesConnect(nodeType, activeConnect.nodeType, activeConnect.nodeMode)),
+        ? isPairAllowed('target')
+        : isPairAllowed('source')),
   );
   const isConnectTargetHovered = isConnectDropTarget && hovered;
   const connectTargetSide = isConnectTargetHovered
@@ -525,6 +544,16 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
             >
               <span>{t.workspace.regenerate}</span>
             </Button>
+          )}
+          {eyebrowAlert && (
+            <span
+              className="otv-node-eyebrow-alert"
+              title={eyebrowAlert.title}
+              data-testid={eyebrowAlert.testId}
+            >
+              <RiAlertLine size={11} aria-hidden="true" />
+              <span>{eyebrowAlert.label}</span>
+            </span>
           )}
           {eyebrowRight && <span className="otv-node-eyebrow-meta">{eyebrowRight}</span>}
         </div>
