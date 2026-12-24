@@ -151,6 +151,55 @@ describe('Pilot execution timeline', () => {
     expect(container.querySelector('.om-sa-reasoning-body')?.textContent).toContain('Plan for the timer layout');
   });
 
+  it('follows appended Pilot steps until the reader scrolls up and starts replay at the top', async () => {
+    const now = Date.now();
+    const chat: SuperAgentChat = {
+      id: 'scroll', title: 'Timer', model: 'default', reasoning: 'default', permissionMode: 'on-request',
+      createdAt: now, updatedAt: now, artifacts: [], approvals: [], engine: 'pilot', intent: 'website', state: 'running',
+      messages: [{ id: 'u', role: 'user', text: 'Create a timer', createdAt: now }],
+    };
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const show = async () => act(async () => root!.render(
+      <I18nProvider initialLocale="en">
+        <ExecutionTimeline {...timelineCallbacks} chat={structuredClone(chat)} busy={chat.state === 'running'} sending={false} />
+      </I18nProvider>,
+    ));
+    const append = () => {
+      const id = String(chat.messages.length);
+      chat.messages.push({ id, role: 'reasoning', text: id, status: 'completed', createdAt: now + Number(id) });
+      return show();
+    };
+    await append();
+    const items = () => container!.querySelector<HTMLDivElement>('.om-sa-work-items')!;
+    const summary = () => container!.querySelector<HTMLButtonElement>('.om-sa-work-summary-btn')!;
+    const list = items();
+    let height = 480;
+    Object.defineProperties(list, { scrollHeight: { get: () => height }, clientHeight: { value: 240 } });
+    const scroll = (top: number) => {
+      list.scrollTop = top;
+      list.dispatchEvent(new Event('scroll'));
+    };
+    await append();
+    expect(list.scrollTop).toBeGreaterThanOrEqual(240);
+    scroll(40);
+    height += 60;
+    await append();
+    expect(list.scrollTop).toBe(40);
+    scroll(300);
+    height += 60;
+    await append();
+    expect(list.scrollTop).toBeGreaterThanOrEqual(360);
+    chat.state = 'idle';
+    chat.messages.push({ id: 'a', role: 'assistant', text: 'Done', createdAt: now + 9000 });
+    await show();
+    expect(summary().getAttribute('aria-expanded')).toBe('false');
+    await act(async () => summary().click());
+    expect(items().scrollTop).toBe(0);
+    expect(items().querySelectorAll('.om-sa-reasoning-row')).toHaveLength(4);
+  });
+
   it('keeps failed Pilot work accessible after a manual collapse and hides raw JSON or redundant Kernel v2 enum summaries (OPEND-6920)', async () => {
     const now = Date.now();
     const chat: SuperAgentChat = {

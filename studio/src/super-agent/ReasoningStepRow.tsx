@@ -1,8 +1,9 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { SuperAgentMessage } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { usePilotFollow } from './PilotProgress';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import { formatElapsedDuration, useLiveElapsedMs } from './executionTime';
 
@@ -30,19 +31,10 @@ export function ReasoningStepRow({
   const live = isPilot && isStreaming;
   const bodyId = useId();
   const expanded = hasBody && (userExpanded ?? isStreaming);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
+  const bodyScroll = usePilotFollow(live && expanded, message.text);
   useEffect(() => {
     if (isPilot && !isStreaming) setUserExpanded(null);
   }, [isPilot, isStreaming]);
-  useLayoutEffect(() => {
-    const body = bodyRef.current;
-    if (!body || !isStreaming || !isPilot) {
-      follow.current = true;
-      return;
-    }
-    if (follow.current) body.scrollTop = body.scrollHeight;
-  }, [expanded, isStreaming, isPilot, message.text]);
   const durationLabel = !isStreaming && message.durationMs !== undefined && (!isPilot || message.durationMs > 0)
     ? t('Thought for {duration}', { duration: formatElapsedDuration(message.durationMs) })
     : isStreaming
@@ -93,16 +85,12 @@ export function ReasoningStepRow({
       {expanded && message.text && (
         <div
           id={bodyId}
-          ref={bodyRef}
+          {...bodyScroll}
           className="om-sa-reasoning-body"
           tabIndex={live ? 0 : undefined}
           aria-label={live ? t('Reasoning') : undefined}
           role={live ? 'region' : undefined}
           data-live={live || undefined}
-          onScroll={event => {
-            const body = event.currentTarget;
-            follow.current = body.scrollHeight - body.clientHeight - body.scrollTop <= 12;
-          }}
         >
           {isPilot ? (
             <div className="om-sa-reasoning-para">{message.text.trim()}</div>

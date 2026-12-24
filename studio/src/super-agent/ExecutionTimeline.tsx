@@ -69,7 +69,7 @@ import { FilesChangedCard, UnifiedDiffView } from './ChangedFilesTree';
 import { InlineMentionChip } from './MentionNode';
 import { ResourceThumbImage, resourceIcon, resourceImagePreviewUrl, resourceKey } from './ResourcePickerDialog';
 import { ReasoningStepRow } from './ReasoningStepRow';
-import { PilotSummary } from './PilotProgress';
+import { PilotSummary, usePilotFollow } from './PilotProgress';
 import { formatElapsedDuration, useLiveElapsedMs } from './executionTime';
 export { formatElapsedDuration } from './executionTime';
 import { SimpleMarkdown } from './SimpleMarkdown';
@@ -1440,6 +1440,7 @@ function WorkLogSection({
   }, [isTurnFinished]);
 
   const expanded = userToggled ?? shouldAutoExpand;
+  const itemsScroll = usePilotFollow(isPilot && expanded && isRunning, turn);
   const showInlineLive = isActiveTurn && !hasPendingApproval && !hideInlineStatus;
   const liveMediaJobs = isActiveTurn ? (effectiveActivity?.liveMediaJobs ?? []) : [];
 
@@ -1681,7 +1682,13 @@ function WorkLogSection({
         </div>
       )}
       {expanded && (
-        <div className="om-sa-work-items">
+        <div
+          className="om-sa-work-items"
+          {...itemsScroll}
+          tabIndex={isPilot ? 0 : undefined}
+          role={isPilot ? 'region' : undefined}
+          aria-label={isPilot ? t('Process details') : undefined}
+        >
           {(() => {
             const entries = turn.timelineEntries;
             const lastArtifactEntryById = new Map<string, string>();

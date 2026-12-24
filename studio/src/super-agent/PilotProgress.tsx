@@ -1,6 +1,26 @@
+import { useLayoutEffect, useRef, type UIEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { formatElapsedDuration } from './executionTime';
+
+// The live step and the whole log follow independently. Scrolling back to the
+// bottom resumes following, and reopening a running log starts at its latest step.
+export function usePilotFollow(active: boolean, content: unknown) {
+  const ref = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!active || !el) {
+      follow.current = true;
+    } else if (follow.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [active, content]);
+  function onScroll({ currentTarget: el }: UIEvent<HTMLDivElement>) {
+    follow.current = el.scrollHeight - el.clientHeight - el.scrollTop <= 12;
+  }
+  return { ref, onScroll: active ? onScroll : undefined };
+}
 
 export function PilotSummary({ running, waiting, failed, stopped, finished, duration }: {
   running: boolean;
