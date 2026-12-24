@@ -3,17 +3,23 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GatewayStatus, Model } from '../../../shared/gateway';
+import type { StepIteration } from '../../../shared/scenario-runs';
 import type { SuperAgentLiveMediaJob } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
 import { WebPublishPopover } from '../components/WebPublishPopover';
 import { FirstExportUpsellBar, resetFirstExportUpsellDismissal } from '../motion/monetization/FirstExportUpsellBar';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
+import {
+  handleMediaStepGateError,
+  handleScenarioRetryGateError,
+  MediaStepFailureGateButton,
+} from '../scenario/steps/MediaStepMonetization';
 import { ModelParameterPills } from './ModelParameterPills';
 import { DEFAULT_MODE_COMPOSER_OPTIONS, ModeComposerTopBar } from './ModeComposerControls';
 import { LiveMediaShelf } from './SupportingAssetsSection';
 
 const mocks = vi.hoisted(() => ({
-  account: { state: 'signed-in', appUserId: 'u-free', plan: 'free', balance: 50, billingUnavailable: false } as Record<string, unknown>,
+  account: { state: 'signed-in', appUserId: 'u-free', plan: 'free', balance: 50, billingUnavailable: false } as Record<string, unknown> | null,
   refreshAccount: vi.fn(),
   setAccount: vi.fn(),
   campaign: true,
@@ -110,6 +116,53 @@ const SAMPLE_IMAGE_MODELS: Model[] = [
     source: 'live',
     mode: 'text-to-image',
   },
+  {
+    id: 'account:seedream-5.0',
+    provider: 'account',
+    modelId: 'seedream-5.0',
+    label: 'Seedream 5.0',
+    modality: 'image',
+    source: 'live',
+    mode: 'text-to-image',
+    generationOptions: {
+      fields: [
+        {
+          key: 'size',
+          standardKey: 'size',
+          label: 'Resolution',
+          kind: 'choice',
+          default: '1K',
+          choices: [
+            { value: '1K', label: '1K' },
+            { value: '2K', label: '2K' },
+            { value: '4K', label: '4K' },
+            { value: '1024x1024', label: '1024x1024' },
+          ],
+        },
+      ],
+    },
+  },
+];
+
+const SAMPLE_VIDEO_AUDIO_MODELS: Model[] = [
+  {
+    id: 'account:kling-2.6',
+    provider: 'account',
+    modelId: 'kling-2.6',
+    label: 'Kling 2.6',
+    modality: 'video',
+    source: 'live',
+    mode: 'text-to-video',
+  },
+  {
+    id: 'account:minimax-music',
+    provider: 'account',
+    modelId: 'minimax-music',
+    label: 'MiniMax Music',
+    modality: 'audio',
+    source: 'live',
+    mode: 'text-to-audio',
+  },
 ];
 
 describe('Super Agent P0 monetization gates', () => {
@@ -173,6 +226,43 @@ describe('Super Agent P0 monetization gates', () => {
     expect(document.querySelector('.om-resolution-yearend-hint')).toBeNull();
   });
 
+  it('locks 2K/4K choices on size-keyed resolution fields (e.g. Seedream) while keeping non-resolution sizes unlocked', async () => {
+    const onChange = vi.fn();
+    const onLocked = vi.fn();
+    const onOpenMenuChange = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <ModelParameterPills
+            modality="image"
+            model={SAMPLE_IMAGE_MODELS[2]}
+            values={{}}
+            openMenu="param-geometry"
+            isLockedResolution={value => /^(2k|4k)$/i.test(value)}
+            onLockedResolutionClick={onLocked}
+            onOpenMenuChange={onOpenMenuChange}
+            onChange={onChange}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    const lockedButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-popover-pill[data-locked="true"]'));
+    expect(lockedButtons.map(btn => btn.textContent?.trim())).toEqual(['2K', '4K']);
+
+    await act(async () => {
+      lockedButtons[0].click();
+    });
+
+    expect(onLocked).toHaveBeenCalledWith('2K', '2K');
+    expect(onChange).not.toHaveBeenCalled();
+
+    const nonResButton = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-popover-pill'))
+      .find(btn => btn.textContent?.trim() === '1024x1024');
+    expect(nonResButton?.getAttribute('data-locked')).toBeNull();
+  });
+
   it('shows tier lock badge without purple Year-End footer (#901) in ModeComposerTopBar media model picker and intercepts locked model clicks', async () => {
     const onChange = vi.fn();
 
@@ -218,12 +308,13 @@ describe('Super Agent P0 monetization gates', () => {
     expect(gate?.hookId).toBe('model_picker_upgrade');
   });
 
-  it('mounts FailureCardGateButton on failed LiveMediaShelf visual and audio cards with monetization errors', async () => {
+  it('mounts FailureCardGateButton on failed OpenDesign LiveMediaShelf cards and suppresses BYOK/unknown provider failures', async () => {
     const jobs: SuperAgentLiveMediaJob[] = [
       {
         id: 'job-vis-fail',
         modality: 'image',
         title: 'Hero Poster',
+        provider: 'opendesign',
         state: 'failed',
         errorSummary: 'Insufficient credits to run this image model.',
         startedAt: 1000,
@@ -233,8 +324,28 @@ describe('Super Agent P0 monetization gates', () => {
         id: 'job-aud-fail',
         modality: 'audio',
         title: 'Boss Theme',
+        provider: 'account',
         state: 'failed',
         errorSummary: 'Upgrade to Plus plan required for audio generation.',
+        startedAt: 1000,
+        updatedAt: 2000,
+      },
+      {
+        id: 'job-byok-fail',
+        modality: 'image',
+        title: 'BYOK Fal Render',
+        provider: 'fal',
+        state: 'failed',
+        errorSummary: 'Insufficient credits on your fal account.',
+        startedAt: 1000,
+        updatedAt: 2000,
+      },
+      {
+        id: 'job-unknown-provider-fail',
+        modality: 'image',
+        title: 'Unknown Provider Render',
+        state: 'failed',
+        errorSummary: 'Insufficient credits',
         startedAt: 1000,
         updatedAt: 2000,
       },
@@ -242,6 +353,7 @@ describe('Super Agent P0 monetization gates', () => {
         id: 'job-vis-superseded',
         modality: 'image',
         title: 'Superseded Card',
+        provider: 'opendesign',
         state: 'failed',
         superseded: true,
         errorSummary: 'Insufficient credits',
@@ -328,6 +440,243 @@ describe('Super Agent P0 monetization gates', () => {
 
       const unlistedCard = document.querySelector('[data-testid="web-publish-unlisted-hook"]');
       expect(unlistedCard?.textContent).toContain('Unlisted link');
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('locks paid video and audio models for signed-in Free accounts when provider is available but mediaEntitlement is not-included', async () => {
+    mocks.catalog.models = [...SAMPLE_IMAGE_MODELS, ...SAMPLE_VIDEO_AUDIO_MODELS];
+    const onChange = vi.fn();
+
+    for (const [modeId, modelLabel, opts] of [
+      ['media', 'Kling 2.6', { ...DEFAULT_MODE_COMPOSER_OPTIONS, mediaSubMode: 'video' as const, videoModelId: 'account:kling-2.6' }],
+      ['audio', 'MiniMax Music', { ...DEFAULT_MODE_COMPOSER_OPTIONS, audioType: 'music' as const, audioModelId: 'account:minimax-music' }],
+    ] as const) {
+      closeMonetizationGate();
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <ModeComposerTopBar
+              modeId={modeId}
+              options={opts}
+              onChange={onChange}
+              onOpenResourcePicker={vi.fn()}
+              onOpenModelSettings={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+
+      const trigger = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-composer-top-pill')].find(
+        btn => btn.textContent?.includes(modelLabel),
+      );
+      expect(trigger).toBeDefined();
+
+      await act(async () => {
+        trigger!.click();
+      });
+
+      const lockedRow = document.querySelector<HTMLButtonElement>('.om-sa-mode-model-row[data-locked="true"]');
+      expect(lockedRow).not.toBeNull();
+      expect(lockedRow?.querySelector('[data-testid="sa-model-picker-lock-plus"]')).not.toBeNull();
+
+      await act(async () => {
+        lockedRow!.click();
+      });
+
+      expect(onChange).not.toHaveBeenCalled();
+      const gate = getMonetizationGateSnapshot();
+      expect(gate?.kind).toBe('balance');
+      expect(gate?.reason).toBe('plan_not_included');
+      expect(gate?.hookId).toBe('model_picker_upgrade');
+    }
+  });
+
+  it('does not falsely lock paid models or high-res pills while account summary is null (hydrating) or billingUnavailable', async () => {
+    mocks.catalog.models = [...SAMPLE_IMAGE_MODELS, ...SAMPLE_VIDEO_AUDIO_MODELS];
+
+    for (const accountState of [
+      null,
+      { state: 'signed-in', appUserId: 'u-pro', plan: 'free', balance: 50, billingUnavailable: true },
+    ]) {
+      mocks.account = accountState;
+      const onChange = vi.fn();
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <ModeComposerTopBar
+              modeId="image"
+              options={{ ...DEFAULT_MODE_COMPOSER_OPTIONS, imageModelId: 'account:nano-banana-2' }}
+              onChange={onChange}
+              onOpenResourcePicker={vi.fn()}
+              onOpenModelSettings={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+
+      // Open model picker and confirm paid models are not falsely locked.
+      const modelTrigger = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-composer-top-pill')].find(
+        btn => btn.textContent?.includes('Nano Banana 2'),
+      );
+      expect(modelTrigger).toBeDefined();
+      await act(async () => {
+        modelTrigger!.click();
+      });
+      expect(document.querySelector('.om-sa-mode-model-row[data-locked="true"]')).toBeNull();
+
+      // Open parameters popover and confirm 2K/4K pills are not falsely locked.
+      const paramsTrigger = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-composer-top-pill')].find(
+        btn => btn.textContent?.includes('1K') || btn.textContent?.includes('Parameters'),
+      );
+      expect(paramsTrigger).toBeDefined();
+      await act(async () => {
+        paramsTrigger!.click();
+      });
+      expect(document.querySelector('.om-sa-popover-pill[data-locked="true"]')).toBeNull();
+    }
+  });
+
+  it('fails closed in MediaStepFailureGateButton and scenario gate helpers when provider is BYOK or unknown with empty availableModels', async () => {
+    const byokIteration: StepIteration = {
+      id: 'iter-byok',
+      number: 1,
+      createdAt: 1000,
+      source: 'generated',
+      inputs: [],
+      outputs: [],
+      job: {
+        jobId: 'job-byok',
+        state: 'failed',
+        modality: 'image',
+        model: 'fal:flux-pro',
+        error: 'Insufficient credits',
+      },
+    };
+    const unknownIteration: StepIteration = {
+      id: 'iter-unknown',
+      number: 2,
+      createdAt: 1000,
+      source: 'generated',
+      inputs: [],
+      outputs: [],
+      job: {
+        jobId: 'job-unknown',
+        state: 'failed',
+        modality: 'image',
+        model: 'custom-unlisted-model',
+        error: 'Insufficient credits',
+      },
+    };
+    const odIteration: StepIteration = {
+      id: 'iter-od',
+      number: 3,
+      createdAt: 1000,
+      source: 'generated',
+      inputs: [],
+      outputs: [],
+      job: {
+        jobId: 'job-od',
+        state: 'failed',
+        modality: 'image',
+        model: 'account:nano-banana-2',
+        provider: 'account',
+        error: 'Insufficient credits',
+      },
+    };
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <div>
+            <MediaStepFailureGateButton
+              iteration={byokIteration}
+              availableModels={[]}
+              modelLabel="Flux Pro"
+              fallbackModality="image"
+            />
+            <MediaStepFailureGateButton
+              iteration={unknownIteration}
+              availableModels={[]}
+              modelLabel="Custom Model"
+              fallbackModality="image"
+            />
+          </div>
+        </I18nProvider>,
+      );
+    });
+    expect(container.querySelector('.om-step-failure-gate-btn')).toBeNull();
+
+    // Direct gate handlers fail closed for BYOK and unknown providers, and attribute OpenDesign retries to Ads.
+    expect(handleMediaStepGateError(new Error('Insufficient credits'), 'image', 'fal', { id: 'black-friday', category: 'campaign' })).toBe(false);
+    expect(handleScenarioRetryGateError(new Error('Insufficient credits'), byokIteration.job!, { id: 'black-friday', category: 'campaign' })).toBe(false);
+    expect(handleScenarioRetryGateError(new Error('Insufficient credits'), unknownIteration.job!, { id: 'black-friday', category: 'campaign' })).toBe(false);
+    expect(getMonetizationGateSnapshot()).toBeNull();
+
+    expect(handleScenarioRetryGateError(new Error('Insufficient credits'), odIteration.job!, { id: 'black-friday', category: 'campaign' })).toBe(true);
+    expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'balance', studioId: 'ads', modality: 'image' });
+    closeMonetizationGate();
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <MediaStepFailureGateButton
+            iteration={odIteration}
+            availableModels={[]}
+            modelLabel="Nano Banana 2"
+            fallbackModality="image"
+            scenario={{ id: 'black-friday', category: 'campaign' }}
+          />
+        </I18nProvider>,
+      );
+    });
+    const btn = container.querySelector<HTMLButtonElement>('.om-step-failure-gate-btn');
+    expect(btn?.textContent?.trim()).toBe('Top up credits');
+  });
+
+  it('hides WebPublishPopover unlisted upgrade card while account is null or billingUnavailable, and translates copy in zh-CN', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify({
+        accountSignedIn: true,
+        accountState: 'signed-in',
+        freshness: 'fresh',
+        fileCount: 2,
+        bundledAssetCount: 0,
+        active: {
+          status: 'published',
+          slug: 'demo-design',
+          url: 'https://open-design.ai/share/demo-design',
+          name: 'Landing Page',
+        },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    );
+    try {
+      mocks.account = null;
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <WebPublishPopover autoOpen targetKind="design" targetId="proj-123" title="Landing Page" />
+          </I18nProvider>,
+        );
+      });
+      await act(async () => { await Promise.resolve(); });
+      expect(document.querySelector('[data-testid="web-publish-unlisted-hook"]')).toBeNull();
+
+      mocks.account = { state: 'signed-in', appUserId: 'u-free', plan: 'free', balance: 50, billingUnavailable: false };
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <WebPublishPopover autoOpen targetKind="design" targetId="proj-123" title="Landing Page" />
+          </I18nProvider>,
+        );
+      });
+      await vi.waitFor(() => {
+        expect(document.querySelector('[data-testid="web-publish-unlisted-hook"]')).not.toBeNull();
+      });
+      const card = document.querySelector('[data-testid="web-publish-unlisted-hook"]');
+      expect(card?.textContent).toContain('仅链接可见（私密预览）');
+      expect(card?.textContent).toContain('Free 用户的分享链接默认公开至社区；升级 Go+ 可设为仅链接可见，方便私密预览。');
     } finally {
       fetchMock.mockRestore();
     }

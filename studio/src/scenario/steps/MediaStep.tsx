@@ -272,8 +272,8 @@ export function MediaStep(props: StepProps) {
     );
 
     setGenerating(true);
+    const model = availableModels.find(item => item.id === targetModel);
     try {
-      const model = availableModels.find(model => model.id === targetModel);
       if (!model) throw new Error('Selected model is not available.');
       const validatedParams = prepareScenarioMediaParameters(model, chosenParams, targetRefs.some(id => pool.byId.get(id)?.kind === 'image'));
       await api.mutate(`generate:${step.id}`, 'generate', {
@@ -289,7 +289,7 @@ export function MediaStep(props: StepProps) {
       });
       toast.showToast(t('Generation started'), 'info', 'feedback');
     } catch (error) {
-      if (handleMediaStepGateError(error, modality, selectedModel?.provider)) return;
+      if (handleMediaStepGateError(error, modality, model?.provider, scenario)) return;
       if (error instanceof ScenarioApiError && error.code === 'PROVIDER_UNAVAILABLE') {
         setProviderUnavailable(true);
         toast.showToast(t('No configured model provider is available for this step.'), 'error', 'feedback');
@@ -955,6 +955,7 @@ export function MediaStep(props: StepProps) {
                       availableModels={availableModels}
                       modelLabel={activeJobModelLabel}
                       fallbackModality={modality}
+                      scenario={scenario}
                     />
                     <Button
                       variant={showLimitHint && !switchedModel ? 'secondary' : 'ghost'}
@@ -1040,7 +1041,7 @@ export function MediaStep(props: StepProps) {
           ) : (
             <p className="om-step-muted">{t('No media outputs attached to this version yet.')}</p>
           )}
-          {downloadedOutput && <MediaStepExportUpsell />}
+          {downloadedOutput && <MediaStepExportUpsell scenario={scenario} />}
         </section>
         );
         return renderOutputPanel

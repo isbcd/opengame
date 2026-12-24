@@ -43,9 +43,16 @@ export function useComposerMonetizationGates({
     || providers.some(provider => provider.id === 'account' && provider.available)
     || (isUnifiedCloudGateway(providers) && providers.some(provider => provider.available && Boolean(provider.plan))),
   );
-  const isFreePlanUser = signedInAccount && (normalizedTier === 'free' || normalizedTier === 'go' || planMediaEntitlement(resolvedPlan) === 'not-included');
-  const isPlusPlanUser = signedInAccount && normalizedTier === 'plus';
-  const isProOrAbove = signedInAccount && (normalizedTier === 'pro' || normalizedTier === 'max' || normalizedTier === 'ultra');
+  const planAuthorityResolved = Boolean(
+    account?.state === 'signed-in'
+    && !account.billingUnavailable
+    && resolvedPlan?.trim(),
+  );
+  const isFreePlanUser = signedInAccount
+    && planAuthorityResolved
+    && (normalizedTier === 'free' || normalizedTier === 'go' || planMediaEntitlement(resolvedPlan) === 'not-included');
+  const isPlusPlanUser = signedInAccount && planAuthorityResolved && normalizedTier === 'plus';
+  const isProOrAbove = signedInAccount && planAuthorityResolved && (normalizedTier === 'pro' || normalizedTier === 'max' || normalizedTier === 'ultra');
   const rawBalance = account?.balance != null ? Number(account.balance) : null;
   const freeTrialActive = isFreePlanUser && (rawBalance == null || !Number.isFinite(rawBalance) || rawBalance > 0);
   const unifiedCloud = isUnifiedCloudGateway(providers);
@@ -93,7 +100,7 @@ export function useComposerMonetizationGates({
           : { kind: 'plus', label: 'Plus', locked: true };
       }
     }
-    if (signedInAccount && isFreePlanUser && accountBilled && !isModelRunnableOnProvider(model, providers)) {
+    if (signedInAccount && isFreePlanUser && accountBilled && !isModelFreeEntitled(model)) {
       return { kind: 'plus', label: 'Plus', locked: true };
     }
     return { kind: 'none', locked: false };

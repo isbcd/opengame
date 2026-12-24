@@ -150,7 +150,11 @@ export function ModelParameterPills({
         ? [{ value: undefined, label: t('Smart') }, ...visibleChoices.filter(choice => choice !== defaultChoice)]
         : visibleChoices;
       const selectedValue = currentVal === defaultChoice?.value ? undefined : currentVal;
-      const isResolutionField = field.key === 'resolution' || field.standardKey === 'resolution';
+      const isResolutionField =
+        field.key === 'resolution'
+        || field.standardKey === 'resolution'
+        || field.key === 'size'
+        || field.standardKey === 'size';
 
       return (
         <div key={field.key} className="om-sa-mode-field">

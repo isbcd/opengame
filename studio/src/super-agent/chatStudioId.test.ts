@@ -31,8 +31,14 @@ it('uses the explicit route before restored workspace intent', () => {
   expect(resolvePickerStudioId('media', chat)).toBe('motion');
 });
 
-it('attributes Ads / Marketing scenarios to ads while mapping cleanly to V2 motion studio', () => {
+it('attributes Ads / Marketing scenarios (including real ScenarioIds and categories) to ads while mapping cleanly to V2 motion studio', () => {
   expect(resolveMonetizationStudioId(null, { isAds: true })).toBe('ads');
+  expect(resolveMonetizationStudioId(null, { scenarioId: 'black-friday' })).toBe('ads');
+  expect(resolveMonetizationStudioId(null, { scenarioId: 'ai-influencer' })).toBe('ads');
+  expect(resolveMonetizationStudioId(null, { scenarioId: 'motion-full-chain' })).toBe('ads');
+  expect(resolveMonetizationStudioId(null, { scenarioId: 'design-full-chain' })).toBe('ads');
+  expect(resolveMonetizationStudioId(null, { scenarioId: 'gemini-4-neon' })).toBe('ads');
+  expect(resolveMonetizationStudioId(null, { scenarioCategory: 'campaign' })).toBe('ads');
   expect(resolveMonetizationStudioId(null, { scenarioId: 'product-ads-video' })).toBe('ads');
   expect(resolveMonetizationStudioId(null, { scenarioId: 'marketing-launch' })).toBe('ads');
   expect(resolveMonetizationStudioId({ intent: 'game' })).toBe('game');

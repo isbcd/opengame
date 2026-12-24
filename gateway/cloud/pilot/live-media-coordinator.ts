@@ -222,6 +222,7 @@ export function resolveLocalGatewayJobPatch(input: {
     patch: {
       modality: resolvedModality,
       ...(updated.capabilityId ? { capabilityId: updated.capabilityId } : {}),
+      ...(updated.model?.provider ? { provider: updated.model.provider } : {}),
       ...(updated.idempotencyKey ? { requestId: updated.idempotencyKey } : {}),
       state,
       stage,
@@ -315,6 +316,7 @@ export function applyObservedPilotMediaBatch(input: {
     const res = upsert(
       ev.jobKey,
       {
+        provider: 'opendesign',
         state: ev.state,
         stage: ev.stage,
         remoteTaskId: ev.remoteTaskId,

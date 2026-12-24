@@ -55,7 +55,8 @@ export function WebPublishUpsellSection({
   const showUnlistedUpgrade = Boolean(
     signedIn
     && targetKind !== 'game'
-    && !effectivePlanAccount?.billingUnavailable
+    && effectivePlanAccount?.state === 'signed-in'
+    && !effectivePlanAccount.billingUnavailable
     && resolvedPlanTier === 'free',
   );
 
