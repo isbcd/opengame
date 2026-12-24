@@ -1,6 +1,6 @@
 import { collectSceneScripts, createScriptMerger, versionLargeScript } from './preview-scripts.ts';
 import { compactScriptBodies } from './preview-script-bodies.ts';
-import { MAX_PREVIEW_SOURCE_BYTES, previewSizeError } from './preview-sources.ts';
+import { hasPendingPreviewSources, MAX_PREVIEW_SOURCE_BYTES, previewSizeError } from './preview-sources.ts';
 import { isRelativeUrl, withRootPathsRelative } from './preview-root-paths.ts';
 import { formatFileVersion } from '../etag.ts';
 import { standaloneHtmlSources } from './standalone-html-sources.ts';
@@ -669,7 +669,7 @@ async function applyStudioPreviewAugmentations(
   html: string,
   project: VirtualProjectReader,
   activeCompositionPath: string,
-  options: { capture: boolean; gsapBaseUrl: string; scripts?: ReturnType<typeof compactScriptBodies>; bridgeOrigin?: string; studioOrigin?: string; canRebindTiming?: boolean; declarativePlacement?: boolean; smallMountedSources?: string[]; independentSceneFiles?: () => string[] | undefined; htmlSources?: string[]; variables?: Record<string, unknown> | null },
+  options: { capture: boolean; gsapBaseUrl: string; scripts: ReturnType<typeof compactScriptBodies>; standalone?: boolean; bridgeOrigin?: string; studioOrigin?: string; canRebindTiming?: boolean; declarativePlacement?: boolean; smallMountedSources?: string[]; independentSceneFiles?: () => string[] | undefined; htmlSources?: string[]; variables?: Record<string, unknown> | null },
 ): Promise<string> {
   let out = repairCodeExtrudeMaterial(html);
   let bridgeScript: string | undefined;
@@ -774,7 +774,7 @@ async function applyStudioPreviewAugmentations(
 
   // The preload pins the bridge implementation. Its per-file version receipts
   // change after a scene edit without changing the shared film.
-  if (scripts) out = scripts.manifest(out, `meta[name="${PROJECT_SIGNATURE_META}"]`);
+  if (!options.standalone) out = scripts.manifest(out, `meta[name="${PROJECT_SIGNATURE_META}"]`);
   return bridgeScript ? insertBeforeCloseTag(out, 'body', bridgeScript) ?? out + bridgeScript : out;
 }
 
@@ -937,6 +937,7 @@ export async function bundlePreviewInMemory(
     sourceDir, project, account,
   });
 
+  if (hasPendingPreviewSources(project)) return null;
   emitVariablesByCompScript(document, subCompResult.variablesByComp);
 
   const compStyles: CompositionStyle[] = subCompResult.styles;
@@ -1118,7 +1119,11 @@ export async function buildSubCompositionHtmlInMemory(
       if (jsPath && versionLargeScript(el, project, jsPath, baseHref) && scriptsDoc.head.contains(el)) headChanged = true;
     }
   }
+  if (hasPendingPreviewSources(project)) return null;
   if (headChanged) headContent = scriptsDoc.head.innerHTML;
+  const hasGsap = htmlHasGsapCore(headContent);
+  const scripts = compactScriptBodies(scriptsDoc, baseHref, options.apiPrefix);
+  if (scripts.headChanged) headContent = scriptsDoc.head.innerHTML;
   deferScriptsUntilFonts(scriptsDoc);
   if (options.capture) {
     prepareCaptureMediaElements(scriptsDoc.body);
@@ -1131,7 +1136,7 @@ export async function buildSubCompositionHtmlInMemory(
   rewrittenContent = scriptsDoc.body.innerHTML;
 
   headContent += `\n<script ${RUNTIME_BOOTSTRAP_ATTR}="1" src="${runtimeUrl}"></script>`;
-  if (!htmlHasGsapCore(headContent)) {
+  if (!hasGsap) {
     headContent += `\n${gsapScriptTag('gsap.min.js', gsapBaseUrl)}`;
   }
 
@@ -1141,6 +1146,7 @@ export async function buildSubCompositionHtmlInMemory(
   const fonts = await applyDeterministicFonts(html, options);
   html = ensureHfIds(fonts.html);
   html = await applyStudioPreviewAugmentations(html, project, compPath, {
+    scripts, standalone: true,
     capture: Boolean(options.capture),
     gsapBaseUrl,
     variables: options.variables,
@@ -1148,7 +1154,8 @@ export async function buildSubCompositionHtmlInMemory(
     studioOrigin: options.studioOrigin,
     htmlSources,
   });
-  return fonts.tags ? insertBeforeCloseTag(html, 'head', fonts.tags) ?? html : html;
+  if (fonts.tags) html = insertBeforeCloseTag(html, 'head', fonts.tags) ?? html;
+  return scripts.restore(html);
 }
 
 export function previewEtag(

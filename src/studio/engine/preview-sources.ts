@@ -10,9 +10,10 @@ export function previewSizeError(): CloudError {
   return new CloudError('ASSET_TOO_LARGE', 'This page exceeds the 192 MiB preview limit.', { status: 413 });
 }
 
-class MissingSource {
-  readonly file: VirtualFileRecord;
-  constructor(file: VirtualFileRecord) { this.file = file; }
+// A discovery pass can stop before script compilation and font fetching.
+const discovering = new WeakSet<VirtualProjectReader>();
+export function hasPendingPreviewSources(reader: VirtualProjectReader) {
+  return discovering.has(reader);
 }
 
 // The compiler only needs the identity of a large data URL. Restore the original bytes
@@ -62,9 +63,8 @@ export async function withPreviewSources(
       if (known !== undefined) return known;
       const text = project.readText(path);
       if (text === null) {
-        // Discover sibling script references in one pass. This provisional document
-        // is discarded before it can be served or put into the document cache.
-        if (!/\.[cm]?js$/i.test(file.path)) throw new MissingSource(file);
+        // Leave a hole so the compiler can discover sibling dependencies in the same pass.
+        discovering.add(reader);
         pending.set(file.path, file);
         return null;
       }
@@ -74,30 +74,25 @@ export async function withPreviewSources(
 
   // Hydrate only from this authorized revision. Bound both bytes and concurrent reads.
   for (;;) {
-    try {
-      const html = await build(reader);
-      if (pending.size) {
-        const files = [...pending.values()];
-        if (files.reduce((size, file) => size + file.sizeBytes, bytes) > MAX_PREVIEW_SOURCE_BYTES) throw previewSizeError();
-        for (let i = 0; i < files.length; i += 8) {
-          await Promise.all(files.slice(i, i + 8).map(async file => remember(file, await load(file))));
-        }
-        pending.clear();
-        continue;
+    const html = await build(reader);
+    if (pending.size) {
+      const files = [...pending.values()];
+      if (files.reduce((size, file) => size + file.sizeBytes, bytes) > MAX_PREVIEW_SOURCE_BYTES) throw previewSizeError();
+      for (let i = 0; i < files.length; i += 8) {
+        await Promise.all(files.slice(i, i + 8).map(async file => remember(file, await load(file))));
       }
-      if (!html || !payloads.size) return html;
-      let size = Buffer.byteLength(html);
-      return html.replace(marker, (match: string, key: string) => {
-        const url = payloads.get(key);
-        if (!url) return match;
-        size += url.length - match.length;
-        if (size > MAX_PREVIEW_SOURCE_BYTES) throw previewSizeError();
-        return url;
-      });
-    } catch (error) {
-      if (!(error instanceof MissingSource)) throw error;
-      if (bytes + error.file.sizeBytes > MAX_PREVIEW_SOURCE_BYTES) throw previewSizeError();
-      remember(error.file, await load(error.file));
+      pending.clear();
+      discovering.delete(reader);
+      continue;
     }
+    if (!html || !payloads.size) return html;
+    let size = Buffer.byteLength(html);
+    return html.replace(marker, (match: string, key: string) => {
+      const url = payloads.get(key);
+      if (!url) return match;
+      size += url.length - match.length;
+      if (size > MAX_PREVIEW_SOURCE_BYTES) throw previewSizeError();
+      return url;
+    });
   }
 }

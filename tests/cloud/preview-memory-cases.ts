@@ -147,6 +147,58 @@ export function registerPreviewMemoryCases(createEnv: typeof createStudioTestEnv
     assert.equal((await response.text()).split('window.frame=1;').length - 1, 24);
   });
 
+  it('hydrates sibling clips and stylesheets by dependency depth, including nested imports', async () => {
+    const sources: Record<string, string> = { 'unused.html': 'unused' };
+    let links = '', hosts = '';
+    for (let i = 0; i < 20; i++) {
+      links += `<link rel="stylesheet" href="style${i}.css">`;
+      hosts += `<div data-composition-id="clip${i}" data-composition-src="clip${i}.html"></div>`;
+      sources[`clip${i}.html`] = `<div data-composition-id="clip${i}">Clip ${i}</div>`;
+      sources[`style${i}.css`] = `@import "base${i}.css";`;
+      sources[`base${i}.css`] = `.clip${i}{opacity:1}`;
+    }
+    sources['index.html'] = `<html><head>${links}</head><body>${hosts}</body></html>`;
+    const reads: string[] = [];
+    let builds = 0, active = 0, peak = 0;
+    const options = { skipDeterministicFonts: true };
+    const html = await withPreviewSources(fixture(sources, false), async file => {
+      reads.push(file.path);
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      return sources[file.path];
+    }, reader => {
+      builds++;
+      return bundlePreviewInMemory(reader, options);
+    });
+    assert.ok(html?.includes('Clip 19') && html.includes('.clip19{opacity:1}'));
+    assert.equal(html, await bundlePreviewInMemory(fixture(sources), options));
+    assert.ok(builds <= 4, `expected at most four builds, got ${builds}`);
+    assert.ok(peak > 1 && peak <= 8);
+    assert.deepEqual(reads.sort(), Object.keys(sources).filter(path => path !== 'unused.html').sort());
+  });
+
+  for (const mode of ['preview', 'capture', 'export']) {
+    for (const kib of [1, 2100]) {
+      it(`keeps standalone ${mode} scripts in order with ${kib} KiB each in the inherited head and body`, async () => {
+        const head = padding(kib) + 'window.gsap={};window.first=true;';
+        const body = padding(kib) + 'window.last={motionPath:{},title:"星"};';
+        const project = fixture({
+          'index.html': `<html><head><script>${head}</script></head><body></body></html>`,
+          'clip.html': `<template><div data-composition-id="clip">Clip</div><script>${body}</script></template>`,
+        });
+        const html = await buildSubCompositionHtmlInMemory(project, 'clip.html', {
+          capture: mode !== 'preview', cacheProjectScripts: mode !== 'export', skipDeterministicFonts: true,
+          gsapBaseUrl: '/api/vendor/gsap/', baseHref: mode === 'export' ? '/preview/' : undefined,
+        });
+        assert.ok(html?.includes(head) && html.includes(body));
+        assert.ok(html.indexOf(head) < html.indexOf('</head>') && html.indexOf(body) > html.indexOf('<body>'));
+        assert.ok(html.includes('text/hf-after-fonts') && html.includes('MotionPathPlugin.min.js'));
+        assert.ok(!html.includes('gsap.min.js') && !html.includes('hf-scene-parts'));
+      });
+    }
+  }
+
   it('hydrates two hundred scripts in one batch of dependencies without rebuilding per file', async () => {
     const sources: Record<string, string> = { 'index.html': '<html><body>' };
     for (let i = 0; i < 200; i++) {

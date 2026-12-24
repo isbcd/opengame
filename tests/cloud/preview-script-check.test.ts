@@ -67,3 +67,15 @@ it('hashes original scene and shared script bytes while keeping large bodies out
   // The shell is tiny, but restoring repeated occurrences exceeds the output budget.
   assert.throws(() => scripts.restore(shell.repeat(48)), { status: 413 });
 });
+
+it('compacts large inline JSON and counts every restored occurrence against the output limit', async () => {
+  const { compactScriptBodies } = await import('../../src/studio/engine/preview-script-bodies.ts');
+  const data = JSON.stringify({ title: '星', value: 'x'.repeat(limit) });
+  const doc = parseHTMLContent('<script type="application/json">' + data + '</script>');
+  const original = doc.toString();
+  const scripts = compactScriptBodies(doc, '/preview/');
+  const shell = doc.toString();
+  assert.ok(shell.length < 4096);
+  assert.ok(scripts.restore(shell) === original);
+  assert.throws(() => scripts.restore(shell.repeat(48)), { status: 413 });
+});
