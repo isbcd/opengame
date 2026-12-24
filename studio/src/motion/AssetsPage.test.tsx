@@ -891,7 +891,7 @@ it('shows skeletons on the first load but retains the empty state on later tab l
   const next = deferred<{ assets: LibraryAsset[]; total: number; nextOffset: null }>(); pendingList = next;
   await click('Videos');
   expect(container.querySelector('.om-asset-loading-card')).toBeNull();
-  expect(container.querySelector('.om-asset-welcome > h2')?.textContent).toBe('Upload media or generate images, video, and audio');
+  expect(container.querySelector('.om-asset-welcome > h2')?.textContent).toBe('Bring your ideas to life in images and sound');
   await act(async () => next.resolve({ assets: [], total: 0, nextOffset: null })); await flush();
   expect(container.querySelector('.om-asset-results')?.getAttribute('aria-busy')).toBe('false');
 });
