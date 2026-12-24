@@ -36,7 +36,11 @@ function snapshotTarget(item: HtmlCommunityItem) {
 
 // A listing decision and permission to serve the reviewed files have different lifetimes.
 export function reviewedPreflight(item: HtmlCommunityItem, decision = item.moderationStatus): HtmlCommunityItem['preflight'] {
-  const check = item.preflight;
+  let check = item.preflight;
+  if (check?.listingReview && decision !== 'pending' && decision !== 'none') {
+    check = { ...check };
+    delete check.listingReview;
+  }
   if (!item.snapshotRevision || !check?.fileCount) return check;
   if (decision === 'rejected' || decision === 'taken_down') {
     return { ...check, snapshotReview: { target: snapshotTarget(item), decision: 'rejected' } };
@@ -94,13 +98,30 @@ export async function readReviewSource(item: HtmlCommunityItem, publisher: HtmlA
   }
 }
 
+export async function retainListingReview(
+  store: HtmlCommunityStorePort, item: HtmlCommunityItem, reason: 'review' | 'thin',
+): Promise<HtmlCommunityItem> {
+  const revision = item.snapshotRevision;
+  if (!revision || !item.authorId) return item;
+  return store.withUserLock(item.authorId, async scoped => {
+    const current = await scoped.getSubmission(item.id);
+    if (!current?.preflight || current.snapshotRevision !== revision || current.reviewedAt !== item.reviewedAt ||
+        (current.moderationStatus !== 'pending' && current.moderationStatus !== 'none')) return current ?? item;
+    return scoped.upsertSubmission({
+      ...current, expected: current,
+      preflight: { ...current.preflight, listingReview: { revision, reason } },
+      updatedAt: Math.max(Date.now(), current.updatedAt + 1),
+    }, 'moderator');
+  });
+}
+
 export async function automaticReviewSource(
   item: HtmlCommunityItem, policy: HtmlPolicyPort, publisher: HtmlArtifactPublisherPort,
 ): Promise<string | null> {
   const check = item.preflight;
   if (item.visibility !== 'public' || item.moderationStatus !== 'pending' ||
       !check?.fileCount || !item.snapshotRevision || !item.entryPath || check.snapshotReview?.decision === 'rejected' ||
-      !policy.shouldAutoApprove(check.ok, check.autoScore)) return null;
+      check.listingReview?.revision === item.snapshotRevision || !policy.shouldAutoApprove(check.ok, check.autoScore)) return null;
 
   const html = await readReviewSource(item, publisher);
   if (!html) return null;
@@ -112,8 +133,10 @@ export async function savePublication(
   source: string | null, screen: boolean, upload: boolean,
 ) {
   const write = async (duplicate: boolean) => {
-    const eligible = source !== null && !duplicate;
-    const check = item.preflight;
+    const hold = current?.preflight?.listingReview;
+    const keepReview = hold && hold.revision === item.snapshotRevision;
+    const eligible = source !== null && !duplicate && !keepReview;
+    const check = keepReview && item.preflight ? { ...item.preflight, listingReview: hold } : item.preflight;
     const preflight = duplicate && upload && check ? {
       ...check,
       warnings: [...check.warnings, 'Duplicate bundle detected; requires editorial review before public listing.'],

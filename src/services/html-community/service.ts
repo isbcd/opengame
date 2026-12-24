@@ -36,7 +36,7 @@ import {
   rankHtmlCommunityFeed,
 } from '../../../shared/html-community-ranking.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
-import { automaticReviewSource, savePublication, canViewItem, readReviewSource, assertFreeQuotas, assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, linkPreflight, needsManualReview, publicationReview, reviewedPreflight, assertProfileVersion } from './policy.ts';
+import { automaticReviewSource, retainListingReview, savePublication, canViewItem, readReviewSource, assertFreeQuotas, assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, linkPreflight, needsManualReview, publicationReview, reviewedPreflight, assertProfileVersion } from './policy.ts';
 import { acceptsSeoDraft, currentSeoDraft, displayHtmlItem, seoVersion, stageSeoDraft } from './seo-review.ts';
 import { warnSeo } from './seo-client.ts';
 import {
@@ -358,6 +358,10 @@ export class HtmlCommunityService {
     );
     if (denied) return current;
     result.enrichment.contentHash = hash;
+    const { moderationHint, source } = result.enrichment;
+    if (screening && source === 'llm' && (moderationHint === 'review' || moderationHint === 'thin')) {
+      return retainListingReview(this.store, current, moderationHint);
+    }
     if (screening && (result.enrichment.source !== 'llm' || result.enrichment.partial ||
         result.enrichment.moderationHint !== 'clean' || result.enrichment.failureReason)) return current;
     const approvedAt = screening ? Math.max(Date.now(), current.updatedAt + 1) : undefined;

@@ -161,3 +161,63 @@ for (const sameAuthor of [true, false]) {
     }
   });
 }
+
+for (const hint of ['review', 'thin']) {
+  test('editorial review stays with the submitted version: ' + hint, async t => {
+    let calls = 0;
+    let available = true;
+    const h = await createHarness({ autoApproveEnabled: true, seoLlmConfig: {
+      enabled: true, model: 'fixture', apiKey: crypto.randomUUID(), baseUrl: 'https://example.invalid/internal/v1',
+      reserve: async () => available,
+      fetchImpl: async () => Response.json({ choices: [{ message: { content: JSON.stringify({
+        category: 'other', tags: null, seoTitle: 'Orbit', seoDescription: null, seoOverview: null,
+        faqs: null, i18n: null, moderationHint: ++calls === 1 ? hint : 'clean',
+      }) } }] }),
+    } });
+    const jobs: Promise<unknown>[] = [];
+    const run = h.service['runSeoEnrichment'].bind(h.service);
+    h.service['runSeoEnrichment'] = (...args) => {
+      const job = run(...args);
+      jobs.push(job);
+      return job;
+    };
+    t.after(async () => { await Promise.all(jobs); await h.cleanup(); });
+    const { submission } = await h.service.uploadAndDeploy(author, bundle);
+    const id = submission.id;
+    const pending = async () => {
+      await Promise.all(jobs);
+      const row = await h.store.getSubmission(id);
+      assert.equal(row?.moderationStatus, 'pending');
+      assert.deepEqual(row.preflight?.listingReview, { reason: hint, revision: submission.snapshotRevision });
+      assert.equal(calls, 1);
+      assert.deepEqual(await h.store.listPublicSubmissions(), []);
+      assert.equal((await h.store.listModerationQueue({ status: 'pending' }))[0]?.id, id);
+      const feed = await (await h.app.request(apiUrl('html-community/feed') + '?q=Orbit')).json();
+      assert.equal(feed.items.some((item: { id: string }) => item.id === id), false);
+    };
+    await pending();
+    available = false;
+    await h.service.updateSubmissionSettings(author, id, { showShareShell: true });
+    await pending();
+    available = true;
+    await h.service.updateSubmissionSettings(author, id, { showShareShell: false });
+    await pending();
+    await h.service.withdrawSubmission(author, id);
+    await h.service.updateSubmissionSettings(author, id, { visibility: 'public' });
+    await pending();
+    await h.service.uploadAndDeploy(author, { ...bundle, submissionId: id });
+    await pending();
+    if (hint === 'review') {
+      await h.service.moderateSubmission({ providedToken: h.adminToken, actorId: 'reviewer', itemId: id, decision: 'approved' });
+    } else {
+      await h.service.uploadAndDeploy(author, {
+        ...bundle, submissionId: id, htmlContent: bundle.htmlContent.replaceAll('Orbit', 'Galaxy'),
+      });
+    }
+    await Promise.all(jobs);
+    const decided = await h.store.getSubmission(id);
+    assert.equal(decided?.moderationStatus, 'approved');
+    assert.equal(decided.preflight?.listingReview, undefined);
+    assert.equal((await h.store.listPublicSubmissions())[0]?.id, id);
+  });
+}
