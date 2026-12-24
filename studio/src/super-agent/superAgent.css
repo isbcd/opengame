@@ -656,15 +656,11 @@
 /* Center conversation stream */
 .om-sa-center-slot {
   flex: 1 1 0;
-  min-width: min(300px, 100%);
+  min-width: min(400px, 100%);
   min-height: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-}
-
-.om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-center-slot {
-  min-width: min(320px, 100%);
 }
 
 .om-sa-stream {
@@ -3475,10 +3471,6 @@ button.om-sa-stream-title:hover:not(:disabled) {
   overflow: hidden;
   border-left: 0;
   background: var(--motion-bg);
-}
-
-.om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-viewer-slot:not([style]) {
-  flex: 2.333 1 640px;
 }
 
 .om-super-agent[data-viewer-expanded] .om-sa-viewer-slot {
@@ -6329,16 +6321,14 @@ button.om-sa-stream-title:hover:not(:disabled) {
     flex-direction: column;
   }
 
-  .om-sa-center-slot,
-  .om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-center-slot {
+  .om-sa-center-slot {
     width: 100%;
     min-width: 0;
     min-height: 0;
     flex: 1 1 0;
   }
 
-  .om-sa-viewer-slot,
-  .om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-viewer-slot:not([style]) {
+  .om-sa-viewer-slot {
     min-width: 0;
     min-height: 0;
     width: 100%;
@@ -6366,16 +6356,14 @@ button.om-sa-stream-title:hover:not(:disabled) {
     flex-direction: column;
   }
 
-  .om-sa-center-slot,
-  .om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-center-slot {
+  .om-sa-center-slot {
     width: 100%;
     min-width: 0;
     min-height: 0;
     flex: 1 1 0;
   }
 
-  .om-sa-viewer-slot,
-  .om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-viewer-slot:not([style]) {
+  .om-sa-viewer-slot {
     min-width: 0;
     min-height: 0;
     width: 100%;
