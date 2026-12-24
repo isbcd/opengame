@@ -67,8 +67,8 @@
 
 .om-pa-palette-empty {
   padding: var(--motion-space-20) var(--motion-space-12);
-  font-size: var(--motion-text-sm);
-  color: var(--motion-dim);
+  font-size: var(--motion-text-xs);
+  color: var(--motion-placeholder);
   text-align: center;
 }
 
@@ -463,7 +463,7 @@
   padding: 6px 8px 4px;
   font-size: var(--motion-text-xs);
   font-weight: var(--motion-weight-semibold);
-  color: var(--motion-muted);
+  color: var(--motion-text);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-ch-row {
