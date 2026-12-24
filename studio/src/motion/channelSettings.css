@@ -755,6 +755,27 @@
   color: var(--motion-danger);
 }
 
+.om-channel-feedback[data-tone='warning'] {
+  background: color-mix(in srgb, var(--motion-warning) 11%, var(--motion-panel));
+  color: var(--motion-text);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.om-channel-feedback[data-tone='warning'] p {
+  margin: 0;
+}
+
+.om-channel-quick-connect .om-channel-feedback[data-tone='warning'] {
+  background: color-mix(in srgb, var(--motion-warning) 11%, var(--motion-inset));
+  align-items: flex-start;
+}
+
+.om-channel-feedback[data-tone='warning'] > svg {
+  color: var(--motion-warning);
+  flex-shrink: 0;
+}
+
 .om-channel-form-actions {
   display: flex;
   align-items: center;

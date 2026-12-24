@@ -39,6 +39,9 @@ export type ChannelEditorFormProps = {
   formErrorMeta?: { code?: string; httpStatus?: number } | null;
   testErrorMeta?: { code?: string; httpStatus?: number } | null;
   setFormError: Dispatch<SetStateAction<string | null>>;
+  authRequired?: boolean;
+  onSignIn?: () => void;
+  onAuthRequired?: () => void;
   onClose: () => void;
   onSave: (event: FormEvent) => Promise<void>;
   onTestDraft: () => Promise<void>;
@@ -61,6 +64,9 @@ export function ChannelEditorForm({
   formErrorMeta,
   testErrorMeta,
   setFormError,
+  authRequired = false,
+  onSignIn,
+  onAuthRequired,
   onClose,
   onSave,
   onTestDraft,
@@ -136,6 +142,9 @@ export function ChannelEditorForm({
           accessPolicy={form.accessPolicy}
           groupRequireMention={form.groupRequireMention}
           allowWebDeploy={form.allowWebDeploy}
+          authRequired={authRequired}
+          onSignIn={onSignIn}
+          onAuthRequired={onAuthRequired}
           onConnected={onFeishuQuickConnected}
         />
       )}
@@ -448,12 +457,32 @@ export function ChannelEditorForm({
             />
           )}
 
+          {!isFeishuCreate && authRequired && (
+            <div className="om-channel-feedback" role="status" data-tone="warning" data-auth-required="true">
+              <RemixIcon name="lock-line" size={15} />
+              <div className="om-channel-feedback-body">
+                <p>{t('Sign in to configure messaging channels.')}</p>
+              </div>
+              {onSignIn && (
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-channels-primary-btn"
+                  onClick={onSignIn}
+                >
+                  <RemixIcon name="login-box-line" size={14} />
+                  <span>{t('Sign in with OpenDesign')}</span>
+                </Button>
+              )}
+            </div>
+          )}
+
           <div className="om-channel-form-actions">
             <Button
               variant="plain"
               type="button"
               className="om-channels-tonal-btn"
-              disabled={testingDraft || saving}
+              disabled={testingDraft || saving || authRequired}
               onClick={() => void onTestDraft()}
             >
               <RemixIcon name="plug-line" size={14} />
@@ -467,7 +496,7 @@ export function ChannelEditorForm({
                 variant="plain"
                 type="submit"
                 className="om-channels-primary-btn"
-                disabled={saving}
+                disabled={saving || authRequired}
               >
                 {saving ? t('Saving…') : form.editingId ? t('Save changes') : t('Save & connect')}
               </Button>
