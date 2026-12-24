@@ -1,3 +1,6 @@
+import { workflowJob } from '../web/src/api/cloudJobs.ts';
+import { failureMessage } from '../web/src/store/cloudFailures.ts';
+import { formatQueueJobError } from '../web/src/store/taskQueueEngine.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { contentPolicyCategory } from '../../opentv-shared/content-policy.ts';
@@ -107,5 +110,19 @@ for (const locale of ['zh-CN', 'en-US', 'ja-JP', 'ko-KR'] as const) {
 
   test(`a policy code alone still provides moderation guidance in ${locale}`, () => {
     assert.equal(formatUserError('', locale, { errorCode }), inputNotice);
+  });
+}
+
+for (const [surface, render] of [['toast', failureMessage], ['queue', formatQueueJobError]] as const) {
+  test(`cloud quote failures show the existing settings guidance in the ${surface}`, () => {
+    for (const locale of locales) {
+      for (const errorMessage of [null, quoteSpecMessage('resolution', ['480p', '720p']), 'private diagnostics']) {
+        const job = workflowJob({
+          id: 'failed', projectId: 'p', canvasId: 'c', nodeId: 'n', status: 'failed',
+          errorCode: quoteSpecCode, errorMessage,
+        });
+        assert.equal(render(job, locale), getTranslations(locale).quoteSpec(errorMessage ?? ''));
+      }
+    }
   });
 }

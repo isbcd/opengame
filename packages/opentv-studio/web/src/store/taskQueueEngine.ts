@@ -1,4 +1,4 @@
-import { cloudErrorCode } from './cloudFailures.ts';
+import { cloudErrorCode, failureMessage } from './cloudFailures.ts';
 import { mediaLimitMessage } from '../../../../../packages/opentv-shared/media-limit.ts';
 import type {
   CanvasDocument,
@@ -444,6 +444,8 @@ export function formatQueueJobError(job: WorkflowJob, locale: Locale): string {
     case 'editor_no_video_clips':
     case 'editor_missing_upstream_media':
       return copy.errors.missingAsset;
+    case 'quote_spec_unavailable':
+      return failureMessage(getJobCloudMeta(job), locale);
     case 'quote_invalid':
       return copy.errors.quoteExpired;
     case 'membership_revoked':

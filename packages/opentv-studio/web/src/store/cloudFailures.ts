@@ -4,6 +4,7 @@ import { mediaLimitMessage } from '../../../../../packages/opentv-shared/media-l
 import type { CloudJob } from '../api/cloudJobs.ts';
 import { cloudEn, cloudZh, unconfirmedResult } from '../i18n/cloud.ts';
 import { outputPolicyNotice } from '../i18n/content-policy.ts';
+import { quoteSpec } from '../i18n/quote-spec.ts';
 import type { Locale } from '../i18n/locale.ts';
 
 export const nodeKey = (project: string | null, canvas: string | null, node: string) =>
@@ -61,7 +62,7 @@ export function nodeActionCode(job: FailureCode) {
   }
 }
 
-export function failureMessage(job: FailureCode, locale: Locale) {
+export function failureMessage(job: Pick<CloudJob, 'errorCode' | 'errorMessage'>, locale: Locale) {
   const zh = locale === 'zh-CN';
   const copy = zh ? cloudZh : cloudEn;
   const code = cloudErrorCode(job);
@@ -80,6 +81,7 @@ export function failureMessage(job: FailureCode, locale: Locale) {
     case 'upstream_asset_not_found':
     case 'editor_no_video_clips':
     case 'editor_missing_upstream_media': return copy.failureReason(copy.missingAsset);
+    case 'quote_spec_unavailable': return quoteSpec[locale](job.errorMessage ?? '');
     case 'quote_invalid': return copy.failureReason(copy.quoteExpired);
     case 'membership_revoked': return copy.failureReason(copy.accessLost);
     case 'auth_expired': return copy.failureReason(copy.sessionExpired);
