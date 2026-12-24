@@ -217,7 +217,7 @@ export function FirstExportUpsellBar({
         padding: '8px 10px',
         marginTop: '8px',
         borderRadius: 'var(--motion-radius-lg, 10px)',
-        background: 'var(--motion-inset)',
+        background: 'var(--motion-panel)',
         border: '1px solid var(--motion-border-subtle)',
       }}
     >

@@ -10911,7 +10911,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
   padding: var(--motion-space-12) var(--motion-space-16);
   border-radius: var(--motion-radius-xl);
   border: 0;
-  background: var(--motion-inset);
+  background: var(--motion-panel);
   color: var(--motion-text);
 }
 
@@ -10941,6 +10941,10 @@ button.om-sa-stream-title:hover:not(:disabled) {
   gap: var(--motion-space-8);
   flex: 1 1 180px;
   min-width: 0;
+}
+
+.om-sa-action-card-main > .om-sa-action-card-title {
+  flex: 0 0 auto;
 }
 
 .om-sa-action-card-title strong {
@@ -11065,7 +11069,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
   color: var(--motion-creation-home-accent-ink);
 }
 
-/* Structured three-band layout for paid upgrade / concurrency cards (black inset card spec, full 780px width) */
+/* Structured three-band layout for paid upgrade / concurrency cards (elevated panel surface) */
 .om-sa-action-card-structured {
   flex-direction: column;
   align-items: stretch;
@@ -11081,7 +11085,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
   justify-content: space-between;
   gap: var(--motion-space-6) var(--motion-space-10);
   padding: var(--motion-space-14) var(--motion-space-16) var(--motion-space-6);
-  background: var(--motion-inset);
+  background: var(--motion-panel);
 }
 
 .om-sa-action-card-tag[data-tone='yearend'] {
@@ -11100,7 +11104,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
   flex-direction: column;
   gap: var(--motion-space-10);
   padding: var(--motion-space-6) var(--motion-space-16) var(--motion-space-10);
-  background: var(--motion-inset);
+  background: var(--motion-panel);
 }
 
 .om-sa-action-card-body p {
@@ -11226,7 +11230,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
   justify-content: flex-end;
   gap: var(--motion-space-8);
   padding: var(--motion-space-6) var(--motion-space-16) var(--motion-space-14);
-  background: var(--motion-inset);
+  background: var(--motion-panel);
 }
 
 .om-sa-action-card-foot[data-has-hint='true'] {
