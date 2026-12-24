@@ -151,6 +151,7 @@
 }
 
 /* Keep the vertical frame and title visible even without hover. */
+.om-home-template-group[data-category="social"] .om-home-template-skeleton,
 .om-home-template-group[data-category="social"] .om-hub-showcase-media {
   aspect-ratio: 9 / 16;
 }

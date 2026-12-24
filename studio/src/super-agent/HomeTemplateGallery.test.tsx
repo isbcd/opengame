@@ -172,10 +172,12 @@ const socialPreview = {
   id: 'surprise-unboxing', title: '意外开箱', poster: '/poster.jpg', previewVideo: '/pet.mp4', brief: 'one long shot',
 };
 
-async function renderSocialGallery(locale: 'en' | 'zh-CN') {
+const loadPreview = vi.hoisted(() => vi.fn());
+vi.mock('../utils/socialPreviewSource', () => ({ loadPreviewSource: loadPreview }));
+
+async function renderSocialGallery(locale: 'en' | 'zh-CN', source: unknown = socialPreview) {
   vi.stubEnv('VITE_SOCIAL_PREVIEW', 'true');
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/__dev-social-preview'
-    ? Response.json(socialPreview) : new Response(null, { status: 404 })));
+  loadPreview.mockResolvedValue(source);
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
@@ -197,6 +199,44 @@ async function enterText(input: HTMLInputElement | HTMLTextAreaElement, value: s
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
+
+test.each(['zh-CN', 'en'] as const)('the social link opens a catalog with independent video drafts (%s)', async locale => {
+  const original = window.location.href;
+  try {
+    window.history.replaceState(null, '', '/agent?preview=social');
+    const cards = Array.from({ length: 9 }, (_, i) => String(i + 1)).map(id => ({
+      id, title: '视频 ' + id, poster: '/' + id + '.jpg', previewVideo: '/' + id + '.mp4',
+      brief: '分镜 ' + id, briefEn: 'Storyboard ' + id, badge: '短片', tags: ['tag-' + id], seconds: 12,
+      form: { upload: '上传照片', hint: '请选择照片', example: '添加围巾' },
+      zh: { scene: '场景 ' + id, prompt: '应用 ' + id },
+      en: { title: 'Clip ' + id, scene: 'Scene ' + id, badge: 'Clip', hint: 'Pick a photo',
+        example: 'Add a scarf', upload: 'Upload photo', prompt: 'Apply ' + id },
+    }));
+    const remix = await renderSocialGallery(locale, cards);
+    const zh = locale === 'zh-CN';
+    expect(host.querySelector('[aria-selected="true"]')?.getAttribute('data-tab-id')).toBe('social');
+    expect(group('social').querySelectorAll('.om-home-template-card')).toHaveLength(9);
+    expect(group('social').querySelector('video')).toBeNull();
+    await enterText(host.querySelector<HTMLInputElement>('input')!, 'tag-9');
+    expect(group('social').querySelectorAll('.om-home-template-card')).toHaveLength(1);
+    await click('[data-category="social"] .om-home-template-card');
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.querySelector('video')?.getAttribute('src')).toBe('/9.mp4');
+    expect(dialog.textContent).toContain(zh ? '请选择照片' : 'Pick a photo');
+    expect(dialog.querySelector('textarea')?.placeholder).toBe(zh ? '添加围巾' : 'Add a scarf');
+    await enterText(dialog.querySelector('textarea')!, 'leaves');
+    expect(remix).not.toHaveBeenCalled();
+    await act(async () => dialog.querySelector<HTMLButtonElement>('.om-hub-lightbox-cta')!.click());
+    expect(remix).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: (zh ? '应用 9' : 'Apply 9') + '\nleaves', autoSend: false, newChat: false,
+      storyboard: expect.objectContaining({
+        text: zh ? '分镜 9' : 'Storyboard 9', uploadLabel: zh ? '上传照片' : 'Upload photo',
+      }),
+    }));
+  } finally {
+    window.history.replaceState(null, '', original);
+  }
+});
 
 test('the social preview follows Slides and keeps the default gallery and video collections intact', async () => {
   const remix = await renderSocialGallery('en');

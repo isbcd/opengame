@@ -95,6 +95,7 @@ const rawConfigSchema = z.object({
   PRISM_PUBLIC_ORIGIN: optionalUrl,
   // Test-lane opt-in. Partial or malformed settings leave the preview disabled.
   OPS_PREVIEW_SITE: z.string().optional(),
+  OPS_PREVIEW_CATALOG: z.string().optional(),
   OPS_PREVIEW_RESOURCE: z.string().optional(),
   OPS_PREVIEW_PUBLICATION: z.string().optional(),
   OPS_PREVIEW_RECIPE: z.string().optional(),

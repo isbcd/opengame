@@ -28,12 +28,13 @@ test('a test server selects its own single-card endpoint', async () => {
   const enabled = await import('./storyboardPreviewEnabled');
   expect(enabled.storyboardPreviewEnabled).toBe(true);
   expect(enabled.socialGalleryEnabled()).toBe(true);
-  const request = vi.fn(async () => Response.json({ id: 'one', title: 'card', brief: 'shot' }));
+  const request = vi.fn(async () => Response.json({ id: 'surprise-unboxing', title: 'card', brief: 'shot',
+    poster: 'https://media.example/cover.jpg', previewVideo: 'https://media.example/demo.mp4' }));
   vi.stubGlobal('fetch', request);
   const { loadSocialPreview } = await import('../super-agent/socialPreview');
   const { signal } = new AbortController();
-  const { card } = await loadSocialPreview(signal);
-  expect(card.id).toBe('one');
+  const [{ card }] = await loadSocialPreview(signal);
+  expect(card.id).toBe('surprise-unboxing');
   expect(request).toHaveBeenCalledWith('/motion-api/social-template-preview', {
     signal, cache: 'no-store', redirect: 'error',
   });

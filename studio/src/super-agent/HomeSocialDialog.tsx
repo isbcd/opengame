@@ -14,6 +14,7 @@ export function HomeSocialDialog({ card, onClose, onRemix }: {
   const { t, locale } = useI18n();
   const zh = locale.startsWith('zh');
   const title = zh ? card.titleZh : card.titleEn;
+  const copy = zh ? card.zh : card.en;
   const [idea, setIdea] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -42,18 +43,17 @@ export function HomeSocialDialog({ card, onClose, onRemix }: {
             <div className="om-hub-lightbox-heading">
               <h2 className="om-hub-lightbox-title" id={titleId}>{title}</h2>
               <div className="om-hub-lightbox-chips">
-                <span>{zh ? card.sceneZh : card.sceneEn}</span><span>{card.aspect}</span>
+                <span>{copy.scene}</span><span>{card.aspect}</span><span>{card.seconds}{zh ? ' 秒' : 's'}</span>
               </div>
               <span className="om-hub-lightbox-prompt-head" id={hintId}>
-                {zh ? '下一步在对话框上传一张宠物照。留空即可复刻，也可以写下你想改的动作或场景。'
-                  : 'Upload a pet photo in the chat. Leave the idea blank to follow the video, or describe a new action or scene.'}
+                {copy.hint}
               </span>
             </div>
             <label className="om-hub-lightbox-prompt-box">
               <span className="om-hub-lightbox-prompt-head">{zh ? '创意备注（可选）' : 'Creative notes (optional)'}</span>
               <span className="om-hub-lightbox-prompt-field">
                 <textarea className="om-hub-lightbox-prompt" value={idea} onChange={event => setIdea(event.target.value)}
-                  placeholder={zh ? '例如，最后让小狗向镜头挥挥爪' : 'For example, have the puppy wave at the end'}
+                  placeholder={copy.example}
                   rows={5} aria-describedby={hintId} />
               </span>
             </label>

@@ -196,8 +196,34 @@ const COMPOSER_MODES = (['research', 'visualization', 'coding', 'motion', 'audio
 
 export type DraftStudio = 'create' | 'game' | 'motion' | 'design';
 
+type ComposerStoryboard = NonNullable<SuperAgentDraftSeed['storyboard']> & { detached?: 'expanded' | 'removed' };
+
+// A previous template can sit between hand-written lines or inline image mentions.
+// Remove only the unedited preset and any unchanged storyboard expanded into the editor.
+function withoutStoryboard(draft: ComposerSnapshot, storyboard: ComposerStoryboard): ComposerSnapshot {
+  const remove = (text: string, block: string, separator: string) => {
+    const start = text.lastIndexOf(block);
+    if (start < 0 || (start && text[start - 1] !== '\n')) return text;
+    const before = text.slice(0, start);
+    const after = text.slice(start + block.length);
+    if (after && !after.startsWith('\n')) return text;
+    if (before.endsWith(separator)) {
+      return before.slice(0, -separator.length) + after;
+    }
+    return before + after.replace(/^\n/, '');
+  };
+  const segments = draft.segments.map(segment => {
+    if (segment.type !== 'text') return segment;
+    const text = storyboard.detached === 'expanded'
+      ? remove(segment.text, storyboard.text, '\n\n') : segment.text;
+    return { ...segment, text: remove(text, storyboard.seedPrompt!, '\n') };
+  });
+  const text = segments.map(segment => segment.type === 'text' ? segment.text : '@' + segment.label).join('');
+  return { ...draft, segments, text };
+}
+
 type ComposerDraft = ComposerSnapshot & {
-  storyboard?: SuperAgentDraftSeed['storyboard'];
+  storyboard?: ComposerStoryboard;
   attachments: SuperAgentResourceAttachment[];
   hiddenInstructions?: string;
   contextTags?: SuperAgentContextTag[];
@@ -523,7 +549,7 @@ export function ConversationStream({
   const gameDraftReady = useGameDraftReady();
   const cloudGuest = useIsKnownCloudGuest();
   const [text, setText] = useState('');
-  const [storyboard, setStoryboard] = useState<SuperAgentDraftSeed['storyboard']>();
+  const [storyboard, setStoryboard] = useState<ComposerStoryboard>();
   const [segments, setSegments] = useState<SuperAgentPromptSegment[]>([]);
   const [inlineMentions, setInlineMentions] = useState<SuperAgentResourceAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -905,7 +931,8 @@ export function ConversationStream({
     const editor = composerRef.current;
     if (!editor) return '';
     const draft = editor.getSnapshot();
-    const manual = manualDraft(draft, exampleDraftRef.current);
+    const manual = storyboardPreviewEnabled && storyboard?.seedPrompt
+      ? withoutStoryboard(draft, storyboard) : manualDraft(draft, exampleDraftRef.current);
     if (!manual.text.trim() && !manual.mentions.length) {
       fillExampleDraft(next, action === 'remix' ? 'game' : 'suggestion');
       return next;
@@ -923,7 +950,7 @@ export function ConversationStream({
       ...(suffix ? [{ type: 'text' as const, text: suffix }] : []),
     ], manual.mentions);
     return combined;
-  }, [fillExampleDraft]);
+  }, [fillExampleDraft, storyboard]);
 
   const clearExampleContext = useCallback(() => {
     pendingHiddenInstructionsRef.current = undefined;
@@ -1021,12 +1048,12 @@ export function ConversationStream({
   const [queueCollapsed, setQueueCollapsed] = useState(false);
   const [editingQueuedId, setEditingQueuedId] = useState<string | null>(null);
   // Use standard chat attachments. Cinema mode treats an input photo as frame one.
-  const activeStoryboard = storyboardPreviewEnabled && !activeMode && !selectedStarterId
-    && !modeOptions.gameTemplate && !chat?.messages.length && !editingQueuedId
-    ? storyboard : undefined;
+  const canUseStoryboard = storyboardPreviewEnabled && !activeMode && !selectedStarterId
+    && !modeOptions.gameTemplate && !chat?.messages.length && !editingQueuedId;
+  const activeStoryboard = canUseStoryboard && !storyboard?.detached ? storyboard : undefined;
   useEffect(() => {
-    if (storyboard && !activeStoryboard && !seededThisCommitRef.current) setStoryboard(undefined);
-  }, [storyboard, activeStoryboard]);
+    if (storyboard && !canUseStoryboard && !seededThisCommitRef.current) setStoryboard(undefined);
+  }, [storyboard, canUseStoryboard]);
   const pendingApprovals = chat?.approvals ?? [];
   const hasPendingApproval = pendingApprovals.length > 0;
   useImperativeHandle(catalogComposerRef, () => (conversationId, prompt) => {
@@ -1682,7 +1709,14 @@ export function ConversationStream({
     );
     if (!saved || chat?.messages.length || draftSeed || gameTemplateSeed || hasLiveDraft || (gameDraftReady && hasDraft)) return;
     if (storyboardPreviewEnabled && !saved.modeId && typeof saved.storyboard?.title === 'string'
-      && typeof saved.storyboard.text === 'string') setStoryboard(saved.storyboard);
+      && typeof saved.storyboard.text === 'string') {
+      const { title, text, seedPrompt, uploadLabel } = saved.storyboard;
+      setStoryboard({
+        title, text,
+        ...(typeof seedPrompt === 'string' ? { seedPrompt } : {}),
+        ...(typeof uploadLabel === 'string' ? { uploadLabel } : {}),
+      });
+    }
     if (saved.modeOptions) {
       replaceModeOptions({ ...DEFAULT_MODE_COMPOSER_OPTIONS, ...saved.modeOptions });
       appliedMoneyDefaultPortraitRef.current = saved.appliedMoneyDefaultPortrait === true;
@@ -3897,11 +3931,11 @@ export function ConversationStream({
                     icon="clapperboard-line"
                     title={activeStoryboard.title}
                     removeLabel={t('Remove {title}', { title: activeStoryboard.title })}
-                    onRemove={() => setStoryboard(undefined)}
+                    onRemove={() => setStoryboard({ ...activeStoryboard, detached: 'removed' })}
                     onPreview={() => {
                       if (!composerRef.current) return;
                       composerRef.current.appendPrompt(activeStoryboard.text);
-                      setStoryboard(undefined);
+                      setStoryboard({ ...activeStoryboard, detached: 'expanded' });
                     }}
                   />
                 )}
@@ -3917,7 +3951,7 @@ export function ConversationStream({
                     }}
                   >
                     <RemixIcon name="image-line" size={13} />
-                    {locale.startsWith('zh') ? '上传宠物照' : 'Upload pet photo'}
+                    {activeStoryboard.uploadLabel || (locale.startsWith('zh') ? '上传宠物照' : 'Upload pet photo')}
                   </Button>
                 )}
                 {trayAttachments.map(att => {

@@ -86,3 +86,27 @@ test('publication and transport failures never disclose the payload or source', 
     assert.equal(await response.text(), 'null');
   }
 });
+
+test('a pinned gallery is read by the browser, never proxied through the cloud service', async () => {
+  const file = 'https://store.example/files/' + 'b'.repeat(64);
+  const options = {
+    APP_PRODUCT: settings.APP_PRODUCT, APP_DEPLOYMENT_MODE: settings.APP_DEPLOYMENT_MODE,
+    APP_TRACKING_ENV: settings.APP_TRACKING_ENV, OPS_PREVIEW_SITE: site.origin,
+    OPS_PREVIEW_CATALOG: file,
+  };
+  let reads = 0;
+  const preview = createSocialTemplatePreview(options, site, async () => { reads++; throw new Error(); });
+  assert.ok(preview);
+  const response = await preview.handle(request);
+  assert.deepEqual(await response.json(), { catalog: file });
+  assert.equal(reads, 0);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal((await preview.handle(new Request(site, { headers: {
+    host: site.host, 'x-od-public-origin': 'https://other.test',
+  } }))).status, 404);
+  for (const value of [file + '?q=1', file + '#fragment', file.replace('https:', 'http:'), file.slice(0, -1), '']) {
+    assert.equal(createSocialTemplatePreview({ ...settings, OPS_PREVIEW_CATALOG: value }, site), null);
+  }
+  assert.equal(createSocialTemplatePreview({ ...options, APP_TRACKING_ENV: 'production' }, site), null);
+  assert.equal(createSocialTemplatePreview({ ...options, APP_TRACKING_PROD_HOSTS: site.host }, site), null);
+});

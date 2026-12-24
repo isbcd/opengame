@@ -200,8 +200,8 @@ function PromptCard({ active, item, kind, position, onNavigate }: {
   const cinema = item.cinemaTemplate;
   const community = item.community;
   const video = item.social?.video ?? cinema?.video ?? community?.video;
-  const poster = featuredPosters.get(item.id) ?? item.poster;
-  const preview = featuredVideoPreviews.get(cinema?.id ?? item.id);
+  const poster = item.social ? item.poster : featuredPosters.get(item.id) ?? item.poster;
+  const preview = item.social ? undefined : featuredVideoPreviews.get(cinema?.id ?? item.id);
   const near = useNearViewport(card, active && Boolean(video) && playing, {
     rootSelector: '.om-sa-messages',
     rootMargin: '0px',
@@ -323,7 +323,8 @@ function MotionCards({ active, items }: { active: boolean; items: GalleryTemplat
   </div>;
 }
 
-type SocialPreview = Awaited<ReturnType<typeof import('./socialPreview').loadSocialPreview>> & {
+type SocialPreview = {
+  entries: Awaited<ReturnType<typeof import('./socialPreview').loadSocialPreview>>;
   Dialog: typeof import('./HomeSocialDialog').HomeSocialDialog;
 };
 
@@ -338,8 +339,8 @@ function useSocialPreview(enabled: boolean) {
     Promise.all([
       import('./socialPreview').then(module => module.loadSocialPreview(controller.signal)),
       import('./HomeSocialDialog'),
-    ]).then(([entry, module]) => {
-      if (!controller.signal.aborted) setPreview({ ...entry, Dialog: module.HomeSocialDialog });
+    ]).then(([entries, module]) => {
+      if (!controller.signal.aborted) setPreview({ entries, Dialog: module.HomeSocialDialog });
     }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
   }, [enabled, attempt, preview]);
@@ -357,8 +358,8 @@ type Group = {
 function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: GalleryProps,
   enabled: boolean, filter: Filter, query: string, limit: number, remix: React.ContextType<typeof HomeSocialRemixContext>) {
   const social = useSocialPreview(Boolean(remix && enabled));
-  const [showSocial, setShowSocial] = useState(false);
-  useEffect(() => { if (!active) setShowSocial(false); }, [active]);
+  const [socialId, setSocialId] = useState<string>();
+  useEffect(() => { if (!active) setSocialId(undefined); }, [active]);
   const { t, locale } = useI18n();
   const cloud = useCloudDisklessMode();
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
@@ -412,21 +413,23 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
   function group(id: Category): Group {
     if (storyboardPreviewEnabled && id === 'social') {
       if (!social.preview || !remix) return { count: 0, pending: !social.retry, retry: social.retry, grid: null };
-      const { card, draft, Dialog } = social.preview;
+      const { entries, Dialog } = social.preview;
       const zh = locale.startsWith('zh');
-      if (!matches(card.id, card.titleZh, card.titleEn, card.sceneZh, card.sceneEn, '宠物 开箱 社媒爆款', 'Viral on Social Pet video')) {
-        return { count: 0, grid: null };
-      }
+      const list = entries.filter(({ card }) => matches(card.id, card.titleZh, card.titleEn, card.zh.scene,
+        card.en.scene, card.zh.badge, card.en.badge, card.tags, '社媒爆款', 'Viral on Social'));
+      const selected = list.find(({ card }) => card.id === socialId);
       return {
-        count: 1,
+        count: list.length,
         grid: <div className="om-home-template-grid">
-          <PromptCard active={active && !showSocial} kind="video" position={1} onNavigate={onNavigate}
-            item={{ id: card.id, poster: card.poster, title: zh ? card.titleZh : card.titleEn,
-              subtitle: [zh ? '宠物短片' : 'Pet video'], prompt: '',
-              social: { video: card.previewVideo, open: () => setShowSocial(true) } }} />
-          {showSocial && <Dialog card={card} onClose={() => setShowSocial(false)} onRemix={idea => {
-            setShowSocial(false);
-            remix(draft(idea, zh));
+          {list.slice(0, size).map(({ card }, index) => (
+            <PromptCard key={card.id} active={active && !selected} kind="video" position={index + 1} onNavigate={onNavigate}
+              item={{ id: card.id, poster: card.poster, title: zh ? card.titleZh : card.titleEn,
+                subtitle: [zh ? card.zh.badge : card.en.badge], prompt: '',
+                social: { video: card.previewVideo, open: () => setSocialId(card.id) } }} />
+          ))}
+          {selected && <Dialog key={selected.card.id} card={selected.card} onClose={() => setSocialId(undefined)} onRemix={idea => {
+            setSocialId(undefined);
+            remix(selected.draft(idea, zh));
           }} />}
         </div>,
       };
@@ -487,7 +490,7 @@ export function HomeTemplateGallery(props: GalleryProps) {
   const remix = useContext(HomeSocialRemixContext);
   const socialEnabled = Boolean(socialGalleryEnabled() && remix);
   const [directPreview] = useState(() => socialEnabled && typeof window !== 'undefined'
-    && new URLSearchParams(window.location.search).get('preview') === 'surprise-unboxing');
+    && ['social', 'surprise-unboxing'].includes(new URLSearchParams(window.location.search).get('preview') ?? ''));
   const titleId = useId();
   const [section, setSection] = useState<HTMLElement | null>(null);
   const [heading, setHeading] = useState<HTMLDivElement | null>(null);
