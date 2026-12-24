@@ -524,3 +524,23 @@ test('only complete script checks qualify for automatic approval', async (t) => 
     assert.equal(await h.service.getSnapshotAccess(submission.id), null);
   }
 });
+
+test('link submissions request fresh review when the complete bundle is unavailable', async (t) => {
+  const h = await createHarness({ autoApproveEnabled: true });
+  t.after(h.cleanup);
+  const deployed = await h.service.uploadAndDeploy(owner, bundle);
+  assert.equal(deployed.submission.preflight?.ok, true);
+  const updated = await h.service.createSubmission(owner, {
+    submissionId: deployed.submission.id, visibility: 'public',
+  });
+  const linked = await h.service.createSubmission(owner, {
+    title: 'Orbit', shareUrl: deployed.submission.shareUrl, visibility: 'unlisted',
+  });
+  for (const { submission } of [updated, linked]) {
+    assert.equal(submission.moderationStatus, 'pending');
+    assert.equal(submission.preflight?.ok, false);
+    assert.equal(submission.preflight?.fileCount, 0);
+    assert.ok(submission.preflight?.warnings.length);
+    assert.equal(await h.service.getSnapshotAccess(submission.id), null);
+  }
+});
