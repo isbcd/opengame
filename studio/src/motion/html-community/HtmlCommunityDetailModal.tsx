@@ -1629,6 +1629,47 @@ export function HtmlCommunityDetailModal({
                       )}
                     </div>
 
+                    {activeItem && (
+                      <details className="om-html-detail-seo-fold">
+                        <summary className="om-html-detail-seo-fold-summary">
+                          <span>{t('About this HTML work & FAQ')}</span>
+                          <RemixIcon name="arrow-down-s-line" size={15} className="om-html-detail-seo-fold-chevron" />
+                        </summary>
+                        <div className="om-html-detail-seo-fold-body">
+                          <p>
+                            {localized.description || t('Interactive HTML creation hosted for instant browser preview on OpenDesign.')}
+                          </p>
+                          <p>
+                            {locale.toLowerCase().startsWith('zh')
+                              ? `「${localized.title}」由 ${activeItem.authorName} 发布在 OpenDesign HTML 社区「${t(CATEGORY_VISUAL_META[activeItem.category].label)}」分类，支持在浏览器中免安装直接运行、画面打点评论协作，以及一键 Remix 进入 OpenDesign 进行二次创作与免费云端托管。`
+                              : `${localized.title} by ${activeItem.authorName} runs directly in your browser under ${t(CATEGORY_VISUAL_META[activeItem.category].label)} on OpenDesign HTML Community. Preview it live with zero setup, leave anchored visual review pins, or remix it into your own project.`}
+                          </p>
+                          <dl className="om-html-detail-seo-faq">
+                            <dt>
+                              {locale.toLowerCase().startsWith('zh')
+                                ? `如何基于「${localized.title}」进行二创？`
+                                : `How can I remix ${localized.title}?`}
+                            </dt>
+                            <dd>
+                              {locale.toLowerCase().startsWith('zh')
+                                ? '点击上方「Remix」按钮即可将该作品的交互结构与预览上下文带入 OpenDesign 工作区，通过自然语言继续修改样式、逻辑或导出部署。'
+                                : 'Click the Remix button above to open this creation as a reference in OpenDesign, customize its layout or gameplay with AI, and publish your own live URL.'}
+                            </dd>
+                            <dt>
+                              {locale.toLowerCase().startsWith('zh')
+                                ? '如何免费托管自己的 HTML 作品？'
+                                : 'How do I host my own HTML file for free?'}
+                            </dt>
+                            <dd>
+                              {locale.toLowerCase().startsWith('zh')
+                                ? '在 OpenDesign 中发布你的网页、小游戏或演示文稿，即可获得独立沙盒预览链接并投稿至 HTML 社区展示。'
+                                : 'Publish any HTML project, game, or interactive deck from OpenDesign to get a sandboxed live preview URL and submit it to the community hub.'}
+                            </dd>
+                          </dl>
+                        </div>
+                      </details>
+                    )}
+
                     {relatedItems.length > 0 && (
                       <div className="om-html-detail-related">
                         <h3 className="om-html-detail-comments-title">{t('Related HTML works')}</h3>
@@ -1641,14 +1682,26 @@ export function HtmlCommunityDetailModal({
                                 href={`/html-explore/${encodeURIComponent(rel.id)}`}
                                 className="om-html-detail-related-item"
                                 onClick={ev => {
-                                  ev.preventDefault();
-                                  handleNavigate(rel.id);
+                                  if (!ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey) {
+                                    ev.preventDefault();
+                                    handleNavigate(rel.id);
+                                  }
                                 }}
                               >
-                                <span className="om-html-detail-related-title">{relLoc.title}</span>
-                                <span className="om-html-detail-related-meta">
-                                  {rel.authorName} · {t(CATEGORY_VISUAL_META[rel.category].label)}
+                                <span className="om-html-detail-related-thumb" aria-hidden="true">
+                                  {rel.coverUrl ? (
+                                    <img src={rel.coverUrl} alt="" loading="lazy" />
+                                  ) : (
+                                    <RemixIcon name={CATEGORY_VISUAL_META[rel.category].icon as never} size={16} />
+                                  )}
                                 </span>
+                                <span className="om-html-detail-related-copy">
+                                  <span className="om-html-detail-related-title">{relLoc.title}</span>
+                                  <span className="om-html-detail-related-meta">
+                                    {rel.authorName} · {t(CATEGORY_VISUAL_META[rel.category].label)}
+                                  </span>
+                                </span>
+                                <RemixIcon name="arrow-right-up-line" size={14} className="om-html-detail-related-arrow" />
                               </a>
                             );
                           })}
