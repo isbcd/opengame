@@ -43,10 +43,21 @@ import type { ProviderSetupEntry } from '../../../shared/workspace-url';
 import type { FableAgentSelectionMatch } from '../motion/model-hubs/fableCollection';
 import { restoreWorkspaceSource, type WorkspaceSource } from '../utils/workspaceHistory';
 import {
-  LazyAssetsPage, LazyCinemaStudioPage, LazyCreativeWorkspace, LazyDesignProjectEditor,
-  LazyDesignScenePage, LazyExploreStudios, LazySuperAgentWorkspace, LazyMcpConnectionPage, LazyModelHub,
-  LazyModelOverview, LazyMotionStudioPage, LazyNotFoundPage, LazyPluginsPage, LazyScenarioHub,
-  LazyScenarioWorkspace, LazySkillsPage, LazyWorkflowAppPage,
+  LazyAssetsPage,
+  LazyCinemaStudioPage,
+  LazyCreativeWorkspace,
+  LazyDesignProjectEditor, LazyDesignScenePage,
+  LazyExploreStudios,
+  LazySuperAgentWorkspace,
+  LazyMcpConnectionPage,
+  LazyModelHub, LazyModelOverview,
+  LazyMotionStudioPage,
+  LazyNotFoundPage,
+  LazyPluginsPage,
+  LazyScenarioHub, LazyScenarioWorkspace,
+  LazySkillsPage,
+  LazyTvStudioPage,
+  LazyWorkflowAppPage,
 } from './lazyPages';
 import { KeepAliveSlot, useKeepAliveVisited } from './KeepAliveOutlet';
 import { RouteLoadingFallback, RouteSurface, RouteViewportSettings } from './RouteViewportSettings';
@@ -195,6 +206,16 @@ export function RouteViewport({
         'from-page',
       );
     }
+  };
+  const returnFromGameStudio = () => {
+    if (source) {
+      try {
+        if (new URL(source.href).pathname.startsWith('/model-hub/') && restoreWorkspaceSource(source)) return;
+      } catch {
+        // Ignore malformed source href and fall back to Explore.
+      }
+    }
+    returnToExplore();
   };
   const { settings, assets: assetsOpen, skills: skillsOpen } = page;
   const [libraryTabRequest, setLibraryTabRequest] = useState<{ kind: LibraryAssetTab; epoch: number } | null>(null);

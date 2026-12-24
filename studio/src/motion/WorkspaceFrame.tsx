@@ -16,6 +16,8 @@ import { parseProjectIdFromHash } from '../utils/projectRouting';
 import type { WorkspaceRoute } from './workspaceRouting';
 import isMobile from 'ismobilejs';
 import { IconButton } from 'open-design-ui/icon-button';
+import { MotionIcon } from './icons';
+import { RemixIcon } from '../icons/RemixIcons';
 import type { SkillCategory } from './skillCategories';
 import { useProjectArchives } from './ProjectArchives';
 import type { GalleryTemplate } from '../../../shared/catalog';
