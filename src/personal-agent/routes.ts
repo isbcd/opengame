@@ -54,7 +54,12 @@ function requireWrite(c: Context<AuthEnv>) {
   if (auth.effectiveWriteAccess !== undefined && auth.effectiveWriteAccess !== 'writable') {
     throw new CloudError('FORBIDDEN', 'Workspace is currently read-only.', { status: 403 });
   }
-  return { workspaceId: auth.workspaceId, ownerId: auth.userId };
+  return {
+    workspaceId: auth.workspaceId,
+    ownerId: auth.userId,
+    appUserId: auth.appUserId,
+    externalWorkspaceId: auth.externalWorkspaceId,
+  };
 }
 
 function resolveRequestLocale(c: Context<AuthEnv>, body?: Record<string, unknown>): string | undefined {

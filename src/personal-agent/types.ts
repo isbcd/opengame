@@ -91,6 +91,9 @@ export function computePersonalAgentMemoryLimits(
 export type PersonalAgentOwner = {
   workspaceId: string;
   ownerId: string;
+  /** Canonical AMR identity projected by Web/Odi authentication when available. */
+  appUserId?: string | null;
+  externalWorkspaceId?: string | null;
 };
 
 /**
