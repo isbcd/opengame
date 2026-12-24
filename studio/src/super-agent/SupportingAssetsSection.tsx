@@ -13,7 +13,7 @@ import {
 } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { classifyAudioKind, type AudioKind } from '../../../shared/audio-kind';
-import type { SuperAgentArtifact, SuperAgentLiveMediaJob } from '../../../shared/super-agent';
+import { SUPER_AGENT_API, type SuperAgentArtifact, type SuperAgentLiveMediaJob } from '../../../shared/super-agent';
 import { Skeleton } from '../components/ui/Skeleton';
 import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { useI18n } from '../i18n/I18n';
@@ -291,6 +291,7 @@ function HorizontalVisualRail({
 }
 
 type VisualAssetCardProps = {
+  onPendingImageLoad?: (url: string) => void;
   artifact: SuperAgentArtifact;
   mediaHeight: number;
   measuredDim?: { width: number; height: number };
@@ -301,6 +302,7 @@ type VisualAssetCardProps = {
 };
 
 function VisualAssetCard({
+  onPendingImageLoad,
   artifact,
   mediaHeight,
   measuredDim,
@@ -385,6 +387,7 @@ function VisualAssetCard({
     }
     const img = imgRef.current;
     if (img && img.complete && img.naturalWidth > 0) {
+      if (posterSrc) onPendingImageLoad?.(posterSrc);
       setImgLoaded(true);
       if (isImage && !artifact.width && !artifact.height) {
         onMeasureDim?.(artifact.id, img.naturalWidth, img.naturalHeight);
@@ -392,7 +395,7 @@ function VisualAssetCard({
     } else if (srcChanged) {
       setImgLoaded(false);
     }
-  }, [artifact.height, artifact.id, artifact.width, isImage, onMeasureDim, posterSrc, rawPosterSrc]);
+  }, [artifact.height, artifact.id, artifact.width, isImage, onMeasureDim, onPendingImageLoad, posterSrc, rawPosterSrc]);
 
   const handleDownload = async () => {
     if (!mediaDownloadUrl || downloadBusy) return;
@@ -429,7 +432,8 @@ function VisualAssetCard({
         type="button"
         className="om-sa-visual-card-trigger"
         aria-label={`${t('Preview')}: ${artifact.title}`}
-        title={tooltipText}
+        title={onPendingImageLoad ? t('Saving asset…') : tooltipText}
+        disabled={Boolean(onPendingImageLoad)}
         onClick={() => onPreview(artifact)}
       >
         <div
@@ -488,6 +492,7 @@ function VisualAssetCard({
                 decoding="async"
                 data-loaded={imgLoaded || undefined}
                 onLoad={event => {
+                  onPendingImageLoad?.(posterSrc);
                   setImgLoaded(true);
                   const { naturalWidth, naturalHeight } = event.currentTarget;
                   if (isImage && !artifact.width && !artifact.height && naturalWidth > 0 && naturalHeight > 0) {
@@ -527,7 +532,7 @@ function VisualAssetCard({
         </div>
 
         <div className="om-sa-visual-card-foot">
-          <strong className="om-sa-visual-card-title">{artifact.title}</strong>
+          <strong className="om-sa-visual-card-title">{onPendingImageLoad ? t('Saving asset…') : artifact.title}</strong>
           {modelMetaText && <small className="om-sa-visual-card-meta">{modelMetaText}</small>}
         </div>
       </Button>
@@ -540,7 +545,7 @@ function VisualAssetCard({
               className="om-sa-visual-action-btn"
               aria-label={t('Download')}
               title={t('Download')}
-              disabled={downloadBusy}
+              disabled={downloadBusy || Boolean(onPendingImageLoad)}
               onClick={() => void handleDownload()}
               icon={
                 <RemixIcon
@@ -1602,6 +1607,18 @@ export function LiveMediaShelf({
     [filteredJobs],
   );
 
+  // A live job can finish before its workspace file is committed. Only
+  // expose actions for the exact image version the browser has loaded.
+  const [readableImages, setReadableImages] = useState<ReadonlySet<string>>(() => new Set());
+  const markReadable = useCallback((url: string) => {
+    setReadableImages(prev => prev.has(url) ? prev : new Set(prev).add(url));
+  }, []);
+  const pendingImage = useCallback((art: SuperAgentArtifact) => {
+    if (art.kind !== 'asset-image' || !art.url?.startsWith(`${SUPER_AGENT_API}/file-content?`)) return false;
+    const params = new URLSearchParams(art.url.slice(art.url.indexOf('?') + 1));
+    return params.get('rootKey')?.startsWith('workspace:') === true && !readableImages.has(art.url);
+  }, [readableImages]);
+
   const completedArtifactByJobId = useMemo(() => {
     const map = new Map<string, SuperAgentArtifact>();
     for (const job of jobs) {
@@ -1650,11 +1667,11 @@ export function LiveMediaShelf({
     for (const job of orderedVisualJobs) {
       if (job.state === 'completed') {
         const art = completedArtifactByJobId.get(job.id);
-        if (art) list.push(art);
+        if (art && !pendingImage(art)) list.push(art);
       }
     }
     return list;
-  }, [completedArtifactByJobId, orderedVisualJobs]);
+  }, [completedArtifactByJobId, orderedVisualJobs, pendingImage]);
 
   const lightboxAsset = useMemo(
     () => (lightboxAssetId ? completedVisualArtifacts.find(item => item.id === lightboxAssetId) ?? null : null),
@@ -1699,6 +1716,7 @@ export function LiveMediaShelf({
                   <VisualAssetCard
                     key={job.id}
                     artifact={art}
+                    onPendingImageLoad={pendingImage(art) ? markReadable : undefined}
                     mediaHeight={mediaHeight}
                     measuredDim={measuredDims[art.id]}
                     onMeasureDim={handleMeasureDim}
