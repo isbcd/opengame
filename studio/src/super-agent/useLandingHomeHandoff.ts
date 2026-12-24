@@ -24,8 +24,10 @@ import {
   type HostedAccountIdentity,
 } from './landingHomeHandoff';
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
+import { startGuestRead } from './landingGuestRetry';
 import { uploadSuperAgentFile } from './superAgentClient';
 
+const accountUnverified = 'We could not verify your account. Return to the homepage in this tab and resubmit. Add any attachments again.';
 // Object spread keeps this guard through queueing. JSON serialization never carries it.
 const submissionCheck = Symbol('landing owner check');
 type GuardedPayload = SuperAgentHandoffPayload & { [submissionCheck]?: () => Promise<boolean> };
@@ -44,6 +46,7 @@ interface LandingHomeHandoffOptions {
   routedChatIdRef: { current: string | null };
   setSelection: Dispatch<SetStateAction<AgentSelection>>;
   markModelPicked: () => void;
+  onNotice?: (message: string) => void;
   onExpired?: () => void;
   onChatIdChange: (id: string | null, replace?: boolean, mode?: SuperAgentCreationModeId | null) => void;
   applyPendingHandoff: () => void;
@@ -82,7 +85,7 @@ async function readHostedAccountIdentity(): Promise<HostedAccountIdentity | 'sig
     if (account.state !== 'signed-in') return null;
     const appUserId = account.appUserId?.trim();
     const workspaceId = account.activeWorkspace?.id?.trim();
-    return appUserId ? { appUserId, workspaceId: workspaceId ?? '' } : 'incomplete';
+    return appUserId ? { appUserId, userId: account.userId?.trim(), workspaceId: workspaceId ?? '' } : 'incomplete';
   } catch {
     console.warn('[useLandingHomeHandoff] Waiting for a verified account.');
     return null;
@@ -136,9 +139,14 @@ function useStudioLandingHomeHandoff({
   setSelection,
   markModelPicked,
   onExpired,
+  onNotice,
   onChatIdChange,
   applyPendingHandoff,
 }: LandingHomeHandoffOptions): void {
+  const guestRead = useRef<ReturnType<typeof startGuestRead>>(null);
+  useEffect(() => {
+    if (cloudGuest && guestRead.current) guestRead.current.interrupted = true;
+  }, [cloudGuest]);
   const consumingLandingHandoffRef = useRef<string | null>(null);
   const pendingModelDispatchRef = useRef<PendingModelDispatch | null>(null);
   const retryQueuedRef = useRef(false);
@@ -174,13 +182,15 @@ function useStudioLandingHomeHandoff({
       setRetryTick(tick => tick + 1);
     } else if (retry.current?.id !== id) {
       retry.current = { id, timer: window.setTimeout(() => setRetryTick(tick => tick + 1), 1000) };
+    } else if (guestRead.current?.id === id) {
+      latestRef.current.onNotice?.(accountUnverified);
     }
   }, []);
 
   // Always read the latest readiness state inside async steps so mid-flight updates
   // to `agentsLoaded` or account identity are never dropped by stale closures.
-  const latestRef = useRef({ agents, agentsLoaded, selection, cloudAccountEpoch, onExpired, active, cloudGuest });
-  latestRef.current = { agents, agentsLoaded, selection, cloudAccountEpoch, onExpired, active, cloudGuest };
+  const latestRef = useRef({ agents, agentsLoaded, selection, cloudAccountEpoch, onExpired, onNotice, active, cloudGuest });
+  latestRef.current = { agents, agentsLoaded, selection, cloudAccountEpoch, onExpired, onNotice, active, cloudGuest };
 
   const dispatch = useCallback(async (queued: PendingModelDispatch) => {
     const { handoffId, owner, payload, urlHref, createdAt } = queued;
@@ -196,7 +206,13 @@ function useStudioLandingHomeHandoff({
       const epoch = latestRef.current.cloudAccountEpoch;
       const current = owner && refresh ? await readHostedAccountIdentity() : owner;
       if (!stillHere()) return 'left';
+      if (current === 'signed-out' && guestRead.current?.id === handoffId) guestRead.current.interrupted = true;
       if (current === 'signed-out' || current === 'incomplete' || (owner && !current?.workspaceId) || epoch !== latestRef.current.cloudAccountEpoch) return 'wait';
+      if (guestRead.current?.id === handoffId && !guestRead.current.matches(current)) {
+        latestRef.current.onNotice?.(accountUnverified);
+        completed.current = handoffId;
+        return 'stop';
+      }
       if (!sameHostedAccountIdentity(owner, current)) {
         retire();
         return 'stop';
@@ -234,6 +250,7 @@ function useStudioLandingHomeHandoff({
       // Retain the original blobs and link for a reload. The claim prevents another automatic send.
       completed.current = handoffId;
     } else retire();
+    if (guestRead.current?.id === handoffId) guestRead.current.release();
     holdSuperAgentHandoff(payload);
     if (routedChatIdRef.current) onChatIdChange(null, true, payload.mode ?? null);
     else applyPendingHandoff();
@@ -319,9 +336,25 @@ function useStudioLandingHomeHandoff({
           }
 
           const verifyOwner = tracksCloudAccountEpoch && peeked.ownerKind !== 'unknown';
+          const explainGuestFailure = () => {
+            completed.current = homeHandoffId;
+            latestRef.current.onNotice?.(accountUnverified);
+          };
+          const guest = peeked.ownerKind === 'guest';
+          const retrying = guestRead.current?.id === homeHandoffId;
+          if (guest && !retrying) {
+            guestRead.current = startGuestRead(homeHandoffId);
+            if (!guestRead.current) return explainGuestFailure();
+          }
+          const check = guest ? guestRead.current : null;
           const identity = verifyOwner ? await readHostedAccountIdentity() : null;
+          if (check && !retrying && (!verifyOwner || identity !== null)) {
+            check.release();
+            guestRead.current = null;
+          }
           if (!mounted.current || currentGameUrl().href !== url.href) return;
           const prior = claimedRef.current?.id === homeHandoffId ? claimedRef.current : null;
+          if (retrying && identity !== null && (typeof identity === 'string' || !check?.matches(identity))) return explainGuestFailure();
           if (prior?.guestIdentityUncertain && !prior.owner) return;
           if (identity === 'signed-out' || (verifyOwner && identity === null)) {
             unavailable = true;
@@ -363,6 +396,7 @@ function useStudioLandingHomeHandoff({
             completed.current = homeHandoffId;
             return;
           }
+          if (retrying && !check?.matches(owner)) return explainGuestFailure();
           if (bindOnly || claimed.status === 'bound') {
             if ((incomplete && !(peeked.ownerKind === 'guest' && identity === 'incomplete')) || retryQueuedRef.current) unavailable = true;
             return;
@@ -405,7 +439,9 @@ function useStudioLandingHomeHandoff({
           // draft available so a later readiness retry can verify it before dispatching.
           if (owner) {
             const accountAfterUpload = await readHostedAccountIdentity();
+            if (retrying && accountAfterUpload === 'signed-out') return explainGuestFailure();
             if (!accountAfterUpload || accountAfterUpload === 'signed-out' || accountAfterUpload === 'incomplete' || !accountAfterUpload.workspaceId) { unavailable = true; return; }
+            if (retrying && !check?.matches(accountAfterUpload)) return explainGuestFailure();
             if (!sameHostedAccountIdentity(owner, accountAfterUpload)) {
               await rejectStaleUpload();
               return;
