@@ -167,7 +167,7 @@ import {
 } from './ModeComposerControls';
 import { CreationHome } from './CreationHome';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
-import { getPrivateSwrIdentity } from '../motion/swrCache';
+import { getPrivateAccountLeaveEpoch, getPrivateSwrIdentity } from '../motion/swrCache';
 import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
@@ -1588,20 +1588,26 @@ export function ConversationStream({
     restoredStudioRef.current = false;
   });
 
+  const ownerEpoch = getPrivateAccountLeaveEpoch();
   useEffect(() => {
     if (!active || draftSeed || cloudGuest) return;
     const restore = () => {
-      if (composerRef.current?.getSnapshot().text || attachmentsRef.current.length) return;
-      const saved = takeWorkspaceRetry();
-      if (!saved) return;
-      setText(saved);
-      composerRef.current?.setPlainText(saved);
+      // An account event can precede the scope reset. Let the new scope's effect restore instead.
+      if (ownerEpoch !== getPrivateAccountLeaveEpoch()) return;
+      const editor = composerRef.current;
+      if (!editor || editor.getSnapshot().text || attachmentsRef.current.length) return;
+      takeWorkspaceRetry(text => {
+        editor.setStructuredContent(text, [], [], { resetHistory: true });
+        if (editor.getSnapshot().text !== text) return false;
+        setText(text);
+        return true;
+      });
     };
     restore();
     const unsubscribeBound = onceChatAccountBound(restore);
     const unsubscribeChanged = subscribeAccountChanged(restore);
     return () => { unsubscribeBound(); unsubscribeChanged(); };
-  }, [active, cloudGuest, draftSeed, effectiveScopeKey]);
+  }, [active, cloudGuest, draftSeed, effectiveScopeKey, ownerEpoch]);
 
   // Back from the sign-in page started by the send button: put the guest's draft back once (OPEND-6277),
   // with its picked template and, for a prefilled "make a game based on …", the same replaceable example.

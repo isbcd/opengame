@@ -181,7 +181,7 @@ export function registerChatSubmissionTests(
     expect(targets[1]).toEqual(targets[0]);
   });
 
-  it.each(['before', 'after', 'occupied', 'different user', 'StrictMode'])('restores a workspace retry with account hydration (%s)', async timing => {
+  it.each(['before', 'after', 'occupied', 'different user', 'StrictMode', 'workspace switch'])('restores a workspace retry with account hydration (%s)', async timing => {
     const harness = setup();
     const container = getContainer();
     const prompt = 'Keep this workspace draft';
@@ -203,7 +203,7 @@ export function registerChatSubmissionTests(
     await harness.render(null);
     await act(async () => queueSuperAgentHandoff({ prompt, autoSend: false, newChat: false }));
     await vi.waitFor(() => expect(getComposerEditor(container).textContent).toBe(prompt));
-    writeStorage('local', PRIVATE_SCOPE_STORAGE_KEY, 'first:next');
+    if (timing !== 'workspace switch') writeStorage('local', PRIVATE_SCOPE_STORAGE_KEY, 'first:next');
     const send = () => act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
     await send();
     await vi.waitFor(() => expect(harness.createStarted()).toBe(true));
@@ -212,14 +212,15 @@ export function registerChatSubmissionTests(
     await harness.unmount();
     const { resetAccountSummaryCacheForTest, useAccountSummary } = await import('../../motion/AccountSettings');
     resetAccountSummaryCacheForTest();
-    setPrivateSwrIdentity({ userId: 'first', workspaceId: 'next' });
+    let workspace = timing === 'workspace switch' ? 'shared' : 'next';
+    setPrivateSwrIdentity({ userId: 'first', workspaceId: workspace });
     const summary = Promise.withResolvers<void>();
     const previousFetch = globalThis.fetch;
     globalThis.fetch = async (input, init) => {
       if (!String(input).includes('/account/summary')) return previousFetch(input, init);
       await summary.promise;
       const id = timing === 'different user' ? 'second' : 'first';
-      return Response.json({ authenticated: true, user: { id }, activeWorkspace: { id: 'next' } });
+      return Response.json({ authenticated: true, user: { id }, activeWorkspace: { id: workspace } });
     };
     const accountRoot = createRoot(document.createElement('div'));
     let refresh!: ReturnType<typeof useAccountSummary>['refresh'];
@@ -252,6 +253,14 @@ export function registerChatSubmissionTests(
       await act(async () => summary.resolve());
       await harness.render(null, strict);
     }
+    if (timing === 'workspace switch') {
+      expect(getComposerEditor(container).textContent).toBe('');
+      expect(readStorage('session', workspaceRetryKey)).toContain(prompt);
+      workspace = 'next';
+      await act(async () => { await refresh(); });
+      expect(changed).toHaveBeenCalledOnce();
+      expect(take).toHaveReturnedWith(prompt);
+    }
     if (timing === 'different user') {
       expect(changed).toHaveBeenCalled();
       expect(readStorage('session', workspaceRetryKey)).toBeNull();
@@ -259,7 +268,7 @@ export function registerChatSubmissionTests(
       expect(writes).toEqual([['shared', prompt]]);
       return;
     }
-    expect(changed).not.toHaveBeenCalled();
+    if (timing !== 'workspace switch') expect(changed).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(getComposerEditor(container).textContent).toBe(prompt));
     expect(readStorage('session', workspaceRetryKey)).toBeNull();
     expect(writes).toEqual([['shared', prompt]]);
@@ -275,7 +284,7 @@ export function registerChatSubmissionTests(
     await vi.waitFor(() => expect(writes).toEqual([['shared', prompt], ['next', prompt]]));
   });
 
-  it.each(['account', 'workspace'])('keeps the brief when the %s changes during chat creation', async change => {
+  it.each(['account', 'workspace'])('restores the brief and attachment when the %s changes during chat creation', async change => {
     const container = getContainer();
     const bind = (userId: string, id: string) => bindChatAccount({
       state: 'signed-in', userId, activeWorkspace: { id },
@@ -317,6 +326,7 @@ export function registerChatSubmissionTests(
       code: change === 'account' ? 'DRAFT_OWNER_MISMATCH' : 'DRAFT_WORKSPACE_MISMATCH', current,
     }, { status: 409 })));
     await vi.waitFor(() => expect(getComposerEditor(container).textContent).toBe(prompt));
+    expect(container.textContent).toContain('source.png');
     expect(writes).toEqual([['first', 'shared', prompt]]);
     expect(document.body.textContent).toContain(change === 'account' ? 'Second' : 'Your workspace changed');
     if (change === 'workspace') {

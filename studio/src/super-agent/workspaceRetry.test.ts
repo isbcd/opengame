@@ -33,8 +33,18 @@ it('waits for the matching workspace and consumes its retry once', () => {
   setCachedCloudDisklessMode(true);
   save();
   publish('first', 'original');
-  expect(takeWorkspaceRetry()).toBeUndefined();
+  expect(takeWorkspaceRetry(() => true)).toBeUndefined();
   publish('first');
-  expect(takeWorkspaceRetry()).toBe('private brief');
-  expect(takeWorkspaceRetry()).toBeUndefined();
+  expect(takeWorkspaceRetry(() => true)).toBe('private brief');
+  expect(takeWorkspaceRetry(() => true)).toBeUndefined();
+});
+
+it('keeps the retry until the editor accepts the text', () => {
+  setCachedCloudDisklessMode(true);
+  publish('first');
+  save();
+  expect(takeWorkspaceRetry(() => false)).toBeUndefined();
+  expect(readStorage('session', workspaceRetryKey)).toContain('private brief');
+  expect(takeWorkspaceRetry(text => text === 'private brief')).toBe('private brief');
+  expect(readStorage('session', workspaceRetryKey)).toBeNull();
 });

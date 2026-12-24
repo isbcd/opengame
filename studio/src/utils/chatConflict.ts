@@ -6,7 +6,7 @@ import { parseWorkspaceRetry, workspaceRetryKey, type ChatOwner, type ChatSubmis
 import type { Translate } from '../i18n/I18n';
 
 // Restore text only, never a command, an attachment or an automatic retry.
-export function takeWorkspaceRetry() {
+export function takeWorkspaceRetry(restore: (text: string) => boolean) {
   try {
     const raw = readStorage('session', workspaceRetryKey);
     if (!raw) return;
@@ -14,6 +14,7 @@ export function takeWorkspaceRetry() {
     if (!owner) return;
     const saved = parseWorkspaceRetry(raw);
     if (saved && saved.user === owner.user && (saved.card || saved.workspace !== owner.workspace || !matchesAuthReturnPath(saved.route))) return;
+    if (saved?.user === owner.user && !restore(saved.text)) return;
     writeStorage('session', workspaceRetryKey, null);
     if (saved?.user === owner.user) return saved.text;
   } catch {
