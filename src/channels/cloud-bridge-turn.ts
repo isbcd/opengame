@@ -85,6 +85,8 @@ export function mapChatToTurnResult(chat: SuperAgentChat): ChannelSuperAgentTurn
       versionId: art.versionId,
       sessionId: art.sessionId,
       jobId: art.jobId,
+      filePath: art.filePath,
+      rootKey: art.rootKey,
       url: art.url,
       previewUrl: art.previewUrl,
       downloadUrl: art.downloadUrl,
@@ -156,7 +158,7 @@ export function createCloudChannelBridgeMethods(deps: {
     fn: () => Promise<T>,
   ) => Promise<T>;
   digestChat: (chat: SuperAgentChat) => string;
-}): Required<CloudChannelBridgePort> {
+}): Required<Omit<CloudChannelBridgePort, 'readModelFile'>> {
   const assertAcceptingOwner = (owner: CloudDataOwner) => {
     if (deps.isClosing()) throw new CloudError('SERVICE_UNAVAILABLE', 'The server is shutting down');
     if (!isCloudDataOwner(owner)) throw new CloudError('INVALID_ARGUMENT', 'Invalid workspace');
@@ -398,6 +400,10 @@ export function createCloudChannelBridgeMethods(deps: {
             kind: art.kind,
             title: art.title,
             projectId: art.projectId,
+            assetId: art.assetId,
+            versionId: art.versionId,
+            filePath: art.filePath,
+            rootKey: art.rootKey,
             url: art.url,
             previewUrl: art.previewUrl,
             downloadUrl: art.downloadUrl,

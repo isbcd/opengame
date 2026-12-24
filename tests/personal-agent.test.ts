@@ -541,6 +541,22 @@ test('Tapback reactions, quoted replies, and buildSessionLinks work end-to-end',
   assert.ok(links.some((l) => l.label === 'Download Voiceover.mp3' && l.url.includes('asset-aud-1')));
   assert.ok(links.some((l) => l.label === 'Open Pitch Deck.pptx' && l.url.includes('https://studio.example.com') && l.url.includes('deck-1')));
   assert.ok(links.some((l) => l.label === 'Preview Landing Page' && l.internalPath === '/design/projects/proj-web-1'));
+
+  const manyLinks = buildSessionLinks(
+    'chat-many-1',
+    'https://studio.example.com',
+    Array.from({ length: 7 }, (_, i) => ({
+      kind: 'asset-image' as const,
+      title: `Poster ${i + 1}`,
+      assetId: `asset-${i + 1}`,
+      versionId: 'v1',
+    })),
+  );
+  assert.equal(manyLinks.length, 6);
+  assert.ok(
+    manyLinks.some((l) => l.label === 'View task' && l.internalPath === '/agent/chat-many-1'),
+    'View task link must remain preserved when >= 6 artifacts are present',
+  );
 });
 
 test('Lossless >200 archive rotation, rolling LLM compaction, extractive fallback, and 90-day TTL purge with watermark repair', async () => {

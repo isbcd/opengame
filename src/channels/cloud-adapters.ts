@@ -2,6 +2,7 @@
  * Cloud adapters bridging multi-platform Bot Channels & Odi Personal Agent
  * to Cloud Super Agent sessions, Shelf attachments, Asset Library bytes, and Web Publications.
  */
+import path from 'node:path';
 import type { ManagedSessionDetail, ManagedSessionSummary } from '../../shared/personal-agent.ts';
 import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import type { CloudTrackingBridgeActor } from '../../shared/cloud-tracking-bridge.ts';
@@ -24,6 +25,89 @@ import type {
 
 const MAX_CHANNEL_ARTIFACT_BYTES = 15 * 1024 * 1024;
 const ASSET_PATH_RE = /\/(?:motion-api|cloud-api|api)\/assets\/([a-zA-Z0-9_-]+)\/versions\/([a-zA-Z0-9_-]+)\/(?:file|media)/;
+const FILE_CONTENT_PATH_RE = /\/(?:motion-api|cloud-api|api)\/super-agent\/file-content$/i;
+
+const ARTIFACT_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  m4a: 'audio/mp4',
+  ogg: 'audio/ogg',
+  pdf: 'application/pdf',
+};
+
+function inferArtifactMimeType(filePath: string, fallback?: string): string {
+  if (fallback && fallback.trim()) return fallback.trim();
+  const ext = path.posix.extname(filePath).replace(/^\./, '').toLowerCase();
+  return ARTIFACT_MIME_BY_EXT[ext] ?? 'application/octet-stream';
+}
+
+function isAllowedWorkspaceRootKey(rootKey: string, chatId: string, projectId?: string): boolean {
+  if (rootKey === `workspace:${chatId}`) return true;
+  if (projectId && (rootKey === `game:${projectId}` || rootKey === `design:${projectId}` || rootKey === `motion:${projectId}`)) {
+    return true;
+  }
+  return false;
+}
+
+function parseWorkspaceFileRef(
+  chatId: string,
+  artifact: ChannelArtifactSummary,
+  appOrigin: string,
+): { chatId: string; rootKey: string; path: string } | null {
+  if (!chatId) return null;
+  let expectedOrigin: string | null = null;
+  try {
+    expectedOrigin = new URL(appOrigin).origin;
+  } catch {
+    expectedOrigin = null;
+  }
+  for (const rawUrl of [artifact.downloadUrl, artifact.previewUrl, artifact.url]) {
+    if (!rawUrl) continue;
+    try {
+      const isRelative = rawUrl.startsWith('/');
+      const parsed = new URL(rawUrl, expectedOrigin ?? 'http://localhost');
+      if (!isRelative && (!expectedOrigin || parsed.origin !== expectedOrigin)) continue;
+      if (!FILE_CONTENT_PATH_RE.test(parsed.pathname)) continue;
+      // Never forward custom/registered rootId into bridge.readModelFile.
+      if (parsed.searchParams.get('rootId')?.trim()) continue;
+      const urlChatId = parsed.searchParams.get('chatId')?.trim();
+      if (urlChatId && urlChatId !== chatId) continue;
+      const relPath = parsed.searchParams.get('path')?.trim() ?? '';
+      if (!relPath) continue;
+      const rootKey = parsed.searchParams.get('rootKey')?.trim() || `workspace:${chatId}`;
+      if (!isAllowedWorkspaceRootKey(rootKey, chatId, artifact.projectId)) continue;
+      return {
+        chatId,
+        rootKey,
+        path: relPath,
+      };
+    } catch {
+      // fail-open: ignore malformed artifact URL candidates
+    }
+  }
+  const relPath = artifact.filePath?.trim();
+  if (relPath) {
+    const explicitRootKey = artifact.rootKey?.trim();
+    const resolvedRootKey = explicitRootKey
+      || (artifact.projectId ? undefined : `workspace:${chatId}`);
+    if (resolvedRootKey && isAllowedWorkspaceRootKey(resolvedRootKey, chatId, artifact.projectId)) {
+      return {
+        chatId,
+        rootKey: resolvedRootKey,
+        path: relPath,
+      };
+    }
+  }
+  return null;
+}
 
 export interface CloudChannelBridgePort {
   runChannelSuperAgentTurn(
@@ -74,6 +158,11 @@ export interface CloudChannelBridgePort {
   listChannelSuperAgentChats?(owner: CloudDataOwner): Promise<ManagedSessionSummary[]>;
   inspectChannelSuperAgentChat?(owner: CloudDataOwner, chatId: string): Promise<ManagedSessionDetail | null>;
   renameChannelSuperAgentChat?(owner: CloudDataOwner, chatId: string, title: string): Promise<boolean>;
+  readModelFile?(
+    owner: CloudDataOwner,
+    file: { upload: string } | { chatId?: string; rootId?: string; rootKey: string; path: string },
+    limit: number,
+  ): Promise<Buffer | undefined>;
 }
 
 export interface CloudPublicationPort {
@@ -159,7 +248,15 @@ export function createCloudChannelAdapters(deps: {
       }
       return bridge.uploadChannelSuperAgentAttachment(toDataOwner(owner), input);
     },
-    async readArtifactBytes(owner, _chatId, artifact: ChannelArtifactSummary) {
+    async readArtifactBytes(owner, chatId, artifact: ChannelArtifactSummary) {
+      // Enforce workspace membership before reading either Asset Library or Shelf/workspace files
+      // so revoked members cannot receive bytes via async callbacks.
+      const membership = await deps.authStore.findMembership(owner.workspaceId, owner.ownerId).catch(() => {
+        // fail-open: membership lookup failure denies artifact byte reads (fail-closed on bytes)
+        return null;
+      });
+      if (!membership) return null;
+
       let assetId = artifact.assetId;
       let versionId = artifact.versionId;
       if (!assetId || !versionId) {
@@ -170,35 +267,54 @@ export function createCloudChannelAdapters(deps: {
           versionId = versionId || match[2];
         }
       }
-      if (!assetId || !versionId) return null;
-      try {
-        const membership = await deps.authStore.findMembership(owner.workspaceId, owner.ownerId);
-        if (!membership) return null;
-        const actor: AuthContext = {
-          workspaceId: owner.workspaceId,
-          userId: owner.ownerId,
-          role: membership.role,
-          scopes: ['projects:read', 'assets:read'],
-          authMode: deps.authMode,
-          authMethod: 'session_cookie',
-          entry: 'web',
-        };
-        const opened = await deps.assets.openAssetVersionFile(
-          actor,
-          { assetId, versionId },
-          { allowTrash: true, maxBytes: MAX_CHANNEL_ARTIFACT_BYTES },
-        );
-        const chunks: Buffer[] = [];
-        for await (const chunk of opened.body) {
-          chunks.push(Buffer.from(chunk));
+      if (assetId && versionId) {
+        try {
+          const actor: AuthContext = {
+            workspaceId: owner.workspaceId,
+            userId: owner.ownerId,
+            role: membership.role,
+            scopes: ['projects:read', 'assets:read'],
+            authMode: deps.authMode,
+            authMethod: 'session_cookie',
+            entry: 'web',
+          };
+          const opened = await deps.assets.openAssetVersionFile(
+            actor,
+            { assetId, versionId },
+            { allowTrash: true, maxBytes: MAX_CHANNEL_ARTIFACT_BYTES },
+          );
+          const chunks: Buffer[] = [];
+          for await (const chunk of opened.body) {
+            chunks.push(Buffer.from(chunk));
+          }
+          return {
+            bytes: Buffer.concat(chunks),
+            mimeType: opened.metadata.mimeType || artifact.mimeType || 'application/octet-stream',
+            filename: opened.metadata.filename || artifact.title || `artifact-${assetId}`,
+          };
+        } catch {
+          // fail-open: fall back to workspace/Shelf file read below if library asset is unavailable.
         }
+      }
+
+      // Fall back to reading Shelf _outputs / workspace files (e.g. /super-agent/file-content?...),
+      // so generated posters and media render inline in Feishu/Discord/Slack before or without library indexing.
+      if (!deps.cloudBridgeEnabled) return null;
+      const workspaceRef = parseWorkspaceFileRef(chatId, artifact, deps.appOrigin);
+      if (!workspaceRef) return null;
+      try {
+        const bridge = await deps.loadBridge();
+        if (!bridge.readModelFile) return null;
+        const bytes = await bridge.readModelFile(toDataOwner(owner), workspaceRef, MAX_CHANNEL_ARTIFACT_BYTES);
+        if (!bytes || bytes.byteLength === 0 || bytes.byteLength > MAX_CHANNEL_ARTIFACT_BYTES) return null;
+        const filename = path.posix.basename(workspaceRef.path) || artifact.title || 'artifact';
         return {
-          bytes: Buffer.concat(chunks),
-          mimeType: opened.metadata.mimeType || artifact.mimeType || 'application/octet-stream',
-          filename: opened.metadata.filename || artifact.title || `artifact-${assetId}`,
+          bytes,
+          mimeType: inferArtifactMimeType(workspaceRef.path, artifact.mimeType),
+          filename,
         };
       } catch {
-        // fail-open: unreadable or deleted library artifact resolves to null.
+        // fail-open: unreadable or missing workspace/Shelf artifact resolves to null.
         return null;
       }
     },

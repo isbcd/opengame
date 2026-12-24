@@ -1,12 +1,24 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { CLOUD_API_PREFIX } from '../../shared/api-paths.ts';
 import { normalizeChannelConfig } from '../../shared/channels.ts';
 import { buildFeishuCardPayload } from '../../src/channels/adapters/feishu-cards.ts';
 import { parseFeishuEventPayload } from '../../src/channels/adapters/feishu.ts';
 import { getChannelAdapter } from '../../src/channels/adapters/index.ts';
+import { createCloudChannelAdapters } from '../../src/channels/cloud-adapters.ts';
 import { createChannelInteraction, markProgressMessageFinalized } from '../../src/channels/interaction.ts';
+import {
+  buildPersonalAgentOutboundMessage,
+  formatArtifactsLinks,
+} from '../../src/channels/router-helpers.ts';
 import { createLocalChannelCoordinator } from '../../src/channels/stores/redis-coord.ts';
-import type { ChannelAdapter, DecryptedChannel, OutboundChannelMessage } from '../../src/channels/types.ts';
+import type {
+  ChannelAdapter,
+  ChannelStorePort,
+  ChannelSuperAgentRunner,
+  DecryptedChannel,
+  OutboundChannelMessage,
+} from '../../src/channels/types.ts';
 import { createChannelRouter } from '../../src/channels/router.ts';
 
 export function registerFeishuAdapterTests() {
@@ -213,6 +225,223 @@ test('Feishu adapter isolates group threads via message.thread_id and keeps cons
   const fileCall = feishuCalls.find((c) => c.body.msg_type === 'file');
   assert.equal(imgCall?.body.reply_in_thread, true, 'Fallback image in omt_* topic must set reply_in_thread');
   assert.equal(fileCall?.body.reply_in_thread, true, 'Supplementary file in omt_* topic must set reply_in_thread');
+});
+
+test('Feishu Card 2.0 wraps 4 link buttons into 2x2 bisect rows with localized numbered Chinese labels (OPEND-8922)', async () => {
+  const channel = makeTestChannel({ platform: 'feishu', transport: 'feishu_ws' });
+  const outbound = await buildPersonalAgentOutboundMessage({
+    deps: {
+      store: {} as ChannelStorePort,
+      coordinator: createLocalChannelCoordinator(),
+      runner: {} as ChannelSuperAgentRunner,
+      publicOrigin: 'https://studio.example.test',
+    },
+    owner: { workspaceId: 'ws-1', ownerId: 'owner-1' },
+    channel,
+    event: {
+      channelId: channel.id,
+      platform: 'feishu',
+      eventId: 'ev-8922',
+      chatId: 'oc_dm_1',
+      threadKey: 'oc_dm_1',
+      senderId: 'ou_1',
+      chatType: 'dm',
+      isMentioned: true,
+      text: '帮我画三张紫色极简星球海报',
+    },
+    dryRun: true,
+    paRes: {
+      title: '海报已完成',
+      text: '已生成三张紫色极简星球海报。\n![preview](/cloud-api/super-agent/file-content?chatId=c-1&rootKey=workspace%3Ac-1&path=assets%2Fcosmic-1.png&raw=1)',
+      artifacts: [
+        { id: 'a1', kind: 'asset-image', title: 'Cosmic planet 3x4', downloadUrl: '/cloud-api/assets/a1/versions/v1/file?download=1' },
+        { id: 'a2', kind: 'asset-image', title: 'Cyberpunk cat 4x3', downloadUrl: '/cloud-api/assets/a2/versions/v2/file?download=1' },
+        { id: 'a3', kind: 'asset-image', title: 'Minimal sphere 1x1', downloadUrl: '/cloud-api/assets/a3/versions/v3/file?download=1' },
+      ],
+      links: [
+        { label: 'Download Cosmic planet 3x4', url: '/cloud-api/assets/a1/versions/v1/file?download=1' },
+        { label: 'Download Cosmic planet 3x4', url: '/cloud-api/assets/a1/versions/v1/file?download=1' },
+        { label: 'Download Cyberpunk cat 4x3', url: '/cloud-api/assets/a2/versions/v2/file?download=1' },
+        { label: 'Download Minimal sphere 1x1', url: '/cloud-api/assets/a3/versions/v3/file?download=1' },
+      ],
+      actions: [],
+    },
+  });
+
+  // 3 deduplicated localized numbered download buttons + 打开 Odi = 4 buttons, zero raw English "Download ..."
+  assert.equal(outbound.links?.length, 4);
+  assert.deepEqual(
+    outbound.links!.map((l) => l.label),
+    ['下载图片 1', '下载图片 2', '下载图片 3', '打开 Odi'],
+  );
+
+  // Feishu Card 2.0 splits 4 link buttons into two 2-column bisect rows (never 4 buttons on 1 row)
+  const card = buildFeishuCardPayload(outbound);
+  const elements = (card.body as { elements: Array<Record<string, unknown>> }).elements;
+  const markdownEl = elements.find((el) => el.tag === 'markdown') as { content: string };
+  assert.equal(markdownEl.content.includes('/super-agent/file-content'), false, 'Markdown must not leak clickable /super-agent/file-content URLs');
+  const linkRows = elements.filter((el) => el.tag === 'column_set') as Array<{
+    flex_mode: string;
+    columns: Array<{ width: string; weight?: number; elements: Array<{ text: { content: string } }> }>;
+  }>;
+  assert.equal(linkRows.length, 2, 'Expected 4 link buttons split across 2 rows');
+  for (const row of linkRows) {
+    assert.equal(row.flex_mode, 'bisect');
+    assert.equal(row.columns.length, 2);
+    assert.equal(row.columns[0]!.width, 'weighted');
+    assert.equal(row.columns[0]!.weight, 1);
+  }
+  const renderedLabels = linkRows.flatMap((row) => row.columns.map((c) => c.elements[0]!.text.content));
+  assert.deepEqual(renderedLabels, ['下载图片 1', '下载图片 2', '下载图片 3', '打开 Odi']);
+});
+
+test('Cloud channel runner reads Shelf _outputs image bytes for inline Feishu preview and strips fragile internal file-content buttons (OPEND-8923)', async () => {
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+  const readModelCalls: Array<{ chatId?: string; rootKey: string; path: string }> = [];
+  let membershipActive = true;
+
+  const { channelRunner } = createCloudChannelAdapters({
+    cloudBridgeEnabled: true,
+    loadBridge: async () => ({
+      runChannelSuperAgentTurn: async () => ({ chatId: 'c1', state: 'idle', assistantText: '', artifacts: [], approvals: [] }),
+      stopChannelSuperAgentTurn: async () => {},
+      answerChannelSuperAgentApproval: async () => ({ chatId: 'c1', state: 'idle', assistantText: '', artifacts: [], approvals: [] }),
+      getChannelSuperAgentChat: async () => null,
+      readModelFile: async (_owner, file) => {
+        if ('path' in file) {
+          readModelCalls.push({ chatId: file.chatId, rootKey: file.rootKey, path: file.path });
+          return pngBytes;
+        }
+        return undefined;
+      },
+    }),
+    resolveChannelSession: () => undefined,
+    resolveTrackingActor: async () => undefined,
+    authStore: {
+      findMembership: async () => (membershipActive ? ({ role: 'editor' } as never) : null),
+    },
+    authMode: 'session',
+    assets: { openAssetVersionFile: async () => { throw new Error('not indexed yet'); } },
+    publishApprovals: { require: async () => null },
+    appOrigin: 'https://studio.example.test',
+  });
+
+  // 1. readArtifactBytes falls back to bridge.readModelFile for /cloud-api/super-agent/file-content URLs
+  const targetChatId = 'de742c11-8252-4a89-8610-e503310eebdd';
+  const loaded = await channelRunner.readArtifactBytes!(
+    { workspaceId: 'ws-max', ownerId: 'u-1' },
+    targetChatId,
+    {
+      id: `pilot-asset:${targetChatId}:assets/purple-planet-poster-3x4.png`,
+      kind: 'asset-image',
+      title: 'Purple planet poster 3x4',
+      url: `/cloud-api/super-agent/file-content?chatId=${targetChatId}&rootKey=workspace%3A${targetChatId}&path=assets%2Fpurple-planet-poster-3x4.png&raw=1&v=rev-2`,
+    },
+  );
+  assert.ok(loaded, 'Expected Shelf _outputs image bytes to be loaded for inline channel preview');
+  assert.deepEqual(loaded.bytes, pngBytes);
+  assert.equal(loaded.mimeType, 'image/png');
+  assert.equal(loaded.filename, 'purple-planet-poster-3x4.png');
+  assert.deepEqual(readModelCalls, [{
+    chatId: targetChatId,
+    rootKey: `workspace:${targetChatId}`,
+    path: 'assets/purple-planet-poster-3x4.png',
+  }]);
+
+  // 1b. Security checks: cross-chat chatId, foreign origin, rootId, project-scoped filePath without rootKey, and revoked membership all return null
+  readModelCalls.length = 0;
+  const crossChat = await channelRunner.readArtifactBytes!(
+    { workspaceId: 'ws-max', ownerId: 'u-1' },
+    targetChatId,
+    {
+      id: 'art-xchat',
+      kind: 'asset-image',
+      url: '/cloud-api/super-agent/file-content?chatId=other-chat&rootKey=workspace%3Aother-chat&path=assets%2Fsecret.png&raw=1',
+    },
+  );
+  const foreignOrigin = await channelRunner.readArtifactBytes!(
+    { workspaceId: 'ws-max', ownerId: 'u-1' },
+    targetChatId,
+    {
+      id: 'art-foreign',
+      kind: 'asset-image',
+      url: `https://evil.example.test/cloud-api/super-agent/file-content?chatId=${targetChatId}&rootKey=workspace%3A${targetChatId}&path=assets%2Fsecret.png&raw=1`,
+    },
+  );
+  const withRootId = await channelRunner.readArtifactBytes!(
+    { workspaceId: 'ws-max', ownerId: 'u-1' },
+    targetChatId,
+    {
+      id: 'art-rootid',
+      kind: 'asset-image',
+      url: `/cloud-api/super-agent/file-content?chatId=${targetChatId}&rootId=reg1&rootKey=registered%3Areg1&path=assets%2Fsecret.png&raw=1`,
+    },
+  );
+  const projectScopedWithoutRoot = await channelRunner.readArtifactBytes!(
+    { workspaceId: 'ws-max', ownerId: 'u-1' },
+    targetChatId,
+    {
+      id: 'art-game-media',
+      kind: 'asset-image',
+      projectId: 'game-42',
+      filePath: 'assets/sprite.png',
+      url: `${CLOUD_API_PREFIX}/games/game-42/play/assets/sprite.png`,
+    },
+  );
+  membershipActive = false;
+  const revokedRead = await channelRunner.readArtifactBytes!(
+    { workspaceId: 'ws-max', ownerId: 'u-1' },
+    targetChatId,
+    {
+      id: 'art-revoked',
+      kind: 'asset-image',
+      url: `/cloud-api/super-agent/file-content?chatId=${targetChatId}&rootKey=workspace%3A${targetChatId}&path=assets%2Fpurple-planet-poster-3x4.png&raw=1`,
+    },
+  );
+  assert.equal(crossChat, null);
+  assert.equal(foreignOrigin, null);
+  assert.equal(withRootId, null);
+  assert.equal(projectScopedWithoutRoot, null);
+  assert.equal(revokedRead, null);
+  assert.equal(readModelCalls.length, 0, 'Rejected reads must never invoke bridge.readModelFile');
+
+  // 2. formatArtifactsLinks prefers confirmed /cloud-api/assets/.../file?download=1 and omits unindexed internal file-content URLs
+  const links = formatArtifactsLinks(
+    {
+      chatId: 'de742c11-8252-4a89-8610-e503310eebdd',
+      state: 'idle',
+      assistantText: '已完成海报生成',
+      approvals: [],
+      artifacts: [
+        {
+          id: 'art-indexed',
+          kind: 'asset-image',
+          title: 'Purple Minimal Planet Poster 3:4',
+          assetId: 'asset-poster-1',
+          versionId: 'ver-poster-1',
+          url: '/cloud-api/super-agent/file-content?chatId=de742c11-8252-4a89-8610-e503310eebdd&rootKey=workspace%3Ade742c11-8252-4a89-8610-e503310eebdd&path=assets%2Fposter-1.png&raw=1',
+        },
+        {
+          id: 'art-unindexed',
+          kind: 'asset-image',
+          title: 'Unindexed Draft Poster',
+          url: '/cloud-api/super-agent/file-content?chatId=de742c11-8252-4a89-8610-e503310eebdd&rootKey=workspace%3Ade742c11-8252-4a89-8610-e503310eebdd&path=assets%2Fposter-2.png&raw=1',
+        },
+      ],
+    },
+    'https://studio.example.test',
+    undefined,
+    true,
+  );
+  assert.equal(
+    links.some((l) => l.url.includes('/super-agent/file-content')),
+    false,
+    'External channel buttons must not expose internal workspace file-content API links',
+  );
+  assert.ok(
+    links.some((l) => l.label === '下载图片' && l.url === 'https://studio.example.test/cloud-api/assets/asset-poster-1/versions/ver-poster-1/file?download=1'),
+    'Confirmed library asset should emit localized Download button pointing to /cloud-api/assets/.../file?download=1',
+  );
 });
 
 test('Feishu regular group isolates root messages and preserves root session when follow-up enters a thread (OPEND-8921)', async () => {

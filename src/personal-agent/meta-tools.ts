@@ -235,7 +235,7 @@ export function buildSessionLinks(
       if (dl) add(art.title ? `Download ${art.title}` : 'Download Video', dl.startsWith('http') ? dl : `${base}${dl}`);
     } else if (art.kind === 'asset-image' || art.kind === 'asset-video' || art.kind === 'asset-audio') {
       const urls = resolveAssetMediaUrls(art.assetId, art.versionId, base);
-      const dl = art.downloadUrl ?? urls.downloadUrl ?? art.previewUrl ?? urls.previewUrl ?? art.url;
+      const dl = urls.downloadUrl ?? art.downloadUrl ?? art.previewUrl ?? urls.previewUrl ?? art.url;
       const abs = dl ? (dl.startsWith('http') ? dl : `${base}${dl}`) : undefined;
       const fallbackLabel = art.kind === 'asset-video' ? 'Download Video' : art.kind === 'asset-audio' ? 'Download Audio' : 'Download Image';
       add(art.title ? `Download ${art.title}` : fallbackLabel, abs);
@@ -246,9 +246,14 @@ export function buildSessionLinks(
     }
   }
 
+  // Reserve the final slot for the task link so large artifact sets never evict /agent/<chatId>.
+  const limited = links.slice(0, 5);
   const agentPath = internalAgentPath(chatId);
-  add('View task', `${base}${agentPath}`, agentPath);
-  return links.slice(0, 6);
+  const agentUrl = `${base}${agentPath}`;
+  if (!limited.some((item) => item.url === agentUrl)) {
+    limited.push({ label: 'View task', url: agentUrl, internalPath: agentPath });
+  }
+  return limited;
 }
 
 export function buildSessionActions(
