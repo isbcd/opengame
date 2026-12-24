@@ -10,7 +10,7 @@ import { digest, type Amr } from '../auth/amr.ts';
 import type { CloudEnv } from '../auth/session.ts';
 import { Denied } from '../pilot/access.ts';
 import { media as pilotMedia } from '../pilot/media.ts';
-import { canonicalQuoteNodeScope, parseQuoteNodeScope, planQuotedSteps, quotes } from '../pilot/quotes.ts';
+import { canonicalQuoteNodeScope, fingerprint, parseQuoteNodeScope, planQuotedSteps, quotes } from '../pilot/quotes.ts';
 import type { Storage } from '../storage/index.ts';
 import type { Transport } from '../workers/gen/queue.ts';
 import { stores } from './assets/media.ts';
@@ -1089,12 +1089,17 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
 });
 
 describe('Generation catalog rejections', () => {
+  const graph = { nodes: [{ id: 'n1', type: 'image', data: { model: 'image-model' } }], edges: [] };
+  const graphText = JSON.stringify(graph);
+  const binding = { canvasId: 'c1', expectedRevision: '1', batchId: 'batch' };
+  const executionId = fingerprint('p1', binding, graphText);
+  const quote = { batch_id: binding.batchId, input_fingerprint: executionId, execution_id: executionId, node_id: null };
   const client = {
     async query(sql: string) {
       if (sql.includes('FROM tv_projects')) return { rows: [{}] };
-      if (sql.includes('FROM tv_quote_confirmations')) return { rowCount: 1 };
+      if (sql.includes('FROM tv_quote_confirmations')) return { rows: [quote], rowCount: 1 };
       if (sql.includes('FROM tv_canvases')) {
-        return { rows: [{ graph: { nodes: [{ id: 'n1', type: 'image', data: {} }] } }] };
+        return { rows: [{ graph: sql.includes('graph::text') ? graphText : graph, revision: binding.expectedRevision }] };
       }
       return { rows: [], rowCount: 0 };
     },
