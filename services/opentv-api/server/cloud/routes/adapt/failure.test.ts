@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import type { Pool } from 'pg';
+import { createBlankStory } from '../../../../../../packages/opentv-shared/interactive-templates.ts';
+import { fingerprint } from '../../pilot/quotes.ts';
+import { jobs as interactiveJobs } from '../interactive/jobs.ts';
 import { publishJobSnapshots, type Transport } from '../../workers/gen/queue.ts';
 import { processMedia } from '../../workers/media/jobs.ts';
 import { mediaConfig } from '../../workers/media/runtime.ts';
@@ -239,11 +242,18 @@ it('handles a hint store rejection after the deadline without an unhandled rejec
 
 for (const path of ['jobs/job/cancel', 'projects/p/canvases/c/run']) {
   it('redacts stored diagnostics on terminal replay via ' + path, async () => {
-    const job = { id: 'job', runId: 'r', projectId: 'p', canvasId: 'c', nodeId: 'image',
+    const graph = JSON.stringify({ nodes: [{ id: 'image', type: 'image', data: { model: 'image-model' } }], edges: [] });
+    const binding = { canvasId: 'c', expectedRevision: '1', batchId: 'batch' };
+    const runId = fingerprint('p', binding, graph);
+    const job = { id: 'job', runId, projectId: 'p', canvasId: 'c', nodeId: 'image',
       status: 'failed', errorCode: 'MODEL_TIMEOUT', errorMessage: 'provider record #123' };
-    const query = async (sql: string) => ({
-      rows: [sql.includes('j.job_id AS id') ? job : { project_id: 'p', owner_member_id: actor.memberId }], rowCount: 1,
-    });
+    const query = async (sql: string) => {
+      if (sql.includes('FROM tv_canvases')) return { rows: [{ graph, revision: binding.expectedRevision }], rowCount: 1 };
+      if (sql.includes('FROM tv_quote_confirmations')) return { rows: [{
+        batch_id: binding.batchId, input_fingerprint: runId, execution_id: runId, node_id: null,
+      }], rowCount: 1 };
+      return { rows: [sql.includes('j.job_id AS id') ? job : { project_id: 'p', owner_member_id: actor.memberId }], rowCount: 1 };
+    };
     const db = { query, connect: async () => ({ query, release() {} }) } as unknown as Pool;
     const bus = { load: async () => ({ steps: [] }), client: { publish: async () => 1 } } as unknown as Transport;
     const app = router();
@@ -257,6 +267,60 @@ for (const path of ['jobs/job/cancel', 'projects/p/canvases/c/run']) {
     assert.deepEqual(result.jobs?.[0] ?? result, { ...job, errorMessage: null });
   });
 }
+
+it('redacts the same failed job on generation and interactive replays and progress without new orders', async () => {
+  const graph = JSON.stringify({ nodes: [{ id: 'a', type: 'video', data: { model: 'happywan', prompt: 'clip' } }], edges: [] });
+  const binding = { canvasId: 'c', expectedRevision: '1', batchId: 'batch', nodeId: 'a' };
+  const runId = fingerprint('p', binding, graph);
+  const canvas = { graph, revision: binding.expectedRevision };
+  const quote = { batch_id: binding.batchId, input_fingerprint: runId, execution_id: runId, node_id: 'a' };
+  const job = { id: 'job', runId, projectId: 'p', canvasId: 'c', nodeId: 'a',
+    status: 'failed', errorCode: 'MODEL_TIMEOUT', errorMessage: 'local diagnostic' };
+  const story = createBlankStory({ projectId: 'p', storyId: 'story' });
+  Object.assign(story.nodes[0].media, { sourceCanvasId: 'c', sourceCanvasNodeId: 'a' });
+  const orders = [{ job_id: job.id, node_id: job.nodeId, modality: 'video' }];
+  const query = async (sql: string) => {
+    if (sql.includes('INSERT INTO tv_video_orders')) assert.fail('Replay must reuse the existing order');
+    if (sql.includes('FROM tv_video_orders')) return { rows: orders, rowCount: orders.length };
+    if (sql.includes('FROM tv_interactive_stories')) return { rows: [{ project_id: 'p', story_id: 'story', draft: story }] };
+    if (sql.includes('FROM tv_quote_confirmations')) return { rows: [{ ...quote, ...canvas }], rowCount: 1 };
+    if (sql.includes('FROM tv_canvases')) return { rows: [canvas], rowCount: 1 };
+    if (sql.includes('SELECT job_id, node_id, status FROM tv_jobs')) {
+      return { rows: [{ job_id: job.id, node_id: job.nodeId, status: job.status }] };
+    }
+    if (sql.includes('j.job_id AS id')) return { rows: [job], rowCount: 1 };
+    return { rows: [{ project_id: 'p', owner_member_id: actor.memberId }], rowCount: 1 };
+  };
+  const db = { query, connect: async () => ({ query, release() {} }) } as unknown as Pool;
+  const events: unknown[] = [];
+  const bus = {
+    load: async () => ({ steps: [] }),
+    client: { publish: async (_channel: string, message: string) => {
+      const event = JSON.parse(message);
+      if (event.type === 'job:progress') events.push(event.payload.job);
+      return 1;
+    } },
+  } as unknown as Transport;
+  const app = router();
+  app.use('*', async (c, next) => { c.set('actor', actor); c.set('sessionSecret', 'test'); await next(); });
+  app.route('/generation', generation(db, bus));
+  interactiveJobs(app, db, bus);
+  const expected = { ...job, errorMessage: null };
+  await publishJobSnapshots(db, bus.client, 'ws', [job.id]);
+  assert.deepEqual(events, [expected]);
+  for (const [path, input] of [
+    ['/generation/projects/p/canvases/c/nodes/a/run', {}],
+    ['/story/generate-node', { target: 'video', nodeId: story.nodes[0].id }],
+  ] as const) {
+    const response = await app.request(path, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ quoteId: 'q', ...input }),
+    });
+    assert.equal(response.status, 202);
+    assert.deepEqual((await response.json() as { jobs: unknown[] }).jobs, [expected]);
+  }
+  assert.equal(orders.length, 1);
+  assert.equal(job.errorMessage, 'local diagnostic');
+});
 
 it('keeps only validated download diagnostics through BullMQ, durable failure and polling', async t => {
   t.mock.method(console, 'error', () => {});
