@@ -16,6 +16,7 @@ import { WorkspaceChromeContext } from '../motion/WorkspaceChromeContext';
 import { SUPER_AGENT_API, summarizeSuperAgentChat } from '../../../shared/super-agent';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
+import { writeStorage } from '../gameHostBoundary/storage';
 import { clampSuperAgentViewerWidth, stackedArtifactViewerHeight, SuperAgentWorkspace } from './SuperAgentWorkspace';
 import { ExecutionTimeline, formatElapsedDuration, SuperAgentLiveProgressDock } from './ExecutionTimeline';
 import { SimpleMarkdown } from './SimpleMarkdown';
@@ -1669,7 +1670,15 @@ it.each(['motion', 'media'] as const)('shows the correct %s controls and support
   expect(parameters()).toBe(requestedMode === 'motion' ? 'Parameter settings' : '16:9 · 15s · 30fps');
 });
 
+function mockWorkspaceWidth(width: () => number) {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('om-super-agent') ? width() : 0;
+  });
+  onTestFinished(() => writeStorage('local', 'motion.super-agent.viewer-ratio.v1', null));
+}
+
 it('displays active conversation, tool steps, approvals, and multi-tab Artifact Viewer with Preview/Code switching', async () => {
+  mockWorkspaceWidth(() => 1681);
   await act(async () => {
     root.render(
       <I18nProvider initialLocale="en">
@@ -1730,7 +1739,7 @@ it('displays active conversation, tool steps, approvals, and multi-tab Artifact 
   expect(viewer.querySelector('.om-sa-image-checkerboard img')?.getAttribute('src')).toContain('/motion-api/assets/asset-img-1');
   expect(workspace.getAttribute('data-stage-viewer')).toBe('true');
 
-  // Reopening on the image starts a balanced split, even with a design tab available.
+  // The opening tab controls the sidebar breakpoint, but both layouts use the same split.
   await act(async () => viewerToggle.click());
   expect(container.querySelector('.om-sa-viewer')).toBeNull();
   await act(async () => viewerToggle.click());
@@ -1748,7 +1757,7 @@ it('displays active conversation, tool steps, approvals, and multi-tab Artifact 
   });
   const pane = container.querySelector<HTMLElement>('.om-sa-viewer-slot')!;
   const resizedWidth = pane.style.width;
-  expect(resizedWidth).toMatch(/px$/);
+  expect(resizedWidth).toBe('960px');
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-new-tab-btn')!.click());
   expect(workspace.hasAttribute('data-stage-viewer')).toBe(false);
   expect(pane.style.width).toBe(resizedWidth);
@@ -1996,19 +2005,43 @@ it('suspends active viewer iframes when inactive, uses throttled thumb previews 
   }
 });
 
-it('clamps Artifact Viewer width against docked sidebar and center stream across viewport widths', () => {
-  // 1280px screen with 240px docked sidebar + 1px resizer leaves 1039px; min center 300px caps viewer at 739px
-  expect(clampSuperAgentViewerWidth(950, 1280, 240)).toBe(739);
+it('restores a user-adjusted split after reopening and remounting at a new width', async () => {
+  let width = 1441;
+  mockWorkspaceWidth(() => width);
+  writeStorage('local', 'motion.super-agent.viewer-ratio.v1', 'invalid');
+  const toggle = () => container.querySelector<HTMLButtonElement>('.om-sa-viewer-toggle')!;
+  const viewer = () => container.querySelector<HTMLElement>('.om-sa-viewer-slot')!;
+  const open = async () => {
+    await renderNewConversation(CHAT_ID, vi.fn());
+    if (!viewer()) await act(async () => toggle().click());
+    await vi.waitFor(() => expect(viewer()).toBeTruthy());
+  };
+
+  await open();
+  // The docked sidebar and divider leave 1200px for the two panes.
+  expect(viewer().style.width).toBe('780px');
+  const divider = container.querySelector<HTMLElement>('.om-sa-resizer')!;
+  await act(async () => {
+    divider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  });
+  expect(viewer().style.width).toBe('756px');
+  await act(async () => toggle().click());
+  await act(async () => toggle().click());
+  expect(viewer().style.width).toBe('756px');
+
+  await act(async () => root.render(null));
+  width = 1681;
+  await open();
+  expect(viewer().style.width).toBe('907px');
+});
+
+it('reserves 400px for chat and 320px for the viewer when both fit', () => {
+  expect(clampSuperAgentViewerWidth(950, 1280, 240)).toBe(639);
   expect(clampSuperAgentViewerWidth(560, 1280, 240)).toBe(560);
   expect(clampSuperAgentViewerWidth(200, 1280, 240)).toBe(320);
-
-  // 1000px mid-width screen with drawer sidebar (0 docked width): 72% cap = min(719, 699) = 699
-  expect(clampSuperAgentViewerWidth(900, 1000, 0)).toBe(699);
-
-  // Tight split (< 620 available) falls back to 55% proportional split without overflowing
-  expect(clampSuperAgentViewerWidth(600, 600, 0)).toBe(329);
-  expect(clampSuperAgentViewerWidth(100, 600, 0)).toBe(329);
-  expect(clampSuperAgentViewerWidth(400, 420, 0)).toBe(240);
+  expect(clampSuperAgentViewerWidth(Infinity, 1600, 0)).toBe(1199);
+  expect(clampSuperAgentViewerWidth(900, 1000, 0)).toBe(599);
+  expect(clampSuperAgentViewerWidth(500, 721, 0)).toBe(320);
 });
 
 it('sizes the stacked Artifact Viewer within the available height', () => {
