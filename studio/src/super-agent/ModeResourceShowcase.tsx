@@ -3048,13 +3048,23 @@ export function ModeResourceShowcase({
           ) : !visibleResources.length ? (
             <div className="om-sa-showcase-empty">
               <p className="om-muted">{t('No matching resources found')}</p>
-              <Button size="sm"
-                variant="ghost"
-                className="om-button h-auto"
-                onClick={() => onOpenAllResources(activeFilter === 'asset' || activeFilter === 'brand-kit' ? activeFilter : mode.pickerCategory)}
-              >
-                {t('Browse workspace resources')}
-              </Button>
+              {designQuery ? (
+                <Button size="sm"
+                  variant="ghost"
+                  className="om-button h-auto"
+                  onClick={() => setDesignQuery('')}
+                >
+                  {t('Clear')}
+                </Button>
+              ) : (
+                <Button size="sm"
+                  variant="ghost"
+                  className="om-button h-auto"
+                  onClick={() => onOpenAllResources(activeFilter === 'asset' || activeFilter === 'brand-kit' ? activeFilter : mode.pickerCategory)}
+                >
+                  {t('Browse workspace resources')}
+                </Button>
+              )}
             </div>
           ) : (
             visibleResources.map(item => {

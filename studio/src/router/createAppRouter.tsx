@@ -64,14 +64,29 @@ const LOCALIZED_STUDIO_PREFIXES: readonly (readonly [string, Locale])[] = [
   ['tr', 'tr'],
 ];
 
-function PricingRedirectRoute() {
+const LOCALIZED_STUDIO_PREFIX_SET = new Set(LOCALIZED_STUDIO_PREFIXES.map(([prefix]) => prefix));
+
+export function isPricingRedirectPath(pathname: string): boolean {
+  const normalized = pathname.replace(/\/+$/, '') || '/';
+  if (normalized === '/pricing') return true;
+  const parts = normalized.split('/').filter(Boolean);
+  return parts.length === 2 && LOCALIZED_STUDIO_PREFIX_SET.has(parts[0]) && parts[1] === 'pricing';
+}
+
+export function isLocalizedStudioRedirectPath(pathname: string): boolean {
+  const parts = pathname.split('/').filter(Boolean);
+  return parts.length >= 2 && LOCALIZED_STUDIO_PREFIX_SET.has(parts[0]) && parts[1] === 'studios';
+}
+
+function PricingRedirectRoute({ targetLocale }: { targetLocale?: Locale }) {
   const { locale } = useI18n();
+  const effectiveLocale = targetLocale ?? locale;
   useEffect(() => {
-    const target = campaignPricingUrl(locale, productCampaignSource('header_pricing'), newCampaignEntryId());
+    const target = campaignPricingUrl(effectiveLocale, productCampaignSource('header_pricing'), newCampaignEntryId());
     if (typeof window !== 'undefined' && target && window.location.href !== target) {
       window.location.replace(target);
     }
-  }, [locale]);
+  }, [effectiveLocale]);
   return null;
 }
 
@@ -190,7 +205,7 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         leaf('pricing', 'explore', <PricingRedirectRoute />),
         ...LOCALIZED_STUDIO_PREFIXES.flatMap(([prefix, targetLocale]) => [
           leaf(`${prefix}/studios/*`, 'agent', <LocalizedStudioRedirectRoute targetLocale={targetLocale} prefix={prefix} />),
-          leaf(`${prefix}/pricing`, 'explore', <PricingRedirectRoute />),
+          leaf(`${prefix}/pricing`, 'explore', <PricingRedirectRoute targetLocale={targetLocale} />),
         ]),
         leaf('templates', 'templates'),
         leaf('editor', 'editor'),

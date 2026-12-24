@@ -538,6 +538,21 @@
     font-size: clamp(22px, 6.2vw, 28px);
     line-height: 1.22;
   }
+  .om-epm-giftbar {
+    height: auto;
+    padding: var(--od-space-12) var(--od-space-16);
+    gap: var(--od-space-12);
+  }
+  .om-epm-gm {
+    min-width: 0;
+    flex: 1;
+  }
+  .om-epm-gm b {
+    font-size: var(--od-text-md);
+  }
+  .om-epm-fan {
+    display: none;
+  }
   .om-epm-grid {
     grid-template-columns: 1fr;
     gap: 10px;
