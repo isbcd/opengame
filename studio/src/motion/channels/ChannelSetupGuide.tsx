@@ -36,10 +36,11 @@ function adaptCommandLabelForDomain(
   label: string | undefined,
   platform: ChannelPlatform,
   feishuDomain?: FeishuRegistrationDomain,
+  translate?: (key: string) => string,
 ): string | undefined {
   if (!label || platform !== 'feishu' || feishuDomain !== 'lark') return label;
   return label
-    .replace(/初始化飞书应用/g, '初始化 Lark 应用')
+    .replace(/初始化飞书应用/g, translate?.('Initialize Lark app') ?? 'Initialize Lark app')
     .replace(/Initialize Feishu app/g, 'Initialize Lark app');
 }
 
@@ -256,7 +257,7 @@ export function ChannelSetupGuide({
                     <div className="om-channel-guide-commands">
                       {step.commands.map((cmd) => {
                         const resolvedCommand = adaptCommandForDomain(cmd.command, platform, feishuDomain);
-                        const resolvedLabel = adaptCommandLabelForDomain(cmd.label, platform, feishuDomain);
+                        const resolvedLabel = adaptCommandLabelForDomain(cmd.label, platform, feishuDomain, t);
                         return (
                           <div key={`${cmd.label ?? 'cmd'}-${cmd.command}`} className="om-channel-guide-cmd">
                             {resolvedLabel && <span className="om-channel-guide-cmd-label">{resolvedLabel}</span>}

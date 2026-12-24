@@ -199,7 +199,7 @@ function validateVerificationUrl(raw: unknown): string | null {
     if (!ALLOWED_VERIFICATION_HOSTS.has(parsed.hostname.toLowerCase())) return null;
     return parsed.toString();
   } catch {
-    // fail-closed: invalid or malformed verification URL rejected.
+    // fail-open: malformed verification URL is treated as absent and rejected by the caller.
     return null;
   }
 }
