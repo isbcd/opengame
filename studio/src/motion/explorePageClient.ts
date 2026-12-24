@@ -15,6 +15,7 @@ import { safeLocalStorage } from '../utils/safeStorage';
 import {
   fetchPrismJsonWithTimeout,
   normalizePlacementLocale,
+  PUBLIC_PRISM_DELIVERY_ORIGIN,
   resolvePrismDeliveryEnv,
   resolvePrismDeliveryOrigin,
   type PrismDeliveryEnv,
@@ -209,6 +210,8 @@ const SEEDANCE_SCENE_IDS = new Set<ExploreSeedanceSceneId>([
   'video-multi-shot',
 ]);
 
+const FEATURED_MODEL_KINDS = new Set(['game', 'showcase', 'nano-banana-3']);
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
@@ -221,14 +224,33 @@ function hasStrings(obj: Record<string, unknown>, keys: readonly string[]): bool
   return keys.every(key => typeof obj[key] === 'string');
 }
 
+function hasOptionalStrings(obj: Record<string, unknown>, keys: readonly string[]): boolean {
+  return keys.every(key => obj[key] === undefined || typeof obj[key] === 'string');
+}
+
+function hasOptionalBoolean(obj: Record<string, unknown>, key: string): boolean {
+  return obj[key] === undefined || typeof obj[key] === 'boolean';
+}
+
 function isValidEditorialPickItem(item: unknown): boolean {
-  return isPlainObject(item) && hasStrings(item, ['id', 'title', 'meta', 'genreLabel', 'genre']);
+  return (
+    isPlainObject(item) &&
+    hasStrings(item, ['id', 'title', 'meta', 'genreLabel', 'genre']) &&
+    hasOptionalStrings(item, ['cover', 'badge'])
+  );
 }
 
 function isValidFeaturedModels(value: unknown): boolean {
-  if (!isPlainObject(value) || !Array.isArray(value.items)) return false;
+  if (!isPlainObject(value) || !hasOptionalStrings(value, ['sectionLabel']) || !Array.isArray(value.items)) return false;
   return value.items.every(
-    item => isPlainObject(item) && typeof item.id === 'string' && item.id.length > 0 && hasStrings(item, ['title', 'vendor']),
+    item =>
+      isPlainObject(item) &&
+      typeof item.id === 'string' &&
+      item.id.length > 0 &&
+      hasStrings(item, ['title', 'vendor']) &&
+      hasOptionalBoolean(item, 'enabled') &&
+      hasOptionalStrings(item, ['latestModel', 'posterUrl', 'previewVideoUrl', 'wordmarkUrl']) &&
+      (item.kind === undefined || (typeof item.kind === 'string' && FEATURED_MODEL_KINDS.has(item.kind))),
   );
 }
 
@@ -248,17 +270,20 @@ function isValidEditorialPicks(value: unknown): boolean {
 function isValidPromoCard(value: unknown): boolean {
   return (
     isPlainObject(value) &&
-    hasStrings(value, ['campaignId', 'sectionLabel', 'titleLead', 'titleHighlight', 'headline', 'primaryCta'])
+    hasStrings(value, ['campaignId', 'sectionLabel', 'titleLead', 'titleHighlight', 'headline', 'primaryCta']) &&
+    hasOptionalBoolean(value, 'enabled') &&
+    hasOptionalStrings(value, ['startsAt', 'endsAt'])
   );
 }
 
 function isValidModelGrid(value: unknown): boolean {
-  if (!isPlainObject(value) || !Array.isArray(value.items)) return false;
+  if (!isPlainObject(value) || !hasOptionalStrings(value, ['sectionLabel']) || !Array.isArray(value.items)) return false;
   return value.items.every(item => {
     if (!isPlainObject(item)) return false;
     if (typeof item.modelId !== 'string' || item.modelId.length === 0) return false;
     if (item.medium !== 'image' && item.medium !== 'video') return false;
     if (typeof item.note !== 'string') return false;
+    if (!hasOptionalStrings(item, ['label'])) return false;
     if (item.badge !== undefined) {
       if (!isPlainObject(item.badge)) return false;
       if (typeof item.badge.label !== 'string') return false;
@@ -274,6 +299,7 @@ function isValidFeatureBanners(value: unknown): boolean {
     if (
       !isPlainObject(value.fable) ||
       !hasStrings(value.fable, ['hubId', 'heading', 'emblemMain', 'emblemVersion', 'subtitle', 'ctaLabel', 'playLabel']) ||
+      !hasOptionalBoolean(value.fable, 'enabled') ||
       (value.fable.pinnedGameIds !== undefined && !isStringArray(value.fable.pinnedGameIds))
     ) {
       return false;
@@ -283,6 +309,7 @@ function isValidFeatureBanners(value: unknown): boolean {
     if (
       !isPlainObject(value.seedance) ||
       !hasStrings(value.seedance, ['hubId', 'heading', 'emblemMain', 'emblemVersion', 'subtitle', 'ctaLabel', 'actionLabel']) ||
+      !hasOptionalBoolean(value.seedance, 'enabled') ||
       !Array.isArray(value.seedance.clips)
     ) {
       return false;
@@ -300,7 +327,7 @@ function isValidFeatureBanners(value: unknown): boolean {
 }
 
 function isValidGameLeaderboard(value: unknown): boolean {
-  if (!isPlainObject(value)) return false;
+  if (!isPlainObject(value) || !hasOptionalBoolean(value, 'enabled')) return false;
   if (value.excludedGameIds !== undefined && !isStringArray(value.excludedGameIds)) return false;
   if (value.pinnedByTab !== undefined) {
     if (!isPlainObject(value.pinnedByTab)) return false;
@@ -478,8 +505,8 @@ export function isExploreSectionActive(
 }
 
 /** Allow only safe HTTPS URLs for remote Prism media overrides. */
-export function safePrismMediaUrl(url: string | undefined): string | undefined {
-  if (!url) return undefined;
+export function safePrismMediaUrl(url: unknown): string | undefined {
+  if (typeof url !== 'string' || !url) return undefined;
   const trimmed = url.trim();
   if (/^https:\/\//i.test(trimmed)) return trimmed;
   return undefined;
@@ -578,11 +605,26 @@ export function resolveExplorePageSections(
   };
 }
 
-export function resolveExploreVisualAttrs(activeExplore: boolean, prismLoaded: boolean, locale: string) {
+export function resolveExploreVisualAttrs(
+  activeExplore: boolean,
+  prismLoaded: boolean,
+  locale: string,
+  options?: { env?: PrismDeliveryEnv; channel?: string; originOverride?: string },
+) {
   if (!activeExplore) return {};
+  const env = options?.env ?? resolvePrismDeliveryEnv();
+  const channel = options?.channel ?? resolveExplorePageChannel();
+  const resolvedOrigin = resolvePrismDeliveryOrigin(env, options?.originOverride);
+  let disabledReason: 'non-default-channel' | 'missing-dev-origin' | undefined;
+  if (channel !== EXPLORE_PAGE_DEFAULT_CHANNEL) {
+    disabledReason = 'non-default-channel';
+  } else if (env === 'dev' && resolvedOrigin === PUBLIC_PRISM_DELIVERY_ORIGIN) {
+    disabledReason = 'missing-dev-origin';
+  }
   return {
     'data-prism-visual-page': 'explore',
-    'data-prism-visual-ready': prismLoaded ? '1' : '0',
+    'data-prism-visual-ready': prismLoaded && !disabledReason ? '1' : '0',
     'data-prism-visual-locale': normalizePlacementLocale(locale),
+    ...(disabledReason ? { 'data-prism-visual-disabled-reason': disabledReason } : {}),
   } as const;
 }

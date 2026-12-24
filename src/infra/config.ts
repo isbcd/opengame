@@ -563,6 +563,7 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   return Object.freeze({
     ...config,
+    isProductionCloud,
     ...(gameTestVerifier && { gameTestVerifier }),
     objectStorageConfigured: Boolean(env.S3_BUCKET || config.S3_ENDPOINT || config.S3_ACCESS_KEY_ID),
     gameShelfConfigured,

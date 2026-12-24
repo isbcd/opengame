@@ -15,11 +15,15 @@ import {
   resetExplorePageCacheForTests,
   resolveExplorePageLocaleUrl,
   resolveExplorePageSections,
+  resolveExploreVisualAttrs,
+  safePrismMediaUrl,
   seedExplorePageCacheForTests,
   type ExplorePageContent,
 } from './explorePageClient';
 import { HomeLanding } from './HomeLanding';
 import { HomeModelGrid } from './HomeModelGrid';
+import * as trackingModule from './tracking';
+import * as upgradeRoutingModule from './upgradeRouting';
 
 const originalFetch = globalThis.fetch;
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -75,6 +79,39 @@ describe('explorePageClient', () => {
     expect(isValidExplorePageEnvelope({ content: { editorialPicks: {} } })).toBe(false);
     expect(isValidExplorePageEnvelope({ content: { featureBanners: { seedance: {} } } })).toBe(false);
     expect(isValidExplorePageEnvelope({ content: { featuredModels: { items: 'bad' } } })).toBe(false);
+    expect(
+      isValidExplorePageEnvelope({
+        content: {
+          featuredModels: {
+            items: [{ id: 'seedance-2-6', title: 'Seedance', vendor: 'ByteDance', posterUrl: 123 }],
+          },
+        },
+      }),
+    ).toBe(false);
+    expect(
+      isValidExplorePageEnvelope({
+        content: {
+          editorialPicks: {
+            heading: 'Hot',
+            segments: [
+              {
+                key: 'seg-1',
+                featured: { id: 'g1', title: 'T', meta: 'M', genreLabel: 'Action', genre: 'action', cover: { bad: 1 } },
+                quad: [
+                  { id: 'q1', title: 'Q1', meta: 'M', genreLabel: 'Action', genre: 'action' },
+                  { id: 'q2', title: 'Q2', meta: 'M', genreLabel: 'Action', genre: 'action' },
+                  { id: 'q3', title: 'Q3', meta: 'M', genreLabel: 'Action', genre: 'action' },
+                  { id: 'q4', title: 'Q4', meta: 'M', genreLabel: 'Action', genre: 'action' },
+                ],
+              },
+            ],
+          },
+        },
+      }),
+    ).toBe(false);
+    expect(safePrismMediaUrl(123)).toBeUndefined();
+    expect(safePrismMediaUrl({ href: 'https://example.test/a.png' })).toBeUndefined();
+    expect(safePrismMediaUrl('https://example.test/a.png')).toBe('https://example.test/a.png');
     expect(isValidExplorePageEnvelope({ content: { gameLeaderboard: { excludedGameIds: 'bad' } } })).toBe(false);
     expect(
       isValidExplorePageEnvelope({
@@ -291,6 +328,12 @@ describe('explorePageClient', () => {
       expect(route.overrides.length).toBeGreaterThan(10);
       expect(route.overrides.some(rule => rule.pointer.startsWith('/campaignHero'))).toBe(false);
       expect('/campaignHero/channels' in route.listPolicies).toBe(false);
+      expect(route.listPolicies['/featuredModels/items']).toEqual({ allowReorder: true, allowAdd: true, allowRemove: true });
+      expect(route.listPolicies['/editorialPicks/segments/0/quad']).toEqual({
+        allowReorder: true,
+        allowAdd: false,
+        allowRemove: false,
+      });
     }
 
     const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -312,5 +355,211 @@ describe('explorePageClient', () => {
       Buffer.concat([decipher.update(ctWithTag.subarray(0, ctWithTag.length - 16)), decipher.final()]).toString('utf8'),
     ) as typeof manifest;
     expect(decrypted).toEqual(manifest);
+  });
+
+  it('disables Visual readiness when dev origin is missing or channel is non-default', () => {
+    const missingDevOrigin = resolveExploreVisualAttrs(true, true, 'zh-CN', {
+      env: 'dev',
+      channel: 'default',
+    });
+    expect(missingDevOrigin['data-prism-visual-ready']).toBe('0');
+    expect(missingDevOrigin['data-prism-visual-disabled-reason']).toBe('missing-dev-origin');
+
+    const previewChannel = resolveExploreVisualAttrs(true, true, 'en', {
+      env: 'prod',
+      channel: 'preview',
+    });
+    expect(previewChannel['data-prism-visual-ready']).toBe('0');
+    expect(previewChannel['data-prism-visual-disabled-reason']).toBe('non-default-channel');
+
+    const matchedDev = resolveExploreVisualAttrs(true, true, 'zh-CN', {
+      env: 'dev',
+      channel: 'default',
+      originOverride: 'https://dev-prism.example.test',
+    });
+    expect(matchedDev['data-prism-visual-ready']).toBe('1');
+    expect('data-prism-visual-disabled-reason' in matchedDev).toBe(false);
+  });
+
+  it('renders [data-prism-field="title"] anchors on every featured model card so /featuredModels/items is reorderable', async () => {
+    const content: ExplorePageContent = {
+      featuredModels: {
+        items: [
+          { id: 'seedance-2-6', title: 'Seedance 2.6', vendor: 'ByteDance', kind: 'showcase' },
+          { id: 'nano-banana-3', title: 'Nano Banana 3', vendor: 'Google', kind: 'nano-banana-3' },
+          { id: 'happywan', title: 'Happy Wan', vendor: 'Alibaba', kind: 'showcase' },
+          { id: 'seedance-2-5', title: 'Seedance 2.5', vendor: 'ByteDance', kind: 'showcase' },
+          { id: 'gpt-image-2-6', title: 'GPT Image 2.6', vendor: 'OpenAI', kind: 'showcase' },
+          { id: 'gemini-4', title: 'Gemini 4', vendor: 'Google', kind: 'showcase' },
+          { id: 'fable-5-2', title: 'Fable 5.2', vendor: 'Anthropic', kind: 'game' },
+        ],
+      },
+    };
+    await mount(
+      <HomeLanding
+        showCampaignHero={false}
+        modelsFirst
+        exploreConfig={content}
+        active
+        onExpireCampaign={vi.fn()}
+        onOpenModelHub={vi.fn()}
+        onOpenAgent={vi.fn()}
+        onOpenModel={vi.fn()}
+      />,
+    );
+    const cards = Array.from(container.querySelectorAll('.om-home-row-studios-section [data-hub]'));
+    expect(cards.length).toBeGreaterThanOrEqual(6);
+    for (const card of cards) {
+      expect(card.querySelector("[data-prism-field='title']")?.textContent?.trim()).toBeTruthy();
+    }
+  });
+
+  it('auto-shows and auto-hides promoCard across startsAt/endsAt boundaries and hides countdown without endsAt', async () => {
+    vi.useFakeTimers();
+    try {
+      const baseMs = Date.parse('2027-03-01T12:00:00Z');
+      vi.setSystemTime(baseMs);
+
+      const scheduledConfig: ExplorePageContent = {
+        promoCard: {
+          campaignId: 'year_end_2026',
+          startsAt: new Date(baseMs + 2000).toISOString(),
+          endsAt: new Date(baseMs + 6000).toISOString(),
+          sectionLabel: 'Scheduled Promo',
+          titleLead: 'FLASH',
+          titleHighlight: 'DEAL',
+          headline: 'Auto-scheduled promo',
+          primaryCta: 'Claim Now',
+        },
+        modelGrid: { items: [{ modelId: 'magi-2', medium: 'video', note: 'Video' }] },
+      };
+
+      await mount(
+        <HomeModelGrid
+          active
+          showCampaign={false}
+          exploreConfig={scheduledConfig}
+          onExpireCampaign={vi.fn()}
+          onNavigate={vi.fn()}
+        />,
+      );
+      expect(container.querySelector('.om-home-grid-campaign')).toBeNull();
+
+      await act(async () => {
+        vi.advanceTimersByTime(2500);
+      });
+      expect(container.querySelector('.om-home-grid-campaign')).not.toBeNull();
+      expect(container.querySelector('.om-home-grid-countdown')).not.toBeNull();
+
+      await act(async () => {
+        vi.advanceTimersByTime(4500);
+      });
+      expect(container.querySelector('.om-home-grid-campaign')).toBeNull();
+
+      // Without endsAt, promoCard stays visible and hides the countdown widget.
+      const evergreenConfig: ExplorePageContent = {
+        promoCard: {
+          campaignId: 'spring_2027',
+          sectionLabel: 'Evergreen Promo',
+          titleLead: 'SPRING',
+          titleHighlight: 'OFFER',
+          headline: 'Always-on offer',
+          primaryCta: 'View Plans',
+        },
+        modelGrid: { items: [{ modelId: 'magi-2', medium: 'video', note: 'Video' }] },
+      };
+      await act(async () => {
+        root?.render(
+          <I18nProvider>
+            <HomeModelGrid
+              active
+              showCampaign={false}
+              exploreConfig={evergreenConfig}
+              onExpireCampaign={vi.fn()}
+              onNavigate={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+      expect(container.querySelector('.om-home-grid-campaign')).not.toBeNull();
+      expect(container.querySelector('.om-home-grid-countdown')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps pricing link od_campaign_id and ui_click campaign_id consistent for registered vs custom campaigns', async () => {
+    const trackSpy = vi.spyOn(trackingModule, 'trackMotion').mockResolvedValue(undefined);
+    const routeSpy = vi.spyOn(upgradeRoutingModule, 'routeUpgradeClick').mockImplementation((event, _source, _id, opts) => {
+      event.preventDefault();
+      opts?.report?.('landing_pricing');
+    });
+    try {
+      const customConfig: ExplorePageContent = {
+        promoCard: {
+          campaignId: 'spring_2027',
+          sectionLabel: 'Spring Promo',
+          titleLead: 'SPRING',
+          titleHighlight: 'DEAL',
+          headline: 'Custom campaign',
+          primaryCta: 'Claim Spring',
+        },
+      };
+      await mount(
+        <HomeModelGrid
+          active
+          showCampaign={false}
+          exploreConfig={customConfig}
+          onExpireCampaign={vi.fn()}
+          onNavigate={vi.fn()}
+        />,
+      );
+      const customLink = container.querySelector<HTMLAnchorElement>('.om-home-grid-campaign-cta');
+      expect(customLink).not.toBeNull();
+      await act(async () => {
+        customLink!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      });
+      const customUrl = new URL(customLink!.href);
+      expect(customUrl.searchParams.get('od_campaign_id')).toBeNull();
+      const customCall = trackSpy.mock.calls.find(call => call[0] === 'ui_click');
+      expect(customCall).toBeTruthy();
+      expect((customCall?.[1] as Record<string, unknown>)?.campaign_id).toBeUndefined();
+
+      trackSpy.mockClear();
+      const registeredConfig: ExplorePageContent = {
+        promoCard: {
+          campaignId: 'year_end_2026',
+          sectionLabel: 'Year End',
+          titleLead: 'YEAR-END',
+          titleHighlight: '60% OFF',
+          headline: 'Year end campaign',
+          primaryCta: 'Claim Year End',
+        },
+      };
+      await act(async () => {
+        root?.render(
+          <I18nProvider>
+            <HomeModelGrid
+              active
+              showCampaign={false}
+              exploreConfig={registeredConfig}
+              onExpireCampaign={vi.fn()}
+              onNavigate={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+      const regLink = container.querySelector<HTMLAnchorElement>('.om-home-grid-campaign-cta');
+      await act(async () => {
+        regLink!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      });
+      const regUrl = new URL(regLink!.href);
+      expect(regUrl.searchParams.get('od_campaign_id')).toBe('year_end_2026');
+      const regCall = trackSpy.mock.calls.find(call => call[0] === 'ui_click');
+      expect((regCall?.[1] as Record<string, unknown>)?.campaign_id).toBe('year_end_2026');
+    } finally {
+      routeSpy.mockRestore();
+      trackSpy.mockRestore();
+    }
   });
 });

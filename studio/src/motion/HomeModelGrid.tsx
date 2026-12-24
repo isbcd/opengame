@@ -99,11 +99,15 @@ function CampaignCard({ active, promoConfig, onExpire, onMarkCheckoutReturn }: {
     }
     : baseCopy;
   const campaignId = promoConfig?.campaignId || YEAR_END_CAMPAIGN;
-  const trackedCampaignId = campaignId === 'black_friday_2026' ? 'black_friday_2026' : YEAR_END_CAMPAIGN;
+  const trackedCampaignId =
+    campaignId === 'black_friday_2026' || campaignId === YEAR_END_CAMPAIGN ? campaignId : undefined;
   const endsAtMs = promoConfig?.endsAt && Number.isFinite(Date.parse(promoConfig.endsAt))
     ? Date.parse(promoConfig.endsAt)
     : undefined;
-  const [time, setTime] = useState(() => (endsAtMs !== undefined ? computeCountdownUntil(endsAtMs) : readYearEndCountdown()));
+  const hasCountdown = promoConfig ? endsAtMs !== undefined : true;
+  const [time, setTime] = useState(() =>
+    endsAtMs !== undefined ? computeCountdownUntil(endsAtMs) : readYearEndCountdown(),
+  );
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const viewReportedRef = useRef(false);
   // The route viewport owns the listener so it outlives Explore; the local one is only a fallback when rendered alone.
@@ -121,7 +125,7 @@ function CampaignCard({ active, promoConfig, onExpire, onMarkCheckoutReturn }: {
     });
   }, [active, entryId]);
   useEffect(() => {
-    if (!active) return;
+    if (!active || !hasCountdown) return;
     const tick = () => {
       const expired = endsAtMs !== undefined ? Date.now() >= endsAtMs : !yearEndHeroActive();
       if (expired) { onExpire(); return; }
@@ -130,8 +134,10 @@ function CampaignCard({ active, promoConfig, onExpire, onMarkCheckoutReturn }: {
     const timer = window.setInterval(tick, 1000);
     tick();
     return () => window.clearInterval(timer);
-  }, [active, endsAtMs, onExpire]);
-  const pricingContext = { campaignId };
+  }, [active, endsAtMs, hasCountdown, onExpire]);
+  const pricingContext = trackedCampaignId
+    ? { campaign: true, campaignId: trackedCampaignId }
+    : { campaign: false };
   const claim = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     markCheckoutReturn(clickedId);
@@ -144,12 +150,13 @@ function CampaignCard({ active, promoConfig, onExpire, onMarkCheckoutReturn }: {
       entry_id: clickedId,
     });
     event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_grid', clickedId, {
-      campaignId,
+      ...pricingContext,
       persistAuthContext: true,
     });
     const report = (destination: UpgradeDestination) => void trackMotion('ui_click', {
       page_name: 'explore', area: 'campaign_banner', element: 'claim_offer', hook_id: 'explore_bf_grid',
-      campaign_id: trackedCampaignId, entry_id: clickedId, destination, interaction_method: interactionMethod,
+      ...(trackedCampaignId ? { campaign_id: trackedCampaignId } : {}),
+      entry_id: clickedId, destination, interaction_method: interactionMethod,
     });
     if (cloud) report('landing_pricing');
     else routeUpgradeClick(event, 'opengame_explore_bf_grid', clickedId, { report });
@@ -157,9 +164,11 @@ function CampaignCard({ active, promoConfig, onExpire, onMarkCheckoutReturn }: {
   };
   return (
     <div className="om-home-card om-home-grid-campaign" data-campaign-theme="year-end" data-prism-scope="promoCard" role="group" aria-label={yearEndCopy.sectionLabel}>
-      <time className="om-home-grid-countdown" dateTime={time.datetime}>
-        <span><b>{time.hours}</b>h</span><span><b>{time.minutes}</b>m</span><span><b>{time.seconds}</b>s</span>
-      </time>
+      {hasCountdown && (
+        <time className="om-home-grid-countdown" dateTime={time.datetime}>
+          <span><b>{time.hours}</b>h</span><span><b>{time.minutes}</b>m</span><span><b>{time.seconds}</b>s</span>
+        </time>
+      )}
       <strong className="om-home-grid-campaign-title" lang="en">
         <span data-prism-field="titleLead">{yearEndCopy.titleLead}</span><span className="om-home-grid-campaign-title-accent" data-prism-field="titleHighlight">{yearEndCopy.titleHighlight}</span>
       </strong>
@@ -192,6 +201,19 @@ export function HomeModelGrid({ active, showCampaign, yearEnd = true, exploreCon
   });
   const prismLoaded = exploreConfig !== null && exploreConfig !== undefined;
   const promoConfig = prismLoaded ? exploreConfig.promoCard : undefined;
+  const [scheduleTick, setScheduleTick] = useState(0);
+  useEffect(() => {
+    if (!prismLoaded || !promoConfig || promoConfig.enabled === false) return;
+    const now = Date.now();
+    const boundaries = [promoConfig.startsAt, promoConfig.endsAt]
+      .map(value => (value ? Date.parse(value) : Number.NaN))
+      .filter(ts => Number.isFinite(ts) && ts > now)
+      .sort((a, b) => a - b);
+    if (boundaries.length === 0) return;
+    const delay = Math.min(Math.max(1, boundaries[0] - now), 2_147_483_647);
+    const timer = window.setTimeout(() => setScheduleTick(prev => prev + 1), delay);
+    return () => window.clearTimeout(timer);
+  }, [prismLoaded, promoConfig, scheduleTick]);
   const showYearEndCard = prismLoaded
     ? isExploreSectionActive(promoConfig)
     : (showCampaign && yearEnd);
@@ -230,7 +252,7 @@ export function HomeModelGrid({ active, showCampaign, yearEnd = true, exploreCon
   return (
     <section className="om-home-model-grid" data-campaign={showYearEndCard || undefined} data-tiles={gridItems.length > 0 || undefined}
       aria-label={gridSectionLabel}>
-      {showYearEndCard && <CampaignCard active={active} promoConfig={promoConfig} onExpire={onExpireCampaign} onMarkCheckoutReturn={onMarkCheckoutReturn} />}
+      {showYearEndCard && <CampaignCard active={active} promoConfig={promoConfig} onExpire={() => { setScheduleTick(prev => prev + 1); onExpireCampaign(); }} onMarkCheckoutReturn={onMarkCheckoutReturn} />}
       {gridItems.length > 0 && (
         <div className="om-home-model-grid-tiles">
           {gridItems.map((entry, index) => {

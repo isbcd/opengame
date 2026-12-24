@@ -149,6 +149,7 @@ function HappyWanFeaturedCard({ hub, active, onOpen }: { hub: ResolvedModelHubCa
         </span>
         <img className="om-home-hellowan-wordmark" src={hub.wordmarkUrl || happyWanWordmark} alt="" />
       </span>
+      <span className="sr-only" data-prism-field="title">{hub.title}</span>
     </Button>
   );
 }
@@ -170,6 +171,7 @@ function SeedanceFeaturedCard({ hub, active, onOpen }: { hub: ResolvedModelHubCa
         poster={hub.poster || (isSeedance26 ? hub.poster : SEEDANCE_CARD_POSTER)}
         src={hub.previewVideoUrl || (isSeedance26 ? seedance26PreviewVideo : seedancePreviewVideo)}
         wordmark={hub.wordmarkUrl || (isSeedance26 ? seedance26Wordmark : seedanceWordmark)} />
+      <span className="sr-only" data-prism-field="title">{hub.title}</span>
     </Button>
   );
 }

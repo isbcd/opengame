@@ -283,9 +283,23 @@ const EXPLORE_PAGE_VISUAL_OVERRIDES: readonly StudioVisualOverrideRule[] = [
   },
 ];
 
+const FIXED_QUAD_LIST_POLICY: StudioVisualListPolicy = {
+  allowReorder: true,
+  allowAdd: false,
+  allowRemove: false,
+};
+
 const EXPLORE_PAGE_VISUAL_LIST_POLICIES: Record<string, StudioVisualListPolicy> = {
   '/featuredModels/items': { allowReorder: true, allowAdd: true, allowRemove: true },
   '/editorialPicks/segments': { allowReorder: true, allowAdd: true, allowRemove: true },
+  '/editorialPicks/segments/0/quad': FIXED_QUAD_LIST_POLICY,
+  '/editorialPicks/segments/1/quad': FIXED_QUAD_LIST_POLICY,
+  '/editorialPicks/segments/2/quad': FIXED_QUAD_LIST_POLICY,
+  '/editorialPicks/segments/3/quad': FIXED_QUAD_LIST_POLICY,
+  '/editorialPicks/segments/4/quad': FIXED_QUAD_LIST_POLICY,
+  '/editorialPicks/segments/5/quad': FIXED_QUAD_LIST_POLICY,
+  '/editorialPicks/segments/6/quad': FIXED_QUAD_LIST_POLICY,
+  '/editorialPicks/segments/7/quad': FIXED_QUAD_LIST_POLICY,
   '/modelGrid/items': { allowReorder: true, allowAdd: true, allowRemove: true },
   '/featureBanners/seedance/clips': { allowReorder: true, allowAdd: true, allowRemove: true },
 };

@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { build as esbuild } from 'esbuild';
@@ -321,8 +321,13 @@ export default defineConfig({
       server.middlewares.use(async (req, res, next) => {
         const pathname = new URL(req.url || '/', 'http://localhost').pathname;
         if (pathname === '/prism-visual.json' && (req.method === 'GET' || req.method === 'HEAD')) {
+          const viteEnv = loadEnv(server.config.mode, server.config.envDir || server.config.root, 'VITE_');
+          const explicitDev = (viteEnv.VITE_PRISM_CONTENT_ENV ?? '').trim().toLowerCase();
+          const hasDevOrigin = /^https?:\/\//i.test((viteEnv.VITE_PRISM_DELIVERY_ORIGIN ?? '').trim());
+          const visualEnv: 'dev' | 'prod' =
+            (explicitDev === 'dev' || explicitDev === 'test' || !explicitDev) && hasDevOrigin ? 'dev' : 'prod';
           const payload = JSON.stringify(
-            buildStudioPrismVisualConfig({ environment: 'dev', buildRef: null, includeStandaloneRoute: true }),
+            buildStudioPrismVisualConfig({ environment: visualEnv, buildRef: null, includeStandaloneRoute: true }),
           );
           res.writeHead(200, {
             'Content-Type': 'application/json; charset=utf-8',
