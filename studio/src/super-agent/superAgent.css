@@ -10922,9 +10922,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
   background: color-mix(in srgb, var(--motion-inset) 45%, var(--motion-bg));
 }
 
-.om-sa-action-card-copy {
-  min-width: 0;
-}
+.om-sa-action-card-copy { min-width: 0; }
 
 .om-sa-action-card-main {
   display: flex;
@@ -10943,9 +10941,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
   min-width: 0;
 }
 
-.om-sa-action-card-main > .om-sa-action-card-title {
-  flex: 0 0 auto;
-}
+.om-sa-action-card-main > .om-sa-action-card-title { flex: 0 0 auto; }
 
 .om-sa-action-card-title strong {
   font-size: var(--motion-text-md);
