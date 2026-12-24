@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -25,6 +26,7 @@ export interface QaGateReport {
   baseRef: string;
   skipped: boolean;
   skipReason?: string;
+  error?: string;
   totalFiles: number;
   prodFiles: number;
   testFiles: number;
@@ -47,11 +49,28 @@ export interface QaGateReport {
   ok: boolean;
 }
 
+const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+const MAX_UNTRACKED_FILE_BYTES = 2 * 1024 * 1024;
+const GIT_DIFF_CONFIG_ARGS = [
+  '-c',
+  'core.quotepath=false',
+  '-c',
+  'diff.noprefix=false',
+  '-c',
+  'diff.mnemonicPrefix=false',
+  'diff',
+  '--no-ext-diff',
+  '--no-color',
+  '--src-prefix=a/',
+  '--dst-prefix=b/',
+  '--no-renames',
+];
+
 const UI_MARKUP_STYLE_EXTS = ['.tsx', '.jsx', '.css', '.scss', '.less', '.html', '.vue', '.svelte', '.astro'];
 const FRONTEND_SCRIPT_EXTS = ['.ts', '.js', '.mjs', '.cjs'];
 const CMS_CODE_EXTS = [...UI_MARKUP_STYLE_EXTS, ...FRONTEND_SCRIPT_EXTS, '.json'];
 
-const TEST_FILE_RE = /(^|\/)(__tests__|tests?|spec|fixtures?)\/|\.(test|spec)\.[jt]sx?$/i;
+const TEST_FILE_RE = /(^|\/)(__tests__|tests?|spec|fixtures?)\/|\.(test|spec)\.[cm]?[jt]sx?$/i;
 const SELF_SCRIPT_RE = /(^|\/)(scripts|tools)\/check-qa-gate\.[cm]?[jt]s$/i;
 const FRONTEND_DIR_RE =
   /(^|\/)(studio\/src\/|mcp-ui\/src\/|apps\/(web|admin|desktop|landing|studio|go)\/|web\/src\/|src\/(components|pages|views|layouts|app|styles)\/)/i;
@@ -64,7 +83,7 @@ const CMS_PRICING_SEGMENT_RE =
 
 const FLAG_RE = /(feature.?flag|rollout|kill.?switch|ff_[a-z0-9_]+|FEATURE_[A-Z0-9_]+)/i;
 const HARDCODE_CAMPAIGN_RE =
-  /^\+.*(?:year_end_20\d\d|black_friday_20\d\d|nano3_yearend|campaignId\s*===|placementId\s*===)/i;
+  /^\+.*(?:year_end_20\d\d|black_friday_20\d\d|nano3_yearend|(?:campaignId|placementId)\s*===?\s*["'`]|["'`]\s*===?\s*(?:campaignId|placementId))/i;
 const TOOLTIP_FALLBACK_RE = /^\+.*tooltip\s*:.*\?\?.*queueTip/i;
 const ZERO_DISCOUNT_RE = /^\+.*pct\s*!==\s*undefined(?!.*pct\s*>\s*0)/i;
 const SERIES_PREFIX_RE = /^\+.*modelId\.startsWith\(\s*["']gpt-["']\s*\)/i;
@@ -172,8 +191,11 @@ export function analyzeDiffTexts(
     if (!currentFile || isSelfScript(currentFile)) continue;
 
     if (testFileSet.has(currentFile) || isTestFile(currentFile)) {
-      if (STUB_TEST_RE.test(line)) stubTestHits += 1;
-      if (REAL_RUNTIME_TEST_RE.test(line)) realRuntimeTestHits += 1;
+      if (STUB_TEST_RE.test(line)) {
+        stubTestHits += 1;
+      } else if (REAL_RUNTIME_TEST_RE.test(line)) {
+        realRuntimeTestHits += 1;
+      }
       continue;
     }
 
@@ -301,13 +323,102 @@ export function analyzeDiffTexts(
   };
 }
 
-function tryGit(cwd: string, args: string[]): string | null {
+function tryGitRef(cwd: string, args: string[]): string | null {
   try {
-    return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    return execFileSync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      maxBuffer: GIT_MAX_BUFFER,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
   } catch {
-    // fail-open: shallow clones or missing remote refs gracefully fall back to the next candidate base ref
+    // fail-open: missing candidate base refs fall through to the next base ref or clean skip
     return null;
   }
+}
+
+function runGitChecked(
+  cwd: string,
+  args: string[],
+): { ok: boolean; stdout: string; error?: string } {
+  try {
+    const stdout = execFileSync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      maxBuffer: GIT_MAX_BUFFER,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return { ok: true, stdout };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { ok: false, stdout: '', error: msg };
+  }
+}
+
+function makeErrorReport(baseRef: string, error: string): QaGateReport {
+  return {
+    baseRef,
+    skipped: false,
+    error,
+    totalFiles: 0,
+    prodFiles: 0,
+    testFiles: 0,
+    majorUiFilesGt20: [],
+    cmsPricingFiles: [],
+    runtimeBoundaryFiles: [],
+    staticRiskHits: [],
+    featureFlagMentions: 0,
+    requiresUiVisualGate: false,
+    requiresCmsAntiHardcodeGate: false,
+    requiresRealRuntimeGate: false,
+    stubOnlyTestWarning: false,
+    stubTestAudit: { testFilesCount: 0, stubHits: 0, realRuntimeHits: 0, reason: '' },
+    warnings: [],
+    ok: false,
+  };
+}
+
+function collectUntrackedAdditions(cwd: string): { ok: boolean; numstat: string; diff: string; error?: string } {
+  const listed = runGitChecked(cwd, ['-c', 'core.quotepath=false', 'ls-files', '--others', '--exclude-standard', '-z']);
+  if (!listed.ok) {
+    return { ok: false, numstat: '', diff: '', error: `Failed to enumerate untracked files: ${listed.error ?? 'unknown error'}` };
+  }
+  const relPaths = listed.stdout.split('\0').filter(Boolean);
+  const numstatLines: string[] = [];
+  const diffChunks: string[] = [];
+
+  for (const relPath of relPaths) {
+    const normalized = relPath.split(path.sep).join('/');
+    const absPath = path.join(cwd, relPath);
+    let buf: Buffer;
+    try {
+      const st = lstatSync(absPath);
+      if (!st.isFile() || st.size === 0 || st.size > MAX_UNTRACKED_FILE_BYTES) continue;
+      buf = readFileSync(absPath);
+    } catch (err) {
+      return {
+        ok: false,
+        numstat: '',
+        diff: '',
+        error: `Failed to read untracked file ${normalized}: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+    const sampleLen = Math.min(buf.length, 8192);
+    if (buf.subarray(0, sampleLen).includes(0)) continue;
+
+    const lines = buf.toString('utf8').split(/\r?\n/);
+    numstatLines.push(`${lines.length}\t0\t${normalized}`);
+    diffChunks.push(`+++ b/${normalized}`);
+    for (const line of lines) {
+      diffChunks.push(`+${line}`);
+    }
+  }
+
+  return {
+    ok: true,
+    numstat: numstatLines.join('\n'),
+    diff: diffChunks.join('\n'),
+  };
 }
 
 export function resolveDiffBase(cwd: string, requestedBase?: string): { baseRef: string; diffTarget: string } | null {
@@ -316,14 +427,10 @@ export function resolveDiffBase(cwd: string, requestedBase?: string): { baseRef:
   candidates.push('origin/main', 'main');
 
   for (const ref of candidates) {
-    const mb = tryGit(cwd, ['merge-base', ref, 'HEAD']);
+    const mb = tryGitRef(cwd, ['merge-base', ref, 'HEAD']);
     if (mb && mb.trim()) {
       return { baseRef: ref, diffTarget: mb.trim() };
     }
-  }
-  const prev = tryGit(cwd, ['rev-parse', '--verify', 'HEAD~1']);
-  if (prev && prev.trim()) {
-    return { baseRef: 'HEAD~1', diffTarget: prev.trim() };
   }
   return null;
 }
@@ -334,7 +441,7 @@ export function runQaGate(cwd: string, options: { baseRef?: string; strictRuntim
     return {
       baseRef: options.baseRef || 'origin/main',
       skipped: true,
-      skipReason: 'No git merge-base available (shallow clone or non-git directory)',
+      skipReason: 'No git merge-base available (shallow clone or missing base ref)',
       totalFiles: 0,
       prodFiles: 0,
       testFiles: 0,
@@ -352,9 +459,25 @@ export function runQaGate(cwd: string, options: { baseRef?: string; strictRuntim
       ok: true,
     };
   }
-  const numstat = tryGit(cwd, ['diff', '--no-renames', '--numstat', resolved.diffTarget]) ?? '';
-  const diff = tryGit(cwd, ['diff', '--no-renames', '-U0', resolved.diffTarget]) ?? '';
-  return analyzeDiffTexts(numstat, diff, resolved.baseRef, { strictRuntime: options.strictRuntime });
+
+  const numstatRes = runGitChecked(cwd, [...GIT_DIFF_CONFIG_ARGS, '--numstat', resolved.diffTarget]);
+  if (!numstatRes.ok) {
+    return makeErrorReport(resolved.baseRef, `git diff --numstat failed (fail-closed): ${numstatRes.error ?? 'unknown error'}`);
+  }
+  const diffRes = runGitChecked(cwd, [...GIT_DIFF_CONFIG_ARGS, '-U0', resolved.diffTarget]);
+  if (!diffRes.ok) {
+    return makeErrorReport(resolved.baseRef, `git diff -U0 failed (fail-closed): ${diffRes.error ?? 'unknown error'}`);
+  }
+  const untrackedRes = collectUntrackedAdditions(cwd);
+  if (!untrackedRes.ok) {
+    return makeErrorReport(resolved.baseRef, untrackedRes.error ?? 'Failed to scan untracked files');
+  }
+
+  const combinedNumstat = [numstatRes.stdout, untrackedRes.numstat].filter(Boolean).join('\n');
+  const combinedDiff = [diffRes.stdout, untrackedRes.diff].filter(Boolean).join('\n');
+  return analyzeDiffTexts(combinedNumstat, combinedDiff, resolved.baseRef, {
+    strictRuntime: options.strictRuntime,
+  });
 }
 
 function main(): void {
@@ -369,11 +492,15 @@ function main(): void {
 
   if (asJson) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  } else if (report.error) {
+    process.stderr.write(`[qa-gate] ERROR (fail-closed): ${report.error}\n`);
   } else if (report.skipped) {
     process.stdout.write(`[qa-gate] skipped: ${report.skipReason}\n`);
   } else {
     if (report.staticRiskHits.length > 0) {
-      process.stderr.write(`[qa-gate] FAILED — ${report.staticRiskHits.length} static hazard(s) detected vs ${report.baseRef}:\n`);
+      process.stderr.write(
+        `[qa-gate] FAILED — ${report.staticRiskHits.length} static hazard(s) detected vs ${report.baseRef}:\n`,
+      );
       for (const hit of report.staticRiskHits) {
         process.stderr.write(`  - [${hit.kind}] ${hit.file}: ${hit.message}\n    ${hit.line}\n`);
       }
