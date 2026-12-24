@@ -75,7 +75,7 @@ export function publicationReview(
 export function assertProfileVersion(item: HtmlCommunityItem, input: { snapshotRevision?: string; updatedAt?: number }) {
   // Older profile cards without a revision are valid only for the original upload.
   const changed = input.snapshotRevision === undefined
-    ? !item.preflight || item.preflight.checkedAt > item.createdAt
+    ? !item.preflight || (item.preflight.fileCount > 0 && item.preflight.checkedAt > item.createdAt)
     : input.snapshotRevision !== item.snapshotRevision;
   if (changed || (input.updatedAt !== undefined && input.updatedAt !== item.updatedAt)) {
     throw new HtmlCommunityError(409, 'SUBMISSION_CHANGED', 'This work has changed. Refresh and check the latest version before submitting.');

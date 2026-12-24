@@ -139,6 +139,9 @@ test('manual review remains specific to the original hosted destination', async 
   await h.check('pending', 404);
   assert.equal((await h.withdraw()).status, 200);
   await h.check('pending', 404);
+  const legacy = await h.submit(h.submission, { snapshotRevision: undefined, updatedAt: undefined });
+  assert.equal(legacy.status, 201);
+  await h.check('pending', 404);
 });
 
 test('a repeated submission of the same files waits for a fresh decision', async t => {
