@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { OPENTV_API_PREFIX } from '../../../packages/opentv-contracts';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +8,7 @@ import type { SuperAgentMessage } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
 import { extractTurnTvAdaptations, latestBackgroundAdaptation } from './tvAdaptation';
 import { TvAdaptationCard } from './TvAdaptationCard';
+import { parseTvAdaptationSelection, tvAdaptationSelection } from '../../../shared/tv-adaptation-handoff';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.mock('../motion/AccountSettings', () => ({
@@ -57,12 +59,12 @@ describe('TV adaptation in Super Agent', () => {
     vi.restoreAllMocks();
     onContinue.mockReset();
   });
-  async function render(value: unknown, interactive = true, poll = true) {
+  async function render(value: unknown, interactive = true, poll = true, sourceSelection?: string) {
     const [card] = extractTurnTvAdaptations([event(value)]);
     expect(card).toBeDefined();
     await act(async () => {
       root.render(<I18nProvider initialLocale="en">
-        <TvAdaptationCard card={card} poll={poll} onContinue={interactive ? onContinue : undefined} />
+        <TvAdaptationCard card={card} poll={poll} sourceSelection={sourceSelection} onContinue={interactive ? onContinue : undefined} />
       </I18nProvider>);
     });
   }
@@ -120,7 +122,7 @@ describe('TV adaptation in Super Agent', () => {
   it('rehydrates a clipped analysis with workspace and run scope without upgrading it into a later draft', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(session));
     await render(clipped());
-    expect(fetchSpy).toHaveBeenCalledWith('/api/opentv/remake/adapt/analysis-1?runId=run-1', expect.objectContaining({
+    expect(fetchSpy).toHaveBeenCalledWith(OPENTV_API_PREFIX + '/remake/adapt/analysis-1?runId=run-1', expect.objectContaining({
       method: 'GET', credentials: 'include', headers: { 'x-od-workspace-id': 'ws-1' },
     }));
     expect(container.textContent).toContain('Sisters');
@@ -199,6 +201,55 @@ describe('TV adaptation in Super Agent', () => {
     expect(container.textContent).not.toContain('Sisters');
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(extractTurnTvAdaptations([event(pending), event({ ...envelope, analysis })])).toHaveLength(1);
+  });
+
+  it('replaces a blocked link with one TV upload and continues without the denied URL', async () => {
+    const blobSha256 = 'a'.repeat(64);
+    const init = { deduplicated: false, uploadId: 'upload', partSizeBytes: 10,
+      parts: [{ partNumber: 1, putUrl: 'https://storage.example/part' }] };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json(init))
+      .mockResolvedValueOnce(new Response(null, { headers: { etag: 'a'.repeat(32) } }))
+      .mockResolvedValueOnce(Response.json({ blobSha256 }));
+    const blocked = { ...envelope, status: 'failed', errorCode: 'VIDEO_RESTRICTED', errorMessage: 'download/page HTTP 412' };
+    await render(blocked, true, true, tvAdaptationSelection({ subAction: 'analyze', aspectRatio: '16:9' }));
+    expect(container.textContent).toContain('platform blocked access');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    const input = container.querySelector('input[type=file]') as HTMLInputElement;
+    Object.defineProperty(input, 'files', { value: [new File(['video'], 'clip.mp4')] });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await vi.waitFor(() => expect(onContinue).toHaveBeenCalledTimes(1));
+    });
+    expect(fetchSpy.mock.calls.map(([url]) => url)).toEqual([
+      OPENTV_API_PREFIX + '/assets/uploads/init', 'https://storage.example/part', OPENTV_API_PREFIX + '/assets/uploads/upload/commit',
+    ]);
+    expect(fetchSpy.mock.calls[0][1]?.headers).toMatchObject({ 'x-od-workspace-id': 'ws-1' });
+    expect(fetchSpy.mock.calls[1][1]).toMatchObject({ method: 'PUT', credentials: 'omit', redirect: 'error' });
+    expect(fetchSpy.mock.calls[1][1]?.headers).toBeUndefined();
+    expect(onContinue).toHaveBeenCalledTimes(1);
+    expect(parseTvAdaptationSelection(onContinue.mock.calls[0][1])).toEqual({ subAction: 'analyze', blobSha256, aspectRatio: '16:9' });
+    await render(blocked, false);
+    expect(container.querySelector('input')).toBeNull();
+  });
+
+  it('never resumes with an invalid or failed replacement upload', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ deduplicated: true, blobSha256: 'invalid' }));
+    await render({ ...envelope, status: 'failed', errorCode: 'VIDEO_GONE' });
+    const input = container.querySelector('input[type=file]') as HTMLInputElement;
+    for (const name of ['image.jpg', 'clip.mp4']) {
+      Object.defineProperty(input, 'files', { value: [new File(['sample'], name)], configurable: true });
+      await act(async () => {
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        if (name === 'clip.mp4') await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+      });
+      expect(container.querySelector('[role=alert]')).toBeNull();
+      expect(document.querySelector('.hf-toast-viewport')?.textContent).toContain(
+        name === 'image.jpg' ? 'Choose a video file up to 500 MiB.' : 'Could not upload file');
+      expect(container.querySelector('button:disabled')).toBeNull();
+    }
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(onContinue).not.toHaveBeenCalled();
   });
 
   it('shows the active stage while the Agent polls without starting a second poll', async () => {

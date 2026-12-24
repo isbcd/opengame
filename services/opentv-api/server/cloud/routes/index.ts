@@ -13,6 +13,7 @@ import { standaloneApiPrefix } from '../../../../../packages/opentv-shared/api-p
 import { cloudPrefix } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { cloudFeatures } from '../../../../../packages/opentv-shared/cloud-features.ts';
 import { guardApiRequests } from '../../request-guard.ts';
+import { Denied } from '../pilot/access.ts';
 import type { Amr } from '../auth/amr.ts';
 import { createOpengameSessionResolver, type IdentityResolver } from '../auth/identityResolver.ts';
 import {
@@ -196,7 +197,7 @@ export function cloudApp(
 
   const hasAdaptDirector = directorAvailable(env);
   const adaptRoutes = adapt(db, undefined, production(db, amr, env), hasAdaptDirector,
-    env.OPENTV_ADAPT_PLATFORM_IMPORT === '1', async ticket => {
+    'uploads', async ticket => {
       const bus = getGenBus();
       if (bus) await publishJobSnapshots(db, bus.client, ticket.workspaceId, [ticket.jobId]);
     });
@@ -326,7 +327,15 @@ export function cloudApp(
         return true;
       });
       return c.json({ models: filtered, warnings: [] });
-    } catch {
+    } catch (error) {
+      // Denied.message may contain an upstream code. Only emit known catalog codes.
+      const denied = error instanceof Denied;
+      const code = denied && ['MEDIA_UNAVAILABLE', 'MEDIA_UPSTREAM_INVALID', 'INVALID_AMR'].includes(error.message)
+        ? error.message : 'MEDIA_CATALOG_FAILED';
+      console.warn('media_catalog_failed', {
+        name: denied ? 'Denied' : error instanceof Error ? 'Error' : 'Unknown',
+        status: denied ? error.status : undefined, code, message: 'AMR model catalog temporarily unavailable',
+      });
       return c.json({ models: [], warnings: [{ providerId: 'opendesign-account', code: 'media_catalog_failed', message: 'AMR model catalog temporarily unavailable' }] });
     }
   });
@@ -351,7 +360,7 @@ export function cloudApp(
 
   const presence = createOpenTvPresenceStore(env);
   process.once('SIGTERM', () => presence.close());
-  app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin));
+  app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin, cloudMedia));
   app.route(cloudPrefix + '/projects', projects(db, tracedFetch, cloudMedia, { storage, env, amr, presence }));
   app.route(cloudPrefix + '/assets', assets(db, storage));
   app.route(cloudPrefix + '/generation', generation(db, undefined, { media: cloudMedia, shutdownSignal }));
@@ -362,7 +371,7 @@ export function cloudApp(
   app.route(cloudPrefix + '/templates', customTemplates(db));
   app.route(cloudPrefix + '/prompt', promptRoutes(amr, env));
   app.route(cloudPrefix + '/quotes', quoteStatus(db));
-  app.route(cloudPrefix + '/interactive', interactive(db, previewUrl.origin));
+  app.route(cloudPrefix + '/interactive', interactive(db, previewUrl.origin, cloudMedia));
   app.route(cloudPrefix, mcp(db, env, activeMonitor, tracedFetch));
   app.route(cloudPrefix, pilot(db, amr, env, getGenBus, activeMonitor, tracedFetch));
   return app;

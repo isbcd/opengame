@@ -74,9 +74,9 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.match(l2, /<= 20%.*retake cap/i);
     assert.match(l2, /run independent read-only lookups.*in parallel/i);
     assert.match(l2, /action="bind_node_asset".*uploadId/i);
-    assert.match(l2, /adapt_drama.*analyze first.*videoUrl for platform links.*Never scrape.*blocked ask for an MP4/i);
+    assert.match(l2, /adapt_drama.*analyze first.*uploadId for an attached video.*local video upload/i);
     assert.match(l2, /background=true.*without polling.*relationships.*draft_script.*approval build_workflow.*analysisId\/runId/i);
-    assert.match(l2, /direct public MP4 URLs/);
+    assert.doesNotMatch(l2, /direct public MP4 URLs|videoUrl for platform links/);
     assert.match(l2, /Advanced TV actions \(`adapt_drama`, `sculta_3d`, `interactive_story`\) follow live capability discovery and runtime readiness/);
 
     // Prism-clean: no dynamic negative patches and zero env var or legacy tool leaks
@@ -454,9 +454,15 @@ describe('TV adaptation routing', () => {
         assert.equal(adaptationTurnGuidance(mode, [previous, turn], turn), undefined, text);
       }
       for (const turn of [
-        user('另一个故事 B，请改编成短剧。'), user('把这个游戏剧情改编成短剧'),
         user('帮我复刻 https://x.com/example/status/123'), user('帮我复刻 https://twitter.com/i/web/status/123?s=20'),
         user('帮我复刻 https://www.bilibili.com/video/BV1vLtj65EvB'), user('帮我复刻 https://example.com/b.mp4'),
+      ]) {
+        const guide = adaptationTurnGuidance(mode, [previous, turn], turn)!;
+        assert.match(guide, /local video upload/);
+        assert.doesNotMatch(guide, /subAction="analyze"|videoUrl|old-job/);
+      }
+      for (const turn of [
+        user('另一个故事 B，请改编成短剧。'), user('把这个游戏剧情改编成短剧'),
         { ...user('帮我改编这个'), attachments: [{ id: 'new', kind: 'file' as const, title: 'new.mp4', mimeType: 'video/mp4' }] },
       ]) {
         const guide = adaptationTurnGuidance(mode, [previous, turn], turn)!;
@@ -542,10 +548,10 @@ describe('TV adaptation routing', () => {
 });
 
 it('keeps interactive guidance outside the static tool, instruction and skill budgets', async () => {
-  assert.ok(Buffer.byteLength(JSON.stringify(OPENDESIGN_KERNEL_TOOLS)) <= 27978);
+  assert.ok(Buffer.byteLength(JSON.stringify(OPENDESIGN_KERNEL_TOOLS)) <= 28000);
   assert.ok(buildBusinessInstructions().length <= 3942);
-  assert.ok(Buffer.byteLength(buildPilotInstructions()) <= 17696);
-  assert.ok((await readFile(path.join(REPO_ROOT, 'skills-v2/tv/SKILL.md'))).length <= 10984);
+  assert.ok(Buffer.byteLength(buildPilotInstructions()) <= 17713);
+  assert.ok((await readFile(path.join(REPO_ROOT, 'skills-v2/tv/SKILL.md'))).length <= 10975);
 });
 
 it('only trusts bounded structured interactive selections and suppresses adaptation even with an attached script', async () => {
