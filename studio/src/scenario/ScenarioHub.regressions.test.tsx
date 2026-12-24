@@ -268,4 +268,45 @@ describe('ScenarioHub review regressions', () => {
     expect(host.querySelector('[data-hero-channel-select]')?.textContent).toContain('All-channel kit');
     expect(document.querySelectorAll('.motion-feedback-layer [role="status"]').length).toBeLessThanOrEqual(toastCountBeforeFunded);
   });
+
+  it('resets hero channel back to Hero Visual on direct same-tier account switch and when full-kit fallback toast appears after manual channel change', async () => {
+    const chrome = makeChrome();
+    hubMockState.cloudGuest = false;
+    hubMockState.accountEpoch = 10;
+    hubMockState.account = { state: 'signed-in', userId: 'user-free-a', plan: 'free', hasBalance: true };
+    await renderHub(chrome);
+
+    // Manually switch channel from Hero Visual to Short Video
+    const trigger = host.querySelector<HTMLButtonElement>('[data-hero-channel-select]')!;
+    await act(async () => {
+      trigger.click();
+    });
+    const shortVideoOption = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      .find(el => el.textContent?.includes('Short Video'));
+    expect(shortVideoOption).toBeTruthy();
+    await act(async () => {
+      shortVideoOption!.click();
+    });
+    expect(host.querySelector('[data-hero-channel-select]')?.textContent).toContain('TikTok / Reels');
+
+    // Clicking "Build full 6-piece kit" as a free user shows Hero Visual fallback toast AND resets selector to Hero Visual
+    await openFirstTemplateAndClickFullKit();
+    expect(host.querySelector('[data-hero-channel-select]')?.textContent).toContain('Hero Visual');
+
+    // Manually switch to Short Video again, then switch directly to another account with identical plan & balance
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-hero-channel-select]')!.click();
+    });
+    const shortVideoOptionAgain = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      .find(el => el.textContent?.includes('Short Video'));
+    await act(async () => {
+      shortVideoOptionAgain!.click();
+    });
+    expect(host.querySelector('[data-hero-channel-select]')?.textContent).toContain('TikTok / Reels');
+
+    hubMockState.accountEpoch = 11;
+    hubMockState.account = { state: 'signed-in', userId: 'user-free-b', plan: 'free', hasBalance: true };
+    await renderHub(chrome);
+    expect(host.querySelector('[data-hero-channel-select]')?.textContent).toContain('Hero Visual');
+  });
 });

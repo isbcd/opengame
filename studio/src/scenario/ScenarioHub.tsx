@@ -230,7 +230,7 @@ export function ScenarioHub({
         hasUsedBefore,
       ),
     );
-  }, [account?.plan, account?.hasBalance, cloudGuest, hasUsedBefore]);
+  }, [account?.plan, account?.hasBalance, accountEpoch, cloudGuest, hasUsedBefore]);
 
   useEffect(() => () => {
     if (stylePulseTimerRef.current !== null) {
@@ -706,6 +706,7 @@ export function ScenarioHub({
         setHeroChannelIdx(allChannelIdx);
       }
     } else {
+      setHeroChannelIdx(0);
       const notice = FULL_KIT_FALLBACK_NOTICE[kitActionMode];
       const onAction = notice.actionKind === 'guest-signin'
         ? (chrome?.startGuestSignIn ? () => chrome.startGuestSignIn?.({ action: 'use_template', templateId: template.id }) : undefined)
