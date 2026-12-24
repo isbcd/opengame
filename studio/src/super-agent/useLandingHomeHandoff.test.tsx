@@ -762,7 +762,7 @@ describe('useLandingHomeHandoff', () => {
     expect(JSON.parse(send.mock.calls[1][1].body)).toMatchObject({ reason_code: 'not_found', operation_ref: null });
   });
 
-  it.each(['retry', 'manual'])('keeps only pending file work on %s', async scenario => {
+  it.each(['retry', 'manual', 'landing regression edits'])('keeps only pending file work on %s', async scenario => {
     const id = 'h-model-1';
     const record = { id, createdAt: Date.now(), ownerKind: 'authenticated', ownerAccountId: 'first', rolloutAutoSend: true,
       prompt: 'original', files: [new File(['a'], 'first'), new File(['b'], 'second')], media: {} };
@@ -771,11 +771,22 @@ describe('useLandingHomeHandoff', () => {
     mocks.readLandingHomeHandoff.mockResolvedValue(record);
     mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: false, uploads: [null, uploaded] });
     mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', userId: 'studio-user', appUserId: 'first', activeWorkspace: { id: 'space' } });
-    if (scenario === 'manual') mocks.uploadSuperAgentFile.mockRejectedValueOnce(new Error('retry'));
+    if (scenario !== 'retry') mocks.uploadSuperAgentFile.mockRejectedValueOnce(new Error('retry'));
     else mocks.uploadSuperAgentFile.mockResolvedValue(retried);
     const controls = {} as HandoffHarnessControls;
     await act(async () => { root.render(<HandoffHarness controls={controls} applyPendingHandoff={vi.fn()} />); });
     await flush();
+    if (scenario === 'landing regression edits') {
+      const added = { id: 'new', kind: 'file' as const, title: 'third' };
+      controls.onEdit?.({ requestId: id, prompt: 'edited', attachments: [added], busy: false, occupied: true });
+      mocks.uploadSuperAgentFile.mockResolvedValueOnce(retried);
+      await act(async () => { root.render(<HandoffHarness key="reload" controls={controls} applyPendingHandoff={vi.fn()} />); });
+      await flush();
+      expect(mocks.holdSuperAgentHandoff.mock.lastCall?.[0]).toMatchObject({
+        prompt: 'edited', attachments: [added, retried], autoSend: false,
+      });
+      return;
+    }
     expect(mocks.uploadSuperAgentFile).toHaveBeenCalledExactlyOnceWith(record.files[0]);
     expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       autoSend: false, attachments: scenario === 'manual' ? [uploaded] : [retried, uploaded],

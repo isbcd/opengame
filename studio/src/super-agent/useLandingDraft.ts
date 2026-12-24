@@ -25,6 +25,7 @@ type StoredDraft = {
   owner: HostedAccountIdentity;
   payload: SuperAgentHandoffPayload;
   revision: string | null;
+  uploadedSlots?: number[];
   submitted?: { id: string; prompt: string; files: string };
 };
 type DraftOptions = {
@@ -161,14 +162,25 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     return () => { cancelled = true; };
   }, [active, chatId, cloudAccountEpoch, cloudGuest, identify, leave, restore]);
 
-  const remember = useCallback((owner: HostedAccountIdentity, payload: LandingEntry, temporary: boolean) => {
+  const remember = useCallback((
+    owner: HostedAccountIdentity, payload: LandingEntry, temporary: boolean,
+    uploads: (LandingEditor['attachments'][number] | null)[], previousSlots: number[],
+  ) => {
     failed.current = false;
     // A retained source supplies pending files. The verified tab's editor owns subsequent text edits.
     const saved = !window.opener && readDraft();
+    const uploadedSlots = uploads.flatMap((file, index) => file ? [index] : []);
     let submitted: StoredDraft['submitted'];
     if (saved && saved.payload.requestId === payload.requestId && sameHostedAccountIdentity(saved.owner, owner)) {
       submitted = saved.submitted;
       payload.prompt = saved.payload.prompt;
+      // Only newly completed slots may extend the edited list, even across repeated partial retries.
+      const completed = new Set(saved.uploadedSlots ?? previousSlots);
+      const attachments = [...(saved.payload.attachments ?? [])];
+      uploads.forEach((file, index) => {
+        if (file && !completed.has(index) && !attachments.some(item => item.id === file.id)) attachments.push(file);
+      });
+      payload.attachments = attachments;
       payload.autoSend = false;
     }
     let revision;
@@ -179,7 +191,7 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     if (payload.autoSend && payload.requestId) {
       submitted = { id: payload.requestId, prompt: payload.prompt, files: JSON.stringify(payload.attachments ?? []) };
     }
-    const draft = { owner, payload: { ...payload, autoSend: false }, revision: revision ?? null, submitted };
+    const draft = { owner, payload: { ...payload, autoSend: false }, revision: revision ?? null, uploadedSlots, submitted };
     payload[landingRequest] = prepare(draft);
     current.current = draft;
     return persist(draft, temporary);

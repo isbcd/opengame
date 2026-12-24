@@ -66,6 +66,8 @@ interface LandingHomeHandoffOptions {
 interface PendingModelDispatch {
   handoffId: string;
   targetModel?: string;
+  uploads: Awaited<ReturnType<typeof uploadHandoffFiles>>['uploads'];
+  previousSlots: number[];
   keepFiles: boolean;
   temporary: boolean;
   createdAt?: number;
@@ -281,7 +283,7 @@ function useStudioLandingHomeHandoff({
     if (result === 'stop' || result === 'left') return true;
     if (conflict(handoffId, urlHref, owner)) return true;
     if (result === 'prefill') payload.autoSend = false;
-    if (owner && !remember(owner, payload, queued.temporary)) {
+    if (owner && !remember(owner, payload, queued.temporary, queued.uploads, queued.previousSlots)) {
       payload.autoSend = false;
       queued.keepFiles = true;
       event.report('save_failed');
@@ -586,6 +588,7 @@ function useStudioLandingHomeHandoff({
           }
           const payload = buildLandingHomeHandoffPayload(record, uploadedAttachments, { autoSend: canAutoSend });
           const queued = { handoffId: homeHandoffId, owner, payload, urlHref: url.href,
+            uploads, previousSlots: claimed.uploads?.flatMap((file, index) => file ? [index] : []) ?? [],
             createdAt: record.createdAt, temporary: !tabId, keepFiles: failedCount > 0, epoch: attemptAccountEpoch };
 
           // 5. If switching models, keep consumingLandingHandoffRef locked until the
