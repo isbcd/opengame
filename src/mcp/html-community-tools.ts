@@ -5,29 +5,10 @@ import {
 import type { AuthContext, PatScope } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { HtmlCommunityError, type HtmlCommunityService } from '../services/html-community/service.ts';
-import type { HtmlCloudViewer } from '../services/html-community/ports.ts';
+import type { AccountPlanSource } from '../services/account-plan.ts';
+import { resolveHtmlCloudViewer } from '../services/html-community/viewer.ts';
 
 type Args = Record<string, unknown>;
-
-function viewerFromAuth(auth: AuthContext): HtmlCloudViewer {
-  const userId = auth.appUserId ?? auth.userId;
-  const displayName = auth.displayName ?? auth.email?.split('@')[0] ?? 'Creator';
-  const handle =
-    (auth.email ?? displayName)
-      .split('@')[0]
-      .toLowerCase()
-      .replace(/[^a-z0-9._-]/g, '')
-      .slice(0, 32) || 'creator';
-  return {
-    userId,
-    displayName,
-    handle,
-    email: auth.email ?? null,
-    plan: null,
-    avatarUrl: null,
-    signedIn: Boolean(userId),
-  };
-}
 
 function mapHtmlCommunityError(err: unknown): never {
   if (err instanceof HtmlCommunityError) {
@@ -62,8 +43,9 @@ export async function dispatchHtmlCommunityCatalog(
   auth: AuthContext,
   service: HtmlCommunityService,
   args: Args,
+  account: AccountPlanSource,
 ): Promise<Args> {
-  const viewer = viewerFromAuth(auth);
+  const viewer = await resolveHtmlCloudViewer(auth, account);
   const action = String(args.action ?? 'search');
   try {
     if (action === 'get') {
@@ -104,8 +86,9 @@ export async function dispatchHtmlCommunityPublish(
   auth: AuthContext,
   service: HtmlCommunityService,
   args: Args,
+  account: AccountPlanSource,
 ): Promise<Args> {
-  const viewer = viewerFromAuth(auth);
+  const viewer = await resolveHtmlCloudViewer(auth, account);
   const target = String(args.target ?? '');
   const params = (args.params && typeof args.params === 'object' && !Array.isArray(args.params)
     ? args.params
@@ -180,6 +163,7 @@ export function isHtmlCommunityPublishCall(name: string, argsObj: Args): boolean
 export async function runHtmlCommunityPublishCall(opts: {
   auth: AuthContext;
   service: HtmlCommunityService | undefined;
+  account: AccountPlanSource;
   argsObj: Args;
   requireScopes: (auth: AuthContext, scopes: PatScope[]) => void;
 }): Promise<Args> {
@@ -187,5 +171,5 @@ export async function runHtmlCommunityPublishCall(opts: {
     throw new CloudError('SERVICE_UNAVAILABLE', 'OpenDesign Explore service is unavailable.', { status: 503, applied: false });
   }
   opts.requireScopes(opts.auth, ['projects:read']);
-  return dispatchHtmlCommunityPublish(opts.auth, opts.service, opts.argsObj);
+  return dispatchHtmlCommunityPublish(opts.auth, opts.service, opts.argsObj, opts.account);
 }

@@ -38,6 +38,7 @@ import {
   handlePilotPresent,
   handlePilotPublishCloudWeb,
 } from './pilot-kernel-extras.ts';
+import type { AccountPlanSource } from '../services/account-plan.ts';
 import { isHtmlCommunityPublishCall, runHtmlCommunityPublishCall } from './html-community-tools.ts';
 import {
   dispatchCloudCatalog,
@@ -97,7 +98,7 @@ export type CloudAssetIndexCall = { revisions: PilotShelfRevisions; checkJobId?:
   | { outputPath: string; gameId?: never; paths?: never }
 );
 
-export interface McpDomainPorts {
+export interface McpDomainPorts extends AccountPlanSource {
   publishApprovals?: PublishApprovals;
   customizeGame?: (owner: { workspaceId: string; userId: string }, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
   wechatPublish?: import('../services/wechat-cloud-publish.ts').WechatCloudPublishService;
@@ -347,7 +348,6 @@ export class McpToolDispatcher {
     this.toolTimeoutMs = options?.toolTimeoutMs;
     this.phase1ByName = new Map(cloudPhase1Tools(config.APP_PUBLIC_ORIGIN, Boolean(ports.wechatPublish), Boolean(ports.customizeGame)).map(tool => [tool.name, tool]));
   }
-
   get supportsGameCustomize() { return Boolean(this.ports.customizeGame); }
   get supportsHtmlCommunity() { return this.config.HTML_COMMUNITY_ENABLED !== false && Boolean(this.ports.htmlCommunity); }
   get supportsWechatPublish() { return Boolean(this.ports.wechatPublish); }
@@ -609,7 +609,7 @@ export class McpToolDispatcher {
 
         if (this.supportsHtmlCommunity && isHtmlCommunityPublishCall(name, argsObj)) {
           accepted = true;
-          const rawResult = await runHtmlCommunityPublishCall({ auth: ctx.auth, service: this.ports.htmlCommunity, argsObj, requireScopes: requireToolScopes });
+          const rawResult = await runHtmlCommunityPublishCall({ auth: ctx.auth, service: this.ports.htmlCommunity, account: this.ports, argsObj, requireScopes: requireToolScopes });
           const result = publicToolResult(rawResult) as Record<string, unknown>;
           emitToolFinished('success');
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };

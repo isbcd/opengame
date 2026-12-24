@@ -66,6 +66,7 @@ export function setup(options: {
   active?: boolean; activeError?: Error; withBridge?: boolean; bridgeError?: Error; role?: WorkspaceRole;
   omitGetDesign?: boolean;
   htmlCommunityEnabled?: boolean;
+  billingPlan?: string;
   htmlCommunity?: import('../../src/services/html-community/service.ts').HtmlCommunityService;
   /** AMR's live answer for the person's workspace; without it the turn uses the local membership only. */
   amr?: () => Promise<AmrIdentityLookupResult>;
@@ -124,6 +125,10 @@ export function setup(options: {
   };
   const dispatcher = new McpToolDispatcher(config, {
     htmlCommunity: options.htmlCommunity,
+    authStore: store,
+    gateway: options.billingPlan ? {
+      getBillingSummary: async () => ({ plan: options.billingPlan!, mediaEntitlement: 'unknown' }),
+    } as unknown as import('../../src/services/model-gateway.ts').PlatformModelGateway : undefined,
     projects: {
       getProject: motion('getProject'),
       createProject: motion('createProject'),

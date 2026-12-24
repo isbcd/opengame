@@ -90,6 +90,7 @@ export function mountHtmlCommunityApiRoutes(
     service: HtmlCommunityService;
     authenticate: MiddlewareHandler<AuthEnv>;
     authStore: AuthStore;
+    gateway: import('../../services/model-gateway.ts').PlatformModelGateway;
     limiter: WindowedRateLimiter;
     config: HtmlMountConfig;
     shareOrigin: string;
@@ -103,6 +104,7 @@ export function mountHtmlCommunityApiRoutes(
       service: deps.service,
       authenticate: deps.authenticate,
       authStore: deps.authStore,
+      gateway: deps.gateway,
       limiter: deps.limiter,
       trustProxyHops: deps.config.TRUST_PROXY_HOPS,
       playOrigin: deps.shareOrigin,

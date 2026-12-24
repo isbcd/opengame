@@ -2680,7 +2680,7 @@ export function createMcpDomainPorts(deps: {
 
     mediaJobs: deps.mediaJobs,
     importAssets: deps.importAssets,
-    gateway: deps.gateway,
+    authStore: deps.authStore, gateway: deps.gateway,
     async getWorkspaceDefaultModels(workspaceId) {
       const ws = await deps.authStore.findWorkspaceById(workspaceId);
       return (ws?.defaultModels ?? {}) as Record<string, string | undefined>;
@@ -4588,7 +4588,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     save: createFeedbackStore(db),
   }));
 
-  if (htmlCommunityEnabled) mountHtmlCommunityApiRoutes(app, { service: htmlCommunityService, authenticate: authMiddleware, authStore, limiter: requestRateLimiter, config, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin, previewHostIsolationEnabled });
+  if (htmlCommunityEnabled) mountHtmlCommunityApiRoutes(app, { service: htmlCommunityService, authenticate: authMiddleware, authStore, gateway, limiter: requestRateLimiter, config, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin, previewHostIsolationEnabled });
 
   // POST /motion-api/feedback — Authoritative server persistence + `feedback_submitted` emission.
   // Stores optional free-text `note` strictly in first-party PG (`work_feedback`) and NEVER emits it to analytics.

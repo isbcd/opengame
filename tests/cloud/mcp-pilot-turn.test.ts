@@ -1370,3 +1370,15 @@ it('keeps the standard Pilot catalog and publication schema when community is di
   assert.throws(() => validateInput(publish.inputSchema, { target: 'html_community', action: 'list' }));
   validateInput(publish.inputSchema, { target: 'cloud_web', action: 'status', studio: 'game', projectId: GAME_ID });
 });
+
+it('uses the same account plan for Pilot discovery and publication reads', async () => {
+  const plans: string[] = [];
+  const htmlCommunity = {
+    async getFeed(viewer: { plan: string }) { plans.push(viewer.plan); return { items: [] }; },
+    async getProfile(viewer: { plan: string }) { plans.push(viewer.plan); return { publications: [] }; },
+  } as unknown as import('../../src/services/html-community/service.ts').HtmlCommunityService;
+  const { app, token } = setup({ htmlCommunity, billingPlan: 'plus' });
+  await callTool(app, token, 'opendesign_catalog', { kind: 'html_community', action: 'list' }, null);
+  await callTool(app, token, 'opendesign_publish', { target: 'html_community', action: 'list' }, null);
+  assert.deepEqual(plans, ['plus', 'plus']);
+});

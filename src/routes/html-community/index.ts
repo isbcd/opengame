@@ -23,7 +23,8 @@ import {
   HtmlCommunityError,
   type HtmlCommunityService,
 } from '../../services/html-community/service.ts';
-import type { HtmlCloudViewer } from '../../services/html-community/ports.ts';
+import type { AccountPlanSource } from '../../services/account-plan.ts';
+import { resolveHtmlCloudViewer } from '../../services/html-community/viewer.ts';
 
 const safeUrlSchema = z
   .string()
@@ -175,6 +176,7 @@ export function createHtmlCommunityRoutes(deps: {
   service: HtmlCommunityService;
   authenticate: MiddlewareHandler<AuthEnv>;
   authStore: Pick<AuthStore, 'findUserById'>;
+  gateway?: AccountPlanSource['gateway'];
   limiter: Pick<WindowedRateLimiter, 'allow'>;
   trustProxyHops: number;
   playOrigin: string;
@@ -199,28 +201,8 @@ export function createHtmlCommunityRoutes(deps: {
     }
   }
 
-  async function resolveViewer(c: Context<AuthEnv>): Promise<HtmlCloudViewer> {
-    const auth = c.get('auth');
-    if (!auth) return { userId: null, displayName: 'Guest', handle: 'guest', signedIn: false };
-    // fail-open: fall back to JWT/session claims if user profile enrichment query transiently fails
-    const user = await deps.authStore.findUserById(auth.userId).catch(() => null);
-    const userId = auth.appUserId ?? user?.appUserId ?? auth.userId;
-    const displayName = user?.displayName ?? auth.displayName ?? auth.email?.split('@')[0] ?? 'Creator';
-    const handle =
-      (user?.email ?? auth.email ?? displayName)
-        .split('@')[0]
-        .toLowerCase()
-        .replace(/[^a-z0-9._-]/g, '')
-        .slice(0, 32) || 'creator';
-    return {
-      userId,
-      displayName,
-      handle,
-      email: user?.email ?? auth.email ?? null,
-      plan: user?.planTier ?? null,
-      avatarUrl: null,
-      signedIn: true,
-    };
+  function resolveViewer(c: Context<AuthEnv>) {
+    return resolveHtmlCloudViewer(c.get('auth'), deps, c.req.raw.signal);
   }
 
   async function checkLimit(c: Context<AuthEnv>, bucket: string, limit: number): Promise<boolean> {

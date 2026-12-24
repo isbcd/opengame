@@ -54,7 +54,7 @@ function makeAuth(overrides: Partial<AuthContext> = {}): AuthContext {
   };
 }
 
-async function createHarness(options?: { autoApproveEnabled?: boolean; freeDailyDeployLimit?: number; freeMaxPublicLinks?: number; freeMaxBundleBytes?: number }) {
+async function createHarness(options?: { billing?: { plan: string; unavailable?: boolean }; autoApproveEnabled?: boolean; freeDailyDeployLimit?: number; freeMaxPublicLinks?: number; freeMaxBundleBytes?: number }) {
   const dir = await mkdtemp(path.join(tmpdir(), 'html-explore-cloud-'));
   const shareOrigin = 'https://share.open-design.ai';
   const appOrigin = 'https://open-design.ai';
@@ -96,6 +96,7 @@ async function createHarness(options?: { autoApproveEnabled?: boolean; freeDaily
     createHtmlCommunityRoutes({
       service,
       authenticate,
+      gateway: options?.billing ? { getBillingSummary: async () => ({ ...options.billing!, mediaEntitlement: 'unknown' as const }) } : {},
       authStore: {
         findUserById: async (id) => (users.get(id) as never) ?? null,
       },
@@ -357,7 +358,7 @@ test('Cloud MCP tools read HTML publications and refuse publishing and moderatio
     await assert.rejects(
       dispatchHtmlCommunityPublish(auth, h.service, {
         target: 'cloud_web', action: 'publish', params: { targetKind: 'html' },
-      }),
+      }, {}),
       { status: 403 },
     );
 
@@ -367,7 +368,7 @@ test('Cloud MCP tools read HTML publications and refuse publishing and moderatio
         target: 'html_community',
         action: 'review',
         params: { submissionId: 'sub-1', decision: 'approved' },
-      }),
+      }, {}),
       /Unsupported html_community action/i,
     );
 
@@ -375,7 +376,7 @@ test('Cloud MCP tools read HTML publications and refuse publishing and moderatio
       kind: 'html_community',
       action: 'search',
       limit: 5,
-    });
+    }, {});
     assert.equal(catalog.kind, 'html_community');
     assert.ok(Array.isArray(catalog.items) && catalog.items.length > 0);
   } finally {
@@ -703,3 +704,22 @@ test('a renewed community submission waits for approval and uses a public slot',
   await h.service.moderateSubmission({ actorId: 'reviewer', providedToken: h.adminToken, itemId: id, decision: 'approved' });
   assert.deepEqual((await h.store.listPublicSubmissions()).map(item => item.id), [id]);
 });
+
+for (const [local, billing, expected] of [
+  ['free', { plan: 'plus' }, 'plus'],
+  ['plus', { plan: 'free' }, 'free'],
+  ['plus', { plan: 'unknown', unavailable: true }, 'unknown'],
+  ['plus', undefined, 'plus'],
+] as const) {
+  test(`community uses the account plan for ${local} with ${billing?.plan ?? 'local fallback'}`, async t => {
+    const h = await createHarness({ billing });
+    t.after(h.cleanup);
+    const headers = { 'content-type': 'application/json', 'x-test-user': `user-${local}-1`, authorization: 'session' };
+    const profile = await h.app.request(apiUrl('html-community/profile'), { headers });
+    assert.equal((await profile.json()).account.plan, expected);
+    const result = await h.app.request(apiUrl('html-community/upload-deploy'), {
+      method: 'POST', headers, body: JSON.stringify({ ...bundle, visibility: 'private' }),
+    });
+    assert.equal(result.status, expected === 'plus' ? 201 : 402);
+  });
+}
