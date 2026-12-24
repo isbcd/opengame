@@ -77,7 +77,7 @@ export function DramaAdModals({
         labels={{ close: t('Close') }}
         footer={null}
       >
-        <div aria-label={t('Clone variants')} className="flex flex-col gap-3">
+        <div aria-label={t('Clone variants')} className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
           <div className="od-wa-modal-bd">
             <div>
               <div className="od-wa-field-lbl">{t('Variant count')}</div>
@@ -161,7 +161,7 @@ export function DramaAdModals({
         labels={{ close: t('Close') }}
         footer={null}
       >
-        <div aria-label={t('Export ZIP')} className="flex flex-col gap-3">
+        <div aria-label={t('Export ZIP')} className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
           <div className="od-wa-modal-bd">
             {[
               { key: 'clean', label: t('Clean cut clean.mp4 (subtitle-free, editor primary)') },
@@ -216,7 +216,7 @@ export function DramaAdModals({
         labels={{ close: t('Close') }}
         footer={null}
       >
-        <div aria-label={t('Compare pricing')} className="flex flex-col gap-3">
+        <div aria-label={t('Compare pricing')} className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
           <div className="od-wa-modal-bd">
             <div className="od-wa-price-wrap">
               <table className="od-wa-price-tbl">

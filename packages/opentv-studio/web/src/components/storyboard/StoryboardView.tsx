@@ -177,7 +177,7 @@ export const StoryboardView: React.FC = () => {
       ) {
         return;
       }
-      if (document.querySelector('.otv-lightbox-backdrop, .otv-modal-backdrop, .otv-od-positioner')) {
+      if (document.querySelector('.otv-lightbox-backdrop, .otv-modal-backdrop, [data-slot="modal-backdrop"], [data-slot="modal-panel"][data-odui-component="modal"], .otv-od-positioner')) {
         return;
       }
       e.preventDefault();

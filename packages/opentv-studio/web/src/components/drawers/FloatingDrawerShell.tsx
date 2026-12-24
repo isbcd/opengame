@@ -48,6 +48,8 @@ export const FloatingDrawerShell: React.FC<FloatingDrawerShellProps> = ({
         target.closest('.otv-rail') ||
         target.closest('.otv-od-positioner') ||
         target.closest('.otv-modal-backdrop') ||
+        target.closest('[data-slot="modal-backdrop"]') ||
+        target.closest('[data-slot="modal-panel"][data-odui-component="modal"]') ||
         target.closest('.otv-lightbox-backdrop')
       ) {
         return;
@@ -61,7 +63,7 @@ export const FloatingDrawerShell: React.FC<FloatingDrawerShellProps> = ({
       if (e.defaultPrevented) return;
       if (
         useAppStore.getState().modal !== null ||
-        Boolean(document.querySelector('.otv-modal-backdrop, .otv-lightbox-backdrop, .otv-od-positioner'))
+        Boolean(document.querySelector('.otv-modal-backdrop, [data-slot="modal-backdrop"], [data-slot="modal-panel"][data-odui-component="modal"], .otv-lightbox-backdrop, .otv-od-positioner'))
       ) {
         return;
       }

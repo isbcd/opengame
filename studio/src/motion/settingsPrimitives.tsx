@@ -1,7 +1,7 @@
 import { Modal } from "open-design-ui/modal";
 import { Button } from "open-design-ui/button";
 import { Tooltip } from "../components/ui/Tooltip";
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { designSystemAsset, providerIcons, modelBrandId } from '../../../packages/design-system/index.js';
 import type { ProviderConnection } from '../../../shared/provider-directory';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -25,19 +25,26 @@ export function SettingsError({ retry }: { retry: () => void }) {
   const { t } = useI18n();
   return <div className="om-empty" role="alert"><RiErrorWarningLine size={28} /><h2 className="om-subtitle">{t('Could not load settings')}</h2><p className="om-muted">{t('Check your connection and try again.')}</p><Button size="sm" variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>;
 }
-export function SettingsDialog({ title, headerContent, onClose, children, returnFocus: _returnFocus, className = '' }: { title: string; headerContent?: ReactNode; onClose: () => void; children: ReactNode; returnFocus?: HTMLElement | null; className?: string }) {
+export function SettingsDialog({ title, headerContent, onClose, children, returnFocus, className = '' }: { title: string; headerContent?: ReactNode; onClose: () => void; children: ReactNode; returnFocus?: HTMLElement | null; className?: string }) {
   const { t } = useI18n();
+  useEffect(() => () => {
+    if (!returnFocus) return;
+    window.requestAnimationFrame(() => {
+      if (returnFocus.isConnected) returnFocus.focus();
+    });
+  }, [returnFocus]);
   return (
     <Modal
       open
       size="lg"
       className={`translate-none om-dialog om-settings-dialog ${className}`.trim()}
-      title={headerContent ? <span className="om-settings-row"><span className="sr-only">{title}</span>{headerContent}</span> : title}
+      title={headerContent ? <span className="sr-only">{title}</span> : title}
       labels={{ close: t('Close') }}
       footer={null}
       onOpenChange={open => { if (!open) onClose(); }}
     >
       <div className="contents" onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
+        {headerContent && <header className="om-settings-row">{headerContent}</header>}
         {children}
       </div>
     </Modal>

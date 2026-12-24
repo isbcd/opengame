@@ -98,7 +98,7 @@ describe('OpenTV Studio open-design-ui/modal migration', () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
-  it('ConfirmDialog renders alertdialog on open-design-ui/modal, locks while loading, and honors disablePointerDismissal', () => {
+  it('ConfirmDialog renders alertdialog on open-design-ui/modal, locks while loading, and honors disablePointerDismissal', async () => {
     const onConfirm = vi.fn();
     const onCancel = vi.fn();
     const triggerRef = createRef<HTMLButtonElement>();
@@ -131,11 +131,16 @@ describe('OpenTV Studio open-design-ui/modal migration', () => {
     expect(alertDialog?.getAttribute('role')).toBe('alertdialog');
     expect(alertDialog?.getAttribute('data-canvas-id')).toBe('canvas-1');
 
-    // Backdrop click is blocked when disablePointerDismissal is enabled.
+    // Backdrop press AND subsequent click (after a macrotask) are both blocked when disablePointerDismissal is enabled.
     const backdrop = document.querySelector('[data-slot="modal-backdrop"]');
     expect(backdrop).not.toBeNull();
     act(() => {
       backdrop!.dispatchEvent(new Event('pointerdown', { bubbles: true, cancelable: true }));
+      backdrop!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    });
+    await new Promise(resolve => window.setTimeout(resolve, 0));
+    act(() => {
+      backdrop!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
     expect(onCancel).not.toHaveBeenCalled();
 

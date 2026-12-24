@@ -155,23 +155,7 @@ export function StudioProductPicker({ selected, onSelect, toast }: {
         onOpenChange={setOpen}
         size="lg"
         className="translate-none om-dialog om-studio-product-dialog"
-        title={
-          draft ? (
-            <span className="inline-flex items-center gap-2">
-              <Button
-                variant="ghost"
-                size="xs"
-                className="size-ctl-sm"
-                aria-label={t('Back')}
-                icon={<RiArrowLeftLine size={16} />}
-                onClick={() => setDraft(null)}
-              />
-              <span>{t('Add a product')}</span>
-            </span>
-          ) : (
-            t('My products')
-          )
-        }
+        title={draft ? t('Add a product') : t('My products')}
         labels={{ close: t('Close') }}
         footer={null}
       >
@@ -182,6 +166,17 @@ export function StudioProductPicker({ selected, onSelect, toast }: {
         >
           {draft ? (
             <div className="om-studio-product-form">
+              <div className="flex items-center">
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  aria-label={t('Back')}
+                  icon={<RiArrowLeftLine size={16} />}
+                  onClick={() => setDraft(null)}
+                >
+                  {t('Back')}
+                </Button>
+              </div>
               <div className="om-studio-product-media">
                 <Button
                   variant="plain"

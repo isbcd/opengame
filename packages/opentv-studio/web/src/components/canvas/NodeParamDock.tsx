@@ -646,7 +646,7 @@ const Stage3DParamDock: React.FC<NodeParamDockProps> = ({
       if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
       if (
         useAppStore.getState().modal !== null ||
-        Boolean(document.querySelector('.otv-modal-backdrop, .otv-lightbox-backdrop, .otv-od-positioner'))
+        Boolean(document.querySelector('.otv-modal-backdrop, [data-slot="modal-backdrop"], [data-slot="modal-panel"][data-odui-component="modal"], .otv-lightbox-backdrop, .otv-od-positioner'))
       ) {
         return;
       }
@@ -1081,7 +1081,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
       if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
       if (
         useAppStore.getState().modal !== null ||
-        Boolean(document.querySelector('.otv-modal-backdrop, .otv-lightbox-backdrop, .otv-od-positioner'))
+        Boolean(document.querySelector('.otv-modal-backdrop, [data-slot="modal-backdrop"], [data-slot="modal-panel"][data-odui-component="modal"], .otv-lightbox-backdrop, .otv-od-positioner'))
       ) {
         return;
       }
@@ -1100,7 +1100,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
       if (e.isComposing || e.keyCode === 229) return;
       if (
         useAppStore.getState().modal !== null ||
-        Boolean(document.querySelector('.otv-modal-backdrop, .otv-lightbox-backdrop, .otv-od-positioner'))
+        Boolean(document.querySelector('.otv-modal-backdrop, [data-slot="modal-backdrop"], [data-slot="modal-panel"][data-odui-component="modal"], .otv-lightbox-backdrop, .otv-od-positioner'))
       ) {
         return;
       }

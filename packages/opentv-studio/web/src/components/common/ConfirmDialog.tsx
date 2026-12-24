@@ -94,23 +94,35 @@ export function ConfirmDialog({
   }, [open]);
 
   // Honor disablePointerDismissal while keeping Escape and explicit buttons working.
+  // Base UI Dialog with a Backdrop dismisses on intentional `click`, so intercept
+  // all pointer/mouse/click/touch events on the backdrop in window capture phase
+  // before Base UI's document listener runs.
   useEffect(() => {
     if (!open || (!loading && !disablePointerDismissal)) return;
-    const onPointerDown = (e: PointerEvent) => {
+    let resetTimer = 0;
+    const blockBackdropDismiss = (e: Event) => {
       const target = e.target;
       if (target instanceof Element && target.matches('[data-slot="modal-backdrop"]')) {
         outsideDismissBlockedRef.current = true;
         e.preventDefault();
         e.stopPropagation();
-        window.setTimeout(() => {
+        e.stopImmediatePropagation();
+        window.clearTimeout(resetTimer);
+        resetTimer = window.setTimeout(() => {
           outsideDismissBlockedRef.current = false;
         }, 0);
       }
     };
-    window.addEventListener('pointerdown', onPointerDown, true);
+    const events = ['pointerdown', 'mousedown', 'click', 'touchend'] as const;
+    for (const evt of events) {
+      window.addEventListener(evt, blockBackdropDismiss, true);
+    }
     return () => {
+      window.clearTimeout(resetTimer);
       outsideDismissBlockedRef.current = false;
-      window.removeEventListener('pointerdown', onPointerDown, true);
+      for (const evt of events) {
+        window.removeEventListener(evt, blockBackdropDismiss, true);
+      }
     };
   }, [open, loading, disablePointerDismissal]);
 
