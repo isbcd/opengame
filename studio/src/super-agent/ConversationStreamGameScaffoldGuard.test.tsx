@@ -1568,3 +1568,19 @@ it('prepares only once on double click and keeps the ID on retry', async () => {
     expect(brief.sends.map(x => x.meta?.requestId)).toEqual(['landing', 'landing']);
   } finally { setCachedCloudDisklessMode(null); }
 });
+
+it('blocks a recovered upload beyond the attachment limit without clearing or preparing the draft', async () => {
+  const files = Array.from({ length: 30 }, (_, i) => ({ id: String(i), kind: 'file' as const, title: i + '.png' }));
+  const recovered = { id: 'retry', kind: 'file' as const, title: 'first' };
+  const prepare = vi.fn(() => 'landing');
+  const brief = renderForSubmit({
+    ...landingOptions, onSendResult: true, attachments: [...files, recovered],
+    draftSeed: { text: 'Keep my draft', requestId: 'landing', prepareLanding: prepare },
+  });
+  await clickSend();
+  expect(brief.sends).toHaveLength(0);
+  expect(prepare).not.toHaveBeenCalled();
+  expect(brief.errors).toEqual(['Limit of 30 files reached']);
+  expect(brief.onAttachmentsChange).not.toHaveBeenCalled();
+  expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toContain('Keep my draft');
+});

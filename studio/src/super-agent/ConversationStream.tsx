@@ -1698,7 +1698,7 @@ export function ConversationStream({
     // Replace before enforcing the limit so a full tray can still switch templates.
     const singleDesignTemplate = activeModeId === 'design' || isHomeComposer;
     const selected = singleDesignTemplate ? keepLatestDesignTemplate(items) : items;
-    const next = selected.slice(0, 30);
+    const next = selected.slice(0, Math.max(MAX_TURN_ATTACHMENTS, attachmentsRef.current.length));
     if (singleDesignTemplate) {
       // An old inline template would otherwise be added back by the editor on Send.
       for (const mention of composerRef.current?.getSnapshot().mentions ?? []) {
@@ -2103,6 +2103,10 @@ export function ConversationStream({
         }
       }
       const resources = (activeModeId === 'design' || isHomeComposer) ? keepLatestDesignTemplate(mergedAttachments) : mergedAttachments;
+      if (submittedDraftRequest?.prepare && resources.length > MAX_TURN_ATTACHMENTS) {
+        onError(t('Limit of {max} files reached', { max: MAX_TURN_ATTACHMENTS }));
+        return;
+      }
       let cappedAttachments = resources.slice(0, MAX_TURN_ATTACHMENTS);
       const draftSnapshot = {
         request: submittedDraftRequest,

@@ -789,7 +789,7 @@ describe('useLandingHomeHandoff', () => {
     expect(JSON.parse(send.mock.calls[1][1].body)).toMatchObject({ reason_code: 'not_found', operation_ref: null });
   });
 
-  it.each(['retry', 'manual', 'landing regression edits', 'cleared'])('keeps only pending file work on %s', async scenario => {
+  it.each(['retry', 'manual', 'landing regression edits', 'cleared', 'full tray'])('keeps only pending file work on %s', async scenario => {
     const id = 'h-model-1';
     const record = { id, createdAt: Date.now(), ownerKind: 'authenticated', ownerAccountId: 'first', rolloutAutoSend: true,
       prompt: 'original', files: [new File(['a'], 'first'), new File(['b'], 'second')], media: {} };
@@ -803,10 +803,11 @@ describe('useLandingHomeHandoff', () => {
     const controls = {} as HandoffHarnessControls;
     await act(async () => { root.render(<HandoffHarness controls={controls} applyPendingHandoff={vi.fn()} />); });
     await flush();
-    if (scenario === 'landing regression edits' || scenario === 'cleared') {
+    if (scenario === 'landing regression edits' || scenario === 'cleared' || scenario === 'full tray') {
       const added = { id: 'new', kind: 'file' as const, title: 'third' };
       const prompt = scenario === 'cleared' ? '' : 'edited';
-      const attachments = scenario === 'cleared' ? [] : [added];
+      const attachments = scenario === 'full tray' ? Array.from({ length: 30 }, (_, i) => ({ ...added, id: String(i) }))
+        : scenario === 'cleared' ? [] : [added];
       controls.onEdit?.({ requestId: id, prompt, attachments, busy: false, occupied: !!prompt });
       mocks.uploadSuperAgentFile.mockResolvedValueOnce(retried);
       await act(async () => { root.render(<HandoffHarness key="reload" controls={controls} applyPendingHandoff={vi.fn()} />); });

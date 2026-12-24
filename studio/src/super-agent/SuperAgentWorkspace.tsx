@@ -1860,7 +1860,8 @@ export function SuperAgentWorkspace({
           next.push(att);
         }
       }
-      return next.slice(0, 30);
+      // A recovered upload may exceed the limit. Let the user choose what to remove.
+      return silentLandingRestore in payload ? next : next.slice(0, 30);
     })();
 
     if (payload.autoSend && !payload.gameBriefRequestId) {
