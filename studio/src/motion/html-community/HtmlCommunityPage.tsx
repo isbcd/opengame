@@ -164,6 +164,7 @@ export function HtmlCommunityPage({
       setLoadMoreError(false);
     }
     const seq = requestSeqRef.current;
+    const searchStartMs = !append && debouncedQuery ? performance.now() : 0;
 
     try {
       const res = await htmlCommunityClient.fetchFeed({
@@ -176,6 +177,9 @@ export function HtmlCommunityPage({
         seed: feedSessionSeed,
       });
       if (requestSeqRef.current !== seq) return;
+      if (!append && debouncedQuery && searchStartMs > 0) {
+        trackHtmlExploreSearch(debouncedQuery, res.items.length, performance.now() - searchStartMs);
+      }
       setFeed(res);
       setItems(prev => {
         if (!append) return res.items;
@@ -272,6 +276,7 @@ export function HtmlCommunityPage({
   };
 
   const handleQuickLike = async (item: HtmlCommunityItem) => {
+    trackHtmlExploreAction('like', { page: 'explore', area: 'explore_feed', item });
     // fail-open: keep optimistic UI intact if transient network error drops like toggle
     const res = await htmlCommunityClient.interact(item.id, { action: 'like', on: !(feed?.viewer.likedIds.includes(item.id) ?? false) }).catch(() => null);
     if (!res) return;
@@ -280,6 +285,7 @@ export function HtmlCommunityPage({
   };
 
   const handleQuickBookmark = async (item: HtmlCommunityItem) => {
+    trackHtmlExploreAction('favorite', { page: 'explore', area: 'explore_feed', item });
     // fail-open: keep existing bookmark state if transient request fails
     const res = await htmlCommunityClient.interact(item.id, { action: 'bookmark', on: !(feed?.viewer.bookmarkedIds.includes(item.id) ?? false) }).catch(() => null);
     if (!res) return;
@@ -315,23 +321,27 @@ export function HtmlCommunityPage({
     setDroppedFiles(null); setPastedHtml(null); setUploadOpen(true);
   };
 
+  const hubTrackedRef = useRef(false);
   useEffect(() => {
+    if (detailId) {
+      hubTrackedRef.current = false;
+      return;
+    }
+    if (hubTrackedRef.current) return;
+    hubTrackedRef.current = true;
     trackHtmlExploreHubViewed({
       category: category === 'all' ? null : category,
       tag: topic || null,
     });
-  }, [category, topic]);
+  }, [detailId, category, topic]);
 
-  useEffect(() => {
-    if (!debouncedQuery.trim()) return;
-    trackHtmlExploreSearch(debouncedQuery, items.length);
-  }, [debouncedQuery, items.length]);
   const resetAllFilters = () => { setCategory('all'); setTopic(''); setQuery(''); setSort('for_you'); };
 
   const handleDropFiles = (dataTransfer: DataTransfer | null) => {
     clearDragState();
     void extractDroppedFiles(dataTransfer).then(files => {
       if (files.length === 0) return;
+      trackHtmlExploreAction('create', { page: 'explore', area: 'explore_feed', target: 'html_drop_upload' });
       setPastedHtml(null);
       setDroppedFiles(files);
       setUploadOpen(true);
@@ -357,6 +367,7 @@ export function HtmlCommunityPage({
       const text = e.clipboardData?.getData('text/plain') || '';
       if (!looksLikePasteableHtml(text)) return;
       e.preventDefault();
+      trackHtmlExploreAction('create', { page: 'explore', area: 'explore_feed', target: 'html_paste_upload' });
       setDroppedFiles(null);
       setPastedHtml(text);
       setUploadOpen(true);

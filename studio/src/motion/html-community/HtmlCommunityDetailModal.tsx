@@ -332,9 +332,21 @@ export function HtmlCommunityDetailModal({
     [comments],
   );
 
+  const lastTrackedDetailIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!activeId) {
+      lastTrackedDetailIdRef.current = null;
+      return;
+    }
+    if (!activeItem || activeItem.id !== activeId) return;
+    if (lastTrackedDetailIdRef.current === activeItem.id) return;
+    lastTrackedDetailIdRef.current = activeItem.id;
+    trackHtmlExploreDetailViewed(activeItem);
+  }, [activeId, activeItem]);
+
   useEffect(() => {
     if (!activeItem) return;
-    trackHtmlExploreDetailViewed(activeItem);
     const prevTitle = document.title;
     const hasHtml = /\bhtml5?\b/i.test(localized.title);
     document.title = hasHtml
