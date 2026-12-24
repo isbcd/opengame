@@ -200,7 +200,17 @@ for (const hint of ['clean', 'review', 'thin']) {
     await released.promise;
     await h.next();
     assert.equal(h.messages.size, hint === 'clean' ? 0 : 1);
-    if (hint !== 'clean') assert.match(h.requests[0].content, hint === 'thin' ? /内容太少/ : /需复核/);
+    assert.equal(await h.next(), false);
+    if (hint !== 'clean') {
+      const persisted = (await h.store.getSubmission(submission.id))!;
+      assert.equal(persisted.preflight?.listingReview?.reason, hint);
+      assert.notEqual(seoVersion(persisted), seoVersion(submission));
+      assert.equal(h.previews[0].version, seoVersion(persisted));
+      assert.match(h.requests[0].content, hint === 'thin' ? /内容太少/ : /需复核/);
+      const message = h.messages.get(h.requests[0].uuid)!;
+      assert.match(await h.post(signed(payload(h.previews[0], message, 'approved'))), /审核已完成/);
+      assert.equal((await h.store.listPublicSubmissions())[0]?.id, submission.id);
+    }
   });
 }
 

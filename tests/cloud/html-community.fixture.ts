@@ -31,7 +31,10 @@ export function makeAuth(overrides: Partial<AuthContext> = {}): AuthContext {
   };
 }
 
-export async function createHarness(options?: { store?: ReturnType<typeof createInMemoryHtmlCommunityStore>; seoLlmConfig?: HtmlSeoLlmConfig; billing?: { plan: string; unavailable?: boolean }; autoApproveEnabled?: boolean; freeDailyDeployLimit?: number; freeMaxPublicLinks?: number; freeMaxBundleBytes?: number }) {
+export async function createHarness(options?: {
+  reviewConfig?: import('../../src/services/html-community/reviewer-preview.ts').ReviewConfig;
+  store?: ReturnType<typeof createInMemoryHtmlCommunityStore>;
+  seoLlmConfig?: HtmlSeoLlmConfig; billing?: { plan: string; unavailable?: boolean }; autoApproveEnabled?: boolean; freeDailyDeployLimit?: number; freeMaxPublicLinks?: number; freeMaxBundleBytes?: number }) {
   const dir = await mkdtemp(path.join(tmpdir(), 'html-explore-cloud-'));
   const shareOrigin = 'https://share.open-design.ai';
   const appOrigin = 'https://open-design.ai';
@@ -44,6 +47,7 @@ export async function createHarness(options?: { store?: ReturnType<typeof create
 
   const store = options?.store ?? createInMemoryHtmlCommunityStore();
   const service = new HtmlCommunityService({
+    reviewConfig: options?.reviewConfig,
     seoLlmConfig: options?.seoLlmConfig,
     store,
     publisher: createCloudHtmlArtifactPublisher({
@@ -93,6 +97,7 @@ export async function createHarness(options?: { store?: ReturnType<typeof create
     store,
     service,
     adminToken,
+    dataDir: dir,
     shareOrigin,
     appOrigin,
     cleanup: () => rm(dir, { recursive: true, force: true }),

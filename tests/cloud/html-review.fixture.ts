@@ -84,14 +84,15 @@ export async function fakeFeishu(t: TestContext) {
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
   const previews: ReviewTarget[] = [];
+  const transport: typeof fetch = (url, init) => {
+    const { pathname, search } = new URL(String(url));
+    return fetch('http://127.0.0.1:' + address.port + pathname + search, init);
+  };
   const send = createCardSender(settings, async target => {
     previews.push(target);
     return 'https://preview.example.invalid/review';
-  }, (url, init) => {
-    const { pathname, search } = new URL(String(url));
-    return fetch('http://127.0.0.1:' + address.port + pathname + search, init);
-  });
-  return { send, requests, messages, failures, previews, tokens: () => tokens };
+  }, transport);
+  return { send, transport, requests, messages, failures, previews, tokens: () => tokens };
 }
 
 export const pgOnly = { skip: !process.env.OPENMOTION_TEST_DATABASE_URL };
@@ -100,8 +101,10 @@ export async function pgReview(t: TestContext, autoApproveEnabled = false, seoLl
   const schema = 'review_' + randomBytes(10).toString('hex');
   url.searchParams.set('options', '-c search_path=' + schema);
   const { db, pool, close } = createDbHandle({ connectionString: url.href, max: 6 });
+  const background: Promise<unknown>[] = [];
   await pool.query('CREATE SCHEMA ' + schema);
   t.after(async () => {
+    await Promise.allSettled(background);
     try { await pool.query('DROP SCHEMA ' + schema + ' CASCADE'); } finally { await close(); }
   });
   for (const name of ['0035_html_community', '0036_html_community_seo_enrichment', '0037_html_review_cards']) {
@@ -109,6 +112,12 @@ export async function pgReview(t: TestContext, autoApproveEnabled = false, seoLl
   }
   const h = await createHarness({ store: createPgHtmlCommunityStore(db), autoApproveEnabled, seoLlmConfig });
   t.after(h.cleanup);
+  const enrich = h.service['runSeoEnrichment'].bind(h.service);
+  h.service['runSeoEnrichment'] = (...args) => {
+    const task = enrich(...args);
+    background.push(task);
+    return task;
+  };
   const fake = await fakeFeishu(t);
   const logger = createLogger({ sink() {} });
   const run = (send: typeof fake.send) => syncNextReview(db, send, logger);
