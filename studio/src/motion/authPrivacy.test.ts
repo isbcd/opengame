@@ -29,6 +29,7 @@ function clientTransport(source: string) {
     if (ts.isCallExpression(node)) {
       const target = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression;
       if (ts.isIdentifier(target) && ['fetch', 'fetcher'].includes(target.text)) fetch = true;
+      if (node.arguments.some(argument => ts.isIdentifier(argument) && ['fetch', 'fetcher'].includes(argument.text))) fetch = true;
     }
     ts.forEachChild(node, visit);
   }
