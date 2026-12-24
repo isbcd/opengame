@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 import { sanitizeAuthPopupAttemptId } from '../../shared/auth-popup.ts';
+import { mergedSiteOrigins } from '../infra/merged-site.ts';
 import { renderAuthPopupCallbackResponse } from './browser-handoff.ts';
 import { requestAppOrigin } from './merged-site-auth.ts';
 import type { AuthMiddlewareDeps } from './middleware.ts';
@@ -12,9 +13,16 @@ import { sha256Hex } from './store.ts';
 export function hostedPopup(deps: AuthMiddlewareDeps, origin: string, cookies: Record<string, string>) {
   const enabled = deps.config.STUDIO_HOSTED_POPUP_ORIGIN === origin;
   const key = (id: string) => 'studio:popup:' + sha256Hex(JSON.stringify([origin, silentSessionBinding(cookies), id]));
-  const accepts = (id?: string): id is string => enabled && Boolean(id?.startsWith('studio_') && sanitizeAuthPopupAttemptId(id));
+  // During rollout a callback can reach a replica that no longer offers the dialog.
+  // Without an explicit popup origin, only the sole trusted passthrough site can dismiss it.
+  const sites = mergedSiteOrigins(deps.config.APP_MERGED_SITE_ORIGIN);
+  const draining = !deps.config.STUDIO_HOSTED_POPUP_ORIGIN && deps.config.AUTH_MODE === 'oidc' &&
+    deps.config.APP_MERGED_SITE_PASSTHROUGH && sites.length === 1 && sites[0] === origin && origin.startsWith('https://');
+  const studioAttempt = (id?: string): id is string => Boolean(id?.startsWith('studio_') && sanitizeAuthPopupAttemptId(id));
+  const accepts = (id?: string): id is string => enabled && studioAttempt(id);
   return {
     accepts,
+    dismissOnly: (id?: string) => draining && studioAttempt(id),
     async record(id: string, userId: string) {
       if (!cookies[OIDC_INTENT_COOKIE_NAME] || !deps.cache?.getdel) return false;
       await deps.cache.set(key(id), userId, 120);
@@ -37,7 +45,10 @@ export function hostedPopup(deps: AuthMiddlewareDeps, origin: string, cookies: R
 export function hostedPopupError(deps: AuthMiddlewareDeps, c: Context) {
   const targetOrigin = requestAppOrigin(deps.config, c.req.raw);
   const attemptId = c.req.param('attemptId');
-  if (!hostedPopup(deps, targetOrigin, {}).accepts(attemptId)) return c.notFound();
+  const popup = hostedPopup(deps, targetOrigin, {});
+  if (!popup.accepts(attemptId) && !popup.dismissOnly(attemptId)) {
+    return deps.config.STUDIO_HOSTED_POPUP_ORIGIN ? c.notFound() : undefined;
+  }
   const error = c.req.query('error');
   return renderAuthPopupCallbackResponse({
     status: error === 'access_denied' || error === 'user_cancelled_authorize' ? 'cancelled' : 'provider-error',

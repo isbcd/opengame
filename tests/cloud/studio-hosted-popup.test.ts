@@ -183,3 +183,37 @@ it('resolves the AMR browser account before the hosted social authorize request 
     assert.doesNotMatch(ordinary.headers.get('content-security-policy') ?? '', /connect-src/);
   }
 });
+
+it('can dismiss a pending provider window on the single merged host after disabling login', async t => {
+  const root = await createMergedSiteTestRuntime();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const scope of [MERGED_ORIGIN, undefined]) {
+    const app = createMergedSiteTestApp(root, {
+      ...settings, APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN, STUDIO_CSP_ENFORCE_ORIGIN: scope,
+    });
+    const page = await app.request('/studio/agent', { headers: merged });
+    assert.doesNotMatch(await page.text(), /data-hosted-popup-/);
+    assert.doesNotMatch(page.headers.get('content-security-policy') ?? '', /challenges\.cloudflare\.com/);
+    const stale = await app.request('/studio/auth/login?popup=1&prompt=none&popup_id=studio_pending', { headers: merged });
+    assert.doesNotMatch(await stale.text(), /account\/resolve/);
+    assert.doesNotMatch(stale.headers.get('content-security-policy') ?? '', /connect-src/);
+    const path = '/studio/auth/popup-error/studio_pending';
+    for (const [reason, status] of [['access_denied', 'cancelled'], ['server_error', 'provider-error']]) {
+      const result = await app.request(path + '?error=' + reason + '&status=success&returnTo=/auth/login', { headers: merged });
+      assert.equal(result.status, 200);
+      assert.equal(result.headers.get('cache-control'), 'no-store');
+      assert.equal(result.headers.get('set-cookie'), null);
+      assert.equal(result.headers.get('location'), null);
+      const html = await result.text();
+      assert.ok(html.includes('status: "' + status + '"'));
+      assert.match(html, /window\.close\(\)/);
+      assert.doesNotMatch(html, /status: "success"|\/auth\/login/);
+    }
+    const session = await app.request('/studio/auth/session', { headers: { ...merged, 'x-studio-popup-id': 'studio_pending' } });
+    assert.deepEqual(await session.json(), { authenticated: false, authMode: 'oidc' });
+    for (const response of [
+      await app.request(path.replace('studio_pending', 'ordinary'), { headers: merged }),
+      await app.request('/auth/popup-error/studio_pending', { headers: { host: new URL(PUBLIC_ORIGIN).host } }),
+    ]) assert.equal(response.status, 404);
+  }
+});

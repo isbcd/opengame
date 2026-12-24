@@ -914,11 +914,17 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     // Script hand-offs navigate the browser directly, so they carry the public page path.
     const publicPage = publicPageFor(deps.config, c.req.raw);
     let verifiedPopupMeta: VerifiedOidcTransaction | null = null;
+    const hosted = hostedPopup(deps, canonicalAppOrigin, cookies);
+    const dismissed = new Error('Hosted sign-in is no longer enabled');
     const callback = {
       state, txCookieValue, iss, attempt,
       expectedCallbackUrl: handoff || deps.config.STUDIO_HOSTED_POPUP_ORIGIN || mergedSiteOrigins(deps.config.APP_MERGED_SITE_ORIGIN).length > 1
         ? mergedSiteCallbackUrl(deps.config, c.req.raw) ?? null : undefined,
-      onTransactionVerified: (meta: VerifiedOidcTransaction) => { verifiedPopupMeta = meta; },
+      onTransactionVerified: (meta: VerifiedOidcTransaction) => {
+        verifiedPopupMeta = meta;
+        // Retire a verified pending popup before token exchange or local user projection.
+        if (!oauthError && meta.popup && hosted.dismissOnly(meta.popupAttemptId)) throw dismissed;
+      },
     };
 
     try {
@@ -964,7 +970,6 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       attempt.reason = 'session_write_failed';
       const headers = new Headers();
       clearAttemptCookies(headers);
-      const hosted = hostedPopup(deps, canonicalAppOrigin, cookies);
       if (popup && hosted.accepts(popupAttemptId)) {
         const ready = await hosted.record(popupAttemptId, membership.user.id);
         return renderAuthPopupCallbackResponse({
@@ -1097,7 +1102,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           attemptId: verifiedPopup.popupAttemptId,
           targetOrigin: canonicalAppOrigin,
           returnTo: verifiedPopup.returnTo,
-          httpStatus: isCloudError(error) ? (error.status as 400 | 401 | 403 | 500 | 502 | 503) : 500,
+          httpStatus: error === dismissed ? 200 : isCloudError(error) ? (error.status as 400 | 401 | 403 | 500 | 502 | 503) : 500,
           headers: clearHeaders,
         });
       }
@@ -1240,7 +1245,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
    * checks never generate console 401 noise when a visitor cancels sign-in.
    */
   app.get('/auth/session', c => browserSessionStatus(deps, c));
-  if (deps.config.STUDIO_HOSTED_POPUP_ORIGIN) app.get('/auth/popup-error/:attemptId', c => hostedPopupError(deps, c));
+  if (deps.config.APP_MERGED_SITE_PASSTHROUGH) {
+    app.get('/auth/popup-error/:attemptId', async (c, next) => hostedPopupError(deps, c) ?? await next());
+  }
 
   // Popups and silent frames ask the opener to refresh its existing account summary.
   app.use('/motion-api/account/summary', async (c, next) => {

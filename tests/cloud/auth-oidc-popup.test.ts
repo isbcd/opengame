@@ -926,3 +926,24 @@ it('keeps the hosted window sessionless and only lets the same account complete 
     }
   }
 });
+
+it('closes a confirmed Studio popup without creating a session on a disabled instance', async () => {
+  const site = 'https://studio.example.test';
+  const gateway = { host: 'gateway.example.test', 'x-od-public-origin': site };
+  const { app, store, startLogin } = await createOidcHarness({ gateway, configOverrides: {
+    APP_MERGED_SITE_ORIGIN: site, APP_MERGED_SITE_GATEWAY_HOST: gateway.host, APP_MERGED_SITE_PASSTHROUGH: 'true',
+    TRUST_PROXY_HOPS: '1',
+  } });
+  const { state, txCookie } = await startLogin('/auth/login?popup=1&prompt=none&popup_id=studio_pending');
+  const result = await app.request('/auth/callback?code=fixture&state=' + encodeURIComponent(state), {
+    headers: { ...gateway, cookie: 'om_oidc_tx=' + txCookie },
+  });
+  assert.equal(result.status, 200);
+  assert.equal(store.users.size, 0);
+  assert.equal(store.sessions.size, 0);
+  assert.equal(extractCookieValue(result.headers.getSetCookie(), SESSION_COOKIE_NAME), null);
+  const html = await result.text();
+  assert.match(html, /status: "error"/);
+  assert.match(html, /window\.close\(\)/);
+  assert.doesNotMatch(html, /status: "success"/);
+});
