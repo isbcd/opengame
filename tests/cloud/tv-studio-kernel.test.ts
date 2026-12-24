@@ -1374,6 +1374,18 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.equal(qBody.quote.batchId, '123');
     assert.equal(mock.calls.executeStageProduce, 0);
 
+    const invalidStory = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      { studio: 'tv', projectId: 'tv-proj-1', action: 'interactive_story', params: { subAction: 'unknown' } },
+      { auth, supportsMcpAppsUi: false },
+    );
+    const hint = String((invalidStory.structuredContent?.error as { message?: string })?.message);
+    for (const key of ['cast', 'description', 'referenceAssetPath', 'no external image URLs', 'production', 'stylePrompt',
+      'cinematic_realism', 'anime_2d', 'guofeng_3d', 'cyberpunk_noir', 'suspense_thriller', 'commercial_clean',
+      'defaultBranchMode', 'characterIds', 'choiceTrigger', 'countdownMs', 'timeoutChoiceId']) {
+      assert.ok(hint.includes(key), key);
+    }
+
     // 4. interactive_story accepts params.mode="create" and infers create when story/nodes supplied without subAction
     const modeCreate = await dispatcher.dispatch(
       'opendesign_studio_action',

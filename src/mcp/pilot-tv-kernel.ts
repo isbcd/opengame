@@ -672,7 +672,12 @@ const TV_CANVAS_AUTHOR_HINT =
   'Example: { studio: "tv", projectId, canvasId, action: "canvas_author", requestId: "req-1", params: { expectedRevision: "<numeric revision from project_read>", graph: { aspectRatio: "9:16", nodes: [{ id: "n1", type: "text|script|image|video|audio|director|editor|stage3d", data: { label: "Title", prompt: "...", model: "nano-banana-3|happywan (for priced media nodes)" } }], edges: [{ id: "e1", source: "n1", target: "n2" }] } } }';
 
 const TV_INTERACTIVE_CREATE_HINT =
-  'Example: { studio: "tv", projectId, action: "interactive_story", params: { subAction: "create", title: "Story Title", aspectRatio: "9:16", story: { startNodeId: "s1", nodes: [{ id: "s1", title: "Opening", role: "branch", choices: [{ id: "c1", label: "Option A", targetNodeId: "e1" }] }, { id: "e1", title: "Ending", role: "ending", ending: { id: "end-1", title: "Dawn", kind: "good" } }] } } }';
+  'Example: { studio: "tv", projectId, action: "interactive_story", params: { subAction: "create", title: "Story Title", aspectRatio: "9:16", story: { ' +
+  'startNodeId: "s1", defaultBranchMode: "drama_buttons", cast: [{ id: "lead", name: "Lead", description: "Pilot" }], ' +
+  'production: { stylePreset: "anime_2d", stylePrompt: "Dawn light" }, nodes: [{ id: "s1", title: "Opening", role: "branch", ' +
+  'characterIds: ["lead"], choiceTrigger: { mode: "at_end", countdownMs: 5000, timeoutChoiceId: "c1" }, ' +
+  'choices: [{ id: "c1", label: "Leave", targetNodeId: "e1" }] }, { id: "e1", title: "Ending", role: "ending" }] } } }. ' +
+  'Cast: no external image URLs; use project referenceAssetPath only. stylePreset: cinematic_realism, anime_2d, guofeng_3d, cyberpunk_noir, suspense_thriller, commercial_clean.';
 
 function parseNonNegativeBigInt(raw: string | number | undefined, field: string): bigint {
   if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0) return BigInt(raw);

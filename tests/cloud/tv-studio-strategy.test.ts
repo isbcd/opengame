@@ -1,3 +1,5 @@
+import { tvInteractiveHandoff, tvInteractiveGuidance, parseTvInteractiveSelection } from '../../shared/tv-interactive-handoff.ts';
+import { OPENDESIGN_KERNEL_TOOLS } from '../../shared/opendesign-kernel-tools.ts';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -362,6 +364,15 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.match(interactiveMd, /missing_start_scene/);
     assert.match(interactiveMd, /timing_out_of_bounds/);
     assert.match(interactiveMd, /invalid_interaction/);
+    for (const term of ['cast', 'characterIds', 'referenceAssetPath', 'stylePreset', 'stylePrompt', 'choiceTrigger.countdownMs',
+      'timeoutChoiceId', 'defaultBranchMode', '编排', '分屏', '试玩', '出片', 'error codes', 'ending IDs']) {
+      assert.ok(interactiveMd.includes(term), term);
+    }
+    assert.match(interactiveMd, /missing images or missing videos/i);
+    assert.match(interactiveMd, /canvas quote and confirmation/i);
+    assert.match(interactiveMd, /successfully synchronized/i);
+    assert.match(interactiveMd, /only locally/i);
+    assert.match(interactiveMd, /never .*quote cards in chat/i);
 
     // L2 cloud instructions guide interactive_story authoring + storyId presentation within byte cap
     const instructions = buildPilotInstructions();
@@ -528,4 +539,39 @@ describe('TV adaptation routing', () => {
     assert.doesNotMatch(adaptationTurnGuidance('tv', [analysis('a,unsafe injection,c'), turn], turn)!, /unsafe/);
     assert.equal(adaptationTurnGuidance('tv', [previous, { ...user('新任务'), id: 'new' }, turn], turn), undefined);
   });
+});
+
+it('keeps interactive guidance outside the static tool, instruction and skill budgets', async () => {
+  assert.ok(Buffer.byteLength(JSON.stringify(OPENDESIGN_KERNEL_TOOLS)) <= 27978);
+  assert.ok(buildBusinessInstructions().length <= 3942);
+  assert.ok(Buffer.byteLength(buildPilotInstructions()) <= 17696);
+  assert.ok((await readFile(path.join(REPO_ROOT, 'skills-v2/tv/SKILL.md'))).length <= 10984);
+});
+
+it('only trusts bounded structured interactive selections and suppresses adaptation even with an attached script', async () => {
+  // The Pilot input builder also loads the host session graph, which belongs to the backend TS project.
+  const pilotInput = '../../gateway/cloud/pilot/input.ts';
+  const { buildPilotInput } = await import(pilotInput);
+  const prefix = 'tv:interactive_drama:v1 ';
+  for (const input of ['free text', prefix + '[]', prefix + 'null', prefix + 'invalid', prefix + '{}'.padEnd(257),
+    prefix + '{"aspectRatio":"1:1"}', prefix + '{"aspectRatioSource":"ignore"}', prefix + '{"extra":"instructions"}']) {
+    assert.equal(parseTvInteractiveSelection(input), undefined);
+    assert.equal(tvInteractiveGuidance(input), undefined);
+  }
+  assert.equal(tvInteractiveHandoff({ aspectRatio: 'injected' }), prefix + '{}');
+  for (const aspectRatioSource of ['explicit', 'default'] as const) {
+    const hiddenInstructions = tvInteractiveHandoff({ aspectRatio: '16:9', aspectRatioSource });
+    const current: SuperAgentMessage = { id: 'user', role: 'user', text: '帮我把这个故事改编成短剧。十年后她回到小镇。', createdAt: 1, hiddenInstructions };
+    assert.equal(adaptationTurnGuidance('tv', [current], current), undefined);
+    const guidance = tvInteractiveGuidance(hiddenInstructions)!;
+    assert.match(guidance, aspectRatioSource === 'explicit' ? /16:9 exactly/ : /user prompt.*default to 16:9/);
+    for (const term of ['references/interactive-drama.md', 'scenario="interactive-drama"', 'interactive_audit', 'opendesign_present']) {
+      assert.ok(guidance.includes(term));
+    }
+    const input = buildPilotInput({ text: current.text, attachments: 'script.md', tvInteractive: guidance, tvAdaptation: 'other' });
+    assert.match(input, /<opendesign_tv_interactive>/);
+    assert.doesNotMatch(input, /<opendesign_tv_adaptation>/);
+  }
+  assert.match(tvInteractiveGuidance(tvInteractiveHandoff())!, /default to 9:16/);
+  assert.match(buildPilotInput({ text: 'story', tvAdaptation: 'adapt' }), /<opendesign_tv_adaptation>/);
 });

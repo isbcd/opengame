@@ -1,6 +1,5 @@
-import { tvAdaptationHandoff } from '../../../shared/tv-adaptation-handoff';
 import type { ExploreCampaign } from '../motion/campaignAttribution';
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { DeferredHomeTemplateGallery } from './DeferredHomeTemplateGallery';
 import type { AdsStudioDraft } from '../scenario/ScenarioHub';
 import { useCloudDisklessMode, usePrivateCacheEpoch } from '../utils/cloudRuntime';
@@ -21,12 +20,14 @@ import type { McpEntry } from '../motion/pageTracking';
 import { SettingsSurfaceBoundary } from '../motion/SettingsSurfaceBoundary';
 import type { SkillParameters } from '../motion/skillCatalog';
 import type { SoundTabId } from '../motion/soundTabs';
+import { getPrivateAccountLeaveEpoch } from '../motion/swrCache';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import {
   buildTvCanvasArtifactUrl,
   isAllowedTvHandoffFile,
   parseTvStudioWorkspaceSubPath,
   readValidTvWorkspaceId,
+  resolveTvLaunchTurn,
   TV_HANDOFF_MAX_FILES,
   TV_HANDOFF_MAX_TOTAL_BYTES,
   TV_HANDOFF_UPLOAD_TIMEOUT_MS,
@@ -209,9 +210,8 @@ export function RouteViewport({
     targetLabel?: string;
   } | null>(null);
   const remixSeedSeqRef = useRef(0);
-  const tvHandoffInFlightRef = useRef(false);
   const tvHandoffAbortRef = useRef<AbortController | null>(null);
-  const tvStudioActiveRef = useRef(false);
+  const tvWorkspaceRef = useRef<string | undefined>(undefined);
   const openGameStudioDetail = (gameId?: string, view?: 'templates' | 'news') => {
     const gameStudio = creativeStudios.find(
       (s): s is TechniqueStudio => s.surface === 'techniques' && s.id === 'game',
@@ -270,17 +270,15 @@ export function RouteViewport({
     [tvCanvasKind, tvCanvasProjectId, tvCanvasId, tvStoryId, tvInteractiveMode, activeTvWorkspaceId],
   );
   const tvStudioActive = page.specialty?.id === 'tv' && !skillsOpen && !settings && !templatesPage && !tvCanvasCompanionActive;
-  tvStudioActiveRef.current = tvStudioActive;
-  useEffect(() => {
-    if (!tvStudioActive && tvHandoffAbortRef.current) {
-      tvHandoffAbortRef.current.abort();
+  useLayoutEffect(() => {
+    tvWorkspaceRef.current = tvStudioActive ? activeTvWorkspaceId : undefined;
+    return () => {
+      // Invalidate the request even if the user switches back before an upload resolves.
+      tvWorkspaceRef.current = undefined;
+      tvHandoffAbortRef.current?.abort();
       tvHandoffAbortRef.current = null;
-    }
-  }, [tvStudioActive]);
-  useEffect(() => () => {
-    tvHandoffAbortRef.current?.abort();
-    tvHandoffAbortRef.current = null;
-  }, []);
+    };
+  }, [tvStudioActive, activeTvWorkspaceId]);
   const keepAliveRouteId = activeRoute.id === 'game' || designStudioCloudActive || tvCanvasCompanionActive ? 'agent' : activeRoute.id;
   const keepAliveVisited = useKeepAliveVisited(keepAliveRouteId, [
     ...(page.explore ? (['explore'] as const) : []),
@@ -817,6 +815,12 @@ export function RouteViewport({
             subPath={tvCanvasCompanionActive ? '/' : (page.tvPath ?? null)}
             onSubPathChange={nextPath => navigatePage({ tvPath: nextPath }, true)}
             onOpenSuperAgent={async launch => {
+              const sourceWorkspaceId = activeTvWorkspaceId;
+              const sourceEpoch = getPrivateAccountLeaveEpoch();
+              const inSourceWorkspace = () => !!sourceWorkspaceId && tvWorkspaceRef.current === sourceWorkspaceId
+                && sourceEpoch === getPrivateAccountLeaveEpoch();
+              const cancelled = () => ({ ok: false, error: t('Upload cancelled after leaving Short Drama Studio') });
+              if (!inSourceWorkspace()) return cancelled();
               const prompt = launch.prompt.trim();
               const files = launch.files ?? [];
               const tvProjectId = launch.projectId?.trim() || undefined;
@@ -825,7 +829,7 @@ export function RouteViewport({
               if (!prompt && files.length === 0 && !hasTvCanvas) {
                 return { ok: false, error: t('Empty launch request') };
               }
-              if (tvHandoffInFlightRef.current) {
+              if (tvHandoffAbortRef.current) {
                 return { ok: false, error: t('A previous handoff is still uploading') };
               }
               if (files.length > TV_HANDOFF_MAX_FILES) {
@@ -862,47 +866,31 @@ export function RouteViewport({
                 uploadController.abort();
               }, TV_HANDOFF_UPLOAD_TIMEOUT_MS);
               tvHandoffAbortRef.current = uploadController;
-              tvHandoffInFlightRef.current = true;
+              const interrupted = () => uploadController.signal.aborted || !inSourceWorkspace();
+              const interruption = () => {
+                if (!timedOut) return cancelled();
+                const error = t('Upload timed out. Please retry with fewer or smaller files.');
+                showToast(error, 'error');
+                return { ok: false, error };
+              };
               try {
                 const uploadedAttachments: SuperAgentResourceAttachment[] = [];
-                if (files.length > 0) {
-                  for (const file of files) {
-                    if (uploadController.signal.aborted || !tvStudioActiveRef.current) {
-                      const msg = timedOut
-                        ? t('Upload timed out. Please retry with fewer or smaller files.')
-                        : t('Upload cancelled after leaving Short Drama Studio');
-                      if (timedOut) showToast(msg, 'error');
-                      return { ok: false, error: msg };
-                    }
-                    try {
-                      uploadedAttachments.push(
-                        await uploadSuperAgentFile(file, undefined, { signal: uploadController.signal }),
-                      );
-                    } catch (error) {
-                      if (uploadController.signal.aborted || !tvStudioActiveRef.current) {
-                        const msg = timedOut
-                          ? t('Upload timed out. Please retry with fewer or smaller files.')
-                          : t('Upload cancelled after leaving Short Drama Studio');
-                        if (timedOut) showToast(msg, 'error');
-                        return { ok: false, error: msg };
-                      }
-                      const detail = error instanceof Error && error.message ? error.message : t('Upload failed');
-                      const msg = t('Could not upload {name}: {error}', { name: file.name || t('file'), error: detail });
-                      showToast(msg, 'error');
-                      // Stop immediately on the first upload failure and never drop staged files.
-                      return { ok: false, error: msg };
-                    }
+                for (const file of files) {
+                  if (interrupted()) return interruption();
+                  try {
+                    uploadedAttachments.push(await uploadSuperAgentFile(file, undefined, { signal: uploadController.signal }));
+                  } catch (error) {
+                    if (interrupted()) return interruption();
+                    const detail = error instanceof Error && error.message ? error.message : t('Upload failed');
+                    const msg = t('Could not upload {name}: {error}', { name: file.name || t('file'), error: detail });
+                    showToast(msg, 'error');
+                    return { ok: false, error: msg };
                   }
                 }
-                if (uploadController.signal.aborted || !tvStudioActiveRef.current) {
-                  const msg = timedOut
-                    ? t('Upload timed out. Please retry with fewer or smaller files.')
-                    : t('Upload cancelled after leaving Short Drama Studio');
-                  if (timedOut) showToast(msg, 'error');
-                  return { ok: false, error: msg };
-                }
+                if (interrupted()) return interruption();
 
-                const title = launch.title || prompt.slice(0, 48) || t('Short Drama Studio');
+                const turn = resolveTvLaunchTurn(launch, t);
+                const { title, ratioSource } = turn;
                 const attachments: SuperAgentResourceAttachment[] = [...uploadedAttachments];
                 if (tvProjectId) {
                   attachments.push({
@@ -919,7 +907,7 @@ export function RouteViewport({
                     kind: 'param',
                     optionKey: 'tvAspectRatio',
                     label: launch.aspectRatio,
-                    source: 'explicit',
+                    source: ratioSource,
                   });
                 }
                 if (launch.executionMode && launch.executionMode !== 'auto') {
@@ -931,23 +919,23 @@ export function RouteViewport({
                   });
                 }
 
-                const isZeroToOneWithoutAttachments = !tvProjectId && attachments.length === 0;
                 const shouldAutoSend = typeof launch.autoSend === 'boolean'
                   ? launch.autoSend
                   : Boolean(prompt || files.length > 0);
+                if (interrupted()) return interruption();
                 queueSuperAgentHandoff({
-                  prompt: prompt || (files.length > 0 ? t('Create a video from the attached reference') : ''),
+                  prompt: turn.prompt,
                   title,
                   mode: 'tv',
-                  ...(launch.intent === 'adapt_drama' ? { hiddenInstructions: tvAdaptationHandoff(launch.adaptation, launch.aspectRatio) } : {}),
+                  hiddenInstructions: turn.hiddenInstructions,
                   newChat: true,
                   autoSend: shouldAutoSend,
                   ...(attachments.length > 0 ? { attachments } : {}),
                   ...(contextTags.length > 0 ? { contextTags } : {}),
                   ...(launch.permissionMode ? { permissionMode: launch.permissionMode } : {}),
                   ...(launch.modelId ? { modelId: launch.modelId } : {}),
-                  interactionTrack: isZeroToOneWithoutAttachments && launch.intent !== 'adapt_drama' ? 'creative-align' : 'direct',
-                  supportsChoiceCard: isZeroToOneWithoutAttachments,
+                  interactionTrack: turn.interactionTrack,
+                  supportsChoiceCard: turn.supportsChoiceCard,
                   ...(hasTvCanvas
                     ? {
                         initialArtifact: {
@@ -955,19 +943,20 @@ export function RouteViewport({
                           kind: 'web',
                           title,
                           subtitle: 'Short Drama Studio',
-                          url: buildTvCanvasArtifactUrl(tvProjectId!, tvCanvasId!, activeTvWorkspaceId),
+                          url: buildTvCanvasArtifactUrl(tvProjectId!, tvCanvasId!, sourceWorkspaceId),
                         },
                       }
                     : {}),
                 });
+                if (interrupted()) return interruption();
                 navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: null, templates: false });
+                if (interrupted()) return interruption();
                 return { ok: true };
               } finally {
                 window.clearTimeout(uploadTimeoutId);
                 if (tvHandoffAbortRef.current === uploadController) {
                   tvHandoffAbortRef.current = null;
                 }
-                tvHandoffInFlightRef.current = false;
               }
             }}
           />

@@ -3,6 +3,7 @@
 // continued from the recorded input and event cursor, and an input the conversation no longer follows is
 // cancelled before the next one is sent.
 import test from 'node:test';
+import { tvInteractiveHandoff } from '../shared/tv-interactive-handoff.ts';
 import { tvAdaptationHandoff, tvAdaptationSelection } from '../shared/tv-adaptation-handoff.ts';
 import assert from 'node:assert/strict';
 import { extractActionCardFromTool, type SuperAgentConversations } from '../gateway/super-agent.ts';
@@ -3814,6 +3815,48 @@ test('picking a turn up: the configured limit counts from the turn\'s original s
   } finally {
     setPilotTurnLimitMs(undefined);
   }
+}));
+
+test('a text-only interactive TV launch reaches Pilot without a clarification lock', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ title: 'Mystery' });
+    const requestId = 'interactive-launch';
+    await service().start(chat.id, {
+      requestId, text: 'A mystery', mode: 'tv', hiddenInstructions: tvInteractiveHandoff(),
+      interactionTrack: 'creative-align', supportsChoiceCard: true,
+    }, runtime);
+    const id = pilotInputRequestId(chat.id, requestId);
+    await until(() => pilot.inputs.has(id), 'Pilot received the interactive launch');
+    pilot.emit(reply('1', 'Ready'));
+    pilot.finish(id, 'completed');
+    const done = await service().waitForChat(chat.id);
+    const user = done.messages.find(message => message.role === 'user');
+    assert.equal(user?.interactionTrack, 'creative-align');
+    assert.equal(user?.supportsChoiceCard, true);
+    assert.match(pilot.texts[0], /<opendesign_tv_interactive>/);
+    assert.doesNotMatch(pilot.texts[0], /<clarification>|<opendesign_tv_adaptation>/);
+  });
+}));
+
+test('ordinary TV cannot opt into choice cards with client flags alone', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ title: 'Mystery' });
+    const requestId = 'ordinary-tv';
+    await service().start(chat.id, {
+      requestId, text: 'A mystery', mode: 'tv', interactionTrack: 'creative-align', supportsChoiceCard: true,
+    }, runtime);
+    const id = pilotInputRequestId(chat.id, requestId);
+    await until(() => pilot.inputs.has(id), 'Pilot received the ordinary TV launch');
+    pilot.emit(reply('1', 'Ready'));
+    pilot.finish(id, 'completed');
+    const done = await service().waitForChat(chat.id);
+    const user = done.messages.find(message => message.role === 'user');
+    assert.equal(user?.interactionTrack, 'direct');
+    assert.equal(user?.supportsChoiceCard, false);
+    assert.match(pilot.texts[0], /<clarification>forbid<\/clarification>/);
+  });
 }));
 
 test('TV adaptation carries only the selected source, direction and revision into genuine Pilot input', () => fixture(async store => {

@@ -1,3 +1,4 @@
+import { extractStoryInputFromParams, normalizeNodeSettings, normalizeStoredStoryIds, normalizeStorySettings } from './internal-interactive-normalize.ts';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import type { Pool, PoolClient } from 'pg';
@@ -3937,11 +3938,18 @@ export function internalSuperAgentRoutes(
     });
   }
 
-  function normalizeInteractiveNode(raw: unknown, index: number): StoryNode {
+  function normalizeInteractiveNode(
+    raw: unknown, index: number, cast: InteractiveStoryDocument['cast'], previous?: StoryNode,
+  ): StoryNode {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       throw new Denied(400, 'INVALID_STORY_NODE');
     }
-    const n = raw as Record<string, unknown>;
+    const patch = raw as Record<string, unknown>;
+    const n = previous ? {
+      ...previous, ...patch, id: previous.id,
+      position: patch.position && typeof patch.position === 'object' && !Array.isArray(patch.position) ? patch.position : previous.position,
+      media: mergePreservingInteractiveMedia(previous.media, patch.media),
+    } as Record<string, unknown> : patch;
     const rawRole =
       typeof n.role === 'string' && n.role.trim()
         ? n.role.trim().toLowerCase()
@@ -4001,7 +4009,7 @@ export function internalSuperAgentRoutes(
             ...ch,
             id: typeof ch.id === 'string' && ch.id.trim() ? ch.id.trim() : `${nodeId}-choice-${cIdx + 1}`,
             label,
-            targetNodeId: targetCandidate ?? null,
+            targetNodeId: targetCandidate?.trim() ?? null,
             ...(ch.condition !== undefined ? { condition: normalizeInteractiveCondition(ch.condition) } : {}),
             ...(ch.effects !== undefined ? { effects: normalizeInteractiveEffects(ch.effects) } : {}),
           };
@@ -4087,100 +4095,10 @@ export function internalSuperAgentRoutes(
           ? n.prompt
           : undefined;
 
-    const rawChoiceTrigger =
-      n.choiceTrigger && typeof n.choiceTrigger === 'object' && !Array.isArray(n.choiceTrigger)
-        ? (n.choiceTrigger as Record<string, unknown>)
-        : n.choice_trigger && typeof n.choice_trigger === 'object' && !Array.isArray(n.choice_trigger)
-          ? (n.choice_trigger as Record<string, unknown>)
-          : undefined;
-    const readFiniteNumber = (v: unknown): number | undefined =>
-      typeof v === 'number' && Number.isFinite(v) ? v : undefined;
-    const readNonNegNumber = (v: unknown): number | undefined =>
-      typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
-    const readOptionalString = (v: unknown): string | undefined =>
-      typeof v === 'string' && v.trim() ? v.trim() : undefined;
-    const hoistedCountdownMs =
-      readNonNegNumber(n.countdownMs)
-      ?? readNonNegNumber(n.countdown_ms)
-      ?? (readNonNegNumber(n.countdownSec) !== undefined ? Math.round(readNonNegNumber(n.countdownSec)! * 1000) : undefined)
-      ?? (readNonNegNumber(n.countdownSeconds) !== undefined ? Math.round(readNonNegNumber(n.countdownSeconds)! * 1000) : undefined)
-      ?? readNonNegNumber(rawChoiceTrigger?.countdownMs)
-      ?? readNonNegNumber(rawChoiceTrigger?.countdown_ms);
-    const topLevelTriggerAtMs =
-      readFiniteNumber(n.triggerAtMs) ?? readFiniteNumber(n.trigger_at_ms);
-    const hoistedTriggerAtMs =
-      topLevelTriggerAtMs
-      ?? readFiniteNumber(rawChoiceTrigger?.triggerAtMs)
-      ?? readFiniteNumber(rawChoiceTrigger?.trigger_at_ms);
-    const hoistedTimeoutChoiceId =
-      readOptionalString(n.timeoutChoiceId)
-      ?? readOptionalString(n.timeout_choice_id)
-      ?? readOptionalString(rawChoiceTrigger?.timeoutChoiceId)
-      ?? readOptionalString(rawChoiceTrigger?.timeout_choice_id);
-    const rawTimeoutTarget =
-      n.timeoutTargetNodeId !== undefined
-        ? n.timeoutTargetNodeId
-        : n.timeout_target_node_id !== undefined
-          ? n.timeout_target_node_id
-          : rawChoiceTrigger?.timeoutTargetNodeId !== undefined
-            ? rawChoiceTrigger.timeoutTargetNodeId
-            : rawChoiceTrigger?.timeout_target_node_id;
-    const hoistedTimeoutTargetNodeId =
-      rawTimeoutTarget === null ? null : readOptionalString(rawTimeoutTarget);
-    const hoistedPauseOnPrompt =
-      typeof n.pauseOnPrompt === 'boolean'
-        ? n.pauseOnPrompt
-        : typeof n.pause_on_prompt === 'boolean'
-          ? n.pause_on_prompt
-          : typeof rawChoiceTrigger?.pauseOnPrompt === 'boolean'
-            ? rawChoiceTrigger.pauseOnPrompt
-            : typeof rawChoiceTrigger?.pause_on_prompt === 'boolean'
-              ? rawChoiceTrigger.pause_on_prompt
-              : undefined;
-    const hasChoiceTriggerData =
-      rawChoiceTrigger !== undefined
-      || hoistedCountdownMs !== undefined
-      || hoistedTriggerAtMs !== undefined
-      || hoistedTimeoutChoiceId !== undefined
-      || hoistedTimeoutTargetNodeId !== undefined
-      || hoistedPauseOnPrompt !== undefined;
-    const choiceTrigger = hasChoiceTriggerData
-      ? {
-          mode:
-            topLevelTriggerAtMs !== undefined
-              ? ('at_time' as const)
-              : rawChoiceTrigger?.mode === 'at_time' || rawChoiceTrigger?.mode === 'at_end'
-                ? rawChoiceTrigger.mode
-                : hoistedTriggerAtMs !== undefined
-                  ? ('at_time' as const)
-                  : ('at_end' as const),
-          ...(hoistedTriggerAtMs !== undefined ? { triggerAtMs: hoistedTriggerAtMs } : {}),
-          ...(hoistedCountdownMs !== undefined ? { countdownMs: hoistedCountdownMs } : {}),
-          ...(hoistedTimeoutChoiceId !== undefined ? { timeoutChoiceId: hoistedTimeoutChoiceId } : {}),
-          ...(hoistedTimeoutTargetNodeId !== undefined ? { timeoutTargetNodeId: hoistedTimeoutTargetNodeId } : {}),
-          ...(hoistedPauseOnPrompt !== undefined ? { pauseOnPrompt: hoistedPauseOnPrompt } : {}),
-        }
-      : undefined;
-
-    const {
-      countdownMs: _c1,
-      countdown_ms: _c2,
-      countdownSec: _c3,
-      countdownSeconds: _c4,
-      triggerAtMs: _t1,
-      trigger_at_ms: _t2,
-      timeoutChoiceId: _tc1,
-      timeout_choice_id: _tc2,
-      timeoutTargetNodeId: _tt1,
-      timeout_target_node_id: _tt2,
-      pauseOnPrompt: _p1,
-      pause_on_prompt: _p2,
-      choice_trigger: _ct1,
-      ...restNode
-    } = n;
-
     return {
-      ...restNode,
+      ...n,
+      ...normalizeNodeSettings(patch, cast, previous),
+      ...(typeof n.nextNodeId === 'string' ? { nextNodeId: n.nextNodeId.trim() } : {}),
       id: nodeId,
       code: typeof n.code === 'string' && n.code.trim() ? n.code.trim() : String(index + 1).padStart(2, '0'),
       title: nodeTitle,
@@ -4190,7 +4108,6 @@ export function internalSuperAgentRoutes(
       position,
       media,
       choices,
-      ...(choiceTrigger ? { choiceTrigger } : {}),
       events,
       ...(ending ? { ending } : {}),
     } as StoryNode;
@@ -4203,7 +4120,7 @@ export function internalSuperAgentRoutes(
       blank.nodes[0].media.placeholderConfirmed = true;
       return blank;
     }
-    return storySchema.parse({ ...row.draft, projectId: row.project_id, id: row.story_id });
+    return normalizeStoredStoryIds(storySchema.parse({ ...row.draft, projectId: row.project_id, id: row.story_id }));
   }
 
   function normalizeInteractiveVariables(rawVars: unknown): unknown[] {
@@ -4267,7 +4184,8 @@ export function internalSuperAgentRoutes(
     title?: string;
     aspectRatio?: StoryAspectRatio;
     canvasId?: string;
-    storyInput?: Record<string, unknown>;
+    storyInput: Record<string, unknown>;
+    warnings: string[];
     previous?: InteractiveStoryDocument;
   }): InteractiveStoryDocument {
     const rawStory = input.storyInput;
@@ -4281,13 +4199,7 @@ export function internalSuperAgentRoutes(
       sourceCanvasId: input.canvasId ?? (typeof rawStory?.sourceCanvasId === 'string' ? rawStory.sourceCanvasId : undefined),
     });
 
-    if (!rawStory) {
-      return storySchema.parse({
-        ...base,
-        ...(input.previous ? { revision: input.previous.revision, createdAt: input.previous.createdAt, storyVersion: input.previous.storyVersion } : {}),
-      });
-    }
-
+    const settings = normalizeStorySettings(rawStory, input.previous, input.warnings);
     const previousById = new Map((input.previous?.nodes ?? []).map(n => [n.id, n]));
     const nodes = Array.isArray(rawStory.nodes)
       ? rawStory.nodes.map((node, idx) => {
@@ -4298,11 +4210,11 @@ export function internalSuperAgentRoutes(
               const restoredMedia = mergePreservingInteractiveMedia(prevNode.media, rec.media);
               return normalizeInteractiveNode(
                 { ...rec, ...(restoredMedia ? { media: restoredMedia } : {}) },
-                idx,
+                idx, settings.cast,
               );
             }
           }
-          return normalizeInteractiveNode(node, idx);
+          return normalizeInteractiveNode(node, idx, settings.cast);
         })
       : base.nodes;
     const startNodeId =
@@ -4319,6 +4231,7 @@ export function internalSuperAgentRoutes(
     return storySchema.parse({
       ...base,
       ...restoredRawStory,
+      ...settings,
       schemaVersion: INTERACTIVE_SCHEMA_VERSION,
       storyVersion: input.previous ? input.previous.storyVersion : (typeof rawStory.storyVersion === 'number' ? rawStory.storyVersion : 1),
       id: input.storyId,
@@ -4452,59 +4365,16 @@ export function internalSuperAgentRoutes(
       ...(rawStory.coverUrl === INLINE_MEDIA_OMITTED_MARKER ? { coverUrl: previous.coverUrl } : {}),
       ...(rawStory.coverAssetPath === INLINE_MEDIA_OMITTED_MARKER ? { coverAssetPath: previous.coverAssetPath } : {}),
     };
-    if (Array.isArray(rawStory.cast) && Array.isArray(previous.cast) && previous.cast.length > 0) {
-      const prevCastById = new Map(previous.cast.map(member => [member.id, member]));
-      out.cast = rawStory.cast.map(member => {
-        if (!member || typeof member !== 'object' || Array.isArray(member)) return member;
-        const rec = member as Record<string, unknown>;
-        const prev = typeof rec.id === 'string' ? prevCastById.get(rec.id.trim()) : undefined;
-        if (!prev) return member;
-        return {
-          ...rec,
-          ...(rec.referenceUrl === INLINE_MEDIA_OMITTED_MARKER ? { referenceUrl: prev.referenceUrl } : {}),
-          ...(rec.referenceAssetPath === INLINE_MEDIA_OMITTED_MARKER ? { referenceAssetPath: prev.referenceAssetPath } : {}),
-        };
-      });
-    }
     return out;
   }
 
-  function mergeInteractiveNodePatch(
-    existingNode: StoryNode,
-    incomingRaw: Record<string, unknown>,
-    index: number,
-  ): StoryNode {
-    const mergedMedia = mergePreservingInteractiveMedia(existingNode.media, incomingRaw.media);
-    const mergedPosition =
-      incomingRaw.position && typeof incomingRaw.position === 'object' && !Array.isArray(incomingRaw.position)
-        ? incomingRaw.position
-        : existingNode.position;
-    const incomingChoiceTrigger =
-      incomingRaw.choiceTrigger && typeof incomingRaw.choiceTrigger === 'object' && !Array.isArray(incomingRaw.choiceTrigger)
-        ? (incomingRaw.choiceTrigger as Record<string, unknown>)
-        : incomingRaw.choice_trigger && typeof incomingRaw.choice_trigger === 'object' && !Array.isArray(incomingRaw.choice_trigger)
-          ? (incomingRaw.choice_trigger as Record<string, unknown>)
-          : undefined;
-    const mergedChoiceTrigger =
-      existingNode.choiceTrigger && incomingChoiceTrigger
-        ? { ...existingNode.choiceTrigger, ...incomingChoiceTrigger }
-        : incomingChoiceTrigger ?? existingNode.choiceTrigger;
-    return normalizeInteractiveNode(
-      {
-        ...existingNode,
-        ...incomingRaw,
-        id: existingNode.id,
-        position: mergedPosition,
-        ...(mergedMedia ? { media: mergedMedia } : {}),
-        ...(mergedChoiceTrigger ? { choiceTrigger: mergedChoiceTrigger } : {}),
-      },
-      index,
-    );
-  }
-
-  function toStoryGraph(row: { story_id: string; project_id: string; draft: Record<string, unknown> }): TvInternalInteractiveStoryGraph {
+  function toStoryGraph(
+    row: { story_id: string; project_id: string; draft: Record<string, unknown> },
+    mode: 'full' | 'summary' = 'full',
+  ): TvInternalInteractiveStoryGraph {
     const sanitizedDraft = row.draft ? sanitizeInteractiveStoryForAgentResponse(row.draft) : {};
     return {
+      ...(mode === 'full' ? sanitizedDraft : {}),
       id: row.story_id,
       projectId: row.project_id,
       title: typeof sanitizedDraft.title === 'string' ? sanitizedDraft.title : undefined,
@@ -4533,7 +4403,7 @@ export function internalSuperAgentRoutes(
          ORDER BY draft->>'updatedAt' DESC NULLS LAST, story_id`,
         [workspaceId, projectId],
       );
-      return c.json({ stories: rows.map(toStoryGraph) });
+      return c.json({ stories: rows.map(row => toStoryGraph(row, 'summary')) });
     }
     const { rows } = await db.query<{ story_id: string; project_id: string; draft: Record<string, unknown> }>(
       `SELECT story_id, project_id, draft FROM tv_interactive_stories
@@ -4570,7 +4440,7 @@ export function internalSuperAgentRoutes(
          ORDER BY draft->>'updatedAt' DESC NULLS LAST, story_id`,
         [workspaceId, projectId],
       );
-      return c.json({ stories: rows.map(toStoryGraph) });
+      return c.json({ stories: rows.map(row => toStoryGraph(row, 'summary')) });
     }
     if (subAction === 'get') {
       const access = await checkInternalProjectAccess(db, scope, projectId, 'read');
@@ -4603,22 +4473,8 @@ export function internalSuperAgentRoutes(
       const title = typeof params.title === 'string' && params.title.trim() ? params.title.trim() : undefined;
       const aspectRatio = parseInteractiveAspectRatio(params.aspectRatio);
       const canvasId = typeof params.canvasId === 'string' && params.canvasId.trim() ? params.canvasId.trim() : undefined;
-      const rawStoryObj =
-        params.story && typeof params.story === 'object' && !Array.isArray(params.story)
-          ? (params.story as Record<string, unknown>)
-          : Array.isArray(params.nodes)
-            ? {
-                ...(title ? { title } : {}),
-                ...(aspectRatio ? { aspectRatio } : {}),
-                ...(typeof params.startNodeId === 'string'
-                  ? { startNodeId: params.startNodeId }
-                  : typeof params.start === 'string'
-                    ? { startNodeId: params.start }
-                    : {}),
-                ...(Array.isArray(params.variables) ? { variables: params.variables } : {}),
-                nodes: params.nodes,
-              }
-            : undefined;
+      const rawStoryObj = extractStoryInputFromParams(params);
+      const warnings: string[] = [];
 
       if (subAction === 'create' || subAction === 'replace') {
         const requestedStoryId =
@@ -4639,7 +4495,7 @@ export function internalSuperAgentRoutes(
           }
           const previous = existingRow ? hydrateExistingStoryRow(existingRow) : undefined;
           let candidate: InteractiveStoryDocument;
-          if (!rawStoryObj && !previous && (params.mode === 'template' || params.mode === 'script' || params.mode === 'blank')) {
+          if (!Array.isArray(rawStoryObj.nodes) && !previous && (params.mode === 'template' || params.mode === 'script' || params.mode === 'blank')) {
             const generated = createInteractiveStory(projectId, {
               mode: params.mode,
               ...(typeof params.templateId === 'string' ? { templateId: params.templateId } : {}),
@@ -4648,7 +4504,9 @@ export function internalSuperAgentRoutes(
               ...(aspectRatio ? { aspectRatio } : {}),
               ...(canvasId ? { sourceCanvasId: canvasId } : {}),
             });
-            candidate = storySchema.parse({ ...generated, id: storyId, projectId });
+            candidate = storySchema.parse({
+              ...generated, ...normalizeStorySettings(rawStoryObj, generated, warnings), id: storyId, projectId,
+            });
           } else {
             candidate = buildCanonicalInteractiveStory({
               projectId,
@@ -4657,13 +4515,14 @@ export function internalSuperAgentRoutes(
               aspectRatio,
               canvasId,
               storyInput: rawStoryObj,
+              warnings,
               previous,
             });
           }
           return saveInteractiveStory(tx, workspaceId, candidate, previous);
         });
         return c.json(
-          { projectId, storyId: saved.id, saved: true, story: sanitizeInteractiveStoryForAgentResponse(saved as unknown as Record<string, unknown>) },
+          { projectId, storyId: saved.id, saved: true, ...(warnings.length ? { warnings } : {}), story: sanitizeInteractiveStoryForAgentResponse(saved as unknown as Record<string, unknown>) },
           subAction === 'create' ? 201 : 200,
         );
       }
@@ -4712,22 +4571,23 @@ export function internalSuperAgentRoutes(
           if (existingRow.project_id !== projectId) throw new Denied(409, 'STORY_PROJECT_CONFLICT');
           const previous = hydrateExistingStoryRow(existingRow);
 
-          const patchAspect = aspectRatio ?? (rawStoryObj ? parseInteractiveAspectRatio(rawStoryObj.aspectRatio) : undefined);
+          const settings = normalizeStorySettings(rawStoryObj, previous, warnings);
+          const patchAspect = parseInteractiveAspectRatio(rawStoryObj.aspectRatio);
           let nextNodes = previous.nodes;
-          if (rawStoryObj && Array.isArray(rawStoryObj.nodes)) {
+          if (Array.isArray(rawStoryObj.nodes)) {
             if (params.replaceNodes === true) {
               const existingById = new Map(previous.nodes.map(n => [n.id, n]));
               nextNodes = rawStoryObj.nodes.map((node, idx) => {
                 if (!node || typeof node !== 'object' || Array.isArray(node)) {
-                  return normalizeInteractiveNode(node, idx);
+                  return normalizeInteractiveNode(node, idx, settings.cast);
                 }
                 const rec = node as Record<string, unknown>;
                 const existing = typeof rec.id === 'string' ? existingById.get(rec.id.trim()) : undefined;
-                if (!existing) return normalizeInteractiveNode(rec, idx);
+                if (!existing) return normalizeInteractiveNode(rec, idx, settings.cast);
                 const mergedMedia = mergePreservingInteractiveMedia(existing.media, rec.media);
                 return normalizeInteractiveNode(
                   { ...rec, ...(mergedMedia ? { media: mergedMedia } : {}) },
-                  idx,
+                  idx, settings.cast,
                 );
               });
             } else {
@@ -4750,10 +4610,10 @@ export function internalSuperAgentRoutes(
               }
               const mergedExisting = previous.nodes.map((existingNode, idx) => {
                 const patch = incomingById.get(existingNode.id);
-                return patch ? mergeInteractiveNodePatch(existingNode, patch, idx) : existingNode;
+                return patch ? normalizeInteractiveNode(patch, idx, settings.cast, existingNode) : existingNode;
               });
               const normalizedAdded = addedNodes.map((rec, offset) =>
-                normalizeInteractiveNode(rec, mergedExisting.length + offset),
+                normalizeInteractiveNode(rec, mergedExisting.length + offset, settings.cast),
               );
               nextNodes = [...mergedExisting, ...normalizedAdded];
             }
@@ -4770,18 +4630,16 @@ export function internalSuperAgentRoutes(
             if (nodePatch) {
               nextNodes = previous.nodes.map((existingNode, idx) =>
                 idx === nodeIndex
-                  ? mergeInteractiveNodePatch(existingNode, nodePatch, idx)
+                  ? normalizeInteractiveNode(nodePatch, idx, settings.cast, existingNode)
                   : existingNode,
               );
             }
           }
 
-          const sanitizedStoryPatch = rawStoryObj
-            ? restoreOmittedStoryInlineMedia(rawStoryObj, previous)
-            : undefined;
           const merged = storySchema.parse({
             ...previous,
-            ...(sanitizedStoryPatch ? { ...sanitizedStoryPatch } : {}),
+            ...restoreOmittedStoryInlineMedia(rawStoryObj, previous),
+            ...settings,
             schemaVersion: INTERACTIVE_SCHEMA_VERSION,
             id: previous.id,
             projectId: previous.projectId,
@@ -4795,7 +4653,7 @@ export function internalSuperAgentRoutes(
               typeof rawStoryObj?.startNodeId === 'string' && rawStoryObj.startNodeId.trim()
                 ? rawStoryObj.startNodeId.trim()
                 : previous.startNodeId,
-            variables: rawStoryObj && Array.isArray(rawStoryObj.variables) ? normalizeInteractiveVariables(rawStoryObj.variables) : previous.variables,
+            variables: Array.isArray(rawStoryObj.variables) ? normalizeInteractiveVariables(rawStoryObj.variables) : previous.variables,
             nodes: nextNodes,
           });
           return saveInteractiveStory(tx, workspaceId, merged, previous);
@@ -4804,6 +4662,7 @@ export function internalSuperAgentRoutes(
           projectId,
           storyId: saved.id,
           saved: true,
+          ...(warnings.length ? { warnings } : {}),
           story: sanitizeInteractiveStoryForAgentResponse(saved as unknown as Record<string, unknown>),
         });
       }
