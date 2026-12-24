@@ -33,6 +33,7 @@ import { warmCloudDisklessMode } from './utils/cloudRuntime';
 import { lazyWithChunkReload } from './utils/chunkReload';
 import { setActiveLocale } from './i18n/messages';
 import { parseLocalizedModelHubPath } from '../../shared/localized-model-hub';
+import { parseLocalizedHtmlCommunityPath } from '../../shared/localized-html-community';
 import { ensureLocaleNamespaces, isLocaleLoaded, readLocale } from './i18n/I18n';
 import { studioPathname } from './utils/publicBase';
 
@@ -175,7 +176,9 @@ function mountStudio() {
   });
 }
 
-const initialModelHubLocale = parseLocalizedModelHubPath(studioPathname())?.locale;
+const initialHtmlRoute = parseLocalizedHtmlCommunityPath(studioPathname());
+const initialModelHubLocale = parseLocalizedModelHubPath(studioPathname())?.locale
+  ?? (initialHtmlRoute?.explicitLocalePrefix ? initialHtmlRoute.locale : undefined);
 const initialLocale = initialModelHubLocale ?? readLocale();
 setActiveLocale(initialLocale);
 const initialNamespaces = resolveInitialI18nNamespaces(studioPathname(), location.search, location.hash);

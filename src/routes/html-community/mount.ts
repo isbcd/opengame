@@ -1,0 +1,178 @@
+import type { Hono, MiddlewareHandler } from 'hono';
+import { parseLocalizedHtmlCommunityPath } from '../../../shared/localized-html-community.ts';
+import type { AuthEnv } from '../../auth/middleware.ts';
+import type { AuthStore } from '../../auth/store.ts';
+import type { Database } from '../../db/client.ts';
+import type { WindowedRateLimiter } from '../../infra/request-rate-limit.ts';
+import { createCloudHtmlArtifactPublisher } from '../../services/html-community/cloud-publisher.ts';
+import { createPgHtmlCommunityStore } from '../../services/html-community/pg-store.ts';
+import { createHtmlCommunityPolicy } from '../../services/html-community/policy.ts';
+import {
+  extractHtmlCommunityCategoryParam,
+  extractHtmlCommunityItemParam,
+  getItemIndexableLocales,
+  injectHtmlCommunitySeo,
+  isHtmlCommunitySeoPath,
+  isProductionSeoOrigin,
+  renderHtmlCommunitySitemapXml,
+  resolveHtmlCommunityLegacyRedirect,
+} from '../../services/html-community/seo.ts';
+import { HtmlCommunityService } from '../../services/html-community/service.ts';
+import { createHtmlCommunityCmsRoutes } from './cms-admin.ts';
+import { createHtmlCommunityRoutes } from './index.ts';
+import { createHtmlSnapshotHostRoutes } from './snapshot-host.ts';
+
+export { resolveHtmlCommunityLegacyRedirect };
+
+type HtmlMountConfig = {
+  PREVIEW_PUBLIC_ORIGIN?: string;
+  objectStorageConfigured?: boolean;
+  APP_DATA_DIR?: string;
+  TRUST_PROXY_HOPS: number;
+  APP_PUBLIC_ORIGIN: string;
+  HTML_COMMUNITY_ENABLED?: boolean;
+  OPENDESIGN_HTML_MODERATION_TOKEN?: string;
+  OPENDESIGN_HTML_COMMUNITY_ADMIN_TOKEN?: string;
+  HTML_COMMUNITY_AUTO_APPROVE?: boolean;
+  HTML_COMMUNITY_FREE_MAX_BYTES?: number;
+  HTML_COMMUNITY_PAID_MAX_BYTES?: number;
+  HTML_COMMUNITY_FREE_DAILY_DEPLOYS?: number;
+  HTML_COMMUNITY_FREE_MAX_PUBLIC_LINKS?: number;
+  HTML_COMMUNITY_AUTO_APPROVE_MIN_SCORE?: number;
+};
+
+export function createHtmlCommunityRuntime(deps: {
+  db: Database;
+  storage: Parameters<typeof createCloudHtmlArtifactPublisher>[0]['storage'];
+  config: HtmlMountConfig;
+  shareOrigin: string;
+  appOrigin: string;
+}): { enabled: boolean; service: HtmlCommunityService } {
+  const enabled = deps.config.HTML_COMMUNITY_ENABLED !== false;
+  const publisher = createCloudHtmlArtifactPublisher({
+    shareOrigin: deps.shareOrigin,
+    trustedOrigins: [
+      deps.shareOrigin,
+      ...(deps.config.PREVIEW_PUBLIC_ORIGIN ? [deps.config.PREVIEW_PUBLIC_ORIGIN] : []),
+      deps.appOrigin,
+    ],
+    storage: deps.config.objectStorageConfigured ? deps.storage : undefined,
+    dataDir: deps.config.APP_DATA_DIR,
+  });
+  const policy = createHtmlCommunityPolicy({
+    freeMaxBundleBytes: deps.config.HTML_COMMUNITY_FREE_MAX_BYTES,
+    paidMaxBundleBytes: deps.config.HTML_COMMUNITY_PAID_MAX_BYTES,
+    freeDailyDeployLimit: deps.config.HTML_COMMUNITY_FREE_DAILY_DEPLOYS,
+    freeMaxPublicLinks: deps.config.HTML_COMMUNITY_FREE_MAX_PUBLIC_LINKS,
+    autoApproveEnabled: deps.config.HTML_COMMUNITY_AUTO_APPROVE,
+    autoApproveMinScore: deps.config.HTML_COMMUNITY_AUTO_APPROVE_MIN_SCORE,
+  });
+  const service = new HtmlCommunityService({
+    store: createPgHtmlCommunityStore(deps.db),
+    publisher,
+    policy,
+    adminToken: deps.config.OPENDESIGN_HTML_MODERATION_TOKEN || deps.config.OPENDESIGN_HTML_COMMUNITY_ADMIN_TOKEN,
+  });
+  return { enabled, service };
+}
+
+export function mountHtmlCommunityShareRoutes(
+  app: Hono<AuthEnv>,
+  deps: { service: HtmlCommunityService; shareOrigin: string; appOrigin: string },
+): void {
+  app.route('/share/html', createHtmlSnapshotHostRoutes(deps));
+}
+
+export function mountHtmlCommunityApiRoutes(
+  app: Hono<AuthEnv>,
+  deps: {
+    service: HtmlCommunityService;
+    authenticate: MiddlewareHandler<AuthEnv>;
+    authStore: AuthStore;
+    limiter: WindowedRateLimiter;
+    config: HtmlMountConfig;
+    shareOrigin: string;
+    appOrigin: string;
+    previewHostIsolationEnabled: boolean;
+  },
+): void {
+  app.route(
+    '/motion-api/html-community',
+    createHtmlCommunityRoutes({
+      service: deps.service,
+      authenticate: deps.authenticate,
+      authStore: deps.authStore,
+      limiter: deps.limiter,
+      trustProxyHops: deps.config.TRUST_PROXY_HOPS,
+      playOrigin: deps.shareOrigin,
+      frameAncestors: `'self' ${deps.config.APP_PUBLIC_ORIGIN}`,
+      isolatedPreview: deps.previewHostIsolationEnabled || deps.shareOrigin !== deps.appOrigin,
+    }),
+  );
+  app.route('/internal/cms/html-explore', createHtmlCommunityCmsRoutes({ service: deps.service }));
+
+  const serveHtmlSitemap = async () => {
+    const items = await deps.service.listPublicSeoItems().catch(() => {
+      // fail-open: return valid sitemap with static hub & category URLs if DB query transiently fails
+      return [];
+    });
+    const xml = renderHtmlCommunitySitemapXml(deps.config.APP_PUBLIC_ORIGIN, items);
+    return new Response(xml, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/xml; charset=utf-8',
+        'Cache-Control': 'public, max-age=300',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  };
+  app.get('/sitemap-html-explore.xml', serveHtmlSitemap);
+  app.get('/html-explore/sitemap.xml', serveHtmlSitemap);
+}
+
+export async function applyHtmlCommunitySeoToDocument(deps: {
+  service: HtmlCommunityService;
+  html: string;
+  pathname: string;
+  appPublicOrigin: string;
+}): Promise<{ html: string; notFound: boolean; robotsHeaders: Record<string, string> }> {
+  if (!isHtmlCommunitySeoPath(deps.pathname)) {
+    return { html: deps.html, notFound: false, robotsHeaders: {} };
+  }
+  const itemParam = extractHtmlCommunityItemParam(deps.pathname);
+  const categoryParam = extractHtmlCommunityCategoryParam(deps.pathname);
+  const htmlRoute = parseLocalizedHtmlCommunityPath(deps.pathname);
+  const seoItem = itemParam
+    ? await deps.service.findSeoItem(itemParam).catch(() => {
+        // fail-open: treat lookup errors as missing item (404 + noindex)
+        return null;
+      })
+    : null;
+  const missingItem = Boolean(itemParam && !seoItem);
+  const allPublicItems = !missingItem
+    ? await deps.service.listPublicSeoItems().catch(() => {
+        // fail-open: fall back to empty item list for SSR links
+        return [];
+      })
+    : [];
+  const listItems = !itemParam
+    ? (categoryParam ? allPublicItems.filter((entry) => entry.category === categoryParam) : allPublicItems)
+    : undefined;
+  const relatedItems = seoItem
+    ? allPublicItems
+        .filter((entry) => entry.id !== seoItem.id)
+        .sort((a, b) => Number(b.category === seoItem.category) - Number(a.category === seoItem.category) || b.stats.likes - a.stats.likes)
+        .slice(0, 6)
+    : undefined;
+  const html = injectHtmlCommunitySeo(deps.html, deps.pathname, deps.appPublicOrigin, seoItem, {
+    listItems,
+    relatedItems,
+    notFound: missingItem,
+  });
+  const itemHasLocale = !seoItem || !htmlRoute || getItemIndexableLocales(seoItem).includes(htmlRoute.locale);
+  const robotsHeaders: Record<string, string> =
+    missingItem || !isProductionSeoOrigin(deps.appPublicOrigin) || !itemHasLocale
+      ? { 'X-Robots-Tag': 'noindex, nofollow' }
+      : {};
+  return { html, notFound: missingItem, robotsHeaders };
+}

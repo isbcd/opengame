@@ -258,6 +258,13 @@ import { extractGamePreviewToken } from '../auth/game-preview-token.ts';
 import { type PilotTurnClaims } from '../auth/pilot-turn-token.ts';
 import { GameCommunityService } from '../services/game-community.ts';
 import { createFeedbackStore, createUserFeedbackRoutes } from '../routes/user-feedback.ts';
+import {
+  applyHtmlCommunitySeoToDocument,
+  createHtmlCommunityRuntime,
+  mountHtmlCommunityApiRoutes,
+  mountHtmlCommunityShareRoutes,
+  resolveHtmlCommunityLegacyRedirect,
+} from '../routes/html-community/mount.ts';
 import { modelPreviewExcludedOrigins, modelPreviewTickets, type ReadModelFile } from '../routes/games/model-preview.ts';
 import { createGamesRouter } from '../routes/games/index.ts';
 import {
@@ -3430,6 +3437,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
     storage: shareSnapshotStorage,
     cloudTracking,
   });
+  const { enabled: htmlCommunityEnabled, service: htmlCommunityService } = createHtmlCommunityRuntime({
+    db, storage, config, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin,
+  });
   const wechatPublish = bundleFiles && shelfGames ? new WechatCloudPublishService({
     projects: deps.gameProjectReadPort ?? shelfGames, files: bundleFiles, store: new WechatPublishStore(db),
     runner: deps.wechatCiRunner, cipher: new WechatCredentialCipher(config), egressIp: config.WECHAT_EGRESS_IP,
@@ -3445,29 +3455,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const mcpDispatcher = new McpToolDispatcher(
     config,
     { ...createMcpDomainPorts({
-      db, storage, queues,
-      config,
-      runtimeRoot,
-      authStore,
-      workspace,
-      files,
-      history,
-      catalog,
-      assets,
-      exports: exportsService,
-      workRounds,
-      assetNames,
-      archives,
-      importAssets,
-      gateway,
-      cloudTracking,
-      workUsableMilestones,
-      scenarioStores,
+      db, storage, queues, config, runtimeRoot, authStore, workspace, files, history, catalog, assets,
+      exports: exportsService, workRounds, assetNames, archives, importAssets, gateway, cloudTracking,
+      workUsableMilestones, scenarioStores, mediaJobs,
       designProjectsFor: designStudioEnabled
         ? async (owner) => (await loadCloudBridge(config, authStore, authCache, db)).designProjectsFor?.(owner) ?? null
         : undefined,
-      mediaJobs,
-    }), gamePublication: publication, motionPublication, designPublication, wechatPublish, publishApprovals,
+    }), gamePublication: publication, motionPublication, designPublication, htmlCommunity: htmlCommunityEnabled ? htmlCommunityService : undefined, wechatPublish, publishApprovals,
     // The cloud Pilot Agent's game tools run in the bridge against the Shelf revision Pilot committed (OPEND-6188).
     ...(isCloudBridgeEnabled(config)
       ? {
@@ -3819,6 +3813,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
       if (!shareHost) return c.notFound();
     } else if (c.req.path.startsWith('/share/design/')) {
       if (!shareHost) return c.notFound();
+    } else if (c.req.path.startsWith('/share/html/')) {
+      if (!shareHost || !htmlCommunityEnabled) return c.notFound();
     } else if (c.req.path.startsWith('/share/game/')) {
       if (!shareHost || !publication) return c.notFound();
     } else if (c.req.path === GAME_RUNTIME_ANALYTICS_RELAY_PATH) {
@@ -3841,21 +3837,12 @@ export function createApiApp(deps: CreateApiAppDeps): {
   // Tracking ingestion, public share beacons, and guest game plays share one limiter and one
   // client-IP resolver so proxy hops, header fallbacks and bucket eviction never drift across surfaces.
   const requestRateLimiter = new WindowedRateLimiter({ rateLimiter: deps.rateLimiter });
-  const sharePreviewTrackingOptions = {
-    cloudTracking,
-    rateLimiter: requestRateLimiter,
-    trustProxyHops: config.TRUST_PROXY_HOPS,
-  };
+  const sharePreviewTrackingOptions = { cloudTracking, rateLimiter: requestRateLimiter, trustProxyHops: config.TRUST_PROXY_HOPS };
   app.route('/share/motion', publicPreviewRoutes('motion', motionPublication, appOriginUrl.origin, sharePreviewTrackingOptions));
   app.route('/share/design', publicPreviewRoutes('design', designPublication, appOriginUrl.origin, sharePreviewTrackingOptions));
+  if (htmlCommunityEnabled) mountHtmlCommunityShareRoutes(app, { service: htmlCommunityService, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin });
   if (publication) {
-    app.route(
-      '/share/game',
-      publicPreviewRoutes('game', publication, appOriginUrl.origin, {
-        ...sharePreviewTrackingOptions,
-        analyticsEndpoint: gameRuntimeAnalytics?.relayUrl,
-      }),
-    );
+    app.route('/share/game', publicPreviewRoutes('game', publication, appOriginUrl.origin, { ...sharePreviewTrackingOptions, analyticsEndpoint: gameRuntimeAnalytics?.relayUrl }));
   }
 
   // 0. Cookie-less Preview Subdomain Isolation Middleware (c5)
@@ -4600,6 +4587,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
     trustProxyHops: config.TRUST_PROXY_HOPS,
     save: createFeedbackStore(db),
   }));
+
+  if (htmlCommunityEnabled) mountHtmlCommunityApiRoutes(app, { service: htmlCommunityService, authenticate: authMiddleware, authStore, limiter: requestRateLimiter, config, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin, previewHostIsolationEnabled });
 
   // POST /motion-api/feedback — Authoritative server persistence + `feedback_submitted` emission.
   // Stores optional free-text `note` strictly in first-party PG (`work_feedback`) and NEVER emits it to analytics.
@@ -5863,7 +5852,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
     const publicOrigin = studioDocumentOrigin(c, appOriginUrl, Boolean(config.STUDIO_CSP_ENFORCE_ORIGIN));
     if (!publicOrigin) return c.body(null, 403);
-    const notFoundRoute = isNotFoundSpaPath(pathname, requestUrl.search);
+    const legacyHtmlRedirect = htmlCommunityEnabled ? resolveHtmlCommunityLegacyRedirect(pathname, requestUrl.search) : null;
+    if (legacyHtmlRedirect) return c.redirect(legacyHtmlRedirect, 301);
+    let notFoundRoute = isNotFoundSpaPath(pathname, requestUrl.search);
 
     const page = await preparePage(c);
     if (page.redirect) return page.redirect;
@@ -5873,9 +5864,14 @@ export function createApiApp(deps: CreateApiAppDeps): {
     // while returning an authentic HTTP 404 status code.
     try {
       const rawHtml = await readFile(path.join(studioBuildDir, 'index.html'), 'utf8');
-      const localizedHtml = localizeStudioDocument(
-        rawHtml, pathname, config.APP_PUBLIC_ORIGIN, c.req.header('accept-language'),
-      );
+      let localizedHtml = localizeStudioDocument(rawHtml, pathname, config.APP_PUBLIC_ORIGIN, c.req.header('accept-language'));
+      let htmlRobotsHeaders: Record<string, string> = {};
+      if (htmlCommunityEnabled) {
+        const seo = await applyHtmlCommunitySeoToDocument({ service: htmlCommunityService, html: localizedHtml, pathname, appPublicOrigin: config.APP_PUBLIC_ORIGIN });
+        localizedHtml = seo.html;
+        if (seo.notFound) notFoundRoute = true;
+        htmlRobotsHeaders = seo.robotsHeaders;
+      }
       const renderedHtml = injectTrackingRuntimeConfigIntoHtml(
         injectRuntimeConfigIntoHtml(localizedHtml, browserObservabilityConfig),
         cloudTracking.browserConfig(),
@@ -5968,6 +5964,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
           ...htmlCacheHeaders,
           ...(notFoundRoute ? { 'Cache-Control': 'no-store' } : { ETag: etag }),
           'X-Content-Type-Options': 'nosniff',
+          ...htmlRobotsHeaders,
           ...originAgentClusterHeaders,
         },
       }));

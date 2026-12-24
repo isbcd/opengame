@@ -1,6 +1,7 @@
 import { findTechniqueStudio } from './studio-catalog.ts';
 import type { CapabilityDefinition } from './capability-registry.ts';
 import { MODEL_HUB_LOCALES, legacyLocalizedModelHubSlug, parseLocalizedModelHubPath } from './localized-model-hub.ts';
+import { parseLocalizedHtmlCommunityPath } from './localized-html-community.ts';
 import { copyPresentationParams, isWorkspaceSettingsPage } from './workspace-url.ts';
 
 /**
@@ -35,6 +36,9 @@ export const MOTION_RUNTIME_CONFIG_ROUTE = '/api/motion/runtime-config';
 export const SPA_ROUTE_PREFIXES = [
   '/',
   '/explore',
+  '/html-explore',
+  '/html',
+  '/profile',
   '/create',
   '/motion',
   '/short-drama',
@@ -215,6 +219,7 @@ export function isSpaRoutePath(pathname: string): boolean {
   if (isReservedBackendPath(normalized)) return false;
   if (NON_SPA_FILE_EXTENSION.test(normalized)) return false;
   if (parseLocalizedModelHubPath(pathname)) return true;
+  if (parseLocalizedHtmlCommunityPath(pathname)) return true;
   if (isWorkflowAppsSpaPath(normalized)) return true;
   return SPA_ROUTE_PREFIXES.some(prefix => prefix !== '/' && matchesPrefix(normalized, prefix));
 }
@@ -232,6 +237,7 @@ export function isStandaloneSpaPath(
   const normalized = normalizePathname(pathname);
   if (normalized === '/') return isWorkspaceSettingsPage(search, hash, capabilities);
   if (parseLocalizedModelHubPath(pathname)) return true;
+  if (parseLocalizedHtmlCommunityPath(pathname)) return true;
   if (isWorkflowAppsSpaPath(normalized)) return true;
   if (matchesPrefix(normalized, '/editor')) return false;
   const bookmark = gameBookmark(pathname);
@@ -315,6 +321,13 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
     query.set('hub', localizedHub);
     return `?${query.toString()}`;
   }
+  const localizedHtml = parseLocalizedHtmlCommunityPath(pathname);
+  if (localizedHtml) {
+    query.set('page', 'html');
+    if (localizedHtml.slug && !query.has('item')) query.set('item', localizedHtml.slug);
+    if (localizedHtml.category && !query.has('category')) query.set('category', localizedHtml.category);
+    return `?${query.toString()}`;
+  }
   const parts = normalized.slice(1).split('/').map(decodeSegment);
   const [head, second, third] = parts;
 
@@ -323,6 +336,10 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
       case 'explore':
         query.set('page', 'explore');
         if (second && !query.has('community')) query.set('community', second);
+        break;
+      case 'profile':
+        query.set('page', 'profile');
+        if (second && !query.has('tab')) query.set('tab', second);
         break;
       case 'create':
         query.set('page', 'create');
