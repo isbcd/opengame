@@ -15,7 +15,7 @@ import {
 import { localizeBundlePaths } from './bundle-paths.ts';
 import { normalizeHtmlCategory, normalizeHtmlTags } from './helpers.ts';
 import { runHtmlSafetyChecks } from '../../../shared/html-community-safety.ts';
-import { assertOwnerMayEdit, HtmlCommunityError } from './policy.ts';
+import { assertOwnerMayEdit, HtmlCommunityError, reviewedPreflight } from './policy.ts';
 import type {
   HtmlArtifactPublisherPort,
   HtmlCloudViewer,
@@ -162,7 +162,7 @@ export async function executeUploadAndDeploy(deps: {
   const rawFiles = await decodeUploadBundle(input, maxBytes);
   const { shaken, preflight } = prepareHtmlUpload(rawFiles, maxBytes, input.entryPath);
 
-  const now = Date.now();
+  const now = Math.max(Date.now(), (existing?.updatedAt ?? 0) + 1);
   const id = existing?.id ?? `sub-${randomUUID().slice(0, 12)}`;
   const resolvedTitle = (input.title ?? existing?.title ?? 'Untitled HTML').trim().slice(0, 160) || 'Untitled HTML';
   const slug = existing?.slug ?? `${safeHtmlSlug(resolvedTitle)}-${id.slice(-6)}`;
@@ -182,12 +182,15 @@ export async function executeUploadAndDeploy(deps: {
       }
     : preflight;
 
+  const declined = existing?.snapshotRevision === published.snapshotRevision
+    && (existing.moderationStatus === 'rejected' || existing.preflight?.snapshotReview?.decision === 'rejected');
   const autoApproved =
     visibility === 'public'
+    && !declined
     && !duplicate
     && deps.policy.shouldAutoApprove(finalPreflight.ok, finalPreflight.autoScore);
   const moderationStatus: HtmlCommunityModerationStatus =
-    autoApproved ? 'approved' : visibility === 'public' || !finalPreflight.ok ? 'pending' : 'none';
+    autoApproved ? 'approved' : visibility === 'public' || declined || !finalPreflight.ok ? 'pending' : 'none';
 
   const savedProfile = await deps.store.getProfile(viewer.userId);
   const tags = normalizeHtmlTags(input.tags ?? existing?.tags ?? []);
@@ -219,7 +222,7 @@ export async function executeUploadAndDeploy(deps: {
     showShareShell: input.showShareShell ?? existing?.showShareShell ?? false,
     snapshotRevision: published.snapshotRevision,
     entryPath: published.entryPath,
-    preflight: finalPreflight,
+    preflight: { ...finalPreflight, checkedAt: now },
     allowRemix: input.allowRemix ?? existing?.allowRemix ?? true,
     remixOfId: existing?.remixOfId ?? null,
     qualityScore: finalPreflight.autoScore,
@@ -236,6 +239,7 @@ export async function executeUploadAndDeploy(deps: {
       fileCount: published.fileCount,
     },
   };
+  if (declined) item.preflight = reviewedPreflight(item, 'rejected');
   const submission = await deps.saveSubmission(item, existing);
   return { submission, optimization: shaken.optimization };
 }

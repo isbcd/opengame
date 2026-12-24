@@ -123,7 +123,7 @@ async function changePublication(
   });
   if (decision.status === 'required') return decision.result;
 
-  if (action === 'submit') return service.updateSubmissionSettings(viewer, current!.id, { visibility }, revision);
+  if (action === 'submit') return service.updateSubmissionSettings(viewer, current!.id, { visibility }, revision, 'submit');
   if (action === 'withdraw') return service.withdrawSubmission(viewer, current!.id, revision);
   const upload = await agent.uploads.consumeUpload(viewer, uploadId!);
   if (upload.contentHash !== staged?.contentHash) {

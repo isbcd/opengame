@@ -27,12 +27,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function mount() {
+async function mount(onNotify = vi.fn()) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const container = document.createElement('div');
   const root = createRoot(container);
   await act(async () => root.render(<I18nProvider initialLocale="zh-CN">
-    <ProfilePage onOpenHtmlCommunity={() => {}} onRemixItem={() => {}} />
+    <ProfilePage onNotify={onNotify} onOpenHtmlCommunity={() => {}} onRemixItem={() => {}} />
   </I18nProvider>));
   return { container, cleanup: () => act(async () => root.unmount()) };
 }
@@ -66,5 +66,25 @@ it('offers a retry instead of account details when a profile request fails', asy
     expect(load).toHaveBeenCalledTimes(2);
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(container.querySelector<HTMLInputElement>('.om-profile-name-input')?.value).toBe('Orbit');
+  } finally { await cleanup(); }
+});
+
+it('submits the displayed publication version and asks for a refresh on conflict', async () => {
+  const list = await import('./ProfilePublicationList');
+  const renderList = vi.spyOn(list, 'ProfilePublicationList').mockReturnValue(<></>);
+  const submit = vi.spyOn(htmlCommunityClient, 'submitExisting')
+    .mockRejectedValue(new HtmlCommunityApiError('Server message', 409, 'SUBMISSION_CHANGED'));
+  vi.spyOn(htmlCommunityClient, 'fetchProfile').mockResolvedValue(profile);
+  const notify = vi.fn();
+  const { cleanup } = await mount(notify);
+  try {
+    const item = { id: 'sub-orbit', title: 'Orbit', snapshotRevision: 'first', updatedAt: 123 } as HtmlUserProfileResponse['publications'][number];
+    await act(async () => { renderList.mock.calls.at(-1)![0].onSubmitCommunity(item); });
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ snapshotRevision: 'first', updatedAt: 123 }));
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining('刷新'), 'error');
+    for (const locale of ['zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const) {
+      const key = 'This work has changed. Refresh the page and check the latest version before submitting.';
+      expect(translate(locale, key)).not.toBe(key);
+    }
   } finally { await cleanup(); }
 });

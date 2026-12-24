@@ -105,6 +105,7 @@ export type HtmlCommunityWebPublishRef = {
 };
 
 export type HtmlModerationPreflight = {
+  snapshotReview?: { target: string; decision: 'approved' | 'rejected' };
   ok: boolean;
   warnings: string[];
   blockers?: string[];
