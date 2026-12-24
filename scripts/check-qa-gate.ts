@@ -355,11 +355,12 @@ function runGitChecked(
   }
 }
 
-function makeErrorReport(baseRef: string, error: string): QaGateReport {
+function makeEmptyReport(
+  baseRef: string,
+  overrides: Pick<QaGateReport, 'skipped' | 'ok'> & Partial<Pick<QaGateReport, 'skipReason' | 'error'>>,
+): QaGateReport {
   return {
     baseRef,
-    skipped: false,
-    error,
     totalFiles: 0,
     prodFiles: 0,
     testFiles: 0,
@@ -374,8 +375,12 @@ function makeErrorReport(baseRef: string, error: string): QaGateReport {
     stubOnlyTestWarning: false,
     stubTestAudit: { testFilesCount: 0, stubHits: 0, realRuntimeHits: 0, reason: '' },
     warnings: [],
-    ok: false,
+    ...overrides,
   };
+}
+
+function makeErrorReport(baseRef: string, error: string): QaGateReport {
+  return makeEmptyReport(baseRef, { skipped: false, error, ok: false });
 }
 
 function collectUntrackedAdditions(cwd: string): { ok: boolean; numstat: string; diff: string; error?: string } {
@@ -438,26 +443,11 @@ export function resolveDiffBase(cwd: string, requestedBase?: string): { baseRef:
 export function runQaGate(cwd: string, options: { baseRef?: string; strictRuntime?: boolean } = {}): QaGateReport {
   const resolved = resolveDiffBase(cwd, options.baseRef);
   if (!resolved) {
-    return {
-      baseRef: options.baseRef || 'origin/main',
+    return makeEmptyReport(options.baseRef || 'origin/main', {
       skipped: true,
       skipReason: 'No git merge-base available (shallow clone or missing base ref)',
-      totalFiles: 0,
-      prodFiles: 0,
-      testFiles: 0,
-      majorUiFilesGt20: [],
-      cmsPricingFiles: [],
-      runtimeBoundaryFiles: [],
-      staticRiskHits: [],
-      featureFlagMentions: 0,
-      requiresUiVisualGate: false,
-      requiresCmsAntiHardcodeGate: false,
-      requiresRealRuntimeGate: false,
-      stubOnlyTestWarning: false,
-      stubTestAudit: { testFilesCount: 0, stubHits: 0, realRuntimeHits: 0, reason: '' },
-      warnings: [],
       ok: true,
-    };
+    });
   }
 
   const numstatRes = runGitChecked(cwd, [...GIT_DIFF_CONFIG_ARGS, '--numstat', resolved.diffTarget]);
