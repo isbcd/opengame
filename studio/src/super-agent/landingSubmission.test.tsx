@@ -116,3 +116,40 @@ it('rejects a different Studio user even when the app account and workspace matc
     expect(mocks.hold).not.toHaveBeenCalled();
   } finally { await close(); }
 });
+
+it('keeps a guest draft blocked after a failed first account read even when the same tab recovers', async () => {
+  const { IDBFactory } = await import('fake-indexeddb');
+  const actual = await vi.importActual<typeof import('./landingHomeHandoff')>('./landingHomeHandoff');
+  const { mount, storage, controls, notice, close } = setup();
+  try {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    const id = 'homepage';
+    storage.setItem(actual.LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({ id, createdAt: Date.now() }));
+    await new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open('opendesign.home-studio-handoff.v1', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('drafts', { keyPath: 'id' });
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const tx = open.result.transaction('drafts', 'readwrite');
+        tx.objectStore('drafts').put({ id, ownerKind: 'guest', createdAt: Date.now(), prompt: 'guest text' });
+        tx.oncomplete = () => { open.result.close(); resolve(); };
+        tx.onabort = () => reject(tx.error);
+      };
+    });
+    mocks.read.mockImplementation(actual.readLandingHomeHandoff);
+    mocks.claim.mockImplementation(actual.claimLandingHomeHandoff);
+    mocks.account.mockRejectedValueOnce(new Error('temporary failure'));
+    await mount(1);
+    await vi.waitFor(() => expect(notice).toHaveBeenCalledTimes(1));
+    await act(async () => controls.setEpoch(2));
+    await flush();
+    await mount(2);
+    await vi.waitFor(() => expect(notice).toHaveBeenCalledTimes(2));
+    expect(mocks.account).toHaveBeenCalledTimes(2);
+    expect(mocks.claim.mock.calls[1][2]).toMatchObject({ userId: 'A', appUserId: 'app-A' });
+    expect(await mocks.claim.mock.results[1].value).toEqual({ status: 'unverified-guest' });
+    expect(await actual.readLandingHomeHandoff(id)).toMatchObject({ prompt: 'guest text' });
+    expect(mocks.hold).not.toHaveBeenCalled();
+    expect(mocks.remove).not.toHaveBeenCalled();
+  } finally { await close(); }
+});
