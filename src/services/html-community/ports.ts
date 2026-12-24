@@ -37,6 +37,7 @@ export interface HtmlCommunityStorePort {
   countPendingModeration(): Promise<number>;
   countAuthorDailyDeploys(authorId: string, sinceMs: number): Promise<number>;
   countAuthorPublicLinks(authorId: string): Promise<number>;
+  withFingerprintLock<T>(fingerprint: string, fn: () => Promise<T>): Promise<T>;
   hasDuplicateFingerprint(fingerprint: string, excludeId?: string): Promise<boolean>;
   getSubmission(idOrSlug: string): Promise<HtmlCommunityItem | null>;
   listSeoReviews(limit: number, offset: number): Promise<HtmlCommunityItem[]>;

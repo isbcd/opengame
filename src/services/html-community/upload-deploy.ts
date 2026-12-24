@@ -173,19 +173,10 @@ export async function executeUploadAndDeploy(deps: {
     files: shaken.files,
   });
 
-  const duplicate = await deps.store.hasDuplicateFingerprint(published.contentFingerprint, existing?.id);
-  const finalPreflight = duplicate
-    ? {
-        ...preflight,
-        warnings: [...preflight.warnings, 'Duplicate bundle detected; requires editorial review before public listing.'],
-        autoScore: Math.max(30, preflight.autoScore - 25),
-      }
-    : preflight;
-
   const declined = existing?.snapshotRevision === published.snapshotRevision
     && (existing.moderationStatus === 'rejected' || existing.preflight?.snapshotReview?.decision === 'rejected');
   const moderationStatus: HtmlCommunityModerationStatus =
-    visibility === 'public' || declined || !finalPreflight.ok ? 'pending' : 'none';
+    visibility === 'public' || declined || !preflight.ok ? 'pending' : 'none';
 
   const savedProfile = await deps.store.getProfile(viewer.userId);
   const tags = normalizeHtmlTags(input.tags ?? existing?.tags ?? []);
@@ -217,10 +208,10 @@ export async function executeUploadAndDeploy(deps: {
     showShareShell: input.showShareShell ?? existing?.showShareShell ?? false,
     snapshotRevision: published.snapshotRevision,
     entryPath: published.entryPath,
-    preflight: { ...finalPreflight, checkedAt: now },
+    preflight: { ...preflight, checkedAt: now },
     allowRemix: input.allowRemix ?? existing?.allowRemix ?? true,
     remixOfId: existing?.remixOfId ?? null,
-    qualityScore: finalPreflight.autoScore,
+    qualityScore: preflight.autoScore,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
     publishedAt: existing?.publishedAt ?? now,

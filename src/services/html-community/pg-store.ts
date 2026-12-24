@@ -195,6 +195,13 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
       return Number(row?.count ?? 0);
     },
 
+    async withFingerprintLock(fingerprint, fn) {
+      if (!inTransaction) throw new Error('Publication requires a transaction');
+      // Use the two-key namespace so content locks are independent of author locks.
+      await exec.execute(sql`SELECT pg_advisory_xact_lock(hashtext('html_community_content'), hashtext(${fingerprint}))`);
+      return fn();
+    },
+
     async hasDuplicateFingerprint(fingerprint, excludeId) {
       const conditions = [eq(htmlCommunitySubmissions.contentFingerprint, fingerprint)];
       if (excludeId) conditions.push(ne(htmlCommunitySubmissions.id, excludeId));

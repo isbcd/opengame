@@ -95,17 +95,41 @@ export async function readReviewSource(item: HtmlCommunityItem, publisher: HtmlA
 }
 
 export async function automaticReviewSource(
-  item: HtmlCommunityItem, policy: HtmlPolicyPort, store: HtmlCommunityStorePort, publisher: HtmlArtifactPublisherPort,
+  item: HtmlCommunityItem, policy: HtmlPolicyPort, publisher: HtmlArtifactPublisherPort,
 ): Promise<string | null> {
   const check = item.preflight;
   if (item.visibility !== 'public' || item.moderationStatus !== 'pending' ||
       !check?.fileCount || !item.snapshotRevision || !item.entryPath || check.snapshotReview?.decision === 'rejected' ||
-      !policy.shouldAutoApprove(check.ok, check.autoScore) ||
-      await store.hasDuplicateFingerprint(item.snapshotRevision, item.id)) return null;
+      !policy.shouldAutoApprove(check.ok, check.autoScore)) return null;
 
   const html = await readReviewSource(item, publisher);
   if (!html) return null;
   return hasThinContent(item.description, extractHtmlSeoSignals(html).textExcerpt) ? null : html;
+}
+
+export async function savePublication(
+  store: HtmlCommunityStorePort, item: HtmlCommunityItem, current: HtmlCommunityItem | null,
+  source: string | null, screen: boolean, upload: boolean,
+) {
+  const write = async (duplicate: boolean) => {
+    const eligible = source !== null && !duplicate;
+    const check = item.preflight;
+    const preflight = duplicate && upload && check ? {
+      ...check,
+      warnings: [...check.warnings, 'Duplicate bundle detected; requires editorial review before public listing.'],
+      autoScore: Math.max(30, check.autoScore - 25),
+    } : check;
+    const saved = await store.upsertSubmission({
+      ...item, preflight, qualityScore: upload && preflight ? preflight.autoScore : item.qualityScore,
+      ...(eligible && !screen ? { moderationStatus: 'approved', reviewedAt: Date.now() } : {}),
+      updatedAt: Math.max(item.updatedAt, (current?.updatedAt ?? 0) + 1), expected: current ?? undefined,
+    });
+    return { saved, screening: eligible && screen };
+  };
+  const fingerprint = item.snapshotRevision;
+  if (!fingerprint || (!upload && source === null)) return write(false);
+  return store.withFingerprintLock(fingerprint, async () =>
+    write(await store.hasDuplicateFingerprint(fingerprint, item.id)));
 }
 
 export function assertProfileVersion(item: HtmlCommunityItem, input: { snapshotRevision?: string; updatedAt?: number }) {

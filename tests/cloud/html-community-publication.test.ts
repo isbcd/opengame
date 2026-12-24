@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
+import { apiUrl } from '../../shared/api-paths.ts';
 import { createHarness } from './html-community.fixture.ts';
 
 const author = { userId: 'user-free-1', signedIn: true, plan: 'free', displayName: 'Creator', handle: 'creator' };
@@ -122,5 +123,41 @@ for (const hint of ['review', 'thin', 'clean', 'unavailable', 'withdrawn']) {
     assert.equal(current?.moderationStatus, hint === 'clean' ? 'approved' : hint === 'withdrawn' ? 'none' : 'pending');
     assert.equal((await h.store.listPublicSubmissions()).length, hint === 'clean' ? 1 : 0);
     assert.equal(calls, 1);
+  });
+}
+
+for (const sameAuthor of [true, false]) {
+  test('concurrent publication selects one listing ' + (sameAuthor ? 'within an account' : 'across accounts'), async t => {
+    for (let round = 0; round < 3; round++) {
+      const h = await createHarness({ autoApproveEnabled: true });
+      t.after(h.cleanup);
+      const lock = h.store.withUserLock.bind(h.store);
+      for (let i = 0; i < 5; i++) {
+        const title = 'Orbit ' + round + '-' + i;
+        const body = JSON.stringify({ ...bundle, title, htmlContent: bundle.htmlContent.replaceAll('Orbit', title) });
+        const ready = Promise.withResolvers<void>();
+        let writers = 0;
+        h.store.withUserLock = async (uid, fn) => {
+          if (++writers === 2) ready.resolve();
+          await ready.promise;
+          return lock(uid, fn);
+        };
+        const upload = (uid: string) => h.app.request(apiUrl('html-community/upload-deploy'), {
+          method: 'POST', headers: { 'content-type': 'application/json', 'x-test-user': uid }, body,
+        });
+        const responses = await Promise.all([upload(author.userId), upload(sameAuthor ? author.userId : 'user-plus-1')]);
+        const pair = await Promise.all(responses.map(async response => {
+          assert.equal(response.status, 201);
+          return (await response.json()).submission;
+        }));
+        assert.equal(pair[0].snapshotRevision, pair[1].snapshotRevision);
+        assert.deepEqual(pair.map(row => row.moderationStatus).sort(), ['approved', 'pending']);
+        const ids = new Set(pair.map(row => row.id));
+        const feed = await (await h.app.request(apiUrl('html-community/feed') + '?q=Orbit')).json();
+        for (const rows of [feed.items, await h.store.listPublicSubmissions(), await h.store.listModerationQueue({ status: 'pending' })]) {
+          assert.equal(rows.filter((row: { id: string }) => ids.has(row.id)).length, 1);
+        }
+      }
+    }
   });
 }

@@ -36,7 +36,7 @@ import {
   rankHtmlCommunityFeed,
 } from '../../../shared/html-community-ranking.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
-import { automaticReviewSource, canViewItem, readReviewSource, assertFreeQuotas, assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, linkPreflight, needsManualReview, publicationReview, reviewedPreflight, assertProfileVersion } from './policy.ts';
+import { automaticReviewSource, savePublication, canViewItem, readReviewSource, assertFreeQuotas, assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, linkPreflight, needsManualReview, publicationReview, reviewedPreflight, assertProfileVersion } from './policy.ts';
 import { acceptsSeoDraft, currentSeoDraft, displayHtmlItem, seoVersion, stageSeoDraft } from './seo-review.ts';
 import { warnSeo } from './seo-client.ts';
 import {
@@ -138,14 +138,13 @@ export class HtmlCommunityService {
   }
 
   private async saveOwnerSubmission(
-    viewer: HtmlCloudViewer, item: HtmlCommunityItem, previous: HtmlCommunityItem | null, expectedRevision?: string,
+    viewer: HtmlCloudViewer, item: HtmlCommunityItem, previous: HtmlCommunityItem | null, expectedRevision?: string, upload = false,
   ) {
     if (!viewer.userId || item.authorId !== viewer.userId) {
       throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can save this submission');
     }
-    const source = await automaticReviewSource(item, this.policy, this.store, this.publisher);
-    const immediate = source !== null && !this.seoLlmConfig?.enabled;
-    const saved = await this.store.withUserLock(viewer.userId, async store => {
+    const source = await automaticReviewSource(item, this.policy, this.publisher);
+    const { saved, screening } = await this.store.withUserLock(viewer.userId, async store => {
       const current = await store.getSubmission(item.id);
       this.assertApprovedRevision(current, expectedRevision);
       assertOwnerMayEdit(current?.moderationStatus);
@@ -155,12 +154,9 @@ export class HtmlCommunityService {
         throw new HtmlCommunityError(409, 'SUBMISSION_CHANGED', 'The submission changed. Refresh and try again.');
       }
       await assertFreeQuotas(this.policy, store, viewer, item.visibility, current?.visibility);
-      return store.upsertSubmission({
-        ...item, ...(immediate ? { moderationStatus: 'approved', reviewedAt: Date.now() } : {}),
-        updatedAt: Math.max(item.updatedAt, (current?.updatedAt ?? 0) + 1), expected: current ?? undefined,
-      });
+      return savePublication(store, item, current, source, !!this.seoLlmConfig?.enabled, upload);
     });
-    if (source !== null || acceptsSeoDraft(saved)) this.scheduleSeoEnrichment(saved, source, source !== null && !immediate);
+    if (screening || acceptsSeoDraft(saved)) this.scheduleSeoEnrichment(saved, source, screening);
     return saved;
   }
 
@@ -454,7 +450,7 @@ export class HtmlCommunityService {
         publisher: this.publisher,
         policy: this.policy,
         checkUploadQuota: (visibility, previous) => assertFreeQuotas(this.policy, this.store, viewer, visibility, previous),
-        saveSubmission: (item, previous) => this.saveOwnerSubmission(viewer, item, previous, expectedRevision),
+        saveSubmission: (item, previous) => this.saveOwnerSubmission(viewer, item, previous, expectedRevision, true),
       },
       viewer,
       input,
