@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactElement } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { planMediaEntitlement } from '../../../shared/account-plan';
 import { isUnifiedCloudGateway } from '../../../shared/monetization-gate';
 import { designScenarios, findDesignScenario, type DesignScenarioId } from '../../../shared/design-project';
@@ -23,7 +23,6 @@ import { useI18n, type Translate } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
-import { isDesktopApp } from '../utils/platformHost';
 import {
   genreFigures,
   genreLabels,
@@ -34,16 +33,8 @@ import {
   worldSettingLabels,
 } from '../motion/game/gameCatalogRuntime';
 import { useAccountSummary } from '../motion/AccountSettings';
-import {
-  campaignPricingHref,
-  campaignPricingUrl,
-  newCampaignEntryId,
-  pricingLinkTargetProps,
-  productCampaignSource,
-  useBlackFridayActive,
-} from '../motion/campaignAttribution';
-import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
-import { markExternalCheckoutPending, openEntitlementModal, useCloudWebMode } from '../motion/entitlementModalBus';
+import { newCampaignEntryId } from '../motion/campaignAttribution';
+import { openEntitlementModal } from '../motion/entitlementModalBus';
 import {
   isOpenDesignProvider,
   openDesignImageModelTier,
@@ -53,17 +44,7 @@ import {
 import { normalizePlanTier } from '../motion/yearEndFlagships';
 import { MediaModelPopover } from '../motion/MediaModelPopover';
 import { openBalanceGate, openResolutionGate } from '../motion/monetization/monetizationGateBus';
-import { routeUpgradeClick } from '../motion/upgradeRouting';
-import {
-  YearEndExposure,
-  interactionMethod,
-  reportYearEndClick,
-  reportYearEndClickV2,
-  reportYearEndView,
-  reportYearEndViewV2,
-  yearEndExposureKey,
-  yearEndFields,
-} from '../motion/yearEndTracking';
+import { reportYearEndClickV2 } from '../motion/yearEndTracking';
 import { findPreferredTemplateModel } from '../motion/creationModels';
 import { useMediaCatalog } from '../motion/useMediaCatalog';
 import { Toggle } from '../ui';
@@ -1281,14 +1262,11 @@ export function ModeComposerTopBar({
   onOpenResourcePicker: (category: ResourceCategoryTab) => void;
   onOpenModelSettings: () => void;
 }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const { account } = useAccountSummary({ eager: false });
-  const campaign = useBlackFridayActive();
-  const cloudWeb = useCloudWebMode();
   const cloudGuest = useIsKnownCloudGuest();
   const pickerStudioId = resolvePickerStudioId(modeId);
-  const [pickerCampaignEntryId, setPickerCampaignEntryId] = useState(newCampaignEntryId);
   const [pickerTierEntryId, setPickerTierEntryId] = useState(newCampaignEntryId);
   const needsMediaCatalog = active && (
     modeId === 'image'
@@ -1369,13 +1347,10 @@ export function ModeComposerTopBar({
   );
   const isFreePlanUser = signedInAccount && (normalizedTier === 'free' || normalizedTier === 'go' || planMediaEntitlement(resolvedPlan) === 'not-included');
   const isPlusPlanUser = signedInAccount && normalizedTier === 'plus';
-  const isUltraPlanUser = signedInAccount && normalizedTier === 'ultra';
   const isProOrAbove = signedInAccount && (normalizedTier === 'pro' || normalizedTier === 'max' || normalizedTier === 'ultra');
   const rawBalance = account?.balance != null ? Number(account.balance) : null;
   const freeTrialActive = isFreePlanUser && (rawBalance == null || !Number.isFinite(rawBalance) || rawBalance > 0);
   const unifiedCloud = isUnifiedCloudGateway(providers);
-  const pickerYearEnd = yearEndFields('ye_05', { account, fallbackPlan: accountProviderPlan, campaign });
-  const markPickerYearEndReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId: pickerStudioId }, { enabled: campaign && !cloudWeb });
   const prevModelMenuOpenRef = useRef(false);
   const isModelMenuOpen = openMenu === 'image-model' || openMenu === 'video-model' || openMenu === 'audio-model';
 
@@ -1386,7 +1361,6 @@ export function ModeComposerTopBar({
     }
     if (!prevModelMenuOpenRef.current) return;
     prevModelMenuOpenRef.current = false;
-    setPickerCampaignEntryId(newCampaignEntryId());
     setPickerTierEntryId(newCampaignEntryId());
   }, [isModelMenuOpen]);
 
@@ -1602,86 +1576,6 @@ export function ModeComposerTopBar({
     );
     const selectedModel = selectedId !== 'auto' ? findPreferredTemplateModel(list, selectedId, undefined, providers) : undefined;
     const pickerModality = modality === 'image' || modality === 'video' || modality === 'audio' ? modality : 'all';
-    const yearEndSource = productCampaignSource('header_pricing');
-    const yearEndHandoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
-    const yearEndBinding = account?.state === 'signed-in'
-      ? { requireAuth: true, expectedAppUserId: account?.appUserId, expectedExternalWorkspaceId: account?.activeWorkspace?.externalWorkspaceId }
-      : undefined;
-    const showDockYearEndFooter = Boolean(campaign && !isUltraPlanUser && list.length > 0);
-    const yearEndPricingHref = showDockYearEndFooter
-      ? (yearEndHandoff
-          ? campaignPricingHref(locale, yearEndSource, pickerCampaignEntryId, true, yearEndBinding)
-          : campaignPricingUrl(locale, yearEndSource, pickerCampaignEntryId, { studioId: pickerStudioId, modality: pickerModality, account }))
-      : '';
-    const openPickerYearEnd = (event: MouseEvent<HTMLAnchorElement>) => {
-      const clickedId = pickerCampaignEntryId;
-      const method = interactionMethod(event);
-      event.currentTarget.href = yearEndHandoff
-        ? campaignPricingHref(locale, yearEndSource, clickedId, true, { ...yearEndBinding, persistAuthContext: true })
-        : campaignPricingUrl(locale, yearEndSource, clickedId, {
-            studioId: pickerStudioId,
-            modality: pickerModality,
-            account,
-            ...(cloudWeb ? { persistAuthContext: true } : {}),
-          });
-      if (cloudWeb) {
-        markExternalCheckoutPending('header_pricing', clickedId, {
-          studioId: pickerStudioId,
-          ...(pickerModality !== 'all' ? { modality: pickerModality } : {}),
-        });
-      } else {
-        markPickerYearEndReturn(clickedId);
-      }
-      reportYearEndClickV2('media_picker_footer', 'studio', clickedId);
-      const report = (destination: 'amr_plans' | 'landing_pricing' | 'sign_in') => reportYearEndClick(
-        'creative_studio',
-        'model_picker',
-        'open_pricing',
-        {
-          ...pickerYearEnd,
-          hook_id: 'header_pricing',
-          entry_id: clickedId,
-          destination,
-          interaction_method: method,
-          studio_id: pickerStudioId,
-          modality: pickerModality,
-        },
-      );
-      if (cloudWeb) report('landing_pricing');
-      else routeUpgradeClick(event, yearEndSource, clickedId, { context: { studioId: pickerStudioId, modality: pickerModality }, report });
-      setOpenMenu(null);
-      window.setTimeout(() => setPickerCampaignEntryId(newCampaignEntryId()), 0);
-    };
-    const dockFooter = campaign && !isUltraPlanUser && list.length > 0 ? (
-      <footer className="om-picker-footer om-picker-yearend-footer">
-        {openMenu === menuKey && (
-          <YearEndExposure
-            exposureKey={yearEndExposureKey(pickerYearEnd, `sa_media_footer|${menuKey}|${pickerCampaignEntryId}`)}
-            report={() => {
-              reportYearEndView('creative_studio', 'model_picker', 'upgrade', {
-                ...pickerYearEnd,
-                hook_id: 'header_pricing',
-                entry_id: pickerCampaignEntryId,
-                studio_id: pickerStudioId,
-                modality: pickerModality,
-              });
-              reportYearEndViewV2('media_picker_footer', 'studio', pickerCampaignEntryId);
-            }}
-          />
-        )}
-        <a
-          className="om-picker-yearend-link"
-          href={yearEndPricingHref}
-          {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
-          onClick={openPickerYearEnd}
-          onAuxClick={event => { if (event.button === 1) openPickerYearEnd(event); }}
-        >
-          <RemixIcon name="flashlight-fill" size={11} />
-          <span className="om-picker-yearend-copy">{t('Year-End: 10 flagships up to 365d unlimited · Up to 60% off')}</span>
-          <span className="om-picker-yearend-cta">{t('Upgrade')}</span>
-        </a>
-      </footer>
-    ) : undefined;
     const handleModelSelect = (id: string, nextModel?: Model) => {
       const targetModel = id === 'auto' ? undefined : (nextModel ?? list.find(item => item.id === id));
       const tier = resolveModelTierState(targetModel);
@@ -1742,7 +1636,6 @@ export function ModeComposerTopBar({
             const state = resolveModelTierState(model);
             return { locked: state.locked, badge: renderModelTierBadge(state) };
           },
-          footer: dockFooter,
         }}
         onSelect={handleModelSelect}
         onOpenModelSettings={modelProvidersEnabled ? onOpenModelSettings : undefined}
@@ -2288,7 +2181,6 @@ export function ModeComposerTopBar({
                     hasInputImage={hasInputImage}
                     openMenu={openMenu}
                     disabled={disabled}
-                    studioId={pickerStudioId}
                     isLockedResolution={isLockedHighResForModel(effectiveImageModel)}
                     onLockedResolutionClick={handleLockedResolutionClick('image')}
                     onOpenMenuChange={next => setOpenMenu(next)}
@@ -2696,7 +2588,6 @@ export function ModeComposerTopBar({
               hasInputImage={hasInputImage}
               openMenu={openMenu}
               disabled={disabled}
-              studioId={pickerStudioId}
               isLockedResolution={isLockedHighResForModel(effectiveImageModel)}
               onLockedResolutionClick={handleLockedResolutionClick('image')}
               onOpenMenuChange={next => setOpenMenu(next)}
@@ -3227,7 +3118,6 @@ export function ModeComposerTopBar({
               hasInputImage={hasInputImage}
               openMenu={openMenu}
               disabled={disabled}
-              studioId={pickerStudioId}
               isLockedResolution={isLockedHighResForModel(effectiveVideoModel)}
               onLockedResolutionClick={handleLockedResolutionClick('video')}
               onOpenMenuChange={next => setOpenMenu(next)}
@@ -3366,7 +3256,6 @@ export function ModeComposerTopBar({
           audioType={options.audioType}
           openMenu={openMenu}
           disabled={disabled}
-          studioId={pickerStudioId}
           onOpenMenuChange={next => setOpenMenu(next)}
           onChange={(nextParams, field) => onChange({ audioParams: nextParams }, field ? [`audioParams.${field}`] : [])}
         />
@@ -3406,7 +3295,6 @@ export function ModeComposerTopBar({
           hasInputImage={hasInputImage}
           openMenu={openMenu}
           disabled={disabled}
-          studioId={pickerStudioId}
           isLockedResolution={isLockedHighResForModel(effectiveImageModel)}
           onLockedResolutionClick={handleLockedResolutionClick('image')}
           onOpenMenuChange={next => setOpenMenu(next)}

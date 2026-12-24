@@ -1,6 +1,5 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { planMediaEntitlement } from '../../../../shared/account-plan';
 import { assetDownloadUrl, assetMediaUrl, assetUploadAccept, type AssetReference, type LibraryAsset } from '../../../../shared/asset-library';
 import { modelReferenceLimit, type GenerationJob } from '../../../../shared/gateway';
 import { usesInputImageRatio, type GenerationOption } from '../../../../shared/generation-options';
@@ -15,7 +14,6 @@ import { Skeleton } from '../../components/ui/Skeleton';
 import { assetUploadFormatsHint, assetUploadMessage, recordAssetUploadFailure, type AssetUploadSummary } from '../../i18n/assetUploadMessages';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
-import { useAccountSummary } from '../../motion/AccountSettings';
 import { AssetAudioPreview } from '../../motion/AssetAudioPreview';
 import { AssetPicker } from '../../motion/AssetBrowser';
 import { uploadLibraryAsset } from '../../motion/assetClient';
@@ -26,9 +24,7 @@ import { ConcurrencyQueueUpgradeBar } from '../../motion/monetization/Concurrenc
 import { FailureCardGateButton } from '../../motion/monetization/FailureCardGateButton';
 import { FirstExportUpsellBar } from '../../motion/monetization/FirstExportUpsellBar';
 import { handleMonetizationGateError } from '../../motion/monetization/monetizationGateBus';
-import { StudioFreeGateCard } from '../../motion/monetization/StudioFreeGateCard';
 import { useMediaCatalog } from '../../motion/useMediaCatalog';
-import { useIsKnownCloudGuest } from '../../utils/cloudRuntime';
 import { ScenarioApiError } from '../scenarioClient';
 import type { StepProps } from '../stepContract';
 import { BindingSlot } from './BindingSlot';
@@ -100,14 +96,6 @@ export function MediaStep(props: StepProps) {
   } = props;
 
   const { t, locale } = useI18n();
-  const { account } = useAccountSummary({ eager: false });
-  const cloudGuest = useIsKnownCloudGuest();
-  const showFreeGate = Boolean(
-    !cloudGuest
-    && account?.state === 'signed-in'
-    && !account.billingUnavailable
-    && planMediaEntitlement(account.plan) === 'not-included',
-  );
   const [downloadedOutput, setDownloadedOutput] = useState(false);
   const modality: 'image' | 'video' | 'audio' =
     step.type === 'video' ? 'video' : step.type === 'audio' ? 'audio' : 'image';
@@ -602,15 +590,6 @@ export function MediaStep(props: StepProps) {
             </Button>
           )}
         </div>
-
-        {showFreeGate && (
-          <StudioFreeGateCard
-            pageName="creative_studio"
-            studioId="ads"
-            modality={modality}
-            testId="ads-studio-free-gate"
-          />
-        )}
 
         {sceneIds.length > 1 && (
           <div className="om-step-chip-list" role="group" aria-label={t('Mode')}>

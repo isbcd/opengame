@@ -138,7 +138,7 @@ describe('Super Agent P0 monetization gates', () => {
     closeMonetizationGate();
   });
 
-  it('locks 2K/4K resolution pills in ModelParameterPills, renders ye_08 hint, and routes clicks to onLockedResolutionClick', async () => {
+  it('locks 2K/4K resolution pills in ModelParameterPills, keeps purple ye_08 strip suppressed (#901), and routes clicks to onLockedResolutionClick', async () => {
     const onChange = vi.fn();
     const onLocked = vi.fn();
     const onOpenMenuChange = vi.fn();
@@ -151,7 +151,6 @@ describe('Super Agent P0 monetization gates', () => {
             model={SAMPLE_IMAGE_MODELS[0]}
             values={{}}
             openMenu="param-all"
-            studioId="design"
             isLockedResolution={value => /^(2k|4k)$/i.test(value)}
             onLockedResolutionClick={onLocked}
             onOpenMenuChange={onOpenMenuChange}
@@ -171,12 +170,10 @@ describe('Super Agent P0 monetization gates', () => {
     expect(onLocked).toHaveBeenCalledWith('4K', '4K');
     expect(onChange).not.toHaveBeenCalled();
 
-    const yearEndHint = document.querySelector<HTMLButtonElement>('.om-resolution-yearend-hint');
-    expect(yearEndHint).not.toBeNull();
-    expect(yearEndHint?.textContent).toContain('2K / 4K');
+    expect(document.querySelector('.om-resolution-yearend-hint')).toBeNull();
   });
 
-  it('shows tier lock badge + Year-End footer in ModeComposerTopBar media model picker and intercepts locked model clicks', async () => {
+  it('shows tier lock badge without purple Year-End footer (#901) in ModeComposerTopBar media model picker and intercepts locked model clicks', async () => {
     const onChange = vi.fn();
 
     await act(async () => {
@@ -202,7 +199,7 @@ describe('Super Agent P0 monetization gates', () => {
 
     const lockBadge = document.querySelector('[data-testid="sa-model-picker-lock-pro"], [data-testid="sa-model-picker-lock-plus"]');
     expect(lockBadge).not.toBeNull();
-    expect(document.querySelector('.om-picker-yearend-footer')).not.toBeNull();
+    expect(document.querySelector('.om-picker-yearend-footer')).toBeNull();
 
     const lockedRow = document.querySelector<HTMLButtonElement>('.om-sa-mode-model-row[data-locked="true"]');
     expect(lockedRow).not.toBeNull();

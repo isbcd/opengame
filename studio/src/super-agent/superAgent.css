@@ -16477,8 +16477,3 @@ button.om-sa-stream-title:hover:not(:disabled) {
   background: color-mix(in srgb, var(--motion-accent) 22%, var(--motion-panel));
   border-color: color-mix(in srgb, var(--motion-accent) 52%, transparent);
 }
-
-.om-sa-composer-free-gate {
-  width: 100%;
-  margin-bottom: var(--motion-space-8);
-}
