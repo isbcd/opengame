@@ -6,6 +6,7 @@ import type { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { uploadLibraryAsset } from '../motion/assetClient';
 import { AssetUploadError } from '../motion/assetUploadError';
+import { prepareReferenceImage, ReferenceImageError } from '../motion/compressReferenceImage';
 import { openEntitlementModal, useCloudWebMode } from '../motion/entitlementModalBus';
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
@@ -110,7 +111,9 @@ export function useAdsHubProduct({
     setSelectedProduct(null);
     setHeroPhoto({ previewUrl, uploaded: null, uploading: true, name: displayName });
     try {
-      const asset = await uploadLibraryAsset(file);
+      const { file: uploadFile } = await prepareReferenceImage(file);
+      if (!isCurrentPrivateStorageEpoch(uploadEpoch)) return;
+      const asset = await uploadLibraryAsset(uploadFile);
       if (!isCurrentPrivateStorageEpoch(uploadEpoch)) return;
       const uploadedRef: UploadedSeedReference = {
         reference: { assetId: asset.id, versionId: asset.currentVersionId },
@@ -165,6 +168,10 @@ export function useAdsHubProduct({
       setHeroPhoto(prev => (prev && prev.previewUrl === previewUrl ? null : prev));
       if (cloudWeb && err instanceof AssetUploadError && err.httpStatus === 401) {
         openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' });
+        return;
+      }
+      if (err instanceof ReferenceImageError && err.code === 'unsupported') {
+        toast.showToast(t('Please drop or paste an image file (JPG, PNG, WebP)'), 'error', 'feedback');
         return;
       }
       toast.showToast(t('Could not upload {name}', { name: displayName }), 'error', 'feedback');

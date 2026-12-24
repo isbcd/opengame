@@ -10,6 +10,7 @@ import { ensureActiveLocaleNamespaces, useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { uploadLibraryAsset } from '../motion/assetClient';
 import { AssetUploadError } from '../motion/assetUploadError';
+import { prepareReferenceImage, ReferenceImageError } from '../motion/compressReferenceImage';
 import { openEntitlementModal, useCloudWebMode } from '../motion/entitlementModalBus';
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
@@ -154,9 +155,11 @@ export function StudioProductDialog({
       for (const file of images.slice(0, Math.max(0, room))) {
         if (!isCurrentPrivateStorageEpoch(startEpoch) || draftKeyRef.current !== draftKey) break;
         try {
-          const asset = await uploadLibraryAsset(file);
+          const { file: uploadFile } = await prepareReferenceImage(file);
           if (!isCurrentPrivateStorageEpoch(startEpoch) || draftKeyRef.current !== draftKey) break;
-          added.push({ assetId: asset.id, versionId: asset.currentVersionId, name: asset.name || file.name });
+          const asset = await uploadLibraryAsset(uploadFile);
+          if (!isCurrentPrivateStorageEpoch(startEpoch) || draftKeyRef.current !== draftKey) break;
+          added.push({ assetId: asset.id, versionId: asset.currentVersionId, name: asset.name || uploadFile.name });
         } catch (error) {
           if (!isCurrentPrivateStorageEpoch(startEpoch)) return;
           if (cloudWeb && error instanceof AssetUploadError && error.httpStatus === 401) {
@@ -164,7 +167,9 @@ export function StudioProductDialog({
             openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' });
             return;
           }
-          failedMessage = t('Could not upload {name}', { name: file.name });
+          failedMessage = error instanceof ReferenceImageError && error.code === 'unsupported'
+            ? t('Please drop or paste an image file (JPG, PNG, WebP)')
+            : t('Could not upload {name}', { name: file.name });
           toast.showToast(failedMessage, 'error', 'feedback');
         }
       }
@@ -324,11 +329,11 @@ export function StudioProductDialog({
                       <span key={`${image.assetId}:${image.versionId}`} className="om-studio-product-strip-item">
                         <img src={imageUrl(image)} alt="" />
                         <IconButton
-                          variant="secondary"
+                          variant="plain"
                           size="sm"
                           className="om-studio-product-strip-remove"
                           aria-label={t('Remove {name}', { name: image.name })}
-                          icon={<RemixIcon name="close-line" size={12} />}
+                          icon={<RemixIcon name="close-line" size={11} />}
                           onClick={() => setDraft({ ...draft, images: draft.images.filter(item => item.assetId !== image.assetId || item.versionId !== image.versionId) })}
                         />
                       </span>
@@ -349,7 +354,7 @@ export function StudioProductDialog({
                 {uploadError && (
                   <p className="om-studio-product-upload-error" role="alert">{uploadError}</p>
                 )}
-                <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={onFiles} />
+                <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onChange={onFiles} />
               </div>
               <div className="om-studio-product-fields">
                 <label>

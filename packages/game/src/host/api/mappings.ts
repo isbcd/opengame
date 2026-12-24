@@ -15,4 +15,6 @@ export default [
   { from: 'studio/src/motion/useLocalAgents.ts', to: './agents.ts', exports: ['notifyAgentsChanged', 'useLocalAgents'] },
   { from: 'studio/src/components/webPublishClient.ts', to: './publish.ts',
     exports: ['supportsHostedWebPublish', 'WebPublishApiError', 'webPublishClient', 'webPublishErrorKind'] },
+  { from: 'studio/src/super-agent/composerProductMentions.ts', to: './products.ts',
+    exports: ['loadProductAttachmentsForComposer'] },
 ] as const satisfies readonly HostMapping[];

@@ -236,4 +236,44 @@ describe('ScenarioHub product asset library integration', () => {
 
     expect(container.querySelector('[data-product-chip="prod-queued"]')?.textContent).toContain('Matcha Whisk Set');
   });
+
+  it('rejects undecodable HEIC product photos before upload with a clear error instead of adding a broken thumbnail', async () => {
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => { throw new Error('HEIC unsupported'); }));
+    vi.stubGlobal('Image', class BrokenHeicImage {
+      onerror: (() => void) | null = null;
+      set src(_value: string) { queueMicrotask(() => this.onerror?.()); }
+    });
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <ScenarioHub
+            category={null}
+            active
+            onCategory={vi.fn()}
+            onOpenScenario={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+
+    const trigger = container.querySelector<HTMLButtonElement>('[data-hero-product-trigger]')!;
+    await act(async () => { trigger.click(); });
+    await flush();
+    const addBtn = document.querySelector<HTMLButtonElement>('[data-product-add]')!;
+    await act(async () => { addBtn.click(); });
+    await flush();
+
+    const fileInput = document.querySelector<HTMLInputElement>('.om-studio-product-media input[type="file"]')!;
+    const heic = new File([new Uint8Array(64)], 'IMG_4928.HEIC', { type: 'image/heic' });
+    Object.defineProperty(fileInput, 'files', { configurable: true, value: [heic] });
+    await act(async () => { fileInput.dispatchEvent(new Event('change', { bubbles: true })); });
+    await flush();
+
+    expect(uploadLibraryAsset).not.toHaveBeenCalled();
+    expect(document.querySelector('.om-studio-product-strip')).toBeNull();
+    expect(document.querySelector('.om-studio-product-upload-error')?.textContent).toContain('JPG, PNG, WebP');
+    vi.unstubAllGlobals();
+  });
 });

@@ -1,4 +1,5 @@
 /* Saved products from Marketing Studio, integrated into Workspace Assets (ProductAssetsSection.tsx). */
+.om-asset-products { position: relative; }
 .om-asset-product-tile { position: relative; }
 .om-asset-preview[data-kind="product"] { aspect-ratio: 1; }
 .om-asset-preview[data-kind="product"] > img { width: 100%; height: 100%; object-fit: cover; }
