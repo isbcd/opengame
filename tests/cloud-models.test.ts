@@ -299,11 +299,17 @@ describe('public cloud model catalog and fallback', () => {
     let unavailable = false;
     const alternate = { ...HAIKU, provider: 'other' };
     const vision = { ...SONNET, id: 'vision', inputModalities: ['text', 'image'] };
-    const publicModels = [HAIKU, SONNET, alternate, vision, { ...HAIKU, id: 'unlisted' }];
+    const reader = { ...vision, id: 'reader', inputModalities: ['text', 'file'], outputModalities: ['text'] };
+    const generators = ['image', 'video', 'audio'].map(id => ({ ...SONNET, id, outputModalities: ['text', id] }));
+    const publicModels = [HAIKU, SONNET, alternate, vision, reader, ...generators, { ...vision, id: 'unlisted' }];
     const server = createServer((req, res) => {
       if (req.method === 'GET' && req.url === '/v1/models') {
         if (req.headers.authorization === 'Bearer empty-ticket') {
           res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [] }));
+          return;
+        }
+        if (req.headers.authorization === 'Bearer go-ticket') {
+          res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [HAIKU, vision] }));
           return;
         }
         if (req.headers.authorization === 'Bearer pro-ticket') {
@@ -386,15 +392,17 @@ describe('public cloud model catalog and fallback', () => {
       assert.equal(freeDir.runtimes[0]?.agents[0]?.previewModels, undefined);
       const origin = 'https://app.example.test';
       const paid = { provider: SONNET.provider, id: SONNET.id, label: SONNET.label, minPlan: 'plus' } as const;
+      const imageChat = { ...paid, id: vision.id, minPlan: 'go' } as const;
+      const fileChat = { ...paid, id: reader.id };
       pilotPreviewModels.push(
         { ...HAIKU, minPlan: 'go' }, paid, paid, { ...alternate, minPlan: 'pro' },
-        { ...vision, minPlan: 'plus' }, { ...paid, id: 'missing' },
+        imageChat, fileChat, ...generators.map(({ id }) => ({ ...paid, id })), { ...paid, id: 'missing' },
       );
       const guest = (await registry.directory(origin)).runtimes[0]?.agents[0];
       assert.equal(guest?.models.length, publicModels.length);
       const other = { provider: alternate.provider, id: alternate.id, label: alternate.label, minPlan: 'pro' };
       assert.deepEqual(guest?.previewModels, [
-        { provider: HAIKU.provider, id: HAIKU.id, label: HAIKU.label, minPlan: 'go' }, paid, other,
+        { provider: HAIKU.provider, id: HAIKU.id, label: HAIKU.label, minPlan: 'go' }, paid, other, imageChat, fileChat,
       ]);
       const empty = (await registry.directory(origin, makeAccess('empty-ticket').access)).runtimes[0];
       assert.deepEqual(empty?.agents[0]?.models, []);
@@ -402,9 +410,12 @@ describe('public cloud model catalog and fallback', () => {
       assert.deepEqual(empty?.agents[0]?.previewModels, guest?.previewModels);
       const locked = (await registry.directory(origin, free.access)).runtimes[0]?.agents[0];
       assert.deepEqual(locked?.models, freeDir.runtimes[0]?.agents[0]?.models);
-      assert.deepEqual(locked?.previewModels, [paid, other]);
+      assert.deepEqual(locked?.previewModels, [paid, other, imageChat, fileChat]);
+      const go = (await registry.directory(origin, makeAccess('go-ticket').access)).runtimes[0]?.agents[0];
+      assert.deepEqual(go?.previewModels, [paid, other, fileChat]);
+      assert.deepEqual(go?.models.map(model => model.id), ['vela/claude-haiku-5.5', 'vela/vision']);
       const upgraded = (await registry.directory(origin, pro.access)).runtimes[0]?.agents[0];
-      assert.deepEqual(upgraded?.previewModels, [other]);
+      assert.deepEqual(upgraded?.previewModels, [other, imageChat, fileChat]);
       assert.deepEqual(upgraded?.models, proDir.runtimes[0]?.agents[0]?.models);
 
       unavailable = true;

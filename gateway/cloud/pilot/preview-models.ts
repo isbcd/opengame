@@ -1,8 +1,10 @@
 import type { AgentPreviewModel } from '../../../shared/agent-runtimes.ts';
 
 /**
- * Server-owned promotions for the chat picker. Verify text-only input and
- * output before adding a row. Pilot hints can veto but cannot qualify a model.
+ * Server-owned promotions for the chat picker. Manually verify text-only
+ * output and the minimum plan before listing a model. Pilot reports input
+ * capabilities (including image and file reading), not guaranteed output
+ * modalities. Output hints can veto a listing but cannot qualify a model.
  * Example: { provider: 'example', id: 'chat', minPlan: 'plus' }
  */
 export const pilotPreviewModels: Omit<AgentPreviewModel, 'label'>[] = [

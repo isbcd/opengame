@@ -26,7 +26,7 @@ export type CloudModel = {
   id: string;
   label: string;
   isDefault: boolean;
-  hasNonTextModality?: boolean;
+  hasNonTextOutput?: boolean;
 };
 
 export type ModelListSource = (signal: AbortSignal) => Promise<{ models: unknown }>;
@@ -87,9 +87,9 @@ export async function pilotPickerDirectory(
     freshOnly: true, retryOnColdStart: false, timeoutMs: 1000,
   });
   const previews: AgentPreviewModel[] = [];
-  for (const { value, provider, id, label, hasNonTextModality } of catalog ?? []) {
+  for (const { value, provider, id, label, hasNonTextOutput } of catalog ?? []) {
     const minPlan = plans.get(value);
-    if (minPlan && !hasNonTextModality && !granted.has(value)) previews.push({ provider, id, label, minPlan });
+    if (minPlan && !hasNonTextOutput && !granted.has(value)) previews.push({ provider, id, label, minPlan });
   }
   const agent = directory.runtimes[0]?.agents[0];
   if (agent && previews.length) agent.previewModels = previews;
@@ -160,12 +160,10 @@ export function normalizeModelList(raw: unknown): CloudModel[] {
     if (seen.has(value)) continue;
     seen.add(value);
     const label = typeof entry.label === 'string' ? entry.label.replace(/\s+/g, ' ').trim().slice(0, MAX_LABEL) : '';
-    const hasNonTextModality = [entry.inputModalities, entry.outputModalities].some(
-      modes => Array.isArray(modes) && modes.some(mode => mode !== 'text'),
-    );
+    const hasNonTextOutput = Array.isArray(entry.outputModalities) && entry.outputModalities.some(mode => mode !== 'text');
     models.push({
       value, provider, id, label: label || id, isDefault: entry.default === true,
-      ...(hasNonTextModality ? { hasNonTextModality: true } : {}),
+      ...(hasNonTextOutput ? { hasNonTextOutput: true } : {}),
     });
     if (models.length >= MAX_MODELS) break;
   }
