@@ -773,9 +773,9 @@ it('shows the complete card title on hover only while it overflows, including af
   const resize = () => observer.callback([], observer as unknown as ResizeObserver);
   const hover = async () => {
     await act(async () => {
-      title.parentElement!.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, composed: true }));
-      title.parentElement!.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, composed: true }));
-      title.parentElement!.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, composed: true }));
+      title.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, composed: true }));
+      title.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, composed: true }));
+      title.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, composed: true }));
       await vi.advanceTimersByTimeAsync(250);
     });
   };

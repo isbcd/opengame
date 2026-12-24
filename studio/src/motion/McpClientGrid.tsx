@@ -1,5 +1,5 @@
 import clientCopy from './mcpClientDescriptions.json';
-import { Button } from 'open-design-ui/button';
+import { Button } from 'open-design-ui-studio/button';
 import { useI18n } from '../i18n/I18n';
 import { McpClientAvatar } from './McpClientAvatar';
 import type { McpClient, mcpClients } from './mcpClients';

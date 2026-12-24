@@ -1,18 +1,66 @@
-import { Button } from 'open-design-ui/button';
+import { RiAdvertisementLine, RiArrowDownSLine, RiBookOpenLine, RiBox3Line, RiCameraLine, RiChat1Line, RiCheckLine, RiClapperboardLine, RiClipboardLine, RiCodeSSlashLine, RiDownload2Line, RiEditLine, RiExternalLinkLine, RiFileCopyLine, RiFileTextLine, RiFilmLine, RiFireLine, RiFlashlightLine, RiFolderOpenLine, RiFullscreenLine, RiGamepadLine, RiGlobalLine, RiHistoryLine, RiImageLine, RiLayout2Line, RiLayoutGridLine, RiLayoutLine, RiMovieLine, RiMusic2Line, RiPaletteLine, RiPlayFill, RiPlugLine, RiRefreshLine, RiRouteLine, RiScissorsCutLine, RiSearchLine, RiSlideshowLine, RiSparklingLine, RiStackLine, RiSunLine, RiText, RiUpload2Line, RiVoiceprintLine, RiVolumeUpLine } from 'open-design-ui-studio/icons';
+import { Button } from 'open-design-ui-studio/button';
 import { useEffect, useState } from 'react';
 import { canvasPresets } from '../../../shared/composition-canvas';
 import { platformExportTargets } from '../../../shared/platform-export';
 import { isStreamableHttpTransport, type IntegrationInfo } from '../../../shared/integration';
 import { PlatformIcon } from '../../../packages/design-system/react/PlatformIcon';
-import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
+import { Tab, TabPanel, Tabs, TabsList } from 'open-design-ui-studio/tabs';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { GITHUB_REPOSITORY } from './githubRepository';
 import { mcpCapabilities, mcpClientComparison, mcpFaq, mcpReviewGuide, mcpScenarios, mcpWorkflowComparison } from './mcpCapabilities';
 import { cloudMcpCapabilities, cloudMcpClientComparison, cloudMcpFaq, cloudMcpReviewGuide, cloudMcpWorkflowComparison } from './mcpCloudGuide';
 import { SettingsError } from './settingsPrimitives';
+
+const capabilityIcons = new Map([
+  ['ads-studio-line', RiAdvertisementLine],
+  ['book-open-line', RiBookOpenLine],
+  ['box-3-line', RiBox3Line],
+  ['camera-line', RiCameraLine],
+  ['chat-1-line', RiChat1Line],
+  ['clapperboard-line', RiClapperboardLine],
+  ['clipboard-line', RiClipboardLine],
+  ['code-s-slash-line', RiCodeSSlashLine],
+  ['download-2-line', RiDownload2Line],
+  ['edit-line', RiEditLine],
+  ['file-text-line', RiFileTextLine],
+  ['film-line', RiFilmLine],
+  ['fire-line', RiFireLine],
+  ['flashlight-line', RiFlashlightLine],
+  ['folder-open-line', RiFolderOpenLine],
+  ['fullscreen-line', RiFullscreenLine],
+  ['gamepad-line', RiGamepadLine],
+  ['global-line', RiGlobalLine],
+  ['history-line', RiHistoryLine],
+  ['image-line', RiImageLine],
+  ['layout-2-line', RiLayout2Line],
+  ['layout-grid-line', RiLayoutGridLine],
+  ['layout-line', RiLayoutLine],
+  ['movie-line', RiMovieLine],
+  ['music-2-line', RiMusic2Line],
+  ['palette-line', RiPaletteLine],
+  ['play-fill', RiPlayFill],
+  ['plug-line', RiPlugLine],
+  ['refresh-line', RiRefreshLine],
+  ['remove-background-line', RiScissorsCutLine],
+  ['route-line', RiRouteLine],
+  ['search-line', RiSearchLine],
+  ['slideshow-line', RiSlideshowLine],
+  ['sparkling-line', RiSparklingLine],
+  ['stack-line', RiStackLine],
+  ['sun-line', RiSunLine],
+  ['text', RiText],
+  ['upload-2-line', RiUpload2Line],
+  ['voiceprint-line', RiVoiceprintLine],
+  ['volume-up-line', RiVolumeUpLine],
+]);
+
+function CapabilityIcon({ name }: { name: string }) {
+  const Icon = capabilityIcons.get(name) ?? RiPlugLine;
+  return <Icon size={22} />;
+}
 
 type DevTab = 'tools' | 'compat' | 'privacy' | 'faq';
 
@@ -68,7 +116,7 @@ function ComparisonTable({
               {row.map((cell, i) => (
                 i === 0
                   ? <th scope="row" key={i}>{t(cell)}</th>
-                  : <td key={i}>{featured && i === 1 && <RemixIcon name="check-line" size={16} />}{t(cell)}</td>
+                  : <td key={i}>{featured && i === 1 && <RiCheckLine size={16} />}{t(cell)}</td>
               ))}
             </tr>
           ))}
@@ -232,7 +280,7 @@ export function McpDeveloperDrawer({
             <div className="om-mcp-capability-grid">
               {visibleExamples.map(item => (
                 <article className="om-mcp-feature" key={item.id} id={'mcp-example-' + item.id} tabIndex={-1} data-mcp-scenario={item.id}>
-                  <RemixIcon name={item.icon} size={22} />
+                  <CapabilityIcon name={item.icon} />
                   <h3>{t(item.title)}</h3>
                   {item.id === 'platform-export' && (
                     <div className="flex flex-wrap gap-1.5">
@@ -267,7 +315,7 @@ export function McpDeveloperDrawer({
                     onClick={() => void onCopyCapability(item)}
                   >
                     {t('Copy an example')}
-                    <RemixIcon name="file-copy-line" size={14} />
+                    <RiFileCopyLine size={14} />
                   </Button>
                   {manualScenario?.id === item.id && (
                     <textarea
@@ -320,7 +368,7 @@ export function McpDeveloperDrawer({
                   {costs.map(text => <li key={text}>{t(text)}</li>)}
                 </ul>
                 <Button variant="ghost" className="om-button h-auto" onClick={onOpenProviders}>
-                  <RemixIcon name="sparkling-line" size={16} />
+                  <RiSparklingLine size={16} />
                   {t(isHttp ? 'Model settings' : 'Manage providers')}
                 </Button>
               </div>
@@ -343,7 +391,7 @@ export function McpDeveloperDrawer({
                   : ['code-s-slash-line', 'Local API & CLI', 'For local development and automation. Use the documented application boundary and project safeguards; no hosted public API is provided here.', 'docs/agent-adapters.md'],
               ] as const).map(([icon, title, body, doc]) => (
                 <article className="om-mcp-feature" key={title}>
-                  <RemixIcon name={icon} size={22} />
+                  <CapabilityIcon name={icon} />
                   <h3>{t(title)}</h3>
                   <p>{t(body)}</p>
                   <a
@@ -354,7 +402,7 @@ export function McpDeveloperDrawer({
                     onClick={() => onDocLink(docId(doc))}
                   >
                     {t('Documentation')}
-                    <RemixIcon name="external-link-line" size={14} />
+                    <RiExternalLinkLine size={14} />
                   </a>
                 </article>
               ))}
@@ -373,7 +421,7 @@ export function McpDeveloperDrawer({
                 >
                   <summary>
                     <span>{t(question)}</span>
-                    <RemixIcon name="arrow-down-s-line" size={18} />
+                    <RiArrowDownSLine size={18} />
                   </summary>
                   <p className="om-mcp-faq-ans">{t(answer)}</p>
                 </details>

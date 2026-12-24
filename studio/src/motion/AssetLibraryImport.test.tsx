@@ -74,7 +74,7 @@ it('refreshes My assets, clears hiding filters and reveals the pinned import wit
   });
   expect(listing().textContent).not.toContain('original.png');
   await choose();
-  await click('Version'); await act(async () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes('V1'))!.click());
+  await click('Version'); await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(el => el.textContent?.includes('V1'))!.click());
   await click('Import selected version');
   expect(calls()).toEqual([expect.objectContaining({ projectId: 'project-a', assetId: 'image', versionId: 'v1', requestId: expect.any(String) })]);
   expect(document.querySelector('.om-settings-dialog')).toBeNull();

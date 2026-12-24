@@ -1,10 +1,10 @@
-import { Button } from 'open-design-ui/button';
+import { RiArrowRightUpLine, RiCloseLine, RiErrorWarningLine, RiPauseLine, RiRefreshLine } from 'open-design-ui-studio/icons';
+import { Button } from 'open-design-ui-studio/button';
 import { useEffect, useRef, useState } from 'react';
 import { assetThumbnailUrl } from '../../../shared/asset-library';
 import { resumableJob, type GenerationJob, type Model } from '../../../shared/gateway';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
-import { Tooltip } from '../components/ui/Tooltip';
+import { Tooltip, TooltipTrigger, TooltipContent } from 'open-design-ui-studio/tooltip';
 import { WorkingIndicator } from './AssetCreationVisuals';
 import { FailureCardGateButton } from './monetization/FailureCardGateButton';
 import type { Fields } from './reporting';
@@ -168,28 +168,24 @@ export function AssetGenerationPlaceholder({
       <div className="om-placeholder-overlay">
         <div className="om-placeholder-corner">
           {working ? (
-            <Tooltip label={t('Cancel')} wrap>
-              <Button
+            <Tooltip><TooltipTrigger render={<Button
                 variant="plain"
                 className="om-gen-icon-pill om-placeholder-close"
                 aria-label={t('Cancel')}
                 onClick={() => onCancel(job)}
               >
-                <RemixIcon name="close-line" size={14} />
-              </Button>
-            </Tooltip>
+                <RiCloseLine size={14} />
+              </Button>} /><TooltipContent>{t('Cancel')}</TooltipContent></Tooltip>
           ) : onDismiss ? (
-            <Tooltip label={t('Dismiss')} wrap>
-              <Button
+            <Tooltip><TooltipTrigger render={<Button
                 variant="plain"
                 className="om-gen-icon-pill om-placeholder-close"
                 data-pinned="true"
                 aria-label={t('Dismiss')}
                 onClick={() => onDismiss(job.id)}
               >
-                <RemixIcon name="close-line" size={14} />
-              </Button>
-            </Tooltip>
+                <RiCloseLine size={14} />
+              </Button>} /><TooltipContent>{t('Dismiss')}</TooltipContent></Tooltip>
           ) : null}
         </div>
 
@@ -197,10 +193,7 @@ export function AssetGenerationPlaceholder({
           {working || done ? (
             <WorkingIndicator />
           ) : (
-            <RemixIcon
-              name={job.state === 'failed' ? 'error-warning-line' : 'pause-line'}
-              size={22}
-            />
+            job.state === 'failed' ? <RiErrorWarningLine size={22} /> : <RiPauseLine size={22} />
           )}
           <span className="om-placeholder-status-line" role="status">{statusLine}</span>
           {accountImage && job.download && !done && (
@@ -209,9 +202,7 @@ export function AssetGenerationPlaceholder({
             </span>
           )}
           {!working && !done && errorText && (
-            <Tooltip label={errorText} wrap>
-              <span className="om-placeholder-error">{errorText}</span>
-            </Tooltip>
+            <Tooltip><TooltipTrigger render={<span className="om-placeholder-error">{errorText}</span>} /><TooltipContent>{errorText}</TooltipContent></Tooltip>
           )}
           {!working && !done && (
             <div className="om-placeholder-actions">
@@ -235,12 +226,12 @@ export function AssetGenerationPlaceholder({
               )}
               {job.prompt && onReusePrompt && (
                 <Button variant="plain" className="om-gen-action-pill" onClick={() => onReusePrompt(job.prompt)}>
-                  <RemixIcon name="refresh-line" size={12} />{t('Reuse prompt')}
+                  <RiRefreshLine size={12} />{t('Reuse prompt')}
                 </Button>
               )}
               {result && (
                 <Button variant="plain" className="om-gen-action-pill" onClick={() => onView(job)}>
-                  {t('View asset')}<RemixIcon name="arrow-right-up-line" size={12} />
+                  {t('View asset')}<RiArrowRightUpLine size={12} />
                 </Button>
               )}
             </div>
@@ -249,9 +240,7 @@ export function AssetGenerationPlaceholder({
 
         {showTaskInfo && (
           <div className="om-placeholder-meta">
-            <Tooltip label={taskTitle} wrap>
-              <strong className="om-placeholder-prompt">{taskTitle}</strong>
-            </Tooltip>
+            <Tooltip><TooltipTrigger render={<strong className="om-placeholder-prompt">{taskTitle}</strong>} /><TooltipContent>{taskTitle}</TooltipContent></Tooltip>
             {taskMeta && <span className="om-placeholder-meta-sub">{taskMeta}</span>}
           </div>
         )}
@@ -286,9 +275,7 @@ export function AssetGenerationPlaceholder({
     >
       <div className="om-asset-preview">{stage}</div>
       <div className="om-asset-tile-caption">
-        <Tooltip label={job.prompt || modelName || job.model.label} wrap>
-          <strong>{job.prompt || modelName || job.model.label}</strong>
-        </Tooltip>
+        <Tooltip><TooltipTrigger render={<strong>{job.prompt || modelName || job.model.label}</strong>} /><TooltipContent>{job.prompt || modelName || job.model.label}</TooltipContent></Tooltip>
         <span className="om-muted">{modelName || job.model.label}</span>
       </div>
     </article>
