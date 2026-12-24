@@ -215,6 +215,8 @@ export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
 
 export const OUTCOME_UNKNOWN_CODES: ReadonlySet<string> = new Set([
   'request_state_unknown',
+  'request_in_progress',
+  'output_recovery_pending',
   'media_execution_unknown',
   'audio_outcome_unknown',
 ]);
@@ -347,7 +349,7 @@ export function createPlatformModelGateway(
     | 'OPENDESIGN_ASR_URL'
     | 'OPENDESIGN_BILLING_SYNC_ENABLED'
   > &
-    Partial<Pick<AppConfig, 'OPENDESIGN_INTERNAL_API_TOKEN'>>,
+    Partial<Pick<AppConfig, 'OPENDESIGN_INTERNAL_API_TOKEN' | 'OPENDESIGN_VELA_SDK_ENABLED'>>,
   options: CreateGatewayOptions = {},
 ): PlatformModelGateway {
   if (config.MODEL_GATEWAY_MODE === 'mock') {
@@ -368,6 +370,7 @@ export function createPlatformModelGateway(
     s2sApiKey: internalToken,
     asrUrl: config.OPENDESIGN_ASR_URL,
     billingSyncEnabled: config.OPENDESIGN_BILLING_SYNC_ENABLED,
+    enableVelaPrepare: config.OPENDESIGN_VELA_SDK_ENABLED,
     ...options.opendesign,
   });
 }

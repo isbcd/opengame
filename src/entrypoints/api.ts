@@ -1097,6 +1097,7 @@ function createCloudMediaJobsPort(deps: {
   assets: AssetLibraryService;
   cloudTracking?: CloudTrackingHandle;
   queuedCapPerWorkspace?: number;
+  preserveExplicitParameters?: boolean;
   balanceCircuitRedis?: MediaBalanceCircuitRedis;
 }): MediaJobPort & {
   handleMediaAction(
@@ -1391,6 +1392,7 @@ function createCloudMediaJobsPort(deps: {
       resolvedProject: resolvedProjectAttribution,
     });
     parameters = runMediaGenerationPreflight({
+      preserveExplicitParameters: deps.preserveExplicitParameters,
       modelForValidation, matchedCatalogModel, catalogModels, parameters, prompt, resolvedRefs,
       requireSignupGrant: grantOnly, signupGrantModelIds,
       signup: activeGrantRule && { rule: activeGrantRule, consoleUrl: deps.consoleUrl },
@@ -3339,7 +3341,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
     config,
     libraryQuota: assets.libraryQuota,
   });
-  const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, gateway, cloudTracking, consoleUrl: config.OPENDESIGN_CONSOLE_URL, queuedCapPerWorkspace: config.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE, balanceCircuitRedis: deps.balanceCircuitRedis });
+  const mediaJobs = createCloudMediaJobsPort({
+    db, queues, eventBus, assets, gateway, cloudTracking,
+    consoleUrl: config.OPENDESIGN_CONSOLE_URL,
+    queuedCapPerWorkspace: config.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE,
+    preserveExplicitParameters: config.MODEL_GATEWAY_MODE === 'opendesign' && config.OPENDESIGN_VELA_SDK_ENABLED,
+    balanceCircuitRedis: deps.balanceCircuitRedis,
+  });
 
   const previewTokenSecret = resolvePreviewTokenSecret(config);
   const defaultGameTemplatesRoot = path.join(runtimeRoot, 'templates', 'games');

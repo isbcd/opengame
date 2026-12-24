@@ -737,7 +737,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             throw error;
           });
           remoteId = submitted.remoteTaskId;
-          await deps.coordination?.clearConcurrencyProbe?.(workspaceId, spec.modality);
         } catch (submitErr) {
           if (
             currentStage === 'upstream'
@@ -793,6 +792,12 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         throw new Error('CLAIM_TOKEN_LOST');
       }
       claimedJob = { ...claimedJob, remoteId, deadlineAt: persistedDeadline };
+      try {
+        await deps.coordination?.clearConcurrencyProbe?.(workspaceId, spec.modality);
+      } catch {
+        // fail-open: the probe expires by TTL and must never invalidate an accepted task.
+        deps.logger.warn('Failed to clear media concurrency probe', { jobId, workspaceId });
+      }
       await deps.promoteToInFlightPriority?.().catch(() => {
         // fail-open: BullMQ priority promotion is best-effort after PG remote_id commit.
       });

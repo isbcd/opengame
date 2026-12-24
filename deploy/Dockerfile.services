@@ -189,6 +189,13 @@ RUN if [ -n "${APP_COMMIT}" ]; then \
 # Target 1: api — stateless, diskless HTTP/SSE/MCP server (NO Chromium/FFmpeg)
 # -----------------------------------------------------------------------------
 FROM prod-base AS api
+ARG VELA_SDK_INTEGRITY
+ARG OPENDESIGN_VELA_SDK_ENABLED=false
+RUN --mount=type=secret,id=vela_sdk \
+    --mount=type=bind,source=scripts/install-vela-sdk.sh,target=/install-vela-sdk.sh \
+    sh /install-vela-sdk.sh /run/secrets/vela_sdk "$VELA_SDK_INTEGRITY" \
+    && { [ "$OPENDESIGN_VELA_SDK_ENABLED" = false ] || { [ "$OPENDESIGN_VELA_SDK_ENABLED" = true ] && [ -n "$VELA_SDK_INTEGRITY" ]; }; }
+ENV OPENDESIGN_VELA_SDK_ENABLED=${OPENDESIGN_VELA_SDK_ENABLED}
 # The managed public endpoint is restricted to first-party cloud origins.
 # Self-hosters can provide their own build or runtime DSN. Empty disables the image endpoint.
 ARG OPENGAME_SENTRY_DSN=managed
