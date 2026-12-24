@@ -169,3 +169,34 @@ test('the Studio quota check and write are serialized for one account', async t 
   const results = await Promise.allSettled([1, 2].map(() => h.service.uploadAndDeploy(viewer, { htmlContent: html.toString() })));
   assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
 });
+
+test('Studio and MCP share the last daily slot under concurrent publication', async t => {
+  const h = await setup(t);
+  const params = await h.stage();
+  const pending = await h.invoke('publish', params);
+  await h.approve(pending.approvalId);
+  const [agent, studio] = await Promise.all([h.invoke('publish', params, pending.approvalId), h.studio()]);
+  assert.deepEqual([agent.submission ? 201 : agent.error.status, studio.status].sort(), [201, 429]);
+  assert.equal((await h.invoke('list')).publications.length, 1);
+});
+
+test('an active paid account can publish past the shared free daily limit', async t => {
+  const h = await setup(t, true);
+  assert.equal((await h.studio()).status, 201);
+  const params = { ...await h.stage(), visibility: 'private' };
+  const pending = await h.invoke('publish', params);
+  await h.approve(pending.approvalId);
+  assert.equal((await h.invoke('publish', params, pending.approvalId)).submission.visibility, 'private');
+  assert.equal((await h.invoke('list')).publications.length, 2);
+});
+
+test('the same HTML change works in Pilot with a separate browser decision', async t => {
+  const h = await setup(t);
+  const params = await h.stage();
+  const pilot = { ...h.auth, authMethod: 'pilot_turn' as const, pilotTurn: { chatId: randomUUID(), turnId: randomUUID() } };
+  const pending = await h.invoke('publish', params, undefined, pilot);
+  assert.equal(pending.code, 'PUBLISH_APPROVAL_REQUIRED');
+  assert.equal(h.publish.mock.callCount(), 0);
+  await h.approve(pending.approvalId);
+  assert.equal((await h.invoke('publish', params, pending.approvalId, pilot)).submission.title, 'Orbit');
+});
