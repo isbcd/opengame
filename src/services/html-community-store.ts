@@ -231,6 +231,8 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
             shareUrl: payload.shareUrl,
             previewUrl: payload.previewUrl,
             coverUrl: payload.coverUrl,
+            sourceRepoUrl: payload.sourceRepoUrl,
+            sourceLicense: payload.sourceLicense,
             visibility: payload.visibility,
             moderationStatus: payload.moderationStatus,
             moderationReason: payload.moderationReason,

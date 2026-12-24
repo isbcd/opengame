@@ -82,7 +82,7 @@ const profilePatchSchema = z.object({
 
 const profileMediaSchema = z.object({
   kind: z.enum(['avatar', 'cover']),
-  dataBase64: z.string().min(1).max(800_000),
+  dataBase64: z.string().min(1).max(6_000_000),
   mime: z.string().trim().min(1).max(64),
 });
 
@@ -304,6 +304,17 @@ export function createHtmlCommunityRoutes(deps: {
   });
 
   app.delete('/submissions/:id', deps.authenticate, requireWriteAccess, async (c) => {
+    if (c.req.query('unpublish') === '1') {
+      return c.json(
+        {
+          error: {
+            code: 'UNPUBLISH_NOT_SUPPORTED',
+            message: 'Stop the live cloud publication from the Share popover first, then remove the community listing.',
+          },
+        },
+        501,
+      );
+    }
     try {
       const viewer = await resolveViewer(c);
       const result = await deps.service.deleteSubmission(viewer, c.req.param('id'));
@@ -351,7 +362,7 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.post('/profile/media', bodyLimit({ maxSize: 900 * 1024 }), deps.authenticate, requireWriteAccess, async (c) => {
+  app.post('/profile/media', bodyLimit({ maxSize: 6_500_000 }), deps.authenticate, requireWriteAccess, async (c) => {
     if (!(await checkWriteLimit(c, 'html-community-profile-media', 10))) {
       return c.json({ error: { code: 'RATE_LIMITED', message: 'Too many requests' } }, 429);
     }

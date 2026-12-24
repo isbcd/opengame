@@ -51,7 +51,7 @@ const STATEFUL_TOGGLE_ACTIONS = new Set<HtmlUserEngagementAction>([
 ]);
 
 const ALLOWED_PROFILE_MEDIA_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
-const MAX_PROFILE_MEDIA_BYTES = 512 * 1024;
+const MAX_PROFILE_MEDIA_BYTES = 4 * 1024 * 1024;
 
 function emptyStats(): HtmlCommunityStats {
   return { views: 0, plays: 0, likes: 0, remixes: 0, comments: 0, shares: 0, reactions: {} };
@@ -337,6 +337,11 @@ export class HtmlCommunityCloudService {
       ? normalizeHtmlCategory(input.category)
       : existing?.category ?? inferHtmlCategoryFromMetadata({ title: resolvedTitle, description: input.description, tags });
 
+    const savedProfile = await this.store.getProfile(viewer.userId);
+    const authorName = savedProfile?.displayName || viewer.displayName;
+    const authorHandle = savedProfile?.handle || viewer.handle;
+    const authorAvatar = savedProfile?.avatarUrl ?? viewer.avatarUrl ?? null;
+
     const item: HtmlCommunityItem = {
       id,
       slug,
@@ -352,9 +357,9 @@ export class HtmlCommunityCloudService {
       sourceRepoUrl: input.sourceRepoUrl !== undefined ? input.sourceRepoUrl : (existing?.sourceRepoUrl ?? null),
       sourceLicense: input.sourceLicense !== undefined ? input.sourceLicense : (existing?.sourceLicense ?? null),
       authorId: viewer.userId,
-      authorName: viewer.displayName,
-      authorHandle: viewer.handle,
-      authorAvatar: viewer.avatarUrl ?? null,
+      authorName,
+      authorHandle,
+      authorAvatar,
       visibility,
       moderationStatus: visibility === 'public' ? 'pending' : 'none',
       moderationReason: null,
@@ -667,7 +672,7 @@ export class HtmlCommunityCloudService {
     }
     const decoded = Buffer.from(cleaned, 'base64');
     if (decoded.byteLength === 0 || decoded.byteLength > MAX_PROFILE_MEDIA_BYTES) {
-      throw new HtmlCommunityCloudError(413, 'PAYLOAD_TOO_LARGE', 'Profile image must be under 512 KB');
+      throw new HtmlCommunityCloudError(413, 'PAYLOAD_TOO_LARGE', 'Profile image must be under 4 MB');
     }
     const dataUrl = `data:${mime};base64,${decoded.toString('base64')}`;
     return this.store.withUserLock(viewer.userId, async (scopedStore) => {
