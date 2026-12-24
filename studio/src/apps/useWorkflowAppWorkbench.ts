@@ -38,6 +38,7 @@ import {
   cloneWorkflowAppVariants,
   confirmWorkflowAppRun,
   getWorkflowAppBootstrap,
+  getWorkflowAppSessionMismatch,
   isWorkflowAppAuthError,
   listWorkflowAppRuns,
   listWorkflowApps,
@@ -46,6 +47,7 @@ import {
   rerollWorkflowAppShot,
   retryWorkflowAppStitch,
   submitWorkflowAppBatch,
+  type WorkflowAppSessionOwner,
 } from './workflowAppsClient';
 
 export function useWorkflowAppWorkbench(slug?: string | null) {
@@ -428,6 +430,44 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     });
   }, [showToast]);
 
+  const confirmedSessionOwner = useMemo<WorkflowAppSessionOwner | undefined>(() => {
+    if (bootstrap?.userId && bootstrap?.workspaceId) {
+      return { userId: bootstrap.userId, workspaceId: bootstrap.workspaceId };
+    }
+    if (account?.state === 'signed-in' && account.userId && account.activeWorkspace?.id) {
+      return { userId: account.userId, workspaceId: account.activeWorkspace.id };
+    }
+    return undefined;
+  }, [bootstrap?.userId, bootstrap?.workspaceId, account]);
+
+  const reportActionError = useCallback(
+    (error: unknown) => {
+      const mismatch = getWorkflowAppSessionMismatch(error);
+      if (mismatch) {
+        if (mismatch.kind === 'workspace') {
+          showToast(
+            t('Your workspace changed. Refresh the page before submitting; your scripts have been kept.'),
+            'error',
+            'feedback',
+          );
+          return;
+        }
+        showToast(
+          mismatch.label
+            ? t('Account switched to {account}. Refresh the page before submitting; your scripts have been kept.', {
+                account: mismatch.label,
+              })
+            : t('The signed-in account changed. Refresh the page before submitting; your scripts have been kept.'),
+          'error',
+          'feedback',
+        );
+        return;
+      }
+      showToast(error instanceof Error ? error.message : String(error));
+    },
+    [showToast, t],
+  );
+
   const handleSubmitDramaBatch = async () => {
     if (authRequired) {
       triggerSignIn('studio_generate');
@@ -449,21 +489,25 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     try {
       const imageModel = models.selectedImageModel?.modelId;
       const videoModel = models.selectedVideoModel?.modelId;
-      const res = await submitWorkflowAppBatch(activeSlug, {
-        mode: runMode,
-        modelPresetId: models.effectivePresetId,
-        ...(imageModel ? { imageModel } : {}),
-        ...(videoModel ? { videoModel } : {}),
-        adaptationNote: adaptationNote.trim() || undefined,
-        items: selectedDrafts.map((d) => ({
-          title: draftTitle(d),
-          script: d.script,
+      const res = await submitWorkflowAppBatch(
+        activeSlug,
+        {
+          mode: runMode,
           modelPresetId: models.effectivePresetId,
           ...(imageModel ? { imageModel } : {}),
           ...(videoModel ? { videoModel } : {}),
           adaptationNote: adaptationNote.trim() || undefined,
-        })),
-      });
+          items: selectedDrafts.map((d) => ({
+            title: draftTitle(d),
+            script: d.script,
+            modelPresetId: models.effectivePresetId,
+            ...(imageModel ? { imageModel } : {}),
+            ...(videoModel ? { videoModel } : {}),
+            adaptationNote: adaptationNote.trim() || undefined,
+          })),
+        },
+        confirmedSessionOwner,
+      );
       applyRunChanges(res.runs, 'insert');
       setQueueOpen(true);
       if (!stageOpen) setSelectedRunId(res.runs[0]?.runId ?? null);
@@ -479,7 +523,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
         triggerSignIn('studio_generate');
         return;
       }
-      showToast(error instanceof Error ? error.message : String(error));
+      reportActionError(error);
     } finally {
       setSubmitting(false);
     }
@@ -488,15 +532,19 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
   const handleSubmitSchemaForm = async () => {
     setSubmitting(true);
     try {
-      const res = await submitWorkflowAppBatch(activeSlug, {
-        mode: 'auto',
-        items: [{ title: formTitle.trim() || activeApp.name, values: formValues }],
-      });
+      const res = await submitWorkflowAppBatch(
+        activeSlug,
+        {
+          mode: 'auto',
+          items: [{ title: formTitle.trim() || activeApp.name, values: formValues }],
+        },
+        confirmedSessionOwner,
+      );
       applyRunChanges(res.runs, 'insert');
       setSelectedRunId(res.runs[0]?.runId ?? null);
       notify(t('Queued cloud run {runId}. Safe to close this page.', { runId: res.runs[0]?.runId ?? '' }));
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error));
+      reportActionError(error);
     } finally {
       setSubmitting(false);
     }
@@ -504,31 +552,31 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
 
   const handleConfirmRun = async (run: WorkflowAppRunRecord) => {
     try {
-      const updated = await confirmWorkflowAppRun(activeSlug, run.runId, castAdjustNote);
+      const updated = await confirmWorkflowAppRun(activeSlug, run.runId, castAdjustNote, confirmedSessionOwner);
       setCastAdjustNote('');
       applyRunChanges([updated]);
       setStageTab('shots');
       notify(t('Locked turnaround for "{title}". Rendering 6 vertical clips in cloud.', { title: updated.title }));
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error));
+      reportActionError(error);
     }
   };
 
   const handleBatchApprove = async () => {
     try {
-      const res = await approveWorkflowAppRunsBatch(activeSlug);
+      const res = await approveWorkflowAppRunsBatch(activeSlug, undefined, confirmedSessionOwner);
       if (res.approvedCount > 0) {
         applyRunChanges(res.runs);
         notify(t('Approved {count} turnaround(s) and queued video generation.', { count: res.approvedCount }));
       }
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error));
+      reportActionError(error);
     }
   };
 
   const handleRerollCast = async (run: WorkflowAppRunRecord) => {
     try {
-      const updated = await rerollWorkflowAppCast(activeSlug, run.runId, castAdjustNote);
+      const updated = await rerollWorkflowAppCast(activeSlug, run.runId, castAdjustNote, confirmedSessionOwner);
       setViewingCastVersion(null);
       applyRunChanges([updated]);
       notify(
@@ -538,7 +586,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
         }),
       );
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error));
+      reportActionError(error);
     }
   };
 
@@ -550,10 +598,16 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     const nextVideoModel = models.selectedVideoModel?.modelId;
     const modelChanged = Boolean(nextVideoModel && nextVideoModel !== run.input.videoModel);
     try {
-      const updated = await rerollWorkflowAppShot(activeSlug, run.runId, shotIndex, {
-        videoModel: nextVideoModel,
-        retryAllFailed,
-      });
+      const updated = await rerollWorkflowAppShot(
+        activeSlug,
+        run.runId,
+        shotIndex,
+        {
+          videoModel: nextVideoModel,
+          retryAllFailed,
+        },
+        confirmedSessionOwner,
+      );
       applyRunChanges([updated]);
       if (retryAllFailed) {
         notify(
@@ -576,45 +630,50 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
         );
       }
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error));
+      reportActionError(error);
     }
   };
 
   const handleRetryStitch = async (run: WorkflowAppRunRecord) => {
     try {
-      const updated = await retryWorkflowAppStitch(activeSlug, run.runId);
+      const updated = await retryWorkflowAppStitch(activeSlug, run.runId, confirmedSessionOwner);
       applyRunChanges([updated]);
       notify(t('Retrying FFmpeg stitch (free; all clips preserved)...'));
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error));
+      reportActionError(error);
     }
   };
 
   const handleCloneVariants = async () => {
     if (!selectedRun) return;
     try {
-      const res = await cloneWorkflowAppVariants(activeSlug, selectedRun.runId, {
-        count: cloneCount,
-        scenes: cloneScenes.length > 0 ? cloneScenes : [...CLONE_SCENE_POOL],
-        personas: clonePersonas.length > 0 ? clonePersonas : [...CLONE_PERSONA_POOL],
-        mode: 'auto',
-      });
+      const res = await cloneWorkflowAppVariants(
+        activeSlug,
+        selectedRun.runId,
+        {
+          count: cloneCount,
+          scenes: cloneScenes.length > 0 ? cloneScenes : [...CLONE_SCENE_POOL],
+          personas: clonePersonas.length > 0 ? clonePersonas : [...CLONE_PERSONA_POOL],
+          mode: 'auto',
+        },
+        confirmedSessionOwner,
+      );
       applyRunChanges(res.runs, 'insert');
       setSelectedRunId(res.runs[0]?.runId ?? null);
       setStageOpen(false);
       setCloneModalOpen(false);
       notify(t('Queued {count} cloned variant(s) with locked dialogue.', { count: res.runs.length }));
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error));
+      reportActionError(error);
     }
   };
 
   const handleCancelRun = async (run: WorkflowAppRunRecord) => {
     try {
-      const updated = await cancelWorkflowAppRun(activeSlug, run.runId);
+      const updated = await cancelWorkflowAppRun(activeSlug, run.runId, confirmedSessionOwner);
       applyRunChanges([updated]);
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error));
+      reportActionError(error);
     }
   };
 

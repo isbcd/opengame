@@ -660,4 +660,61 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     const footerBtn = dialog.querySelector('.od-wa-modal-ft button')!;
     expect(footerBtn.textContent?.trim()).toBe('Close');
   });
+
+  it('sends confirmed account and workspace headers and preserves scripts without retrying on 409 session conflict (OPEND-9002)', async () => {
+    let conflictMode: 'owner' | 'workspace' = 'owner';
+    const { requests } = await renderWorkbench([], (url) => {
+      if (url === dramaRunsPath) {
+        if (conflictMode === 'owner') {
+          return Response.json(
+            {
+              code: 'DRAFT_OWNER_MISMATCH',
+              error: 'The signed-in account changed.',
+              current: { user: 'user-2', workspace: 'ws-1', label: 'bob@example.com' },
+            },
+            { status: 409 },
+          );
+        }
+        return Response.json(
+          {
+            code: 'DRAFT_WORKSPACE_MISMATCH',
+            error: 'Your workspace changed.',
+            current: { user: 'user-1', workspace: 'ws-2', label: 'alice@example.com' },
+          },
+          { status: 409 },
+        );
+      }
+      return undefined;
+    });
+
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const editor = intake.querySelector('textarea')!;
+    const dialogue = 'Host: Do not lose this script on account switch.';
+    await enterDialogue(editor, dialogue);
+
+    requests.mockClear();
+    await act(async () => button('Generate turnarounds & queue').click());
+
+    const postCalls = requests.mock.calls.filter(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
+    expect(postCalls).toHaveLength(1);
+    const headers = postCalls[0]?.[1]?.headers as Record<string, string>;
+    expect(headers['x-studio-draft-state']).toBe('owned');
+    expect(headers['x-studio-draft-user-id']).toBe('user-1');
+    expect(headers['x-studio-draft-workspace-id']).toBe('ws-1');
+
+    // Script draft stays intact, queue stays closed, and localized conflict toast is shown without auto-retry.
+    expect(editor.value).toBe(dialogue);
+    expect(queue()).toBeNull();
+    expect(document.body.textContent).toContain('Account switched to bob@example.com. Refresh the page before submitting; your scripts have been kept.');
+
+    // Workspace switch 409 also preserves scripts and shows workspace refresh toast without retrying.
+    conflictMode = 'workspace';
+    requests.mockClear();
+    await act(async () => button('Generate turnarounds & queue').click());
+
+    const wsPostCalls = requests.mock.calls.filter(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
+    expect(wsPostCalls).toHaveLength(1);
+    expect(editor.value).toBe(dialogue);
+    expect(document.body.textContent).toContain('Your workspace changed. Refresh the page before submitting; your scripts have been kept.');
+  });
 });
