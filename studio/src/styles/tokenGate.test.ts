@@ -50,6 +50,8 @@ async function resolvable(candidates: string[]): Promise<Set<string>> {
     "../scenario/scenarioAdsKitStage.css",
     "../scenario/steps/steps.css",
     "../scenario/steps/mediaStepMonetization.css",
+    "../apps/workflowApps.css",
+    "../apps/workflowAppsStage.css",
     "../super-agent/superAgent.css",
     "../super-agent/liveMediaFailureGate.css",
     "../super-agent/composerInput.css",
