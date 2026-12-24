@@ -59,7 +59,7 @@ import {
   type QuoteMediaEstimator,
 } from '../pilot/quotes.ts';
 import { isRenderableEditorNode, orderKey } from '../workers/gen/plan.ts';
-import { channel, transport, type Transport } from '../workers/gen/queue.ts';
+import { publishJobSnapshots, transport, type Transport } from '../workers/gen/queue.ts';
 import {
   draftSchema as adaptDraftSchema,
   session as adaptSession,
@@ -2414,32 +2414,11 @@ export function internalSuperAgentRoutes(
         });
         for (const job of dispatchPlan.enqueueJobs) {
           await bus.enqueue(input.workspaceId, job.id);
-          await bus.client
-            .publish(
-              channel(input.workspaceId) + 'proj:' + input.projectId,
-              JSON.stringify({
-                type: 'job:progress',
-                projectId: input.projectId,
-                canvasId: input.canvasId,
-                nodeId: job.nodeId,
-                jobId: job.id,
-                payload: {
-                  job: {
-                    id: job.id,
-                    runId: dispatchPlan.runId,
-                    projectId: input.projectId,
-                    canvasId: input.canvasId,
-                    nodeId: job.nodeId,
-                    status: 'queued',
-                  },
-                },
-                timestamp: new Date().toISOString(),
-              }),
-            )
-            .catch(() => {
-              // fail-open: SSE notification failure must not undo queued BullMQ job
-            });
         }
+        await publishJobSnapshots(db, bus.client, input.workspaceId, dispatchPlan.enqueueJobs.map(job => job.id))
+          .catch(() => {
+            // fail-open: notification failure must not undo queued jobs.
+          });
       }
     }
 
@@ -2673,36 +2652,22 @@ export function internalSuperAgentRoutes(
 
     try {
       await bus.enqueueMedia(mediaPayload);
-      await bus.client
-        .publish(
-          channel(scope.workspaceId) + 'proj:' + projectId,
-          JSON.stringify({
-            type: 'job:progress',
-            projectId,
-            canvasId: row.canvas_id,
-            nodeId: targetNode.id,
-            jobId,
-            payload: {
-              job: {
-                id: jobId,
-                runId,
-                projectId,
-                canvasId: row.canvas_id,
-                nodeId: targetNode.id,
-                status: 'queued',
-              },
-            },
-            timestamp: new Date().toISOString(),
-          }),
-        )
-        .catch(() => {});
     } catch (error) {
-      await db.query(
-        `UPDATE tv_jobs SET status = 'failed', error_code='MEDIA_STITCH_ENQUEUE_FAILED', error_message='Could not queue media stitching.'
-         WHERE workspace_id = $1 AND job_id = $2 AND status = 'queued'`,
-        [scope.workspaceId, jobId],
-      );
+      await transaction(db, async tx => {
+        const failed = await tx.query(
+          `UPDATE tv_jobs SET status = 'failed', error_code='MEDIA_STITCH_ENQUEUE_FAILED', error_message='Could not queue media stitching.'
+           WHERE workspace_id = $1 AND job_id = $2 AND status = 'queued'`,
+          [scope.workspaceId, jobId],
+        );
+        // This run contains only the editor job. A worker may already have claimed it.
+        if (failed.rowCount) {
+          await tx.query("UPDATE tv_dag_runs SET status = 'failed' WHERE workspace_id = $1 AND run_id = $2",
+            [scope.workspaceId, runId]);
+        }
+      });
       throw error;
+    } finally {
+      await publishJobSnapshots(db, bus.client, scope.workspaceId, [jobId]).catch(() => {});
     }
 
     const response: TvInternalEditorStitchResponse = {

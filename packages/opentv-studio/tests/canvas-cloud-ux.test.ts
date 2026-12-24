@@ -305,6 +305,10 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
     assert.match(summaryZh, /其余 2 个节点/);
 
     const fallback = { changed: 'changed', failed: 'failed' };
+    assert.equal(
+      formatCloudQuoteError(new ApiError('HTTP 400', 400, { detail: 'Private provider detail' }), 'en-US', fallback),
+      fallback.failed,
+    );
     assert.match(
       formatCloudQuoteError(new ApiError('HTTP 402', 402), 'zh-CN', fallback),
       /积分不足/,
@@ -425,6 +429,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
           listJobsCalls1 += 1;
           throw new ApiError('HTTP 503', 503);
         },
+        confirmCloudRun: (runId) => requests1.push(runId),
         updateJob: () => {},
         createBatchId: () => 'batch-1',
       },
@@ -434,6 +439,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
     assert.deepEqual(requests1, [
       '/projects/proj-1/quote-confirmations',
       '/projects/proj-1/quote-confirmations/q-ok/confirm',
+      'run-confirmed-1',
     ]);
     assert.equal(listJobsCalls1, 1);
     assert.equal(toasts1.length, 1);
@@ -492,9 +498,8 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
             startedAt: '2026-12-22T00:00:00Z',
           },
         ],
-        updateJob: (job) => {
-          reconciledJobs.push(job);
-        },
+        confirmCloudRun: (runId) => requests2.push(runId),
+        updateJob: (job) => reconciledJobs.push(job),
         createBatchId: () => 'batch-2',
       },
       { nodeIds: ['vid-1'] },
@@ -551,6 +556,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
         listJobs: async () => {
           assert.fail('listJobs must not run on definite 402 rejection');
         },
+        confirmCloudRun: () => assert.fail('Only an acknowledged run may be marked confirmed'),
         updateJob: () => {},
         createBatchId: () => 'batch-3',
       },
@@ -588,6 +594,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
           return undefined;
         },
         listJobs: async () => [],
+        confirmCloudRun: () => assert.fail('Only an acknowledged run may be marked confirmed'),
         updateJob: () => {},
       },
       { nodeIds: ['ed-orphan'] },
@@ -621,6 +628,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
           throw new ApiError('HTTP 409', 409, { error: 'REVISION_CONFLICT' });
         },
         listJobs: async () => [],
+        confirmCloudRun: () => assert.fail('Only an acknowledged run may be marked confirmed'),
         updateJob: () => {},
       },
       { nodeIds: ['vid-1'] },

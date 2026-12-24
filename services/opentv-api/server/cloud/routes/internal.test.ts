@@ -59,6 +59,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     let confirmedBaseline = 100n;
     let reservedCost = 0n;
     const insertedJobs: string[] = [];
+    const progress: Array<{ runCreatedAt: string }> = [];
     const enqueuedBusJobs: string[] = [];
     let canvasInsertCount = 0;
     let canvasUpdateCount = 0;
@@ -151,7 +152,9 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
 
     const mockBus: Transport = {
       client: {
-        async publish() {
+        async publish(_channel: string, body: string) {
+          const event = JSON.parse(body);
+          if (event.type === 'job:progress') progress.push(event.payload.job);
           return 1;
         },
       } as unknown as Transport['client'],
@@ -280,6 +283,10 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
 
     const mockPool = {
       async query(sql: string, params: unknown[] = []) {
+        if (sql.includes('j.job_id = ANY')) {
+          assert.match(sql, /r.created_at AS "runCreatedAt"/);
+          return { rows: [{ id: insertedJobs[0], projectId: 'p', runCreatedAt: new Date(0) }] };
+        }
         if (sql === 'SELECT 1') return { rows: [{ '?column?': 1 }], rowCount: 1 };
         if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
           return { rows: [{ owner_member_id: 'm-1', visibility: 'team' }], rowCount: 1 };
@@ -658,6 +665,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(okRetake.status, 202);
     assert.equal(insertedJobs.length, 1);
     assert.equal(enqueuedBusJobs.length, 1);
+    assert.equal(progress[0]?.runCreatedAt, new Date(0).toISOString());
 
     // 7. Honest Sculta 3D endpoints: GET /sculta/health (no projectId, ready: false), non-health -> 501 SCULTA_CLOUD_UNAVAILABLE
     const scultaHealth = await app.request('/sculta/health', {
@@ -3047,3 +3055,63 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     );
   });
 });
+
+for (const scenario of ['worker started', 'enqueue failed', 'worker won the race']) {
+  it('editor stitch publishes committed job and run state when ' + scenario, async () => {
+    const token = 't'.repeat(32);
+    let jobStatus = 'queued', runStatus = 'running', inTransaction = false;
+    let jobId = '', runId = '';
+    const events: string[] = [];
+    const runCreatedAt = new Date('2026-01-01T00:00:00Z');
+    const client = {
+      async query(sql: string, args: string[] = []) {
+        if (sql === 'BEGIN') inTransaction = true;
+        if (sql === 'COMMIT' || sql === 'ROLLBACK') inTransaction = false;
+        if (sql.includes('FROM tv_projects')) return { rows: [{ owner_member_id: 'm', visibility: 'team' }], rowCount: 1 };
+        if (sql.includes('FROM tv_canvases')) return { rows: [{ canvas_id: 'c', revision: '1', graph: {
+          nodes: [{ id: 'editor', type: 'editor', data: { editorTimeline: { clips: [{ assetId: 'clip' }] } } }],
+        } }] };
+        if (sql.includes('FROM tv_project_assets')) return { rows: [{ asset_id: 'clip' }] };
+        if (sql.includes('INSERT INTO tv_jobs')) [, jobId, runId] = args;
+        if (sql.includes('UPDATE tv_jobs')) {
+          if (jobStatus !== 'queued') return { rowCount: 0, rows: [] };
+          jobStatus = 'failed';
+          return { rowCount: 1, rows: [{ run_id: runId }] };
+        }
+        if (sql.includes('UPDATE tv_dag_runs')) {
+          assert.ok(inTransaction);
+          assert.deepEqual(args.slice(0, 2), ['ws', runId]);
+          runStatus = 'failed';
+        }
+        if (sql.includes('FROM tv_jobs j JOIN tv_dag_runs')) {
+          assert.equal(inTransaction, false);
+          return { rows: [{ id: jobId, nodeId: 'editor', canvasId: 'c', projectId: 'p', runId,
+            runCreatedAt, status: jobStatus, errorMessage: 'private media diagnostic' }] };
+        }
+        return { rows: [] };
+      },
+      release() {},
+    };
+    const pool = { ...client, connect: async () => client } as unknown as Pool;
+    const bus = {
+      async enqueueMedia() {
+        if (scenario !== 'enqueue failed') jobStatus = 'running';
+        if (scenario !== 'worker started') throw Error('queue unavailable');
+      },
+      client: { async publish(_channel: string, body: string) { events.push(body); } },
+    } as unknown as Transport;
+    const app = internalSuperAgentRoutes(pool, token, { bus });
+    app.onError((_error, c) => c.json({ error: 'unavailable' }, 500));
+    const res = await app.request('/projects/p/canvas/stitch', {
+      method: 'POST', headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws', memberId: 'm', canvasId: 'c' }),
+    });
+    assert.equal(res.status, scenario === 'worker started' ? 202 : 500, await res.text());
+    assert.equal(runStatus, scenario === 'enqueue failed' ? 'failed' : 'running');
+    assert.equal(events.length, 1);
+    const { job } = JSON.parse(events[0]).payload;
+    assert.equal(job.status, scenario === 'enqueue failed' ? 'failed' : 'running');
+    assert.equal(job.runCreatedAt, runCreatedAt.toISOString());
+    assert.equal(job.errorMessage, null);
+  });
+}

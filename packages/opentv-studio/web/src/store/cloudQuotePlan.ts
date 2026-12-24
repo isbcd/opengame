@@ -398,7 +398,6 @@ export function formatCloudQuoteError(
           ? `云端单节点生成数量仅支持 1–${TV_MAX_BATCH_COUNT}，请调整后重试。`
           : `Cloud quoting supports a batch count of 1–${TV_MAX_BATCH_COUNT} per node. Adjust and retry.`;
       }
-      return rawDetail.replace(/^INVALID_BATCH:\s*/i, '');
     }
   }
   if (error instanceof Error && error.name === 'TimeoutError') {
@@ -451,6 +450,7 @@ export interface ExecuteCloudQuoteRunDeps {
     approve: (card: CloudQuoteCard) => Promise<boolean>,
   ) => Promise<{ executedRunId: string } | undefined>;
   listJobs: (projectId: string) => Promise<WorkflowJob[]>;
+  confirmCloudRun?: (runId: string) => void;
   updateJob: (job: WorkflowJob) => void;
   replaceJobsSnapshot?: (projectId: string, jobs: WorkflowJob[]) => void;
   createBatchId?: () => string;
@@ -582,6 +582,7 @@ export async function executeCloudQuoteRun(
 
   if (run && !deps.signal.aborted) {
     try {
+      deps.confirmCloudRun?.(run.executedRunId);
       const refreshed = await deps.listJobs(projectId);
       if (deps.replaceJobsSnapshot) {
         deps.replaceJobsSnapshot(projectId, refreshed);
