@@ -58,7 +58,7 @@ function sink() {
   } };
 }
 
-async function harness(configOverrides: Record<string, string | undefined> = {}) {
+async function harness(configOverrides: Record<string, string | undefined> = {}, workspaceType: 'personal' | 'team' = 'personal') {
   const config = makeConfig(configOverrides);
   const store = new InMemoryAuthStore();
   const cache = new InMemoryAuthCache();
@@ -80,7 +80,7 @@ async function harness(configOverrides: Record<string, string | undefined> = {})
       }
       if (url.startsWith(`${IDENTITY_ORIGIN}ba_journey`)) {
         return Response.json({ active: true, status: 'active', authUserId: 'ba_journey', appUserId: 'usr_journey', email: 'journey@example.com', name: 'Journey User', image: null,
-          workspace: { workspaceId: 'ws_journey', workspaceName: 'Journey WS', workspaceType: 'personal', workspaceMemberId: 'wm_journey', role: 'owner', lifecycleState: 'active', effectiveWriteAccess: 'writable' } });
+          workspace: { workspaceId: 'ws_journey', workspaceName: 'Journey WS', workspaceType, workspaceMemberId: 'wm_journey', role: 'owner', lifecycleState: 'active', effectiveWriteAccess: 'writable' } });
       }
       return new Response('Not Found', { status: 404 });
     }) as typeof fetch,
@@ -120,9 +120,25 @@ describe('One Tap auth journey instrumentation', () => {
       assert.equal(session.properties.account_id, 'usr_journey');
       assert.equal(session.properties.distinct_id, 'usr_journey');
       assert.equal(session.properties.workspace_id, 'ws_journey');
+      assert.equal(session.properties.workspace_type, 'personal');
+      assert.equal(session.properties.is_internal, false);
+      assert.doesNotMatch(JSON.stringify(stages), /journey@example\.com|"email"/i);
       assert.equal(new Set(stages.map(event => event.properties.journey_id)).size, 1);
       assert.deepEqual(stages.map(event => event.properties.attempt_id), ['att-1', 'att-1']);
       assert.deepEqual(stages.map(event => event.properties.transport), ['onetap', 'onetap']);
+    } finally { await h.cleanup(); }
+  });
+
+  it('classifies a team member by email domain without sending their email', async () => {
+    const h = await harness({ APP_TRACKING_INTERNAL_EMAIL_DOMAINS: 'example.com' }, 'team');
+    try {
+      await oneTapLogin(h.app as Hono<AuthEnv>);
+      await h.cloudTracking.shutdown({ timeoutMs: 2000 });
+      const session = h.tracking.events.find(e => e.event === 'auth_journey_stage_reached' && e.properties.stage === 'session_established');
+      assert.ok(session);
+      assert.equal(session.properties.workspace_type, 'team');
+      assert.equal(session.properties.is_internal, true);
+      assert.doesNotMatch(JSON.stringify(h.tracking.events), /journey@example\.com|"email"/i);
     } finally { await h.cleanup(); }
   });
 
