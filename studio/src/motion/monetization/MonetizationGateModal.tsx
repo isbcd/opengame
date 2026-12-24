@@ -104,7 +104,7 @@ function describeGatePresentation(
     }
     case 'resolution': {
       const resLabel = gate.resolutionLabel?.toUpperCase() || '2K / 4K';
-      const description = gate.hookId === 'lightbox_res_upgrade' ? t('Pro unlocks 2K native image generation and Max unlocks 4K native image generation. Upgrade to generate higher-resolution images directly.') : t('{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.', { resolution: resLabel });
+      const description = gate.hookId === 'lightbox_res_upgrade' ? t('Upgrade to Pro, Max, or Ultra to generate higher-resolution images up to 2K / 4K directly (available resolutions vary by model and plan).') : t('{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.', { resolution: resLabel });
       return { tone: 'accent', icon: 'image-line', badge: t('High Resolution'), title: t('Upgrade to unlock {resolution} output', { resolution: resLabel }), description, perksTitle: t('Included with OpenDesign Pro & above'), ctaLabel: t('Upgrade plan') };
     }
     case 'concurrency':

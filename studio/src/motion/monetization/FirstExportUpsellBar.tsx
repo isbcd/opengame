@@ -16,6 +16,7 @@ import {
   newCampaignEntryId,
   pricingLinkTargetProps,
   productCampaignSource,
+  useBlackFridayActive,
 } from '../campaignAttribution';
 import { readActiveTemplateAttribution, templateTrackingIds, useCheckoutReturnRefresh } from '../entitlementAttribution';
 import { useCloudWebMode } from '../entitlementModalBus';
@@ -133,6 +134,17 @@ const STUDIO_COPY: Record<'motion' | 'game' | 'design', { title: string; subtitl
   },
 };
 
+export function annualSwitchDiscountPercent(
+  plan: string | null | undefined,
+  campaignActive: boolean,
+): number {
+  if (!campaignActive) return 30;
+  if (isUltraPlanTier(plan)) return 60;
+  if (isMaxPlanTier(plan)) return 50;
+  if (isProPlanTier(plan)) return 40;
+  return 30;
+}
+
 export interface FirstExportUpsellBarProps {
   studioId: 'motion' | 'game' | 'design';
   pageName?: CreativePage;
@@ -142,7 +154,7 @@ export interface FirstExportUpsellBarProps {
 /**
  * Lightweight inline bar shown after export or deliverable completion:
  * - Free/Go accounts: Upgrade to Plus (dismissible once per account).
- * - Monthly paid accounts: Switch to Annual & save up to 60% (dismissible for 7 days per account).
+ * - Monthly paid accounts: Switch to Annual & save {percent}% (tier- and campaign-aware, dismissible for 7 days per account).
  * Never blocks download/play actions and stays silent for annual subscribers.
  */
 export function FirstExportUpsellBar({
@@ -153,6 +165,7 @@ export function FirstExportUpsellBar({
   const { locale, t } = useI18n();
   const { account } = useAccountSummary({ eager: false });
   const cloudWeb = useCloudWebMode();
+  const campaignActive = useBlackFridayActive();
   const accountKey = accountDismissalKey(account);
   const storageEpoch = getPrivateStorageEpoch();
   const [dismissed, setDismissed] = useState(() => readDismissed(accountKey));
@@ -245,6 +258,7 @@ export function FirstExportUpsellBar({
   if (!activeVariant) return null;
 
   if (activeVariant === 'annual') {
+    const discountPercent = annualSwitchDiscountPercent(account?.plan, campaignActive);
     const source = productCampaignSource('header_pricing');
     const annualHref = campaignPricingUrl(locale, source, entryId, {
       hookId: 'export_done_annual_upsell',
@@ -329,7 +343,9 @@ export function FirstExportUpsellBar({
         data-testid="first-export-annual-upsell-bar"
       >
         <div className={styles.copy}>
-          <strong className={styles.title}>{t('Switch to Annual & save up to 60%')}</strong>
+          <strong className={styles.title}>
+            {t('Switch to Annual & save {percent}%', { percent: discountPercent })}
+          </strong>
           <span className={styles.subtitle}>
             {t('Unused time from your current monthly plan is prorated automatically.')}
           </span>

@@ -61,7 +61,7 @@ export function isHighResLockedForAccountModel(options: {
 }
 
 /**
- * Compact image-lightbox pill shown for Free / Go / Plus users to upgrade for native 2K (Pro) / 4K (Max) generation.
+ * Compact image-lightbox pill shown for Free / Go / Plus users to upgrade for up to 2K / 4K native image generation.
  * Stays completely hidden for Pro / Max / Ultra subscribers and non-image items.
  */
 export function LightboxResolutionUpsellButton({
@@ -152,7 +152,7 @@ export function LightboxResolutionUpsellButton({
       type="button"
       className={className ? `${styles.pill} ${className}` : styles.pill}
       data-testid="lightbox-resolution-upsell"
-      title={t('Pro unlocks 2K native generation; Max unlocks 4K native generation')}
+      title={t('Upgrade for up to 2K / 4K native image generation (varies by model & plan)')}
       onClick={handleClick}
     >
       <RemixIcon name="lock-line" size={13} />

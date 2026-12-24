@@ -4,7 +4,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../i18n/I18n';
 import { V2RouteContext } from '../../router/V2RouteContext';
-import { FirstExportUpsellBar, resetFirstExportUpsellDismissal } from './FirstExportUpsellBar';
+import {
+  FirstExportUpsellBar,
+  annualSwitchDiscountPercent,
+  resetFirstExportUpsellDismissal,
+} from './FirstExportUpsellBar';
 
 const mocks = vi.hoisted(() => ({
   account: { state: 'signed-in', plan: 'free', billingUnavailable: false } as Record<string, unknown>,
@@ -276,7 +280,7 @@ describe('FirstExportUpsellBar', () => {
       const bar = host.querySelector('[data-testid="first-export-annual-upsell-bar"]');
       expect(bar).not.toBeNull();
       expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).toBeNull();
-      expect(bar?.textContent).toContain('Switch to Annual & save up to 60%');
+      expect(bar?.textContent).toContain('Switch to Annual & save 40%');
       expect(bar?.textContent).toContain('Unused time from your current monthly plan is prorated automatically.');
       expect(mocks.reportEntitlementGateView).toHaveBeenCalledWith(
         'studio',
@@ -328,8 +332,8 @@ describe('FirstExportUpsellBar', () => {
       expect(host.querySelector('[data-testid="first-export-annual-upsell-bar"]')).toBeNull();
 
       // Reappears after 7-day TTL expires
-      vi.advanceTimersByTime(7 * 24 * 60 * 60 * 1000 + 1000);
       await act(async () => { root.unmount(); });
+      vi.setSystemTime(new Date('2026-12-29T09:00:01Z'));
       root = createRoot(host);
       await act(async () => {
         root.render(
@@ -339,6 +343,64 @@ describe('FirstExportUpsellBar', () => {
         );
       });
       expect(host.querySelector('[data-testid="first-export-annual-upsell-bar"]')).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['plus', 30],
+    ['go_plus', 30],
+    ['pro', 40],
+    ['max', 50],
+    ['ultra', 60],
+  ] as const)('shows %s monthly discount (%i%%) during Year-End and falls back to 30%% outside Year-End', async (plan, expectedYearEnd) => {
+    expect(annualSwitchDiscountPercent(plan, true)).toBe(expectedYearEnd);
+    expect(annualSwitchDiscountPercent(plan, false)).toBe(30);
+
+    vi.useFakeTimers();
+    try {
+      // During Year-End campaign (2026-12-22)
+      vi.setSystemTime(new Date('2026-12-22T09:00:00Z'));
+      mocks.account = {
+        state: 'signed-in',
+        appUserId: `monthly-${plan}-ye`,
+        plan,
+        billingInterval: 'month',
+        billingUnavailable: false,
+      };
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <FirstExportUpsellBar studioId="motion" pageName="studio" />
+          </I18nProvider>,
+        );
+      });
+      expect(host.querySelector('[data-testid="first-export-annual-upsell-bar"]')?.textContent).toContain(
+        `Switch to Annual & save ${expectedYearEnd}%`,
+      );
+
+      // Outside Year-End campaign (>= 2027-01-02 00:00 BJT)
+      await act(async () => { root.unmount(); });
+      vi.setSystemTime(new Date('2027-01-02T00:00:00+08:00'));
+      root = createRoot(host);
+      mocks.account = {
+        state: 'signed-in',
+        appUserId: `monthly-${plan}-post`,
+        plan,
+        billingInterval: 'month',
+        billingUnavailable: false,
+      };
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <FirstExportUpsellBar studioId="motion" pageName="studio" />
+          </I18nProvider>,
+        );
+      });
+      expect(host.querySelector('[data-testid="first-export-annual-upsell-bar"]')?.textContent).toContain(
+        'Switch to Annual & save 30%',
+      );
     } finally {
       vi.useRealTimers();
     }

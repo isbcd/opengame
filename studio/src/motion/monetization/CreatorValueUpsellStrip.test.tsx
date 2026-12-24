@@ -109,7 +109,7 @@ describe('CreatorValueUpsellStrip', () => {
 
     const el = host.querySelector<HTMLButtonElement>('[data-testid="creator-upsell-template-detail-design"]');
     expect(el).not.toBeNull();
-    expect(el?.textContent).toContain('Unlock hosted AI images & flagship models · Plus');
+    expect(el?.textContent).toContain('Unlock hosted AI image generation · Plus');
     await act(async () => { el!.click(); });
     expect(mocks.openPlanGate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -135,7 +135,7 @@ describe('CreatorValueUpsellStrip', () => {
 
       const bar = host.querySelector('[data-testid="creator-upsell-my-works"]');
       expect(bar).not.toBeNull();
-      expect(bar?.textContent).toContain('Upgrade to Plus for hosted AI art, video, audio & flagship models');
+      expect(bar?.textContent).toContain('Upgrade to Plus for hosted AI image, video & audio');
 
       const cta = Array.from(bar!.querySelectorAll('button')).find(b => /Upgrade to Plus/i.test(b.textContent ?? ''));
       expect(cta).toBeTruthy();

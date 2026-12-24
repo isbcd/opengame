@@ -104,7 +104,7 @@ const VARIANT_CONFIG = {
     defaultStudio: 'design' as const,
     modality: 'image' as const,
     testId: 'creator-upsell-template-detail-design',
-    label: 'Unlock hosted AI images & flagship models · Plus',
+    label: 'Unlock hosted AI image generation · Plus',
     dismissible: false,
   },
   my_works_deliverable: {
@@ -112,7 +112,7 @@ const VARIANT_CONFIG = {
     defaultStudio: 'design' as const,
     modality: 'all' as const,
     testId: 'creator-upsell-my-works',
-    label: 'Upgrade to Plus for hosted AI art, video, audio & flagship models',
+    label: 'Upgrade to Plus for hosted AI image, video & audio',
     dismissible: true,
   },
 } as const;

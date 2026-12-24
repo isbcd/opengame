@@ -71,6 +71,7 @@ describe('LightboxResolutionUpsellButton', () => {
     const btn = host.querySelector<HTMLButtonElement>('[data-testid="lightbox-resolution-upsell"]');
     expect(btn).not.toBeNull();
     expect(btn?.textContent).toContain('2K / 4K HD');
+    expect(btn?.title).toBe('Upgrade for up to 2K / 4K native image generation (varies by model & plan)');
     expect(mocks.reportEntitlementGateView).toHaveBeenCalledWith(
       'creative_studio',
       'lightbox_res_upgrade',
