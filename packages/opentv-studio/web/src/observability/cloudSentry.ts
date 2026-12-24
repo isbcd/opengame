@@ -791,9 +791,10 @@ export function captureCloudException(error: unknown, meta: CloudExceptionMeta):
 }
 
 /**
- * Returns React 19 `createRoot` callbacks aligned with the host Studio root:
- * intentionally omits `onCaughtError` because `RouteErrorBoundary` / `RootRouteErrorBoundary`
- * already report caught render crashes once with `kind: 'route_boundary'`.
+ * Returns React 19 `createRoot` callbacks aligned with the host Studio root.
+ * `onCaughtError` stays a no-op to satisfy `WebMonitorPlugin.createReactErrorHandlers`:
+ * `RouteErrorBoundary` / `RootRouteErrorBoundary` already report caught render crashes
+ * once with `kind: 'route_boundary'`, so reporting here would duplicate events.
  */
 export function createCloudReactErrorHandlers() {
   return {
@@ -803,6 +804,9 @@ export function createCloudReactErrorHandlers() {
         kind: 'react_uncaught',
         extra: errorInfo?.componentStack ? { componentStack: errorInfo.componentStack.slice(0, 512) } : undefined,
       });
+    },
+    onCaughtError(_error: unknown) {
+      // No-op: ErrorBoundaries report caught render crashes once with route_boundary.
     },
     onRecoverableError() {
       // Skip recoverable hydration/transition warnings to protect Sentry quota.

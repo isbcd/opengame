@@ -8,6 +8,7 @@ import { buildBrowserObservabilityConfig, parseSentryDsn } from '../../packages/
 import {
   CLOUD_HTTP_PROPAGATION_EXCLUDE_RE,
   createCloudReactErrorHandlers,
+  initCloudBrowserObservability,
   createCloudSentryMonitorPlugin,
   createCloudSentryReporter,
   parseCloudSentryDsn,
@@ -509,7 +510,7 @@ test('OpenTV iframe HTML projects entry scripts, preloads and the public base on
   }
 });
 
-test('cloudSentry prioritizes errorSampleRate, captures fatal render crashes at 100%, omits onCaughtError, parses Safari/V8 stacks with abs_path, and matches debug_meta', () => {
+test('cloudSentry prioritizes errorSampleRate, captures fatal render crashes at 100%, keeps no-op onCaughtError, parses Safari/V8 stacks with abs_path, and matches debug_meta', () => {
   // Prefer unified errorSampleRate over legacy sampleRate, and never coerce null/empty to 0 kill-switch.
   const cfg = readCloudBrowserSentryConfig({
     __OPENMOTION_OBSERVABILITY__: {
@@ -539,11 +540,39 @@ test('cloudSentry prioritizes errorSampleRate, captures fatal render crashes at 
   });
   assert.equal(emptyFallbackProdCfg?.sampleRate, 0.25);
 
-  // Align React root error handlers with Studio (omit onCaughtError to avoid duplicate boundary reports).
+  // Keep a no-op onCaughtError for the WebMonitorPlugin contract without duplicate boundary reports.
   const rootHandlers = createCloudReactErrorHandlers();
   assert.equal(typeof rootHandlers.onUncaughtError, 'function');
   assert.equal(typeof rootHandlers.onRecoverableError, 'function');
-  assert.equal('onCaughtError' in rootHandlers, false);
+  assert.equal(typeof rootHandlers.onCaughtError, 'function');
+
+  const caughtRequests: string[] = [];
+  const previousFetch = globalThis.fetch;
+  const previousWindow = (globalThis as { window?: unknown }).window;
+  globalThis.fetch = async (input) => {
+    caughtRequests.push(String(input));
+    return new Response('', { status: 200 });
+  };
+  (globalThis as { window?: unknown }).window = {
+    __OPENMOTION_OBSERVABILITY__: {
+      dsn: 'https://pub123@o100.ingest.sentry.io/42',
+      environment: 'test',
+      sampleRate: 1,
+    },
+    location: { href: 'https://apps.open-design.ai/opentv-app/' },
+  };
+  try {
+    assert.ok(initCloudBrowserObservability());
+    rootHandlers.onCaughtError(new Error('already caught by boundary'));
+    assert.equal(caughtRequests.length, 0);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = previousWindow;
+    }
+  }
 
   // Populate >70 unrelated debug IDs before the lazy crash chunk to ensure frame-matched lookup never truncates.
   const capturedBodies: string[] = [];
