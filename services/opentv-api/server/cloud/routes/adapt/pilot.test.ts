@@ -61,6 +61,18 @@ function setup(platform = false) {
     if (sql.includes('FROM tv_jobs j')) {
       assert.match(sql, /j.amr_workspace_member_id=\$3/);
       assert.match(sql, /r.project_id='adapt-studio'/);
+      if (Array.isArray(id)) {
+        assert.match(sql, /j.job_id=ANY\(\$2::text\[\]\)/);
+        assert.match(sql, /j.node_id IN \('adapt_draft_script','adapt_replan'\)/);
+        assert.match(sql, /ORDER BY array_position\(\$2::text\[\],j.job_id\) DESC LIMIT 1/);
+        for (const job_id of [...id].reverse()) {
+          const write = jobs.get(job_id);
+          if (write?.member === args[2] && ['adapt_draft_script', 'adapt_replan'].includes(write.node_id)) {
+            return { rows: [{ ...write, job_id }] };
+          }
+        }
+        return { rows: [] };
+      }
       return { rows: job?.member === args[2] ? [job] : [] };
     }
     if (sql.includes('SELECT status FROM tv_jobs')) return { rows: job ? [job] : [] };
@@ -322,6 +334,50 @@ function scriptResult(...durations: number[]) {
   return { recommendedVideoModel: 'fixed-model', videoModelMode: 'fixed', allowedTakeSeconds: [5,10,15,20],
     shots: durations.map((durationSec, i) => ({ index: i + 1, durationSec, motionPrompt: 'Action ' + i })) };
 }
+
+it('resumes only the current member’s active Pilot writer on get, falling back to the saved analysis and draft', async () => {
+  const { post, tickets, complete, jobs, db } = setup();
+  const { analysisId, runId } = await (await post('analyze', { storyText: 'At the station' })).json();
+  const ids = { analysisId, runId };
+  await complete(tickets[0], { suggestions: [{ id: 's1' }] });
+  const writing = { ...ids, targetDurationSec: 60, suggestionId: 's1' };
+  const queued = await (await post('draft_script', writing)).json();
+  const restore = async (params: object = ids) => (await post('get', params, onRetry)).json();
+  assert.deepEqual(await restore(), await (await post('status', queued)).json());
+  const worker = jobs.get(queued.jobId)!;
+  worker.status = 'running';
+  assert.deepEqual(await restore({ analysisId }), await (await post('status', queued)).json());
+  worker.member = 'bob';
+  const hidden = await restore();
+  assert.equal(hidden.jobId, undefined);
+  assert.equal(hidden.analysis.suggestions[0].id, 's1');
+  worker.member = 'alice';
+  assert.equal((await post('get', { analysisId, runId: 'wrong' })).status, 404);
+  assert.equal(tickets.length, 2);
+  await failed(db, tickets[1], 'MODEL_TIMEOUT');
+  assert.equal((await restore()).analysis.suggestions[0].id, 's1');
+  await post('draft_script', writing, onRetry);
+  await complete(tickets[2], scriptResult(10,10,10,10,10,10));
+  const revised = await (await post('replan', { ...ids, targetDurationSec: 30 })).json();
+  assert.deepEqual(await restore(), await (await post('status', revised)).json());
+  await failed(db, tickets[3], 'MODEL_TIMEOUT');
+  const saved = await restore();
+  assert.equal(saved.jobId, undefined);
+  assert.equal(saved.draft.shots.length, 6);
+  assert.equal(saved.targetDurationSec, 60);
+});
+
+it('finds untargeted writing jobs on the same run, ignoring suggestion refreshes and terminal writers', async () => {
+  const { post, tickets, complete, jobs } = setup();
+  const { analysisId, runId } = await (await post('analyze', { storyText: 'The key' })).json();
+  const ids = { analysisId, runId };
+  await complete(tickets[0], { suggestions: [] });
+  const queued = await (await post('draft_script', ids)).json();
+  await post('regenerate_suggestions', ids);
+  assert.deepEqual(await (await post('get', ids, onRetry)).json(), await (await post('status', queued)).json());
+  jobs.get(queued.jobId)!.status = 'cancelled';
+  assert.equal((await (await post('get', ids, onRetry)).json()).jobId, undefined);
+});
 
 it('preserves a 30-second user budget and selected direction across failed jobs, saving and building only 30 seconds', async () => {
   const { post, tickets, complete } = setup();

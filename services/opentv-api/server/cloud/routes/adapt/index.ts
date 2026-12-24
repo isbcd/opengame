@@ -12,6 +12,7 @@ import { body, digest, name, router, transaction } from '../projects/common.ts';
 import { failed, reserve, type Enqueue, type Ticket } from './jobs.ts';
 import { type Draft, addRun, binding, draftSchema, initial, isUnfinishedImport, mediaUrl, reference, samples, save, scriptOptions, session, sessions, source, validDraft } from './store.ts';
 import { startQueue } from './worker.ts';
+import { pendingPilotWrite } from './pilot.ts';
 import type { production } from './production.ts';
 import { build } from './workflow.ts';
 import { durationMismatch, durationUnsupported, fitsDuration } from './direction/duration.ts';
@@ -195,6 +196,10 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
 
   studio.get('/:analysisId', async c => {
     const state = await session(db, ws(c), c.req.param('analysisId'), c.req.query('runId'), false, c.get('actor'));
+    if (state && c.get('adaptPilot')) {
+      const writing = await pendingPilotWrite(db, c.get('actor'), state);
+      if (writing) return c.json(writing);
+    }
     if (state && isUnfinishedImport(state.row.status)) {
       return c.json({ code: 'ADAPT_ANALYSIS_FAILED' }, 409);
     }

@@ -52,16 +52,44 @@ async function verify(c: Context, options: PilotAdaptOptions, write: boolean, sc
   return { actor: { ...actor, writable: actor.writable && writable }, grant: { authUserId, turnId } };
 }
 
+const memberJobs = `FROM tv_jobs j JOIN tv_dag_runs r USING(workspace_id,run_id)
+  WHERE j.workspace_id=$1 AND j.amr_workspace_member_id=$3 AND r.project_id='adapt-studio'`;
+
+function activeStatus(status: string) {
+  if (status === 'queued') return 'queued';
+  if (['running', 'submitting', 'cancelling'].includes(status)) return 'running';
+}
+
+// A history read has no job ID. Resolve it only from this visible run's
+// Pilot bindings, never from the request or another member's workspace jobs.
+export async function pendingPilotWrite(db: Pool, actor: WorkspaceActor, state: NonNullable<Awaited<ReturnType<typeof session>>>) {
+  const { doc, detail } = state;
+  const runId = detail.activeRunId;
+  const pending = doc.runs[runId]?.pendingScript;
+  if (detail.workflow || (pending && !pending.pilot)) return;
+  const entries = doc.pilotJobs?.filter(entry => entry.runId === runId && (!pending || pending.jobId === entry.jobId));
+  if (!entries?.length) return;
+  // Check status after selecting the latest writer. A failed replacement
+  // must not revive a superseded job or hide the last approved draft.
+  const { rows: [job] } = await db.query<{ job_id: string; status: string; node_id: string }>(
+    `SELECT j.job_id,j.status,j.node_id ${memberJobs} AND j.job_id=ANY($2::text[])
+      AND j.node_id IN ('adapt_draft_script','adapt_replan')
+      ORDER BY array_position($2::text[],j.job_id) DESC LIMIT 1`,
+    [actor.workspaceId, entries.map(entry => entry.jobId), actor.memberId]);
+  const status = job && activeStatus(job.status);
+  if (!status) return;
+  const entry = entries.find(e => e.jobId === job.job_id);
+  if (entry) return { jobId: entry.jobId, analysisId: doc.analysis.id, runId, kind: job.node_id, status,
+    targetDurationSec: entry.targetDurationSec ?? detail.targetDurationSec };
+}
+
 async function status(c: Context, db: Pool, actor: WorkspaceActor, { jobId, analysisId, runId }: Params,
   directorAvailable = false) {
   if (!identifier(jobId) || !identifier(analysisId) || !identifier(runId)) {
     return c.json({ error: 'ADAPT_JOB_BINDING_REQUIRED' }, 400);
   }
   const { rows: [job] } = await db.query<{ status: string; node_id: string; error_code: string | null; error_message: string | null }>(
-    `SELECT j.status,j.node_id,j.error_code,j.error_message
-    FROM tv_jobs j JOIN tv_dag_runs r USING(workspace_id,run_id)
-    WHERE j.workspace_id=$1 AND j.job_id=$2 AND j.amr_workspace_member_id=$3
-      AND r.project_id='adapt-studio' AND j.node_id IN
+    `SELECT j.status,j.node_id,j.error_code,j.error_message ${memberJobs} AND j.job_id=$2 AND j.node_id IN
       ('adapt_analyze','adapt_draft_script','adapt_regenerate_suggestions','adapt_replan')`,
     [actor.workspaceId, jobId, actor.memberId]);
   const state = job && await session(db, actor.workspaceId, analysisId, runId, false, actor);
@@ -71,15 +99,13 @@ async function status(c: Context, db: Pool, actor: WorkspaceActor, { jobId, anal
   }
   const pendingTarget = state.doc.pilotJobs?.find(entry => entry.jobId === jobId)?.targetDurationSec;
   const result = { jobId, analysisId, runId, kind: job.node_id, targetDurationSec: pendingTarget ?? state.detail.targetDurationSec };
+  const active = activeStatus(job.status);
+  if (active) return c.json({ ...result, status: active });
   switch (job.status) {
     case 'succeeded': return c.json({
       ...result, ...state.detail, analysis: { ...state.detail.analysis, directorAvailable }, runStatus: state.detail.status, status: 'succeeded',
     });
-    case 'queued':
     case 'cancelled': return c.json({ ...result, status: job.status });
-    case 'running':
-    case 'submitting':
-    case 'cancelling': return c.json({ ...result, status: 'running' });
     default: {
       const errorCode = adaptErrorCode(job.error_code) ?? 'ADAPT_ANALYSIS_FAILED';
       const errorMessage = parseMediaFailure(errorCode + '|' + job.error_message).detail;
@@ -144,6 +170,7 @@ export function pilotAdapt(db: Pool, options: PilotAdaptOptions, storage?: Stora
     if (response.status === 404) return c.json({ error: 'ADAPT_RESOURCE_NOT_FOUND' }, 404);
     if (response.status === 200 && ['analyze', 'get'].includes(action)) {
       const detail = await response.json();
+      if (action === 'get' && detail.jobId) return c.json(detail);
       return c.json({ ...detail, status: 'succeeded', runStatus: detail.status,
         analysisId: detail.analysis.id, runId: detail.activeRunId });
     }
