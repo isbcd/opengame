@@ -22,7 +22,7 @@ import type {
   HtmlPolicyPort,
 } from './ports.ts';
 
-const MAX_UPLOAD_FILES = 1500;
+export const MAX_UPLOAD_FILES = 1500;
 
 export interface UploadAndDeployInput {
   title?: string;
@@ -92,6 +92,40 @@ async function decodeUploadBundle(
   return rawFiles;
 }
 
+export function prepareHtmlUpload(
+  rawFiles: ReadonlyMap<string, Uint8Array>,
+  maxBytes: number,
+  requestedEntry?: string,
+) {
+  const shaken = treeShakeHtmlBundle(rawFiles, { requestedEntry });
+
+  if (shaken.optimization.keptBytes > maxBytes) {
+    const limitMb = Math.round(maxBytes / (1024 * 1024));
+    throw new HtmlCommunityError(
+      413,
+      'BUNDLE_TOO_LARGE',
+      `Optimized HTML bundle (${Math.ceil(shaken.optimization.keptBytes / 1024 / 1024)} MB) exceeds your ${limitMb} MB limit.`,
+      { maxBundleBytes: maxBytes, keptBytes: shaken.optimization.keptBytes },
+    );
+  }
+
+  const safetyFiles = [...shaken.files.entries()].map(([p, bytes]) => ({ path: p, bytes }));
+  const { preflight } = runHtmlSafetyChecks({
+    entryPath: shaken.entryPath,
+    files: safetyFiles,
+  });
+  if (preflight.blockers?.length) {
+    throw new HtmlCommunityError(
+      400,
+      'SAFETY_CHECK_FAILED',
+      preflight.blockers?.[0] ?? 'HTML bundle failed security preflight checks.',
+      { blockers: preflight.blockers ?? [], warnings: preflight.warnings },
+    );
+  }
+
+  return { shaken, preflight };
+}
+
 export async function executeUploadAndDeploy(deps: {
   store: HtmlCommunityStorePort;
   publisher: HtmlArtifactPublisherPort;
@@ -120,31 +154,7 @@ export async function executeUploadAndDeploy(deps: {
 
   const maxBytes = deps.policy.maxBundleBytesFor(viewer);
   const rawFiles = await decodeUploadBundle(input, maxBytes);
-  const shaken = treeShakeHtmlBundle(rawFiles, { requestedEntry: input.entryPath });
-
-  if (shaken.optimization.keptBytes > maxBytes) {
-    const limitMb = Math.round(maxBytes / (1024 * 1024));
-    throw new HtmlCommunityError(
-      413,
-      'BUNDLE_TOO_LARGE',
-      `Optimized HTML bundle (${Math.ceil(shaken.optimization.keptBytes / 1024 / 1024)} MB) exceeds your ${limitMb} MB limit.`,
-      { maxBundleBytes: maxBytes, keptBytes: shaken.optimization.keptBytes },
-    );
-  }
-
-  const safetyFiles = [...shaken.files.entries()].map(([p, bytes]) => ({ path: p, bytes }));
-  const { preflight } = runHtmlSafetyChecks({
-    entryPath: shaken.entryPath,
-    files: safetyFiles,
-  });
-  if (preflight.blockers?.length) {
-    throw new HtmlCommunityError(
-      400,
-      'SAFETY_CHECK_FAILED',
-      preflight.blockers?.[0] ?? 'HTML bundle failed security preflight checks.',
-      { blockers: preflight.blockers ?? [], warnings: preflight.warnings },
-    );
-  }
+  const { shaken, preflight } = prepareHtmlUpload(rawFiles, maxBytes, input.entryPath);
 
   const now = Date.now();
   const id = existing?.id ?? `sub-${randomUUID().slice(0, 12)}`;
