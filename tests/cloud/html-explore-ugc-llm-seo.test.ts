@@ -52,7 +52,7 @@ describe('UGC HTML LLM SEO auto-tagging & enrichment', () => {
       </html>`;
     const signals = extractHtmlSeoSignals(html);
     assert.equal(signals.htmlTitle, 'Solar System 3D');
-    assert.equal(signals.metaDescription, 'Explore planetary orbits in WebGL.');
+    assert.equal(signals.metaDescription, '');
     assert.match(signals.textExcerpt, /Interactive Solar System/);
     assert.doesNotMatch(signals.textExcerpt, /WebGLRenderer|base64/);
     assert.ok(signals.techSignals.includes('webgl'));
@@ -60,7 +60,7 @@ describe('UGC HTML LLM SEO auto-tagging & enrichment', () => {
     assert.ok(signals.techSignals.includes('3d'));
   });
 
-  it('calls OpenAI-compatible LLM endpoint, backfills category/tags/i18n/FAQ, and renders into SSR', async () => {
+  it('keeps generated metadata separate from author content and public pages', async () => {
     const mockFetch: typeof fetch = async () => new Response(JSON.stringify({
       choices: [{
         message: {
@@ -109,18 +109,17 @@ describe('UGC HTML LLM SEO auto-tagging & enrichment', () => {
     assert.equal(result.enrichment.suggestedCategory, 'motion-3d');
     assert.equal(result.i18n?.['zh-CN']?.title, '3D 太阳系交互沙盒');
 
-    const updated = applySeoEnrichmentToItem(sampleItem(), result);
-    assert.equal(updated.category, 'motion-3d');
-    assert.ok(updated.tags.includes('webgl'));
-    assert.ok(updated.tags.includes('space'));
-    assert.equal(updated.qualityScore, 91);
+    const item = { ...sampleItem(), i18n: { 'zh-CN': { title: '作者标题' } } };
+    const updated = applySeoEnrichmentToItem(item, result);
+    assert.equal(updated.qualityScore, item.qualityScore);
+    assert.equal(updated.description, item.description);
+    assert.deepEqual(updated.i18n, item.i18n);
+    assert.equal(updated.category, item.category);
+    assert.deepEqual(updated.tags, item.tags);
 
     const shell = '<!doctype html><html lang="en"><head><!-- studio:metadata --><title>Old</title><!-- /studio:metadata --></head><body><div id="root"></div>\n    <script></script></body></html>';
     const html = injectHtmlCommunitySeo(shell, '/html-explore/solar-system-sandbox', 'https://open-design.ai', updated);
-    assert.match(html, /<title>Solar System 3D — Interactive WebGL Sandbox<\/title>/);
-    assert.match(html, /Does Solar System 3D require WebGL\?/);
-    assert.match(html, /An interactive Three\.js solar system simulation/);
-    assert.match(html, /hreflang="zh-CN"/);
+    assert.doesNotMatch(html, /Interactive WebGL Sandbox|Does Solar System 3D|real-time orbital controls|Orbit planets/);
   });
 
   it('falls back cleanly to heuristic enrichment on LLM HTTP 500 or malformed JSON', async () => {
@@ -154,7 +153,7 @@ async function seoFixture(item = sampleItem(), fetchImpl?: typeof fetch) {
   await store.upsertSubmission({ ...item, snapshotRevision: 'revision', entryPath: 'index.html' });
   const publisher = { readSnapshotFile: async () => Buffer.from('<p>Solar system</p>') };
   const service = new HtmlCommunityService({
-    store, publisher: publisher as ConstructorParameters<typeof HtmlCommunityService>[0]['publisher'],
+    store, publisher: publisher as unknown as ConstructorParameters<typeof HtmlCommunityService>[0]['publisher'],
     adminToken: item.id,
     seoLlmConfig: fetchImpl ? { baseUrl: 'https://example.invalid/internal/v1', model: item.id, apiKey: crypto.randomUUID(), fetchImpl } : undefined,
   });
@@ -245,4 +244,28 @@ it('rechecks publication before sending and before saving', async () => {
     assert.equal(calls, phase === 'read' ? 0 : 1);
     assert.equal((await store.getSubmission(item.id))?.seoEnrichment, undefined);
   }
+});
+
+it('extracts visible text nodes and excludes non-display content', () => {
+  const signals = extractHtmlSeoSignals(`<p title="Alpha">Planets</p><!-- Beta -->
+    <section hidden><b>Gamma</b></section><div style="display: none">Delta</div>
+    <span aria-hidden="true">Epsilon</span><template>Zeta</template><p>Orbit</p>`);
+  assert.equal(signals.textExcerpt, 'Planets Orbit');
+});
+
+it('keeps valid fields and treats the submission as untrusted data', async () => {
+  let prompt = '';
+  const result = await enrichHtmlSubmissionSeo(sampleItem(), {
+    baseUrl: 'https://example.invalid/internal/v1', model: sampleItem().id, apiKey: crypto.randomUUID(),
+    fetchImpl: async (_, init) => {
+      prompt = JSON.parse(String(init?.body)).messages[0].content;
+      const content = JSON.stringify({ seoTitle: 'Orbit', faqs: [
+        { question: 'How?', answer: 'Open the page' }, { question: 'Where?', answer: 'a'.repeat(501) },
+      ] });
+      return Response.json({ choices: [{ message: { content } }] });
+    },
+  });
+  assert.equal(result.enrichment.seoTitle, 'Orbit');
+  assert.equal(result.enrichment.faqs?.length, 1);
+  assert.match(prompt, /untrusted/i);
 });

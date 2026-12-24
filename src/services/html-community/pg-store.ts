@@ -52,7 +52,6 @@ function rowToItem(row: typeof htmlCommunitySubmissions.$inferSelect): HtmlCommu
     snapshotRevision: row.snapshotRevision ?? null,
     entryPath: row.entryPath ?? null,
     preflight: row.preflightJson ?? undefined,
-    seoEnrichment: row.seoEnrichmentJson ?? undefined,
     i18n: row.i18nJson ?? undefined,
     allowRemix: row.allowRemix,
     remixOfId: row.remixOfId,
@@ -105,7 +104,7 @@ function rowToStats(row: typeof htmlCommunityStats.$inferSelect): HtmlCommunityS
   };
 }
 
-type DbExecutor = Pick<Database, 'select' | 'insert' | 'delete' | 'execute'> & {
+type DbExecutor = Pick<Database, 'select' | 'insert' | 'update' | 'delete' | 'execute'> & {
   transaction?: Database['transaction'];
 };
 
@@ -270,7 +269,6 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
         entryPath: item.entryPath ?? null,
         webPublishJson: item.webPublish ?? null,
         preflightJson: item.preflight ?? null,
-        seoEnrichmentJson: item.seoEnrichment ?? null,
         i18nJson: item.i18n ?? null,
         createdAt: new Date(item.createdAt),
         updatedAt: new Date(item.updatedAt),
@@ -306,7 +304,6 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
             entryPath: payload.entryPath,
             webPublishJson: payload.webPublishJson,
             preflightJson: payload.preflightJson,
-            seoEnrichmentJson: payload.seoEnrichmentJson,
             i18nJson: payload.i18nJson,
             updatedAt: payload.updatedAt,
             publishedAt: payload.publishedAt,

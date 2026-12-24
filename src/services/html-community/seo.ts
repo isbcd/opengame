@@ -196,13 +196,10 @@ export function injectHtmlCommunitySeo(
   const effectiveHubTitle = options.hubCopyOverride?.seoTitle?.trim() || copy.hubTitle;
   const effectiveHubDescription = options.hubCopyOverride?.seoDescription?.trim() || copy.hubDescription;
 
-  const enriched = isDetail ? item!.seoEnrichment : null;
   const title = isNotFound
     ? `404 — ${effectiveBrandSuffix}`
     : isDetail
-      ? (locale === 'en' && enriched?.seoTitle?.trim()
-          ? enriched.seoTitle.trim()
-          : `${localizedItem!.title} — ${effectiveBrandSuffix}`)
+      ? `${localizedItem!.title} — ${effectiveBrandSuffix}`
       : isCategory
         ? (options.categoryCopyOverride?.seoTitle?.trim() || `${activeCategoryLabel} — ${effectiveBrandSuffix}`)
         : effectiveHubTitle;
@@ -210,9 +207,7 @@ export function injectHtmlCommunitySeo(
   const description = isNotFound
     ? effectiveHubDescription
     : isDetail
-      ? (locale === 'en' && enriched?.seoDescription?.trim()
-          ? enriched.seoDescription.trim()
-          : localizedItem!.description?.trim() || copy.defaultDetailDescription(activeCategoryLabel, item!.authorName))
+      ? (localizedItem!.description?.trim() || copy.defaultDetailDescription(activeCategoryLabel, item!.authorName))
       : isCategory
         ? (options.categoryCopyOverride?.seoDescription?.trim() || `${activeCategoryLabel}: ${effectiveHubDescription}`)
         : effectiveHubDescription;
@@ -269,29 +264,27 @@ export function injectHtmlCommunitySeo(
       };
 
   const detailFaqs = isDetail
-    ? (locale === 'en' && enriched?.faqs && enriched.faqs.length > 0
-      ? enriched.faqs.map((entry) => ({ q: entry.question, a: entry.answer }))
-      : locale === 'zh-CN'
-        ? [
-            {
-              q: `如何基于「${localizedItem!.title}」进行二创？`,
-              a: '点击详情页中的「Remix」按钮，即可将该作品的交互结构与预览上下文带入 OpenDesign 工作区，继续修改样式、逻辑或导出部署。',
-            },
-            {
-              q: '如何免费托管自己的 HTML 作品？',
-              a: '在 OpenDesign 中发布你的网页、小游戏或演示文稿，即可获得独立沙盒预览链接并投稿至 OpenDesign Explore 展示。',
-            },
-          ]
-        : [
-            {
-              q: `How can I remix ${localizedItem!.title}?`,
-              a: 'Click the Remix button on the detail page to open this creation in OpenDesign, customize its layout or gameplay, and publish your own live URL.',
-            },
-            {
-              q: 'How do I host my own HTML file for free?',
-              a: 'Upload or publish any HTML project, game, or interactive deck on OpenDesign to get a sandboxed preview URL and submit it to OpenDesign Explore.',
-            },
-          ])
+    ? (locale === 'zh-CN'
+      ? [
+          {
+            q: `如何基于「${localizedItem!.title}」进行二创？`,
+            a: '点击详情页中的「Remix」按钮，即可将该作品的交互结构与预览上下文带入 OpenDesign 工作区，继续修改样式、逻辑或导出部署。',
+          },
+          {
+            q: '如何免费托管自己的 HTML 作品？',
+            a: '在 OpenDesign 中发布你的网页、小游戏或演示文稿，即可获得独立沙盒预览链接并投稿至 OpenDesign Explore 展示。',
+          },
+        ]
+      : [
+          {
+            q: `How can I remix ${localizedItem!.title}?`,
+            a: 'Click the Remix button on the detail page to open this creation in OpenDesign, customize its layout or gameplay, and publish your own live URL.',
+          },
+          {
+            q: 'How do I host my own HTML file for free?',
+            a: 'Upload or publish any HTML project, game, or interactive deck on OpenDesign to get a sandboxed preview URL and submit it to OpenDesign Explore.',
+          },
+        ])
     : [];
 
   const jsonLdGraph: Array<Record<string, unknown>> = [
@@ -372,9 +365,6 @@ export function injectHtmlCommunitySeo(
       .join('')}</ul>`;
   };
 
-  const detailOverviewHtml = isDetail && locale === 'en' && enriched?.seoOverview?.trim()
-    ? `<p>${escapeHtml(enriched.seoOverview.trim())}</p>`
-    : '';
   const detailFaqHtml = detailFaqs.length > 0
     ? `<section aria-label="FAQ"><dl>${detailFaqs.map((entry) => `<dt>${escapeHtml(entry.q)}</dt><dd>${escapeHtml(entry.a)}</dd>`).join('')}</dl></section>`
     : '';
@@ -382,7 +372,7 @@ export function injectHtmlCommunitySeo(
   const ssrSummary = isNotFound
     ? `<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;"><h1>404 — ${escapeHtml(effectiveBrandSuffix)}</h1><p><a href="${escapeHtml(localizedHtmlCommunityPath(locale, null))}">${escapeHtml(effectiveHubHeading)}</a></p></main>`
     : isDetail
-      ? `<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;"><nav aria-label="Breadcrumb"><a href="${escapeHtml(localizedHtmlCommunityPath(locale, null))}">${escapeHtml(effectiveBrandSuffix)}</a> / <a href="${escapeHtml(localizedHtmlCategoryPath(locale, item!.category))}">${escapeHtml(activeCategoryLabel)}</a></nav><h1>${escapeHtml(localizedItem!.title)}</h1><p>${escapeHtml(description)}</p>${detailOverviewHtml}<p>${escapeHtml(copy.byAuthor(item!.authorName))} · ${escapeHtml(copy.categoryPrefix)}: ${escapeHtml(activeCategoryLabel)}${item!.tags.length ? ` · ${escapeHtml(copy.tagsLabel)}: ${escapeHtml(item!.tags.join(', '))}` : ''}</p>${item!.sourceRepoUrl ? `<p>${escapeHtml(copy.openSourceRepoLabel)}: <a href="${escapeHtml(item!.sourceRepoUrl)}" rel="noopener noreferrer">${escapeHtml(item!.sourceRepoUrl)}</a>${item!.sourceLicense ? ` (${escapeHtml(item!.sourceLicense)})` : ''}</p>` : ''}${detailFaqHtml}${options.relatedItems?.length ? renderItemLinks(options.relatedItems, 6) : ''}</main>`
+      ? `<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;"><nav aria-label="Breadcrumb"><a href="${escapeHtml(localizedHtmlCommunityPath(locale, null))}">${escapeHtml(effectiveBrandSuffix)}</a> / <a href="${escapeHtml(localizedHtmlCategoryPath(locale, item!.category))}">${escapeHtml(activeCategoryLabel)}</a></nav><h1>${escapeHtml(localizedItem!.title)}</h1><p>${escapeHtml(description)}</p><p>${escapeHtml(copy.byAuthor(item!.authorName))} · ${escapeHtml(copy.categoryPrefix)}: ${escapeHtml(activeCategoryLabel)}${item!.tags.length ? ` · ${escapeHtml(copy.tagsLabel)}: ${escapeHtml(item!.tags.join(', '))}` : ''}</p>${item!.sourceRepoUrl ? `<p>${escapeHtml(copy.openSourceRepoLabel)}: <a href="${escapeHtml(item!.sourceRepoUrl)}" rel="noopener noreferrer">${escapeHtml(item!.sourceRepoUrl)}</a>${item!.sourceLicense ? ` (${escapeHtml(item!.sourceLicense)})` : ''}</p>` : ''}${detailFaqHtml}${options.relatedItems?.length ? renderItemLinks(options.relatedItems, 6) : ''}</main>`
       : `<main data-seo-ssr="true" style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;color:#e5e7eb;"><h1>${escapeHtml(isCategory ? activeCategoryLabel : effectiveHubHeading)}</h1><p>${escapeHtml(description)}</p>${categoryNavHtml}${options.listItems?.length ? renderItemLinks(options.listItems, 48) : ''}</main>`;
 
   return next.replace(/<div id="root">[\s\S]*?<\/div>\s*<script/, `<div id="root">${ssrSummary}</div>\n    <script`);

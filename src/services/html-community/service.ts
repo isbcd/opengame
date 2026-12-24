@@ -32,6 +32,7 @@ import {
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
 import { createHtmlCommunityPolicy, HtmlCommunityError } from './policy.ts';
 import {
+  applySeoEnrichmentToItem,
   enrichHtmlSubmissionSeo,
   type HtmlSeoLlmConfig,
 } from './seo-enrichment.ts';
@@ -373,7 +374,7 @@ export class HtmlCommunityService {
       },
       this.seoLlmConfig,
     );
-    const saved = await this.store.updateSeoDraft(item, result.enrichment);
+    const saved = await this.store.updateSeoDraft(item, applySeoEnrichmentToItem(item, result).seoEnrichment!);
     if (saved) return saved;
     const latest = await this.store.getSubmission(item.id);
     if (!latest || latest.id !== item.id) {
