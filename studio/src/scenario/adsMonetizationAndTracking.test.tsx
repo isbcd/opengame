@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { normalizeStudio } from '../../../tracking/v2/contract.ts';
 import { V2_AREAS, V2_ELEMENTS } from '../../../tracking/v2/enums.ts';
 import { I18nProvider } from '../i18n/I18n';
+import * as assetClient from '../motion/assetClient';
 import * as tracking from '../motion/tracking';
 import * as trackingV2 from '../motion/trackingV2';
 import {
@@ -22,11 +23,14 @@ import { findScenario } from '../../../shared/scenarios';
 import { AdsCinemaLightbox } from './AdsCinemaLightbox';
 import { AdsTemplateCollection } from './AdsTemplateCollection';
 import { AdsTemplateRecreateDialog } from './AdsTemplateRecreateDialog';
+import { resolveScenarioMonetizationStudioId } from './adsMonetization';
 import { reportAdsClick, reportAdsWorkbenchSurfaceShown, resolveAdsV2WorkType } from './adsTracking';
 import type { CuratedAdTemplate } from './curatedAdTemplates';
 import { marketplaceImageTemplates } from './marketplaceImageTemplates';
 import { ScenarioHub } from './ScenarioHub';
+import { ScenarioStudioView } from './ScenarioStudioView';
 import { ScenarioWorkspace } from './ScenarioWorkspace';
+import { useScenarioBundleExport } from './useScenarioBundleExport';
 import { clearScenarioListCache, scenarioClient } from './scenarioClient';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 
@@ -331,6 +335,13 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
     expect(resolveAdsV2WorkType({ modality: 'landing' })).toBe('website');
     expect(resolveAdsV2WorkType({ sceneId: 'motion-full-chain' })).toBe('motion');
     expect(resolveAdsV2WorkType({ sceneId: 'gemini-4-neon' })).toBe('motion');
+    expect(resolveAdsV2WorkType({ filterValue: 'zip', sceneId: 'motion-full-chain' })).toBe('motion');
+    expect(resolveAdsV2WorkType({ filterValue: 'zip', sceneId: 'design-full-chain' })).toBe('design');
+    expect(resolveAdsV2WorkType({ filterValue: 'launch-x', sceneId: 'design-full-chain' })).toBe('design');
+    expect(resolveAdsV2WorkType({ filterValue: 'tiktok-reel', sceneId: 'design-full-chain' })).toBe('motion');
+    expect(resolveAdsV2WorkType({ filterValue: 'landing', sceneId: 'motion-full-chain' })).toBe('website');
+    expect(resolveAdsV2WorkType({ workTypeHint: 'image', filterValue: 'tiktok-reel', sceneId: 'motion-full-chain' })).toBe('design');
+    expect(resolveAdsV2WorkType({ filterValue: 'all-channel', sceneId: 'black-friday' })).toBe('none');
     expect(resolveAdsV2WorkType({})).toBe('none');
 
     reportAdsClick('ads_workbench', 'expand_preview', {
@@ -610,6 +621,189 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
       } else {
         expect(planDialog?.textContent).not.toContain('全渠道营销海报');
       }
+    },
+  );
+
+  it.each([
+    { scenarioId: 'design-full-chain' as const, designEntry: false, expectedStudio: 'ads' as const, expectedWorkType: 'design' as const },
+    { scenarioId: 'design-full-chain' as const, designEntry: true, expectedStudio: 'design' as const, expectedWorkType: 'design' as const },
+    { scenarioId: 'motion-full-chain' as const, designEntry: false, expectedStudio: 'motion' as const, expectedWorkType: 'motion' as const },
+  ])(
+    'attributes bundle export 402/403 gate errors to $expectedStudio and preserves workType=$expectedWorkType ($scenarioId, designEntry=$designEntry)',
+    async ({ scenarioId, designEntry, expectedStudio, expectedWorkType }) => {
+      const scenario = findScenario(scenarioId)!;
+      const v2ClickSpy = vi.spyOn(trackingV2, 'trackV2ElementClicked').mockReturnValue('queued');
+      const mutate = vi
+        .fn()
+        .mockRejectedValueOnce(Object.assign(new Error('Insufficient credits'), { status: 402 }))
+        .mockResolvedValueOnce({
+          bundle: {
+            bundleId: 'bundle-recovered',
+            filename: 'kit.zip',
+            signedDownloadUrl: 'https://cdn.example.com/kit.zip',
+            downloadExpiresAt: Date.now() + 60_000,
+            issues: [],
+            partial: false,
+            missingCount: 0,
+          },
+        });
+      const showToast = vi.fn();
+      const run = {
+        schemaVersion: 1,
+        id: '22222222-2222-4222-8222-222222222222',
+        scenarioId,
+        title: 'Export Test',
+        locale: 'en',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        archivedAt: null,
+        revision: 1,
+        brief: {},
+        activeStepId: 'brief',
+        steps: {},
+        pool: [],
+      } as never;
+
+      let triggerExport: (() => Promise<unknown>) | null = null;
+      function ExportHarness() {
+        const { handleExportBundle } = useScenarioBundleExport({
+          run,
+          scenario,
+          studioId: resolveScenarioMonetizationStudioId(scenario.id, designEntry),
+          locale: 'en',
+          mutate,
+          toast: { showToast } as never,
+        });
+        triggerExport = () => handleExportBundle();
+        return null;
+      }
+
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <ExportHarness />
+            <MonetizationGateModal />
+          </I18nProvider>,
+        );
+      });
+
+      await act(async () => {
+        await triggerExport?.();
+      });
+
+      const snapshot = getMonetizationGateSnapshot();
+      expect(snapshot).toMatchObject({
+        kind: 'balance',
+        pageName: 'creative_studio',
+        studioId: expectedStudio,
+      });
+      expect(showToast).not.toHaveBeenCalledWith(expect.any(String), 'error', 'feedback');
+      const balanceDialog = document.querySelector('[data-testid="balance-gate-dialog"]');
+      if (expectedStudio === 'ads') {
+        expect(balanceDialog?.textContent).toContain('营销海报');
+      } else {
+        expect(balanceDialog?.textContent).not.toContain('营销海报');
+      }
+
+      const downloadClicks = v2ClickSpy.mock.calls.filter(([p]) => p.element === 'download_package');
+      expect(downloadClicks).toHaveLength(1);
+      expect(downloadClicks[0]?.[1]).toEqual(expect.objectContaining({ studio: 'motion', workType: expectedWorkType }));
+
+      await act(async () => {
+        await snapshot?.onRecovered?.();
+      });
+      expect(mutate).toHaveBeenCalledTimes(2);
+      expect(v2ClickSpy.mock.calls.filter(([p]) => p.element === 'download_package')).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    { scenarioId: 'design-full-chain' as const, designEntry: false, expectedStudio: 'ads' as const },
+    { scenarioId: 'design-full-chain' as const, designEntry: true, expectedStudio: 'design' as const },
+    { scenarioId: 'motion-full-chain' as const, designEntry: false, expectedStudio: 'motion' as const },
+  ])(
+    'attributes ScenarioStudioView reference upload 402/403 gate errors to $expectedStudio ($scenarioId, designEntry=$designEntry)',
+    async ({ scenarioId, designEntry, expectedStudio }) => {
+      const scenario = findScenario(scenarioId)!;
+      const uploadSpy = vi
+        .spyOn(assetClient, 'uploadLibraryAsset')
+        .mockRejectedValueOnce(Object.assign(new Error('Plus plan required'), { status: 403, code: 'plan_required' }));
+      const showToast = vi.fn();
+      const run = {
+        schemaVersion: 1,
+        id: '33333333-3333-4333-8333-333333333333',
+        scenarioId,
+        title: 'Upload Test',
+        locale: 'en',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        archivedAt: null,
+        revision: 1,
+        brief: {},
+        activeStepId: 'brief',
+        steps: {},
+        pool: [],
+      } as never;
+
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <ScenarioStudioView
+              scenario={scenario}
+              designEntry={designEntry}
+              run={run}
+              api={{
+                ensureRun: vi.fn().mockResolvedValue(run),
+                saveBrief: vi.fn().mockResolvedValue(run),
+                saveStepDraft: vi.fn().mockResolvedValue(run),
+                generate: vi.fn().mockResolvedValue(run),
+                select: vi.fn().mockResolvedValue(run),
+                link: vi.fn().mockResolvedValue(run),
+                setActiveStep: vi.fn().mockResolvedValue(run),
+                renameRun: vi.fn().mockResolvedValue(run),
+                archiveRun: vi.fn().mockResolvedValue(run),
+              } as never}
+              toast={{ showToast }}
+              poolItems={[]}
+              onAddPoolItems={vi.fn().mockResolvedValue([])}
+              onRemovePoolItem={vi.fn().mockResolvedValue(undefined)}
+              onOpenDesignProject={vi.fn()}
+              onOpenMotionProject={vi.fn().mockResolvedValue(true)}
+              onCopyAgentPrompt={vi.fn().mockResolvedValue(true)}
+              onExportBundle={vi.fn().mockResolvedValue(null)}
+              exportingBundle={false}
+              onOpenMcp={vi.fn()}
+            />
+            <MonetizationGateModal />
+          </I18nProvider>,
+        );
+      });
+
+      const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+      expect(fileInput).toBeTruthy();
+      const file = new File(['img'], 'ref.png', { type: 'image/png' });
+      Object.defineProperty(fileInput!, 'files', { value: [file], configurable: true });
+
+      await act(async () => {
+        fileInput!.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+
+      await vi.waitFor(() => {
+        expect(uploadSpy).toHaveBeenCalledOnce();
+        expect(getMonetizationGateSnapshot()).toMatchObject({
+          kind: 'plan',
+          pageName: 'creative_studio',
+          studioId: expectedStudio,
+        });
+      });
+
+      const planDialog = document.querySelector('[data-testid="plan-gate-dialog"]');
+      if (expectedStudio === 'ads') {
+        expect(planDialog?.textContent).toContain('全渠道营销海报');
+      } else {
+        expect(planDialog?.textContent).not.toContain('全渠道营销海报');
+      }
+      expect(showToast).not.toHaveBeenCalledWith(expect.any(String), 'error', 'feedback');
     },
   );
 });

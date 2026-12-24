@@ -4,7 +4,11 @@ import type { ScenarioBundleReceipt, ScenarioCommand, ScenarioRun } from '../../
 import type { ScenarioDefinition } from '../../../shared/scenarios';
 import type { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
-import { handleAdsMonetizationError } from './adsMonetization';
+import {
+  handleAdsMonetizationError,
+  resolveScenarioMonetizationStudioId,
+  type ScenarioMonetizationStudioId,
+} from './adsMonetization';
 import { reportAdsClick } from './adsTracking';
 import { requestBundleDownloadLink, ScenarioApiError, verifyBundleDownloadLink } from './scenarioClient';
 import { isScenarioConflictError } from './steps/stepUtils';
@@ -30,17 +34,20 @@ const IDLE_EXPORT_STATE: ScenarioBundleExportState = {
 export function useScenarioBundleExport({
   run,
   scenario,
+  studioId,
   locale,
   mutate,
   toast,
 }: {
   run: ScenarioRun | null;
   scenario: ScenarioDefinition;
+  studioId?: ScenarioMonetizationStudioId;
   locale: string;
   mutate: <T>(key: string, command: ScenarioCommand, args: Record<string, unknown>) => Promise<T>;
   toast: ReturnType<typeof useToast>;
 }) {
   const { t } = useI18n();
+  const resolvedStudioId = studioId ?? resolveScenarioMonetizationStudioId(scenario.id);
   const [exportingBundle, setExportingBundle] = useState(false);
   const [exportReport, setExportReport] = useState<{ runId: string; bundle: ScenarioBundleReceipt } | null>(null);
   const [exportState, setExportState] = useState<ScenarioBundleExportState>(IDLE_EXPORT_STATE);
@@ -157,7 +164,7 @@ export function useScenarioBundleExport({
           error: message,
         });
         if (!isScenarioConflictError(err)) {
-          if (!handleAdsMonetizationError(err, { sceneId: scenario.id, modality: 'all', onRetry: () => retryExportRef.current?.(options) })) {
+          if (!handleAdsMonetizationError(err, { sceneId: scenario.id, studioId: resolvedStudioId, modality: 'all', onRetry: () => retryExportRef.current?.(options) })) {
             toast.showToast(message, 'error', 'feedback');
           }
         }
@@ -166,7 +173,7 @@ export function useScenarioBundleExport({
         setExportingBundle(false);
       }
     },
-    [exportingBundle, locale, mutate, run, scenario, t, toast, triggerBrowserDownload],
+    [exportingBundle, locale, mutate, resolvedStudioId, run, scenario, t, toast, triggerBrowserDownload],
   );
   retryExportRef.current = options => runExportBundle(options, true);
 

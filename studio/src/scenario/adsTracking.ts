@@ -26,16 +26,21 @@ export type AdsWorkTypeHint = {
   sceneId?: string;
 };
 
+function classifyAdsV2WorkTypeTag(raw?: string): V2WorkType | null {
+  const tag = raw?.trim().toLowerCase();
+  if (!tag) return null;
+  if (tag === 'landing' || tag.includes('landing') || tag.includes('website') || tag.includes('shopify')) return 'website';
+  if (tag === 'video' || tag === 'motion-full-chain' || tag === 'gemini-4-neon' || tag.includes('video') || tag.includes('reel') || tag.includes('cinema') || tag.includes('motion')) return 'motion';
+  if (tag === 'image' || tag.includes('poster') || tag.includes('photo') || tag.includes('image') || tag.includes('design')) return 'design';
+  return null;
+}
+
 export function resolveAdsV2WorkType(hints: AdsWorkTypeHint = {}): V2WorkType {
   const hint = hints.workTypeHint ?? hints.modality;
   if (hint === 'landing') return 'website';
   if (hint === 'image') return 'design';
   if (hint === 'video') return 'motion';
-  const tag = (hints.filterValue ?? hints.sceneId ?? '').toLowerCase();
-  if (tag === 'landing' || tag.includes('landing') || tag.includes('website') || tag.includes('shopify')) return 'website';
-  if (tag === 'video' || tag === 'motion-full-chain' || tag === 'gemini-4-neon' || tag.includes('video') || tag.includes('reel') || tag.includes('cinema') || tag.includes('motion')) return 'motion';
-  if (tag === 'image' || tag.includes('poster') || tag.includes('photo') || tag.includes('image') || tag.includes('design')) return 'design';
-  return 'none';
+  return classifyAdsV2WorkTypeTag(hints.filterValue) ?? classifyAdsV2WorkTypeTag(hints.sceneId) ?? 'none';
 }
 
 function adsV2Context(hints: AdsWorkTypeHint = {}): { studio: typeof ADS_V2_STUDIO; workType: V2WorkType } {

@@ -33,7 +33,7 @@ import { findStudioProduct, useLibraryProduct } from './productStore';
 import { StudioProductPicker } from './StudioProductPicker';
 import { consumeAdsStudioSeed, peekAdsStudioSeed, readRunVisualSeed, readSavedOutputsPanelPref, saveRunVisualSeed, writeSavedOutputsPanelPref, type PersistedVisualSeed } from './adsStudioSeed';
 import { reportAdsClick, reportAdsReferenceUpload } from './adsTracking';
-import { handleAdsMonetizationError } from './adsMonetization';
+import { handleAdsMonetizationError, resolveScenarioMonetizationStudioId } from './adsMonetization';
 import { parsePastedStoreData } from './scenarioClient';
 import { restoredStudioStyle, needsProductDraft } from './studioBriefState';
 import { hasPendingVideoDeliverable, hasScenarioLaunchInput, resolvePendingUrlBeforeLaunch } from './scenarioLaunch';
@@ -107,6 +107,7 @@ const KIND_LABELS: Record<CampaignCreativeKind, { en: string; zh: string; icon: 
 
 export function ScenarioStudioView({
   scenario,
+  designEntry = false,
   run,
   api,
   toast,
@@ -911,7 +912,7 @@ export function ScenarioStudioView({
             source: 'upload',
           });
         } catch (err) {
-          if (!handleAdsMonetizationError(err, { sceneId: scenario.id, modality: 'image' })) {
+          if (!handleAdsMonetizationError(err, { sceneId: scenario.id, studioId: resolveScenarioMonetizationStudioId(scenario.id, designEntry), modality: 'image' })) {
             toast.showToast(t('Could not upload {name}', { name: file.name }), 'error', 'feedback');
           }
         }
