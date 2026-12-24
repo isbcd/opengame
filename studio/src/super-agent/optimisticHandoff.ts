@@ -17,8 +17,6 @@ import {
   isOptimisticAutoSendHandoff,
   type PendingSuperAgentHandoffEntry,
 } from '../motion/superAgentHandoff';
-import type { ComposerExample } from './composerExample';
-import type { ModeComposerOptions } from './ModeComposerControls';
 import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
 
 export type SuperAgentPendingSubmission = {
@@ -46,18 +44,17 @@ export type QueuedAutoSendHandoff = {
 export const landingCommit = Symbol('landing prefill');
 export const silentLandingRestore = Symbol('silent landing restore');
 export const landingRequest = Symbol('prepare landing request');
-export const landingGame = Symbol('landing game retry');
-type LandingGame = { options: Partial<ModeComposerOptions>; example?: ComposerExample; text: string };
-type PrepareLanding = (
-  prompt: string, attachments: SuperAgentResourceAttachment[], game?: { key: string; id: string; example?: ComposerExample | null },
-) => string | false;
-type DraftRequest = { text: string; requestId: string; prepare?: PrepareLanding };
+type LandingActions = {
+  prepareLanding: (prompt: string, attachments: SuperAgentResourceAttachment[]) => string | false;
+  consumeLanding: () => boolean;
+};
+export type DraftRequest = { text: string; requestId: string } & Partial<LandingActions>;
 
 export function draftAttachments(
   request: DraftRequest | null, files: SuperAgentResourceAttachment[], limit: number,
   t: import('../i18n/I18n').Translate, onError: (message: string) => void,
 ) {
-  if (request?.prepare && files.length > limit) {
+  if (request?.prepareLanding && files.length > limit) {
     onError(t('Limit of {max} files reached', { max: limit }));
     return null;
   }
@@ -67,19 +64,16 @@ export function draftAttachments(
 export function prepareDraftTurn(
   request: DraftRequest | null, text: string, files: SuperAgentResourceAttachment[], gameId?: string,
 ) {
-  return request?.prepare?.(text, files) ?? gameId ??
+  return request?.prepareLanding?.(text, files) ?? gameId ??
     (request?.text.trim() === text.trim() ? request.requestId : undefined);
 }
 
 export type LandingEntry = SuperAgentHandoffPayload & {
   [landingCommit]?: (occupied: boolean) => boolean;
-  [landingRequest]?: PrepareLanding;
-  [landingGame]?: LandingGame;
+  [landingRequest]?: LandingActions;
 };
 
-export type SuperAgentDraftSeed = {
-  prepareLanding?: PrepareLanding;
-  gameRetry?: LandingGame;
+export type SuperAgentDraftSeed = Partial<LandingActions> & {
   landing?: { accept: (occupied: boolean) => boolean; attachments: SuperAgentResourceAttachment[] };
   id: number;
   text: string;
@@ -100,9 +94,8 @@ export function buildHandoffDraftSeed(
 ): SuperAgentDraftSeed {
   return {
     id,
-    text: payload[landingGame]?.text ?? payload.prompt,
-    ...(payload[landingGame] && { gameRetry: payload[landingGame] }),
-    ...(payload[landingRequest] && { prepareLanding: payload[landingRequest] }),
+    text: payload.prompt,
+    ...payload[landingRequest],
     ...(payload[landingCommit] ? { landing: { accept: payload[landingCommit], attachments: payload.attachments ?? [] } } : {}),
     ...(payload.requestId ? { requestId: payload.requestId } : {}),
     ...(includeGameBrief && payload.gameBriefRequestId ? { gameBriefRequestId: payload.gameBriefRequestId } : {}),

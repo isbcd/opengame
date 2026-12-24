@@ -122,7 +122,7 @@ import type { AccountHandoffResume } from './useAccountHandoff';
 import type { SuperAgentTurnFeedbackSubmit } from './ExecutionTimeline';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import { loadApprovalCardComponent, loadExecutionTimelineComponent } from './executionTimelinePreload';
-import { buildOptimisticDisplayChat, draftAttachments, prepareDraftTurn, type SuperAgentDraftSeed, type SuperAgentPendingSubmission } from './optimisticHandoff';
+import { buildOptimisticDisplayChat, draftAttachments, prepareDraftTurn, type DraftRequest, type SuperAgentDraftSeed, type SuperAgentPendingSubmission } from './optimisticHandoff';
 
 const LazyExecutionTimeline = preloadableLazyWithChunkReload(loadExecutionTimelineComponent);
 const LazyApprovalCard = preloadableLazyWithChunkReload(loadApprovalCardComponent);
@@ -668,10 +668,10 @@ export function ConversationStream({
     modeOptionsRef.current = options;
     setModeOptions(options);
   }, []);
-  const resetModeOptions = useCallback((retry?: Partial<ModeComposerOptions>) => {
+  const resetModeOptions = useCallback(() => {
     editedOptionKeys.current.clear();
     appliedMoneyDefaultPortraitRef.current = false;
-    replaceModeOptions(retry ? { ...DEFAULT_MODE_COMPOSER_OPTIONS, ...retry } : DEFAULT_MODE_COMPOSER_OPTIONS);
+    replaceModeOptions(DEFAULT_MODE_COMPOSER_OPTIONS);
   }, [replaceModeOptions]);
   const updateModeOptions = useCallback((patch: Partial<ModeComposerOptions>, explicitKeys: readonly string[] = [], editing = true) => {
     const current = modeOptionsRef.current;
@@ -728,7 +728,7 @@ export function ConversationStream({
   useEffect(() => { setBrowsingEngine(selection.engine); }, [selection.engine]);
 
   const appliedDraftSeedRef = useRef<number | null>(null);
-  const pendingDraftRequestIdRef = useRef<{ text: string; requestId: string; prepare?: SuperAgentDraftSeed['prepareLanding'] } | null>(null);
+  const pendingDraftRequestIdRef = useRef<DraftRequest | null>(null);
   const pendingGameBrief = useRef<{ text: string; requestId: string } | null>(null);
   const pendingHiddenInstructionsRef = useRef<string | undefined>(undefined);
   const pendingContextTagsRef = useRef<SuperAgentContextTag[] | undefined>(undefined);
@@ -776,10 +776,11 @@ export function ConversationStream({
       onAttachmentsChange(draftSeed.landing.attachments);
     }
     invalidatePendingUploads();
-    pendingDraftRequestIdRef.current = draftSeed.requestId ? { text: draftSeed.text, requestId: draftSeed.requestId, prepare: draftSeed.prepareLanding } : null;
+    const { text: seedText, requestId, prepareLanding, consumeLanding } = draftSeed;
+    pendingDraftRequestIdRef.current = requestId ? { text: seedText, requestId, prepareLanding, consumeLanding } : null;
     pendingGameBrief.current = draftSeed.gameBriefRequestId ? { text: draftSeed.text, requestId: draftSeed.gameBriefRequestId } : null;
     seededThisCommitRef.current = true;
-    exampleDraftRef.current = draftSeed.gameRetry?.example ?? null;
+    exampleDraftRef.current = null;
     setSelectedStarter(null);
     setText(draftSeed.text);
     setSegments([]);
@@ -788,10 +789,10 @@ export function ConversationStream({
     composerRef.current?.setPlainText(draftSeed.text);
     pendingHiddenInstructionsRef.current = draftSeed.hiddenInstructions?.trim() || undefined;
     pendingContextTagsRef.current = draftSeed.contextTags?.length ? draftSeed.contextTags : undefined;
-    resetModeOptions(draftSeed.gameRetry?.options);
+    resetModeOptions();
     if (draftSeed.mode && !chat?.messages.length) {
       enterMode(draftSeed.mode, draftSeed.designModule, {
-        ...(draftSeed.gameRetry?.options ?? (draftSeed.gameBriefRequestId ? DEFAULT_MODE_COMPOSER_OPTIONS : { gameTemplate: null })),
+        ...(draftSeed.gameBriefRequestId ? DEFAULT_MODE_COMPOSER_OPTIONS : { gameTemplate: null }),
         ...(draftSeed.motionOptions?.aspect ? { motionAspect: draftSeed.motionOptions.aspect } : {}),
         ...(draftSeed.motionOptions?.duration ? { motionDuration: draftSeed.motionOptions.duration } : {}),
       }, draftSeed.motionOptions ? draftSeed.contextTags?.flatMap(tag => tag.source === 'explicit' && tag.optionKey ? [tag.optionKey] : []) : []);
@@ -2202,7 +2203,7 @@ export function ConversationStream({
             )
           : undefined;
         const effectiveFollowUp = isRunning ? (overrideBehavior ?? followUpBehavior) : undefined;
-        const prepared = submittedDraftRequest?.prepare?.(snapText, cappedAttachments);
+        const prepared = submittedDraftRequest?.prepareLanding?.(snapText, cappedAttachments);
         if (prepared === false) return;
         clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
         followRef.current = true;
@@ -2242,24 +2243,23 @@ export function ConversationStream({
         if (submittedBrief?.text === snapText.trim()) firstSendRef.current = { key: firstSendKey, id: submittedBrief.requestId };
         gameFirstSendId = firstSendRequestId(firstSendRef, firstSendKey);
       }
-      if (
-        canScaffoldGame
-        && !isExplicitNoCreateAdvisoryPrompt(snapText)
+      const scaffold = canScaffoldGame && !isExplicitNoCreateAdvisoryPrompt(snapText)
         && (getCachedCloudDisklessMode()
           ? isLocalTemplateRemix
           : selectedGameTemplate && (engineReadyForScaffold || isLocalTemplateRemix))
-        && (freshRemixOfCopy || !cappedAttachments.some(att => att.kind === 'game-project'))
-      ) {
-        // The new game project also occupies an attachment slot.
-        if (cappedAttachments.length === 30) {
-          onError(t('Remove an attachment to make room for the template.'));
-          return;
-        }
+        && (freshRemixOfCopy || !cappedAttachments.some(att => att.kind === 'game-project'));
+      if (scaffold && cappedAttachments.length === MAX_TURN_ATTACHMENTS) {
+        onError(t('Remove an attachment to make room for the template.'));
+        return;
+      }
+      // A built-in template owns its retries from this click, including any restored editor snapshot.
+      if (canScaffoldGame && isLocalTemplateRemix && submittedDraftRequest?.consumeLanding) {
+        if (!submittedDraftRequest.consumeLanding()) return;
+        draftSnapshot.request = pendingDraftRequestIdRef.current = null;
+      }
+      if (scaffold) {
         const selectedTemplate = selectedGameTemplate;
-        // Persist the copy key before the first network write. A reload can outlive either response.
-        const prepared = submittedDraftRequest?.prepare?.(snapText, cappedAttachments, { ...firstSendRef.current!, example: exampleDraftRef.current });
-        if (prepared === false) return;
-        const firstSendId = prepared ?? gameFirstSendId!;
+        const firstSendId = gameFirstSendId!;
         const pendingGameText = getCachedCloudDisklessMode() ? snapText.trim() || (selectedTemplate
           ? homeGameLabel ?? t('Remix · {title}', { title: localizedGameTitle(selectedTemplate, locale) }) : gameBrief) : '';
         if (pendingGameText) {
@@ -2749,7 +2749,7 @@ export function ConversationStream({
         }
         activeChoiceCardDraftRef.current = null;
       }
-      const effectiveRequestId = prepareDraftTurn(submittedDraftRequest, snapText, outgoingAttachments, cloudGameFirstSendId);
+      const effectiveRequestId = prepareDraftTurn(draftSnapshot.request, snapText, outgoingAttachments, cloudGameFirstSendId);
       if (effectiveRequestId === false) return;
       const effectiveFollowUp = isRunning ? (overrideBehavior ?? followUpBehavior) : undefined;
       const isImmediateTurn = effectiveFollowUp !== 'queue';

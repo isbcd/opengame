@@ -27,7 +27,7 @@ import {
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
 import { landingTerminal } from './landingTerminal';
 import { landingCommit, type LandingEntry } from './optimisticHandoff';
-import { pageOwnerChanged, useLandingDraft } from './useLandingDraft';
+import { pageOwnerChanged, transferFailed, useLandingDraft } from './useLandingDraft';
 import { uploadSuperAgentFile } from './superAgentClient';
 
 // Object spread keeps this guard through queueing. JSON serialization never carries it.
@@ -36,7 +36,6 @@ const retryDelay = 1000;
 const readWindow = 2 * retryDelay;
 type LandingRetry = { id: string; epoch: number; deadline: number; timer?: number; notified?: boolean };
 type ReadLimit = { id: string; timer: number; deadline: number; finish: (epoch: number) => void };
-const transferFailed = 'Your prompt could not be transferred. Resubmit it from the homepage.';
 const accountUnverified = 'We could not verify your account. Return to the homepage in this tab and resubmit. Add any attachments again.';
 type GuardedPayload = LandingEntry & {
   [submissionCheck]?: ((prefill?: boolean) => Promise<boolean>) & { sending: ReturnType<typeof landingTerminal>['sending']; model: () => string | undefined };
@@ -154,15 +153,23 @@ function useStudioLandingHomeHandoff({
   onChatIdChange,
   applyPendingHandoff,
 }: LandingHomeHandoffOptions) {
+  const pendingManual = useRef<string | null>(null);
+  const consumeSource = useCallback(async (requestId: string) => {
+    if (pendingManual.current !== requestId) return;
+    pendingManual.current = null;
+    landingTerminal(requestId).consumed();
+    const url = currentGameUrl();
+    if (url.searchParams.get('home_handoff') === requestId) replaceGameUrl(withoutSuperAgentPromptLink(url.href));
+    await deleteLandingHomeHandoff(requestId);
+  }, []);
   const { remember, clear, onEditor, keepExisting, sourceId } = useLandingDraft({
-    active, chatId, cloudGuest, cloudAccountEpoch, applyPendingHandoff, resetLandingEditor, onNotice,
+    active, chatId, cloudGuest, cloudAccountEpoch, applyPendingHandoff, resetLandingEditor, onNotice, consumeSource,
   }, readHostedAccountIdentity);
   const latestTerminal = useRef<{ id: string; event: ReturnType<typeof landingTerminal> } | null>(null);
   const terminal = useCallback((id: string) => {
     if (latestTerminal.current?.id !== id) latestTerminal.current = { id, event: landingTerminal(id) };
     return latestTerminal.current.event;
   }, []);
-  const pendingManual = useRef<string | null>(null);
   const consumingLandingHandoffRef = useRef<string | null>(null);
   const retryQueuedRef = useRef(false);
   const [retryTick, setRetryTick] = useState(0);
@@ -621,13 +628,8 @@ function useStudioLandingHomeHandoff({
   const finish = useCallback(async (submissionId: string) => {
     const requestId = sourceId(submissionId);
     clear(requestId);
-    if (pendingManual.current !== requestId) return;
-    pendingManual.current = null;
-    landingTerminal(requestId).consumed();
-    const url = currentGameUrl();
-    if (url.searchParams.get('home_handoff') === requestId) replaceGameUrl(withoutSuperAgentPromptLink(url.href));
-    await deleteLandingHomeHandoff(requestId);
-  }, [clear, sourceId]);
+    await consumeSource(requestId);
+  }, [clear, consumeSource, sourceId]);
   const trackEditor = useCallback((state: Parameters<typeof onEditor>[0]) => {
     const saved = onEditor(state);
     if (saved !== undefined && state.occupied && state.requestId === latestTerminal.current?.id) {

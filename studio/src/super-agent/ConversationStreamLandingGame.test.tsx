@@ -9,7 +9,6 @@ import { $getRoot, getNearestEditorFromDOMNode } from 'lexical';
 import { act } from 'react';
 import { expect, it, vi } from 'vitest';
 import type { LocalAgent } from '../../../shared/local-agents';
-import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import * as gameCatalog from '../motion/game/gameCatalog';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 
@@ -31,46 +30,6 @@ const landingOptions = {
   agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }] as LocalAgent[],
   engine: 'codex',
 };
-
-it('associates the landing draft with the template copy before sending and retries with the same ID', async () => {
-  const template = gameCatalog.bundledGames.find(game => game.id === 'apex-drift-3d')!;
-  const publicationId = 'ebefbc63-f55e-4d9f-95b7-202570c11aef';
-  const requests: Record<string, unknown>[] = [];
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    if ((!init?.method || init.method === 'GET') && url.includes('/games/apex-drift-3d/card')) {
-      return Response.json({ ...template, templatePublicationId: publicationId });
-    }
-    if (init?.method === 'POST' && url.includes('/games/apex-drift-3d/remix')) {
-      requests.push(JSON.parse(String(init.body)) as Record<string, unknown>);
-      return Response.json({
-        game: { ...template, id: 'racing-copy', source: 'mine', remixOf: template.id, status: 'ready' },
-        agentInstruction: 'Edit racing-copy',
-      });
-    }
-    return Response.json({ games: [] });
-  }));
-  setCachedCloudDisklessMode(true);
-  try {
-    const prepare = vi.fn((_text: string, _files: SuperAgentResourceAttachment[], game?: { id: string }) => game!.id);
-    const { sends } = renderForSubmit({
-      ...landingOptions, onSendResult: false,
-      draftSeed: { text: 'Use a winter track.', requestId: 'landing', prepareLanding: prepare },
-    });
-    await flush();
-    await pickHomeCard('Apex Drift 3D game');
-    expect(requests).toHaveLength(0);
-    await clickSend();
-    expect(sends[0].text).toContain('Use a winter track.');
-    const id = requests[0].requestId;
-    expect(id).toMatch(/^og-first:/);
-    expect(prepare).toHaveBeenCalledWith(expect.stringContaining('Use a winter track.'), [], expect.objectContaining({ id }));
-    expect(sends[0].meta?.requestId).toBe(id);
-    await clickSend();
-    expect(prepare).toHaveBeenCalledTimes(2);
-    expect(sends.map(send => send.meta?.requestId)).toEqual([id, id]);
-  } finally { setCachedCloudDisklessMode(null); }
-});
 
 it('prepares only once on double click and keeps the ID on retry', async () => {
   setCachedCloudDisklessMode(true);
@@ -107,106 +66,125 @@ it('blocks a recovered upload beyond the attachment limit without clearing or pr
   expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toContain('Keep my draft');
 });
 
-it.each(['timeout', 'reload', 'reload-pick', 'send-reload-pick', 'edit', 'replace', 'user', 'workspace', 'logout'])('restores a landing template after %s', async scenario => {
-  const template = gameCatalog.bundledGames.find(game => game.id === 'apex-drift-3d')!;
-  const publicationId = 'ebefbc63-f55e-4d9f-95b7-202570c11aef';
-  const requests: string[] = [];
-  const copies = new Map<string, string>();
-  const other = gameCatalog.bundledGames.find(game => game.id === 'archero-bow-legend')!;
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    const card = url.includes('/games/archero-bow-legend/') ? other : template;
-    if (url.includes('/games/' + card.id + '/card')) return Response.json({ ...card, templatePublicationId: publicationId });
-    if (init?.method === 'POST' && url.includes('/games/' + card.id + '/remix')) {
-      requests.push(JSON.parse(String(init.body)).requestId);
-      const id = requests.at(-1)!;
-      if (!copies.has(id)) copies.set(id, 'copy-' + (copies.size + 1));
-      if (requests.length === 1 && scenario !== 'send-reload-pick') throw new TypeError('lost copy response');
-      return Response.json({
-        game: { ...card, id: copies.get(id), source: 'mine', remixOf: card.id, status: 'ready' },
-        agentInstruction: 'Edit the copy',
-      });
+it.each(['success', 'copy failure', 'turn failure', 'retry', 'cancel', 'replace', 'reselect', 'edit', 'pending upload'])(
+  'hands a landing draft to the built-in template flow on Send: %s', async scenario => {
+    const template = gameCatalog.bundledGames.find(game => game.id === 'apex-drift-3d')!;
+    const publicationId = 'ebefbc63-f55e-4d9f-95b7-202570c11aef';
+    const requests: string[] = [];
+    const key = 'om:studio:landing-draft:v1';
+    const storage = safeSessionStorage()!;
+    const storedAtCopy: (string | null)[] = [];
+    const other = gameCatalog.bundledGames.find(game => game.id === 'archero-bow-legend')!;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const card = url.includes('/games/archero-bow-legend/') ? other : template;
+      if (url.includes('/games/' + card.id + '/card')) return Response.json({ ...card, templatePublicationId: publicationId });
+      if (init?.method === 'POST' && url.includes('/games/' + card.id + '/remix')) {
+        requests.push(JSON.parse(String(init.body)).requestId);
+        storedAtCopy.push(storage.getItem(key));
+        if (scenario === 'copy failure' && requests.length === 1) throw new TypeError('lost copy response');
+        return Response.json({
+          game: { ...card, id: card.id + '-copy', source: 'mine', remixOf: card.id, status: 'ready' },
+          agentInstruction: 'Edit the copy',
+        });
+      }
+      return Response.json({ games: [] });
+    }));
+    setCachedCloudDisklessMode(true);
+    const owner = { appUserId: 'a', userId: 'u', workspaceId: 'w' };
+    const notice = vi.fn();
+    const identify = async () => owner;
+    const hook = createRoot(document.createElement('div'));
+    let draft!: ReturnType<typeof useLandingDraft>;
+    function Hook({ active }: { active: boolean }) {
+      draft = useLandingDraft({
+        active, cloudGuest: false, cloudAccountEpoch: 1, chatId: null, onNotice: notice, applyPendingHandoff: () => {},
+      }, identify);
+      return null;
     }
-    return Response.json({ games: [] });
-  }));
-  setCachedCloudDisklessMode(true);
-  const owner = { appUserId: 'a', userId: 'u', workspaceId: 'w' };
-  const identify = async () => scenario === 'logout' ? 'signed-out' as const : {
-    ...owner, userId: scenario === 'user' ? 'u2' : 'u', workspaceId: scenario === 'workspace' ? 'w2' : 'w',
-  };
-  const hook = createRoot(document.createElement('div'));
-  let draft!: ReturnType<typeof useLandingDraft>;
-  function Hook({ active }: { active: boolean }) {
-    draft = useLandingDraft({
-      active, cloudGuest: false, cloudAccountEpoch: 1, chatId: null, applyPendingHandoff: () => {},
-    }, identify);
-    return null;
-  }
-  const old = window.location.href;
-  const storage = safeSessionStorage()!;
-  try {
-    window.history.replaceState({}, '', '/agent');
-    storage.clear();
-    consumeSuperAgentHandoff();
-    await act(async () => hook.render(<Hook key="one" active={false} />));
-    const entry: LandingEntry = { prompt: 'Use a winter track.', requestId: 'landing', newChat: true, autoSend: false };
-    expect(draft.remember(owner, entry, false, [], [])).toBe(true);
-    const render = (payload: LandingEntry, replace = false) => renderForSubmit({
-      ...landingOptions, onSendResult: false, draftSeed: buildHandoffDraftSeed(1, payload), onLandingEditor: draft.onEditor,
-      gameTemplateSeed: replace ? { id: 2, game: other } : undefined,
-    });
-    const first = render(entry);
-    await flush();
-    await pickHomeCard('Apex Drift 3D game');
-    await clickSend();
-    expect(requests).toHaveLength(1);
-    expect(requests[0]).toMatch(/^og-first:/);
-    expect(first.sends).toHaveLength(scenario === 'send-reload-pick' ? 1 : 0);
-    if (first.sends.length) expect(first.sends[0].meta?.requestId).toBe(requests[0]);
-    if (scenario === 'timeout') {
+    const old = window.location.href;
+    try {
+      window.history.replaceState({}, '', '/agent');
+      storage.clear();
+      consumeSuperAgentHandoff();
+      await act(async () => hook.render(<Hook key="one" active={false} />));
+      const file = { id: 'logo', kind: 'file' as const, title: 'logo.png' };
+      const entry: LandingEntry = {
+        prompt: 'Use a winter track.', attachments: [file], requestId: 'landing', newChat: true, autoSend: false,
+      };
+      const uploads = scenario === 'pending upload' ? [file, null] : [file];
+      expect(draft.remember(owner, entry, false, uploads, [])).toBe(true);
+      const first = renderForSubmit({
+        ...landingOptions, onSendResult: scenario === 'success', draftSeed: buildHandoffDraftSeed(1, entry),
+        onLandingEditor: draft.onEditor, attachments: [file],
+      });
+      await flush();
+      await pickHomeCard('Apex Drift 3D game');
+      const chip = () => container!.querySelector('.om-sa-game-remix-chip');
+      const editor = () => container!.querySelector<HTMLElement>('.om-sa-composer-editor')!;
+      const text = editor().textContent;
+      expect(text).toContain('Use a winter track.');
+      expect(storage.getItem(key)).not.toBeNull();
       await clickSend();
-      expect(requests).toEqual([requests[0], requests[0]]);
-      expect(first.sends[0].meta?.requestId).toBe(requests[0]);
-      return;
+      if (scenario === 'pending upload') {
+        expect(notice).toHaveBeenCalledWith('Your prompt could not be transferred. Resubmit it from the homepage.');
+        expect(requests).toHaveLength(0);
+        expect(first.sends).toHaveLength(0);
+        expect(JSON.parse(storage.getItem(key)!)).toMatchObject({ pendingUploads: true, payload: { attachments: [file] } });
+        expect(chip()).toBeTruthy();
+        expect(editor().textContent).toBe(text);
+        return;
+      }
+      expect(storedAtCopy).toEqual([null]);
+      expect(requests[0]).toMatch(/^og-first:/);
+      if (scenario === 'copy failure') expect(first.sends).toHaveLength(0);
+      else expect(first.sends[0].meta?.requestId).toBe(requests[0]);
+      if (scenario !== 'success') {
+        expect(editor().textContent).toBe(text);
+        expect(chip()?.textContent).toBe('Apex Drift 3D game');
+        expect(container!.querySelector('.om-sa-attachment-chip')?.textContent).toContain(file.title);
+      }
+      if (scenario === 'cancel') {
+        await act(async () => chip()!.querySelector<HTMLButtonElement>('.om-sa-chip-remove')!.click());
+        expect(chip()).toBeNull();
+        await clickSend();
+        expect(requests).toHaveLength(1);
+        expect(first.sends[1].meta?.requestId).toBeUndefined();
+        expect(first.sends[1].meta?.initialArtifact).toBeUndefined();
+        expect(first.sends[1].meta?.overrideAttachments).toEqual([file]);
+      } else if (['retry', 'replace', 'reselect', 'edit'].includes(scenario)) {
+        if (scenario === 'replace') first.render({ id: 2, game: other });
+        if (scenario === 'reselect') await pickHomeCard('Apex Drift 3D game');
+        if (scenario === 'edit') {
+          await act(async () => {
+            getNearestEditorFromDOMNode(editor())!.update(() => { $getRoot().selectEnd().insertText(' Add snow.'); });
+          });
+        }
+        await clickSend();
+        if (scenario === 'retry') expect(requests).toHaveLength(1);
+        else {
+          expect(requests).toHaveLength(2);
+          expect(requests[1]).toMatch(/^og-first:/);
+          expect(requests[1]).not.toBe(requests[0]);
+        }
+        const id = (scenario === 'replace' ? other.id : template.id) + '-copy';
+        expect(first.sends[1].meta).toMatchObject({
+          requestId: requests.at(-1), initialArtifact: { projectId: id }, overrideAttachments: [file, { id }],
+        });
+        expect(first.sends[1].text).toContain('Use a winter track.');
+      }
+      expect(storage.getItem(key)).toBeNull();
+      await act(async () => hook.render(<Hook key="two" active />));
+      await flush();
+      expect(consumeSuperAgentHandoff()).toBeNull();
+    } finally {
+      await act(async () => hook.unmount());
+      window.history.replaceState({}, '', old);
+      storage.clear();
+      setCachedCloudDisklessMode(null);
     }
-    await act(async () => hook.render(<Hook key="two" active />));
-    await flush();
-    const restored = consumeSuperAgentHandoff();
-    if (['user', 'workspace', 'logout'].includes(scenario)) {
-      expect(restored).toBeNull();
-      expect(storage.getItem('om:studio:landing-draft:v1')).toBeNull();
-      return;
-    }
-    expect(restored?.prompt).toBe('Use a winter track.');
-    const second = render(restored!, scenario === 'replace');
-    await flush();
-    expect(container!.querySelector('.om-sa-game-remix-chip')).toBeTruthy();
-    if (scenario.endsWith('pick')) await pickHomeCard('Apex Drift 3D game');
-    if (scenario === 'edit') {
-      const editor = container!.querySelector<HTMLElement>('.om-sa-composer-editor')!;
-      await act(async () => {
-        getNearestEditorFromDOMNode(editor)!.update(() => { $getRoot().selectEnd().insertText(' Add snow.'); });
-      });
-    }
-    await clickSend();
-    if (scenario === 'edit' || scenario === 'replace') {
-      expect(copies.size).toBe(2);
-      expect(requests[1]).not.toBe(requests[0]);
-      expect(second.sends[0].meta?.requestId).toBe(requests[1]);
-      return;
-    }
-    expect(copies.size).toBe(1);
-    expect(second.sends[0].text.split('Build a portrait 3D drift racer')).toHaveLength(2);
-    expect(second.sends[0].meta?.initialArtifact).toMatchObject({ projectId: 'copy-1' });
-    expect(requests).toEqual([requests[0], requests[0]]);
-    expect(second.sends[0].meta?.requestId).toBe(requests[0]);
-  } finally {
-    await act(async () => hook.unmount());
-    window.history.replaceState({}, '', old);
-    storage.clear();
-    setCachedCloudDisklessMode(null);
-  }
-});
+  },
+);
 
 it('sends all remaining files after removing one from a recovered tray of 31', async () => {
   const attachments = Array.from({ length: 31 }, (_, i) => ({ id: String(i), kind: 'file' as const, title: i + '.png' }));

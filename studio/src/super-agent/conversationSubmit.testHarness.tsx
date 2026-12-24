@@ -86,7 +86,7 @@ function renderForSubmit(options: {
       : undefined;
   const onError = vi.fn((msg: string) => { errors.push(msg); });
   const onAttachmentsChange = vi.fn();
-  act(() => {
+  const render = (gameTemplateSeed = options.gameTemplateSeed) => act(() => {
     root!.render(
       <I18nProvider initialLocale="en">
         <WithAttachments
@@ -106,7 +106,7 @@ function renderForSubmit(options: {
           counts={null}
           attachments={options.attachments ?? []}
           {...(resolvedDraftSeed ? { draftSeed: resolvedDraftSeed } : {})}
-          {...(options.gameTemplateSeed ? { gameTemplateSeed: options.gameTemplateSeed } : {})}
+          gameTemplateSeed={gameTemplateSeed}
           agents={options.agents}
           selection={{ engine: options.engine, model: 'default', reasoning: 'default' }}
           permissionMode="auto"
@@ -134,7 +134,8 @@ function renderForSubmit(options: {
       </I18nProvider>,
     );
   });
-  return { sends, errors, onError, onAttachmentsChange };
+  render();
+  return { sends, errors, onError, onAttachmentsChange, render };
 }
 
 async function clickSend() {

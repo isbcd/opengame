@@ -5,10 +5,7 @@ import { currentGameUrl } from '../gameHostBoundary/chrome';
 import { holdSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
-import { normalizeGameSummaries } from '../motion/game/gameCatalogValidation';
-import type { ModeComposerOptions } from './ModeComposerControls';
-import { manualDraft, type ComposerExample } from './composerExample';
-import { landingGame, landingRequest, silentLandingRestore, type LandingEntry } from './optimisticHandoff';
+import { landingRequest, silentLandingRestore, type LandingEntry } from './optimisticHandoff';
 import { peekLandingHomeHandoffId, sameHostedAccountIdentity, type HostedAccountIdentity } from './landingHomeHandoff';
 
 export function pageOwnerChanged(owner: HostedAccountIdentity) {
@@ -30,35 +27,10 @@ type StoredDraft = {
   revision: string | null;
   uploadedSlots?: number[];
   pendingUploads?: boolean;
-  submitted?: { id: string; prompt: string; files: string; gameKey?: string; example?: ComposerExample };
+  submitted?: { id: string; prompt: string; files: string };
 };
 
-function restoreGame(entry: LandingEntry, submitted?: StoredDraft['submitted']) {
-  if (!submitted?.gameKey || entry.prompt !== submitted.prompt) return;
-  try {
-    // The first-send key captures the selected card, including its publication and cover.
-    const [, options]: [string, ModeComposerOptions] = JSON.parse(submitted.gameKey);
-    const template = options.gameTemplate;
-    if (template?.source !== 'template' || template.external || template.multiplayer ||
-      !normalizeGameSummaries([template]).length || options.explicitOptionKeys?.some(key => typeof key !== 'string')) return;
-    // Keep the live text in storage so a later deletion of just the example cannot match the retry.
-    const text = entry.prompt;
-    if (submitted.example) {
-      entry.prompt = manualDraft({ text, mentions: [], segments: [{ type: 'text', text }] }, submitted.example).text;
-    }
-    entry[landingGame] = {
-      text, example: submitted.example,
-      options: {
-        gameTemplate: template,
-        gameGenre: options.gameGenre, gameOrientation: options.gameOrientation,
-        gameStyle: options.gameStyle, gameSetting: options.gameSetting, gamePlayableAd: options.gamePlayableAd,
-        explicitOptionKeys: options.explicitOptionKeys,
-      },
-    };
-  } catch {
-    // fail-open: a legacy key may be a bare template ID. Keep the editable prompt intact.
-  }
-}
+export const transferFailed = 'Your prompt could not be transferred. Resubmit it from the homepage.';
 
 type DraftOptions = {
   active: boolean;
@@ -66,6 +38,7 @@ type DraftOptions = {
   cloudAccountEpoch: number;
   chatId: string | null;
   applyPendingHandoff: () => void;
+  consumeSource?: (id: string) => void;
   resetLandingEditor?: () => void;
   onNotice?: (message: string) => void;
 };
@@ -134,17 +107,29 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     return saved;
   }, []);
 
-  // Record the click before clearing the editor. A reload can outlive the response.
-  const prepare = useCallback((draft: StoredDraft): NonNullable<LandingEntry[typeof landingRequest]> => (prompt, attachments, game) => {
-    if (draft !== current.current || !draft.payload.requestId) return false;
-    const files = JSON.stringify(attachments);
-    const prior = draft.submitted;
-    const same = prior && prior.prompt === prompt && prior.files === files && (!game || prior.gameKey === game.key);
-    const id = same ? prior.id : game?.id ?? (prior ? crypto.randomUUID() : draft.payload.requestId);
-    draft.submitted = { id, prompt, files, gameKey: same ? prior.gameKey : game?.key, example: game?.example ?? undefined };
-    draft.payload = { ...draft.payload, prompt, attachments };
-    return persist(draft) && id;
-  }, [persist]);
+  const actions = useCallback((draft: StoredDraft): NonNullable<LandingEntry[typeof landingRequest]> => ({
+    consumeLanding() {
+      if (draft !== current.current || !draft.payload.requestId) return false;
+      if (draft.pendingUploads) {
+        latest.current.onNotice?.(transferFailed);
+        return false;
+      }
+      clear(draft.payload.requestId);
+      latest.current.consumeSource?.(draft.payload.requestId);
+      return true;
+    },
+    // Pin ordinary submissions before clearing the editor. A reload can outlive the response.
+    prepareLanding(prompt, attachments) {
+      if (draft !== current.current || !draft.payload.requestId) return false;
+      const files = JSON.stringify(attachments);
+      const prior = draft.submitted;
+      const same = prior && prior.prompt === prompt && prior.files === files;
+      const id = same ? prior.id : prior ? crypto.randomUUID() : draft.payload.requestId;
+      draft.submitted = { id, prompt, files };
+      draft.payload = { ...draft.payload, prompt, attachments };
+      return persist(draft) && id;
+    },
+  }), [clear, persist]);
 
   const sourceId = useCallback((requestId: string) => {
     const draft = current.current;
@@ -155,11 +140,10 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     current.current = saved;
     const { prompt, attachments, requestId, mode, contextTags, hiddenInstructions } = saved.payload;
     const entry = { prompt, attachments, requestId, mode, contextTags, hiddenInstructions, autoSend: false,
-      newChat: true, [silentLandingRestore]: true, [landingRequest]: prepare(saved) };
-    restoreGame(entry, saved.submitted);
+      newChat: true, [silentLandingRestore]: true, [landingRequest]: actions(saved) };
     holdSuperAgentHandoff(entry);
     latest.current.applyPendingHandoff();
-  }, [prepare]);
+  }, [actions]);
 
   const keepExisting = useCallback((id: string, owner: HostedAccountIdentity | null, queued: boolean) => {
     const snapshot = editor.current;
@@ -228,11 +212,10 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
       owner, payload: { ...payload, autoSend: false }, revision: revision ?? null, uploadedSlots, submitted,
       pendingUploads: uploadedSlots.length < uploads.length,
     };
-    restoreGame(payload, submitted);
-    payload[landingRequest] = prepare(draft);
+    payload[landingRequest] = actions(draft);
     current.current = draft;
     return persist(draft, temporary);
-  }, [persist, prepare]);
+  }, [actions, persist]);
 
   const onEditor = useCallback((state: LandingEditor) => {
     editor.current = state;
