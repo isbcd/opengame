@@ -11041,9 +11041,9 @@ button.om-sa-stream-title:hover:not(:disabled) {
   font-size: var(--motion-text-sm);
   line-height: 1.3;
   white-space: normal;
+  overflow-wrap: anywhere;
   text-align: center;
 }
-
 .om-sa-action-card[data-paid='true'] .om-sa-deliverable-btn[data-primary] {
   background: var(--motion-creation-home-accent);
   color: var(--motion-creation-home-accent-ink);
@@ -11067,7 +11067,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
 
 /* Structured three-band layout for paid upgrade / concurrency cards (elevated panel surface) */
 .om-sa-action-card-structured {
-  flex-direction: column;
+  flex-flow: column nowrap;
   align-items: stretch;
   gap: 0;
   padding: 0;
