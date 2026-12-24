@@ -1,0 +1,170 @@
+import { useCallback, useEffect, useRef } from 'react';
+import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import { STUDIO_LOGOUT_REVISION } from '../../../shared/draft-carry';
+import { currentGameUrl } from '../gameHostBoundary/chrome';
+import { holdSuperAgentHandoff } from '../motion/superAgentHandoff';
+import { subscribePrivateStorageInvalidation } from '../motion/swrCache';
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
+import { silentLandingRestore } from './optimisticHandoff';
+import { peekLandingHomeHandoffId, sameHostedAccountIdentity, type HostedAccountIdentity } from './landingHomeHandoff';
+
+export type LandingEditor = {
+  requestId?: string;
+  prompt: string;
+  attachments: NonNullable<SuperAgentHandoffPayload['attachments']>;
+  busy: boolean;
+  occupied: boolean;
+  hasLandingInput?: () => boolean;
+};
+type StoredDraft = {
+  owner: HostedAccountIdentity;
+  payload: SuperAgentHandoffPayload;
+  revision: string | null;
+};
+type DraftOptions = {
+  active: boolean;
+  cloudGuest: boolean;
+  cloudAccountEpoch: number;
+  chatId: string | null;
+  applyPendingHandoff: () => void;
+  resetLandingEditor?: () => void;
+  onNotice?: (message: string) => void;
+};
+const key = 'om:studio:landing-draft:v1';
+
+function logoutRevision() {
+  return safeLocalStorage()?.getItem(STUDIO_LOGOUT_REVISION) ?? null;
+}
+
+function readDraft(): StoredDraft | null {
+  try {
+    const storage = safeSessionStorage();
+    const saved: StoredDraft | null = JSON.parse(storage?.getItem(key) ?? 'null');
+    if (!saved) return null;
+    const { owner, payload, revision } = saved;
+    if (owner?.appUserId && owner.workspaceId && revision === logoutRevision() &&
+      typeof payload?.prompt === 'string' && payload.requestId && payload.autoSend === false &&
+      (!payload.attachments || Array.isArray(payload.attachments))) return saved;
+    storage?.removeItem(key);
+  } catch {
+    // fail-open: unreadable drafts cannot populate the composer.
+  }
+  return null;
+}
+
+function saveDraft(draft: StoredDraft) {
+  try {
+    const storage = safeSessionStorage();
+    if (!storage || draft.revision !== logoutRevision()) return false;
+    const encoded = JSON.stringify(draft);
+    storage.setItem(key, encoded);
+    return storage.getItem(key) === encoded;
+  } catch {
+    // fail-open: keep the original in IndexedDB for recovery.
+    return false;
+  }
+}
+
+function removeDraft(id?: string) {
+  if (id && readDraft()?.payload.requestId !== id) return;
+  try { safeSessionStorage()?.removeItem(key); } catch { /* Storage can become unavailable. */ }
+}
+
+export function useLandingDraft(options: DraftOptions, identify: () => Promise<HostedAccountIdentity | 'signed-out' | null>) {
+  const { active, cloudGuest, cloudAccountEpoch, chatId } = options;
+  const latest = useRef(options);
+  latest.current = options;
+  const editor = useRef<LandingEditor | null>(null);
+  const current = useRef<StoredDraft | null>(null);
+  const clear = useCallback((id?: string) => {
+    if (!id || id === current.current?.payload.requestId) current.current = null;
+    removeDraft(id);
+  }, []);
+  const leave = useCallback(() => {
+    const id = current.current?.payload.requestId;
+    clear();
+    if (id && id === editor.current?.requestId) latest.current.resetLandingEditor?.();
+  }, [clear]);
+  useEffect(() => subscribePrivateStorageInvalidation(leaving => { if (leaving) leave(); }), [leave]);
+
+  const restore = useCallback((saved: StoredDraft) => {
+    current.current = saved;
+    const { prompt, attachments, requestId, mode, contextTags, hiddenInstructions } = saved.payload;
+    const entry = { prompt, attachments, requestId, mode, contextTags, hiddenInstructions, autoSend: false, newChat: true, [silentLandingRestore]: true };
+    holdSuperAgentHandoff(entry);
+    latest.current.applyPendingHandoff();
+  }, []);
+
+  const keepExisting = useCallback((id: string, owner: HostedAccountIdentity | null, queued: boolean) => {
+    const snapshot = editor.current;
+    if (snapshot?.occupied || snapshot?.hasLandingInput?.() || (!queued && snapshot?.busy)) return true;
+    const stored = owner && !window.opener ? readDraft() : null;
+    if (!stored || stored.payload.requestId === id || !sameHostedAccountIdentity(stored.owner, owner)) return false;
+    // A previous visit can have a saved draft even before this page has rendered its text.
+    restore(stored);
+    return true;
+  }, [restore]);
+
+  useEffect(() => {
+    if (cloudGuest) { leave(); return; }
+    if (!active || chatId || window.opener) return;
+    const url = currentGameUrl();
+    if (!/\/agent\/?$/.test(url.pathname) || url.searchParams.has('prompt') || url.searchParams.has('remix') ||
+      peekLandingHomeHandoffId(url.search)) return;
+    const saved = readDraft();
+    if (!saved) return;
+    let cancelled = false;
+    void identify().then(owner => {
+      if (cancelled || currentGameUrl().href !== url.href || !owner) return;
+      if (owner !== 'signed-out' && !owner.workspaceId) return;
+      if (readDraft()?.payload.requestId !== saved.payload.requestId) return;
+      if (owner === 'signed-out' || !sameHostedAccountIdentity(owner, saved.owner)) { leave(); return; }
+      if (current.current || editor.current?.busy || editor.current?.occupied) return;
+      restore(saved);
+    });
+    return () => { cancelled = true; };
+  }, [active, chatId, cloudAccountEpoch, cloudGuest, identify, leave, restore]);
+
+  const failed = useRef(false);
+  const persist = useCallback((draft: StoredDraft, temporary = false) => {
+    const saved = !temporary && saveDraft(draft);
+    if (!saved && !failed.current) latest.current.onNotice?.('Your prompt was not saved. Copy it before leaving this page.');
+    failed.current = !saved;
+    return saved;
+  }, []);
+
+  const remember = useCallback((owner: HostedAccountIdentity, payload: SuperAgentHandoffPayload, temporary: boolean) => {
+    failed.current = false;
+    // A retained source supplies pending files. The verified tab's editor owns subsequent text edits.
+    const saved = !window.opener && readDraft();
+    if (saved && saved.payload.requestId === payload.requestId && sameHostedAccountIdentity(saved.owner, owner)) {
+      payload.prompt = saved.payload.prompt;
+      payload.autoSend = false;
+    }
+    let revision;
+    try { revision = logoutRevision(); } catch {
+      // fail-open: keep the original and warn if the logout marker cannot be checked.
+      temporary = true;
+    }
+    const draft = { owner, payload: { ...payload, autoSend: false }, revision: revision ?? null };
+    current.current = draft;
+    return persist(draft, temporary);
+  }, [persist]);
+
+  const onEditor = useCallback((state: LandingEditor) => {
+    editor.current = state;
+    const draft = current.current;
+    if (!draft || state.busy || !state.requestId || draft.payload.requestId !== state.requestId) return;
+    if (!state.prompt && !state.attachments.length) {
+      removeDraft(state.requestId);
+      draft.payload = { requestId: state.requestId, prompt: '', autoSend: false, newChat: true };
+      return;
+    }
+    const { prompt, attachments } = state;
+    if (!failed.current && draft.payload.prompt === prompt && draft.payload.attachments === attachments) return true;
+    draft.payload = { ...draft.payload, prompt, attachments };
+    return persist(draft);
+  }, [persist]);
+
+  return { remember, clear, onEditor, keepExisting };
+}

@@ -1,3 +1,4 @@
+import { landingRollout } from '../../../shared/landing-flow';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { openDesignModels } from '../../../shared/opendesign-models';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
@@ -8,6 +9,7 @@ const LANDING_HOME_HANDOFF_STORE = 'drafts';
 export const LANDING_HOME_HANDOFF_POINTER_KEY = 'opendesign.home-studio-handoff-id';
 const LANDING_HOME_TAB_ID_KEY = 'opendesign.home-studio-tab-id';
 const LANDING_HOME_HANDOFF_TTL_MS = 15 * 60 * 1000;
+const WORKSPACE_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export const LANDING_HOME_QUERY_PARAMS = [
   'home_handoff',
@@ -75,13 +77,18 @@ export function conflictsWithLandingOwner(bound: HostedAccountIdentity, current:
     Boolean(bound.workspaceId && current.workspaceId && bound.workspaceId !== current.workspaceId);
 }
 
+type LandingUploads = (SuperAgentResourceAttachment | null)[];
+
 interface LandingHomeHandoffRecord {
+  processingUploads?: LandingUploads;
   processingOwner?: HostedAccountIdentity;
   guestIdentityUncertain?: boolean;
+  manualOnly?: boolean;
   id: string;
   createdAt: number;
   ownerKind?: 'authenticated' | 'guest' | 'unknown';
   ownerAccountId?: string | null;
+  ownerWorkspaceId?: unknown;
   rollout?: { autoSend?: unknown } | null;
   processingTabId?: string;
   processingAt?: number;
@@ -98,6 +105,7 @@ export interface ConsumedLandingHomeHandoff {
   createdAt?: number;
   ownerKind: LandingHandoffOwnerKind;
   ownerAccountId: string | null;
+  ownerWorkspaceId?: string;
   rolloutAutoSend: boolean;
   prompt: string;
   studio?: string;
@@ -107,16 +115,17 @@ export interface ConsumedLandingHomeHandoff {
   files: File[];
 }
 
-type HandoffAccountMatch = 'match' | 'mismatch' | 'pending' | 'unverified';
+type HandoffAccountMatch = 'match' | 'mismatch' | 'pending';
 
 type ClaimLandingHomeHandoffResult =
   | { status: 'missing' }
   | { status: 'expired' }
-  | { status: 'unavailable' }
+  | { status: 'unavailable'; writeFailed?: boolean }
+  | { status: 'unverified-guest' }
   | { status: 'mismatch' }
   | { status: 'bound' }
   | { status: 'claimed-by-other' }
-  | { status: 'claimed'; record: ConsumedLandingHomeHandoff; canAutoSend: boolean };
+  | { status: 'claimed'; record: ConsumedLandingHomeHandoff; canAutoSend: boolean; uploads?: LandingUploads };
 
 function closeDbQuietly(db: IDBDatabase): void {
   try {
@@ -173,7 +182,7 @@ function readPointerId(): string | null {
   }
 }
 
-export function getOrCreateLandingTabId(): string {
+export function getOrCreateLandingTabId(): string | null {
   const storage = safeSessionStorage();
   if (storage) {
     try {
@@ -183,12 +192,12 @@ export function getOrCreateLandingTabId(): string {
         ? crypto.randomUUID()
         : `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
       storage.setItem(LANDING_HOME_TAB_ID_KEY, created);
-      return created;
+      return storage.getItem(LANDING_HOME_TAB_ID_KEY) === created ? created : null;
     } catch (error) {
       console.warn('[landingHomeHandoff] failed to persist tab id', error);
     }
   }
-  return `tab-${Date.now().toString(36)}`;
+  return null;
 }
 
 /**
@@ -239,14 +248,14 @@ export function peekLandingHomeHandoffId(search: string): string | null {
  * - Explicit `guest`: allowed (`'match'`).
  * - Explicit `authenticated`: waits (`'pending'`) until `currentAppUserId` is loaded,
  *   then requires exact equality with `ownerAccountId` (otherwise `'mismatch'`).
- * - Missing/unrecognized `ownerKind`: `'unverified'` (prefill only, never auto-send).
+ * - Missing/unrecognized `ownerKind`: also require an exact account match for manual prefill.
  */
 export function evaluateHandoffAccountMatch(
   handoff: Pick<ConsumedLandingHomeHandoff, 'ownerKind' | 'ownerAccountId'>,
   currentAppUserId: string | null | undefined,
 ): HandoffAccountMatch {
   if (handoff.ownerKind === 'guest') return 'match';
-  if (handoff.ownerKind === 'unknown') return 'unverified';
+  if (!handoff.ownerAccountId) return 'mismatch';
   const normalizedCurrent = typeof currentAppUserId === 'string' && currentAppUserId.trim()
     ? currentAppUserId.trim()
     : null;
@@ -319,12 +328,7 @@ function normalizeOwnerKind(raw: unknown): LandingHandoffOwnerKind {
 }
 
 export function isRolloutAutoSendEnabled(rollout: unknown): boolean {
-  if (!rollout || typeof rollout !== 'object' || Array.isArray(rollout)) return false;
-  const { flowId, variant, operationRef, reason, revision, autoSend } = rollout as Record<string, unknown>;
-  return autoSend === true && flowId === 'landing-prompt-to-studio' && variant === 'new' &&
-    typeof operationRef === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationRef) &&
-    (reason === 'included' || reason === 'full' || reason === 'bucket') &&
-    typeof revision === 'string' && /^\d{1,40}$/.test(revision);
+  return landingRollout(rollout)?.autoSend === true;
 }
 
 function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHomeHandoff | null {
@@ -342,6 +346,8 @@ function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHome
     ownerAccountId: typeof record.ownerAccountId === 'string' && record.ownerAccountId.trim()
       ? record.ownerAccountId.trim()
       : null,
+    ownerWorkspaceId: typeof record.ownerWorkspaceId === 'string' && WORKSPACE_UUID.test(record.ownerWorkspaceId)
+      ? record.ownerWorkspaceId : undefined,
     rolloutAutoSend: isRolloutAutoSendEnabled(record.rollout),
     prompt,
     ...(typeof record.studio === 'string' && record.studio.trim() ? { studio: record.studio.trim() } : {}),
@@ -356,7 +362,7 @@ function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHome
  * Peeks a landing handoff record without claiming or deleting it (used to verify
  * account ownership before acquiring the cross-tab processing lock).
  */
-export async function readLandingHomeHandoff(id: string): Promise<ConsumedLandingHomeHandoff | null | 'unavailable' | 'expired'> {
+export async function readLandingHomeHandoff(id: string, observe?: (rollout: unknown, processingTabId?: string) => void): Promise<ConsumedLandingHomeHandoff | null | 'unavailable' | 'expired'> {
   const trimmedId = id.trim();
   if (!trimmedId) return null;
   const db = await openHandoffDb();
@@ -378,6 +384,7 @@ export async function readLandingHomeHandoff(id: string): Promise<ConsumedLandin
     }
   });
   if (!record || record === 'unavailable') return record;
+  observe?.(record.rollout, record.processingTabId);
   if (isHandoffExpired(record.createdAt)) {
     await deleteLandingHomeHandoff(trimmedId);
     return 'expired';
@@ -385,9 +392,16 @@ export async function readLandingHomeHandoff(id: string): Promise<ConsumedLandin
   return toConsumedRecord(record);
 }
 
+export function landingOwnerAccess(record: ConsumedLandingHomeHandoff, owner: HostedAccountIdentity | null) {
+  if (owner && evaluateHandoffAccountMatch(record, owner.appUserId) === 'mismatch') return 'mismatch';
+  if (record.ownerWorkspaceId !== undefined && owner?.workspaceId && record.ownerWorkspaceId !== owner.workspaceId) return 'mismatch';
+  return record.ownerKind === 'authenticated' && owner?.appUserId && owner.workspaceId &&
+    record.ownerAccountId === owner.appUserId && record.ownerWorkspaceId === owner.workspaceId ? 'auto' : 'manual';
+}
+
 /**
  * Atomically claims a handoff record in a single `readwrite` IndexedDB transaction:
- * - First tab to claim marks `processingTabId = tabId` and gets `canAutoSend: true`.
+ * - Only the first claim by a matching authenticated owner may allow automatic submission.
  * - A second tab opening the same link sees `processingTabId !== tabId` and gets
  *   `claimed-by-other` so only one tab ever sends.
  * - The same tab refreshing mid-upload sees `processingTabId === tabId` and gets
@@ -395,7 +409,7 @@ export async function readLandingHomeHandoff(id: string): Promise<ConsumedLandin
  */
 export async function claimLandingHomeHandoff(
   id: string,
-  tabId: string,
+  tabId: string | null,
   owner: HostedAccountIdentity | null,
   bindOnly = false,
 ): Promise<ClaimLandingHomeHandoffResult> {
@@ -408,6 +422,8 @@ export async function claimLandingHomeHandoff(
     try {
       const tx = db.transaction(LANDING_HOME_HANDOFF_STORE, 'readwrite');
       const store = tx.objectStore(LANDING_HOME_HANDOFF_STORE);
+      let writing = false;
+      const put = (value: LandingHomeHandoffRecord) => { writing = true; store.put(value); };
       const getReq = store.get(trimmedId);
       getReq.onsuccess = () => {
         const raw = (getReq.result as LandingHomeHandoffRecord | undefined) ?? null;
@@ -422,7 +438,6 @@ export async function claimLandingHomeHandoff(
         }
         const parsed = toConsumedRecord(raw);
         if (!parsed) {
-          store.delete(trimmedId);
           outcome = { status: 'missing' };
           return;
         }
@@ -434,15 +449,15 @@ export async function claimLandingHomeHandoff(
         // claim must remain bound even after reload or a failed verification.
         if (raw.guestIdentityUncertain && !raw.processingOwner) {
           // No user was identifiable at first login. Later credentials cannot prove continuity.
+          outcome = { status: 'unverified-guest' };
+          return;
+        }
+        if ((raw.processingOwner || parsed.ownerWorkspaceId !== undefined) && !owner) {
           outcome = { status: 'unavailable' };
           return;
         }
-        if (raw.processingOwner && !owner) {
-          outcome = { status: 'unavailable' };
-          return;
-        }
-        if ((raw.processingOwner && owner && conflictsWithLandingOwner(raw.processingOwner, owner)) ||
-            (owner && evaluateHandoffAccountMatch(parsed, owner.appUserId) === 'mismatch')) {
+        const access = landingOwnerAccess(parsed, owner);
+        if (access === 'mismatch' || (raw.processingOwner && owner && conflictsWithLandingOwner(raw.processingOwner, owner))) {
           outcome = { status: 'mismatch' };
           return;
         }
@@ -453,10 +468,11 @@ export async function claimLandingHomeHandoff(
             const guestIdentityUncertain = parsed.ownerKind === 'guest' && !owner?.workspaceId;
             const processingOwner = raw.processingOwner?.workspaceId ? raw.processingOwner : owner ?? raw.processingOwner;
             if (guestIdentityUncertain || processingOwner !== raw.processingOwner) {
-              store.put({ ...raw, processingOwner, ...(guestIdentityUncertain ? { guestIdentityUncertain } : {}) });
+              put({ ...raw, processingOwner, ...(guestIdentityUncertain ? { guestIdentityUncertain } : {}) });
             }
           }
-          outcome = { status: 'bound' };
+          outcome = parsed.ownerKind === 'guest' && !owner && !raw.processingOwner
+            ? { status: 'unverified-guest' } : { status: 'bound' };
           return;
         }
         if (raw.processingTabId) {
@@ -466,26 +482,50 @@ export async function claimLandingHomeHandoff(
               outcome = { status: 'unavailable' };
               return;
             }
-            store.put({ ...raw, processingOwner: owner });
+            put({ ...raw, processingOwner: owner });
           }
-          outcome = { status: 'claimed', record: parsed, canAutoSend: false };
+          const uploads = owner && raw.processingOwner && Array.isArray(raw.processingUploads) ? raw.processingUploads : undefined;
+          outcome = { status: 'claimed', record: parsed, canAutoSend: false, uploads };
           return;
         }
-        store.put({
+        put({
           ...raw,
           ...(owner ? { processingOwner: owner } : {}),
-          processingTabId: tabId,
-          processingAt: Date.now(),
+          // A tab without persistent credentials can bind the owner but cannot own an exclusive lock.
+          ...(tabId ? { processingTabId: tabId, processingAt: Date.now() } : { manualOnly: true }),
         });
-        outcome = { status: 'claimed', record: parsed, canAutoSend: !raw.guestIdentityUncertain };
+        const canAutoSend = access === 'auto' && Boolean(tabId) && !raw.manualOnly && !raw.guestIdentityUncertain;
+        outcome = { status: 'claimed', record: parsed, canAutoSend };
       };
       tx.oncomplete = () => { closeDbQuietly(db); resolve(outcome); };
-      tx.onerror = () => { closeDbQuietly(db); resolve({ status: 'unavailable' }); };
-      tx.onabort = () => { closeDbQuietly(db); resolve({ status: 'unavailable' }); };
+      tx.onerror = tx.onabort = () => { closeDbQuietly(db); resolve({ status: 'unavailable', writeFailed: writing }); };
     } catch {
       closeDbQuietly(db);
       resolve({ status: 'unavailable' });
     }
+  });
+}
+
+// Keep file positions stable even when uploads finish out of order or filenames repeat.
+export async function rememberLandingUploads(
+  record: ConsumedLandingHomeHandoff, tabId: string, owner: HostedAccountIdentity, uploads: LandingUploads,
+): Promise<void> {
+  const db = await openHandoffDb();
+  if (!db) return;
+  await new Promise<void>(resolve => {
+    const finish = () => { closeDbQuietly(db); resolve(); };
+    try {
+      const tx = db.transaction(LANDING_HOME_HANDOFF_STORE, 'readwrite');
+      tx.oncomplete = tx.onabort = tx.onerror = finish;
+      const store = tx.objectStore(LANDING_HOME_HANDOFF_STORE);
+      const read = store.get(record.id);
+      read.onsuccess = () => {
+        const raw = read.result as LandingHomeHandoffRecord | undefined;
+        if (raw?.processingTabId !== tabId || raw.createdAt !== record.createdAt ||
+          !sameHostedAccountIdentity(raw.processingOwner ?? null, owner)) return;
+        store.put({ ...raw, processingUploads: uploads });
+      };
+    } catch { finish(); }
   });
 }
 

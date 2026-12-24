@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { apiUrl } from '../../../shared/api-paths';
 import { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,13 +8,15 @@ import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { safeSessionStorage } from '../utils/safeStorage';
 import type { AgentSelection } from './ConversationStream';
 import { LANDING_HOME_HANDOFF_POINTER_KEY } from './landingHomeHandoff';
-import { buildAutoSendTurnPayload } from './optimisticHandoff';
+import { LandingHarness, flush, type HandoffHarnessControls } from './landingHandoff.testHarness';
+import { buildAutoSendTurnPayload, landingCommit, type LandingEntry } from './optimisticHandoff';
 import { landingSubmissionGuard, useLandingHomeHandoff } from './useLandingHomeHandoff';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const mocks = vi.hoisted(() => ({
   cloud: true,
+  notice: vi.fn(),
   currentHref: 'https://open-design.ai/studio/agent?home_handoff=h-model-1&auto_send=1&prompt=fallback+prompt',
   replaceGameUrl: vi.fn((next: string) => {
     mocks.currentHref = new URL(next, 'https://open-design.ai').href;
@@ -50,61 +53,14 @@ vi.mock('./landingHomeHandoff', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./landingHomeHandoff')>();
   return {
     ...actual,
-    readLandingHomeHandoff: (id: string) => mocks.readLandingHomeHandoff(id),
+    readLandingHomeHandoff: (...args: unknown[]) => mocks.readLandingHomeHandoff(...args),
     claimLandingHomeHandoff: (...args: unknown[]) => mocks.claimLandingHomeHandoff(...args),
     deleteLandingHomeHandoff: (id: string) => mocks.deleteLandingHomeHandoff(id),
   };
 });
 
-async function flush(ticks = 8) {
-  for (let i = 0; i < ticks; i++) {
-    await act(async () => {
-      await Promise.resolve();
-    });
-  }
-}
-
-interface HandoffHarnessControls {
-  setEpoch: (epoch: number) => void;
-  setAgentsLoaded: (loaded: boolean) => void;
-}
-
-function HandoffHarness({
-  controls,
-  applyPendingHandoff,
-  initialAgentsLoaded = true,
-}: {
-  controls: HandoffHarnessControls;
-  applyPendingHandoff: () => void;
-  initialAgentsLoaded?: boolean;
-}) {
-  const [epoch, setEpoch] = useState(1);
-  const [agentsLoaded, setAgentsLoaded] = useState(initialAgentsLoaded);
-  controls.setEpoch = setEpoch;
-  controls.setAgentsLoaded = setAgentsLoaded;
-  const [selection, setSelection] = useState<AgentSelection>({
-    engine: 'pilot',
-    model: 'default',
-    reasoning: 'default',
-  });
-  const routedChatIdRef = useRef<string | null>(null);
-  const markModelPicked = useRef(() => {}).current;
-  const onChatIdChange = useRef(() => {}).current;
-  useLandingHomeHandoff({
-    active: true,
-    agents: [],
-    agentsLoaded,
-    chatId: null,
-    cloudGuest: false,
-    cloudAccountEpoch: epoch,
-    selection,
-    routedChatIdRef,
-    setSelection,
-    markModelPicked,
-    onChatIdChange,
-    applyPendingHandoff,
-  });
-  return null;
+function HandoffHarness(props: Omit<Parameters<typeof LandingHarness>[0], 'onNotice'>) {
+  return <LandingHarness {...props} onNotice={mocks.notice} />;
 }
 
 describe('useLandingHomeHandoff', () => {
@@ -116,6 +72,9 @@ describe('useLandingHomeHandoff', () => {
     document.body.append(container);
     root = createRoot(container);
     vi.clearAllMocks();
+    mocks.holdSuperAgentHandoff.mockImplementation((entry: LandingEntry) => {
+      if (!entry.autoSend) entry[landingCommit]?.(false);
+    });
     safeSessionStorage()?.clear();
     mocks.currentHref = 'https://open-design.ai/studio/agent?home_handoff=h-model-1&auto_send=1&prompt=fallback+prompt';
   });
@@ -125,8 +84,155 @@ describe('useLandingHomeHandoff', () => {
       root.unmount();
     });
     container.remove();
+    vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     mocks.cloud = true;
+  });
+
+  it.each(['quota', 'readback', 'retyped'])('warns once per failed save and retries the same editor value after %s', async scenario => {
+    const id = 'h-model-1';
+    const record = { id, ownerKind: 'authenticated', ownerAccountId: 'first', prompt: 'original', files: [], media: {} };
+    mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: false });
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } });
+    const controls = {} as HandoffHarnessControls;
+    await act(async () => root.render(<HandoffHarness controls={controls} applyPendingHandoff={vi.fn()} />));
+    await flush();
+    const storage = safeSessionStorage()!;
+    const key = 'om:studio:landing-draft:v1';
+    const edit = { requestId: id, prompt: 'new content', attachments: [], busy: false, occupied: true };
+    if (scenario === 'retyped') controls.onEdit?.({ ...edit, prompt: '', occupied: false });
+    vi.stubGlobal('sessionStorage', { getItem: () => '{}', setItem: () => {
+      if (scenario !== 'readback') throw new Error('full');
+    } });
+    controls.onEdit?.(edit);
+    controls.onEdit?.(edit);
+    expect(mocks.notice).toHaveBeenCalledExactlyOnceWith('Your prompt was not saved. Copy it before leaving this page.');
+    vi.stubGlobal('sessionStorage', storage);
+    controls.onEdit?.(edit);
+    expect(JSON.parse(storage.getItem(key)!).payload.prompt).toBe(edit.prompt);
+    vi.stubGlobal('sessionStorage', null);
+    controls.onEdit?.({ ...edit, prompt: 'next' });
+    expect(mocks.notice).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['other', null, 'first'])('checks the account of an unrecognized record with owner %s', async ownerAccountId => {
+    const record = { id: 'h-model-1', ownerKind: 'unknown', ownerAccountId, prompt: 'original',
+      files: [new File(['a'], 'a.txt')], media: {}, rolloutAutoSend: true };
+    mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } });
+    mocks.uploadSuperAgentFile.mockResolvedValue({ id: 'a', kind: 'file', title: 'a.txt' });
+    await act(async () => root.render(<HandoffHarness controls={{} as HandoffHarnessControls} applyPendingHandoff={vi.fn()} />));
+    await flush();
+    if (ownerAccountId === 'first') {
+      expect(mocks.readHostedAccountSummary).toHaveBeenCalled();
+      expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ autoSend: false, prompt: 'original' }));
+    } else {
+      expect(mocks.uploadSuperAgentFile).not.toHaveBeenCalled();
+      expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+      expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+      expect(mocks.notice).toHaveBeenCalledExactlyOnceWith('Switch back to the original account and workspace to retrieve your prompt.');
+    }
+  });
+
+  it('keeps edits and retries only the missing upload when reopening a partial draft', async () => {
+    const id = 'h-model-1';
+    const record = { id, ownerKind: 'authenticated', ownerAccountId: 'first', prompt: 'original',
+      files: [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')], media: {} };
+    const first = { id: 'a', kind: 'file', title: 'a.txt' };
+    const next = { id: 'b', kind: 'file', title: 'b.txt' };
+    mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: false, uploads: [first, null] });
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } });
+    mocks.uploadSuperAgentFile.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(next);
+    const controls = {} as HandoffHarnessControls;
+    const mount = async (key: number) => {
+      await act(async () => root.render(<HandoffHarness key={key} controls={controls} applyPendingHandoff={vi.fn()} />));
+      await flush();
+    };
+    await mount(1);
+    controls.onEdit?.({ requestId: id, prompt: 'updated', attachments: [first], busy: false, occupied: true });
+    await mount(2);
+    expect(mocks.uploadSuperAgentFile.mock.calls).toEqual([[record.files[1]], [record.files[1]]]);
+    expect(mocks.holdSuperAgentHandoff).toHaveBeenLastCalledWith(expect.objectContaining({
+      autoSend: false, prompt: 'updated', attachments: [first, next],
+    }));
+  });
+
+  it.each([
+    ['editor', 'restored', 'ok'], ['missing', 'failed', 'not_found'], ['expired', 'expired', 'expired'],
+    ['first snapshot', 'failed', 'save_failed'],
+    ['owner', 'failed', 'owner_mismatch'], ['conflict', 'conflict', 'kept_existing'], ['storage', 'failed', 'save_failed'],
+    ['claim read', 'failed', 'read_failed'], ['claim', 'failed', 'save_failed'], ['read', 'failed', 'read_failed'], ['guest', 'failed', 'read_failed'],
+    ['upload', 'failed', 'unknown'], ['other', '', ''], ['consumed', '', ''], ['other owner', '', ''], ['legacy', '', ''],
+  ])('reports the terminal state once without personal data for %s', async (scenario, result, reason_code) => {
+    vi.useFakeTimers();
+    const send = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', send);
+    const id = 'h-model-1';
+    const rollout = { flowId: 'landing-prompt-to-studio', operationRef: crypto.randomUUID(), variant: 'new',
+      reason: 'included', revision: '00013', autoSend: false };
+    const record = { id, files: scenario === 'upload' ? [new File(['file'], 'secret.txt')] : [],
+      media: {}, ownerKind: scenario === 'guest' ? 'guest' : 'authenticated', ownerAccountId: 'private-account',
+      prompt: 'private-text', createdAt: Date.now(), rolloutAutoSend: false };
+    mocks.currentHref = 'https://example.test/studio/agent?home_handoff=' + id;
+    safeSessionStorage()?.setItem(LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({ id, createdAt: Date.now() }));
+    mocks.readLandingHomeHandoff.mockImplementation(async (_, observe) => {
+      if (scenario === 'missing') return null;
+      if (scenario === 'read') return 'unavailable';
+      observe?.(scenario === 'legacy' ? undefined : rollout, scenario === 'other owner' ? 'another-tab' : undefined);
+      return scenario === 'expired' ? 'expired' : record;
+    });
+    mocks.readHostedAccountSummary.mockResolvedValue(scenario === 'guest' ? { state: 'unavailable' } :
+      { state: 'signed-in', appUserId: scenario.endsWith('owner') ? 'other' : 'private-account', activeWorkspace: { id: 'private-space' } });
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ record, canAutoSend: false, writeFailed: scenario === 'claim',
+      status: scenario === 'other' ? 'claimed-by-other' : scenario === 'consumed' ? 'missing' :
+        scenario.startsWith('claim') ? 'unavailable' :
+        scenario === 'guest' ? 'unverified-guest' : 'claimed' });
+    mocks.uploadSuperAgentFile.mockRejectedValue(new Error('offline'));
+    if (scenario === 'storage') vi.stubGlobal('sessionStorage', null);
+    const controls = {} as HandoffHarnessControls;
+    const edit = (prompt: string) => controls.onEdit?.({ requestId: id, prompt, occupied: true, busy: false, attachments: [] });
+    if (scenario === 'conflict') mocks.readLandingHomeHandoff.mockImplementationOnce(async (_, observe) => {
+      observe?.(rollout);
+      edit('keep');
+      return record;
+    });
+    await act(async () => root.render(<HandoffHarness controls={controls} applyPendingHandoff={vi.fn()} />));
+    await flush();
+    if (scenario === 'editor') expect(send).not.toHaveBeenCalled();
+    if (scenario === 'first snapshot') {
+      const storage = safeSessionStorage()!;
+      const key = 'om:studio:landing-draft:v1';
+      expect(JSON.parse(storage.getItem(key)!).payload.prompt).toBe(record.prompt);
+      expect(send).not.toHaveBeenCalled();
+      expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ autoSend: false }));
+      vi.stubGlobal('sessionStorage', null);
+      edit('changed');
+      expect(mocks.notice).toHaveBeenCalledExactlyOnceWith('Your prompt was not saved. Copy it before leaving this page.');
+      expect(send).toHaveBeenCalledTimes(1);
+      vi.stubGlobal('sessionStorage', storage);
+      edit('changed');
+      expect(JSON.parse(storage.getItem(key)!).payload.prompt).toBe('changed');
+    }
+    edit(record.prompt);
+    edit(record.prompt);
+    await act(async () => controls.setEpoch(2));
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await flush();
+    expect(send).toHaveBeenCalledTimes(result ? 1 : 0);
+    if (!result) return;
+    const [path, options] = send.mock.calls[0];
+    expect(path).toBe(apiUrl('flows/terminal'));
+    expect(options).toMatchObject({ method: 'POST', keepalive: true, credentials: 'omit', referrerPolicy: 'no-referrer' });
+    const empty = scenario === 'missing' || scenario === 'read';
+    expect(JSON.parse(options.body)).toEqual({ flow_id: rollout.flowId, operation_ref: empty ? null : rollout.operationRef,
+      variant: empty ? null : 'new', revision: empty ? null : rollout.revision, reason: empty ? null : rollout.reason,
+      result, reason_code, auto_send: 'skipped' });
+    expect(JSON.stringify(options)).not.toMatch(/private|secret|h-model|home_handoff/);
   });
 
   it.each(['handoff', 'pointer', 'prompt'])('keeps Studio drafts private in mounted Game for %s', async entry => {
@@ -173,7 +279,7 @@ describe('useLandingHomeHandoff', () => {
     }
   });
 
-  it.each(['explicit', 'queued account', 'queued workspace', 'queued pending', 'queued expired', 'queued url', 'pointer', 'local', 'upload pending', 'upload mismatch', 'model pending', 'model mismatch'])('dispatches once after model selection and upload for %s', async scenario => {
+  it.each(['explicit', 'no source workspace', 'wrong source workspace', 'queued account', 'queued workspace', 'queued pending', 'queued expired', 'queued url', 'pointer', 'local', 'upload pending', 'upload mismatch', 'model pending', 'model mismatch'])('dispatches once after model selection and upload for %s', async scenario => {
     mocks.cloud = scenario !== 'local';
     if (scenario === 'pointer') {
       mocks.currentHref = 'https://example.test/studio/agent';
@@ -185,6 +291,7 @@ describe('useLandingHomeHandoff', () => {
       createdAt: Date.now(),
       ownerKind: 'authenticated' as const,
       ownerAccountId: 'app-user-1',
+      ownerWorkspaceId: scenario === 'no source workspace' ? undefined : scenario === 'wrong source workspace' ? 'old' : 'workspace',
       rolloutAutoSend: true,
       prompt: '给我生成一个圣诞节礼物卡片',
       mode: 'media' as const,
@@ -255,7 +362,7 @@ describe('useLandingHomeHandoff', () => {
         agentsLoaded: true,
         chatId: null,
         cloudGuest: false,
-        onExpired,
+        onExpired, onNotice: mocks.notice,
         cloudAccountEpoch: epoch,
         selection,
         routedChatIdRef,
@@ -272,10 +379,18 @@ describe('useLandingHomeHandoff', () => {
     });
     await flush(12);
 
+    if (scenario === 'wrong source workspace') {
+      expect(mocks.claimLandingHomeHandoff).not.toHaveBeenCalled();
+      expect(mocks.uploadSuperAgentFile).not.toHaveBeenCalled();
+      expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+      expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+      expect(mocks.notice).toHaveBeenCalledWith('Switch back to the original account and workspace to retrieve your prompt.');
+      return;
+    }
     if (pending || mismatch) {
       expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
       expect(applyPendingHandoff).not.toHaveBeenCalled();
-      expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledTimes(mismatch ? 1 : 0);
+      expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
       if (mismatch) return;
       expect(mocks.replaceGameUrl).not.toHaveBeenCalled();
       mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: false });
@@ -329,7 +444,8 @@ describe('useLandingHomeHandoff', () => {
       optionKey: 'model',
     });
     expect(dispatched.attachments).toEqual([{ id: 'att-1', kind: 'file', title: 'card.png' }]);
-    expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledWith('h-model-1');
+    if (scenario === 'queued account' || scenario === 'queued workspace') expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+    else expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledWith('h-model-1');
     expect(applyPendingHandoff).toHaveBeenCalledTimes(1);
   });
 
@@ -359,7 +475,8 @@ describe('useLandingHomeHandoff', () => {
     const id = 'h-model-1';
     safeSessionStorage()?.setItem(LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({ id, createdAt: Date.now() }));
     if (scenario === 'mode') mocks.currentHref = 'https://example.test/agent?mode=game';
-    const record = { id, ownerKind: 'guest', ownerAccountId: null, rolloutAutoSend: true,
+    const record = { id, ownerKind: scenario === 'prefix' ? 'authenticated' : 'guest', ownerAccountId: scenario === 'prefix' ? 'first' : null,
+      ownerWorkspaceId: scenario === 'prefix' ? 'original' : undefined, rolloutAutoSend: true,
       prompt: 'original', files: [new File(['a'], 'a.txt')], media: {}, model: 'wanted' };
     if (scenario === 'stale url') mocks.currentHref = 'https://example.test/agent?home_handoff=missing';
     const onExpired = vi.fn();
@@ -438,7 +555,8 @@ describe('useLandingHomeHandoff', () => {
         await flush();
       }
       if (scenario === 'offline') {
-        await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
         expect(reads).toBe(3);
         expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
       }
@@ -450,8 +568,213 @@ describe('useLandingHomeHandoff', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it.each(['prefill', 'queued', 'submitted'])('keeps late input during %s without clearing the user draft', async phase => {
+    const record = { id: 'h-model-1', ownerKind: 'authenticated', ownerAccountId: 'first', prompt: 'incoming', ownerWorkspaceId: 'space',
+      media: {}, files: [], rolloutAutoSend: phase !== 'prefill' };
+    mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } });
+    mocks.holdSuperAgentHandoff.mockImplementationOnce(() => {});
+    const controls = {} as HandoffHarnessControls;
+    await act(async () => root.render(<HandoffHarness controls={controls} applyPendingHandoff={vi.fn()} />));
+    await flush();
+    const entry = mocks.holdSuperAgentHandoff.mock.calls[0][0] as LandingEntry;
+    if (phase === 'queued') {
+      controls.onEdit?.({ prompt: '', attachments: [], occupied: false, busy: false, hasLandingInput: () => true });
+      expect(await landingSubmissionGuard(entry)!()).toBe(false);
+    } else {
+      if (phase === 'submitted') expect(await landingSubmissionGuard(entry)!()).toBe(true);
+      expect(entry[landingCommit]!(true)).toBe(false);
+    }
+    expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledTimes(phase === 'submitted' ? 1 : 0);
+    expect(mocks.notice).toHaveBeenCalledTimes(phase === 'submitted' ? 0 : 1);
+    expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['text', 'file', 'reference', 'upload', 'account', 'model', 'queue', 'closed', 'fallback', 'legacy'])(
+    'preserves user work at the landing boundary for %s', async scenario => {
+      const id = 'conflict';
+      const controls = {} as HandoffHarnessControls;
+      const record = { id, ownerKind: 'authenticated', ownerAccountId: 'first', createdAt: Date.now(), ownerWorkspaceId: 'space',
+        prompt: 'incoming', files: [], media: {}, rolloutAutoSend: scenario !== 'closed', model: scenario === 'model' ? 'waiting' : undefined };
+      mocks.currentHref = 'https://example.test/agent?' + (scenario === 'legacy' ? 'prompt=legacy' : 'home_handoff=conflict&prompt=backup');
+      const owner = { state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } };
+      const edit = () => controls.onEdit?.({ prompt: scenario === 'text' ? '   ' : '',
+        attachments: scenario === 'file' ? [{ id: 'a', kind: 'file', title: 'file' }] : [],
+        busy: scenario === 'upload', occupied: scenario !== 'upload' });
+      mocks.readLandingHomeHandoff.mockImplementation(async () => {
+        if (!['queue', 'account', 'model'].includes(scenario)) edit();
+        return scenario === 'fallback' ? null : record;
+      });
+      mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
+      mocks.readHostedAccountSummary.mockImplementation(async () => {
+        if (scenario === 'account') edit();
+        return owner;
+      });
+      await act(async () => { root.render(<HandoffHarness controls={controls} initialAgentsLoaded={scenario !== 'model'} applyPendingHandoff={vi.fn()} />); });
+      await flush();
+      if (scenario === 'model') {
+        edit();
+        await act(async () => { controls.setAgentsLoaded(true); });
+        await flush();
+      }
+      if (scenario === 'legacy') {
+        expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: 'legacy', autoSend: false }));
+        expect(mocks.notice).not.toHaveBeenCalled();
+        return;
+      }
+      if (scenario === 'queue') {
+        const payload = mocks.holdSuperAgentHandoff.mock.calls[0][0];
+        edit();
+        expect(await landingSubmissionGuard(payload)!()).toBe(false);
+      } else expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+      expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+      expect(mocks.notice).toHaveBeenCalledExactlyOnceWith('Your content was kept. The homepage prompt was not added. You can resubmit it from the homepage.');
+      expect(mocks.currentHref).not.toContain('home_handoff');
+    },
+  );
+
+  it('explains a missing landing draft without touching a normal visit', async () => {
+    mocks.currentHref = 'https://example.test/agent?home_handoff=missing';
+    mocks.readLandingHomeHandoff.mockResolvedValue(null);
+    await act(async () => { root.render(<HandoffHarness controls={{} as HandoffHarnessControls} applyPendingHandoff={vi.fn()} />); });
+    await flush();
+    expect(mocks.notice).toHaveBeenCalledExactlyOnceWith('Your prompt was not found. Paste it here or resubmit it from the homepage.');
+  });
+
+  it.each(['prefill', 'edited', 'retyped', 'cleared', 'sent', 'queued', 'sending', 'confirmed', 'different user',
+    'different workspace', 'logout', 'unknown', 'disabled', 'corrupt', 'reload before claim', 'legacy'])(
+    'restores only a verified, unsent manual draft on %s', async scenario => {
+      const id = 'restore';
+      const prompt = '  '+ '中'.repeat(7990) + '\n😀&%+  ';
+      const auto = ['queued', 'sending', 'confirmed', 'disabled', 'corrupt', 'reload before claim'].includes(scenario);
+      const record = { id, createdAt: Date.now(), ownerKind: 'authenticated', ownerAccountId: 'first', ownerWorkspaceId: 'space',
+        rolloutAutoSend: auto, prompt, files: [], media: {} };
+      const account = { state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } };
+      const storage = safeSessionStorage()!;
+      const key = 'om:studio:landing-draft:v1';
+      mocks.currentHref = 'https://example.test/agent?home_handoff=restore';
+      mocks.readLandingHomeHandoff.mockResolvedValue(record);
+      mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
+      mocks.readHostedAccountSummary.mockResolvedValue(account);
+      if (scenario === 'disabled') vi.stubGlobal('sessionStorage', null);
+      if (scenario === 'corrupt') vi.stubGlobal('sessionStorage', { setItem: vi.fn(), getItem: () => 'not the draft', removeItem: vi.fn() });
+      if (scenario === 'reload before claim') vi.spyOn(performance, 'getEntriesByType').mockReturnValue([{ type: 'reload' } as PerformanceNavigationTiming]);
+      const controls = {} as HandoffHarnessControls;
+      const render = async (key: number) => {
+        await act(async () => { root.render(<HandoffHarness key={key} controls={controls} applyPendingHandoff={vi.fn()} />); });
+        await flush();
+      };
+      await render(1);
+      const payload = mocks.holdSuperAgentHandoff.mock.calls[0]?.[0];
+      if (scenario === 'disabled' || scenario === 'corrupt') {
+        expect(payload).toMatchObject({ prompt, autoSend: false });
+        expect(mocks.notice).toHaveBeenCalledWith('Your prompt was not saved. Copy it before leaving this page.');
+        expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+        expect(mocks.currentHref).toContain('home_handoff');
+        return;
+      }
+      expect(payload).toMatchObject({ prompt, autoSend: auto && scenario !== 'reload before claim' });
+      expect(JSON.parse(storage.getItem(key) ?? 'null')).toMatchObject({ payload: { prompt, autoSend: false } });
+      if (scenario === 'sending' || scenario === 'confirmed') expect(await landingSubmissionGuard(payload)!()).toBe(true);
+      if (scenario === 'confirmed' || scenario === 'sent') await controls.onSent?.(id);
+      if (scenario === 'retyped') controls.onEdit?.({ requestId: id, prompt: '', attachments: [], busy: false, occupied: false });
+      if (['edited', 'retyped', 'cleared'].includes(scenario)) controls.onEdit?.({ requestId: id, prompt: scenario !== 'cleared' ? ' edited ' : '',
+        attachments: [], busy: false, occupied: scenario === 'edited' });
+      if (scenario === 'different user') mocks.readHostedAccountSummary.mockResolvedValue({ ...account, appUserId: 'other' });
+      if (scenario === 'different workspace') mocks.readHostedAccountSummary.mockResolvedValue({ ...account, activeWorkspace: { id: 'other' } });
+      if (scenario === 'logout') mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-out' });
+      if (scenario === 'unknown') mocks.readHostedAccountSummary.mockResolvedValue({ state: 'unavailable' });
+      if (scenario === 'legacy') mocks.currentHref += '?prompt=legacy';
+      if (scenario === 'queued') mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: false });
+      mocks.holdSuperAgentHandoff.mockClear();
+      await render(2);
+      if (scenario === 'legacy') expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: 'legacy' }));
+      else if (['cleared', 'sent', 'confirmed', 'different user', 'different workspace', 'logout', 'unknown'].includes(scenario)) {
+        expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+        expect(storage.getItem(key) !== null).toBe(scenario === 'unknown');
+      } else expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        prompt: ['edited', 'retyped'].includes(scenario) ? ' edited ' : prompt, autoSend: false,
+      }));
+    },
+  );
+
+  it.each(['partialLate', 'partialLateSpace', 'partialUser', 'partialSpace'])('keeps the original files on %s', async scenario => {
+    const id = 'h-model-1';
+    const record = { id, ownerKind: 'authenticated', ownerAccountId: 'original', createdAt: Date.now(),
+      prompt: 'private', files: [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')], media: {} };
+    const owner = { state: 'signed-in', appUserId: 'original', activeWorkspace: { id: 'space' } };
+    const changed = scenario.endsWith('Space') ? { ...owner, activeWorkspace: { id: 'other' } } : { ...owner, appUserId: 'other' };
+    const late = scenario.startsWith('partialLate');
+    mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: false });
+    if (late) mocks.readHostedAccountSummary.mockResolvedValueOnce(owner).mockResolvedValueOnce(owner);
+    else if (scenario === 'partialSpace') mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'mismatch' });
+    mocks.readHostedAccountSummary.mockResolvedValue(changed);
+    if (late) mocks.uploadSuperAgentFile.mockResolvedValueOnce({ id: 'a', kind: 'file', title: 'a.txt' }).mockRejectedValueOnce(new Error('offline'));
+    await act(async () => { root.render(<HandoffHarness controls={{} as HandoffHarnessControls} applyPendingHandoff={vi.fn()} />); });
+    await flush();
+    expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+    expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+    expect(mocks.notice).toHaveBeenCalledExactlyOnceWith('Switch back to the original account and workspace to retrieve your prompt.');
+    expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(late ? 2 : 0);
+  });
+
+  it.each(['retry', 'manual'])('keeps only pending file work on %s', async scenario => {
+    const id = 'h-model-1';
+    const record = { id, createdAt: Date.now(), ownerKind: 'authenticated', ownerAccountId: 'first', rolloutAutoSend: true,
+      prompt: 'original', files: [new File(['a'], 'first'), new File(['b'], 'second')], media: {} };
+    const uploaded = { id: 'done', kind: 'file', title: 'second' };
+    const retried = { id: 'retry', kind: 'file', title: 'first' };
+    mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: false, uploads: [null, uploaded] });
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } });
+    if (scenario === 'manual') mocks.uploadSuperAgentFile.mockRejectedValueOnce(new Error('retry'));
+    else mocks.uploadSuperAgentFile.mockResolvedValue(retried);
+    const controls = {} as HandoffHarnessControls;
+    await act(async () => { root.render(<HandoffHarness controls={controls} applyPendingHandoff={vi.fn()} />); });
+    await flush();
+    expect(mocks.uploadSuperAgentFile).toHaveBeenCalledExactlyOnceWith(record.files[0]);
+    expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      autoSend: false, attachments: scenario === 'manual' ? [uploaded] : [retried, uploaded],
+    }));
+    if (scenario === 'manual') {
+      await controls.onSent?.('unrelated');
+      expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+      await controls.onSent?.(id);
+      await controls.onSent?.(id);
+      expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledExactlyOnceWith(id);
+      expect(mocks.currentHref).not.toContain('home_handoff');
+    }
+  });
+
+  it.each(['text', 'files', 'other tab', 'reload', 'popup'])('explains a blocked guest transfer once for %s', async scenario => {
+    const id = 'h-model-1';
+    if (scenario !== 'other tab') safeSessionStorage()?.setItem(LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({ id, createdAt: Date.now() }));
+    if (scenario === 'popup') vi.stubGlobal('opener', {});
+    try {
+      mocks.readLandingHomeHandoff.mockResolvedValue({ id, ownerKind: 'guest', prompt: 'private', rolloutAutoSend: true,
+        files: scenario === 'text' ? [] : [new File(['secret'], 'private.txt')] });
+      mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'later', activeWorkspace: { id: 'space' } });
+      if (scenario === 'text' || scenario === 'files') mocks.readHostedAccountSummary.mockRejectedValueOnce(new Error('offline'));
+      mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'unverified-guest' });
+      const controls = {} as HandoffHarnessControls;
+      await act(async () => { root.render(<HandoffHarness controls={controls} applyPendingHandoff={vi.fn()} />); });
+      await flush();
+      await act(async () => { controls.setEpoch(2); });
+      await flush();
+      const otherTab = scenario === 'other tab' || scenario === 'popup';
+      expect(mocks.notice).toHaveBeenCalledExactlyOnceWith(otherTab ? 'Your prompt could not be transferred. Resubmit it from the homepage.'
+        : 'We could not verify your account. Return to the homepage in this tab and resubmit. Add any attachments again.');
+      expect(mocks.claimLandingHomeHandoff).toHaveBeenCalledTimes(otherTab ? 0 : 1);
+      expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+      expect(mocks.uploadSuperAgentFile).not.toHaveBeenCalled();
+      expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it.each(['partial same', 'partial switch', 'failed same', 'failed switch', 'upload failure', 'cold login'])(
-    'requires a continuous guest login before sending on %s', async scenario => {
+    'requires a continuous guest login before prefilling on %s', async scenario => {
       const id = 'h-model-1';
       safeSessionStorage()?.setItem(LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({ id, createdAt: Date.now() }));
       const record = { id, createdAt: Date.now(), ownerKind: 'guest', ownerAccountId: null, rolloutAutoSend: true,
@@ -495,7 +818,7 @@ describe('useLandingHomeHandoff', () => {
         return;
       }
       expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
-      expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ autoSend: scenario === 'cold login' }));
+      expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ autoSend: false }));
     },
   );
 
@@ -503,7 +826,7 @@ describe('useLandingHomeHandoff', () => {
     const record = {
       id: 'h-slow-agents',
       ownerKind: 'authenticated' as const,
-      ownerAccountId: 'app-user-1',
+      ownerAccountId: 'app-user-1', ownerWorkspaceId: 'workspace',
       rolloutAutoSend: true,
       prompt: '慢加载模型列表也要自动发',
       mode: 'website' as const,
@@ -583,7 +906,7 @@ describe('useLandingHomeHandoff', () => {
     const record = {
       id: 'h-pending-acct',
       ownerKind: 'authenticated' as const,
-      ownerAccountId: 'app-user-2',
+      ownerAccountId: 'app-user-2', ownerWorkspaceId: 'workspace',
       rolloutAutoSend: true,
       prompt: '账号晚到也要自动发',
       mode: 'website' as const,
@@ -701,14 +1024,14 @@ describe('useLandingHomeHandoff', () => {
     expect(applyPendingHandoff).not.toHaveBeenCalled();
   });
 
-  it('auto-sends an originating-tab guest handoff while the signed-in workspace stays unchanged', async () => {
+  it('only prefills an originating-tab guest handoff even when the claim and rollout allow sending', async () => {
     const file = new File(['guest-bytes'], 'guest.png', { type: 'image/png' });
     const record = {
       id: 'h-guest-same-workspace',
       ownerKind: 'guest' as const,
       ownerAccountId: null,
       rolloutAutoSend: true,
-      prompt: '游客草稿仅在原工作区自动发送',
+      prompt: '游客草稿仅在原工作区预填',
       mode: 'website' as const,
       media: {},
       files: [file],
@@ -760,7 +1083,7 @@ describe('useLandingHomeHandoff', () => {
     expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
     expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(1);
     const dispatched = mocks.holdSuperAgentHandoff.mock.calls[0]?.[0] as SuperAgentHandoffPayload;
-    expect(dispatched.autoSend).toBe(true);
+    expect(dispatched.autoSend).toBe(false);
     expect(dispatched.attachments).toEqual([{ id: 'att-guest', kind: 'file', title: 'guest.png' }]);
     expect(applyPendingHandoff).toHaveBeenCalledTimes(1);
   });
@@ -829,7 +1152,7 @@ describe('useLandingHomeHandoff', () => {
     await flush(12);
 
     expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
-    expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledWith(record.id);
+    expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
     expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
     expect(applyPendingHandoff).not.toHaveBeenCalled();
   });
@@ -896,7 +1219,7 @@ describe('useLandingHomeHandoff', () => {
     const record = {
       id: 'h-inconclusive-account-read',
       ownerKind: 'authenticated' as const,
-      ownerAccountId: 'app-user-1',
+      ownerAccountId: 'app-user-1', ownerWorkspaceId: 'workspace-a',
       rolloutAutoSend: true,
       prompt: '账号复核暂时失败时保留草稿',
       mode: 'website' as const,
@@ -971,8 +1294,8 @@ describe('useLandingHomeHandoff', () => {
   it('prefills the URL fallback prompt when another tab consumes the draft before claiming', async () => {
     const record = {
       id: 'h-claim-missing',
-      ownerKind: 'unknown' as const,
-      ownerAccountId: null,
+      ownerKind: 'authenticated' as const,
+      ownerAccountId: 'first',
       rolloutAutoSend: true,
       prompt: '',
       mode: 'website' as const,
@@ -981,38 +1304,17 @@ describe('useLandingHomeHandoff', () => {
     };
     mocks.currentHref = 'https://open-design.ai/studio/agent?home_handoff=h-claim-missing&prompt=fallback+prompt';
     mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } });
     mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'missing' });
     mocks.deleteLandingHomeHandoff.mockResolvedValue(undefined);
 
     const applyPendingHandoff = vi.fn();
-    function Harness() {
-      const [selection, setSelection] = useState<AgentSelection>({
-        engine: 'pilot',
-        model: 'default',
-        reasoning: 'default',
-      });
-      const routedChatIdRef = useRef<string | null>(null);
-      useLandingHomeHandoff({
-        active: true,
-        agents: [],
-        agentsLoaded: true,
-        chatId: null,
-        cloudGuest: false,
-        cloudAccountEpoch: 1,
-        selection,
-        routedChatIdRef,
-        setSelection,
-        markModelPicked: vi.fn(),
-        onChatIdChange: vi.fn(),
-        applyPendingHandoff,
-      });
-      return null;
-    }
-
-    await act(async () => { root.render(<Harness />); });
+    await act(async () => {
+      root.render(<HandoffHarness controls={{} as HandoffHarnessControls} applyPendingHandoff={applyPendingHandoff} />);
+    });
     await flush(10);
 
-    expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledWith(record.id);
+    expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
     expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(1);
     const fallback = mocks.holdSuperAgentHandoff.mock.calls[0]?.[0] as SuperAgentHandoffPayload;
     expect(fallback.prompt).toBe('fallback prompt');
@@ -1024,7 +1326,7 @@ describe('useLandingHomeHandoff', () => {
     const record = {
       id: 'h-rollout-off',
       ownerKind: 'authenticated' as const,
-      ownerAccountId: 'app-user-1',
+      ownerAccountId: 'app-user-1', ownerWorkspaceId: 'workspace',
       rolloutAutoSend: false,
       prompt: '开关关闭时只预填不自动发',
       mode: 'website' as const,
@@ -1079,7 +1381,7 @@ describe('useLandingHomeHandoff', () => {
       id: 'h-media-seedance',
       createdAt: Date.now(),
       ownerKind: 'authenticated' as const,
-      ownerAccountId: 'app-user-1',
+      ownerAccountId: 'app-user-1', ownerWorkspaceId: 'workspace-a',
       rolloutAutoSend: true,
       prompt: '生成一段雪地电影镜头',
       mode: 'media' as const,
@@ -1141,7 +1443,7 @@ describe('useLandingHomeHandoff', () => {
       id: 'h-expire-during-upload',
       createdAt: Date.now() - 16 * 60 * 1000,
       ownerKind: 'authenticated' as const,
-      ownerAccountId: 'app-user-1',
+      ownerAccountId: 'app-user-1', ownerWorkspaceId: 'workspace-a',
       rolloutAutoSend: true,
       prompt: '上传太久已过期不能再发',
       mode: 'website' as const,
@@ -1191,7 +1493,8 @@ describe('useLandingHomeHandoff', () => {
 
     expect(onExpired).toHaveBeenCalledTimes(1);
     expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(stage === 'upload' ? 1 : 0);
-    expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledWith('h-expire-during-upload');
+    // Reads and claims remove expired records transactionally. Only an upload needs separate cleanup.
+    expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledTimes(stage === 'upload' ? 1 : 0);
     expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
     expect(applyPendingHandoff).not.toHaveBeenCalled();
   });

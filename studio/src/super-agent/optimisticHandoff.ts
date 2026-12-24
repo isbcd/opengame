@@ -40,7 +40,13 @@ export type QueuedAutoSendHandoff = {
   payload: SuperAgentHandoffPayload;
 };
 
+// Only in-memory homepage entries carry a commit check. Never serialize it with a turn.
+export const landingCommit = Symbol('landing prefill');
+export const silentLandingRestore = Symbol('silent landing restore');
+export type LandingEntry = SuperAgentHandoffPayload & { [landingCommit]?: (occupied: boolean) => boolean };
+
 export type SuperAgentDraftSeed = {
+  landing?: { accept: (occupied: boolean) => boolean; attachments: SuperAgentResourceAttachment[] };
   id: number;
   text: string;
   requestId?: string;
@@ -55,12 +61,13 @@ export type SuperAgentDraftSeed = {
 
 export function buildHandoffDraftSeed(
   id: number,
-  payload: SuperAgentHandoffPayload,
+  payload: LandingEntry,
   includeGameBrief = false,
 ): SuperAgentDraftSeed {
   return {
     id,
     text: payload.prompt,
+    ...(payload[landingCommit] ? { landing: { accept: payload[landingCommit], attachments: payload.attachments ?? [] } } : {}),
     ...(payload.requestId ? { requestId: payload.requestId } : {}),
     ...(includeGameBrief && payload.gameBriefRequestId ? { gameBriefRequestId: payload.gameBriefRequestId } : {}),
     ...(payload.hiddenInstructions ? { hiddenInstructions: payload.hiddenInstructions } : {}),
@@ -123,7 +130,9 @@ function handoffToPendingSubmission(entry: {
   id: string;
   queuedAt: number;
   payload: SuperAgentHandoffPayload;
-}): SuperAgentPendingSubmission {
+}): SuperAgentPendingSubmission | null {
+  // The homepage queue can still reject a different account or workspace.
+  if (landingCommit in entry.payload) return null;
   const { payload } = entry;
   return {
     id: entry.id,

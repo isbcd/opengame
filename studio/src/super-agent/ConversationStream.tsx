@@ -122,7 +122,7 @@ import type { AccountHandoffResume } from './useAccountHandoff';
 import type { SuperAgentTurnFeedbackSubmit } from './ExecutionTimeline';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import { loadApprovalCardComponent, loadExecutionTimelineComponent } from './executionTimelinePreload';
-import { buildOptimisticDisplayChat, type SuperAgentPendingSubmission } from './optimisticHandoff';
+import { buildOptimisticDisplayChat, type SuperAgentDraftSeed, type SuperAgentPendingSubmission } from './optimisticHandoff';
 
 const LazyExecutionTimeline = preloadableLazyWithChunkReload(loadExecutionTimelineComponent);
 const LazyApprovalCard = preloadableLazyWithChunkReload(loadApprovalCardComponent);
@@ -161,7 +161,6 @@ import {
   type MediaPromptExtra,
   type ModeComposerOptions,
 } from './ModeComposerControls';
-import type { SuperAgentMotionHandoffOptions } from '../../../shared/capability-hub';
 import { CreationHome } from './CreationHome';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { getPrivateSwrIdentity } from '../motion/swrCache';
@@ -245,6 +244,7 @@ export function ConversationStream({
   composerScopeKey,
   draftStudio = null,
   draftOwner,
+  onLandingEditor,
   homeVisit = 0,
   conversations = [],
   activeArtifacts = [],
@@ -344,6 +344,7 @@ export function ConversationStream({
   composerScopeKey?: number;
   draftStudio?: DraftStudio | null;
   draftOwner?: string;
+  onLandingEditor?: (state: import('./useLandingDraft').LandingEditor) => void;
   conversations?: SuperAgentChatSummary[];
   activeArtifacts?: SuperAgentArtifact[];
   requestedMode?: SuperAgentCreationModeId | null;
@@ -368,18 +369,7 @@ export function ConversationStream({
   activeViewerArtifactId?: string | null;
   counts: SuperAgentResourceCounts | null;
   attachments: SuperAgentResourceAttachment[];
-  draftSeed?: {
-    id: number;
-    text: string;
-    requestId?: string;
-    gameBriefRequestId?: string;
-    remix?: boolean;
-    hiddenInstructions?: string;
-    contextTags?: SuperAgentContextTag[];
-    mode?: SuperAgentCreationModeId;
-    designModule?: SuperAgentDesignModuleId;
-    motionOptions?: SuperAgentMotionHandoffOptions;
-  } | null;
+  draftSeed?: SuperAgentDraftSeed | null;
   gameTemplateSeed?: { id: number; game: GameCard } | null;
   agents: LocalAgent[];
   agentsLoaded?: boolean;
@@ -735,17 +725,14 @@ export function ConversationStream({
     mediaProvidersRef.current = cat.providers ?? [];
   }, []);
 
-  useEffect(() => {
-    setBrowsingEngine(selection.engine);
-  }, [selection.engine]);
+  useEffect(() => { setBrowsingEngine(selection.engine); }, [selection.engine]);
 
   const appliedDraftSeedRef = useRef<number | null>(null);
   const pendingDraftRequestIdRef = useRef<{ text: string; requestId: string } | null>(null);
   const pendingGameBrief = useRef<{ text: string; requestId: string } | null>(null);
   const pendingHiddenInstructionsRef = useRef<string | undefined>(undefined);
   const pendingContextTagsRef = useRef<SuperAgentContextTag[] | undefined>(undefined);
-  // Set when a draft seed lands in this commit, so a chat switch committed alongside it (a new-chat handoff
-  // leaving an open conversation) does not clear the prefill. Reset after every commit's effects.
+  // Preserve the prefill across a simultaneous chat switch. Reset after each commit.
   const seededThisCommitRef = useRef(false);
   const restoredStudioRef = useRef(false);
   const invalidatePendingUploads = useCallback(() => {
@@ -779,9 +766,15 @@ export function ConversationStream({
     };
   }, []);
 
+  const hasLandingInput = useCallback(() => Boolean(activeUploadIdRef.current !== null || pendingSampleUploadRef.current ||
+    attachmentsRef.current.length || composerRef.current?.hasLiveInput()), []);
   useEffect(() => {
     if (!draftSeed || appliedDraftSeedRef.current === draftSeed.id) return;
     appliedDraftSeedRef.current = draftSeed.id;
+    if (draftSeed.landing) {
+      if (!draftSeed.landing.accept(hasLandingInput())) return;
+      onAttachmentsChange(draftSeed.landing.attachments);
+    }
     invalidatePendingUploads();
     pendingDraftRequestIdRef.current = draftSeed.requestId ? { text: draftSeed.text, requestId: draftSeed.requestId } : null;
     pendingGameBrief.current = draftSeed.gameBriefRequestId ? { text: draftSeed.text, requestId: draftSeed.gameBriefRequestId } : null;
@@ -807,19 +800,16 @@ export function ConversationStream({
     }
     if (draftSeed.remix) triggerRemixAttention();
     requestAnimationFrame(() => composerRef.current?.focus());
-  }, [draftSeed, chat?.messages.length, enterMode, invalidatePendingUploads, resetModeOptions, triggerRemixAttention]);
+  }, [draftSeed, chat?.messages.length, hasLandingInput, onAttachmentsChange, enterMode, invalidatePendingUploads, resetModeOptions, triggerRemixAttention]);
 
-  // Runs after the `draftSeed` effect so a handoff switching chats in the same commit keeps its
-  // seeded prompt and attachments, while any ordinary task switch cancels in-flight uploads and
-  // clears stale composer draft attachments immediately.
+  // After applying seeds, clear stale uploads and attachments on ordinary task switches.
   useEffect(() => {
     if (prevScopeKeyRef.current === effectiveScopeKey) return;
     prevScopeKeyRef.current = effectiveScopeKey;
     invalidatePendingUploads();
     setPendingSubmission(null);
     setEditingQueuedId(null);
-    // A game scaffold (`copy` / `create`) belongs to the composer scope that started it: reset its locked sending
-    // state so the new scope can submit immediately instead of waiting for (or being blocked by) the old request.
+    // A new scope must not wait for the previous game scaffold.
     scaffoldTokenRef.current += 1;
     setScaffoldingGame(false);
     submittingRef.current = false;
@@ -1334,6 +1324,12 @@ export function ConversationStream({
   const hasMotionMedia = motionTabs && (localMotionFiles.length > 0 || attachments.some(isMotionMedia));
   const hasDraft = Boolean(text.trim() || cloneUrl || hasMotionMedia) || inlineMentions.length > 0 || hasBrowserAnnotation || hasGameStudioBrief;
   useGameDraftGuard(hasDraft || attachments.length > 0 || uploading);
+  useLayoutEffect(() => {
+    if (active && !chat && prevScopeKeyRef.current === effectiveScopeKey) onLandingEditor?.({
+      requestId: pendingDraftRequestIdRef.current?.requestId, prompt: text, attachments, hasLandingInput,
+      busy: uploading || submittingRef.current || sending, occupied: Boolean(text || hasDraft || attachments.length || uploading || inlineMentions.length),
+    });
+  });
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);
   // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
   const signInToSend = !sessionRetry && cloudGuest && !editingQueuedId;
