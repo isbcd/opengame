@@ -1,5 +1,5 @@
 import type { ExploreCampaign } from '../motion/campaignAttribution';
-import { Suspense, useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Suspense, useCallback, useMemo, useRef, useState, type RefObject } from 'react';
 import type { AdsStudioDraft } from '../scenario/ScenarioHub';
 import { usePrivateCacheEpoch } from '../utils/cloudRuntime';
 import { ShortDramaPreview } from './ShortDramaPreview';
@@ -7,7 +7,6 @@ import type { GameCard } from '../../../shared/game-contract';
 import { creativeStudios, type CreativeStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
 import type { ScenarioId } from '../../../shared/scenarios';
 import { findScenarioRouting } from '../motion/routingMeta';
-import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { useI18n } from '../i18n/I18n';
 import { DeferredHomeTemplateGallery } from './DeferredHomeTemplateGallery';
 import type { AssetDraft } from '../motion/AssetComposer';
@@ -29,30 +28,17 @@ import type { ProviderSetupEntry } from '../../../shared/workspace-url';
 import type { FableAgentSelectionMatch } from '../motion/model-hubs/fableCollection';
 import { restoreWorkspaceSource, type WorkspaceSource } from '../utils/workspaceHistory';
 import {
-  LazyAssetsPage, LazyBrandKitPage, LazyCinemaStudioPage, LazyCreativeWorkspace, LazyDesignProjectEditor,
+  LazyAssetsPage, LazyCinemaStudioPage, LazyCreativeWorkspace, LazyDesignProjectEditor,
   LazyDesignScenePage, LazyExploreStudios, LazySuperAgentWorkspace, LazyMcpConnectionPage, LazyModelHub,
   LazyModelOverview, LazyMotionStudioPage, LazyNotFoundPage, LazyPluginsPage, LazyScenarioHub,
-  LazyScenarioWorkspace, LazySettingsCenter, LazySkillsPage,
+  LazyScenarioWorkspace, LazySkillsPage, LazyWorkflowAppPage,
 } from './lazyPages';
 import { KeepAliveSlot, useKeepAliveVisited } from './KeepAliveOutlet';
-import { RouteErrorBoundary } from './RouteErrorBoundary';
+import { RouteLoadingFallback, RouteSurface, RouteViewportSettings } from './RouteViewportSettings';
 import { resolveActiveWorkspaceRoute } from './routeRegistry';
 import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { GameBuildReadyNotice } from '../super-agent/GameBuildReadyNotice';
 import { OdiRouteSurface } from './OdiRouteSurface';
-
-function RouteLoadingFallback() {
-  return (
-    <div className="motion-route-skeleton" role="status" aria-busy="true">
-      <OpenDesignLoadingMark height={32} />
-    </div>
-  );
-}
-
-/** Non-settings routes recover through the generic page boundary; Settings keeps its own. */
-function RouteSurface({ children }: { children: ReactNode }) {
-  return <RouteErrorBoundary>{children}</RouteErrorBoundary>;
-}
 
 export type RouteViewportProps = {
   page: WorkspacePage;
@@ -184,16 +170,6 @@ export function RouteViewport({
         'from-page',
       );
     }
-  };
-  const returnFromGameStudio = () => {
-    if (source) {
-      try {
-        if (new URL(source.href).pathname.startsWith('/model-hub/') && restoreWorkspaceSource(source)) return;
-      } catch {
-        // Ignore malformed source href and fall back to Explore.
-      }
-    }
-    returnToExplore();
   };
   const { settings, assets: assetsOpen, skills: skillsOpen } = page;
   const [libraryTabRequest, setLibraryTabRequest] = useState<{ kind: LibraryAssetTab; epoch: number } | null>(null);
@@ -598,6 +574,18 @@ export function RouteViewport({
         </div>
       )}
 
+      {page.workflowApps && !templatesPage && (
+        <div className="om-assets-host om-route-surface" style={{ padding: 0 }}>
+          <RouteSurface>
+            <LazyWorkflowAppPage
+              slug={page.workflowAppSlug}
+              onSelectApp={nextSlug => navigatePage({ workflowApps: true, workflowAppSlug: nextSlug, templates: false })}
+              onBack={returnToExplore}
+            />
+          </RouteSurface>
+        </div>
+      )}
+
       <KeepAliveSlot
         key={assetLibraryEpoch}
         routeId="assets"
@@ -751,35 +739,23 @@ export function RouteViewport({
       {standaloneMcp && !templatesPage && <SettingsSurfaceBoundary>{mcpPage}</SettingsSurfaceBoundary>}
       {page.odi && !templatesPage && !visibleSettings && <OdiRouteSurface openSettings={openSettings} navigatePage={navigatePage} />}
 
-      {visibleSettings === 'brand-kit' && brandKitEnabled ? (
-        <SettingsSurfaceBoundary key="brand-kit">
-          <LazyBrandKitPage
-            inWorkspace={!hostChrome}
-            onClose={source?.sidebarSearch ? returnToExplore : openHome}
-            onOpenLibraryTab={openLibraryAssetTab}
-            selectedId={page.brandKit}
-            onSelect={brandKit => navigatePage({ brandKit })}
-            previewsEnabled={!connectionsOpen}
-            hasProject={Boolean(projectId)}
-          />
-        </SettingsSurfaceBoundary>
-      ) : (
-        visibleSettings && visibleSettings !== 'brand-kit' && (
-          <SettingsSurfaceBoundary key="settings">
-            <LazySettingsCenter hasProject={Boolean(projectId)}
-              section={visibleSettings}
-              onBack={closeSettings}
-              onHome={openHome}
-              openFreeImages={modelId => openStudioFromPage(mediaEditorDestination('text-to-image', `opendesign:${modelId}`))}
-              onSection={openSettings}
-              openConnections={entry => openSettings('mcp', entry)}
-              mcp={mcpPage}
-              providerId={page.provider}
-              onProviderChange={provider => navigatePage({ provider })}
-            />
-          </SettingsSurfaceBoundary>
-        )
-      )}
+      <RouteViewportSettings
+        visibleSettings={visibleSettings}
+        brandKitEnabled={brandKitEnabled}
+        hostChrome={hostChrome}
+        source={source}
+        page={page}
+        connectionsOpen={connectionsOpen}
+        projectId={projectId}
+        mcpPage={mcpPage}
+        returnToExplore={returnToExplore}
+        openHome={openHome}
+        closeSettings={closeSettings}
+        openSettings={openSettings}
+        openLibraryAssetTab={openLibraryAssetTab}
+        openStudioFromPage={openStudioFromPage}
+        navigatePage={navigatePage}
+      />
     </Suspense>
     {gameStudioEnabled && <GameBuildReadyNotice
       viewingChatId={superAgentActive ? page.superAgentChat ?? null : null}

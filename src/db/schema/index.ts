@@ -17,3 +17,4 @@ export * from './scenario-runs.ts';
 export * from './channels.ts';
 export * from './personal-agent.ts';
 export * from './studio-products.ts';
+export * from './workflow-apps.ts';
