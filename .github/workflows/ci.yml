@@ -996,7 +996,14 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           CURRENT_RUN_ID: ${{ github.run_id }}
-        run: node .github/scripts/ci-metadata-edit.mjs
+        run: >-
+          node .github/scripts/ci-metadata-edit.mjs
+          --api-url "$GITHUB_API_URL"
+          --repo "$GITHUB_REPOSITORY"
+          --head-sha "$PR_HEAD_SHA"
+          --pr-number "$PR_NUMBER"
+          --run-id "$CURRENT_RUN_ID"
+          <<< "$GITHUB_TOKEN"
       - name: Setup pinned Node on Windows
         if: "!cancelled() && needs.policy.outputs.windows_shim == 'true'"
         uses: actions/setup-node@v6

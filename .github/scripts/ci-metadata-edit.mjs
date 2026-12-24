@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -41,7 +42,7 @@ export async function fetchRunJobs({ apiUrl, repository, runId, token, fetchImpl
 }
 
 /**
- * Locate the most recent real (non-metadata-edit, non-draft) OpenGame checks run
+ * Locate the most recent real (non-metadata-edit, non-draft) CI workflow run
  * for the exact PR head commit SHA.
  */
 export async function findLatestValidationRun({
@@ -88,23 +89,23 @@ export function evaluateCompletedRun(run, jobs) {
   if (!policyJob || policyJob.status !== TERMINAL_STATUS || policyJob.conclusion !== 'success') {
     return {
       ok: false,
-      reason: `Prior OpenGame checks run ${run.id} did not pass Source policy checks (status=${policyJob?.status ?? 'missing'}, conclusion=${policyJob?.conclusion ?? 'missing'}).`,
+      reason: `Prior CI checks run ${run.id} did not pass Source policy checks (status=${policyJob?.status ?? 'missing'}, conclusion=${policyJob?.conclusion ?? 'missing'}).`,
     };
   }
   if (!standaloneJob || standaloneJob.status !== TERMINAL_STATUS || standaloneJob.conclusion !== 'success') {
     return {
       ok: false,
-      reason: `Prior OpenGame checks run ${run.id} did not pass standalone (status=${standaloneJob?.status ?? 'missing'}, conclusion=${standaloneJob?.conclusion ?? 'missing'}).`,
+      reason: `Prior CI checks run ${run.id} did not pass standalone (status=${standaloneJob?.status ?? 'missing'}, conclusion=${standaloneJob?.conclusion ?? 'missing'}).`,
     };
   }
   return {
     ok: true,
-    reason: `Reused verified OpenGame checks run ${run.id} (attempt ${run.run_attempt ?? 1}) for ${run.head_sha.slice(0, 12)}.`,
+    reason: `Reused verified CI checks run ${run.id} (attempt ${run.run_attempt ?? 1}) for ${run.head_sha.slice(0, 12)}.`,
   };
 }
 
 /**
- * Mirror the outcome of the latest real OpenGame checks run on a PR metadata-only
+ * Mirror the outcome of the latest real CI workflow run on a PR metadata-only
  * edit (`edited` without `changes.base`). Fails closed if no real run exists, if
  * the real run failed/cancelled, or if waiting times out.
  */
@@ -124,7 +125,7 @@ export async function preservePriorValidationOutcome({
   log = message => console.log(message),
 }) {
   if (!repository || !headSha || !currentRunId || !token) {
-    return { ok: false, reason: 'Missing required GitHub metadata to verify prior OpenGame checks run.' };
+    return { ok: false, reason: 'Missing required GitHub metadata to verify prior CI checks run.' };
   }
 
   const deadline = nowImpl() + maxWaitMs;
@@ -143,7 +144,7 @@ export async function preservePriorValidationOutcome({
     if (!found) {
       return {
         ok: false,
-        reason: `No prior OpenGame checks run found for commit ${headSha.slice(0, 12)}; push a commit or re-run checks.`,
+        reason: `No prior CI checks run found for commit ${headSha.slice(0, 12)}; push a commit or re-run checks.`,
       };
     }
 
@@ -155,7 +156,7 @@ export async function preservePriorValidationOutcome({
     if (nowImpl() >= deadline) {
       return {
         ok: false,
-        reason: `Timed out waiting for active OpenGame checks run ${run.id} (status=${run.status}) to complete.`,
+        reason: `Timed out waiting for active CI checks run ${run.id} (status=${run.status}) to complete.`,
       };
     }
 
@@ -177,19 +178,41 @@ export async function preservePriorValidationOutcome({
       }
     }
 
-    log(`Metadata-only PR edit did not restart CI; waiting for active OpenGame checks run ${run.id} (status=${run.status})...`);
+    log(`Metadata-only PR edit did not restart CI; waiting for active CI checks run ${run.id} (status=${run.status})...`);
     await sleepImpl(pollIntervalMs);
   }
 }
 
-export async function runCli(env = process.env) {
+export function parseCliArgs(argv) {
+  const opts = {
+    apiUrl: 'https://api.github.com',
+    repository: '',
+    headSha: '',
+    prNumber: '',
+    currentRunId: '',
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--api-url') opts.apiUrl = argv[++i] || opts.apiUrl;
+    else if (arg === '--repo') opts.repository = argv[++i] || '';
+    else if (arg === '--head-sha') opts.headSha = argv[++i] || '';
+    else if (arg === '--pr-number') opts.prNumber = argv[++i] || '';
+    else if (arg === '--run-id') opts.currentRunId = argv[++i] || '';
+    else throw new Error(`Unknown argument: ${arg}`);
+  }
+  return opts;
+}
+
+export async function runCli(argv = process.argv.slice(2), readToken = () => readFileSync(0, 'utf8').trim()) {
+  const opts = parseCliArgs(argv);
+  const token = readToken();
   const result = await preservePriorValidationOutcome({
-    apiUrl: env.GITHUB_API_URL || 'https://api.github.com',
-    repository: env.GITHUB_REPOSITORY,
-    headSha: env.PR_HEAD_SHA,
-    prNumber: env.PR_NUMBER,
-    currentRunId: env.CURRENT_RUN_ID,
-    token: env.GITHUB_TOKEN,
+    apiUrl: opts.apiUrl,
+    repository: opts.repository,
+    headSha: opts.headSha,
+    prNumber: opts.prNumber,
+    currentRunId: opts.currentRunId,
+    token,
   });
   if (result.ok) {
     console.log(result.reason);

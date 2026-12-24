@@ -825,7 +825,7 @@ test('CI isolates PR metadata-only edits without cancelling active runs or bypas
   const gate = jobBody(ci, 'standalone');
   assert(gate.includes('pull-requests: read'));
   assert(gate.includes('/.github/scripts/ci-metadata-edit.mjs'));
-  assert(stepBody(gate, 'Preserve prior validation outcome on PR metadata edit').includes('run: node .github/scripts/ci-metadata-edit.mjs'));
+  assert(stepBody(gate, 'Preserve prior validation outcome on PR metadata edit').includes('node .github/scripts/ci-metadata-edit.mjs'));
 
   const groupExpr = new Script(
     "(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base) && format('pr-{0}-metadata', github.event.pull_request.number) || (github.event_name == 'push' && github.ref || (github.event.pull_request.number || github.run_id))",
@@ -876,7 +876,7 @@ test('CI isolates PR metadata-only edits without cancelling active runs or bypas
       repository: 'nexu-io/opengame', headSha: sha, prNumber: 10, currentRunId: 300, token: 't', fetchImpl,
     });
     assert.equal(res.ok, true);
-    assert.match(res.reason, /Reused verified OpenGame checks run 200/);
+    assert.match(res.reason, /Reused verified CI checks run 200/);
   }
 
   // 2. Fails closed if latest real run failed or was cancelled (cannot bypass failed CI via title edit).
@@ -945,7 +945,7 @@ test('CI isolates PR metadata-only edits without cancelling active runs or bypas
       fetchImpl: async () => mkResponse({ workflow_runs: [] }),
     });
     assert.equal(res.ok, false);
-    assert.match(res.reason, /No prior OpenGame checks run found/);
+    assert.match(res.reason, /No prior CI checks run found/);
   }
 });
 
