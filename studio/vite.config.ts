@@ -9,6 +9,7 @@ import path from 'node:path';
 import { resolveDesignSystemFile } from '../packages/design-system/index.js';
 import { isDisplayableCommunityItem, type CommunityFeedItem } from '../shared/game-community-feed.ts';
 import { isListedGameTemplate } from '../shared/game-contract.ts';
+import { buildStudioPrismVisualConfig } from '../shared/prism-visual-manifest.ts';
 import { resolveNodeProductId } from '../shared/product-identity.ts';
 import {
   createSentryVitePlugins,
@@ -319,6 +320,17 @@ export default defineConfig({
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+        if (pathname === '/prism-visual.json' && (req.method === 'GET' || req.method === 'HEAD')) {
+          const payload = JSON.stringify(
+            buildStudioPrismVisualConfig({ environment: 'dev', buildRef: null, includeStandaloneRoute: true }),
+          );
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'X-Robots-Tag': 'noindex, nofollow',
+          });
+          return res.end(req.method === 'HEAD' ? undefined : payload);
+        }
         // Let Vite serve hydrated drafts with byte ranges. A Git LFS pointer needs the hosted file.
         if (pathname.startsWith('/preview-media/')) {
           const asset = studioPreviews.get(pathname.slice('/preview-media/'.length));
