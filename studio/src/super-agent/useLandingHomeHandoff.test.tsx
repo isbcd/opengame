@@ -789,7 +789,7 @@ describe('useLandingHomeHandoff', () => {
     expect(JSON.parse(send.mock.calls[1][1].body)).toMatchObject({ reason_code: 'not_found', operation_ref: null });
   });
 
-  it.each(['retry', 'manual', 'landing regression edits'])('keeps only pending file work on %s', async scenario => {
+  it.each(['retry', 'manual', 'landing regression edits', 'cleared'])('keeps only pending file work on %s', async scenario => {
     const id = 'h-model-1';
     const record = { id, createdAt: Date.now(), ownerKind: 'authenticated', ownerAccountId: 'first', rolloutAutoSend: true,
       prompt: 'original', files: [new File(['a'], 'first'), new File(['b'], 'second')], media: {} };
@@ -803,14 +803,16 @@ describe('useLandingHomeHandoff', () => {
     const controls = {} as HandoffHarnessControls;
     await act(async () => { root.render(<HandoffHarness controls={controls} applyPendingHandoff={vi.fn()} />); });
     await flush();
-    if (scenario === 'landing regression edits') {
+    if (scenario === 'landing regression edits' || scenario === 'cleared') {
       const added = { id: 'new', kind: 'file' as const, title: 'third' };
-      controls.onEdit?.({ requestId: id, prompt: 'edited', attachments: [added], busy: false, occupied: true });
+      const prompt = scenario === 'cleared' ? '' : 'edited';
+      const attachments = scenario === 'cleared' ? [] : [added];
+      controls.onEdit?.({ requestId: id, prompt, attachments, busy: false, occupied: !!prompt });
       mocks.uploadSuperAgentFile.mockResolvedValueOnce(retried);
       await act(async () => { root.render(<HandoffHarness key="reload" controls={controls} applyPendingHandoff={vi.fn()} />); });
       await flush();
       expect(mocks.holdSuperAgentHandoff.mock.lastCall?.[0]).toMatchObject({
-        prompt: 'edited', attachments: [added, retried], autoSend: false,
+        prompt, attachments: [...attachments, retried], autoSend: false,
       });
       return;
     }

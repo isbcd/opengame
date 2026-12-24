@@ -26,6 +26,7 @@ type StoredDraft = {
   payload: SuperAgentHandoffPayload;
   revision: string | null;
   uploadedSlots?: number[];
+  pendingUploads?: boolean;
   submitted?: { id: string; prompt: string; files: string; gameKey?: string };
 };
 type DraftOptions = {
@@ -191,7 +192,10 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     if (payload.autoSend && payload.requestId) {
       submitted = { id: payload.requestId, prompt: payload.prompt, files: JSON.stringify(payload.attachments ?? []) };
     }
-    const draft = { owner, payload: { ...payload, autoSend: false }, revision: revision ?? null, uploadedSlots, submitted };
+    const draft = {
+      owner, payload: { ...payload, autoSend: false }, revision: revision ?? null, uploadedSlots, submitted,
+      pendingUploads: uploadedSlots.length < uploads.length,
+    };
     payload[landingRequest] = prepare(draft);
     current.current = draft;
     return persist(draft, temporary);
@@ -201,7 +205,8 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     editor.current = state;
     const draft = current.current;
     if (!draft || state.busy || !state.requestId || draft.payload.requestId !== state.requestId) return;
-    if (!state.prompt && !state.attachments.length) {
+    // A retained upload source still has the original text and files. Save even an empty edit until it retires.
+    if (!state.prompt && !state.attachments.length && !draft.pendingUploads) {
       removeDraft(state.requestId);
       draft.payload = { requestId: state.requestId, prompt: '', autoSend: false, newChat: true };
       return;
