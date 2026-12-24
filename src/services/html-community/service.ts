@@ -31,7 +31,7 @@ import {
 } from '../../../shared/html-community-ranking.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
 import { createHtmlCommunityPolicy, HtmlCommunityError } from './policy.ts';
-import { acceptsSeoDraft, currentSeoDraft, displayHtmlItem, stageSeoDraft } from './seo-review.ts';
+import { acceptsSeoDraft, currentSeoDraft, displayHtmlItem, seoVersion, stageSeoDraft } from './seo-review.ts';
 import { warnSeo } from './seo-client.ts';
 import {
   applySeoEnrichmentToItem,
@@ -365,36 +365,37 @@ export class HtmlCommunityService {
     }
     if (!acceptsSeoDraft(current) || current.updatedAt !== item.updatedAt ||
         current.snapshotRevision !== item.snapshotRevision || current.moderationStatus !== item.moderationStatus) return current;
+    const version = seoVersion(current);
     const hash = createHash('sha256').update(JSON.stringify([
-      item.title, item.description, item.category, item.tags, resolvedHtml,
+      current.title, current.description, current.category, current.tags, resolvedHtml,
     ])).digest('hex');
     if (current.seoEnrichment?.contentHash === hash) return current;
     let denied = false;
     const result = await enrichHtmlSubmissionSeo(
       {
-        title: item.title,
-        description: item.description,
-        category: item.category,
-        tags: item.tags,
-        authorName: item.authorName,
+        title: current.title,
+        description: current.description,
+        category: current.category,
+        tags: current.tags,
+        authorName: current.authorName,
         htmlSource: resolvedHtml,
       },
       {
         ...this.seoLlmConfig,
         beforeRequest: async (retry) => {
           denied = true;
-          if (!item.authorId || !await this.seoLlmConfig?.reserve?.(item.authorId, item.id, hash, retry)) return false;
-          const fresh = await this.store.getSubmission(item.id);
-          denied = !fresh || fresh.id !== item.id || !acceptsSeoDraft(fresh) ||
-            fresh.updatedAt !== item.updatedAt || fresh.snapshotRevision !== item.snapshotRevision;
+          if (!current.authorId || !await this.seoLlmConfig?.reserve?.(current.authorId, current.id, hash, retry)) return false;
+          const fresh = await this.store.getSubmission(current.id);
+          denied = !fresh || fresh.id !== current.id || !acceptsSeoDraft(fresh) ||
+            seoVersion(fresh) !== version;
           return !denied;
         },
       },
     );
     if (denied) return current;
     result.enrichment.contentHash = hash;
-    const draft = stageSeoDraft(item, applySeoEnrichmentToItem(item, result).seoEnrichment!);
-    const saved = await this.store.updateSeoDraft(item, draft);
+    const draft = stageSeoDraft(current, applySeoEnrichmentToItem(current, result).seoEnrichment!);
+    const saved = await this.store.updateSeoDraft(current, draft);
     if (saved) return saved;
     const latest = await this.store.getSubmission(item.id);
     if (!latest || latest.id !== item.id) {
@@ -427,7 +428,9 @@ export class HtmlCommunityService {
     const current = item && currentSeoDraft(item);
     const stale = () => new HtmlCommunityError(409, 'STALE_REVIEW', 'Refresh the review queue');
     if (!item || item.id !== input.id || !current || current.review.version !== input.version ||
-        current.review.digest !== input.digest || current.review.status !== 'pending') throw stale();
+        current.review.digest !== input.digest) throw stale();
+    const withdrawal = input.decision === 'rejected' && current.review.status === 'approved';
+    if (current.review.status !== 'pending' && !withdrawal) throw stale();
     const saved = await this.store.updateSeoDraft(item, {
       ...current.fields, review: { ...current.review, status: input.decision },
     });

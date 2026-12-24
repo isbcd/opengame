@@ -715,3 +715,37 @@ it('renders a localized text-only CMS queue and processes authenticated form dec
   assert.equal((await cms.request('/seo/queue', request)).status, 303);
   assert.equal((await f.service.findSeoItem(f.item.id))?.seoDisplay?.overview, 'More at example.org');
 });
+
+it('accepts normal programming and classroom descriptions without mistaking names for links', async () => {
+  const f = await seoFixture(sampleItem(), async () => completion({
+    ...publicDraft, seoOverview: 'Use Three.js to compare two orbits at 100% scale.',
+    seoDescription: 'JavaScript workshop for students in grades 7–9.',
+  }));
+  await f.run();
+  assert.ok((await f.service.findSeoItem(f.item.id))?.seoDisplay);
+});
+
+it('keeps previously approved content hidden when the stored text changes', async () => {
+  const f = await pendingReview();
+  const [entry] = await f.queue();
+  await f.decide(entry!);
+  const current = (await f.store.getSubmission(f.item.id))!;
+  await f.store.updateSeoDraft(current, { ...current.seoEnrichment!, seoOverview: 'New explanation' });
+  const found = await f.service.findSeoItem(f.item.id);
+  assert.equal(found?.seoDisplay, undefined);
+  assert.equal(found?.category, 'other');
+  assert.deepEqual(found?.tags, f.item.tags);
+  assert.equal(found?.i18n, undefined);
+});
+
+it('can withdraw approval without rewriting the original submission', async () => {
+  const f = await pendingReview();
+  const [entry] = await f.queue();
+  assert.equal((await f.decide(entry!)).status, 200);
+  assert.equal((await f.decide(entry!, 'rejected')).status, 200);
+  const found = await f.service.findSeoItem(f.item.id);
+  assert.equal(found?.description, '');
+  assert.equal(found?.category, 'other');
+  assert.equal(found?.title, f.item.title);
+  assert.equal(found?.seoDisplay, undefined);
+});
