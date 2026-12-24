@@ -149,13 +149,14 @@ describe('UGC HTML LLM SEO auto-tagging & enrichment', () => {
 import { HtmlCommunityService } from '../../src/services/html-community/service.ts';
 import { createInMemoryHtmlCommunityStore } from './html-community-test-store.ts';
 
-async function seoFixture(item = sampleItem()) {
+async function seoFixture(item = sampleItem(), fetchImpl?: typeof fetch) {
   const store = createInMemoryHtmlCommunityStore();
   await store.upsertSubmission({ ...item, snapshotRevision: 'revision', entryPath: 'index.html' });
   const publisher = { readSnapshotFile: async () => Buffer.from('<p>Solar system</p>') };
   const service = new HtmlCommunityService({
     store, publisher: publisher as ConstructorParameters<typeof HtmlCommunityService>[0]['publisher'],
     adminToken: item.id,
+    seoLlmConfig: fetchImpl ? { baseUrl: 'https://example.invalid/internal/v1', model: item.id, apiKey: crypto.randomUUID(), fetchImpl } : undefined,
   });
   return {
     store, publisher, item,
@@ -207,4 +208,41 @@ it('binds only the draft column in the database update', async () => {
   };
   const store = createPgHtmlCommunityStore(db as unknown as Parameters<typeof createPgHtmlCommunityStore>[0]);
   assert.equal(await store.updateSeoDraft(sampleItem(), { source: 'heuristic', enrichedAt: 1 }), null);
+});
+
+it('limits model access to approved public submissions', async () => {
+  for (const patch of [
+    { visibility: 'private' }, { visibility: 'unlisted' }, { moderationStatus: 'pending' },
+    { moderationStatus: 'rejected' }, { moderationStatus: 'taken_down' },
+  ] as const) {
+    let calls = 0;
+    const { run } = await seoFixture({ ...sampleItem(), ...patch }, async () => {
+      calls++;
+      return new Response();
+    });
+    await run();
+    assert.equal(calls, 0);
+  }
+});
+
+it('rechecks publication before sending and before saving', async () => {
+  for (const phase of ['read', 'request']) {
+    let calls = 0;
+    const { run, publisher, store, item } = await seoFixture(sampleItem(), async () => {
+      calls++;
+      await hide();
+      return new Response();
+    });
+    async function hide() {
+      const current = await store.getSubmission(item.id);
+      await store.upsertSubmission({ ...current!, visibility: 'private' });
+    }
+    if (phase === 'read') publisher.readSnapshotFile = async () => {
+      await hide();
+      return Buffer.from('');
+    };
+    await run();
+    assert.equal(calls, phase === 'read' ? 0 : 1);
+    assert.equal((await store.getSubmission(item.id))?.seoEnrichment, undefined);
+  }
 });

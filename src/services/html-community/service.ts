@@ -348,6 +348,7 @@ export class HtmlCommunityService {
     item: HtmlCommunityItem,
     htmlSource?: string | null,
   ): Promise<HtmlCommunityItem> {
+    if (!isVisibleInPublicHtmlCommunity(item)) return item;
     let resolvedHtml = htmlSource ?? null;
     if (!resolvedHtml && item.snapshotRevision && item.entryPath) {
       const buf = await this.publisher
@@ -355,6 +356,12 @@ export class HtmlCommunityService {
         .catch(() => null);
       if (buf) resolvedHtml = buf.toString('utf8');
     }
+    const current = await this.store.getSubmission(item.id);
+    if (!current || current.id !== item.id) {
+      throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
+    }
+    if (!isVisibleInPublicHtmlCommunity(current) || current.updatedAt !== item.updatedAt ||
+        current.snapshotRevision !== item.snapshotRevision || current.moderationStatus !== item.moderationStatus) return current;
     const result = await enrichHtmlSubmissionSeo(
       {
         title: item.title,
@@ -845,6 +852,9 @@ export class HtmlCommunityService {
       updatedAt: now,
     };
     await this.store.upsertSubmission(updated);
+    if (isVisibleInPublicHtmlCommunity(updated) && !isVisibleInPublicHtmlCommunity(existing)) {
+      this.scheduleSeoEnrichment(updated);
+    }
     await this.store.appendModerationLog({ itemId: existing.id, decision: input.decision, reason: updated.moderationReason ?? null, actorId: input.actorId });
     return { submission: updated };
   }

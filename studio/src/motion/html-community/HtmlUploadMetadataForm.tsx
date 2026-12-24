@@ -379,6 +379,9 @@ export function HtmlUploadMetadataForm({
           })}
         </div>
 
+        {activeVisibility === 'public' && (
+          <span className="text-xs text-text-muted">{t('After approval, text from public submissions may be sent to an AI service to generate search descriptions.')}</span>
+        )}
         {draft.privateRequested && (
           <div className="om-html-private-gate" role="note">
             <span>{t('Private HTML hosting is included in OpenDesign Plus. Use Public or Unlisted for free, or upgrade to unlock private team links.')}</span>
