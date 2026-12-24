@@ -131,7 +131,7 @@ export function GuestSignInLayer() {
     }
   };
 
-  const startPromptAttempt = (prompt: ActiveGuestPrompt) => {
+  const startPromptAttempt = (prompt: ActiveGuestPrompt, fromEffect: boolean) => {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -152,6 +152,8 @@ export function GuestSignInLayer() {
 
     // Run synchronously inside the originating user click gesture so popup windows are not blocked
     // and `redirecting` can flush `.motion-loading` before navigation starts.
+    // Avoid calling `flushSync` while synchronously inside a React effect; use `flushSync` from user clicks & async callbacks.
+    let inSyncCall = true;
     void prompt.start({
       signal: controller.signal,
       redirecting: cancelled => {
@@ -159,7 +161,11 @@ export function GuestSignInLayer() {
         cancellationRef.current = cancelled;
         const nextState: ActiveAttemptState = { prompt, status: "redirecting", attemptSeq: seq };
         activeRef.current = nextState;
-        flushSync(() => setActive(nextState));
+        if (fromEffect && inSyncCall) {
+          setActive(nextState);
+        } else {
+          flushSync(() => setActive(nextState));
+        }
       },
     }).catch(() => "failed" as const).then(outcome => {
       if (!isCurrent()) return;
@@ -182,12 +188,13 @@ export function GuestSignInLayer() {
       activeRef.current = nextState;
       setActive(nextState);
     });
+    inSyncCall = false;
   };
 
   useEffect(() => {
     mountedRef.current = true;
 
-    const syncPrompt = () => {
+    const syncPrompt = (fromEffect: boolean) => {
       const prompt = readGuestPrompt(host);
       if (!prompt) {
         if (activeRef.current) {
@@ -201,11 +208,11 @@ export function GuestSignInLayer() {
         return;
       }
       if (activeRef.current?.prompt.id === prompt.id) return;
-      startPromptAttempt(prompt);
+      startPromptAttempt(prompt, fromEffect);
     };
 
-    const unsubscribe = subscribeGuestPrompt(host, syncPrompt);
-    syncPrompt();
+    const unsubscribe = subscribeGuestPrompt(host, () => syncPrompt(false));
+    syncPrompt(true);
 
     const win = host.root.ownerDocument.defaultView ?? (typeof window !== "undefined" ? window : undefined);
     const restore = (event: PageTransitionEvent) => {
@@ -228,6 +235,7 @@ export function GuestSignInLayer() {
       controllerRef.current?.abort();
       controllerRef.current = null;
       cancellationRef.current = null;
+      activeRef.current = null;
       unsubscribe();
       win?.removeEventListener("pageshow", restore);
       if (warmupTimer !== null) clearTimeout(warmupTimer);
@@ -261,7 +269,7 @@ export function GuestSignInLayer() {
   const managed: ManagedGuestSignIn = {
     status: active.status,
     attemptSeq: active.attemptSeq,
-    retry: () => startPromptAttempt(active.prompt),
+    retry: () => startPromptAttempt(active.prompt, false),
     cancelRedirect: () => cancelRedirect(active.prompt),
     dismiss: () => dismissPrompt(active.prompt),
   };

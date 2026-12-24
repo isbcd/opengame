@@ -1165,7 +1165,7 @@ test("GuestSignInLayer & GuestSignInModal start inside the click gesture, render
     export { bindGameHost } from "../src/host/binding.ts";
     export { GameHostProvider } from "../src/host/context.tsx";
     export { gameI18n } from "../src/host/i18n/index.ts";
-    export { showGuestPrompt, readGuestPrompt } from "../src/host/account/guestPrompt.ts";
+    export { showGuestPrompt, readGuestPrompt, subscribeGuestPrompt } from "../src/host/account/guestPrompt.ts";
   `);
   await buildFixture(probe, { outDir, write: true });
   const rootUrl = pathToFileURL(realpathSync(outDir) + "/");
@@ -1312,6 +1312,53 @@ test("GuestSignInLayer & GuestSignInModal start inside the click gesture, render
     });
     assert.equal(standaloneCancelled, 0);
     assert.equal(standaloneClosed, 1);
+
+    // 4. Pre-existing guest prompt recovers under React <StrictMode> and avoids flushSync lifecycle warning
+    // when prompt.start() invokes redirecting() synchronously during mount-time useEffect.
+    await act(async () => {
+      reactRoot.render(null);
+    });
+    const keepPromptSlotOpen = mod.subscribeGuestPrompt(fakeHost, () => {});
+    const preMountAttempts = [];
+    let preMountCancelled = 0;
+    try {
+      const shown = mod.showGuestPrompt({
+        hookId: "studio_generate",
+        entryId: "game-entry-premount-strict",
+        cancel: () => { preMountCancelled++; },
+        start: ({ signal, redirecting }) => new Promise(resolve => {
+          preMountAttempts.push({ signal, resolve });
+          redirecting(async () => {});
+        }),
+      });
+      assert.equal(shown, true, "pre-existing guest prompt is stored before GuestSignInLayer mounts");
+    } finally {
+      keepPromptSlotOpen();
+    }
+    await act(async () => {
+      reactRoot.render(
+        createElement(
+          StrictMode,
+          null,
+          createElement(
+            mod.GameHostProvider,
+            { value: fakeHost },
+            createElement(mod.gameI18n.I18nProvider, { initialLocale: "en" }, createElement(mod.GuestSignInLayer)),
+          ),
+        ),
+      );
+    });
+    assert.equal(preMountAttempts.length, 2, "StrictMode remount restarts pre-existing prompt cleanly after cleanup resets activeRef");
+    assert.equal(preMountAttempts[0].signal.aborted, true);
+    assert.equal(preMountAttempts[1].signal.aborted, false);
+    assert.ok(container.querySelector(".motion-loading[data-full-page]"), "redirecting overlay renders on mount");
+    assert.deepEqual(loggedWarnings, [], "no flushSync lifecycle warning during mount-time synchronous redirecting");
+    await act(async () => {
+      preMountAttempts[1].resolve("success");
+      await Promise.resolve();
+    });
+    assert.equal(preMountCancelled, 0);
+    assert.equal(mod.readGuestPrompt(fakeHost), null, "pre-existing prompt closes cleanly on success");
   } finally {
     console.error = origError;
     await act(async () => { reactRoot.unmount(); });
