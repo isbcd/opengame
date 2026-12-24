@@ -1674,4 +1674,156 @@ test('Feishu adapter isolates group threads via message.thread_id and keeps cons
   assert.doesNotMatch(sentCards[1]!.text, /PNG\/JPEG\/WebP/i);
   assert.match(sentCards[2]!.text, /plain text/i, 'Lark international file attachment must reply in en-US');
   assert.doesNotMatch(sentCards[2]!.text, /PNG\/JPEG\/WebP/i);
+
+  // 3. Feishu card callbacks preserve threadId/threadKey, and file/fallback image replies keep reply_in_thread
+  const threadedCard = buildFeishuCardPayload({
+    chatId: 'oc_group_1',
+    threadId: 'omt_topic_x',
+    replyToMessageId: 'om_x',
+    text: 'Ready to publish',
+    actions: [{ id: 'proj-1', sessionId: 'sess-1', label: 'Publish live', kind: 'deploy' }],
+  });
+  const cardBody = (threadedCard.body as { elements: Array<Record<string, unknown>> }).elements;
+  const colSet = cardBody.find((el) => el.tag === 'column_set') as {
+    columns: Array<{ elements: Array<{ behaviors: Array<{ value: Record<string, unknown> }> }> }>;
+  };
+  const callbackVal = colSet.columns[0]!.elements[0]!.behaviors[0]!.value;
+  assert.equal(callbackVal.threadId, 'omt_topic_x');
+
+  const cardClickEvent = parseFeishuEventPayload(feishuChannel, {
+    header: { event_id: 'ev-card-1', event_type: 'card.action.trigger' },
+    event: {
+      operator: { open_id: 'ou_tester' },
+      context: { open_chat_id: 'oc_group_1', open_message_id: 'om_card_1' },
+      action: { value: callbackVal },
+    },
+  });
+  assert.equal(cardClickEvent?.threadId, 'omt_topic_x');
+  assert.equal(cardClickEvent?.threadKey, 'oc_group_1:omt_topic_x');
+
+  // Card failure fallback posts both image and file with reply_in_thread: true
+  const feishuCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const feishuFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    if (u.includes('/tenant_access_token/')) {
+      return Response.json({ code: 0, tenant_access_token: 'tok-thread', expire: 7200 });
+    }
+    if (u.includes('/im/v1/images')) {
+      return Response.json({ code: 0, data: { image_key: 'img_thread_1' } });
+    }
+    if (u.includes('/im/v1/files')) {
+      return Response.json({ code: 0, data: { file_key: 'file_thread_1' } });
+    }
+    const parsed = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+    feishuCalls.push({ url: u, body: parsed });
+    if (parsed.msg_type === 'interactive') {
+      return Response.json({ code: 230099, msg: 'card render error' }, { status: 400 });
+    }
+    return Response.json({ code: 0, data: { message_id: 'om_reply_1' } });
+  }) as typeof fetch;
+
+  await getChannelAdapter('feishu').sendMessage(
+    feishuChannel,
+    {
+      chatId: 'oc_group_1',
+      threadId: 'omt_topic_x',
+      replyToMessageId: 'om_x',
+      title: 'Topic Output',
+      text: 'Delivered inside topic',
+      media: [
+        { kind: 'image', filename: 'poster.png', mimeType: 'image/png', bytes: Buffer.from('png-bytes') },
+        { kind: 'file', filename: 'notes.pdf', mimeType: 'application/pdf', bytes: Buffer.from('pdf-bytes') },
+      ],
+    },
+    feishuFetch,
+  );
+  const imgCall = feishuCalls.find((c) => c.body.msg_type === 'image');
+  const fileCall = feishuCalls.find((c) => c.body.msg_type === 'file');
+  assert.equal(imgCall?.body.reply_in_thread, true, 'Fallback image in omt_* topic must set reply_in_thread');
+  assert.equal(fileCall?.body.reply_in_thread, true, 'Supplementary file in omt_* topic must set reply_in_thread');
+});
+
+test('Discord slash command maps data.resolved.attachments onto InboundChannelEvent.attachments and strips raw snowflake', async () => {
+  const channel = makeTestChannel({
+    platform: 'discord',
+    transport: 'discord_gateway',
+    credentials: { botToken: 'bot-tok-att', applicationId: 'app-att' },
+    config: normalizeChannelConfig('discord', { accessPolicy: 'allowlist', allowedSenders: ['u-att'] }),
+  });
+  const adapter = getChannelAdapter('discord');
+  const OriginalWebSocket = globalThis.WebSocket;
+  const sockets: EventTarget[] = [];
+  class FakeWebSocket extends EventTarget {
+    readyState = 1;
+    send() {}
+    close() { this.readyState = 3; }
+    constructor() {
+      super();
+      sockets.push(this);
+      setTimeout(() => this.dispatchEvent(new Event('open')), 0);
+    }
+  }
+  globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+
+  const received: InboundChannelEvent[] = [];
+  const fetchStub = (async (url: string | URL | Request) => {
+    if (String(url).endsWith('/gateway/bot')) {
+      return Response.json({ url: 'wss://discord.example.test' });
+    }
+    return Response.json({ id: 'msg-att-1' });
+  }) as typeof fetch;
+
+  try {
+    const transport = await adapter.startTransport!(
+      channel,
+      { onInbound: async (ev) => { received.push(ev); } },
+      { fetchImpl: fetchStub },
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    sockets[0]!.dispatchEvent(new MessageEvent('message', {
+      data: JSON.stringify({
+        op: 0,
+        t: 'INTERACTION_CREATE',
+        d: {
+          id: 'inter-att-1',
+          type: 2,
+          token: 'tok-att',
+          application_id: 'app-att',
+          channel_id: 'dm-att-1',
+          user: { id: 'u-att', username: 'bob' },
+          data: {
+            name: 'design',
+            options: [
+              { name: 'prompt', type: 3, value: 'minimal poster' },
+              { name: 'reference', type: 11, value: '123456789012345678' },
+            ],
+            resolved: {
+              attachments: {
+                '123456789012345678': {
+                  id: '123456789012345678',
+                  filename: 'ref.png',
+                  content_type: 'image/png',
+                  url: 'https://cdn.discordapp.com/attachments/1/2/ref.png',
+                },
+              },
+            },
+          },
+        },
+      }),
+    }));
+    await new Promise((r) => setTimeout(r, 30));
+    await transport.stop();
+
+    assert.equal(received.length, 1);
+    assert.equal(received[0]!.text, '/design minimal poster');
+    assert.deepEqual(received[0]!.attachments, [
+      {
+        filename: 'ref.png',
+        mimeType: 'image/png',
+        url: 'https://cdn.discordapp.com/attachments/1/2/ref.png',
+      },
+    ]);
+  } finally {
+    globalThis.WebSocket = OriginalWebSocket;
+  }
 });

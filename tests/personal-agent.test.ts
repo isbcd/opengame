@@ -1243,4 +1243,33 @@ test('personal-agent /deploy stop stops publication or requests approval and nev
   assert.equal(publishCalls, 0);
   assert.equal(statusCalls, 1);
   assert.match(statusRes.title ?? '', /status/i);
+
+  // 5. `/deploy stop` when stopPublication throws NOT_FOUND normalizes cleanly to not_published instead of throwing
+  const notFoundStore = createMemoryPersonalAgentStore();
+  await notFoundStore.updateProfile(OWNER, { activeWorkerChatId: 'chat-game-1' });
+  const notFoundRuntime = createPersonalAgentRuntime({
+    store: notFoundStore,
+    sessions: fake.port,
+    deploy: {
+      publishProject: async () => { throw new Error('must not publish'); },
+      stopPublication: async () => {
+        const err = Object.assign(new Error('Publication not found'), { code: 'NOT_FOUND', status: 404 });
+        throw err;
+      },
+      getPublicationStatus: async () => ({ status: 'not_published', targetKind: 'game', projectId: 'game-proj-42' }),
+    },
+    publicOrigin: 'https://studio.example.test',
+  });
+  const notPubRes = await notFoundRuntime.channelPort.handleChannelTurn(OWNER, {
+    channelId: 'ch-feishu',
+    channelName: 'Feishu Bot',
+    platform: 'feishu',
+    senderId: 'ou_owner',
+    text: '/deploy stop',
+    command: 'deploy',
+    commandArgs: 'stop',
+    allowWebDeploy: true,
+    requireDeployApproval: false,
+  });
+  assert.match(notPubRes.text, /not currently published/i);
 });

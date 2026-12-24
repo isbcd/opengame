@@ -59,12 +59,58 @@ type DiscordSlashOption = {
   options?: DiscordSlashOption[];
 };
 
-export function formatDiscordSlashCommandText(data?: {
+type DiscordResolvedAttachment = {
+  id?: string;
+  filename?: string;
+  content_type?: string;
+  url?: string;
+};
+
+type DiscordSlashInteractionData = {
   name?: string;
   options?: DiscordSlashOption[];
-}): string {
+  resolved?: {
+    attachments?: Record<string, DiscordResolvedAttachment>;
+  };
+};
+
+export function extractDiscordSlashAttachments(
+  data?: DiscordSlashInteractionData,
+): InboundChannelEvent['attachments'] {
+  const resolved = data?.resolved?.attachments;
+  if (!resolved || typeof resolved !== 'object') return undefined;
+  const referencedIds: string[] = [];
+  const collectIds = (options?: DiscordSlashOption[]) => {
+    if (!Array.isArray(options)) return;
+    for (const opt of options) {
+      if (!opt || typeof opt !== 'object') continue;
+      if (Array.isArray(opt.options) && opt.options.length > 0) {
+        collectIds(opt.options);
+      } else if (opt.type === 11 && opt.value !== undefined && opt.value !== null) {
+        const id = String(opt.value).trim();
+        if (id) referencedIds.push(id);
+      }
+    }
+  };
+  collectIds(data?.options);
+  const candidates: DiscordResolvedAttachment[] = referencedIds.length > 0
+    ? referencedIds.map((id) => resolved[id]).filter((a): a is DiscordResolvedAttachment => Boolean(a))
+    : Object.values(resolved);
+  const mapped = candidates
+    .filter((a) => typeof a?.url === 'string' && a.url.trim().length > 0)
+    .slice(0, 5)
+    .map((a) => ({
+      filename: a.filename || 'attachment',
+      mimeType: a.content_type || 'application/octet-stream',
+      url: a.url!,
+    }));
+  return mapped.length > 0 ? mapped : undefined;
+}
+
+export function formatDiscordSlashCommandText(data?: DiscordSlashInteractionData): string {
   const commandName = typeof data?.name === 'string' ? data.name.trim() : '';
   if (!commandName) return '';
+  const resolvedAttachments = data?.resolved?.attachments;
   const parts: string[] = [`/${commandName}`];
   const walkOptions = (options?: DiscordSlashOption[]) => {
     if (!Array.isArray(options)) return;
@@ -81,6 +127,9 @@ export function formatDiscordSlashCommandText(data?: {
         }
       } else if (opt.value !== undefined && opt.value !== null) {
         const val = String(opt.value).trim();
+        if (opt.type === 11 && resolvedAttachments && val && resolvedAttachments[val]) {
+          continue;
+        }
         if (val) parts.push(val);
       }
     }
@@ -338,12 +387,10 @@ export const discordAdapter: ChannelAdapter = {
             const interactionId = typeof interaction.id === 'string' ? interaction.id : '';
             const token = typeof interaction.token === 'string' ? interaction.token : '';
             const interactionType = typeof interaction.type === 'number' ? interaction.type : undefined;
-            const data = interaction.data as {
+            const data = interaction.data as ({
               custom_id?: string;
               component_type?: number;
-              name?: string;
-              options?: DiscordSlashOption[];
-            } | undefined;
+            } & DiscordSlashInteractionData) | undefined;
             if (!interactionId || !token || !data) return;
             const member = interaction.member as { user?: { id?: string; username?: string; bot?: boolean } } | undefined;
             const user = member?.user ?? interaction.user as { id?: string; username?: string; bot?: boolean } | undefined;
@@ -357,6 +404,7 @@ export const discordAdapter: ChannelAdapter = {
             ) {
               const slashText = formatDiscordSlashCommandText(data);
               if (!slashText) return;
+              const slashAttachments = extractDiscordSlashAttachments(data);
               const applicationId = typeof interaction.application_id === 'string' && interaction.application_id.trim()
                 ? interaction.application_id.trim()
                 : (channel.credentials.applicationId?.trim() || botUserId);
@@ -385,6 +433,7 @@ export const discordAdapter: ChannelAdapter = {
                     chatType: interaction.guild_id ? 'group' : 'dm',
                     isMentioned: true,
                     text: slashText,
+                    ...(slashAttachments ? { attachments: slashAttachments } : {}),
                     ...(acked
                       ? {
                           contextMeta: {

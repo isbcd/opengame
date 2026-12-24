@@ -570,24 +570,38 @@ export async function toolWorkspaceDeploy(
     };
   }
 
-  const res = input.action === 'status'
-    ? await ctx.deploy.getPublicationStatus(ctx.owner, {
+  const isNotPublishedError = (err: unknown): boolean => {
+    if (!err || typeof err !== 'object') return false;
+    const rec = err as { code?: unknown; status?: unknown };
+    return rec.code === 'NOT_FOUND' || rec.status === 404;
+  };
+
+  let res: ChannelDeployResult;
+  if (input.action === 'status') {
+    res = await ctx.deploy.getPublicationStatus(ctx.owner, {
+      targetKind: target.targetKind,
+      projectId: target.projectId,
+    });
+  } else if (input.action === 'stop') {
+    try {
+      res = await ctx.deploy.stopPublication(ctx.owner, {
         targetKind: target.targetKind,
         projectId: target.projectId,
-      })
-    : input.action === 'stop'
-      ? await ctx.deploy.stopPublication(ctx.owner, {
-          targetKind: target.targetKind,
-          projectId: target.projectId,
-          requireApproval: Boolean(input.requireApproval),
-          channelPlatform: input.channelPlatform ?? 'feishu',
-        })
-      : await ctx.deploy.publishProject(ctx.owner, {
-          targetKind: target.targetKind,
-          projectId: target.projectId,
-          requireApproval: Boolean(input.requireApproval),
-          channelPlatform: input.channelPlatform ?? 'feishu',
-        });
+        requireApproval: Boolean(input.requireApproval),
+        channelPlatform: input.channelPlatform ?? 'feishu',
+      });
+    } catch (err) {
+      if (!isNotPublishedError(err)) throw err;
+      res = { status: 'not_published', targetKind: target.targetKind, projectId: target.projectId };
+    }
+  } else {
+    res = await ctx.deploy.publishProject(ctx.owner, {
+      targetKind: target.targetKind,
+      projectId: target.projectId,
+      requireApproval: Boolean(input.requireApproval),
+      channelPlatform: input.channelPlatform ?? 'feishu',
+    });
+  }
   const ok = input.action === 'stop'
     ? res.status === 'stopped' || res.status === 'approval_required'
     : input.action === 'status'

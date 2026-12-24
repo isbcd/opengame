@@ -498,6 +498,9 @@ export async function executeIntent(
               status: 'waiting',
               platform: source.platform,
             });
+          } else if (res.data.status === 'not_published') {
+            title = 'Not published';
+            text = res.data.message || `This ${res.data.targetKind} project is not currently published.`;
           } else {
             title = 'Could not stop publication';
             text = res.data.message || 'Use /deploy stop <game|design|motion> <projectId> to stop a published project.';
