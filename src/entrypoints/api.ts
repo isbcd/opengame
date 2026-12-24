@@ -96,6 +96,8 @@ import { publicDesignFiles, resolveDesignSystemFile } from '../../packages/desig
 import { injectRuntimeConfigIntoHtml } from '../../packages/observability/config.ts';
 import { studioWebObservability } from '../infra/web-sentry-build.ts';
 import { injectTrackingRuntimeConfigIntoHtml } from '../../shared/tracking-runtime-config.ts';
+import { studioScriptHashes } from './studio-script-hashes.ts';
+import { runtimeProductTag } from '../../shared/product-identity.ts';
 import { detectRequestCountry, injectRuntimeCountry } from '../../shared/runtime-country.ts';
 import { commitProjectEdit } from '../services/project-edit.ts';
 import type { CanvasFit, CanvasRatio } from '../../shared/composition-canvas.ts';
@@ -3675,6 +3677,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     appOrigin: appOriginUrl.origin,
     previewOrigin: previewHostIsolationEnabled && previewOriginUrl ? previewOriginUrl.origin : null,
     storagePublicOrigin: normalizeCspOrigin(config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT),
+    scriptHashes: studioScriptHashes(runtimeRoot),
     extraFrameOrigins: parsedExtraFrameOrigins.origins,
     amrSessionSyncOrigin: amrSessionSyncFrameOrigin(config),
     clarityEnabled: Boolean(cloudTracking.browserConfig().clarityProjectId),
@@ -5896,8 +5899,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const htmlSeoMeta = htmlCommunityEnabled && config.HTML_COMMUNITY_SEO_LLM_ENABLED
         ? '<meta name="html-community-seo" content="enabled">' : '';
       const previewOriginMeta = previewHostIsolationEnabled && previewOriginUrl
-        ? `<meta name="openmotion-preview-origin" content="${previewOriginUrl.origin}">`
-        : '';
+        ? `<meta name="openmotion-preview-origin" content="${previewOriginUrl.origin}">` : '';
       // Expose the browser request's auth hint (`guest` when OIDC has no session cookie or
       // Authorization header) and One Tap availability so Studio skips auth-only cold-load
       // fetches for guests without delaying sign-in transitions.
@@ -5915,8 +5917,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         : '';
       const routePreloadManifest = notFoundRoute ? null : await loadRoutePreloadManifest(studioBuildDir);
       const routePreloadHints = renderRoutePreloadHints(
-        routePreloadManifest,
-        notFoundRoute ? null : routePreloadKeyForPath(pathname, requestUrl.searchParams),
+        routePreloadManifest, notFoundRoute ? null : routePreloadKeyForPath(pathname, requestUrl.searchParams),
         renderedHtml,
         {
           acceptLanguage: c.req.header('accept-language'),
@@ -5924,7 +5925,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
           query: notFoundRoute ? undefined : requestUrl.searchParams,
         },
       );
-      const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;
+      const productScript = runtimeProductTag(runtimeProductId);
       const studioHtml = renderedHtml.replace('</head>',
         `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${htmlCommunityEnabled ? '' : ' data-html-community-disabled="1"'}${motionLane ? ' data-motion-lane="1"' : ''}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${htmlSeoMeta}${previewOriginMeta}</head>`);
       const legacyDocument = config.APP_MERGED_SITE_PASSTHROUGH && publicOrigin === appOriginUrl.origin;
@@ -5938,8 +5939,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         { publicOrigin, embeddedAuth, documentSecurityHeaders },
       );
       const originAgentClusterHeaders: Record<string, string> = previewHostIsolationEnabled
-        ? { 'Origin-Agent-Cluster': '?1' }
-        : {};
+        ? { 'Origin-Agent-Cluster': '?1' } : {};
       const clearProbe = headOnly || hasValidBrowserSession === undefined
         ? undefined : finishOidcProbe(config, browserCookies, hasValidBrowserSession);
       const htmlCacheHeaders = {
