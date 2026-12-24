@@ -84,7 +84,7 @@ async function uploadHandoffFiles(files: File[], previous?: (SuperAgentResourceA
   return { attachments, uploads, failedCount: files.length - attachments.length };
 }
 
-async function readHostedAccountIdentity(): Promise<HostedAccountIdentity | 'signed-out' | null> {
+async function readHostedAccountIdentity(): Promise<HostedAccountIdentity | 'signed-out' | 'incomplete' | null> {
   try {
     // A cached summary can outlive a session or workspace change in another tab.
     const account = await readHostedAccountSummary(false, false);
@@ -93,7 +93,7 @@ async function readHostedAccountIdentity(): Promise<HostedAccountIdentity | 'sig
     const appUserId = account.appUserId?.trim();
     const workspaceId = account.activeWorkspace?.id?.trim();
     const userId = account.userId?.trim();
-    return appUserId ? { appUserId, userId, workspaceId: userId ? workspaceId ?? '' : '' } : null;
+    return appUserId ? { appUserId, userId, workspaceId: userId ? workspaceId ?? '' : '' } : 'incomplete';
   } catch {
     console.warn('[useLandingHomeHandoff] Waiting for a verified account.');
     return null;
@@ -271,7 +271,7 @@ function useStudioLandingHomeHandoff({
       const epoch = latestRef.current.cloudAccountEpoch;
       const current = owner && refresh ? await readHostedAccountIdentity() : owner;
       if (!stillHere()) return 'left';
-      if (current === 'signed-out' || (owner && !current?.workspaceId) || epoch !== latestRef.current.cloudAccountEpoch) return 'wait';
+      if (current === 'signed-out' || current === 'incomplete' || (owner && !current?.workspaceId) || epoch !== latestRef.current.cloudAccountEpoch) return 'wait';
       if (!sameHostedAccountIdentity(owner, current) || (owner && pageOwnerChanged(owner))) {
         stopForOwner(handoffId, urlHref);
         return 'stop';
@@ -485,17 +485,23 @@ function useStudioLandingHomeHandoff({
 
           if (peeked.ownerKind === 'unknown' && !peeked.ownerAccountId) return stopForOwner(homeHandoffId, url.href);
           const verifyOwner = tracksCloudAccountEpoch || peeked.ownerKind === 'unknown' || peeked.ownerWorkspaceId !== undefined;
-          const owner = verifyOwner ? await readHostedAccountIdentity() : null;
+          const identity = verifyOwner ? await readHostedAccountIdentity() : null;
           if (pastLimit() || !mounted.current || currentGameUrl().href !== url.href) return;
-          if (owner === 'signed-out') { clearReadLimit(); unavailable = true; return; }
           const prior = claimedRef.current?.id === homeHandoffId ? claimedRef.current : null;
           if (prior?.guestIdentityUncertain && !prior.owner) return explainGuestFailure();
+          if (identity === 'signed-out' || (verifyOwner && identity === null)) {
+            if (identity === 'signed-out') clearReadLimit();
+            else readFailure = 'account';
+            unavailable = true;
+            return;
+          }
+          const owner = identity === 'incomplete' ? null : identity;
           if ((prior?.owner && owner && conflictsWithLandingOwner(prior.owner, owner)) ||
               landingOwnerAccess(peeked, owner) === 'mismatch' || (owner && pageOwnerChanged(owner))) {
             stopForOwner(homeHandoffId, url.href);
             return;
           }
-          const incomplete = verifyOwner && !owner?.workspaceId;
+          const incomplete = verifyOwner && (identity === 'incomplete' || !owner?.workspaceId);
           const attempt: NonNullable<typeof claimedRef.current> = prior ?? { id: homeHandoffId, owner };
           if (owner && !attempt.owner?.workspaceId) attempt.owner = owner;
           if (incomplete && peeked.ownerKind === 'guest') attempt.guestIdentityUncertain = true;
@@ -512,7 +518,9 @@ function useStudioLandingHomeHandoff({
             (!latestRef.current.agentsLoaded || (!tracksCloudAccountEpoch && !Array.isArray(selected?.models))));
           if (waitingForModel && !verifyOwner) return clearReadLimit();
           const bindOnly = incomplete || waitingForModel || accountEpochChanged();
-          const claimed = await claimLandingHomeHandoff(homeHandoffId, tabId, owner, bindOnly);
+          const claimed = identity === 'incomplete'
+            ? await claimLandingHomeHandoff(homeHandoffId, tabId, owner, bindOnly, true)
+            : await claimLandingHomeHandoff(homeHandoffId, tabId, owner, bindOnly);
           if (pastLimit()) return;
           if (claimed.status === 'unavailable') {
             writeFailed = claimed.writeFailed === true;
@@ -538,6 +546,7 @@ function useStudioLandingHomeHandoff({
             return;
           }
           if (bindOnly || claimed.status === 'bound') {
+            if (peeked.ownerKind === 'guest' && identity === 'incomplete') return explainGuestFailure();
             if (incomplete || retryQueuedRef.current) unavailable = true;
             return;
           }
@@ -584,7 +593,7 @@ function useStudioLandingHomeHandoff({
           if (owner) {
             const accountAfterUpload = await readHostedAccountIdentity();
             if (pastLimit()) return;
-            if (accountAfterUpload === 'signed-out' || !accountAfterUpload?.workspaceId) {
+            if (accountAfterUpload === 'signed-out' || accountAfterUpload === 'incomplete' || !accountAfterUpload?.workspaceId) {
               if (accountAfterUpload !== 'signed-out') readFailure = 'account';
               else clearReadLimit();
               unavailable = true;

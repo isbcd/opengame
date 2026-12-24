@@ -82,7 +82,7 @@ function removeDraft(id?: string) {
   try { safeSessionStorage()?.removeItem(key); } catch { /* Storage can become unavailable. */ }
 }
 
-export function useLandingDraft(options: DraftOptions, identify: () => Promise<HostedAccountIdentity | 'signed-out' | null>) {
+export function useLandingDraft(options: DraftOptions, identify: () => Promise<HostedAccountIdentity | 'signed-out' | 'incomplete' | null>) {
   const { active, cloudGuest, cloudAccountEpoch, chatId } = options;
   const latest = useRef(options);
   latest.current = options;
@@ -165,7 +165,7 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     if (!saved) return;
     let cancelled = false;
     void identify().then(owner => {
-      if (cancelled || currentGameUrl().href !== url.href || !owner) return;
+      if (cancelled || currentGameUrl().href !== url.href || !owner || owner === 'incomplete') return;
       if (owner !== 'signed-out' && !owner.workspaceId) return;
       if (readDraft()?.payload.requestId !== saved.payload.requestId) return;
       if (owner === 'signed-out' || !sameHostedAccountIdentity(owner, saved.owner)) { leave(); return; }

@@ -117,7 +117,7 @@ it('rejects a different Studio user even when the app account and workspace matc
   } finally { await close(); }
 });
 
-it('keeps a guest draft blocked after a failed first account read even when the same tab recovers', async () => {
+it.each(['same tab', 'reload', 'incomplete'])('retries only inconclusive first guest account reads on %s', async scenario => {
   const { IDBFactory } = await import('fake-indexeddb');
   const actual = await vi.importActual<typeof import('./landingHomeHandoff')>('./landingHomeHandoff');
   const { mount, storage, controls, notice, close } = setup();
@@ -138,18 +138,29 @@ it('keeps a guest draft blocked after a failed first account read even when the 
     });
     mocks.read.mockImplementation(actual.readLandingHomeHandoff);
     mocks.claim.mockImplementation(actual.claimLandingHomeHandoff);
-    mocks.account.mockRejectedValueOnce(new Error('temporary failure'));
+    if (scenario === 'incomplete') mocks.account.mockResolvedValueOnce({ state: 'signed-in', activeWorkspace: null });
+    else mocks.account.mockRejectedValueOnce(new Error('temporary failure'));
     await mount(1);
-    await vi.waitFor(() => expect(notice).toHaveBeenCalledTimes(1));
-    await act(async () => controls.setEpoch(2));
-    await flush();
-    await mount(2);
-    await vi.waitFor(() => expect(notice).toHaveBeenCalledTimes(2));
-    expect(mocks.account).toHaveBeenCalledTimes(2);
-    expect(mocks.claim.mock.calls[1][2]).toMatchObject({ userId: 'A', appUserId: 'app-A' });
-    expect(await mocks.claim.mock.results[1].value).toEqual({ status: 'unverified-guest' });
-    expect(await actual.readLandingHomeHandoff(id)).toMatchObject({ prompt: 'guest text' });
-    expect(mocks.hold).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(mocks.account).toHaveBeenCalledTimes(1));
+    if (scenario === 'incomplete') {
+      await vi.waitFor(() => expect(notice).toHaveBeenCalledTimes(1));
+      expect(mocks.claim).toHaveBeenCalledWith(id, expect.any(String), null, true, true);
+      await mount(2);
+      await vi.waitFor(() => expect(notice).toHaveBeenCalledTimes(2));
+      expect(await mocks.claim.mock.results[1].value).toEqual({ status: 'unverified-guest' });
+      expect(await actual.readLandingHomeHandoff(id)).toMatchObject({ prompt: 'guest text' });
+      expect(mocks.hold).not.toHaveBeenCalled();
+    } else {
+      expect(mocks.claim).not.toHaveBeenCalled();
+      expect(mocks.hold).not.toHaveBeenCalled();
+      if (scenario === 'reload') await mount(2);
+      else await act(async () => controls.setEpoch(2));
+      await vi.waitFor(() => expect(mocks.hold).toHaveBeenCalledTimes(1));
+      expect(mocks.claim).toHaveBeenCalledExactlyOnceWith(id, expect.any(String),
+        expect.objectContaining({ userId: 'A', appUserId: 'app-A' }), false);
+      expect(mocks.hold).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'guest text', autoSend: false }));
+      expect(notice).not.toHaveBeenCalled();
+    }
     expect(mocks.remove).not.toHaveBeenCalled();
   } finally { await close(); }
 });
