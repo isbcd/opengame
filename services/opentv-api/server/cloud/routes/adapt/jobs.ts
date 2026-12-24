@@ -9,7 +9,7 @@ import { register, type Output } from '../../workers/media/db.ts';
 import { transaction } from '../projects/common.ts';
 import { checkedBeats, selection, type SourceInfo } from './analysis-clock.ts';
 import { draftSchema, mediaUrl, save, session, validDraft, type Document, type Reference } from './store.ts';
-import { takePrompt } from './workflow.ts';
+import { stagedPrompt } from './workflow.ts';
 import { durationMismatch, fitsDuration } from './direction/duration.ts';
 
 export type Kind = 'adapt_analyze' | 'adapt_regenerate_suggestions' | 'adapt_draft_script'
@@ -150,9 +150,9 @@ async function complete(tx: PoolClient, ticket: Ticket, result: Record<string, u
       const edit = staging.parse(result);
       const shots = detail.draft?.shots ?? [];
       const index = shots.findIndex(s => s.index === ticket.input.index);
-      if (index < 0 || edit.index !== ticket.input.index) throw new Error('Shot mismatch');
+      if (!detail.draft || index < 0 || edit.index !== ticket.input.index) throw new Error('Shot mismatch');
       const takes = shots.map((s, i) => i === index ? { ...s, ...edit } : s);
-      const prompt = takePrompt(takes, index, detail.draft?.characters);
+      const prompt = stagedPrompt(detail.draft, takes, index);
       const run = doc.runs[runId];
       // Keep concurrent previews distinct and bounded. Approval happens on
       // the canvas; completing a preview must not alter draft or run status.

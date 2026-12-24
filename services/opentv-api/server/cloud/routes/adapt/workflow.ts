@@ -6,7 +6,8 @@ import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cl
 import { planSteps } from '../../workers/gen/plan.ts';
 import { createProject } from '../projects/templates.ts';
 import { durationMismatch, durationUnsupported, fitsDuration } from './direction/duration.ts';
-import { motionAtCut } from './direction/continuity.ts';
+import { motionAtCut, sameMoment } from './direction/continuity.ts';
+import { stageTake, staging } from './shots.ts';
 import { mediaUrl, save, type Document, type Draft } from './store.ts';
 
 // Model profiles quote whole seconds. Keep the draft intact and never shorten an action at a half-second cut.
@@ -59,6 +60,32 @@ export function bindCast(doc: Document, characters: Draft['characters']) {
   });
 }
 
+export function stagedPrompt(draft: Draft, shots: NonNullable<Draft['shots']>, index: number,
+  stage = staging.safeParse(draft).data) {
+  const prompt = takePrompt(shots, index, draft.characters);
+  return stage ? stageTake(stage, shots[index], prompt, sameMoment(shots[index - 1], shots[index])).prompt : prompt;
+}
+
+export function shootingGraph(draft: Draft, shots: NonNullable<Draft['shots']>, model: string, aspectRatio: Document['analysis']['aspectRatio']) {
+  const stage = staging.safeParse(draft).data;
+  const nodes = shots.map((shot, i) => ({
+    id: 'shot-' + (i + 1), type: 'video' as const, position: { x: 360 * i, y: 0 },
+    data: {
+      nodeType: 'video' as const, label: shot.title ?? String(shot.index), status: 'idle' as const,
+      model, prompt: stagedPrompt(draft, shots, i, stage),
+      durationSec: shot.durationSec, aspectRatio,
+    },
+  }));
+  const edges = nodes.slice(1).map((node, i) => {
+    const next = shots[i + 1];
+    // Reverse angles share the action state in the prompt, not the camera.
+    const continues = next.handoff === 'continue' && sameMoment(shots[i], next);
+    return { id: 'cut-' + i, source: nodes[i].id, target: node.id,
+      targetHandle: continues ? 'adapt_continue' : 'adapt_sequence' };
+  });
+  return { nodes, edges, aspectRatio };
+}
+
 export async function build(tx: PoolClient, actor: WorkspaceActor, doc: Document, run: string,
   draft: Draft, videoModel?: string) {
   const { workspaceId: ws, memberId } = actor;
@@ -71,16 +98,8 @@ export async function build(tx: PoolClient, actor: WorkspaceActor, doc: Document
   const shots = shootingShots(draft.shots ?? []);
   if (!fitsDuration(shots, target, profile?.allowedTakeSeconds)) throw new Denied(409, durationMismatch);
   const aspectRatio = draft.aspectRatio ?? doc.analysis.aspectRatio;
-  const nodes = shots.map((shot, i) => ({
-    id: 'shot-' + (i + 1), type: 'video' as const, position: { x: 360 * i, y: 0 },
-    data: {
-      nodeType: 'video' as const, label: shot.title ?? String(shot.index), status: 'idle' as const,
-      model, prompt: takePrompt(shots, i, draft.characters),
-      durationSec: shot.durationSec, aspectRatio,
-    },
-  }));
-  const edges = nodes.slice(1).map((node, i) => ({ id: 'cut-' + i, source: nodes[i].id, target: node.id }));
-  const graph = { nodes, edges, aspectRatio };
+  const graph = shootingGraph(draft, shots, model, aspectRatio);
+  const { nodes, edges } = graph;
   planSteps(graph);
   const project = await createProject(tx, ws, memberId, adaptedTitle, actor.workspaceType);
   const canvasId = randomUUID();
