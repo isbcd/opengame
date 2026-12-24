@@ -258,6 +258,37 @@ describe('Auth journey instrumentation', () => {
     assert.equal(transaction.journeyId, journeyId);
   });
 
+  for (const hasAmrIdentity of [true, false]) {
+    it(`uses ${hasAmrIdentity ? 'AMR identities' : 'the fallback user ID without a workspace'} for session_established`, async () => {
+      const actors: unknown[] = [];
+      const { app, store, setLatestNonce } = await createOidcHarness({
+        cloudTracking: {
+          trackAuthJourneyStage(actor, props) {
+            if (props.stage === 'session_established') actors.push(actor);
+            return true;
+          },
+        },
+      });
+      const oidcSub = 'journey-user-sub';
+      const membership = hasAmrIdentity
+        ? await store.projectAmrUserAndWorkspace({
+            oidcSub, appUserId: 'usr_journey', displayName: 'Journey Player',
+            externalWorkspaceId: 'ws_journey', workspaceName: 'Journey Workspace', role: 'owner',
+          })
+        : store.seedWorkspace({ oidcSub });
+      const login = await app.request('/auth/login?returnTo=/explore');
+      const authorize = new URL(login.headers.get('location')!);
+      setLatestNonce(authorize.searchParams.get('nonce')!);
+      const callback = await app.request(`/auth/callback?code=ok&state=${authorize.searchParams.get('state')}`, {
+        headers: { Cookie: login.headers.getSetCookie().map(value => value.split(';')[0]).join('; ') },
+      });
+      assert.equal(callback.status, 302);
+      assert.deepEqual(actors, [hasAmrIdentity
+        ? { accountId: 'usr_journey', workspaceId: 'ws_journey' }
+        : { accountId: membership.user.id }]);
+    });
+  }
+
   it('preserves metadata across all silent OIDC journey stages without URL attempt_id', async () => {
     const stages: Array<Record<string, unknown>> = [];
     const tracking = { trackAuthJourneyStage: (_actor: unknown, props: Record<string, unknown>) => { stages.push(props); return true; } } as unknown as Pick<CloudTrackingHandle, 'trackAuthJourneyStage'>;

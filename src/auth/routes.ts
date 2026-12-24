@@ -1018,7 +1018,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           }),
         );
       }
-      authJourney.established(deps.cache, emitJourneyStage, journey, session.tokenHash, membership.user.id, membership.workspace.id);
+      authJourney.established(deps.cache, emitJourneyStage, journey, session.tokenHash, membership);
       if (!desktopTarget) headers.append('Set-Cookie', attempt.probeCookie(deps.config));
       const switchScript = sameAccount ? clearSwitch : accountSwitchScript(state, { phase: 'callback' });
       if (popup && !desktopTarget) {

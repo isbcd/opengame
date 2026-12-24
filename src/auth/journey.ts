@@ -4,7 +4,7 @@ import { sanitizeBrowserDeviceId, sanitizeEntryId, sanitizeHookId } from '../clo
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import type { AuthKeyValueCache } from './key-value-cache.ts';
 import { readBrowserSessionToken } from './session.ts';
-import { sha256Hex } from './store.ts';
+import { sha256Hex, type MembershipResolution } from './store.ts';
 import type { Context } from 'hono';
 import type { AppConfig } from '../infra/config.ts';
 import { finishOidcProbe } from './oidc-diagnostics.ts';
@@ -98,10 +98,13 @@ export function verifiedJourney(c: Context, meta: VerifiedOidcTransaction): Jour
 // Keep correlation server-side. Existing session and diagnostic cookies remain unchanged.
 export function established(
   cache: AuthKeyValueCache | undefined, emit: AuthJourneyEmitter, journey: Journey | undefined,
-  sessionHash: string, accountId: string, workspaceId: string,
+  sessionHash: string, membership: MembershipResolution,
 ): void {
   if (!journey) return;
-  emit({ ...journey, stage: 'session_established' }, { accountId, workspaceId });
+  emit({ ...journey, stage: 'session_established' }, {
+    accountId: membership.user.appUserId ?? membership.user.id,
+    workspaceId: membership.workspace.externalWorkspaceId ?? undefined,
+  });
   void saveJourney(cache, sessionHash, journey, 60);
 }
 
