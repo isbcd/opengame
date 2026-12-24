@@ -28,6 +28,40 @@ function makeConfig(overrides: Record<string, string | undefined> = {}): AppConf
 }
 
 describe('Studio document CSP frame-src allowlist', () => {
+  it('allows the silent sign-in issuer only in frame-src for active OIDC configurations', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'om-oidc-csp-'));
+    try {
+      const build = path.join(root, 'studio', 'build');
+      await mkdir(build, { recursive: true });
+      await writeFile(path.join(build, 'index.html'), '<!doctype html><html><head></head><body>studio</body></html>');
+      for (const [mode, issuer, enforce] of [
+        ['oidc', 'https://test-id.example.org:8443/oidc', true],
+        ['oidc', 'https://id.example.org/', false],
+        ['dev', 'https://unused.example.org/', true],
+      ] as const) {
+        const { app } = createApiApp({
+          config: makeConfig({
+            AUTH_MODE: mode, OIDC_ISSUER: issuer, OIDC_CLIENT_ID: 'studio', SESSION_SECRET: 'x'.repeat(32),
+            STUDIO_CSP_ENFORCE: String(enforce), STUDIO_CSP_EXTRA_FRAME_ORIGINS: 'https://partner.example.org',
+          }),
+          logger: createLogger({ sink: () => {} }),
+          db: {} as never, storage: {} as never, queues: {} as never, eventBus: {} as never,
+          authStore: new InMemoryAuthStore(), authCache: new InMemoryAuthCache(), disableWelcomeBootstrap: true, runtimeRoot: root,
+        });
+        const res = await app.request('https://app.open-design.ai/');
+        assert.equal(res.status, 200);
+        const csp = res.headers.get(enforce ? 'content-security-policy' : 'content-security-policy-report-only')!;
+        const frames = parseFrameSrcTokens(csp);
+        const origin = new URL(issuer).origin;
+        assert.equal(frames.includes(origin), mode === 'oidc');
+        assert.ok(frames.includes('https://partner.example.org'));
+        assert.ok(!csp.replace(/frame-src [^;]+/, '').includes(origin));
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('derives default embeddable community and external playable origins while excluding non-embeddable entries', () => {
     const headers = buildStudioDocumentSecurityHeaders({ previewOrigin: 'https://preview.open-design.ai' });
     assert.equal(headers['Content-Security-Policy'], "frame-ancestors 'none'");

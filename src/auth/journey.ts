@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { isUuid } from '../../shared/project-validation.ts';
 import { sanitizeHookId } from '../cloud-tracking-identifiers.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
-import type { AppConfig } from '../infra/config.ts';
-import { finishOidcProbe, OidcAttempt, type OidcProbeJourneyEvent } from './oidc-diagnostics.ts';
+import type { AuthKeyValueCache } from './key-value-cache.ts';
+import { readBrowserSessionToken } from './session.ts';
+import { sha256Hex } from './store.ts';
+import type { Context } from 'hono';
 import { sanitizeV2EntityId, sanitizeV2Uuid } from '../../tracking/v2/contract.ts';
-import type { OidcJourneyStage, OidcJourneyStageEvent, VerifiedOidcTransaction } from './oidc.ts';
+import type { OidcJourneyStageEvent, VerifiedOidcTransaction } from './oidc.ts';
 
 export function isAuthJourneyTrackingSuppressed(dnt: string | undefined, gpc: string | undefined, tracking: string | undefined): boolean {
   return dnt === '1' || gpc === '1' || tracking === 'off';
@@ -17,7 +19,13 @@ export type AuthJourneyEmitter = (
 ) => void;
 
 export function createAuthJourneyEmitter(tracking: CloudTrackingHandle | undefined): AuthJourneyEmitter {
-  return (event, context) => emitAuthJourneyStage(tracking, event, context);
+  return (event, context) => {
+    try {
+      emitAuthJourneyStage(tracking, event, context);
+    } catch {
+      // Telemetry failures must never interrupt authentication.
+    }
+  };
 }
 
 export function resolveAuthJourneyId(
@@ -40,7 +48,7 @@ export function createOidcLoginJourney(
   transport: OidcJourneyStageEvent['transport'],
 ): { journeyId: string | undefined; transport: OidcJourneyStageEvent['transport']; onJourneyStage: (event: OidcJourneyStageEvent) => void } {
   const journeyId = resolveAuthJourneyId(trackingSuppressed, requested, entryId);
-  emitOidcEntry(emit, journeyId, transport, hookId, entryId, attemptId, deviceId);
+  if (journeyId) emit({ journeyId, transport, hookId, entryId, attemptId, stage: 'entry_start' }, { deviceId });
   return { journeyId, transport, onJourneyStage: event => emit(event, { deviceId }) };
 }
 
@@ -51,6 +59,7 @@ export function emitAuthJourneyStage(
 ): void {
   if (!tracking || !isUuid(event.journeyId)) return;
   const hookId = sanitizeHookId(event.hookId);
+  const entryId = sanitizeV2EntityId(event.entryId);
   const attemptId = sanitizeV2EntityId(event.attemptId);
   tracking.trackAuthJourneyStage(
     {
@@ -64,131 +73,58 @@ export function emitAuthJourneyStage(
       stage: event.stage,
       transport: event.transport,
       ...(hookId ? { hook_id: hookId } : {}),
-      ...(event.entryId ? { entry_id: event.entryId } : {}),
+      ...(entryId ? { entry_id: entryId } : {}),
       ...(attemptId ? { attempt_id: attemptId } : {}),
     },
   );
 }
 
-export function emitOidcJourneyStage(
-  emit: AuthJourneyEmitter,
-  stage: OidcJourneyStage,
-  journeyId: string | undefined,
-  trackingSuppressed: boolean,
-  meta: Pick<VerifiedOidcTransaction, 'hookId' | 'entryId' | 'attemptId' | 'transport'> | undefined,
-  context?: { deviceId?: string; accountId?: string; workspaceId?: string },
+export function suppressed(c: Context): boolean {
+  return isAuthJourneyTrackingSuppressed(c.req.header('dnt'), c.req.header('sec-gpc'), c.req.query('tracking'));
+}
+
+type Journey = Omit<OidcJourneyStageEvent, 'stage'>;
+
+export function verifiedJourney(c: Context, meta: VerifiedOidcTransaction): Journey | undefined {
+  if (!meta.journeyId || meta.trackingSuppressed || suppressed(c)) return;
+  const { journeyId, transport, hookId, entryId, attemptId } = meta;
+  return { journeyId, transport, hookId, entryId, attemptId };
+}
+
+// Keep correlation server-side. Existing session and diagnostic cookies remain unchanged.
+export function established(
+  cache: AuthKeyValueCache | undefined, emit: AuthJourneyEmitter, journey: Journey | undefined,
+  sessionHash: string, accountId: string, workspaceId: string,
 ): void {
-  if (trackingSuppressed || !journeyId || !meta) return;
-  emit({
-    journeyId,
-    stage,
-    transport: meta.transport,
-    ...(meta.hookId ? { hookId: meta.hookId } : {}),
-    ...(meta.entryId ? { entryId: meta.entryId } : {}),
-    ...(meta.attemptId ? { attemptId: meta.attemptId } : {}),
-  }, context);
+  if (!journey) return;
+  emit({ ...journey, stage: 'session_established' }, { accountId, workspaceId });
+  void saveJourney(cache, sessionHash, journey, 60);
 }
 
-export function emitJourneyEntryStart(
-  emit: AuthJourneyEmitter,
-  journeyId: string | undefined,
-  transport: OidcJourneyStageEvent['transport'],
-  meta: Pick<OidcJourneyStageEvent, 'hookId' | 'entryId' | 'attemptId'> = {},
-  context?: { deviceId?: string },
-): void {
-  if (!journeyId) return;
-  emit({ journeyId, stage: 'entry_start', transport, ...meta }, context);
+export async function saveJourney(cache: AuthKeyValueCache | undefined, key: string, journey: Journey, ttl: number) {
+  try {
+    await cache?.set('om:journey:' + key, JSON.stringify(journey), ttl);
+  } catch {
+    // A missed probe is preferable to failing login.
+  }
 }
 
-export function emitOidcEntry(
-  emit: AuthJourneyEmitter,
-  journeyId: string | undefined,
-  transport: OidcJourneyStageEvent['transport'],
-  hookId: string | undefined,
-  entryId: string | undefined,
-  attemptId: string | undefined,
-  deviceId: string | undefined,
-): void {
-  emitJourneyEntryStart(emit, journeyId, transport, {
-    ...(hookId ? { hookId } : {}),
-    ...(entryId ? { entryId } : {}),
-    ...(attemptId ? { attemptId } : {}),
-  }, { deviceId });
+export async function takeJourney(cache: AuthKeyValueCache | undefined, key: string): Promise<Journey | undefined> {
+  try {
+    const raw = await cache?.getdel?.('om:journey:' + key);
+    if (raw) return JSON.parse(raw);
+  } catch {
+    // Optional telemetry may be unavailable.
+  }
 }
 
-export function captureOidcTransactionJourney(
-  attempt: OidcAttempt,
-  emit: AuthJourneyEmitter,
-  meta: VerifiedOidcTransaction,
-): void {
-  attempt.journeyId = meta.journeyId;
-  attempt.hookId = meta.hookId;
-  attempt.entryId = meta.entryId;
-  attempt.attemptId = meta.attemptId;
-  attempt.trackingSuppressed = meta.trackingSuppressed;
-  attempt.transport = meta.transport;
-  emitOidcJourneyStage(emit, 'callback_received', meta.journeyId, meta.trackingSuppressed, meta);
-}
-
-export function createOidcTransactionJourneyCallback(
-  attempt: OidcAttempt,
-  emit: AuthJourneyEmitter,
-  onMeta: (meta: VerifiedOidcTransaction) => void,
-): (meta: VerifiedOidcTransaction) => void {
-  return meta => {
-    onMeta(meta);
-    captureOidcTransactionJourney(attempt, emit, meta);
-  };
-}
-
-export function getOidcProbeCookie(attempt: OidcAttempt, config: AppConfig): string | undefined {
-  return attempt.probeCookie(config);
-}
-
-export function appendProbeCookie(headers: Headers, cookie: string | undefined): void {
-  if (cookie) headers.append('Set-Cookie', cookie);
-}
-
-export function appendAuthJourneyProbe(
-  headers: Headers,
-  config: AppConfig,
-  cookies: Record<string, string>,
-  authenticated: boolean,
-  emit: AuthJourneyEmitter,
-  context?: { accountId?: string; workspaceId?: string },
-  trackingSuppressed = false,
-): void {
-  const clearProbe = finishAuthJourneyProbe(config, cookies, authenticated, emit, context, trackingSuppressed);
-  if (clearProbe) headers.append('Set-Cookie', clearProbe);
-}
-
-export function finishAuthJourneyProbe(
-  config: AppConfig,
-  cookies: Record<string, string>,
-  authenticated: boolean,
-  emit: AuthJourneyEmitter,
-  context?: { accountId?: string; workspaceId?: string },
-  trackingSuppressed = false,
-): string | undefined {
-  return finishOidcProbe(config, cookies, authenticated, (event: OidcProbeJourneyEvent) => emit(event, context), trackingSuppressed);
-}
-
-export function finishAuthJourneyProbeWithTracking(
-  config: AppConfig,
-  cookies: Record<string, string>,
-  authenticated: boolean,
-  tracking: CloudTrackingHandle | undefined,
-): string | undefined {
-  return finishAuthJourneyProbe(config, cookies, authenticated, createAuthJourneyEmitter(tracking));
-}
-
-export function emitOidcSessionEstablished(
-  emit: AuthJourneyEmitter,
-  journeyId: string | undefined,
-  trackingSuppressed: boolean,
-  meta: Pick<VerifiedOidcTransaction, 'hookId' | 'entryId' | 'attemptId' | 'transport'> | undefined,
-  accountId: string,
-  workspaceId: string,
-): void {
-  emitOidcJourneyStage(emit, 'session_established', journeyId, trackingSuppressed, meta, { accountId, workspaceId });
+export async function probe(
+  c: Context, cache: AuthKeyValueCache | undefined, tracking: CloudTrackingHandle | undefined,
+  cookies: Record<string, string>, authenticated: boolean,
+) {
+  if (!tracking || !authenticated || c.req.header('authorization')) return;
+  const token = readBrowserSessionToken(cookies);
+  if (!token) return;
+  const journey = await takeJourney(cache, sha256Hex(token));
+  if (journey && !suppressed(c)) createAuthJourneyEmitter(tracking)({ ...journey, stage: 'first_probe_succeeded' });
 }

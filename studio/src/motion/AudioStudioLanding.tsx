@@ -11,6 +11,7 @@ import { StudioLandingHero } from './StudioLandingHero';
 import './skills.css';
 import './sceneDiscovery.css';
 import '../../../packages/design-system/studio/discovery.css';
+import { publicUrl } from '../utils/publicBase';
 
 /** Sound Studio home with its banner and audio template grid. */
 export function AudioStudioLanding({ destination, active, onPrompt, onCreate }: {
@@ -31,7 +32,7 @@ export function AudioStudioLanding({ destination, active, onPrompt, onCreate }: 
   const togglePlayback = (source?: string) => {
     const element = audio.current;
     if (!element || !source) return;
-    if (element.getAttribute('src') !== source) element.src = source;
+    if (element.getAttribute('src') !== publicUrl(source)) element.src = source;
     else if (!element.paused) { element.pause(); return; }
     void element.play().catch(() => {});
   };

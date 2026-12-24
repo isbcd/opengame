@@ -1,3 +1,4 @@
+export { sanitizeBrowserDeviceId, sanitizeEntryId, sanitizeHookId } from './cloud-tracking-identifiers.ts';
 import { TracertNode, type FlushResult as TracertFlushResult } from '@powerformer/lens/plugins/tracert/node';
 import {
   CLOUD_ALLOWED_STUDIO_EVENTS,

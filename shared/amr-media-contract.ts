@@ -1,4 +1,4 @@
-import type { MediaModelLimits } from './gateway.ts';
+import type { MediaModelLimits, Model } from './gateway.ts';
 
 /**
  * TRANSITIONAL AMR MEDIA CONTRACT REGISTRY (PRE-SDK CONSOLIDATION LAYER)
@@ -131,11 +131,12 @@ export function getAmrImageReferenceCap(modelId: unknown): number | undefined {
  * Fallback audio behavior when a video model omits `capabilities.audio`.
  * - `wan-2.7`: AMR's first-release video adapter rejects `generate_audio=false` (locked on).
  * - `magi-2`: Sand.ai native audio rejects `generate_audio=false` (locked on).
- * - `doubao-seedance-2-5-*`: toggleable native audio defaulting to on.
+ * - Seedance 2.5 and 2.6: toggleable native audio defaulting to on.
  */
 const AMR_VIDEO_AUDIO_FALLBACKS: Readonly<Record<string, AmrVideoAudioFallback>> = Object.freeze({
   'wan-2.7': 'always_on',
   'magi-2': 'always_on',
+  'doubao-seedance-2-6-261215': 'toggle_on',
   'doubao-seedance-2-5-260628': 'toggle_on',
   'doubao-seedance-2-5-flash-261115': 'toggle_on',
 });
@@ -150,12 +151,59 @@ export function getAmrVideoAudioFallback(modelId: unknown): AmrVideoAudioFallbac
  */
 const AMR_FIRST_FRAME_RATIO_MODELS = new Set<string>([
   'wan-2.7',
+  'doubao-seedance-2-6-261215',
   'doubao-seedance-2-5-260628',
   'doubao-seedance-2-5-flash-261115',
 ]);
 
-export function isAmrFirstFrameRatioModel(modelId: unknown): boolean {
+function isAmrFirstFrameRatioModel(modelId: unknown): boolean {
   return typeof modelId === 'string' && AMR_FIRST_FRAME_RATIO_MODELS.has(modelId);
+}
+
+// Seedance 2.6 permits fixed ratios for reference images. Only frame roles constrain geometry.
+function amrRequiresFrameRoleForRatio(modelId: string): boolean {
+  return modelId === 'doubao-seedance-2-6-261215';
+}
+
+export type GenerationImageInput = boolean | readonly { role?: string }[];
+
+export function hasGenerationImage(input: GenerationImageInput): boolean {
+  return typeof input === 'boolean' ? input : input.length > 0;
+}
+
+/** Keep pinned roles separate from parameters.images, which contains provider asset IDs. */
+export function usesInputImageRatio(
+  model: Pick<Model, 'provider' | 'modality' | 'modelId' | 'defaults' | 'nativeOptions'>,
+  input: GenerationImageInput,
+  parameters: Record<string, unknown> = {},
+): boolean {
+  if (model.modality !== 'video') {
+    return false;
+  }
+  const explicitAdaptiveFlag = typeof model.nativeOptions?.first_frame_requires_adaptive_ratio === 'boolean'
+    ? model.nativeOptions.first_frame_requires_adaptive_ratio
+    : typeof model.nativeOptions?.firstFrameRequiresAdaptiveRatio === 'boolean'
+      ? model.nativeOptions.firstFrameRequiresAdaptiveRatio
+      : undefined;
+  const openDesignAllowlisted = ['opendesign', 'account'].includes(model.provider) && isAmrFirstFrameRatioModel(model.modelId);
+  const requiresAdaptive = explicitAdaptiveFlag ?? openDesignAllowlisted;
+  if (!requiresAdaptive) {
+    return false;
+  }
+  const images = { ...model.defaults, ...parameters }.images;
+  const isFrame = (image: unknown) => isRecord(image) && (image.role === 'first_frame' || image.role === 'last_frame');
+  if (Array.isArray(images) && images.some(isFrame)) return true;
+  if (openDesignAllowlisted && !amrRequiresFrameRoleForRatio(model.modelId) && explicitAdaptiveFlag === undefined) {
+    return hasGenerationImage(input);
+  }
+  if (typeof input === 'boolean') {
+    const hasExplicitNonFrameImages = Array.isArray(images)
+      && images.length > 0
+      && images.every(image => isRecord(image) && typeof image.role === 'string' && !isFrame(image));
+    return input && !hasExplicitNonFrameImages;
+  }
+  // A single legacy pin without a role is sent as first_frame by the video adapters.
+  return input.some(isFrame) || (input.length === 1 && !input[0]?.role);
 }
 
 // ── 4. Spatial (3D & World) Contracts (ADR 0005 returns `{}`) ────────────────

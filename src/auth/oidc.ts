@@ -134,6 +134,8 @@ export type OidcJourneyStageEvent = {
 };
 
 interface CallbackContext {
+  /** When multiple origins share a transaction store, null selects the application's default callback. */
+  expectedCallbackUrl?: string | null;
   state: string;
   txCookieValue?: string | null;
   iss?: string | null;
@@ -155,6 +157,8 @@ interface OidcTransactionRecord {
   popup?: boolean;
   popupAttemptId?: string;
   previousUserId?: string;
+  /** Redirect URI of a transaction started on another configured host (the merged site); absent for the default. */
+  callbackUrl?: string;
   createdAt: number;
 }
 
@@ -313,6 +317,8 @@ export class OidcService {
       journeyId?: string;
       transport?: V2AuthJourneyTransport;
       onJourneyStage?: (event: OidcJourneyStageEvent) => void;
+      /** Server-chosen redirect URI for this transaction; the configured callback when omitted. */
+      callbackUrl?: string;
     } = {},
   ): Promise<{
     authorizationUrl: string;
@@ -341,6 +347,7 @@ export class OidcService {
       journeyId: options.journeyId,
       transport: options.transport ?? 'oidc_redirect',
       trackingSuppressed: options.trackingSuppressed,
+      ...(options.callbackUrl && options.callbackUrl !== this.cfg.callbackUrl ? { callbackUrl: options.callbackUrl } : {}),
       createdAt: Date.now(),
     };
     await this.cache.set(oidcTxCacheKey(state), JSON.stringify(txRecord), OIDC_TX_TTL_SEC);
@@ -371,7 +378,7 @@ export class OidcService {
     const authUrl = new URL(doc.authorization_endpoint);
     authUrl.searchParams.set('response_type', 'code');
     authUrl.searchParams.set('client_id', this.cfg.clientId);
-    authUrl.searchParams.set('redirect_uri', this.cfg.callbackUrl);
+    authUrl.searchParams.set('redirect_uri', txRecord.callbackUrl ?? this.cfg.callbackUrl);
     authUrl.searchParams.set('scope', this.cfg.scopes);
     authUrl.searchParams.set('state', state);
     authUrl.searchParams.set('nonce', nonce);
@@ -446,6 +453,9 @@ export class OidcService {
     input.attempt.reason = 'binding_failed';
     if (!input.txCookieValue || typeof tx.txSecretHash !== 'string' ||
         !timingSafeStringEqual(sha256Hex(input.txCookieValue), tx.txSecretHash)) return null;
+
+    if (input.expectedCallbackUrl !== undefined &&
+        (tx.callbackUrl ?? this.cfg.callbackUrl) !== (input.expectedCallbackUrl ?? this.cfg.callbackUrl)) return null;
 
     // Only a bound server transaction can supply the random cross-service correlation id.
     if (isUuid(tx.attemptId)) input.attempt.id = tx.attemptId;
@@ -529,7 +539,8 @@ export class OidcService {
     const form = new URLSearchParams();
     form.set('grant_type', 'authorization_code');
     form.set('code', input.code);
-    form.set('redirect_uri', this.cfg.callbackUrl);
+    // The code is bound to the redirect URI its own transaction sent.
+    form.set('redirect_uri', tx.callbackUrl ?? this.cfg.callbackUrl);
     form.set('client_id', this.cfg.clientId);
     form.set('code_verifier', tx.codeVerifier);
     if (this.cfg.clientSecret) {

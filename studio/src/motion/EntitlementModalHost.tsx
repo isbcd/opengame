@@ -1,7 +1,7 @@
 import { readWorkspacePage } from './workspacePageRouting';
 import { resolveNavTrackingPage, resolveV2PageArrival } from '../router/routeRegistry';
 import { useEffect, useRef, useState } from 'react';
-import { cancelAuthPendingIntent } from './authRecoveryStore';
+import { cancelAuthPendingIntent, currentReturnToPath } from './authRecoveryStore';
 import { newCampaignEntryId } from './campaignAttribution';
 import {
   consumeExternalCheckoutPending,
@@ -60,6 +60,8 @@ export function EntitlementModalHost() {
 
   useEffect(() => {
     return subscribeEntitlementModal(next => {
+      // A pending navigation can change the studio before the guest confirms sign-in.
+      const returnTo = next.returnTo ?? (next.mode === 'guest' ? currentReturnToPath() : undefined);
       const prev = activeRef.current;
       if (prev) {
         cancelActiveAuthPopup();
@@ -70,7 +72,7 @@ export function EntitlementModalHost() {
       const id = ++nextIdRef.current;
       const callerEntryId = next.entryId;
       const effectiveEntryId = callerEntryId ?? newCampaignEntryId();
-      setActive({ id, callerEntryId, request: { ...next, entryId: effectiveEntryId } });
+      setActive({ id, callerEntryId, request: { ...next, returnTo, entryId: effectiveEntryId } });
     });
   }, []);
 

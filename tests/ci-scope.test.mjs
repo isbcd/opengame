@@ -183,7 +183,7 @@ test('Windows installs only the locked public connector for forks and integratio
   assert.equal(installs.length, 2);
   const [privateInstall, publicInstall] = installs;
   const head = 'github.event.pull_request.head.repo.full_name';
-  const targets = ['main', 'cloud/main', 'pilot/mfe'];
+  const targets = ['main', 'cloud/main', 'pilot/mfe', 'feat/site-merge-1222'];
   const privateGuard = [`${head} == github.repository`, ...targets.map(ref => `github.base_ref != '${ref}'`)].join(' && ');
   const publicGuard = [`${head} != github.repository`, ...targets.map(ref => `github.base_ref == '${ref}'`)].join(' || ');
   const guard = step => step.match(/^ *if: (.+)$/m)?.[1];
@@ -222,7 +222,8 @@ test('CI uses the locked Studio and Game installs for the Game contract tests', 
 test('drafts run the tracked source scan and ready events replay the normal PR checks', async () => {
   for (const file of ['ci', 'connector-windows', 'device-identity-check']) {
     const workflow = await readFile(new URL(`../.github/workflows/${file}.yml`, import.meta.url), 'utf8');
-    assert(workflow.includes('pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]'));
+    const events = 'opened, synchronize, reopened, ready_for_review' + (file === 'ci' ? ', edited' : '');
+    assert(workflow.includes('pull_request:\n    types: [' + events + ']'));
     assert(workflow.includes('github.event.pull_request.number'));
     if (file === 'connector-windows') {
       assert(workflow.includes('cancel-in-progress: true'));
@@ -253,6 +254,21 @@ test('drafts run the tracked source scan and ready events replay the normal PR c
   assert.equal(condition(stepBody(gate, 'Check internal SDK policy')), nonDraft);
 });
 
+test('daily routing uses full history and read-only access, with staged enforcement on main', async () => {
+  const policy = jobBody(await readFile(ciPath, 'utf8'), 'policy');
+  const select = stepBody(policy, 'Select daily history checks');
+  assert.match(policy, /permissions:\n      contents: read\n      pull-requests: read\n/);
+  assert(select.includes("github.event_name == 'pull_request' && github.repository == 'nexu-io/opengame'"));
+  assert(select.includes("startsWith(github.base_ref, 'daily/') ||"));
+  assert(select.includes("github.base_ref == 'main' && (startsWith(github.head_ref, 'daily/') ||"));
+  assert(select.includes("vars.OPENGAME_DAILY_ROUTING == 'enforce'"));
+  assert(policy.indexOf('id: routing') < policy.indexOf('uses: actions/checkout'));
+  const verify = stepBody(policy, 'Verify daily intake or release history');
+  assert(verify.includes("if: steps.routing.outputs.enabled == 'true'"));
+  assert(verify.includes('run: node .github/scripts/daily-policy.mjs "$GITHUB_EVENT_PATH" "$GITHUB_STEP_SUMMARY"'));
+  assert(policy.includes('tests/daily-policy.test.mjs'));
+});
+
 test('CI computes scope once without credentials and gates each full job before environment selection', async () => {
   const ci = await readFile(ciPath, 'utf8');
   const policy = jobBody(ci, 'policy');
@@ -260,7 +276,7 @@ test('CI computes scope once without credentials and gates each full job before 
   assert(policy.includes('run: node .github/scripts/ci-scope.mjs\n'));
   assert(policy.includes('full: ${{ steps.scope.outputs.full }}'));
   assert(policy.includes('fetch-depth: 0') && policy.includes('persist-credentials: false'));
-  assert(policy.includes("fetch-depth: ${{ github.event_name == 'pull_request' && 5 || 0 }}"));
+  assert(policy.includes("fetch-depth: ${{ github.event_name == 'pull_request' && steps.routing.outputs.enabled != 'true' && 5 || 0 }}"));
   assert(policy.includes("if: steps.history.outputs.missing == 'true'"));
   assert.doesNotMatch(policy, /^    needs:|environment:|secrets\.|warp-tarballs|ci-install|Install locked dependencies/m);
 
@@ -299,17 +315,34 @@ test('CI computes scope once without credentials and gates each full job before 
   assert.deepEqual(installEnv.match(/OPENGAME_NPM_REGISTRY: .+/g), [
     "OPENGAME_NPM_REGISTRY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OPENGAME_NPM_REGISTRY || '' }}",
   ]);
-  const trusted = "(github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)";
+  const trusted = "(github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || startsWith(github.event.pull_request.base.ref, 'feat/site-merge-') || startsWith(github.event.pull_request.head.ref, 'feat/site-merge-') || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)";
   assert(checks.includes(`environment: &ci-environment\n      name: \${{ (${trusted}) && 'opengame-ci-npm' || 'opengame-ci-public' }}\n      deployment: false\n`));
   assert(checks.includes(`id: warp\n        if: ${trusted}\n`));
   // The environment and fetch step share the same condition on ready and synchronize.
   const access = new Script(trusted);
   const repository = 'nexu-io/opengame';
+  // GitHub's startsWith ignores case.
+  const startsWith = (value, prefix) => String(value).toLowerCase().startsWith(String(prefix).toLowerCase());
+  const needs = { policy: { outputs: { daily_sdk: '' } } };
   for (const action of ['ready_for_review', 'synchronize']) {
     for (const full_name of [repository, 'contributor/fork']) {
-      const pull_request = { base: { ref: 'pilot/mfe' }, head: { repo: { full_name } }, draft: false };
+      const pull_request = { base: { ref: 'pilot/mfe' }, head: { ref: 'topic', repo: { full_name } }, draft: false };
       const github = { repository, event_name: 'pull_request', event: { action, pull_request } };
-      assert.equal(access.runInNewContext({ github }), full_name === repository);
+      assert.equal(access.runInNewContext({ github, needs, startsWith }), full_name === repository);
+    }
+  }
+  // Shared-site consolidation branches and PRs stacked on them; forks never qualify.
+  for (const [base, head, allowed] of [
+    ['feat/site-merge-1222', 'topic', true],
+    ['topic-under-review', 'feat/site-merge-mount-api-prefix', true],
+    ['feat/site-merge-mount-api-prefix', 'topic', true],
+    ['feat/other', 'topic', false],
+    ['feat/site-merge', 'feat/site-mergex', false],
+  ]) {
+    for (const full_name of [repository, 'contributor/fork']) {
+      const pull_request = { base: { ref: base }, head: { ref: head, repo: { full_name } }, draft: false };
+      const github = { repository, event_name: 'pull_request', event: { action: 'synchronize', pull_request } };
+      assert.equal(access.runInNewContext({ github, needs, startsWith }), allowed && full_name === repository, `${base} <- ${head} (${full_name})`);
     }
   }
   for (const job of ['game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution']) {
@@ -437,7 +470,8 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(policy.includes('node .github/scripts/ci-timing.mjs'));
   for (const job of ['checks', 'studio', 'distribution', 'cloud', 'cloud-unit']) {
     const lane = jobBody(ci, job);
-    assert(lane.includes("timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || "), `${job} missing 12m PR timeout safety cap`);
+    const cap = job === 'distribution' ? 20 : 12;
+    assert(lane.includes("timeout-minutes: ${{ github.event_name == 'pull_request' && " + cap + " || "), `${job} missing ${cap}m PR timeout safety cap`);
     assert(lane.includes("PR_BUDGET_SECONDS: '600'"), `${job} missing 600s PR budget`);
     assert(lane.includes('node .github/scripts/ci-timing.mjs'), `${job} missing ci-timing budget check`);
   }
