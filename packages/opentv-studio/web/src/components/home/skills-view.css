@@ -276,31 +276,28 @@
 }
 
 /* Detail & Import Dialogs */
-.otv-skills-dialog {
+[data-slot='modal-panel'][data-odui-component='modal'].otv-skills-dialog {
   width: min(1120px, 94vw);
   max-width: 94vw;
   max-height: 90vh;
-  padding: 0;
-  margin: auto;
-  overflow: hidden;
-  background: var(--otv-surface-1);
-  color: var(--otv-text-1);
-  border: 1px solid var(--od-border-subtle);
-  border-radius: var(--otv-radius-lg);
-  box-shadow: var(--otv-shadow-lg);
-  position: relative;
 }
 
-.otv-skills-dialog[open] {
+[data-slot='modal-panel'][data-odui-component='modal'].otv-skills-dialog > h2 {
+  border-bottom: 0;
+  padding: var(--od-space-12) var(--od-space-48) var(--od-space-12) var(--od-space-20);
+  font-size: var(--od-text-sm);
+  font-weight: var(--od-weight-medium);
+}
+
+.otv-skills-dialog-shell {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
 }
 
-.otv-skills-dialog::backdrop {
-  background: var(--otv-overlay);
-}
-
-.otv-skills-dialog--sm {
+[data-slot='modal-panel'][data-odui-component='modal'].otv-skills-import-modal {
   width: min(460px, 92vw);
 }
 
@@ -636,7 +633,7 @@
 }
 
 .otv-skills-import-body {
-  padding: var(--od-space-24);
+  padding-top: var(--od-space-6);
   display: flex;
   flex-direction: column;
   gap: var(--od-space-16);

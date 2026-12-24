@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import RiArrowRightLine from 'open-design-ui/icons/arrow-right-line';
 import RiCheckLine from 'open-design-ui/icons/check-line';
-import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiExternalLinkLine from 'open-design-ui/icons/external-link-line';
 import RiEyeLine from 'open-design-ui/icons/eye-line';
 import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
@@ -17,6 +16,7 @@ import RiVolumeUpLine from 'open-design-ui/icons/volume-up-line';
 import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownSeparator, DropdownTrigger } from 'open-design-ui/dropdown';
 import { IconButton, iconSizeStyles } from 'open-design-ui/icon-button';
+import { Modal } from 'open-design-ui/modal';
 import { Slider } from 'open-design-ui/slider';
 import { useHref } from 'react-router';
 import type { CanvasNode, TemplateBeat } from '@shared/types';
@@ -540,7 +540,6 @@ export function TemplateDetailModal({
   const zh = locale === 'zh-CN';
   const pushToast = useAppStore((s) => s.pushToast);
 
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const coverImgRef = useRef<HTMLImageElement>(null);
@@ -571,16 +570,6 @@ export function TemplateDetailModal({
     closingViaActionRef.current = false;
     onClose();
   };
-
-  useEffect(() => {
-    const el = dialogRef.current;
-    if (!el) return;
-    if (item && !el.open) {
-      el.showModal();
-    } else if (!item && el.open) {
-      el.close();
-    }
-  }, [item]);
 
   useEffect(() => {
     return () => {
@@ -768,34 +757,21 @@ export function TemplateDetailModal({
   const showWorkflowNodes = shouldShowWorkflowNodes(previewNodes.length);
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="otv-tpl-dialog"
-      aria-labelledby="otv-tpl-dialog-title"
-      data-testid="template-detail-dialog"
-      onClose={handleDismiss}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) handleDismiss();
-      }}
-    >
+    <>
       <LazyStyle id="otv-template-detail-modal" css={templateDetailModalCss} />
-      {item && (
-        <>
-          <header className="otv-tpl-dialog-header">
-            <div className="otv-tpl-breadcrumb">
-              <span className="otv-tpl-breadcrumb-current" title={title}>{title}</span>
-            </div>
-            <IconButton
-              type="button"
-              variant="ghost"
-              size="md"
-              aria-label={t.app.close}
-              icon={<RiCloseLine size={16} />}
-              onClick={handleDismiss}
-            />
-          </header>
-
-          <div ref={bodyRef} className="otv-tpl-dialog-body">
+      <Modal
+        open={Boolean(item)}
+        title={<span className="otv-tpl-breadcrumb-current" title={title}>{title}</span>}
+        labels={{ close: t.app.close }}
+        footer={null}
+        className="otv-od-modal-flex otv-tpl-dialog"
+        onOpenChange={(open) => {
+          if (!open) handleDismiss();
+        }}
+      >
+        {item && (
+          <div className="otv-tpl-dialog-shell" data-testid="template-detail-dialog">
+            <div ref={bodyRef} className="otv-tpl-dialog-body">
             <div className="otv-tpl-layout">
               <div className="otv-tpl-main">
                 <div
@@ -1201,9 +1177,10 @@ export function TemplateDetailModal({
                 </div>
               </section>
             )}
+            </div>
           </div>
-        </>
-      )}
-    </dialog>
+        )}
+      </Modal>
+    </>
   );
 }

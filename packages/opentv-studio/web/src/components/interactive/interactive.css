@@ -1166,17 +1166,21 @@
   box-shadow: var(--otv-shadow-md);
 }
 
-.otv-ig-tree-modal,
-.otv-ig-export-dialog {
-  margin: auto;
-  box-sizing: border-box;
-  padding: var(--od-space-20);
-  box-shadow: var(--otv-shadow-lg);
+[data-slot='modal-panel'][data-odui-component='modal'].otv-ig-tree-modal {
+  width: min(1440px, 94vw);
+  max-width: 94vw;
+  max-height: 85dvh;
+}
+
+.otv-ig-tree-content {
+  padding: var(--od-space-16);
+  overflow: auto;
   overscroll-behavior: contain;
 }
 
-:is(.otv-ig-tree-modal, .otv-ig-export-dialog)::backdrop {
-  background: var(--otv-overlay);
+[data-slot='modal-panel'][data-odui-component='modal'].otv-ig-export-dialog {
+  width: min(560px, 90vw);
+  max-height: 80dvh;
 }
 
 .otv-ig-debugger {

@@ -1,17 +1,17 @@
-import { Dialog } from '@base-ui/react/dialog';
 import '../common/confirm-dialog.css';
 import { Button } from 'open-design-ui/button';
-import { use, useEffect, useRef, useState } from 'react';
+import { Modal } from 'open-design-ui/modal';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { api } from '../../api/client';
-import { PortalContainer } from '../../productRoot';
 import { buildWorkspacePath } from '../../router/paths';
 import { availableDrafts, claimDraft, draftAlreadySaved, draftMatches, draftScope, readDraft, discardOrphan, type CanvasDraft, type DraftKey } from '../../store/canvasDrafts';
 import { useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 
 export function CanvasDraftRecovery() {
-  const copy = useI18n().canvasDraft;
+  const t = useI18n();
+  const copy = t.canvasDraft;
   const navigate = useNavigate();
   const location = useLocation();
   const home = location.pathname === '/' && !location.search;
@@ -94,32 +94,32 @@ export function CanvasDraftRecovery() {
   }
 
   return (
-    <Dialog.Root open onOpenChange={open => { if (!open && !pending.current) dismiss(); }}>
-      <Dialog.Portal container={use(PortalContainer)}>
-        <Dialog.Backdrop className="otv-modal-backdrop otv-confirm-backdrop" />
-        <Dialog.Viewport className="otv-confirm-viewport">
-          <Dialog.Popup className="otv-modal otv-modal-sm otv-confirm-dialog" onKeyDown={e => e.stopPropagation()}>
-            <div className="otv-modal-header">
-              <Dialog.Title className="otv-modal-title">{copy.title}</Dialog.Title>
-            </div>
-            <div className="otv-modal-body otv-confirm-body">
-              <strong style={{ overflowWrap: 'anywhere' }}>{project.name} / {draft.canvas.name}</strong>
-              <Dialog.Description className="otv-confirm-description">
-                {home ? copy.home : conflict ? (draft.base ? copy.conflict : copy.replace) : copy.same}
-              </Dialog.Description>
-            </div>
-            <div className="otv-modal-footer">
-              <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={dismiss}>{copy.later}</Button>
-              {!home && (
-                <Button type="button" variant="ghost" size="sm" data-testid="canvas-draft-discard"
-                  disabled={busy} onClick={() => void decide(true)}>{copy.discard}</Button>
-              )}
-              <Button type="button" variant="primary" size="sm" data-testid={home ? 'canvas-draft-open' : 'canvas-draft-restore'}
-                disabled={busy} onClick={() => void decide(false)}>{home ? copy.open : copy.restore}</Button>
-            </div>
-          </Dialog.Popup>
-        </Dialog.Viewport>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <Modal
+      open
+      size="sm"
+      title={copy.title}
+      confirmLoading={busy}
+      labels={{ close: t.app.close }}
+      className="otv-confirm-dialog"
+      onOpenChange={open => { if (!open && !pending.current) dismiss(); }}
+      footer={(
+        <>
+          <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={dismiss}>{copy.later}</Button>
+          {!home && (
+            <Button type="button" variant="ghost" size="sm" data-testid="canvas-draft-discard"
+              disabled={busy} onClick={() => void decide(true)}>{copy.discard}</Button>
+          )}
+          <Button type="button" variant="primary" size="sm" data-testid={home ? 'canvas-draft-open' : 'canvas-draft-restore'}
+            disabled={busy} onClick={() => void decide(false)}>{home ? copy.open : copy.restore}</Button>
+        </>
+      )}
+    >
+      <div className="otv-confirm-body" onKeyDown={e => { if (e.key !== 'Escape') e.stopPropagation(); }}>
+        <strong style={{ overflowWrap: 'anywhere' }}>{project.name} / {draft.canvas.name}</strong>
+        <p className="otv-confirm-description">
+          {home ? copy.home : conflict ? (draft.base ? copy.conflict : copy.replace) : copy.same}
+        </p>
+      </div>
+    </Modal>
   );
 }

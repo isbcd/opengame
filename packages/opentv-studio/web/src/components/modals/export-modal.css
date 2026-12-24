@@ -1,14 +1,24 @@
-.otv-modal.otv-export {
+[data-slot='modal-panel'][data-odui-component='modal'].otv-export {
+  width: min(720px, calc(100vw - var(--od-space-32)));
   max-width: 720px;
+  max-height: 88vh;
   min-height: min(388px, 88vh);
   --export-label: 76px;
   --export-pad: var(--od-space-24);
   font-size: var(--od-text-md);
 }
 
-.otv-export .otv-modal-header {
-  padding-inline: var(--export-pad);
+[data-slot='modal-panel'][data-odui-component='modal'].otv-export > h2 {
+  padding-inline: var(--export-pad) var(--od-space-48);
   border-bottom: 0;
+}
+
+.otv-export-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .otv-export .otv-modal-body {
@@ -314,7 +324,7 @@
 }
 
 @media (max-width: 640px) {
-  .otv-modal.otv-export {
+  [data-slot='modal-panel'][data-odui-component='modal'].otv-export {
     --export-pad: var(--od-space-14);
   }
   .otv-export-tabs {

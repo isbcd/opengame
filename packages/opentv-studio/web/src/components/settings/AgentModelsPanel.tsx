@@ -4,6 +4,7 @@ import RiArrowGoBackLine from 'open-design-ui/icons/arrow-go-back-line';
 import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Modal } from 'open-design-ui/modal';
 import type {
   AgentId,
   AgentModelsStatus,
@@ -13,6 +14,7 @@ import type {
 } from '@shared/agent-models';
 import { api, ApiError, type AgentModel } from '../../api/client';
 import { useAppStore } from '../../store/useAppStore';
+import { useI18n } from '../../store/useI18n';
 import { AgentAvatar, ProviderAvatar } from '../common/BrandIcons';
 
 function canRestore(agent: AgentStatus) {
@@ -274,9 +276,9 @@ interface SwitchDialogProps {
 }
 
 function SwitchDialog({ agent, zh, onClose, onAuthError, onEnabled }: SwitchDialogProps) {
+  const t = useI18n();
   const mountedRef = useRef(false);
   const advancing = useRef(false);
-  const dialog = useRef<HTMLDialogElement>(null);
   const [models, setModels] = useState<AgentModel[]>([]);
   const [model, setModel] = useState('');
   const [preview, setPreview] = useState<PreviewResult>();
@@ -284,9 +286,7 @@ function SwitchDialog({ agent, zh, onClose, onAuthError, onEnabled }: SwitchDial
   const [error, setError] = useState('');
 
   useEffect(() => {
-    const element = dialog.current!;
     mountedRef.current = true;
-    element.showModal();
     let cancelled = false;
     api.listAgentModels(agent.id).then(({ models }) => {
       if (cancelled) return;
@@ -299,7 +299,6 @@ function SwitchDialog({ agent, zh, onClose, onAuthError, onEnabled }: SwitchDial
     return () => {
       mountedRef.current = false;
       cancelled = true;
-      element.close();
     };
   }, [agent.id]);
 
@@ -335,72 +334,87 @@ function SwitchDialog({ agent, zh, onClose, onAuthError, onEnabled }: SwitchDial
   }
 
   return (
-    <dialog className="otv-go-dialog" ref={dialog} aria-labelledby="go-title"
-      onKeyDown={(event) => event.stopPropagation()}
-      onClose={(event) => {
-        if (!event.currentTarget.open && mountedRef.current) {
+    <Modal
+      open
+      size="lg"
+      title={(
+        <span id="go-title">
+          {agent.displayName} · {preview ? (zh ? '确认切换' : 'Confirm switch') : (zh ? '选择模型' : 'Choose a model')}
+        </span>
+      )}
+      confirmLoading={busy}
+      labels={{ close: t.app.close }}
+      className="otv-go-dialog"
+      onOpenChange={(open) => {
+        if (!open && !advancing.current && mountedRef.current) {
           mountedRef.current = false;
           onClose();
         }
       }}
-      onCancel={(event) => { if (advancing.current) event.preventDefault(); }}>
-      <h2 className="otv-sc-detail-title" id="go-title">
-        {agent.displayName} · {preview ? (zh ? '确认切换' : 'Confirm switch') : (zh ? '选择模型' : 'Choose a model')}
-      </h2>
-      {preview ? (
+      footer={(
         <>
-          <p>{zh
-            ? `将把这台电脑上 ${agent.displayName} 的默认模型改为 ${model}（OpenDesign GO），终端里也会生效。可随时恢复原配置。`
-            : `This changes the default model for ${agent.displayName} on this computer to ${model} (OpenDesign GO), including in the terminal. You can restore the original configuration anytime.`}</p>
-          <div className="otv-go-notice">
-            <div>{zh ? '套餐额度用完后，会从钱包按量扣费。' : 'Once your plan allowance runs out, usage will be charged to your wallet.'}</div>
-            {agent.id === 'antigravity' && (
-              <div>{zh ? '使用 OpenDesign GO 期间，Antigravity 无法使用 Google 登录。' : 'Google sign-in is unavailable in Antigravity while using OpenDesign GO.'}</div>
-            )}
-            {preview.warnings.map((warning, i) => <div key={i}>{warning}</div>)}
-          </div>
-          <h3 className="otv-sc-card-title">{zh ? '配置变更预览' : 'Configuration changes'}</h3>
-          {preview.files.map(({ path, changes }) => (
-            <div key={path} className="otv-go-file">
-              <strong>{path}</strong>
-              {changes.map(({ field, before, after }, i) => {
-                const sensitive = /key|token|secret|password|credential|auth|bearer|cookie/i.test(field)
-                  || [before, after].some(value => /^\s*(sk-|Bearer\s)/i.test(value ?? ''));
-                return (
-                  <div key={i}>
-                    <code>{field}</code>
-                    <span>{sensitive ? '••••••' : `${before ?? '—'} → ${after ?? '—'}`}</span>
-                  </div>
-                );
-              })}
-            </div>
-          ))}
+          <Button variant="ghost" disabled={busy} onClick={onClose}>{zh ? '取消' : 'Cancel'}</Button>
+          {preview && <Button variant="secondary" disabled={busy} onClick={() => setPreview(undefined)}>
+            {zh ? '上一步' : 'Back'}
+          </Button>}
+          <Button variant="primary" loading={busy} disabled={busy || !model || (!!preview && !preview.previewId)}
+            onClick={() => void advance()}>
+            {preview ? (zh ? '确认切换' : 'Confirm switch') : (zh ? '预览更改' : 'Preview changes')}
+          </Button>
         </>
-      ) : (
-        <label className="otv-sc-field">
-          <span>{zh ? 'OpenDesign GO 模型' : 'OpenDesign GO model'}</span>
-          <select className="otv-sc-input" value={model} disabled={busy || !models.length}
-            onChange={(event) => setModel(event.target.value)}>
-            {!models.length && <option value="">{error ? '—' : zh ? '加载中…' : 'Loading…'}</option>}
-            {models.map((m) => (
-              <option value={m.id} key={m.id}>
-                {m.name || m.id}{m.recommended ? (zh ? '（推荐）' : ' (Recommended)') : ''}
-              </option>
-            ))}
-          </select>
-        </label>
       )}
-      {error && <div role="alert" className="otv-go-notice">{error}</div>}
-      <footer>
-        <Button variant="ghost" disabled={busy} onClick={onClose}>{zh ? '取消' : 'Cancel'}</Button>
-        {preview && <Button variant="secondary" disabled={busy} onClick={() => setPreview(undefined)}>
-          {zh ? '上一步' : 'Back'}
-        </Button>}
-        <Button variant="primary" loading={busy} disabled={busy || !model || (!!preview && !preview.previewId)}
-          onClick={() => void advance()}>
-          {preview ? (zh ? '确认切换' : 'Confirm switch') : (zh ? '预览更改' : 'Preview changes')}
-        </Button>
-      </footer>
-    </dialog>
+    >
+      <div
+        className="otv-go-dialog-body"
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape') event.stopPropagation();
+        }}
+      >
+        {preview ? (
+          <>
+            <p>{zh
+              ? `将把这台电脑上 ${agent.displayName} 的默认模型改为 ${model}（OpenDesign GO），终端里也会生效。可随时恢复原配置。`
+              : `This changes the default model for ${agent.displayName} on this computer to ${model} (OpenDesign GO), including in the terminal. You can restore the original configuration anytime.`}</p>
+            <div className="otv-go-notice">
+              <div>{zh ? '套餐额度用完后，会从钱包按量扣费。' : 'Once your plan allowance runs out, usage will be charged to your wallet.'}</div>
+              {agent.id === 'antigravity' && (
+                <div>{zh ? '使用 OpenDesign GO 期间，Antigravity 无法使用 Google 登录。' : 'Google sign-in is unavailable in Antigravity while using OpenDesign GO.'}</div>
+              )}
+              {preview.warnings.map((warning, i) => <div key={i}>{warning}</div>)}
+            </div>
+            <h3 className="otv-sc-card-title">{zh ? '配置变更预览' : 'Configuration changes'}</h3>
+            {preview.files.map(({ path, changes }) => (
+              <div key={path} className="otv-go-file">
+                <strong>{path}</strong>
+                {changes.map(({ field, before, after }, i) => {
+                  const sensitive = /key|token|secret|password|credential|auth|bearer|cookie/i.test(field)
+                    || [before, after].some(value => /^\s*(sk-|Bearer\s)/i.test(value ?? ''));
+                  return (
+                    <div key={i}>
+                      <code>{field}</code>
+                      <span>{sensitive ? '••••••' : `${before ?? '—'} → ${after ?? '—'}`}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </>
+        ) : (
+          <label className="otv-sc-field">
+            <span>{zh ? 'OpenDesign GO 模型' : 'OpenDesign GO model'}</span>
+            <select className="otv-sc-input" value={model} disabled={busy || !models.length}
+              onChange={(event) => setModel(event.target.value)}>
+              {!models.length && <option value="">{error ? '—' : zh ? '加载中…' : 'Loading…'}</option>}
+              {models.map((m) => (
+                <option value={m.id} key={m.id}>
+                  {m.name || m.id}{m.recommended ? (zh ? '（推荐）' : ' (Recommended)') : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {error && <div role="alert" className="otv-go-notice">{error}</div>}
+      </div>
+    </Modal>
   );
 }

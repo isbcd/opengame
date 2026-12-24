@@ -7,12 +7,11 @@ import { BRAND } from '@shared/brand';
 import RiArrowLeftSLine from 'open-design-ui/icons/arrow-left-s-line';
 import RiArrowRightSLine from 'open-design-ui/icons/arrow-right-s-line';
 import RiArrowRightUpLine from 'open-design-ui/icons/arrow-right-up-line';
-import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiDownload2Line from 'open-design-ui/icons/download-2-line';
 import RiFilmLine from 'open-design-ui/icons/film-line';
 import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
 import { Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigger } from 'open-design-ui/popover';
-import { Dialog } from '@base-ui/react/dialog';
+import { Modal } from 'open-design-ui/modal';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
@@ -145,6 +144,15 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
     if (!exportEnabled && !busy && !result) close();
   }, [exportEnabled, busy, result, close]);
 
+  const focusedOnOpenRef = useRef(false);
+  useEffect(() => {
+    if (focusedOnOpenRef.current || !project || !exportEnabled) return;
+    focusedOnOpenRef.current = true;
+    if (filenameRef.current && !filenameRef.current.disabled) {
+      filenameRef.current.focus();
+    }
+  }, [project, exportEnabled]);
+
   if (!project || (!exportEnabled && !busy && !result)) return null;
   const local = destination === 'local';
   const { sources, stills, duration, missingNodes, editors, audioCount, blocked: noSources } =
@@ -224,19 +232,31 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
     </div>
   );
 
-  const popup = (
-    <Dialog.Popup
-      className="otv-modal otv-export"
-      aria-modal="true"
-      initialFocus={() => filenameRef.current && !filenameRef.current.disabled ? filenameRef.current : true}
-      finalFocus
-      onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}
-    >
-        <div className="otv-modal-header">
-          <Dialog.Title className="otv-modal-title" id="export-title">{modalTitle}</Dialog.Title>
-          <IconButton type="button" variant="ghost" size="xs" aria-label={t.app.close}
-            icon={<RiCloseLine size={16} aria-hidden="true" />} onClick={closeWithTracking} />
-        </div>
+  const dismissDialog = () => {
+    if (result) close();
+    else closeWithTracking();
+  };
+
+  return (
+    <>
+      <LazyStyle id="export-modal" css={exportModalCss} />
+      <Modal
+        open
+        title={<span id="export-title">{modalTitle}</span>}
+        labels={{ close: t.app.close }}
+        footer={null}
+        className="otv-od-modal-flex otv-export"
+        onOpenChange={(open) => {
+          if (!open) dismissDialog();
+        }}
+      >
+        <div
+          className="otv-export-shell"
+          data-testid="export-modal"
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') event.stopPropagation();
+          }}
+        >
         <div className="otv-modal-body">
           <div className="otv-export-tabs">
             <Tabs
@@ -601,26 +621,8 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
             </>
           )}
         </div>
-    </Dialog.Popup>
-  );
-
-  const dismissDialog = () => {
-    if (result) close();
-    else closeWithTracking();
-  };
-
-  return (
-    <Dialog.Root open onOpenChange={open => { if (!open) dismissDialog(); }}>
-      <LazyStyle id="export-modal" css={exportModalCss} />
-      <Dialog.Portal container={portalContainer}>
-        <Dialog.Viewport
-          className="otv-modal-backdrop"
-          data-testid="export-modal"
-          onClick={event => { if (event.target === event.currentTarget) dismissDialog(); }}
-        >
-          {popup}
-        </Dialog.Viewport>
-      </Dialog.Portal>
-    </Dialog.Root>
+        </div>
+      </Modal>
+    </>
   );
 }
