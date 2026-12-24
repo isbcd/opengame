@@ -990,7 +990,9 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     await flushMicrotasks();
     expect(channelGets).toBe(1);
-    expect(container.textContent).toContain('Authentication required');
+    expect(container.textContent).toContain('请先登录 OpenDesign 后查看和管理已连接渠道。');
+    expect(container.textContent).toContain('使用 OpenDesign 登录');
+    expect(container.textContent).not.toContain('Authentication required');
     authenticated = true;
     await act(async () => {
       dispatchPrivateAccountChanged(false);
@@ -998,7 +1000,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     await flushMicrotasks();
     expect(channelGets).toBe(2);
     expect(container.textContent).toContain('Recovered Bot');
-    expect(container.textContent).not.toContain('Authentication required');
+    expect(container.textContent).not.toContain('请先登录 OpenDesign 后查看和管理已连接渠道。');
   });
   it('hides broken guide screenshot thumbnails cleanly on image load error (OPEND-8733)', async () => {
     const brokenUrl = 'https://r.open-design.ai/files/broken-guide-shot';

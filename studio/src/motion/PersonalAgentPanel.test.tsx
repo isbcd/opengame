@@ -234,11 +234,17 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     expect(turnCall).toBeDefined();
     expect(turnCall!.body).toMatchObject({ text: 'Draft a launch poster', locale: 'zh-CN' });
 
-    // 3. Open right drawer -> Memory tab -> verify export auto-redaction notice + PUT memories forwards locale.
-    const memoryPill = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-composer-pill'))[1];
-    expect(memoryPill).toBeDefined();
+    // 3. Open settings modal -> Memory tab -> verify export auto-redaction notice + PUT memories forwards locale.
+    const settingsBtn = container.querySelector<HTMLButtonElement>('.om-pa-drawer-trigger-wrap button');
+    expect(settingsBtn).not.toBeNull();
     await act(async () => {
-      memoryPill!.click();
+      settingsBtn!.click();
+    });
+    await flushMicrotasks();
+    const memoryTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-drawer-tab'))[2];
+    expect(memoryTab).toBeDefined();
+    await act(async () => {
+      memoryTab!.click();
     });
     await flushMicrotasks();
 
