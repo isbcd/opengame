@@ -2017,7 +2017,7 @@ export function internalSuperAgentRoutes(
          FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
          LEFT JOIN LATERAL (
            SELECT v.*, ((j.status = 'queued' AND v.status = 'queued') OR
-             (j.status = 'failed' AND j.error_code = 'GENERATION_PLAN_MISSING' AND v.status = 'failed')) AS pending
+             (j.status = 'failed' AND j.error_code IN ('GENERATION_PLAN_MISSING', 'INVALID_GENERATION_PLAN') AND v.status = 'failed')) AS pending
            FROM tv_video_orders v WHERE v.workspace_id = j.workspace_id AND v.job_id = j.job_id
            ORDER BY v.order_seq DESC LIMIT 1
          ) o ON true
@@ -2036,20 +2036,15 @@ export function internalSuperAgentRoutes(
         ...(isRetake ? { retake: true } : {}),
         jobIds: jobs.map(job => job.job_id),
       };
-      const ordered = jobs.length > 0 && jobs.every(job => job.has_order);
-      if (ordered && !jobs.some(job => job.pending_hash)) {
-        return { status: 202 as const, body: response };
-      }
-
       const selected = !nodeScope && editors.size && !graph.nodes.some(hasPricedModel)
         ? graph.nodes.filter(n => editors.has(n.id))
         : selectQuotedNodes(graph.nodes, nodeScope, editors);
       const target = isRetake ? selected.find(n => n.id === input.targetNodeId && hasPricedModel(n)) : undefined;
       if (isRetake && !target) throw new Denied(400, 'INVALID_RETAKE');
       const ids = new Set(target ? [target.id] : selected.map(node => node.id));
+      const autoEditors = new Set(!target && nodeScope ? findAutoReadyEditorNodeIds(fullGraph, ids, editors) : []);
       if (!target) {
-        const extra = nodeScope ? findAutoReadyEditorNodeIds(fullGraph, ids, editors) : editors;
-        for (const id of extra) ids.add(id);
+        for (const id of nodeScope ? autoEditors : editors) ids.add(id);
         // Mixed confirmations store only paid IDs in the scope. The confirmed run records explicit local edits.
         for (const job of jobs) if (editors.has(job.node_id)) ids.add(job.node_id);
       }
@@ -2066,12 +2061,18 @@ export function internalSuperAgentRoutes(
       }
       if (jobs.length) {
         for (const node of graph.nodes) {
-          if (!ids.has(node.id)) continue;
+          if (!ids.has(node.id) || (!byNode.has(node.id) && autoEditors.has(node.id))) continue;
           const kind = String(node.type ?? node.data?.nodeType ?? '').trim().toLowerCase();
           const count = !target && ['image', 'video', 'audio'].includes(kind)
             ? normalizeBatchCount(node.data.batchCount) : 1;
           if (byNode.get(node.id)?.length !== count) throw new Denied(409, 'BATCH_MISMATCH');
         }
+      }
+
+      // A newly ready editor still needs an order even when every existing job has one.
+      const ordered = byNode.size === ids.size && jobs.length > 0 && jobs.every(job => job.has_order);
+      if (ordered && !jobs.some(job => job.pending_hash)) {
+        return { status: 202 as const, body: response };
       }
 
       const resolveConfirmedSessionHash = async (): Promise<string> => {
@@ -2162,8 +2163,8 @@ export function internalSuperAgentRoutes(
             dbQuoteId !== snapshot.dbQuoteId || sessionHash !== snapshot.sessionHash) {
           throw new Denied(409, 'QUOTE_FINGERPRINT_MISMATCH');
         }
-        // A concurrent producer won the quote lock. It owns publication of the newly staged plan.
-        if (current.ordered && !snapshot.ordered) return { status: 202 as const, body: response };
+        // The competing transaction committed its orders, but plan publication happens after commit.
+        if (current.ordered && !snapshot.ordered) throw new Denied(503, 'GENERATION_QUEUE_UNAVAILABLE');
         if (byNode.size !== snapshot.byNode.size || (snapshot.ordered && !current.ordered)) {
           throw new Denied(409, 'BATCH_MISMATCH');
         }
@@ -2194,7 +2195,7 @@ export function internalSuperAgentRoutes(
             );
             const resumed = await client.query(
               `UPDATE tv_jobs SET status = 'queued', error_code = NULL, error_message = NULL
-               WHERE workspace_id = $1 AND job_id = $2 AND status = 'failed' AND error_code = 'GENERATION_PLAN_MISSING'`,
+               WHERE workspace_id = $1 AND job_id = $2 AND status = 'failed' AND error_code IN ('GENERATION_PLAN_MISSING', 'INVALID_GENERATION_PLAN')`,
               [input.workspaceId, job.job_id],
             );
             if (!restored.rowCount || !resumed.rowCount) throw new Denied(409, 'ORDER_CONFLICT');
@@ -2229,7 +2230,7 @@ export function internalSuperAgentRoutes(
           let hasOrder = group?.some(job => job.has_order) ?? false;
           for (let copy = 0; copy < (step.batchCount ?? 1); copy++) {
             const existing = group?.[copy];
-            if (byNode.size && !existing) throw new Denied(409, 'BATCH_MISMATCH');
+            if (group && !existing) throw new Denied(409, 'BATCH_MISMATCH');
             if (existing?.has_order) continue;
             const jobId = existing?.job_id ?? randomUUID();
             if (!existing) {
