@@ -13,7 +13,7 @@ import { Denied } from '../pilot/access.ts';
 import { media as pilotMedia } from '../pilot/media.ts';
 import { canonicalQuoteNodeScope, fingerprint, parseQuoteNodeScope, planQuotedSteps, quotes } from '../pilot/quotes.ts';
 import type { Storage } from '../storage/index.ts';
-import type { Transport } from '../workers/gen/queue.ts';
+import type { StoredPlan, Transport } from '../workers/gen/queue.ts';
 import { stores } from './assets/media.ts';
 import { generation } from './generation/index.ts';
 import { jobs as interactiveJobs } from './interactive/jobs.ts';
@@ -97,10 +97,12 @@ describe('Confirmed generation scope', () => {
       release() {},
     };
     const db = { connect: async () => client, query: client.query } as unknown as Pool;
-    let plan: unknown;
+    const enqueued: string[] = [];
+    let plan: StoredPlan;
     const bus = {
-      save: async (_ws: string, _run: string, data: unknown) => { plan = data; },
-      load: async () => { dispatches.push('load'); return plan; }, enqueue: async () => {}, client: { publish: async () => {} },
+      save: async (_ws: string, _run: string, data: StoredPlan) => { plan = data; },
+      load: async () => { dispatches.push('load'); return plan; },
+      enqueue: async (_ws: string, id: string) => { enqueued.push(id); }, client: { publish: async () => {} },
     } as unknown as Transport;
     const app = withActor(new Hono<CloudEnv>());
     app.route('/generation', generation(db, bus));
@@ -114,7 +116,7 @@ describe('Confirmed generation scope', () => {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ quoteId: 'q1', ...body }),
     });
     return {
-      quote, writes, rows, canvas, locks, dispatches, orders,
+      quote, writes, rows, canvas, locks, dispatches, orders, enqueued, get steps() { return plan.steps; },
       run: (node?: string) => post('/generation/projects/p1/canvases/c1' + (node ? '/nodes/' + node : '') + '/run'),
       story: (...ids: string[]) => ids.length === 1
         ? post('/story/generate-node', { target: 'video', nodeId: 'scene-' + ids[0] })
@@ -232,6 +234,37 @@ describe('Confirmed generation scope', () => {
     assert.equal((await f.run()).status, 409);
     assert.deepEqual(f.rows.map(j => j.nodeId), ['a']);
     assert.equal(f.dispatches.length, 1);
+  });
+
+  it('stages only the ready downstream editor once for a legacy single-node confirmation', async () => {
+    const f = fixture('a', [], true);
+    const first = await f.run('a');
+    assert.equal(first.status, 202);
+    const body = await first.json() as { jobs: { nodeId: string }[] };
+    assert.deepEqual(body.jobs.map(j => j.nodeId), ['a']);
+    assert.deepEqual(f.rows.map(j => j.nodeId), ['a', 'e']);
+    assert.deepEqual(f.steps.map(({ nodeId, modality, parents }) => ({ nodeId, modality, parents })), [
+      { nodeId: 'a', modality: 'video', parents: [] },
+      { nodeId: 'e', modality: 'editor', parents: ['a'] },
+    ]);
+    const repeats = await Promise.all(Array.from({ length: 8 }, () => f.run('a')));
+    for (const response of repeats) {
+      assert.equal(response.status, 202);
+      assert.deepEqual(await response.json(), body);
+    }
+    assert.equal((await f.run('other')).status, 409);
+    assert.deepEqual(f.enqueued, [f.rows[0].id]);
+    assert.deepEqual(f.writes, ['tv_dag_runs', 'tv_jobs', 'tv_video_orders', 'tv_jobs', 'tv_video_orders']);
+  });
+
+  it('returns the existing interactive run snapshot on a single-scene replay', async () => {
+    const f = fixture('subset:a,b', ['a', 'b']);
+    f.orders.push(...f.rows.map(j => ({ job_id: j.id, node_id: j.nodeId, modality: 'video' })));
+    const response = await f.story('b');
+    assert.equal(response.status, 202);
+    assert.deepEqual((await response.json() as { jobs: unknown[] }).jobs, f.rows);
+    assert.deepEqual(f.writes, []);
+    assert.deepEqual(f.dispatches, []);
   });
 
   it('allows explicit and automatic editor nodes, never an unrelated editor', async () => {

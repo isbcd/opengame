@@ -73,7 +73,7 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
     }
     const { graph } = confirmed;
     // Like Pilot, stage an explicit subset once under the confirmation's single run ID.
-    const subset = scope && scope.size > 1 ? confirmed.allowed : undefined;
+    const subset = scope && confirmed.allowed.size > 1 ? confirmed.allowed : undefined;
     if (!catalog && input.media && graph.nodes.some((n: CanvasNode) => {
       if (subset ? !subset.has(n.id) : node && n?.id !== node) return false;
       if (isSpeechNode(n)) return true;
