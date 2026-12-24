@@ -32,6 +32,7 @@ import {
   type DramaAdStageTab,
 } from './dramaAdHelpers';
 import { useDramaAdModels } from './useDramaAdModels';
+import { useWorkflowAppSessionOwners } from './useWorkflowAppSessionOwners';
 import {
   approveWorkflowAppRunsBatch,
   cancelWorkflowAppRun,
@@ -47,7 +48,6 @@ import {
   rerollWorkflowAppShot,
   retryWorkflowAppStitch,
   submitWorkflowAppBatch,
-  type WorkflowAppSessionOwner,
 } from './workflowAppsClient';
 
 export function useWorkflowAppWorkbench(slug?: string | null) {
@@ -107,10 +107,15 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
   const [formTitle, setFormTitleState] = useState('');
   const [formValues, setFormValuesState] = useState<Record<string, string>>({});
   const schemaFormDirtyRef = useRef(false);
-  const dramaDraftOwnerRef = useRef<WorkflowAppSessionOwner | null>(null);
-  const schemaFormOwnerRef = useRef<WorkflowAppSessionOwner | null>(null);
-  const stageSessionOwnerRef = useRef<WorkflowAppSessionOwner | null>(null);
-  const queueSessionOwnerRef = useRef<WorkflowAppSessionOwner | null>(null);
+  const {
+    dramaDraftSessionOwner,
+    schemaFormSessionOwner,
+    schemaFormOwnerRef,
+    runActionSessionOwner,
+    queueActionSessionOwner,
+  } = useWorkflowAppSessionOwners({
+    bootstrap, account, drafts, adaptationNote, stageOpen, queueOpen, schemaFormDirty: schemaFormDirtyRef.current,
+  });
 
   const setFormTitle: typeof setFormTitleState = useCallback((next) => {
     schemaFormDirtyRef.current = true;
@@ -278,7 +283,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     schemaFormOwnerRef.current = null;
     setFormValuesState(defaults);
     setFormTitleState(activeApp.config.sampleInput?.title ?? activeApp.name);
-  }, [activeApp]);
+  }, [activeApp, schemaFormOwnerRef]);
 
   const hasActiveRun = useMemo(
     () => runs.some((run) => run.status === 'queued' || run.status === 'running'),
@@ -446,54 +451,6 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
       showToast(err instanceof Error ? err.message : String(err));
     });
   }, [showToast]);
-
-  const liveSessionOwner = useMemo<WorkflowAppSessionOwner | undefined>(() => {
-    if (bootstrap?.userId && bootstrap?.workspaceId) {
-      return { userId: bootstrap.userId, workspaceId: bootstrap.workspaceId };
-    }
-    if (account?.state === 'signed-in' && account.userId && account.activeWorkspace?.id) {
-      return { userId: account.userId, workspaceId: account.activeWorkspace.id };
-    }
-    return undefined;
-  }, [bootstrap?.userId, bootstrap?.workspaceId, account]);
-
-  // Bind expected session owner to the identity that authored active drafts or opened the current
-  // stage/queue drawer so cross-tab account/workspace refreshes never silently rebind old drafts
-  // to the new account.
-  const hasAuthoredDramaDraft = useMemo(
-    () =>
-      drafts.some((d) => d.title.trim().length > 0 || d.script.trim().length > 0) ||
-      adaptationNote.trim().length > 0,
-    [drafts, adaptationNote],
-  );
-  if (!hasAuthoredDramaDraft) {
-    dramaDraftOwnerRef.current = liveSessionOwner ?? null;
-  } else if (!dramaDraftOwnerRef.current && liveSessionOwner) {
-    dramaDraftOwnerRef.current = liveSessionOwner;
-  }
-
-  if (!schemaFormDirtyRef.current) {
-    schemaFormOwnerRef.current = liveSessionOwner ?? null;
-  } else if (!schemaFormOwnerRef.current && liveSessionOwner) {
-    schemaFormOwnerRef.current = liveSessionOwner;
-  }
-
-  if (!stageOpen) {
-    stageSessionOwnerRef.current = null;
-  } else if (!stageSessionOwnerRef.current && liveSessionOwner) {
-    stageSessionOwnerRef.current = liveSessionOwner;
-  }
-
-  if (!queueOpen) {
-    queueSessionOwnerRef.current = null;
-  } else if (!queueSessionOwnerRef.current && liveSessionOwner) {
-    queueSessionOwnerRef.current = liveSessionOwner;
-  }
-
-  const dramaDraftSessionOwner = dramaDraftOwnerRef.current ?? liveSessionOwner;
-  const schemaFormSessionOwner = schemaFormOwnerRef.current ?? liveSessionOwner;
-  const runActionSessionOwner = stageSessionOwnerRef.current ?? queueSessionOwnerRef.current ?? liveSessionOwner;
-  const queueActionSessionOwner = queueSessionOwnerRef.current ?? liveSessionOwner;
 
   const reportActionError = useCallback(
     (error: unknown) => {
