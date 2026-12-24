@@ -511,19 +511,19 @@ describe('HTML Community 11-locale SEO URLs, hreflang, and sitemap', () => {
     const item = makeSeedItem('hextris', 'Hextris');
     const related = [makeSeedItem('2048', '2048')];
 
-    // Production origin + translated zh-CN item -> index, follow + self-canonical + BreadcrumbList + related link.
-    const zhHtml = injectHtmlCommunitySeo(shell, '/zh-CN/html-explore/hextris', 'https://open-design.ai', item, {
+    // Production origin + translated zh-CN item -> index, follow + /zh/ self-canonical + BreadcrumbList + related link.
+    const zhHtml = injectHtmlCommunitySeo(shell, '/zh/html-explore/hextris', 'https://open-design.ai', item, {
       relatedItems: related,
     });
     assert.match(zhHtml, /<html lang="zh-CN"/);
     assert.match(zhHtml, /<meta name="robots" content="index, follow" \/>/);
     assert.match(zhHtml, /<title>Hextris 中文版 — OpenDesign HTML 社区<\/title>/);
-    assert.match(zhHtml, /<link rel="canonical" href="https:\/\/open-design\.ai\/zh-CN\/html-explore\/hextris" \/>/);
+    assert.match(zhHtml, /<link rel="canonical" href="https:\/\/open-design\.ai\/zh\/html-explore\/hextris" \/>/);
     assert.match(zhHtml, /<link rel="alternate" hreflang="en" href="https:\/\/open-design\.ai\/html-explore\/hextris" \/>/);
     assert.match(zhHtml, /<link rel="alternate" hreflang="x-default" href="https:\/\/open-design\.ai\/html-explore\/hextris" \/>/);
     assert.doesNotMatch(zhHtml, /hreflang="ja"/); // No fake-i18n hreflang for untranslated locale!
     assert.match(zhHtml, /"@type":"BreadcrumbList"/);
-    assert.match(zhHtml, /href="\/zh-CN\/html-explore\/2048"/);
+    assert.match(zhHtml, /href="\/zh\/html-explore\/2048"/);
 
     // Untranslated locale (/ja/html-explore/hextris) -> noindex + canonical back to English.
     const jaUntranslated = injectHtmlCommunitySeo(shell, '/ja/html-explore/hextris', 'https://open-design.ai', item);
@@ -557,11 +557,11 @@ describe('HTML Community 11-locale SEO URLs, hreflang, and sitemap', () => {
     const urlCount = (xml.match(/<url>/g) ?? []).length;
     assert.equal(urlCount, 11 + 6 * 11 + items.length * 2);
     assert.match(xml, /<loc>https:\/\/open-design\.ai\/ja\/html-explore\/category\/games<\/loc>/);
-    assert.match(xml, /<loc>https:\/\/open-design\.ai\/zh-CN\/html-explore\/hextris<\/loc>/);
+    assert.match(xml, /<loc>https:\/\/open-design\.ai\/zh\/html-explore\/hextris<\/loc>/);
     assert.doesNotMatch(xml, /<loc>https:\/\/open-design\.ai\/ja\/html-explore\/hextris<\/loc>/);
 
     const robots = renderHtmlCommunityRobotsTxt('https://open-design.ai');
-    assert.match(robots, /Allow: \/zh-CN\/html-explore/);
+    assert.match(robots, /Allow: \/zh\/html-explore/);
     assert.match(robots, /Allow: \/ja\/html-explore/);
     assert.match(robots, /Sitemap: https:\/\/open-design\.ai\/html-explore\/sitemap\.xml/);
   });

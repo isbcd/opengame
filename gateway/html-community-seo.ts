@@ -2,6 +2,7 @@ import { HTML_COMMUNITY_CATEGORIES, type HtmlCommunityCategory, type HtmlCommuni
 import {
   getHtmlCommunityLocaleCopy,
   HTML_COMMUNITY_LOCALES,
+  htmlCommunityLocaleSegment,
   localizedHtmlCategoryPath,
   localizedHtmlCommunityPath,
   localizedHtmlCommunitySeoLinks,
@@ -316,10 +317,10 @@ export function renderHtmlCommunityRobotsTxt(origin: string): string {
   const allowLines = [
     'Allow: /html-explore',
     'Allow: /html-explore/',
-    ...HTML_COMMUNITY_LOCALES.filter((l) => l !== 'en').flatMap((locale) => [
-      `Allow: /${locale}/html-explore`,
-      `Allow: /${locale}/html-explore/`,
-    ]),
+    ...HTML_COMMUNITY_LOCALES.filter((l) => l !== 'en').flatMap((locale) => {
+      const seg = htmlCommunityLocaleSegment(locale);
+      return [`Allow: /${seg}/html-explore`, `Allow: /${seg}/html-explore/`];
+    }),
   ];
   return [
     'User-agent: *',
