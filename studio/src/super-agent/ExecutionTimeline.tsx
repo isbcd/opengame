@@ -3241,27 +3241,29 @@ export function ExecutionTimeline({
                   : formattedErr.summary}
               </p>
             </div>
-            {billingAvailable && quotaOrRateLimited === 'rate_limited' && (
-              <Button
-                variant="plain"
-                className="om-sa-continue-btn"
-                onClick={() => openBalanceGate({ reason: 'quota_exceeded', hookId: 'failure_card_topup', studioId: resolvedChatStudio })}
-              >
-                <span>{t('Check plan & credits')}</span>
-              </Button>
-            )}
-            {showErrorCardFallbackModelSwitch && fallbackCloudModel && onSwitchModelAndRetry && (
-              <FallbackModelSwitchButton fallbackModel={fallbackCloudModel} disabled={continueDisabled || busy || sending} studioId={resolvedChatStudio} onClick={() => onSwitchModelAndRetry(fallbackCloudModel.id, switchToFallbackMode)} />
-            )}
-            {!blocked && onContinue && (
-              <Button variant="plain" className="om-sa-continue-btn"
-                disabled={continueDisabled || busy || sending}
-                onClick={onContinue}
-              >
-                <RemixIcon name="play-fill" size={14} />
-                <span>{t(quotaOrRateLimited === 'rate_limited' ? 'Retry' : 'Continue')}</span>
-              </Button>
-            )}
+            <div className="om-sa-error-actions">
+              {billingAvailable && quotaOrRateLimited === 'rate_limited' && (
+                <Button
+                  variant="plain"
+                  className="om-sa-continue-btn"
+                  onClick={() => openBalanceGate({ reason: 'quota_exceeded', hookId: 'failure_card_topup', studioId: resolvedChatStudio })}
+                >
+                  <span>{t('Check plan & credits')}</span>
+                </Button>
+              )}
+              {showErrorCardFallbackModelSwitch && fallbackCloudModel && onSwitchModelAndRetry && (
+                <FallbackModelSwitchButton fallbackModel={fallbackCloudModel} disabled={continueDisabled || busy || sending} studioId={resolvedChatStudio} onClick={() => onSwitchModelAndRetry(fallbackCloudModel.id, switchToFallbackMode)} />
+              )}
+              {!blocked && onContinue && (
+                <Button variant="plain" className="om-sa-continue-btn"
+                  disabled={continueDisabled || busy || sending}
+                  onClick={onContinue}
+                >
+                  <RemixIcon name="play-fill" size={14} />
+                  <span>{t(quotaOrRateLimited === 'rate_limited' ? 'Retry' : 'Continue')}</span>
+                </Button>
+              )}
+            </div>
           </div>
         );
       })()}

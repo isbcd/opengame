@@ -12683,6 +12683,35 @@ button.om-sa-stream-title:hover:not(:disabled) {
   gap: 2px;
 }
 
+/* Move the actions together before the message becomes too narrow to read. */
+@container sa-stream (width > 560px) {
+  .om-sa-error-card:has(> .om-sa-error-actions) {
+    flex-wrap: wrap;
+
+    .om-sa-error-copy {
+      flex-basis: 220px;
+    }
+  }
+}
+
+.om-sa-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: inherit;
+  max-width: 100%;
+}
+
+.om-sa-error-actions:empty {
+  display: none;
+}
+
+.om-sa-error-actions .om-sa-continue-btn {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .om-sa-error-copy > strong,
 .om-sa-interrupted-copy > strong {
   font-size: var(--motion-text-sm);
@@ -12984,6 +13013,10 @@ button.om-sa-stream-title:hover:not(:disabled) {
   .om-sa-interrupted-card {
     flex-wrap: wrap;
     align-items: flex-start;
+  }
+
+  .om-sa-error-actions {
+    width: 100%;
   }
 
   .om-sa-continue-btn {

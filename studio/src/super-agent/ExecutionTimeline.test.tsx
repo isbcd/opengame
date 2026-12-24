@@ -3465,7 +3465,7 @@ describe('failed turn recovery cards', () => {
     expect(container!.querySelector('.om-sa-error-card')).toBeNull();
   });
 
-  it('adds Check plan & credits and Retry on the paused error card for RATE_LIMITED', async () => {
+  it.each([false, true])('groups rate limit actions with fallback model available: %s', async (hasFallback) => {
     const onContinue = vi.fn();
     const chat: SuperAgentChat = {
       id: 'chat-rl',
@@ -3487,6 +3487,8 @@ describe('failed turn recovery cards', () => {
         chat={chat}
         busy={false}
         sending={false}
+        fallbackCloudModel={hasFallback ? { id: 'vela/flash', label: 'Flash' } : undefined}
+        onSwitchModelAndRetry={vi.fn()}
         onContinue={onContinue}
         onOpenArtifactId={vi.fn()}
         onPreviewAttachment={vi.fn()}
@@ -3498,7 +3500,12 @@ describe('failed turn recovery cards', () => {
     const card = container!.querySelector<HTMLElement>('.om-sa-error-card');
     expect(card).not.toBeNull();
     expect(card!.textContent).toContain('Request temporarily limited');
-    expect(card!.textContent).toContain('Check plan & credits');
-    expect(card!.textContent).toContain('Retry');
+    const actions = card!.querySelector('.om-sa-error-actions');
+    const buttons = [...actions!.querySelectorAll('button')];
+    expect(buttons.map(button => button.textContent)).toEqual([
+      'Check plan & credits',
+      ...(hasFallback ? ['Switch to Flash & retry'] : []),
+      'Retry',
+    ]);
   });
 });
