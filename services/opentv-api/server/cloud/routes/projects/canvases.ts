@@ -4,12 +4,13 @@ import type { Context } from 'hono';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import type { CloudEnv } from '../../auth/session.ts';
+import { browserCanvas, browserNode, restoreFailureDetails } from '../../failure-response.ts';
 import { readCanvas } from '../../db/index.ts';
 import type { Media } from '../../pilot/media.ts';
 import { redis } from '../../runtime.ts';
-import type { MediaJob } from '../../workers/media/jobs.ts';
+import { stitchProgressKey, type MediaJob } from '../../workers/media/jobs.ts';
 import { transport, type Transport } from '../../workers/gen/queue.ts';
-import { signed, stores } from '../assets/media.ts';
+import { normalizeGeneratedAssetId, signed, stores } from '../assets/media.ts';
 import { bindNodeAssetInputSchema, bindVerifiedWorkspaceAssetToNode } from './bind-asset.ts';
 import { applyNodeMutationWithDownstreamStale, publishCanvasUpdated } from './canvas-mutations.ts';
 import { body, checkTvProjectAccess, router, transaction, tvProjectReadableSql } from './common.ts';
@@ -157,7 +158,7 @@ export async function selectCanvasNodeTake(
     const existingData = existing.data && typeof existing.data === 'object' ? existing.data : {};
     const lastSeq = typeof existingData.takeSelectionSeq === 'number' ? existingData.takeSelectionSeq : 0;
     if (input.selectionSeq !== undefined && input.selectionSeq < lastSeq) {
-      return c.json({ node: existing, canvas: current, ignored: true });
+      return c.json({ node: browserNode(existing), canvas: browserCanvas(current), ignored: true });
     }
 
     const takes = Array.isArray(existingData.takeHistory)
@@ -204,7 +205,7 @@ export async function selectCanvasNodeTake(
        RETURNING ${canvasFields}`,
       [workspaceId, projectId, canvasId, nextGraph],
     );
-    return c.json({ node: nextNode, canvas: updated.rows[0] ?? current });
+    return c.json({ node: browserNode(nextNode), canvas: browserCanvas(updated.rows[0] ?? current) });
   });
 }
 
@@ -258,7 +259,7 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
       ORDER BY c.canvas_id`,
       [actor.workspaceId, c.req.param('project'), actor.workspaceType ?? 'personal', actor.memberId],
     );
-    return rows.length ? c.json({ canvases: rows.filter(row => row.id !== null) }) : c.notFound();
+    return rows.length ? c.json({ canvases: rows.filter(row => row.id !== null).map(browserCanvas) }) : c.notFound();
   });
 
   app.post(list, async c => {
@@ -304,7 +305,7 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
       SELECT workspace_id, project_id, $3, $4, $5 FROM tv_projects WHERE workspace_id = $1 AND project_id = $2
       RETURNING ${canvasFields}`, [workspaceId, projectId, randomUUID(),
       nextGraph, input.nodePositions ?? {}]);
-    return rows.length ? c.json(rows[0], 201) : c.notFound();
+    return rows.length ? c.json(browserCanvas(rows[0]), 201) : c.notFound();
   });
 
   app.get(item, async c => {
@@ -313,7 +314,7 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
     const access = await checkProjectAccess(actor.workspaceId, projectId, actor.workspaceType, actor.memberId);
     if (access === 'hidden') return c.notFound();
     const canvas = await readCanvas(db, actor.workspaceId, projectId, c.req.param('canvas'));
-    return canvas ? c.json({ id: c.req.param('canvas'), ...canvas }) : c.notFound();
+    return canvas ? c.json(browserCanvas({ id: c.req.param('canvas'), ...canvas })) : c.notFound();
   });
 
   app.post(`${item}/run-review`, async c => {
@@ -338,7 +339,7 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
       WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3 RETURNING ${canvasFields}`,
       [actor.workspaceId, projectId, c.req.param('canvas'), randomUUID()],
     );
-    return rows.length ? c.json(rows[0], 201) : c.notFound();
+    return rows.length ? c.json(browserCanvas(rows[0]), 201) : c.notFound();
   });
 
   app.put(item, async c => {
@@ -350,6 +351,12 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
     if (access !== 'writable') return c.json({ error: 'forbidden' }, 403);
     const input = await body(c, z.object({ revision, graph }));
     const key = [actor.workspaceId, projectId, c.req.param('canvas')];
+    const nodes = input.graph.nodes;
+    if (Array.isArray(nodes)) {
+      const stored = nodes.some(node => node?.data?.status === 'error')
+        ? await readCanvas(db, actor.workspaceId, projectId, c.req.param('canvas')) : undefined;
+      restoreFailureDetails(nodes, stored?.revision === input.revision ? stored.graph : undefined);
+    }
     // The trigger increments only for a changed graph. Never overwrite a concurrent drag.
     const { rows } = await db.query(
       `UPDATE tv_canvases SET graph = $5::jsonb
@@ -357,7 +364,7 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
       RETURNING ${canvasFields}`,
       [...key, input.revision, input.graph],
     );
-    if (rows.length) return c.json(rows[0]);
+    if (rows.length) return c.json(browserCanvas(rows[0]));
     const current = await db.query(
       `SELECT revision::text FROM tv_canvases
       WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3`,
@@ -434,18 +441,40 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
       return c.json({ error: 'No generated video clips available to stitch.' }, 400);
     }
 
-    const lookupIds = [...new Set([...plan.clips, ...plan.audio])];
+    const assetCandidates = (rawId: string): string[] => {
+      const normalized = normalizeGeneratedAssetId(rawId);
+      const leaf = rawId.split('/').pop() ?? rawId;
+      const leafNormalized = normalizeGeneratedAssetId(leaf);
+      return [...new Set([rawId, normalized, leaf, leafNormalized].filter(Boolean))];
+    };
+    const lookupIds = [...new Set([...plan.clips, ...plan.audio].flatMap(assetCandidates))];
     const assetRows = await db.query<{ asset_id: string }>(
       `SELECT asset_id FROM tv_project_assets
        WHERE workspace_id = $1 AND project_id = $2 AND asset_id = ANY($3::text[])`,
       [actor.workspaceId, projectId, lookupIds],
     );
     const existingSet = new Set(assetRows.rows.map(r => r.asset_id));
-    const missingClips = plan.clips.filter(id => !existingSet.has(id));
+    const resolveCanonicalAssetId = (rawId: string): string | null => {
+      for (const candidate of assetCandidates(rawId)) {
+        if (existingSet.has(candidate)) return candidate;
+      }
+      return null;
+    };
+    const missingClips = plan.clips.filter(id => !resolveCanonicalAssetId(id));
     if (missingClips.length) {
       return c.json({ error: 'Some referenced video assets are not stored in this cloud project.', missingAssets: missingClips }, 404);
     }
-    const validAudioTracks = plan.audioTracks.filter(track => existingSet.has(track.assetId));
+    const resolvedClips = plan.clips.map(id => resolveCanonicalAssetId(id)!);
+    const resolvedClipConfigs = plan.clipConfigs.map(cfg => ({
+      ...cfg,
+      assetId: resolveCanonicalAssetId(cfg.assetId)!,
+    }));
+    const validAudioTracks = plan.audioTracks
+      .map(track => {
+        const canonical = resolveCanonicalAssetId(track.assetId);
+        return canonical ? { ...track, assetId: canonical } : null;
+      })
+      .filter((track): track is NonNullable<typeof track> => track !== null);
     const validAudio = [...new Set(validAudioTracks.map(track => track.assetId))];
 
     const queue = getStitchQueue();
@@ -484,8 +513,8 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
       jobId,
       canvasId,
       ...(hasEditorTarget ? { nodeId: input.nodeId, runId, orderSeq: '1', writeToCanvas: true } : { standaloneExport: true }),
-      clips: plan.clips,
-      clipConfigs: plan.clipConfigs,
+      clips: resolvedClips,
+      clipConfigs: resolvedClipConfigs,
       audio: validAudio,
       audioTracks: validAudioTracks,
       subtitles: plan.subtitles,
@@ -530,9 +559,8 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
       status: string;
       nodeId: string;
       createdAt?: Date | string | null;
-      errorMessage?: string | null;
     }>(
-      `SELECT j.status, j.node_id AS "nodeId", r.created_at AS "createdAt", j.error_message AS "errorMessage"
+      `SELECT j.status, j.node_id AS "nodeId", r.created_at AS "createdAt"
        FROM tv_jobs j
        JOIN tv_dag_runs r USING (workspace_id, run_id)
        WHERE j.workspace_id = $1 AND r.project_id = $2 AND r.canvas_id = $3 AND j.job_id = $4`,
@@ -609,12 +637,30 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
           cancellable: false,
           startedAt,
           finishedAt: nowIso,
-          error: row.status === 'cancelled' ? 'Export cancelled' : (row.errorMessage || 'Cloud stitch job failed'),
+          ...(row.status === 'cancelled' ? { error: 'Export cancelled' } : { errorCode: 'MEDIA_STITCH_FAILED' }),
         },
       });
     }
 
     const isRunning = row.status === 'running' || row.status === 'cancelling';
+    let progress = isRunning ? 12 : 10;
+    let stage: string | undefined;
+    if (isRunning) {
+      try {
+        const rawProgress = await getBus()?.client?.get(stitchProgressKey(actor.workspaceId, jobId));
+        if (typeof rawProgress === 'string' && rawProgress.trim()) {
+          const parsed = JSON.parse(rawProgress) as { progress?: unknown; stage?: unknown };
+          if (typeof parsed.progress === 'number' && Number.isFinite(parsed.progress)) {
+            progress = Math.max(1, Math.min(99, Math.round(parsed.progress)));
+          }
+          if (typeof parsed.stage === 'string' && parsed.stage.trim()) {
+            stage = parsed.stage.trim();
+          }
+        }
+      } catch {
+        // fail-open: fall back to initial running progress when Redis progress snapshot is unavailable.
+      }
+    }
     return c.json({
       job: {
         id: jobId,
@@ -623,7 +669,8 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
         nodeId,
         kind: 'stitch',
         status: isRunning ? 'running' : 'queued',
-        progress: isRunning ? 50 : 10,
+        progress,
+        ...(stage ? { message: stage } : {}),
         cancellable: row.status !== 'cancelling',
         startedAt,
       },
@@ -664,7 +711,7 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
       revision: outcome.body.revision,
       nodeId,
     });
-    return c.json({ ...outcome.body, node: outcome.node, canvas: outcome.canvas }, 200);
+    return c.json({ ...outcome.body, node: browserNode(outcome.node), canvas: browserCanvas(outcome.canvas) }, 200);
   });
 
   app.delete(item, async c => {

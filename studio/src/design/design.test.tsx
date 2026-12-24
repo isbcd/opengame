@@ -1273,6 +1273,7 @@ describe('DesignProjectEditor', () => {
         await Promise.resolve();
       });
       expect(container.querySelector('iframe')?.getAttribute('src')).toContain('?thumb=1');
+      expect(container.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts');
 
       await act(async () => {
         root.render(
@@ -1315,6 +1316,9 @@ describe('DesignProjectEditor', () => {
       );
     });
     expect(document.querySelectorAll('.om-design-tpl-detail-popup iframe').length).toBe(1);
+    const detail = document.querySelector<HTMLIFrameElement>('.om-design-tpl-detail-popup iframe')!;
+    expect(new URL(detail.src).origin).toBe(window.location.origin);
+    expect(detail.getAttribute('sandbox')).toBe('allow-scripts allow-forms allow-popups');
     expect(document.querySelector('.om-design-tpl-ambient')).toBeNull();
   });
 
@@ -1425,6 +1429,58 @@ describe('DesignProjectEditor', () => {
       expect(container.querySelector('iframe')?.getAttribute('title')).toBe('Scroll Card');
     } finally {
       vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('navigates the existing ScaledPreviewThumb iframe once when src updates across revisions instead of double-remounting', async () => {
+    vi.stubGlobal('IntersectionObserver', NearScreenIntersectionObserver);
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <ScaledPreviewThumb
+              active
+              src="/motion-api/design/raw/proj-live/index.html?rev=1"
+              title="Live Doc"
+            />
+          </I18nProvider>,
+        );
+        await Promise.resolve();
+      });
+
+      const firstIframe = container.querySelector<HTMLIFrameElement>('iframe')!;
+      expect(firstIframe).toBeTruthy();
+      expect(firstIframe.getAttribute('src')).toBe('/motion-api/design/raw/proj-live/index.html?rev=1&thumb=1');
+
+      await act(async () => {
+        firstIframe.dispatchEvent(new Event('load'));
+      });
+      expect(container.querySelector('.om-design-card-thumb')?.getAttribute('data-loaded')).toBe('true');
+
+      // Updating src to rev=2 should update the mounted iframe cleanly without bumping iframeEpoch.
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <ScaledPreviewThumb
+              active
+              src="/motion-api/design/raw/proj-live/index.html?rev=2"
+              title="Live Doc"
+            />
+          </I18nProvider>,
+        );
+        await Promise.resolve();
+      });
+
+      const updatedIframe = container.querySelector<HTMLIFrameElement>('iframe')!;
+      expect(updatedIframe).toBe(firstIframe);
+      expect(updatedIframe.getAttribute('src')).toBe('/motion-api/design/raw/proj-live/index.html?rev=2&thumb=1');
+
+      await act(async () => {
+        updatedIframe.dispatchEvent(new Event('load'));
+      });
+      expect(container.querySelector('.om-design-card-thumb')?.getAttribute('data-loaded')).toBe('true');
+    } finally {
       vi.unstubAllGlobals();
     }
   });

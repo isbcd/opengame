@@ -8,14 +8,17 @@ import {
   reconcileCloudVideoMediaInputs,
   type CloudVideoImageRole,
 } from '../../pilot/model-capabilities.ts';
-import { chatTimeoutMs, detectMediaMimeType, digest, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
+import { chatTimeoutMs, detectMediaMimeType, digest, isImageEdit, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
 import { isContentPolicyCode, type CloudMonitor, type OpenTvTraceCarrier } from '../../metrics.ts';
 import { buildResolvedStitchPlan } from '../../routes/projects/stitch-plan.ts';
 import { resolveNodeOutputAssetId, writeNodeFailure, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
 import { orderKey, transaction, type Step, type StepModality } from './plan.ts';
+import { confirmedSpecFailure } from './confirmed-spec.ts';
 import { advance, channel, type StoredPlan, type Ticket, type Transport } from './queue.ts';
 
 interface Order extends Attribution {
+  quote_id: string | null;
+  execution_id: string | null;
   job_id: string;
   run_id: string;
   project_id?: string;
@@ -238,12 +241,16 @@ function extractTaskIdFromUnknown409Text(rawText: string): string | null {
 
 async function extractAmrError(response: Response): Promise<JobFailure> {
   const { rawCode, rawMessage } = await parseUpstreamErrorBody(response);
-  if (response.status === 401) {
+  return upstreamFailure(response.status, rawCode, rawMessage);
+}
+
+function upstreamFailure(status: number, rawCode: unknown, rawMessage: string): JobFailure {
+  if (status === 401) {
     return { code: 'UPSTREAM_HTTP_401', message: 'The generation service could not authenticate upstream.' };
   }
   return {
-    code: typeof rawCode === 'string' && rawCode.trim() ? rawCode : `UPSTREAM_HTTP_${response.status}`,
-    message: rawMessage.trim() || `Upstream generation request failed (HTTP ${response.status}).`,
+    code: typeof rawCode === 'string' && rawCode.trim() ? rawCode : `UPSTREAM_HTTP_${status}`,
+    message: rawMessage.trim() || `Upstream generation request failed (HTTP ${status}).`,
   };
 }
 
@@ -372,6 +379,8 @@ function stripChatMultimodalParts(bodyStr: string): string | null {
 }
 
 const hasQuotedPortraits = (step: Step) => step.staticAssets?.some(asset => asset.expectedSha256) ?? false;
+const hasBoundMediaInputs = (step: Step) =>
+  step.mediaInputs?.some(input => Boolean(input.expectedAssetId || input.expectedSha256)) ?? false;
 
 async function buildRuntimeMediaBody(
   db: Pool,
@@ -394,9 +403,18 @@ async function buildRuntimeMediaBody(
 
   const canReadAsset = Boolean(services.media.readAsset);
   const canUploadMedia = Boolean(canReadAsset && typeof api.uploadMedia === 'function');
-  const needsMedia = (hasDynamicMedia || hasStaticMedia) && (isTextMultimodal ? canReadAsset : canUploadMedia);
-  if (hasQuotedPortraits(step) && !canUploadMedia) {
-    return { failure: { code: 'UPSTREAM_MEDIA_UPLOAD_FAILED', message: 'Cannot upload the quoted cast portraits.' } };
+  const mediaAccessReady = isTextMultimodal ? canReadAsset : canUploadMedia;
+  const needsMedia = (hasDynamicMedia || hasStaticMedia) && mediaAccessReady;
+  const hasBoundRefs = hasQuotedPortraits(step) || hasBoundMediaInputs(step);
+  if (hasBoundRefs && !mediaAccessReady) {
+    return {
+      failure: {
+        code: 'UPSTREAM_MEDIA_UPLOAD_FAILED',
+        message: hasQuotedPortraits(step)
+          ? 'Cannot upload the quoted cast portraits.'
+          : 'Cannot verify or upload the quoted reference media.',
+      },
+    };
   }
   if (!needsMedia && !hasDynamicPrompt) {
     return { body: step.body };
@@ -404,7 +422,7 @@ async function buildRuntimeMediaBody(
 
   const canvas = await loadCanvasGraph(db, order.workspaceId, order);
   if (!canvas) {
-    if (hasQuotedPortraits(step) || (hasDynamicMedia && (isTextMultimodal ? canReadAsset : canUploadMedia))) {
+    if (hasBoundRefs || (hasDynamicMedia && mediaAccessReady)) {
       return {
         failure: {
           code: 'MISSING_UPSTREAM_CANVAS',
@@ -463,13 +481,31 @@ async function buildRuntimeMediaBody(
     return { body: bodyMutated ? JSON.stringify(parsed) : step.body };
   }
 
-  const pendingAssets: Array<{ assetId: string; role: 'first_frame' | 'last_frame' | 'reference' | 'video_ref'; slot: string }> = [];
+  const pendingAssets: Array<{
+    assetId: string;
+    role: 'first_frame' | 'last_frame' | 'reference' | 'video_ref';
+    slot: string;
+    expectedSha256?: string;
+    isCastPortrait?: boolean;
+  }> = [];
   const seenKey = new Set<string>();
-  const addRef = (assetId: string, role: 'first_frame' | 'last_frame' | 'reference' | 'video_ref', slot: string) => {
+  const addRef = (
+    assetId: string,
+    role: 'first_frame' | 'last_frame' | 'reference' | 'video_ref',
+    slot: string,
+    expectedSha256?: string,
+    isCastPortrait = false,
+  ) => {
     const key = `${role}:${assetId}`;
     if (seenKey.has(key)) return;
     seenKey.add(key);
-    pendingAssets.push({ assetId, role, slot });
+    pendingAssets.push({
+      assetId,
+      role,
+      slot,
+      ...(expectedSha256 ? { expectedSha256 } : {}),
+      ...(isCastPortrait ? { isCastPortrait: true } : {}),
+    });
   };
 
   for (const [idx, input] of (step.mediaInputs ?? []).entries()) {
@@ -483,13 +519,45 @@ async function buildRuntimeMediaBody(
         },
       };
     }
-    addRef(resolved.assetId, input.role, `edge-${idx}-${input.role}`);
+    if (input.expectedAssetId && resolved.assetId !== input.expectedAssetId) {
+      return {
+        failure: {
+          code: 'UPSTREAM_ASSET_CHANGED',
+          message: `Upstream node "${input.sourceNodeId}" reference asset changed after quote confirmation. Request a new quote.`,
+        },
+      };
+    }
+    addRef(resolved.assetId, input.role, `edge-${idx}-${input.role}`, input.expectedSha256, false);
   }
   for (const [idx, item] of (step.staticAssets ?? []).entries()) {
-    addRef(item.assetId, item.role, `static-${idx}-${item.role}`);
+    addRef(
+      item.assetId,
+      item.role,
+      `static-${idx}-${item.role}`,
+      item.expectedSha256,
+      item.assetId.startsWith('cast-'),
+    );
   }
 
   if (pendingAssets.length === 0) return { body: bodyMutated ? JSON.stringify(parsed) : step.body };
+
+  const verifyRefDigest = (
+    ref: (typeof pendingAssets)[number],
+    bytes: Uint8Array,
+  ): { code: string; message: string } | null => {
+    if (!ref.expectedSha256) return null;
+    const actualSha = createHash('sha256').update(bytes).digest('hex');
+    const mimeMismatch = Boolean(ref.isCastPortrait) && !detectMediaMimeType(bytes).startsWith('image/');
+    if (mimeMismatch || actualSha !== ref.expectedSha256) {
+      return {
+        code: 'UPSTREAM_ASSET_CHANGED',
+        message: ref.isCastPortrait
+          ? 'The quoted cast portrait is no longer available.'
+          : 'Referenced media changed after quote confirmation. Request a new quote.',
+      };
+    }
+    return null;
+  };
 
   // Multimodal text/script nodes (e.g. image -> text "Image to Prompt" or video -> text)
   // embed bounded upstream media as inline base64 OpenAI `image_url` data URLs.
@@ -505,6 +573,8 @@ async function buildRuntimeMediaBody(
           },
         };
       }
+      const digestFailure = verifyRefDigest(ref, assetData.bytes);
+      if (digestFailure) return { failure: digestFailure };
       const maxBytes = ref.role === 'video_ref' ? MAX_TEXT_VIDEO_BYTES : MAX_TEXT_IMAGE_BYTES;
       if (assetData.bytes.byteLength > maxBytes) continue;
       const mime = sniffAttachmentMimeType(
@@ -544,6 +614,11 @@ async function buildRuntimeMediaBody(
       ? (step.maxInputImages <= 0 ? [] : pendingAssets.slice(0, step.maxInputImages))
       : pendingAssets;
 
+  // Verify every referenced asset exists and matches its confirmed digest BEFORE uploading any media.
+  const verifiedAssets: Array<{
+    ref: (typeof effectivePending)[number];
+    assetData: { bytes: Uint8Array; contentType: string };
+  }> = [];
   for (const ref of effectivePending) {
     const assetData = await services.media.readAsset!(db, order.workspaceId, canvas.projectId, ref.assetId);
     if (!assetData) {
@@ -554,11 +629,12 @@ async function buildRuntimeMediaBody(
         },
       };
     }
-    const expected = step.staticAssets?.find(item => item.assetId === ref.assetId)?.expectedSha256;
-    if (expected && (!detectMediaMimeType(assetData.bytes).startsWith('image/') ||
-      createHash('sha256').update(assetData.bytes).digest('hex') !== expected)) {
-      return { failure: { code: 'UPSTREAM_ASSET_CHANGED', message: 'The quoted cast portrait is no longer available.' } };
-    }
+    const digestFailure = verifyRefDigest(ref, assetData.bytes);
+    if (digestFailure) return { failure: digestFailure };
+    verifiedAssets.push({ ref, assetData });
+  }
+
+  for (const { ref, assetData } of verifiedAssets) {
     const amrAssetId = await api.uploadMedia(
       order,
       assetData.bytes,
@@ -744,9 +820,7 @@ async function finish(
         updatedCanvas = await writeTake(cx, ws, job, seq, blob, takeKind);
       }
     } else if (state === 'failed') {
-      // Always persist concrete errorCode/errorMessage onto the canvas node so failed/timed-out
-      // nodes never silently revert to blank idle state (OPEND-8748).
-      updatedCanvas = await writeNodeFailure(cx, ws, job, errCode, errMsg);
+      updatedCanvas = await writeNodeFailure(cx, ws, job, errCode, errMsg, seq);
     }
     return true;
   });
@@ -787,11 +861,12 @@ async function recordUncertainOutcome(
   modality: AmrMediaModality,
   failure: JobFailure,
   phase: 'submit' | 'poll' = 'poll',
+  terminalFailure = failure,
 ) {
   // Only abandon an unacknowledged submission. A known paid task can still be recovered after an outage.
   const expired = !order.task_id && (order.uncertain_ms ?? 0) >= 15 * 60_000;
   if (modality === 'text' || order.task_id === `sync-${order.job_id}` || expired) {
-    await finish(db, order, 'failed', order.task_id, services, { modality }, failure);
+    await finish(db, order, 'failed', order.task_id, services, { modality }, terminalFailure);
     return;
   }
   order.pendingReconciliation = true;
@@ -892,11 +967,14 @@ async function persist(
       && Boolean(order.task_id)
       && response.status >= 400 && response.status < 500
       && ![401, 403, 408, 429].includes(response.status);
+    // A failed lookup says nothing about the result of an accepted task. Keep the
+    // original code while reconciling (notably request_state_unknown above).
+    const unconfirmed = { code: 'GENERATION_RESULT_UNCONFIRMED', message: failure.message };
     if (terminalSubmit4xx || terminalPoll4xx) {
-      await finish(db, order, 'failed', order.task_id, services, { modality }, failure, phase);
+      await finish(db, order, 'failed', order.task_id, services, { modality }, terminalSubmit4xx ? failure : unconfirmed, phase);
       return;
     }
-    await recordUncertainOutcome(db, order, services, modality, failure, phase);
+    await recordUncertainOutcome(db, order, services, modality, failure, phase, unconfirmed);
     return;
   }
   const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
@@ -1105,6 +1183,7 @@ async function send(
   services?: Services,
   modality: AmrMediaModality = 'video',
   preserveQuote = false,
+  quoteCapabilities?: Step['quoteCapabilities'],
 ): Promise<number | SubmitOutcome | undefined> {
   await saveReceiptRef(services, order, order.idempotency_key, body);
   let response: Response;
@@ -1115,11 +1194,17 @@ async function send(
     if (!services) throw error;
     return;
   }
-  // Defense-in-depth Layer 2 (pre-billing, synchronous HTTP 400): if AMR's live published
-  // image output profiles, video input/parameter rules, or text-only multimodal limits shifted
-  // ahead of our catalog cache, adapt once pre-billing and resubmit with a rotated idempotency key.
-  // A consented cast portrait must not silently become a first frame or be
-  // removed by the fallback. A different input set requires a new quote.
+  // Both queued dispatch and submitVideo load the persisted order. Never change
+  // confirmed inputs or rotate the submission key after a pre-billing rejection.
+  if (response.status === 400 && (order.quote_id || order.execution_id)) {
+    const { rawCode, rawMessage } = await parseUpstreamErrorBody(response);
+    const editing = modality === 'image' && isImageEdit(body);
+    const failure = confirmedSpecFailure(rawCode, rawMessage, quoteCapabilities, editing)
+      ?? upstreamFailure(response.status, rawCode, rawMessage);
+    await finish(db, order, 'failed', null, services, { modality }, failure, 'submit');
+    return { jobId: order.job_id, submitted: false, rejected: 'upstream_rejected' };
+  }
+  // Retain one compatibility retry for legacy orders without a quote or protected portraits.
   if (!preserveQuote && (modality === 'image' || modality === 'video' || modality === 'text') && response.status === 400) {
     let rawMessage = '';
     try {
@@ -1538,7 +1623,7 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
   }
 
   const delay = await send(db, api, order, outgoingBody, services, (step.modality ?? 'video') as AmrMediaModality,
-    hasQuotedPortraits(step));
+    hasQuotedPortraits(step) || hasBoundMediaInputs(step), step.quoteCapabilities);
   return typeof delay === 'number' ? delay : undefined;
 }
 

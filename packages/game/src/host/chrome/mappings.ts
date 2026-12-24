@@ -1,6 +1,11 @@
 import type { HostMapping } from "../../../build/resolve-host.ts";
 
 export default [
+  { from: "studio/src/super-agent/motionStarterCards.ts", to: "./samples.ts", exports: ["motionCards", "motionBrief", "aestheticsTemplate"] },
+  { from: "studio/src/super-agent/MotionMediaPicker.tsx", to: "./samples.ts", exports: ["MotionMediaPicker", "isMotionMedia"] },
+  { from: "studio/src/motion/TemplateGalleryCard.tsx", to: "./samples.ts", exports: ["TemplateIdentity"] },
+  { from: "studio/src/motion/templateSearch.ts", to: "./samples.ts", exports: ["prepareTemplateSearchIndex", "rankTemplateSearch"] },
+  { from: "studio/src/motion/useTemplatePlayback.ts", to: "./samples.ts", exports: ["useTemplatePlaybackStore", "useTemplatePlaybackActive"] },
   { from: "studio/src/super-agent/CreationHome.tsx", to: "./workspace.tsx", exports: ["CreationHome"] },
   { from: "studio/src/motion/soundPresets.ts", to: "./samples.ts", exports: ["deterministicWaveform", "resampleWaveform"] },
   { from: "studio/src/motion/brandStoryData.ts", to: "./samples.ts", exports: ["groupBrandSeries", "rankDiscoverySeries"] },
@@ -18,7 +23,7 @@ export default [
   { from: "studio/src/motion/AssetCreationVisuals.tsx", to: "./feedback.tsx", exports: ["WorkingIndicator"] },
   { from: "studio/src/motion/githubRepository.ts", to: "./media.ts", exports: ["OPENDESIGN_GITHUB_REPOSITORY", "peekRepositoryStars", "readRepositoryStars", "STARS_REFRESH_MS"] },
   { from: "studio/src/motion/useSkillPreview.ts", to: "./media.ts", exports: ["useSkillPreview"] },
-  { from: "studio/src/utils/platformHost.ts", to: "./platformHost.ts", exports: ["isDesktopApp", "getDesktopBridge"] },
+  { from: "studio/src/utils/platformHost.ts", to: "./platformHost.ts", exports: ["isDesktopApp", "getDesktopBridge", "openExternalUrl"] },
   { from: "studio/src/motion/WorkspaceChromeContext.ts", to: "./workspace.tsx", exports: ["useOptionalWorkspaceChrome"] },
   { from: "studio/src/motion/WorkspaceBack.tsx", to: "./workspace.tsx", exports: ["WorkspaceBack"] },
   { from: "studio/src/motion/ProjectCollabControls.tsx", to: "./collab.tsx", exports: ["ProjectPresenceBar", "ProjectVisibilityControl"] },

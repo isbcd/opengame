@@ -1,3 +1,5 @@
+import { CategoryStrip } from '../motion/CategoryStrip';
+import { stageFilterBar } from '../utils/stageFilterBar';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { Tab, TabPanel, Tabs, TabsList } from 'open-design-ui/tabs';
@@ -162,6 +164,7 @@ type GalleryProps = {
   onOpenGame: (id: string) => void;
   onOpenProject: (id: string) => void;
   onNavigate: (target: StudioDestination, draft: AssetDraft) => void;
+  onTryPrompt?: (prompt: string) => void;
 };
 
 const HOVER_INTENT_MS = 150;
@@ -503,11 +506,11 @@ export function HomeTemplateGallery(props: GalleryProps) {
     });
   };
 
+  const trimmedSearch = search.trim();
   const groups = (recommended ? available : available.filter(item => item.id === selected))
     .map(item => ({ id: item.id, label: title(item), ...group(item.id) }))
-    .filter(item => item.count || item.pending || item.retry);
+    .filter(item => item.count || item.pending || (item.retry && !(recommended && trimmedSearch)));
 
-  const trimmedSearch = search.trim();
   const searchPending = groups.some(item => item.pending);
   const searchResultCount = groups.reduce((total, item) => total + item.count, 0);
   const searchStartedAtRef = useRef<number>(Date.now());
@@ -567,13 +570,15 @@ export function HomeTemplateGallery(props: GalleryProps) {
         }
         choose(nextFilter);
       }}>
-        <div className="om-home-template-toolbar" data-stuck={!headingVisible || undefined}>
-          <TabsList className="om-home-template-tabs" aria-labelledby={titleId} activateOnFocus>
-            <Tab value="recommended" data-tab-id="recommended">{t('Recommended')}</Tab>
-            {available.filter(item => !extra.has(item.id) || item.id === selected).map(item => (
-              <Tab key={item.id} value={item.id} data-tab-id={item.id}>{title(item)}</Tab>
-            ))}
-          </TabsList>
+        <div ref={stageFilterBar} className="om-home-template-toolbar" data-stuck={!headingVisible || undefined}>
+          <CategoryStrip label="Template filters" selection={selected} plainArrows>
+            <TabsList className="om-home-template-tabs" aria-labelledby={titleId} activateOnFocus>
+              <Tab value="recommended" data-tab-id="recommended">{t('Recommended')}</Tab>
+              {available.filter(item => !extra.has(item.id) || item.id === selected).map(item => (
+                <Tab key={item.id} value={item.id} data-tab-id={item.id}>{title(item)}</Tab>
+              ))}
+            </TabsList>
+          </CategoryStrip>
         </div>
         <TabPanel value={selected} className="om-home-template-panel">
           {groups.map(({ id, label, grid, count, pending, retry }) => (
@@ -608,7 +613,37 @@ export function HomeTemplateGallery(props: GalleryProps) {
               </div>}
             </section>
           ))}
-          {!groups.length && <p className="om-muted">{t('No matching templates. Try another name or category.')}</p>}
+          {!groups.length && (
+            <div className="om-home-template-empty" role="status">
+              <p className="om-muted">{t('No matching templates. Try another name or category.')}</p>
+              <div className="om-home-template-empty-actions">
+                {trimmedSearch && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setSearch('');
+                      setFilter('recommended');
+                      setLimit(batch);
+                    }}
+                  >
+                    {t('Clear search')}
+                  </Button>
+                )}
+                {trimmedSearch && props.onTryPrompt && (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={() => props.onTryPrompt?.(trimmedSearch)}
+                  >
+                    {t('Create with AI')}
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
         </TabPanel>
       </Tabs>
     </section>

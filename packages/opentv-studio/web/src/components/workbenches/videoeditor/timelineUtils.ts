@@ -1,5 +1,6 @@
 import { buildAssetUrl, isExternalAssetUrl, localAssetLocation, timelineThumbnailUrl } from '../../../../../../../packages/opentv-shared/asset-urls.ts';
 import { extractNodeSubtitleCues } from '../../../utils/editorSubtitles.ts';
+import { classifyImageNodeRole } from '../../canvas/canvasGuardrails.ts';
 import type {
   AspectRatio,
   AssetRef,
@@ -12,6 +13,19 @@ import type {
   EditorTrackKind,
   EditorTransitionType,
 } from '../../../../../../../packages/opentv-shared/types.ts';
+
+export type EditorQuickTemplate = 'montage' | 'talking-head' | 'drama-batch';
+
+export type SyncTimelineResult =
+  | {
+      status: 'synced';
+      timeline: EditorTimelineState;
+      visualCount: number;
+      audioCount: number;
+      subtitleCount: number;
+    }
+  | { status: 'upstream-unfinished'; missingCount: number }
+  | { status: 'empty' };
 
 export type MediaTarget = 'video' | 'audio-vo' | 'audio-bgm';
 
@@ -305,6 +319,10 @@ export function reconcileSavedEditorTimeline(
   });
 
   let subtitles = saved.subtitles ?? [];
+  const needsIds = subtitles.some(cue => !cue.id);
+  if (needsIds) {
+    subtitles = subtitles.map((cue, index) => cue.id ? cue : { ...cue, id: `sub-node-${index + 1}` });
+  }
   let subtitlesChanged = false;
   if (subtitles.length === 0) {
     const fromNode = extractNodeSubtitleCues(editorNode?.data);
@@ -315,9 +333,12 @@ export function reconcileSavedEditorTimeline(
     }
   }
 
-  if (!clipsChanged && !subtitlesChanged) return saved;
+  // Match cloud precedence. Explicit nulls suppress inherited cards after a save.
+  const inherited = editorNode?.data.packaging;
+  if (!clipsChanged && !subtitlesChanged && !needsIds && !inherited) return saved;
   return {
     ...saved,
+    ...(inherited && { packaging: { ...inherited, ...saved.packaging } }),
     clips: reconciledClips,
     subtitles,
     ...(subtitlesChanged ? { burnSubtitles: true } : {}),
@@ -407,10 +428,24 @@ export function createDurationReconciler(initial: EditorTimelineClip[]) {
   return { recordEdits, reconcile };
 }
 
+function isEligibleStandaloneSourceNode(
+  node: CanvasNode,
+  editorNodeId: string,
+  canvas: Pick<CanvasDocument, 'nodes' | 'edges' | 'consistencyLock'> | null | undefined,
+): boolean {
+  if (node.id === editorNodeId || node.type === 'editor') return false;
+  if (node.type === 'image') {
+    const role = classifyImageNodeRole(node, canvas);
+    if (role === 'character' || role === 'scene') return false;
+  }
+  return getNodeVisualAssets(node).length > 0 || getNodeAudioAssets(node).length > 0;
+}
+
 export function buildInitialTimelineFromCanvas(
   editorNodeId: string,
   canvas: CanvasDocument | null | undefined,
   projectId?: string | null,
+  fallbackAspectRatio?: AspectRatio,
 ): EditorTimelineState {
   const nodes = canvas?.nodes ?? [];
   const edges = canvas?.edges ?? [];
@@ -429,15 +464,13 @@ export function buildInitialTimelineFromCanvas(
     ),
   );
 
+  // Preserve multi-episode isolation: when upstream nodes are explicitly wired to this editor,
+  // never fall back to pulling unrelated episodes or anchor sheets from the rest of the canvas.
   const sourceNodes =
-    wiredNodes.length > 0
+    upstreamIds.size > 0
       ? wiredNodes
       : sortNodesLeftToRight(
-          nodes.filter(
-            (n) =>
-              n.id !== editorNodeId &&
-              (getNodeVisualAssets(n).length > 0 || getNodeAudioAssets(n).length > 0),
-          ),
+          nodes.filter((n) => isEligibleStandaloneSourceNode(n, editorNodeId, canvas)),
         );
 
   const clips: EditorTimelineClip[] = [];
@@ -540,7 +573,8 @@ export function buildInitialTimelineFromCanvas(
   const lastRendered = editorNode?.data.outputAssets?.find((a) => a.kind === 'video');
 
   return {
-    aspectRatio: normalizeTimelineAspectRatio(editorNode?.data.aspectRatio),
+    ...(editorNode?.data.packaging && { packaging: editorNode.data.packaging }),
+    aspectRatio: normalizeTimelineAspectRatio(editorNode?.data.aspectRatio ?? fallbackAspectRatio),
     fps: editorNode?.data.fps && editorNode.data.fps > 0 ? editorNode.data.fps : 24,
     resolution: editorNode?.data.resolution === '1080p' ? '1080p' : '720p',
     clips,
@@ -548,6 +582,173 @@ export function buildInitialTimelineFromCanvas(
     burnSubtitles: subtitles.length > 0,
     keepClipAudio: true,
     ...(lastRendered?.relativePath ? { lastRenderedAssetPath: lastRendered.relativePath } : {}),
+  };
+}
+
+/**
+ * Rebuilds timeline clips from upstream canvas nodes while preserving user-configured
+ * timeline settings (aspectRatio, resolution, fps, subtitle style, keepClipAudio).
+ * Strictly honors multi-episode isolation when the editor node has wired upstream edges.
+ */
+export function syncTimelineFromCanvas(
+  current: EditorTimelineState,
+  editorNodeId: string,
+  canvas: CanvasDocument | null | undefined,
+  projectId?: string | null,
+  fallbackAspectRatio?: AspectRatio,
+): SyncTimelineResult {
+  const nodes = canvas?.nodes ?? [];
+  const edges = canvas?.edges ?? [];
+  const upstreamIds = new Set(
+    edges.filter((e) => e.target === editorNodeId).map((e) => e.source),
+  );
+
+  if (upstreamIds.size > 0) {
+    const wiredMediaNodes = nodes.filter(
+      (n) =>
+        n.id !== editorNodeId &&
+        upstreamIds.has(n.id) &&
+        (n.type === 'video' ||
+          n.type === 'image' ||
+          n.type === 'audio' ||
+          n.type === 'stage3d' ||
+          n.type === 'editor'),
+    );
+    const pendingWiredMediaNodes = wiredMediaNodes.filter(
+      (n) => getNodeVisualAssets(n).length === 0 && getNodeAudioAssets(n).length === 0,
+    );
+    if (pendingWiredMediaNodes.length > 0) {
+      return {
+        status: 'upstream-unfinished',
+        missingCount: pendingWiredMediaNodes.length,
+      };
+    }
+    if (wiredMediaNodes.length === 0) {
+      const otherUpstreamCount = [...upstreamIds].filter((id) => id !== editorNodeId).length;
+      if (otherUpstreamCount > 0) {
+        return {
+          status: 'upstream-unfinished',
+          missingCount: otherUpstreamCount,
+        };
+      }
+    }
+  }
+
+  const rebuilt = buildInitialTimelineFromCanvas(
+    editorNodeId,
+    canvas,
+    projectId,
+    current.aspectRatio ?? fallbackAspectRatio,
+  );
+  if (rebuilt.clips.length === 0) {
+    return { status: 'empty' };
+  }
+
+  const mergedSubtitles = current.subtitles.length > 0 ? current.subtitles : rebuilt.subtitles;
+  const synced: EditorTimelineState = {
+    ...current,
+    aspectRatio: current.aspectRatio ?? normalizeTimelineAspectRatio(fallbackAspectRatio),
+    clips: rebuilt.clips,
+    subtitles: mergedSubtitles,
+    burnSubtitles:
+      current.burnSubtitles !== undefined
+        ? current.burnSubtitles
+        : mergedSubtitles.length > 0,
+  };
+
+  return {
+    status: 'synced',
+    timeline: synced,
+    visualCount: synced.clips.filter((c) => c.track === 'video').length,
+    audioCount: synced.clips.filter((c) => c.track !== 'video').length,
+    subtitleCount: synced.subtitles.length,
+  };
+}
+
+/**
+ * Applies a real, schema-backed quick editing preset without overriding the declared aspect ratio.
+ */
+export function applyEditorQuickTemplate(
+  base: EditorTimelineState,
+  template: EditorQuickTemplate,
+  options: { defaultSubtitleText: string },
+): EditorTimelineState {
+  if (template === 'montage') {
+    const compacted = rippleCompactVideoTrack(base.clips);
+    let seenFirstVideo = false;
+    const clips = compacted.map((c) => {
+      if (c.track !== 'video') return c;
+      const filterPreset: EditorFilterPreset =
+        !c.filterPreset || c.filterPreset === 'none' ? 'vivid' : c.filterPreset;
+      if (!seenFirstVideo) {
+        seenFirstVideo = true;
+        return { ...c, filterPreset };
+      }
+      return {
+        ...c,
+        filterPreset,
+        transitionIn: 'dissolve' as const,
+        transitionDurationSec: 0.5,
+      };
+    });
+    return {
+      ...base,
+      clips,
+      keepClipAudio: true,
+    };
+  }
+
+  if (template === 'talking-head') {
+    const subtitles: EditorSubtitleItem[] =
+      base.subtitles.length > 0
+        ? base.subtitles.map((cue) => ({ ...cue, style: 'vivid' as const }))
+        : [
+            {
+              id: `sub-tpl-${Date.now().toString(36)}`,
+              startSec: 0,
+              endSec: 2.5,
+              text: options.defaultSubtitleText,
+              style: 'vivid' as const,
+            },
+          ];
+    const clips = base.clips.map((c) =>
+      c.track === 'audio-bgm'
+        ? { ...c, volume: Math.min(c.volume ?? 0.25, 0.2) }
+        : c,
+    );
+    return {
+      ...base,
+      clips,
+      subtitles,
+      burnSubtitles: true,
+      defaultSubtitleStyle: 'vivid',
+    };
+  }
+
+  // 'drama-batch'
+  const hasVoiceoverTrack = base.clips.some((c) => c.track === 'audio-vo');
+  let seenFirstVideo = false;
+  const clips = base.clips.map((c) => {
+    if (c.track !== 'video') return c;
+    const graded = { ...c, filterPreset: 'cinema' as const };
+    if (!seenFirstVideo) {
+      seenFirstVideo = true;
+      return graded;
+    }
+    return {
+      ...graded,
+      transitionIn: 'fade' as const,
+      transitionDurationSec: 0.4,
+    };
+  });
+  const subtitles = base.subtitles.map((cue) => ({ ...cue, style: 'cinema' as const }));
+  return {
+    ...base,
+    clips,
+    subtitles,
+    burnSubtitles: true,
+    defaultSubtitleStyle: 'cinema',
+    keepClipAudio: hasVoiceoverTrack ? false : base.keepClipAudio,
   };
 }
 
@@ -1002,4 +1203,127 @@ export function computeClipTargetTime(
     return Math.min(Math.max(0, mediaDurationSec - 0.02), raw);
   }
   return raw;
+}
+
+const BARE_UUID_MEDIA_EXT_RE = /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.(?:mp4|mov|webm|png|jpe?g|webp|mp3|wav|m4a|aac|ogg)$/i;
+
+/**
+ * Normalizes asset paths for export-signature comparison so bare UUIDs and `<uuid>.<ext>`
+ * resolve identically while preserving directory prefixes like `remote/v-xxx.mp4`.
+ */
+export function normalizeTimelineAssetPathForSignature(rawPath: string | undefined): string {
+  if (!rawPath) return '';
+  const trimmed = rawPath.trim().replace(/^\/+/, '').replace(/^assets\//, '');
+  if (!trimmed) return '';
+  const withoutQuery = trimmed.split(/[?#]/)[0] ?? trimmed;
+  if (withoutQuery.includes('/')) return withoutQuery;
+  return withoutQuery.replace(BARE_UUID_MEDIA_EXT_RE, '$1').toLowerCase();
+}
+
+/**
+ * Canonical, PG-JSONB key-order-independent signature of every timeline field
+ * that affects the stitched video output.
+ */
+export function computeExportSignature(t: EditorTimelineState): string {
+  const pkg = t.packaging;
+  const canonicalPackaging = pkg
+    ? {
+        titleCard: pkg.titleCard
+          ? {
+              title: pkg.titleCard.title,
+              episode: pkg.titleCard.episode ?? null,
+              subtitle: pkg.titleCard.subtitle ?? null,
+              startSec: pkg.titleCard.startSec ?? null,
+              durationSec: pkg.titleCard.durationSec ?? null,
+              style: pkg.titleCard.style ?? null,
+            }
+          : null,
+        endingCard: pkg.endingCard
+          ? {
+              text: pkg.endingCard.text,
+              subtitle: pkg.endingCard.subtitle ?? null,
+              durationSec: pkg.endingCard.durationSec ?? null,
+              style: pkg.endingCard.style ?? null,
+            }
+          : null,
+        subtitlePreset: pkg.subtitlePreset ?? null,
+        speakerStyles: pkg.speakerStyles
+          ? Object.keys(pkg.speakerStyles)
+              .sort()
+              .map((k) => ({
+                speaker: k,
+                tag: pkg.speakerStyles?.[k]?.tag ?? null,
+                color: pkg.speakerStyles?.[k]?.color ?? null,
+              }))
+          : null,
+      }
+    : null;
+  return JSON.stringify({
+    v: 1,
+    aspectRatio: t.aspectRatio,
+    resolution: t.resolution,
+    fps: t.fps,
+    keepClipAudio: t.keepClipAudio !== false,
+    burnSubtitles: t.burnSubtitles !== false,
+    defaultSubtitleStyle: t.defaultSubtitleStyle ?? null,
+    packaging: canonicalPackaging,
+    clips: (t.clips ?? []).map((c) => ({
+      id: c.id,
+      track: c.track,
+      kind: c.kind,
+      assetPath: normalizeTimelineAssetPathForSignature(c.assetPath),
+      sourceProjectId: c.sourceProjectId ?? null,
+      startSec: c.startSec,
+      durationSec: c.durationSec,
+      trimStartSec: c.trimStartSec ?? null,
+      trimEndSec: c.trimEndSec ?? null,
+      speed: c.speed ?? null,
+      volume: c.volume ?? null,
+      muted: Boolean(c.muted),
+      brightness: c.brightness ?? null,
+      contrast: c.contrast ?? null,
+      saturation: c.saturation ?? null,
+      filterPreset: c.filterPreset ?? null,
+      transitionIn: c.transitionIn ?? null,
+      transitionDurationSec: c.transitionDurationSec ?? null,
+    })),
+    subtitles: (t.subtitles ?? []).map((s) => ({
+      id: s.id,
+      startSec: s.startSec,
+      endSec: s.endSec,
+      text: s.text,
+      style: s.style ?? null,
+    })),
+  });
+}
+
+export function resolveReusableExportAsset(
+  timeline: EditorTimelineState,
+  currentSignature: string,
+  latestRender: AssetRef | null | undefined,
+  editorNode: Pick<CanvasNode, 'data'> | null | undefined,
+  fallbackTitle: string,
+): AssetRef | undefined {
+  if (!timeline.lastRenderedSignature || timeline.lastRenderedSignature !== currentSignature) {
+    return undefined;
+  }
+  const targetPath = timeline.lastRenderedAssetPath?.trim();
+  if (!targetPath) return undefined;
+  const targetNorm = normalizeTimelineAssetPathForSignature(targetPath);
+
+  if (latestRender && normalizeTimelineAssetPathForSignature(latestRender.relativePath) === targetNorm) {
+    return latestRender;
+  }
+  const nodeOutput = editorNode?.data.outputAssets?.find(
+    (a) => normalizeTimelineAssetPathForSignature(a.relativePath) === targetNorm,
+  );
+  if (nodeOutput) return nodeOutput;
+
+  return {
+    id: targetPath,
+    relativePath: targetPath,
+    kind: 'video',
+    name: `${fallbackTitle || 'final'}.mp4`,
+    createdAt: '',
+  };
 }

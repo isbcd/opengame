@@ -3,6 +3,7 @@
 // continued from the recorded input and event cursor, and an input the conversation no longer follows is
 // cancelled before the next one is sent.
 import test from 'node:test';
+import { tvAdaptationHandoff, tvAdaptationSelection } from '../shared/tv-adaptation-handoff.ts';
 import assert from 'node:assert/strict';
 import { extractActionCardFromTool, type SuperAgentConversations } from '../gateway/super-agent.ts';
 import {
@@ -700,6 +701,30 @@ test('settling a recorded input: cancel first when stop was requested, then repo
 
   pilot.reachable = false;
   assert.deepEqual(await settlePilotInput(pilot as any, record, { signal }), { kind: 'unreachable' });
+});
+
+test('pilot turn: blocked links settle recorded inputs before showing upload guidance without a new send', async () => {
+  const blocked = { ...input, mode: 'tv' as const, text: '帮我改编短剧 https://v.douyin.com/abc123/' };
+  for (const requestId of [earlierRecord().requestId, sendId]) {
+    const record = { ...earlierRecord(), requestId };
+    const { chat, pilot, shown, deps } = turnSetup(chatRecord({ remote: { activeInput: record } }));
+    pilot.inputs.set(requestId, { state: 'processing', reason: null, finalCursor: null });
+    const settled: string[] = [];
+    deps.onEarlierInputSettled = outcome => settled.push(outcome.state);
+    assert.deepEqual(await runPilotTurn({ chat }, blocked, deps), { state: 'idle' });
+    assert.equal(pilot.inputs.get(requestId)?.state, 'cancelled');
+    assert.equal(chat.remote?.activeInput, undefined);
+    assert.deepEqual(settled, requestId === sendId ? [] : ['cancelled']);
+    assert.deepEqual(pilot.sent, []);
+    assert.ok(shown.some(event => event.type === 'message.complete' && /mp4/i.test(event.text)));
+  }
+
+  const { chat, pilot, shown, deps } = turnSetup(chatRecord({ remote: { activeInput: earlierRecord() } }));
+  pilot.reachable = false;
+  assert.deepEqual(await runPilotTurn({ chat }, blocked, deps), { state: 'failed', error: PILOT_MESSAGES.unavailable });
+  assert.equal(chat.remote?.activeInput?.stopRequested, true);
+  assert.deepEqual(pilot.sent, []);
+  assert.deepEqual(shown, []);
 });
 
 test('pilot turn: an earlier input still recorded is cancelled before the next one is sent', async () => {
@@ -2108,6 +2133,50 @@ test('Pilot distinguishes new games from posters and components in the same writ
     const loose = first.artifacts.find(card => card.id === `pilot-asset:${chat.id}:assets/first.png`);
     assert.ok(loose?.url?.includes('/file-content?'));
     assert.equal(loose.projectId, undefined);
+  });
+}));
+
+test('Pilot presents a Motion draft only after an authored revision and a matching explicit handoff', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ engine: 'codex' });
+    const requestId = pilotInputRequestId(chat.id, 'promo');
+    await service().start(chat.id, { requestId: 'promo', text: 'Make a promo film' }, runtime);
+    await until(() => pilot.inputs.has(requestId), 'Pilot holds the input');
+    const live = service().active.get(chat.id)!.chat;
+    const { tool, finish } = pilotMediaTurn(pilot);
+    const project = { studio: 'motion', projectId: 'promo' };
+    const card = () => live.artifacts.find(a => a.id === 'motion:promo');
+    const present = (revision: string) => tool('opendesign_present', { ...project, target: 'artifact' }, {
+      ...project, revision, presented: true,
+      artifact: { kind: 'motion-project', id: 'motion:promo', projectId: 'promo', title: 'Motion Project', revision },
+    });
+    const write = (path: string, expectedRevision: string, revision: string) => tool('opendesign_file_write',
+      { ...project, action: 'write', expectedRevision, files: [{ path, content: '<p>Film</p>' }] },
+      { ...project, changedFiles: [path], revision });
+    tool('opendesign_project_write', { studio: 'motion', action: 'create', title: 'Promo' }, { ...project, revision: 'r0' });
+    await until(() => !!card(), 'the draft is available for manual inspection');
+    assert.equal(card()?.presentedAt, undefined);
+    present('r0');
+    write('motion-assets.json', 'r0', 'r1');
+    present('r1');
+    write('compositions/intro.html', 'r1', 'r2');
+    present('r1');
+    await until(() => live.messages.filter(m => m.toolEvent?.status === 'completed').length >= 6, 'stale presentation processed');
+    assert.equal(card()?.presentedAt, undefined);
+    assert.equal(card()?.revision, 'r2');
+    present('r2');
+    await until(() => !!card()?.presentedAt, 'explicit preview is available before the turn ends');
+    assert.equal(live.activeArtifactId, card()?.id);
+    assert.equal(card()?.title, 'Promo');
+    const first = card()?.presentedAt;
+    write('index.html', 'r2', 'r3');
+    present('r3');
+    finish(requestId, {});
+    const done = await service().waitForChat(chat.id);
+    const final = done.artifacts.find(a => a.id === 'motion:promo');
+    assert.equal(final?.revision, 'r3');
+    assert.equal(final?.presentedAt, first);
   });
 }));
 
@@ -3789,6 +3858,43 @@ test('picking a turn up: the configured limit counts from the turn\'s original s
   } finally {
     setPilotTurnLimitMs(undefined);
   }
+}));
+
+test('TV adaptation carries only the selected source, direction and revision into genuine Pilot input', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ title: '改编短剧' });
+    const ids = { analysisId: 'adapt-1', runId: 'run-1' };
+    const digest = 'f'.repeat(64);
+    const turns = [
+      ['帮我改编这个短剧', tvAdaptationHandoff({ blobSha256: digest }), digest],
+      ['帮我改编这个短剧 https://www.bilibili.com/video/BV1vLtj65EvB', tvAdaptationHandoff(undefined, '16:9'), '"aspectRatio":"16:9"'],
+      ['从女主的视角写', tvAdaptationSelection({ subAction: 'draft_script', ...ids, suggestionId: 'dir-2' }), '"suggestionId":"dir-2"'],
+      ['建画布看看报价', tvAdaptationSelection({ subAction: 'build_workflow', ...ids, expectedDraftRevision: 3 }), '"expectedDraftRevision":3'],
+      ['继续上次的改编', tvAdaptationHandoff(ids), '"subAction":"get"'],
+      ['查看历史', tvAdaptationHandoff({ list: true }), '"subAction":"list"'],
+      ['此处不应透传', 'tv:adapt_drama:v1 {"subAction":"stage_produce","quoteId":"untrusted-marker"}', ''],
+    ];
+    for (const [i, [text, hiddenInstructions, marker]] of turns.entries()) {
+      const requestId = 'tv-launch-' + i;
+      await service().start(chat.id, { requestId, text, hiddenInstructions, mode: 'tv', interactionTrack: 'direct' }, runtime);
+      const id = pilotInputRequestId(chat.id, requestId);
+      await until(() => pilot.inputs.has(id), 'Pilot received the adaptation selection');
+      const input = pilot.texts[i];
+      assert.ok(input.includes(text));
+      assert.doesNotMatch(input, /untrusted-marker|tv:adapt_drama:v1/);
+      if (marker) {
+        assert.match(input, /<opendesign_tv_adaptation>/);
+        assert.ok(input.includes(marker), marker);
+      } else assert.doesNotMatch(input, /<opendesign_tv_adaptation>/);
+      if (i > 0) assert.equal(input.includes(digest), false);
+      pilot.emit(reply(String(i + 1), '收到'));
+      pilot.finish(id, 'completed');
+      const done = await service().waitForChat(chat.id);
+      assert.equal(done.state, 'idle', done.error);
+      assert.equal(done.messages.filter(msg => msg.role === 'user').at(-1)?.text, text);
+    }
+  });
 }));
 
 test('standalone TapTap publishing mounts the owned Shelf game and preserves its pinned preview after the turn', () => fixture(async store => {
@@ -5663,3 +5769,37 @@ test('OPEND-8724: refreshDesignArtifactPreviewUrls re-signs expired om_dpt_ toke
   assert.equal(localChat.artifacts[0].url, `/motion-api/design/raw/${projectId}/index.html?rev=1`);
   assert.doesNotMatch(localChat.artifacts[0].url ?? '', /om_dpt_/);
 });
+
+test('TV adaptation presents only the validated built canvas even if Pilot skips or repeats present', () => fixture(async store => {
+  for (const explicit of [false, true]) {
+    const pilot = new FakePilot();
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      const chat = await service().create({ title: 'TV' });
+      const requestId = 'tv-build-' + Number(explicit);
+      await service().start(chat.id, { requestId, text: 'Build the approved script', mode: 'tv', interactionTrack: 'direct' }, runtime);
+      const id = pilotInputRequestId(chat.id, requestId);
+      await until(() => pilot.inputs.has(id), 'Pilot received the build request');
+      const { tool, finish } = pilotMediaTurn(pilot);
+      const studio = { studio: 'tv', action: 'adapt_drama' };
+      const args = { ...studio, params: { subAction: 'build_workflow' } };
+      const ids = { projectId: 'project-1', canvasId: 'canvas-1' };
+      const embedPath = '/opentv-app/projects/project-1/canvas/canvas-1?cloud=1&embed=studio';
+      const saved = { ...studio, ...ids, subAction: 'build_workflow', status: 'succeeded', phase: 'workflow', embedPath,
+        workflow: { ...ids, adaptedTitle: 'The letter', shots: [{ title: 'Letter' }] } };
+      tool('opendesign_studio_action', args, { ...saved, projectId: 'wrong' });
+      tool('opendesign_studio_action', args, { ...saved, embedPath: 'https://example.org/other' });
+      tool('opendesign_studio_action', args, { ...saved, status: 'failed' });
+      tool('mcp__opendesign__opendesign_studio_action', args, saved);
+      if (explicit) tool('opendesign_present', { target: 'artifact', studio: 'tv', ...ids }, {
+        artifact: { id: 'tv:project-1:canvas-1', ...ids, title: 'The letter', kind: 'web', url: embedPath },
+      });
+      finish(id, {});
+      const done = await service().waitForChat(chat.id);
+      assert.equal(done.state, 'idle', done.error);
+      assert.equal(done.artifacts.length, 1);
+      assert.equal(done.artifacts[0].id, 'tv:project-1:canvas-1');
+      assert.equal(done.artifacts[0].url, embedPath);
+      assert.ok(done.artifacts[0].presentedAt);
+    });
+  }
+}));
