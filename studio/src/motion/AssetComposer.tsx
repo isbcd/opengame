@@ -1034,7 +1034,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : gateway && !failed && (!cloudModelsUnavailable || previewCatalog || studio?.guestPreview) && (studio ? compatible.length > 0 : choices.length > 0) ? (studio
     ? <CreationModelPicker signupOffer={guestOffer ?? activeGrant} imageDock={imageDock} models={compatible} providers={gateway.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
       hideProvider={unifiedCloudOnly} suppressCampaign={mediaWorkspace}
-      accountPrompt={accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel}
+      accountPrompt={hostedGuest && draft.modality === 'image' ? 'sign-in' : accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel}
       runnableModels={previewCatalog || (unifiedCloudOnly && !hostedGuest && draft.modality === 'image') ? available : undefined}
       onLockedModelClick={openLockedModel}
       popupClassName={formPopupClass} onManageProviders={modelProvidersEnabled ? openModelSettings : undefined} onConfigureProvider={configureProvider} />

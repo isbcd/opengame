@@ -60,7 +60,7 @@ const hostedSignupOffer = {
   }],
 };
 
-it('uses the hosted public offer for one sign-in action and saves the entered draft', async () => {
+it.each([true, false])('uses the hosted public offer for one sign-in action and saves the draft (preview %s)', async guestPreview => {
   const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
   const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
   const { subscribeEntitlementModal } = await import('./entitlementModalBus');
@@ -77,8 +77,15 @@ it('uses the hosted public offer for one sign-in action and saves the entered dr
     path === 'account/signup-grant-usage' ? hostedSignupOffer : { state: 'signed-out' });
   try {
     await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
-      destination, guestPreview: true, remember, chooseModel: vi.fn(), catalog: {
-        catalog: { mode: 'opendesign', models: [], status: { routes: {}, providers: [], capabilities: [], agents: [] } },
+      destination, guestPreview, remember, chooseModel: vi.fn(), catalog: {
+        catalog: {
+          mode: 'opendesign',
+          models: guestPreview ? [] : [{
+            id: 'opendesign:signup-image', provider: 'opendesign', modelId: 'signup-image',
+            label: 'signup-image', modality: 'image', mode: 'text-to-image', source: 'live',
+          }],
+          status: { routes: {}, providers: guestPreview ? [] : [{ ...unifiedCloudProvider, mediaEntitlement: 'unknown' }], capabilities: [], agents: [] },
+        },
         failed: false, retry: vi.fn(),
       },
     }} />));
@@ -438,20 +445,26 @@ it.each([
 it.each([
   ['opengame', 'go', true],
   ['opengame', 'plus', false],
+  ['opengame', 'pro', false],
+  ['opengame', 'max', false],
+  ['opengame', 'ultra', false],
   ['openmotion', 'go', false],
 ] as const)('preserves the live route in a partial %s %s catalog', async (product, plan, supplement) => {
   const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
   const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
   const { mediaEditorDestination } = await import('./creativeStudios');
   const { guestMediaCatalog } = await import('./guestMediaCatalog');
-  const live: Model = { ...guestMediaCatalog.models.find(item => item.modality === 'image' && item.mode === 'text-to-image')!, source: 'live' };
+  const live: Model = { ...guestMediaCatalog.models.find(item => item.modality === 'image' && item.mode === 'text-to-image')!, source: 'live', imageAccess: 'catalog' };
   const provider: ProviderState = {
     ...unifiedCloudProvider, plan, mediaEntitlement: plan === 'go' ? 'not-included' : 'included', entitledModelIds: [live.id],
   };
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', product);
   setCachedCloudDisklessMode(true);
   resetAccountSummaryCacheForTest();
-  gatewayRequest.mockResolvedValue({ authenticated: true, user: { id: 'partial' }, billing: { plan } });
+  gatewayRequest.mockResolvedValue({ authenticated: true, user: { id: 'partial' }, billing: {
+    plan, signupGrantUsage: provider.mediaEntitlement === 'included'
+      ? { ...hostedSignupOffer, status: 'active', balanceUsd: '1', expiresAt: null } : undefined,
+  } });
   try {
     const models = [live];
     await act(async () => root.render(<AssetComposer {...props} draft={{ modality: 'image', prompt: 'Sunset', references: [] }} studio={{

@@ -203,6 +203,10 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
         return { kind: 'legacy-locked', label: imagePrompt, locked: true };
       }
       const provider = providers.find(item => item.id === model.provider);
+      // Public rows are selectable previews. The composer requires sign-in before generation.
+      if (isCloudHostedModel && accountPrompt === 'sign-in' && provider?.mediaEntitlement === 'unknown') {
+        return { kind: 'none', locked: false };
+      }
       // Only the composer can supplement older status responses with a verified live grant.
       const legacyGrant = runnableModels && provider?.mediaEntitlement === 'not-included' && !provider.entitledModelIds
         && !provider.signupGrantOnlyModelIds && provider.signupGrantState === undefined

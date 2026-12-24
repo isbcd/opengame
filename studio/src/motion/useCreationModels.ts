@@ -28,8 +28,6 @@ export function useCreationModels(
     : active;
   const guestOffer = useSignupGrantOffer(Boolean(grantScene && hostedGuest));
   const guestGrantSignup = Boolean(defaultSignupGrantImageModel(guestOffer));
-  const showImagePreviews = grant?.enabled && account?.state === 'signed-in' && !account.billingUnavailable
-    && catalog?.models.some(model => model.modality === 'image' && model.source === 'live' && model.imageAccess === 'catalog');
   // The status request already supplies the workspace plan. Supplement only the
   // picker, without another billing read or writes to the executable catalog.
   const provider = catalog?.status.providers[0];
@@ -41,7 +39,7 @@ export function useCreationModels(
   let gateway = catalog;
   if (catalog && guestGrantSignup) {
     gateway = { ...catalog, models: withGuestSignupGrantModels(catalog.models, guestOffer) };
-  } else if (catalog && (previewCatalog || activeGrant || showImagePreviews)) {
+  } else if (catalog && (previewCatalog || activeGrant)) {
     const liveIds = new Set(catalog.models.map(model => model.id));
     const modality = previewCatalog ? draft.modality : 'image';
     const previews = guestMediaCatalog.models.filter(model => model.modality === modality && !liveIds.has(model.id));
