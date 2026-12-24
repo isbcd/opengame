@@ -307,25 +307,24 @@ export function PersonalAgentDrawer({
               data-fade-right={tabEdges.right ? 'true' : undefined}
             >
               {([
-                { id: 'activity', label: t('Activity'), desc: t('Recent background runs, memory saves, and channel events') },
-                { id: 'files', label: t('Files'), desc: t('Files created in your sessions') },
-                { id: 'memory', label: t('Memory'), desc: t('View and edit what {name} remembers about you', { name: displayName }) },
-                { id: 'schedules', label: t('Follow up'), desc: t('Manage recurring routines and scheduled tasks') },
-                { id: 'customize', label: t('Customize'), desc: t('Edit assistant name, persona, proactive updates, and connected apps') },
+                { id: 'activity', label: t('Activity') },
+                { id: 'files', label: t('Files') },
+                { id: 'memory', label: t('Memory') },
+                { id: 'schedules', label: t('Follow up') },
+                { id: 'customize', label: t('Customize') },
               ] as const).map((tab) => (
-                <Tooltip key={tab.id} label={tab.label} description={tab.desc} side="bottom">
-                  <Button
-                    variant="plain"
-                    type="button"
-                    role="tab"
-                    aria-selected={drawerTab === tab.id}
-                    className="om-pa-drawer-tab"
-                    data-active={drawerTab === tab.id ? 'true' : undefined}
-                    onClick={() => onChangeTab(tab.id)}
-                  >
-                    {tab.label}
-                  </Button>
-                </Tooltip>
+                <Button
+                  key={tab.id}
+                  variant="plain"
+                  type="button"
+                  role="tab"
+                  aria-selected={drawerTab === tab.id}
+                  className="om-pa-drawer-tab"
+                  data-active={drawerTab === tab.id ? 'true' : undefined}
+                  onClick={() => onChangeTab(tab.id)}
+                >
+                  {tab.label}
+                </Button>
               ))}
             </div>
           </div>

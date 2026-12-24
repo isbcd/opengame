@@ -519,11 +519,6 @@ export function PersonalAgentPanel({
             connectedPlatforms={connectedPlatforms}
             onPickPlatform={handlePickPlatform}
             onManageChannels={handleManageChannels}
-            drawerOpen={drawerOpen}
-            drawerTab={drawerTab}
-            onOpenDrawerTo={openDrawerTo}
-            pendingActivityCount={pendingActivities.length}
-            memoryCount={state?.memories.length ?? 0}
           sending={sending}
           onSend={() => void actions.handleSend()}
         />
