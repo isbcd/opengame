@@ -170,7 +170,7 @@ export async function dispatchHtmlCommunityPublish(
       if ((kind !== 'html' && kind !== 'zip') || typeof sizeBytes !== 'number' || !Number.isSafeInteger(sizeBytes)) {
         invalid('Provide params.kind and params.sizeBytes.');
       }
-      const ticket = await agent!.uploads.createUpload(viewer, { kind, sizeBytes, filename: requiredString(params.filename, 'filename') });
+      const ticket = await agent!.uploads.createUpload(viewer, { kind, sizeBytes, filename: requiredString(params.filename, 'filename') }, auth);
       return { target, ...ticket };
     }
     return await changePublication(auth, viewer, service, agent!, action, params, approvalId);

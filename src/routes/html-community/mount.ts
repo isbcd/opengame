@@ -171,6 +171,7 @@ export function mountHtmlCommunityApiRoutes(
   if (deps.htmlAgent) {
     app.route('/', createHtmlAgentUploadRoutes({
       ...deps.htmlAgent,
+      authDeps: deps.authDeps,
       authenticate: createMcpBearerAuthMiddleware(deps.authDeps),
     }));
   }

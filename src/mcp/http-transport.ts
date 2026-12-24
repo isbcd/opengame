@@ -500,6 +500,11 @@ export class McpStreamableHttpHandler {
         authInfo: toSdkAuthInfo(auth),
       });
 
+      // Tool responses can include short-lived URLs for private transfers.
+      const calls = Array.isArray(parsedBody) ? parsedBody : [parsedBody];
+      if (calls.some(call => call?.method === 'tools/call')) {
+        response.headers.set('Cache-Control', 'private, no-store');
+      }
       if (newlyCreatedSessionId && sessionState) {
         // Persist newly initialized session ONLY if initialize succeeded without JSON-RPC error.
         let initSucceeded = response.ok;
