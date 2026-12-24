@@ -42,6 +42,8 @@ import {
 import {
   clearAdsHeroGuestDraft,
   consumeAdsHeroGuestDraft,
+  hasUsedMarketingStudio,
+  markMarketingStudioUsed,
   saveAdsHeroGuestDraft,
   setAdsStudioSeed,
   writeSavedOutputsPanelPref,
@@ -177,8 +179,14 @@ export function ScenarioHub({
 
   const [heroRecreateTarget, setHeroRecreateTarget] = useState<CuratedAdTemplate | null>(null);
   const [activeHeroCaseId, setActiveHeroCaseId] = useState<string>('white-musk');
+  const [hasUsedBefore, setHasUsedBefore] = useState(() => hasUsedMarketingStudio());
+  const handleHistoryDetected = useCallback((hasHistory: boolean) => {
+    if (!hasHistory) return;
+    markMarketingStudioUsed();
+    setHasUsedBefore(true);
+  }, []);
   const [heroChannelIdx, setHeroChannelIdx] = useState(() =>
-    resolveDefaultHeroChannelIndex(account?.plan ?? null, account?.hasBalance ?? null),
+    resolveDefaultHeroChannelIndex(account?.plan ?? null, account?.hasBalance ?? null, hasUsedBefore),
   );
   const channelTouchedRef = useRef(false);
   const heroAgentSelectionRef = useRef<HeroAgentSelection | null>(null);
@@ -197,9 +205,10 @@ export function ScenarioHub({
       resolveDefaultHeroChannelIndex(
         cloudGuest ? null : (account?.plan ?? null),
         cloudGuest ? null : (account?.hasBalance ?? null),
+        hasUsedBefore,
       ),
     );
-  }, [account?.plan, account?.hasBalance, cloudGuest]);
+  }, [account?.plan, account?.hasBalance, cloudGuest, hasUsedBefore]);
 
   useEffect(() => () => {
     if (stylePulseTimerRef.current !== null) {
@@ -579,6 +588,8 @@ export function ScenarioHub({
           ...(heroAgentSelectionRef.current ? { agentSelection: heroAgentSelectionRef.current } : {}),
         };
 
+        markMarketingStudioUsed();
+        setHasUsedBefore(true);
         chrome.openInSuperAgent(payload);
         if (overrideBrief === undefined) {
           setHeroUrl('');
@@ -608,6 +619,8 @@ export function ScenarioHub({
       sourceTemplateTitle: t('Marketing Studio Quick Start'),
       sourceTemplatePoster: heroPhoto?.previewUrl ?? curatedAdArtwork.ambrePerfumeImg,
     });
+    markMarketingStudioUsed();
+    setHasUsedBefore(true);
     onOpenScenario(targetId);
   };
 
@@ -695,7 +708,12 @@ export function ScenarioHub({
           </div>
           {workflowsEnabled && !cloudGuest && (
             <div className="om-sume-topbar-float">
-              <AdsHubCampaignMenu key={`hub-kits-${accountEpoch}`} active={active} onOpenScenario={onOpenScenario} />
+              <AdsHubCampaignMenu
+                key={`hub-kits-${accountEpoch}`}
+                active={active}
+                onOpenScenario={onOpenScenario}
+                onHistoryDetected={handleHistoryDetected}
+              />
             </div>
           )}
           <div className="om-fr-container om-sume-hero-inner">

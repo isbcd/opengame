@@ -1,6 +1,27 @@
 import type { AssetReference } from '../../../shared/asset-library';
 import type { ScenarioId } from '../../../shared/scenarios';
-import { safeSessionStorage } from '../utils/safeStorage';
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
+
+const MARKETING_STUDIO_USED_KEY = 'om.marketingStudio.used.v1';
+
+export function hasUsedMarketingStudio(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return safeLocalStorage()?.getItem(MARKETING_STUDIO_USED_KEY) === '1';
+  } catch {
+    // fail-open: localStorage may be unavailable in restricted contexts
+    return false;
+  }
+}
+
+export function markMarketingStudioUsed(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    safeLocalStorage()?.setItem(MARKETING_STUDIO_USED_KEY, '1');
+  } catch {
+    // fail-open: localStorage may be unavailable or full
+  }
+}
 
 export type UploadedSeedReference = {
   reference: AssetReference;
