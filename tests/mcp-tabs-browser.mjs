@@ -85,6 +85,8 @@ test('MCP carousel navigation clears the previews and guest sign-in stays inline
   await page.setViewportSize({ width: 390, height: 844 });
   const strip = page.locator('.om-mcp-entitlement-strip');
   if (await strip.isVisible()) {
+    const gap = await strip.locator('button').evaluate(el => getComputedStyle(el).columnGap);
+    assert.equal(gap, '4px');
     const centers = await strip.evaluate(el => [...el.children].map(child => {
       const { top, height } = child.getBoundingClientRect();
       return top + height / 2;
