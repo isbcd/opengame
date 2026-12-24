@@ -153,7 +153,7 @@ export function PersonalAgentChatStream({
                 <div className="om-pa-im-head">
                   <span className="om-subtitle om-pa-im-kicker">{t('Install {name} in your messaging app', { name: displayName })}</span>
                   <Button variant="plain" type="button" className="om-muted om-pa-im-all-btn" data-quiet="" onClick={onManageChannels}>
-                    <span>{t('Manage all channels')}</span>
+                    <span>{t('All channels')}</span>
                     <RemixIcon name="arrow-right-s-line" size={14} />
                   </Button>
                 </div>
