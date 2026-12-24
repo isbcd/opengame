@@ -64,6 +64,7 @@ import {
 import { KeepAliveSlot, useKeepAliveVisited } from './KeepAliveOutlet';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { resolveActiveWorkspaceRoute } from './routeRegistry';
+import type { ProductDomain } from '@openmotion/observability/browser';
 import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { GameBuildReadyNotice } from '../super-agent/GameBuildReadyNotice';
 
@@ -75,17 +76,32 @@ function RouteLoadingFallback() {
   );
 }
 
+function studioProductDomain(studioId: string | undefined): ProductDomain {
+  if (studioId === 'design') return 'design';
+  if (studioId === 'game') return 'game';
+  if (studioId === 'tv') return 'opentv';
+  return 'media';
+}
+
 /** Non-settings routes recover through the generic page boundary; Settings keeps its own. */
 function RouteSurface({
   children,
   surface,
   keepAlive,
+  domain,
+  routeTemplate,
 }: {
   children: ReactNode;
   surface: string;
   keepAlive?: boolean;
+  domain?: ProductDomain;
+  routeTemplate?: string;
 }) {
-  return <RouteErrorBoundary surface={surface} keepAlive={keepAlive}>{children}</RouteErrorBoundary>;
+  return (
+    <RouteErrorBoundary surface={surface} keepAlive={keepAlive} domain={domain} routeTemplate={routeTemplate}>
+      {children}
+    </RouteErrorBoundary>
+  );
 }
 
 export type RouteViewportProps = {
@@ -306,6 +322,27 @@ export function RouteViewport({
   }), [accountEpoch]);
   const designProjectCompanionActive = Boolean(designStudioCloudActive && page.designProject);
   const unifiedSuperAgentActive = superAgentActive || gameStudioActive || designStudioCloudActive || tvCanvasCompanionActive;
+  const exploreActive = page.explore && !templatesPage;
+  const assetsActive = assetsOpen && !settings && !templatesPage;
+  const hostedSharedDomain: ProductDomain = gameStudioActive
+    ? 'game'
+    : designStudioCloudActive
+      ? 'design'
+      : tvCanvasCompanionActive
+        ? 'opentv'
+        : 'agent';
+  const sharedDomainRef = useRef<ProductDomain>('agent');
+  if (unifiedSuperAgentActive) sharedDomainRef.current = hostedSharedDomain;
+  const sharedBoundaryDomain = unifiedSuperAgentActive ? hostedSharedDomain : sharedDomainRef.current;
+  const sharedHiddenRouteTemplate = !unifiedSuperAgentActive
+    ? sharedBoundaryDomain === 'game'
+      ? '/studios/game'
+      : sharedBoundaryDomain === 'design'
+        ? '/studios/design'
+        : sharedBoundaryDomain === 'opentv'
+          ? '/studios/tv'
+          : '/agent'
+    : undefined;
   const designWorkflowEntry = page.scenarioEntry === 'design';
   const mcpPage = settings === 'mcp' && (
     <LazyMcpConnectionPage
@@ -341,11 +378,11 @@ export function RouteViewport({
       {page.notFound && !templatesPage && <RouteSurface surface="not_found"><LazyNotFoundPage onExplore={openHome} /></RouteSurface>}
       <KeepAliveSlot
         routeId="explore"
-        active={page.explore && !templatesPage}
+        active={exploreActive}
         visited={keepAliveVisited}
         className="om-explore-host"
       >
-        <RouteSurface surface="explore" keepAlive>
+        <RouteSurface surface="explore" keepAlive domain="platform" routeTemplate={!exploreActive ? '/explore' : undefined}>
           <LazyExploreStudios
             campaign={exploreCampaign}
             onMarkHeroCheckoutReturn={markHeroCheckoutReturn}
@@ -602,7 +639,7 @@ export function RouteViewport({
 
       {page.studio && (openAdsEnabled || page.studio.studio.id !== 'ads') && (gameStudioEnabled || page.studio.studio.id !== 'game') && (
         <div className="om-workspace-layer" hidden={templatesPage} aria-hidden={templatesPage} inert={templatesPage}>
-          <RouteSurface surface="creative_studio">
+          <RouteSurface surface="creative_studio" domain={studioProductDomain(page.studio?.studio.id)}>
             <LazyCreativeWorkspace
               onOpenBrandKit={hostChrome && brandKitEnabled ? () => openSettings('brand-kit') : undefined}
               soundTab={page.soundTab ?? null}
@@ -688,14 +725,14 @@ export function RouteViewport({
       <KeepAliveSlot
         key={assetLibraryEpoch}
         routeId="assets"
-        active={assetsOpen && !settings && !templatesPage}
+        active={assetsActive}
         visited={keepAliveVisited}
         className="om-assets-host"
       >
-        <RouteSurface surface="assets" keepAlive>
+        <RouteSurface surface="assets" keepAlive domain="platform" routeTemplate={!assetsActive ? '/assets' : undefined}>
           <LazyAssetsPage
             hasProject={Boolean(projectId)}
-            active={assetsOpen && !settings && !templatesPage}
+            active={assetsActive}
             routeId={page.assetId}
             routeVersion={page.assetVersion}
             onAssetRoute={selectAssetRoute}
@@ -713,7 +750,7 @@ export function RouteViewport({
         visited={keepAliveVisited}
         className="om-super-agent-host"
       >
-        <RouteSurface surface="agent" keepAlive>
+        <RouteSurface surface="agent" keepAlive domain={sharedBoundaryDomain} routeTemplate={sharedHiddenRouteTemplate}>
           <LazySuperAgentWorkspace
             active={unifiedSuperAgentActive}
             chatId={gameStudioActive || designStudioCloudActive || tvCanvasCompanionActive ? null : page.superAgentChat}
@@ -823,7 +860,7 @@ export function RouteViewport({
         visited={keepAliveVisited}
         className="om-tv-studio-host"
       >
-        <RouteSurface surface="tv" keepAlive>
+        <RouteSurface surface="tv" keepAlive domain="opentv" routeTemplate={!tvStudioActive ? '/studios/tv' : undefined}>
           <LazyTvStudioPage
             active={tvStudioActive}
             subPath={tvCanvasCompanionActive ? '/' : (page.tvPath ?? null)}

@@ -1,6 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { captureStudioRenderCrash, rememberStudioCrashFrame } from '@openmotion/observability/browser';
+import { captureStudioRenderCrash, rememberStudioCrashFrame, type ProductDomain } from '@openmotion/observability/browser';
 import { RecoveryScreen } from '../components/RecoveryScreen';
 import { errorNoticeMessage } from '../components/ui/errorNoticeMessage';
 import { useI18n } from '../i18n/I18n';
@@ -15,7 +15,7 @@ import { RiExternalLinkLine } from 'open-design-ui/icons';
  * while the App Shell and the other mounted routes keep working.
  */
 export class RouteErrorBoundary extends Component<
-  { children: ReactNode; surface?: string; keepAlive?: boolean },
+  { children: ReactNode; surface?: string; keepAlive?: boolean; domain?: ProductDomain; routeTemplate?: string },
   { message: string | null }
 > {
   state: { message: string | null } = { message: null };
@@ -32,6 +32,8 @@ export class RouteErrorBoundary extends Component<
   componentDidCatch(error: unknown, info: ErrorInfo) {
     const site = captureStudioRenderCrash(error, 'RouteErrorBoundary', {
       surface: this.props.surface,
+      domain: this.props.domain,
+      routeTemplate: this.props.routeTemplate,
       keepAlive: this.props.keepAlive,
       componentStack: info?.componentStack,
     });

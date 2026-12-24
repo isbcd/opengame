@@ -132,7 +132,9 @@ const UUID_SEGMENT_RE =
 const PREVIEW_CREDENTIAL_RE = /(?:om_pt_[\w-]+\.[\w-]+|om_pl_[\w-]{43})/g;
 const EMAIL_SEGMENT_RE = /\/[^/?#]*(?:@|%40)[^/?#]*/gi;
 const DYNAMIC_ROUTE_SEGMENT_RE =
-  /\/(projects|canvases|canvas|storyboard|interactive|stories|releases|remake|adapt|materials|jobs|sessions|nodes|assets|templates|skills|plugins|agent|super-agent|chats|runs|games|brand-kit|editor|play|versions|r|scenarios|model-hub|model-overview|creators|collections|auth)\/(?!:id(?:\/|$))[^/?#]+/gi;
+  /\/(projects|canvases|canvas|storyboard|interactive|stories|releases|remake|adapt|materials|jobs|sessions|nodes|assets|templates|skills|plugins|agent|super-agent|chats|runs|games|brand-kit|editor|play|versions|r|scenarios|model-hub|model-overview|models|creators|collections|auth)\/(?!:id(?:\/|$))[^/?#]+/gi;
+const KNOWN_STUDIO_ROUTE_SEGMENTS = new Set(['tv', 'game', 'design', 'motion', 'ads']);
+const KNOWN_DESIGN_ROUTE_SEGMENTS = new Set(['projects', 'raw', 'editor']);
 const KNOWN_EXPLORE_SUBROUTES = new Set([
   'community',
   'product',
@@ -247,6 +249,25 @@ export function normalizeObservabilityRoute(
       /^((?:\/studio)?\/settings)\/([^/?#]+)/i,
       (_match, prefix: string, seg: string) =>
         KNOWN_SETTINGS_SUBROUTES.has(seg.toLowerCase()) ? `${prefix}/${seg}` : `${prefix}/:id`,
+    )
+    .replace(
+      /^((?:\/studio)?\/studios)\/([^/?#]+)((?:\/[^?#]*)?)/i,
+      (_match, prefix: string, seg: string, rest: string) =>
+        KNOWN_STUDIO_ROUTE_SEGMENTS.has(seg.toLowerCase())
+          ? `${prefix}/${seg}${rest}`
+          : `${prefix}/:id`,
+    )
+    .replace(
+      /^((?:\/studio)?\/design)\/([^/?#]+)((?:\/[^?#]*)?)/i,
+      (_match, prefix: string, seg: string, rest: string) => {
+        if (!KNOWN_DESIGN_ROUTE_SEGMENTS.has(seg.toLowerCase())) return `${prefix}/:id`;
+        const tail = rest.replace(/^\//, '');
+        if (!tail) return `${prefix}/${seg}`;
+        const [, ...remaining] = tail.split('/');
+        return remaining.length > 0
+          ? `${prefix}/${seg}/:id/${remaining.join('/')}`
+          : `${prefix}/${seg}/:id`;
+      },
     );
   // Loop so adjacent dynamic segments (e.g. /editor/my-proj/versions/v2) both normalize.
   for (let i = 0; i < 4; i += 1) {
@@ -279,6 +300,9 @@ function domainFromPathname(rawPath?: string | null): ProductDomain | null {
   }
   if (/^\/(?:create|cinema|sound|audio|ads|studios\/ads)(?:\/|$)/.test(stripped)) {
     return 'media';
+  }
+  if (/^\/(?:explore|settings|assets|skills|plugins|templates|models|model-hub|model-overview|scenarios|workflows|mcp-setup|404)(?:\/|$)/.test(stripped)) {
+    return 'platform';
   }
   return null;
 }

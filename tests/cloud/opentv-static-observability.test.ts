@@ -11,11 +11,13 @@ import {
   initCloudBrowserObservability,
   createCloudSentryMonitorPlugin,
   createCloudSentryReporter,
+  normalizeRouteTag,
   parseCloudSentryDsn,
   readCloudBrowserSentryConfig,
   sanitizeCloudText,
   sanitizeCloudUrl,
 } from '../../packages/opentv-studio/web/src/observability/cloudSentry.ts';
+import { normalizeClientRoute } from '../../packages/opentv-studio/web/src/diagnostics/clientDiagnostics.ts';
 import type { CloudExceptionMeta } from '../../packages/opentv-studio/web/src/observability/cloudSentry.ts';
 import {
   buildOpentvCloudObservabilityConfig,
@@ -744,5 +746,25 @@ test('cloudSentry prioritizes errorSampleRate, captures fatal render crashes at 
     } else {
       (globalThis as { _sentryDebugIds?: Record<string, string> })._sentryDebugIds = prevDebugIds;
     }
+  }
+});
+
+test('OpenTV route allowlists retain home-tab routes and fold unknown paths', () => {
+  const homeTabPaths = ['/pricing', '/mcp-hub', '/plugins', '/usage', '/academy', '/featured', '/challenge'];
+  for (const route of ['/', '/projects', '/assets', '/remake', '/interactive', '/skills', '/settings/mcp', ...homeTabPaths]) {
+    assert.equal(normalizeRouteTag(route), route, `cloud route tag ${route}`);
+    assert.equal(normalizeClientRoute(route), route, `client route ${route}`);
+    const mounted = `/studio/opentv-app${route === '/' ? '/' : route}`;
+    assert.equal(normalizeRouteTag(mounted), mounted, `cloud mounted route ${mounted}`);
+    assert.equal(normalizeClientRoute(mounted), mounted, `client mounted route ${mounted}`);
+  }
+  // Dynamic entity IDs still normalize under known route roots, including mounted Studio paths.
+  assert.equal(normalizeRouteTag('/studio/opentv-app/projects/private-project'), '/studio/opentv-app/projects/:id');
+  assert.equal(normalizeClientRoute('/studio/opentv-app/projects/private-project'), '/studio/opentv-app/projects/:id');
+
+  // Genuinely unknown 404 paths never reach route tags or transactions.
+  for (const unknown of ['/totally-unknown/secret', '/studio/totally-unknown/secret']) {
+    assert.equal(normalizeRouteTag(unknown), '/:unknown', `cloud unknown ${unknown}`);
+    assert.equal(normalizeClientRoute(unknown), '/:unknown', `client unknown ${unknown}`);
   }
 });

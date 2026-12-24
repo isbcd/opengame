@@ -212,6 +212,13 @@ const OPENTV_KNOWN_ROUTE_ROOTS = new Set([
   'assets',
   'templates',
   'skills',
+  'plugins',
+  'mcp-hub',
+  'usage',
+  'pricing',
+  'academy',
+  'featured',
+  'challenge',
   'settings',
   'auth',
   'api',
@@ -236,7 +243,7 @@ function normalizeRouteFromPathname(pathname: string | undefined): string {
   return normalized.slice(0, 120);
 }
 
-function normalizeRouteTag(pathname: string | undefined): string {
+export function normalizeRouteTag(pathname: string | undefined): string {
   if (!pathname || !pathname.startsWith('/')) return '/';
   const cleaned = pathname.split('?')[0].split('#')[0].replace(/\/{2,}/g, '/');
   const effectivePath = cleaned.replace(/^\/studio(?=\/|$)/i, '') || '/';

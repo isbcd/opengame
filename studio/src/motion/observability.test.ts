@@ -795,6 +795,15 @@ describe('@openmotion/observability/browser', () => {
 
   it('resolves product_domain across unified open-design-web routes and pages with safe route normalization', () => {
     expect(normalizeObservabilityRoute('/studio/agent/00f65aa7-ef4d-4c62-aaa4-921fa3d117dc?foo=bar')).toBe('/studio/agent/:id');
+    expect(normalizeObservabilityRoute('/models/gemini-4')).toBe('/models/:id');
+    expect(normalizeObservabilityRoute('/studio/studios/secret-user-input')).toBe('/studio/studios/:id');
+    expect(normalizeObservabilityRoute('/studio/studios/secret-user-input/canvas/abc')).toBe('/studio/studios/:id');
+    expect(normalizeObservabilityRoute('/studio/design/secret-user-input')).toBe('/studio/design/:id');
+    expect(normalizeObservabilityRoute('/studio/design/projects/secret-project')).toBe('/studio/design/projects/:id');
+    expect(normalizeObservabilityRoute('/studio/design/raw/secret-project')).toBe('/studio/design/raw/:id');
+    expect(normalizeObservabilityRoute('/studio/design/editor/secret-project')).toBe('/studio/design/editor/:id');
+    expect(normalizeObservabilityRoute('/studio/studios/tv/projects/secret-project')).toBe('/studio/studios/tv/projects/:id');
+    expect(normalizeObservabilityRoute('/studio/studios/game/play/secret-slug')).toBe('/studio/studios/game/play/:id');
     expect(normalizeObservabilityRoute('/apps/drama-ad/runs/run-123')).toBe('/apps/drama-ad/runs/:id');
     expect(normalizeObservabilityRoute('/editor/my-private-project/versions/v9')).toBe('/editor/:id/versions/:id');
     expect(normalizeObservabilityRoute('/studios/game/play/secret-slug')).toBe('/studios/game/play/:id');
@@ -875,6 +884,20 @@ describe('@openmotion/observability/browser', () => {
         tags: { error_boundary: 'RouteErrorBoundary', product_domain: 'opentv' },
       });
       expect((bgCrash?.tags as Record<string, unknown>)?.product_domain).toBe('opentv');
+
+      // Navigating from a domain route to an explicit platform route clears stale domain tags too.
+      vi.stubGlobal('location', new URL('https://open-design.ai/explore'));
+      const exploreTransition = beforeSend({
+        message: 'ChunkLoadError',
+        tags: { product_domain: 'game' },
+      });
+      expect((exploreTransition?.tags as Record<string, unknown>)?.product_domain).toBe('platform');
+      vi.stubGlobal('location', new URL('https://open-design.ai/settings/mcp'));
+      const settingsTransition = beforeSend({
+        message: 'ChunkLoadError',
+        tags: { product_domain: 'game' },
+      });
+      expect((settingsTransition?.tags as Record<string, unknown>)?.product_domain).toBe('platform');
     } finally {
       vi.unstubAllGlobals();
     }
