@@ -1,30 +1,18 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
-import { Hono, type MiddlewareHandler } from 'hono';
 import { apiUrl } from '../../shared/api-paths.ts';
 import { createZipArchive } from '../../shared/browser-zip.ts';
-import type { AuthContext } from '../../src/contracts/auth.ts';
-import type { AuthEnv } from '../../src/auth/middleware.ts';
-import { WindowedRateLimiter } from '../../src/infra/request-rate-limit.ts';
-import { createInMemoryHtmlCommunityStore } from './html-community-test-store.ts';
-import { createCloudHtmlArtifactPublisher } from '../../src/services/html-community/cloud-publisher.ts';
-import { createHtmlCommunityPolicy } from '../../src/services/html-community/policy.ts';
-import { HtmlCommunityService } from '../../src/services/html-community/service.ts';
 import {
   injectHtmlCommunitySeo,
   renderHtmlCommunitySitemapXml,
   resolveHtmlCommunityLegacyRedirect,
 } from '../../src/services/html-community/seo.ts';
-import { createHtmlCommunityRoutes } from '../../src/routes/html-community/index.ts';
-import { createHtmlCommunityCmsRoutes } from '../../src/routes/html-community/cms-admin.ts';
-import { createHtmlSnapshotHostRoutes } from '../../src/routes/html-community/snapshot-host.ts';
 import {
   dispatchHtmlCommunityCatalog,
   dispatchHtmlCommunityPublish,
 } from '../../src/mcp/html-community-tools.ts';
+
+import { createHarness, makeAuth } from './html-community.fixture.ts';
 
 const VALID_HTML = `<!doctype html>
 <html lang="en">
@@ -38,88 +26,6 @@ const VALID_HTML = `<!doctype html>
 // Minimal valid 1x1 PNG bytes (magic header verified by publisher)
 const TINY_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
-
-function makeAuth(overrides: Partial<AuthContext> = {}): AuthContext {
-  return {
-    authMode: 'oidc',
-    authMethod: 'session_cookie',
-    userId: 'user-free-1',
-    appUserId: 'user-free-1',
-    workspaceId: 'ws-1',
-    role: 'viewer',
-    scopes: ['projects:read', 'projects:write', 'mcp:tools'],
-    email: 'creator@example.com',
-    displayName: 'Alice Creator',
-    ...overrides,
-  };
-}
-
-async function createHarness(options?: { billing?: { plan: string; unavailable?: boolean }; autoApproveEnabled?: boolean; freeDailyDeployLimit?: number; freeMaxPublicLinks?: number; freeMaxBundleBytes?: number }) {
-  const dir = await mkdtemp(path.join(tmpdir(), 'html-explore-cloud-'));
-  const shareOrigin = 'https://share.open-design.ai';
-  const appOrigin = 'https://open-design.ai';
-  const adminToken = 'super-secret-cms-token-32-chars-minimum';
-
-  const users = new Map<string, { id: string; appUserId: string; displayName: string; email: string; planTier: string | null }>([
-    ['user-free-1', { id: 'user-free-1', appUserId: 'user-free-1', displayName: 'Alice Free', email: 'alice@example.com', planTier: 'free' }],
-    ['user-plus-1', { id: 'user-plus-1', appUserId: 'user-plus-1', displayName: 'Bob Plus', email: 'bob@example.com', planTier: 'plus' }],
-  ]);
-
-  const store = createInMemoryHtmlCommunityStore();
-  const service = new HtmlCommunityService({
-    store,
-    publisher: createCloudHtmlArtifactPublisher({
-      shareOrigin,
-      trustedOrigins: [shareOrigin, appOrigin],
-      dataDir: dir,
-    }),
-    policy: createHtmlCommunityPolicy({
-      freeDailyDeployLimit: options?.freeDailyDeployLimit ?? 10,
-      freeMaxPublicLinks: options?.freeMaxPublicLinks ?? 30,
-      freeMaxBundleBytes: options?.freeMaxBundleBytes ?? 20 * 1024 * 1024,
-      autoApproveEnabled: options?.autoApproveEnabled ?? false,
-    }),
-    adminToken,
-  });
-
-  const authenticate: MiddlewareHandler<AuthEnv> = async (c, next) => {
-    const uid = c.req.header('x-test-user');
-    if (!uid) return c.json({ error: { code: 'UNAUTHORIZED', message: 'Sign in required' } }, 401);
-    const role = (c.req.header('x-test-role') as 'viewer' | 'editor' | 'owner') || 'viewer';
-    c.set('auth', makeAuth({ userId: uid, appUserId: uid, role }));
-    return next();
-  };
-
-  const app = new Hono<AuthEnv>();
-  app.route(
-    apiUrl('html-community'),
-    createHtmlCommunityRoutes({
-      service,
-      authenticate,
-      gateway: options?.billing ? { getBillingSummary: async () => ({ ...options.billing!, mediaEntitlement: 'unknown' as const }) } : {},
-      authStore: {
-        findUserById: async (id) => (users.get(id) as never) ?? null,
-      },
-      limiter: new WindowedRateLimiter(),
-      trustProxyHops: 0,
-      playOrigin: shareOrigin,
-      frameAncestors: `'self' ${appOrigin}`,
-      isolatedPreview: true,
-    }),
-  );
-  app.route('/internal/cms/html-explore', createHtmlCommunityCmsRoutes({ service }));
-  app.route('/share/html', createHtmlSnapshotHostRoutes({ service, shareOrigin, appOrigin }));
-
-  return {
-    app,
-    store,
-    service,
-    adminToken,
-    shareOrigin,
-    appOrigin,
-    cleanup: () => rm(dir, { recursive: true, force: true }),
-  };
-}
 
 test('cloud upload-deploy serves sandboxed snapshot, respects showShareShell toggle, and handles instant 410 takedown', async () => {
   const h = await createHarness();

@@ -36,7 +36,7 @@ import {
   rankHtmlCommunityFeed,
 } from '../../../shared/html-community-ranking.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
-import { assertFreeQuotas, assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, linkPreflight, needsManualReview } from './policy.ts';
+import { assertFreeQuotas, assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, linkPreflight, needsManualReview, publicationReview, reviewedPreflight, assertProfileVersion } from './policy.ts';
 import {
   emptyHtmlStats,
   executeUploadAndDeploy,
@@ -148,6 +148,7 @@ export class HtmlCommunityService {
       this.assertApprovedRevision(current, expectedRevision);
       assertOwnerMayEdit(current?.moderationStatus);
       if (current?.authorId !== previous?.authorId || current?.updatedAt !== previous?.updatedAt
+        || current?.moderationStatus !== previous?.moderationStatus
         || current?.visibility !== previous?.visibility || current?.snapshotRevision !== previous?.snapshotRevision) {
         throw new HtmlCommunityError(409, 'SUBMISSION_CHANGED', 'The submission changed. Refresh and try again.');
       }
@@ -336,6 +337,8 @@ export class HtmlCommunityService {
     viewer: HtmlCloudViewer,
     input: {
       submissionId?: string;
+      snapshotRevision?: string;
+      updatedAt?: number;
       title?: string;
       description?: string;
       category?: HtmlCommunityCategory;
@@ -365,10 +368,10 @@ export class HtmlCommunityService {
     const visibility: HtmlCommunityVisibility = input.visibility ?? (existing?.visibility === 'private' ? 'private' : 'public');
     this.policy.assertCanUseVisibility(viewer, visibility);
 
-    // A profile submission of the same hosted snapshot changes only its visibility.
+    if (existing?.snapshotRevision && (input.shareUrl || input.snapshotRevision)) assertProfileVersion(existing, input);
     if (existing?.snapshotRevision && input.shareUrl === existing.shareUrl
       && (input.previewUrl === undefined || input.previewUrl === existing.previewUrl)) {
-      return this.updateSubmissionSettings(viewer, existing.id, { visibility }, sha256Canonical(existing));
+      return this.updateSubmissionSettings(viewer, existing.id, { visibility }, sha256Canonical(existing), 'submit');
     }
 
     const resolvedTitle = (input.title ?? existing?.title ?? '').trim();
@@ -444,6 +447,7 @@ export class HtmlCommunityService {
       description?: string;
     },
     expectedRevision?: string,
+    intent: 'settings' | 'submit' = 'settings',
   ): Promise<{ submission: HtmlCommunityItem }> {
     if (!viewer.signedIn || !viewer.userId) {
       throw new HtmlCommunityError(401, 'UNAUTHORIZED', 'Sign in required');
@@ -457,19 +461,12 @@ export class HtmlCommunityService {
     const nextVisibility = patch.visibility ?? existing.visibility;
     this.policy.assertCanUseVisibility(viewer, nextVisibility);
 
-    const nextModeration: HtmlCommunityModerationStatus =
-      nextVisibility === 'public' && existing.moderationStatus === 'none'
-        ? 'pending'
-        : nextVisibility !== 'public' && existing.moderationStatus === 'pending' && !needsManualReview(existing)
-          ? 'none'
-          : existing.moderationStatus;
-
     const updated: HtmlCommunityItem = {
       ...existing,
       title: patch.title?.trim().slice(0, 160) || existing.title,
       description: patch.description !== undefined ? patch.description.trim().slice(0, 2000) : existing.description,
       visibility: nextVisibility,
-      moderationStatus: nextModeration,
+      ...publicationReview(existing, nextVisibility, intent),
       showShareShell: patch.showShareShell ?? existing.showShareShell ?? false,
       allowRemix: patch.allowRemix ?? existing.allowRemix,
       updatedAt: Date.now(),
@@ -485,7 +482,7 @@ export class HtmlCommunityService {
     assertOwnerMayEdit(existing?.moderationStatus);
     const updated: HtmlCommunityItem = {
       ...existing, visibility: 'unlisted', updatedAt: Date.now(),
-      moderationStatus: needsManualReview(existing) ? 'pending' : 'none',
+      ...publicationReview(existing, 'unlisted', 'withdraw'),
     };
     return { submission: await this.saveOwnerSubmission(viewer, updated, existing, expectedRevision) };
   }
@@ -772,6 +769,7 @@ export class HtmlCommunityService {
     const updated: HtmlCommunityItem = {
       ...existing,
       moderationStatus: input.decision,
+      preflight: reviewedPreflight(existing, input.decision),
       moderationReason: input.reason?.trim().slice(0, 500) || null,
       reviewedAt: now,
       editorialRank: input.editorialRank !== undefined ? input.editorialRank : existing.editorialRank,

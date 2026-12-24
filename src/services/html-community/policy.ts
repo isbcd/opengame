@@ -1,3 +1,4 @@
+import { sha256Canonical } from '../../../shared/idempotency-key.ts';
 import type { HtmlCommunityItem, HtmlCommunityVisibility } from '../../../shared/html-community.ts';
 import { HTML_COMMUNITY_DEFAULT_QUOTAS } from './helpers.ts';
 import { normalizePlanTier } from '../billing-plan.ts';
@@ -28,8 +29,57 @@ export function linkPreflight(now: number): HtmlCommunityItem['preflight'] {
   };
 }
 
+function snapshotTarget(item: HtmlCommunityItem) {
+  return sha256Canonical([item.id, item.snapshotRevision, item.entryPath, item.shareUrl, item.previewUrl]);
+}
+
+// A listing decision and permission to serve the reviewed files have different lifetimes.
+export function reviewedPreflight(item: HtmlCommunityItem, decision = item.moderationStatus): HtmlCommunityItem['preflight'] {
+  const check = item.preflight;
+  if (!item.snapshotRevision || !check?.fileCount) return check;
+  if (decision === 'rejected' || decision === 'taken_down') {
+    return { ...check, snapshotReview: { target: snapshotTarget(item), decision: 'rejected' } };
+  }
+  if (decision === 'approved' || decision === 'featured') {
+    if (check.ok && !check.snapshotReview) return check;
+    return { ...check, snapshotReview: { target: snapshotTarget(item), decision: 'approved' } };
+  }
+  return check;
+}
+
 export function needsManualReview(item: HtmlCommunityItem): boolean {
+  const review = item.preflight?.snapshotReview;
+  if (review) return review.decision !== 'approved' || review.target !== snapshotTarget(item);
   return item.preflight?.ok === false && item.moderationStatus !== 'approved' && item.moderationStatus !== 'featured';
+}
+
+export function publicationReview(
+  item: HtmlCommunityItem, visibility: HtmlCommunityVisibility, intent: 'settings' | 'submit' | 'withdraw',
+): Pick<HtmlCommunityItem, 'moderationStatus' | 'moderationReason' | 'reviewedAt' | 'preflight'> {
+  const preflight = reviewedPreflight(item);
+  const previous = item.moderationStatus;
+  let status = previous;
+  if (visibility === 'public') {
+    if (previous === 'none' || (previous === 'rejected' && intent === 'submit')) status = 'pending';
+  } else if (intent === 'withdraw' || previous === 'pending') {
+    if (previous === 'rejected' || preflight?.snapshotReview?.decision === 'rejected') status = 'rejected';
+    else status = needsManualReview(item) ? 'pending' : 'none';
+  }
+  return {
+    preflight, moderationStatus: status,
+    moderationReason: status === previous ? item.moderationReason : null,
+    reviewedAt: status === previous ? item.reviewedAt : null,
+  };
+}
+
+export function assertProfileVersion(item: HtmlCommunityItem, input: { snapshotRevision?: string; updatedAt?: number }) {
+  // Older profile cards without a revision are valid only for the original upload.
+  const changed = input.snapshotRevision === undefined
+    ? !item.preflight || item.preflight.checkedAt > item.createdAt
+    : input.snapshotRevision !== item.snapshotRevision;
+  if (changed || (input.updatedAt !== undefined && input.updatedAt !== item.updatedAt)) {
+    throw new HtmlCommunityError(409, 'SUBMISSION_CHANGED', 'This work has changed. Refresh and check the latest version before submitting.');
+  }
 }
 
 export function assertOwnerMayEdit(status: string | undefined): void {

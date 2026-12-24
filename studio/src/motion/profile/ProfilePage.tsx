@@ -402,6 +402,8 @@ export function ProfilePage({
               void runSubmissionAction(
                 item.id,
                 () => htmlCommunityClient.submitExisting({
+                  snapshotRevision: item.snapshotRevision ?? undefined,
+                  updatedAt: item.updatedAt,
                   submissionId: item.id.startsWith('sub-') ? item.id : undefined,
                   targetKind: item.webPublish?.targetKind,
                   targetId: item.webPublish?.targetId,

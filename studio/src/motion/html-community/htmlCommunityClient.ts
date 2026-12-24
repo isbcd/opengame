@@ -68,6 +68,8 @@ export function htmlPublicationError(error: unknown, t: Translate, fallback: str
   if (!(error instanceof HtmlCommunityApiError)) return fallback;
   const limit = error.details?.limit;
   switch (error.code) {
+    case 'SUBMISSION_CHANGED':
+      return t('This work has changed. Refresh the page and check the latest version before submitting.');
     case 'PUBLIC_LINK_QUOTA_EXCEEDED':
       return t('You can have up to {limit} public links. Change an existing link to unlisted and try again.', {
         limit: typeof limit === 'number' ? limit : 30,
@@ -201,6 +203,8 @@ export const htmlCommunityClient = {
   },
 
   submitExisting(body: {
+    snapshotRevision?: string;
+    updatedAt?: number;
     submissionId?: string;
     targetKind?: WebPublishTargetKind;
     targetId?: string;

@@ -38,6 +38,8 @@ const safeUrlSchema = z
 const submissionBodySchema = z
   .object({
     submissionId: z.string().trim().max(128).optional(),
+    snapshotRevision: z.string().min(1).max(256).optional(),
+    updatedAt: z.number().int().nonnegative().optional(),
     title: z.string().trim().min(1).max(160).optional(),
     description: z.string().trim().max(2000).optional(),
     category: z.enum(HTML_COMMUNITY_CATEGORIES).optional(),
