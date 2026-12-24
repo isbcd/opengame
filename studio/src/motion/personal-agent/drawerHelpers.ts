@@ -4,7 +4,7 @@ import type {
   PersonalAgentStateSnapshot,
 } from '../../../../shared/personal-agent';
 
-export type DrawerTab = 'activity' | 'files' | 'memory' | 'customize';
+export type DrawerTab = 'activity' | 'files' | 'memory' | 'schedules' | 'customize';
 
 export type DrawerActivityMenuPayload = {
   chatId: string;

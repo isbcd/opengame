@@ -1536,7 +1536,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     </div>
     </Dialog.Root>
     <OverlayLayer {...overlaySharedProps} placement="portal" />
-    {!editorRoute && !hostChrome && !helpInSidebar && <HelpMenu />}
+    {!editorRoute && !hostChrome && !helpInSidebar && !(Boolean(navPage.odi) && !navSettings && !navTemplatesPage) && <HelpMenu />}
     {cloudWeb && <EntitlementModalHost />}
     <MonetizationGateModal />
     {magi2Activated && (

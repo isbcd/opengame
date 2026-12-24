@@ -6,8 +6,8 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: none;
-  padding: 16px 20px 24px;
-  gap: 12px;
+  padding: var(--motion-space-16) var(--motion-space-20) var(--motion-space-24);
+  gap: var(--motion-space-12);
   min-width: 0;
   box-sizing: border-box;
 }
@@ -19,10 +19,10 @@
 .om-pa-drawer-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px 16px;
+  gap: var(--motion-space-12);
+  padding: var(--motion-space-16);
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--motion-radius-xl);
   background: var(--motion-inset);
   box-sizing: border-box;
   flex-shrink: 0;
@@ -33,11 +33,12 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 28px 18px;
+  gap: var(--motion-space-10);
+  padding: var(--motion-space-24) var(--motion-space-16);
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--motion-radius-xl);
   background: var(--motion-inset);
+  color: var(--motion-dim);
   text-align: center;
   box-sizing: border-box;
 }
@@ -50,32 +51,32 @@
   height: 36px;
   border-radius: var(--motion-radius-full);
   background: var(--motion-panel);
-  color: var(--motion-muted);
+  color: var(--motion-dim);
 }
 
 .om-pa-drawer-subhead {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--motion-space-8);
 }
 
 .om-pa-drawer-hint {
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   font-weight: var(--motion-weight-semibold);
-  color: var(--motion-text);
+  color: var(--motion-strong);
 }
 
 .om-pa-search-wrap {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--motion-space-8);
   height: var(--motion-control);
-  padding: 0 12px;
+  padding: 0 var(--motion-space-12);
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--motion-radius-lg);
   background: var(--motion-inset);
-  color: var(--motion-muted);
+  color: var(--motion-dim);
   flex-shrink: 0;
 }
 
@@ -91,7 +92,7 @@
   border: 0;
   background: transparent;
   color: var(--motion-text);
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   outline: none;
 }
 
@@ -152,7 +153,7 @@
 }
 
 .om-pa-session-title {
-  font-size: 13px;
+  font-size: var(--motion-text-md);
   font-weight: var(--motion-weight-medium);
   color: var(--motion-text);
   white-space: nowrap;
@@ -167,7 +168,7 @@
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: var(--motion-text-xs);
   color: var(--motion-muted);
 }
 
@@ -194,7 +195,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11.5px;
+  font-size: var(--motion-text-sm);
   color: var(--motion-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -245,7 +246,7 @@
 }
 
 .om-pa-memory-scope {
-  font-size: 10px;
+  font-size: var(--motion-text-step-10);
   font-weight: var(--motion-weight-medium);
   padding: 1px 6px;
   border-radius: var(--motion-radius-pill);
@@ -261,14 +262,14 @@
 }
 
 .om-pa-auto-badge {
-  font-size: 10px;
+  font-size: var(--motion-text-step-10);
   color: var(--motion-muted);
   white-space: nowrap;
   margin-left: auto;
 }
 
 .om-pa-memory-key {
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   font-weight: var(--motion-weight-semibold);
   color: var(--motion-text);
   overflow: hidden;
@@ -277,7 +278,7 @@
 }
 
 .om-pa-memory-content {
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   color: var(--motion-muted);
   line-height: 1.45;
   word-break: break-word;
@@ -286,9 +287,9 @@
 .om-pa-memory-form {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
-  border-radius: 14px;
+  gap: var(--motion-space-10);
+  padding: var(--motion-space-16);
+  border-radius: var(--motion-radius-xl);
   background: var(--motion-inset);
   box-sizing: border-box;
   flex-shrink: 0;
@@ -298,18 +299,22 @@
   width: 100%;
   height: var(--motion-control);
   min-height: var(--motion-control);
-  padding: 0 11px;
+  padding: 0 var(--motion-space-12);
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--motion-radius-lg);
   background: var(--motion-panel);
   color: var(--motion-text);
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   box-sizing: border-box;
   outline: none;
   box-shadow: none;
   transition:
     border-color var(--motion-duration-fast) var(--motion-ease-out),
     background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-pa-field-input::placeholder {
+  color: var(--motion-placeholder);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-field-input:hover:not(:disabled):not(:focus) {
@@ -374,7 +379,7 @@
   border-radius: 10px;
   background: var(--motion-action);
   color: var(--motion-on-action);
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   font-weight: var(--motion-weight-medium);
   white-space: nowrap;
   flex-shrink: 0;
@@ -400,9 +405,9 @@
 .om-pa-setting-card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
-  border-radius: 14px;
+  gap: var(--motion-space-10);
+  padding: var(--motion-space-16);
+  border-radius: var(--motion-radius-xl);
   background: var(--motion-inset);
   box-sizing: border-box;
   flex-shrink: 0;
@@ -412,18 +417,18 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--motion-space-10);
 }
 
 .om-pa-setting-label {
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   font-weight: var(--motion-weight-semibold);
-  color: var(--motion-text);
+  color: var(--motion-strong);
 }
 
 .om-pa-muted-empty {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   color: var(--motion-muted);
   padding: 0;
   text-align: center;
@@ -495,7 +500,6 @@
 
 /* Unified single-ring keyboard focus rings inside Personal Agent so outlines never stack or clip */
 :root[data-motion-ui][data-motion-studio] :is(
-  .om-pa-identity-btn,
   .om-pa-top-ch-btn,
   .om-pa-action-btn,
   .om-pa-chip-btn,
@@ -551,7 +555,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .om-pa-dot-orb,
-  .om-pa-identity-btn,
   .om-pa-top-ch-btn,
   .om-pa-action-btn,
   .om-pa-banner-cta,
@@ -602,7 +605,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: var(--motion-text-xs);
   font-weight: var(--motion-weight-semibold);
   color: var(--motion-muted);
 }
@@ -649,13 +652,13 @@
 }
 
 .om-pa-alert-title {
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   font-weight: var(--motion-weight-semibold);
   color: var(--motion-text);
 }
 
 .om-pa-alert-sub {
-  font-size: 11px;
+  font-size: var(--motion-text-xs);
   color: var(--motion-muted);
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -691,7 +694,7 @@
   border-radius: var(--motion-radius-pill);
   background: var(--motion-inset);
   color: var(--motion-text);
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   font-weight: var(--motion-weight-medium);
   white-space: nowrap;
   flex-shrink: 0;
@@ -704,7 +707,7 @@
 }
 
 .om-pa-subview-title {
-  font-size: 13px;
+  font-size: var(--motion-text-md);
   font-weight: var(--motion-weight-semibold);
   color: var(--motion-muted);
 }
@@ -833,7 +836,7 @@
   display: block;
   max-width: 100%;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   font-weight: var(--motion-weight-medium);
   line-height: 1.35;
   color: var(--motion-text);
@@ -853,7 +856,7 @@
   height: auto;
   border: 0;
   border-radius: var(--motion-radius-xs);
-  font-size: 11px;
+  font-size: var(--motion-text-xs);
   font-weight: var(--motion-weight-regular);
   line-height: 1.3;
   color: var(--motion-muted);
@@ -961,30 +964,30 @@
 
 .om-pa-view-title {
   margin: 0;
-  font-size: 22px;
+  font-size: var(--motion-text-title);
   font-weight: var(--motion-weight-semibold);
   letter-spacing: -0.02em;
-  color: var(--motion-text);
-  line-height: 1.2;
+  color: var(--motion-strong);
+  line-height: var(--motion-leading-tight);
 }
 
 .om-pa-view-sub {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--motion-text-md);
   color: var(--motion-muted);
-  line-height: 1.45;
+  line-height: var(--motion-leading-body);
 }
 
 .om-pa-view-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding: 36px 20px;
-  border-radius: 18px;
+  gap: var(--motion-space-10);
+  padding: var(--motion-space-32) var(--motion-space-20);
+  border-radius: var(--motion-radius-xl);
   background: var(--motion-inset);
-  color: var(--motion-muted);
-  font-size: 13px;
+  color: var(--motion-dim);
+  font-size: var(--motion-text-md);
   text-align: center;
 }
 
@@ -1027,7 +1030,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: var(--motion-text-xs);
   font-weight: var(--motion-weight-semibold);
   color: var(--motion-accent);
 }
@@ -1041,13 +1044,13 @@
 }
 
 .om-pa-brief-time {
-  font-size: 11px;
+  font-size: var(--motion-text-xs);
   color: var(--motion-muted);
 }
 
 .om-pa-brief-title {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--motion-text-step-15);
   font-weight: var(--motion-weight-semibold);
   color: var(--motion-text);
   line-height: 1.35;
@@ -1055,7 +1058,7 @@
 
 .om-pa-brief-body {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--motion-text-md);
   line-height: 1.55;
   color: var(--motion-muted);
 }
@@ -1104,7 +1107,7 @@
 }
 
 .om-pa-connector-name {
-  font-size: 13px;
+  font-size: var(--motion-text-md);
   font-weight: var(--motion-weight-medium);
 }
 
@@ -1112,7 +1115,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--motion-text-sm);
   font-weight: var(--motion-weight-medium);
   color: var(--motion-accent);
   white-space: nowrap;
