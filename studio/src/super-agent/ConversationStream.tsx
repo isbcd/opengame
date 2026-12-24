@@ -3290,7 +3290,7 @@ export function ConversationStream({
     setMotionTabIndex(nextIndex);
   };
 
-  return (
+  const stream = (
     <section
       className="om-sa-stream"
       data-mode={activeMode?.id || undefined}
@@ -3437,19 +3437,8 @@ export function ConversationStream({
             );
           })()}
         </div>
-
         {(routedChatId || !(hasCreationLanding && isHomeComposer)) && (
           <div className="om-sa-stream-head-actions">
-            <Tooltip label={artifactCount > 0 ? `${t('Artifact Viewer')} (${artifactCount})` : t('Artifact Viewer')}>
-              <IconButton
-                variant="plain"
-                className="om-sa-head-icon-btn om-sa-viewer-toggle"
-                aria-label={t('Artifact Viewer')}
-                aria-pressed={viewerOpen}
-                onClick={onToggleViewer}
-                icon={<RiLayoutColumnLine size={16} />}
-              />
-            </Tooltip>
             <SessionActions />
           </div>
         )}
@@ -4800,5 +4789,23 @@ export function ConversationStream({
         )}
       </div>, composerHost)}
     </section>
+  );
+
+  return (
+    <>
+      {!hideGameLandingHeader && (routedChatId || !(hasCreationLanding && isHomeComposer)) && (
+        <Tooltip label={viewerOpen ? t('Close viewer') : artifactCount > 0 ? `${t('Artifact Viewer')} (${artifactCount})` : t('Artifact Viewer')}>
+          <IconButton
+            variant="plain"
+            className="om-sa-viewer-toggle"
+            aria-label={t('Artifact Viewer')}
+            aria-pressed={viewerOpen}
+            onClick={onToggleViewer}
+            icon={<RiLayoutColumnLine size={16} />}
+          />
+        </Tooltip>
+      )}
+      {stream}
+    </>
   );
 }

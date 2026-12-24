@@ -422,7 +422,9 @@ const ArtifactBrowserPane = preloadableLazyWithChunkReload(() =>
 
 export const preloadArtifactBrowserPane = ArtifactBrowserPane.preload;
 
-const MIN_CENTER_WIDTH = 300;
+const MIN_CENTER_WIDTH = 400;
+const DEFAULT_VIEWER_RATIO = 0.65;
+const VIEWER_RATIO_KEY = 'motion.super-agent.viewer-ratio.v1';
 const MIN_VIEWER_WIDTH = 320;
 const RESIZER_SIZE = 1;
 const COMPACT_THREE_PANE_WIDTH = 1180;
@@ -431,22 +433,32 @@ const MIN_STACKED_CHAT_HEIGHT = 220;
 const MIN_STACKED_VIEWER_HEIGHT = 160;
 const STACKED_MOTION_EDITOR_HEIGHT = 480;
 
-export function clampSuperAgentViewerWidth(
-  desiredWidth: number,
-  totalWidth: number,
-  sidebarWidth: number,
-  minCenterWidth = MIN_CENTER_WIDTH,
-): number {
-  const desired = Math.round(desiredWidth);
-  if (totalWidth <= 0) {
-    return Math.max(MIN_VIEWER_WIDTH, Math.min(960, desired));
+function readViewerRatio(): number {
+  try {
+    const ratio = Number(readStorage('local', VIEWER_RATIO_KEY));
+    if (ratio > 0 && ratio < 1) return ratio;
+  } catch {
+    // fail-open: blocked storage should use the same default as a new session.
   }
-  const available = Math.max(0, Math.floor(totalWidth - sidebarWidth - RESIZER_SIZE));
-  if (available <= minCenterWidth + MIN_VIEWER_WIDTH) {
-    return Math.max(240, Math.floor(available * 0.55));
+  return DEFAULT_VIEWER_RATIO;
+}
+
+function saveViewerRatio(ratio: number) {
+  try {
+    writeStorage('local', VIEWER_RATIO_KEY, String(ratio));
+  } catch {
+    // fail-open: the active workspace still retains the ratio when storage is blocked.
   }
-  const maxViewer = available - minCenterWidth;
-  return Math.max(MIN_VIEWER_WIDTH, Math.min(maxViewer, desired));
+}
+
+function splitWidth(totalWidth: number, sidebarWidth: number) {
+  return Math.max(0, Math.floor(totalWidth - sidebarWidth - RESIZER_SIZE));
+}
+
+export function clampSuperAgentViewerWidth(desiredWidth: number, totalWidth: number, sidebarWidth: number): number {
+  const available = splitWidth(totalWidth, sidebarWidth);
+  const maxViewer = available - MIN_CENTER_WIDTH;
+  return Math.max(MIN_VIEWER_WIDTH, Math.min(maxViewer, Math.round(desiredWidth)));
 }
 
 export function stackedArtifactViewerHeight(totalHeight: number, preferredHeight: number | null, motionEditor = false) {
@@ -1016,12 +1028,13 @@ export function SuperAgentWorkspace({
   const [followUpBehavior] = useFollowUpBehavior();
   const isCloudMode = useCloudDisklessMode();
 
-  const [narrow, setNarrow] = useState(() =>
+  const [narrowWindow, setNarrow] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(max-width: 900px)').matches
       : false,
   );
   const [{ width: containerWidth, height: containerHeight }, setContainerSize] = useState({ width: 0, height: 0 });
+  const narrow = narrowWindow || (containerWidth > 0 && containerWidth <= 820);
   const [sidebarOpen, setSidebarOpen] = useState(!narrow);
   const [viewerOpen, setViewerOpen] = useState(false);
   const viewerOpenRef = useRef(viewerOpen);
@@ -1056,7 +1069,7 @@ export function SuperAgentWorkspace({
     }
   }, [draftSeed, requestedMode]);
   const viewerPaneId = useId();
-  const [viewerWidth, setViewerWidth] = useState<number | null>(null);
+  const [viewerRatio, setViewerRatio] = useState(readViewerRatio);
   const [viewerHeight, setViewerHeight] = useState<number | null>(null);
   const [openTabIds, setOpenTabIds] = useState<string[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>(NEW_VIEWER_TAB_ID);
@@ -1255,7 +1268,7 @@ export function SuperAgentWorkspace({
 
   const rootRef = useRef<HTMLElement>(null);
   const sidebarDockedRef = useRef(true);
-  const dragStartRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
+  const dragStartRef = useRef<{ pointerId: number; startX: number; startWidth: number; ratio?: number } | null>(null);
   const heightDragRef = useRef<{ pointerId: number; startY: number; startHeight: number } | null>(null);
   const [resizingViewer, setResizingViewer] = useState<'vertical' | 'horizontal' | null>(null);
   const lastArtifactStateRef = useRef<ArtifactSnapshotTrackingState>({ ...EMPTY_ARTIFACT_TRACKING_STATE });
@@ -1324,9 +1337,7 @@ export function SuperAgentWorkspace({
   useEffect(() => {
     if (!effectiveViewerOpen) {
       setViewerLayout(null);
-      setViewerWidth(null);
     } else if (viewerLayout?.chatId !== viewerChatId) {
-      setViewerWidth(null);
       setViewerLayout({ chatId: viewerChatId, stage: prefersStage });
     }
   }, [effectiveViewerOpen, viewerChatId, viewerLayout, prefersStage]);
@@ -1360,7 +1371,7 @@ export function SuperAgentWorkspace({
     return () => mq.removeEventListener('change', sync);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = rootRef.current;
     if (!el) return;
     let frame: number | null = null;
@@ -4842,12 +4853,24 @@ export function SuperAgentWorkspace({
     return measured > 0 ? measured : 240;
   }, []);
 
-  const minCenterWidth = isStageViewerActive ? 320 : MIN_CENTER_WIDTH;
   const sidebarWidth = getDockedSidebarWidth();
-  const maxViewerWidth = clampSuperAgentViewerWidth(Infinity, containerWidth, sidebarWidth, minCenterWidth);
-  const effectiveViewerWidth = viewerExpanded || narrow || (!containerWidth && viewerWidth === null)
+  const workspaceWidth = containerWidth || rootRef.current?.clientWidth || 0;
+  const availableWidth = splitWidth(workspaceWidth, sidebarWidth);
+  const maxViewerWidth = clampSuperAgentViewerWidth(Infinity, workspaceWidth, sidebarWidth);
+  const effectiveViewerWidth = viewerExpanded || narrow || !availableWidth
     ? null
-    : clampSuperAgentViewerWidth(viewerWidth ?? maxViewerWidth, containerWidth, sidebarWidth, minCenterWidth);
+    : clampSuperAgentViewerWidth(availableWidth * viewerRatio, workspaceWidth, sidebarWidth);
+
+  // Only explicit divider adjustments change the preferred ratio. Temporary constraints never do.
+  const resizeViewer = useCallback((desiredWidth: number) => {
+    const totalWidth = rootRef.current?.clientWidth ?? 0;
+    const dockedSidebar = getDockedSidebarWidth();
+    const available = splitWidth(totalWidth, dockedSidebar);
+    if (available <= MIN_CENTER_WIDTH + MIN_VIEWER_WIDTH) return;
+    const ratio = clampSuperAgentViewerWidth(desiredWidth, totalWidth, dockedSidebar) / available;
+    setViewerRatio(ratio);
+    return ratio;
+  }, [getDockedSidebarWidth]);
 
   const [activeDesignProjectAccess, setActiveDesignProjectAccess] = useState<ActiveDesignProjectAccess | null>(null);
   const activeViewerArtifact = viewerArtifacts.find(item => item.id === activeTabId);
@@ -4873,23 +4896,21 @@ export function SuperAgentWorkspace({
     const drag = dragStartRef.current;
     if (!drag) return;
     if (pointerId !== undefined && drag.pointerId !== pointerId) return;
-    const totalWidth = rootRef.current?.clientWidth ?? 0;
-    const dockedSidebar = getDockedSidebarWidth();
-    const delta = drag.startX - clientX;
-    setViewerWidth(clampSuperAgentViewerWidth(drag.startWidth + delta, totalWidth, dockedSidebar, minCenterWidth));
-  }, [getDockedSidebarWidth, minCenterWidth]);
+    drag.ratio = resizeViewer(drag.startWidth + drag.startX - clientX);
+  }, [resizeViewer]);
 
   const stopResize = useCallback((pointerId?: number) => {
     const drag = dragStartRef.current;
     if (!drag) return;
     if (pointerId !== undefined && drag.pointerId !== pointerId) return;
+    if (drag.ratio !== undefined) saveViewerRatio(drag.ratio);
     dragStartRef.current = null;
     setResizingViewer(prev => (prev === 'vertical' ? null : prev));
   }, []);
 
   const startResize = (clientX: number, pointerId: number) => {
     const currentWidth = effectiveViewerWidth
-      ?? Math.round(rootRef.current?.querySelector<HTMLElement>('.om-sa-viewer-slot')?.getBoundingClientRect().width || clampSuperAgentViewerWidth(560, containerWidth, getDockedSidebarWidth()));
+      ?? Math.round(rootRef.current?.querySelector<HTMLElement>('.om-sa-viewer-slot')?.getBoundingClientRect().width || MIN_VIEWER_WIDTH);
     dragStartRef.current = { pointerId, startX: clientX, startWidth: currentWidth };
     setResizingViewer('vertical');
   };
@@ -4902,7 +4923,7 @@ export function SuperAgentWorkspace({
       stopResize(event.pointerId);
     };
     const onBlur = () => {
-      dragStartRef.current = null;
+      stopResize();
       heightDragRef.current = null;
       setResizingViewer(null);
     };
@@ -5191,17 +5212,11 @@ export function SuperAgentWorkspace({
             stopResize(event.pointerId);
           }}
           onKeyDown={event => {
-            const totalWidth = rootRef.current?.clientWidth ?? containerWidth;
-            const dockedSidebar = getDockedSidebarWidth();
-            const current = effectiveViewerWidth
-              ?? Math.round(rootRef.current?.querySelector<HTMLElement>('.om-sa-viewer-slot')?.getBoundingClientRect().width || clampSuperAgentViewerWidth(560, totalWidth, dockedSidebar, minCenterWidth));
-            if (event.key === 'ArrowLeft') {
-              event.preventDefault();
-              setViewerWidth(clampSuperAgentViewerWidth(current + 24, totalWidth, dockedSidebar, minCenterWidth));
-            } else if (event.key === 'ArrowRight') {
-              event.preventDefault();
-              setViewerWidth(clampSuperAgentViewerWidth(current - 24, totalWidth, dockedSidebar, minCenterWidth));
-            }
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            const current = effectiveViewerWidth ?? MIN_VIEWER_WIDTH;
+            const ratio = resizeViewer(current + (event.key === 'ArrowLeft' ? 24 : -24));
+            if (ratio !== undefined) saveViewerRatio(ratio);
           }}
         />
       )}
