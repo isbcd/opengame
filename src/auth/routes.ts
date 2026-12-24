@@ -12,7 +12,7 @@ import { Hono, type Context } from 'hono';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { sanitizeBrowserDeviceId, sanitizeEntryId, sanitizeHookId, type CloudTrackingHandle } from '../cloud-tracking.ts';
 import { V2_COOKIE_NAMES, V2_HEADER_NAMES } from '../../tracking/v2/enums.ts';
-import { normalizeStudio, normalizeWorkType, sanitizeV2EntityId, sanitizeV2ShortText, sanitizeV2Uuid } from '../../tracking/v2/contract.ts';
+import { normalizeStudio, normalizeWorkType, sanitizeV2EntityId, sanitizeV2Uuid } from '../../tracking/v2/contract.ts';
 import type { AppConfig } from '../infra/config.ts';
 import { createLogger } from '../infra/logger.ts';
 import { resolveTrustedClientIp, type WindowedRateLimiter } from '../infra/request-rate-limit.ts';
@@ -696,56 +696,12 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
   app.get('/auth/login', async (c) => {
     const returnTo = assertSafeReturnTo(internalReturnTo(deps.config, c.req.raw, c.req.query('returnTo')));
     const cookies = parseCookies(c.req.header('cookie'));
-    const dntSuppressed = c.req.header('dnt') === '1' || c.req.header('sec-gpc') === '1' || c.req.query('tracking') === 'off';
-    // A query entry must not borrow the other half of a pair from a different source.
-    const queryEntry = c.req.query('hook_id') !== undefined || c.req.query('entry_id') !== undefined;
-    const hookId = dntSuppressed ? undefined : sanitizeHookId(
-      queryEntry ? c.req.query('hook_id') : c.req.header(V2_HEADER_NAMES.hookId),
-    );
-    const entryId = hookId ? sanitizeEntryId(
-      queryEntry ? c.req.query('entry_id') : c.req.header(V2_HEADER_NAMES.entryId),
-    ) ?? randomUUID() : undefined;
-    const traceId = dntSuppressed ? undefined :
-      sanitizeV2EntityId(c.req.query('trace_id') ?? c.req.header(V2_HEADER_NAMES.traceId) ?? c.req.header('x-request-id'));
-    const deviceId = dntSuppressed
-      ? undefined
-      : (sanitizeBrowserDeviceId(c.req.query('device_id')) ??
-        sanitizeBrowserDeviceId(c.req.header(V2_HEADER_NAMES.deviceId)) ??
-        sanitizeBrowserDeviceId(cookies[V2_COOKIE_NAMES.deviceId]));
+    const { dntSuppressed, hookId, entryId, deviceId, v2Handoff } = authJourney.loginHandoff(c, cookies);
     const switchAccount = c.req.query('switch') === '1';
     const prompt = c.req.query('prompt') ?? (switchAccount ? 'login' : null);
     const popup = c.req.query('popup') === '1' && !parseDesktopStartReturnTo(returnTo);
     const popupAttemptId = popup ? sanitizeAuthPopupAttemptId(c.req.query('popup_id')) : undefined;
     const silent = prompt === 'none' && !switchAccount && !popup && !parseDesktopStartReturnTo(returnTo);
-
-    // Build Tracking v2 login handoff parameters forwarded to AMR (AMR owns `signin_finished`).
-    const v2Handoff: Record<string, string> = { surface: 'cloud_web' };
-    if (deviceId) v2Handoff.device_id = deviceId;
-    if (hookId && entryId) {
-      v2Handoff.hook_id = hookId;
-      v2Handoff.entry_id = entryId;
-      v2Handoff.attempt_id = randomUUID();
-    }
-    if (traceId) v2Handoff.trace_id = traceId;
-    const rawStudio = c.req.query('studio') ?? c.req.header(V2_HEADER_NAMES.studio);
-    if (rawStudio) v2Handoff.studio = normalizeStudio(rawStudio);
-    const rawWorkType = c.req.query('work_type') ?? c.req.header(V2_HEADER_NAMES.workType);
-    if (rawWorkType) v2Handoff.work_type = normalizeWorkType(rawWorkType);
-    if (!dntSuppressed) {
-      for (const key of ['od_ref_share', 'od_ref_work', 'ref'] as const) {
-        const val = sanitizeV2EntityId(c.req.query(key));
-        if (val) v2Handoff[key] = val;
-      }
-      for (const key of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'] as const) {
-        const val = sanitizeV2ShortText(c.req.query(key), 256);
-        if (val) v2Handoff[key] = val;
-      }
-    }
-    const testRunId =
-      sanitizeV2Uuid(c.req.query('test_run_id')) ??
-      sanitizeV2Uuid(c.req.header(V2_HEADER_NAMES.testRunId)) ??
-      sanitizeV2Uuid(cookies[V2_COOKIE_NAMES.testRunId]);
-    if (testRunId) v2Handoff.test_run_id = testRunId;
 
     const rawSession = readBrowserSessionToken(cookies);
     // An explicit switch revokes the original session before the callback can compare users.

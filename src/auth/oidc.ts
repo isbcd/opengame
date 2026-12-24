@@ -112,6 +112,7 @@ export function verifyPkceS256(codeVerifier: string, expectedChallenge: string):
 }
 
 export interface VerifiedOidcTransaction {
+  journeyMetadata?: OidcTransactionRecord['journeyMetadata'];
   popup: boolean;
   trackingSuppressed: boolean;
   popupAttemptId?: string;
@@ -144,6 +145,7 @@ interface CallbackContext {
 }
 
 interface OidcTransactionRecord {
+  journeyMetadata?: Pick<OidcJourneyStageEvent, 'hookId' | 'entryId' | 'attemptId'>;
   trackingSuppressed?: boolean;
   attemptId?: string;
   hookId?: string;
@@ -341,9 +343,10 @@ export class OidcService {
       ...(options.popup ? { popup: true } : {}),
       ...(options.previousUserId ? { previousUserId: options.previousUserId } : {}),
       ...(options.popup && options.popupAttemptId ? { popupAttemptId: options.popupAttemptId } : {}),
-      attemptId: options.journeyMetadata?.attemptId ?? options.v2Handoff?.attempt_id,
-      hookId: options.journeyMetadata?.hookId ?? options.v2Handoff?.hook_id,
-      entryId: options.journeyMetadata?.entryId ?? options.v2Handoff?.entry_id,
+      journeyMetadata: options.journeyMetadata,
+      attemptId: options.v2Handoff?.attempt_id,
+      hookId: options.v2Handoff?.hook_id,
+      entryId: options.v2Handoff?.entry_id,
       journeyId: options.journeyId,
       transport: options.transport ?? 'oidc_redirect',
       trackingSuppressed: options.trackingSuppressed,
@@ -352,13 +355,14 @@ export class OidcService {
     };
     await this.cache.set(oidcTxCacheKey(state), JSON.stringify(txRecord), OIDC_TX_TTL_SEC);
     if (!options.trackingSuppressed && options.journeyId) {
+      const { hookId, entryId, attemptId } = txRecord.journeyMetadata ?? txRecord;
       options.onJourneyStage?.({
         journeyId: options.journeyId,
         stage: 'oidc_begin',
         transport: options.transport ?? 'oidc_redirect',
-        ...(options.journeyMetadata?.hookId ?? options.v2Handoff?.hook_id ? { hookId: options.journeyMetadata?.hookId ?? options.v2Handoff?.hook_id } : {}),
-        ...(options.journeyMetadata?.entryId ?? options.v2Handoff?.entry_id ? { entryId: options.journeyMetadata?.entryId ?? options.v2Handoff?.entry_id } : {}),
-        ...(options.journeyMetadata?.attemptId ?? options.v2Handoff?.attempt_id ? { attemptId: options.journeyMetadata?.attemptId ?? options.v2Handoff?.attempt_id } : {}),
+        ...(hookId ? { hookId } : {}),
+        ...(entryId ? { entryId } : {}),
+        ...(attemptId ? { attemptId } : {}),
       });
     }
 
@@ -463,7 +467,7 @@ export class OidcService {
     input.onTransactionVerified?.({
       popup: Boolean(tx.popup), popupAttemptId: tx.popupAttemptId, returnTo: tx.returnTo,
       hookId: tx.hookId, entryId: tx.entryId,
-      journeyId: tx.journeyId, attemptId: tx.attemptId,
+      journeyId: tx.journeyId, attemptId: tx.attemptId, journeyMetadata: tx.journeyMetadata,
       transport: tx.transport ?? (tx.popup ? 'oidc_popup' : 'oidc_redirect'),
       trackingSuppressed: tx.trackingSuppressed !== false,
     });
