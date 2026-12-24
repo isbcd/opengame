@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import type {
   ChannelCreateInput,
   ChannelCredentialsInput,
@@ -13,16 +12,15 @@ import type {
 import { gatewayRequest, type CloudApiError } from './gatewayClient';
 import { isOdSilentSignInPending, useOdSilentSignInPending } from './odSilentSignIn';
 import { isPrivateAccountSignOutDispatch, subscribePrivateAccountChanged } from './swrCache';
+import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { StudioToastViewport } from '../components/StudioToastViewport';
-import { Tooltip } from '../components/ui/Tooltip';
 import { useDialogBehavior } from '../components/ui/useDialogBehavior';
 import { useToast } from '../hooks/useToast';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { isKnownCloudGuest } from '../utils/cloudRuntime';
-import { ChannelPlatformIcon, ChannelsHubIcon } from './ChannelPlatformIcon';
-import { PersonalAgentPanel } from './PersonalAgentPanel';
+import { ChannelSettingsLayout } from './ChannelSettingsLayout';
+import { ChannelPlatformIcon } from './ChannelPlatformIcon';
 import { ChannelEditorForm } from './channels/ChannelEditorForm';
 import { ChannelSavedCard } from './channels/ChannelSavedCard';
 import {
@@ -39,15 +37,12 @@ import {
   type PairingsResponse,
 } from './channels/channelSettingsConfig';
 import './channelSettings.css';
-
 export type ChannelSettingsProps = {
   view?: 'channels' | 'personal-agent';
   onNavigateView?: (nextView: 'channels' | 'personal-agent') => void;
   onSignIn?: () => void;
 };
-
 type ErrorMeta = { code?: string; httpStatus?: number };
-
 function extractErrorMeta(err: unknown): ErrorMeta | null {
   if (!err || typeof err !== 'object') return null;
   const apiErr = err as CloudApiError;
@@ -56,7 +51,6 @@ function extractErrorMeta(err: unknown): ErrorMeta | null {
   if (!code && httpStatus === undefined) return null;
   return { ...(code ? { code } : {}), ...(httpStatus !== undefined ? { httpStatus } : {}) };
 }
-
 export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettingsProps = {}) {
   const { t } = useI18n();
   const toast = useToast();
@@ -65,12 +59,10 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
   const [channelsModalOpen, setChannelsModalOpen] = useState(false);
   const [selectedPlatform, setSelectedPlatform] = useState<ChannelPlatform>('feishu');
   const channelsModalRef = useRef<HTMLDivElement | null>(null);
-
   const [channels, setChannels] = useState<ChannelSummary[]>([]);
   const [loading, setLoading] = useState(!initialGuest);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [authRequired, setAuthRequired] = useState(initialGuest);
-
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<ChannelFormState>(() => createEmptyForm('feishu'));
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, boolean>>({});
@@ -83,10 +75,8 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
   const [savedTestErrors, setSavedTestErrors] = useState<
     Record<string, { message: string; code?: string; httpStatus?: number }>
   >({});
-
   const [busyChannelId, setBusyChannelId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-
   const [pairingsChannelId, setPairingsChannelId] = useState<string | null>(null);
   const [pairings, setPairings] = useState<ChannelPairingRecord[]>([]);
   const [pairingsLoading, setPairingsLoading] = useState(false);
@@ -94,13 +84,11 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
   const [decidingPairingId, setDecidingPairingId] = useState<string | null>(null);
   const [creatingInvite, setCreatingInvite] = useState(false);
   const [lastInviteCode, setLastInviteCode] = useState<string | null>(null);
-
   const mountedRef = useRef(true);
   const loadSeqRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
   const editingIdRef = useRef<string | undefined>(form.editingId);
   editingIdRef.current = form.editingId;
-
   const abortInflightLoad = useCallback(() => {
     loadSeqRef.current += 1;
     if (loadAbortRef.current) {
@@ -108,7 +96,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       loadAbortRef.current = null;
     }
   }, []);
-
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -116,11 +103,9 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       abortInflightLoad();
     };
   }, [abortInflightLoad]);
-
   const handleSignIn = useCallback(() => {
     startChannelSignIn(onSignIn);
   }, [onSignIn]);
-
   const handleAuthRequired = useCallback(() => {
     setAuthRequired(true);
     setChannels([]);
@@ -139,7 +124,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     setCreatingInvite(false);
     setLastInviteCode(null);
   }, []);
-
   const loadChannels = useCallback(
     async (opts?: { silent?: boolean; signal?: AbortSignal; throwOnError?: boolean }) => {
       abortInflightLoad();
@@ -204,7 +188,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     },
     [abortInflightLoad, handleAuthRequired, t],
   );
-
   useEffect(() => {
     if (silentSignInPending) return;
     if (isKnownCloudGuest()) {
@@ -215,7 +198,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     }
     void loadChannels();
   }, [abortInflightLoad, handleAuthRequired, loadChannels, silentSignInPending]);
-
   useEffect(() => {
     return subscribePrivateAccountChanged(() => {
       if (!mountedRef.current) return;
@@ -236,7 +218,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       void loadChannels();
     });
   }, [abortInflightLoad, handleAuthRequired, loadChannels]);
-
   const hasEnabledChannel = useMemo(() => channels.some((item) => item.enabled), [channels]);
   const initialAuthPending = (loading && channels.length === 0 && !authRequired) || silentSignInPending;
   const pollChannels = useCallback(
@@ -248,7 +229,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     enabled: !authRequired && hasEnabledChannel && view === 'channels',
     immediate: false,
   });
-
   const loadPairings = useCallback(async (channelId: string): Promise<ChannelPairingRecord[]> => {
     setPairingsLoading(true);
     setPairingsError(null);
@@ -275,7 +255,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       if (mountedRef.current) setPairingsLoading(false);
     }
   }, [handleAuthRequired, t]);
-
   const openCreateForm = useCallback((platform: ChannelPlatform): boolean => {
     if (silentSignInPending) return false;
     if (authRequired) {
@@ -292,7 +271,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     setFormOpen(true);
     return true;
   }, [authRequired, handleSignIn, silentSignInPending]);
-
   const openEditForm = useCallback((channel: ChannelSummary) => {
     setSelectedPlatform(channel.platform);
     setForm(formFromChannel(channel));
@@ -303,7 +281,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     setFormErrorMeta(null);
     setFormOpen(true);
   }, []);
-
   const closeForm = useCallback(() => {
     setFormOpen(false);
     setFormError(null);
@@ -311,13 +288,11 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     setTestResult(null);
     setTestErrorMeta(null);
   }, []);
-
   const activeSpec = CLOUD_PLATFORM_BY_ID[form.platform];
   const editingChannel = useMemo(
     () => (form.editingId ? channels.find((item) => item.id === form.editingId) ?? null : null),
     [channels, form.editingId],
   );
-
   const buildCleanedCredentials = useCallback((): ChannelCredentialsInput => {
     const out: ChannelCredentialsInput = {};
     for (const field of activeSpec.fields) {
@@ -326,14 +301,12 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     }
     return out;
   }, [activeSpec.fields, form.credentials]);
-
   const buildConfigPayload = useCallback(() => ({
     ...(form.platform === 'feishu' ? { domain: form.feishuDomain } : {}),
     accessPolicy: form.accessPolicy,
     groupRequireMention: form.groupRequireMention,
     allowWebDeploy: form.allowWebDeploy,
   }), [form.platform, form.feishuDomain, form.accessPolicy, form.groupRequireMention, form.allowWebDeploy]);
-
   const handleTestDraft = async () => {
     if (authRequired) {
       handleSignIn();
@@ -375,7 +348,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       if (mountedRef.current) setTestingDraft(false);
     }
   };
-
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
     if (authRequired) {
@@ -437,7 +409,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       if (mountedRef.current) setSaving(false);
     }
   };
-
   const handleToggleEnabled = async (channel: ChannelSummary, enabled: boolean) => {
     setBusyChannelId(channel.id);
     try {
@@ -466,7 +437,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       if (mountedRef.current) setBusyChannelId(null);
     }
   };
-
   const handleTestSaved = async (channel: ChannelSummary) => {
     setBusyChannelId(channel.id);
     try {
@@ -518,7 +488,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       if (mountedRef.current) setBusyChannelId(null);
     }
   };
-
   const handleConfirmDelete = async (channel: ChannelSummary) => {
     setBusyChannelId(channel.id);
     try {
@@ -548,7 +517,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       if (mountedRef.current) setBusyChannelId(null);
     }
   };
-
   const handleTogglePairings = async (channelId: string) => {
     if (pairingsChannelId === channelId) {
       setPairingsChannelId(null);
@@ -560,7 +528,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     setLastInviteCode(null);
     await loadPairings(channelId);
   };
-
   const handleCreateInvite = async (channelId: string) => {
     setCreatingInvite(true);
     try {
@@ -595,7 +562,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       if (mountedRef.current) setCreatingInvite(false);
     }
   };
-
   const handleDecidePairing = async (channelId: string, pairingId: string, approved: boolean) => {
     setDecidingPairingId(pairingId);
     try {
@@ -620,7 +586,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       if (mountedRef.current) setDecidingPairingId(null);
     }
   };
-
   const handleFeishuQuickConnected = useCallback(
     (created: ChannelSummary, autoBoundOwner: boolean) => {
       setChannels((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
@@ -641,7 +606,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     },
     [loadChannels, t, toast],
   );
-
   const handleCopyText = async (text: string, feedback: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -650,18 +614,15 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       toast.showToast(t('Copy failed'), 'error');
     }
   };
-
   const closeChannelsModal = useCallback(() => {
     setChannelsModalOpen(false);
     setConfirmDeleteId(null);
   }, []);
-
   useDialogBehavior({
     open: view === 'personal-agent' && channelsModalOpen,
     onClose: closeChannelsModal,
     containerRef: channelsModalRef,
   });
-
   const selectModalPlatform = (platform: ChannelPlatform) => {
     setSelectedPlatform(platform);
     if (channels.some((item) => item.platform === platform)) {
@@ -670,7 +631,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       openCreateForm(platform);
     }
   };
-
   const openChannelsModal = (platform?: ChannelPlatform) => {
     if (platform && silentSignInPending) return;
     if (platform && authRequired) {
@@ -682,12 +642,10 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     setChannelsModalOpen(true);
     void loadChannels({ silent: channels.length > 0 });
   };
-
   const selectedPlatformChannels = useMemo(
     () => channels.filter((item) => item.platform === selectedPlatform),
     [channels, selectedPlatform],
   );
-
   const renderPlatformTiles = (mode: 'modal' | 'page') => (
     <div className="om-channel-catalog-list">
       {CLOUD_PLATFORM_SPECS.map((spec) => {
@@ -729,7 +687,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       })}
     </div>
   );
-
   const renderSavedCard = (channel: ChannelSummary) => (
     <ChannelSavedCard
       key={channel.id}
@@ -756,7 +713,6 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       onCopyText={handleCopyText}
     />
   );
-
   const editorElement = formOpen && (
     <ChannelEditorForm
       form={form}
@@ -783,196 +739,26 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       onFeishuQuickConnected={handleFeishuQuickConnected}
     />
   );
-
-  const channelsSections = (
-    <>
-      <section className="om-settings-section" aria-label={t('Add channel')}>
-        <div className="om-channels-section-head">
-          <h2 className="om-subtitle">{t('Add channel')}</h2>
-        </div>
-        {renderPlatformTiles('page')}
-      </section>
-
-      {editorElement}
-
-      <section className="om-settings-section" aria-label={t('Connected')}>
-        <div className="om-channels-section-head">
-          <h2 className="om-subtitle">{t('Connected')}</h2>
-          {channels.length > 0 && <span className="om-channels-section-count">{channels.length}</span>}
-        </div>
-
-        {loading && channels.length === 0 ? (
-          <div className="om-card om-channels-empty" role="status">
-            <p className="om-muted">{t('Loading channels…')}</p>
-          </div>
-        ) : authRequired ? (
-          <div className="om-card om-settings-row om-channel-auth-card" role="status" data-auth-required="true">
-            <div className="om-channel-feedback-lead">
-              <RemixIcon name="login-box-line" size={16} />
-              <p className="om-muted">{t('Sign in to OpenDesign to view and manage connected channels.')}</p>
-            </div>
-            <Button variant="ghost" type="button" className="om-button" data-primary onClick={handleSignIn}>
-              <span>{t('Sign in with OpenDesign')}</span>
-            </Button>
-          </div>
-        ) : loadError ? (
-          <div className="om-channel-feedback om-channel-feedback-inline" role="alert" data-tone="error">
-            <div className="om-channel-feedback-lead">
-              <RemixIcon name="error-warning-line" size={15} />
-              <p>{loadError}</p>
-            </div>
-            <Button variant="ghost" type="button" className="om-button" onClick={() => void loadChannels()}>
-              {t('Retry')}
-            </Button>
-          </div>
-        ) : channels.length === 0 ? (
-          <div className="om-card om-channels-empty">
-            <p className="om-muted">{t('No channels connected yet')}</p>
-          </div>
-        ) : (
-          <div className="om-channel-saved-list">
-            {channels.map(renderSavedCard)}
-          </div>
-        )}
-      </section>
-    </>
-  );
-
-  if (view === 'personal-agent') {
-    return (
-      <div className="om-channels-page" data-view="personal-agent">
-        <PersonalAgentPanel
-          channels={channels}
-          onOpenChannels={() => openChannelsModal()}
-          onConnectPlatform={(platform) => openChannelsModal(platform)}
-        />
-        {channelsModalOpen && (
-          <div
-            className="om-channels-modal-backdrop"
-            onClick={(event) => {
-              if (event.target === event.currentTarget) closeChannelsModal();
-            }}
-          >
-            <div
-              ref={channelsModalRef}
-              role="dialog"
-              aria-modal="true"
-              aria-label={t('Channels')}
-              tabIndex={-1}
-              className="om-channels-modal"
-            >
-              <header className="om-channels-modal-header">
-                <div className="om-channels-modal-title">
-                  <ChannelsHubIcon size={18} />
-                  <h2 className="om-subtitle">{t('Channels')}</h2>
-                </div>
-                <div className="om-channels-header-actions">
-                  <Tooltip label={t('Refresh')} side="bottom">
-                    <IconButton
-                      type="button"
-                      size="sm"
-                      disabled={loading}
-                      aria-label={t('Refresh')}
-                      icon={<RemixIcon name="refresh-line" size={15} className={loading ? 'om-channel-spin' : undefined} />}
-                      onClick={() => void loadChannels()}
-                    />
-                  </Tooltip>
-                  <IconButton
-                    type="button"
-                    size="sm"
-                    aria-label={t('Close')}
-                    icon={<RemixIcon name="close-line" size={16} />}
-                    onClick={closeChannelsModal}
-                  />
-                </div>
-              </header>
-              <div className="om-channels-modal-body">
-                {authRequired && (
-                  <div className="om-card om-settings-row om-channel-auth-card" role="status" data-auth-required="true">
-                    <div className="om-channel-feedback-lead">
-                      <RemixIcon name="login-box-line" size={16} />
-                      <p className="om-muted">{t('Sign in to OpenDesign to view and manage connected channels.')}</p>
-                    </div>
-                    <Button variant="ghost" type="button" className="om-button" data-primary onClick={handleSignIn}>
-                      <span>{t('Sign in with OpenDesign')}</span>
-                    </Button>
-                  </div>
-                )}
-
-                {!authRequired && loadError && (
-                  <div className="om-channel-feedback om-channel-feedback-inline" role="alert" data-tone="error">
-                    <div className="om-channel-feedback-lead">
-                      <RemixIcon name="error-warning-line" size={15} />
-                      <p>{loadError}</p>
-                    </div>
-                    <Button variant="ghost" type="button" className="om-button" onClick={() => void loadChannels()}>
-                      {t('Retry')}
-                    </Button>
-                  </div>
-                )}
-
-                <section className="om-settings-section" aria-label={t('Add channel')}>
-                  {renderPlatformTiles('modal')}
-                </section>
-
-                {editorElement}
-
-                {!formOpen && selectedPlatformChannels.length > 0 && (
-                  <div className="om-channel-saved-list">
-                    {selectedPlatformChannels.map(renderSavedCard)}
-                    <div className="om-channel-add-another-row">
-                      <Button
-                        variant="ghost"
-                        type="button"
-                        className="om-button"
-                        onClick={() => openCreateForm(selectedPlatform)}
-                      >
-                        <RemixIcon name="add-line" size={14} />
-                        <span>{t('Add another')}</span>
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-        <StudioToastViewport {...toast} />
-      </div>
-    );
-  }
-
-  return (
-    <div className="om-settings-page om-channels-page" data-view="channels">
-      <header className="om-settings-row om-channels-header">
-        <div className="om-channels-header-lead">
-          <span className="om-channels-hub-badge" aria-hidden="true">
-            <ChannelsHubIcon size={20} />
-          </span>
-          <div className="om-channels-header-copy">
-            <h1 className="om-title">{t('Channels')}</h1>
-            <p className="om-muted">
-              {t('Chat with Odi directly in your messaging apps.')}
-            </p>
-          </div>
-        </div>
-        <div className="om-channels-header-actions">
-          <Tooltip label={t('Refresh')} side="bottom">
-            <IconButton
-              type="button"
-              size="sm"
-              disabled={loading}
-              aria-label={t('Refresh')}
-              icon={<RemixIcon name="refresh-line" size={15} className={loading ? 'om-channel-spin' : undefined} />}
-              onClick={() => void loadChannels()}
-            />
-          </Tooltip>
-        </div>
-      </header>
-
-      {channelsSections}
-
-      <StudioToastViewport {...toast} />
-    </div>
-  );
+  return <ChannelSettingsLayout
+    t={t}
+    view={view}
+    channels={channels}
+    selectedPlatform={selectedPlatform}
+    selectedPlatformChannels={selectedPlatformChannels}
+    channelsModalOpen={channelsModalOpen}
+    channelsModalRef={channelsModalRef}
+    loading={loading}
+    authRequired={authRequired}
+    loadError={loadError}
+    formOpen={formOpen}
+    toastViewport={<StudioToastViewport {...toast} />}
+    renderPlatformTiles={renderPlatformTiles}
+    renderSavedCard={renderSavedCard}
+    editorElement={editorElement}
+    openChannelsModal={openChannelsModal}
+    closeChannelsModal={closeChannelsModal}
+    loadChannels={() => void loadChannels()}
+    handleSignIn={handleSignIn}
+    openCreateForm={openCreateForm}
+  />;
 }
