@@ -32,7 +32,14 @@ export {
   extractDiscordSlashAttachments,
   formatDiscordSlashCommandText,
 } from './discord-formatters.ts';
-import { buildDiscordMessagePayload, extractDiscordSlashAttachments, formatDiscordFatalCloseError, formatDiscordSlashCommandText } from './discord-formatters.ts';
+import {
+  buildDiscordMessagePayload,
+  extractDiscordSlashAttachments,
+  formatDiscordFatalCloseError,
+  formatDiscordSlashCommandText,
+  stripDiscordMentions,
+  type DiscordSlashInteractionData,
+} from './discord-formatters.ts';
 
 
 export const discordAdapter: ChannelAdapter = {

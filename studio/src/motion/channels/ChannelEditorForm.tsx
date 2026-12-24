@@ -20,6 +20,7 @@ import {
   buildSlackPrefilledAppUrl,
   extractFeishuCredentials,
   FEISHU_PERMISSIONS_JSON,
+  formatChannelTestSuccessMessage,
   resolveConsoleLink,
   type ChannelFormState,
   type CloudPlatformConfig,
@@ -424,7 +425,10 @@ export function ChannelEditorForm({
                 <RemixIcon name="check-line" size={15} />
                 <div className="om-channel-feedback-body">
                   <strong>{t('Connection verified')}</strong>
-                  {testResult.message && <p>{testResult.message}</p>}
+                  {(() => {
+                    const summary = formatChannelTestSuccessMessage(testResult, t);
+                    return summary !== t('Connection verified') ? <p>{summary}</p> : null;
+                  })()}
                   {(testResult.botIdentity?.botName || testResult.botIdentity?.botUsername) && (
                     <p>
                       {t('Bot: {name}', {
