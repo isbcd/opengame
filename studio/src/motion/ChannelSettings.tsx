@@ -661,7 +661,7 @@ export function ChannelSettings({ view = 'channels', onNavigateView, onSignIn }:
 
   return (
     <div className="om-settings-page om-channels-page" data-view="channels">
-      <header className="om-channels-header">
+      <header className="om-settings-row om-channels-header">
         <div className="om-channels-header-lead">
           <span className="om-channels-hub-badge" aria-hidden="true">
             <ChannelsHubIcon size={20} />
@@ -675,9 +675,9 @@ export function ChannelSettings({ view = 'channels', onNavigateView, onSignIn }:
         </div>
         <div className="om-channels-header-actions">
           <Button
-            variant="plain"
+            variant="ghost"
             type="button"
-            className="om-channels-tonal-btn"
+            className="om-button"
             disabled={loading}
             onClick={() => void loadChannels()}
           >
@@ -687,15 +687,15 @@ export function ChannelSettings({ view = 'channels', onNavigateView, onSignIn }:
         </div>
       </header>
 
-      <section className="om-channels-section" aria-label={t('Add channel')}>
+      <section className="om-settings-section" aria-label={t('Add channel')}>
         <div className="om-channels-section-head">
           <h2 className="om-subtitle">{t('Add channel')}</h2>
         </div>
-        <div className="om-channel-catalog-grid">
+        <div className="om-card om-channel-catalog-list">
           {CLOUD_PLATFORM_SPECS.map((spec) => {
             const existingCount = channels.filter((item) => item.platform === spec.id).length;
             return (
-              <article key={spec.id} className="om-channel-catalog-card" data-platform={spec.id}>
+              <article key={spec.id} className="om-settings-row om-channel-catalog-card" data-platform={spec.id}>
                 <div className="om-channel-catalog-head">
                   <ChannelPlatformIcon platform={spec.id} size={20} badge badgeSize={36} />
                   <div className="om-channel-catalog-title">
@@ -708,9 +708,10 @@ export function ChannelSettings({ view = 'channels', onNavigateView, onSignIn }:
                   </div>
                 </div>
                 <Button
-                  variant="plain"
+                  variant="ghost"
                   type="button"
-                  className="om-channels-primary-btn"
+                  className="om-button"
+                  data-primary
                   disabled={initialAuthPending}
                   aria-label={t('Connect {name}', { name: t(spec.name) })}
                   onClick={() => openCreateForm(spec.id)}
@@ -751,43 +752,39 @@ export function ChannelSettings({ view = 'channels', onNavigateView, onSignIn }:
         />
       )}
 
-      <section className="om-channels-section" aria-label={t('Connected')}>
+      <section className="om-settings-section" aria-label={t('Connected')}>
         <div className="om-channels-section-head">
           <h2 className="om-subtitle">{t('Connected')}</h2>
           {channels.length > 0 && <span className="om-channels-section-count">{channels.length}</span>}
         </div>
 
         {loading && channels.length === 0 ? (
-          <div className="om-channels-empty" role="status">
-            <span>{t('Loading channels…')}</span>
+          <div className="om-card om-channels-empty" role="status">
+            <p className="om-muted">{t('Loading channels…')}</p>
           </div>
         ) : authRequired ? (
-          <div className="om-channel-feedback" role="status" data-tone="warning" data-auth-required="true">
-            <RemixIcon name="lock-line" size={15} />
-            <div className="om-channel-feedback-body">
-              <p>{t('Sign in to configure messaging channels.')}</p>
+          <div className="om-card om-settings-row om-channel-auth-card" role="status" data-auth-required="true">
+            <div className="om-channel-feedback-lead">
+              <RemixIcon name="login-box-line" size={16} />
+              <p className="om-muted">{t('Sign in to OpenDesign to view and manage connected channels.')}</p>
             </div>
-            <Button
-              variant="plain"
-              type="button"
-              className="om-channels-primary-btn"
-              onClick={handleSignIn}
-            >
-              <RemixIcon name="login-box-line" size={14} />
+            <Button variant="ghost" type="button" className="om-button" data-primary onClick={handleSignIn}>
               <span>{t('Sign in with OpenDesign')}</span>
             </Button>
           </div>
         ) : loadError ? (
-          <div className="om-channel-feedback" role="alert" data-tone="error">
-            <RemixIcon name="error-warning-line" size={15} />
-            <p>{loadError}</p>
-            <Button variant="plain" type="button" className="om-channels-tonal-btn" onClick={() => void loadChannels()}>
+          <div className="om-channel-feedback om-channel-feedback-inline" role="alert" data-tone="error">
+            <div className="om-channel-feedback-lead">
+              <RemixIcon name="error-warning-line" size={15} />
+              <p>{loadError}</p>
+            </div>
+            <Button variant="ghost" type="button" className="om-button" onClick={() => void loadChannels()}>
               {t('Retry')}
             </Button>
           </div>
         ) : channels.length === 0 ? (
-          <div className="om-channels-empty">
-            <p>{t('No channels connected yet')}</p>
+          <div className="om-card om-channels-empty">
+            <p className="om-muted">{t('No channels connected yet')}</p>
           </div>
         ) : (
           <div className="om-channel-saved-list">

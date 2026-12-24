@@ -13,23 +13,18 @@ import { useI18n } from '../i18n/I18n';
 import { gatewayRequest, type CloudApiError } from './gatewayClient';
 import { isOdSilentSignInPending, useOdSilentSignInPending } from './odSilentSignIn';
 import { subscribePrivateAccountChanged } from './swrCache';
-import { PersonalAgentAboutView } from './personal-agent/PersonalAgentAboutView';
-import { PersonalAgentBriefsView } from './personal-agent/PersonalAgentBriefsView';
 import { PersonalAgentChatStream } from './personal-agent/PersonalAgentChatStream';
 import { PersonalAgentDock } from './personal-agent/PersonalAgentDock';
 import { PersonalAgentDrawer, type DrawerTab } from './personal-agent/PersonalAgentDrawer';
 import { PersonalAgentHeader } from './personal-agent/PersonalAgentHeader';
-import { PersonalAgentSchedulesView } from './personal-agent/PersonalAgentSchedulesView';
 import {
   navigateInternal,
   normalizeSnapshot,
   resolveAgentPresence,
   type AlertItem,
   type AttachedTarget,
-  type MainView,
 } from './personal-agent/personalAgentHelpers';
 import { publishPersonalAgentPresence } from './personal-agent/personalAgentPresence';
-import { useDrawerResize } from './personal-agent/useDrawerResize';
 import { usePersonalAgentActions } from './personal-agent/usePersonalAgentActions';
 import { usePersonalAgentPalette } from './personal-agent/usePersonalAgentPalette';
 import './personalAgent.css';
@@ -79,7 +74,6 @@ export function PersonalAgentPanel({
   const [authRequired, setAuthRequired] = useState(false);
   const [state, setState] = useState<PersonalAgentStateSnapshot | null>(null);
 
-  const [mainView, setMainView] = useState<MainView>('chat');
   const [nameDraft, setNameDraft] = useState(DEFAULT_PERSONAL_AGENT_NAME);
   const [composerText, setComposerText] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
@@ -99,19 +93,11 @@ export function PersonalAgentPanel({
   const [savedMsgId, setSavedMsgId] = useState<string | null>(null);
   const [busySessionId, setBusySessionId] = useState<string | null>(null);
 
-  const canvasRef = useRef<HTMLDivElement | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('activity');
-  const {
-    drawerWidth,
-    handleDrawerResizeStart,
-    handleDrawerResizeReset,
-    handleDrawerResizeKeyDown,
-  } = useDrawerResize(canvasRef);
 
   const [channelMenuOpen, setChannelMenuOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
-  const [bannerDismissed, setBannerDismissed] = useState(false);
   const [scheduleComposerOpen, setScheduleComposerOpen] = useState(false);
   const [archivedPrefix, setArchivedPrefix] = useState<PersonalAgentMessage[]>([]);
   const [archivedHasMore, setArchivedHasMore] = useState<boolean | null>(null);
@@ -123,7 +109,6 @@ export function PersonalAgentPanel({
   const sendingRef = useRef(false);
   const sendEpochRef = useRef(0);
   const previousState = useRef<PersonalAgentStateSnapshot | null>(null);
-  const focusOnReturn = useRef(false);
   const skipNextAutoScrollRef = useRef(false);
 
   useEffect(() => {
@@ -155,13 +140,6 @@ export function PersonalAgentPanel({
   useEffect(() => {
     if (state) publishPersonalAgentPresence(state, channels);
   }, [state, channels]);
-
-  useEffect(() => {
-    if (mainView === 'chat' && focusOnReturn.current) {
-      focusOnReturn.current = false;
-      composerRef.current?.focus();
-    }
-  }, [mainView]);
 
   const enabledChannels = useMemo(
     () => channels.filter((c) => c.enabled),
@@ -258,14 +236,18 @@ export function PersonalAgentPanel({
   );
 
   useEffect(() => {
-    if (mainView !== 'chat') return;
     if (skipNextAutoScrollRef.current) {
       skipNextAutoScrollRef.current = false;
       return;
     }
     const el = streamRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [state?.messages?.length, pendingUserText, sending, mainView]);
+    if (!el) return;
+    if ((state?.messages?.length ?? 0) === 0 && !pendingUserText) {
+      el.scrollTop = 0;
+      return;
+    }
+    el.scrollTop = el.scrollHeight;
+  }, [state?.messages?.length, pendingUserText, sending]);
 
   const openDrawerTo = (tab: DrawerTab) => {
     setDrawerTab(tab);
@@ -293,9 +275,8 @@ export function PersonalAgentPanel({
     setState,
     nameDraft,
     setNameDraft,
-    mainView,
-    setMainView,
     setDrawerOpen,
+    openDrawerTo,
     composerText,
     setComposerText,
     setCursorPos,
@@ -344,7 +325,6 @@ export function PersonalAgentPanel({
     setPaletteDismissed,
     setPaletteIndex,
     setAttachedTarget,
-    setMainView,
     setAlertsOpen,
     setScheduleComposerOpen,
     handleSend: actions.handleSend,
@@ -355,12 +335,7 @@ export function PersonalAgentPanel({
 
   const activities = state?.activities ?? [];
   const schedules = state?.schedules ?? [];
-  const briefs = state?.briefs ?? [];
   const pendingActivities = activities.filter((a) => a.status === 'in_progress' || a.status === 'waiting');
-  const activeScheduleCount = useMemo(
-    () => (state?.schedules ?? []).filter((s) => s.status === 'active').length,
-    [state?.schedules],
-  );
   const alertItems = useMemo<AlertItem[]>(() => {
     const items: AlertItem[] = [];
     for (const s of state?.sessions ?? []) {
@@ -409,6 +384,8 @@ export function PersonalAgentPanel({
   const olderRemainingCount = Math.max(0, (state?.contextStatus?.totalMessages ?? messages.length) - messages.length);
   const displayName = state?.profile.name || DEFAULT_PERSONAL_AGENT_NAME;
   const pendingApprovalTotal = state?.workspaceSummary.pendingApprovals ?? 0;
+  const isEmptyThread = messages.length === 0 && !pendingUserText;
+  const isEmptyChannelOnboarding = isEmptyThread && enabledChannels.length === 0;
 
   const { mood, text: statusText, dot } = resolveAgentPresence({
     authRequired,
@@ -432,139 +409,81 @@ export function PersonalAgentPanel({
     ?? (composerFocused ? (typing ? 'typing' : 'listening') : 'idle');
 
   const handleAvatarActivate = () => {
-    if (mainView === 'chat') composerRef.current?.focus();
-    else {
-      focusOnReturn.current = true;
-      setMainView('chat');
-    }
+    composerRef.current?.focus();
     if (mood === 'idle' && reaction?.mood !== 'concerned') setReaction({ mood: 'happy' });
   };
 
   return (
-    <div
-      className="om-pa-canvas"
-      ref={canvasRef}
-      style={{ '--om-pa-drawer-width': `${drawerWidth}px` } as React.CSSProperties}
-    >
+    <div className="om-pa-canvas">
       <div className="om-pa-stage">
         <PersonalAgentHeader
           displayName={displayName}
           avatarExpression={avatarExpression}
           statusText={statusText}
           statusDot={dot}
+          hideIdentity={isEmptyThread}
           drawerOpen={drawerOpen}
           hasDrawerAttention={hasDrawerAttention}
           enabledChannelCount={enabledChannels.length}
           uniqueActivePlatforms={uniqueActivePlatforms}
+          hideConnectChannel={isEmptyChannelOnboarding}
           alertsOpen={alertsOpen}
           alertItems={alertItems}
           pendingApprovalTotal={pendingApprovalTotal}
-          activeScheduleCount={activeScheduleCount}
-          mainView={mainView}
-          authRequired={authRequired}
           error={error}
           onAvatarActivate={handleAvatarActivate}
-          onIdentityToggleDrawer={() => {
-            if (!drawerOpen) openDrawerTo('activity');
-            else setDrawerOpen(false);
-          }}
           onToggleDrawer={() => setDrawerOpen((prev) => !prev)}
           onManageChannels={handleManageChannels}
           onAlertsOpenChange={setAlertsOpen}
           onRefresh={() => void loadState(false)}
-          onSelectMainView={setMainView}
         />
 
-        {mainView === 'chat' && (
-          <PersonalAgentChatStream
-            streamRef={streamRef}
-            loading={loading}
-            hasState={Boolean(state)}
-            messages={messages}
-            pendingUserText={pendingUserText}
-            pendingReplyTo={pendingReplyTo}
-            pendingBaselineCount={pendingBaselineCount}
-            hasMoreOlder={hasMoreOlder}
-            loadingOlder={loadingOlder}
-            olderRemainingCount={olderRemainingCount}
-            displayName={displayName}
-            highlightedMsgId={highlightedMsgId}
-            copiedMsgId={copiedMsgId}
-            savedMsgId={savedMsgId}
-            activeWorkerChatId={state?.profile.activeWorkerChatId ?? null}
-            busySessionId={busySessionId}
-            sending={sending}
-            onOpenDrawerTo={openDrawerTo}
-            onSelectMainView={setMainView}
-            onSetComposerText={setComposerText}
-            onLoadOlderMessages={() => void actions.handleLoadOlderMessages()}
-            onCopyMessage={(item) => void actions.handleCopyMessage(item)}
-            onCopyCode={actions.handleCopyCode}
-            onToggleReaction={(id, emoji) => void actions.handleToggleReaction(id, emoji)}
-            onReplyMessage={actions.handleReplyMessage}
-            onJumpToMessage={(id) => void actions.handleJumpToMessage(id)}
-            onReuseMessage={actions.handleReuseMessage}
-            onResendMessage={(text) => void actions.handleSend(text)}
-            onSaveMessageToMemory={(item) => void actions.handleSaveMessageToMemory(item)}
-            onActionButton={actions.handleActionButton}
-            onCopyLink={actions.handleCopyLink}
-          />
-        )}
+        <PersonalAgentChatStream
+          streamRef={streamRef}
+          loading={loading}
+          hasState={Boolean(state)}
+          messages={messages}
+          pendingUserText={pendingUserText}
+          pendingReplyTo={pendingReplyTo}
+          pendingBaselineCount={pendingBaselineCount}
+          hasMoreOlder={hasMoreOlder}
+          loadingOlder={loadingOlder}
+          olderRemainingCount={olderRemainingCount}
+          displayName={displayName}
+          avatarExpression={avatarExpression}
+          statusText={statusText}
+          statusDot={dot}
+          onAvatarActivate={handleAvatarActivate}
+          highlightedMsgId={highlightedMsgId}
+          copiedMsgId={copiedMsgId}
+          savedMsgId={savedMsgId}
+          activeWorkerChatId={state?.profile.activeWorkerChatId ?? null}
+          busySessionId={busySessionId}
+          sending={sending}
+          enabledChannelCount={enabledChannels.length}
+          uniqueActivePlatforms={uniqueActivePlatforms}
+          onPickPlatform={handlePickPlatform}
+          onManageChannels={handleManageChannels}
+          onLoadOlderMessages={() => void actions.handleLoadOlderMessages()}
+          onCopyMessage={(item) => void actions.handleCopyMessage(item)}
+          onCopyCode={actions.handleCopyCode}
+          onToggleReaction={(id, emoji) => void actions.handleToggleReaction(id, emoji)}
+          onReplyMessage={actions.handleReplyMessage}
+          onJumpToMessage={(id) => void actions.handleJumpToMessage(id)}
+          onReuseMessage={actions.handleReuseMessage}
+          onResendMessage={(text) => void actions.handleSend(text)}
+          onSaveMessageToMemory={(item) => void actions.handleSaveMessageToMemory(item)}
+          onActionButton={actions.handleActionButton}
+          onCopyLink={actions.handleCopyLink}
+        />
 
-        {mainView === 'briefs' && (
-          <PersonalAgentBriefsView
-            briefs={briefs}
-            enabledChannelCount={enabledChannels.length}
-            connectedPlatforms={connectedPlatforms}
-            busySessionId={busySessionId}
-            onAction={actions.handleBriefAction}
-            onFeedback={(id, fb) => void actions.handleBriefFeedback(id, fb)}
-            onConnectPlatform={handlePickPlatform}
-            onOpenChannels={handleManageChannels}
-          />
-        )}
-
-        {mainView === 'schedules' && (
-          <PersonalAgentSchedulesView
-            schedules={schedules}
-            composerOpen={scheduleComposerOpen}
-            onToggleComposer={setScheduleComposerOpen}
-            onCreate={actions.handleCreateSchedule}
-            onUpdate={actions.handleUpdateSchedule}
-            onRunNow={actions.handleRunScheduleNow}
-            onDelete={actions.handleDeleteSchedule}
-            onOpenChat={(chatId) => navigateInternal(`/agent/${encodeURIComponent(chatId)}`)}
-          />
-        )}
-
-        {mainView === 'about' && (
-          <PersonalAgentAboutView
-            memoryDigest={state?.memoryDigest ?? ''}
-            workspaceSummary={state?.workspaceSummary ?? {
-              activeSessions: 0,
-              runningSessions: 0,
-              totalArtifacts: 0,
-              pendingApprovals: 0,
-              activeSchedules: 0,
-              unreadProactiveCount: 0,
-            }}
-            sessions={state?.sessions ?? []}
-            activeWorkerChatId={state?.profile.activeWorkerChatId ?? null}
-            connectedPlatforms={connectedPlatforms}
-            busySessionId={busySessionId}
-            onOpenMemoryDrawer={() => openDrawerTo('memory')}
-            onOpenSessionsDrawer={() => openDrawerTo('activity')}
-            onSessionAction={(chatId, action) => void actions.handleSessionAction(chatId, action)}
-            onOpenChat={(chatId) => navigateInternal(`/agent/${encodeURIComponent(chatId)}`)}
-            onConnectPlatform={handlePickPlatform}
-          />
-        )}
-
-        {mainView === 'chat' && (
-          <PersonalAgentDock
+        <PersonalAgentDock
             composerRef={composerRef}
-            showChannelBanner={messages.length === 0 && !pendingUserText && enabledChannels.length === 0 && !bannerDismissed}
-            onDismissBanner={() => setBannerDismissed(true)}
+            isEmpty={isEmptyThread}
+            composerFocused={composerFocused}
+            showChannelBanner={false}
+            hideChannelMenu={isEmptyChannelOnboarding}
+            onDismissBanner={() => {}}
             activeWorkerChatId={state?.profile.activeWorkerChatId ?? null}
             activeSession={activeSession}
             onClearFocus={() => void actions.handleClearFocus()}
@@ -600,36 +519,21 @@ export function PersonalAgentPanel({
             connectedPlatforms={connectedPlatforms}
             onPickPlatform={handlePickPlatform}
             onManageChannels={handleManageChannels}
-            drawerOpen={drawerOpen}
-            drawerTab={drawerTab}
-            onOpenDrawerTo={openDrawerTo}
-            pendingActivityCount={pendingActivities.length}
-            memoryCount={state?.memories.length ?? 0}
-            sending={sending}
-            onSend={() => void actions.handleSend()}
-          />
-        )}
+          sending={sending}
+          onSend={() => void actions.handleSend()}
+        />
       </div>
 
       {drawerOpen && (
-        <>
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={t('Resize side panel')}
-            aria-valuemin={320}
-            aria-valuemax={640}
-            aria-valuenow={drawerWidth}
-            tabIndex={0}
-            className="om-pa-drawer-resizer"
-            onPointerDown={handleDrawerResizeStart}
-            onDoubleClick={handleDrawerResizeReset}
-            onKeyDown={handleDrawerResizeKeyDown}
-          />
+        <div
+          className="om-pa-drawer-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDrawerOpen(false);
+          }}
+        >
           <PersonalAgentDrawer
             displayName={displayName}
             isPaused={isPaused}
-            expression={avatarExpression}
             drawerTab={drawerTab}
             onChangeTab={setDrawerTab}
             onClose={() => setDrawerOpen(false)}
@@ -656,8 +560,15 @@ export function PersonalAgentPanel({
             onExportArchive={actions.handleExportArchive}
             onDeleteArchivedMessage={actions.handleDeleteArchivedMessage}
             onJumpToMessage={(id) => void actions.handleJumpToMessage(id)}
+            schedules={schedules}
+            scheduleComposerOpen={scheduleComposerOpen}
+            onToggleScheduleComposer={setScheduleComposerOpen}
+            onCreateSchedule={actions.handleCreateSchedule}
+            onUpdateSchedule={actions.handleUpdateSchedule}
+            onRunScheduleNow={actions.handleRunScheduleNow}
+            onDeleteSchedule={actions.handleDeleteSchedule}
           />
-        </>
+        </div>
       )}
       <StudioToastViewport {...toast} />
     </div>

@@ -117,7 +117,7 @@ import {
 } from '../shared/agent-runtimes.ts';
 import { findCapability, type CapabilityDefinition } from '../shared/capability-registry.ts';
 import type { GenerationJob, Modality } from '../shared/gateway.ts';
-import { composerTurnOptions, renderComposerOptions, TURN_CONTEXT_MAX_OPTIONS, TURN_CONTEXT_MAX_OPTION_LENGTH } from '../shared/agent-turn-context.ts';
+import { appendTurnComposerOptions, explicitTurnModel, TURN_CONTEXT_MAX_OPTIONS, TURN_CONTEXT_MAX_OPTION_LENGTH } from '../shared/agent-turn-context.ts';
 import { COMPOSER_OPTION_PRECEDENCE } from '../shared/super-agent-business-instructions.ts';
 import { normalizeToolInput, phase1Tools, validateInput } from '../shared/phase1-tools.ts';
 import { parseDryRunFlag } from '../shared/tool-input-error.ts';
@@ -4040,7 +4040,8 @@ export class SuperAgentConversations {
   ): Promise<SuperAgentChat> {
     // A malformed message fails before a conversation is written.
     validateTurnInput(turn);
-    const created = await this.create(input);
+    const createInput = turn.model?.trim() === 'default' && input.model !== undefined ? { ...input, model: undefined } : input;
+    const created = await this.create(createInput);
     try {
       return await this.start(created.id, turn, runtime);
     } catch (error) {
@@ -4128,7 +4129,7 @@ export class SuperAgentConversations {
       ...(workingDir ? { workingDir } : {}),
       ...(runtimeId ? { runtimeId } : {}),
       engine,
-      ...(typeof input.model === 'string' && input.model.trim() ? { model: input.model.trim().slice(0, 300) } : {}),
+      ...(explicitTurnModel(input.model) ? { model: explicitTurnModel(input.model) } : {}),
       permissionMode,
       ...(initialInteractionTrack ? { interactionTrack: initialInteractionTrack } : {}),
       ...(initialSupportsChoiceCard !== undefined ? { supportsChoiceCard: initialSupportsChoiceCard } : {}),
@@ -7861,9 +7862,7 @@ export class SuperAgentConversations {
     if (!isCoding && input.mode && !sanitizedTags?.some(tag => tag.kind === 'mode')) {
       taskDirectiveParts.push(`Entry mode (default hint): ${input.mode}`);
     }
-    if (sanitizedTags?.length) {
-      taskDirectiveParts.push(renderComposerOptions(composerTurnOptions({ mode: input.mode, contextTags: sanitizedTags })));
-    }
+    appendTurnComposerOptions(taskDirectiveParts, { mode: input.mode, contextTags: sanitizedTags });
     if (!isCoding && cwd && (!active.runtimeId || active.runtimeId === LOCAL_DIRECT_RUNTIME_ID)) {
       taskDirectiveParts.push(`Task project directory: ${cwd}`);
     }

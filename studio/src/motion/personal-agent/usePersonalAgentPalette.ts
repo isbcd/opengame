@@ -9,10 +9,8 @@ import {
   type PaletteItem,
 } from './commandPalette';
 import {
-  localizeScheduleTask,
   sessionStateLabel,
   type AttachedTarget,
-  type MainView,
 } from './personalAgentHelpers';
 
 type UsePersonalAgentPaletteArgs = {
@@ -28,7 +26,6 @@ type UsePersonalAgentPaletteArgs = {
   setPaletteDismissed: (dismissed: boolean) => void;
   setPaletteIndex: (index: number) => void;
   setAttachedTarget: (target: AttachedTarget | null) => void;
-  setMainView: (view: MainView) => void;
   setAlertsOpen: (open: boolean) => void;
   setScheduleComposerOpen: (open: boolean) => void;
   handleSend: (overrideText?: string) => Promise<void>;
@@ -50,7 +47,6 @@ export function usePersonalAgentPalette({
   setPaletteDismissed,
   setPaletteIndex,
   setAttachedTarget,
-  setMainView,
   setAlertsOpen,
   setScheduleComposerOpen,
   handleSend,
@@ -136,18 +132,6 @@ export function usePersonalAgentPalette({
   const slashPaletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [
       {
-        id: 'slash-for-you',
-        trigger: '/',
-        category: 'views',
-        token: '/for-you',
-        title: t('Picked for you'),
-        description: t('Browse proactive briefs, approvals, and creative sparks'),
-        badge: 'UI surface',
-        icon: 'sparkling-line',
-        aliases: ['briefs', 'ideas', 'picked'],
-        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => setMainView('briefs')),
-      },
-      {
         id: 'slash-follow-up',
         trigger: '/',
         category: 'views',
@@ -157,19 +141,7 @@ export function usePersonalAgentPalette({
         badge: 'UI surface',
         icon: 'time-line',
         aliases: ['routines', 'cron', 'schedule'],
-        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => setMainView('schedules')),
-      },
-      {
-        id: 'slash-about',
-        trigger: '/',
-        category: 'views',
-        token: '/about',
-        title: t('About you'),
-        description: t('View your memory summary and Work Agent overview'),
-        badge: 'UI surface',
-        icon: 'user-3-line',
-        aliases: ['profile', 'overview', 'digest'],
-        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => setMainView('about')),
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => paletteActionsRef.current.openDrawerTo('schedules')),
       },
       {
         id: 'slash-tasks',
@@ -352,7 +324,7 @@ export function usePersonalAgentPalette({
         aliases: ['timer', 'daily', 'weekly'],
         onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => {
           setScheduleComposerOpen(true);
-          setMainView('schedules');
+          paletteActionsRef.current.openDrawerTo('schedules');
         }),
       },
       {
@@ -438,7 +410,7 @@ export function usePersonalAgentPalette({
       });
     }
     return items;
-  }, [connectedPlatforms, setAlertsOpen, setMainView, setScheduleComposerOpen, t]);
+  }, [connectedPlatforms, setAlertsOpen, setScheduleComposerOpen, t]);
 
   const mentionPaletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [];
@@ -462,118 +434,8 @@ export function usePersonalAgentPalette({
       });
     }
 
-    for (const spec of CHANNEL_PLATFORM_CATALOG.filter((item) => item.id === 'feishu' || item.id === 'discord' || item.id === 'slack')) {
-      const connected = (connectedPlatforms.get(spec.id) ?? 0) > 0;
-      const displayPlatform = t(spec.name);
-      const extraAliases = spec.id === 'feishu' ? ['lark'] : spec.id === 'discord' ? ['dc'] : ['slack'];
-      items.push({
-        id: `at-ch-${spec.id}`,
-        trigger: '@',
-        category: 'channels',
-        token: `@${displayPlatform}`,
-        title: connected ? t('Connected') : t('Not connected'),
-        description: t('Route this prompt to {name}', { name: displayPlatform }),
-        badge: 'Channel app',
-        platform: spec.id,
-        statusDot: connected ? 'connected' : undefined,
-        aliases: [spec.id, spec.name.toLowerCase(), displayPlatform.toLowerCase(), ...extraAliases],
-        onSelect: () => {
-          setAttachedTarget({ kind: 'channel', id: spec.id, label: displayPlatform, platform: spec.id });
-          paletteActionsRef.current.insertComposerSnippet(`@${displayPlatform} `);
-        },
-      });
-    }
-
-    for (const sched of state?.schedules ?? []) {
-      const localized = localizeScheduleTask(sched, t);
-      items.push({
-        id: `at-sched-${sched.id}`,
-        trigger: '@',
-        category: 'routines',
-        token: `@${localized.title}`,
-        title: localized.scheduleLabel,
-        description: localized.description || t('Run or reference this scheduled follow-up'),
-        badge: 'Context ref',
-        icon: 'time-line',
-        aliases: [sched.title.toLowerCase(), localized.title.toLowerCase(), sched.cadence, 'schedule'],
-        onSelect: () => {
-          setAttachedTarget({ kind: 'schedule', id: sched.id, label: localized.title });
-          paletteActionsRef.current.insertComposerSnippet(`@${localized.title} `);
-        },
-      });
-    }
-
-    for (const mem of state?.memories ?? []) {
-      items.push({
-        id: `at-mem-${mem.id}`,
-        trigger: '@',
-        category: 'memory',
-        token: `@${mem.key}`,
-        title: mem.scope === 'user_profile' ? t('About you') : t('Working notes'),
-        description: mem.content || t('Reference this saved memory in your prompt'),
-        badge: 'Context ref',
-        icon: 'brain-line',
-        aliases: [mem.key.toLowerCase(), mem.content.toLowerCase(), 'memory'],
-        onSelect: () => {
-          setAttachedTarget({ kind: 'memory', id: mem.id, label: `${mem.key}: ${mem.content.slice(0, 28)}` });
-          paletteActionsRef.current.insertComposerSnippet(`@${mem.key} `);
-        },
-      });
-    }
-
-    items.push(
-      {
-        id: 'at-studio-game',
-        trigger: '@',
-        category: 'studios',
-        token: `@${t('Game Studio')}`,
-        title: t('Game'),
-        description: t('Start a playable game task with Game Studio'),
-        badge: 'Prompt kit',
-        icon: 'file-code-line',
-        aliases: ['game', 'arcade', t('Game').toLowerCase(), t('Game Studio').toLowerCase()],
-        onSelect: () => {
-          const studioLabel = t('Game Studio');
-          setAttachedTarget({ kind: 'studio', id: 'game', label: studioLabel });
-          paletteActionsRef.current.insertComposerSnippet(`@${studioLabel} `);
-        },
-      },
-      {
-        id: 'at-studio-motion',
-        trigger: '@',
-        category: 'studios',
-        token: `@${t('Motion Studio')}`,
-        title: t('Video'),
-        description: t('Start a promo or motion video task with Motion Studio'),
-        badge: 'Prompt kit',
-        icon: 'file-video-line',
-        aliases: ['video', 'motion', t('Video').toLowerCase(), t('Motion Studio').toLowerCase()],
-        onSelect: () => {
-          const studioLabel = t('Motion Studio');
-          setAttachedTarget({ kind: 'studio', id: 'motion', label: studioLabel });
-          paletteActionsRef.current.insertComposerSnippet(`@${studioLabel} `);
-        },
-      },
-      {
-        id: 'at-studio-design',
-        trigger: '@',
-        category: 'studios',
-        token: `@${t('Design Studio')}`,
-        title: t('Creative design'),
-        description: t('Start a landing page or visual design task'),
-        badge: 'Prompt kit',
-        icon: 'file-image-line',
-        aliases: ['design', 'poster', 'website', t('Creative design').toLowerCase(), t('Design Studio').toLowerCase()],
-        onSelect: () => {
-          const studioLabel = t('Design Studio');
-          setAttachedTarget({ kind: 'studio', id: 'design', label: studioLabel });
-          paletteActionsRef.current.insertComposerSnippet(`@${studioLabel} `);
-        },
-      },
-    );
-
     return items;
-  }, [state?.sessions, state?.schedules, state?.memories, connectedPlatforms, setAttachedTarget, t]);
+  }, [state?.sessions, setAttachedTarget, t]);
 
   const paletteResult = useMemo(() => {
     if (!activeTrigger) return null;

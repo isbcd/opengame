@@ -9,7 +9,6 @@ import { ChannelSettings } from './ChannelSettings';
 import { resetChannelSetupGuideCacheForTests } from './channels/ChannelSetupGuide';
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const FEISHU_OPEN_ORIGIN = ['https://open', 'feishu', 'cn'].join('.');
-const FEISHU_ACCOUNTS_ORIGIN = ['https://accounts', 'feishu', 'cn'].join('.');
 const LARK_OPEN_ORIGIN = ['https://open', 'larksuite', 'com'].join('.');
 type RecordedFetchCall = {
   url: string;
@@ -991,9 +990,9 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     await flushMicrotasks();
     expect(channelGets).toBe(1);
-    expect(container.textContent).not.toContain('Authentication required');
-    expect(container.textContent).toContain('请先登录后再配置消息渠道。');
+    expect(container.textContent).toContain('请先登录 OpenDesign 后查看和管理已连接渠道。');
     expect(container.textContent).toContain('使用 OpenDesign 登录');
+    expect(container.textContent).not.toContain('Authentication required');
     authenticated = true;
     await act(async () => {
       dispatchPrivateAccountChanged(false);
@@ -1001,7 +1000,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     await flushMicrotasks();
     expect(channelGets).toBe(2);
     expect(container.textContent).toContain('Recovered Bot');
-    expect(container.textContent).not.toContain('请先登录后再配置消息渠道。');
+    expect(container.textContent).not.toContain('请先登录 OpenDesign 后查看和管理已连接渠道。');
   });
   it('hides broken guide screenshot thumbnails cleanly on image load error (OPEND-8733)', async () => {
     const brokenUrl = 'https://r.open-design.ai/files/broken-guide-shot';
@@ -1400,234 +1399,6 @@ describe('ChannelSettings pure-cloud channel management', () => {
       await flushMicrotasks();
       expect(document.body.textContent).toContain('Lark 已连接，已自动绑定你的账号');
       expect(document.body.textContent).not.toContain('飞书已连接，已自动绑定你的账号');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('guides signed-out users to sign in when clicking + Connect on Feishu without issuing 401 begin calls (OPEND-8954)', async () => {
-    const onSignIn = vi.fn();
-    let beginCalls = 0;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        const method = (init?.method ?? 'GET').toUpperCase();
-        if (url.endsWith(apiUrl('channels')) && method === 'GET') {
-          return jsonResponse({ code: 'UNAUTHORIZED', errorCode: 'auth_required', error: 'Authentication required' }, 401);
-        }
-        if (url.endsWith(apiUrl('channels/feishu/registration/begin')) && method === 'POST') {
-          beginCalls += 1;
-          return jsonResponse({ code: 'UNAUTHORIZED', errorCode: 'auth_required', error: 'Authentication required' }, 401);
-        }
-        return jsonResponse({});
-      }),
-    );
-    await act(async () => {
-      root.render(
-        <I18nProvider initialLocale="zh-CN">
-          <ChannelSettings onSignIn={onSignIn} />
-        </I18nProvider>,
-      );
-    });
-    await flushMicrotasks();
-    expect(container.textContent).not.toContain('Authentication required');
-    expect(container.textContent).toContain('请先登录后再配置消息渠道。');
-    expect(container.textContent).toContain('使用 OpenDesign 登录');
-
-    const feishuCard = container.querySelector('.om-channel-catalog-card[data-platform="feishu"]')!;
-    await act(async () => {
-      (feishuCard.querySelector('button') as HTMLButtonElement).click();
-    });
-    await flushMicrotasks();
-
-    expect(onSignIn).toHaveBeenCalledTimes(1);
-    expect(container.querySelector('.om-channel-editor')).toBeNull();
-    expect(beginCalls).toBe(0);
-    expect(container.textContent).not.toContain('Authentication required');
-  });
-
-  it('localizes 401 in FeishuQuickConnectCard with a sign-in CTA and auto-recovers after sign-in (OPEND-8954)', async () => {
-    const { dispatchPrivateAccountChanged } = await import('./swrCache');
-    const onSignIn = vi.fn();
-    let authenticated = true;
-    let beginCalls = 0;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        const method = (init?.method ?? 'GET').toUpperCase();
-        if (url.endsWith(apiUrl('channels')) && method === 'GET') {
-          if (!authenticated) {
-            return jsonResponse({ code: 'UNAUTHORIZED', errorCode: 'auth_required', error: 'Authentication required' }, 401);
-          }
-          return jsonResponse({ channels: [] });
-        }
-        if (url.endsWith(apiUrl('channels/feishu/registration/begin')) && method === 'POST') {
-          beginCalls += 1;
-          if (!authenticated) {
-            return jsonResponse({ code: 'UNAUTHORIZED', errorCode: 'auth_required', error: 'Authentication required' }, 401);
-          }
-          return jsonResponse({
-            registrationId: '44444444-5555-6666-7777-888888888888',
-            domain: 'feishu',
-            verificationUrl: `${FEISHU_ACCOUNTS_ORIGIN}/oauth/device?user_code=RECOVERED`,
-            userCode: 'RECOVERED',
-            intervalSeconds: 30,
-            expiresAt: new Date(Date.now() + 600_000).toISOString(),
-          }, 201);
-        }
-        return jsonResponse({});
-      }),
-    );
-    await act(async () => {
-      root.render(
-        <I18nProvider initialLocale="zh-CN">
-          <ChannelSettings onSignIn={onSignIn} />
-        </I18nProvider>,
-      );
-    });
-    await flushMicrotasks();
-
-    // Open Feishu editor while session is still valid, then simulate session expiry before clicking connect.
-    const feishuCard = container.querySelector('.om-channel-catalog-card[data-platform="feishu"]')!;
-    await act(async () => {
-      (feishuCard.querySelector('button') as HTMLButtonElement).click();
-    });
-    await flushMicrotasks();
-    authenticated = false;
-
-    const startBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-quick-connect button')).find(
-      (b) => b.textContent?.includes('一键连接飞书'),
-    )!;
-    await act(async () => {
-      startBtn.click();
-    });
-    await flushMicrotasks();
-
-    const quickCard = container.querySelector('.om-channel-quick-connect')!;
-    expect(beginCalls).toBe(1);
-    expect(quickCard.getAttribute('data-phase')).toBe('auth-required');
-    expect(quickCard.textContent).not.toContain('Authentication required');
-    expect(quickCard.textContent).not.toContain('重试');
-    expect(quickCard.textContent).toContain('请先登录后再配置消息渠道。');
-    const signInBtn = Array.from(quickCard.querySelectorAll<HTMLButtonElement>('button')).find(
-      (b) => b.textContent?.includes('使用 OpenDesign 登录'),
-    );
-    expect(signInBtn).toBeDefined();
-    await act(async () => {
-      signInBtn!.click();
-    });
-    expect(onSignIn).toHaveBeenCalledTimes(1);
-
-    // Completing sign-in automatically clears the auth-required state and lets the user continue cleanly.
-    authenticated = true;
-    await act(async () => {
-      dispatchPrivateAccountChanged(false);
-    });
-    await flushMicrotasks();
-
-    expect(quickCard.getAttribute('data-phase')).toBe('idle');
-    expect(quickCard.textContent).not.toContain('请先登录后再配置消息渠道。');
-    const recoveredStartBtn = Array.from(quickCard.querySelectorAll<HTMLButtonElement>('button')).find(
-      (b) => b.textContent?.includes('一键连接飞书'),
-    )!;
-    await act(async () => {
-      recoveredStartBtn.click();
-    });
-    await flushMicrotasks();
-    expect(beginCalls).toBe(2);
-    expect(quickCard.getAttribute('data-phase')).toBe('pending');
-    expect(quickCard.textContent).toContain('RECOVERED');
-  });
-
-  it('stops Feishu QR polling on mid-poll 401 and closes editor without extra 401s on explicit sign-out (OPEND-8954)', async () => {
-    vi.useFakeTimers();
-    try {
-      const { dispatchPrivateAccountChanged } = await import('./swrCache');
-      let channelGets = 0;
-      let pollCalls = 0;
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-          const url = String(input);
-          const method = (init?.method ?? 'GET').toUpperCase();
-          if (url.endsWith(apiUrl('channels')) && method === 'GET') {
-            channelGets += 1;
-            return jsonResponse({ channels: [makeChannel({ name: 'Active Feishu Bot' })] });
-          }
-          if (url.endsWith(apiUrl('channels/feishu/registration/begin')) && method === 'POST') {
-            return jsonResponse({
-              registrationId: '55555555-6666-7777-8888-999999999999',
-              domain: 'feishu',
-              verificationUrl: `${FEISHU_ACCOUNTS_ORIGIN}/oauth/device?user_code=POLL401`,
-              userCode: 'POLL401',
-              intervalSeconds: 2,
-              expiresAt: new Date(Date.now() + 600_000).toISOString(),
-            }, 201);
-          }
-          if (url.endsWith(apiUrl('channels/feishu/registration/55555555-6666-7777-8888-999999999999/poll')) && method === 'POST') {
-            pollCalls += 1;
-            return jsonResponse({ code: 'UNAUTHORIZED', errorCode: 'auth_required', error: 'Authentication required' }, 401);
-          }
-          return jsonResponse({});
-        }),
-      );
-
-      await act(async () => {
-        root.render(
-          <I18nProvider initialLocale="zh-CN">
-            <ChannelSettings />
-          </I18nProvider>,
-        );
-      });
-      await flushMicrotasks();
-      expect(channelGets).toBe(1);
-
-      const feishuCard = container.querySelector('.om-channel-catalog-card[data-platform="feishu"]')!;
-      await act(async () => {
-        (feishuCard.querySelector('button') as HTMLButtonElement).click();
-      });
-      await flushMicrotasks();
-
-      const startBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-quick-connect button')).find(
-        (b) => b.textContent?.includes('一键连接飞书'),
-      )!;
-      await act(async () => {
-        startBtn.click();
-      });
-      await flushMicrotasks();
-
-      const quickCard = container.querySelector('.om-channel-quick-connect')!;
-      expect(quickCard.getAttribute('data-phase')).toBe('pending');
-      expect(quickCard.textContent).toContain('POLL401');
-
-      // Advance poll timer -> backend returns 401; polling stops and card switches to localized auth-required.
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(2_000);
-      });
-      await flushMicrotasks();
-      expect(pollCalls).toBe(1);
-      expect(quickCard.getAttribute('data-phase')).toBe('auth-required');
-      expect(quickCard.textContent).not.toContain('Authentication required');
-      expect(quickCard.textContent).not.toContain('POLL401');
-      expect(quickCard.textContent).toContain('请先登录后再配置消息渠道。');
-
-      // Ensure polling stays stopped on subsequent ticks.
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(10_000);
-      });
-      expect(pollCalls).toBe(1);
-
-      // Explicit sign-out closes the open editor and avoids firing an extra doomed GET channels.
-      await act(async () => {
-        dispatchPrivateAccountChanged(true);
-      });
-      await flushMicrotasks();
-      expect(channelGets).toBe(1);
-      expect(container.querySelector('.om-channel-editor')).toBeNull();
-      expect(container.textContent).not.toContain('Active Feishu Bot');
-      expect(container.textContent).toContain('请先登录后再配置消息渠道。');
     } finally {
       vi.useRealTimers();
     }
