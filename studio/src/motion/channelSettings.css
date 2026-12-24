@@ -76,20 +76,8 @@
   align-items: center;
   justify-content: center;
   border-radius: var(--motion-radius-lg);
-  background: var(--design-card);
+  background: color-mix(in srgb, var(--motion-strong) 7%, transparent);
   flex-shrink: 0;
-}
-
-.om-channel-brand-badge[data-platform='feishu'] {
-  background: color-mix(in srgb, var(--color-blue-500) 14%, var(--design-card));
-}
-
-.om-channel-brand-badge[data-platform='discord'] {
-  background: color-mix(in srgb, var(--motion-creative-agent) 14%, var(--design-card));
-}
-
-.om-channel-brand-badge[data-platform='slack'] {
-  background: color-mix(in srgb, var(--motion-creative-video) 14%, var(--design-card));
 }
 
 .om-channels-section {
