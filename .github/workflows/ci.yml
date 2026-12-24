@@ -12,13 +12,20 @@ permissions:
   contents: read
 
 concurrency:
-  group: motion-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Isolate metadata-only PR edits so they never cancel active CI runs; converge rapid main/cloud/main pushes onto the latest commit.
+  group: >-
+    motion-${{ github.workflow }}-${{
+      (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base)
+        && format('pr-{0}-metadata', github.event.pull_request.number)
+        || (github.event_name == 'push' && github.ref || (github.event.pull_request.number || github.run_id))
+    }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   policy:
     # Drafts use the required check's runner for the source scan only.
-    if: github.event.pull_request.draft != true
+    # Title/body-only PR edits (`edited` without `changes.base`) skip redundant test lanes and preserve the prior outcome in `standalone`.
+    if: github.event.pull_request.draft != true && !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base)
     name: Source policy checks
     permissions:
       contents: read
@@ -899,9 +906,10 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     # Fork PR safety depends on repo fork-pr-contributor-approval=all_external_contributors; the expression also keeps forks on GitHub-hosted.
     runs-on: ${{ needs.policy.outputs.windows_shim == 'true' && 'windows-2025' || ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04')) }}
-    timeout-minutes: 7
+    timeout-minutes: ${{ (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base) && 25 || 7 }}
     steps:
       - name: Record Windows validation start
         id: windows
@@ -928,7 +936,7 @@ jobs:
         run: *scan-source
       - name: Require every validation lane
         shell: bash
-        if: github.event.pull_request.draft != true
+        if: github.event.pull_request.draft != true && !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base)
         env:
           VALIDATION_RESULTS: ${{ toJSON(needs) }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
@@ -972,6 +980,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/scripts/ci-timing.mjs
+            /.github/scripts/ci-metadata-edit.mjs
             /.github/scripts/check-internal-sdk.mjs
             /gateway/
             /shared/
@@ -979,6 +988,15 @@ jobs:
             /tests/agent-cmd-shim.test.ts
             /package.json
             /package-lock.json
+      - name: Preserve prior validation outcome on PR metadata edit
+        if: github.event.pull_request.draft != true && github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: node .github/scripts/ci-metadata-edit.mjs
       - name: Setup pinned Node on Windows
         if: "!cancelled() && needs.policy.outputs.windows_shim == 'true'"
         uses: actions/setup-node@v6
@@ -1006,7 +1024,7 @@ jobs:
         timeout-minutes: 5
         run: node --experimental-strip-types --test tests/agent-cmd-shim.test.ts
       - name: Report workflow timing and warn on PR budget overruns
-        if: always() && github.event.pull_request.draft != true
+        if: always() && github.event.pull_request.draft != true && !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base)
         env:
           GITHUB_TOKEN: ${{ github.token }}
           WINDOWS_START_EPOCH: ${{ steps.windows.outputs.start }}

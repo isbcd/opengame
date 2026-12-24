@@ -14,9 +14,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: pullfrog-${{ inputs.name || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   pullfrog:
-    runs-on: ubuntu-latest
+    # Offload Pullfrog review runs from GitHub Free's 20-slot pool when Blacksmith is enabled.
+    runs-on: ${{ vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       id-token: write

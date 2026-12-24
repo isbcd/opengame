@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classifyChanges, checkDocs, documentationContract } from '../.github/scripts/ci-scope.mjs';
 import { evaluateBudget, evaluateWorkflowBudget, fetchWorkflowAttemptJobs } from '../.github/scripts/ci-timing.mjs';
+import { evaluateCompletedRun, findLatestValidationRun, preservePriorValidationOutcome } from '../.github/scripts/ci-metadata-edit.mjs';
 
 test('README installation instructions and executable examples retain their full gate', () => {
   const before = '# Overview\nOriginal copy\n## Install\nChoose your host.\n### Manual\nKeep the configuration.\n## Showcase\nA film.\n```sh\nnpm ci\n```\n';
@@ -227,12 +228,23 @@ test('drafts run the tracked source scan and ready events replay the normal PR c
     assert(workflow.includes('github.event.pull_request.number'));
     if (file === 'connector-windows') {
       assert(workflow.includes('cancel-in-progress: true'));
+    } else if (file === 'ci') {
+      assert(workflow.includes("format('pr-{0}-metadata', github.event.pull_request.number)"));
+      assert(workflow.includes("github.event_name == 'push' && github.ref || (github.event.pull_request.number || github.run_id)"));
+      assert(workflow.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}"));
     } else {
       assert(workflow.includes('github.event.pull_request.number || github.run_id'));
       assert(workflow.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' }}"));
     }
     const firstJob = { ci: 'policy', 'connector-windows': 'connector', 'device-identity-check': 'native' }[file];
-    assert.match(jobBody(workflow, firstJob), /^    if: github\.event\.pull_request\.draft != true$/m);
+    if (file === 'ci') {
+      assert.match(
+        jobBody(workflow, firstJob),
+        /^    if: github\.event\.pull_request\.draft != true && !\(github\.event_name == 'pull_request' && github\.event\.action == 'edited' && !github\.event\.changes\.base\)$/m,
+      );
+    } else {
+      assert.match(jobBody(workflow, firstJob), /^    if: github\.event\.pull_request\.draft != true$/m);
+    }
   }
   const ci = await readFile(ciPath, 'utf8');
   const gate = jobBody(ci, 'standalone');
@@ -793,6 +805,149 @@ function jobCommands(job) {
   }
   return commands.join('\n');
 }
+
+test('Pullfrog and Security Gate offload non-Warp Linux jobs to Blacksmith with fork safety', async () => {
+  const pullfrog = await readFile(new URL('../.github/workflows/pullfrog.yml', import.meta.url), 'utf8');
+  assert(pullfrog.includes('group: pullfrog-${{ inputs.name || github.run_id }}'));
+  assert(pullfrog.includes('cancel-in-progress: true'));
+  assert(pullfrog.includes("runs-on: ${{ vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}"));
+
+  const securityGate = await readFile(new URL('../.github/workflows/security-gate.yml', import.meta.url), 'utf8');
+  const expectedRunner = "runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}";
+  for (const job of ['security-policy-gate', 'semgrep-diff-gate']) {
+    const body = jobBody(securityGate, job);
+    assert(body.includes(expectedRunner), `${job} missing Blacksmith runner expression with fork guard`);
+  }
+});
+
+test('CI isolates PR metadata-only edits without cancelling active runs or bypassing standalone', async () => {
+  const ci = await readFile(ciPath, 'utf8');
+  const gate = jobBody(ci, 'standalone');
+  assert(gate.includes('pull-requests: read'));
+  assert(gate.includes('/.github/scripts/ci-metadata-edit.mjs'));
+  assert(stepBody(gate, 'Preserve prior validation outcome on PR metadata edit').includes('run: node .github/scripts/ci-metadata-edit.mjs'));
+
+  const groupExpr = new Script(
+    "(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base) && format('pr-{0}-metadata', github.event.pull_request.number) || (github.event_name == 'push' && github.ref || (github.event.pull_request.number || github.run_id))",
+  );
+  const format = (tpl, ...args) => tpl.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)]));
+  const evalGroup = github => groupExpr.runInNewContext({ github, format });
+  assert.equal(evalGroup({ event_name: 'pull_request', event: { action: 'synchronize', pull_request: { number: 42 }, changes: {} }, run_id: 999 }), 42);
+  assert.equal(evalGroup({ event_name: 'pull_request', event: { action: 'edited', pull_request: { number: 42 }, changes: { title: { from: 'a' } } }, run_id: 999 }), 'pr-42-metadata');
+  assert.equal(evalGroup({ event_name: 'pull_request', event: { action: 'edited', pull_request: { number: 42 }, changes: { base: { ref: { from: 'dev' } } } }, run_id: 999 }), 42);
+  assert.equal(evalGroup({ event_name: 'push', ref: 'refs/heads/main', event: { pull_request: {} }, run_id: 999 }), 'refs/heads/main');
+  assert.equal(evalGroup({ event_name: 'workflow_dispatch', ref: 'refs/heads/main', event: { pull_request: {} }, run_id: 999 }), 999);
+  assert.equal(evalGroup({ event_name: 'workflow_call', ref: 'refs/heads/main', event: { pull_request: {} }, run_id: 999 }), 999);
+
+  // Metadata-edit helper unit tests: fail-closed, skips prior metadata/draft runs, and waits on active runs.
+  const sha = 'a'.repeat(40);
+  const mkResponse = payload => ({ ok: true, status: 200, json: async () => payload });
+
+  // 1. Ignores newer metadata-only run (policy skipped) and reuses verified real run.
+  {
+    const fetchImpl = async url => {
+      if (url.includes('/actions/workflows/ci.yml/runs')) {
+        return mkResponse({
+          workflow_runs: [
+            { id: 300, head_sha: sha, status: 'in_progress', pull_requests: [{ number: 10 }] },
+            { id: 250, head_sha: sha, status: 'completed', pull_requests: [{ number: 10 }] },
+            { id: 200, head_sha: sha, status: 'completed', run_attempt: 2, pull_requests: [{ number: 10 }] },
+          ],
+        });
+      }
+      if (url.includes('/runs/250/jobs')) {
+        return mkResponse({ jobs: [{ name: 'Source policy checks', status: 'completed', conclusion: 'skipped' }] });
+      }
+      if (url.includes('/runs/200/jobs')) {
+        return mkResponse({
+          jobs: [
+            { name: 'Source policy checks', status: 'completed', conclusion: 'success' },
+            { name: 'standalone', status: 'completed', conclusion: 'success' },
+          ],
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+    const found = await findLatestValidationRun({
+      apiUrl: 'https://api.github.com', repository: 'nexu-io/opengame', headSha: sha, prNumber: 10, currentRunId: 300, token: 't', fetchImpl,
+    });
+    assert.equal(found?.run.id, 200);
+    const res = await preservePriorValidationOutcome({
+      repository: 'nexu-io/opengame', headSha: sha, prNumber: 10, currentRunId: 300, token: 't', fetchImpl,
+    });
+    assert.equal(res.ok, true);
+    assert.match(res.reason, /Reused verified OpenGame checks run 200/);
+  }
+
+  // 2. Fails closed if latest real run failed or was cancelled (cannot bypass failed CI via title edit).
+  for (const conclusion of ['failure', 'cancelled', 'skipped']) {
+    const evalRes = evaluateCompletedRun({ id: 200, head_sha: sha }, [
+      { name: 'Source policy checks', status: 'completed', conclusion: 'success' },
+      { name: 'standalone', status: 'completed', conclusion },
+    ]);
+    assert.equal(evalRes.ok, false, `standalone=${conclusion} must fail closed`);
+  }
+
+  // 3. Polls an in-progress real run until it completes and mirrors its outcome.
+  {
+    let polls = 0;
+    const fetchImpl = async url => {
+      if (url.includes('/actions/workflows/ci.yml/runs')) {
+        polls += 1;
+        return mkResponse({
+          workflow_runs: [{ id: 200, head_sha: sha, status: polls < 2 ? 'in_progress' : 'completed', pull_requests: [{ number: 10 }] }],
+        });
+      }
+      if (url.includes('/runs/200/jobs')) {
+        return mkResponse({
+          jobs: polls < 2
+            ? [{ name: 'Source policy checks', status: 'completed', conclusion: 'success' }, { name: 'standalone', status: 'queued', conclusion: null }]
+            : [{ name: 'Source policy checks', status: 'completed', conclusion: 'success' }, { name: 'standalone', status: 'completed', conclusion: 'success' }],
+        });
+      }
+      if (url.includes('/pulls/10')) {
+        return mkResponse({ state: 'open', head: { sha } });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+    const res = await preservePriorValidationOutcome({
+      repository: 'nexu-io/opengame', headSha: sha, prNumber: 10, currentRunId: 300, token: 't',
+      pollIntervalMs: 1, maxWaitMs: 5000, fetchImpl, sleepImpl: async () => {}, log: () => {},
+    });
+    assert.equal(res.ok, true);
+    assert.equal(polls, 2);
+  }
+
+  // 4. Exits with failure if PR head advances while waiting or if no prior real run exists.
+  {
+    const fetchImpl = async url => {
+      if (url.includes('/actions/workflows/ci.yml/runs')) {
+        return mkResponse({ workflow_runs: [{ id: 200, head_sha: sha, status: 'in_progress', pull_requests: [{ number: 10 }] }] });
+      }
+      if (url.includes('/runs/200/jobs')) {
+        return mkResponse({ jobs: [{ name: 'Source policy checks', status: 'in_progress', conclusion: null }] });
+      }
+      if (url.includes('/pulls/10')) {
+        return mkResponse({ state: 'open', head: { sha: 'b'.repeat(40) } });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+    const res = await preservePriorValidationOutcome({
+      repository: 'nexu-io/opengame', headSha: sha, prNumber: 10, currentRunId: 300, token: 't',
+      pollIntervalMs: 1, maxWaitMs: 5000, fetchImpl, sleepImpl: async () => {}, log: () => {},
+    });
+    assert.equal(res.ok, false);
+    assert.match(res.reason, /moved to newer commit/);
+  }
+  {
+    const res = await preservePriorValidationOutcome({
+      repository: 'nexu-io/opengame', headSha: sha, prNumber: 10, currentRunId: 300, token: 't',
+      fetchImpl: async () => mkResponse({ workflow_runs: [] }),
+    });
+    assert.equal(res.ok, false);
+    assert.match(res.reason, /No prior OpenGame checks run found/);
+  }
+});
 
 test('root test suites are either scheduled by a workflow or recorded as unscheduled', async () => {
   const suites = (await readdir(fileURLToPath(new URL('../tests/', import.meta.url))))
