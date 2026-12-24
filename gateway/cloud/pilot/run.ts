@@ -64,7 +64,7 @@ import {
 } from './input.ts';
 import { TURN_CONTEXT_MAX_REFERENCES } from '../../../shared/agent-turn-context.ts';
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
-import { ATTACHMENTS_MOUNT, PilotSessionError, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
+import { ATTACHMENTS_MOUNT, isPilotModelUnavailableCode, PilotSessionError, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
 import { OUTPUTS_MOUNT } from '../shelf/outputs.ts';
 import {
   PILOT_PROCESSING_IDLE_TIMEOUT_MS,
@@ -283,7 +283,9 @@ function failedTurn(error: string, code?: string | null, inputErrorCode?: string
   const failure: PilotTurnFailure = { state: 'failed', error };
   const terminalCode = pilotTerminalCode(code, inputErrorCode);
   if (terminalCode) failure.terminalCode = terminalCode;
-  if (code === 'insufficient_balance' || code === 'quota_exceeded') {
+  if (isPilotModelUnavailableCode(code)) {
+    failure.pilotFailure = { code: 'model_unavailable', canContinue: false, guidance: 'choose_model' };
+  } else if (code === 'insufficient_balance' || code === 'quota_exceeded') {
     failure.error = PILOT_MESSAGES.quotaExceeded;
     failure.pilotFailure = { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' };
   } else if (code === 'rate_limited') {
@@ -310,7 +312,9 @@ function sessionErrorMessage(error: unknown): string {
 }
 
 function rejectionMessage(error: unknown): string {
-  switch (errorCode(error)) {
+  const code = errorCode(error);
+  if (isPilotModelUnavailableCode(code)) return PILOT_MESSAGES.modelUnavailable;
+  switch (code) {
     case 'input_too_large':
     case 'body_too_large':
       return PILOT_MESSAGES.inputTooLarge;
@@ -319,8 +323,6 @@ function rejectionMessage(error: unknown): string {
     case 'rate_limited':
     case 'authorization_unavailable':
       return PILOT_MESSAGES.unavailable;
-    case 'unknown_model':
-      return PILOT_MESSAGES.modelUnavailable;
     case 'model_not_entitled':
       return PILOT_MESSAGES.modelNotEntitled;
     case 'quota_exceeded':
@@ -341,6 +343,7 @@ function rejectionMessage(error: unknown): string {
  * without it the reason counts as retryable, as the protocol says.
  */
 export function pilotFailureMessage(reason: string | null | undefined, retryable?: boolean): string {
+  if (isPilotModelUnavailableCode(reason)) return PILOT_MESSAGES.modelUnavailable;
   switch (reason) {
     case 'rate_limited':
       return PILOT_MESSAGES.rateLimited;
@@ -350,9 +353,6 @@ export function pilotFailureMessage(reason: string | null | undefined, retryable
     case 'stream_error':
     case 'worker_retry':
       return PILOT_MESSAGES.temporarilyUnavailable;
-    case 'model_not_found':
-    case 'no_model':
-      return PILOT_MESSAGES.modelUnavailable;
     case 'model_not_entitled':
       return PILOT_MESSAGES.modelNotEntitled;
     case 'auth_failed':
