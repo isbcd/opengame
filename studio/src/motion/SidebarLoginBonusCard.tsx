@@ -84,7 +84,7 @@ function useSignupGrantActiveCardDismissed(): boolean {
 }
 
 /** Returns the active, spendable signup grant for signed-in Free/Go accounts, or undefined. */
-export function isActiveSignupGrantEligible(account?: CloudAccountSummary | null): SignupGrantUsage | undefined {
+function isActiveSignupGrantEligible(account?: CloudAccountSummary | null): SignupGrantUsage | undefined {
   if (
     account?.state === 'signed-in'
     && !account.billingUnavailable

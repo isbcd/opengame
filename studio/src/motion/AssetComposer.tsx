@@ -1097,11 +1097,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : hostedGuest
     ? { disabled: busy || uploadingReferences, onClick: () => void signInToGenerate() }
     : { disabled: busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked, onClick: () => void submit() };
-  const freeGrantSubmit = Boolean(!hostedGuest && !exhaustedGrant && !busy && currentGrantModel && !draft.references.length);
   const generateLabel = t(guestGrantSignup && hostedGuest ? 'Sign in for free images'
     : exhaustedGrant ? 'Upgrade to Plus'
-    : !hostedGuest && busy ? 'Submitting your idea…'
-    : freeGrantSubmit ? 'Free Generate' : featureRule?.actionLabel ?? kind.action);
+    : !hostedGuest && busy ? 'Submitting your idea…' : (!hostedGuest && currentGrantModel && !draft.references.length) ? 'Free Generate' : featureRule?.actionLabel ?? kind.action);
   const generateButton = guestGrantSignup && hostedGuest ? <Button variant="plain" type="button"
     className="om-button om-creation-submit-button om-creation-login-cta" data-primary {...generateAction}>
     <RemixIcon name="sparkling-fill" size={16} />{generateLabel}
