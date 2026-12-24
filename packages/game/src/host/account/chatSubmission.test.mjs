@@ -3,8 +3,38 @@ import { test } from 'node:test';
 import { chatHeaders } from '../../../../../shared/chat-submission.ts';
 import { createGameApi } from '../api/index.ts';
 import { apiUrl } from '../api/paths.ts';
-import { captureChatSubmission } from './runtime.ts';
+import { captureChatSubmission, onceChatAccountBound } from './runtime.ts';
 import { mount, signedIn } from './fixture.mjs';
+
+test('a primed chat owner is available at mount without a later restore notification', async t => {
+  const { account, state } = await mount(t, signedIn());
+  assert.deepEqual(captureChatSubmission().binding.owner, { user: 'user', workspace: 'first' });
+  const restore = t.mock.fn();
+  const off = onceChatAccountBound(restore);
+  await account.refresh();
+  state.change(signedIn('next'));
+  assert.equal(restore.mock.callCount(), 0);
+  off();
+});
+
+test('a late chat owner triggers one restore after binding and respects cancellation', async t => {
+  const { account, state } = await mount(t, { state: 'unavailable' });
+  const owners = [];
+  const cancelled = t.mock.fn();
+  const cancel = onceChatAccountBound(cancelled);
+  cancel();
+  const off = onceChatAccountBound(() => owners.push(captureChatSubmission().binding.owner));
+  await account.refresh();
+  assert.deepEqual(owners, []);
+  state.account = signedIn();
+  await account.refresh();
+  assert.deepEqual(owners, [{ user: 'user', workspace: 'first' }]);
+  await account.refresh();
+  state.change(signedIn('next'));
+  assert.equal(owners.length, 1);
+  assert.equal(cancelled.mock.callCount(), 0);
+  off();
+});
 
 for (const basePath of ['/', '/studio']) {
   test(basePath + ' keeps the initial chat owner through login, renewal, a failed read and account changes', async t => {

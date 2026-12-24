@@ -9,6 +9,18 @@ import type { GameAccount } from './session.ts';
 export const modelCatalogAvailable = false;
 export const captureChatSubmission = () => gameAccount().captureChatSubmission();
 
+export function onceChatAccountBound(listener: () => void) {
+  const account = gameAccount();
+  // The composer already checked the initial snapshot. Only wait if the host has no owner yet.
+  if (account.owner()) return () => {};
+  const off = account.subscribeView(() => {
+    if (!account.owner()) return;
+    off();
+    listener();
+  });
+  return off;
+}
+
 function hint(account: GameAccount) {
   const { state } = account.read();
   if (state === 'signed-in') return 'authenticated';
