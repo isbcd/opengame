@@ -223,7 +223,7 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
     async updateSeoDraft(expected, draft) {
       const table = htmlCommunitySubmissions;
       const [row] = await exec.update(table)
-        .set(asUpdate<typeof table>({ seoEnrichmentJson: draft }))
+        .set(asUpdate(table, { seoEnrichmentJson: draft }))
         .where(and(
           eq(table.id, expected.id),
           eq(table.updatedAt, new Date(expected.updatedAt)),

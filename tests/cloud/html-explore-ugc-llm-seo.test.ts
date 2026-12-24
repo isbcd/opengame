@@ -193,3 +193,18 @@ it('writes only the SEO draft for a matching submission version', async () => {
   assert.ok(saved?.seoEnrichment);
   assert.deepEqual({ ...saved, seoEnrichment: undefined }, { ...original, seoEnrichment: undefined });
 });
+
+import { createPgHtmlCommunityStore } from '../../src/services/html-community/pg-store.ts';
+
+it('binds only the draft column in the database update', async () => {
+  const db = {
+    update: () => ({
+      set(values: object) {
+        assert.deepEqual(Object.keys(values), ['seoEnrichmentJson']);
+        return { where: () => ({ returning: async () => [] }) };
+      },
+    }),
+  };
+  const store = createPgHtmlCommunityStore(db as unknown as Parameters<typeof createPgHtmlCommunityStore>[0]);
+  assert.equal(await store.updateSeoDraft(sampleItem(), { source: 'heuristic', enrichedAt: 1 }), null);
+});
