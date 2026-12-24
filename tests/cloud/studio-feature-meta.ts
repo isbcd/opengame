@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { apiUrl } from '../../shared/api-paths.ts';
 import type { createApiFixture } from './api-integration.test.ts';
 
 export async function assertStudioFeatureMeta(spaHtml: string, fixture: typeof createApiFixture) {
@@ -8,7 +9,7 @@ export async function assertStudioFeatureMeta(spaHtml: string, fixture: typeof c
   const withoutCommunityHtml = await (await withoutCommunity.app.request('/editor/client-route')).text();
   assert.match(withoutCommunityHtml, /<meta name="openmotion-runtime" [^>]*data-html-community-disabled="1"/);
   for (const path of ['/html-explore', '/profile', '/profile/links', '/html', '/zh/html-explore/orbit', '/ja/html',
-    '/?page=html', '/?page=profile', '/sitemap-html-explore.xml', '/html-explore/sitemap.xml', '/motion-api/html-community/feed']) {
+    '/?page=html', '/?page=profile', '/sitemap-html-explore.xml', '/html-explore/sitemap.xml', apiUrl('html-community/feed')]) {
     assert.equal((await withoutCommunity.app.request(path)).status, 404, path);
   }
   for (const path of ['/account', '/settings/profile']) {
