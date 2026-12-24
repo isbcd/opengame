@@ -1412,7 +1412,9 @@ export async function resumePilotTurn(turn: PilotTurn, deps: PilotTurnDeps): Pro
     const recorded = chat.remote?.cursor;
     const after = recorded?.sessionId === record.sessionId ? recorded.value : null;
     const replies = record.settledReplies ?? 0;
-    const draft = chat.messages.find(message => message.id === pilotMessageId(record.requestId, replies))?.text ?? '';
+    const replyId = pilotMessageId(record.requestId, replies);
+    const draft = chat.messages.find(message => message.id === replyId)?.text ?? '';
+    const reasoning = chat.messages.find(message => message.id === 'reasoning:' + replyId);
     const session = chat.remote?.session;
     return await followToEnd({
       chat,
@@ -1420,7 +1422,7 @@ export async function resumePilotTurn(turn: PilotTurn, deps: PilotTurnDeps): Pro
       client,
       record,
       after,
-      resume: { replies, draft },
+      resume: { replies, draft, thinking: reasoning?.text, thinkingComplete: reasoning?.status === 'completed' },
       ...(session?.gameId
         ? { game: { gameId: session.gameId, ...(session.shelfProjectId ? { shelfProjectId: session.shelfProjectId } : {}) } }
         : {}),

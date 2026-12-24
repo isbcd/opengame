@@ -9245,6 +9245,11 @@ export class SuperAgentConversations {
           ...(ev.label !== undefined ? { label: ev.label } : {}),
           ...(ev.activeToolName !== undefined ? { activeToolName: ev.activeToolName } : {}),
         }, true);
+      } else if (ev.type === 'reasoning.discard') {
+        const msgId = 'reasoning:' + ev.messageId;
+        active.reasoningStartedAt?.delete(msgId);
+        active.chat.messages = active.chat.messages.filter(message => message.id !== msgId);
+        void this.persist(active, true);
       } else if (ev.type === 'reasoning.delta') {
         active.stage = 'turn';
         const msgId = `reasoning:${ev.messageId || 'default'}`;
@@ -9255,7 +9260,7 @@ export class SuperAgentConversations {
         this.pushMessage(active, {
           id: msgId,
           role: 'reasoning',
-          text: (existing?.text ?? '') + (ev.delta ?? ''),
+          text: ev.replace ? ev.delta : (existing?.text ?? '') + ev.delta,
           createdAt: started,
           status: 'streaming',
         });

@@ -1,5 +1,5 @@
 import { resolveLiveMediaStudioId } from './chatStudioId';
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { editorProjectIdFromPath } from '../../../shared/spa-routes';
@@ -1296,6 +1296,7 @@ function CollapsibleStepsGroupRow({
   groupKind,
   items,
   selfHealedIds,
+  showShortDurations,
   isConsumerCreativeTurn = false,
   onOpenArtifactId,
 }: {
@@ -1306,12 +1307,13 @@ function CollapsibleStepsGroupRow({
   groupKind: 'prep' | 'file_edits' | 'commands';
   items: SuperAgentMessage[];
   selfHealedIds: ReadonlySet<string>;
+  showShortDurations: boolean;
   isConsumerCreativeTurn?: boolean;
   onOpenArtifactId: (artifactId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const totalMs = items.reduce((sum, item) => sum + (item.toolEvent?.durationMs ?? 0), 0);
-  const showGroupDuration = totalMs > 0 && (!isConsumerCreativeTurn || totalMs >= 1000);
+  const showGroupDuration = totalMs > 0 && (showShortDurations || !isConsumerCreativeTurn || totalMs >= 1000);
   return (
     <div className="om-sa-prep-group" data-group-kind={groupKind} data-open={open || undefined}>
       <Button
@@ -1342,7 +1344,7 @@ function CollapsibleStepsGroupRow({
               selfHealed={selfHealedIds.has(item.id)}
               suppressArtifactAction
               isConsumerCreativeTurn={isConsumerCreativeTurn}
-              hideSubSecondDuration={isConsumerCreativeTurn}
+              hideSubSecondDuration={isConsumerCreativeTurn && !showShortDurations}
               onOpenArtifactId={onOpenArtifactId}
             />
           ))}
@@ -1355,11 +1357,13 @@ function CollapsibleStepsGroupRow({
 function PrepStepsGroupRow({
   items,
   selfHealedIds,
+  showShortDurations,
   isConsumerCreativeTurn = false,
   onOpenArtifactId,
 }: {
   items: SuperAgentMessage[];
   selfHealedIds: ReadonlySet<string>;
+  showShortDurations: boolean;
   isConsumerCreativeTurn?: boolean;
   onOpenArtifactId: (artifactId: string) => void;
 }) {
@@ -1373,6 +1377,7 @@ function PrepStepsGroupRow({
       groupKind="prep"
       items={items}
       selfHealedIds={selfHealedIds}
+      showShortDurations={showShortDurations}
       isConsumerCreativeTurn={isConsumerCreativeTurn}
       onOpenArtifactId={onOpenArtifactId}
     />
@@ -1382,12 +1387,14 @@ function PrepStepsGroupRow({
 function ReasoningStepRow({
   message,
   isStreaming: isStreamingProp,
+  isPilot,
   onCopyText,
   onOpenWebUrl,
   onOpenFilePath,
 }: {
   message: SuperAgentMessage;
   isStreaming?: boolean;
+  isPilot: boolean;
   onCopyText?: (text: string) => void;
   onOpenWebUrl?: (url: string) => void;
   onOpenFilePath?: (filePath: string, label?: string) => void;
@@ -1398,6 +1405,19 @@ function ReasoningStepRow({
   const liveElapsedMs = useLiveElapsedMs(message.createdAt, isStreaming);
   const hasBody = Boolean(message.text?.trim());
   const expanded = hasBody && (userExpanded ?? isStreaming);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  useEffect(() => {
+    if (isPilot && !isStreaming) setUserExpanded(null);
+  }, [isPilot, isStreaming]);
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body || !isStreaming || !isPilot) {
+      follow.current = true;
+      return;
+    }
+    if (follow.current) body.scrollTop = body.scrollHeight;
+  }, [expanded, isStreaming, isPilot, message.text]);
   const durationLabel = !isStreaming && message.durationMs !== undefined
     ? t('Thought for {duration}', { duration: formatElapsedDuration(message.durationMs) })
     : isStreaming
@@ -1414,7 +1434,7 @@ function ReasoningStepRow({
       <span className={isStreaming ? 'om-sa-reasoning-label om-sa-shimmer-text' : 'om-sa-reasoning-label'}>
         {durationLabel}
       </span>
-      {!isStreaming && message.text && (
+      {!isPilot && !isStreaming && message.text && (
         <span className="om-sa-tool-summary">{message.text.slice(0, 120)}</span>
       )}
       {hasBody && (
@@ -1445,14 +1465,26 @@ function ReasoningStepRow({
         </div>
       )}
       {expanded && message.text && (
-        <div className="om-sa-reasoning-body">
-          <SimpleMarkdown
-            content={message.text.trim()}
-            compact
-            onCopyCode={onCopyText}
-            onOpenWebUrl={onOpenWebUrl}
-            onOpenFilePath={onOpenFilePath}
-          />
+        <div
+          ref={bodyRef}
+          className="om-sa-reasoning-body"
+          data-live={(isPilot && isStreaming) || undefined}
+          onScroll={event => {
+            const body = event.currentTarget;
+            follow.current = body.scrollHeight - body.clientHeight - body.scrollTop <= 12;
+          }}
+        >
+          {isPilot ? (
+            <div className="om-sa-reasoning-para">{message.text.trim()}</div>
+          ) : (
+            <SimpleMarkdown
+              content={message.text.trim()}
+              compact
+              onCopyCode={onCopyText}
+              onOpenWebUrl={onOpenWebUrl}
+              onOpenFilePath={onOpenFilePath}
+            />
+          )}
         </div>
       )}
     </div>
@@ -1496,7 +1528,9 @@ function WorkLogSection({
   const isTurnFinished = !isActiveTurn && !turn.hasRunning && turn.assistantItems.length > 0;
   const effectiveActivity = activity ?? chat.turnActivity;
   const isRunning = (isActiveTurn && !hasPendingApproval) || turn.hasRunning;
-  const shouldAutoExpand = isConsumerCreativeTurn
+  const isPilot = chat.engine === 'pilot';
+  const showIndividualSteps = isPilot && isRunning;
+  const shouldAutoExpand = isConsumerCreativeTurn && !isPilot
     ? (!isRunning && !isTurnFinished)
     : !isTurnFinished;
   const [userToggled, setUserToggled] = useState<boolean | null>(null);
@@ -1802,7 +1836,7 @@ function WorkLogSection({
             let i = 0;
             while (i < entries.length) {
               const item = entries[i];
-              if (isGroupablePrepEntry(item)) {
+              if (!showIndividualSteps && isGroupablePrepEntry(item)) {
                 let j = i + 1;
                 while (j < entries.length && isGroupablePrepEntry(entries[j])) {
                   j += 1;
@@ -1814,6 +1848,7 @@ function WorkLogSection({
                       key={`prep:${batch[0].id}`}
                       items={batch}
                       selfHealedIds={selfHealedIds}
+                      showShortDurations={isPilot}
                       isConsumerCreativeTurn={isConsumerCreativeTurn}
                       onOpenArtifactId={onOpenArtifactId}
                     />,
@@ -1823,7 +1858,7 @@ function WorkLogSection({
                 }
               }
 
-              if (isGroupableSandboxFileEditEntry(item)) {
+              if (!showIndividualSteps && isGroupableSandboxFileEditEntry(item)) {
                 let j = i + 1;
                 while (j < entries.length && isGroupableSandboxFileEditEntry(entries[j])) {
                   j += 1;
@@ -1852,6 +1887,7 @@ function WorkLogSection({
                       groupKind="file_edits"
                       items={batch}
                       selfHealedIds={selfHealedIds}
+                      showShortDurations={isPilot}
                       isConsumerCreativeTurn={isConsumerCreativeTurn}
                       onOpenArtifactId={onOpenArtifactId}
                     />,
@@ -1861,7 +1897,7 @@ function WorkLogSection({
                 }
               }
 
-              if (isGroupableSandboxCommandEntry(item)) {
+              if (!showIndividualSteps && isGroupableSandboxCommandEntry(item)) {
                 let j = i + 1;
                 while (j < entries.length && isGroupableSandboxCommandEntry(entries[j])) {
                   j += 1;
@@ -1878,6 +1914,7 @@ function WorkLogSection({
                       groupKind="commands"
                       items={batch}
                       selfHealedIds={selfHealedIds}
+                      showShortDurations={isPilot}
                       isConsumerCreativeTurn={isConsumerCreativeTurn}
                       onOpenArtifactId={onOpenArtifactId}
                     />,
@@ -1902,6 +1939,7 @@ function WorkLogSection({
                   <ReasoningStepRow
                     key={item.id}
                     message={item}
+                    isPilot={isPilot}
                     isStreaming={item.id === activeReasoningId && item.status === 'streaming'}
                     onCopyText={onCopyText}
                     onOpenWebUrl={onOpenWebUrl}

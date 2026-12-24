@@ -8702,8 +8702,20 @@ button.om-sa-stream-title:hover:not(:disabled) {
   overflow-y: auto;
 }
 
+.om-sa-reasoning-body[data-live] {
+  max-height: 96px;
+  border-inline-start: 2px solid var(--motion-border-subtle);
+  padding-inline: var(--motion-space-12) var(--motion-space-8);
+  scrollbar-width: thin;
+  overflow-anchor: none;
+}
+
 .om-sa-reasoning-para {
   margin: 0;
+  flex: none;
+  font-size: var(--motion-text-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 

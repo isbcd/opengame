@@ -628,7 +628,7 @@ export type PilotEventTranslator = {
 };
 
 /** Where a turn that was already partly shown continues: its settled replies and the text of the reply in progress. */
-export type PilotTranslatorResume = { replies: number; draft: string };
+export type PilotTranslatorResume = { replies: number; draft: string; thinking?: string; thinkingComplete?: boolean };
 /** The game the turn works on, whose files generated pictures are previewed from, plus optional live media callbacks. */
 export type PilotTranslatorContext = {
   gameId?: string;
@@ -659,6 +659,24 @@ export function createPilotEventTranslator(
   let messageIndex = resume?.replies ?? 0;
   let messageId = pilotMessageId(turnKey, messageIndex);
   let draftText = resume?.draft ?? '';
+  let thinking = resume?.thinking ?? '';
+  let thinkingComplete = resume?.thinkingComplete ?? false;
+
+  // An SDK draft is a snapshot. A reconnect can repeat it or replace a failed attempt.
+  const syncThinking = async (text: string, complete: boolean) => {
+    if (text === thinking && complete === thinkingComplete) return;
+    if (!text) {
+      if (thinking) await sink({ type: 'reasoning.discard', messageId });
+    } else if (complete) {
+      await sink({ type: 'reasoning.complete', messageId, text });
+    } else if (text.startsWith(thinking) && !thinkingComplete) {
+      await sink({ type: 'reasoning.delta', messageId, delta: text.slice(thinking.length) });
+    } else {
+      await sink({ type: 'reasoning.delta', messageId, delta: text, replace: true });
+    }
+    thinking = text;
+    thinkingComplete = complete && Boolean(text);
+  };
   /**
    * Pilot sends a reset draft after reconnecting or discarding an attempt; the next draft is the reply's full
    * text again and replaces what is shown instead of extending it.
@@ -683,6 +701,8 @@ export function createPilotEventTranslator(
     messageIndex += 1;
     messageId = pilotMessageId(turnKey, messageIndex);
     draftText = '';
+    thinking = '';
+    thinkingComplete = false;
     replaceNext = false;
   };
 
@@ -757,6 +777,8 @@ export function createPilotEventTranslator(
   };
 
   const applyAssistant = async (event: SettledOf<'assistant'>) => {
+    // A short generation can settle between two progress snapshots.
+    await syncThinking(event.thinking ?? '', true);
     const text = event.text || draftText;
     const phase = event.calls.length > 0 ? 'commentary' : undefined;
     if (text.trim()) {
@@ -839,12 +861,23 @@ export function createPilotEventTranslator(
   return {
     replies: () => messageIndex,
     async apply(update) {
-      if (update.kind === 'draft') return applyDraft(update.text, update.tools as PilotToolProgress[], update.reset);
+      if (update.kind === 'draft') {
+        // Synthetic reconnect resets have no thinking field and must not erase the last snapshot.
+        if (update.thinking !== undefined) {
+          await syncThinking(update.thinking, Boolean(update.thinkingComplete || update.tools.length));
+        }
+        return applyDraft(update.text, update.tools as PilotToolProgress[], update.reset);
+      }
       const event = update.event;
       if (event.type === 'assistant') return applyAssistant(event);
       if (event.type === 'tool') return applyTool(event);
       if (event.type === 'turn.start') return void (await sink({ type: 'status.update', phase: 'thinking' }));
-      // User echoes, discarded attempts, context and compaction records, turn ends and unknown types do not
+      if (event.type === 'discarded') {
+        await syncThinking('', false);
+        draftText = '';
+        replaceNext = true;
+      }
+      // User echoes, context and compaction records, turn ends and unknown types do not
       // change what the conversation shows.
     },
   };

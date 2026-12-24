@@ -1809,6 +1809,57 @@ describe('ExecutionTimeline creator-first progressive disclosure', () => {
     expect(onNotify).toHaveBeenCalledWith('感谢反馈', 'info');
   });
 
+  it('shows the active Pilot step, follows only at the bottom and folds the persisted record', async () => {
+    const now = Date.now();
+    const chat: SuperAgentChat = {
+      ...chatWithCards([]), engine: 'pilot', intent: 'website', state: 'running',
+      turnActivity: { phase: 'thinking', startedAt: now, updatedAt: now },
+      messages: [{ id: 'u', role: 'user', text: 'Create a timer', createdAt: now }],
+    };
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const show = async () => act(async () => root!.render(
+      <I18nProvider initialLocale="en">
+        <ExecutionTimeline {...timelineCallbacks} chat={structuredClone(chat)} busy={chat.state === 'running'} sending={false} />
+      </I18nProvider>,
+    ));
+    await show();
+    const summary = () => container!.querySelector<HTMLButtonElement>('.om-sa-work-summary-btn')!;
+    const thought = () => container!.querySelector<HTMLButtonElement>('.om-sa-reasoning-trigger')!;
+    expect(summary().getAttribute('aria-expanded')).toBe('true');
+    expect(container.querySelector('.om-sa-live-reply-phase')).toBeTruthy();
+    expect(thought()).toBeNull();
+    chat.messages.push({ id: 'r', role: 'reasoning', text: 'Plan', status: 'streaming', createdAt: now });
+    await show();
+    const body = container.querySelector<HTMLElement>('.om-sa-reasoning-body')!;
+    Object.defineProperties(body, { scrollHeight: { value: 480 }, clientHeight: { value: 96 } });
+    chat.messages[1]!.text += ' the timer';
+    await show();
+    expect(body.scrollTop).toBeGreaterThanOrEqual(384);
+    body.scrollTop = 10;
+    body.dispatchEvent(new Event('scroll'));
+    chat.messages[1]!.text += ' layout';
+    await show();
+    expect(body.scrollTop).toBe(10);
+    chat.messages[1] = { ...chat.messages[1]!, status: 'completed', durationMs: 2100 };
+    chat.messages.push({ id: 'note', role: 'assistant', phase: 'commentary', text: 'Build the dial', createdAt: now + 2100 },
+      { id: 't', role: 'tool', text: 'read', createdAt: now + 2200,
+        toolEvent: { callId: 'c', tool: 'read', label: 'Read', category: 'file_read', status: 'completed', summary: 'index.html', durationMs: 320, startedAt: now + 2200 } });
+    await show();
+    expect(thought().getAttribute('aria-expanded')).toBe('false');
+    expect(container.textContent).toMatch(/2.1s.*Build the dial.*index.html.*320ms/);
+    chat.state = 'idle';
+    chat.turnActivity = undefined;
+    chat.messages.push({ id: 'a', role: 'assistant', text: 'Done', createdAt: now + 3000 });
+    await show();
+    expect(summary().getAttribute('aria-expanded')).toBe('false');
+    expect(container.textContent).toContain('Done');
+    await act(async () => summary().click());
+    await act(async () => thought().click());
+    expect(container.querySelector('.om-sa-reasoning-body')?.textContent).toContain('Plan the timer layout');
+  });
+
   it('applies shimmer styling to active thinking labels and removes it when reasoning completes', async () => {
     const now = Date.now();
     const thinkingPhaseChat: SuperAgentChat = {
@@ -3211,6 +3262,7 @@ describe('failed turn recovery cards', () => {
       cmdGroup!.querySelector<HTMLButtonElement>('.om-sa-prep-group-trigger')!.click();
     });
     expect(cmdGroup?.textContent).toContain('Executed command');
+    expect(cmdGroup?.textContent).toContain('110ms');
   });
 
   it('collapses duplicate versioned game-project cards within one turn while keeping per-turn snapshots', async () => {
@@ -3316,7 +3368,7 @@ describe('failed turn recovery cards', () => {
     expect(onOpenArtifactId).toHaveBeenCalledWith('game:old-proj@4');
   });
 
-  it('keeps unlabeled Pilot chats in creator digest mode and hides raw JSON or redundant Kernel v2 enum summaries (OPEND-6920)', async () => {
+  it('opens unlabeled Pilot chats with a collapsible creator digest and hides raw JSON or redundant Kernel v2 enum summaries (OPEND-6920)', async () => {
     const now = Date.now();
     const chat: SuperAgentChat = {
       id: 'chat-pilot-digest-clean',
@@ -3409,7 +3461,11 @@ describe('failed turn recovery cards', () => {
       </I18nProvider>,
     );
 
-    // Even with intent undefined on an optimistic Pilot chat, creator digest stays collapsed and shows Thinking…
+    expect(container!.querySelector('.om-sa-work-items')).toBeTruthy();
+    // A manual collapse still offers the creator digest before intent classification.
+    await act(async () => {
+      container!.querySelector<HTMLButtonElement>('.om-sa-work-summary-btn')!.click();
+    });
     expect(container!.querySelector('.om-sa-work-items')).toBeNull();
     const digest = container!.querySelector('.om-sa-live-digest');
     expect(digest).not.toBeNull();

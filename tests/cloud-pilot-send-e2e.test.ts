@@ -44,7 +44,8 @@ function mountsOf(session: Created): Mount[] {
 }
 
 /** What Pilot streams for an input before its final reply: draft frames, or settled events without a cursor. */
-type TurnItem = { progress: { text: string; tools: unknown[] } } | Record<string, unknown>;
+type PilotProgress = { text: string; tools: unknown[]; thinking?: string; thinkingOffset?: number };
+type TurnItem = { progress: PilotProgress } | Record<string, unknown>;
 
 /** Pilot's HTTP protocol, reduced to the calls a send makes. */
 function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
@@ -76,7 +77,7 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
    * kept with the cursor it follows (`at`); a settled event with its own cursor minus one.
    */
   const timeline = (inputs: Map<string, string>) => {
-    const frames: Array<{ at: number; event?: Record<string, unknown> & { cursor: string }; progress?: { text: string; tools: unknown[] } }> = [];
+    const frames: Array<{ at: number; event?: Record<string, unknown> & { cursor: string }; progress?: PilotProgress }> = [];
     const finals = new Map<string, string>();
     let cursor = 0;
     const settle = (event: Record<string, unknown>) => {
@@ -85,7 +86,7 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
     };
     for (const requestId of inputs.keys()) {
       for (const item of turnItems(requestId)) {
-        if ('progress' in item) frames.push({ at: cursor, progress: item.progress as { text: string; tools: unknown[] } });
+        if ('progress' in item) frames.push({ at: cursor, progress: item.progress as PilotProgress });
         else settle(item);
       }
       settle({ type: 'assistant', text: `Pilot finished ${requestId}`, calls: [], usage: { input: 1, output: 1, total: 2, cost: 0 }, outcome: 'stop' });
@@ -196,6 +197,8 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
       for (const frame of shown) {
         if (frame.event) res.write(`id: ${frame.event.cursor}\nevent: settled\ndata: ${JSON.stringify(frame.event)}\n\n`);
         else res.write(`event: progress\ndata: ${JSON.stringify({ v: 1, offset: 0, ...frame.progress })}\n\n`);
+        // Give the conversation notifier a chance to flush before the model finishes.
+        if (frame.progress?.thinkingOffset) await delay(150);
       }
       return;
     }
@@ -360,6 +363,52 @@ test('cloud turn: the message reaches Pilot once, with the turn context, after t
     assert.deepEqual(second.messages.filter(item => item.role === 'assistant' && item.text.startsWith('Pilot finished ')).map(item => item.text),
       pilot.received.map(item => `Pilot finished ${item.requestId}`));
   } finally {
+    process.env = saved;
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
+test('Pilot reasoning crosses the SDK and chat patches, then survives reload ahead of the tool and answer', () => fixture(async store => {
+  const saved = { ...process.env };
+  const service = new SuperAgentConversations(store);
+  const reader = new SuperAgentConversations(store);
+  const pilot = startPilot(async () => ({}), () => true, mountsOf, () => [
+    { progress: { text: '', tools: [], thinking: 'Check', thinkingOffset: 0 } },
+    { progress: { text: '', tools: [], thinking: ' files', thinkingOffset: 5 } },
+    { type: 'assistant', thinking: 'Check files.', text: 'Inspect the timer',
+      calls: [{ id: 'read1', name: 'read', arguments: { path: 'timer.js' } }],
+      usage: { input: 1, output: 1, total: 2, cost: 0 }, outcome: 'toolUse' },
+    { type: 'tool', text: 'ok', callId: 'read1', name: 'read', outcome: 'ok' },
+    { type: 'assistant', thinking: 'Verify', text: '', calls: [],
+      usage: { input: 1, output: 1, total: 2, cost: 0 }, outcome: 'stop' },
+  ]);
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = 'http://127.0.0.1:' + (pilot.server.address() as AddressInfo).port;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const { id } = await service.create({});
+    const snapshots: SuperAgentChat[] = [];
+    const unsubscribe = await observeChatStream(service, id, chat => snapshots.push(chat));
+    try {
+      await service.start(id, { requestId: 'reasoning', text: 'Build timer' }, {
+        origin: 'http://127.0.0.1:4173', phase1: () => { throw new Error('not used'); },
+        pilotAccess: testPilotAccess(createPilotClient()!),
+      });
+      const finished = await service.waitForChat(id);
+      assert.equal(finished.state, 'idle', finished.error);
+      assert.ok(snapshots.some(chat => chat.messages.some(m =>
+        m.role === 'reasoning' && m.status === 'streaming' && m.text === 'Check files')));
+      const { messages } = await reader.get(id);
+      assert.deepEqual(messages.map(m => m.role), ['user', 'reasoning', 'assistant', 'tool', 'reasoning', 'assistant']);
+      const steps = messages.filter(m => m.role === 'reasoning');
+      assert.deepEqual(steps.map(m => m.text), ['Check files.', 'Verify']);
+      assert.ok(steps.every(m => m.status === 'completed'));
+      assert.ok((steps[0].durationMs ?? 0) > 0);
+    } finally { unsubscribe(); }
+  } finally {
+    await service.close();
+    await reader.close();
     process.env = saved;
     await new Promise<void>(resolve => pilot.server.close(() => resolve()));
   }
