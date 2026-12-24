@@ -6,7 +6,7 @@ import { PortalContainer } from '@/productRoot';
 import { BRAND } from '@shared/brand';
 import { createStore } from 'zustand';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import { EditorSaveStatus, useEditorSave } from './EditorSaveStatus';
 import RiCloseLine from 'open-design-ui/icons/close-line';
@@ -26,7 +26,17 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTrigger } from 'open-design-ui/tabs';
 import type { AssetItem, AssetRef, CanvasNode, EditorTimelineClip, EditorTimelineState, EditorTrackKind } from '@shared/types';
+import { isExpiringSignedAssetUrl } from '@shared/asset-urls';
 import { api } from '@/api/client';
+import { isCloud } from '@/api/cloud';
+import { collectTimelineClipAssetGroups } from '@/api/cloudAssets';
+import {
+  PROACTIVE_REFRESH_LEAD_MS,
+  computeNextSignedRefreshDelayMs,
+  getSignedCacheVersion,
+  signedEntryExpiresAtMs,
+  subscribeSignedAssets,
+} from '@/api/cloudAssetCache';
 import { useWindowInsets } from '@/components/chrome/useWindowInsets';
 import { useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
@@ -207,6 +217,11 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
   const [editorRoot, setEditorRoot] = useState<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lastRenderedSignatureRef = useRef<string | null>(timeline.lastRenderedSignature ?? null);
+  const signedAssetVersion = useSyncExternalStore(
+    subscribeSignedAssets,
+    getSignedCacheVersion,
+    getSignedCacheVersion,
+  );
 
   // Hydrate assets when opening
   useEffect(() => {
@@ -244,13 +259,96 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     return affected;
   }, [activeProjectId]);
 
+  const failedProactiveSignKeysRef = useRef<Set<string>>(new Set());
+
   // Check unique files on open and when sources change, not on every trim or drag.
+  // Also pre-sign all timeline clips (including older takes and cross-project clips) so cloud
+  // preview and timeline thumbnails never stall on unsigned or expired presigned URLs.
   useEffect(() => {
+    failedProactiveSignKeysRef.current.clear();
+    if (activeProjectId && timelineRef.current.clips.length > 0) {
+      void api.refreshExpiringTimelineAssets(activeProjectId, timelineRef.current.clips, {
+        failedKeys: failedProactiveSignKeysRef.current,
+      }).catch(() => {
+        // Non-blocking: individual clip preview auto-renewal still recovers on demand.
+      });
+    }
     void checkSources().catch(() => {
       // Export retries the check and reports connectivity errors.
     });
     return () => sourceCheck.current?.abort();
-  }, [checkSources, sourceSignature]);
+  }, [activeProjectId, checkSources, sourceSignature]);
+
+  // Proactively refresh all timeline clip presigned URLs (active video, audio tracks, and
+  // non-active timeline thumbnails) shortly before their 15-minute TTL expires so long editing
+  // sessions never lose thumbnails or unmount audio tracks.
+  useEffect(() => {
+    if (!isCloud() || !activeProjectId || timelineRef.current.clips.length === 0) return;
+    let cancelled = false;
+    let timerId: number | undefined;
+    // If a previously failed clip was later renewed manually (e.g. via "Retry preview"),
+    // un-blacklist it so proactive refreshes keep it alive for the rest of the session.
+    const nowMs = Date.now();
+    for (const key of [...failedProactiveSignKeysRef.current]) {
+      const sep = key.indexOf(':');
+      if (sep <= 0) continue;
+      const expiresAtMs = signedEntryExpiresAtMs(key.slice(0, sep), key.slice(sep + 1));
+      if (expiresAtMs !== undefined && expiresAtMs > nowMs + PROACTIVE_REFRESH_LEAD_MS) {
+        failedProactiveSignKeysRef.current.delete(key);
+      }
+    }
+    const runRefreshAndReschedule = () => {
+      void api.refreshExpiringTimelineAssets(activeProjectId, timelineRef.current.clips, {
+        failedKeys: failedProactiveSignKeysRef.current,
+      }).catch(() => {
+        // Non-blocking: failed keys are recorded and retried on user action or source change.
+      }).finally(() => {
+        if (!cancelled) schedule();
+      });
+    };
+    const schedule = () => {
+      if (cancelled || (typeof document !== 'undefined' && document.hidden)) return;
+      if (timerId !== undefined) {
+        window.clearTimeout(timerId);
+        timerId = undefined;
+      }
+      const groups = collectTimelineClipAssetGroups(activeProjectId, timelineRef.current.clips);
+      const delayMs = computeNextSignedRefreshDelayMs(groups, {
+        skipKeys: failedProactiveSignKeysRef.current,
+      });
+      if (delayMs === null) return;
+      timerId = window.setTimeout(() => {
+        timerId = undefined;
+        if (cancelled || (typeof document !== 'undefined' && document.hidden)) return;
+        runRefreshAndReschedule();
+      }, Math.max(5_000, Math.min(delayMs, 2_147_483_647)));
+    };
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        if (timerId !== undefined) {
+          window.clearTimeout(timerId);
+          timerId = undefined;
+        }
+        return;
+      }
+      const groups = collectTimelineClipAssetGroups(activeProjectId, timelineRef.current.clips);
+      const delayMs = computeNextSignedRefreshDelayMs(groups, {
+        skipKeys: failedProactiveSignKeysRef.current,
+      });
+      if (delayMs === 0) {
+        runRefreshAndReschedule();
+      } else {
+        schedule();
+      }
+    };
+    schedule();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      cancelled = true;
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [activeProjectId, sourceSignature, signedAssetVersion]);
 
   const missingClipIds = useMemo(() => new Set(timeline.clips
     .filter(clip => missingSources.has(sourceKey(clip))).map(clip => clip.id)),
@@ -551,7 +649,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
       if (url) out[node.id] = url;
     }
     return out;
-  }, [canvas, activeProjectId]);
+  }, [canvas, activeProjectId, signedAssetVersion]);
 
   const canvasMediaEntries = useMemo(
     () => canvasMedia.filter(({ asset }) => matchesMediaTarget(asset.kind, mediaTarget)),
@@ -614,7 +712,8 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
       0,
     );
 
-    const thumbUrl = activeProjectId ? api.getAssetFileUrl(activeProjectId, asset) : asset.url;
+    const rawThumbUrl = activeProjectId ? api.getAssetFileUrl(activeProjectId, asset) : asset.url;
+    const thumbUrl = rawThumbUrl && !isExpiringSignedAssetUrl(rawThumbUrl) ? rawThumbUrl : undefined;
     const newClip: EditorTimelineClip = {
       id: `clip-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       label: opts?.label || asset.name || 'Clip',
