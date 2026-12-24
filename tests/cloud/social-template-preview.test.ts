@@ -6,6 +6,30 @@ import { createSocialTemplatePreview } from '../../src/routes/social-template-pr
 
 const site = new URL('https://studio-lane.test');
 const request = new Request(site, { headers: { host: site.host } });
+
+test('a managed Test link binds the direct site, internal Prism origin and reviewed edition', async () => {
+  const base = 'https://files.example';
+  const id = 'b'.repeat(64);
+  const catalog = base + '/files/' + id;
+  const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+  const link = { site: hash(site.origin), catalog: hash(site.origin + '\n' + catalog), origin: () => base };
+  const env = { APP_PRODUCT: 'opengame', APP_DEPLOYMENT_MODE: 'cloud', APP_TRACKING_ENV: 'test' } as const;
+  const get = async (): Promise<never> => { throw new Error('no server-side media requests'); };
+  const route = createSocialTemplatePreview(env, site, get, link);
+  assert.ok(route && 'linkOnly' in route);
+  const req = (revision: string, host = site.host) => new Request(site, { headers: {
+    host, 'X-Gallery-Revision': revision,
+  } });
+  assert.deepEqual(await (await route.handle(req(id))).json(), { catalog });
+  for (const bad of [request, req('a'.repeat(64)), req('../'), req(id, 'other.test')]) {
+    assert.equal((await route.handle(bad)).status, 404);
+  }
+  assert.equal(createSocialTemplatePreview(env, new URL('https://elsewhere.test'), get, link), null);
+  assert.equal(createSocialTemplatePreview({ ...env, APP_TRACKING_ENV: 'production' }, site, get, link), null);
+  assert.equal(createSocialTemplatePreview(env, site, get, { ...link, origin: () => undefined }), null);
+  const other = createSocialTemplatePreview(env, site, get, { ...link, origin: () => 'https://wrong.test' });
+  assert.equal((await other!.handle(req(id))).status, 404);
+});
 const resourceId = randomUUID();
 const publicationId = randomUUID();
 const recipe = {

@@ -18,6 +18,26 @@ test('a preview link cannot turn on a card or storyboard in a normal build', asy
   expect(enabled.socialGalleryEnabled()).toBe(false);
 });
 
+test.each(['', '#gallery=bad', '#gallery=' + 'f'.repeat(64)])('a managed preview needs a complete fragment %s', async hash => {
+  vi.stubEnv('DEV', false);
+  const meta = document.createElement('meta');
+  meta.name = 'openmotion-runtime';
+  meta.content = 'cloud-diskless';
+  meta.dataset.socialPreview = 'link';
+  document.head.append(meta);
+  window.history.replaceState(null, '', '/agent?preview=social' + hash);
+  const enabled = await import('./storyboardPreviewEnabled');
+  expect(enabled.socialGalleryEnabled()).toBe(hash.length === 73);
+  if (!enabled.socialTestLane) return;
+  const request = vi.fn(async () => Response.json({}));
+  vi.stubGlobal('fetch', request);
+  const { loadPreviewSource } = await import('./socialPreviewSource');
+  await loadPreviewSource(new AbortController().signal);
+  expect(request).toHaveBeenCalledWith('/motion-api/social-template-preview', expect.objectContaining({
+    redirect: 'error', headers: { 'X-Gallery-Revision': 'f'.repeat(64) },
+  }));
+});
+
 test('a test server selects its own single-card endpoint', async () => {
   vi.stubEnv('DEV', false);
   const meta = document.createElement('meta');

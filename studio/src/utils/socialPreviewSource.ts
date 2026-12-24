@@ -1,4 +1,4 @@
-import { socialTestLane } from './storyboardPreviewEnabled';
+import { galleryRevision, socialTestLane } from './storyboardPreviewEnabled';
 
 // Read the reviewed projection directly from its access-controlled file store.
 // Its content-addressed path pins the exact revision, including card order and media.
@@ -34,7 +34,10 @@ function isMedia(value: unknown) {
 
 export async function loadPreviewSource(signal: AbortSignal): Promise<unknown> {
   const endpoint = socialTestLane ? '/motion-api/social-template-preview' : '/__dev-social-preview';
-  const response = await fetch(endpoint, { signal, cache: 'no-store', redirect: 'error' });
+  const response = await fetch(endpoint, {
+    signal, cache: 'no-store', redirect: 'error',
+    ...(galleryRevision ? { headers: { 'X-Gallery-Revision': galleryRevision }, referrerPolicy: 'no-referrer' } : {}),
+  });
   if (!response.ok) throw new Error('Social preview unavailable');
   const data = await response.json();
   return typeof data?.catalog === 'string' ? readCatalog(data.catalog, signal) : data;

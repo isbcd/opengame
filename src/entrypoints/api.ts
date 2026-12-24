@@ -5940,7 +5940,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
         },
       );
       const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;
-      const socialPreviewAttr = socialPreview?.visible(c.req.raw) ? ' data-social-preview="1"' : '';
+      const socialPreviewAttr = socialPreview?.visible(c.req.raw)
+        ? ('linkOnly' in socialPreview ? ' data-social-preview="link"' : ' data-social-preview="1"') : '';
       const studioHtml = renderedHtml.replace('</head>',
         `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${socialPreviewAttr}${motionLane ? ' data-motion-lane="1"' : ''}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
       const legacyDocument = config.APP_MERGED_SITE_PASSTHROUGH && publicOrigin === appOriginUrl.origin;
