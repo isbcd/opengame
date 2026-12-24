@@ -54,6 +54,16 @@ export function needsManualReview(item: HtmlCommunityItem): boolean {
   return item.preflight?.ok === false && item.moderationStatus !== 'approved' && item.moderationStatus !== 'featured';
 }
 
+export function canViewItem(item: HtmlCommunityItem, viewer: HtmlCloudViewer): boolean {
+  if (item.moderationStatus === 'taken_down') return false;
+  if (viewer.userId && item.authorId === viewer.userId) return true;
+  if (needsManualReview(item) || item.visibility === 'private' || item.moderationStatus === 'rejected') return false;
+  if (item.visibility === 'public' && item.sourceKind === 'user-published') {
+    return item.moderationStatus === 'approved' || item.moderationStatus === 'featured';
+  }
+  return true;
+}
+
 export function publicationReview(
   item: HtmlCommunityItem, visibility: HtmlCommunityVisibility, intent: 'settings' | 'submit' | 'withdraw',
 ): Pick<HtmlCommunityItem, 'moderationStatus' | 'moderationReason' | 'reviewedAt' | 'preflight'> {
@@ -73,6 +83,17 @@ export function publicationReview(
   };
 }
 
+export async function readReviewSource(item: HtmlCommunityItem, publisher: HtmlArtifactPublisherPort): Promise<string | null> {
+  if (!item.snapshotRevision || !item.entryPath) return null;
+  try {
+    const entry = await publisher.readSnapshotFile(item.snapshotRevision, item.entryPath);
+    return entry.toString('utf8');
+  } catch {
+    console.warn('HTML review source unavailable');
+    return null;
+  }
+}
+
 export async function automaticReviewSource(
   item: HtmlCommunityItem, policy: HtmlPolicyPort, store: HtmlCommunityStorePort, publisher: HtmlArtifactPublisherPort,
 ): Promise<string | null> {
@@ -82,9 +103,8 @@ export async function automaticReviewSource(
       !policy.shouldAutoApprove(check.ok, check.autoScore) ||
       await store.hasDuplicateFingerprint(item.snapshotRevision, item.id)) return null;
 
-  const entry = await publisher.readSnapshotFile(item.snapshotRevision, item.entryPath).catch(() => null);
-  if (!entry) return null;
-  const html = entry.toString('utf8');
+  const html = await readReviewSource(item, publisher);
+  if (!html) return null;
   return hasThinContent(item.description, extractHtmlSeoSignals(html).textExcerpt) ? null : html;
 }
 

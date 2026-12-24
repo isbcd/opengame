@@ -36,7 +36,7 @@ import {
   rankHtmlCommunityFeed,
 } from '../../../shared/html-community-ranking.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
-import { automaticReviewSource, assertFreeQuotas, assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, linkPreflight, needsManualReview, publicationReview, reviewedPreflight, assertProfileVersion } from './policy.ts';
+import { automaticReviewSource, canViewItem, readReviewSource, assertFreeQuotas, assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, linkPreflight, needsManualReview, publicationReview, reviewedPreflight, assertProfileVersion } from './policy.ts';
 import { acceptsSeoDraft, currentSeoDraft, displayHtmlItem, seoVersion, stageSeoDraft } from './seo-review.ts';
 import { warnSeo } from './seo-client.ts';
 import {
@@ -63,16 +63,6 @@ import type {
 export { HtmlCommunityError, type UploadAndDeployInput };
 
 const STATEFUL_TOGGLE_ACTIONS = new Set<HtmlUserEngagementAction>(['like', 'bookmark', 'reaction', 'not_interested']);
-
-function canViewItem(item: HtmlCommunityItem, viewer: HtmlCloudViewer): boolean {
-  if (item.moderationStatus === 'taken_down') return false;
-  if (viewer.userId && item.authorId === viewer.userId) return true;
-  if (needsManualReview(item) || item.visibility === 'private' || item.moderationStatus === 'rejected') return false;
-  if (item.visibility === 'public' && item.sourceKind === 'user-published') {
-    return item.moderationStatus === 'approved' || item.moderationStatus === 'featured';
-  }
-  return true;
-}
 
 export class HtmlCommunityService {
   private readonly store: HtmlCommunityStorePort;
@@ -336,13 +326,7 @@ export class HtmlCommunityService {
     const eligible = (row: HtmlCommunityItem) => screening
       ? row.visibility === 'public' && row.moderationStatus === 'pending' : acceptsSeoDraft(row);
     if (!eligible(item)) return item;
-    let resolvedHtml = htmlSource ?? null;
-    if (!resolvedHtml && item.snapshotRevision && item.entryPath) {
-      const buf = await this.publisher
-        .readSnapshotFile(item.snapshotRevision, item.entryPath)
-        .catch(() => null);
-      if (buf) resolvedHtml = buf.toString('utf8');
-    }
+    const resolvedHtml = htmlSource || await readReviewSource(item, this.publisher);
     const current = await this.store.getSubmission(item.id);
     if (!current || current.id !== item.id) {
       throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
