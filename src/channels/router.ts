@@ -34,9 +34,7 @@ import {
   type InboundChannelEvent,
   type OutboundChannelMessage,
 } from './types.ts';
-
 export type { ChannelActorAction, ChannelRouterDeps };
-
 type ActiveTurnRecord = {
   controller: AbortController;
   workspaceId: string;
@@ -54,13 +52,14 @@ function resolveRequiredActorAction(
     : undefined,
   shouldRoutePersonalAgent: boolean,
 ): ChannelActorAction {
-  if (shouldRoutePersonalAgent) return 'write';
   if (actionKind === 'deploy') return 'deploy_write';
+  if (cmd === 'publish') return 'deploy_write';
+  if (cmd === 'deploy') {
+    return /^status(?:\s|$)/i.test(cmdArgs.trim()) ? 'deploy_read' : 'deploy_write';
+  }
+  if (shouldRoutePersonalAgent) return 'write';
   if (actionKind === 'approve' || actionKind === 'reject') return 'write';
   if (cmd === 'invite') return 'invite';
-  if (cmd === 'deploy') {
-    return cmdArgs.trim().toLowerCase().startsWith('status') ? 'deploy_read' : 'deploy_write';
-  }
   if (cmd === 'help' || cmd === 'status') return 'read';
   return 'write';
 }
@@ -341,7 +340,8 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     if (policyBlock) return policyBlock;
 
     if (event.contextMeta?.nonTextAttachment === true) {
-      const isZhAttachment = event.text.trim()
+      const hasUserText = event.contextMeta?.syntheticAttachmentPlaceholder !== true && Boolean(event.text.trim());
+      const isZhAttachment = hasUserText
         ? isChinesePrompt(event.text)
         : (channel.platform === 'feishu' && channel.config.domain !== 'lark');
       const outbound = buildChannelErrorOutbound({
@@ -797,4 +797,4 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     abortChannelTurns,
   };
 }
-
+export type ChannelRouter = ReturnType<typeof createChannelRouter>;

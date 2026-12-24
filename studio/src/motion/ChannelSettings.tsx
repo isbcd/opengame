@@ -577,7 +577,7 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
                   onClick={() => openCreateForm(spec.id)}
                 >
                   <RemixIcon name="add-line" size={14} />
-                  <span>{t('Connect', undefined, 'channel')}</span>
+                  <span>{t('Connect (channel)')}</span>
                 </Button>
               </article>
             );

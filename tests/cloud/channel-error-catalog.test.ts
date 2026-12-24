@@ -405,7 +405,11 @@ test('service.testDraft enriches Feishu "app do not have bot" with FEISHU_BOT_NO
 
   const coordinator = createLocalChannelCoordinator();
   const mockStore = {} as never;
-  const mockRouter = { handleInbound: async () => ({ handled: false, replies: [] }), abortChannelTurns: () => 0 };
+  const mockRouter = {
+    handleInbound: async () => ({ handled: false, replies: [] }),
+    handleConcurrencyLimited: async () => {},
+    abortChannelTurns: () => 0,
+  };
   const service = createChannelService({
     store: mockStore,
     coordinator,

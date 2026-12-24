@@ -26,6 +26,7 @@ import {
   type OdiArchiveContextInfo,
 } from './brain-prompt.ts';
 import { formatPaTemplate, paRuntimeMessages } from './i18n.ts';
+import { hasChineseChars } from './runtime-intent.ts';
 import type { ExtractedMemoryCandidate } from './memory-extractor.ts';
 import {
   buildSessionActions,

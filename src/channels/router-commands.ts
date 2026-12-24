@@ -524,7 +524,10 @@ export async function handleChannelSlashCommand(params: {
     }
 
     const tokens = cmdArgs.split(/\s+/).filter(Boolean);
-    const subAction = tokens[0] === 'status' || tokens[0] === 'stop' ? tokens.shift()! : 'publish';
+    const firstLower = tokens[0]?.toLowerCase();
+    const subAction = firstLower === 'status' || firstLower === 'stop' || firstLower === 'publish'
+      ? (tokens.shift()!.toLowerCase() as 'status' | 'stop' | 'publish')
+      : 'publish';
     const deployAction: ChannelActorAction = subAction === 'status' ? 'deploy_read' : 'deploy_write';
     if (isCollaborator && subAction !== 'status') {
       const replies = await emitChannelReplies(deps, fetchImpl, channel, event, [{
@@ -549,8 +552,9 @@ export async function handleChannelSlashCommand(params: {
         return { handled: false, command: 'deploy', ignoredReason: 'forbidden', replies };
       }
     }
-    const explicitKind = tokens[0] === 'game' || tokens[0] === 'design' || tokens[0] === 'motion'
-      ? (tokens.shift() as ChannelDeployTargetKind)
+    const kindLower = tokens[0]?.toLowerCase();
+    const explicitKind = kindLower === 'game' || kindLower === 'design' || kindLower === 'motion'
+      ? (tokens.shift()!.toLowerCase() as ChannelDeployTargetKind)
       : undefined;
     const explicitProjectId = tokens[0] && tokens[0] !== existingSession?.superAgentChatId ? tokens[0] : undefined;
 

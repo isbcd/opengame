@@ -651,19 +651,19 @@
       "locales": {
         "zh-CN": {
           "title": "暂不支持该类型附件",
-          "summary": "当前阶段仅支持常规图片与常见文档附件，暂不支持此文件类型。",
+          "summary": "云端一期暂不支持直接解析飞书聊天中的图片或文件附件。",
           "bullets": [
-            "请改用常见的图片（PNG/JPEG/WebP）或纯文本描述",
-            "你也可以直接前往工作台上传与编辑素材"
+            "请改用纯文本描述需求或发送链接",
+            "如需上传图片或文件素材，请前往工作台操作"
           ],
           "actions": [{ "id": "studio", "label": "前往工作台", "kind": "link", "url": "{{odiUrl}}" }]
         },
         "en-US": {
           "title": "Attachment type not yet supported",
-          "summary": "This attachment format is not supported in the current phase.",
+          "summary": "Direct image and file attachment parsing is not supported in Phase 1.",
           "bullets": [
-            "Send a standard image (PNG/JPEG/WebP) or describe the asset in text",
-            "You can also upload assets directly inside Studio"
+            "Describe your request in plain text or share a link instead",
+            "Upload images or files directly inside Studio when needed"
           ],
           "actions": [{ "id": "studio", "label": "Open Studio", "kind": "link", "url": "{{odiUrl}}" }]
         }
