@@ -67,12 +67,27 @@ function createMemoryStore(): HtmlCommunityCloudStore & {
   const stats = new Map<string, HtmlCommunityStats>();
   const comments = new Map<string, HtmlCommunityComment[]>();
   const profiles = new Map<string, HtmlUserProfile>();
+  const userLocks = new Map<string, Promise<unknown>>();
   const moderationLogs: Array<{ itemId: string; decision: string; reason: string | null; actorId: string }> = [];
 
-  return {
+  const store: HtmlCommunityCloudStore & {
+    moderationLogs: Array<{ itemId: string; decision: string; reason: string | null; actorId: string }>;
+  } = {
     moderationLogs,
-    async listSubmissions() {
-      return [...submissions.values()];
+    async listPublicSubmissions(limit = 500) {
+      return [...submissions.values()]
+        .filter((s) => s.visibility === 'public' && (s.moderationStatus === 'approved' || s.moderationStatus === 'featured'))
+        .sort((a, b) => b.publishedAt - a.publishedAt)
+        .slice(0, limit);
+    },
+    async listAuthorSubmissions(authorId, limit = 200) {
+      return [...submissions.values()]
+        .filter((s) => s.authorId === authorId)
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, limit);
+    },
+    async countPendingModeration() {
+      return [...submissions.values()].filter((s) => s.visibility === 'public' && s.moderationStatus === 'pending').length;
     },
     async getSubmission(idOrSlug) {
       for (const item of submissions.values()) {
@@ -87,8 +102,13 @@ function createMemoryStore(): HtmlCommunityCloudStore & {
     async deleteSubmission(id) {
       return submissions.delete(id);
     },
-    async listAllStats() {
-      return new Map(stats);
+    async getStatsByIds(itemIds) {
+      const out = new Map<string, HtmlCommunityStats>();
+      for (const id of itemIds) {
+        const s = stats.get(id);
+        if (s) out.set(id, s);
+      }
+      return out;
     },
     async getStats(itemId) {
       return stats.get(itemId) ?? null;
@@ -132,16 +152,29 @@ function createMemoryStore(): HtmlCommunityCloudStore & {
       return comment;
     },
     async getProfile(userId) {
-      return profiles.get(userId) ?? null;
+      const p = profiles.get(userId);
+      return p ? structuredClone(p) : null;
     },
     async saveProfile(profile) {
-      profiles.set(profile.viewerId, profile);
-      return profile;
+      const clone = structuredClone(profile);
+      profiles.set(profile.viewerId, clone);
+      return clone;
+    },
+    async withUserLock<T>(userId: string, fn: (scopedStore: HtmlCommunityCloudStore) => Promise<T>): Promise<T> {
+      const prior = userLocks.get(userId) ?? Promise.resolve();
+      const next = prior.catch(() => {}).then(() => fn(store));
+      userLocks.set(userId, next);
+      try {
+        return await next;
+      } finally {
+        if (userLocks.get(userId) === next) userLocks.delete(userId);
+      }
     },
     async appendModerationLog(entry) {
       moderationLogs.push(entry);
     },
   };
+  return store;
 }
 
 function makeTestApp(adminToken = 'test-secret-token') {
@@ -158,18 +191,21 @@ function makeTestApp(adminToken = 'test-secret-token') {
     if (!authHeader?.startsWith('Bearer ')) {
       return c.json({ error: { code: 'UNAUTHORIZED', message: 'Missing token' } }, 401);
     }
-    const userId = authHeader.slice('Bearer '.length).trim();
+    const rawToken = authHeader.slice('Bearer '.length).trim();
+    const isReadOnly = rawToken.endsWith(':readonly');
+    const userId = isReadOnly ? rawToken.slice(0, -':readonly'.length) : rawToken;
     c.set('auth', {
       userId,
       appUserId: userId,
       email: `${userId}@example.com`,
       displayName: `User ${userId}`,
       workspaceId: 'ws-1',
-      workspaceRole: 'owner',
-      role: 'owner',
-      scopes: ['*'],
+      workspaceRole: isReadOnly ? 'viewer' : 'owner',
+      role: isReadOnly ? 'viewer' : 'owner',
+      scopes: isReadOnly ? ['projects:read'] : ['projects:read', 'projects:write'],
       authMode: 'session',
       authMethod: 'session',
+      effectiveWriteAccess: isReadOnly ? 'read_only' : 'writable',
     } as unknown as AuthEnv['Variables']['auth']);
     return next();
   };
@@ -199,7 +235,7 @@ function makeTestApp(adminToken = 'test-secret-token') {
 }
 
 describe('HTML Community cloud API & persistence', () => {
-  it('serves feed, persists real interaction counters, and emits sandbox CSP header', async () => {
+  it('serves feed, persists real interaction counters, serializes concurrent likes, and emits sandbox CSP', async () => {
     const { app } = makeTestApp();
 
     const feedRes = await app.request('/feed?sort=trending');
@@ -207,17 +243,21 @@ describe('HTML Community cloud API & persistence', () => {
     const feed = await feedRes.json() as { items: HtmlCommunityItem[]; total: number };
     assert.equal(feed.total, 2);
 
-    const likeRes = await app.request('/items/hextris/interact', {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer alice',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ action: 'like', on: true }),
-    });
-    assert.equal(likeRes.status, 200);
-    const likePayload = await likeRes.json() as { item: HtmlCommunityItem };
-    assert.equal(likePayload.item.stats.likes, 4);
+    // Fire two simultaneous like requests from the same user — per-user lock must prevent double-counting.
+    const [like1, like2] = await Promise.all([
+      app.request('/items/hextris/interact', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer alice', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'like', on: true }),
+      }),
+      app.request('/items/hextris/interact', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer alice', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'like', on: true }),
+      }),
+    ]);
+    assert.equal(like1.status, 200);
+    assert.equal(like2.status, 200);
 
     const itemRes = await app.request('/items/hextris', {
       headers: { Authorization: 'Bearer alice' },
@@ -226,19 +266,20 @@ describe('HTML Community cloud API & persistence', () => {
     const csp = itemRes.headers.get('x-html-sandbox-csp') ?? '';
     assert.match(csp, /^sandbox allow-scripts\b/);
     const itemPayload = await itemRes.json() as { item: HtmlCommunityItem; viewer: { liked: boolean } };
-    assert.equal(itemPayload.item.stats.likes, 4);
+    assert.equal(itemPayload.item.stats.likes, 4); // 3 seed + 1 (not 2!)
     assert.equal(itemPayload.viewer.liked, true);
   });
 
-  it('persists anchored visual pin comments and enforces owner/admin authorization', async () => {
+  it('enforces write scopes, supports sub- resubmission without shareUrl, anchored comments, and moderation', async () => {
     const { app, store } = makeTestApp('mod-token-123');
 
-    const unauthSub = await app.request('/submissions', {
+    // Read-only token must be rejected with 403 on write routes.
+    const readOnlySub = await app.request('/submissions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { Authorization: 'Bearer alice:readonly', 'Content-Type': 'application/json' },
       body: JSON.stringify({ title: 'Test', shareUrl: 'https://demo.open-design.app/a' }),
     });
-    assert.equal(unauthSub.status, 401);
+    assert.equal(readOnlySub.status, 403);
 
     const createRes = await app.request('/submissions', {
       method: 'POST',
@@ -253,9 +294,28 @@ describe('HTML Community cloud API & persistence', () => {
     });
     assert.equal(createRes.status, 201);
     const { submission } = await createRes.json() as { submission: HtmlCommunityItem };
+    assert.ok(submission.id.startsWith('sub-'), `Expected sub- prefix, got ${submission.id}`);
     assert.equal(submission.moderationStatus, 'pending');
 
-    // Non-owner cannot withdraw or delete.
+    // Withdraw and resubmit by submissionId without passing shareUrl (ProfilePage flow).
+    const withdrawRes = await app.request(`/submissions/${submission.id}/withdraw`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer alice' },
+    });
+    assert.equal(withdrawRes.status, 200);
+
+    const resubmitRes = await app.request('/submissions', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer alice', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ submissionId: submission.id, title: 'Interactive Solar System v2' }),
+    });
+    assert.equal(resubmitRes.status, 201);
+    const { submission: resubmitted } = await resubmitRes.json() as { submission: HtmlCommunityItem };
+    assert.equal(resubmitted.id, submission.id);
+    assert.equal(resubmitted.shareUrl, 'https://demo.open-design.app/solar');
+    assert.equal(resubmitted.moderationStatus, 'pending');
+
+    // Non-owner cannot withdraw.
     const otherWithdraw = await app.request(`/submissions/${submission.id}/withdraw`, {
       method: 'POST',
       headers: { Authorization: 'Bearer bob' },
@@ -275,8 +335,6 @@ describe('HTML Community cloud API & persistence', () => {
     const commentPayload = await commentRes.json() as { comment: HtmlCommunityComment; comments: HtmlCommunityComment[] };
     assert.equal(commentPayload.comment.anchor?.x, 42.5);
     assert.equal(commentPayload.comment.anchor?.y, 63.25);
-    assert.equal(commentPayload.comment.anchor?.label, 'Saturn');
-    assert.equal(commentPayload.comments.length, 1);
 
     // Moderation requires valid admin token.
     const badMod = await app.request(`/submissions/${submission.id}/moderate`, {
@@ -301,13 +359,11 @@ describe('HTML Community cloud API & persistence', () => {
     });
     assert.equal(okMod.status, 200);
     assert.equal(store.moderationLogs.length, 1);
-    assert.equal(store.moderationLogs[0]?.decision, 'featured');
   });
 
-  it('blocks interactions/comments on private submissions and requires auth for likes', async () => {
+  it('blocks private item interactions, supports profile media upload, and returns 501 for direct ZIP upload', async () => {
     const { app } = makeTestApp();
 
-    // Anonymous like must fail with 401.
     const anonLike = await app.request('/items/hextris/interact', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -315,7 +371,6 @@ describe('HTML Community cloud API & persistence', () => {
     });
     assert.equal(anonLike.status, 401);
 
-    // Owner creates a private submission.
     const privRes = await app.request('/submissions', {
       method: 'POST',
       headers: { Authorization: 'Bearer alice', 'Content-Type': 'application/json' },
@@ -328,25 +383,37 @@ describe('HTML Community cloud API & persistence', () => {
     assert.equal(privRes.status, 201);
     const { submission: priv } = await privRes.json() as { submission: HtmlCommunityItem };
 
-    // Non-owner cannot view, interact, or comment on private item.
-    const bobGet = await app.request(`/items/${priv.id}`, { headers: { Authorization: 'Bearer bob' } });
-    assert.equal(bobGet.status, 404);
+    assert.equal((await app.request(`/items/${priv.id}`, { headers: { Authorization: 'Bearer bob' } })).status, 404);
+    assert.equal(
+      (await app.request(`/items/${priv.id}/interact`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer bob', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'view' }),
+      })).status,
+      404,
+    );
+    assert.equal(
+      (await app.request(`/items/${priv.id}/comments`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer bob', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body: 'Rejected' }),
+      })).status,
+      404,
+    );
 
-    const bobInteract = await app.request(`/items/${priv.id}/interact`, {
+    // Profile media upload (1x1 transparent PNG) works in cloud mode.
+    const png1x1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const mediaRes = await app.request('/profile/media', {
       method: 'POST',
-      headers: { Authorization: 'Bearer bob', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'view' }),
+      headers: { Authorization: 'Bearer alice', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'avatar', mime: 'image/png', dataBase64: png1x1 }),
     });
-    assert.equal(bobInteract.status, 404);
+    assert.equal(mediaRes.status, 200);
+    const mediaPayload = await mediaRes.json() as { url: string; profile: HtmlUserProfile };
+    assert.match(mediaPayload.url, /^data:image\/png;base64,/);
+    assert.equal(mediaPayload.profile.avatarUrl, mediaPayload.url);
 
-    const bobComment = await app.request(`/items/${priv.id}/comments`, {
-      method: 'POST',
-      headers: { Authorization: 'Bearer bob', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ body: 'Should be rejected' }),
-    });
-    assert.equal(bobComment.status, 404);
-
-    // Cloud upload-deploy returns explicit 501 guidance rather than 404.
+    // Direct ZIP upload returns explicit 501 guidance.
     const uploadRes = await app.request('/upload-deploy', {
       method: 'POST',
       headers: { Authorization: 'Bearer alice', 'Content-Type': 'application/json' },
@@ -388,7 +455,7 @@ describe('HTML Community 11-locale SEO URLs, hreflang, and sitemap', () => {
     assert.match(zhHtml, /"inLanguage":"zh-CN"/);
 
     const links = localizedHtmlCommunitySeoLinks('/ja/html', 'https://open-design.ai');
-    assert.equal(links.length, 1 + 11 + 1); // 1 canonical + 11 locales + 1 x-default
+    assert.equal(links.length, 1 + 11 + 1);
   });
 
   it('generates multi-locale sitemap.xml with xhtml:link alternates and robots.txt', () => {

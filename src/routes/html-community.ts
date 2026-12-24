@@ -14,6 +14,7 @@ import {
 import type { AuthEnv } from '../auth/middleware.ts';
 import { parseCookies, readBrowserSessionToken } from '../auth/session.ts';
 import type { AuthStore } from '../auth/store.ts';
+import { hasMinRole, hasScope, isWorkspaceWritable } from '../contracts/auth.ts';
 import { buildGamePlayCsp } from '../infra/game-play-csp.ts';
 import { resolveTrustedClientIp, type WindowedRateLimiter } from '../infra/request-rate-limit.ts';
 import {
@@ -31,20 +32,24 @@ const safeUrlSchema = z
     message: 'URL must be an https:// URL or relative path',
   });
 
-const submissionBodySchema = z.object({
-  submissionId: z.string().trim().max(128).optional(),
-  title: z.string().trim().min(1).max(160),
-  description: z.string().trim().max(2000).optional(),
-  category: z.enum(HTML_COMMUNITY_CATEGORIES).optional(),
-  tags: z.array(z.string().trim().max(48)).max(12).optional(),
-  shareUrl: safeUrlSchema,
-  previewUrl: safeUrlSchema.optional(),
-  coverUrl: safeUrlSchema.nullish(),
-  visibility: z.enum(HTML_COMMUNITY_VISIBILITIES).optional(),
-  allowRemix: z.boolean().optional(),
-  sourceRepoUrl: safeUrlSchema.nullish(),
-  sourceLicense: z.string().trim().max(64).nullish(),
-});
+const submissionBodySchema = z
+  .object({
+    submissionId: z.string().trim().max(128).optional(),
+    title: z.string().trim().min(1).max(160).optional(),
+    description: z.string().trim().max(2000).optional(),
+    category: z.enum(HTML_COMMUNITY_CATEGORIES).optional(),
+    tags: z.array(z.string().trim().max(48)).max(12).optional(),
+    shareUrl: safeUrlSchema.optional(),
+    previewUrl: safeUrlSchema.optional(),
+    coverUrl: safeUrlSchema.nullish(),
+    visibility: z.enum(HTML_COMMUNITY_VISIBILITIES).optional(),
+    allowRemix: z.boolean().optional(),
+    sourceRepoUrl: safeUrlSchema.nullish(),
+    sourceLicense: z.string().trim().max(64).nullish(),
+  })
+  .refine((data) => Boolean(data.submissionId || (data.title && data.shareUrl)), {
+    message: 'Either submissionId or both title and shareUrl are required',
+  });
 
 const interactBodySchema = z.object({
   action: z.enum(['view', 'dwell', 'like', 'reaction', 'bookmark', 'remix', 'share', 'comment', 'not_interested']),
@@ -73,6 +78,12 @@ const profilePatchSchema = z.object({
   avatarUrl: safeUrlSchema.nullish(),
   coverUrl: safeUrlSchema.nullish(),
   coverPreset: z.enum(HTML_PROFILE_COVER_PRESETS).optional(),
+});
+
+const profileMediaSchema = z.object({
+  kind: z.enum(['avatar', 'cover']),
+  dataBase64: z.string().min(1).max(800_000),
+  mime: z.string().trim().min(1).max(64),
 });
 
 const followsPatchSchema = z.object({
@@ -105,10 +116,27 @@ export function buildHtmlCommunitySandboxCsp(options: {
 
 function handleRouteError(c: Context, err: unknown) {
   if (err instanceof HtmlCommunityCloudError) {
-    return c.json({ error: { code: err.code, message: err.message } }, err.status as 400 | 401 | 403 | 404 | 409 | 500);
+    return c.json(
+      { error: { code: err.code, message: err.message } },
+      err.status as 400 | 401 | 403 | 404 | 409 | 413 | 500,
+    );
   }
   return c.json({ error: { code: 'INTERNAL_ERROR', message: 'HTML Community request failed' } }, 500);
 }
+
+const requireWriteAccess: MiddlewareHandler<AuthEnv> = async (c, next) => {
+  const auth = c.get('auth');
+  if (!auth) {
+    return c.json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } }, 401);
+  }
+  if (!hasScope(auth, 'projects:write')) {
+    return c.json({ error: { code: 'INSUFFICIENT_SCOPE', message: "Missing required scope 'projects:write'" } }, 403);
+  }
+  if (!hasMinRole(auth, 'editor') || !isWorkspaceWritable(auth)) {
+    return c.json({ error: { code: 'FORBIDDEN', message: 'Write access is required for this operation' } }, 403);
+  }
+  return next();
+};
 
 export function createHtmlCommunityRoutes(deps: {
   service: HtmlCommunityCloudService;
@@ -222,6 +250,10 @@ export function createHtmlCommunityRoutes(deps: {
     }
     const parsed = interactBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: { code: 'INVALID_ARGUMENT', message: 'Invalid interaction payload' } }, 400);
+    const auth = c.get('auth');
+    if (auth && (!hasScope(auth, 'projects:write') || !hasMinRole(auth, 'editor') || !isWorkspaceWritable(auth))) {
+      return c.json({ error: { code: 'FORBIDDEN', message: 'Write access is required for authenticated interactions' } }, 403);
+    }
     try {
       const viewer = await resolveViewer(c);
       const result = await deps.service.interact(viewer, c.req.param('id'), parsed.data);
@@ -231,7 +263,7 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.post('/items/:id/comments', bodyLimit({ maxSize: 32 * 1024 }), deps.authenticate, async (c) => {
+  app.post('/items/:id/comments', bodyLimit({ maxSize: 32 * 1024 }), deps.authenticate, requireWriteAccess, async (c) => {
     if (!(await checkWriteLimit(c, 'html-community-comment', 20))) {
       return c.json({ error: { code: 'RATE_LIMITED', message: 'Too many requests' } }, 429);
     }
@@ -246,7 +278,7 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.post('/submissions', bodyLimit({ maxSize: 64 * 1024 }), deps.authenticate, async (c) => {
+  app.post('/submissions', bodyLimit({ maxSize: 64 * 1024 }), deps.authenticate, requireWriteAccess, async (c) => {
     if (!(await checkWriteLimit(c, 'html-community-submit', 15))) {
       return c.json({ error: { code: 'RATE_LIMITED', message: 'Too many requests' } }, 429);
     }
@@ -261,7 +293,7 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.post('/submissions/:id/withdraw', deps.authenticate, async (c) => {
+  app.post('/submissions/:id/withdraw', deps.authenticate, requireWriteAccess, async (c) => {
     try {
       const viewer = await resolveViewer(c);
       const result = await deps.service.withdrawSubmission(viewer, c.req.param('id'));
@@ -271,7 +303,7 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.delete('/submissions/:id', deps.authenticate, async (c) => {
+  app.delete('/submissions/:id', deps.authenticate, requireWriteAccess, async (c) => {
     try {
       const viewer = await resolveViewer(c);
       const result = await deps.service.deleteSubmission(viewer, c.req.param('id'));
@@ -281,7 +313,7 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.post('/submissions/:id/moderate', bodyLimit({ maxSize: 16 * 1024 }), deps.authenticate, async (c) => {
+  app.post('/submissions/:id/moderate', bodyLimit({ maxSize: 16 * 1024 }), deps.authenticate, requireWriteAccess, async (c) => {
     const parsed = moderateBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: { code: 'INVALID_ARGUMENT', message: 'Invalid moderation payload' } }, 400);
     try {
@@ -308,7 +340,7 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.put('/profile', bodyLimit({ maxSize: 32 * 1024 }), deps.authenticate, async (c) => {
+  app.put('/profile', bodyLimit({ maxSize: 32 * 1024 }), deps.authenticate, requireWriteAccess, async (c) => {
     const parsed = profilePatchSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: { code: 'INVALID_ARGUMENT', message: 'Invalid profile payload' } }, 400);
     try {
@@ -319,7 +351,21 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.put('/follows', bodyLimit({ maxSize: 16 * 1024 }), deps.authenticate, async (c) => {
+  app.post('/profile/media', bodyLimit({ maxSize: 900 * 1024 }), deps.authenticate, requireWriteAccess, async (c) => {
+    if (!(await checkWriteLimit(c, 'html-community-profile-media', 10))) {
+      return c.json({ error: { code: 'RATE_LIMITED', message: 'Too many requests' } }, 429);
+    }
+    const parsed = profileMediaSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: { code: 'INVALID_ARGUMENT', message: 'Invalid profile media payload' } }, 400);
+    try {
+      const viewer = await resolveViewer(c);
+      return c.json(await deps.service.uploadProfileMedia(viewer, parsed.data));
+    } catch (err) {
+      return handleRouteError(c, err);
+    }
+  });
+
+  app.put('/follows', bodyLimit({ maxSize: 16 * 1024 }), deps.authenticate, requireWriteAccess, async (c) => {
     const parsed = followsPatchSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: { code: 'INVALID_ARGUMENT', message: 'Invalid follows payload' } }, 400);
     try {
@@ -334,7 +380,7 @@ export function createHtmlCommunityRoutes(deps: {
     return c.json({ projects: [] });
   });
 
-  app.post('/upload-deploy', deps.authenticate, async (c) => {
+  app.post('/upload-deploy', deps.authenticate, requireWriteAccess, async (c) => {
     return c.json(
       {
         error: {

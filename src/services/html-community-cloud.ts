@@ -50,6 +50,9 @@ const STATEFUL_TOGGLE_ACTIONS = new Set<HtmlUserEngagementAction>([
   'not_interested',
 ]);
 
+const ALLOWED_PROFILE_MEDIA_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+const MAX_PROFILE_MEDIA_BYTES = 512 * 1024;
+
 function emptyStats(): HtmlCommunityStats {
   return { views: 0, plays: 0, likes: 0, remixes: 0, comments: 0, shares: 0, reactions: {} };
 }
@@ -131,32 +134,38 @@ export class HtmlCommunityCloudService {
     this.adminToken = options.adminToken?.trim() || undefined;
   }
 
-  private async loadBoundedCorpus(limit = 500): Promise<HtmlCommunityItem[]> {
-    const [seeded, submissions, statsMap] = await Promise.all([
-      this.loadCatalog(),
-      this.store.listSubmissions(limit),
-      this.store.listAllStats(limit + 500),
-    ]);
+  private async attachStats(
+    seeded: readonly HtmlCommunityItem[],
+    submissions: readonly HtmlCommunityItem[],
+    store: HtmlCommunityCloudStore = this.store,
+  ): Promise<HtmlCommunityItem[]> {
+    const ids = [...seeded.map((i) => i.id), ...submissions.map((s) => s.id)];
+    const statsMap = await store.getStatsByIds(ids);
     const byId = new Map<string, HtmlCommunityItem>();
     for (const item of seeded) {
-      byId.set(item.id, {
-        ...item,
-        stats: mergeStats(item.stats, statsMap.get(item.id)),
-      });
+      byId.set(item.id, { ...item, stats: mergeStats(item.stats, statsMap.get(item.id)) });
     }
     for (const sub of submissions) {
-      byId.set(sub.id, {
-        ...sub,
-        stats: statsMap.get(sub.id) ?? sub.stats,
-      });
+      byId.set(sub.id, { ...sub, stats: statsMap.get(sub.id) ?? sub.stats });
     }
     return [...byId.values()];
   }
 
-  private async resolveSingleItem(idOrSlug: string): Promise<{ item: HtmlCommunityItem; baseStats: HtmlCommunityStats } | null> {
-    const sub = await this.store.getSubmission(idOrSlug);
+  private async loadPublicCorpus(limit = 500): Promise<HtmlCommunityItem[]> {
+    const [seeded, submissions] = await Promise.all([
+      this.loadCatalog(),
+      this.store.listPublicSubmissions(limit),
+    ]);
+    return this.attachStats(seeded, submissions);
+  }
+
+  private async resolveSingleItem(
+    idOrSlug: string,
+    store: HtmlCommunityCloudStore = this.store,
+  ): Promise<{ item: HtmlCommunityItem; baseStats: HtmlCommunityStats } | null> {
+    const sub = await store.getSubmission(idOrSlug);
     if (sub) {
-      const persisted = await this.store.getStats(sub.id);
+      const persisted = await store.getStats(sub.id);
       return {
         item: { ...sub, stats: persisted ?? sub.stats },
         baseStats: emptyStats(),
@@ -165,21 +174,24 @@ export class HtmlCommunityCloudService {
     const seeded = await this.loadCatalog();
     const match = seeded.find((entry) => entry.id === idOrSlug || entry.slug === idOrSlug);
     if (!match) return null;
-    const persisted = await this.store.getStats(match.id);
+    const persisted = await store.getStats(match.id);
     return {
       item: { ...match, stats: mergeStats(match.stats, persisted) },
       baseStats: match.stats,
     };
   }
 
-  private async resolveProfile(viewer: HtmlCloudViewer): Promise<HtmlUserProfile> {
+  private async resolveProfile(
+    viewer: HtmlCloudViewer,
+    store: HtmlCommunityCloudStore = this.store,
+  ): Promise<HtmlUserProfile> {
     if (!viewer.userId) return defaultProfile(viewer);
-    const existing = await this.store.getProfile(viewer.userId);
+    const existing = await store.getProfile(viewer.userId);
     return existing ?? defaultProfile(viewer);
   }
 
   async listPublicSeoItems(): Promise<HtmlCommunityItem[]> {
-    const corpus = await this.loadBoundedCorpus(1000);
+    const corpus = await this.loadPublicCorpus(1000);
     return corpus.filter((item) => isVisibleInPublicHtmlCommunity(item));
   }
 
@@ -204,9 +216,10 @@ export class HtmlCommunityCloudService {
       seed?: string;
     } = {},
   ): Promise<HtmlCommunityFeedResponse> {
-    const [corpus, profile] = await Promise.all([
-      this.loadBoundedCorpus(500),
+    const [corpus, profile, pendingModerationCount] = await Promise.all([
+      this.loadPublicCorpus(500),
       this.resolveProfile(viewer),
+      this.store.countPendingModeration(),
     ]);
     const offset = params.cursor ? Math.max(0, Number.parseInt(params.cursor, 10) || 0) : 0;
     const limit = Math.min(60, Math.max(1, params.limit ?? 24));
@@ -221,9 +234,6 @@ export class HtmlCommunityCloudService {
       seed: params.seed,
       excludeIds: params.excludeIds?.length ? new Set(params.excludeIds) : undefined,
     });
-    const pendingModerationCount = corpus.filter(
-      (item) => item.visibility === 'public' && item.moderationStatus === 'pending',
-    ).length;
 
     return {
       items: ranked.items,
@@ -265,7 +275,7 @@ export class HtmlCommunityCloudService {
     const { item } = resolved;
     const [comments, corpus] = await Promise.all([
       this.store.listComments(item.id),
-      this.loadBoundedCorpus(200),
+      this.loadPublicCorpus(200),
     ]);
     const related = corpus
       .filter((entry) => entry.id !== item.id && isVisibleInPublicHtmlCommunity(entry))
@@ -288,11 +298,11 @@ export class HtmlCommunityCloudService {
     viewer: HtmlCloudViewer,
     input: {
       submissionId?: string;
-      title: string;
+      title?: string;
       description?: string;
       category?: HtmlCommunityCategory;
       tags?: string[];
-      shareUrl: string;
+      shareUrl?: string;
       previewUrl?: string;
       coverUrl?: string | null;
       visibility?: HtmlCommunityVisibility;
@@ -305,32 +315,42 @@ export class HtmlCommunityCloudService {
       throw new HtmlCommunityCloudError(401, 'UNAUTHORIZED', 'Sign in to publish to HTML Community');
     }
     const existing = input.submissionId ? await this.store.getSubmission(input.submissionId) : null;
+    if (input.submissionId && !existing) {
+      throw new HtmlCommunityCloudError(404, 'NOT_FOUND', 'Submission not found');
+    }
     if (existing && existing.authorId !== viewer.userId) {
       throw new HtmlCommunityCloudError(403, 'FORBIDDEN', 'Only the owner can update this submission');
     }
+    const resolvedTitle = (input.title ?? existing?.title ?? '').trim();
+    const resolvedShareUrl = (input.shareUrl ?? existing?.shareUrl ?? '').trim();
+    if (!resolvedTitle || !resolvedShareUrl) {
+      throw new HtmlCommunityCloudError(400, 'INVALID_ARGUMENT', 'title and shareUrl are required');
+    }
+
     const now = Date.now();
-    const id = existing?.id ?? `html-${randomUUID().slice(0, 12)}`;
-    const slug = existing?.slug ?? `${safeSlug(input.title)}-${id.slice(-6)}`;
-    const visibility: HtmlCommunityVisibility = input.visibility ?? existing?.visibility ?? 'public';
+    // Use `sub-` prefix so Studio ProfilePage preview/withdraw/resubmit actions recognize cloud submissions.
+    const id = existing?.id ?? `sub-${randomUUID().slice(0, 12)}`;
+    const slug = existing?.slug ?? `${safeSlug(resolvedTitle)}-${id.slice(-6)}`;
+    const visibility: HtmlCommunityVisibility = input.visibility ?? (existing ? 'public' : 'public');
     const tags = normalizeHtmlTags(input.tags ?? existing?.tags ?? []);
     const category = input.category
       ? normalizeHtmlCategory(input.category)
-      : inferHtmlCategoryFromMetadata({ title: input.title, description: input.description, tags });
+      : existing?.category ?? inferHtmlCategoryFromMetadata({ title: resolvedTitle, description: input.description, tags });
 
     const item: HtmlCommunityItem = {
       id,
       slug,
-      title: input.title.trim(),
+      title: resolvedTitle,
       description: (input.description ?? existing?.description ?? '').trim(),
       category,
       tags,
       sourceKind: 'user-published',
       deploymentMode: 'cloud',
-      shareUrl: input.shareUrl,
-      previewUrl: input.previewUrl || input.shareUrl,
-      coverUrl: input.coverUrl ?? existing?.coverUrl ?? null,
-      sourceRepoUrl: input.sourceRepoUrl ?? existing?.sourceRepoUrl ?? null,
-      sourceLicense: input.sourceLicense ?? existing?.sourceLicense ?? null,
+      shareUrl: resolvedShareUrl,
+      previewUrl: input.previewUrl || existing?.previewUrl || resolvedShareUrl,
+      coverUrl: input.coverUrl !== undefined ? input.coverUrl : (existing?.coverUrl ?? null),
+      sourceRepoUrl: input.sourceRepoUrl !== undefined ? input.sourceRepoUrl : (existing?.sourceRepoUrl ?? null),
+      sourceLicense: input.sourceLicense !== undefined ? input.sourceLicense : (existing?.sourceLicense ?? null),
       authorId: viewer.userId,
       authorName: viewer.displayName,
       authorHandle: viewer.handle,
@@ -396,75 +416,80 @@ export class HtmlCommunityCloudService {
     if (STATEFUL_TOGGLE_ACTIONS.has(input.action) && (!viewer.signedIn || !viewer.userId)) {
       throw new HtmlCommunityCloudError(401, 'UNAUTHORIZED', 'Sign in to like, react, or bookmark creations');
     }
-    const resolved = await this.resolveSingleItem(itemId);
-    if (!resolved || !canViewItem(resolved.item, viewer)) {
-      throw new HtmlCommunityCloudError(404, 'NOT_FOUND', 'HTML creation not found');
-    }
-    const { item: target, baseStats } = resolved;
 
-    const profile = await this.resolveProfile(viewer);
-    const toggleOn = input.on ?? true;
-    const delta: HtmlStatsDelta = {};
+    const execute = async (scopedStore: HtmlCommunityCloudStore) => {
+      const resolved = await this.resolveSingleItem(itemId, scopedStore);
+      if (!resolved || !canViewItem(resolved.item, viewer)) {
+        throw new HtmlCommunityCloudError(404, 'NOT_FOUND', 'HTML creation not found');
+      }
+      const { item: target, baseStats } = resolved;
+      const profile = await this.resolveProfile(viewer, scopedStore);
+      const toggleOn = input.on ?? true;
+      const delta: HtmlStatsDelta = {};
 
-    if (input.action === 'view') delta.views = 1;
-    else if (input.action === 'share') delta.shares = 1;
-    else if (input.action === 'remix') delta.remixes = 1;
-    else if (input.action === 'like') {
-      const hasLiked = profile.likedIds.includes(target.id);
-      if (toggleOn && !hasLiked) {
-        profile.likedIds = [...profile.likedIds, target.id];
-        delta.likes = 1;
-      } else if (!toggleOn && hasLiked) {
-        profile.likedIds = profile.likedIds.filter((id) => id !== target.id);
-        delta.likes = -1;
-      }
-    } else if (input.action === 'bookmark') {
-      const hasBookmarked = profile.bookmarkedIds.includes(target.id);
-      if (toggleOn && !hasBookmarked) {
-        profile.bookmarkedIds = [...profile.bookmarkedIds, target.id];
-      } else if (!toggleOn && hasBookmarked) {
-        profile.bookmarkedIds = profile.bookmarkedIds.filter((id) => id !== target.id);
-      }
-    } else if (input.action === 'not_interested') {
-      if (!profile.notInterestedIds.includes(target.id)) {
-        profile.notInterestedIds = [...profile.notInterestedIds, target.id];
-      }
-    } else if (input.action === 'reaction' && input.reaction) {
-      if ((HTML_COMMUNITY_REACTIONS as readonly string[]).includes(input.reaction)) {
-        const list = new Set(profile.reactions[target.id] ?? []);
-        if (toggleOn && !list.has(input.reaction)) {
-          list.add(input.reaction);
-          delta.reactionDelta = { id: input.reaction, delta: 1 };
-        } else if (!toggleOn && list.has(input.reaction)) {
-          list.delete(input.reaction);
-          delta.reactionDelta = { id: input.reaction, delta: -1 };
+      if (input.action === 'view') delta.views = 1;
+      else if (input.action === 'share') delta.shares = 1;
+      else if (input.action === 'remix') delta.remixes = 1;
+      else if (input.action === 'like') {
+        const hasLiked = profile.likedIds.includes(target.id);
+        if (toggleOn && !hasLiked) {
+          profile.likedIds = [...profile.likedIds, target.id];
+          delta.likes = 1;
+        } else if (!toggleOn && hasLiked) {
+          profile.likedIds = profile.likedIds.filter((id) => id !== target.id);
+          delta.likes = -1;
         }
-        profile.reactions[target.id] = [...list];
+      } else if (input.action === 'bookmark') {
+        const hasBookmarked = profile.bookmarkedIds.includes(target.id);
+        if (toggleOn && !hasBookmarked) {
+          profile.bookmarkedIds = [...profile.bookmarkedIds, target.id];
+        } else if (!toggleOn && hasBookmarked) {
+          profile.bookmarkedIds = profile.bookmarkedIds.filter((id) => id !== target.id);
+        }
+      } else if (input.action === 'not_interested') {
+        if (!profile.notInterestedIds.includes(target.id)) {
+          profile.notInterestedIds = [...profile.notInterestedIds, target.id];
+        }
+      } else if (input.action === 'reaction' && input.reaction) {
+        if ((HTML_COMMUNITY_REACTIONS as readonly string[]).includes(input.reaction)) {
+          const list = new Set(profile.reactions[target.id] ?? []);
+          if (toggleOn && !list.has(input.reaction)) {
+            list.add(input.reaction);
+            delta.reactionDelta = { id: input.reaction, delta: 1 };
+          } else if (!toggleOn && list.has(input.reaction)) {
+            list.delete(input.reaction);
+            delta.reactionDelta = { id: input.reaction, delta: -1 };
+          }
+          profile.reactions[target.id] = [...list];
+        }
       }
-    }
 
-    const persistedStats = await this.store.incrementStats(target.id, delta);
+      const persistedStats = await scopedStore.incrementStats(target.id, delta);
 
-    if (viewer.signedIn && viewer.userId) {
-      const event: HtmlUserEngagementEvent = {
-        itemId: target.id,
-        category: target.category,
-        tags: target.tags,
-        authorId: target.authorId,
-        action: input.action,
-        ...(typeof input.dwellMs === 'number' ? { dwellMs: Math.max(0, Math.min(3_600_000, input.dwellMs)) } : {}),
-        at: Date.now(),
+      if (viewer.signedIn && viewer.userId) {
+        const event: HtmlUserEngagementEvent = {
+          itemId: target.id,
+          category: target.category,
+          tags: target.tags,
+          authorId: target.authorId,
+          action: input.action,
+          ...(typeof input.dwellMs === 'number' ? { dwellMs: Math.max(0, Math.min(3_600_000, input.dwellMs)) } : {}),
+          at: Date.now(),
+        };
+        profile.engagements = [...profile.engagements.slice(-199), event];
+        profile.updatedAt = Date.now();
+        await scopedStore.saveProfile(profile);
+      }
+
+      return {
+        item: { ...target, stats: mergeStats(baseStats, persistedStats) },
+        viewer: profile,
       };
-      profile.engagements = [...profile.engagements.slice(-199), event];
-      profile.updatedAt = Date.now();
-      await this.store.saveProfile(profile);
-    }
-
-    const updatedItem: HtmlCommunityItem = {
-      ...target,
-      stats: mergeStats(baseStats, persistedStats),
     };
-    return { item: updatedItem, viewer: profile };
+
+    return viewer.signedIn && viewer.userId
+      ? this.store.withUserLock(viewer.userId, execute)
+      : execute(this.store);
   }
 
   async addComment(
@@ -516,17 +541,53 @@ export class HtmlCommunityCloudService {
   }
 
   async getProfile(viewer: HtmlCloudViewer): Promise<HtmlUserProfileResponse> {
-    const [corpus, profile] = await Promise.all([
-      this.loadBoundedCorpus(500),
+    const [profile, authorSubs, seeded] = await Promise.all([
       this.resolveProfile(viewer),
+      viewer.userId ? this.store.listAuthorSubmissions(viewer.userId, 200) : Promise.resolve([]),
+      this.loadCatalog(),
     ]);
-    const publications = viewer.userId
-      ? corpus.filter((item) => item.authorId === viewer.userId)
-      : [];
-    const savedSet = new Set(profile.bookmarkedIds);
-    const likedSet = new Set(profile.likedIds);
-    const savedItems = corpus.filter((item) => savedSet.has(item.id) && canViewItem(item, viewer));
-    const likedItems = corpus.filter((item) => likedSet.has(item.id) && canViewItem(item, viewer));
+
+    const referencedIds = new Set([...profile.bookmarkedIds, ...profile.likedIds]);
+    const seededMap = new Map(seeded.map((item) => [item.id, item]));
+    const authorSubMap = new Map(authorSubs.map((sub) => [sub.id, sub]));
+
+    const extraSubmissions: HtmlCommunityItem[] = [];
+    for (const id of referencedIds) {
+      if (seededMap.has(id) || authorSubMap.has(id)) continue;
+      const found = await this.store.getSubmission(id);
+      if (found) extraSubmissions.push(found);
+    }
+
+    const allRelevantIds = [
+      ...authorSubs.map((s) => s.id),
+      ...extraSubmissions.map((s) => s.id),
+      ...[...referencedIds].filter((id) => seededMap.has(id)),
+    ];
+    const statsMap = await this.store.getStatsByIds(allRelevantIds);
+
+    const publications = authorSubs.map((sub) => ({
+      ...sub,
+      stats: statsMap.get(sub.id) ?? sub.stats,
+    }));
+
+    const itemLookup = new Map<string, HtmlCommunityItem>();
+    for (const item of publications) itemLookup.set(item.id, item);
+    for (const sub of extraSubmissions) {
+      itemLookup.set(sub.id, { ...sub, stats: statsMap.get(sub.id) ?? sub.stats });
+    }
+    for (const id of referencedIds) {
+      const seed = seededMap.get(id);
+      if (seed && !itemLookup.has(id)) {
+        itemLookup.set(id, { ...seed, stats: mergeStats(seed.stats, statsMap.get(id)) });
+      }
+    }
+
+    const savedItems = profile.bookmarkedIds
+      .map((id) => itemLookup.get(id))
+      .filter((item): item is HtmlCommunityItem => Boolean(item && canViewItem(item, viewer)));
+    const likedItems = profile.likedIds
+      .map((id) => itemLookup.get(id))
+      .filter((item): item is HtmlCommunityItem => Boolean(item && canViewItem(item, viewer)));
 
     return {
       profile,
@@ -568,23 +629,57 @@ export class HtmlCommunityCloudService {
     if (!viewer.signedIn || !viewer.userId) {
       throw new HtmlCommunityCloudError(401, 'UNAUTHORIZED', 'Sign in to update profile');
     }
-    const profile = await this.resolveProfile(viewer);
-    const updated: HtmlUserProfile = {
-      ...profile,
-      displayName: patch.displayName?.trim().slice(0, 64) || profile.displayName,
-      handle: patch.handle?.trim().replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 32) || profile.handle,
-      bio: patch.bio !== undefined ? patch.bio.trim().slice(0, 280) : profile.bio,
-      website: patch.website !== undefined ? (patch.website?.trim().slice(0, 256) || null) : profile.website,
-      avatarUrl: patch.avatarUrl !== undefined ? (patch.avatarUrl?.trim().slice(0, 512) || null) : profile.avatarUrl,
-      coverUrl: patch.coverUrl !== undefined ? (patch.coverUrl?.trim().slice(0, 512) || null) : profile.coverUrl,
-      coverPreset:
-        patch.coverPreset && (HTML_PROFILE_COVER_PRESETS as readonly string[]).includes(patch.coverPreset)
-          ? patch.coverPreset
-          : profile.coverPreset,
-      updatedAt: Date.now(),
-    };
-    await this.store.saveProfile(updated);
-    return { profile: updated };
+    return this.store.withUserLock(viewer.userId, async (scopedStore) => {
+      const profile = await this.resolveProfile(viewer, scopedStore);
+      const updated: HtmlUserProfile = {
+        ...profile,
+        displayName: patch.displayName?.trim().slice(0, 64) || profile.displayName,
+        handle: patch.handle?.trim().replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 32) || profile.handle,
+        bio: patch.bio !== undefined ? patch.bio.trim().slice(0, 280) : profile.bio,
+        website: patch.website !== undefined ? (patch.website?.trim().slice(0, 256) || null) : profile.website,
+        avatarUrl: patch.avatarUrl !== undefined ? (patch.avatarUrl?.trim().slice(0, 512) || null) : profile.avatarUrl,
+        coverUrl: patch.coverUrl !== undefined ? (patch.coverUrl?.trim().slice(0, 512) || null) : profile.coverUrl,
+        coverPreset:
+          patch.coverPreset && (HTML_PROFILE_COVER_PRESETS as readonly string[]).includes(patch.coverPreset)
+            ? patch.coverPreset
+            : profile.coverPreset,
+        updatedAt: Date.now(),
+      };
+      await scopedStore.saveProfile(updated);
+      return { profile: updated };
+    });
+  }
+
+  async uploadProfileMedia(
+    viewer: HtmlCloudViewer,
+    input: { kind: 'avatar' | 'cover'; dataBase64: string; mime: string },
+  ): Promise<{ url: string; profile: HtmlUserProfile }> {
+    if (!viewer.signedIn || !viewer.userId) {
+      throw new HtmlCommunityCloudError(401, 'UNAUTHORIZED', 'Sign in to upload profile media');
+    }
+    const mime = input.mime.trim().toLowerCase();
+    if (!ALLOWED_PROFILE_MEDIA_MIMES.has(mime)) {
+      throw new HtmlCommunityCloudError(400, 'INVALID_MEDIA_TYPE', 'Only PNG, JPEG, WebP, and GIF images are supported');
+    }
+    const cleaned = input.dataBase64.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
+    if (!cleaned || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)) {
+      throw new HtmlCommunityCloudError(400, 'INVALID_ARGUMENT', 'Invalid base64 image payload');
+    }
+    const decoded = Buffer.from(cleaned, 'base64');
+    if (decoded.byteLength === 0 || decoded.byteLength > MAX_PROFILE_MEDIA_BYTES) {
+      throw new HtmlCommunityCloudError(413, 'PAYLOAD_TOO_LARGE', 'Profile image must be under 512 KB');
+    }
+    const dataUrl = `data:${mime};base64,${decoded.toString('base64')}`;
+    return this.store.withUserLock(viewer.userId, async (scopedStore) => {
+      const profile = await this.resolveProfile(viewer, scopedStore);
+      const updated: HtmlUserProfile = {
+        ...profile,
+        ...(input.kind === 'avatar' ? { avatarUrl: dataUrl } : { coverUrl: dataUrl }),
+        updatedAt: Date.now(),
+      };
+      await scopedStore.saveProfile(updated);
+      return { url: dataUrl, profile: updated };
+    });
   }
 
   async updateFollows(
@@ -600,27 +695,29 @@ export class HtmlCommunityCloudService {
     if (!viewer.signedIn || !viewer.userId) {
       throw new HtmlCommunityCloudError(401, 'UNAUTHORIZED', 'Sign in to update follows');
     }
-    const profile = await this.resolveProfile(viewer);
-    const on = patch.on ?? true;
-    const toggle = <T extends string>(arr: T[], value: T): T[] =>
-      on ? (arr.includes(value) ? arr : [...arr, value]) : arr.filter((v) => v !== value);
+    return this.store.withUserLock(viewer.userId, async (scopedStore) => {
+      const profile = await this.resolveProfile(viewer, scopedStore);
+      const on = patch.on ?? true;
+      const toggle = <T extends string>(arr: T[], value: T): T[] =>
+        on ? (arr.includes(value) ? arr : [...arr, value]) : arr.filter((v) => v !== value);
 
-    if (patch.category) {
-      profile.follows.categories = toggle(profile.follows.categories, normalizeHtmlCategory(patch.category));
-    }
-    if (patch.topic?.trim()) {
-      profile.follows.topics = toggle(profile.follows.topics, patch.topic.trim().toLowerCase());
-    }
-    if (patch.authorId?.trim()) {
-      profile.follows.authors = toggle(profile.follows.authors, patch.authorId.trim());
-    }
-    if (patch.resetRecommendations) {
-      profile.notInterestedIds = [];
-      profile.engagements = [];
-    }
-    profile.updatedAt = Date.now();
-    await this.store.saveProfile(profile);
-    return { follows: profile.follows };
+      if (patch.category) {
+        profile.follows.categories = toggle(profile.follows.categories, normalizeHtmlCategory(patch.category));
+      }
+      if (patch.topic?.trim()) {
+        profile.follows.topics = toggle(profile.follows.topics, patch.topic.trim().toLowerCase());
+      }
+      if (patch.authorId?.trim()) {
+        profile.follows.authors = toggle(profile.follows.authors, patch.authorId.trim());
+      }
+      if (patch.resetRecommendations) {
+        profile.notInterestedIds = [];
+        profile.engagements = [];
+      }
+      profile.updatedAt = Date.now();
+      await scopedStore.saveProfile(profile);
+      return { follows: profile.follows };
+    });
   }
 
   async moderateSubmission(

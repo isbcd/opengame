@@ -1,4 +1,4 @@
-import { asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import {
   HTML_PROFILE_COVER_PRESETS,
   normalizeHtmlCategory,
@@ -31,17 +31,20 @@ export type HtmlStatsDelta = {
 };
 
 export interface HtmlCommunityCloudStore {
-  listSubmissions(limit?: number): Promise<HtmlCommunityItem[]>;
+  listPublicSubmissions(limit?: number): Promise<HtmlCommunityItem[]>;
+  listAuthorSubmissions(authorId: string, limit?: number): Promise<HtmlCommunityItem[]>;
+  countPendingModeration(): Promise<number>;
   getSubmission(idOrSlug: string): Promise<HtmlCommunityItem | null>;
   upsertSubmission(item: HtmlCommunityItem): Promise<HtmlCommunityItem>;
   deleteSubmission(id: string): Promise<boolean>;
-  listAllStats(limit?: number): Promise<Map<string, HtmlCommunityStats>>;
+  getStatsByIds(itemIds: readonly string[]): Promise<Map<string, HtmlCommunityStats>>;
   getStats(itemId: string): Promise<HtmlCommunityStats | null>;
   incrementStats(itemId: string, delta: HtmlStatsDelta): Promise<HtmlCommunityStats>;
   listComments(itemId: string): Promise<HtmlCommunityComment[]>;
   insertComment(comment: HtmlCommunityComment): Promise<HtmlCommunityComment>;
   getProfile(userId: string): Promise<HtmlUserProfile | null>;
   saveProfile(profile: HtmlUserProfile): Promise<HtmlUserProfile>;
+  withUserLock<T>(userId: string, fn: (scopedStore: HtmlCommunityCloudStore) => Promise<T>): Promise<T>;
   appendModerationLog(entry: {
     itemId: string;
     decision: 'approved' | 'featured' | 'rejected' | 'pending';
@@ -129,25 +132,53 @@ function rowToStats(row: typeof htmlCommunityStats.$inferSelect): HtmlCommunityS
   };
 }
 
-export function createPgHtmlCommunityStore(db: Database): HtmlCommunityCloudStore {
-  return {
-    async listSubmissions(limit = 500) {
+type DbExecutor = Pick<Database, 'select' | 'insert' | 'delete' | 'execute'> & {
+  transaction?: Database['transaction'];
+};
+
+function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCommunityCloudStore {
+  const store: HtmlCommunityCloudStore = {
+    async listPublicSubmissions(limit = 500) {
       const safeLimit = Math.min(2000, Math.max(1, limit));
-      const rows = await db
+      const rows = await exec
         .select()
         .from(htmlCommunitySubmissions)
+        .where(and(
+          eq(htmlCommunitySubmissions.visibility, 'public'),
+          inArray(htmlCommunitySubmissions.moderationStatus, ['approved', 'featured']),
+        ))
         .orderBy(desc(htmlCommunitySubmissions.publishedAt))
         .limit(safeLimit);
       return rows.map(rowToItem);
     },
+    async listAuthorSubmissions(authorId, limit = 200) {
+      const safeLimit = Math.min(1000, Math.max(1, limit));
+      const rows = await exec
+        .select()
+        .from(htmlCommunitySubmissions)
+        .where(eq(htmlCommunitySubmissions.authorId, authorId))
+        .orderBy(desc(htmlCommunitySubmissions.updatedAt))
+        .limit(safeLimit);
+      return rows.map(rowToItem);
+    },
+    async countPendingModeration() {
+      const [row] = await exec
+        .select({ count: sql<number>`count(*)::int` })
+        .from(htmlCommunitySubmissions)
+        .where(and(
+          eq(htmlCommunitySubmissions.visibility, 'public'),
+          eq(htmlCommunitySubmissions.moderationStatus, 'pending'),
+        ));
+      return Number(row?.count ?? 0);
+    },
     async getSubmission(idOrSlug) {
-      const [byId] = await db
+      const [byId] = await exec
         .select()
         .from(htmlCommunitySubmissions)
         .where(eq(htmlCommunitySubmissions.id, idOrSlug))
         .limit(1);
       if (byId) return rowToItem(byId);
-      const [bySlug] = await db
+      const [bySlug] = await exec
         .select()
         .from(htmlCommunitySubmissions)
         .where(eq(htmlCommunitySubmissions.slug, idOrSlug))
@@ -187,7 +218,7 @@ export function createPgHtmlCommunityStore(db: Database): HtmlCommunityCloudStor
         updatedAt: new Date(item.updatedAt),
         publishedAt: new Date(item.publishedAt),
       };
-      await db
+      await exec
         .insert(htmlCommunitySubmissions)
         .values(asInsert(htmlCommunitySubmissions, payload))
         .onConflictDoUpdate({
@@ -215,23 +246,27 @@ export function createPgHtmlCommunityStore(db: Database): HtmlCommunityCloudStor
       return item;
     },
     async deleteSubmission(id) {
-      const deleted = await db
+      const deleted = await exec
         .delete(htmlCommunitySubmissions)
         .where(eq(htmlCommunitySubmissions.id, id))
         .returning({ id: htmlCommunitySubmissions.id });
       return deleted.length > 0;
     },
-    async listAllStats(limit = 2000) {
-      const safeLimit = Math.min(5000, Math.max(1, limit));
-      const rows = await db.select().from(htmlCommunityStats).limit(safeLimit);
+    async getStatsByIds(itemIds) {
+      const uniqueIds = [...new Set(itemIds.filter(Boolean))];
       const map = new Map<string, HtmlCommunityStats>();
+      if (uniqueIds.length === 0) return map;
+      const rows = await exec
+        .select()
+        .from(htmlCommunityStats)
+        .where(inArray(htmlCommunityStats.itemId, uniqueIds));
       for (const row of rows) {
         map.set(row.itemId, rowToStats(row));
       }
       return map;
     },
     async getStats(itemId) {
-      const [row] = await db
+      const [row] = await exec
         .select()
         .from(htmlCommunityStats)
         .where(eq(htmlCommunityStats.itemId, itemId))
@@ -261,7 +296,7 @@ export function createPgHtmlCommunityStore(db: Database): HtmlCommunityCloudStor
           )`
         : htmlCommunityStats.reactionsJson;
 
-      const [updated] = await db
+      const [updated] = await exec
         .insert(htmlCommunityStats)
         .values(asInsert(htmlCommunityStats, {
           itemId,
@@ -291,7 +326,7 @@ export function createPgHtmlCommunityStore(db: Database): HtmlCommunityCloudStor
       return updated ? rowToStats(updated) : emptyStats();
     },
     async listComments(itemId) {
-      const rows = await db
+      const rows = await exec
         .select()
         .from(htmlCommunityComments)
         .where(eq(htmlCommunityComments.itemId, itemId))
@@ -312,7 +347,7 @@ export function createPgHtmlCommunityStore(db: Database): HtmlCommunityCloudStor
       }));
     },
     async insertComment(comment) {
-      await db.insert(htmlCommunityComments).values(asInsert(htmlCommunityComments, {
+      await exec.insert(htmlCommunityComments).values(asInsert(htmlCommunityComments, {
         id: comment.id,
         itemId: comment.itemId,
         parentId: comment.parentId ?? null,
@@ -327,7 +362,7 @@ export function createPgHtmlCommunityStore(db: Database): HtmlCommunityCloudStor
       return comment;
     },
     async getProfile(userId) {
-      const [row] = await db
+      const [row] = await exec
         .select()
         .from(htmlCommunityProfiles)
         .where(eq(htmlCommunityProfiles.userId, userId))
@@ -352,7 +387,7 @@ export function createPgHtmlCommunityStore(db: Database): HtmlCommunityCloudStor
         engagementsJson: profile.engagements.slice(-200),
         updatedAt: new Date(profile.updatedAt),
       };
-      await db
+      await exec
         .insert(htmlCommunityProfiles)
         .values(asInsert(htmlCommunityProfiles, payload))
         .onConflictDoUpdate({
@@ -376,8 +411,17 @@ export function createPgHtmlCommunityStore(db: Database): HtmlCommunityCloudStor
         });
       return profile;
     },
+    async withUserLock<T>(userId: string, fn: (scopedStore: HtmlCommunityCloudStore) => Promise<T>): Promise<T> {
+      if (inTransaction || !exec.transaction) {
+        return fn(store);
+      }
+      return exec.transaction(async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`html_community_user:${userId}`}))`);
+        return fn(createStoreOnExecutor(tx as unknown as DbExecutor, true));
+      });
+    },
     async appendModerationLog(entry) {
-      await db.insert(htmlCommunityModerationLog).values(asInsert(htmlCommunityModerationLog, {
+      await exec.insert(htmlCommunityModerationLog).values(asInsert(htmlCommunityModerationLog, {
         itemId: entry.itemId,
         decision: entry.decision,
         reason: entry.reason,
@@ -385,4 +429,9 @@ export function createPgHtmlCommunityStore(db: Database): HtmlCommunityCloudStor
       }));
     },
   };
+  return store;
+}
+
+export function createPgHtmlCommunityStore(db: Database): HtmlCommunityCloudStore {
+  return createStoreOnExecutor(db, false);
 }
