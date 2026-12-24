@@ -3,7 +3,7 @@ import type { CreateSessionInput, UpdateAgentSessionPatch } from '@shared/agent-
 import type { Locale } from '../i18n/locale';
 import type { McpConfigResponse, McpCheckResponse, McpSetupResponse, McpUninstallResponse, McpSyncResponse } from './mcpTypes';
 export type * from './mcpTypes';
-import type { StitchOptions } from './stitch-options';
+import { cloudStitchBody, type StitchOptions } from './stitch-options';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
 import type { RunConfirmation, RunReview } from '@shared/run-review';
 import { normalizeCloudStitchJob, pollCloudStitch, previewQuote, quoteBatch, workflowJob, type JobRow } from './cloudJobs';
@@ -759,7 +759,7 @@ export const api = {
       const scope = cloudSignal();
       const submitted = await request<{ jobId: string; status: string; nodeId?: string; startedAt?: string }>(
         `/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/stitch`,
-        { method: 'POST', headers, body: JSON.stringify(opts ?? {}) },
+        { method: 'POST', headers, body: JSON.stringify(cloudStitchBody(opts)) },
       );
       const startedAt = typeof submitted.startedAt === 'string' && submitted.startedAt.trim()
         ? submitted.startedAt
