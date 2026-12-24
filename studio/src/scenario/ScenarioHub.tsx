@@ -7,6 +7,7 @@ import {
 } from '../../../shared/scenarios';
 import type { ScenarioRun } from '../../../shared/scenario-runs';
 import { assetMediaUrl } from '../../../shared/asset-library';
+import { activeSignupGrant } from '../../../shared/signup-grant';
 import { buildSuperAgentHandoff, type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
@@ -176,7 +177,9 @@ export function ScenarioHub({
 
   const [heroRecreateTarget, setHeroRecreateTarget] = useState<CuratedAdTemplate | null>(null);
   const [activeHeroCaseId, setActiveHeroCaseId] = useState<string>('white-musk');
-  const [heroChannelIdx, setHeroChannelIdx] = useState(() => resolveDefaultHeroChannelIndex(account?.plan ?? null));
+  const [heroChannelIdx, setHeroChannelIdx] = useState(() =>
+    resolveDefaultHeroChannelIndex(account?.plan ?? null, account?.hasBalance ?? null),
+  );
   const channelTouchedRef = useRef(false);
   const heroAgentSelectionRef = useRef<HeroAgentSelection | null>(null);
   const handleHeroAgentSelectionChange = useCallback((next: HeroAgentSelection | null) => {
@@ -190,8 +193,13 @@ export function ScenarioHub({
 
   useEffect(() => {
     if (channelTouchedRef.current) return;
-    setHeroChannelIdx(resolveDefaultHeroChannelIndex(cloudGuest ? null : (account?.plan ?? null)));
-  }, [account?.plan, cloudGuest]);
+    setHeroChannelIdx(
+      resolveDefaultHeroChannelIndex(
+        cloudGuest ? null : (account?.plan ?? null),
+        cloudGuest ? null : (account?.hasBalance ?? null),
+      ),
+    );
+  }, [account?.plan, account?.hasBalance, cloudGuest]);
 
   useEffect(() => () => {
     if (stylePulseTimerRef.current !== null) {
@@ -497,6 +505,11 @@ export function ScenarioHub({
         ];
 
         const isQuickHero = activeHeroChannel.id === 'quick-hero';
+        const activeGrant = cloudGuest ? undefined : activeSignupGrant(account?.signupGrantUsage);
+        const signupGrantImageModels = (activeGrant?.models ?? [])
+          .filter(model => model.requestKind === 'image_generations')
+          .map(model => model.modelId || model.publicModelId)
+          .filter((id): id is string => Boolean(id));
         const baseWorkflowInstructions = scenarioDef
           ? scenarioConcisePrompt(scenarioDef, ensuredRun, { customPrompt: visiblePrompt, locale })
           : '';
@@ -507,6 +520,9 @@ export function ScenarioHub({
           `- Distribution channel pack: ${activeChannelLabel} (${activeChannelSub}; primary aspect: ${activeHeroChannel.aspect}).`,
           isQuickHero
             ? '- Fast-Start scope & budget: Generate ONE publication-ready hero visual poster (image) plus a concise headline and 3 selling-point bullets within 60–90 seconds (aim for <= 8 tool calls). Do NOT build landing pages, multi-scene videos, or ZIP bundles in this turn. Once delivered, the user can expand this hero visual into a full 6-piece kit with one click.'
+            : null,
+          isQuickHero && signupGrantImageModels.length > 0 && (!isPaidPlan || account?.hasBalance === false)
+            ? `- Free starter credit image model preference: This user relies on the free signup credit. Prefer one of the signup-grant eligible image models (${signupGrantImageModels.join(', ')}) with its allowed default quality/size for the hero visual poster; do NOT invoke paid flagship image or video models unless the user upgrades.`
             : null,
           styleRefTitle
             ? `- Selected template visual direction: "${styleRefTitle}"${styleRefPrompt ? ` — ${styleRefPrompt}` : ''}. Match its art direction, lighting, typography hierarchy, and pacing while featuring the user's actual product.`

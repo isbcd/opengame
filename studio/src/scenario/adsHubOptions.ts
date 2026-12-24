@@ -91,7 +91,11 @@ export function isPaidMarketingPlan(plan?: string | null): boolean {
   return true;
 }
 
-export function resolveDefaultHeroChannelIndex(plan?: string | null): number {
+export function resolveDefaultHeroChannelIndex(
+  plan?: string | null,
+  hasBalance?: boolean | null,
+): number {
+  if (hasBalance === false) return 0;
   if (isPaidMarketingPlan(plan)) {
     const allChannelIdx = HERO_CHANNEL_OPTIONS.findIndex(option => option.id === 'all-channel');
     return allChannelIdx >= 0 ? allChannelIdx : 0;
