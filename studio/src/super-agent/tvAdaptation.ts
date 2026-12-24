@@ -1,7 +1,5 @@
-import { apiPath } from '../../../shared/public-base';
-import { uploadCloudBlob } from '../../../packages/opentv-shared/cloud-upload';
-import { workspaceHeader } from '../../../packages/opentv-shared/cloud-contracts';
-import { normalizeOpenMotionToolName, type SuperAgentMessage } from '../../../shared/super-agent';
+import { readAdaptationResource } from './tvAdaptationApi';
+import { stripSuperAgentMcpPrefix, type SuperAgentMessage } from '../../../shared/super-agent';
 import { tvAdaptationJobPhase as phaseForJob, parseTvAdaptationPreview as preview, parseTvAdaptationSelection } from '../../../shared/tv-adaptation-handoff';
 
 type Row = Record<string, unknown>;
@@ -25,28 +23,6 @@ function failure(data: Row): Failure {
   if (code === 'ADAPT_TARGET_DURATION_MISMATCH') return 'durationMismatch';
   return code === 'DOWNLOAD_TIMEOUT' || /^VIDEO_(GONE|RATE_LIMITED|NETWORK_ERROR|UNSUPPORTED|FORMAT_UNAVAILABLE)$/.test(code)
     ? 'upload' : 'failed';
-}
-
-export async function uploadAdaptationSource(file: File, workspaceId: string, signal: AbortSignal) {
-  const result = await uploadCloudBlob(async (path, init) => {
-    const response = await fetch(apiPath('/api/opentv' + path), {
-      ...init, credentials: 'include', redirect: 'error',
-      headers: { 'content-type': 'application/json', [workspaceHeader]: workspaceId },
-    });
-    if (!response.ok) throw new Error('TV upload failed');
-    return response.json();
-  }, async (url, body, signal) => {
-    if (new URL(url).protocol !== 'https:') throw new Error('Invalid upload URL');
-    const response = await fetch(url, {
-      method: 'PUT', body, signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
-    });
-    const etag = response.headers.get('etag');
-    if (!response.ok || !etag) throw new Error('TV upload failed');
-    return etag;
-  }, signal, file);
-  signal.throwIfAborted();
-  if (!/^[a-f0-9]{64}$/.test(result.blobSha256)) throw new Error('Invalid TV upload');
-  return result.blobSha256;
 }
 
 /** Only use sourced edges and known endpoints. Never invent connections from cast order. */
@@ -129,7 +105,7 @@ function adaptationResult({ toolEvent: event }: SuperAgentMessage) {
   // Historical events in other studios can lack a tool name or a text preview.
   if (typeof event?.tool !== 'string' || typeof event.outputPreview !== 'string' ||
       !['completed', 'failed'].includes(event.status) ||
-      !['opendesign_studio_action', 'adapt_drama'].includes(normalizeOpenMotionToolName(event.tool))) return;
+      !['opendesign_studio_action', 'adapt_drama'].includes(stripSuperAgentMcpPrefix(event.tool))) return;
   const data = preview(event.outputPreview.trim());
   if (data?.studio === 'tv' && data.action === 'adapt_drama') return data;
 }
@@ -182,11 +158,7 @@ export async function readTvAdaptation(
   ref: Reference, jobId: string | undefined, workspaceId: string, signal: AbortSignal,
 ): Promise<{ story: Story } | { failure: Failure } | 'pending'> {
   const read = async (path: string) => {
-    const response = await fetch(apiPath('/api/opentv/' + path), {
-      method: 'GET', credentials: 'include', signal, cache: 'no-store', headers: { 'x-od-workspace-id': workspaceId },
-    });
-    if (!response.ok) throw new Error('Adaptation read failed');
-    const data = record(await response.json());
+    const data = record(await readAdaptationResource(path, workspaceId, signal));
     if (!data) throw new Error('Invalid adaptation response');
     return data;
   };

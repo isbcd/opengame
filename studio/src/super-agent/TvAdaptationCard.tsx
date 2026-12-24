@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { readValidTvWorkspaceId } from '../../../shared/tv-studio-host';
 import { useI18n } from '../i18n/I18n';
 import { useAccountSummary } from '../motion/AccountSettings';
-import { readTvAdaptation, uploadAdaptationSource, type TvAdaptation } from './tvAdaptation';
+import { uploadAdaptationSource } from './tvAdaptationApi';
+import { readTvAdaptation, type TvAdaptation } from './tvAdaptation';
 
 type Props = {
   card: TvAdaptation;

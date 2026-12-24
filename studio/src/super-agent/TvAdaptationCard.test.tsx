@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { OPENTV_API_PREFIX } from '../../../packages/opentv-contracts';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -121,7 +122,7 @@ describe('TV adaptation in Super Agent', () => {
   it('rehydrates a clipped analysis with workspace and run scope without upgrading it into a later draft', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(session));
     await render(clipped());
-    expect(fetchSpy).toHaveBeenCalledWith('/api/opentv/remake/adapt/analysis-1?runId=run-1', expect.objectContaining({
+    expect(fetchSpy).toHaveBeenCalledWith(OPENTV_API_PREFIX + '/remake/adapt/analysis-1?runId=run-1', expect.objectContaining({
       method: 'GET', credentials: 'include', headers: { 'x-od-workspace-id': 'ws-1' },
     }));
     expect(container.textContent).toContain('Sisters');
@@ -221,7 +222,7 @@ describe('TV adaptation in Super Agent', () => {
       await vi.waitFor(() => expect(onContinue).toHaveBeenCalledTimes(1));
     });
     expect(fetchSpy.mock.calls.map(([url]) => url)).toEqual([
-      '/api/opentv/assets/uploads/init', 'https://storage.example/part', '/api/opentv/assets/uploads/upload/commit',
+      OPENTV_API_PREFIX + '/assets/uploads/init', 'https://storage.example/part', OPENTV_API_PREFIX + '/assets/uploads/upload/commit',
     ]);
     expect(fetchSpy.mock.calls[0][1]?.headers).toMatchObject({ 'x-od-workspace-id': 'ws-1' });
     expect(fetchSpy.mock.calls[1][1]).toMatchObject({ method: 'PUT', credentials: 'omit', redirect: 'error' });
