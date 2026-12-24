@@ -1,3 +1,5 @@
+import { pilotTurnTools } from '../../src/mcp/pilot-turn-tools.ts';
+import { validateInput } from '../../shared/phase1-tools.ts';
 import { apiUrl } from '../../shared/api-paths.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -233,4 +235,20 @@ test('MCP uses the billing plan when it differs from the local profile', async t
   const input = { kind: 'zip', filename: 'Garden.zip', sizeBytes: 50 * 1024 * 1024 };
   assert.equal((await paid.invoke('prepare_upload', input)).maxBytes, input.sizeBytes);
   assert.equal((await free.invoke('prepare_upload', input)).error.status, 413);
+});
+
+test('Pilot advertises browser-approved HTML actions only with the upload service enabled', () => {
+  const name = 'opendesign_publish';
+  const publishing = (enabled: boolean, available: boolean) =>
+    pilotTurnTools(available ? [{ name }] : [], enabled).find(tool => tool.name === name)!;
+  const enabled = publishing(true, true);
+  assert.match(enabled.description, /approvalUrl/);
+  const publish = { target, action: 'publish', params: { uploadId: 'example' }, approvalId: 'pending' };
+  validateInput(enabled.inputSchema, publish);
+  for (const action of ['prepare_upload', 'submit', 'withdraw', 'status', 'list']) {
+    validateInput(enabled.inputSchema, { target, action });
+  }
+  assert.throws(() => validateInput(enabled.inputSchema, { target: 'cloud_web', action: 'publish', studio: 'game', projectId: 'example' }));
+  assert.throws(() => validateInput(publishing(true, false).inputSchema, publish));
+  assert.doesNotMatch(JSON.stringify(publishing(false, true)), /html_community|html-community/);
 });
