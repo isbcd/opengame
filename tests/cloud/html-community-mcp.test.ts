@@ -1,3 +1,4 @@
+import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from '@modelcontextprotocol/server';
 import { sanitizeSearchQuery, sanitizeV2EntityId } from '../../tracking/v2/contract.ts';
 import { sha256Hex } from '../../src/auth/store.ts';
 import { redactString } from '../../src/infra/logger.ts';
@@ -412,4 +413,45 @@ test('HTML staging checks connection status through completion', async t => {
   assert.equal(response.status, 404);
   assert.equal(h.objects.size, 0);
   assert.equal(h.publish.mock.callCount(), 0);
+});
+
+for (const revision of ['2025-11-25', '2026-07-28']) {
+  test('HTML upload responses follow the MCP cache policy for ' + revision, async t => {
+    const h = await stageConnection(t, true);
+    const method = 'tools/call';
+    const name = 'opendesign_publish';
+    const modern = revision === '2026-07-28';
+    const headers = {
+      ...h.headers, 'Mcp-Protocol-Version': revision,
+      ...(modern ? { 'Mcp-Method': method, 'Mcp-Name': name } : {}),
+    };
+    const call = (sizeBytes: number) => h.app.request(origin + '/mcp', {
+      method: 'POST', headers,
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: {
+        name, arguments: { target, action: 'prepare_upload', params: { filename: 'orbit.html', kind: 'html', sizeBytes } },
+        ...(modern ? { _meta: {
+          [PROTOCOL_VERSION_META_KEY]: revision, [CLIENT_CAPABILITIES_META_KEY]: {}, [CLIENT_INFO_META_KEY]: { name: 'test', version: '1' },
+        } } : {}),
+      } }),
+    });
+    for (const size of [html.length, 20 * 1024 * 1024 + 1]) {
+      const response = await call(size);
+      assert.equal(response.status, 200);
+      const { result } = await response.json() as { result: { structuredContent: { uploadUrl?: string; error?: { status: number } } } };
+      if (size === html.length) assert.ok(result.structuredContent.uploadUrl);
+      else assert.equal(result.structuredContent.error?.status, 413);
+      assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+    }
+  });
+}
+
+test('MCP request errors follow the same cache policy', async t => {
+  const h = await stageConnection(t);
+  for (const [authorization, status] of [[h.headers.Authorization, 400], ['', 401]] as const) {
+    const response = await h.app.request(origin + '/mcp', {
+      method: 'POST', headers: { ...h.headers, Authorization: authorization }, body: '{',
+    });
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+  }
 });
