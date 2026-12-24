@@ -3449,7 +3449,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const requestRateLimiter = new WindowedRateLimiter({ rateLimiter: deps.rateLimiter });
   const publishApprovals = new PublishApprovals(deps.publishApprovalStore ?? new LocalPublishApprovalStore());
   const { enabled: htmlCommunityEnabled, service: htmlCommunityService, htmlAgent } = createHtmlCommunityRuntime({
-    redis: deps.seoRedis,
+    logger, redis: deps.seoRedis,
     db, storage, config, shareOrigin: shareOrigin.origin, appOrigin: appOriginUrl.origin,
     tickets: deps.chatTickets, authStore, gateway, publishApprovals, limiter: requestRateLimiter,
   });
@@ -3857,7 +3857,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     app.route('/share/game', publicPreviewRoutes('game', publication, appOriginUrl.origin, { ...sharePreviewTrackingOptions, analyticsEndpoint: gameRuntimeAnalytics?.relayUrl }));
   }
 
-  if (htmlCommunityEnabled && previewHostIsolationEnabled) {
+  if (htmlCommunityService.reviewerPreview && previewHostIsolationEnabled) {
     app.route(reviewPath, reviewerPreviewRoutes(htmlCommunityService, config.TRUST_PROXY_HOPS));
   }
 

@@ -16,6 +16,7 @@ import { sanitizeText, sanitizeUrl } from '../../packages/observability/sanitize
 import { HtmlCommunityService } from '../../src/services/html-community/service.ts';
 import { createCloudHtmlArtifactPublisher } from '../../src/services/html-community/cloud-publisher.ts';
 import { createHtmlSnapshotHostRoutes } from '../../src/routes/html-community/snapshot-host.ts';
+import { config as feishu } from './html-review.fixture.ts';
 import { createInMemoryHtmlCommunityStore } from './html-community-test-store.ts';
 
 const previewOrigin = 'https://preview.example.org';
@@ -49,7 +50,10 @@ async function harness(t: TestContext, reviewConfig: ReviewConfig, database?: st
   const shareOrigin = 'https://share.example.org';
   const adminToken = randomUUID();
   const publisher = createCloudHtmlArtifactPublisher({ shareOrigin, dataDir });
-  const service = new HtmlCommunityService({ store, publisher, reviewConfig, adminToken });
+  const service = new HtmlCommunityService({ store, publisher, adminToken, reviewConfig: {
+    ...feishu, APP_PUBLIC_ORIGIN: reviewConfig.appOrigin, PREVIEW_PUBLIC_ORIGIN: reviewConfig.previewOrigin,
+    HTML_COMMUNITY_REVIEW_PREVIEW_SECRET: reviewConfig.secret,
+  } });
   const app = new Hono();
   app.route('/share/html', createHtmlSnapshotHostRoutes({ service, shareOrigin, appOrigin }));
   app.route(reviewPath, reviewerPreviewRoutes(service, 0));
@@ -245,7 +249,7 @@ if (database) test('the API exposes the signer only to server code and confines 
   const logs: string[] = [];
   const runtime = createApiApp({
     config: parseConfig({
-      NODE_ENV: 'test', WORKER_ROLE: 'api', AUTH_MODE: 'dev', MODEL_GATEWAY_MODE: 'mock',
+      ...feishu, NODE_ENV: 'test', WORKER_ROLE: 'api', AUTH_MODE: 'dev', MODEL_GATEWAY_MODE: 'mock',
       APP_PUBLIC_ORIGIN: appOrigin, PREVIEW_PUBLIC_ORIGIN: previewOrigin, WEB_PUBLISH_PUBLIC_ORIGIN: h.shareOrigin,
       APP_DATA_DIR: h.dataDir, HTML_COMMUNITY_ENABLED: 'true', HTML_COMMUNITY_REVIEW_PREVIEW_SECRET: randomUUID(),
       DATABASE_URL: database, REDIS_URL: 'redis://localhost',

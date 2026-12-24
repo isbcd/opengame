@@ -8,7 +8,7 @@ import { reviewerPreviewRoutes } from '../../src/routes/html-community/reviewer-
 import { createFeishuReviewRoutes } from '../../src/routes/html-community/feishu-review.ts';
 import { author, bundle, config, fakeFeishu, payload, settings, signed } from './html-review.fixture.ts';
 
-test('manual submissions enqueue the saved version without Feishu credentials', async t => {
+test('manual submissions bypass the outbox without Feishu credentials', async t => {
   const h = await createHarness();
   t.after(h.cleanup);
   const jobs: unknown[] = [];
@@ -16,7 +16,7 @@ test('manual submissions enqueue the saved version without Feishu credentials', 
   assert.equal(reviewSettings({}), undefined);
   const { submission } = await h.service.uploadAndDeploy(author, bundle);
   const version = seoVersion(submission);
-  assert.deepEqual(jobs, [[submission.id, version, false]]);
+  assert.deepEqual(jobs, []);
   const preview = 'https://preview.example.invalid/review';
   const content = JSON.stringify(pendingCard(submission, preview));
   for (const text of [submission.title, author.displayName, submission.category, version, preview, '通过', '拒绝', '下架']) {
@@ -24,7 +24,7 @@ test('manual submissions enqueue the saved version without Feishu credentials', 
   }
   assert.ok(!content.includes(submission.shareUrl));
   await h.service.withdrawSubmission(author, submission.id);
-  assert.equal(jobs.length, 1);
+  assert.equal(jobs.length, 0);
   const stale = await h.service.moderateReviewCard(h.store, {
     submissionId: submission.id, version, actorId: 'reviewer', decision: 'approved',
   });
@@ -32,7 +32,7 @@ test('manual submissions enqueue the saved version without Feishu credentials', 
 });
 
 test('automatic approval skips review cards', async t => {
-  const h = await createHarness({ autoApproveEnabled: true });
+  const h = await createHarness({ autoApproveEnabled: true, reviewConfig: config });
   t.after(h.cleanup);
   h.store.enqueueReviewCard = async () => { assert.fail('automatic approval enqueued a card'); };
   const { submission } = await h.service.uploadAndDeploy(author, bundle);
@@ -69,7 +69,7 @@ test('slow persistence returns a pending toast within the callback deadline', as
 
 test('a memory store and local sender bind review decisions to the current version', async t => {
   const previewOrigin = 'https://preview.example.org';
-  const h = await createHarness({ reviewConfig: { previewOrigin, appOrigin: 'https://app.example.org', secret: randomUUID() } });
+  const h = await createHarness({ reviewConfig: config });
   t.after(h.cleanup);
   h.app.route('/html-review', reviewerPreviewRoutes(h.service, 0));
   const fake = await fakeFeishu(t);
@@ -104,4 +104,27 @@ test('a memory store and local sender bind review decisions to the current versi
   assert.equal((await h.store.listPublicSubmissions())[0]?.id, submission.id);
   assert.deepEqual(await send(job, await h.store.getSubmission(submission.id)), { status: 'closed' });
   assert.equal(fake.requests.length, 1);
+});
+
+for (const [name, list] of [
+  ['empty', ''], ['mixed', settings.reviewers.values().next().value + ',invalid'],
+  ['empty element', config.FEISHU_HTML_REVIEW_OPEN_IDS + ','], ['invalid suffix', 'ou_' + 'z'.repeat(32)],
+] as const) {
+  test('review configuration rejects the entire ' + name + ' reviewer list with one redacted warning', () => {
+    const warnings: string[] = [];
+    const parsed = reviewSettings({ ...config, FEISHU_HTML_REVIEW_OPEN_IDS: list }, { warn: (...args) => warnings.push(JSON.stringify(args)) });
+    assert.equal(Boolean(parsed), false);
+    assert.equal(warnings.length, 1);
+    assert.ok(!list || !warnings[0].includes(list));
+    for (const value of [settings.secret, settings.token, ...settings.reviewers]) assert.ok(!warnings[0].includes(value));
+  });
+}
+
+test('valid reviewer lists enable review only with a complete isolated preview configuration', () => {
+  const warnings: string[] = [];
+  const parsed = reviewSettings(config, { warn: message => warnings.push(message) });
+  assert.deepEqual([...parsed!.reviewers], config.FEISHU_HTML_REVIEW_OPEN_IDS.split(', '));
+  assert.deepEqual(warnings, []);
+  for (const key of Object.keys(config)) assert.equal(Boolean(reviewSettings({ ...config, [key]: undefined })), false, key);
+  assert.equal(Boolean(reviewSettings({ ...config, PREVIEW_PUBLIC_ORIGIN: config.APP_PUBLIC_ORIGIN })), false);
 });

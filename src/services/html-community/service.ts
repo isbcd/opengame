@@ -35,9 +35,10 @@ import {
   computeSuggestedAuthors,
   rankHtmlCommunityFeed,
 } from '../../../shared/html-community-ranking.ts';
-import { createReviewerPreview, type ReviewConfig, type ReviewTarget } from './reviewer-preview.ts';
+import { reviewSettings, type ReviewConfig } from './review-card.ts';
+import { createReviewerPreview, type ReviewTarget } from './reviewer-preview.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
-import { automaticReviewSource, retainListingReview, savePublication, canViewItem, readReviewSource, assertFreeQuotas, assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, linkPreflight, needsManualReview, publicationReview, reviewedPreflight, assertProfileVersion } from './policy.ts';
+import { automaticReviewSource, queuePendingReview, retainListingReview, savePublication, canViewItem, readReviewSource, assertFreeQuotas, assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, linkPreflight, needsManualReview, publicationReview, reviewedPreflight, assertProfileVersion } from './policy.ts';
 import { acceptsSeoDraft, currentSeoDraft, displayHtmlItem, seoVersion, stageSeoDraft } from './seo-review.ts';
 import { warnSeo } from './seo-client.ts';
 import {
@@ -66,6 +67,7 @@ export { HtmlCommunityError, type UploadAndDeployInput };
 const STATEFUL_TOGGLE_ACTIONS = new Set<HtmlUserEngagementAction>(['like', 'bookmark', 'reaction', 'not_interested']);
 
 export class HtmlCommunityService {
+  private readonly enqueueReview?: typeof queuePendingReview;
   readonly reviewerPreview: ReturnType<typeof createReviewerPreview>;
   private readonly store: HtmlCommunityStorePort;
   private readonly publisher: HtmlArtifactPublisherPort;
@@ -81,10 +83,13 @@ export class HtmlCommunityService {
     catalog?: HtmlCatalogPort;
     adminToken?: string;
     reviewConfig?: ReviewConfig;
+    reviewLogger?: Parameters<typeof reviewSettings>[1];
     seoLlmConfig?: HtmlSeoLlmConfig;
   }) {
     this.store = options.store;
-    this.reviewerPreview = createReviewerPreview(this.store, options.reviewConfig);
+    const review = options.reviewConfig && reviewSettings(options.reviewConfig, options.reviewLogger);
+    this.reviewerPreview = createReviewerPreview(this.store, review?.preview);
+    if (this.reviewerPreview) this.enqueueReview = queuePendingReview;
     this.publisher = options.publisher;
     this.policy = options.policy ?? createHtmlCommunityPolicy();
     this.catalog = options.catalog ?? createCloudHtmlCatalog();
@@ -158,7 +163,7 @@ export class HtmlCommunityService {
         throw new HtmlCommunityError(409, 'SUBMISSION_CHANGED', 'The submission changed. Refresh and try again.');
       }
       await assertFreeQuotas(this.policy, store, viewer, item.visibility, current?.visibility);
-      return savePublication(store, item, current, source, !!this.seoLlmConfig?.enabled, upload);
+      return savePublication(store, item, current, source, !!this.seoLlmConfig?.enabled, upload, this.enqueueReview);
     });
     if (screening || acceptsSeoDraft(saved)) this.scheduleSeoEnrichment(saved, source, screening);
     return saved;
@@ -320,14 +325,16 @@ export class HtmlCommunityService {
   }
 
   private scheduleSeoEnrichment(item: HtmlCommunityItem, htmlSource?: string | null, screening = false): void {
+    const task = this.runSeoEnrichment(item, htmlSource, screening);
+    if (!screening || !this.enqueueReview) {
+      void task.catch(() => warnSeo('background'));
+      return;
+    }
+    const version = seoVersion(item);
     let superseded = false;
-    void this.runSeoEnrichment(item, htmlSource, screening).then(result => {
-      superseded = screening && seoVersion(result) !== seoVersion(item);
-    }).finally(async () => {
-      if (screening) await this.store.finishReviewScreening(item.id, seoVersion(item), superseded);
-    }).catch(() => {
-      warnSeo('background');
-    });
+    void task.then(result => { superseded = seoVersion(result) !== version; })
+      .finally(() => this.store.finishReviewScreening(item.id, version, superseded))
+      .catch(() => warnSeo('background'));
   }
 
   private async runSeoEnrichment(
@@ -375,7 +382,7 @@ export class HtmlCommunityService {
     result.enrichment.contentHash = hash;
     const { moderationHint, source } = result.enrichment;
     if (screening && source === 'llm' && (moderationHint === 'review' || moderationHint === 'thin')) {
-      return retainListingReview(this.store, current, moderationHint);
+      return retainListingReview(this.store, current, moderationHint, this.enqueueReview);
     }
     if (screening && (result.enrichment.source !== 'llm' || result.enrichment.partial ||
         result.enrichment.moderationHint !== 'clean' || result.enrichment.failureReason)) return current;

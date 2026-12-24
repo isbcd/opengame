@@ -1,11 +1,14 @@
 import type { HtmlCommunityItem } from '../../../shared/html-community.ts';
 import type { htmlReviewCards } from '../../db/schema/html-review.ts';
+import type { Logger } from '../../infra/logger.ts';
+import { normalizeStrictHttpsCspOrigin } from '../../infra/studio-csp.ts';
 import type { AppConfig } from '../../infra/config.ts';
 import { createFeishuClient } from '../feishu-client.ts';
 import { seoVersion } from './seo-review.ts';
 
-export type ReviewConfig = Pick<AppConfig, 'FEISHU_APP_ID' | 'FEISHU_APP_SECRET' | 'FEISHU_HTML_REVIEW_CHAT_ID' |
-  'FEISHU_HTML_REVIEW_OPEN_IDS' | 'FEISHU_HTML_REVIEW_ENCRYPT_KEY' | 'FEISHU_HTML_REVIEW_VERIFICATION_TOKEN'>;
+export type ReviewConfig = Partial<Pick<AppConfig, 'FEISHU_APP_ID' | 'FEISHU_APP_SECRET' | 'FEISHU_HTML_REVIEW_CHAT_ID' |
+  'FEISHU_HTML_REVIEW_OPEN_IDS' | 'FEISHU_HTML_REVIEW_ENCRYPT_KEY' | 'FEISHU_HTML_REVIEW_VERIFICATION_TOKEN' |
+  'APP_PUBLIC_ORIGIN' | 'PREVIEW_PUBLIC_ORIGIN' | 'HTML_COMMUNITY_REVIEW_PREVIEW_SECRET'>>;
 export type ReviewTarget = { submissionId: string; version: string };
 export type CreateReviewerPreviewUrl = (input: ReviewTarget) => Promise<string>;
 export type ReviewJob = typeof htmlReviewCards.$inferSelect;
@@ -14,13 +17,24 @@ export type ReviewAction = ReviewTarget & {
   actorId: string; messageId: string; decision: Exclude<ReviewResult['decision'], 'expired'>; eventId: string; nonce: string;
 };
 
-export function reviewSettings(config: ReviewConfig) {
+export function reviewSettings(config: ReviewConfig, logger?: Pick<Logger, 'warn'>) {
   const { FEISHU_APP_ID: appId, FEISHU_APP_SECRET: secret, FEISHU_HTML_REVIEW_CHAT_ID: chatId,
     FEISHU_HTML_REVIEW_ENCRYPT_KEY: encryptKey, FEISHU_HTML_REVIEW_VERIFICATION_TOKEN: token } = config;
-  const reviewers = new Set(config.FEISHU_HTML_REVIEW_OPEN_IDS?.split(',').map(id => id.trim()).filter(Boolean));
-  if (appId && secret && chatId && encryptKey && token && reviewers.size) {
-    return { appId, secret, chatId, encryptKey, token, reviewers };
+  const ids = config.FEISHU_HTML_REVIEW_OPEN_IDS?.split(',').map(id => id.trim());
+  if (!ids || !ids.every(id => /^ou_[0-9a-f]{32}$/.test(id))) {
+    if (ids || chatId || encryptKey || token || config.HTML_COMMUNITY_REVIEW_PREVIEW_SECRET) {
+      logger?.warn('HTML review disabled due to an invalid reviewer list');
+    }
+    return;
   }
+  const previewOrigin = normalizeStrictHttpsCspOrigin(config.PREVIEW_PUBLIC_ORIGIN);
+  const appOrigin = config.APP_PUBLIC_ORIGIN;
+  const previewSecret = config.HTML_COMMUNITY_REVIEW_PREVIEW_SECRET?.trim();
+  if (!appId?.trim() || !secret?.trim() || !chatId?.trim() || !encryptKey?.trim() || !token?.trim() ||
+      !previewSecret || !previewOrigin || !appOrigin || !URL.canParse(appOrigin) ||
+      new URL(previewOrigin).hostname === new URL(appOrigin).hostname) return;
+  return { appId, secret, chatId, encryptKey, token, reviewers: new Set(ids),
+    preview: { appOrigin, previewOrigin, secret: previewSecret } };
 }
 
 const labels = { approved: '通过', rejected: '拒绝', taken_down: '下架', expired: '已过期，请看新卡片' };

@@ -32,7 +32,7 @@ export function makeAuth(overrides: Partial<AuthContext> = {}): AuthContext {
 }
 
 export async function createHarness(options?: {
-  reviewConfig?: import('../../src/services/html-community/reviewer-preview.ts').ReviewConfig;
+  reviewConfig?: import('../../src/services/html-community/review-card.ts').ReviewConfig;
   store?: ReturnType<typeof createInMemoryHtmlCommunityStore>;
   seoLlmConfig?: HtmlSeoLlmConfig;
   billing?: { plan: string; unavailable?: boolean };

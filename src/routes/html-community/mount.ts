@@ -67,6 +67,7 @@ type HtmlMountConfig = ReviewConfig & {
 };
 
 export function createHtmlCommunityRuntime(deps: {
+  logger: Pick<import('../../infra/logger.ts').Logger, 'warn'>;
   redis?: Pick<Redis, 'eval'>;
   db: Database;
   storage: import('../../contracts/storage.ts').StoragePort;
@@ -107,11 +108,8 @@ export function createHtmlCommunityRuntime(deps: {
     publisher,
     policy,
     catalog,
-    reviewConfig: enabled ? {
-      secret: deps.config.HTML_COMMUNITY_REVIEW_PREVIEW_SECRET,
-      previewOrigin: deps.config.PREVIEW_PUBLIC_ORIGIN,
-      appOrigin: deps.appOrigin,
-    } : undefined,
+    reviewConfig: enabled ? deps.config : undefined,
+    reviewLogger: deps.logger,
     adminToken: deps.config.OPENDESIGN_HTML_MODERATION_TOKEN || deps.config.OPENDESIGN_HTML_COMMUNITY_ADMIN_TOKEN,
     seoLlmConfig: {
       enabled: deps.config.HTML_COMMUNITY_SEO_LLM_ENABLED && Boolean(deps.config.HTML_COMMUNITY_SEO_LLM_PROVIDER_ID?.trim()),
@@ -190,10 +188,12 @@ export function mountHtmlCommunityApiRoutes(
       isolatedPreview: deps.previewHostIsolationEnabled || deps.shareOrigin !== deps.appOrigin,
     }),
   );
-  app.route('/motion-api/html-review', createFeishuReviewRoutes(deps.config,
-    input => applyReviewAction(deps.db, deps.service, input)));
+  if (deps.service.reviewerPreview) {
+    app.route('/motion-api/html-review', createFeishuReviewRoutes(deps.config,
+      input => applyReviewAction(deps.db, deps.service, input)));
+  }
   app.route('/internal/cms/html-explore', createHtmlCommunityCmsRoutes({
-    service: deps.service, retryCard: target => retryReviewCard(deps.db, target),
+    service: deps.service, retryCard: deps.service.reviewerPreview ? target => retryReviewCard(deps.db, target) : undefined,
   }));
 
   const serveHtmlSitemap = async () => {

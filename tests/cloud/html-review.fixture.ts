@@ -8,14 +8,18 @@ import { createLogger } from '../../src/infra/logger.ts';
 import { createHtmlCommunityCmsRoutes } from '../../src/routes/html-community/cms-admin.ts';
 import { createFeishuReviewRoutes } from '../../src/routes/html-community/feishu-review.ts';
 import { createPgHtmlCommunityStore } from '../../src/services/html-community/pg-store.ts';
-import { createCardSender, reviewSettings, type ReviewAction, type ReviewTarget } from '../../src/services/html-community/review-card.ts';
+import { createCardSender, reviewSettings, type ReviewAction, type ReviewConfig, type ReviewTarget } from '../../src/services/html-community/review-card.ts';
 import { applyReviewAction, retryReviewCard } from '../../src/services/html-community/review-queue.ts';
 import { syncNextReview } from '../../src/workers/html-review-sync.ts';
 import { createHarness } from './html-community.fixture.ts';
 
+export const reviewerA = 'ou_' + randomBytes(16).toString('hex');
+export const reviewerB = 'ou_' + randomBytes(16).toString('hex');
 export const config = {
+  APP_PUBLIC_ORIGIN: 'https://app.example.org', PREVIEW_PUBLIC_ORIGIN: 'https://preview.example.org',
+  HTML_COMMUNITY_REVIEW_PREVIEW_SECRET: randomUUID(),
   FEISHU_APP_ID: randomUUID(), FEISHU_APP_SECRET: randomUUID(), FEISHU_HTML_REVIEW_CHAT_ID: randomUUID(),
-  FEISHU_HTML_REVIEW_OPEN_IDS: 'reviewer-a, reviewer-b', FEISHU_HTML_REVIEW_ENCRYPT_KEY: randomUUID(),
+  FEISHU_HTML_REVIEW_OPEN_IDS: reviewerA + ', ' + reviewerB, FEISHU_HTML_REVIEW_ENCRYPT_KEY: randomUUID(),
   FEISHU_HTML_REVIEW_VERIFICATION_TOKEN: randomUUID(),
 };
 export const settings = reviewSettings(config)!;
@@ -24,7 +28,7 @@ export const bundle = {
   title: 'Orbit', description: 'Explore planets and moons in an interactive sky chart.',
   htmlContent: '<!doctype html><html><head><title>Orbit</title></head><body><main>Orbit<canvas></canvas></main></body></html>',
 };
-export function payload(target: ReviewTarget, messageId: string, decision: ReviewAction['decision'], actor = 'reviewer-a') {
+export function payload(target: ReviewTarget, messageId: string, decision: ReviewAction['decision'], actor = reviewerA) {
   return {
     schema: '2.0',
     header: { app_id: settings.appId, token: settings.token, event_type: 'card.action.trigger', event_id: randomUUID() },
@@ -96,7 +100,9 @@ export async function fakeFeishu(t: TestContext) {
 }
 
 export const pgOnly = { skip: !process.env.OPENMOTION_TEST_DATABASE_URL };
-export async function pgReview(t: TestContext, autoApproveEnabled = false, seoLlmConfig?: import('../../src/services/html-community/seo-enrichment.ts').HtmlSeoLlmConfig) {
+export async function pgReview(t: TestContext, autoApproveEnabled = false,
+  seoLlmConfig?: import('../../src/services/html-community/seo-enrichment.ts').HtmlSeoLlmConfig,
+  options: { review?: ReviewConfig; schemaVersion?: 36 } = {}) {
   const url = new URL(process.env.OPENMOTION_TEST_DATABASE_URL!);
   const schema = 'review_' + randomBytes(10).toString('hex');
   url.searchParams.set('options', '-c search_path=' + schema);
@@ -107,10 +113,13 @@ export async function pgReview(t: TestContext, autoApproveEnabled = false, seoLl
     await Promise.allSettled(background);
     try { await pool.query('DROP SCHEMA ' + schema + ' CASCADE'); } finally { await close(); }
   });
-  for (const name of ['0035_html_community', '0036_html_community_seo_enrichment', '0037_html_review_cards']) {
+  const migrations = ['0035_html_community', '0036_html_community_seo_enrichment'];
+  if (options.schemaVersion !== 36) migrations.push('0037_html_review_cards');
+  for (const name of migrations) {
     await pool.query(await readFile(new URL('../../src/db/migrations/' + name + '.sql', import.meta.url), 'utf8'));
   }
-  const h = await createHarness({ store: createPgHtmlCommunityStore(db), autoApproveEnabled, seoLlmConfig });
+  const reviewConfig = options.review ?? config;
+  const h = await createHarness({ store: createPgHtmlCommunityStore(db), autoApproveEnabled, seoLlmConfig, reviewConfig });
   t.after(h.cleanup);
   const enrich = h.service['runSeoEnrichment'].bind(h.service);
   h.service['runSeoEnrichment'] = (...args) => {
@@ -122,7 +131,7 @@ export async function pgReview(t: TestContext, autoApproveEnabled = false, seoLl
   const logger = createLogger({ sink() {} });
   const run = (send: typeof fake.send) => syncNextReview(db, send, logger);
   const next = () => run(fake.send);
-  const callbacks = createFeishuReviewRoutes(config, input => applyReviewAction(db, h.service, input));
+  const callbacks = createFeishuReviewRoutes(reviewConfig, input => applyReviewAction(db, h.service, input));
   const cms = createHtmlCommunityCmsRoutes({ service: h.service, retryCard: target => retryReviewCard(db, target) });
   const retry = (target: ReviewTarget, token: string = h.adminToken) => cms.request('/items/' + target.submissionId + '/retry-review-card', {
     method: 'POST', headers: { 'x-html-community-admin-token': token }, body: JSON.stringify({ version: target.version }),

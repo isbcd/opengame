@@ -99,7 +99,7 @@ export async function readReviewSource(item: HtmlCommunityItem, publisher: HtmlA
   }
 }
 
-async function queuePendingReview(store: HtmlCommunityStorePort, saved: HtmlCommunityItem, screening: boolean) {
+export async function queuePendingReview(store: HtmlCommunityStorePort, saved: HtmlCommunityItem, screening: boolean) {
   if (saved.visibility === 'public' && saved.moderationStatus === 'pending') {
     await store.enqueueReviewCard(saved.id, seoVersion(saved), screening);
   }
@@ -107,6 +107,7 @@ async function queuePendingReview(store: HtmlCommunityStorePort, saved: HtmlComm
 
 export async function retainListingReview(
   store: HtmlCommunityStorePort, item: HtmlCommunityItem, reason: 'review' | 'thin',
+  enqueue?: typeof queuePendingReview,
 ): Promise<HtmlCommunityItem> {
   const revision = item.snapshotRevision;
   if (!revision || !item.authorId) return item;
@@ -120,7 +121,7 @@ export async function retainListingReview(
       updatedAt: Math.max(Date.now(), current.updatedAt + 1),
     }, 'moderator');
     // Recording a manual hold advances the version. Queue that version in the same transaction.
-    await queuePendingReview(scoped, saved, false);
+    if (enqueue) await enqueue(scoped, saved, false);
     return saved;
   });
 }
@@ -140,7 +141,7 @@ export async function automaticReviewSource(
 
 export async function savePublication(
   store: HtmlCommunityStorePort, item: HtmlCommunityItem, current: HtmlCommunityItem | null,
-  source: string | null, screen: boolean, upload: boolean,
+  source: string | null, screen: boolean, upload: boolean, enqueue?: typeof queuePendingReview,
 ) {
   const write = async (duplicate: boolean) => {
     const hold = current?.preflight?.listingReview;
@@ -157,7 +158,7 @@ export async function savePublication(
       ...(eligible && !screen ? { moderationStatus: 'approved', reviewedAt: Date.now() } : {}),
       updatedAt: Math.max(item.updatedAt, (current?.updatedAt ?? 0) + 1), expected: current ?? undefined,
     });
-    await queuePendingReview(store, saved, eligible && screen);
+    if (enqueue) await enqueue(store, saved, eligible && screen);
     return { saved, screening: eligible && screen };
   };
   const fingerprint = item.snapshotRevision;

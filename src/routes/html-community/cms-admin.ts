@@ -69,7 +69,7 @@ export function createHtmlCommunityCmsRoutes(deps: {
 }) {
   const app = new Hono();
 
-  app.post('/items/:id/retry-review-card', requireReviewOrigin, bodyLimit({ maxSize: 4096 }), async c => {
+  if (deps.retryCard && deps.service.reviewerPreview) app.post('/items/:id/retry-review-card', requireReviewOrigin, bodyLimit({ maxSize: 4096 }), async c => {
     try {
       deps.service.assertAdminToken(extractAdminToken(c));
       const parsed = z.object({ version: z.string().regex(/^[a-f0-9]{64}$/) }).safeParse(await readJsonBody(c));

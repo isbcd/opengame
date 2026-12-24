@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { seoVersion } from '../../src/services/html-community/seo-review.ts';
-import { author, bundle, payload, pgOnly, pgReview, signed } from './html-review.fixture.ts';
+import { author, bundle, config, payload, pgOnly, pgReview, reviewerA, reviewerB, signed } from './html-review.fixture.ts';
 
 for (const decision of ['approved', 'rejected', 'taken_down'] as const) {
   test('PostgreSQL delivers once and records the authenticated ' + decision + ' decision', pgOnly, async t => {
@@ -24,14 +24,14 @@ for (const decision of ['approved', 'rejected', 'taken_down'] as const) {
     const request = signed(data);
     assert.match(await h.post(request), /审核已完成/);
     assert.match(await h.post(request), /已处理/);
-    assert.match(await h.post(signed(payload(target, message, 'rejected', 'reviewer-b'))), /已处理/);
-    assert.deepEqual(await h.logs(), [{ actor_id: 'reviewer-a', decision }]);
+    assert.match(await h.post(signed(payload(target, message, 'rejected', reviewerB))), /已处理/);
+    assert.deepEqual(await h.logs(), [{ actor_id: reviewerA, decision }]);
     assert.equal((await h.store.getSubmission(submission.id))?.moderationStatus, decision);
     assert.equal((await h.store.listPublicSubmissions()).length, decision === 'approved' ? 1 : 0);
     assert.equal(await h.next(), true);
     assert.equal(await h.next(), false);
     assert.equal(h.requests[1].path, '/open-apis/im/v1/messages/' + message);
-    assert.match(h.requests[1].content, /reviewer-a/);
+    assert.ok(h.requests[1].content.includes(reviewerA));
     assert.match(h.requests[1].content, /T\d\d:\d\d:/);
     assert.ok(!h.requests[1].content.includes('callback'));
     assert.equal(h.tokens(), 1);
@@ -45,13 +45,13 @@ test('concurrent card decisions have one winner and one audit record', pgOnly, a
   const message = h.messages.get(h.requests[0].uuid)!;
   const results = await Promise.all([
     h.post(signed(payload(h.previews[0], message, 'approved'))),
-    h.post(signed(payload(h.previews[0], message, 'rejected', 'reviewer-b'))),
+    h.post(signed(payload(h.previews[0], message, 'rejected', reviewerB))),
   ]);
   const won = results.findIndex(value => value.includes('审核已完成'));
   assert.ok(won >= 0);
   assert.match(results[1 - won], /已处理/);
-  assert.deepEqual(await h.logs(), [won === 0 ? { actor_id: 'reviewer-a', decision: 'approved' }
-    : { actor_id: 'reviewer-b', decision: 'rejected' }]);
+  assert.deepEqual(await h.logs(), [won === 0 ? { actor_id: reviewerA, decision: 'approved' }
+    : { actor_id: reviewerB, decision: 'rejected' }]);
 });
 
 for (const change of ['replace', 'withdraw', 'moderate']) {
@@ -158,8 +158,9 @@ test('a failed audit rolls back the decision and receipt together', pgOnly, asyn
   assert.equal((await h.logs()).length, 1);
 });
 
-test('pending snapshots and their outbox rows commit together', pgOnly, async t => {
-  const h = await pgReview(t);
+test('enabled delivery commits pending snapshots and their outbox rows together', pgOnly, async t => {
+  const h = await pgReview(t, false, undefined, { review: config });
+  assert.ok(h.service.reviewerPreview);
   await h.pool.query('ALTER TABLE html_review_cards ADD CONSTRAINT unavailable CHECK (false)');
   await assert.rejects(h.service.uploadAndDeploy(author, bundle));
   assert.equal(await h.store.countPendingModeration(), 0);
@@ -256,4 +257,21 @@ test('an old lease cannot overwrite a later delivery after manual retry', pgOnly
   assert.equal(await h.next(), false);
   assert.equal((await h.pool.query('SELECT status FROM html_review_cards')).rows[0].status, 'sent');
   assert.equal(h.messages.size, 1);
+});
+
+test('disabled delivery accepts submissions before migration 0037', pgOnly, async t => {
+  const h = await pgReview(t, false, undefined, { review: {}, schemaVersion: 36 });
+  const { submission } = await h.service.uploadAndDeploy(author, bundle);
+  assert.equal(submission.moderationStatus, 'pending');
+  assert.equal(await h.store.countPendingModeration(), 1);
+  assert.equal((await h.pool.query("SELECT to_regclass('html_review_cards') AS name")).rows[0].name, null);
+});
+
+test('disabled delivery leaves no backlog and does not require writable review tables', pgOnly, async t => {
+  const h = await pgReview(t, false, undefined, { review: {} });
+  await h.pool.query('ALTER TABLE html_review_cards ADD CONSTRAINT unavailable CHECK (false)');
+  await h.service.uploadAndDeploy(author, bundle);
+  assert.equal(await h.store.countPendingModeration(), 1);
+  assert.equal((await h.pool.query('SELECT * FROM html_review_cards')).rowCount, 0);
+  assert.equal(await h.next(), false);
 });
