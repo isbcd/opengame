@@ -9,6 +9,7 @@ export function mergeMotionDisplayFields(
   source: ChatSnapshotSource = 'snapshot',
 ): SuperAgentChat {
   if (current === next || current?.id !== next.id || current.updatedAt !== next.updatedAt) return next;
+  if (!Array.isArray(current.artifacts) || !Array.isArray(next.artifacts)) return next;
   const previous = new Map(current.artifacts.map(card => [card.id, card]));
   let changed = false;
   const artifacts = next.artifacts.map(card => {
@@ -74,7 +75,7 @@ export function pruneRecoveredFailedExportIds(
   prevArtifacts: readonly SuperAgentArtifact[],
   nextArtifacts: readonly SuperAgentArtifact[],
 ): ReadonlySet<string> {
-  if (prev.size === 0) return prev;
+  if (prev.size === 0 || !Array.isArray(prevArtifacts) || !Array.isArray(nextArtifacts)) return prev;
   const prevById = new Map(prevArtifacts.map(card => [card.id, card]));
   const nextById = new Map(nextArtifacts.map(card => [card.id, card]));
   let next: Set<string> | null = null;
