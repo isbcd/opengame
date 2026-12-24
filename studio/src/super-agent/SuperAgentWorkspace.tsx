@@ -93,6 +93,14 @@ import { openAgentRuntimesSettings, useAgentRuntimes } from '../motion/useAgentR
 import { notifyAgentsChanged, useLocalAgents } from '../motion/useLocalAgents';
 import { resolveFableAgentSelection, type FableAgentSelectionMatch } from '../motion/model-hubs/fableCollection';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
+import {
+  buildInstantStarterArtifact,
+  buildInstantStarterChatSnapshot,
+  buildInstantStarterTemplateAttachment,
+  resolveInstantStarterHandoff,
+  type InstantStarterHandoff,
+  type InstantStarterMatch,
+} from './instantStarterPool';
 import { loadLastCloudModel, saveLastCloudModel, savedPermissionMode, savePermissionMode, useFollowUpBehavior } from '../utils/superAgentPreferences';
 import { useBackgroundTasksPolling, useOptionalAgentTasks } from './AgentTasksContext';
 import { upsertChatSummary } from './chatSummaryHelpers';
@@ -906,15 +914,54 @@ export function SuperAgentWorkspace({
     try { writeStorage('session', key, String(open)); } catch { /* The current workspace still remembers the choice. */ }
   };
   const previousHomeVisit = useRef(homeVisit);
+  const [instantPreview, setInstantPreview] = useState<{
+    match: InstantStarterMatch;
+    chat: SuperAgentChat;
+    variantIndex: number;
+  } | null>(null);
+  const instantPreviewRef = useRef(instantPreview);
+  instantPreviewRef.current = instantPreview;
+  const instantTimersRef = useRef<number[]>([]);
+  const instantVariantCounterRef = useRef(0);
+  const clearInstantPreviewTimers = useCallback(() => {
+    for (const id of instantTimersRef.current) window.clearTimeout(id);
+    instantTimersRef.current = [];
+  }, []);
+  const clearInstantPreview = useCallback(() => {
+    clearInstantPreviewTimers();
+    setInstantPreview(prev => {
+      if (prev) {
+        const artifactIds = new Set(prev.chat.artifacts.map(item => item.id));
+        if (artifactIds.size > 0) {
+          setOpenTabIds(tabs => tabs.filter(id => !artifactIds.has(id)));
+          setActiveTabId(cur => (artifactIds.has(cur) ? NEW_VIEWER_TAB_ID : cur));
+          setViewerOpen(false);
+          setViewerExpanded(false);
+        }
+      }
+      return null;
+    });
+  }, [clearInstantPreviewTimers]);
+  const prevRequestedModeRef = useRef(requestedMode);
+  useEffect(() => {
+    if (prevRequestedModeRef.current === requestedMode) return;
+    prevRequestedModeRef.current = requestedMode;
+    clearInstantPreview();
+  }, [requestedMode, clearInstantPreview]);
+  useEffect(() => () => clearInstantPreviewTimers(), [clearInstantPreviewTimers]);
+  useEffect(() => {
+    if (chatId || activeChat) clearInstantPreview();
+  }, [chatId, activeChat, clearInstantPreview]);
   useEffect(() => {
     if (previousHomeVisit.current === homeVisit) return;
     previousHomeVisit.current = homeVisit;
     pendingCreatedChatIdRef.current = null;
+    clearInstantPreview();
     setDraftSeed(null);
     setViewerOpen(false);
     setViewerExpanded(false);
     handledRequestedGameRef.current = null;
-  }, [homeVisit]);
+  }, [homeVisit, clearInstantPreview]);
   // Clear a one-shot mode seed once the route owns that mode so later Browser Back to `/agent` resets to CreationHome.
   useEffect(() => {
     if (draftSeed?.mode && requestedMode === draftSeed.mode) {
@@ -937,7 +984,7 @@ export function SuperAgentWorkspace({
   const latestSnapshot = useRef<SuperAgentChat | null>(initialCachedChat);
   const previewArtifactIdsRef = useRef<Set<string>>(new Set());
   const staleActiveChat = Boolean(active && activeChat && activeChat.id !== pendingCreatedChatIdRef.current && (chatId ? activeChat.id !== chatId : true));
-  const effectiveActiveChat = staleActiveChat ? null : activeChat;
+  const effectiveActiveChat = staleActiveChat ? null : (activeChat ?? (!chatId ? instantPreview?.chat ?? null : null));
   const effectiveLoadingChat = loadingChat || Boolean(active && chatId && !cloudGuest && !effectiveActiveChat && !loadFailed);
   const effectiveViewerOpen = staleActiveChat ? false : viewerOpen;
   const localPreviewArtifactIds = useMemo(
@@ -1351,6 +1398,9 @@ export function SuperAgentWorkspace({
     // immediately force-refresh and duplicate their in-flight requests.
     if (lastHookRefreshRef.current === null || guestChanged) {
       lastHookRefreshRef.current = now;
+    }
+    if (guestChanged && !cloudGuest) {
+      clearInstantPreview();
     }
     if (!active) {
       for (const item of toasts) {
@@ -2114,6 +2164,71 @@ export function SuperAgentWorkspace({
     sendingCountRef.current = Math.max(0, sendingCountRef.current - 1);
     if (sendingCountRef.current === 0) setSending(false);
   }, []);
+
+  const handleRunInstantStarter = useCallback((promptText: string, match: InstantStarterMatch) => {
+    clearInstantPreviewTimers();
+    const now = Date.now();
+    const isZh = locale.toLowerCase().startsWith('zh');
+    const variantIndex = instantVariantCounterRef.current;
+    instantVariantCounterRef.current += 1;
+    const artifact = buildInstantStarterArtifact(match, isZh, now);
+
+    const loadingChat = buildInstantStarterChatSnapshot({
+      promptText,
+      match,
+      phase: 'loading',
+      locale,
+      isGuest: cloudGuest,
+      variantIndex,
+      now,
+      artifact: null,
+    });
+    setInstantPreview({ match, chat: loadingChat, variantIndex });
+
+    const readyTimer = window.setTimeout(() => {
+      const readyChat = buildInstantStarterChatSnapshot({
+        promptText,
+        match,
+        phase: 'ready',
+        locale,
+        isGuest: cloudGuest,
+        variantIndex,
+        now,
+        artifact,
+      });
+      setInstantPreview({ match, chat: readyChat, variantIndex });
+      if (artifact) {
+        setOpenTabIds(prev => (prev.includes(artifact.id) ? prev : [...prev, artifact.id]));
+        setActiveTabId(artifact.id);
+        setViewerOpen(true);
+        setViewerExpanded(false);
+      }
+    }, match.layer === 'A' ? 360 : 520);
+    instantTimersRef.current.push(readyTimer);
+  }, [clearInstantPreviewTimers, cloudGuest, locale]);
+
+  const handleResolveInstantHandoff = useCallback((input: { choiceOptionId?: string; customFollowUpText?: string }) => {
+    const current = instantPreviewRef.current;
+    if (!current) return null;
+    return resolveInstantStarterHandoff({
+      match: current.match,
+      isZh: locale.toLowerCase().startsWith('zh'),
+      choiceOptionId: input.choiceOptionId,
+      customFollowUpText: input.customFollowUpText,
+      variantIndex: current.variantIndex,
+    });
+  }, [locale]);
+
+  const handleHandoffInstantStarter = useCallback(async (handoff: InstantStarterHandoff): Promise<boolean> => {
+    clearInstantPreview();
+    const templateAtt = buildInstantStarterTemplateAttachment(handoff);
+    return handleSend(handoff.prompt, {
+      ...(handoff.modeId ? { mode: handoff.modeId } : {}),
+      ...(templateAtt ? { overrideAttachments: [templateAtt] } : {}),
+      interactionTrack: 'direct',
+      supportsChoiceCard: false,
+    });
+  }, [clearInstantPreview]);
 
   const resumeRequestIds = useRef(new Map<string, string>());
   const handleSend = async (
@@ -4168,6 +4283,7 @@ export function SuperAgentWorkspace({
             followUpBehavior={followUpBehavior}
             onBack={onBack}
             onChangeRequestedMode={onChangeRequestedMode && ((mode, designModule) => {
+              clearInstantPreview();
               setDraftSeed(null);
               if (designModule !== undefined) onChangeRequestedMode(mode, designModule);
               else onChangeRequestedMode(mode);
@@ -4195,6 +4311,9 @@ export function SuperAgentWorkspace({
             onChangeSelection={handleChangeSelection}
             onChangePermissionMode={mode => void handleChangePermissionMode(mode)}
             onSend={handleSend}
+            onRunInstantStarter={handleRunInstantStarter}
+            onResolveInstantHandoff={handleResolveInstantHandoff}
+            onHandoffInstantStarter={handleHandoffInstantStarter}
             onUpdateQueued={handleUpdateQueued}
             onDeleteQueued={queueId => void handleDeleteQueued(queueId)}
             onSendQueuedNow={queueId => void handleSendQueuedNow(queueId)}

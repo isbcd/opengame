@@ -3332,15 +3332,18 @@ export function ArtifactBrowserPane({
   useEffect(() => {
     if (isGameTrial && viewMode !== 'preview') setViewMode('preview');
   }, [isGameTrial, viewMode]);
+  const isStaticDesignTemplatePreview = Boolean(
+    activeArtifact?.kind === 'design-project' && !activeArtifact.projectId && activeArtifact.url,
+  );
   const supportsAnnotate = Boolean(
     activeArtifact && (
       activeArtifact.kind === 'web'
-      || (activeArtifact.kind === 'design-project' && (viewMode === 'preview' || !activeArtifact.projectId))
+      || (activeArtifact.kind === 'design-project' && Boolean(activeArtifact.projectId) && viewMode === 'preview')
       || (Boolean(activeGameProjectId) && !isGameTrial && viewMode === 'preview')
     ),
   );
   // Templates keep the viewport presets so players can try phone and tablet sizes.
-  const showViewportMenu = supportsAnnotate || (isGameTrial && viewMode === 'preview');
+  const showViewportMenu = supportsAnnotate || isStaticDesignTemplatePreview || (isGameTrial && viewMode === 'preview');
   const canCaptureScreenshot = supportsAnnotate && Boolean(onAttachBrowserAnnotation);
   const isMultiplayerGame = Boolean(activeArtifact?.kind === 'game-project' && (
     bundledMatch?.multiplayer || gameMeta?.multiplayer || isMultiplayerGameArtifact(activeArtifact)
@@ -3932,10 +3935,12 @@ export function ArtifactBrowserPane({
     ? gameFeed?.onSurpriseMe
     : undefined;
   const externalHref = activeArtifact
-    ? activeArtifact.kind === 'design-project' && activeArtifact.projectId
+    ? activeArtifact.kind === 'design-project'
       // The cloud serves project pages only on the isolated preview origin, under a short-lived token, so the
-      // project opens in its editor there instead.
-      ? cloud ? designEditorHref(activeArtifact.projectId) : designRoutes.raw(activeArtifact.projectId, activeArtifact.entry || 'index.html')
+      // project opens in its editor there instead. Static template previews open directly via their preview URL.
+      ? activeArtifact.projectId
+        ? cloud ? designEditorHref(activeArtifact.projectId) : designRoutes.raw(activeArtifact.projectId, activeArtifact.entry || 'index.html')
+        : activeArtifact.url
       : activeArtifact.kind === 'game-project'
         ? activeArtifact.projectId
           ? gameTrialPath(activeArtifact.projectId, isGameTrial ? trialPin : undefined)
@@ -5615,6 +5620,31 @@ export function ArtifactBrowserPane({
               onNotify={onNotify}
             />
           </Suspense>
+        ) : activeArtifact.kind === 'design-project' && activeArtifact.url ? (
+          <div
+            className="om-design-tpl-stage-frame-host"
+            style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'auto' }}
+          >
+            <div
+              className="om-design-tpl-stage-frame"
+              style={
+                viewport === 'mobile'
+                  ? { width: 390, height: 844, maxWidth: '100%', maxHeight: '100%' }
+                  : viewport === 'tablet'
+                    ? { width: 820, height: 1180, maxWidth: '100%', maxHeight: '100%' }
+                    : { width: '100%', height: '100%' }
+              }
+            >
+              <iframe
+                key={`${activeArtifact.id}:${reloadKey}`}
+                title={activeArtifact.title}
+                src={activeArtifact.url}
+                sandbox="allow-scripts allow-forms allow-popups"
+                className="om-design-iframe"
+                style={{ width: '100%', height: '100%', border: 0 }}
+              />
+            </div>
+          </div>
         ) : activeArtifact.kind === 'design-project' ? (
           <div className="om-empty om-sa-viewer-empty">
             <RemixIcon name="layout-line" size={24} />

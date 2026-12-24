@@ -89,6 +89,13 @@ import {
   resolvePromptStarterStudio,
   type StudioPromptStarter,
 } from './studioPromptStarters';
+import {
+  isInstantStarterChat,
+  resolveInstantStarterMatch,
+  type InstantStarterHandoff,
+  type InstantStarterMatch,
+} from './instantStarterPool';
+import { findStarterBundledGame } from '../motion/game/starterBundledGames';
 import guideHandUrl from '../motion/game/art/guide-hand.webp';
 import { communityRemixPrompt, composeBrief, gameApi, gameRemixIntent, firstSendRequestId, isPlayableRemixDraft, genreLabels, genrePlaceholders, rememberInstruction, settingLabels, styleLabels } from '../motion/game/gameCatalogRuntime';
 import {
@@ -300,6 +307,9 @@ export function ConversationStream({
   onChangeSelection,
   onChangePermissionMode,
   onSend,
+  onRunInstantStarter,
+  onResolveInstantHandoff,
+  onHandoffInstantStarter,
   onUpdateQueued,
   onDeleteQueued,
   onSendQueuedNow,
@@ -432,6 +442,9 @@ export function ConversationStream({
       choiceCardResponse?: SuperAgentChoiceCardResponse;
     },
   ) => Promise<boolean>;
+  onRunInstantStarter?: (promptText: string, match: InstantStarterMatch) => void;
+  onResolveInstantHandoff?: (input: { choiceOptionId?: string; customFollowUpText?: string }) => InstantStarterHandoff | null;
+  onHandoffInstantStarter?: (handoff: InstantStarterHandoff) => Promise<boolean>;
   onUpdateQueued?: (
     queueId: string,
     patch: {
@@ -1041,6 +1054,7 @@ export function ConversationStream({
   );
   const initialStarterIndex = isHomeComposer || motionTabs ? 0 : -1;
   const [starterPlaceholderIndex, setStarterPlaceholderIndex] = useState(initialStarterIndex);
+  const [homeComposerFocused, setHomeComposerFocused] = useState(false);
   const [motionTabIndex, setMotionTabIndex] = useState(-1);
   const [motionSweepDismissed, setMotionSweepDismissed] = useState(false);
   const motionTab = motionTabs?.[motionTabIndex];
@@ -1074,15 +1088,17 @@ export function ConversationStream({
     return () => window.clearTimeout(timer);
   }, [active, showPromptStarters, isHomeComposer, starterHandDismissed]);
   const pauseMotionPrompts = Boolean(motionTabs && (motionTab || text || inlineMentions.length || selectedStarterId));
+  const pauseHomePrompts = Boolean(isHomeComposer && (homeComposerFocused || text || inlineMentions.length || selectedStarterId));
   useEffect(() => {
-    if (!active || !showPromptSuggestions || pauseMotionPrompts || placeholderPrompts.length <= 1) return;
+    if (!active || !showPromptSuggestions || pauseMotionPrompts || pauseHomePrompts || placeholderPrompts.length <= 1) return;
     const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     if (reduced) return;
+    const intervalMs = isHomeComposer ? 5500 : 7000;
     const timer = window.setInterval(() => {
       setStarterPlaceholderIndex(prev => (prev + 1) % placeholderPrompts.length);
-    }, 7000);
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [active, showPromptSuggestions, pauseMotionPrompts, placeholderPrompts.length]);
+  }, [active, showPromptSuggestions, pauseMotionPrompts, pauseHomePrompts, isHomeComposer, placeholderPrompts.length]);
   useEffect(() => {
     if (!active || !showPromptStarters || routeCtx.suppressed) return;
     trackV2ElementViewed(
@@ -1331,22 +1347,36 @@ export function ConversationStream({
   const hasDraft = Boolean(text.trim() || cloneUrl || hasMotionMedia) || inlineMentions.length > 0 || hasBrowserAnnotation || hasGameStudioBrief;
   useGameDraftGuard(hasDraft || attachments.length > 0 || uploading);
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);
-  // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
-  const signInToSend = !sessionRetry && cloudGuest && !editingQueuedId;
-  const canSubmit = !sessionRetry && hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !effectivePendingSubmission && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
+  // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277),
+  // EXCEPT when sending an unmodified built-in placeholder or random inspiration backed by our 0-token starter pool.
+  const isInstantPreviewMode = isInstantStarterChat(chat);
+  const instantStarterMatch = !chat && !editingQueuedId && !attachments.length && !inlineMentions.length
+    && !modeOptions.gameTemplate && !selectedStarterId && Boolean(onRunInstantStarter)
+    && Boolean(exampleDraftRef.current && exampleDraftRef.current.source === 'suggestion' && exampleDraftRef.current.text.trim() === text.trim())
+    ? resolveInstantStarterMatch({ text, studio: starterStudio, locale, translateFn: t })
+    : null;
+  const signInToSend = !sessionRetry && cloudGuest && !editingQueuedId && !instantStarterMatch;
+  const canSubmit = !sessionRetry && hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !effectivePendingSubmission && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || Boolean(instantStarterMatch) || isInstantPreviewMode || runnableEngines.length > 0);
   const [startingSignIn, setStartingSignIn] = useState(false);
   const guestSignInIntentRef = useRef<string | null>(null);
   const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id, starterTemplate?.id, cloneUrl]);
   const guestDraftIdentityRef = useRef(guestDraftIdentity);
   guestDraftIdentityRef.current = guestDraftIdentity;
   const pickerStudioId = resolvePickerStudioId(requestedMode, chat);
-  async function startSignInToSend(pickerEntryId?: string) {
+  async function startSignInToSend(pickerEntryId?: string, instantHandoffOverride?: InstantStarterHandoff) {
+    const resolvedInstantHandoff = instantHandoffOverride
+      ?? (isInstantPreviewMode && onResolveInstantHandoff ? onResolveInstantHandoff({ customFollowUpText: text }) : null);
+    const effectiveDraftText = resolvedInstantHandoff?.prompt || text;
+    const effectiveGameTemplate = resolvedInstantHandoff?.gameTemplateId
+      ? (findStarterBundledGame(resolvedInstantHandoff.gameTemplateId) ?? gameTemplate)
+      : gameTemplate;
+    const effectiveModeIdForDraft = resolvedInstantHandoff?.modeId ?? activeMode?.id ?? null;
     const hookId = pickerEntryId ? 'model_picker_upgrade' : 'studio_generate';
     const entryId = pickerEntryId ?? newTrackingId();
-    const studioId = pickerEntryId ? pickerStudioId : activeMode?.id === 'game' ? 'game' : undefined;
-    const mediaDraft = activeMode?.id === 'image' || activeMode?.id === 'audio'
-      || activeMode?.id === 'motion' || activeMode?.id === 'media'
-      || (activeMode?.id === 'design' && modeOptions.designFormat === 'image');
+    const studioId = pickerEntryId ? pickerStudioId : effectiveModeIdForDraft === 'game' ? 'game' : undefined;
+    const mediaDraft = effectiveModeIdForDraft === 'image' || effectiveModeIdForDraft === 'audio'
+      || effectiveModeIdForDraft === 'motion' || effectiveModeIdForDraft === 'media'
+      || (effectiveModeIdForDraft === 'design' && modeOptions.designFormat === 'image');
     if (!pickerEntryId) {
       sendMotionReport('ui_click', {
         page_name: 'creative_studio',
@@ -1362,13 +1392,13 @@ export function ConversationStream({
       }, { studio: studioId ?? 'super_agent', workType: studioId === 'game' ? 'game' : 'none' });
     }
     const draft: GuestSendDraft = {
-      text,
-      example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
-      gameTemplate,
+      text: effectiveDraftText,
+      example: !resolvedInstantHandoff && Boolean(text.trim()) && exampleDraftRef.current?.text === text,
+      gameTemplate: effectiveGameTemplate,
       projectStarterId: projectStarter?.id,
       motionGallery: motionGallery ?? undefined,
-      modeId: activeMode?.id ?? null,
-      ...(activeMode || gameTemplate ? { modeOptions } : {}),
+      modeId: effectiveModeIdForDraft,
+      ...(activeMode || effectiveGameTemplate ? { modeOptions } : {}),
       ...(appliedMoneyDefaultPortraitRef.current ? { appliedMoneyDefaultPortrait: true } : {}),
       returnTo: currentReturnToPath(),
       savedAt: Date.now(),
@@ -2094,6 +2124,36 @@ export function ConversationStream({
       const snap = composerRef.current?.getSnapshot() ?? { text, segments, mentions: inlineMentions };
       const snapText = snap.text || text;
       const snapHasMentions = snap.segments.some(seg => seg.type === 'mention');
+
+      // Fast-path 1: Unmodified built-in placeholder or random inspiration -> 0-token instant preview.
+      if (
+        !chat && !editingQueuedId && !attachmentsRef.current.length && !snap.mentions.length
+        && !modeOptionsRef.current.gameTemplate && !selectedStarterId && onRunInstantStarter
+        && exampleDraftRef.current?.source === 'suggestion'
+        && exampleDraftRef.current.text.trim() === snapText.trim()
+      ) {
+        const matched = resolveInstantStarterMatch({ text: snapText, studio: starterStudio, locale, translateFn: t });
+        if (matched) {
+          clearComposerAfterSubmit({ clearAttachments: true });
+          followRef.current = true;
+          onRunInstantStarter(snapText.trim(), matched);
+          return;
+        }
+      }
+
+      // Fast-path 2: Follow-up message inside an instant preview hands off to real backend generation.
+      if (isInstantPreviewMode && onResolveInstantHandoff && onHandoffInstantStarter) {
+        const handoff = onResolveInstantHandoff({ customFollowUpText: snapText.trim() });
+        if (handoff) {
+          clearComposerAfterSubmit({ clearAttachments: true });
+          followRef.current = true;
+          const ok = await onHandoffInstantStarter(handoff);
+          if (!ok) {
+            fillExampleDraft(snapText);
+          }
+          return;
+        }
+      }
       const outgoingSegments = snapHasMentions ? snap.segments : undefined;
       const mergedAttachments: SuperAgentResourceAttachment[] = [...attachmentsRef.current];
       for (const m of snap.mentions) {
@@ -3526,6 +3586,20 @@ export function ConversationStream({
                 keepDraftAttachments: true,
               })}
               onSubmitChoiceCard={async submission => {
+                if (isInstantStarterChat(displayChat) && onResolveInstantHandoff) {
+                  const pickedGroup = Object.values(submission.response.selections)[0];
+                  const pickedOptionId = Array.isArray(pickedGroup) ? pickedGroup[0] : undefined;
+                  const instantHandoff = onResolveInstantHandoff({ choiceOptionId: pickedOptionId });
+                  if (instantHandoff) {
+                    if (cloudGuest) {
+                      void startSignInToSend(undefined, instantHandoff);
+                      return false;
+                    }
+                    if (onHandoffInstantStarter) {
+                      return await onHandoffInstantStarter(instantHandoff);
+                    }
+                  }
+                }
                 const prevDraft = activeChoiceCardDraftRef.current;
                 activeChoiceCardDraftRef.current = null;
                 const { originUser } = findChoiceCardOriginTurn(displayChat.messages, submission.response.cardId);
@@ -4196,6 +4270,7 @@ export function ConversationStream({
                     setStarterHandDismissed(true);
                     setSelectedStarter(null);
                     lastRandomPromptRef.current = examplePrompt;
+                    exampleDraftRef.current = { text: examplePrompt, source: 'suggestion' };
                     if (motionTabs) handleApplyTemplate();
                     if (isHomeComposer) clearExampleContext();
                   },
@@ -4203,7 +4278,13 @@ export function ConversationStream({
                 disabled={loading || hasPendingApproval}
                 mentionMenuOpen={mentionMenuOpen}
                 onMenuKey={handleMenuKey}
-                onFocus={showMotionMedia ? () => setMotionSweepDismissed(true) : undefined}
+                onFocus={() => {
+                  if (isHomeComposer) setHomeComposerFocused(true);
+                  if (showMotionMedia) setMotionSweepDismissed(true);
+                }}
+                onBlur={() => {
+                  if (isHomeComposer) setHomeComposerFocused(false);
+                }}
                 onChange={handleComposerSnapshotChange}
                 onTriggerChange={handleComposerTriggerChange}
                 onSubmit={oppositeMeta => {
