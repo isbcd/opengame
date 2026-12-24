@@ -346,6 +346,7 @@ import {
   resolveAuthClientAppRaw,
   type AuthContext,
 } from '../contracts/auth.ts';
+import { apiErrorResponse } from './api-error-response.ts';
 import { CloudError, featureDeferredP2, isCloudError } from '../contracts/errors.ts';
 import type { PilotTurnStores } from '../contracts/pilot-turns.ts';
 import type { StoragePort } from '../contracts/storage.ts';
@@ -3728,9 +3729,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
       lens.identify(auth.userId);
       lens.setContext({ workspaceId: auth.workspaceId });
     }
-    if (isCloudError(error)) {
-      return c.json(error.toJSON(), error.status as ContentfulStatusCode);
-    }
+    const response = apiErrorResponse(error, c);
+    if (response) return response;
     lens.captureError(error, {
       feature: 'api',
       area: c.req.path,

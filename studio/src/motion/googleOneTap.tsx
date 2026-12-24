@@ -8,6 +8,8 @@ import { isDesktopApp } from '../utils/platformHost';
 import { optOutOfOdSilentSignIn, isOdSilentSignInOptedOut, useOdSilentSignInPending } from './odSilentSignIn';
 import type { CloudAccountSummary } from './AccountSettings';
 import { campaignPricingHref, newCampaignEntryId, productCampaignSource } from './campaignAttribution';
+import { ONETAP_ANCHOR_ID, ONETAP_DESKTOP_MIN_WIDTH, removeOneTapAnchor, syncOneTapAnchorPosition } from './oneTapAnchor';
+export { ONETAP_ANCHOR_ID, ONETAP_DESKTOP_MIN_WIDTH, removeOneTapAnchor, syncOneTapAnchorPosition };
 import { clearPrivateSwrCache } from './swrCache';
 import { clearGuestStudioAutoSubmit } from './authRecoveryStore';
 import { trackMotion } from './tracking';
@@ -29,11 +31,6 @@ export const ONETAP_SYNC_STORAGE_KEY = 'om_onetap_logout_sync' as const;
 export const ONETAP_SYNC_CHANNEL_NAME = 'om_onetap_sync' as const;
 export const ONETAP_ATTRIBUTION_STORAGE_ENTRY = 'om_onetap_attribution_v1' as const;
 export const ONETAP_RETRY_EVENT = 'motion:onetap-retry' as const;
-export const ONETAP_ANCHOR_ID = 'od-onetap-anchor' as const;
-export const ONETAP_DESKTOP_MIN_WIDTH = 768;
-export const ONETAP_ANCHOR_TOP_WITH_BANNER_PX = 112;
-export const ONETAP_ANCHOR_TOP_WITHOUT_BANNER_PX = 64;
-
 const CRAWLER_UA_RE = /bot\b|crawler|spider|slurp|yandex|bingpreview|facebookexternalhit|twitterbot|linkedinbot|telegrambot|slackbot|discordbot|applebot|semrush|ahrefs|mj12bot|dotbot|lighthouse|pagespeed|gtmetrix|pingdom|uptimerobot/i;
 
 function isTimeoutLikeError(err: unknown): boolean {
@@ -247,37 +244,6 @@ export function consumeOneTapLogoutSuppression(): boolean {
   }
 
   return suppressed;
-}
-
-export function removeOneTapAnchor(): void {
-  if (typeof document === 'undefined') return;
-  const existing = document.getElementById(ONETAP_ANCHOR_ID);
-  if (existing) {
-    existing.remove();
-  }
-}
-
-export function syncOneTapAnchorPosition(bfBannerVisible: boolean): HTMLElement | null {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return null;
-  if (window.innerWidth < ONETAP_DESKTOP_MIN_WIDTH) {
-    removeOneTapAnchor();
-    return null;
-  }
-
-  let anchor = document.getElementById(ONETAP_ANCHOR_ID);
-  if (!anchor) {
-    anchor = document.createElement('div');
-    anchor.id = ONETAP_ANCHOR_ID;
-    document.body.appendChild(anchor);
-  }
-  const topPx = bfBannerVisible
-    ? ONETAP_ANCHOR_TOP_WITH_BANNER_PX
-    : ONETAP_ANCHOR_TOP_WITHOUT_BANNER_PX;
-  anchor.style.position = 'fixed';
-  anchor.style.right = '16px';
-  anchor.style.top = `${topPx}px`;
-  anchor.style.zIndex = '900';
-  return anchor;
 }
 
 export function loadGoogleGisScript(timeoutMs = GOOGLE_GIS_LOAD_TIMEOUT_MS): Promise<GoogleAccountsIdApi> {
