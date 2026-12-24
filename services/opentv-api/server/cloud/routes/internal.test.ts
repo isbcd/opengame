@@ -2985,6 +2985,27 @@ describe('confirmed conversation production', () => {
     assert.equal(JSON.parse(step.body).generate_audio, false);
   });
 
+  it('uses the planned speech model, voice and dialogue for a single retake order', async () => {
+    const f = fixture();
+    const request = { stage: 'retake', targetNodeId: 'voice' };
+    assert.equal((await f.produce(request)).status, 202);
+    f.faults.voice = 'different';
+    assert.equal((await f.produce(request)).status, 202);
+    assert.equal(f.plans.length, 1);
+    assert.equal(f.plans[0]!.steps.length, 1);
+    const step = f.plans[0]!.steps[0]!;
+    assert.equal(step.nodeId, 'voice');
+    assert.equal(step.modality, 'audio');
+    assert.deepEqual(JSON.parse(step.body), {
+      model: 'elevenlabs-v3', voice: 'narrator', parameters: { text: 'Hello' },
+    });
+    assert.deepEqual(f.orders, [{
+      node: step.nodeId, modality: step.modality, hash: createHash('sha256').update(step.body).digest('hex'),
+    }]);
+    assert.deepEqual(f.tickets, [f.jobs[0]!.job_id]);
+    assert.deepEqual(f.reserved, ['10']);
+  });
+
   it('keeps image output settings and static references on a single-node repair', async () => {
     const f = fixture('ref');
     f.graph.edges.length = 0;
