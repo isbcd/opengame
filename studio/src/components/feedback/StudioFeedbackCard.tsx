@@ -1,4 +1,3 @@
-import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
 import { Input } from "open-design-ui/input";
 import { useI18n } from "../../i18n/I18n";
@@ -241,12 +240,13 @@ export const StudioFeedbackCard = memo(function StudioFeedbackCard() {
             >
               {t("Talk to us, 30 min")}</a>
           )}
-          <IconButton variant="plain"
+          <Button variant="plain"
             type="button"
             onClick={() => close("close")}
             className="-mr-1 -mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-neutral-500 transition-colors duration-150 hover:bg-press hover:text-neutral-200"
             aria-label={t("Dismiss")}
-            icon={<svg
+          >
+            <svg
               width="10"
               height="10"
               viewBox="0 0 10 10"
@@ -255,8 +255,8 @@ export const StudioFeedbackCard = memo(function StudioFeedbackCard() {
               strokeWidth="1.5"
             >
               <path d="M2 2l6 6M8 2l-6 6" />
-            </svg>}
-          />
+            </svg>
+          </Button>
         </div>
 
         {/* The failure text the user already saw, quoted back so the report

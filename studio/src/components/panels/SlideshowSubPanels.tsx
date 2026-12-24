@@ -1,6 +1,5 @@
 import { Button } from "open-design-ui/button";
 import { Checkbox } from "open-design-ui/checkbox";
-import { IconButton } from "open-design-ui/icon-button";
 import { Input } from "open-design-ui/input";
 import { useI18n } from "../../i18n/I18n";
 /**
@@ -98,7 +97,7 @@ export function SlideList({
             <span className="flex-1 truncate">{scene.label || scene.id}</span>
             {isSlide && (
               <span className="flex gap-0.5 shrink-0">
-                <IconButton variant="plain"
+                <Button variant="plain"
                   type="button"
                   aria-label={t("Move slide up")}
                   title={t("Move up")}
@@ -108,9 +107,10 @@ export function SlideList({
                     e.stopPropagation();
                     onReorder(scene.id, "up");
                   }}
-                  icon="▲"
-                />
-                <IconButton variant="plain"
+                >
+                  ▲
+                </Button>
+                <Button variant="plain"
                   type="button"
                   aria-label={t("Move slide down")}
                   title={t("Move down")}
@@ -120,8 +120,9 @@ export function SlideList({
                     e.stopPropagation();
                     onReorder(scene.id, "down");
                   }}
-                  icon="▼"
-                />
+                >
+                  ▼
+                </Button>
               </span>
             )}
           </div>
@@ -191,13 +192,14 @@ export function SlideInspector({
                 className="inline-flex items-center gap-1 bg-neutral-700 rounded-sm px-1.5 py-0.5 text-[10px] text-neutral-200"
               >
                 {time.toFixed(2)}s
-                <IconButton variant="plain"
+                <Button variant="plain"
                   type="button"
                   aria-label={t("Remove fragment at {value0}s", { value0: time.toFixed(2) })}
                   className="text-neutral-400 hover:text-danger-ink transition-colors"
                   onClick={() => onRemoveFragment(time)}
-                  icon="×"
-                />
+                >
+                  ×
+                </Button>
               </span>
             ))}
           </div>
@@ -354,13 +356,14 @@ function BranchItem({
             {seq.label}
           </Button>
         )}
-        <IconButton variant="plain"
+        <Button variant="plain"
           type="button"
           aria-label={t("Delete branch {value0}", { value0: seq.label })}
           className="text-[10px] text-neutral-500 hover:text-danger-ink active:scale-[0.95] transition-colors px-1"
           onClick={() => setConfirmingDelete(true)}
-          icon="✕"
-        />
+        >
+          ✕
+        </Button>
       </div>
       {confirmingDelete && (
         <div className="px-2 py-1.5 bg-danger/15 border-l-2 border-red-500 flex flex-col gap-1 rounded-xs">
@@ -542,13 +545,14 @@ export function HotspotTool({
                 <span className="flex-1 text-[11px] text-neutral-200 truncate">
                   {h.label} → <span className="text-neutral-400">{seqLabel}</span>
                 </span>
-                <IconButton variant="plain"
+                <Button variant="plain"
                   type="button"
                   aria-label={t("Remove hotspot {value0}", { value0: h.label })}
                   className="text-[10px] text-neutral-500 hover:text-danger-ink transition-colors"
                   onClick={() => onRemoveHotspot(selectedSceneId, h.id)}
-                  icon="✕"
-                />
+                >
+                  ✕
+                </Button>
               </div>
             );
           })}

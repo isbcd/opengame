@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import qrcode from 'qrcode-generator';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { currentProductId } from '../../../shared/product-identity';
@@ -599,7 +598,7 @@ export function WebPublishPopover({
       className="om-web-publish-popover"
       tooltip={iconOnly ? shareLabel : undefined}
       trigger={iconOnly ? (
-        <IconButton
+        <Button
           variant="plain"
           type="button"
           disabled={disabled}
@@ -607,8 +606,9 @@ export function WebPublishPopover({
           data-active={open || undefined}
           aria-label={shareLabel}
           aria-expanded={open}
-          icon={<RemixIcon name={triggerIcon ?? 'share-forward-line'} size={17} />}
-        />
+        >
+          <RemixIcon name={triggerIcon ?? 'share-forward-line'} size={17} />
+        </Button>
       ) : (
         <Button size="sm"
           variant={compact ? 'plain' : 'ghost'}
@@ -655,23 +655,25 @@ export function WebPublishPopover({
           )}
         </div>
         <div className="om-web-publish-head-actions">
-          <IconButton
+          <Button
             variant="plain"
             className="om-web-publish-head-btn"
             aria-label={t('Refresh status')}
             title={t('Refresh status')}
             disabled={loading || mutating}
             onClick={() => void refreshStatus(true)}
-            icon={<RiRefreshLine size={15} className={loading ? 'om-web-publish-spin' : undefined} />}
-          />
-          <IconButton
+          >
+            <RiRefreshLine size={15} className={loading ? 'om-web-publish-spin' : undefined} />
+          </Button>
+          <Button
             variant="plain"
             className="om-web-publish-head-btn"
             aria-label={t('Close')}
             title={t('Close')}
             onClick={() => setOpen(false)}
-            icon={<RiCloseLine size={15} />}
-          />
+          >
+            <RiCloseLine size={15} />
+          </Button>
         </div>
       </div>
 

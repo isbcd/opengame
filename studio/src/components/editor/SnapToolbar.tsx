@@ -1,5 +1,5 @@
 import { Checkbox } from "open-design-ui/checkbox";
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
 import { InputNumber } from "open-design-ui/input-number";
 import { useI18n } from "../../i18n/I18n";
 import { trackPreviewFeatureUsed } from "../../utils/previewFeatureUsage";
@@ -91,7 +91,7 @@ export const SnapToolbar = memo(function SnapToolbar() {
       onPointerDown={(e) => e.stopPropagation()}
     >
       {motionPathCreateAvailable && (
-        <IconButton variant="plain"
+        <Button variant="plain"
           type="button"
           className={`rounded-md p-1.5 transition-colors active:scale-[0.95] ${
             motionPathArmed
@@ -103,8 +103,9 @@ export const SnapToolbar = memo(function SnapToolbar() {
             motionPathArmed ? t("Click the canvas to set the destination") : t("Set motion destination")
           }
           aria-label={t("Set motion destination")}
-          icon={<Path size={16} weight={motionPathArmed ? "fill" : "regular"} />}
-        />
+        >
+          <Path size={16} weight={motionPathArmed ? "fill" : "regular"} />
+        </Button>
       )}
       {(
         [
@@ -115,7 +116,7 @@ export const SnapToolbar = memo(function SnapToolbar() {
         const visible = key === "rulerVisible" ? rulerVisible : safeMarginsVisible;
         const toggle = key === "rulerVisible" ? actions.toggleRulers : actions.toggleSafeMargins;
         return (
-          <IconButton variant="plain"
+          <Button variant="plain"
             key={key}
             type="button"
             className={`rounded-md p-1.5 transition-colors active:scale-[0.95] ${
@@ -130,11 +131,12 @@ export const SnapToolbar = memo(function SnapToolbar() {
             title={t("{label} {state}", { label: t(label), state: t(visible ? "on" : "off") })}
             aria-label={t("Toggle {value0}", { value0: t(label.toLowerCase()) })}
             aria-pressed={visible}
-            icon={<Icon size={16} weight={visible ? "fill" : "regular"} />}
-          />
+          >
+            <Icon size={16} weight={visible ? "fill" : "regular"} />
+          </Button>
         );
       })}
-      <IconButton variant="plain"
+      <Button variant="plain"
         type="button"
         className={`rounded-md p-1.5 transition-colors active:scale-[0.95] ${
           prefs.snapEnabled
@@ -148,11 +150,12 @@ export const SnapToolbar = memo(function SnapToolbar() {
             : t("Snap disabled ({value0})", { value0: keyHint("snap", keys) })
         }
         aria-label={t("Toggle snap")}
-        icon={<MagnetStraight size={16} weight={prefs.snapEnabled ? "fill" : "regular"} />}
-      />
+      >
+        <MagnetStraight size={16} weight={prefs.snapEnabled ? "fill" : "regular"} />
+      </Button>
 
       <div className="relative">
-        <IconButton variant="plain"
+        <Button variant="plain"
           ref={gridButtonRef}
           type="button"
           className={`rounded-md p-1.5 transition-colors active:scale-[0.95] ${
@@ -172,9 +175,10 @@ export const SnapToolbar = memo(function SnapToolbar() {
               : t("Grid hidden ({value0}). Right-click for spacing options", { value0: keyHint("grid", keys) })
           }
           aria-label={t("Toggle grid")}
-          icon={<GridFour size={16} weight={prefs.gridVisible ? "fill" : "regular"} />}
-        />
-        <IconButton variant="plain"
+        >
+          <GridFour size={16} weight={prefs.gridVisible ? "fill" : "regular"} />
+        </Button>
+        <Button variant="plain"
           type="button"
           className="absolute -right-0.5 -bottom-0.5 rounded-sm p-0.5 text-white/50 hover:text-white/90 bg-black/50"
           onClick={() => {
@@ -184,10 +188,11 @@ export const SnapToolbar = memo(function SnapToolbar() {
           title={t("Grid options")}
           aria-label={t("Grid options")}
           aria-expanded={gridPopoverOpen}
-          icon={<svg width="7" height="7" viewBox="0 0 8 8" fill="currentColor" aria-hidden="true">
+        >
+          <svg width="7" height="7" viewBox="0 0 8 8" fill="currentColor" aria-hidden="true">
             <path d="M1 2.5l3 3 3-3z" />
-          </svg>}
-        />
+          </svg>
+        </Button>
 
         {gridPopoverOpen && (
           <div

@@ -1,4 +1,3 @@
-import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
 import { useI18n } from "../i18n/I18n";
 import { useRef, useState } from "react";
@@ -97,12 +96,13 @@ export function LintModal({
               <p className="text-xs text-neutral-500">{dialogTitle}</p>
             </div>
           </div>
-          <IconButton variant="plain"
+          <Button variant="plain"
             onClick={onClose}
             aria-label={t("Close")}
             className="p-1.5 rounded-lg text-neutral-500 hover:text-neutral-200 hover:bg-neutral-800 transition-colors active:scale-[0.98]"
-            icon={<RiCloseLine size={16} />}
-          />
+          >
+            <RiCloseLine size={16} />
+          </Button>
         </div>
 
         {/* Copy to agent + findings */}

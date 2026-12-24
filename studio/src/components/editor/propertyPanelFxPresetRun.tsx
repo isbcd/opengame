@@ -1,5 +1,4 @@
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
 import { useI18n } from "../../i18n/I18n";
 import { useTrackDesignInput } from "../../contexts/DesignPanelInputContext";
 /**
@@ -195,14 +194,15 @@ export function FxPresetRun({
         >
           {runOn ? t("On") : t("Off")}
         </Button>
-        <IconButton variant="plain" aria-label={t("Remove {value0}", { value0: t(preset.label) })}
+        <Button variant="plain" aria-label={t("Remove {value0}", { value0: t(preset.label) })}
           type="button"
           className="hf-fx-preset-run-remove px-1 font-mono text-[11px] text-panel-text-2 hover:text-danger-ink disabled:opacity-40"
           title={t("Remove {value0}", { value0: t(preset.label) })}
           disabled={disabled}
           onClick={onRemoveRun}
-          icon="&times;"
-        />
+        >
+          &times;
+        </Button>
       </div>
       {/* The same value the switch sets, so an author can put the preset half
           in — and the lane below ramps it continuously. */}

@@ -1,5 +1,4 @@
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
 import { toastErrorMessage } from "./ui/toastErrorMessage";
 import { useI18n } from "../i18n/I18n";
 import { systemMessage } from "../i18n/systemMessages";
@@ -23,7 +22,7 @@ export function StudioToast({ message, tone, presentation, leaving, onDismiss, s
   const isError = tone === "error";
   const actions = action && <>
     <Button variant="plain" type="button" className="hf-toast-action" disabled={pending || leaving} aria-busy={pending} onClick={() => void action.onClick()}><RiArrowGoBackLine size={14} />{action.label}</Button>
-    {onDismiss && <IconButton variant="plain" type="button" className="hf-toast-action" disabled={pending || leaving} aria-label={t('Dismiss notification')} onClick={onDismiss} icon={<RiCloseLine size={14} />} />}
+    {onDismiss && <Button variant="plain" type="button" className="hf-toast-action" disabled={pending || leaving} aria-label={t('Dismiss notification')} onClick={onDismiss}><RiCloseLine size={14} /></Button>}
   </>;
   const icon = (
     (isError ? <RiErrorWarningLine size={15} className="hf-toast-icon" aria-hidden="true" /> : <RiCheckboxCircleFill size={15} className="hf-toast-icon" aria-hidden="true" />)
@@ -37,7 +36,7 @@ export function StudioToast({ message, tone, presentation, leaving, onDismiss, s
       {isError && presentation !== "feedback" ? <div className="hf-toast-surface flex max-w-[min(420px,calc(100vw-48px))] items-center gap-2.5">
         {icon}
         <span className="min-w-0 leading-5 [overflow-wrap:anywhere]">{systemMessage(toastErrorMessage(message), t)}</span>
-        {actions || (onDismiss && <IconButton variant="plain" type="button" className="hf-toast-action" aria-label={t('Dismiss error')} onClick={onDismiss} icon={<RiCloseLine size={14} />} />)}
+        {actions || (onDismiss && <Button variant="plain" type="button" className="hf-toast-action" aria-label={t('Dismiss error')} onClick={onDismiss}><RiCloseLine size={14} /></Button>)}
       </div> : <div className={`hf-toast-surface overflow-hidden ${isError ? "max-w-[min(560px,calc(100vw-48px))]" : "max-w-[min(420px,calc(100vw-48px))]"}`}>
         <div className="hf-toast-row">
           {icon}

@@ -1,4 +1,4 @@
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
 import type { ManualImportBatch } from "../../hooks/manualImportResults";
 import type { PendingExternalImport } from "../../hooks/useFileTree";
 import { useI18n } from "../../i18n/I18n";
@@ -100,13 +100,14 @@ export function PendingExternalImports({
                 </span>
               )}
               {canDismiss && onDismiss && (
-                <IconButton
+                <Button
                   variant="plain"
                   size="sm"
                   aria-label={t("Dismiss")}
                   onClick={() => onDismiss(item.id)}
-                  icon={<RiCloseLine size={14} />}
-                />
+                >
+                  <RiCloseLine size={14} />
+                </Button>
               )}
             </div>
             <div className="mt-1 flex items-center justify-between gap-2 text-step-10 text-text-2">

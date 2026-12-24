@@ -1,5 +1,4 @@
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
 import { Slider } from "open-design-ui/slider";
 import { useI18n } from "../../i18n/I18n";
 /**
@@ -148,14 +147,15 @@ export function FxEqModule({
         >
           {t("Tone")}</Button>
         <span className="font-mono text-[9px] text-panel-text-2">{t("{count}-band", { count: bands.length })}</span>
-        <IconButton variant="plain"
+        <Button variant="plain"
           type="button"
           className="hf-fx-remove px-1 text-[11px] text-panel-text-2 hover:text-danger-ink"
           aria-label={t("Remove Tone")}
           disabled={disabled}
           onClick={onRemove}
-          icon={<RiCloseLine size={12} />}
-        />
+        >
+          <RiCloseLine size={12} />
+        </Button>
       </div>
 
       {open ? (

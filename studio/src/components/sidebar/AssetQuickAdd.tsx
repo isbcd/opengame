@@ -2,7 +2,8 @@ import { useRef, useState } from "react";
 import { useToast } from "../../hooks/useToast";
 import { useI18n } from "../../i18n/I18n";
 import { StudioToastViewport } from "../StudioToastViewport";
-import { IconButton, Tooltip } from "../ui";
+import { Button } from "open-design-ui/button";
+import { Tooltip } from "../ui";
 import { RiAddLine } from "open-design-ui/icons";
 
 /** Explicit insertion stays separate from the thumbnail's preview and drag gestures. */
@@ -31,7 +32,7 @@ export function AssetQuickAdd({ asset, onAdd, compact = false }: { asset: string
       onPointerUp={event => event.stopPropagation()}
       onClick={event => event.stopPropagation()}>
       <Tooltip label={label} wrap>
-        <IconButton size="xs" type="button" variant="primary" className="om-media-quick-add"
+        <Button size="xs" type="button" variant="primary" className="om-media-quick-add"
           aria-label={label} aria-busy={adding} disabled={adding} draggable={false}
           icon={<RiAddLine size={compact ? 14 : 16} />}
           onPointerDown={event => event.stopPropagation()}

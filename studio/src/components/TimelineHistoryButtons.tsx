@@ -1,4 +1,4 @@
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
 import { useI18n } from "../i18n/I18n";
 import { useStudioShellContextOptional } from "../contexts/StudioContext";
 import { RotateCcw, RotateCw } from "../icons/SystemIcons";
@@ -27,7 +27,7 @@ function HistoryButton({ action, can, label, onClick }: HistoryButtonProps) {
   const shortcut = getHistoryShortcutLabel(action);
   return (
     <Tooltip label={!mvp && label ? t('{action} {label} ({shortcut})', { action: verb, label: historyEntryLabel(label, t), shortcut }) : t('{action} ({shortcut})', { action: verb, shortcut })}>
-      <IconButton variant="plain"
+      <Button variant="plain"
         type="button"
         aria-label={action === "undo" ? t("Undo") : t("Redo")}
         disabled={!enabled}
@@ -37,8 +37,9 @@ function HistoryButton({ action, can, label, onClick }: HistoryButtonProps) {
           noteHistoryTrigger(clickMethod(event));
           void onClick?.();
         }}
-        icon={mvp ? (action === "undo" ? <RiArrowGoBackLine size={16} /> : <RiArrowGoForwardLine size={16} />) : <Icon size={16} />}
-      />
+      >
+        {mvp ? (action === "undo" ? <RiArrowGoBackLine size={16} /> : <RiArrowGoForwardLine size={16} />) : <Icon size={16} />}
+      </Button>
     </Tooltip>
   );
 }

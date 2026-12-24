@@ -1,5 +1,4 @@
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
 import { NativeSelect } from "../ui/FormField";
 import { useI18n } from "../../i18n/I18n";
 import { useMemo, useRef, useState } from "react";
@@ -397,7 +396,7 @@ export function ColorGradingControls({
                   </optgroup>
                 )}
               </NativeSelect>
-              <IconButton variant="plain"
+              <Button variant="plain"
                 type="button"
                 disabled={!onImportAssets || lutImporting}
                 onClick={(event) => {
@@ -408,12 +407,13 @@ export function ColorGradingControls({
                 title={lutImporting ? t("Importing…") : t("Import .cube LUT")}
                 aria-label={t("Import .cube LUT")}
                 aria-busy={lutImporting}
-                icon={lutImporting ? (
+              >
+                {lutImporting ? (
                   <span className="h-3 w-3 animate-spin rounded-full border border-panel-text-4 border-t-transparent motion-reduce:animate-none" />
                 ) : (
                   <Plus size={13} />
                 )}
-              />
+              </Button>
               <input
                 ref={lutInputRef}
                 type="file"
@@ -524,13 +524,14 @@ export function ColorGradingControls({
               <span className={`${LABEL} min-w-0 flex-1 truncate`}>
                 {detailSettings === "vignette" ? t("Vignette settings") : t("Grain settings")}
               </span>
-              <IconButton variant="plain"
+              <Button variant="plain"
                 type="button"
                 aria-label={t("Close settings")}
                 onClick={() => setDetailSettings(null)}
                 className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-panel-text-5 transition-colors hover:bg-panel-hover hover:text-panel-text-1"
-                icon={<X size={11} />}
-              />
+              >
+                <X size={11} />
+              </Button>
             </div>
             <div className="grid min-w-0 grid-cols-2 gap-1.5">
               {detailSettingsSliders.map((slider) => renderDetailSlider(slider))}
