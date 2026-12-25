@@ -244,13 +244,14 @@ export function HtmlCommunityPage({
   }, [feed?.nextCursor, handleLoadMore, items.length, loadMoreError, loading, loadingMore]);
 
   const toggleFollowCategory = async (cat: HtmlCommunityCategory) => {
-    const res = await htmlCommunityClient.updateFollows({ category: cat });
+    const res = await htmlCommunityClient.updateFollows({ category: cat, on: !feed?.viewer.follows.categories.includes(cat) });
     setFeed(prev => prev ? { ...prev, viewer: { ...prev.viewer, follows: res.follows } } : prev);
     if (sort === 'for_you' || sort === 'following') void loadFeed(null, { silent: true });
   };
 
   const toggleOptimisticFollow = async (field: 'topics' | 'authors', value: string) => {
     const prevFollows = feed?.viewer.follows;
+    const on = !prevFollows?.[field].includes(value);
     setFeed(prev => {
       if (!prev) return prev;
       const list = prev.viewer.follows[field];
@@ -258,7 +259,7 @@ export function HtmlCommunityPage({
       return { ...prev, viewer: { ...prev.viewer, follows: { ...prev.viewer.follows, [field]: next } } };
     });
     try {
-      const res = await htmlCommunityClient.updateFollows(field === 'topics' ? { topic: value } : { authorId: value });
+      const res = await htmlCommunityClient.updateFollows(field === 'topics' ? { topic: value, on } : { authorId: value, on });
       setFeed(prev => prev ? { ...prev, viewer: { ...prev.viewer, follows: res.follows } } : prev);
       if (sort === 'following' && items.length === 0) void loadFeed(null, { silent: true });
     } catch {

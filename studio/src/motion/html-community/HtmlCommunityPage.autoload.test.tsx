@@ -174,6 +174,39 @@ describe('HtmlCommunityPage automatic scroll loading', () => {
     );
   }
 
+  it.each([
+    ['.om-html-follow-btn', { authorId: 'alice' }],
+    ['.om-html-filter-pill[data-kind="topic"]', { topic: 'slides' }],
+    ['.om-html-filter-pill[data-kind="category"]', { category: 'decks-reports' }],
+  ] as const)('explicitly removes and restores a follow through %s', async (selector, target) => {
+    const feed = makeFeedResponse([makeItem('s1', 'Deck', 'decks-reports', 'alice')], null);
+    feed.suggestedAuthors = [{ authorId: 'alice', authorName: 'Alice', itemCount: 1, totalLikes: 0, primaryCategory: 'decks-reports' }];
+    const followed: typeof feed.viewer.follows = { categories: ['decks-reports'], topics: ['slides'], authors: ['alice'] };
+    let follows = followed;
+    vi.spyOn(htmlCommunityClient, 'fetchFeed').mockImplementation(async () => ({
+      ...feed, viewer: { ...feed.viewer, follows },
+    }));
+    const update = vi.spyOn(htmlCommunityClient, 'updateFollows').mockImplementation(async ({ on }) => {
+      follows = on === false ? feed.viewer.follows : followed;
+      return { follows };
+    });
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <I18nProvider locale="en">
+          <HtmlCommunityPage initialTopic="slides" onRemixItem={() => {}} onOpenProfile={() => {}} onOpenMcp={() => {}} />
+        </I18nProvider>,
+      );
+    });
+    const category = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-html-cat-chip'))
+      .find(btn => btn.textContent?.includes('Decks & Reports'))!;
+    await act(async () => { category.click(); });
+    for (const on of [false, true]) {
+      await act(async () => { container.querySelector<HTMLButtonElement>(selector)!.click(); });
+      expect(update).toHaveBeenLastCalledWith({ ...target, on });
+    }
+  });
+
   it('shows initial skeletons, attaches pane-relative lookahead, reserves append skeletons without shifting cards, and supports error retry', async () => {
     const page1 = [
       makeItem('p1-1', 'Alpha One', 'games', 'alice'),
