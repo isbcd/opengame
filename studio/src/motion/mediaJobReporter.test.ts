@@ -310,9 +310,14 @@ it.each([false, true])('waits a full rate window after the response despite wake
       window.dispatchEvent(new Event('od-jobs-v1-reconcile'));
     }
   }
+  await vi.advanceTimersByTimeAsync(74); // 1099 ms since the response.
   expect(report).toHaveBeenCalledTimes(1);
-  await vi.advanceTimersByTimeAsync(600);
-  expect(report.mock.calls.map(([input]) => input.state)).toEqual(wake ? ['RUNNING', 'RUNNING', 'SUCCEEDED'] : ['RUNNING', 'RUNNING']);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(report).toHaveBeenLastCalledWith({ jobId: 'opengame/image/execution', state: 'RUNNING', progress: 0.25, seq: 1 });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(report.mock.calls.map(([input]) => [input.seq, input.state])).toEqual(
+    wake ? [[0, 'RUNNING'], [1, 'RUNNING'], [2, 'SUCCEEDED']] : [[0, 'RUNNING'], [1, 'RUNNING']],
+  );
 });
 
 it('automatically retries a hidden timeout and reads completion on the same bridge', async () => {
@@ -450,10 +455,10 @@ it('sends the latest terminal after rate limiting an intermediate update without
   r.beginPoll()!([job({ updatedAt: 2 })]);
   await vi.advanceTimersByTimeAsync(100);
   r.beginPoll()!([saved]);
-  await vi.advanceTimersByTimeAsync(950);
+  await vi.advanceTimersByTimeAsync(999);
   expect(report).toHaveBeenCalledTimes(2);
-  await vi.advanceTimersByTimeAsync(100);
-  expect(report.mock.calls.map(([input]) => input.state)).toEqual(['QUEUED', 'RUNNING', 'SUCCEEDED']);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(report.mock.calls.map(([input]) => [input.seq, input.state])).toEqual([[0, 'QUEUED'], [1, 'RUNNING'], [2, 'SUCCEEDED']]);
 });
 
 it('does not substitute the saving indicator for the actual submission sample', async () => {
@@ -463,4 +468,54 @@ it('does not substitute the saving indicator for the actual submission sample', 
   r.beginPoll()!([saved]);
   await vi.advanceTimersByTimeAsync(500);
   expect(report.mock.calls.map(([input]) => input.state)).toEqual(['QUEUED', 'SUCCEEDED']);
+});
+
+it.each([false, true])('increments sequence numbers after unknown delivery (host accepted: %s)', async accepted => {
+  let lastSeq = -1;
+  let notifications = 0;
+  const denied = { ok: false, error: { retryable: false } };
+  report.mockImplementation(async ({ seq, state }) => {
+    const timeout = seq === 0 || seq === 2;
+    if (timeout && !accepted) return { ok: false };
+    if (seq <= lastSeq || notifications) return denied;
+    lastSeq = seq;
+    if (state === 'SUCCEEDED') notifications++;
+    return timeout ? { ok: false } : ok;
+  });
+  lease.reporter.created(job());
+  await vi.advanceTimersByTimeAsync(1100);
+  lease.reporter.beginPoll()!([saved]);
+  await vi.advanceTimersByTimeAsync(1600);
+  expect(report.mock.calls.map(([input]) => [input.seq, input.state])).toEqual([
+    [0, 'RUNNING'], [1, 'RUNNING'], [2, 'SUCCEEDED'], [3, 'SUCCEEDED'],
+  ]);
+  expect(await report.mock.results[3].value).toEqual(accepted ? denied : ok);
+  wake('ready');
+  wake('reconcile');
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(notifications).toBe(1);
+  expect(report).toHaveBeenCalledTimes(4);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('stops an idle hidden heartbeat without a bridge and restarts it on a valid ready', async () => {
+  lease.reporter.created(job());
+  hide();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(1);
+  vi.stubGlobal('odJobsV1', undefined);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(vi.getTimerCount()).toBe(0);
+  wake('ready');
+  wake('reconcile');
+  expect(vi.getTimerCount()).toBe(0);
+  expect(read).not.toHaveBeenCalled();
+  vi.stubGlobal('odJobsV1', { report });
+  read.mockResolvedValue({ job: saved });
+  wake('ready');
+  expect(vi.getTimerCount()).toBe(1);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(report.mock.calls.at(-1)?.[0].state).toBe('SUCCEEDED');
+  expect(vi.getTimerCount()).toBe(0);
 });

@@ -86,7 +86,8 @@ function createReporter(scene: string, epoch: number) {
   }
 
   function schedule() {
-    const needed = document.hidden && navigator.onLine && [...jobs.values()].some(entry => entry.last && entry.phase !== 'paused');
+    const needed = document.hidden && navigator.onLine && current() && desktopJobsBridge()
+      && [...jobs.values()].some(entry => entry.last && entry.phase !== 'paused');
     if (needed && interval === undefined) interval = setInterval(() => void refresh('heartbeat'), heartbeat);
     if (!needed) {
       clearInterval(interval);
@@ -139,6 +140,7 @@ function createReporter(scene: string, epoch: number) {
     }
     const host = desktopJobsBridge();
     if (host) void send(host, entry, value);
+    else schedule();
   }
 
   function observe(job: Job, request: number) {
@@ -155,7 +157,8 @@ function createReporter(scene: string, epoch: number) {
   }
 
   async function refresh(reason: 'heartbeat' | 'missing' | 'recover' | 'paused') {
-    if (refreshing || !navigator.onLine || !jobs.size || !current() || !desktopJobsBridge()) return;
+    if (!current() || !desktopJobsBridge()) return schedule();
+    if (refreshing || !navigator.onLine || !jobs.size) return;
     refreshing = true;
     const signal = controller.signal;
     const request = ++revision;
@@ -199,7 +202,8 @@ function createReporter(scene: string, epoch: number) {
   }
 
   function recover(reason: 'recover' | 'paused') {
-    if (!jobs.size || !navigator.onLine || !current() || !desktopJobsBridge()) return;
+    if (!current() || !desktopJobsBridge()) return schedule();
+    if (!jobs.size || !navigator.onLine) return;
     const now = performance.now();
     if (now - lastRecovery < 500) return;
     invalidate();
@@ -211,6 +215,8 @@ function createReporter(scene: string, epoch: number) {
   }
 
   function ready() {
+    schedule();
+    if (!desktopJobsBridge()) return;
     for (const entry of jobs.values()) flush(entry);
     if ([...jobs.values()].some(entry => entry.phase === 'paused')) recover('paused');
   }
@@ -338,7 +344,7 @@ function pageSession(scene: string, epoch: number, knownJobs: RefObject<Generati
       register();
       return leave;
     },
-    get connected() { return Boolean(lease); },
+    get connected() { return Boolean(lease && current() && desktopJobsBridge()); },
     beginPoll() { return lease?.reporter.beginPoll(); },
     reset() {
       pending.clear();

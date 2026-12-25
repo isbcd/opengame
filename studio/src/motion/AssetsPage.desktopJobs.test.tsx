@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { writeWorkspaceHistory } from '../utils/workspaceHistory';
+import type { GenerationJob } from '../../../shared/gateway';
+import { renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
+import { useMediaJobReporter } from './mediaJobReporter';
+import { WORKSPACE_LOCATION_CHANGED, writeWorkspaceHistory } from '../utils/workspaceHistory';
 import { AssetsPage } from './AssetsPage';
 import { assetRequest } from './assetClient';
 import { gatewayRequest } from './gatewayClient';
@@ -102,6 +105,93 @@ it.each(['/create/text-to-image', '/design/image-edit'].flatMap(path =>
     await act(async () => root.unmount());
     container.remove();
     history.replaceState(originalState, '', original);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  ['workspace', '/pricing#x'],
+  ['render', '/auth/login'],
+  ['pushState', '/pricing#x'],
+  ['replaceState', '/studio/_api/game/auth/login'],
+  ['in flight', '/pricing#x'],
+] as const)('stops hidden reporting across %s navigation to %s', async (mode, target) => {
+  vi.useFakeTimers();
+  vi.clearAllMocks();
+  const original = location.href;
+  const state = history.state;
+  const path = '/studio/create/text-to-image';
+  document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
+    origin: location.origin, pagePrefix: '/studio', apiPrefix: '/api', authPrefix: '/auth', assetPrefix: '/assets',
+  }));
+  resetPublicBaseCache();
+  history.replaceState(null, '', path);
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const initial = { id: 'active', modality: 'image', state: 'running', updatedAt: 1 } as GenerationJob;
+  const completed = { ...initial, state: 'failed' as const, updatedAt: 2 };
+  const pending = Promise.withResolvers<{ ok: boolean }>();
+  const report = vi.fn().mockResolvedValue({ ok: true, data: null })
+    .mockResolvedValueOnce({ ok: true, data: null }).mockReturnValueOnce(pending.promise);
+  vi.stubGlobal('odJobsV1', { report });
+  vi.mocked(assetRequest).mockResolvedValue({ job: initial });
+  const root = createRoot(document.createElement('div'));
+  let session: ReturnType<typeof useMediaJobReporter>;
+  function Page() {
+    session = useMediaJobReporter(true, useRef<GenerationJob[]>([]));
+    return null;
+  }
+  try {
+    await act(async () => root.render(<Page />));
+    const { job } = await assetRequest<{ job: GenerationJob }>({ action: 'generate' });
+    session!.created(job);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(session!.connected).toBe(true);
+    expect(vi.getTimerCount()).toBe(1);
+    session!.beginPoll()!([completed]);
+    if (mode !== 'in flight') pending.resolve({ ok: false });
+    await vi.advanceTimersByTimeAsync(0);
+    vi.stubGlobal('odJobsV1', undefined);
+    if (mode === 'pushState') history.pushState(null, '', target);
+    else history.replaceState(null, '', target);
+    if (mode === 'workspace') window.dispatchEvent(new Event(WORKSPACE_LOCATION_CHANGED));
+    if (mode === 'render') await act(async () => root.render(<Page />));
+    history.replaceState(null, '', path);
+    if (mode === 'in flight') pending.resolve({ ok: false });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(session?.connected ?? false).toBe(false);
+    window.dispatchEvent(new Event('od-jobs-v1-ready'));
+    window.dispatchEvent(new Event('od-jobs-v1-reconcile'));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(report).toHaveBeenCalledTimes(2);
+    expect(gatewayRequest).not.toHaveBeenCalled();
+    expect(assetRequest).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+    // A fresh page may observe old history but only reports its own submissions.
+    vi.stubGlobal('odJobsV1', { report });
+    await act(async () => root.render(<Page key="new-document" />));
+    session!.beginPoll()!([completed]);
+    expect(report).toHaveBeenCalledTimes(2);
+    session!.created({ ...initial, id: 'new' });
+    expect(report).toHaveBeenLastCalledWith({ jobId: 'opengame/image/new', state: 'RUNNING', seq: 0 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(1);
+    await act(async () => root.render(null));
+    expect(session!.connected).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    window.dispatchEvent(new Event('od-jobs-v1-ready'));
+    window.dispatchEvent(new Event('od-jobs-v1-reconcile'));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(report).toHaveBeenCalledTimes(3);
+    expect(gatewayRequest).not.toHaveBeenCalled();
+    expect(assetRequest).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    history.replaceState(state, '', original);
+    document.querySelector('meta[name="od-public-base"]')?.remove();
+    resetPublicBaseCache();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   }
