@@ -5905,7 +5905,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
       // Validate the selected browser session before including authenticated editor preloads.
       const { cookies: browserCookies, hasSession: hasValidBrowserSession, cloudAuthState } = page;
       const embeddedAuth = Boolean(embeddedAuthConfigured(config) && authDeps.cache?.getdel && authDeps.amrIdentity);
-      const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuth ? '1' : '0'}"${mergedSiteAmrSignoutMeta(config, c.req.raw)}>`;
+      // Only the public HTTPS account service can confirm a first-time guest.
+      const accountOrigin = oneTapEnabled && cloudAuthState === 'guest' && config.OPENDESIGN_API_URL
+        ? new URL(config.OPENDESIGN_API_URL) : null;
+      const guestProbe = accountOrigin?.protocol === 'https:' && config.OIDC_ISSUER
+        && accountOrigin.origin === new URL(config.OIDC_ISSUER).origin
+        ? ` data-one-tap-account-origin="${accountOrigin.origin}"` : '';
+      const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuth ? '1' : '0'}"${guestProbe}${mergedSiteAmrSignoutMeta(config, c.req.raw)}>`;
       // Only a direct, explicit project open needs the editor inventory and root source.
       // The normal authenticated GETs consume these navigation-scoped browser preloads.
       const projectId = editorProjectIdFromPath(pathname) ?? requestUrl.searchParams.get('project');

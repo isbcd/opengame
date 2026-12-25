@@ -33,12 +33,12 @@ function parseAmrSession(raw: unknown, binding: boolean): AmrSessionTarget | nul
 }
 
 export async function resolveAmrSession(
-  fetcher: typeof fetch, origin: string, mode: 'binding' | 'recheck' = 'recheck',
+  fetcher: typeof fetch, origin: string, mode: 'binding' | 'recheck' = 'recheck', signal?: AbortSignal,
 ): Promise<{ target: AmrSessionTarget | null; failed: boolean; absent?: boolean }> {
   const binding = mode === 'binding';
   try {
     const response = await fetchWithTimeout(fetcher, `${origin}/api/auth/account/resolve`, {
-      method: 'GET', credentials: 'include', cache: 'no-store', ...(binding && { redirect: 'error' }), headers: { Accept: 'application/json' },
+      method: 'GET', credentials: 'include', cache: 'no-store', ...(signal && { signal }), ...(binding && { redirect: 'error' }), headers: { Accept: 'application/json' },
     }, AMR_RESOLVE_TIMEOUT_MS);
     if (response.status === 401) return { target: null, failed: false, ...(binding && { absent: true }) };
     if (response.status === 404) return { target: null, failed: binding };
@@ -54,7 +54,7 @@ export async function resolveAmrSession(
     const target = parseAmrSession(raw, binding);
     return { target, failed: binding && !target };
   } catch (error) {
-    console.warn('[auth] Failed to resolve AMR session during merged-site logout', error);
+    if (!signal?.aborted) console.warn('[auth] Failed to resolve AMR session', error);
     return { target: null, failed: true };
   }
 }

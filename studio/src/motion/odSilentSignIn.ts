@@ -5,6 +5,7 @@ import { dispatchPrivateAccountChanged } from './swrCache';
 import { useSyncExternalStore } from 'react';
 import { isDesktopApp } from '../utils/platformHost';
 import { isCloudWebMode, isEntitlementModalOpen } from './entitlementModalBus';
+import { resolveAmrSession } from '../api/amrSession';
 import { HAD_AUTH_SESSION_KEY } from './authRecoveryStore';
 import { PRIVATE_SCOPE_STORAGE_KEY, STUDIO_LOGOUT_REVISION } from './privateAccountStorage';
 import { isEmbeddedAuthEnabled, isKnownCloudGuest } from '../utils/cloudRuntime';
@@ -93,31 +94,57 @@ export function silentSignInFrameUrl(): string {
 
 // A guest shell says nothing about the website session. Preserve the full
 // window for prior Studio and landing sign-ins, and when evidence is unavailable.
-function silentSignInTimeoutMs(): number {
-  if (!isKnownCloudGuest()) return OD_SILENT_SIGNIN_TIMEOUT_MS;
+function isNewGuest(): boolean {
+  if (!isKnownCloudGuest()) return false;
   try {
     const session = safeSessionStorage();
     const local = safeLocalStorage();
-    if (!session || !local) return OD_SILENT_SIGNIN_TIMEOUT_MS;
+    if (!session || !local) return false;
     const sessionKeys = [
       HAD_AUTH_SESSION_KEY, 'od-cloud-accepted-account', 'od-auth-flow', 'od_onetap_suppressed_once',
       OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY, targetsKey,
     ];
     const localKeys = [
       PRIVATE_SCOPE_STORAGE_KEY, STUDIO_LOGOUT_REVISION, 'om:account-change', 'om_onetap_logout_sync',
-      LOGOUT_PENDING, 'auth.pending-revocation',
+      LOGOUT_PENDING, 'od.session.lastAccount.v1', 'auth.pending-revocation',
     ];
     if (sessionKeys.some(key => session.getItem(key) !== null) || localKeys.some(key => local.getItem(key) !== null)) {
-      return OD_SILENT_SIGNIN_TIMEOUT_MS;
+      return false;
     }
     // The website also leaves a per-account marker across tabs. Only inspect key names.
     for (let i = 0; i < local.length; i++) {
-      if (local.key(i)?.startsWith('od-first-login-menu:')) return OD_SILENT_SIGNIN_TIMEOUT_MS;
+      if (local.key(i)?.startsWith('od-first-login-menu:')) return false;
     }
-    return NEW_GUEST_TIMEOUT_MS;
+    return true;
   } catch {
-    return OD_SILENT_SIGNIN_TIMEOUT_MS;
+    return false;
   }
+}
+
+// The iframe remains authoritative. A slow redirect alone cannot distinguish
+// a first visit from a website session whose local storage was cleared.
+function scheduleGuestTimeout(finish: () => void): (() => void) | undefined {
+  const origin = document.head.querySelector('meta[name="openmotion-auth"]')?.getAttribute('data-one-tap-account-origin');
+  if (!origin || !origin.startsWith('https://') || !isNewGuest()) return;
+  const controller = new AbortController();
+  let confirmedGuest = false;
+  // Do not make an extra request when the frame resolves promptly.
+  const probe = window.setTimeout(async () => {
+    const result = await resolveAmrSession(fetch, origin, 'binding', controller.signal);
+    confirmedGuest = result.absent === true;
+  }, 500);
+  const deadline = window.setTimeout(() => {
+    if (confirmedGuest && isNewGuest()) finish();
+    else controller.abort();
+  }, NEW_GUEST_TIMEOUT_MS);
+  const stop = () => {
+    window.clearTimeout(probe);
+    window.clearTimeout(deadline);
+    controller.abort();
+    window.removeEventListener('pagehide', stop);
+  };
+  window.addEventListener('pagehide', stop);
+  return stop;
 }
 
 /** Loads the silent sign-in in a hidden frame; settles when the frame finishes or the timeout elapses. */
@@ -131,10 +158,13 @@ export const odSilentSignInFrame = {
       frame.setAttribute('aria-hidden', 'true');
       let timer: number | undefined;
       const finish = (authenticated: boolean) => {
+        stopGuestTimeout?.();
         window.clearTimeout(timer);
         frame.remove();
         resolve(authenticated);
       };
+      const stopGuestTimeout = timeoutMs === OD_SILENT_SIGNIN_TIMEOUT_MS
+        ? scheduleGuestTimeout(() => finish(false)) : undefined;
       // Redirect hops never fire `load`; it fires once the frame reaches the final landing (or an error) page.
       frame.addEventListener('load', () => {
         try {
@@ -293,7 +323,7 @@ export function startOdSilentSignInIfEligible(): Promise<boolean> | null {
   initialResolutionHandled = true;
   if (!isEligibleEnvironment() || isOdSilentSignInOptedOut() || (isEmbeddedAuthEnabled() && isEntitlementModalOpen())) return null;
   const returning = finishHandoff(false);
-  inflight = odSilentSignInFrame.run(silentSignInFrameUrl(), silentSignInTimeoutMs()).then(async authenticated => {
+  inflight = odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS).then(async authenticated => {
     // Recheck: another tab may have signed out while the frame ran.
     if (!authenticated && !returning && !isOdSilentSignInOptedOut()) await startSilentSignInPageFallback();
     return authenticated;
