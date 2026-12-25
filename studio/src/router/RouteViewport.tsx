@@ -1,7 +1,10 @@
 import type { ExploreCampaign } from '../motion/campaignAttribution';
-import { Suspense, useCallback, useMemo, useRef, useState, type RefObject } from 'react';
+import { Suspense, useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { AdsStudioDraft } from '../scenario/ScenarioHub';
-import { usePrivateCacheEpoch } from '../utils/cloudRuntime';
+import { ErrorNotice } from '../components/ui/ErrorNotice';
+import { useAccountSummary } from '../motion/AccountSettings';
+import { hasTicketedStudioDraft } from '../motion/studioDraftSession';
+import { getCachedCloudDisklessMode, isKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntime';
 import { ShortDramaPreview } from './ShortDramaPreview';
 import type { GameCard } from '../../../shared/game-contract';
 import { creativeStudios, type CreativeStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
@@ -48,6 +51,26 @@ import { RouteLoadingFallback, RouteSurface, RouteViewportSettings } from './Rou
 import { resolveActiveWorkspaceRoute } from './routeRegistry';
 import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { GameBuildReadyNotice } from '../super-agent/GameBuildReadyNotice';
+
+// A composer mounted before the summary can retain rejected guest text in React
+// state and persist it again after the storage owner changes. Only gate cold returns.
+function GenerationSurface({ children }: { children: ReactNode }) {
+  const [returning] = useState(() => getCachedCloudDisklessMode() && !isKnownCloudGuest() && hasTicketedStudioDraft());
+  return <RouteSurface>{returning ? <GenerationReturn>{children}</GenerationReturn> : children}</RouteSurface>;
+}
+
+function GenerationReturn({ children }: { children: ReactNode }) {
+  const [waiting, setWaiting] = useState(true);
+  const { account, error, refresh } = useAccountSummary({ enabled: waiting });
+  // Later account refreshes must not unmount an editor that has already opened.
+  if (waiting && account) setWaiting(false);
+  if (waiting && !account) {
+    return error
+      ? <ErrorNotice message="Could not update account" action={{ label: 'Try again', run: () => void refresh() }} />
+      : <RouteLoadingFallback />;
+  }
+  return children;
+}
 
 export type RouteViewportProps = {
   page: WorkspacePage;
@@ -510,7 +533,7 @@ export function RouteViewport({
 
       {page.studio && (openAdsEnabled || page.studio.studio.id !== 'ads') && (gameStudioEnabled || page.studio.studio.id !== 'game') && (
         <div className="om-workspace-layer" hidden={templatesPage} aria-hidden={templatesPage} inert={templatesPage}>
-          <RouteSurface>
+          <GenerationSurface>
             <LazyCreativeWorkspace
               onOpenBrandKit={hostChrome && brandKitEnabled ? () => openSettings('brand-kit') : undefined}
               soundTab={page.soundTab ?? null}
@@ -562,7 +585,7 @@ export function RouteViewport({
                 )
               }
             />
-          </RouteSurface>
+          </GenerationSurface>
         </div>
       )}
 
@@ -612,7 +635,7 @@ export function RouteViewport({
         visited={keepAliveVisited}
         className="om-assets-host"
       >
-        <RouteSurface>
+        <GenerationSurface>
           <LazyAssetsPage
             hasProject={Boolean(projectId)}
             active={assetsOpen && !settings && !templatesPage}
@@ -624,7 +647,7 @@ export function RouteViewport({
             backLabel={fromSuperAgent ? t('Back to {studio}', { studio: 'Super Agent' }) : undefined}
             onBackToSource={fromSuperAgent ? returnToSuperAgent : undefined}
           />
-        </RouteSurface>
+        </GenerationSurface>
       </KeepAliveSlot>
 
       <KeepAliveSlot
