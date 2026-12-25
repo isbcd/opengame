@@ -335,6 +335,72 @@ export function registerChatSubmissionTests(
     await vi.waitFor(() => expect(writes).toEqual([['shared', prompt], ['next', prompt]]));
   });
 
+  const cloudRuntimes = () => Response.json({
+    deploymentMode: 'cloud', localDirectAvailable: false, defaultRuntimeId: 'service:pilot',
+    runtimes: [{ id: 'service:pilot', kind: 'remote-service', status: 'online', name: 'Cloud', runnableAgentIds: ['codex'],
+      agents: [{ id: 'codex', label: 'Codex', installed: true, auth: 'signed-in', models: [{ id: 'gpt-5', label: 'GPT-5' }] }] }],
+  });
+
+  it.each(['returned', 'still away', 'switch during read', 'occupied', 'server switched', 'other workspace', 'stale storage', 'failed read'])(
+    'recovers a late owner rejection only after fresh verification (%s)', async scenario => {
+      const harness = setup();
+      const container = getContainer();
+      const editor = () => getComposerEditor(container);
+      const publish = (userId: string) => {
+        bindChatAccount({ state: 'signed-in', userId, activeWorkspace: { id: 'shared' } } as Parameters<typeof bindChatAccount>[0]);
+        setPrivateSwrIdentity({ userId, workspaceId: 'shared' });
+      };
+      onTestFinished(() => { bindChatAccount(null); setPrivateSwrIdentity(null); setCachedCloudDisklessMode(null); });
+      setCachedCloudDisklessMode(true);
+      publish('first');
+      const fallback = globalThis.fetch;
+      const writes: string[] = [];
+      const verification = Promise.withResolvers<Response>();
+      const read = vi.fn(() => verification.promise);
+      let rejected = false;
+      globalThis.fetch = async (input, init) => {
+        if (String(input).includes('/agent-runtimes')) return cloudRuntimes();
+        if (rejected && String(input).includes('/account/summary')) return read();
+        if (init?.method === 'POST' && String(input).startsWith(SUPER_AGENT_API + '/chats')) {
+          writes.push(new Headers(init.headers).get('x-studio-draft-user-id')!);
+        }
+        return fallback(input, init);
+      };
+      const prompt = 'Late private brief';
+      queueSuperAgentHandoff({ prompt, autoSend: true, hiddenInstructions: 'Private notes',
+        attachments: [{ id: 'source', kind: 'asset', title: 'private.png', modality: 'image', versionId: 'v1' }] });
+      await harness.render(null);
+      await vi.waitFor(() => expect(harness.createStarted()).toBe(true));
+      await act(async () => publish('second'));
+      if (scenario !== 'still away') await act(async () => publish('first'));
+      rejected = true;
+      await act(async () => harness.settleCreate(Response.json({
+        code: 'DRAFT_OWNER_MISMATCH', current: { user: 'second', workspace: 'shared' },
+      }, { status: 409 })));
+      expect(editor().textContent).toBe('');
+      expect(container.textContent).not.toContain('private.png');
+      if (scenario === 'switch during read') await act(async () => publish('second'));
+      if (scenario === 'occupied') await typeInComposer(editor(), 'New draft');
+      if (scenario === 'stale storage') writeStorage('local', PRIVATE_SCOPE_STORAGE_KEY, 'second:shared');
+      await act(async () => {
+        const id = scenario === 'server switched' || scenario === 'still away' ? 'second' : 'first';
+        const workspace = scenario === 'other workspace' ? 'other' : 'shared';
+        verification.resolve(scenario === 'failed read' ? new Response(null, { status: 503 })
+          : Response.json({ authenticated: true, user: { id }, activeWorkspace: { id: workspace } }));
+      });
+      if (scenario === 'returned') {
+        expect(editor().textContent).toBe(prompt);
+        expect(container.textContent).toContain('private.png');
+        await harness.unmount();
+        await harness.render(null);
+      }
+      if (scenario !== 'still away') expect(read).toHaveBeenCalledOnce();
+      expect(editor().textContent).toBe(scenario === 'occupied' ? 'New draft' : '');
+      expect(container.textContent).not.toContain('private.png');
+      expect(writes).toEqual(['first']);
+    },
+  );
+
   it.each(['account', 'workspace', 'logout', 'stale tab', 'new input'])('isolates the rejected brief and attachment during chat creation (%s)', async change => {
     const container = getContainer();
     const bind = (userId: string, id: string) => bindChatAccount({
@@ -347,11 +413,7 @@ export function registerChatSubmissionTests(
     const fallback = globalThis.fetch;
     const writes: string[][] = [];
     globalThis.fetch = async (input, init) => {
-      if (String(input).includes('/agent-runtimes')) return Response.json({
-        deploymentMode: 'cloud', localDirectAvailable: false, defaultRuntimeId: 'service:pilot',
-        runtimes: [{ id: 'service:pilot', kind: 'remote-service', status: 'online', name: 'Cloud', runnableAgentIds: ['codex'],
-          agents: [{ id: 'codex', label: 'Codex', installed: true, auth: 'signed-in', models: [{ id: 'gpt-5', label: 'GPT-5' }] }] }],
-      });
+      if (String(input).includes('/agent-runtimes')) return cloudRuntimes();
       if (init?.method === 'POST' && String(input).startsWith(SUPER_AGENT_API + '/chats')) {
         const headers = new Headers(init.headers);
         const body = JSON.parse(String(init.body));
