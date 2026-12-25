@@ -8,18 +8,13 @@ export type EcommerceKitGuidanceOptions = {
   boundRun?: boolean;
 };
 
-const PRODUCT_ART_DIRECTION = 'Art direction: Within the brief and brand, stage one verified product difference.';
+const PRODUCT_ART_DIRECTION = 'Within brief and brand, base all key visuals on one verified product difference.';
 
 export function buildEcommerceKitGuidance(options: EcommerceKitGuidanceOptions): string {
   const hasMediaDeliverable = options.hasActiveProductImages || options.hasActiveDetailPoster || options.hasActiveVideoStep;
   const parts: string[] = [];
   if (options.hasActiveProductImages) {
-    parts.push(
-      PRODUCT_ART_DIRECTION,
-      options.singlePoster
-        ? 'If a similar product fits too, refine the setting or action.'
-        : 'Carry it across formats. If a similar product fits too, refine the setting or action.',
-    );
+    parts.push(PRODUCT_ART_DIRECTION, 'With copy hidden, does the main action or form show its value beyond category cues?');
   }
   if (hasMediaDeliverable) {
     parts.push(`Save standalone files in /workspace/projects/_outputs/assets/ (ASCII names, output_role="deliverable"). Auto-shown in chat and synced to Assets${options.boundRun ? ' & board' : ''}.`);
