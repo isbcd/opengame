@@ -205,17 +205,6 @@ export function MonetizationGateModal() {
 
   // Reset state and read the checkout baseline once for each gate opening.
   useEffect(() => {
-    if (!gate) {
-      initializedGateRef.current = null;
-      setPolling(false);
-      setPollTimedOut(false);
-      setChecking(false);
-      setRecovered(false);
-      setResumeError(null);
-      setRetryingResume(false);
-      pollAttemptsRef.current = 0;
-      return;
-    }
     if (initializedGateRef.current === gate) return;
     initializedGateRef.current = gate;
     setPolling(false);
@@ -225,7 +214,7 @@ export function MonetizationGateModal() {
     setRetryingResume(false);
     recoveredNotifiedRef.current = false;
     pollAttemptsRef.current = 0;
-
+    if (!gate) return setChecking(false);
     void refresh(true).then(summary => {
       if (activeGateRef.current !== gate) return;
       baselineRef.current = {
@@ -720,7 +709,7 @@ export function MonetizationGateModal() {
           initialFocus={popupRef}
           className="om-mg-popup"
           data-paid="true"
-          data-campaign={campaign && !isTeamNonOwner ? 'year-end' : undefined}
+          data-campaign={campaign ? 'year-end' : undefined}
           data-testid={`${gate.kind}-gate-dialog`}
         >
           <header className="om-mg-head">
