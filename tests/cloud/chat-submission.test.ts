@@ -31,6 +31,8 @@ async function fixture(mode: 'single' | 'split' | 'legacy') {
   const a = await member('alice', 'shared');
   const b = await member('bob', 'shared');
   const other = await member('alice', 'second');
+  const switched = await member('bob', 'second');
+  assert.equal(switched.workspace.id, other.workspace.id);
   assert.equal(a.workspace.id, b.workspace.id);
   assert.equal(a.user.id, other.user.id);
   const session = (account: typeof a) => createBrowserSession(store, {
@@ -64,13 +66,13 @@ async function fixture(mode: 'single' | 'split' | 'legacy') {
       ...headers,
     } });
   };
-  return { a, b, other, post, calls, store, session, app, env };
+  return { a, b, switched, other, post, calls, store, session, app, env };
 }
 
 for (const mode of ['single', 'split', 'legacy'] as const) {
   for (const kind of ['chats', 'turn', 'image', 'audio'] as const) {
     it(mode + ' checks ' + kind + ' ownership before dispatch and preserves untagged callers', async t => {
-      const { a, b, other, post, calls, store, env, app } = await fixture(mode);
+      const { a, b, switched, other, post, calls, store, env, app } = await fixture(mode);
       const root = await createMergedSiteTestRuntime();
       t.after(() => rm(root, { recursive: true, force: true }));
       const api = createMergedSiteTestApp(root, { ...env, APP_DATA_DIR: root }, store);
@@ -86,10 +88,10 @@ for (const mode of ['single', 'split', 'legacy'] as const) {
       } : kind === 'chats' ? { turn } : turn;
       // Check the installed API routes as well as the same handlers with observable dispatchers.
       for (const router of [api, app]) {
-        for (const current of [b, other]) {
+        for (const current of [switched, b, other]) {
           const response = await post(current, path, owner, router, body);
           assert.equal(response.status, 409);
-          assert.equal((await response.json()).code, current === b ? 'DRAFT_OWNER_MISMATCH' : 'DRAFT_WORKSPACE_MISMATCH');
+          assert.equal((await response.json()).code, current === other ? 'DRAFT_WORKSPACE_MISMATCH' : 'DRAFT_OWNER_MISMATCH');
           assert.deepEqual(calls, []);
         }
       }
