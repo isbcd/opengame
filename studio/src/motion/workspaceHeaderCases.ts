@@ -28,6 +28,17 @@ export function registerWorkspaceHeaderCases(getFixture: () => HeaderFixture) {
     }
   });
 
+  it('keeps the workspace audio header clear of breadcrumbs when opening music from Explore', async () => {
+    const { container, mount } = getFixture();
+    history.replaceState(null, '', '/explore?entry=workspace&medium=audio');
+    await mount();
+    const music = container.querySelector<HTMLButtonElement>('.om-studio-collection[data-studio="sound"] [data-scene="music"]')!;
+    await act(async () => music.click());
+    expect(location.pathname).toBe('/audio/music');
+    expect(container.querySelector('[data-media-tabs] .om-sound-studio-tabs')).not.toBeNull();
+    expect(container.querySelector('.om-workspace-breadcrumb')).toBeNull();
+  });
+
   it('keeps the workspace sidebar when opening and returning from the Fable model hub', async () => {
     const { container, mount, waitForMount } = getFixture();
     history.replaceState(null, '', '/explore?entry=workspace');
