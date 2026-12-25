@@ -3,14 +3,14 @@ import { useGenerationLogin } from './useGenerationLogin';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { CloudEmptyModelsNotice, isCloudEmptyCatalog, isUnifiedCloudGateway } from './ProviderSetupNotice';
 import { upgradePlan, useAccountSummary } from './AccountSettings';
-import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
+import { openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 import {
   armGuestStudioAutoSubmit,
   clearGuestStudioAutoSubmit,
   currentReturnToPath,
   savePersistedStudioDraft,
 } from './authRecoveryStore';
-import { FreePlanGenerationGate } from './EntitlementTouchpointCards';
+import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { needsUnifiedCloudMediaUpgrade } from './imageMenuModels';
 import { getStudioRandomInspirations, pickNextRandomInspiration, resolvePromptStarterStudio } from '../super-agent/studioPromptStarters';
 import { Button } from 'open-design-ui/button';
@@ -183,18 +183,13 @@ export function SoundComposer({
   const hostedPlanUpgrade = cloudWeb && cloudProvider && !selected && !cloudMediaLocked && cloudProvider.mediaEntitlement !== 'included'
     ? upgradePlan(account)
     : undefined;
-  const cloudFreeUpgradeSubmit = Boolean(hostedPlanUpgrade && compatible.length > 0 && hasEntitlementModalListeners());
+  const cloudFreeUpgradeSubmit = Boolean(hostedPlanUpgrade && compatible.length > 0);
   const entitlementGate = hostedPlanUpgrade
     ? (
-      <FreePlanGenerationGate
-        hookId="studio_free_gate"
-        attribution={{
-          modelId: preferred?.modelId,
-          modelProvider: preferred?.provider,
-          modality: 'audio',
-          gateReason: 'plan_locked',
-          userPlan: account?.plan ?? undefined,
-        }}
+      <StudioFreeGateCard
+        pageName="creative_studio"
+        studioId={studio.destination.studio.id}
+        modality="audio"
       />
     )
     : null;
@@ -369,8 +364,9 @@ export function SoundComposer({
   });
   const submitOrSignIn = async () => {
     if (!cloudGuestSubmit) {
-      if (cloudFreeUpgradeSubmit) openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate' });
-      else await submit();
+      if (cloudFreeUpgradeSubmit) {
+        openBalanceGate({ reason: 'plan_not_included', pageName: 'creative_studio', studioId: studio.destination.studio.id, modality: 'audio', hookId: 'studio_free_gate' });
+      } else await submit();
       return;
     }
     if (signInInFlightRef.current || busy) return;
