@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { mkdir, readdir } from 'node:fs/promises';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { apiUrl } from '../../shared/api-paths.ts';
@@ -760,4 +763,23 @@ test('new links and changed destinations still need a manual review', async t =>
     assert.equal(linked.submission.moderationStatus, 'pending');
     assert.equal(await h.service.getSnapshotAccess(linked.submission.id), null);
   }
+});
+
+test('profile media reports a failed write without saving an unusable URL', async (t) => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const bytes = Buffer.from(TINY_PNG_BASE64, 'base64');
+  const key = createHash('sha256').update(bytes).digest('hex') + '.png';
+  const dir = path.join(h.dataDir, 'html-community', 'media');
+  await mkdir(path.join(dir, key), { recursive: true });
+  const before = await h.store.getProfile('user-free-1');
+  const res = await h.app.request(apiUrl('html-community/profile/media'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-test-user': 'user-free-1' },
+    body: JSON.stringify({ kind: 'avatar', mime: 'image/png', dataBase64: TINY_PNG_BASE64 }),
+  });
+  assert.equal(res.status, 500);
+  assert.deepEqual(await res.json(), { error: { code: 'MEDIA_WRITE_FAILED', message: 'Could not save profile image' } });
+  assert.deepEqual(await h.store.getProfile('user-free-1'), before);
+  assert.deepEqual(await readdir(dir), [key]);
 });
