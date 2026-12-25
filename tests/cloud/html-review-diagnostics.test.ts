@@ -44,8 +44,8 @@ test('Feishu rejection logs contain only fixed diagnostics and schema paths', as
   for (const [timestamp, format] of [
     ['', 'empty'], ['1668412417000', 'digits_13'], ['1668412417000000', 'digits_16'],
     ['1668412417000000000', 'digits_19'], ['Monday, 14-Nov-22 15:53:37 UTC', 'rfc850_like'],
-    ['2022-11-14T07:53:37Z', 'iso8601_like'], ['2022-11-14 15:53:37.123 +0800 CST', 'datetime_offset'],
-    ['2022-11-14 15:53:37.123 +0800 CST m=+0.123', 'datetime_offset_monotonic'],
+    ['2022-11-14T07:53:37Z', 'iso8601_like'], ['2022-11-14 15:53:37.123 +0860 CST', 'datetime_offset'],
+    ['2022-11-14 15:53:37.123 +0860 CST m=+0.123', 'datetime_offset_monotonic'],
     ['Mon, 14 Nov 2022 07:53:37 GMT', 'rfc1123_like'], [randomUUID(), 'other'],
   ]) {
     const request = signed(data, { timestamp });
@@ -53,6 +53,8 @@ test('Feishu rejection logs contain only fixed diagnostics and schema paths', as
     await mismatch(request, format);
   }
   for (const [timestamp, timestampFormat] of [
+    ['2022-11-14 15:43:37 +0800 CST', 'datetime_offset'],
+    ['2022-11-14 15:43:37 +0800 CST m=+123.456', 'datetime_offset_monotonic'],
     ['1668411817', 'digits_10'], ['Monday, 14-Nov-22 15:43:37 CST', 'rfc850_cst'],
   ]) {
     const request = signed(data, { timestamp });
@@ -168,4 +170,45 @@ test('a pending card still reports a later processing failure', async t => {
   result.reject(new Error(randomUUID()));
   await new Promise(resolve => setImmediate(resolve));
   assertWarning(logs, 'processing_error');
+});
+
+test('review callbacks honor numeric offsets and fractional seconds in Go timestamps', async t => {
+  t.mock.method(Date, 'now', () => Date.UTC(2024, 1, 29, 16, 0, 0, 331));
+  const data = payload({ submissionId: randomUUID(), version: 'a'.repeat(64) }, randomUUID(), 'approved');
+  let calls = 0;
+  const logs: string[] = [];
+  const route = createFeishuReviewRoutes(config, async () => { calls++; return 'accepted'; },
+    createLogger({ sink: (_, line) => logs.push(line) }));
+  const post = (timestamp: string) => route.request('/feishu', signed(data, { timestamp }));
+  const timestamp = '2024-03-01 00:00:00.331 +0800 CST m=+123.456';
+  for (const time of [
+    timestamp, '2024-02-29 12:30:00.331000001 -0330 CST m=-0.000000001',
+    '2024-02-29 21:45:00 +0545 NPT', '2024-02-29 16:00:00.3 +0000 UTC m=+1',
+    '2024-02-29 15:55:00.331 +0000 UTC', '2024-02-29 16:05:00.331 +0000 UTC',
+  ]) assert.equal((await post(time)).status, 200);
+  assert.equal(calls, 6);
+  assert.deepEqual(logs, []);
+  const changed = signed(data, { timestamp });
+  changed.headers['X-Lark-Request-Timestamp'] = timestamp.replace('+123.456', '+123.457');
+  assert.equal((await route.request('/feishu', changed)).status, 403);
+  assertWarning(logs, 'bad_signature', {
+    timestampFormat: 'datetime_offset_monotonic', signatureFormat: 'hex_64', legacySignatureMatched: false,
+  });
+  for (const time of ['2024-02-29 15:55:00.330999999 +0000 UTC', '2024-02-29 16:05:00.331000001 +0000 UTC']) {
+    logs.length = 0;
+    assert.equal((await post(time)).status, 403);
+    assertWarning(logs, 'expired_timestamp', { timestampFormat: 'datetime_offset' });
+  }
+  for (const time of [
+    '2024-02-30 00:00:00 +0800 CST', '2024-02-29 24:00:00 +0800 CST',
+    '2024-02-29 23:59:60 +0800 CST', '2024-03-01 00:00:00 +2400 CST',
+    '2024-03-01 00:00:00 +0760 CST', '2024-03-01 00:00:00.1234567890 +0800 CST',
+    '2024-03-01 00:00:00 +0800', '2024-03-01 00:00:00 +0800 CST m=1.2',
+    timestamp + ' suffix', timestamp + '.', timestamp.replace(' +0800', '  +0800'),
+  ]) {
+    logs.length = 0;
+    assert.equal((await post(time)).status, 403);
+    assert.equal(JSON.parse(logs[0]!).reason, 'bad_timestamp');
+  }
+  assert.equal(calls, 6);
 });

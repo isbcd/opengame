@@ -3,6 +3,11 @@ import test from 'node:test';
 import { seoVersion } from '../../src/services/html-community/seo-review.ts';
 import { author, bundle, config, payload, pgOnly, pgReview, reviewerA, reviewerB, signed } from './html-review.fixture.ts';
 
+function cardClick(data: unknown, nonce?: string, now = Date.now()) {
+  const local = new Date(now + 8 * 3_600_000).toISOString().slice(0, -1).replace('T', ' ');
+  return signed(data, { timestamp: local + ' +0800 CST m=+123.456789012', nonce });
+}
+
 for (const decision of ['approved', 'rejected', 'taken_down'] as const) {
   test('PostgreSQL delivers once and records the authenticated ' + decision + ' decision', pgOnly, async t => {
     const h = await pgReview(t);
@@ -18,19 +23,27 @@ for (const decision of ['approved', 'rejected', 'taken_down'] as const) {
     const button = values.find((v: typeof values[number]) => v.elements[0].behaviors[0].value.decision === decision);
     assert.deepEqual(button.elements[0].behaviors[0].value, { ...target, decision });
     const data = payload(target, message, decision);
-    assert.match(await h.post(signed(payload(target, message, decision, 'visitor'))), /没有审核权限/);
+    const invalid = cardClick(data);
+    invalid.headers['X-Lark-Signature'] = '0'.repeat(64);
+    for (const request of [invalid, cardClick(data, undefined, Date.now() - 301_000)]) {
+      assert.equal((await h.callbacks.request('/feishu', request)).status, 403);
+    }
+    assert.match(await h.post(cardClick(payload(target, message, decision, 'visitor'))), /没有审核权限/);
     assert.deepEqual(await h.logs(), []);
     assert.equal((await h.store.getSubmission(submission.id))?.moderationStatus, 'pending');
-    const request = signed(data);
+    const request = cardClick(data);
     assert.match(await h.post(request), /审核已完成/);
     assert.match(await h.post(request), /已处理/);
-    assert.match(await h.post(signed(payload(target, message, 'rejected', reviewerB))), /已处理/);
+    assert.match(await h.post(cardClick(payload(target, message, 'rejected', reviewerB))), /已处理/);
     assert.deepEqual(await h.logs(), [{ actor_id: reviewerA, decision }]);
     assert.equal((await h.store.getSubmission(submission.id))?.moderationStatus, decision);
     assert.equal((await h.store.listPublicSubmissions()).length, decision === 'approved' ? 1 : 0);
     assert.equal(await h.next(), true);
     assert.equal(await h.next(), false);
     assert.equal(h.requests[1].path, '/open-apis/im/v1/messages/' + message);
+    assert.equal(h.requests[1].method, 'PATCH');
+    const title = { approved: '通过', rejected: '拒绝', taken_down: '下架' }[decision];
+    assert.equal(JSON.parse(h.requests[1].content).header.title.content, title);
     assert.ok(h.requests[1].content.includes(reviewerA));
     assert.match(h.requests[1].content, /T\d\d:\d\d:/);
     assert.ok(!h.requests[1].content.includes('callback'));
@@ -68,7 +81,7 @@ for (const change of ['replace', 'withdraw', 'moderate']) {
       providedToken: h.adminToken, itemId: submission.id, decision: 'rejected', actorId: 'other',
     });
     const before = await h.store.getSubmission(submission.id);
-    assert.match(await h.post(signed(payload(h.previews[0], message, 'approved'))), /已过期，请看新卡片/);
+    assert.match(await h.post(cardClick(payload(h.previews[0], message, 'approved'))), /已过期，请看新卡片/);
     assert.deepEqual(await h.store.getSubmission(submission.id), before);
     assert.equal((await h.logs()).length, change === 'moderate' ? 1 : 0);
     await h.next();
@@ -128,7 +141,7 @@ test('nonce and event receipts span replicas and cannot be reused on another car
   await h.service.uploadAndDeploy(author, bundle);
   await h.next();
   const first = payload(h.previews[0], h.messages.get(h.requests[0].uuid)!, 'rejected');
-  const request = signed(first);
+  const request = cardClick(first);
   await h.post(request);
   await h.next();
   const current = (await h.store.getSubmission(h.previews[0].submissionId))!;
@@ -137,9 +150,9 @@ test('nonce and event receipts span replicas and cannot be reused on another car
   await h.next();
   const message = h.messages.get(h.requests[2].uuid)!;
   const second = payload(h.previews[1], message, 'approved');
-  assert.match(await h.post(signed(second, { nonce: request.headers['X-Lark-Request-Nonce'] })), /重复/);
+  assert.match(await h.post(cardClick(second, request.headers['X-Lark-Request-Nonce'])), /重复/);
   second.header.event_id = first.header.event_id;
-  assert.match(await h.post(signed(second)), /重复/);
+  assert.match(await h.post(cardClick(second)), /重复/);
   assert.match(await h.post(signed(payload(h.previews[0], message, 'approved'))), /无效/);
   assert.equal((await h.logs()).length, 1);
   assert.equal((await h.store.getSubmission(current.id))?.moderationStatus, 'pending');

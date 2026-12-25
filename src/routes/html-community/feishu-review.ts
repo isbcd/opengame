@@ -30,8 +30,25 @@ function equal(a: string, b: string) {
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-function callbackTime(timestamp: string): number | null {
-  if (/^\d{10}$/.test(timestamp)) return Number(timestamp) * 1000;
+const nsPerMs = 1_000_000n;
+const callbackWindowNs = 300_000n * nsPerMs;
+
+// Go Time.String uses the numeric offset for wall time. The monotonic reading is process-local.
+function goCallbackTimeNs(timestamp: string): bigint | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))? ([+-])(\d{2})(\d{2}) [A-Z]{2,5}(?: m=[+-]\d{1,10}(?:\.\d{1,9})?)?$/.exec(timestamp);
+  if (!match) return null;
+  const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number);
+  const [fraction = '', sign, offsetHour, offsetMinute] = match.slice(7);
+  if (hour > 23 || minute > 59 || second > 59 || Number(offsetHour) > 23 || Number(offsetMinute) > 59) return null;
+  const wall = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  if (wall.getUTCFullYear() !== year || wall.getUTCMonth() !== month - 1 || wall.getUTCDate() !== day) return null;
+  const offset = (sign === '-' ? -1 : 1) * (Number(offsetHour) * 60 + Number(offsetMinute));
+  return BigInt(wall.getTime() - offset * 60_000) * nsPerMs + BigInt(fraction.padEnd(9, '0'));
+}
+
+function callbackTime(timestamp: string): bigint | null {
+  if (/^\d{10}$/.test(timestamp)) return BigInt(timestamp) * 1_000_000_000n;
+  if (/^\d{4}-/.test(timestamp)) return goCallbackTimeNs(timestamp);
   // The Lark Go card sample uses an RFC 850 date with CST (Beijing, UTC+8).
   const match = /^([A-Z][a-z]+), (\d{2})-([A-Z][a-z]{2})-(\d{2}) ([01]\d|2[0-3]):([0-5]\d):([0-5]\d) CST$/.exec(timestamp);
   if (!match) return null;
@@ -41,7 +58,7 @@ function callbackTime(timestamp: string): number | null {
   // Check the local calendar before applying the offset. Date.UTC normalizes invalid dates.
   const local = new Date(Date.UTC(2000 + Number(year), monthIndex, Number(day), Number(hour), Number(minute), Number(second)));
   if (local.getUTCDate() !== Number(day) || weekdays[local.getUTCDay()] !== weekday) return null;
-  return local.getTime() - 8 * 60 * 60 * 1000;
+  return BigInt(local.getTime() - 8 * 60 * 60 * 1000) * nsPerMs;
 }
 
 function timestampFormat(value: string) {
@@ -55,7 +72,7 @@ function timestampFormat(value: string) {
   }
   if (/^\d{4}-\d{2}-\d{2}T/.test(value)) return 'iso8601_like';
   if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)? [+-]\d{4} \S+/.test(value)) {
-    return value.includes(' m=+') ? 'datetime_offset_monotonic' : 'datetime_offset';
+    return / m=[+-]/.test(value) ? 'datetime_offset_monotonic' : 'datetime_offset';
   }
   if (/^[A-Za-z]+, \d{1,2} [A-Za-z]+ \d{4} /.test(value)) return 'rfc1123_like';
   return 'other';
@@ -84,7 +101,8 @@ function decode(headers: Headers, body: Buffer, key: string): Rejection | { nonc
     if (!equal(signature, digest)) return 'bad_signature';
     const time = callbackTime(timestamp);
     if (time === null) return 'bad_timestamp';
-    if (Math.abs(Date.now() - time) > 300_000) return 'expired_timestamp';
+    const age = BigInt(Date.now()) * nsPerMs - time;
+    if (age < -callbackWindowNs || age > callbackWindowNs) return 'expired_timestamp';
   }
   const { encrypt } = envelope.parse(JSON.parse(body.toString('utf8')));
   const bytes = Buffer.from(encrypt, 'base64');
