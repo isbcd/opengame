@@ -20,7 +20,24 @@
 .om-asset-chat-compose { display: grid; gap: var(--motion-space-12); }
 .om-asset-detail { display: grid; gap: var(--motion-space-16); margin-top: var(--motion-space-20); }
 .om-asset-detail .om-asset-preview { max-height: 45vh; }
-.om-asset-picker { margin-top: var(--motion-space-20); display: grid; gap: var(--motion-space-16); }
+.om-asset-picker { margin-top: var(--motion-space-16); display: grid; gap: var(--motion-space-16); }
+.om-settings-dialog.om-asset-picker-dialog {
+  background: var(--motion-raised);
+  outline: none;
+}
+.om-settings-dialog.om-asset-picker-dialog:not(.om-compact-image-upload):not(.om-upload-picker-dialog) {
+  width: min(720px, calc(100vw - var(--motion-space-32)));
+}
+.om-settings-dialog.om-asset-picker-dialog:is(:focus, :focus-visible) {
+  outline: none;
+}
+.om-asset-picker-toolbar .om-picker-kind-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.om-asset-picker-toolbar .om-picker-kind-tabs [role="tablist"] {
+  border-bottom-color: transparent;
+}
 .om-settings-dialog.om-upload-picker-dialog {
   display: flex;
   flex-direction: column;
@@ -1216,34 +1233,12 @@
   color: var(--motion-strong);
   background: var(--motion-hover);
 }
-/* Compact Source (All / Generated / Uploaded) and Sort (Descending / Ascending) segmented pills in AssetPicker */
-.om-picker-segment {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--motion-radius-md);
-  background: var(--motion-raised);
-  border: 1px solid var(--motion-border-subtle);
+/* Compact Source (All / Generated / Uploaded) and Sort (Descending / Ascending) ODUI capsule tabs in AssetPicker */
+.om-picker-segment-tabs {
   flex: none;
 }
-[data-motion-studio] .om-picker-segment-btn {
-  height: 26px;
-  min-height: 26px;
-  padding: 0 var(--motion-space-8);
-  border-radius: var(--motion-radius-sm);
-  font-size: var(--motion-text-xs);
-  font-weight: var(--motion-weight-medium);
-  color: var(--motion-muted);
-  white-space: nowrap;
-}
-[data-motion-studio] .om-picker-segment-btn:hover {
-  color: var(--motion-strong);
-}
-[data-motion-studio] .om-picker-segment-btn[aria-pressed="true"] {
-  background: light-dark(var(--motion-hover), var(--motion-chrome-active));
-  color: var(--motion-strong);
-  font-weight: var(--motion-weight-semibold);
+.om-picker-segment-tabs [role="tablist"] {
+  background: var(--od-inset);
 }
 [data-motion-studio] .om-picker-upload-btn {
   display: inline-flex;

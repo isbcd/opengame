@@ -26,7 +26,7 @@ import {
 import { Skeleton } from '../components/ui/Skeleton';
 import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { MediaDurationBadge } from '../components/sidebar/MediaDurationBadge';
-import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
+import { Tab, TabPanel, Tabs, TabsIndicator, TabsList } from '../components/ui/Tabs';
 import { POPUP_LAYER } from '../components/ui/Menu';
 import { Select } from '../components/ui/Select';
 import { Tooltip } from '../components/ui/Tooltip';
@@ -444,41 +444,43 @@ export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, car
       <AssetSearch browser={browser} />
       {!compact && (minimalTiles ? (
         <>
-          <div className="om-picker-segment" role="group" aria-label={t('Source')}>
-            {([
-              { value: 'all', label: 'All', context: undefined },
-              { value: 'generated', label: 'Generated', context: 'asset picker' },
-              { value: 'upload', label: 'Uploaded', context: undefined },
-            ] as const).map(item => (
-              <Button
-                variant="plain"
-                type="button"
-                key={item.value}
-                className="om-picker-segment-btn"
-                aria-pressed={source === item.value}
-                onClick={() => setSource(item.value)}
-              >
-                {item.context ? t(item.label, undefined, item.context) : t(item.label)}
-              </Button>
-            ))}
-          </div>
-          <div className="om-picker-segment" role="group" aria-label={t('Sort')}>
-            {([
-              { value: 'newest', label: 'Descending' },
-              { value: 'oldest', label: 'Ascending' },
-            ] as const).map(item => (
-              <Button
-                variant="plain"
-                type="button"
-                key={item.value}
-                className="om-picker-segment-btn"
-                aria-pressed={sort === item.value}
-                onClick={() => setSort(item.value)}
-              >
-                {t(item.label)}
-              </Button>
-            ))}
-          </div>
+          <Tabs
+            variant="capsule"
+            size="mini"
+            value={source}
+            onValueChange={value => setSource(value as typeof source)}
+            className="om-picker-segment-tabs"
+          >
+            <TabsList aria-label={t('Source')}>
+              {([
+                { value: 'all', label: 'All', context: undefined },
+                { value: 'generated', label: 'Generated', context: 'asset picker' },
+                { value: 'upload', label: 'Uploaded', context: undefined },
+              ] as const).map(item => (
+                <Tab key={item.value} value={item.value}>
+                  {item.context ? t(item.label, undefined, item.context) : t(item.label)}
+                </Tab>
+              ))}
+            </TabsList>
+          </Tabs>
+          <Tabs
+            variant="capsule"
+            size="mini"
+            value={sort}
+            onValueChange={value => setSort(value as typeof sort)}
+            className="om-picker-segment-tabs"
+          >
+            <TabsList aria-label={t('Sort')}>
+              {([
+                { value: 'newest', label: 'Descending' },
+                { value: 'oldest', label: 'Ascending' },
+              ] as const).map(item => (
+                <Tab key={item.value} value={item.value}>
+                  {t(item.label)}
+                </Tab>
+              ))}
+            </TabsList>
+          </Tabs>
         </>
       ) : (
         <><Select label={t('Source')} value={source} onCommit={setSource} options={sourceOptions} />
@@ -487,7 +489,7 @@ export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, car
       {(query || (!minimalTiles && source !== 'all')) && <Button variant="plain" className="om-nav-item" onClick={() => { setQuery(''); setSource('all'); }}>{t('Clear filters')}</Button>}
     </div>}
     <div className="om-asset-results" aria-busy={loading} inert={stale && !error}>
-      {browser.authRequired ? <AssetsGuestEmptyState /> : error && !leadingTiles ? <div className="om-empty"><RiErrorWarningLine size={32} /><p>{t('Could not load assets')}</p><Button size="sm" variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>
+      {browser.authRequired ? <AssetsGuestEmptyState /> : error && !leadingTiles ? <div className="om-empty"><RiErrorWarningLine size={32} /><p>{t('Could not load assets')}</p><Button size="sm" variant="secondary" onClick={retry}>{t('Retry')}</Button></div>
         : !data && !leadingTiles ? <>
           {!compact && <Skeleton className="om-asset-count-skeleton" />}
           <div ref={virtualMetrics.containerRef} className="om-asset-grid" style={{ gridTemplateColumns: fixedGridTemplate }}>
@@ -785,14 +787,31 @@ export function AssetPicker({
     )}
     {!imageOnly && (!hasSourceTabs || multiple) && (
       <div className="om-asset-picker-toolbar">
-        {!hasSourceTabs && <div className="om-asset-tabs">{assetKinds.map(item => <Button variant="plain" key={item.id} className="om-nav-item" disabled={effectiveBusy} aria-pressed={kind === item.id} onClick={() => setKind(item.id)}>{t(item.label)}</Button>)}</div>}
+        {!hasSourceTabs && (
+          <Tabs
+            variant="line"
+            size="sm"
+            value={kind}
+            onValueChange={value => setKind(value as AssetKind)}
+            className="om-picker-kind-tabs"
+          >
+            <TabsList className="om-asset-tabs" aria-label={t('Media type')}>
+              {assetKinds.map(item => (
+                <Tab key={item.id} value={item.id} disabled={effectiveBusy}>
+                  {t(item.label)}
+                </Tab>
+              ))}
+              <TabsIndicator />
+            </TabsList>
+          </Tabs>
+        )}
         {multiple && (
           <div className="om-asset-picker-bulk">
-            <Button variant="secondary" size="xs" type="button" disabled={effectiveBusy || selectableLoadedAssets.length === 0} onClick={toggleSelectAllLoaded}>
+            <Button variant="secondary" size="sm" type="button" disabled={effectiveBusy || selectableLoadedAssets.length === 0} onClick={toggleSelectAllLoaded}>
               {t(allLoadedSelected ? 'Deselect all' : 'Select all ({count})', { count: selectableLoadedAssets.length })}
             </Button>
             {selectedMap.size > 0 && (
-              <Button variant="ghost" size="xs" type="button" disabled={effectiveBusy} onClick={() => { setSelectedMap(new Map()); setStatusNotice(undefined); }}>
+              <Button variant="ghost" size="sm" type="button" disabled={effectiveBusy} onClick={() => { setSelectedMap(new Map()); setStatusNotice(undefined); }}>
                 {t('Clear')}
               </Button>
             )}
@@ -823,14 +842,14 @@ export function AssetPicker({
         {statusNotice && <span className="om-muted" role="status">{t(statusNotice === 'attached' ? 'Already attached' : 'Reference limit reached.')}</span>}
         <div className="om-asset-picker-footer-actions">
           {imageOnly && selectedList.length > 0 && (
-            <Button variant="ghost" size="xs" type="button" disabled={busy} onClick={() => { setSelectedMap(new Map()); setStatusNotice(undefined); }}>
+            <Button variant="ghost" size="sm" type="button" disabled={busy} onClick={() => { setSelectedMap(new Map()); setStatusNotice(undefined); }}>
               {t('Clear')}
             </Button>
           )}
           {maxSelect === undefined && (
             <Button
               variant="secondary"
-              size="xs"
+              size="sm"
               type="button"
               disabled={busy || selectableLoadedAssets.length === 0}
               onClick={() => onPickMany?.(selectableLoadedAssets.map(asset => ({ reference: { assetId: asset.id, versionId: defaultVersionFor(asset) ?? asset.currentVersionId }, asset })))}
@@ -840,7 +859,7 @@ export function AssetPicker({
           )}
           <Button
             variant="primary"
-            size="xs"
+            size="sm"
             type="button"
             disabled={busy || selectedList.length === 0}
             aria-busy={busy}
@@ -853,7 +872,7 @@ export function AssetPicker({
           </Button>
         </div>
       </div>
-    ) : selected && <div className="om-asset-picker-selection"><strong>{selected.name}</strong><Select disabled={busy} label={t('Version')} value={version} onCommit={setVersion} options={selected.versions.map((v, i) => ({ value: v.id, label: `V${i + 1}` }))} /><Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={busy} aria-busy={busy} onClick={() => onPick?.({ assetId: selected.id, versionId: version }, selected)}>{busy && <RiLoader4Line size={16} className="animate-spin motion-reduce:animate-none" />}{t(busy ? busyLabel : confirmLabel)}</Button></div>}
+    ) : selected && <div className="om-asset-picker-selection"><strong>{selected.name}</strong><Select disabled={busy} label={t('Version')} value={version} onCommit={setVersion} options={selected.versions.map((v, i) => ({ value: v.id, label: `V${i + 1}` }))} /><Button size="sm" variant="primary" disabled={busy} aria-busy={busy} onClick={() => onPick?.({ assetId: selected.id, versionId: version }, selected)}>{busy && <RiLoader4Line size={16} className="animate-spin motion-reduce:animate-none" />}{t(busy ? busyLabel : confirmLabel)}</Button></div>}
   </div>;
   const anchor = sidebarAnchor ?? dockAnchor;
   const dialog = anchor ? (
@@ -864,14 +883,14 @@ export function AssetPicker({
           <Popover.Popup className={sidebarAnchor ? 'om-dialog om-settings-dialog om-upload-picker-dialog om-video-picker-flyout' : 'om-dialog om-image-picker-flyout'} aria-label={t(title)}>
             <header className="om-settings-row">
               {sourceTabs || <Popover.Title className="om-subtitle">{t(title)}</Popover.Title>}
-              <Popover.Close className="motion-icon-button" aria-label={t('Close')}><RiCloseLine size={20} /></Popover.Close>
+              <Popover.Close render={<Button variant="ghost" size="sm" aria-label={t('Close')} icon={<RiCloseLine size={16} />} />} />
             </header>
             {contents}
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
-  ) : <SettingsDialog title={t(title)} onClose={onClose} className={imageOnly && onUploadFiles ? 'om-compact-image-upload' : onUploadFiles ? 'om-upload-picker-dialog' : undefined} headerContent={sourceTabs}>
+  ) : <SettingsDialog title={t(title)} onClose={onClose} className={imageOnly && onUploadFiles ? 'om-asset-picker-dialog om-compact-image-upload' : onUploadFiles ? 'om-asset-picker-dialog om-upload-picker-dialog' : 'om-asset-picker-dialog'} headerContent={sourceTabs}>
     {contents}
   </SettingsDialog>;
   return hasSourceTabs ? <Tabs value={sourceTab} onValueChange={value => setSourceTab(value === 'generated' ? 'generated' : 'upload')}>{dialog}</Tabs> : dialog;
