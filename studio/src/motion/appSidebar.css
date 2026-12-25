@@ -764,6 +764,9 @@ button.om-app-brand {
   padding-block-start: 0;
   background-color: var(--workspace-canvas, var(--motion-bg));
 }
+.om-app-stage-body > .motion-workspace:has(> .motion-workspace-content:not([hidden]) .motion-project-editor) {
+  padding-block-start: var(--stage-inset, 0px);
+}
 /* Audio, assets and settings share the gallery surface, including the area behind the controls. */
 .motion-workspace:has(
   > .om-assets-host:not([hidden]),
@@ -816,15 +819,15 @@ button.om-app-brand {
   padding-block-start: var(--stage-inset, 0px);
 }
 
-/* Scroll-linked header glass applies only to full-width bars (collapsed header or active media tabs),
-   never turning the floating top-right utility cluster into a full-width horizontal mask strip. */
+/* Blend the full-width top header seamlessly into the first screen (transparent at scroll 0),
+   then reveal the full-width frosted-glass header mask as page content scrolls beneath it. */
 @supports (timeline-scope: --stage-scroll) and (animation-timeline: scroll()) {
   .om-app-stage-body {
     --stage-filter: blur(18px) saturate(105%);
     timeline-scope: --stage-scroll;
   }
   .om-app-stage-body :is(
-    .om-explore:not(.om-ads-framer-hub, .om-cinema-home),
+    .om-explore,
     .om-game-scroll,
     .om-mcp-page:not([data-in-settings])
   ):not([hidden], [hidden] *),
@@ -832,7 +835,7 @@ button.om-app-brand {
   .om-app-stage-body:has(> :is(.om-stage-top-right-bar, .om-app-collapsed-bar:not([data-under-top-nav]))) .om-super-agent-host:not([hidden]) .om-super-agent:not([data-viewer-open]) .om-sa-stream[data-mode] .om-sa-messages:has(.om-sa-mode-showcase) {
     scroll-timeline: --stage-scroll;
   }
-  .om-app-stage-body > :is(.om-stage-top-right-bar:has(> [data-media-tabs]:not(:empty)), .om-app-collapsed-bar[data-variant='bar']:not([data-under-top-nav='true'])) {
+  .om-app-stage-body > :is(.om-stage-top-right-bar, .om-app-collapsed-bar[data-variant='bar']:not([data-under-top-nav='true'])) {
     animation: stage-header-glass linear both;
     animation-timeline: --stage-scroll;
     animation-range: 0px 32px;
