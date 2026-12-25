@@ -36,6 +36,18 @@ export function revokeStudioIntent(storage: Storage) {
   removeStoredValue(storage, GUEST_STUDIO_AUTOSUBMIT_KEY);
 }
 
+function readStudioIntent(storage: Storage) {
+  const raw = storage.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
+  if (raw === null) return null;
+  try {
+    return JSON.parse(raw) as { ticket?: string; reviewOnly?: boolean; revision?: string | null } | null;
+  } catch {
+    // A damaged intent cannot authorize a send. Keep the separately stored draft.
+    revokeStudioIntent(storage);
+    return null;
+  }
+}
+
 function discardSession(storage: Storage) {
   revokeStudioIntent(storage);
   removeStoredValue(storage, guestOwnerKey);
@@ -47,9 +59,9 @@ function discardSession(storage: Storage) {
 export function needsStudioDraftAccount(): boolean {
   try {
     const storage = safeSessionStorage();
-    if (hostedPopupApi && storage?.getItem(STUDIO_DRAFTS_STORAGE_KEY)) return true;
-    const raw = storage?.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
-    return Boolean(raw && JSON.parse(raw)?.ticket);
+    if (!storage) return false;
+    const pending = readStudioIntent(storage);
+    return Boolean(pending?.ticket || (hostedPopupApi && storage.getItem(STUDIO_DRAFTS_STORAGE_KEY)));
   } catch {
     // fail-open: Without a readable intent there is no ticket to resume.
     return false;
@@ -77,7 +89,7 @@ export function bindStudioStorage(storage: Storage, shared: Storage | null, scop
   if (owner === guest) {
     // Capture the receipt even if the summary currently says guest. The composer
     // may revoke auto-submit immediately, long before the next sign-in.
-    const pending = JSON.parse(storage.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY) ?? 'null');
+    const pending = readStudioIntent(storage);
     const expected = guestDraftOwner(storage, pending?.ticket);
     if (!scope) return;
     const abandoned = pending?.ticket && (pending.reviewOnly || pending.revision !== revision || !expected);

@@ -1,4 +1,4 @@
-import { canSendStudioDraft, consumeGenerationResume, prepareGenerationResume, snapshot, useGenerationClaim, usesGenerationDialog, type GenerationClaim, type GenerationResume } from './studioGenerationResume';
+import { canSendStudioDraft, consumeGenerationResume, generationRequestCount, prepareGenerationResume, snapshot, useGenerationClaim, usesGenerationDialog, type GenerationClaim, type GenerationResume } from './studioGenerationResume';
 import { FormItem } from 'open-design-ui-studio/form';
 import { studioDefaultValues } from './generationDefaults';
 import { useComposerGrant } from './useComposerGrant';
@@ -510,10 +510,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       const resolvedSubmitParams = resolveGenerationParameters(selected, submittedParameters, submittedReferences);
       validateGenerationOptions(selected, resolvedSubmitParams, submittedReferences.length > 0);
       assertOpenDesignMediaRequestParameters(selected, resolvedSubmitParams, prompt);
-      const nativeCountField = ((draft.references.length > 0 ? generationOptions(selected, true) : undefined) ?? selected.generationOptions)?.fields.find(field => field.presentation === 'count');
-      const runCount = !currentGrantModel && !nb3SingleImage && !nativeCountField && !draft.target && (isDock || isVideoSidebar)
-        ? Math.max(1, Math.min(4, batchCount))
-        : 1;
+      const runCount = generationRequestCount(selected, draft.references.length > 0, showStudioBatch ? batchCount : 1);
       const baseRequest = {
         action: 'generate' as const,
         ...(coveredByGrant ? { requireSignupGrant: true } : {}),
@@ -609,8 +606,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       savePersistedStudioDraft(draftKey, draftToPersist);
       if (promptReady && draft.references.length >= minimumReferences) {
         const model = modelId || parameterModel?.id;
-        if (usesGenerationDialog() && draft.modality === 'image') resume = prepareGenerationResume(draftKey, model, draftToPersist);
-        else armGuestStudioAutoSubmit(draftKey, model);
+        if (usesGenerationDialog() && draft.modality === 'image') {
+          const preview = parameterModel?.id === model ? parameterModel : gateway?.models.find(item => item.id === model);
+          resume = prepareGenerationResume(draftKey, model, draftToPersist, preview);
+        } else armGuestStudioAutoSubmit(draftKey, model);
         armedSignInRef.current = { draftKey, returnTo: currentReturnToPath() };
       } else {
         clearGuestStudioAutoSubmit(draftKey);

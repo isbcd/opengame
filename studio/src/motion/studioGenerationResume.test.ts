@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { armGuestStudioAutoSubmit, cancelAuthPendingIntent, consumeAuthCancelledFromUrl, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
 import { prepareGenerationResume, consumeGenerationResume, usesGenerationDialog } from './studioGenerationResume';
 import { readStorage, storageKeys, writeStorage } from '../gameHostBoundary/storage';
+import type { Model } from '../../../shared/gateway';
+import { GUEST_STUDIO_AUTOSUBMIT_KEY, studioSessionStorage } from './studioDraftSession';
 import { setPrivateSwrIdentity } from './swrCache';
 
 const flags = vi.hoisted(() => ({ hostedPopupApi: 'https://account.example.test' as string | null }));
@@ -36,6 +38,38 @@ describe.each(['image', 'audio'] as const)('%s guest generation', modality => {
   const click = () => prepareGenerationResume(key, 'model', draft);
   const consume = (low = false, current = draft) =>
     consumeGenerationResume(key, 'model', current, low, submit, balance);
+
+  it('revokes malformed auto-submit data without losing a readable guest draft on sign-in', async () => {
+    writeStorage('session', GUEST_STUDIO_AUTOSUBMIT_KEY, '{broken');
+    expect(() => studioSessionStorage()).not.toThrow();
+    expect(readStorage('session', GUEST_STUDIO_AUTOSUBMIT_KEY)).toBeNull();
+    writeStorage('session', GUEST_STUDIO_AUTOSUBMIT_KEY, '{broken');
+    setPrivateSwrIdentity(identity);
+    await consume();
+    expect(readStorage('session', GUEST_STUDIO_AUTOSUBMIT_KEY)).toBeNull();
+    expect(readPersistedStudioDrafts()[key]).toMatchObject({ prompt: 'Morning' });
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('issues only one request after switching from a two-image batch to a native count model or audio', async () => {
+    const batch = { ...draft, modality: 'image' as const, model: 'batch', batchCount: 2 };
+    savePersistedStudioDraft(key, batch);
+    const selected: Model = {
+      id: 'opendesign:selected', provider: 'opendesign', modelId: 'selected', label: 'Selected',
+      modality, source: 'live', mode: modality === 'image' ? 'text-to-image' : 'text-to-audio',
+      generationOptions: { delivery: 'provider', fields: modality === 'image'
+        ? [{ key: 'num_images', label: 'Output count', kind: 'number', presentation: 'count' }] : [] },
+    };
+    const switched = { ...batch, modality, model: selected.id };
+    savePersistedStudioDraft(key, switched);
+    const resume = prepareGenerationResume(key, selected.id, switched, modality === 'audio' ? undefined : selected);
+    setPrivateSwrIdentity(identity);
+    resume('popup', confirmed);
+    await consumeGenerationResume(key, selected.id, switched, false, submit, balance);
+    await consumeGenerationResume(key, selected.id, switched, false, submit, balance);
+    expect(submit).toHaveBeenCalledOnce();
+    expect(submit.mock.calls[0][0].requestIds).toHaveLength(1);
+  });
 
   it.each(['popup', 'redirect'] as const)('consumes one %s click across duplicate callbacks, tabs and reloads', async mode => {
     const resume = click();
@@ -122,6 +156,22 @@ describe.each(['image', 'audio'] as const)('%s guest generation', modality => {
     void consume();
     expect(submit).toHaveBeenCalledOnce();
   });
+});
+
+it('keeps two distinct requests for a Studio batch without a native count field', async () => {
+  const model: Model = {
+    id: 'opendesign:batch', provider: 'opendesign', modelId: 'batch', label: 'Batch',
+    modality: 'image', source: 'live', mode: 'text-to-image',
+  };
+  const draft = { modality: 'image' as const, model: model.id, prompt: 'Morning', references: [], batchCount: 2 };
+  savePersistedStudioDraft('batch', draft);
+  const resume = prepareGenerationResume('batch', model.id, draft, model);
+  setPrivateSwrIdentity(identity);
+  resume('popup', confirmed);
+  const submit = vi.fn();
+  await consumeGenerationResume('batch', model.id, draft, false, submit, vi.fn());
+  expect(submit).toHaveBeenCalledOnce();
+  expect(new Set(submit.mock.calls[0][0].requestIds).size).toBe(2);
 });
 
 it.each(['image', 'audio'] as const)('does not adopt a %s redirect without a successful callback', async modality => {

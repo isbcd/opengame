@@ -1,3 +1,5 @@
+import type { Model } from '../../../shared/gateway';
+import { generationOptions } from '../../../shared/generation-options';
 import type { AssetDraft } from './AssetComposer';
 import {
   armGuestStudioAutoSubmit, clearGuestStudioAutoSubmit, currentReturnToPath,
@@ -45,11 +47,22 @@ export function snapshot(draft: AssetDraft) {
   ]);
 }
 
-export function prepareGenerationResume(draftKey: string, model: string | undefined, draft: AssetDraft): GenerationResume {
+// A native count field controls outputs within one request, even if the editor
+// still remembers a batch size from the previous model.
+export function generationRequestCount(model: Model | undefined, hasReferences: boolean, batchCount = 1) {
+  if (!model || model.modality === 'audio' || batchCount <= 1 || !Number.isFinite(batchCount)) return 1;
+  const options = (hasReferences ? generationOptions(model, true) : undefined) ?? model.generationOptions;
+  return options?.fields.some(field => field.presentation === 'count') ? 1 : Math.min(4, Math.round(batchCount));
+}
+
+export function prepareGenerationResume(
+  draftKey: string, model: string | undefined, draft: AssetDraft, selected?: Model,
+): GenerationResume {
   const returnTo = currentReturnToPath();
   const leaveEpoch = getPrivateAccountLeaveEpoch();
   const savedAt = Date.now();
   const input = snapshot(draft);
+  const runCount = generationRequestCount(selected, draft.references.length > 0, draft.batchCount);
   let used = false;
   clearGuestStudioAutoSubmit();
   return (mode, account) => {
@@ -64,7 +77,7 @@ export function prepareGenerationResume(draftKey: string, model: string | undefi
       if (mode === 'popup' && (!owner || !ownsSend(owner))) return false;
       const ticket = issueTicket(ticketKey);
       popup = owner ? { ticket, owner } : undefined;
-      const requestIds = Array.from({ length: draft.batchCount ?? 1 }, () => crypto.randomUUID());
+      const requestIds = Array.from({ length: runCount }, () => crypto.randomUUID());
       armGuestStudioAutoSubmit(draftKey, model, {
         ticket, returnTo, input, savedAt, revision: logoutRevision(), requestIds, reviewOnly: mode === 'interrupted',
       });
