@@ -21,6 +21,7 @@ import {
   openDesignImageModelTier,
 } from '../motion/imageMenuModels';
 import { reportEntitlementGateClick } from '../motion/pageTracking';
+import { getV2ActivePageContext, trackV2ElementClicked } from '../motion/trackingV2';
 import { openPlanGate, resolveWorkspaceBillingNotice } from '../motion/monetization/monetizationGateBus';
 import { openPlansDialogWith } from '../motion/upgradeRouting';
 import { useMediaCatalog } from '../motion/useMediaCatalog';
@@ -120,6 +121,19 @@ export function useDramaAdModels(
       billing: 'plan' as const,
       recommendedPlan,
     };
+    const v2PageCtx = getV2ActivePageContext();
+    trackV2ElementClicked(
+      {
+        page: v2PageCtx?.page ?? 'studio',
+        ...(v2PageCtx?.scene && { scene: v2PageCtx.scene }),
+        area: 'entitlement_gate',
+        element: 'upgrade',
+        nav_target: 'pricing',
+        hook_id: 'model_switcher_gate',
+        entry_id: entryId,
+      },
+      { studio: 'motion' },
+    );
     reportEntitlementGateClick('creative_studio', 'open_pricing', 'model_picker_upgrade', {
       studio_id: 'motion',
       modality,
