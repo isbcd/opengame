@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import * as accounts from '../motion/AccountSettings';
 import * as campaign from '../motion/campaignAttribution';
+import * as yearEnd from '../motion/yearEndTracking';
 import * as tracking from '../motion/trackingV2';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
 import React, { act } from 'react';
@@ -334,14 +335,21 @@ it.each([true, false])('opens pricing without a selected tier for mixed results 
   const onChangeSelection = vi.fn();
   const track = vi.spyOn(tracking, 'trackV2ElementClicked').mockImplementation(() => undefined);
   closeMonetizationGate();
+  const reports = [
+    vi.spyOn(yearEnd, 'reportYearEndView'), vi.spyOn(yearEnd, 'reportYearEndViewV2'),
+    vi.spyOn(yearEnd, 'reportYearEndClick'), vi.spyOn(yearEnd, 'reportYearEndClickV2'),
+  ];
   await mount({ locked: mixedPreviews, studioId: 'game', onChangeSelection });
   for (const query of ['', 'claude']) {
     await searchModels(query);
+    track.mockClear();
     const link = footer() as HTMLAnchorElement;
     expect(link.target).toBe('_blank');
     expect(link.textContent).toContain('Upgrade plan for this model');
     link.addEventListener('click', event => event.preventDefault(), { once: true });
     await act(async () => link.click());
+    expect(track).toHaveBeenCalledTimes(1);
+    for (const report of reports) expect(report).not.toHaveBeenCalled();
     const url = new URL(link.href);
     expect(url.searchParams.get('studio_id')).toBe('game');
     expect(url.pathname).toBe('/auth/upgrade-handoff');
@@ -374,4 +382,23 @@ it('keeps guests on sign-in for both mixed and single-tier results', async () =>
   }
   expect(onGuestPick).toHaveBeenCalledTimes(2);
   expect(getMonetizationGateSnapshot()).toBeNull();
+});
+
+it('reports one Year-End exposure and click for the actual campaign link', async () => {
+  vi.spyOn(campaign, 'useBlackFridayActive').mockReturnValue(true);
+  setCachedCloudDisklessMode(true);
+  vi.spyOn(accounts, 'useAccountSummary').mockReturnValue({
+    account: { state: 'signed-in', plan: 'max' }, error: false, refresh: vi.fn(), setAccount: vi.fn(),
+  } as ReturnType<typeof accounts.useAccountSummary>);
+  const view = vi.spyOn(yearEnd, 'reportYearEndViewV2');
+  const click = vi.spyOn(yearEnd, 'reportYearEndClickV2');
+  const legacy = vi.spyOn(yearEnd, 'reportYearEndClick');
+  await mount({ locked: [] });
+  const link = footer()!;
+  expect(link.textContent).toContain('Year-End');
+  link.addEventListener('click', event => event.preventDefault(), { once: true });
+  await act(async () => link.click());
+  expect(view).toHaveBeenCalledOnce();
+  expect(click).toHaveBeenCalledOnce();
+  expect(legacy).toHaveBeenCalledOnce();
 });

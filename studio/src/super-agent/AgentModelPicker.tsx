@@ -328,7 +328,8 @@ export function AgentModelPicker({
   const previews = !query ? locked : activeRailChoice?.ready ? locked.filter(model => matchesChatModel(model, query)) : [];
   const footerPlan = previews[0]?.minPlan;
   const mixedPlans = !onGuestPick && previews.some(model => model.minPlan !== footerPlan);
-  const showPricing = mixedPlans || (campaign && !locked.length && !query);
+  const showYearEnd = campaign && !locked.length && !query;
+  const showPricing = mixedPlans || showYearEnd;
   const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId, modality: 'all' }, { enabled: showPricing && !isUltra && !cloudWeb });
   const canBookmarkCurrent = Boolean(!query && currentEngineChoice?.ready && selectedModelMeta);
 
@@ -908,20 +909,20 @@ export function AgentModelPicker({
           const pricingHref = (persistAuthContext = false) => pickerPricingHref({
             locale, source: yearEndSource, entryId: campaignEntryId, studioId, account, cloudWeb, persistAuthContext,
           });
-          const openYearEndBar = (event: MouseEvent<HTMLAnchorElement>) => {
+          const openPricingBar = (event: MouseEvent<HTMLAnchorElement>) => {
             const clickedId = campaignEntryId;
             if (mixedPlans) trackGate(clickedId);
+            else if (showYearEnd) reportYearEndClickV2('agent_picker_bar', 'chat', clickedId, { studio: studioId });
             const method = interactionMethod(event);
             event.currentTarget.href = pricingHref(cloudWeb);
             // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
             if (cloudWeb) markExternalCheckoutPending('header_pricing', clickedId, { studioId });
             else markYearEndCheckoutReturn(clickedId);
-            reportYearEndClickV2('agent_picker_bar', 'chat', clickedId, { studio: studioId });
-            const report = (destination: 'amr_plans' | 'landing_pricing' | 'sign_in') => reportYearEndClick('creative_studio', 'model_picker', 'open_pricing', {
+            const report = showYearEnd ? (destination: 'amr_plans' | 'landing_pricing' | 'sign_in') => reportYearEndClick('creative_studio', 'model_picker', 'open_pricing', {
               ...yearEndAgent, hook_id: 'header_pricing', entry_id: clickedId, destination, interaction_method: method, studio_id: studioId,
-            });
+            }) : undefined;
             // Cloud Web opens Pricing in a new tab from the link itself.
-            if (cloudWeb) report('landing_pricing');
+            if (cloudWeb) report?.('landing_pricing');
             else routeUpgradeClick(event, yearEndSource, clickedId, { context: { studioId, modality: 'all' }, report });
             onOpenChange(false);
             window.setTimeout(() => setCampaignEntryId(newCampaignEntryId()), 0);
@@ -931,14 +932,14 @@ export function AgentModelPicker({
               className="om-sa-model-yearend-bar"
               href={pricingHref()}
               {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
-              onClick={openYearEndBar}
+              onClick={openPricingBar}
               onAuxClick={(event: MouseEvent<HTMLAnchorElement>) => {
                 if (event.button !== 1) return;
-                openYearEndBar(event);
+                openPricingBar(event);
               }}
             >
               {/* Only while open: the closing popover keeps its content mounted while the entry already rotates. */}
-              {open && <YearEndExposure exposureKey={yearEndExposureKey(yearEndAgent, `agent_picker|${campaignEntryId}`)} report={() => {
+              {open && showYearEnd && <YearEndExposure exposureKey={yearEndExposureKey(yearEndAgent, `agent_picker|${campaignEntryId}`)} report={() => {
                 reportYearEndView('creative_studio', 'model_picker', 'upgrade', { ...yearEndAgent, hook_id: 'header_pricing', entry_id: campaignEntryId, studio_id: studioId });
                 reportYearEndViewV2('agent_picker_bar', 'chat', campaignEntryId, { studio: studioId });
               }} />}
