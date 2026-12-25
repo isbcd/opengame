@@ -14,7 +14,6 @@ import { normalizeClientApp, normalizeStudio, normalizeWorkType, normalizeWorksp
 import type { V2FailureCategory, V2GenerationFailureCode, V2GenerationFailureStage, V2Modality } from '../../tracking/v2/enums.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import { clearMediaBalanceCircuit, tripMediaBalanceCircuit, type MediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
-import { extractInvalidInputTrackingFields } from '../services/media-preflight-guidance.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent } from '../contracts/events.ts';
 import { readRetrySaveRequestId, type MediaGenerateJobName, type MediaGeneratePayloadMap } from '../contracts/jobs.ts';
@@ -30,7 +29,7 @@ import type { Logger } from '../infra/logger.ts';
 import { cancelChannel, jobChannel, type RedisEventBus } from '../infra/redis.ts';
 import { thumbnailKey, workspaceBlobKey } from '../infra/storage.ts';
 import type { ThumbnailFormat } from '../services/image-thumbnail.ts';
-import { GatewayError, OUTCOME_UNKNOWN_CODES } from '../services/model-gateway.ts';
+import { GatewayError } from '../services/model-gateway.ts';
 import {
   deterministicUuid,
   locationColumns,
@@ -47,7 +46,7 @@ import {
   yieldCooperativeMediaPoll,
   type ParsedGenerationInput,
 } from './media-claim-lifecycle.ts';
-import { classifyMediaGenerationFailure } from './media-generate-failure.ts';
+import { classifyMediaGenerationFailure, mediaFailureDetails, type MediaFailureContext } from './media-generate-failure.ts';
 import {
   defaultGenerateThumbnailBuffer,
   normalizeSdrPngFileIfApplicable,
@@ -334,7 +333,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   const emitMediaResult = (
     jobState: 'completed' | 'failed' | 'cancelled',
     _assetCount: number,
-    failure?: { errorCode?: string; stage?: string; upstreamErrorCode?: string; gateway?: GatewayError; outcomeUnknown?: boolean },
+    failure?: MediaFailureContext,
   ) => {
     if (terminalResultTracked || !parsedModality || !deps.cloudTracking) return;
     terminalResultTracked = true;
@@ -346,15 +345,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       outcome === 'failure'
         ? classifyGenerationFailure(failure?.errorCode, failure?.stage, safeUpstreamCode)
         : undefined;
-    const invalidInputMeta =
-      failInfo?.failureCode === 'invalid_input'
-        ? extractInvalidInputTrackingFields(failure?.errorCode)
-        : undefined;
-    const gateway = failure?.gateway;
-    const code = failure?.errorCode?.toLowerCase();
-    const receiptCode = code && (OUTCOME_UNKNOWN_CODES.has(code) || code === 'idempotency_key_reused')
-      ? code
-      : gateway?.outcomeUnknown || failure?.outcomeUnknown ? 'request_state_unknown' : undefined;
     const createdAtMs = claimedJob?.createdAt ? claimedJob.createdAt.getTime() : startedRunMs;
     const queuedAtMs = spec?.attemptQueuedAtMs ?? createdAtMs;
     const effectiveStartMs = claimedJob?.startedAt ? claimedJob.startedAt.getTime() : startedRunMs;
@@ -398,13 +388,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             }
           : {}),
         ...(safeUpstreamCode ? { upstream_error_code: safeUpstreamCode } : {}),
-        ...(invalidInputMeta
-          ? {
-              error_code: invalidInputMeta.errorCode,
-              invalid_field: gateway?.invalidParams?.[0] ?? invalidInputMeta.invalidField,
-              error_reason: gateway?.invalidReason ?? invalidInputMeta.errorReason,
-            }
-          : receiptCode ? { error_code: receiptCode } : {}),
+        ...(failInfo && mediaFailureDetails(failInfo.failureCode, failure)),
         duration_ms: durationMs,
         queue_ms: queueMs,
         ...(workId ? { work_id: workId } : {}),
