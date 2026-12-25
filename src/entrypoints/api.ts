@@ -23,7 +23,7 @@ import { TRAILER_ENDPOINT } from '../contracts/trailer-recording.ts';
 import { motionGuidePreview } from '../routes/motion-guide-preview.ts';
 import { connectReplayStore, installGameBoundary } from '../auth/game-test/boundary.ts';
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
-import { renderRoutePreloadHints, routePreloadKeyForPath, type RoutePreloadManifest } from './route-preloads.ts';
+import { createRoutePreloadManifestLoader, renderRoutePreloadHints, routePreloadKeyForPath } from './route-preloads.ts';
 import { configuredMergedSiteBase, mergedSiteAmrSignoutMeta, renderMergedSiteDocument, resolveMergedSiteBase } from '../infra/merged-site.ts';
 import { installMergedSite, mergedSiteBridgeRequest, studioDocumentOrigin } from './merged-site-middleware.ts';
 import { mountLegacyHostHandoff } from '../auth/legacy-host-handoff.ts';
@@ -39,6 +39,7 @@ import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
 import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
 import { signupGrantImageModel, signupGrantUpgradeUrl, signupUsageState, type SignupGrantModel } from '../../shared/signup-grant.ts';
 import { isGameTrialRequest } from '../../shared/game-trial-request.ts';
+import { registerPrismVisualRoute } from '../routes/prism-visual.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import { projectSourceReadUrl } from '../../shared/project-source-url.ts';
 import { publicToolName } from '../../shared/public-names.mjs';
@@ -96,6 +97,8 @@ import { publicDesignFiles, resolveDesignSystemFile } from '../../packages/desig
 import { injectRuntimeConfigIntoHtml } from '../../packages/observability/config.ts';
 import { studioWebObservability } from '../infra/web-sentry-build.ts';
 import { injectTrackingRuntimeConfigIntoHtml } from '../../shared/tracking-runtime-config.ts';
+import { studioScriptHashes } from './studio-script-hashes.ts';
+import { runtimeProductTag } from '../../shared/product-identity.ts';
 import { detectRequestCountry, injectRuntimeCountry } from '../../shared/runtime-country.ts';
 import { commitProjectEdit } from '../services/project-edit.ts';
 import type { CanvasFit, CanvasRatio } from '../../shared/composition-canvas.ts';
@@ -3673,6 +3676,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     appOrigin: appOriginUrl.origin,
     previewOrigin: previewHostIsolationEnabled && previewOriginUrl ? previewOriginUrl.origin : null,
     storagePublicOrigin: normalizeCspOrigin(config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT),
+    scriptHashes: studioScriptHashes(runtimeRoot),
     extraFrameOrigins: parsedExtraFrameOrigins.origins,
     amrSessionSyncOrigin: amrSessionSyncFrameOrigin(config),
     clarityEnabled: Boolean(cloudTracking.browserConfig().clarityProjectId),
@@ -5085,7 +5089,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route('/', createArchivesRouter({ archives, cloudTracking, workUsableMilestones }));
   app.route('/motion-api/assets', createAssetRoutes({ assetService: assets }));
   mountStudioProductRoutes(app, { config, authenticate: authWithWelcome, db });
-  const workflowAppsRuntime = mountWorkflowAppsApi(app, { authenticate: authWithWelcome, db, assets, mediaJobs, listModels: (auth) => gateway.listMediaModels(gatewayCallContextFromAuth(auth)), storage, logger, startBackgroundLoop: Boolean(deps.startWorkflowAppRunner) });
+  const workflowAppsRuntime = mountWorkflowAppsApi(app, { config, authenticate: authWithWelcome, db, assets, mediaJobs, listModels: (auth) => gateway.listMediaModels(gatewayCallContextFromAuth(auth)), storage, logger, startBackgroundLoop: Boolean(deps.startWorkflowAppRunner) });
   app.route('/', createLibraryUsageRoutes({ db, guard: assets.libraryQuota, auth: authWithWelcome }));
   app.route('/motion-api', createExportRoutes({ exportService: exportsService }));
   app.route(
@@ -5805,25 +5809,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
     pathname.startsWith('/.well-known/') ||
     pathname === '/__hyperframes_config';
 
-  let cachedRoutePreloadManifest: RoutePreloadManifest | null = null;
-  let routePreloadManifestLoaded = false;
-
-  async function loadRoutePreloadManifest(studioBuildDir: string): Promise<RoutePreloadManifest | null> {
-    if (routePreloadManifestLoaded) return cachedRoutePreloadManifest;
-    try {
-      const raw = await readFile(path.join(studioBuildDir, 'route-preloads.json'), 'utf8');
-      const parsed = JSON.parse(raw) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        cachedRoutePreloadManifest = parsed as RoutePreloadManifest;
-      }
-      routePreloadManifestLoaded = true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        routePreloadManifestLoaded = true;
-      }
-    }
-    return cachedRoutePreloadManifest;
-  }
+  const loadRoutePreloadManifest = createRoutePreloadManifestLoader(readFile, path.join);
+  registerPrismVisualRoute(app, config);
 
   app.get('*', async (c) => {
     const requestUrl = new URL(c.req.url);
@@ -5892,8 +5879,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const cloudFeaturesMeta = cloudBridgeEnabled
         ? `<meta name="cloud-features" content="${designStudioEnabled ? 'gameStudio,designStudio' : 'gameStudio'}">` : '';
       const previewOriginMeta = previewHostIsolationEnabled && previewOriginUrl
-        ? `<meta name="openmotion-preview-origin" content="${previewOriginUrl.origin}">`
-        : '';
+        ? `<meta name="openmotion-preview-origin" content="${previewOriginUrl.origin}">` : '';
       // Expose the browser request's auth hint (`guest` when OIDC has no session cookie or
       // Authorization header) and One Tap availability so Studio skips auth-only cold-load
       // fetches for guests without delaying sign-in transitions.
@@ -5911,8 +5897,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         : '';
       const routePreloadManifest = notFoundRoute ? null : await loadRoutePreloadManifest(studioBuildDir);
       const routePreloadHints = renderRoutePreloadHints(
-        routePreloadManifest,
-        notFoundRoute ? null : routePreloadKeyForPath(pathname, requestUrl.searchParams),
+        routePreloadManifest, notFoundRoute ? null : routePreloadKeyForPath(pathname, requestUrl.searchParams),
         renderedHtml,
         {
           acceptLanguage: c.req.header('accept-language'),
@@ -5920,7 +5905,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
           query: notFoundRoute ? undefined : requestUrl.searchParams,
         },
       );
-      const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;
+      const productScript = runtimeProductTag(runtimeProductId);
       const studioHtml = renderedHtml.replace('</head>',
         `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${htmlCommunityEnabled ? '' : ' data-html-community-disabled="1"'}${motionLane ? ' data-motion-lane="1"' : ''}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
       const legacyDocument = config.APP_MERGED_SITE_PASSTHROUGH && publicOrigin === appOriginUrl.origin;
@@ -5934,8 +5919,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         { publicOrigin, embeddedAuth, documentSecurityHeaders },
       );
       const originAgentClusterHeaders: Record<string, string> = previewHostIsolationEnabled
-        ? { 'Origin-Agent-Cluster': '?1' }
-        : {};
+        ? { 'Origin-Agent-Cluster': '?1' } : {};
       const clearProbe = headOnly || hasValidBrowserSession === undefined
         ? undefined : finishOidcProbe(config, browserCookies, hasValidBrowserSession);
       const htmlCacheHeaders = {

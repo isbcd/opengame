@@ -258,8 +258,8 @@ export function AgentModelPicker({
     options?: { closeWhenNoReasoning?: boolean },
   ) => {
     if (onGuestPick && cloud) {
-      onOpenChange(false);
-      return onGuestPick(newCampaignEntryId());
+      const entryId = newCampaignEntryId(); trackV2ElementClicked({ page: route.page, scene: route.scene, area: 'entitlement_gate', element: 'sign_in', hook_id: 'model_switcher_gate', entry_id: entryId }, { studio: studioId });
+      onOpenChange(false); return onGuestPick(entryId);
     }
     const modelId = model ? model.id : 'default';
     const isSameModel = selection.engine === choice.id && selection.model === modelId;

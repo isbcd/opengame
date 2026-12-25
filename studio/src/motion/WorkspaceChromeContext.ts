@@ -15,6 +15,10 @@ export type GuestSignInIntent = {
   idempotencyKey?: string;
   /** The button that started sign-in. Without one, templates report `template_use`, creation `studio_generate`. */
   hookId?: EntitlementHookId;
+  /** Caller-seeded v2 entry_id pairing the direct click with downstream sign-in handoff. */
+  entryId?: string;
+  /** True when the direct trigger button already emitted v2 `element_clicked(sign_in)` with `entryId`. */
+  signInClickTracked?: boolean;
 };
 
 export type WorkspaceSurfaceKey =

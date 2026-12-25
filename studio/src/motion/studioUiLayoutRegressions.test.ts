@@ -115,7 +115,7 @@ describe('Studio UI layout regressions', () => {
     const inspectorDockBlock = assetsCss.match(
       /:root\[data-motion-ui\]\[data-motion-studio\] \.om-asset-inspector-pane \.om-image-dock-composer\s*\{([\s\S]*?)\}/,
     );
-    expect(inspectorDockBlock?.[1]).toContain('padding: var(--motion-space-12);');
+    expect(inspectorDockBlock?.[1]).toContain('padding: var(--od-space-12);');
     expect(inspectorDockBlock?.[1]).toContain('overflow-y: auto;');
 
     const controlsRowBlock = assetsCss.match(/\.om-dock-controls-row\s*\{([\s\S]*?)\}/);
@@ -136,5 +136,19 @@ describe('Studio UI layout regressions', () => {
     const heroCss = readStudioCss('./ExploreYearEndArcadeHero.module.css');
     expect(heroCss).toContain(':global(.om-app-shell:has(> [data-bf-top-banner="true"])) .hero');
     expect(heroCss).toContain('min-height: 390px;');
+  });
+
+  it('keeps outer stage clearance for non-empty video and image-dock studio bars without double-padding the library', () => {
+    const assetsCss = readStudioCss('./assets.css');
+    const outerRule = assetsCss.match(
+      /\.om-app-stage-body \.om-creative-workspace:has\(> \.om-studio-bar:is\(\[data-video-bar\], \[data-image-dock-bar\]\):not\(\[data-empty\]\)\)\s*\{([^}]*)\}/,
+    );
+    expect(outerRule?.[1]).toContain('box-sizing: border-box;');
+    expect(outerRule?.[1]).toContain('padding-block-start: var(--stage-inset, 0px);');
+
+    const innerResetRule = assetsCss.match(
+      /\.om-app-stage-body \.om-creative-workspace:has\(> \.om-studio-bar:is\(\[data-video-bar\], \[data-image-dock-bar\]\):not\(\[data-empty\]\)\) \.om-assets-page:is\(\[data-create-video-layout\], \[data-image-dock="true"\]\) \.om-assets-library\s*\{([^}]*)\}/,
+    );
+    expect(innerResetRule?.[1]).toContain('padding-block-start: 0;');
   });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { Button } from 'open-design-ui/button';
-import { RemixIcon } from '../icons/RemixIcons';
+import { Button } from 'open-design-ui-studio/button';
+import { RiArrowRightUpLine, RiBankCardLine, RiFolderOpenLine, RiLoginBoxLine, RiSparklingLine } from 'open-design-ui-studio/icons';
 import { useI18n } from '../i18n/I18n';
 import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
 import {
@@ -147,7 +147,7 @@ export function FreePlanGenerationGate({
         <p title={details}>{details}</p>
         <Button variant="plain" onClick={openUpgradeModal}>
           {t('Upgrade', undefined, 'generation offer')}
-          <RemixIcon name="arrow-right-up-line" size={12} />
+          <RiArrowRightUpLine size={12} />
         </Button>
         {onOpenProviders && (
           <div className="om-entitlement-gate-secondary">
@@ -164,20 +164,18 @@ export function FreePlanGenerationGate({
     <div className="om-entitlement-gate" role="status">
       <div className="om-entitlement-gate-copy">
         <strong>{t('Upgrade to Plus for hosted media models')}</strong>
-        <p className="om-muted">{t('Your current plan does not include OpenDesign hosted image, video, or audio generation.')}</p>
+        <p className="text-(--od-muted)">{t('Your current plan does not include OpenDesign hosted image, video, or audio generation.')}</p>
       </div>
       <div className="om-entitlement-gate-actions">
         <Button
-          variant="plain"
-          className="om-button h-auto"
-          data-primary
+          variant="primary"
           onClick={openUpgradeModal}
         >
-          <RemixIcon name="sparkling-line" size={15} />
+          <RiSparklingLine size={15} />
           {t('Upgrade to Plus')}
         </Button>
         {onOpenProviders && (
-          <Button variant="plain" className="om-button h-auto" onClick={onOpenProviders}>
+          <Button variant="ghost" onClick={onOpenProviders}>
             {t('Use own API key')}
           </Button>
         )}
@@ -248,13 +246,11 @@ export function InsufficientBalanceFailureGate({
     <div className="om-entitlement-gate" data-tone="warning" role="alert">
       <div className="om-entitlement-gate-copy">
         <strong>{t('Not enough credits to generate')}</strong>
-        <p className="om-muted">{t('Your prompt and references are preserved with no charge. Add credits or lower settings to retry.')}</p>
+        <p className="text-(--od-muted)">{t('Your prompt and references are preserved with no charge. Add credits or lower settings to retry.')}</p>
       </div>
       <div className="om-entitlement-gate-actions">
         <Button
-          variant="plain"
-          className="om-button h-auto"
-          data-primary
+          variant="primary"
           onClick={() => {
             const clickedEntryId = entryIdRef.current;
             if (!isTrackingV2Protocol()) {
@@ -287,7 +283,7 @@ export function InsufficientBalanceFailureGate({
             });
           }}
         >
-          <RemixIcon name="bank-card-line" size={15} />
+          <RiBankCardLine size={15} />
           {t('Add credits')}
         </Button>
       </div>
@@ -325,14 +321,12 @@ export function AssetsGuestEmptyState({ suppressViewTracking = false }: { suppre
   return (
     <section className="om-assets-guest-empty" aria-label={t('Sign in to access your asset library')}>
       <div className="om-assets-guest-icon" aria-hidden="true">
-        <RemixIcon name="folder-open-line" size={28} />
+        <RiFolderOpenLine size={28} />
       </div>
-      <h2 className="om-title">{t('Sign in to access your asset library')}</h2>
-      <p className="om-muted">{t('Your generated images, videos, audio clips, and reusable media stay synced across devices once you sign in.')}</p>
+      <h2 className="text-[length:var(--od-text-title)] font-semibold text-(--od-strong)">{t('Sign in to access your asset library')}</h2>
+      <p className="text-(--od-muted)">{t('Your generated images, videos, audio clips, and reusable media stay synced across devices once you sign in.')}</p>
       <Button
-        variant="plain"
-        className="om-button h-auto"
-        data-primary
+        variant="primary"
         onClick={() => {
           const clickedEntryId = entryIdRef.current;
           if (!isTrackingV2Protocol()) {
@@ -350,7 +344,7 @@ export function AssetsGuestEmptyState({ suppressViewTracking = false }: { suppre
           openEntitlementModal({ mode: 'guest', hookId: 'assets_empty', entryId: clickedEntryId });
         }}
       >
-        <RemixIcon name="login-box-line" size={16} />
+        <RiLoginBoxLine size={16} />
         {t('Sign in with OpenDesign')}
       </Button>
     </section>
