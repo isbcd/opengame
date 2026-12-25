@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -659,5 +660,10 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(row('Wan 2.7 Live')).not.toContain('$');
     const footerBtn = dialog.querySelector('.od-wa-modal-ft button')!;
     expect(footerBtn.textContent?.trim()).toBe('Close');
+  });
+
+  it('reserves --stage-inset clearance on .od-wa-page so floating collapsed/top-right Studio bars never overlap the workbench topbar', () => {
+    const css = readFileSync(new URL('./workflowApps.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.od-wa-page\s*\{[^}]*box-sizing:\s*border-box;[^}]*padding-block-start:\s*var\(--stage-inset,\s*0px\);/);
   });
 });
