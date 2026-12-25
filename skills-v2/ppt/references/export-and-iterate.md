@@ -2,17 +2,16 @@
 
 ## Exporting deck deliverables (`.pptx`, `.pdf`, `.png`)
 
-Generate export files only when the user explicitly asks for them. Never claim an exported file exists unless it has actually been written and verified.
+Generate only requested formats from the final deck. Use the host's supported export destination. For files delivered through the media library, use a relative ASCII filename under the mounted project's `assets/` and preserve the original language inside the slides.
 
-- Write requested export deliverables under `/workspace/exports/` using clear, path-safe filenames (preserving valid Unicode characters such as Chinese, Japanese, or Korean titles while stripping path-unsafe characters).
-- If an export format cannot be generated cleanly in the current sandbox (for example, when a required converter library is unavailable), explain the exact limitation honestly and present the verified HTML deck as partial source delivery rather than claiming the export succeeded.
+Verify the export before sharing it. Confirm the matching download in the host response. A local file, queued import or deck preview alone cannot establish download availability. If generation, verification or delivery fails, address the reported cause. If blocked, present the verified HTML deck as partial delivery and explain the missing result. Avoid copying the same file between folders to obtain a link.
 
 | Format | Output | Notes |
 | --- | --- | --- |
-| `pptx` | PowerPoint `.pptx` in `/workspace/exports/` | Built at 16:9 (`1920×1080` aspect) from the deck slides with speaker notes attached |
-| `pdf` | Multi-page `1920×1080` PDF in `/workspace/exports/` | Rendered via headless Chromium with one slide per page and zero clipping |
-| `png` | Rendered `1920×1080` slide PNG(s) in `/workspace/exports/` | Captured via headless Chromium at full slide resolution |
-| `html` | Standalone single `.html` file in `/workspace/exports/` | Optional portable snapshot with local styles, scripts, and images inlined when requested |
+| `pptx` | PowerPoint deck | Built at 16:9 (`1920×1080` aspect) with speaker notes attached |
+| `pdf` | Multi-page `1920×1080` PDF | One slide per page with zero clipping |
+| `png` | Rendered `1920×1080` slide PNGs | Full slide resolution |
+| `html` | Standalone single `.html` file | Portable snapshot with local styles, scripts, and images inlined |
 
 ## Verifying exported deliverables
 
@@ -25,5 +24,4 @@ Before sharing an exported file:
 
 - For follow-up edits (theme swaps, slide additions or removals, copy revisions, or turn-attached preview comments), edit the existing mounted deck project (`/workspace/projects/<projectId>/`) in place — never create a duplicate project.
 - Scope edits strictly to the requested or annotated slides; preserve untouched slides, shared palette/typography tokens, relative `./assets/` paths, and the `od:slide` / `od:deck-ready` deck protocol handlers.
-- After editing, serve the mounted deck over local HTTP and re-verify affected slides at `1920×1080` in headless Chromium (checking overflow, broken images, contrast, console errors, and speaker notes).
-- If the user also requested an updated `.pptx`, `.pdf`, or `.png`, regenerate and re-verify the file in `/workspace/exports/` before presenting the updated artifact and summarizing which feedback points were addressed.
+- Apply the deck review to affected slides, including those using changed shared styles or scripts. Regenerate and verify requested exports affected by the edits before presenting the updated result.
