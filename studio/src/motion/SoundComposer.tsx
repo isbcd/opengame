@@ -742,7 +742,7 @@ export function SoundComposer({
                   <Button type="button" variant="ghost" className="om-button h-auto" onClick={() => {
                     const entryId = guestModelGuideEntryIdRef.current ?? tracking.newTrackingId();
                     trackV2ElementClicked({ page: 'studio', scene: 'audio', area: 'entitlement_gate', element: 'sign_in', hook_id: normalizeHookId('studio_generate'), entry_id: entryId }, v2SoundCtx);
-                    openEntitlementModal({ mode: 'guest', hookId: 'studio_generate', entryId });
+                    openEntitlementModal({ mode: 'guest', hookId: 'studio_generate', entryId }, { signInClickReported: true });
                   }}>{t('Sign in with OpenDesign')}</Button>
                 </div>
               );

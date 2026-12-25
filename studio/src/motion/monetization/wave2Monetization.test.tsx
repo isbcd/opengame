@@ -186,7 +186,7 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
         hookId: 'model_picker_upgrade',
         entryId,
         draftPreserved: true,
-      }));
+      }), { signInClickReported: true });
     });
 
     it('does not render a selected checkmark on locked rows in MediaModelPopover', async () => {

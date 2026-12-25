@@ -160,7 +160,7 @@ export function handleLockedModelGateClick({
       draftPreserved,
       returnTo: currentReturnToPath(),
       attribution: { studioId, modality },
-    });
+    }, { signInClickReported: true });
     return;
   }
 
@@ -230,7 +230,7 @@ export function handleLockedResolutionGateClick({
       draftPreserved,
       returnTo: currentReturnToPath(),
       attribution: { studioId, modality: 'image', gateReason: 'resolution_locked' },
-    });
+    }, { signInClickReported: true });
     return;
   }
 
