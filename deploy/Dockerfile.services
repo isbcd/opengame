@@ -195,7 +195,7 @@ RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=true 
     && { [ "$OPENDESIGN_VELA_SDK_ENABLED" = false ] || [ "$OPENDESIGN_VELA_SDK_ENABLED" = true ]; }
 # Exercise the installed package with the same user as both runtime images.
 USER node
-RUN node --input-type=module -e "import { createMediaClient } from '@powerformer-internal/vela-sdk'; if (typeof createMediaClient !== 'function') process.exit(1)"
+RUN node --input-type=module -e "import { createMediaClient } from '@powerformer-internal/vela-sdk'; import { prepareNodeImage } from '@powerformer-internal/vela-sdk/node'; import sharp from 'sharp'; if ([createMediaClient, prepareNodeImage, sharp].some(fn => typeof fn !== 'function')) process.exit(1)"
 USER root
 ENV OPENDESIGN_VELA_SDK_ENABLED=${OPENDESIGN_VELA_SDK_ENABLED}
 

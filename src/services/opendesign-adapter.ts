@@ -1,3 +1,4 @@
+import { fitVelaReference, type ReferenceUpload } from './vela-reference.ts';
 import { normalizePlanTier } from './billing-plan.ts';
 import { Readable } from 'node:stream';
 import {
@@ -76,6 +77,7 @@ export function modelCatalogCacheKey(
 
 export interface OpenDesignGatewayOptions {
   enableVelaPrepare?: boolean;
+  consoleUrl?: string;
   velaClient?: (ctx: GatewayCallContext) => VelaPrepareClient;
   apiUrl: string;
   linkUrl: string;
@@ -267,6 +269,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     this.clientSource = options.clientSource ?? currentProductId();
     this.velaClient = options.velaClient ?? (options.enableVelaPrepare
       ? createVelaCloudClient({
+          consoleUrl: options.consoleUrl,
           apiUrl: this.apiUrl,
           fetcher: this.fetcher,
           timeoutMs: this.requestTimeoutMs,
@@ -512,9 +515,12 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
    */
   async uploadReference(
     ctx: GatewayCallContext,
-    input: { bytes: Buffer; mimeType: string; idempotencyKey: string },
+    input: ReferenceUpload,
   ): Promise<{ remoteAssetId: string }> {
-    if (input.bytes.byteLength === 0 || input.bytes.byteLength > this.maxRefImageBytes) {
+    const bytes = this.velaClient && input.bytes.length > this.maxRefImageBytes
+      ? await fitVelaReference(input, this.maxRefImageBytes)
+      : input.bytes;
+    if (bytes.byteLength === 0 || bytes.byteLength > this.maxRefImageBytes) {
       throw new GatewayError(
         'asset_too_large',
         `Reference upload must be between 1 and ${this.maxRefImageBytes} bytes`,
@@ -530,7 +536,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         'Idempotency-Key': `${input.idempotencyKey}-upload`,
       }),
       body: JSON.stringify({
-        size_bytes: input.bytes.byteLength,
+        size_bytes: bytes.byteLength,
         mime_type: input.mimeType,
       }),
       signal: ctx.signal,
@@ -552,9 +558,9 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       method: 'PUT',
       headers: {
         'Content-Type': input.mimeType,
-        'Content-Length': String(input.bytes.byteLength),
+        'Content-Length': String(bytes.byteLength),
       },
-      body: new Uint8Array(input.bytes),
+      body: new Uint8Array(bytes),
       redirect: 'error',
       signal: ctx.signal,
     });

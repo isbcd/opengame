@@ -1,3 +1,4 @@
+import { blockedPreflight, type BillingGuidance, type VelaBlock } from './vela-preflight.ts';
 import { createLogger } from '../infra/logger.ts';
 import { signupRestrictionError } from './amr-error.ts';
 import { readAmrValidation } from './amr-validation.ts';
@@ -29,9 +30,14 @@ type SubmitOptions = PrepareOptions & { idempotencyKey: string; onSubmissionKey?
 
 /** Structural dependency so public installations do not need the private SDK. */
 export interface VelaPrepareClient {
+  guidanceFor?: BillingGuidance;
   images?: { recover(key: SubmissionKey & { operation: 'generations' | 'edits' }, options: PrepareOptions): Promise<RecoveredReceipt> };
   videos?: { recover(key: SubmissionKey, options: PrepareOptions): Promise<RecoveredReceipt> };
-  prepare(
+  preflight?(
+    input: { operation: Operation; request: WireRequest },
+    options?: PrepareOptions,
+  ): Promise<{ ok: true; prepared: PreparedRequest } | ({ ok: false } & VelaBlock)>;
+  prepare?(
     input: { operation: Operation; request: WireRequest },
     options?: PrepareOptions,
   ): Promise<PreparedRequest>;
@@ -97,9 +103,20 @@ export async function prepareVelaRequest(
   signal?.throwIfAborted();
   let result;
   try {
-    result = await client.prepare({ operation, request: structuredClone(request) }, { signal, headers });
+    const input = { operation, request: structuredClone(request) };
+    if (client.preflight) {
+      const outcome = await client.preflight(input, { signal, headers });
+      signal?.throwIfAborted();
+      if (outcome.ok === false) throw blockedPreflight(outcome, client.guidanceFor);
+      if (outcome.ok !== true) invalidPreparation();
+      result = outcome.prepared;
+    } else {
+      // Compatibility for injected prepare-only test clients.
+      result = await client.prepare?.(input, { signal, headers });
+    }
   } catch (error) {
     signal?.throwIfAborted();
+    if (error instanceof GatewayError) throw error;
     const details = isRecord(error) ? error : {};
     const status = typeof details.status === 'number' ? details.status : 502;
     throw velaGatewayError(details, status, sdkErrorCode(details));

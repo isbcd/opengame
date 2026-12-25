@@ -1,9 +1,12 @@
+import { observePreflight, type BillingGuidance, type PreflightEvent } from './vela-preflight.ts';
 import { createRequire } from 'node:module';
 import { GatewayError, type GatewayCallContext } from './model-gateway.ts';
 import type { VelaPrepareClient } from './vela-prepare.ts';
 
 type Factory = (options: {
   baseUrl: string;
+  consoleUrl?: string;
+  onPreflight: (event: PreflightEvent) => void;
   auth: { kind: 'internal'; internalToken: string; headers: Record<string, string> };
   fetcher: typeof fetch;
   timeouts: { request: number };
@@ -11,20 +14,25 @@ type Factory = (options: {
 }) => VelaPrepareClient;
 
 /** Only the dedicated cloud build installs the optional candidate package. */
-function loadFactory(): Factory {
+function loadSdk(): {
+  createMediaClient: Factory;
+  mediaGuidance: (code: string, workspaceId?: string, consoleUrl?: string) => ReturnType<BillingGuidance>;
+} {
   const sdk = createRequire(import.meta.url)('@powerformer-internal/vela-sdk');
-  if (typeof sdk?.createMediaClient !== 'function') {
-    throw new Error('INVALID_CONFIG: the installed Vela SDK does not export createMediaClient');
+  if (typeof sdk?.createMediaClient !== 'function' || typeof sdk.mediaGuidance !== 'function') {
+    throw new Error('INVALID_CONFIG: the installed Vela SDK requires createMediaClient and mediaGuidance');
   }
-  return sdk.createMediaClient;
+  return sdk;
 }
 
 export function createVelaCloudClient(options: {
   apiUrl: string;
+  consoleUrl?: string;
   fetcher: typeof fetch;
   timeoutMs: number;
   headers: (ctx: GatewayCallContext) => Record<string, string>;
-}, factory: Factory = loadFactory()): (ctx: GatewayCallContext) => VelaPrepareClient {
+}, injectedFactory?: Factory): (ctx: GatewayCallContext) => VelaPrepareClient {
+  const sdk = injectedFactory ? { createMediaClient: injectedFactory, mediaGuidance: undefined } : loadSdk();
   // No per-user state, pending requests or credentials may cross this boundary.
   return ctx => {
     const { 'x-internal-token': internalToken, ...headers } = options.headers(ctx);
@@ -35,16 +43,31 @@ export function createVelaCloudClient(options: {
     if (!ctx.externalWorkspaceId?.trim() || !ctx.amrWorkspaceMemberId?.trim() || !ctx.amrWorkspaceRole?.trim()) {
       throw new GatewayError('forbidden_api_key', missingIdentity, { status: 403 });
     }
-    const client = factory({
+    const client = sdk.createMediaClient({
       baseUrl: options.apiUrl,
+      consoleUrl: options.consoleUrl,
+      onPreflight: observePreflight,
       auth: { kind: 'internal', internalToken, headers },
       fetcher: options.fetcher,
       timeouts: { request: options.timeoutMs },
       idempotentRetries: false,
     });
-    if (typeof client?.prepare !== 'function' || typeof client.submitPrepared !== 'function') {
+    if (!injectedFactory && typeof client?.preflight !== 'function') {
+      throw new Error('INVALID_CONFIG: Vela SDK must support preflight');
+    }
+    if ((typeof client?.prepare !== 'function' && typeof client?.preflight !== 'function') || typeof client.submitPrepared !== 'function') {
       throw new Error('INVALID_CONFIG: Vela SDK must support prepare and submitPrepared');
     }
-    return client;
+    if (!sdk.mediaGuidance) return client;
+    const { mediaGuidance } = sdk;
+    const workspaceId = ctx.externalWorkspaceId;
+    return {
+      preflight: client.preflight?.bind(client),
+      submitPrepared: client.submitPrepared.bind(client),
+      images: client.images,
+      videos: client.videos,
+      guidanceFor: code => options.consoleUrl || options.apiUrl === 'https://amr-api.open-design.ai'
+        ? mediaGuidance(code, workspaceId, options.consoleUrl) : undefined,
+    };
   };
 }

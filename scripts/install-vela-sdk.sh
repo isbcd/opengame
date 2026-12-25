@@ -1,8 +1,8 @@
 #!/bin/sh
 # The shared API/worker layer pins the artifact independently of registry tags.
 set -eu
-version='0.1.0-test.1'
-integrity='sha512-RWiA8eiYNs6IvZ/fx4PJHTYvlZgyUFAyehFs7rDVtg4SLtih1+LG/1NI/s/AJ3H/0SY1nn7Zzpk87k8AtiGJ5g=='
+version='0.1.0-test.2'
+integrity='sha512-FCuVbpPuzKqENJcOAdespWE+DI85RUtI08Wvh7pHzOOkvgbmO8lVVW50KFLJw6HdDnA8BlnmPr76XCaFR9pN0A=='
 registry=${OPENGAME_NPM_REGISTRY:?Missing private npm registry}
 node - <<'JS'
 const value = process.env.OPENGAME_NPM_REGISTRY;
@@ -42,9 +42,10 @@ const pkg = require('./node_modules/@powerformer-internal/vela-sdk/package.json'
 if (pkg.name !== '@powerformer-internal/vela-sdk' || pkg.version !== process.argv[2] || Object.keys(pkg.dependencies || {}).length) {
   throw new Error('Expected a self-contained Vela SDK');
 }
-const { createMediaClient } = require('@powerformer-internal/vela-sdk');
+const { createMediaClient, mediaGuidance } = require('@powerformer-internal/vela-sdk');
 const probe = createMediaClient({auth: 'build-check', baseUrl: 'https://example.invalid'});
-if (typeof probe.prepare !== 'function' || typeof probe.submitPrepared !== 'function') {
-  throw new Error('Vela SDK does not support prepared submissions');
+const { prepareNodeImage } = require('@powerformer-internal/vela-sdk/node');
+if (typeof mediaGuidance !== 'function' || typeof probe.preflight !== 'function' || typeof probe.submitPrepared !== 'function' || typeof prepareNodeImage !== 'function') {
+  throw new Error('Vela SDK must support preflight, prepared submissions and Node image compression');
 }
 JS

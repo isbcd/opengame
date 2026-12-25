@@ -78,10 +78,11 @@ test('Vela installer makes owner-only tar entries readable to the runtime user',
   assert.ok(version);
   mkdirSync(join(dir, 'package/dist'), { recursive: true, mode: 0o700 });
   writeFileSync(join(dir, 'package/package.json'), JSON.stringify({
-    name: '@powerformer-internal/vela-sdk', version, main: 'dist/index.cjs',
+    name: '@powerformer-internal/vela-sdk', version, main: 'dist/index.cjs', exports: { '.': './dist/index.cjs', './node': './dist/node.cjs' },
   }), { mode: 0o600 });
   writeFileSync(join(dir, 'package/dist/index.cjs'),
-    'exports.createMediaClient = () => ({ prepare() {}, submitPrepared() {} });', { mode: 0o600 });
+    'exports.mediaGuidance = () => {}; exports.createMediaClient = () => ({ preflight() {}, submitPrepared() {} });', { mode: 0o600 });
+  writeFileSync(join(dir, 'package/dist/node.cjs'), 'exports.prepareNodeImage = () => {};', { mode: 0o600 });
   const archive = join(dir, 'fixture.tgz');
   const pack = spawnSync('tar', ['-czf', archive, 'package'], { cwd: dir, encoding: 'utf8' });
   assert.equal(pack.status, 0, pack.stderr);
@@ -101,7 +102,7 @@ cp "$FIXTURE" "powerformer-internal-vela-sdk-${version}.tgz"
   for (const path of [dirname(sdk), sdk, join(sdk, 'dist')]) {
     assert.equal(statSync(path).mode & 0o777, 0o755, path);
   }
-  for (const path of ['package.json', 'dist/index.cjs']) {
+  for (const path of ['package.json', 'dist/index.cjs', 'dist/node.cjs']) {
     assert.equal(statSync(join(sdk, path)).mode & 0o777, 0o644, path);
   }
 });
