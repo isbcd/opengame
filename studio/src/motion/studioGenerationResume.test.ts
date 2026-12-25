@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { armGuestStudioAutoSubmit, cancelAuthPendingIntent, consumeAuthCancelledFromUrl, savePersistedStudioDraft } from './authRecoveryStore';
+import { armGuestStudioAutoSubmit, cancelAuthPendingIntent, consumeAuthCancelledFromUrl, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
 import { prepareGenerationResume, consumeGenerationResume, usesGenerationDialog } from './studioGenerationResume';
-import { readPersistedStudioDrafts } from './authRecoveryStore';
+import { readStorage, storageKeys, writeStorage } from '../gameHostBoundary/storage';
 import { setPrivateSwrIdentity } from './swrCache';
 
 const flags = vi.hoisted(() => ({ hostedPopupApi: 'https://account.example.test' as string | null }));
@@ -17,8 +17,9 @@ beforeEach(() => {
 });
 afterEach(() => {
   setPrivateSwrIdentity(null);
-  sessionStorage.clear();
-  localStorage.clear();
+  for (const area of ['session', 'local'] as const) {
+    for (const name of storageKeys(area, '')) writeStorage(area, name, null);
+  }
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -41,13 +42,13 @@ describe.each(['image', 'audio'] as const)('%s guest generation', modality => {
     cancelAuthPendingIntent();
     if (mode === 'popup') setPrivateSwrIdentity(identity);
     const ticket = resume(mode, mode === 'popup' ? confirmed : undefined);
-    if (mode === 'redirect') sessionStorage.setItem('om:studio-login-success', JSON.stringify({ ticket, user: 'first', workspace: 'ws' }));
-    const copy = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i)!).map(name => [name, sessionStorage.getItem(name)!]);
+    if (mode === 'redirect') writeStorage('session', 'om:studio-login-success', JSON.stringify({ ticket, user: 'first', workspace: 'ws' }));
+    const copy = storageKeys('session', '').map(name => [name, readStorage('session', name)] as const);
     setPrivateSwrIdentity(identity);
     await consume();
     resume(mode);
     await consume();
-    for (const [name, value] of copy) sessionStorage.setItem(name, value);
+    for (const [name, value] of copy) writeStorage('session', name, value);
     await consume();
     expect(submit).toHaveBeenCalledTimes(1);
   });
@@ -90,7 +91,7 @@ describe.each(['image', 'audio'] as const)('%s guest generation', modality => {
     const pending = consume();
     if (reason === 'expired') vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31 * 60_000);
     if (reason === 'disabled') flags.hostedPopupApi = null;
-    if (reason === 'logout') localStorage.setItem('om:studio-logout-revision', 'new');
+    if (reason === 'logout') writeStorage('local', 'om:studio-logout-revision', 'new');
     lock.resolve();
     await pending;
     expect(submit).not.toHaveBeenCalled();
@@ -98,7 +99,7 @@ describe.each(['image', 'audio'] as const)('%s guest generation', modality => {
 
   it('keeps a proven draft when the callback returns with the feature disabled', async () => {
     const ticket = click()('redirect');
-    sessionStorage.setItem('om:studio-login-success', JSON.stringify({ ticket, user: 'first', workspace: 'ws' }));
+    writeStorage('session', 'om:studio-login-success', JSON.stringify({ ticket, user: 'first', workspace: 'ws' }));
     flags.hostedPopupApi = null;
     setPrivateSwrIdentity(identity);
     await consume();
@@ -113,7 +114,7 @@ describe.each(['image', 'audio'] as const)('%s guest generation', modality => {
     await consume();
     expect(submit).not.toHaveBeenCalled();
     expect(readPersistedStudioDrafts()[key]).toMatchObject({ prompt: 'Morning' });
-    expect(sessionStorage.getItem('om:guest-studio-autosubmit')).toBeNull();
+    expect(readStorage('session', 'om:guest-studio-autosubmit')).toBeNull();
   });
 
   it('leaves legacy redirect submission synchronous', () => {
@@ -146,7 +147,7 @@ it('does not carry an interrupted exchange into another successful sign-in', asy
   const draft = { modality: 'image' as const, prompt: 'Private', references: [] };
   savePersistedStudioDraft('draft', draft);
   const ticket = prepareGenerationResume('draft', 'model', draft)('interrupted');
-  sessionStorage.setItem('om:studio-login-success', JSON.stringify({ ticket, user: 'first', workspace: 'ws' }));
+  writeStorage('session', 'om:studio-login-success', JSON.stringify({ ticket, user: 'first', workspace: 'ws' }));
   setPrivateSwrIdentity(identity);
   const submit = vi.fn();
   await consumeGenerationResume('draft', 'model', draft, false, submit, vi.fn());

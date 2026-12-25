@@ -18,14 +18,20 @@ export function confirmedOwner(account: CloudAccountSummary): SendOwner | null {
   if (account.state !== 'signed-in' || !user || !workspace) return null;
   try {
     return { user, workspace, revision: logoutRevision(), epoch: getPrivateStorageEpoch() };
-  } catch { return null; }
+  } catch {
+    // fail-open: Without a readable logout revision there is no verified owner to resume.
+    return null;
+  }
 }
 
 export function ownsDraft(owner: DraftOwner) {
   try {
     return Boolean(owner.user && owner.workspace && owner.revision === logoutRevision() &&
       getPrivateSwrIdentity() === owner.user + ':' + owner.workspace);
-  } catch { return false; }
+  } catch {
+    // fail-open: Unavailable storage cannot prove ownership. Leave the draft untouched.
+    return false;
+  }
 }
 
 export function ownsSend(owner: SendOwner) {
@@ -51,7 +57,10 @@ export function redirectOwner(ticket: string, revision: string | null | undefine
     if (receipt?.ticket !== ticket || revision !== logoutRevision()) return null;
     const owner = { user: receipt.user, workspace: receipt.workspace, revision, epoch: getPrivateStorageEpoch() };
     return ownsDraft(owner) ? owner : null;
-  } catch { return null; }
+  } catch {
+    // fail-open: A missing, unreadable or malformed receipt never authorizes a redirect send.
+    return null;
+  }
 }
 
 // The auth recovery hook can strip the flag before the composer mounts.

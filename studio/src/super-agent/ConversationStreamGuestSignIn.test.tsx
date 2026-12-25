@@ -623,7 +623,7 @@ it.each(['cancelled', 'expired', 'logged out', 'unknown return'])(
       writeStorage('session', DRAFT_KEY, JSON.stringify({
         text: 'Unsent guest message', sendTicket: 'blocked', returnTo: '/agent',
         savedAt: Date.now() - (outcome === 'expired' ? 31 * 60_000 : 0),
-        revision: outcome === 'logged out' ? 'prior' : localStorage.getItem('om:studio-logout-revision'),
+        revision: outcome === 'logged out' ? 'prior' : readStorage('local', 'om:studio-logout-revision'),
       }));
       const { onSend } = render(undefined, undefined, { mode: null });
       await flush();

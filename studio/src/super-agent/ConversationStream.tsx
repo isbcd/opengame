@@ -19,7 +19,7 @@ import { getGameRoot } from '../gameHostBoundary/chrome';
 import { captureStorageScope, readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Suspense, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Suspense, useCallback, useContext, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { designRoutes, findDesignScenario } from '../../../shared/design-project';
 import { designClient } from '../design/designClient';
@@ -205,14 +205,19 @@ function storeAgentDraft(draft: GuestSendDraft) {
     const value = JSON.stringify(draft);
     writeStorage('session', GUEST_SEND_DRAFT_KEY, value);
     return readStorage('session', GUEST_SEND_DRAFT_KEY) === value;
-  } catch { return false; }
+  } catch {
+    console.warn('[auth] Could not save the Agent draft for sign-in.');
+    return false;
+  }
 }
 
 function retireAgentBackup(text: string) {
   try {
     const saved = JSON.parse(readStorage('session', GUEST_SEND_DRAFT_KEY) ?? 'null');
     if (saved?.owner && saved.text === text && ownsDraft(saved.owner)) writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
-  } catch { /* An expired or unowned backup is never restored. */ }
+  } catch {
+    console.warn('[auth] Could not remove the saved Agent draft.');
+  }
 }
 
 const COMPOSER_MODES = (['research', 'visualization', 'coding', 'motion', 'audio', 'media'] satisfies SuperAgentCreationModeId[])
@@ -2933,6 +2938,12 @@ export function ConversationStream({
     }
   };
 
+  const reportUnsent = useEffectEvent((reason: 'owner' | 'attachments') => {
+    notifyUnsent(reason === 'owner'
+      ? t('Your account or workspace changed. Review your draft before sending.')
+      : t('Check your attachments before sending. Your message was not sent.'));
+  });
+  const submitPending = useEffectEvent((send: NonNullable<typeof pendingSend>) => handleSubmit(undefined, true, send));
   // Only the mounted composer owns this click. A restored text backup never authorizes a send.
   useEffect(() => {
     if (!pendingSend) return;
@@ -2944,17 +2955,17 @@ export function ConversationStream({
     }
     if (!ownsSend(owner)) {
       setPendingSend(null);
-      notifyUnsent(t('Your account or workspace changed. Review your draft before sending.'));
+      reportUnsent('owner');
       return;
     }
     if (resources !== resourceIdentity || incompleteUploads()) {
       setPendingSend(null);
-      notifyUnsent(t('Check your attachments before sending. Your message was not sent.'));
+      reportUnsent('attachments');
       return;
     }
     if (!canSubmit || cloudGuest) return;
     setPendingSend(null);
-    void handleSubmit(undefined, true, pendingSend);
+    void submitPending(pendingSend);
   }, [pendingSend, active, chat, guestDraftIdentity, resourceIdentity, canSubmit, cloudGuest, uploadBatchItems]);
 
   useComposerHandoff(handoff, {
