@@ -635,6 +635,136 @@ export async function extractCloudTemplateBundle(
   return extractTemplateBundle(zipBytes, fallbackName, { allowRemoteAssets: true });
 }
 
+function pickSummaryLocalizations(
+  i18n: WorkflowTemplate['i18n'],
+  locale: string | undefined,
+  stripHeavyFields: boolean,
+): WorkflowTemplate['i18n'] {
+  if (!i18n) return undefined;
+  const entries = Object.entries(i18n);
+  if (entries.length === 0) return undefined;
+
+  const picked: Record<string, NonNullable<WorkflowTemplate['i18n']>[string]> = {};
+  const addMatching = (target: string) => {
+    const lower = target.trim().toLowerCase();
+    if (!lower) return false;
+    const base = lower.split(/[-_]/)[0] ?? '';
+    const match =
+      entries.find(([k]) => k.toLowerCase() === lower) ??
+      (base ? entries.find(([k]) => k.toLowerCase().split(/[-_]/)[0] === base) : undefined);
+    if (!match) return false;
+    const value = match[1];
+    if (stripHeavyFields) {
+      const { creationPrompt: _cp, beats: _b, ...compact } = value;
+      picked[match[0]] = compact;
+    } else {
+      picked[match[0]] = value;
+    }
+    return true;
+  };
+
+  if (locale?.trim()) {
+    const matched = addMatching(locale);
+    // Keep English fallback only when requested locale is non-Chinese and wasn't directly matched.
+    if (!matched && !locale.trim().toLowerCase().startsWith('zh')) {
+      addMatching('en-US');
+    }
+  } else {
+    addMatching('zh-CN');
+    addMatching('en-US');
+  }
+  return Object.keys(picked).length > 0 ? picked : undefined;
+}
+
+export function summarizeTemplateForList(
+  template: WorkflowTemplate,
+  locale?: string,
+): WorkflowTemplate {
+  const nodeCount = template.nodeCount ?? template.nodes.length;
+  const hasBundle = Boolean(template.bundleSha256);
+  // Only strip creationPrompt/beats on bundled templates (which hydrate lazily from /preview).
+  // Non-bundle templates keep localized prompt/beats intact so base-language matches like en-US -> en
+  // never fall back to Chinese top-level fields.
+  const summaryI18n = pickSummaryLocalizations(template.i18n, locale, hasBundle);
+  let models = template.models;
+  if (hasBundle && template.nodes.length > 0) {
+    const merged = new Set<string>(models ?? []);
+    for (const node of template.nodes) {
+      const m = (node.data as { model?: unknown } | undefined)?.model;
+      if (typeof m === 'string' && m.trim()) merged.add(m.trim());
+    }
+    if (merged.size > 0) models = [...merged];
+  }
+  const base: WorkflowTemplate = {
+    ...template,
+    nodeCount,
+    ...(models ? { models } : {}),
+    ...(summaryI18n ? { i18n: summaryI18n } : { i18n: undefined }),
+    ...(hasBundle ? { nodes: [], edges: [] } : {}),
+  };
+  if (hasBundle) {
+    delete base.creationPrompt;
+    delete base.beats;
+  }
+  return base;
+}
+
+export function publicTemplates(db: Pool, request = fetch) {
+  const app = router();
+  const catalog = createCloudTemplateCatalog(request);
+  const previewService = createTemplatePreviewService(db, catalog, request);
+
+  app.get('/', async c => {
+    const locale = c.req.query('locale');
+    const summaryView = c.req.query('view') === 'summary';
+    const published = await catalog(locale);
+    const templates = summaryView
+      ? published.map(tpl => summarizeTemplateForList(tpl, locale))
+      : published;
+    c.header('Cache-Control', 'public, max-age=60');
+    return c.json({ templates });
+  });
+
+  app.get('/:templateId/preview', async c => {
+    const templateId = c.req.param('templateId');
+    if (!templateId || templateId.length > 160 || templateId.includes('\0')) {
+      return c.json({ error: 'invalid_request' }, 400);
+    }
+    try {
+      const preview = await previewService.getPreview(undefined, templateId, c.req.query('locale'), c.get('publicPagePrefix'));
+      if (!preview) return c.json({ error: 'template_not_found' }, 404);
+      c.header('Cache-Control', 'public, max-age=300');
+      return c.json(preview);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'template_preview_unavailable';
+      return c.json({ error: 'template_preview_unavailable', message: msg }, 502);
+    }
+  });
+
+  app.get('/:templateId/preview-asset', async c => {
+    const templateId = c.req.param('templateId');
+    const relPath = c.req.query('path') ?? '';
+    if (!templateId || templateId.length > 160 || templateId.includes('\0')) {
+      return c.json({ error: 'invalid_request' }, 400);
+    }
+    try {
+      const result = await previewService.getPreviewAsset(undefined, templateId, relPath, c.req.query('locale'));
+      if (result.status !== 200) {
+        return c.json({ error: result.status === 400 ? 'invalid_asset_path' : 'asset_not_found' }, result.status);
+      }
+      c.header('Content-Type', result.contentType);
+      c.header('X-Content-Type-Options', 'nosniff');
+      c.header('Cache-Control', 'public, max-age=600');
+      return c.body(new Uint8Array(result.bytes), 200);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'template_asset_unavailable';
+      return c.json({ error: 'template_asset_unavailable', message: msg }, 502);
+    }
+  });
+
+  return app;
+}
+
 export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'catalog'>) {
   const app = router();
   const catalog = createCloudTemplateCatalog(request, cloudMedia);
@@ -712,12 +842,17 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
 
   app.get('/templates', async c => {
     const actor = c.get('actor');
+    const locale = c.req.query('locale');
+    const summaryView = c.req.query('view') === 'summary';
     const [custom, published] = await Promise.all([
       listWorkspaceCustomTemplates(db, actor.workspaceId),
-      catalog(c.req.query('locale'), actor),
+      catalog(locale, actor),
     ]);
     const seen = new Set(custom.map(t => t.id));
-    const templates = [...custom, ...published.filter(t => !seen.has(t.id))];
+    const combined = [...custom, ...published.filter(t => !seen.has(t.id))];
+    const templates = summaryView
+      ? combined.map(tpl => summarizeTemplateForList(tpl, locale))
+      : combined;
     return c.json({ templates });
   });
   app.get('/templates/:templateId/preview', async c => {

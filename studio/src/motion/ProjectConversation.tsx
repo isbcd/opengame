@@ -1,4 +1,3 @@
-import { IconButton } from 'open-design-ui/icon-button';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { sessionInstruction } from '../../../shared/conversation';
@@ -25,7 +24,7 @@ export function HomeComposer({ template, onClear }: { template?: GalleryTemplate
   const { workspace, switchingDisabled, openConnections } = useWorkspaceChrome();
   const [draft, setDraft] = useDraft('motion.home.draft.v1');
   return <div className="motion-home-composer"><form className="motion-composer" onSubmit={event => { event.preventDefault(); if ((draft.trim() || template) && !switchingDisabled) void workspace.startSession(draft.trim() || undefined, template?.id); }}>
-    {template && <div className="motion-selected-template"><RiFilmLine className="motion-icon" /><span>{template.title}</span><IconButton size="xs" variant="ghost" type="button" className="motion-icon-button" aria-label={t('Remove template')} title={t('Remove template')} onClick={onClear} icon={<RiCloseLine size={13} className="motion-icon" />} /></div>}
+    {template && <div className="motion-selected-template"><RiFilmLine className="motion-icon" /><span>{template.title}</span><Button size="xs" variant="ghost" type="button" className="motion-icon-button" aria-label={t('Remove template')} title={t('Remove template')} onClick={onClear} icon={<RiCloseLine size={13} className="motion-icon" />} /></div>}
     <textarea id="home-creative-request" maxLength={8000} aria-label={t('Creative request')} placeholder={t('Describe your video…')} value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={submitShortcut} disabled={workspace.busy} />
     <div className="motion-composer-tools"><ModePicker /><Button variant="plain" type="button" className="motion-button motion-button-quiet" onClick={() => document.getElementById('home-template-title')?.scrollIntoView({ behavior: 'smooth' })}><RiApps2Line className="motion-icon" />{t('Templates')}</Button><Button variant="plain" type="button" className="motion-button motion-button-quiet" onClick={() => openConnections('home_composer')}><RiPlugLine className="motion-icon" />{t('Connect Agent')}</Button><Button variant="plain" className="motion-button motion-button-primary motion-composer-submit" disabled={switchingDisabled || (!draft.trim() && !template)}><RiArrowUpLine className="motion-icon" /><span>{t('Start conversation')}</span></Button></div>
   </form></div>;
@@ -94,7 +93,7 @@ export function ProjectConversation({ sessionId, onOpenArtifact }: { sessionId: 
     </div>
     <form className="motion-composer motion-conversation-composer" onSubmit={event => void save(event)}>
       <textarea maxLength={8000} aria-label={t('Creative request')} placeholder={t('Describe a change…')} value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={submitShortcut} disabled={busy} />
-      <div className="motion-composer-tools"><ModePicker /><Button variant="plain" type="button" className="motion-button motion-button-quiet" onClick={() => openConnections('project_composer')}><RiPlugLine className="motion-icon" />Agent</Button><IconButton variant="plain" className="motion-icon-button motion-composer-submit" aria-label={t('Save request')} title={t('Save request')} disabled={busy || switchingDisabled || !conversation || !draft.trim()} icon={<RiArrowUpLine className="motion-icon" />} /></div>
+      <div className="motion-composer-tools"><ModePicker /><Button variant="plain" type="button" className="motion-button motion-button-quiet" onClick={() => openConnections('project_composer')}><RiPlugLine className="motion-icon" />Agent</Button><Button variant="plain" className="motion-icon-button motion-composer-submit" aria-label={t('Save request')} title={t('Save request')} disabled={busy || switchingDisabled || !conversation || !draft.trim()}><RiArrowUpLine className="motion-icon" /></Button></div>
     </form>
   </>;
 }

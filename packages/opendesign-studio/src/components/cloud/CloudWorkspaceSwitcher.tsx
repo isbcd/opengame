@@ -1,8 +1,9 @@
 import { ChevronDown, Plus } from '../../shims/lucide-icons';
+import { Button } from 'open-design-ui/button';
 import {
-  Button, Dropdown, DropdownContent, DropdownItem, DropdownRadioGroup, DropdownRadioItem,
+  Dropdown, DropdownContent, DropdownItem, DropdownRadioGroup, DropdownRadioItem,
   DropdownSeparator, DropdownTrigger,
-} from 'open-design-ui';
+} from 'open-design-ui/dropdown';
 import styles from './CloudProjectsHome.module.css';
 import type { WorkspaceCollabContext, WorkspaceDirectoryItem } from '../../shims/contracts';
 import { useEffect, useRef, useState } from 'react';

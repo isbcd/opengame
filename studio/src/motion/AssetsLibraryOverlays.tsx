@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import type { LibraryAsset } from '../../../shared/asset-library';
 import { resumableJob, type GenerationJob } from '../../../shared/gateway';
 import { Menu, MenuItem } from '../components/ui/Menu';
@@ -157,28 +157,28 @@ export function AssetsLibraryHeader({
       </div>
       <div className="om-asset-actions">
         {!signedOutLibrary && !localGuestEntry && (
-          <label className="om-field om-asset-search om-asset-header-search">
-            <RiSearchLine size={16} />
-            <input
-              type="search"
-              aria-label={searchLabel}
-              placeholder={searchLabel}
-              value={browser.query}
-              onChange={event => browser.setQuery(event.currentTarget.value)}
-              onBlur={event => browser.setQuery(event.currentTarget.value)}
-              onKeyDown={event => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                  if (designView || motionView || gamesView || tvView) browser.setQuery(event.currentTarget.value);
-                  else browser.submitQuery(event.currentTarget.value);
-                }
-              }}
-              maxLength={200}
-            />
-          </label>
+          <Input
+            size="default"
+            type="search"
+            className="om-asset-search om-asset-header-search"
+            prefix={<RiSearchLine size={16} className="text-text-muted" />}
+            aria-label={searchLabel}
+            placeholder={searchLabel}
+            value={browser.query}
+            onChange={event => browser.setQuery(event.currentTarget.value)}
+            onBlur={event => browser.setQuery(event.currentTarget.value)}
+            onKeyDown={event => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                if (designView || motionView || gamesView || tvView) browser.setQuery(event.currentTarget.value);
+                else browser.submitQuery(event.currentTarget.value);
+              }
+            }}
+            maxLength={200}
+          />
         )}
         {localGuestEntry && (
           <Tooltip label={t('Trash')}>
-            <IconButton size="xs"
+            <Button size="xs"
               variant="ghost"
               aria-label={t('Trash')}
               icon={<RiDeleteBinLine size={16} />}
@@ -240,14 +240,13 @@ export function AssetsInviteBanner({
       <Button variant="plain" className="om-asset-invite-pill-action" onClick={onInvite}>
         {t('Invite')}
       </Button>
-      <IconButton
+      <Button
         size="sm"
         variant="plain"
         className="om-asset-invite-pill-close"
         aria-label={t('Close')}
-        icon={<RiCloseLine size={14} />}
         onClick={onDismiss}
-      />
+><RiCloseLine size={14} /></Button>
     </div>
   );
 }
@@ -389,16 +388,14 @@ export function AssetsLibraryDialogs({
               void actions.submitRename();
             }}
           >
-            <label className="om-field">
-              <input
-                autoFocus
-                type="text"
-                value={renameDraft}
-                maxLength={120}
-                aria-label={t('Asset name')}
-                onChange={event => actions.setRenameDraft(event.currentTarget.value)}
-              />
-            </label>
+            <Input
+              autoFocus
+              type="text"
+              value={renameDraft}
+              maxLength={120}
+              aria-label={t('Asset name')}
+              onChange={event => actions.setRenameDraft(event.currentTarget.value)}
+            />
             <div className="om-asset-action-dialog-foot">
               <Button size="sm" type="button" variant="ghost" onClick={() => actions.setRenamingAsset(null)}>{t('Cancel')}</Button>
               <Button size="sm" type="submit" variant="primary" disabled={!renameDraft.trim()}>{t('Save')}</Button>
@@ -487,9 +484,9 @@ export function AssetsLibraryDialogs({
               void actions.submitImportUrl();
             }}
           >
-            <label className="om-field">
+            <label className="om-label">
               <span>{t('Public media URL')}</span>
-              <input
+              <Input
                 autoFocus
                 type="url"
                 placeholder="https://example.com/image.png"
@@ -501,9 +498,9 @@ export function AssetsLibraryDialogs({
                 }}
               />
             </label>
-            <label className="om-field">
+            <label className="om-label">
               <span>{t('Asset name (optional)')}</span>
-              <input
+              <Input
                 type="text"
                 maxLength={120}
                 placeholder={t('Leave blank to use filename')}

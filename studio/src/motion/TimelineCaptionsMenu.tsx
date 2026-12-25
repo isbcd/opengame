@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Popover } from '../components/ui/Popover';
 import { useI18n } from '../i18n/I18n';
@@ -30,7 +29,7 @@ export function TimelineCaptionsMenu() {
       </div>}
       {failed ? <Button size="xs" onClick={() => void refresh()}>{t('Retry')}</Button> : loading ? <Skeleton className="h-8 w-full" /> : tracks.map(track => <div key={track.id} className="flex min-w-0 items-center gap-1">
         <Button size="xs" variant="ghost" className="min-w-0 flex-1 justify-start" onClick={() => go('style', track.id)}><span className="truncate">{label(track)}</span></Button>
-        <IconButton size="xs" aria-label={t(track.settings.visible ? 'Hide {track}' : 'Show {track}', { track: label(track) })} disabled={disabled || track.locked} aria-pressed={track.settings.visible} icon={(track.settings.visible ? <RiEyeLine size={14} /> : <RiEyeOffLine size={14} />)} onClick={() => void change(track.id, { visible: !track.settings.visible })} />
+        <Button variant="ghost" size="xs" aria-label={t(track.settings.visible ? 'Hide {track}' : 'Show {track}', { track: label(track) })} disabled={disabled || track.locked} aria-pressed={track.settings.visible} icon={(track.settings.visible ? <RiEyeLine size={14} /> : <RiEyeOffLine size={14} />)} onClick={() => void change(track.id, { visible: !track.settings.visible })} />
       </div>)}
       <div className="flex flex-col gap-1 border-t border-border pt-2">
         {transcriptServiceAvailable && <Button size="xs" variant="ghost" className="justify-start" onClick={() => go('auto')}><RiClosedCaptioningLine size={14} />{t('Auto captions')}</Button>}

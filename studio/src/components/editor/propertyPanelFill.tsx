@@ -1,5 +1,5 @@
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
+import { Checkbox } from "open-design-ui/checkbox";
 import { NativeSelect } from "../ui/FormField";
 import { useI18n } from "../../i18n/I18n";
 import { buildProjectApiPath } from "../../utils/projectRouting";
@@ -359,18 +359,17 @@ export function GradientField({
               { label: "Conic", value: "conic" },
             ]}
           />
-          <label className="flex items-center gap-2 text-[11px] font-medium text-neutral-400">
-            <input
-              type="checkbox"
-              checked={parsed.repeating}
-              disabled={disabled}
-              onChange={(e) => {
-                track("toggle", "Repeat gradient");
-                patch({ repeating: e.target.checked });
-              }}
-              className="h-4 w-4 rounded-sm border-neutral-700 bg-neutral-950 text-accent-ink focus:ring-panel-accent"
-            />
-            {t("Repeat")}</label>
+          <Checkbox
+            checked={parsed.repeating}
+            disabled={disabled}
+            onChange={(e) => {
+              track("toggle", "Repeat gradient");
+              patch({ repeating: e.target.checked });
+            }}
+            className="text-step-11 font-medium text-neutral-400"
+          >
+            {t("Repeat")}
+          </Checkbox>
           <Button variant="plain"
             type="button"
             disabled={disabled}
@@ -498,14 +497,15 @@ export function GradientField({
                   }
                 />
               </div>
-              <IconButton variant="plain"
+              <Button variant="plain"
                 type="button"
                 disabled={disabled || parsed.stops.length <= 2}
                 onClick={() => removeStop(index)}
                 className="mt-[22px] flex h-10 items-center justify-center rounded-lg border border-neutral-700 bg-neutral-950 text-neutral-400 transition-colors hover:border-neutral-600 hover:text-text-0 disabled:cursor-not-allowed disabled:text-text-off"
                 aria-label={t("Remove stop {value0}", { value0: index + 1 })}
-                icon={<X size={12} />}
-              />
+              >
+                <X size={12} />
+              </Button>
             </div>
           ))}
         </div>

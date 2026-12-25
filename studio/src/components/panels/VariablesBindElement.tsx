@@ -1,4 +1,5 @@
 import { Button } from "open-design-ui/button";
+import { Input } from "open-design-ui/input";
 import { useI18n } from "../../i18n/I18n";
 /**
  * "Bind selected element" card for the Variables panel — the promote-a-
@@ -15,7 +16,7 @@ import { useMemo, useState } from "react";
 import type { Composition, CompositionVariable } from "@hyperframes/sdk";
 import type { DomEditSelection } from "../editor/domEditingTypes";
 
-import { variableDefaultText, VARIABLES_INPUT_CLASS } from "./VariablesValueControls";
+import { variableDefaultText } from "./VariablesValueControls";
 
 // <source> is deliberately excluded: rewriting a <source> child's src after
 // the parent media element ran resource selection is a spec no-op.
@@ -210,12 +211,15 @@ export function VariablesBindElement({
           <label className="text-[9px] font-medium text-neutral-500">
             {t("Variable id for")}{" "}{active.label.toLowerCase()}
           </label>
-          <input
+          <Input
+            size="mini"
             type="text"
             value={idDraft}
             onChange={(e) => setIdDraft(e.target.value)}
             onKeyDown={(e) => e.key === "Escape" && setActiveKey(null)}
-            className={`${VARIABLES_INPUT_CLASS} font-mono`}
+            aria-label={`${t("Variable id for")} ${active.label.toLowerCase()}`}
+            className="h-auto w-full rounded-sm border-neutral-800 bg-neutral-900 ring-0 focus-within:border-neutral-700 focus-within:ring-0"
+            inputClassName="px-2 py-1 font-mono text-step-10 text-neutral-200"
           />
           {existingDecl && (
             <p className="text-[9px] leading-snug text-warning-ink">

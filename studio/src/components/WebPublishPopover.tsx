@@ -1,6 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
-import qrcode from 'qrcode-generator';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { currentProductId } from '../../../shared/product-identity';
 import type { AccountSummary } from '../../../shared/provider-directory';
@@ -21,8 +19,11 @@ import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV
 import { resolveRemixOutputRevision, useCopySyncedVersion } from '../motion/game/gameSkins';
 import { Popover } from './ui/Popover';
 import { supportsHostedWebPublish, WebPublishApiError, webPublishClient, webPublishErrorKind, type WebPublishErrorKind } from './webPublishClient';
+import { buildShareQrDataUrl } from './webPublishQr';
 import { WebPublishStatsStrip } from './WebPublishStatsStrip';
 import { normalizeWebPublishStats } from './webPublishStats';
+import { webPublishActionLabel, webPublishLinkAccessDescription, webPublishNotifyMessage, webPublishSignedOutDescription } from './webPublishMotionCopy';
+import { WebPublishUpsellSection } from './WebPublishUpsellSection';
 import './webPublishPopover.css';
 import { RiCheckLine, RiCheckboxCircleLine, RiCloseLine, RiErrorWarningLine, RiExternalLinkLine, RiLink, RiLoader4Line, RiRefreshLine, RiShareForwardLine, RiSparklingLine, RiUploadLine } from 'open-design-ui/icons';
 
@@ -99,17 +100,6 @@ export function buildSharePitchText(
     : format('Check out what I made with OpenDesign: {url}', { url });
 }
 
-function buildShareQrDataUrl(url: string): string | null {
-  try {
-    const qr = qrcode(0, 'M');
-    qr.addData(url);
-    qr.make();
-    return qr.createDataURL(4, 2);
-  } catch {
-    return null;
-  }
-}
-
 function formatPublishError(err: unknown, fallback: string, t: (key: string) => string, hosted: boolean): string {
   if (err instanceof WebPublishApiError && err.code === 'NETWORK_ERROR') {
     return t(
@@ -174,6 +164,7 @@ export function WebPublishPopover({
 }: WebPublishPopoverProps) {
   const { t, locale } = useI18n();
   const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
+  const isMotion = targetKind === 'motion';
   const showPlayStats = targetKind === 'game' && sharePlayStatsEnabled;
   const [open, setOpenState] = useState(false);
   const onOpenChangeRef = useRef(onOpenChange);
@@ -362,7 +353,7 @@ export function WebPublishPopover({
         statusGenerationRef.current += 1;
         setStatus(prev => mergePublicationStatus(prev, targetKind, targetId, stopped.publication, prev?.freshness ?? 'unknown'));
         reportPublish('stop', 'success');
-        onNotify?.(t('Share link disabled'), 'info');
+        onNotify?.(webPublishNotifyMessage('stop', isMotion, t), 'info');
         return;
       }
 
@@ -397,14 +388,14 @@ export function WebPublishPopover({
       reportPublish(op, 'success', { copied: copiedLink });
       if (copiedLink) {
         setPublishNotice('copied');
-        onNotify?.(t('Deployed and copied share link'), 'info');
+        onNotify?.(webPublishNotifyMessage('copied', isMotion, t), 'info');
       } else if (published.url && copyOnSuccess) {
         setPublishNotice('ready_to_copy');
-        onNotify?.(t('Published — click Copy share link'), 'info');
+        onNotify?.(webPublishNotifyMessage('ready_to_copy', isMotion, t), 'info');
       } else if (op === 'resume') {
-        onNotify?.(t('Share link reopened'), 'info');
+        onNotify?.(webPublishNotifyMessage('resume', isMotion, t), 'info');
       } else {
-        onNotify?.(t('Cloud preview link updated'), 'info');
+        onNotify?.(webPublishNotifyMessage('update', isMotion, t), 'info');
       }
     } catch (err) {
       if (publishSession?.aborted) return;
@@ -422,7 +413,7 @@ export function WebPublishPopover({
     } finally {
       if (!publishSession?.aborted) setActiveOp(null);
     }
-  }, [publishSession, hosted, usesWebSession, revision, pinRevision, activeOp, copyUrl, currentTargetKey, embedUrl, filePath, onNotify, refreshAccount, refreshStatus, reportPublish, sourcePath, t, targetId, targetKind, title]);
+  }, [isMotion, publishSession, hosted, usesWebSession, revision, pinRevision, activeOp, copyUrl, currentTargetKey, embedUrl, filePath, onNotify, refreshAccount, refreshStatus, reportPublish, sourcePath, t, targetId, targetKind, title]);
 
   // Automatically continue deploying as soon as an in-popover OpenDesign sign-in completes for this exact target.
   useEffect(() => {
@@ -585,7 +576,8 @@ export function WebPublishPopover({
       ? triggerPlaysCount
       : 0;
   const triggerLive = isPublished || (!status && typeof triggerPlaysCount === 'number');
-  const shareLabel = triggerLabel ?? t('Share');
+  const heading = isMotion ? t('Publish project preview') : t('Share');
+  const shareLabel = triggerLabel ?? heading;
   const shareQrUrl = useMemo(() => (isPublished && pub?.url ? buildShareQrDataUrl(pub.url) : null), [isPublished, pub?.url]);
 
   return (
@@ -595,11 +587,11 @@ export function WebPublishPopover({
       side={side}
       align={align}
       initialFocus={false}
-      aria-label={t('Cloud share')}
-      className="om-web-publish-popover"
+      aria-label={isMotion ? heading : t('Cloud share')}
+      className={isMotion ? 'om-web-publish-popover om-web-publish-motion' : 'om-web-publish-popover'}
       tooltip={iconOnly ? shareLabel : undefined}
       trigger={iconOnly ? (
-        <IconButton
+        <Button
           variant="plain"
           type="button"
           disabled={disabled}
@@ -607,8 +599,9 @@ export function WebPublishPopover({
           data-active={open || undefined}
           aria-label={shareLabel}
           aria-expanded={open}
-          icon={<RemixIcon name={triggerIcon ?? 'share-forward-line'} size={17} />}
-        />
+        >
+          <RemixIcon name={triggerIcon ?? 'share-forward-line'} size={17} />
+        </Button>
       ) : (
         <Button size="sm"
           variant={compact ? 'plain' : 'ghost'}
@@ -642,7 +635,7 @@ export function WebPublishPopover({
     >
       <div className="om-web-publish-head">
         <div className="om-web-publish-head-title">
-          <strong>{t('Share')}</strong>
+          <strong>{heading}</strong>
           {isPublished && status?.freshness === 'outdated' && (
             <span className="om-web-publish-freshness" data-state="outdated">
               {t('Changes pending')}
@@ -655,29 +648,31 @@ export function WebPublishPopover({
           )}
         </div>
         <div className="om-web-publish-head-actions">
-          <IconButton
+          <Button
             variant="plain"
             className="om-web-publish-head-btn"
             aria-label={t('Refresh status')}
             title={t('Refresh status')}
             disabled={loading || mutating}
             onClick={() => void refreshStatus(true)}
-            icon={<RiRefreshLine size={15} className={loading ? 'om-web-publish-spin' : undefined} />}
-          />
-          <IconButton
+          >
+            <RiRefreshLine size={15} className={loading ? 'om-web-publish-spin' : undefined} />
+          </Button>
+          <Button
             variant="plain"
             className="om-web-publish-head-btn"
             aria-label={t('Close')}
             title={t('Close')}
             onClick={() => setOpen(false)}
-            icon={<RiCloseLine size={15} />}
-          />
+          >
+            <RiCloseLine size={15} />
+          </Button>
         </div>
       </div>
 
       {signedIn ? (
         <>
-          {isStopped && (
+          {isStopped && !isMotion && (
             <p className="om-web-publish-banner" role="status">
               {t('The link is disabled. Turn Link access back on to reopen this preview.')}
             </p>
@@ -686,9 +681,7 @@ export function WebPublishPopover({
           <div className="om-web-publish-row">
             <div className="om-web-publish-row-text">
               <strong>{t('Link access')}</strong>
-              <span>{targetKind === 'motion'
-                ? t('Anyone with the link can watch the video preview in a browser.')
-                : t('Recipients can view and play this live preview — not your conversation or code.')}</span>
+              <span>{webPublishLinkAccessDescription(isMotion, isStopped, isPublished, t)}</span>
             </div>
             <Button
               variant="plain"
@@ -704,7 +697,7 @@ export function WebPublishPopover({
             </Button>
           </div>
 
-          {isPublished && pub?.url && publishNotice && (
+          {!isMotion && isPublished && pub?.url && publishNotice && (
             <div className="om-web-publish-confirm" role="status" data-state={publishNotice}>
               <RiCheckboxCircleLine size={14} />
               <span>
@@ -805,6 +798,9 @@ export function WebPublishPopover({
                   <RiShareForwardLine size={15} />
                   <span>{t('Share on X')}</span>
                 </a>
+                {isMotion && status?.freshness === 'outdated' && (
+                  <div className="om-web-publish-row-text"><span>{t('Updates this link with your current saved project.')}</span></div>
+                )}
                 {status?.freshness === 'outdated' && (
                   <Button size="sm"
                     variant="ghost"
@@ -814,7 +810,7 @@ export function WebPublishPopover({
                     onClick={() => void runMutation('publish')}
                   >
                     {activeOp === 'publish' ? <RiLoader4Line size={15} className="om-web-publish-spin" /> : <RiRefreshLine size={15} />}
-                    <span>{t(activeOp === 'publish' ? 'Deploying update…' : 'Update live link')}</span>
+                    <span>{activeOp === 'publish' ? t('Deploying update…') : webPublishActionLabel('update', isMotion, t)}</span>
                   </Button>
                 )}
               </>
@@ -829,7 +825,7 @@ export function WebPublishPopover({
                   onClick={() => void runMutation('resume')}
                 >
                   {activeOp === 'resume' ? <RiLoader4Line size={15} className="om-web-publish-spin" /> : <RiRefreshLine size={15} />}
-                  <span>{t(activeOp === 'resume' ? 'Reopening link…' : 'Reopen share link')}</span>
+                  <span>{activeOp === 'resume' ? t('Reopening link…') : webPublishActionLabel('resume', isMotion, t)}</span>
                 </Button>
                 <Button size="sm"
                   variant="ghost"
@@ -863,23 +859,23 @@ export function WebPublishPopover({
                 onClick={() => void runMutation('publish', true)}
               >
                 {activeOp === 'publish' ? <RiLoader4Line size={15} className="om-web-publish-spin" /> : <RiUploadLine size={15} />}
-                <span>{activeOp === 'publish'
-                  ? t('Deploying to OpenDesign Cloud…')
-                  : targetKind === 'motion' ? t('Publish preview & copy link') : t('Deploy & copy link')}</span>
+                <span>{activeOp === 'publish' ? t('Deploying to OpenDesign Cloud…') : webPublishActionLabel('publish', isMotion, t)}</span>
               </Button>
             )}
           </div>
           <WebPublishCollabRow account={account} workId={validWorkId} studio={publishStudio} workType={publishWorkType} />
+
+          <WebPublishUpsellSection
+            open={open} signedIn={signedIn} account={account} targetKind={targetKind}
+            isPublished={isPublished} publishedUrl={pub?.url}
+            publishStudio={publishStudio} publishWorkType={publishWorkType} validWorkId={validWorkId}
+          />
         </>
       ) : (
         <>
           <div className="om-web-publish-row-text">
             <strong>{t('Link access')}</strong>
-            <span>
-              {targetKind === 'motion'
-                ? t('Sign in to OpenDesign to publish the video preview and get a share link.')
-                : t('Sign in with your OpenDesign account to deploy this interactive preview and generate a shareable cloud link.')}
-            </span>
+            <span>{webPublishSignedOutDescription(isMotion, t)}</span>
           </div>
 
           {isPublished && pub?.url && (

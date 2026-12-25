@@ -688,7 +688,12 @@ const TV_CANVAS_AUTHOR_HINT =
   'Example: { studio: "tv", projectId, canvasId, action: "canvas_author", requestId: "req-1", params: { expectedRevision: "<numeric revision from project_read>", graph: { aspectRatio: "9:16", nodes: [{ id: "n1", type: "text|script|image|video|audio|director|editor|stage3d", data: { label: "Title", prompt: "...", model: "nano-banana-3|happywan (for priced media nodes)" } }], edges: [{ id: "e1", source: "n1", target: "n2" }] } } }';
 
 const TV_INTERACTIVE_CREATE_HINT =
-  'Example: { studio: "tv", projectId, action: "interactive_story", params: { subAction: "create", title: "Story Title", aspectRatio: "9:16", story: { startNodeId: "s1", nodes: [{ id: "s1", title: "Opening", role: "branch", choices: [{ id: "c1", label: "Option A", targetNodeId: "e1" }] }, { id: "e1", title: "Ending", role: "ending", ending: { id: "end-1", title: "Dawn", kind: "good" } }] } } }';
+  'Example: { studio: "tv", projectId, action: "interactive_story", params: { subAction: "create", title: "Story Title", aspectRatio: "9:16", story: { ' +
+  'startNodeId: "s1", defaultBranchMode: "drama_buttons", cast: [{ id: "lead", name: "Lead", description: "Pilot" }], ' +
+  'production: { stylePreset: "anime_2d", stylePrompt: "Dawn light" }, nodes: [{ id: "s1", title: "Opening", role: "branch", ' +
+  'characterIds: ["lead"], choiceTrigger: { mode: "at_end", countdownMs: 5000, timeoutChoiceId: "c1" }, ' +
+  'choices: [{ id: "c1", label: "Leave", targetNodeId: "e1" }] }, { id: "e1", title: "Ending", role: "ending" }] } } }. ' +
+  'Use project referenceAssetPath for portraits. Set countdownMs only for timed choices.';
 
 function parseNonNegativeBigInt(raw: string | number | undefined, field: string): bigint {
   if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0) return BigInt(raw);
@@ -2475,6 +2480,10 @@ export async function dispatchPilotTvTool(
             ? { ...baseParams, canvasId: rawArgs.canvasId.trim() }
             : baseParams;
         const storyResult = await port.interactiveStory(actor, { projectId, subAction, params: forwardedParams });
+        // Check the persisted revision, not the input patch or a later read. Keep drafts editable.
+        const audit = isPlainRecord(storyResult.story) && Array.isArray(storyResult.story.nodes)
+          ? runTvInteractiveAudit(storyResult.story as unknown as TvInternalInteractiveStoryGraph)
+          : undefined;
         const rawStoryId =
           typeof storyResult.storyId === 'string' && storyResult.storyId.trim()
             ? storyResult.storyId.trim()
@@ -2506,6 +2515,11 @@ export async function dispatchPilotTvTool(
             action: 'interactive_story',
             subAction,
             ...storyResult,
+            ...(audit ? { audit: {
+              passed: audit.passed,
+              summary: audit.summary,
+              issues: audit.issues.filter(issue => issue.severity === 'error').slice(0, 5),
+            } } : {}),
             ...(embedPath ? { embedPath } : {}),
           },
         };

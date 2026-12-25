@@ -262,6 +262,7 @@
 [data-motion-studio] .om-settings-sections .om-nav-item:is(:hover, [aria-current="page"]) > svg { color: inherit; }
 [data-motion-studio] .om-app-header :is(.om-button, .om-nav-item, .motion-icon-button, .om-app-header-links > a) { min-height: var(--motion-control-sm); font-size: var(--motion-text-sm); }
 [data-motion-studio] .om-app-header :is(.om-header-icon, .om-explore-link, .om-nav-row-action, .motion-icon-button, .motion-github-link) > svg,
+[data-motion-studio] .om-app-header :is(.om-header-icon, .om-explore-link, .om-nav-row-action, .motion-icon-button, .motion-github-link)[data-odui-component="button"] > span > svg,
 [data-motion-studio] .om-nav-more-tools > .om-nav-item > svg { color: var(--motion-strong); }
 [data-motion-studio] .om-app-header :is(.om-button, .om-app-header-links > a) { padding: var(--motion-space-4) var(--motion-space-8); }
 :root[data-motion-ui] .motion-studio-header-compact button { font-size: var(--motion-text-sm); line-height: var(--motion-space-18); }

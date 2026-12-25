@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
@@ -16,7 +15,6 @@ import { trackV2ElementClicked } from './trackingV2';
 import { openDesignLocalizedUrl, routerUrl } from './navigationUrls';
 import styles from './AppsCornerEntries.module.css';
 import { RiBookOpenLine, RiChat1Line, RiExternalLinkLine, RiQuestionLine, RiBuildingLine } from 'open-design-ui/icons';
-import { RemixIcon } from '../icons/RemixIcons';
 
 export function TopBarRouterLink({ trackingPage }: { trackingPage: CreativePage }) {
   const { locale, t } = useI18n();
@@ -112,12 +110,15 @@ export function HelpMenu({ inDrawer = false, inline = false }: { inDrawer?: bool
             <span className="om-app-sidebar-item-label">{t('Help')}</span>
           </Button>
         ) : inline ? (
-          <IconButton
-            icon={<RemixIcon name="question-line" size={15} />}
+          <Button
+            size="xs"
+            variant="ghost"
+            type="button"
+            icon={<RiQuestionLine size={15} />}
             aria-label={t('Help')}
           />
         ) : (
-          <IconButton size="xs"
+          <Button size="xs"
             variant="ghost"
             type="button"
             className={styles.floatingHelpFab}

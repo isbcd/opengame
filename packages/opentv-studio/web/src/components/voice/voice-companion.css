@@ -570,8 +570,8 @@
 .otv-vc-input {
   flex: 1 1 auto;
   min-width: 0;
+  width: auto;
   height: var(--otv-control-h);
-  padding: 0 var(--od-space-10);
   border-radius: var(--od-radius-md);
   border: 1px solid var(--otv-sk-hud-border);
   background: var(--otv-sk-hud-surface);
@@ -579,10 +579,9 @@
   font-size: var(--od-text-xs);
 }
 
-.otv-vc-input:focus,
-.otv-vc-input:focus-visible {
-  outline: none;
+.otv-vc-input:focus-within {
   border-color: var(--otv-sk-hud-border-strong);
+  box-shadow: none;
 }
 
 .otv-vc-icon-btn {

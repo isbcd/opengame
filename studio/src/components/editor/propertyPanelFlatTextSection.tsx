@@ -1,5 +1,4 @@
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
 import { NativeSelect } from "../ui/FormField";
 import { RemixIcon } from "../../icons/RemixIcons";
 import { useMvpEditor } from "../../motion/StudioHost";
@@ -415,7 +414,7 @@ export function FlatTextLayerList({
                 {field.tagName}
               </span>
               {fields.length > 1 && (
-                <IconButton variant="plain"
+                <Button variant="plain"
                   type="button"
                   data-flat-text-layer-remove="true"
                   aria-label={t("Remove text field")}
@@ -425,8 +424,9 @@ export function FlatTextLayerList({
                     onRemove(field.key);
                   }}
                   className="shrink-0 text-panel-text-4 hover:text-panel-text-1"
-                  icon={<X size={10} />}
-                />
+                >
+                  <X size={10} />
+                </Button>
               )}
             </div>
           );

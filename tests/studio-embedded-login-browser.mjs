@@ -168,7 +168,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           // Hold each page independently to simulate a connection slower than the carousel.
           if (showcaseImages.games.some(image => image.url === url)) await firstPage.promise;
           else await nextPage.promise;
-          await route.fulfill({ path: new URL('editor-assets/epm-card-media.webp', build).pathname, contentType: 'image/webp' });
+          await route.fulfill({ path: fileURLToPath(new URL('editor-assets/epm-card-media.webp', build)), contentType: 'image/webp' });
         });
         if (protectedEmail) {
           // Completely synthetic provider script; no real Turnstile traffic or token.
@@ -459,7 +459,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
             if (theme === 'dark') {
               const errorColor = await modal.getByRole('alert').getByText('Incorrect password.', { exact: true }).evaluate(node => getComputedStyle(node).color);
               assert.equal(errorColor, 'rgb(255, 122, 89)', 'dark auth error uses the shared error color');
-              const border = () => password.evaluate(node => getComputedStyle(node).borderTopColor);
+              const border = () => password.evaluate(node => getComputedStyle(node.closest('[data-slot="input"]') ?? node).borderTopColor);
               await closeButton.focus();
               await page.mouse.move(0, 0);
               assert.equal(await border(), errorColor, 'invalid password keeps its error border at rest');
@@ -467,7 +467,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
               assert.equal(await border(), errorColor, 'invalid password keeps its error border on hover');
               await password.focus();
               assert.equal(await border(), errorColor, 'invalid password keeps its error border on focus');
-              const shadow = await password.evaluate(node => getComputedStyle(node).boxShadow);
+              const shadow = await password.evaluate(node => getComputedStyle(node.closest('[data-slot="input"]') ?? node).boxShadow);
               assert.notEqual(shadow, 'none', 'focused invalid input has a focus ring');
               assert.notEqual(shadow, 'rgba(74, 222, 128, 0.14) 0px 0px 0px 2px', 'focused invalid input does not show the success-colored focus ring');
             }

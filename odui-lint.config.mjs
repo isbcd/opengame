@@ -1,6 +1,11 @@
 /** @type {import('open-design-ui-lint/cli').RunUiLintOptions} */
 export default {
-  include: ['studio/src', 'packages/game/src', 'packages/opendesign-studio/src'],
+  include: [
+    'studio/src',
+    'packages/game/src',
+    'packages/opendesign-studio/src',
+    'packages/opendesign-share-web/src',
+  ],
   tailwindEntryPoint: 'studio/src/styles/studio.css',
   extraTokenFiles: [
     'packages/design-system/tokens.css',

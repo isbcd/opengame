@@ -35,11 +35,13 @@ import {
   notifyEntitlementStateChanged,
   openMonetizationGate,
   readPreviewGateFromSearch,
+  requiredPlanForResolution,
   resolveWorkspaceBillingNotice,
   useMonetizationGate,
   type MonetizationGateKind,
   type MonetizationGateRequest,
 } from './monetizationGateBus';
+import { adsBalanceDescription, adsPlanDescription, gateBundlePerk, gateHighResPerk, gateYearEndPromoCopy, isMarketingStudioGate } from './monetizationGateCopy';
 import { describePlanGate, resolvePlanGateTier, type GatePresentation, type PlanGateTier } from './planGatePresentation';
 import './monetizationGate.css';
 import { RiCheckLine, RiCheckboxCircleFill, RiCloseLine, RiErrorWarningLine, RiFlashlightFill, RiInformationLine, RiLoader4Line, RiRefreshLine } from 'open-design-ui/icons';
@@ -75,9 +77,10 @@ function parseBalanceNumber(balance: string | null | undefined): number | null {
   const num = Number(balance);
   return Number.isFinite(num) ? num : null;
 }
+
 function hasEntitlementImproved(
   gateKind: MonetizationGateKind, prevPlan: string | undefined, prevBalance: number | null, prevQuota: number | null,
-  updated: AccountSummary | null | undefined, options?: { reason?: MonetizationGateRequest['reason']; requiredPlan?: MonetizationGateRequest['requiredPlan'] },
+  updated: AccountSummary | null | undefined, options?: { reason?: MonetizationGateRequest['reason']; requiredPlan?: MonetizationGateRequest['requiredPlan']; resolutionLabel?: string },
 ): boolean {
   if (!updated || updated.state !== 'signed-in' || updated.billingUnavailable) return false;
   const { planChanged } = evaluateEntitlementRefresh(prevPlan, updated);
@@ -91,8 +94,12 @@ function hasEntitlementImproved(
       if (options?.requiredPlan === 'max') return planChanged && !['free', 'go', 'plus', 'pro'].includes(nextPlan ?? '');
       if (options?.requiredPlan === 'ultra') return planChanged && isUltraPlanTier(nextPlan);
       return planChanged && planMediaEntitlement(nextPlan) !== 'not-included';
-    case 'resolution':
+    case 'resolution': {
+      const needed = requiredPlanForResolution(options?.resolutionLabel, options?.requiredPlan);
+      if (needed === 'ultra') return planChanged && isUltraPlanTier(nextPlan);
+      if (needed === 'max') return planChanged && !['free', 'go', 'plus', 'pro'].includes(nextPlan ?? '');
       return planChanged && !['free', 'go', 'plus'].includes(nextPlan ?? '');
+    }
     case 'concurrency':
       return planChanged;
     case 'balance': {
@@ -111,8 +118,12 @@ function describeGatePresentation(
   planTier?: PlanGateTier,
 ): GatePresentation {
   switch (gate.kind) {
-    case 'plan':
-      return describePlanGate(planTier, t);
+    case 'plan': {
+      const base = describePlanGate(planTier, t);
+      return isMarketingStudioGate(gate.studioId) && planTier === 'plus'
+        ? { ...base, description: adsPlanDescription(t) }
+        : base;
+    }
     case 'balance': {
       const isPastDue = gate.reason === 'billing_past_due';
       return {
@@ -120,23 +131,34 @@ function describeGatePresentation(
         icon: isPastDue ? 'lock-line' : 'flashlight-line',
         badge: t('OpenGame Credits'),
         title: isPastDue ? t('Billing needs attention') : t('Credits required to continue'),
-        description: isPastDue
-          ? t('Your OpenDesign billing needs attention before generating new 3D assets, SFX, or game builds.')
-          : t('Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating 3D models, game art, SFX, and builds.'),
+        description: isMarketingStudioGate(gate.studioId)
+          ? adsBalanceDescription(t, { isPastDue })
+          : isPastDue
+            ? t('Your OpenDesign billing needs attention before continuing hosted AI generation.')
+            : t('Your available credits or weekly quota are depleted. Add credits or upgrade to keep creating across all studios.'),
         perksTitle: t('Included with OpenDesign Plus & above'),
         ctaLabel: t('Top up or upgrade'),
       };
     }
     case 'resolution': {
       const resLabel = gate.resolutionLabel?.toUpperCase() || '2K / 4K';
+      const resTier = requiredPlanForResolution(gate.resolutionLabel, gate.requiredPlan);
       return {
         tone: 'accent',
         icon: 'image-line',
         badge: t('High Resolution'),
         title: t('Upgrade to unlock {resolution} output', { resolution: resLabel }),
-        description: t('{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.', { resolution: resLabel }),
-        perksTitle: t('Included with OpenDesign Pro & above'),
-        ctaLabel: t('Upgrade plan'),
+        description: resTier === 'ultra'
+          ? t('{resolution} high-resolution image and video generation requires OpenDesign Ultra. Your current resolution stays selected until you upgrade.', { resolution: resLabel })
+          : resTier === 'max'
+            ? t('{resolution} high-resolution image and video generation requires OpenDesign Max or above. Your current resolution stays selected until you upgrade.', { resolution: resLabel })
+            : t('{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.', { resolution: resLabel }),
+        perksTitle: resTier === 'ultra'
+          ? t('Included with OpenDesign Ultra')
+          : resTier === 'max'
+            ? t('Included with OpenDesign Max & above')
+            : t('Included with OpenDesign Pro & above'),
+        ctaLabel: resTier === 'ultra' ? t('Upgrade to Ultra') : t('Upgrade plan'),
       };
     }
     case 'concurrency':
@@ -376,7 +398,7 @@ export function MonetizationGateModal() {
         current.mediaFailure && current.reason === 'quota_exceeded' ? null : baselineRef.current.balance,
         current.mediaFailure && current.reason === 'insufficient_balance' ? null : baselineRef.current.quota,
         updated,
-        { reason: current.reason, requiredPlan: current.requiredPlan },
+        { reason: current.reason, requiredPlan: current.requiredPlan, resolutionLabel: current.resolutionLabel },
       );
       const refreshExtra = {
         ...(current.studioId ? { studio_id: current.studioId } : {}),
@@ -532,10 +554,15 @@ export function MonetizationGateModal() {
   const explicitTargetTier = gate.requiredPlan === 'pro' || gate.requiredPlan === 'max' || gate.requiredPlan === 'ultra'
     ? gate.requiredPlan
     : undefined;
+  const resolutionTargetTier = isResolution
+    ? requiredPlanForResolution(gate.resolutionLabel, gate.requiredPlan)
+    : undefined;
   const resolvedRecommendedPlan = gate.recommendedPlan
-    ?? (isPlanNotIncluded && !requiresGoPlan
-      ? (explicitTargetTier ?? (!isPaidAccount ? 'plus' : undefined))
-      : undefined);
+    ?? (isResolution
+      ? resolutionTargetTier
+      : isPlanNotIncluded && !requiresGoPlan
+        ? (explicitTargetTier ?? (!isPaidAccount ? 'plus' : undefined))
+        : undefined);
   const gateContextExtras = gateTemplateContextExtras(resolveTemplateAttribution(gate), gate.subGate);
   const useHostedRechargeHandoff = Boolean(isMediaTopUp && cloudWeb && !isDesktopApp() && hostedAccount?.authMode !== 'dev');
   const pricingHref = isMediaTopUp
@@ -583,7 +610,9 @@ export function MonetizationGateModal() {
   } else if (isMediaTopUp) {
     description = undefined;
   } else if (isUltraTopUpOnly) {
-    description = t('Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.');
+    description = isMarketingStudioGate(gate.studioId)
+      ? adsBalanceDescription(t, { topUpOnly: true })
+      : t('Your available credits or weekly quota are depleted. Add credits to keep creating across all studios.');
   }
 
   function handleDismiss(method: 'close_button' | 'backdrop' | 'escape_key' = 'close_button') {
@@ -729,58 +758,43 @@ export function MonetizationGateModal() {
             t('10 flagships unlimited up to 365 days across studios'),
             t('Annual Pro, Max & Ultra up to 60% off'),
           ]
-        : [
-            t('Unlock 4K / 8K game art, 3D models & 1080p trailers'),
-            t('Higher weekly quota and parallel builds with zero API key setup'),
-          ]
+        : [gateHighResPerk(gate, t), t('Higher weekly quota and parallel builds with zero API key setup')]
       : isMax
         ? [
             t('8K output & up to 100 parallel builds on priority queue'),
-            t('Up to $8,000/mo quota pool & 365-day unlimited game assets'),
-            campaign
-              ? t('Go Ultra 60% off · from $200/mo')
-              : t('Highest priority cloud builds with zero API key setup'),
+            t('Up to $8,000/mo quota pool & 365-day unlimited flagship models'),
+            campaign ? t('Go Ultra 60% off · from $200/mo') : t('Highest priority cloud builds with zero API key setup'),
           ]
         : isPro
           ? [
               t('8K output, higher monthly quota pool & more parallel builds'),
               t('10 flagships unlimited up to 365 days across studios'),
-              campaign
-                ? t('Annual Max & Ultra up to 60% off')
-                : t('Priority cloud queue with zero API key setup'),
+              campaign ? t('Annual Max & Ultra up to 60% off') : t('Priority cloud queue with zero API key setup'),
             ]
           : isGoOrPlus
             ? [
-                isBalance
-                  ? t('10 flagships 0-credit unlimited up to 365 days')
-                  : t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
-                t('Unlock 4K / 8K game art, 3D models & 1080p trailers'),
-                campaign
-                  ? t('Annual Pro, Max & Ultra up to 60% off')
-                  : t('Higher weekly quota and parallel builds with zero API key setup'),
+                isBalance ? t('10 flagships 0-credit unlimited up to 365 days') : t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
+                gateHighResPerk(gate, t),
+                campaign ? t('Annual Pro, Max & Ultra up to 60% off') : t('Higher weekly quota and parallel builds with zero API key setup'),
               ]
             : campaign
               ? isBalance
-                ? [
-                    t('10 flagships 0-credit unlimited up to 365 days'),
-                    t('3D models, game art, trailers & SFX in one plan'),
-                    t('Go from $7/mo · Pro, Max & Ultra up to 60% off'),
-                  ]
-                : [
-                    t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
-                    t('10 flagships unlimited up to 365 days across studios'),
-                    t('Annual Pro, Max & Ultra up to 60% off'),
-                  ]
-              : [
-                  t('3D models, game sprites, SFX, and music bundled in one plan'),
-                  t('Higher weekly quota and parallel builds with zero API key setup'),
-                  t('Unlisted game links and faster cloud publishing'),
-                ];
+                ? [t('10 flagships 0-credit unlimited up to 365 days'), gateBundlePerk(gate, true, t), t('Go from $7/mo · Pro, Max & Ultra up to 60% off')]
+                : [t('Higher parallel builds & priority queue (up to 100 on Ultra)'), t('10 flagships unlimited up to 365 days across studios'), t('Annual Pro, Max & Ultra up to 60% off')]
+              : [gateBundlePerk(gate, false, t), t('Higher weekly quota and parallel builds with zero API key setup'), t('Unlisted share links and faster cloud publishing')];
 
   const perksTitle = isResolution
-    ? campaign
-      ? t('Year-End · Unlock with Pro, Max or Ultra')
-      : t('Included with OpenDesign Pro & above')
+    ? resolutionTargetTier === 'ultra'
+      ? campaign
+        ? t('Year-End · Upgrade to Ultra')
+        : t('Included with OpenDesign Ultra')
+      : resolutionTargetTier === 'max'
+        ? campaign
+          ? t('Year-End · Upgrade to Max or Ultra')
+          : t('Included with OpenDesign Max & above')
+        : campaign
+          ? t('Year-End · Unlock with Pro, Max or Ultra')
+          : t('Included with OpenDesign Pro & above')
     : isMax
       ? campaign
         ? t('Year-End · Upgrade to Ultra')
@@ -807,6 +821,12 @@ export function MonetizationGateModal() {
           ? 'image-line'
           : 'stack-line';
 
+  const resolutionRequiredLabel = resolutionTargetTier === 'ultra'
+    ? 'Ultra'
+    : resolutionTargetTier === 'max'
+      ? t('Max or above')
+      : t('Pro or above');
+
   const headerTag = requiresGoPlan ? { label: 'Go', tone: 'neutral' as const } : isPastDue
     ? { label: t('Payment due'), tone: 'danger' as const }
     : isMediaQuota
@@ -814,7 +834,7 @@ export function MonetizationGateModal() {
       : isBalance && !isPlanNotIncluded
         ? { label: t('Credits required'), tone: 'warn' as const }
         : isResolution
-          ? { label: t('Pro or above'), tone: 'neutral' as const }
+          ? { label: resolutionRequiredLabel, tone: 'neutral' as const }
           : isPlanNotIncluded
             ? { label: presentation.badge, tone: 'neutral' as const }
             : { label: t('Parallel Builds'), tone: 'neutral' as const };
@@ -829,7 +849,7 @@ export function MonetizationGateModal() {
       kvRows.push({ label: t('Required plan'), value: presentation.requiredPlanLabel });
     }
   } else if (isResolution) {
-    kvRows.push({ label: t('Required plan'), value: t('Pro or above') });
+    kvRows.push({ label: t('Required plan'), value: resolutionRequiredLabel });
   } else if (!isBalance && gate.activeCount != null && gate.limitCount != null) {
     kvRows.push({ label: t('Active tasks'), value: `${gate.activeCount} / ${gate.limitCount}`, tone: 'warn' });
   } else if (isBalance) {
@@ -917,11 +937,7 @@ export function MonetizationGateModal() {
               <div className="om-mg-promo" data-testid="monetization-gate-promo">
                 <span className="om-mg-promo-copy">
                   <RiFlashlightFill size={13} className="om-mg-promo-icon" />
-                  <span>
-                    {isMax
-                      ? t('Year-End 60% off · Ultra from $200/mo')
-                      : t('Year-End 60% off · Unlimited game assets up to 365 days')}
-                  </span>
+                  <span>{gateYearEndPromoCopy(gate, isMax, t)}</span>
                 </span>
                 <span className="om-mg-promo-badge" lang="en">-60%</span>
               </div>

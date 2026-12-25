@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button } from 'open-design-ui/button';
+import { Checkbox } from 'open-design-ui/checkbox';
 import {
   RiCloseLine,
   RiDeleteBinLine,
@@ -407,16 +408,15 @@ export function CloudDesignFilesView({
                 data-selected={checked ? 'true' : 'false'}
                 data-active={isActive ? 'true' : 'false'}
               >
-                <label className={styles.designFileCheck} onClick={e => e.stopPropagation()}>
-                  <input
-                    type="checkbox"
-                    aria-label={copy.selectFile(file.path)}
-                    data-testid={`design-file-checkbox-${file.path}`}
-                    checked={checked}
-                    disabled={Boolean(actionBusy) || busy}
-                    onChange={() => togglePath(file.path)}
-                  />
-                </label>
+                <Checkbox
+                  className={styles.designFileCheck}
+                  aria-label={copy.selectFile(file.path)}
+                  data-testid={`design-file-checkbox-${file.path}`}
+                  checked={checked}
+                  disabled={Boolean(actionBusy) || busy}
+                  onClick={e => e.stopPropagation()}
+                  onChange={() => togglePath(file.path)}
+                />
                 <Button
                   type="button"
                   variant="plain"

@@ -6,6 +6,7 @@ import { Menu, MenuGroup, MenuGroupLabel, MenuItem } from '../components/ui/Menu
 import { useI18n } from '../i18n/I18n';
 import { isDeferredP2Error } from '../motion/p2Deferred';
 import { clearAdsStudioSeed, writeSavedOutputsPanelPref } from './adsStudioSeed';
+import { reportAdsClick } from './adsTracking';
 import { peekCachedScenarioList, readScenarioAgentChat, scenarioClient } from './scenarioClient';
 import { isAgentTaskActive, readAgentTask, writeAgentTask, type AgentTask } from './useScenarioAgentTask';
 import { RiArrowDownSLine, RiArrowRightSLine, RiHistoryLine, RiLoader4Line, RiRouteLine } from 'open-design-ui/icons';
@@ -34,9 +35,11 @@ function formatHubRunName(
 export function AdsHubCampaignMenu({
   active,
   onOpenScenario,
+  onHistoryDetected,
 }: {
   active: boolean;
   onOpenScenario: (id: ScenarioId, runId?: string) => void;
+  onHistoryDetected?: (hasHistory: boolean) => void;
 }) {
   const { t, formatDate } = useI18n();
   const [deferred, setDeferred] = useState(false);
@@ -44,6 +47,12 @@ export function AdsHubCampaignMenu({
     const cached = peekCachedScenarioList({ offset: 0, limit: 12 });
     return (cached?.runs ?? []).filter(item => item.archivedAt === null);
   });
+
+  useEffect(() => {
+    if (runs.length > 0) {
+      onHistoryDetected?.(true);
+    }
+  }, [runs.length, onHistoryDetected]);
   const [liveTasks, setLiveTasks] = useState<Record<string, AgentTask>>({});
 
   const refreshRuns = useCallback(() => {
@@ -138,7 +147,10 @@ export function AdsHubCampaignMenu({
       className="om-ads-campaign-menu om-ads-campaign-menu--sume"
       aria-label={t('Recent campaign kits')}
       onOpenChange={open => {
-        if (open) refreshRuns();
+        if (open) {
+          reportAdsClick('ads_hero', 'open_history');
+          refreshRuns();
+        }
       }}
       trigger={
         <Button
@@ -160,7 +172,7 @@ export function AdsHubCampaignMenu({
           <span className="om-sume-campaign-head-count">{sortedRuns.length}</span>
         </MenuGroupLabel>
         <div className="om-sume-campaign-scroll">
-          {sortedRuns.map(item => {
+          {sortedRuns.map((item, idx) => {
             const linkedTask = liveTasks[item.id] ?? readAgentTask(item.id);
             const isRunning = item.pendingJobs > 0 || isAgentTaskActive(linkedTask);
             const shortDate = formatDate(item.updatedAt, { month: 'numeric', day: 'numeric' });
@@ -174,6 +186,7 @@ export function AdsHubCampaignMenu({
                 key={item.id}
                 className="om-ads-campaign-item om-sume-campaign-item"
                 onClick={() => {
+                  reportAdsClick('ads_hero', 'recent_session', { sceneId: item.scenarioId, position: idx });
                   clearAdsStudioSeed();
                   writeSavedOutputsPanelPref(item.id, true);
                   onOpenScenario(item.scenarioId, item.id);

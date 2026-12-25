@@ -107,6 +107,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const [promptAppliedToken, setPromptAppliedToken] = useState(0);
   const hostedGuest = cloudWeb && (studio?.guestPreview || knownCloudGuest || account?.state === 'signed-out');
   const gameStudioEnabled = useCloudFeatureEnabled('gameStudio');
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
   const initialHistory = cloudWeb ? undefined : peekCachedAssetHistory();
   const initialLibraryDraft = !studio && cloudWeb ? readPersistedStudioDrafts<AssetDraft>()['assets/create'] : undefined;
   const [kind, setKind] = useState<AssetKind>(studio?.destination.scene.modality ?? 'all'), [revision, setRevision] = useState(0), [creating, setCreating] = useState(() => Boolean((studio && !studio.openCreate) || initialLibraryDraft)), [picking, setPicking] = useState(false), [pickerMulti, setPickerMulti] = useState(false), [pickerRole, setPickerRole] = useState<AssetReferenceRole | undefined>(undefined), [uploading, setUploading] = useState(false), [selected, setSelected] = useState<LibraryAsset>(), [versionId, setVersionId] = useState(''), [jobs, setJobs] = useState<GenerationJob[]>(() => initialHistory?.jobs ?? []), [sessionJobIds, setSessionJobIds] = useState<string[]>([]), [dismissedJobIds, setDismissedJobIds] = useState<Set<string>>(() => new Set());
@@ -197,7 +198,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   kindRef.current = kind;
   // Studio project tabs appear in the library view only, never inside a Studio form.
   const [studioProjectView, setStudioProjectView] = useState<StudioProjectView | null>(null);
-  const gamesView = studioProjectView === 'games', designView = studioProjectView === 'design', motionView = studioProjectView === 'motion', tvView = studioProjectView === 'tv';
+  const gamesView = studioProjectView === 'games', designView = studioProjectView === 'design', motionView = studioProjectView === 'motion', tvView = opentvCloudEnabled && studioProjectView === 'tv';
   const lastRequestedTabEpoch = useRef(0);
   useEffect(() => {
     if (studio || !requestedTab || requestedTab.epoch === lastRequestedTabEpoch.current) return;
@@ -207,6 +208,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       setStudioProjectView('games');
       setKind(current => (current === 'trash' ? 'all' : current));
     } else if (requestedTab.kind === 'tv') {
+      if (!opentvCloudEnabled) return;
       setStudioProjectView('tv');
       setKind(current => (current === 'trash' ? 'all' : current));
     } else {
@@ -222,7 +224,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       setVersionId('');
       setCreating(false);
     }
-  }, [studio, requestedTab, gameStudioEnabled]);
+  }, [studio, requestedTab, gameStudioEnabled, opentvCloudEnabled]);
   const activeWorkspaceKey = account?.activeWorkspace?.id ?? '';
   const myGames = useMyGames(active && !studio && gameStudioEnabled, activeWorkspaceKey);
   // One page view each time the library is shown; the page stays mounted while hidden. Inside a Design, Cinema or
@@ -237,7 +239,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const isVideoStudio = Boolean(studio && studio.destination.studio.id === 'cinema' && studio.destination.scene.modality === 'video');
   const videoPanels = Boolean(studio?.setSceneTabsHost && creating && !selected && !narrowWorkspace);
   const panelViewTabs = videoPanels || (isImageDockStudio && !narrowWorkspace);
-  const hasGuide = Boolean(studio?.destination.landing || layout === 'workbench' || isImageDockStudio || draft.guideExample);
+  const hasGuide = Boolean(studio?.destination.landing || layout === 'workbench' || isImageDockStudio || isVideoStudio || draft.guideExample);
   const pageRef = useRef<HTMLDivElement>(null);
   const videoPickerAnchor = useRef<HTMLSpanElement>(null);
   const pickerSession = useRef(0);
@@ -689,11 +691,14 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       return b.createdAt - a.createdAt;
     });
   }, [jobs, studioModality, studio, kind, sessionJobIds, dismissedJobIds, savedVersions, browser.query, browser.source]);
-  // Cloud guests have no personal history to inspect, and signed-in users with a confirmed empty
-  // image history default to the guide. An explicit tab selection always wins.
+  // Cloud guests have no personal history to inspect, so both Image and Video studios default
+  // to the guide across landing and sub-scenes; signed-in users with a confirmed empty history
+  // also default to the guide. An explicit tab selection always wins.
   const defaultGuide = isImageDockStudio
     ? hostedGuest || (browser.data?.total === 0 && !placeholderJobs.length && !browser.query && !browser.stale && !browser.error)
-    : studio?.destination.landing || (!isVideoStudio && Boolean(draft.guideExample)) || browser.data?.total === 0;
+    : isVideoStudio
+      ? hostedGuest || Boolean(studio?.destination.landing) || (browser.data?.total === 0 && !placeholderJobs.length && !browser.query && !browser.stale && !browser.error)
+      : studio?.destination.landing || Boolean(draft.guideExample) || browser.data?.total === 0;
   const guide = hasGuide && (studioTab ? studioTab === 'guide' : Boolean(defaultGuide));
   const activePlaceholderCount = useMemo(
     () => placeholderJobs.filter(job => job.state === 'queued' || job.state === 'running').length,
@@ -1066,6 +1071,10 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (chrome?.openAccountSettings) chrome.openAccountSettings();
     else window.location.assign(publicUrl(workspacePageHref(window.location.href, { settings: 'account', assets: false })));
   }, [chrome]);
+  const openExplore = useCallback(() => {
+    if (chrome?.openHome) chrome.openHome();
+    else window.location.assign(publicUrl(workspacePageHref(window.location.href, { explore: true, assets: false })));
+  }, [chrome]);
   useAssetsTabSync({ enabled: !studio && active, setStudioProjectView, setKind });
   const [designScenarioFilter, setDesignScenarioFilter] = useState<string | null>(null);
   const selectProjectView = (next: StudioProjectView) => { setStudioProjectView(next); setDesignScenarioFilter(null); if (kind === 'trash') setKind('all'); };
@@ -1131,11 +1140,13 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           if (canManage(game.isOwner)) ids.push(`game:${game.id}`);
         }
       }
-      const tvShelf = [...(myTvWorkspace.projects ?? [])]
-        .sort((a, b) => Date.parse(b.updatedAt ?? b.createdAt ?? '') - Date.parse(a.updatedAt ?? a.createdAt ?? ''))
-        .slice(0, 5);
-      for (const project of tvShelf) {
-        if (canManage(project.isOwner)) ids.push(`tv:${project.id}`);
+      if (opentvCloudEnabled) {
+        const tvShelf = [...(myTvWorkspace.projects ?? [])]
+          .sort((a, b) => Date.parse(b.updatedAt ?? b.createdAt ?? '') - Date.parse(a.updatedAt ?? a.createdAt ?? ''))
+          .slice(0, 5);
+        for (const project of tvShelf) {
+          if (canManage(project.isOwner)) ids.push(`tv:${project.id}`);
+        }
       }
     }
     for (const asset of visibleAssets) ids.push(asset.id);
@@ -1149,6 +1160,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     gameStudioEnabled,
     gameRowColumns,
     myGames.games,
+    opentvCloudEnabled,
     myTvWorkspace.projects,
     visibleAssets,
   ]);
@@ -1190,7 +1202,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     designScenarioFilter={!studio ? designScenarioFilter : null} onDesignScenarioFilterChange={!studio ? setDesignScenarioFilter : undefined}
     motion={!studio && motionView} onMotion={!studio ? () => selectProjectView('motion') : undefined}
     games={gameStudioEnabled && gamesView} onGames={gameStudioEnabled ? () => selectProjectView('games') : undefined}
-    tv={!studio && tvView} onTv={!studio ? () => selectProjectView('tv') : undefined}
+    tv={!studio && tvView} onTv={!studio && opentvCloudEnabled ? () => selectProjectView('tv') : undefined}
     onBrandKits={!studio && onOpenBrandKit ? () => onOpenBrandKit(null) : undefined}
     visibilityFilter={inProjectTab ? visibilityFilter : undefined}
     onVisibilityFilterChange={inProjectTab && isTeamWorkspace ? setVisibilityFilter : undefined}
@@ -1446,7 +1458,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
             onToast={(message, tone) => toast.showToast(message, tone, 'feedback')}
           />
         </Suspense>
-      ) : signedOutLibrary && cloudWeb ? <AssetsGuestEmptyState /> : localGuestEntry ? (
+      ) : signedOutLibrary && cloudWeb ? <AssetsGuestEmptyState onExplore={openExplore} /> : localGuestEntry ? (
         <section className="om-assets-guest-empty" aria-label={t('Sign in to generate with OpenDesign models')}>
           <div className="om-assets-guest-icon" aria-hidden="true"><RiFolderOpenLine size={28} /></div>
           <h2 className="om-title">{t('Sign in to generate with OpenDesign models')}</h2>

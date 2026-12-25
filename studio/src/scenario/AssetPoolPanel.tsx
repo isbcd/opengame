@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Modal } from 'open-design-ui/modal';
 import { assetDownloadUrl, assetUploadAccept, type AssetReference, type LibraryAsset } from '../../../shared/asset-library';
 import { findDesignScenario, type DesignProject } from '../../../shared/design-project';
 import type { PoolItem, PoolRef, ScenarioBundleReceipt, ScenarioRun } from '../../../shared/scenario-runs';
@@ -765,7 +765,7 @@ export function AssetPoolPanel({
             align="end"
             aria-label={t('Import assets')}
             trigger={
-              <IconButton
+              <Button
                 variant="ghost"
                 size="xs" className="size-ctl-sm"
                 type="button"
@@ -819,7 +819,7 @@ export function AssetPoolPanel({
               aria-label={t('Export options')}
               className="om-scenario-export-popover"
               trigger={
-                <IconButton
+                <Button
                   variant="ghost"
                   size="xs" className="size-ctl-sm"
                   type="button"
@@ -966,7 +966,7 @@ export function AssetPoolPanel({
           )}
 
           {!pickRequest && items.length > 0 && (
-            <IconButton
+            <Button
               variant={selectionMode ? 'secondary' : 'ghost'}
               size="xs" className="size-ctl-sm"
               type="button"
@@ -986,7 +986,7 @@ export function AssetPoolPanel({
           )}
 
           {onRefresh && (
-            <IconButton
+            <Button
               variant="ghost"
               size="xs" className="size-ctl-sm"
               type="button"
@@ -998,7 +998,7 @@ export function AssetPoolPanel({
           )}
 
           {presentation !== 'inline' && layoutMode === 'docked' && onToggleCollapsed && (
-            <IconButton
+            <Button
               variant="ghost"
               size="xs" className="size-ctl-sm"
               type="button"
@@ -1010,7 +1010,7 @@ export function AssetPoolPanel({
           )}
 
           {presentation !== 'inline' && layoutMode !== 'docked' && (
-            <IconButton
+            <Button
               variant="ghost"
               size="xs" className="size-ctl-sm"
               type="button"
@@ -1411,7 +1411,7 @@ export function AssetPoolPanel({
                       )}
 
                       <div className="om-scenario-pool-card-controls">
-                        <IconButton
+                        <Button
                           variant="ghost"
                           size="xs" className="size-ctl-sm"
                           type="button"
@@ -1422,7 +1422,7 @@ export function AssetPoolPanel({
                           icon={<RiDownload2Line size={14} />}
                         />
 
-                        <IconButton
+                        <Button
                           variant="ghost"
                           size="xs"
                           type="button"
@@ -1439,7 +1439,7 @@ export function AssetPoolPanel({
                           align="end"
                           aria-label={t('Actions for {label}', { label: item.label })}
                           trigger={
-                            <IconButton
+                            <Button
                               variant="ghost"
                               size="xs" className="size-ctl-sm"
                               type="button"
@@ -1547,255 +1547,237 @@ export function AssetPoolPanel({
       )}
 
       {designPickerOpen && (
-        <Dialog.Root open onOpenChange={next => { if (!next) setDesignPickerOpen(false); }}>
-          <Dialog.Portal>
-            <Dialog.Backdrop className="hf-overlay-backdrop om-scenario-backdrop" />
-            <Dialog.Popup
-              data-feedback-modal=""
-              className="om-dialog om-scenario-picker-dialog"
-              onKeyDown={event => event.stopPropagation()}
-            >
-              <header className="om-scenario-preview-header">
-                <Dialog.Title className="om-subtitle">{t('Import Design pages')}</Dialog.Title>
-                <IconButton
-                  variant="ghost"
-                  size="xs" className="size-ctl-sm"
-                  aria-label={t('Close')}
-                  onClick={() => setDesignPickerOpen(false)}
-                  icon={<RiCloseLine size={18} />}
-                />
-              </header>
-              {designProjects.length > 0 && !designLoading && !designError && (
-                <div className="om-scenario-picker-toolbar">
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    type="button"
-                    disabled={importingProjects}
-                    onClick={() =>
-                      setSelectedDesignIds(prev =>
-                        prev.length === designProjects.length ? [] : designProjects.map(p => p.id),
-                      )
-                    }
-                  >
-                    {t(
-                      selectedDesignIds.length === designProjects.length
-                        ? 'Deselect all'
-                        : 'Select all ({count})',
-                      { count: designProjects.length },
-                    )}
-                  </Button>
-                  {selectedDesignIds.length > 0 && (
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      type="button"
-                      disabled={importingProjects}
-                      onClick={() => setSelectedDesignIds([])}
-                    >
-                      {t('Clear')}
-                    </Button>
+        <Modal
+          open
+          size="lg"
+          className="translate-none om-dialog om-scenario-picker-dialog"
+          title={t('Import Design pages')}
+          labels={{ close: t('Close') }}
+          footer={null}
+          onOpenChange={next => { if (!next) setDesignPickerOpen(false); }}
+        >
+          <div className="contents" onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
+            {designProjects.length > 0 && !designLoading && !designError && (
+              <div className="om-scenario-picker-toolbar">
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  type="button"
+                  disabled={importingProjects}
+                  onClick={() =>
+                    setSelectedDesignIds(prev =>
+                      prev.length === designProjects.length ? [] : designProjects.map(p => p.id),
+                    )
+                  }
+                >
+                  {t(
+                    selectedDesignIds.length === designProjects.length
+                      ? 'Deselect all'
+                      : 'Select all ({count})',
+                    { count: designProjects.length },
                   )}
-                  <span className="om-muted">{t('{count} selected', { count: selectedDesignIds.length })}</span>
-                </div>
-              )}
-              <div className="om-scenario-picker-list">
-                {designLoading ? (
-                  <div className="om-scenario-runs-skeleton">
-                    <Skeleton className="om-scenario-run-skeleton-row" />
-                    <Skeleton className="om-scenario-run-skeleton-row" />
-                  </div>
-                ) : designError ? (
-                  <div className="om-scenario-runs-error" role="alert">
-                    <RiErrorWarningLine size={18} />
-                    <span>{designError}</span>
-                    <Button variant="secondary" size="xs" onClick={() => void loadDesignProjects()}>
-                      {t('Retry')}
-                    </Button>
-                  </div>
-                ) : designProjects.length === 0 ? (
-                  <PanelEmptyState
-                    icon="layout-line"
-                    message={t('No Design projects yet')}
-                    description={t('Create a web page in a workflow step or in Design Studio first.')}
-                  />
-                ) : (
-                  designProjects.map(project => {
-                    const checked = selectedDesignIds.includes(project.id);
-                    return (
-                      <div
-                        key={project.id}
-                        className="om-scenario-picker-row om-scenario-picker-select-row"
-                        data-selected={checked || undefined}
-                      >
-                        <Checkbox
-                          aria-label={project.title}
-                          checked={checked}
-                          onCheckedChange={() => toggleSelectedProjectId(setSelectedDesignIds, project.id)}
-                        />
-                        <RiLayoutLine size={16} />
-                        <span
-                          className="om-scenario-picker-row-title"
-                          onClick={() => toggleSelectedProjectId(setSelectedDesignIds, project.id)}
-                        >
-                          {project.title}
-                        </span>
-                        <span className="om-badge">
-                          {t(findDesignScenario(project.scenario)?.label ?? project.scenario)}
-                        </span>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-              {designProjects.length > 0 && !designLoading && !designError && (
-                <footer className="om-scenario-picker-footer">
+                </Button>
+                {selectedDesignIds.length > 0 && (
                   <Button
-                    variant="secondary"
+                    variant="ghost"
                     size="xs"
                     type="button"
                     disabled={importingProjects}
-                    onClick={() => void handleImportDesignProjects(designProjects)}
+                    onClick={() => setSelectedDesignIds([])}
                   >
-                    {t('Import all ({count})', { count: designProjects.length })}
+                    {t('Clear')}
                   </Button>
-                  <Button
-                    variant="primary"
-                    size="xs"
-                    type="button"
-                    loading={importingProjects}
-                    disabled={selectedDesignIds.length === 0 || importingProjects}
-                    onClick={() =>
-                      void handleImportDesignProjects(
-                        designProjects.filter(project => selectedDesignIds.includes(project.id)),
-                      )
-                    }
-                  >
-                    {t('Import ({count})', { count: selectedDesignIds.length })}
+                )}
+                <span className="om-muted">{t('{count} selected', { count: selectedDesignIds.length })}</span>
+              </div>
+            )}
+            <div className="om-scenario-picker-list">
+              {designLoading ? (
+                <div className="om-scenario-runs-skeleton">
+                  <Skeleton className="om-scenario-run-skeleton-row" />
+                  <Skeleton className="om-scenario-run-skeleton-row" />
+                </div>
+              ) : designError ? (
+                <div className="om-scenario-runs-error" role="alert">
+                  <RiErrorWarningLine size={18} />
+                  <span>{designError}</span>
+                  <Button variant="secondary" size="xs" onClick={() => void loadDesignProjects()}>
+                    {t('Retry')}
                   </Button>
-                </footer>
+                </div>
+              ) : designProjects.length === 0 ? (
+                <PanelEmptyState
+                  icon="layout-line"
+                  message={t('No Design projects yet')}
+                  description={t('Create a web page in a workflow step or in Design Studio first.')}
+                />
+              ) : (
+                designProjects.map(project => {
+                  const checked = selectedDesignIds.includes(project.id);
+                  return (
+                    <div
+                      key={project.id}
+                      className="om-scenario-picker-row om-scenario-picker-select-row"
+                      data-selected={checked || undefined}
+                    >
+                      <Checkbox
+                        aria-label={project.title}
+                        checked={checked}
+                        onCheckedChange={() => toggleSelectedProjectId(setSelectedDesignIds, project.id)}
+                      />
+                      <RiLayoutLine size={16} />
+                      <span
+                        className="om-scenario-picker-row-title"
+                        onClick={() => toggleSelectedProjectId(setSelectedDesignIds, project.id)}
+                      >
+                        {project.title}
+                      </span>
+                      <span className="om-badge">
+                        {t(findDesignScenario(project.scenario)?.label ?? project.scenario)}
+                      </span>
+                    </div>
+                  );
+                })
               )}
-            </Dialog.Popup>
-          </Dialog.Portal>
-        </Dialog.Root>
+            </div>
+            {designProjects.length > 0 && !designLoading && !designError && (
+              <footer className="om-scenario-picker-footer">
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  type="button"
+                  disabled={importingProjects}
+                  onClick={() => void handleImportDesignProjects(designProjects)}
+                >
+                  {t('Import all ({count})', { count: designProjects.length })}
+                </Button>
+                <Button
+                  variant="primary"
+                  size="xs"
+                  type="button"
+                  loading={importingProjects}
+                  disabled={selectedDesignIds.length === 0 || importingProjects}
+                  onClick={() =>
+                    void handleImportDesignProjects(
+                      designProjects.filter(project => selectedDesignIds.includes(project.id)),
+                    )
+                  }
+                >
+                  {t('Import ({count})', { count: selectedDesignIds.length })}
+                </Button>
+              </footer>
+            )}
+          </div>
+        </Modal>
       )}
 
       {motionPickerOpen && (
-        <Dialog.Root open onOpenChange={next => { if (!next) setMotionPickerOpen(false); }}>
-          <Dialog.Portal>
-            <Dialog.Backdrop className="hf-overlay-backdrop om-scenario-backdrop" />
-            <Dialog.Popup
-              data-feedback-modal=""
-              className="om-dialog om-scenario-picker-dialog"
-              onKeyDown={event => event.stopPropagation()}
-            >
-              <header className="om-scenario-preview-header">
-                <Dialog.Title className="om-subtitle">{t('Import Motion projects')}</Dialog.Title>
-                <IconButton
-                  variant="ghost"
-                  size="xs" className="size-ctl-sm"
-                  aria-label={t('Close')}
-                  onClick={() => setMotionPickerOpen(false)}
-                  icon={<RiCloseLine size={18} />}
-                />
-              </header>
-              {motionProjects.length > 0 && (
-                <div className="om-scenario-picker-toolbar">
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    type="button"
-                    disabled={importingProjects}
-                    onClick={() =>
-                      setSelectedMotionIds(prev =>
-                        prev.length === motionProjects.length ? [] : motionProjects.map(p => p.id),
-                      )
-                    }
-                  >
-                    {t(
-                      selectedMotionIds.length === motionProjects.length
-                        ? 'Deselect all'
-                        : 'Select all ({count})',
-                      { count: motionProjects.length },
-                    )}
-                  </Button>
-                  {selectedMotionIds.length > 0 && (
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      type="button"
-                      disabled={importingProjects}
-                      onClick={() => setSelectedMotionIds([])}
-                    >
-                      {t('Clear')}
-                    </Button>
+        <Modal
+          open
+          size="lg"
+          className="translate-none om-dialog om-scenario-picker-dialog"
+          title={t('Import Motion projects')}
+          labels={{ close: t('Close') }}
+          footer={null}
+          onOpenChange={next => { if (!next) setMotionPickerOpen(false); }}
+        >
+          <div className="contents" onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
+            {motionProjects.length > 0 && (
+              <div className="om-scenario-picker-toolbar">
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  type="button"
+                  disabled={importingProjects}
+                  onClick={() =>
+                    setSelectedMotionIds(prev =>
+                      prev.length === motionProjects.length ? [] : motionProjects.map(p => p.id),
+                    )
+                  }
+                >
+                  {t(
+                    selectedMotionIds.length === motionProjects.length
+                      ? 'Deselect all'
+                      : 'Select all ({count})',
+                    { count: motionProjects.length },
                   )}
-                  <span className="om-muted">{t('{count} selected', { count: selectedMotionIds.length })}</span>
-                </div>
-              )}
-              <div className="om-scenario-picker-list">
-                {motionProjects.length === 0 ? (
-                  <PanelEmptyState
-                    icon="movie-line"
-                    message={t('No Motion projects available')}
-                    description={t('Create a Motion project from the video step or Motion Studio first.')}
-                  />
-                ) : (
-                  motionProjects.map(project => {
-                    const checked = selectedMotionIds.includes(project.id);
-                    return (
-                      <div
-                        key={project.id}
-                        className="om-scenario-picker-row om-scenario-picker-select-row"
-                        data-selected={checked || undefined}
-                      >
-                        <Checkbox
-                          aria-label={project.title}
-                          checked={checked}
-                          onCheckedChange={() => toggleSelectedProjectId(setSelectedMotionIds, project.id)}
-                        />
-                        <RiFilmLine size={16} />
-                        <span
-                          className="om-scenario-picker-row-title"
-                          onClick={() => toggleSelectedProjectId(setSelectedMotionIds, project.id)}
-                        >
-                          {project.title}
-                        </span>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-              {motionProjects.length > 0 && (
-                <footer className="om-scenario-picker-footer">
+                </Button>
+                {selectedMotionIds.length > 0 && (
                   <Button
-                    variant="secondary"
+                    variant="ghost"
                     size="xs"
                     type="button"
                     disabled={importingProjects}
-                    onClick={() => void handleImportMotionProjects(motionProjects)}
+                    onClick={() => setSelectedMotionIds([])}
                   >
-                    {t('Import all ({count})', { count: motionProjects.length })}
+                    {t('Clear')}
                   </Button>
-                  <Button
-                    variant="primary"
-                    size="xs"
-                    type="button"
-                    loading={importingProjects}
-                    disabled={selectedMotionIds.length === 0 || importingProjects}
-                    onClick={() =>
-                      void handleImportMotionProjects(
-                        motionProjects.filter(project => selectedMotionIds.includes(project.id)),
-                      )
-                    }
-                  >
-                    {t('Import ({count})', { count: selectedMotionIds.length })}
-                  </Button>
-                </footer>
+                )}
+                <span className="om-muted">{t('{count} selected', { count: selectedMotionIds.length })}</span>
+              </div>
+            )}
+            <div className="om-scenario-picker-list">
+              {motionProjects.length === 0 ? (
+                <PanelEmptyState
+                  icon="movie-line"
+                  message={t('No Motion projects available')}
+                  description={t('Create a Motion project from the video step or Motion Studio first.')}
+                />
+              ) : (
+                motionProjects.map(project => {
+                  const checked = selectedMotionIds.includes(project.id);
+                  return (
+                    <div
+                      key={project.id}
+                      className="om-scenario-picker-row om-scenario-picker-select-row"
+                      data-selected={checked || undefined}
+                    >
+                      <Checkbox
+                        aria-label={project.title}
+                        checked={checked}
+                        onCheckedChange={() => toggleSelectedProjectId(setSelectedMotionIds, project.id)}
+                      />
+                      <RiFilmLine size={16} />
+                      <span
+                        className="om-scenario-picker-row-title"
+                        onClick={() => toggleSelectedProjectId(setSelectedMotionIds, project.id)}
+                      >
+                        {project.title}
+                      </span>
+                    </div>
+                  );
+                })
               )}
-            </Dialog.Popup>
-          </Dialog.Portal>
-        </Dialog.Root>
+            </div>
+            {motionProjects.length > 0 && (
+              <footer className="om-scenario-picker-footer">
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  type="button"
+                  disabled={importingProjects}
+                  onClick={() => void handleImportMotionProjects(motionProjects)}
+                >
+                  {t('Import all ({count})', { count: motionProjects.length })}
+                </Button>
+                <Button
+                  variant="primary"
+                  size="xs"
+                  type="button"
+                  loading={importingProjects}
+                  disabled={selectedMotionIds.length === 0 || importingProjects}
+                  onClick={() =>
+                    void handleImportMotionProjects(
+                      motionProjects.filter(project => selectedMotionIds.includes(project.id)),
+                    )
+                  }
+                >
+                  {t('Import ({count})', { count: selectedMotionIds.length })}
+                </Button>
+              </footer>
+            )}
+          </div>
+        </Modal>
       )}
 
       <PoolItemPreviewDialog

@@ -1,5 +1,5 @@
 import type { SuperAgentLiveMediaRemoteEndpoint, SuperAgentLiveMediaRemoteFields } from './live-media-types.ts';
-import type { AudioKind } from './audio-kind.ts';
+import type { AudioKind } from './audio-kind.ts'; import type { WorkflowChannelPack } from './workflow-channel.ts';
 export type { SuperAgentLiveMediaRemoteEndpoint };
 import type { CatalogDimension } from './model-catalog.ts';
 import type { BrowserPickedElement, BrowserRect } from './browser.ts';
@@ -345,7 +345,7 @@ export function isHostedPackageTarget(value: unknown): value is HostedPackageTar
 }
 
 export type SuperAgentResourceAttachment = {
-  id: string; runId?: string;
+  id: string; runId?: string; workflowChannel?: WorkflowChannelPack;
   kind: SuperAgentResourceKind;
   /** Publish panel selection. versionId identifies the selected game revision. */
   publishTarget?: 'taptap' | 'compliance' | HostedPackageTarget;
@@ -465,7 +465,7 @@ export type SuperAgentLiveMediaJob = SuperAgentLiveMediaRemoteFields & {
   errorSummary?: string;
 };
 
-export type SuperAgentArtifact = {
+export type SuperAgentArtifact = import('./export-spec.ts').MotionExportArtifactFields & {
   id: string;
   kind: SuperAgentArtifactKind;
   title: string;
@@ -489,7 +489,6 @@ export type SuperAgentArtifact = {
   animation?: string;
   kitId?: string;
   jobId?: string;
-  exportRequestedAt?: number;
   url?: string;
   previewUrl?: string;
   downloadUrl?: string;
@@ -719,6 +718,7 @@ export type SuperAgentMessage = {
   trackingTurnId?: string;
   /** Project IDs with a new version recorded by this completed Pilot turn. */
   savedDesignProjectIds?: string[];
+  motionExportJobIds?: string[]; // Retain the requesting turn across asynchronous exports.
   /** User turns only: resolved interaction track (`direct` vs `creative-align`). */
   interactionTrack?: SuperAgentInteractionTrack;
   /** User turns only: whether this client/turn supports rendering an interactive Choice Card. */

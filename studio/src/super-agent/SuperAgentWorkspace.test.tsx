@@ -29,6 +29,7 @@ import {
 import { SUPER_AGENT_MODES } from './ModeResourceShowcase';
 import { getDesignScenarioInspirations } from './studioPromptStarters';
 import { registerWorkspaceUploadTests } from './fixtures/workspaceUploadTests';
+import { registerWorkspaceMotionDeliverableTests } from './fixtures/workspaceMotionDeliverableTests';
 import { ConversationStream } from './ConversationStream';
 import { ArtifactBrowserPane } from './ArtifactBrowserPane';
 import { gamePublishActions, gamePublishSessionFor, resetGamePublishStore } from './gamePublish/gamePublishStore';
@@ -400,65 +401,12 @@ it('keeps each MP4 source playable when switching directly between export tabs',
   expect(player?.getAttribute('src')).toBeNull();
 });
 
-it('shows only the newest completed MP4 per project in the chat and viewer', async () => {
-  const chatId = '32b46dfe-acd6-4fa8-84da-21861c8bcdf5';
-  const motionExport = (jobId: string, projectId: string, createdAt: number, exportRequestedAt?: number): SuperAgentChat['artifacts'][number] => ({
-    id: `export:${jobId}`,
-    kind: 'motion-export',
-    title: jobId,
-    projectId,
-    jobId,
-    downloadUrl: `/api/exports/${jobId}/file`,
-    createdAt,
-    updatedAt: createdAt,
-    exportRequestedAt,
-  });
-  const first = motionExport('First review', 'motion-a', 2000);
-  const second = motionExport('Second review', 'motion-a', 3000);
-  const other = motionExport('Other project', 'motion-b', 4000);
-  const latest = motionExport('Final export', 'motion-a', 5000, 4500);
-  const late = motionExport('Older job reported late', 'motion-a', 6000, 4200);
-  const initial: SuperAgentChat = {
-    ...sampleChat, id: chatId, state: 'idle', approvals: [],
-    messages: [{ id: 'export-prompt', role: 'user', text: 'Export the video', createdAt: 1000 }],
-    artifacts: [first, second, other], activeArtifactId: first.id, updatedAt: 4000,
-  };
-  const baseFetch = globalThis.fetch;
-  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => (
-    String(input) === `${SUPER_AGENT_API}/chats/${chatId}`
-      ? Response.json({ conversation: initial })
-      : baseFetch(input, init)
-  ));
-
-  await act(async () => root.render(
-    <I18nProvider initialLocale="en">
-      <SuperAgentWorkspace active chatId={chatId} onChatIdChange={vi.fn()}
-        onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
-        onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()}
-      />
-    </I18nProvider>,
-  ));
-  await flush();
-  const openViewer = container.querySelector<HTMLButtonElement>('[aria-label="Artifact Viewer"]')!;
-  await act(async () => openViewer.click());
-  const cards = () => [...container.querySelectorAll('.om-sa-deliverable-card[data-kind="motion-export"] strong')]
-    .map(item => item.textContent);
-  const tabs = () => [...container.querySelectorAll('.om-sa-viewer-tabs [role="tab"]')]
-    .map(item => item.textContent);
-  const playing = () => container.querySelector('.om-sa-media-stage video')?.getAttribute('src');
-  await vi.waitFor(() => expect(playing()).toBe(second.downloadUrl));
-  expect(cards()).toEqual(['Second review', 'Other project']);
-  expect(tabs()).toEqual(['Second review', 'Other project']);
-
-  const listeners = MockEventSource.instances.at(-1)!.listeners.get('chat')!;
-  await act(async () => {
-    const next = { ...initial, artifacts: [...initial.artifacts, latest, late], activeArtifactId: late.id, updatedAt: 6000 };
-    for (const listener of listeners) listener({ data: JSON.stringify(next) } as MessageEvent);
-  });
-  await flush();
-  expect(cards()).toEqual(['Other project', 'Final export']);
-  expect(tabs()).toEqual(['Final export', 'Other project']);
-  expect(playing()).toBe(latest.downloadUrl);
+registerWorkspaceMotionDeliverableTests({
+  current: () => ({ root, container }),
+  chatId: CHAT_ID,
+  sampleChat,
+  flush,
+  latestEventSource: () => MockEventSource.instances.at(-1)!,
 });
 
 it('keeps the account card retryable when continuing the conversation is rejected', async () => {
@@ -1652,10 +1600,10 @@ it.each(['motion', 'media'] as const)('shows the correct %s controls and support
 
     await act(async () => modelTrigger().click());
     const options = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-mode-model-row')];
-    expect(options.map(option => option.querySelector('strong')?.textContent)).toEqual(['Auto (Recommended)', 'Alternate Video', 'Fixture Video']);
-    expect(options[0].getAttribute('aria-selected')).toBe('true');
+    expect(options.map(option => option.querySelector('strong')?.textContent)).toEqual(['Alternate Video', 'Fixture Video']);
+    expect(options[1].getAttribute('aria-selected')).toBe('true');
 
-    await act(async () => options[1].click());
+    await act(async () => options[0].click());
     expect(label()).toBe('Alternate Video');
     expect(bar.textContent).toContain('5s');
 
@@ -5845,7 +5793,7 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   await flush();
 
   // Clicking a masonry card cover opens it directly in the viewer (with preconnect on focus)
-  const sampleCommunity = communityGames.find(game => game.id === 'community-tennis-go-wild')!;
+  const sampleCommunity = communityGames.find(game => game.id === 'community-turbo-kart')!;
   const communityCover = container.querySelector<HTMLButtonElement>(`.om-sa-game-tile-cover[aria-label="Try game: ${sampleCommunity.title}"]`)!;
   expect(communityCover.closest('.om-sa-game-tile')?.querySelector(`a[href="${sampleCommunity.external!.postUrl}"]`)).toBeNull();
   const origin = new URL(sampleCommunity.external!.url).origin;
@@ -9316,10 +9264,11 @@ it('drives Image SSOT model switching, collapsible advanced parameters, paramete
   expect(moodTrigger.textContent).toBe('Warm');
   expect(settings.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain('FLUX Schnell');
 
-  const outputCount = document.querySelector<HTMLInputElement>('input[type="number"][aria-label="Output count"]');
-  expect(outputCount?.min).toBe('1');
-  expect(outputCount?.max).toBe('4');
-  expect(outputCount?.step).toBe('1');
+  const outputCount = document.querySelector<HTMLInputElement>('[data-slot="input-number-group"] input[aria-label="Output count"]');
+  const outputCountFormInput = outputCount?.closest('[data-slot="input-number"]')?.nextElementSibling as HTMLInputElement | null;
+  expect(outputCountFormInput?.min).toBe('1');
+  expect(outputCountFormInput?.max).toBe('4');
+  expect(outputCountFormInput?.step).toBe('1');
 
   const advDetails = document.querySelector('details.om-sa-adv-params') as HTMLDetailsElement;
   expect(advDetails).toBeTruthy();
@@ -9333,7 +9282,7 @@ it('drives Image SSOT model switching, collapsible advanced parameters, paramete
   await act(async () => pngPill.click());
   await flush();
 
-  const seedInput = document.querySelector('input[type="number"][aria-label="Seed"]') as HTMLInputElement;
+  const seedInput = document.querySelector('[data-slot="input-number-group"] input[aria-label="Seed"]') as HTMLInputElement;
   expect(seedInput).toBeTruthy();
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
@@ -9531,7 +9480,7 @@ it('drives Audio SSOT sub-type switching, speech model parameters, and Voiceover
   const advDetails = document.querySelector('details.om-sa-adv-params') as HTMLDetailsElement;
   expect(advDetails.open).toBe(true);
 
-  const speedInput = document.querySelector('input[type="number"][aria-label="Speech speed"]') as HTMLInputElement;
+  const speedInput = document.querySelector('[data-slot="input-number-group"] input[aria-label="Speech speed"]') as HTMLInputElement;
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     setter.call(speedInput, '1.2');
@@ -10919,7 +10868,7 @@ it('clamps out-of-range bounded numeric SSOT parameters on blur and emits clampe
   await act(async () => advSummary.click());
   await flush();
 
-  const framesInput = document.querySelector('input[type="number"][aria-label="Frames"]') as HTMLInputElement;
+  const framesInput = document.querySelector('[data-slot="input-number-group"] input[aria-label="Frames"]') as HTMLInputElement;
   expect(framesInput).toBeTruthy();
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
@@ -13606,7 +13555,7 @@ it('resolves a followed building placeholder through the collapse map when retur
   expect(readBuildWait()).toBeNull();
 });
 
-it('auto-opens the right preview viewer when a standalone image finishes generating and respects explicit close (OPEND-8538)', async () => {
+it.each([false, true])('auto-opens the right preview viewer when a standalone image finishes generating and respects explicit close (archived Motion project: %s, OPEND-8538)', async archived => {
   const imageChatId = '85380000-0000-4000-8000-000000000001';
   const runningChat: SuperAgentChat = {
     ...sampleChat,
@@ -13619,6 +13568,14 @@ it('auto-opens the right preview viewer when a standalone image finishes generat
     artifacts: [],
     activeArtifactId: undefined,
   };
+  if (archived) {
+    runningChat.artifacts.push({ id: 'motion:ref', kind: 'motion-project', projectId: 'ref', title: 'Reference', createdAt: 1001, updatedAt: 1001 });
+    runningChat.messages.push({
+      id: 't', role: 'tool', text: '', createdAt: 1200,
+      toolEvent: { callId: 'call', tool: 'opendesign_project_write', label: 'Archive', status: 'completed',
+        outputPreview: JSON.stringify({ studio: 'motion', projectId: 'ref', trashed: true }) },
+    });
+  }
   const fallback = globalThis.fetch;
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input) === `${SUPER_AGENT_API}/chats/${imageChatId}`) return Response.json({ conversation: runningChat });
@@ -13660,7 +13617,7 @@ it('auto-opens the right preview viewer when a standalone image finishes generat
     ...runningChat,
     state: 'idle',
     updatedAt: 2000,
-    artifacts: [generatedImage],
+    artifacts: [...runningChat.artifacts, generatedImage],
     activeArtifactId: generatedImage.id,
     messages: [
       ...runningChat.messages,
@@ -13689,7 +13646,7 @@ it('auto-opens the right preview viewer when a standalone image finishes generat
         data: JSON.stringify({
           ...completedChat,
           updatedAt: 3000,
-          artifacts: [{ ...generatedImage, presentedAt: 3000, updatedAt: 3000 }],
+          artifacts: [...runningChat.artifacts, { ...generatedImage, presentedAt: 3000, updatedAt: 3000 }],
         }),
       } as MessageEvent);
     }

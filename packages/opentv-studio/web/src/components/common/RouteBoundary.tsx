@@ -4,7 +4,6 @@ import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiHome4Line from 'open-design-ui/icons/home-4-line';
 import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { PortalContainer } from '../../productRoot';
 import { navigateApp } from '../../router/navigation';
 import { useAppStore } from '../../store/useAppStore';
@@ -236,7 +235,7 @@ export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, Route
             </strong>
           </div>
           {onClose && (
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="md"

@@ -11,7 +11,7 @@ import { resolveGenerationModeAndModel, serializeJob, serializeListedJob } from 
 import { sanitizeTelemetryIdentifier } from '../services/media-job-telemetry.ts';
 import { createPageRollout } from './legacy-page-rollout.ts';
 import { appendVary, buildCompressedStaticResponse, encodeHtmlResponsePayload } from './static-compression.ts';
-import { cloudDesignStudioEnabled, externalOpenDesignConfigured, isolatedPreviewOrigin, normalizeHostForOrigin, resolveApiCorsAllowedOrigins, resolveIncomingRequestHost } from './api-origins.ts';
+import { cloudDesignStudioEnabled, externalOpenDesignConfigured, externalOpenTvConfigured, isolatedPreviewOrigin, normalizeHostForOrigin, resolveApiCorsAllowedOrigins, resolveIncomingRequestHost } from './api-origins.ts';
 import { runCloudScenario, registerScenarioBundleRoutes } from './cloud-scenarios.ts';
 import { createCloudLibraryBridge, createDelegatedScenarioStores, type CloudLibraryBridge } from '../services/cloud-scenario-bridge.ts';
 import { resolveCloudBridgePilotSession } from './channels-odi-wiring.ts';
@@ -24,7 +24,7 @@ import { TRAILER_ENDPOINT } from '../contracts/trailer-recording.ts';
 import { motionGuidePreview } from '../routes/motion-guide-preview.ts';
 import { connectReplayStore, installGameBoundary } from '../auth/game-test/boundary.ts';
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
-import { renderRoutePreloadHints, resolvePreloadLocale, routePreloadKeyForPath, type RoutePreloadManifest } from './route-preloads.ts';
+import { createRoutePreloadManifestLoader, renderRoutePreloadHints, routePreloadKeyForPath } from './route-preloads.ts';
 import { mountOpentvStaticApp } from '../opentv/static-app.ts';
 import { configuredMergedSiteBase, mergedSiteAmrSignoutMeta, renderMergedSiteDocument, resolveMergedSiteBase } from '../infra/merged-site.ts';
 import { installMergedSite, mergedSiteBridgeRequest, studioDocumentOrigin } from './merged-site-middleware.ts';
@@ -41,6 +41,7 @@ import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
 import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
 import { signupGrantImageModel, signupGrantUpgradeUrl, signupUsageState, type SignupGrantModel } from '../../shared/signup-grant.ts';
 import { isGameTrialRequest } from '../../shared/game-trial-request.ts';
+import { registerPrismVisualRoute } from '../routes/prism-visual.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import { projectSourceReadUrl } from '../../shared/project-source-url.ts';
 import { publicToolName } from '../../shared/public-names.mjs';
@@ -113,13 +114,7 @@ import {
   integrationHost,
 } from '../../shared/integration.ts';
 import { loadLibrarySkills, skillNextStep } from '../../shared/library-skill-catalog.ts';
-import {
-  findAttachableMotionProject,
-  listAttachableMotionProjects,
-  motionAttachmentCatalog,
-  type AttachableMotionProjectVisibility,
-  type MotionAttachmentCatalogSource,
-} from '../services/motion-attachment-catalog.ts';
+import { motionAttachmentCatalog, type MotionAttachmentCatalogSource } from '../services/motion-attachment-catalog.ts';
 import { cloudPhase1Tools, cloudPhase1McpCapabilities } from '../../shared/cloud-phase1-tools.ts';
 import { MAX_GENERATION_PROMPT_LENGTH } from '../../shared/asset-limits.ts';
 import { assetMediaUrl } from '../../shared/asset-library.ts';
@@ -153,6 +148,7 @@ import {
   templateLibraryPreview,
 } from '../../shared/workspace-url.ts';
 import { CLOUD_P1_FEATURES } from '../../shared/cloud-features.ts';
+import { createCloudBridgeMotionBindings } from '../services/motion-deliverables.ts';
 import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import { communityGames } from '../../shared/community-games.ts';
 import { gameGalleryPage, slimGameCardsForLocale } from '../../shared/game-gallery.ts';
@@ -670,10 +666,8 @@ interface CloudBridgeModule {
       skill(id: string): Promise<{ title: string; technique?: string; repository?: string } | null>;
       template(id: string): Promise<{ title: string } | null>;
     };
-    motionProjects?: {
-      find(workspaceId: string, projectId: string): Promise<{ title: string } | null>;
-      list?(workspaceId: string, visibility?: AttachableMotionProjectVisibility): Promise<Array<{ id: string; title: string; templateId?: string }>>;
-    };
+    resolveMotionDeliverableMeta?: ReturnType<typeof createCloudBridgeMotionBindings>['resolveMotionDeliverableMeta'];
+    motionProjects?: ReturnType<typeof createCloudBridgeMotionBindings>['motionProjects'];
     library?: CloudLibraryBridge;
     scenarios?: ScenarioStoresByOwner;
     trackingHooks?: CloudTrackingBridgeHooks;
@@ -892,12 +886,8 @@ export function loadCloudBridge(config: Pick<AppConfig,
             trailerServices: delegatedCloudTrailerServices,
             // Which projects each conversation may read or write; game tools of a Pilot turn check it (OPEND-6489).
             projects: createPgChatProjectStores(db),
-            // Attached Motion projects are listed and checked against the workspace's projects (OPEND-6673, OPEND-6781).
-            motionProjects: {
-              find: (workspaceId: string, projectId: string) => findAttachableMotionProject(db, workspaceId, projectId),
-              list: (workspaceId: string, visibility?: AttachableMotionProjectVisibility) =>
-                listAttachableMotionProjects(db, workspaceId, visibility),
-            },
+            // Attached Motion projects and deliverable metadata bindings (OPEND-6673, OPEND-6781, OPEND-9036).
+            ...createCloudBridgeMotionBindings(db),
           }
         : {}),
       ...(externalOpenDesignConfigured(config)
@@ -2090,7 +2080,7 @@ export function createMcpDomainPorts(deps: {
         };
         let exportJob: Record<string, unknown> | undefined;
         if (typeof args.exportJobId === 'string') {
-          const job = await deps.exports.getExport(auth, args.exportJobId);
+          const job = await deps.exports.getExport(auth, args.exportJobId, { projectId });
           let downloadUrl: string | undefined;
           if (job.state === 'completed') {
             const presigned = await deps.exports
@@ -5503,7 +5493,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route('/', createArchivesRouter({ archives, cloudTracking, workUsableMilestones }));
   app.route('/motion-api/assets', createAssetRoutes({ assetService: assets }));
   mountStudioProductRoutes(app, { config, authenticate: authWithWelcome, db });
-  const workflowAppsRuntime = mountWorkflowAppsApi(app, { authenticate: authWithWelcome, db, assets, mediaJobs, listModels: (auth) => gateway.listMediaModels(gatewayCallContextFromAuth(auth)), storage, logger, startBackgroundLoop: Boolean(deps.startWorkflowAppRunner) });
+  const workflowAppsRuntime = mountWorkflowAppsApi(app, { config, authenticate: authWithWelcome, db, assets, mediaJobs, listModels: (auth) => gateway.listMediaModels(gatewayCallContextFromAuth(auth)), storage, logger, startBackgroundLoop: Boolean(deps.startWorkflowAppRunner) });
   app.route('/', createLibraryUsageRoutes({ db, guard: assets.libraryQuota, auth: authWithWelcome }));
   app.route('/motion-api', createExportRoutes({ exportService: exportsService, isSynthetic: isTrustedSynthetic }));
   app.route(
@@ -6370,25 +6360,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
     pathname.startsWith('/.well-known/') ||
     pathname === '/__hyperframes_config';
 
-  let cachedRoutePreloadManifest: RoutePreloadManifest | null = null;
-  let routePreloadManifestLoaded = false;
-
-  async function loadRoutePreloadManifest(studioBuildDir: string): Promise<RoutePreloadManifest | null> {
-    if (routePreloadManifestLoaded) return cachedRoutePreloadManifest;
-    try {
-      const raw = await readFile(path.join(studioBuildDir, 'route-preloads.json'), 'utf8');
-      const parsed = JSON.parse(raw) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        cachedRoutePreloadManifest = parsed as RoutePreloadManifest;
-      }
-      routePreloadManifestLoaded = true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        routePreloadManifestLoaded = true;
-      }
-    }
-    return cachedRoutePreloadManifest;
-  }
+  const loadRoutePreloadManifest = createRoutePreloadManifestLoader(readFile, path.join);
+  registerPrismVisualRoute(app, config);
 
   app.get('*', async (c) => {
     const requestUrl = new URL(c.req.url);
@@ -6451,6 +6424,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         'gameStudio',
         ...(designStudioEnabled ? ['designStudio'] : []),
         ...(externalOpenDesignConfigured(config) ? ['opendesignCloud'] : []),
+        ...(externalOpenTvConfigured(config) ? ['opentvCloud'] : []),
       ].join(',');
       const cloudFeaturesMeta = cloudBridgeEnabled
         ? `<meta name="cloud-features" content="${enabledCloudFeatures}">` : '';

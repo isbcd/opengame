@@ -14,16 +14,10 @@ import {
   templateLibraryPreview,
 } from '../../shared/workspace-url.ts';
 import type { PilotTurnClaims } from '../auth/pilot-turn-token.ts';
-import {
-  hasMinRole,
-  type AuthContext,
-} from '../contracts/auth.ts';
+import { hasMinRole, type AuthContext } from '../contracts/auth.ts';
 import { CloudError, featureDeferredP2, isCloudError } from '../contracts/errors.ts';
 import { pilotDesignReadSchema, pilotTurnToolsByName } from './pilot-game-kernel.ts';
-import {
-  buildTvInteractiveEmbedPath,
-  readValidTvInteractiveStoryId,
-} from '../../shared/tv-studio-host.ts';
+import { buildTvInteractiveEmbedPath, readValidTvInteractiveStoryId } from '../../shared/tv-studio-host.ts';
 import { buildTvEmbedPath, summarizeTvCanvasRecord, tvActorFromAuth } from './pilot-tv-kernel.ts';
 import type { CloudAssetIndexCall, McpDispatchContext, McpDomainPorts } from './tool-dispatcher.ts';
 
@@ -174,6 +168,10 @@ export async function handlePilotPresent(
       subtitle: model || modality,
       assetId,
       versionId: resolvedVersionId,
+      ...(modality === 'video' && isPlainRecord(matchedVersion?.project) && typeof matchedVersion.project.exportJobId === 'string'
+        ? { sourceExportJobId: matchedVersion.project.exportJobId } : {}),
+      ...(modality === 'video' && typeof matchedVersion?.duration === 'number' && Number.isFinite(matchedVersion.duration) && matchedVersion.duration > 0
+        ? { durationSec: matchedVersion.duration } : {}),
       ...(animation ? { animation } : {}),
       ...(mimeType ? { mimeType } : {}),
       url,

@@ -50,8 +50,8 @@ it.each(['/templates', '/?templates=1&embed=1'])('lets a guest open and navigate
 it.each([
   ['/create/text-to-image', 'GPT Image', 'Parameter settings', 'design', 'design'],
   ['/create/text-to-video', 'Seedance', 'Generation settings', null, 'motion'],
-  ['/audio/music', 'ElevenLabs Music V2', 'Duration', null, null],
-  ['/audio/speech', 'ElevenLabs V3', 'Voice', null, null],
+  ['/audio/music', 'ElevenLabs Music V2', 'Duration', 'motion', null],
+  ['/audio/speech', 'ElevenLabs V3', 'Voice', 'motion', null],
 ])('signs in directly from the public generation preview at %s', async (path, model, parameter, studio, workType) => {
   setCachedCloudDisklessMode(true);
   history.replaceState(null, '', path);
@@ -131,7 +131,8 @@ it.each([
     expect(document.querySelector('.hf-toast-viewport')?.textContent).toContain('Could not update account');
     expect(modal).not.toHaveBeenCalled();
     if (path.startsWith('/audio/')) {
-      expect(container.querySelector('.om-assets-guest-empty')).not.toBeNull();
+      expect(container.querySelector('.om-assets-guest-empty')).toBeNull();
+      expect(container.querySelector('.om-sound-starters')).not.toBeNull();
       expect(container.querySelector('.om-sound-track-skeleton')).toBeNull();
       await act(async () => container.querySelector<HTMLButtonElement>('.om-sound-toolbar-actions button')!.click());
       expect(modal).toHaveBeenCalledWith({ mode: 'guest', hookId: 'assets_empty' });

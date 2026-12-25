@@ -29,7 +29,6 @@ import RiMusic2Line from 'open-design-ui/icons/music-2-line';
 import RiNodeTree from 'open-design-ui/icons/node-tree';
 import RiVideoLine from 'open-design-ui/icons/video-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { ensureNonOverlappingLayout } from '@shared/canvas-graph';
 import { getEdgeSemanticBadge } from '@shared/canvas-ports';
 import type {
@@ -497,7 +496,7 @@ function TemplatePreviewCanvasInner({ preview, forking, canFork, onBack, onFork 
                     Math.max(0, selectedIndex),
                   )}
                 </h2>
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   size="sm"

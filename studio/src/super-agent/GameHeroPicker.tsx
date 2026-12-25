@@ -4,13 +4,15 @@
 // or an upgrade stands in the way it shows the Super Agent's own card, then draws once that card resumes.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Popover } from '../components/ui/Popover';
 import { useI18n } from '../i18n/I18n';
 import { addHeroToLibrary, heroDataUrl, heroPreviewUrl, lookFor, useRemixState, type GameSkinSelection, type GameSkinTemplate } from '../motion/game/gameSkins';
 import { drawHero, heroPrompt, HeroDrawError } from '../motion/game/heroDrawing';
 import { reportGameRemixClick, reportGameRemixResult } from '../motion/game/gameTracking';
 import { detectMonetizationGateFromError } from '../motion/monetization/monetizationGateBus';
+import { newCampaignEntryId } from '../motion/campaignAttribution';
+import { openEntitlementModal, useCloudWebMode } from '../motion/entitlementModalBus';
 import type { GameCard } from '../../../shared/game-contract';
 import type { SuperAgentActionCard } from '../../../shared/super-agent';
 import { RemixGateCard, remixDrawGate, type RemixGate } from './GameRemixGate';
@@ -39,6 +41,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
   onAskAgent?: (description: string) => void;
 }) {
   const { t } = useI18n();
+  const cloudWeb = useCloudWebMode();
   const remix = useRemixState();
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploadFailed, setUploadFailed] = useState(false);
@@ -144,7 +147,21 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
     let setup: Awaited<ReturnType<typeof remixDrawGate>>;
     try { setup = await remixDrawGate(); } catch { if (!stale()) showFailure('failed'); return; }
     if (stale()) return;
-    if (setup.gate) { showGate(setup.gate); return; }
+    if (setup.gate) {
+      if (setup.gate === 'sign_in' && cloudWeb) {
+        setDrawing('idle');
+        openEntitlementModal({
+          mode: 'guest',
+          hookId: 'studio_generate',
+          entryId: newCampaignEntryId(),
+          preferPopup: true,
+          attribution: { studioId: 'game', modality: 'image' },
+        });
+        return;
+      }
+      showGate(setup.gate);
+      return;
+    }
     if (!setup.model) { showFailure('no_model'); return; }
     const model = setup.model;
     const controller = new AbortController();
@@ -288,7 +305,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
             <div className="om-remix-hero-ai" data-testid="remix-hero-ai-panel">
               <div className="om-remix-hero-ai-head">
                 <strong>{t('Draw with AI')}</strong>
-                <IconButton variant="plain" className="om-nav-item" aria-label={t('Close')} data-testid="remix-hero-ai-close" onClick={() => changeOpen(false)} icon={<RiCloseLine size={16} />} />
+                <Button variant="plain" className="om-nav-item" aria-label={t('Close')} data-testid="remix-hero-ai-close" onClick={() => changeOpen(false)}><RiCloseLine size={16} /></Button>
               </div>
               {gate ? (
                 <div className="om-remix-hero-gate" data-testid="remix-hero-gate" data-gate={gate}>
@@ -328,8 +345,10 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
                 </div>
               ) : (
                 <>
-                  <input
+                  <Input
                     type="text"
+                    className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                    inputClassName="px-0"
                     value={prompt}
                     maxLength={120}
                     placeholder={t('Describe your hero')}

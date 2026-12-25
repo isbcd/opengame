@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { Tooltip } from "../components/ui/Tooltip";
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
@@ -124,9 +125,10 @@ export function WorkspaceProject() {
   return <>
     <span className="motion-project-control om-app-project-title" data-agent-locked={agentLocked ? 'true' : undefined}>
       <span className="motion-project-name-measure" aria-hidden="true">{displayedTitle || t(project ? 'Untitled' : 'Connecting…')}</span>
-      <Tooltip label={tooltipLabel} wrap><input
+      <Tooltip label={tooltipLabel} wrap><Input
         ref={inputRef}
-        className="om-inline-input motion-project-name-input"
+        className="absolute inset-0 size-full min-w-0 rounded-none border-0 bg-transparent shadow-none ring-0 focus-within:ring-0"
+        inputClassName="om-inline-input motion-project-name-input"
         maxLength={100}
         aria-label={t('Project name')}
         value={displayedTitle}

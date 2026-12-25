@@ -32,17 +32,6 @@
 .iconControl svg {
   width: 14px;
   height: 14px;
-  fill: none;
-  stroke: currentColor;
-  /* Tried removing this (icons.tsx's ShareIcon/PanelToggleIcon both already
-     hardcode strokeWidth={2}): the refactor visual-regression diff came back
-     non-zero at the rail header's icon region in every captured state
-     (~0.005-0.006% at bbox ~(2740,98)-(2828,121), consistently the share +
-     collapse icons) once this was gone, so this override is load-bearing —
-     restored. Keep it. */
-  stroke-width: 1.35;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 .iconControl:focus-visible {
   outline: 2px solid var(--share-color-ink);
@@ -148,7 +137,6 @@
   .commentsHeader .iconControl svg {
     width: 15px;
     height: 15px;
-    stroke-width: 2;
   }
   .commentsHeader .iconControl:hover {
     /* B0 hover literals. */
@@ -193,7 +181,6 @@
   .floatingControls .iconControl svg {
     width: 15px;
     height: 15px;
-    stroke-width: 2;
   }
   .floatingControls .iconControl:focus-visible {
     outline: 2px solid #848484;

@@ -1,7 +1,6 @@
 import '../../../packages/design-system/studio/media-detail.css';
 import './sceneDiscovery.css';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useToast } from '../hooks/useToast';
 import { Tooltip } from '../components/ui/Tooltip';
@@ -76,7 +75,7 @@ export function HubVideoWall({ hubId, signedIn, videos, title, query = '' }: { h
   const shown = useMemo(() => {
     const byCategory = videos.filter(video => filter === 'all' || video.category === filter);
     const trimmed = query.trim();
-    if (!trimmed) return [...byCategory].sort((a, b) => b.views - a.views);
+    if (!trimmed) return byCategory;
     return rankSearchResults(byCategory, trimmed, video => ({
       id: video.id,
       title: t(video.title),
@@ -115,7 +114,7 @@ export function HubVideoWall({ hubId, signedIn, videos, title, query = '' }: { h
 
   return <section className="om-hub-videos" aria-label={t('Made with {model}', { model: title })}>
     <div className="om-discovery-heading"><div className="om-hub-video-title">
-      <h2 className="om-subtitle">{t('Made with {model}', { model: title })}</h2><span className="om-hub-video-sort">{xMark}{t('Ranked by X popularity')}</span>
+      <h2 className="om-subtitle">{t('Made with {model}', { model: title })}</h2><span className="om-hub-video-sort"><RiSparklingLine size={12} />{t('Featured showcase')}</span>
     </div>
       <div className="om-hub-video-filters">
       <nav className="om-choice-tabs" aria-label={t('Filter videos')}>{tabs.map(([id, label]) => <Button variant="plain" key={id} className="om-nav-item" aria-pressed={filter === id}
@@ -276,10 +275,10 @@ function HubVideoDetail({ videos, id, onChange, onClose, returnFocus, title, tra
           </div>
           <div className={styles.detailInfo}>
             <div className={styles.detailNav}>
-              <Tooltip withinDialog wrap label={t('Close template preview')}><IconButton variant="plain" className={styles.iconButton} autoFocus onClick={() => { track('close_detail', { video: video.id }); onClose(); }} aria-label={t('Close template preview')} icon={<RiCloseLine size={20} className="motion-icon" />} /></Tooltip>
+              <Tooltip withinDialog wrap label={t('Close template preview')}><Button variant="plain" className={styles.iconButton} autoFocus onClick={() => { track('close_detail', { video: video.id }); onClose(); }} aria-label={t('Close template preview')}><RiCloseLine size={20} className="motion-icon" /></Button></Tooltip>
               <span className={styles.detailCount}>{index + 1} / {videos.length}</span>
-              <Tooltip withinDialog wrap label={t('Previous template')}><IconButton variant="plain" className={styles.iconButton} disabled={videos.length < 2} onClick={() => step(-1)} aria-label={t('Previous template')} icon={<RiArrowLeftLine size={18} className="motion-icon" />} /></Tooltip>
-              <Tooltip withinDialog wrap label={t('Next template')}><IconButton variant="plain" className={styles.iconButton} disabled={videos.length < 2} onClick={() => step(1)} aria-label={t('Next template')} icon={<RiArrowRightLine size={18} className="motion-icon" />} /></Tooltip>
+              <Tooltip withinDialog wrap label={t('Previous template')}><Button variant="plain" className={styles.iconButton} disabled={videos.length < 2} onClick={() => step(-1)} aria-label={t('Previous template')}><RiArrowLeftLine size={18} className="motion-icon" /></Button></Tooltip>
+              <Tooltip withinDialog wrap label={t('Next template')}><Button variant="plain" className={styles.iconButton} disabled={videos.length < 2} onClick={() => step(1)} aria-label={t('Next template')}><RiArrowRightLine size={18} className="motion-icon" /></Button></Tooltip>
             </div>
             <div className={styles.detailBody}>
               <h2 className="om-media-detail-title">{t(video.title)}</h2>
@@ -331,7 +330,7 @@ function HubVideoDetail({ videos, id, onChange, onClose, returnFocus, title, tra
                 <div className={styles.recreateActions}>
                   <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => void copy()}>{t(cloudWeb ? 'Copy for local Agent' : 'Recreate this template')}<RiSparklingLine size={16} className="motion-icon" /></Button>
                   <Tooltip withinDialog wrap label={t('Contribute a template')} description={t('Copy contribution instructions for source, a preview and credits.')}>
-                    <IconButton variant="plain" className={`om-button ${styles.submitTemplate}`} aria-label={t('Copy contribution brief')} onClick={() => void copy(true)} icon={<RiGitBranchLine size={17} className="motion-icon" />} />
+                    <Button variant="plain" className={`om-button ${styles.submitTemplate}`} aria-label={t('Copy contribution brief')} onClick={() => void copy(true)}><RiGitBranchLine size={17} className="motion-icon" /></Button>
                   </Tooltip>
                 </div>
               </div>

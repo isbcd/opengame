@@ -45,7 +45,9 @@ async function openImageSettings() {
   return trigger;
 }
 function imageOptions(group: string) {
-  return [...document.querySelectorAll<HTMLButtonElement>(`.om-sa-creation-settings [role="group"][aria-label="${group}"] button`)];
+  return [...document.querySelectorAll<HTMLButtonElement>(
+    `.om-sa-creation-settings [role="group"][aria-label="${group}"] button, .om-sa-creation-settings [role="listbox"][aria-label="${group}"] [role="option"]`,
+  )];
 }
 it('shows the active Agent conversation and allows switching back to direct generation', async () => {
   await act(async () => root.render(<AssetComposer {...props} mode="agent" />));
@@ -549,7 +551,7 @@ it('clears draft parameters when switching models so stale parameters do not lea
     return <AssetComposer {...props} draft={draft} setDraft={setDraft} />;
   }
   await act(async () => root.render(<Harness />));
-  await act(async () => container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Generation model"]')!.click());
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
   await act(async () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent?.includes('Seedream 5.0 Flash'))!.click());
   expect(latest.model).toBe(sized.id);
   expect(latest.parameters).toBeUndefined();
@@ -620,9 +622,9 @@ it('renders quick parameter cards, slider duration ticks, resolution pills, and 
   await act(async () => settings().click());
   expect(panel().textContent).not.toContain(seedance.label);
   expect(panel().classList.contains('om-parameter-popover')).toBe(true);
-  expect(panel().querySelectorAll('.om-parameter-choices[role="group"]')).toHaveLength(2);
+  expect(panel().querySelectorAll('.om-parameter-choices[role="group"], .om-parameter-choices[role="listbox"]')).toHaveLength(2);
   const header = panel().querySelector<HTMLElement>('.om-duration-header')!;
-  const durationInput = header.querySelector<HTMLInputElement>('input[type="number"]')!;
+  const durationInput = header.querySelector<HTMLInputElement>('[data-odui-component="input-number"] input')!;
   expect(header.querySelector<HTMLLabelElement>('label.om-label')?.htmlFor).toBe(durationInput.id);
   expect(durationInput.value).toBe('5');
   expect(panel().querySelector('.om-duration-readout')).toBeNull();
@@ -652,7 +654,7 @@ it('renders quick parameter cards, slider duration ticks, resolution pills, and 
   expect(panel().querySelector('[role="switch"]')).toBeNull();
   expect(container.querySelector('span.om-strip-audio[aria-label="Generate audio"]')?.getAttribute('data-active')).toBe('true');
   expect([...panel().querySelectorAll('.om-duration-tick')].map(node => node.textContent?.trim())).toEqual(['2', '5', '10', '15']);
-  expect([...panel().querySelectorAll('[aria-label="Resolution"] .om-option-pill')].map(node => node.textContent?.trim())).toEqual(['720p', '1080p']);
+  expect([...panel().querySelectorAll('[aria-label="Resolution"] [role="option"]')].map(node => node.textContent?.trim())).toEqual(['720p', '1080p']);
 
   await act(async () => pick(seedance20.id));
   if (settings().getAttribute('aria-expanded') !== 'true') await act(async () => settings().click());
@@ -714,9 +716,9 @@ it('chooses a provider, then any live gateway model for it in flagship order, ke
   expect(chrome.openProviderSettings).toHaveBeenCalledExactlyOnceWith('opendesign');
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
   // Every live model returned by the chosen provider appears in flagship-first order without a static allowlist.
-  expect(names()).toEqual(['Auto (Recommended)', 'GPT Image 2.6 Flare', 'Seedream 5.5', 'Nano Banana 2']);
+  expect(names()).toEqual(['GPT Image 2.6 Flare', 'Seedream 5.5', 'Nano Banana 2']);
   expect(document.querySelector('.om-picker-popover .om-picker-footer:not(.om-picker-yearend-footer)')).toBeNull();
-  await act(async () => options()[1].click());
+  await act(async () => options()[0].click());
   expect(chooseModel).toHaveBeenCalledExactlyOnceWith(flare.id);
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Provider"]')!.click());
   await act(async () => options()[2].click());
@@ -747,7 +749,7 @@ it('offers only OpenDesign providers for feature entries and keeps the prompt wh
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Provider"]')!.click());
   expect(names()).toEqual(['OpenDesign Cloud', 'OpenDesign']);
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
-  expect(names()).toEqual(['Auto (Recommended)', 'Seedream 5.5']);
+  expect(names()).toEqual(['Seedream 5.5']);
   await render('relight', [flux], [{ id: 'opendesign', label: 'OpenDesign Cloud', available: false }, { id: 'fal', label: 'fal.ai', available: true }, { id: 'account', label: 'OpenDesign', available: false }]);
   const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
   expect(submit.textContent).toBe('Relight');
@@ -1418,7 +1420,7 @@ it('removes a background with GPT Image 2.6 on either OpenDesign route, an optio
   expect(optionNames()).toEqual(['OpenDesign Cloud', 'OpenDesign']);
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Provider"]')!.click());
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
-  expect(optionNames()).toEqual(['Auto (Recommended)', 'GPT Image 2.6 Flare', 'GPT Image 2.6 Sunburst']);
+  expect(optionNames()).toEqual(['GPT Image 2.6 Flare', 'GPT Image 2.6 Sunburst']);
   expect(container.querySelector('.om-scene-source')?.textContent).not.toContain('The result is a PNG with a transparent background.');
   const settings = await openImageSettings();
   expect(imageOptions('Quality').length).toBeGreaterThan(0);
@@ -1790,7 +1792,7 @@ it('automatically includes newly published capable OpenDesign models in feature 
   }} />));
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
   // Known flagship model stays ranked first; the newly published transparent-capable model joins automatically.
-  expect(optionNames()).toEqual(['Auto (Recommended)', 'GPT Image 2.6 Sunburst', 'Future Studio Image v3']);
+  expect(optionNames()).toEqual(['GPT Image 2.6 Sunburst', 'Future Studio Image v3']);
 });
 
 it('never offers an unknown single-reference OpenDesign image model on Image blend, at one or two references', async () => {
@@ -1816,7 +1818,7 @@ it('never offers an unknown single-reference OpenDesign image model on Image ble
     destination: sceneDestination(studioScenes.find(item => item.id === 'image-blend')!),
   }} />));
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
-  expect(optionNames()).toEqual(['Auto (Recommended)', 'GPT Image 2.6 Sunburst']);
+  expect(optionNames()).toEqual(['GPT Image 2.6 Sunburst']);
 
   await act(async () => root.unmount()); root = createRoot(container);
   await act(async () => root.render(<AssetComposer {...props} draft={{ modality: 'image', prompt: 'Walk through the park', references: [reference('one'), reference('two')] }} studio={{
@@ -1824,7 +1826,7 @@ it('never offers an unknown single-reference OpenDesign image model on Image ble
     destination: sceneDestination(studioScenes.find(item => item.id === 'image-blend')!),
   }} />));
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
-  expect(optionNames()).toEqual(['Auto (Recommended)', 'GPT Image 2.6 Sunburst']);
+  expect(optionNames()).toEqual(['GPT Image 2.6 Sunburst']);
 });
 
 it('keeps BYOK text-to-video models eligible in Workflows selectScenarioModels on multi-shot steps', async () => {
@@ -2210,7 +2212,7 @@ it('locks 2K/4K resolution choices for Plus account plans while leaving Pro unlo
   const resBtn = container.querySelector<HTMLButtonElement>('button.om-video-param-strip');
   expect(resBtn).toBeTruthy();
   await act(async () => resBtn!.click());
-  const locked2k = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-video-settings-popover [aria-label="Resolution"] .om-option-pill')).find(b => b.textContent?.includes('2K'));
+  const locked2k = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-video-settings-popover [aria-label="Resolution"] [role="option"]')).find(b => b.textContent?.includes('2K'));
   expect(locked2k?.dataset.locked).toBe('true');
   await act(async () => locked2k!.click());
   expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'resolution', resolutionLabel: '2K' });
@@ -2235,7 +2237,7 @@ it('locks 2K/4K resolution choices for Plus account plans while leaving Pro unlo
   />));
   const proResBtn = container.querySelector<HTMLButtonElement>('button.om-video-param-strip');
   await act(async () => proResBtn!.click());
-  const unlocked2k = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-video-settings-popover [aria-label="Resolution"] .om-option-pill')).find(b => b.textContent?.includes('2K'));
+  const unlocked2k = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-video-settings-popover [aria-label="Resolution"] [role="option"]')).find(b => b.textContent?.includes('2K'));
   expect(unlocked2k?.dataset.locked).toBeUndefined();
 });
 
@@ -2439,7 +2441,7 @@ it.each(['guest', 'free'] as const)('shows interactive image and video generatio
   expect(panel.querySelector('.om-duration-control, [aria-label="Duration (seconds)"]')).not.toBeNull();
   expect(panel.querySelector('[aria-label="Aspect ratio"]')).not.toBeNull();
   expect(container.querySelector('.om-strip-audio[role="switch"]')).not.toBeNull();
-  const resPills = [...panel.querySelectorAll<HTMLButtonElement>('[aria-label="Resolution"] .om-option-pill')];
+  const resPills = [...panel.querySelectorAll<HTMLButtonElement>('[aria-label="Resolution"] [role="option"]')];
   expect(resPills.map(node => node.textContent?.trim())).toEqual(['480p', '720p', '1080p']);
   await act(async () => resPills.find(node => node.textContent?.trim() === '1080p')!.click());
   expect(resTrigger.textContent).toContain('1080p');
@@ -2538,7 +2540,7 @@ it('retains compatible preview parameters across account-to-Cloud activation, pr
   await renderComposer(guestCatalog);
   const resTrigger = () => container.querySelector<HTMLButtonElement>('button.om-video-param-strip')!;
   await act(async () => resTrigger().click());
-  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.om-video-settings-popover [aria-label="Resolution"] .om-option-pill')].find(node => node.textContent?.trim() === '1080p')!.click());
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.om-video-settings-popover [aria-label="Resolution"] [role="option"]')].find(node => node.textContent?.trim() === '1080p')!.click());
   expect(resTrigger().textContent).toContain('1080p');
 
   // Switch to ready Cloud model with full 480p/720p/1080p support: 1080p survives across account -> opendesign provider switch.
@@ -2626,7 +2628,7 @@ it('retains compatible preview parameters across account-to-Cloud activation, pr
     },
   }, { ...lockedDest, model: hiResVideo.id });
   await act(async () => resTrigger().click());
-  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.om-video-settings-popover [aria-label="Resolution"] .om-option-pill')].find(node => node.textContent?.includes('2K'))!.click());
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.om-video-settings-popover [aria-label="Resolution"] [role="option"]')].find(node => node.textContent?.includes('2K'))!.click());
   expect(resTrigger().textContent).toContain('2K');
 
   await renderComposer({
@@ -2816,7 +2818,7 @@ it('switches models and their supported parameters in one image popover, retaini
   expect(settingsTrigger.textContent).toContain('GPT Image 2.6 Flare');
   expect(settingsTrigger.textContent).not.toContain('Fixed ratio');
   expect(container.querySelector('.om-dock-ref-tile')).toBeNull();
-  expect(option('Auto (Recommended)').getAttribute('aria-selected')).toBe('true');
+  expect(option('GPT Image 2.6 Flare').getAttribute('aria-selected')).toBe('true');
   expect(imageOptions('Quality')).toHaveLength(3);
   const bgOptions = imageOptions('Background');
   expect(bgOptions.map(node => node.textContent)).toEqual(['Smart', 'Transparent']);
@@ -2834,8 +2836,8 @@ it('switches models and their supported parameters in one image popover, retaini
   await act(async () => imageOptions('Aspect ratio').find(node => node.textContent?.includes('16:9'))!.click());
   expect(settingsTrigger.textContent).toContain('16:9');
   expect(settingsTrigger.textContent).toContain('x2');
-  await act(async () => option('Auto (Recommended)').click());
-  expect(chooseModel).toHaveBeenCalledWith(null);
+  await act(async () => option('GPT Image 2.6 Flare').click());
+  expect(chooseModel).toHaveBeenCalledWith(flare.id);
   expect(document.querySelector('.om-sa-creation-settings')).toBe(dialog);
   expect(imageOptions('Background')[1].getAttribute('aria-pressed')).toBe('true');
   expect(imageOptions('Output count')[1].getAttribute('aria-pressed')).toBe('true');
@@ -3924,7 +3926,8 @@ it('falls back cleanly with an inline notice when a paid user opens Nano Banana 
 
 it('passes requiredPlan=pro when a Plus user clicks a Pro/Max-locked Seedream 5.5 model in the picker', async () => {
   const { mediaEditorDestination } = await import('./creativeStudios');
-  const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
+  const modelPickerMenu = await import('./ModelPickerMenu');
+  const openPricing = vi.spyOn(modelPickerMenu, 'openModelPickerPricing').mockImplementation(() => {});
   const plusProvider: ProviderState = {
     ...unifiedCloudProvider,
     plan: 'plus',
@@ -3951,7 +3954,6 @@ it('passes requiredPlan=pro when a Plus user clicks a Pro/Max-locked Seedream 5.
   resetAccountSummaryCacheForTest();
   setCachedCloudDisklessMode(true);
   gatewayRequest.mockResolvedValue({ state: 'signed-in', plan: 'plus', balance: '10.00' });
-  closeMonetizationGate();
   try {
     await act(async () => root.render(
       <AssetComposer
@@ -3970,10 +3972,12 @@ it('passes requiredPlan=pro when a Plus user clicks a Pro/Max-locked Seedream 5.
     const seedreamOption = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(btn => btn.textContent?.includes('Seedream 5.5'))!;
     expect(seedreamOption).not.toBeUndefined();
     await act(async () => seedreamOption.click());
-    const snap = getMonetizationGateSnapshot();
-    expect(snap).toMatchObject({ reason: 'plan_not_included', requiredPlan: 'pro' });
+    expect(openPricing).toHaveBeenCalledWith(expect.objectContaining({
+      recommendedPlan: 'pro',
+      modality: 'image',
+    }));
   } finally {
-    closeMonetizationGate();
+    openPricing.mockRestore();
     setCachedCloudDisklessMode(null);
     resetAccountSummaryCacheForTest();
   }

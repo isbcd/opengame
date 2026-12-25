@@ -3,23 +3,18 @@ import { peekAdsStudioSeed, writeSavedOutputsPanelPref } from './adsStudioSeed';
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type ReactNode,
 } from 'react';
-import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { localizedScenarioMediaLabel } from '../../../shared/scenario-media-names';
 import {
   scenarioConcisePrompt,
   findScenarioStep,
   scenarioCategories,
-  type PoolKind,
-  type ScenarioStepDefinition,
   type ScenarioWorkspaceMode,
 } from '../../../shared/scenarios';
 import type {
@@ -37,9 +32,13 @@ import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
+import { FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
+import { handleScenarioRetryGateError } from './steps/MediaStepMonetization';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
 import { startBackgroundSuperAgentTask } from '../super-agent/backgroundSuperAgentTask';
+import { resolveScenarioMonetizationStudioId } from './adsMonetization';
 import { buildScenarioHandoffPromptAndTitle } from './scenarioLaunch';
 import { ScenarioStudioView } from './ScenarioStudioView';
 import { ScenarioAgentModeView } from './ScenarioAgentModeView';
@@ -65,68 +64,16 @@ import {
   readStoredPoolCollapsed, readStoredPoolWidth, readStoredWorkbenchWidth,
   WORKBENCH_KEYBOARD_STEP, WORKBENCH_WIDTH_STORAGE_KEY,
 } from './scenarioWorkspacePrefs';
+import {
+  primarySlotForStep,
+  StepCardPopoverPortal,
+  StepIterationsBridge,
+  type StepOutputToolbarState,
+} from './scenarioWorkspaceHelpers';
 import './scenarioStyles';
 import { RiArrowLeftLine, RiArrowRightLine, RiDownload2Line, RiErrorWarningLine, RiHistoryLine, RiRobotLine, RiRouteLine, RiStackLine, RiTimeLine } from 'open-design-ui/icons';
 
 export type { ScenarioWorkspaceProps };
-
-function primarySlotForStep(step: ScenarioStepDefinition, kind: PoolKind): string {
-  switch (step.type) {
-    case 'image':
-      return 'references';
-    case 'web-page':
-      return 'embedImages';
-    case 'video':
-      return kind === 'audio' ? 'soundtrack' : 'firstFrame';
-    case 'audio':
-      return 'script';
-    case 'social-pack':
-      return 'postMedia';
-    default:
-      return 'inputs';
-  }
-}
-
-type StepOutputToolbarState = {
-  mounted: boolean;
-  status?: 'running' | 'failed' | 'ready';
-  version?: number;
-};
-
-function StepCardPopoverPortal({
-  host,
-  status,
-  version,
-  onMetaChange,
-  children,
-}: {
-  host: HTMLElement | null;
-  status?: 'running' | 'failed' | 'ready';
-  version?: number;
-  onMetaChange: (next: StepOutputToolbarState) => void;
-  children: ReactNode;
-}) {
-  useLayoutEffect(() => {
-    onMetaChange({ mounted: true, status, version });
-    return () => onMetaChange({ mounted: false });
-  }, [onMetaChange, status, version]);
-
-  if (host) {
-    return createPortal(children, host);
-  }
-  return null;
-}
-
-function StepIterationsBridge({
-  renderOutput,
-  renderOutputRef,
-}: {
-  renderOutput: (iteration: StepIteration) => ReactNode;
-  renderOutputRef: { current: ((iteration: StepIteration) => ReactNode) | null };
-}) {
-  renderOutputRef.current = renderOutput;
-  return null;
-}
 
 export function ScenarioWorkspace({
   scenarioId,
@@ -610,6 +557,7 @@ export function ScenarioWorkspace({
       ? t('Checking task and workflow status…')
       : null;
 
+  const scenarioStudioId = resolveScenarioMonetizationStudioId(scenario.id, designEntry);
   const handleRunInSuperAgent = useCallback(
     async (idea?: string): Promise<{ chatId: string; runId: string | null } | null> => {
       if (agentIntegrationBlocked) return null;
@@ -622,16 +570,13 @@ export function ScenarioWorkspace({
       }
       const instructions = scenarioConcisePrompt(scenario, ensuredRun, { locale, integration });
       const { prompt: promptText, title: taskTitle } = buildScenarioHandoffPromptAndTitle({ scenario, run: ensuredRun, idea, t });
-      const payload = buildSuperAgentHandoff(
-        { kind: 'workflow', id: scenario.id, title: t(scenario.title), subtitle: t(scenario.subtitle), category: scenario.category, ...(ensuredRun ? { runId: ensuredRun.id } : {}) },
-        {
-          prompt: promptText,
-          hiddenInstructions: instructions,
-          locale,
-          autoSend: true,
-          newChat: true,
-        },
-      );
+      const payload = {
+        ...buildSuperAgentHandoff(
+          { kind: 'workflow', id: scenario.id, title: t(scenario.title), subtitle: t(scenario.subtitle), category: scenario.category, ...(ensuredRun ? { runId: ensuredRun.id } : {}) },
+          { prompt: promptText, hiddenInstructions: instructions, locale, autoSend: true, newChat: true },
+        ),
+        sourceStudio: scenarioStudioId,
+      };
       try {
         const started = await startBackgroundSuperAgentTask(
           { ...payload, title: taskTitle },
@@ -641,17 +586,13 @@ export function ScenarioWorkspace({
         chrome?.openInSuperAgent?.(payload);
         return null;
       } catch (error) {
-        toast.showToast(error instanceof Error && error.message ? error.message : t('Could not start Super Agent'), 'error', 'feedback');
+        if (!handleMonetizationGateError(error, { pageName: 'creative_studio', studioId: scenarioStudioId, modality: 'all' })) toast.showToast(error instanceof Error && error.message ? error.message : t('Could not start Super Agent'), 'error', 'feedback');
         return null;
       }
     },
-    [agentIntegrationBlocked, chrome, ensureRun, integration, locale, scenario, t, toast],
+    [agentIntegrationBlocked, chrome, ensureRun, integration, locale, scenario, scenarioStudioId, t, toast],
   );
-
-  const handleCopyAgentHandoff = useCallback(
-    () => handleCopyAgentPrompt(),
-    [handleCopyAgentPrompt],
-  );
+  const handleCopyAgentHandoff = useCallback(() => handleCopyAgentPrompt(), [handleCopyAgentPrompt]);
 
   const {
     exportingBundle,
@@ -659,7 +600,7 @@ export function ScenarioWorkspace({
     scopedExportState,
     handleExportBundle,
     handleDownloadCurrentBundle,
-  } = useScenarioBundleExport({ run, scenario, locale, mutate, toast });
+  } = useScenarioBundleExport({ run, scenario, studioId: scenarioStudioId, locale, mutate, toast });
 
   const retryGenerationIteration = useCallback(
     async (stepId: string, stepState: ScenarioStepState, iteration: StepIteration) => {
@@ -679,12 +620,13 @@ export function ScenarioWorkspace({
         });
         toast.showToast(t('Generation started'), 'info', 'feedback');
       } catch (err) {
+        if (handleScenarioRetryGateError(err, iteration.job, scenario)) return;
         if (!isScenarioConflictError(err)) {
           toast.showToast(err instanceof Error ? err.message : t('Could not retry generation'), 'error', 'feedback');
         }
       }
     },
-    [mutate, t, toast],
+    [mutate, scenario, t, toast],
   );
 
   const handleRetryStep = useCallback(
@@ -1171,6 +1113,10 @@ export function ScenarioWorkspace({
         />
       )}
 
+      {scopedExportState?.status === 'ready' && (
+        <FirstExportUpsellBar studioId={scenarioStudioId} pageName="creative_studio" />
+      )}
+
       <div
         className="om-scenario-body"
         data-mode={activeMode}
@@ -1368,7 +1314,7 @@ export function ScenarioWorkspace({
                     }
                     className="om-scenario-card-popover om-scenario-output-popover"
                     trigger={
-                      <IconButton
+                      <Button
                         variant={outputPopoverOpen ? 'secondary' : 'ghost'}
                         size="xs"
                         type="button"
@@ -1429,7 +1375,7 @@ export function ScenarioWorkspace({
                           </span>
                         </Button>
                       ) : (
-                        <IconButton
+                        <Button
                           variant={historyPopoverOpen ? 'secondary' : 'ghost'}
                           size="xs"
                           type="button"
@@ -1478,7 +1424,7 @@ export function ScenarioWorkspace({
                     tooltip={t('Agent tools')}
                     className="om-scenario-card-popover om-scenario-capability-popover"
                     trigger={
-                      <IconButton
+                      <Button
                         variant={capabilityPopoverOpen ? 'secondary' : 'ghost'}
                         size="xs"
                         type="button"
@@ -1575,7 +1521,7 @@ export function ScenarioWorkspace({
 
               <footer className="om-scenario-step-footer">
                 {prevStep && (
-                  <IconButton
+                  <Button
                     variant="secondary"
                     size="sm"
                     type="button"

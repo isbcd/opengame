@@ -1,6 +1,7 @@
+import { isCloudGuest, requestHostAuth, subscribeWorkspace } from '../../api/cloud';
 import { getHost, menu, projectShortcuts } from '../../host';
 import { projectShortcut } from '../../utils/projectShortcuts';
-import { createContext, useContext, useEffect, useEffectEvent, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useEffectEvent, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { buildWorkspacePath } from '../../router/paths';
 import { confirmCanvasLeave, isCloudWorkspaceReadOnly, useAppStore } from '../../store/useAppStore';
@@ -13,9 +14,10 @@ function useProjectActionState() {
   const projectsLoaded = useAppStore((s) => s.projectsLoaded);
   const workspaceReadOnly = useAppStore((s) => isCloudWorkspaceReadOnly(s.accountStatus));
   const pushToast = useAppStore((s) => s.pushToast);
+  const guest = useSyncExternalStore(subscribeWorkspace, isCloudGuest);
   const [creating, setCreating] = useState(false);
   const [openingCaseId, setOpeningCaseId] = useState<string | null>(null);
-  const busy = creating || openingCaseId !== null || !projectsLoaded;
+  const busy = creating || openingCaseId !== null || (!projectsLoaded && !guest);
 
   const navigateToProject = (projectId: string, canvasId?: string | null) => {
     const proj = projects.find((p) => p.id === projectId);
@@ -24,6 +26,10 @@ function useProjectActionState() {
   };
 
   const handleQuickNew = async () => {
+    if (isCloudGuest()) {
+      requestHostAuth('/', 'studio_entry');
+      return;
+    }
     if (workspaceReadOnly) {
       pushToast(
         locale === 'zh-CN'

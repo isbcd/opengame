@@ -792,7 +792,7 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     const dialog = document.querySelector('[data-testid="plan-gate-dialog"]')!;
     expect(dialog).not.toBeNull();
     expect(dialog.textContent).toContain('Upgrade to Plus');
-    expect(dialog.textContent).toContain('Upgrade to Plus to generate 3D assets, game art, SFX, music, and video.');
+    expect(dialog.textContent).toContain('Upgrade to Plus to generate images, video, 3D assets, SFX, and music across all studios.');
     expect(dialog.textContent).not.toContain('depleted');
     expect(dialog.textContent).not.toContain('Credits required to continue');
     const cta = dialog.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;

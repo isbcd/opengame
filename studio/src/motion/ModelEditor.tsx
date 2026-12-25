@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { compatibleImageResolutions, type GenerationOption } from '../../../shared/generation-options';
 import { modelKinds, type DirectoryModel, type ModelKind, type ProviderConnection } from '../../../shared/provider-directory';
@@ -114,7 +115,7 @@ export function ModelEditor({ provider, model, onClose, save }: { provider: Prov
   const field = (key: 'id' | 'label' | 'group', title: string, value: string, change: (value: string) => void, required = false, disabled = false) => {
     const error = validated ? basicErrors[key] : undefined;
     const errorId = `${defaultsId}-${key}-error`;
-    return <label className="om-label">{t(title)}<span className="om-field"><input ref={input => { inputRefs.current[key] = input; }} aria-label={t(title)} aria-invalid={Boolean(error) || undefined} aria-describedby={error ? errorId : undefined} value={value} onChange={e => change(e.target.value)} required={required} disabled={disabled} autoComplete="off" spellCheck={false} /></span><small id={errorId} className="om-field-error" role={error ? 'alert' : undefined}>{error ? t(error) : null}</small></label>;
+    return <label className="om-label">{t(title)}<Input ref={input => { inputRefs.current[key] = input; }} aria-label={t(title)} aria-invalid={Boolean(error) || undefined} aria-describedby={error ? errorId : undefined} value={value} onChange={e => change(e.target.value)} required={required} disabled={disabled} autoComplete="off" spellCheck={false} /><small id={errorId} className="om-field-error" role={error ? 'alert' : undefined}>{error ? t(error) : null}</small></label>;
   };
 
   const renderStructuredField = (option: GenerationOption) => {
@@ -193,36 +194,34 @@ export function ModelEditor({ provider, model, onClose, save }: { provider: Prov
       const errorId = `${defaultsId}-param-${option.key}-error`;
       return <label className="om-label" key={option.key}>
         {t(option.label)}
-        <span className="om-field">
-          <input
-            ref={input => { inputRefs.current[`param:${option.key}`] = input; }}
-            aria-label={t(option.label)}
-            type="text"
-            inputMode="decimal"
-            placeholder={t('Model default')}
-            aria-invalid={Boolean(error) || undefined}
-            aria-describedby={error ? errorId : undefined}
-            value={draft}
-            onChange={event => {
-              const raw = event.target.value;
-              const err = numberFieldError(option, raw);
-              if (!raw.trim()) {
-                setNumberDrafts(current => { const next = { ...current }; delete next[option.key]; return next; });
-                updateDefaultsObject(next => { delete next[option.key]; });
-              } else {
-                setNumberDrafts(current => ({ ...current, [option.key]: raw }));
-                if (!err) updateDefaultsObject(next => { next[option.key] = Number(raw.trim()); });
-              }
-            }}
-            onBlur={() => {
-              if (!(option.key in numberDrafts)) return;
-              const raw = numberDrafts[option.key];
-              if (!raw.trim() || !numberFieldError(option, raw)) {
-                setNumberDrafts(current => { const next = { ...current }; delete next[option.key]; return next; });
-              }
-            }}
-          />
-        </span>
+        <Input
+          ref={input => { inputRefs.current[`param:${option.key}`] = input; }}
+          aria-label={t(option.label)}
+          type="text"
+          inputMode="decimal"
+          placeholder={t('Model default')}
+          aria-invalid={Boolean(error) || undefined}
+          aria-describedby={error ? errorId : undefined}
+          value={draft}
+          onChange={event => {
+            const raw = event.target.value;
+            const err = numberFieldError(option, raw);
+            if (!raw.trim()) {
+              setNumberDrafts(current => { const next = { ...current }; delete next[option.key]; return next; });
+              updateDefaultsObject(next => { delete next[option.key]; });
+            } else {
+              setNumberDrafts(current => ({ ...current, [option.key]: raw }));
+              if (!err) updateDefaultsObject(next => { next[option.key] = Number(raw.trim()); });
+            }
+          }}
+          onBlur={() => {
+            if (!(option.key in numberDrafts)) return;
+            const raw = numberDrafts[option.key];
+            if (!raw.trim() || !numberFieldError(option, raw)) {
+              setNumberDrafts(current => { const next = { ...current }; delete next[option.key]; return next; });
+            }
+          }}
+        />
         <small id={errorId} className="om-field-error" role={error ? 'alert' : undefined}>{error ? t(error) : null}</small>
       </label>;
     }
@@ -232,31 +231,29 @@ export function ModelEditor({ provider, model, onClose, save }: { provider: Prov
       : typeof savedValue === 'string' ? savedValue : '';
     return <label className="om-label" key={option.key}>
       {t(option.label)}
-      <span className="om-field">
-        <input
-          aria-label={t(option.label)}
-          type="text"
-          placeholder={t('Model default')}
-          value={textValue}
-          onChange={event => {
-            const raw = event.target.value;
-            if (raw === '') {
-              setTextDrafts(current => { const next = { ...current }; delete next[option.key]; return next; });
-              updateDefaultsObject(next => { delete next[option.key]; });
-            } else {
-              setTextDrafts(current => ({ ...current, [option.key]: raw }));
-              updateDefaultsObject(next => {
-                if (!raw.trim()) delete next[option.key];
-                else next[option.key] = raw;
-              });
-            }
-          }}
-          onBlur={() => {
-            if (!(option.key in textDrafts)) return;
+      <Input
+        aria-label={t(option.label)}
+        type="text"
+        placeholder={t('Model default')}
+        value={textValue}
+        onChange={event => {
+          const raw = event.target.value;
+          if (raw === '') {
             setTextDrafts(current => { const next = { ...current }; delete next[option.key]; return next; });
-          }}
-        />
-      </span>
+            updateDefaultsObject(next => { delete next[option.key]; });
+          } else {
+            setTextDrafts(current => ({ ...current, [option.key]: raw }));
+            updateDefaultsObject(next => {
+              if (!raw.trim()) delete next[option.key];
+              else next[option.key] = raw;
+            });
+          }
+        }}
+        onBlur={() => {
+          if (!(option.key in textDrafts)) return;
+          setTextDrafts(current => { const next = { ...current }; delete next[option.key]; return next; });
+        }}
+      />
     </label>;
   };
 

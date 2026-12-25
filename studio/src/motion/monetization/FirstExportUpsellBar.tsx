@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { planMediaEntitlement } from '../../../../shared/account-plan';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import type { CreativePage } from '../exploreTracking';
@@ -13,8 +12,10 @@ import { newCampaignEntryId } from '../campaignAttribution';
 import { templateTrackingIds } from '../entitlementAttribution';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../pageTracking';
 import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewedWithEntryId } from '../trackingV2';
+import { toV2MonetizationStudio, type MonetizationStudioId } from '../../../../shared/monetization-studio';
 import { openBalanceGate } from './monetizationGateBus';
 import { RiCloseLine, RiSparklingLine } from 'open-design-ui/icons';
+import './monetizationGate.css';
 
 const DISMISSED_KEY_PREFIX = 'opengame.first-export-upsell.dismissed.v1:';
 const dismissedAccountsInMemory = new Set<string>();
@@ -68,8 +69,16 @@ export function resetFirstExportUpsellDismissal(): void {
   for (const listener of dismissalListeners) listener();
 }
 
-const STUDIO_COPY: Record<'motion' | 'game' | 'design', { title: string; subtitle: string }> = {
+const STUDIO_COPY: Record<MonetizationStudioId, { title: string; subtitle: string }> = {
   motion: {
+    title: 'Upgrade to Plus to unlock hosted image, video & audio generation',
+    subtitle: 'Includes 20 concurrent tasks and 30+ flagship models.',
+  },
+  tv: {
+    title: 'Upgrade to Plus to unlock hosted image, video & audio generation',
+    subtitle: 'Includes 20 concurrent tasks and 30+ flagship models.',
+  },
+  ads: {
     title: 'Upgrade to Plus to unlock hosted image, video & audio generation',
     subtitle: 'Includes 20 concurrent tasks and 30+ flagship models.',
   },
@@ -81,10 +90,14 @@ const STUDIO_COPY: Record<'motion' | 'game' | 'design', { title: string; subtitl
     title: 'Upgrade to Plus to unlock flagship models & cloud deploys',
     subtitle: 'Includes hosted image generation and 3 cloud deploys/mo.',
   },
+  super_agent: {
+    title: 'Upgrade to Plus to unlock flagship models & hosted generation',
+    subtitle: 'Includes 20 concurrent tasks and hosted image, video & audio models.',
+  },
 };
 
 export interface FirstExportUpsellBarProps {
-  studioId: 'motion' | 'game' | 'design';
+  studioId: MonetizationStudioId;
   pageName?: CreativePage;
   className?: string;
 }
@@ -107,6 +120,7 @@ export function FirstExportUpsellBar({
   const entryIdRef = useRef(entryId);
   entryIdRef.current = entryId;
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(pageName) });
+  const v2Studio = toV2MonetizationStudio(studioId);
   const viewedAccountRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -138,7 +152,7 @@ export function FirstExportUpsellBar({
         entry_id: entryIdRef.current,
         ...templateTrackingIds(),
       },
-      { studio: studioId, viewKey: `first_export_upsell_bar:${studioId}` },
+      { studio: v2Studio, viewKey: `first_export_upsell_bar:${studioId}` },
     );
     const effectiveEntryId =
       v2Result?.status === 'duplicate' && v2Result.entryId ? v2Result.entryId : entryIdRef.current;
@@ -150,7 +164,7 @@ export function FirstExportUpsellBar({
       studio_id: studioId,
       entry_id: effectiveEntryId,
     });
-  }, [eligible, routeCtx.suppressed, routeCtx.page, routeCtx.scene, accountKey, pageName, studioId]);
+  }, [eligible, routeCtx.suppressed, routeCtx.page, routeCtx.scene, accountKey, pageName, studioId, v2Studio]);
 
   if (!eligible) return null;
 
@@ -172,7 +186,7 @@ export function FirstExportUpsellBar({
         entry_id: clickedId,
         ...templateTrackingIds(),
       },
-      { studio: studioId },
+      { studio: v2Studio },
     );
     openBalanceGate({
       reason: 'plan_not_included',
@@ -198,14 +212,14 @@ export function FirstExportUpsellBar({
         entry_id: entryIdRef.current,
         ...templateTrackingIds(),
       },
-      { studio: studioId },
+      { studio: v2Studio },
     );
     if (isCurrentPrivateStorageEpoch(storageEpoch)) writeDismissed(accountKey);
   }
 
   return (
     <div
-      className={className}
+      className={['om-first-export-upsell-bar', className].filter(Boolean).join(' ')}
       role="status"
       data-testid="first-export-upsell-bar"
       style={{
@@ -217,7 +231,6 @@ export function FirstExportUpsellBar({
         padding: '8px 10px',
         marginTop: '8px',
         borderRadius: 'var(--motion-radius-lg, 10px)',
-        background: 'var(--motion-inset)',
         border: '1px solid var(--motion-border-subtle)',
       }}
     >
@@ -234,14 +247,15 @@ export function FirstExportUpsellBar({
           <RiSparklingLine size={13} />
           {t('Upgrade to Plus')}
         </Button>
-        <IconButton
+        <Button
           size="sm"
           variant="plain"
           type="button"
           aria-label={t('Dismiss')}
           onClick={handleDismiss}
-          icon={<RiCloseLine size={14} />}
-        />
+        >
+          <RiCloseLine size={14} />
+        </Button>
       </div>
     </div>
   );

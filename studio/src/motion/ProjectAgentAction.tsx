@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { projectAgentPrompt } from '../../../shared/project-agent-prompt';
 import { useStudioShellContext } from '../contexts/StudioContext';
 import { Button } from 'open-design-ui/button';
-import { IconButton, Tooltip } from '../components/ui';
+import { Tooltip } from '../components/ui';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
@@ -146,7 +146,7 @@ export function ProjectAgentAction() {
           onKeyDown={event => event.stopPropagation()}>
           <div className="flex items-center justify-between gap-3 px-4 pt-3">
             <Popover.Title className="text-step-14 font-semibold text-text-1">{t('MCP')}</Popover.Title>
-            <Popover.Close render={<IconButton size="xs" aria-label={t('Close')} icon={<RiCloseLine size={16} />} />} />
+            <Popover.Close render={<Button variant="ghost" size="xs" aria-label={t('Close')} icon={<RiCloseLine size={16} />} />} />
           </div>
           {hasOpened && <ProjectAgentContent key={`${currentProject}:${canCopy}`} projectId={currentProject} canCopy={canCopy} onClose={() => setOpen(false)} onCopyFailure={() => setOpen(true)} />}
         </Popover.Popup>

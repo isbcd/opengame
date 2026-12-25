@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import RiPlayFill from 'open-design-ui/icons/play-fill';
 import { MediaThumbnail } from './MediaThumbnail';
 
@@ -85,7 +85,7 @@ export function InlineVideo({ src, label, className, muted, loop }: Props) {
   return (
     <>
       <MediaThumbnail src={src} kind="video" hasPlayButton className={className} onClick={togglePlay} />
-      <IconButton aria-label={label} icon={<RiPlayFill size={18} />} onClick={togglePlay}
+      <Button variant="ghost" aria-label={label} icon={<RiPlayFill size={18} />} onClick={togglePlay}
         style={{ position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)' }} />
     </>
   );

@@ -2,6 +2,7 @@
 // make it mine, then hand the copy to the Agent. See motion/game/gameSkins.ts for what the service does not store yet.
 import { useMemo, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { Slider } from 'open-design-ui/slider';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
@@ -467,8 +468,10 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
           ))}
         </div>
         <div className="om-remix-swap">
-          <input
+          <Input
             type="text"
+            className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+            inputClassName="px-0"
             value={subject}
             maxLength={80}
             placeholder={t('Or redraw the hero, e.g. my orange cat')}

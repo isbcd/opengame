@@ -1,4 +1,4 @@
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import { RiVolumeDownLine, RiVolumeMuteLine, RiVolumeUpLine } from 'open-design-ui/icons';
 import { Slider } from 'open-design-ui/slider';
 import { useEffect, useState } from 'react';
@@ -37,7 +37,7 @@ export function GamePreviewAudioControl({ muted, volume, onToggleMute, onChangeV
       aria-label={t('Preview volume')}
       className="om-sa-game-audio-popover"
       trigger={
-        <IconButton size="xs"
+        <Button size="xs"
           variant="ghost"
           className="motion-icon-button om-sa-game-audio-btn"
           data-muted={silent || undefined}
@@ -49,7 +49,7 @@ export function GamePreviewAudioControl({ muted, volume, onToggleMute, onChangeV
       }
     >
       <div className="om-sa-game-audio-controls">
-        <IconButton size="xs"
+        <Button size="xs"
           variant="ghost"
           className="motion-icon-button om-sa-game-audio-inner-btn"
           data-muted={silent || undefined}

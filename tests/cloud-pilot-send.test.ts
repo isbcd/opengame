@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { checkMotionExportContext } from './cloud-pilot-motion-context.ts';
 import assert from 'node:assert/strict';
 import type { AttachmentRef, ModelSelection, StreamUpdate } from '@powerformer-internal/pilot-sdk';
 import {
@@ -31,12 +32,8 @@ import {
   pilotInputRequestId,
   pilotTurnTokenAccess,
   runPilotTurn,
-  type PilotInputClient,
-  type PilotInputState,
-  type PilotSession,
-  type PilotSessions,
-  type PilotTurn,
-  type PilotTurnDeps,
+  type PilotInputClient, type PilotInputState, type PilotSession,
+  type PilotSessions, type PilotTurn, type PilotTurnDeps,
 } from '../gateway/cloud/pilot/run.ts';
 import { ATTACHMENT_MESSAGES } from '../gateway/cloud/shelf/attachments.ts';
 import { PilotSessionError } from '../gateway/cloud/pilot/sessions.ts';
@@ -192,7 +189,7 @@ class FakePilot implements PilotInputClient {
   }
 }
 
-function setup(options: {
+export function setup(options: {
   chat?: SuperAgentChat;
   session?: Partial<PilotSession>;
   summary?: string;
@@ -2911,3 +2908,5 @@ test('OPEND-8324: live-artifact + toolbar Clean designSystem resolves slug, mand
   assert.ok(mountedGuidance);
   assert.doesNotMatch(mountedGuidance, /Create & mount a Design project FIRST/);
 });
+
+test('pilot turn: a selected Motion export uses its own project unless another project is attached', () => checkMotionExportContext(setup));

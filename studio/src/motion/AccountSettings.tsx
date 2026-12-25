@@ -1,5 +1,6 @@
 import { hasOneTapGuestEvidence, pauseAutomaticOneTap, probeBrowserSession, publishOneTapAccount } from './oneTapAccountCheck';
-import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
+import { type ResolutionTier } from '../../../shared/image-resolution-cap';
+export { parseResolutionScore, imageResolutionCap, exceedsResolutionCap } from '../../../shared/image-resolution-cap';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
 import { deferLogoutNavigation, motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
@@ -27,7 +28,7 @@ import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
 import { Avatar } from 'open-design-ui/avatar';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import * as tracking from './pageTracking';
 import type { StudioDestination } from './creativeStudios';
 import { destinationTarget, reportCreativeClick } from './exploreTracking';
@@ -93,40 +94,11 @@ export type { CloudAccountSummary, CloudWorkspaceSummary } from './cloudAccountT
 
 export type { ResolutionTier };
 
-const RESOLUTION_RANK: Record<ResolutionTier, number> = { '1K': 1, '2K': 2, '4K': 4 };
-
-export function parseResolutionScore(value: unknown): number | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim().toUpperCase();
-  const kMatch = /^(\d+(?:\.\d+)?)K$/.exec(trimmed);
-  if (kMatch) {
-    const score = Number.parseFloat(kMatch[1]!);
-    return Number.isFinite(score) && score > 0 ? score : undefined;
-  }
-  const dimMatch = /^(\d{3,5})\s*[X×]\s*(\d{3,5})$/.exec(trimmed);
-  if (dimMatch) {
-    const longest = Math.max(Number.parseInt(dimMatch[1]!, 10), Number.parseInt(dimMatch[2]!, 10));
-    if (Number.isFinite(longest) && longest > 0) return longest / 1024;
-  }
-  return undefined;
-}
-
 export function parseResolutionTier(value: unknown): ResolutionTier | undefined {
   if (typeof value !== 'string') return undefined;
   const upper = value.trim().toUpperCase();
   if (upper === '1K' || upper === '2K' || upper === '4K') return upper;
   return undefined;
-}
-
-export function imageResolutionCap(account: CloudAccountSummary | null | undefined, modelId?: string): ResolutionTier | undefined {
-  if (account?.state !== 'signed-in' || account.billingUnavailable) return undefined;
-  return imageResolutionCapForPlan(account.plan, modelId);
-}
-
-export function exceedsResolutionCap(selectedResolution: unknown, cap: ResolutionTier | undefined): boolean {
-  if (!cap) return false;
-  const score = parseResolutionScore(selectedResolution);
-  return Boolean(score !== undefined && score > RESOLUTION_RANK[cap]);
 }
 
 export function isInsufficientBalanceError(error: string | null | undefined): boolean {
@@ -1175,7 +1147,7 @@ export function AccountSettings({ subscription = false, openProviders, openFreeI
           </Button>
         </SubscriptionGuide>} />}
       {subscription ? <>
-        <section className="om-settings-section"><div className="om-settings-row"><h2 className="om-subtitle">{t('Subscription & usage')}</h2>{signedIn && <Tooltip label={t('Refresh account')} wrap><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Refresh account')} disabled={refreshing} aria-busy={refreshing} onClick={() => void refreshUsage()} icon={(refreshing ? <RiLoader4Line size={17} className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} /> : <RiRefreshLine size={17} className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} />)} /></Tooltip>}</div>
+        <section className="om-settings-section"><div className="om-settings-row"><h2 className="om-subtitle">{t('Subscription & usage')}</h2>{signedIn && <Tooltip label={t('Refresh account')} wrap><Button size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Refresh account')} disabled={refreshing} aria-busy={refreshing} onClick={() => void refreshUsage()} icon={(refreshing ? <RiLoader4Line size={17} className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} /> : <RiRefreshLine size={17} className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} />)} /></Tooltip>}</div>
           {billingRestricted && (
             <div className="om-card om-settings-row" role="status" data-testid="subscription-billing-permission-notice">
               <p className="om-muted" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -1340,7 +1312,7 @@ function WorkspaceTokens({ showToast }: { showToast: ShowToast }) {
           <p className="om-muted">{t('Use a Bearer token to connect external MCP Agents or evaluation runners when OAuth 2.1 is unavailable.')}</p>
         </div>
         <Tooltip label={t('Refresh tokens')} wrap>
-          <IconButton size="xs"
+          <Button size="xs"
             variant="ghost"
             className="motion-icon-button"
             aria-label={t('Refresh tokens')}
@@ -1358,7 +1330,7 @@ function WorkspaceTokens({ showToast }: { showToast: ShowToast }) {
               <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => void copyCreatedToken()}>
                 <RiFileCopyLine size={15} />{t('Copy token')}
               </Button>
-              <IconButton size="xs"
+              <Button size="xs"
                 variant="ghost"
                 className="motion-icon-button"
                 aria-label={t('Dismiss')}
@@ -1376,16 +1348,14 @@ function WorkspaceTokens({ showToast }: { showToast: ShowToast }) {
         <div className="om-settings-row">
           <label className="om-label" style={{ flex: 1 }}>
             {t('Token name')}
-            <span className="om-field">
-              <input
-                type="text"
-                value={tokenName}
-                onChange={event => setTokenName(event.target.value)}
-                placeholder={t('e.g. Cursor laptop or CI runner')}
-                aria-label={t('Token name')}
-                maxLength={80}
-              />
-            </span>
+            <Input
+              type="text"
+              value={tokenName}
+              onChange={event => setTokenName(event.target.value)}
+              placeholder={t('e.g. Cursor laptop or CI runner')}
+              aria-label={t('Token name')}
+              maxLength={80}
+            />
           </label>
           <div className="om-label">
             {t('Expiration')}

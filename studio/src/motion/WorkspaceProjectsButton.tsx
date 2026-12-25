@@ -1,4 +1,4 @@
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import { Tooltip } from "../components/ui/Tooltip";
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Popover } from '@base-ui/react/popover';
@@ -33,7 +33,7 @@ export function WorkspaceProjectsButton({ expanded, previewEnabled, onToggle, ch
     setPreviewOpen(previewEnabled && next);
   }}>
     <Tooltip label={t(expanded ? 'Close project list' : 'Open project list')} wrap side="bottom"><Popover.Trigger ref={trigger} openOnHover={previewEnabled} delay={180} closeDelay={160}
-      render={<IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t(expanded ? 'Close project list' : 'Open project list')} icon={<RiSideBarLine size={16} className="motion-icon" />} />}
+      render={<Button size="xs" variant="ghost" className="motion-icon-button" aria-label={t(expanded ? 'Close project list' : 'Open project list')} icon={<RiSideBarLine size={16} className="motion-icon" />} />}
       aria-expanded={expanded || open} aria-controls="om-project-navigation"
       onClick={() => { setPreviewOpen(false); onToggle(); }}>
     </Popover.Trigger></Tooltip>

@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import registry from 'open-design-ui/registry.json';
 import { mountFeedbackLayer } from '../../../web/feedback-layer';
 import { useI18n } from '../i18n/I18n';
@@ -97,7 +96,7 @@ function InspectorControls({ layer, onClose }: { layer: HTMLElement; onClose: ()
         onKeyDown={keyMove} onClick={event => { if (!event.detail || !moved.current) setOpen(value => !value); }}>
         {t('UI inspector')}
       </Button>
-      <IconButton type="button" size="xs" className="size-ctl-sm" aria-label={t('Close')} icon={<span aria-hidden="true">×</span>} onClick={onClose} />
+      <Button variant="ghost" type="button" size="xs" className="size-ctl-sm" aria-label={t('Close')} icon={<span aria-hidden="true">×</span>} onClick={onClose} />
     </div>
     {open && <HighlightPanel />}
   </>;

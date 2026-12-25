@@ -11,7 +11,11 @@ import * as campaignAttribution from '../motion/campaignAttribution';
 import * as entitlementModalBus from '../motion/entitlementModalBus';
 import * as gatewayClient from '../motion/gatewayClient';
 import { MonetizationGateModal } from '../motion/monetization/MonetizationGateModal';
-import { closeMonetizationGate, getMonetizationGateSnapshot, openBalanceGate } from '../motion/monetization/monetizationGateBus';
+import { closeMonetizationGate, getMonetizationGateSnapshot, openBalanceGate, openResolutionGate, requiredPlanForResolution } from '../motion/monetization/monetizationGateBus';
+import { ModelPickerUpgradeBar } from '../motion/ModelPickerMenu';
+import { ModelParameterPills } from './ModelParameterPills';
+import { resolveSubmittedMediaParameters } from './modelParams';
+import type { Model } from '../../../shared/gateway';
 import { classifyBalanceGateAudience } from '../../../shared/plan-audience';
 import * as trackingV2 from '../motion/trackingV2';
 import { V2RouteContext } from '../router/V2RouteContext';
@@ -366,7 +370,7 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
     );
 
     const billingBtn = Array.from(container!.querySelectorAll<HTMLButtonElement>('button'))
-      .find(b => b.textContent?.includes('View billing') || b.textContent?.includes('Open billing') || b.textContent?.includes('Manage'));
+      .find(b => b.textContent?.includes('Update payment') || b.textContent?.includes('Open billing') || b.textContent?.includes('Manage'));
     expect(billingBtn).toBeDefined();
     await act(async () => {
       billingBtn!.click();
@@ -850,5 +854,191 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
     });
     expect(container!.querySelector('[data-testid="pilot-failure-continue"]')).not.toBeNull();
     expect(container!.textContent).toContain('Balance topped up');
+  });
+});
+
+describe('OPEND-9135 & OPEND-9136 regressions: team non-owner boundaries and resolution/size gate targeting', () => {
+  it('suppresses upgrade CTAs/promo bars and shows contact-owner notice on B6, B7, and ModelPickerUpgradeBar for Team non-owners (while keeping them for Team owners & personal Pro)', async () => {
+    vi.spyOn(campaignAttribution, 'useBlackFridayActive').mockReturnValue(true);
+    const teamMemberAccount = {
+      state: 'signed-in' as const,
+      plan: 'pro',
+      balance: '10.00',
+      activeWorkspace: { workspaceType: 'team' as const, role: 'member' as const, name: 'Acme Team' },
+    };
+    vi.spyOn(accountSettings, 'useAccountSummary').mockReturnValue({
+      account: teamMemberAccount,
+      loading: false,
+      refresh: vi.fn(async () => teamMemberAccount),
+    } as ReturnType<typeof accountSettings.useAccountSummary>);
+
+    const onUpgradeBarClick = vi.fn();
+    await render(
+      <div>
+        <GateActionCard
+          card={{ id: 'b6-member', kind: 'concurrency_limit', activeCount: 5, limitCount: 5 }}
+          handoffKey="team-member:b6"
+        />
+        <GateActionCard
+          card={{ id: 'b7-member', kind: 'upgrade_tier', currentPlan: 'pro' }}
+          handoffKey="team-member:b7"
+        />
+        <ModelPickerUpgradeBar copy="Year-End 60% off · Unlock 4K" onClick={onUpgradeBarClick} />
+      </div>,
+    );
+
+    const b6 = container!.querySelector<HTMLElement>('.om-sa-action-card[data-kind="concurrency_limit"]')!;
+    expect(b6.querySelector('button[data-primary]')).toBeNull();
+    expect(b6.querySelector('.om-sa-action-card-promo')).toBeNull();
+    expect(b6.querySelector('[data-testid="gate-action-contact-owner"]')?.textContent).toContain('Acme Team');
+
+    const b7 = container!.querySelector<HTMLElement>('.om-sa-action-card[data-kind="upgrade_tier"]')!;
+    expect(b7.querySelector('button[data-primary]')).toBeNull();
+    expect(b7.querySelector('.om-sa-action-card-promo')).toBeNull();
+    expect(b7.querySelector('[data-testid="gate-action-contact-owner"]')?.textContent).toContain('Acme Team');
+
+    expect(container!.querySelector('.om-sa-model-yearend-wrap')).toBeNull();
+    expect(onUpgradeBarClick).not.toHaveBeenCalled();
+
+    // Control group: Team Owner retains B6/B7 primary upgrade CTAs and ModelPickerUpgradeBar.
+    const teamOwnerAccount = {
+      state: 'signed-in' as const,
+      plan: 'pro',
+      balance: '10.00',
+      activeWorkspace: { workspaceType: 'team' as const, role: 'owner' as const, name: 'Acme Team' },
+    };
+    vi.spyOn(accountSettings, 'useAccountSummary').mockReturnValue({
+      account: teamOwnerAccount,
+      loading: false,
+      refresh: vi.fn(async () => teamOwnerAccount),
+    } as ReturnType<typeof accountSettings.useAccountSummary>);
+
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <div>
+            <GateActionCard
+              card={{ id: 'b6-owner', kind: 'concurrency_limit', activeCount: 5, limitCount: 5 }}
+              handoffKey="team-owner:b6"
+            />
+            <GateActionCard
+              card={{ id: 'b7-owner', kind: 'upgrade_tier', currentPlan: 'pro' }}
+              handoffKey="team-owner:b7"
+            />
+            <ModelPickerUpgradeBar copy="Year-End 60% off · Unlock 4K" onClick={onUpgradeBarClick} />
+          </div>
+        </I18nProvider>,
+      );
+    });
+
+    const b6Owner = container!.querySelector<HTMLElement>('.om-sa-action-card[data-kind="concurrency_limit"]')!;
+    expect(b6Owner.querySelector('button[data-primary]')).not.toBeNull();
+    expect(b6Owner.querySelector('[data-testid="gate-action-contact-owner"]')).toBeNull();
+
+    const b7Owner = container!.querySelector<HTMLElement>('.om-sa-action-card[data-kind="upgrade_tier"]')!;
+    expect(b7Owner.querySelector('button[data-primary]')).not.toBeNull();
+    expect(b7Owner.querySelector('[data-testid="gate-action-contact-owner"]')).toBeNull();
+
+    expect(container!.querySelector('.om-sa-model-yearend-wrap')).not.toBeNull();
+  });
+
+  it('locks Seedream size fields and resolves dynamic Max/Ultra plan targeting for compound 4K / 8K labels', async () => {
+    expect(requiredPlanForResolution('2K')).toBe('pro');
+    expect(requiredPlanForResolution('2K / 4K')).toBe('max');
+    expect(requiredPlanForResolution('3K')).toBe('max');
+    expect(requiredPlanForResolution('4K')).toBe('max');
+    expect(requiredPlanForResolution('3840x2160')).toBe('max');
+    expect(requiredPlanForResolution('4K / 8K')).toBe('ultra');
+    expect(requiredPlanForResolution('8K')).toBe('ultra');
+    expect(requiredPlanForResolution('7680x4320')).toBe('ultra');
+    expect(requiredPlanForResolution('2160p')).toBe('max');
+
+    vi.spyOn(campaignAttribution, 'useBlackFridayActive').mockReturnValue(false);
+    const personalProAccount = { state: 'signed-in' as const, plan: 'pro', balance: '10.00' };
+    vi.spyOn(accountSettings, 'useAccountSummary').mockReturnValue({
+      account: personalProAccount,
+      loading: false,
+      refresh: vi.fn(async () => personalProAccount),
+    } as ReturnType<typeof accountSettings.useAccountSummary>);
+
+    const seedreamModel = {
+      id: 'account:seedream-5-0-lite',
+      provider: 'account',
+      modelId: 'seedream-5-0-lite',
+      label: 'Seedream 5.0 Flash',
+      modality: 'image',
+      mode: 'text-to-image',
+      source: 'live',
+      generationOptions: {
+        fields: [
+          {
+            key: 'size',
+            standardKey: 'size',
+            label: 'Resolution',
+            kind: 'choice' as const,
+            default: '1K',
+            choices: [
+              { value: '1K', label: '1K' },
+              { value: '2K', label: '2K' },
+              { value: '4K', label: '4K' },
+              { value: '8K', label: '8K' },
+            ],
+          },
+        ],
+      },
+    } as unknown as Model;
+
+    const onLocked = vi.fn();
+    await render(
+      <ModelParameterPills
+        modality="image"
+        model={seedreamModel}
+        values={{ size: '1K' }}
+        inlineParameters={resolveSubmittedMediaParameters(seedreamModel, { size: '1K' }, 'image', false)}
+        onChange={vi.fn()}
+        openMenu={null}
+        onOpenMenuChange={vi.fn()}
+        isLockedResolution={val => ['4k', '8k'].includes(val.toLowerCase())}
+        onLockedResolutionClick={onLocked}
+      />,
+    );
+
+    // Seedream `size` field must render locked resolution listbox, not plain pills.
+    const listbox = container!.querySelector('.om-sa-resolution-list');
+    expect(listbox).not.toBeNull();
+    const lockedRows = listbox!.querySelectorAll('[role="option"][data-locked="true"]');
+    expect(lockedRows.length).toBe(2);
+
+    // Non-campaign upgrade bar for Pro user locking 4K / 8K targets Max and lists only 4K (the tier Max unlocks).
+    const upgradeBar = container!.querySelector<HTMLButtonElement>('.om-sa-model-yearend-bar');
+    expect(upgradeBar).not.toBeNull();
+    expect(upgradeBar!.textContent).toContain('Upgrade to Max to unlock 4K');
+    await act(async () => {
+      upgradeBar!.click();
+    });
+    expect(onLocked).toHaveBeenCalledWith('4K', '4K');
+
+    // Opening MonetizationGateModal with 4K or pixel-dimension 3840x2160 resolves requiredPlan='max', not 'pro'.
+    openResolutionGate({ resolutionLabel: '3840x2160', studioId: 'super_agent', modality: 'image' });
+    expect(getMonetizationGateSnapshot()?.requiredPlan).toBe('max');
+
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <MonetizationGateModal />
+        </I18nProvider>,
+      );
+    });
+    const modalText = document.body.querySelector('.om-mg-popup')?.textContent ?? '';
+    expect(modalText).toContain('OpenDesign Max or above');
+    expect(modalText).not.toContain('OpenDesign Pro or above');
+
+    // Compound "4K / 8K" or 8K/7680x4320 resolves to Ultra so every listed resolution is unlocked.
+    closeMonetizationGate();
+    openResolutionGate({ resolutionLabel: '4K / 8K', studioId: 'super_agent', modality: 'image' });
+    expect(getMonetizationGateSnapshot()?.requiredPlan).toBe('ultra');
+    closeMonetizationGate();
+    openResolutionGate({ resolutionLabel: '7680x4320', studioId: 'super_agent', modality: 'image' });
+    expect(getMonetizationGateSnapshot()?.requiredPlan).toBe('ultra');
   });
 });

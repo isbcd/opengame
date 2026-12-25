@@ -1,6 +1,5 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import type { SuperAgentFileOperation } from '../../../shared/super-agent';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { Tooltip } from '../components/ui/Tooltip';
@@ -316,7 +315,7 @@ function ChangedTreeNodeList({
                 </span>
               </Button>
               {canOpenViewer && (
-                <IconButton
+                <Button
                   variant="ghost"
                   size="xs"
                   className="om-sa-file-copy-btn size-ctl-sm"
@@ -326,7 +325,7 @@ function ChangedTreeNodeList({
                   icon={<RiExternalLinkLine size={12} />}
                 />
               )}
-              <IconButton
+              <Button
                 variant="ghost"
                 size="xs"
                 className="om-sa-file-copy-btn size-ctl-sm"

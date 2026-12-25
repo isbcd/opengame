@@ -1,5 +1,4 @@
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
 import { NativeSelect } from "../ui/FormField";
 import { useI18n } from "../../i18n/I18n";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -407,14 +406,15 @@ export function FlatColorGradingSection({
                   </option>
                 ))}
               </NativeSelect>
-              <IconButton variant="plain" aria-label={t("Import .cube LUT")}
+              <Button variant="plain" aria-label={t("Import .cube LUT")}
                 type="button"
                 disabled={!onImportAssets}
                 onClick={() => lutInputRef.current?.click()}
                 title={t("Import .cube LUT")}
                 className="shrink-0 text-panel-text-4 hover:text-panel-text-1 disabled:cursor-not-allowed disabled:opacity-40"
-                icon={<Plus size={12} />}
-              />
+              >
+                <Plus size={12} />
+              </Button>
               <input
                 ref={lutInputRef}
                 type="file"
@@ -449,25 +449,27 @@ export function FlatColorGradingSection({
           {t("Finish")}</div>
         <div className="flex items-center gap-1.5">
           <div className="flex-1">{renderDetailSlider("vignette")}</div>
-          <IconButton variant="plain" aria-label={t("Vignette settings")}
+          <Button variant="plain" aria-label={t("Vignette settings")}
             type="button"
             data-flat-grade-settings="vignette"
             title={t("Vignette settings")}
             onClick={() => setDetailSettingsOpen((c) => (c === "vignette" ? null : "vignette"))}
             className="shrink-0 text-panel-text-4 hover:text-panel-text-1"
-            icon={<Settings size={12} />}
-          />
+          >
+            <Settings size={12} />
+          </Button>
         </div>
         <div className="flex items-center gap-1.5">
           <div className="flex-1">{renderDetailSlider("grain")}</div>
-          <IconButton variant="plain" aria-label={t("Grain settings")}
+          <Button variant="plain" aria-label={t("Grain settings")}
             type="button"
             data-flat-grade-settings="grain"
             title={t("Grain settings")}
             onClick={() => setDetailSettingsOpen((c) => (c === "grain" ? null : "grain"))}
             className="shrink-0 text-panel-text-4 hover:text-panel-text-1"
-            icon={<Settings size={12} />}
-          />
+          >
+            <Settings size={12} />
+          </Button>
         </div>
         {detailSettingsOpen && (
           <div className="space-y-0.5 border-l-2 border-panel-border-input pl-2.5">

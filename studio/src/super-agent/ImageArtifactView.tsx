@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RiErrorWarningLine, RiLoader4Line, RiZoomInLine, RiZoomOutLine } from 'open-design-ui/icons';
@@ -69,7 +68,7 @@ export function ImageArtifactView({
   return (
     <div className="om-sa-media-stage" data-kind="image">
       <div className="om-sa-zoom-bar">
-        <IconButton size="xs"
+        <Button size="xs"
           variant="ghost"
           className="motion-icon-button"
           aria-label={t('Zoom out')}
@@ -87,7 +86,7 @@ export function ImageArtifactView({
         >
           {Math.round(zoom * 100)}%
         </Button>
-        <IconButton size="xs"
+        <Button size="xs"
           variant="ghost"
           className="motion-icon-button"
           aria-label={t('Zoom in')}

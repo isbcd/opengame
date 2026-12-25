@@ -15,7 +15,6 @@ import { FreePlanGenerationGate } from './EntitlementTouchpointCards';
 import { needsUnifiedCloudMediaUpgrade } from './imageMenuModels';
 import { getStudioRandomInspirations, pickNextRandomInspiration, resolvePromptStarterStudio } from '../super-agent/studioPromptStarters';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useId, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import {
   buildCapabilityParameters,
@@ -40,7 +39,8 @@ import type { StudioCreation } from './CreativeWorkspace';
 import { GenerationModelPickers, CreationModelPicker } from './GenerationModelPickers';
 import { emptyParameters, requestParameters, type ParameterDraft } from './GenerationParameters';
 import { setPendingAttribution } from './entitlementAttribution';
-import { handleMonetizationGateError, openBalanceGate } from './monetization/monetizationGateBus';
+import { handleMonetizationGateError } from './monetization/monetizationGateBus';
+import { openModelPickerPricing } from './ModelPickerMenu';
 import * as tracking from './pageTracking';
 import { send } from './reporting';
 import { trackV2ElementClicked, trackV2ElementViewedWithEntryId } from './trackingV2';
@@ -491,14 +491,15 @@ export function SoundComposer({
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const settingsButton = modelProvidersEnabled ? (
     <Tooltip label={t('Model providers')}>
-      <IconButton
+      <Button
         type="button"
         variant="plain"
         className="om-nav-item om-sound-reset-icon"
         aria-label={t('Model providers')}
         onClick={openModelSettings}
-        icon={<RiSettings3Line size={14} />}
-      />
+      >
+        <RiSettings3Line size={14} />
+      </Button>
     </Tooltip>
   ) : null;
 
@@ -734,7 +735,25 @@ export function SoundComposer({
         <section className="om-sound-block om-sound-model-block">
           <div className="om-creation-model">
             {studio.guestPreview ? (
-              <GenerationModelPickers models={compatible} preferred={preferred} modelHeading={fallbackModelHeading} disabled={!compatible.length} onChoose={studio.chooseModel} />
+              <GenerationModelPickers
+                models={compatible}
+                providers={gateway?.status.providers}
+                preferred={preferred}
+                modelHeading={fallbackModelHeading}
+                disabled={!compatible.length}
+                guestLocked={cloudGuestSubmit}
+                onLockedModelClick={() => {
+                  const entryId = tracking.newTrackingId();
+                  openModelPickerPricing({
+                    locale,
+                    entryId,
+                    studioId,
+                    modality: 'audio',
+                    account,
+                  });
+                }}
+                onChoose={studio.chooseModel}
+              />
             ) : !cloudGuestSubmit && gateway && !failed && compatible.length > 0 ? (
               <CreationModelPicker
                 models={compatible}
@@ -743,7 +762,6 @@ export function SoundComposer({
                 account={account}
                 providerHeading={providerHeading}
                 modelHeading={<span className="om-eyebrow">{t('Model')}</span>}
-                suppressCampaign
                 disabled={busy}
                 onChoose={model => studio.chooseModel(model)}
                 onLockedModelClick={() => {
@@ -759,13 +777,12 @@ export function SoundComposer({
                     },
                     v2SoundCtx,
                   );
-                  openBalanceGate({
-                    reason: 'plan_not_included',
-                    pageName: 'creative_studio',
+                  openModelPickerPricing({
+                    locale,
+                    entryId,
                     studioId,
                     modality: 'audio',
-                    entryId,
-                    hookId: 'model_picker_upgrade',
+                    account,
                   });
                 }}
                 onManageProviders={modelProvidersEnabled ? openModelSettings : undefined}

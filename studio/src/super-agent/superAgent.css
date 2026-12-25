@@ -2815,7 +2815,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
 
 .om-sa-model-row[data-active],
 .om-sa-model-row[data-active]:hover {
-  background: var(--motion-accent-soft);
+  background: light-dark(var(--motion-raised), var(--motion-chrome-active));
 }
 
 .om-sa-model-row-main {
@@ -2894,7 +2894,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
 }
 
 .om-sa-model-check {
-  color: var(--motion-accent);
+  color: var(--motion-strong);
   flex-shrink: 0;
 }
 
@@ -2916,7 +2916,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
 
 .om-sa-model-row[data-active] .om-sa-model-option-text strong {
   font-weight: var(--motion-weight-semibold);
-  color: var(--motion-accent);
+  color: var(--motion-strong);
 }
 
 .om-sa-model-tag {
@@ -3039,19 +3039,19 @@ button.om-sa-stream-title:hover:not(:disabled) {
 
 :where([data-theme='paper']) .om-sa-model-yearend-bar {
   background: linear-gradient(
-    100deg,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 10%, var(--motion-inset)) 0%,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 22%, var(--motion-inset)) 100%
+    108deg,
+    color-mix(in srgb, var(--motion-yearend-arcade-violet) 12%, var(--motion-panel)) 0%,
+    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 20%, var(--motion-panel)) 100%
   );
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--motion-yearend-arcade-violet) 20%, transparent);
   color: var(--motion-yearend-arcade-extrude-1);
 }
 
 :where([data-theme='paper']) .om-sa-model-yearend-bar:hover {
   background: linear-gradient(
-    100deg,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 15%, var(--motion-inset)) 0%,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 30%, var(--motion-inset)) 100%
+    108deg,
+    color-mix(in srgb, var(--motion-yearend-arcade-violet) 15%, var(--motion-panel)) 0%,
+    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 20%, var(--motion-panel)) 100%
   );
 }
 
@@ -11102,9 +11102,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
   border-color: var(--motion-border-subtle);
 }
 
-.om-sa-action-card-copy {
-  min-width: 0;
-}
+.om-sa-action-card-copy { min-width: 0; }
 
 .om-sa-action-card-main {
   display: flex;
@@ -11116,12 +11114,14 @@ button.om-sa-stream-title:hover:not(:disabled) {
 
 .om-sa-action-card-title {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--motion-space-8);
-  flex: 1 1 180px;
+  flex: 1 1 0;
   min-width: 0;
 }
+
+.om-sa-action-card-main > .om-sa-action-card-title { flex: 0 0 auto; }
 
 .om-sa-action-card-title strong {
   font-size: var(--motion-text-md);
@@ -11246,10 +11246,11 @@ button.om-sa-stream-title:hover:not(:disabled) {
   color: var(--motion-creation-home-accent-ink);
 }
 
-/* Structured three-band layout for paid upgrade / concurrency cards (black inset card spec, full 780px width) */
+/* Structured three-band layout for paid upgrade / concurrency cards (elevated panel surface) */
 .om-sa-action-card-structured {
   flex-flow: column nowrap;
   align-items: stretch;
+  justify-content: flex-start;
   gap: 0;
   padding: 0;
   overflow: hidden;
@@ -11257,22 +11258,22 @@ button.om-sa-stream-title:hover:not(:disabled) {
 
 .om-sa-action-card-head {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--motion-space-6) var(--motion-space-10);
+  gap: var(--motion-space-10);
   padding: var(--motion-space-14) var(--motion-space-16) var(--motion-space-6);
   background: transparent;
 }
 
 .om-sa-action-card-tag[data-tone='yearend'] {
-  background: color-mix(in srgb, var(--motion-yearend-arcade-orchid) 16%, transparent);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 20%, transparent);
   color: var(--motion-yearend-arcade-badge-fg);
   font-weight: var(--motion-weight-semibold);
 }
 
 :where([data-theme='paper']) .om-sa-action-card-tag[data-tone='yearend'] {
-  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 12%, transparent);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 14%, transparent);
   color: var(--motion-yearend-arcade-extrude-1);
 }
 
@@ -11337,21 +11338,21 @@ button.om-sa-stream-title:hover:not(:disabled) {
   border-radius: var(--motion-radius-md);
   background: linear-gradient(
     108deg,
-    color-mix(in srgb, var(--motion-yearend-arcade-violet) 32%, var(--motion-panel)) 0%,
-    color-mix(in srgb, var(--motion-yearend-arcade-neon) 32%, var(--motion-panel)) 100%
+    color-mix(in srgb, var(--motion-panel) 20%, var(--motion-yearend-arcade-violet)) 0%,
+    color-mix(in srgb, var(--motion-panel) 20%, var(--motion-yearend-arcade-neon)) 100%
   );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--motion-yearend-arcade-white) 8%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--motion-yearend-arcade-white) 14%, transparent);
   color: var(--motion-yearend-arcade-white);
 }
 
 :where([data-theme="paper"]) .om-sa-action-card-promo {
   background: linear-gradient(
     108deg,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 10%, var(--motion-inset)) 0%,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 20%, var(--motion-inset)) 100%
+    color-mix(in srgb, var(--motion-yearend-arcade-violet) 12%, var(--motion-panel)) 0%,
+    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 20%, var(--motion-panel)) 100%
   );
-  box-shadow: none;
-  color: var(--motion-strong);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--motion-yearend-arcade-violet) 20%, transparent);
+  color: var(--motion-yearend-arcade-extrude-1);
 }
 
 .om-sa-action-card-promo-copy {
@@ -11396,8 +11397,8 @@ button.om-sa-stream-title:hover:not(:disabled) {
 }
 
 :where([data-theme="paper"]) .om-sa-action-card-promo-badge {
-  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 12%, transparent);
-  color: var(--motion-yearend-arcade-extrude-1);
+  background: var(--motion-yearend-arcade-violet);
+  color: var(--motion-yearend-arcade-white);
 }
 
 .om-sa-action-card-foot {
@@ -13201,12 +13202,20 @@ button.om-sa-stream-title:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: var(--motion-space-8);
+  width: 100%;
+  max-width: 520px;
 }
 
 /* The current quote is actionable. Prior quotes stay compact in their own turns. */
-.om-super-agent .om-sa-approval.om-sa-tv-quote {
-  background: var(--design-card);
+.om-super-agent .om-sa-approval.om-sa-tv-quote,
+.om-super-agent .om-sa-approval.om-sa-tv-quote[data-tv-quote-state='confirmed'],
+.om-super-agent .om-sa-approval.om-sa-tv-quote[data-tv-quote-state='covered'] {
   gap: var(--motion-space-10);
+  padding: var(--motion-space-14) var(--motion-space-16);
+  border: 1px solid var(--motion-border-subtle);
+  border-radius: var(--motion-radius-xl);
+  background: var(--motion-panel);
+  color: var(--motion-text);
 }
 
 .om-sa-tv-quote .om-sa-approval-title-row {
@@ -13301,6 +13310,53 @@ button.om-sa-stream-title:hover:not(:disabled) {
   display: grid;
   max-height: 12em;
   overflow-y: auto;
+}
+
+.om-sa-approval.om-sa-tv-quote .om-sa-approval-title-row {
+  flex-wrap: nowrap;
+  justify-content: space-between;
+}
+
+.om-sa-approval.om-sa-tv-quote .om-sa-approval-title {
+  font-size: var(--motion-text-md);
+  font-weight: var(--motion-weight-semibold);
+  line-height: 1.35;
+  min-width: 0;
+}
+
+.om-sa-approval.om-sa-tv-quote .om-sa-approval-target {
+  flex-shrink: 0;
+  padding: var(--motion-space-2) var(--motion-space-6);
+  border-radius: var(--motion-radius-sm);
+  background: color-mix(in srgb, var(--motion-warning) 14%, transparent);
+  color: var(--motion-warning);
+  font-family: inherit;
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-medium);
+}
+
+.om-sa-approval.om-sa-tv-quote[data-tv-quote-state='confirmed'] .om-sa-approval-target,
+.om-sa-approval.om-sa-tv-quote[data-tv-quote-state='covered'] .om-sa-approval-target {
+  background: color-mix(in srgb, var(--motion-success) 14%, transparent);
+  color: var(--motion-success);
+}
+
+.om-sa-approval.om-sa-tv-quote .om-sa-approval-summary {
+  color: var(--motion-muted);
+}
+
+.om-sa-approval.om-sa-tv-quote .om-sa-approval-pre {
+  background: var(--motion-inset);
+  border: 1px solid var(--motion-border-subtle);
+}
+
+.om-sa-approval.om-sa-tv-quote .om-sa-approval-actions {
+  justify-content: flex-end;
+  padding-top: var(--motion-space-2);
+}
+
+.om-sa-approval.om-sa-tv-quote .om-sa-approval-btn {
+  border-radius: var(--motion-radius-md);
 }
 
 .om-sa-tv-quote-error {

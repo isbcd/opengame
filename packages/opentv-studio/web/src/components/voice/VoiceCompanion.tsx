@@ -3,6 +3,7 @@ import { useI18n } from '../../store/useI18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { getHost } from '../../host';
 import { getTranslations } from '../../i18n';
 import { canTryStreaming, connectStreamingAsr, encodeWav16k, SAMPLE_RATE_TARGET, openVoiceCapture, useVoiceInput } from './useVoiceInput';
@@ -3313,7 +3314,7 @@ export function VoiceCompanion({ position, startListening, temporaryExpansion, o
               {(visionModelSpec.startsWith('local:') || visionModelSpec.startsWith('ollama:')) && (
                 <div className="otv-sk-ctrl-row">
                   <span className="otv-sk-ctrl-label">{isZh ? '本地地址' : 'Endpoint'}</span>
-                  <input
+                  <Input
                     className="otv-vc-input"
                     value={customLocalUrl}
                     onChange={(e) => handleChangeLocalUrl(e.target.value)}
@@ -3377,7 +3378,7 @@ export function VoiceCompanion({ position, startListening, temporaryExpansion, o
                 void submitTurn(val, true);
               }}
             >
-              <input
+              <Input
                 className="otv-vc-input"
                 value={textInput}
                 onChange={(e) => setTextInput(e.target.value)}

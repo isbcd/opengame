@@ -4,6 +4,7 @@ import { getGameFetch } from '../../gameHostBoundary/api';
 import { useCloudFeatureEnabled } from '../../utils/cloudFeatures';
 import { downloadPackage } from './gamePackage';
 import { Button } from 'open-design-ui/button';
+import { Checkbox } from 'open-design-ui/checkbox';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { useI18n } from '../../i18n/I18n';
 import { useAccountSummary } from '../../motion/AccountSettings';
@@ -701,19 +702,18 @@ function OpenDesignChoice({
         </>
       ) : (
         <div className="om-gp-od-line" data-failed={session.linkError ? true : undefined}>
-          <label className="om-gp-od-line-text">
-            <input
-              type="checkbox"
-              checked={session.linkToo}
-              disabled={session.linkPublishing}
-              onChange={event => gamePublishActions.setLinkToo(session.artifactId, event.target.checked)}
-            />
+          <Checkbox
+            className="om-gp-od-line-text"
+            checked={session.linkToo}
+            disabled={session.linkPublishing}
+            onChange={event => gamePublishActions.setLinkToo(session.artifactId, event.target.checked)}
+          >
             <span>
               {session.linkPublishing ? t('Publishing on OpenDesign…')
                 : session.linkError ? (session.linkError.authRequired ? t('Sign in to OpenDesign to publish your play link.') : t('Publishing failed: {message}', { message: session.linkError.message }))
                   : t('Also publish on OpenDesign')}
             </span>
-          </label>
+          </Checkbox>
           {!session.linkPublishing && !needsSignIn && (
             <Button
               variant="plain"

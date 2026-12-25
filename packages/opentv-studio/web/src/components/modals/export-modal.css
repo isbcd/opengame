@@ -1,14 +1,24 @@
-.otv-modal.otv-export {
+[data-slot='modal-panel'][data-odui-component='modal'].otv-export {
+  width: min(720px, calc(100vw - var(--od-space-32)));
   max-width: 720px;
+  max-height: 88vh;
   min-height: min(388px, 88vh);
   --export-label: 76px;
   --export-pad: var(--od-space-24);
   font-size: var(--od-text-md);
 }
 
-.otv-export .otv-modal-header {
-  padding-inline: var(--export-pad);
+[data-slot='modal-panel'][data-odui-component='modal'].otv-export > h2 {
+  padding-inline: var(--export-pad) var(--od-space-48);
   border-bottom: 0;
+}
+
+.otv-export-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .otv-export .otv-modal-body {
@@ -94,8 +104,7 @@
   color: var(--otv-description);
 }
 
-.otv-export-row .otv-select-trigger,
-.otv-export-name .otv-input {
+.otv-export-row .otv-select-trigger {
   width: 100%;
   height: calc(var(--od-control) + var(--od-space-4));
   background: var(--otv-surface-2);
@@ -107,24 +116,13 @@
   background: var(--otv-hover);
 }
 
-.otv-export-name {
-  position: relative;
-  min-width: 0;
+.otv-export-name-input {
+  width: 100%;
+  height: calc(var(--od-control) + var(--od-space-4));
+  font-size: var(--od-text-md);
 }
 
-.otv-export-name .otv-input {
-  padding-right: var(--od-space-56);
-}
-
-.otv-export-name .otv-input:focus {
-  border-color: var(--otv-focus);
-}
-
-.otv-export-name > span {
-  position: absolute;
-  top: 50%;
-  right: var(--od-space-12);
-  transform: translateY(-50%);
+.otv-export-ext {
   color: var(--otv-description);
   pointer-events: none;
 }
@@ -314,7 +312,7 @@
 }
 
 @media (max-width: 640px) {
-  .otv-modal.otv-export {
+  [data-slot='modal-panel'][data-odui-component='modal'].otv-export {
     --export-pad: var(--od-space-14);
   }
   .otv-export-tabs {

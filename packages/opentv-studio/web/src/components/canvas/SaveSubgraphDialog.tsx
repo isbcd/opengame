@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import RiBookmarkLine from 'open-design-ui/icons/bookmark-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Checkbox } from 'open-design-ui/checkbox';
+import { Input } from 'open-design-ui/input';
 import { isWorkflowSnippetTemplate } from '@shared/subgraph-snippet';
 import { useAppStore } from '@/store/useAppStore';
 
@@ -92,7 +93,7 @@ export const SaveSubgraphDialog: React.FC<SaveSubgraphDialogProps> = ({
             <RiBookmarkLine size={15} aria-hidden="true" />
             <span>{isZh ? '沉淀为可复用工作流片段' : 'Save Reusable Workflow Snippet'}</span>
           </div>
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"
@@ -111,10 +112,10 @@ export const SaveSubgraphDialog: React.FC<SaveSubgraphDialogProps> = ({
 
         <label className="otv-subgraph-field">
           <span>{isZh ? '片段 / 技能名称' : 'Snippet / Skill Name'}</span>
-          <input
+          <Input
             ref={inputRef}
             type="text"
-            className="otv-input"
+            size="default"
             data-testid="save-subgraph-name-input"
             maxLength={128}
             placeholder={isZh ? '例如：角色三视图生成流' : 'e.g. Character Turnaround Flow'}
@@ -128,9 +129,9 @@ export const SaveSubgraphDialog: React.FC<SaveSubgraphDialogProps> = ({
 
         <label className="otv-subgraph-field">
           <span>{isZh ? '用途说明（可选）' : 'Description (optional)'}</span>
-          <input
+          <Input
             type="text"
-            className="otv-input"
+            size="default"
             data-testid="save-subgraph-desc-input"
             maxLength={400}
             placeholder={isZh ? '说明适用场景或提示词替换点' : 'Describe when to reuse this subgraph'}
@@ -165,18 +166,17 @@ export const SaveSubgraphDialog: React.FC<SaveSubgraphDialogProps> = ({
           </label>
         )}
 
-        <label className="otv-subgraph-check">
-          <input
-            type="checkbox"
-            checked={exposeAsSkill}
-            onChange={(e) => setExposeAsSkill(e.target.checked)}
-          />
+        <Checkbox
+          className="otv-subgraph-check"
+          checked={exposeAsSkill}
+          onChange={(e) => setExposeAsSkill(e.target.checked)}
+        >
           <span>
             {isZh
               ? '标记为可调用自定义技能（同步展示在添加节点与技能检索中）'
               : 'Mark as reusable custom skill (available in Add Node & skill search)'}
           </span>
-        </label>
+        </Checkbox>
 
         {error && <div className="otv-subgraph-error" role="alert">{error}</div>}
 

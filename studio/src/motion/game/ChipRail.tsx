@@ -1,4 +1,4 @@
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import { useCallback, useEffect, useRef, useState, type HTMLAttributes, type MutableRefObject } from 'react';
 import { useI18n } from '../../i18n/I18n';
 import './chipRail.css';
@@ -54,25 +54,27 @@ export function ChipRail({ className, trackRef, children, ...rest }: ChipRailPro
   return (
     <div className="om-chip-rail" data-overflow-start={overflow.start || undefined} data-overflow-end={overflow.end || undefined}>
       {overflow.start && (
-        <IconButton
+        <Button
           variant="plain"
           className="om-chip-rail-arrow"
           data-edge="start"
           aria-label={t('Scroll left')}
           onClick={() => page(-1)}
-          icon={<RiArrowLeftSLine size={18} />}
-        />
+        >
+          <RiArrowLeftSLine size={18} />
+        </Button>
       )}
       <div ref={setTrack} className={`${className} om-chip-rail-track`} {...rest}>{children}</div>
       {overflow.end && (
-        <IconButton
+        <Button
           variant="plain"
           className="om-chip-rail-arrow"
           data-edge="end"
           aria-label={t('Scroll right')}
           onClick={() => page(1)}
-          icon={<RiArrowRightSLine size={18} />}
-        />
+        >
+          <RiArrowRightSLine size={18} />
+        </Button>
       )}
     </div>
   );

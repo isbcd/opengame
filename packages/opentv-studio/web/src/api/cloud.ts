@@ -1,4 +1,5 @@
-import { apiPath } from '../../../../../shared/public-base.ts';
+import { apiPath, fromPublic } from '../../../../../shared/public-base.ts';
+import { tvRoute } from '../../../../../shared/tv-route.ts';
 import { cloudFeatures } from '../../../../../packages/opentv-shared/cloud-features.ts';
 import { workspaceHeader } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { WorkflowJob } from '../../../../../packages/opentv-shared/types.ts';
@@ -9,13 +10,45 @@ type Features = Partial<Record<keyof typeof cloudFeatures, boolean>>;
 let generation = 0;
 type Scope = { generation: number; id: string; controller: AbortController; features?: Features };
 let scope: Scope | undefined;
+let cloudGuest = false;
 const listeners = new Set<() => void>();
 
 export const cloudScope = () => scope;
 export const isCloud = () => !!scope;
+export const isCloudGuest = () => !!scope && cloudGuest;
 export const cloudSignal = () => scope?.controller.signal;
 export const cloudEnabled = (key: keyof typeof cloudFeatures) =>
   !scope || (cloudFeatures[key] && scope.features?.[key] === true);
+
+export function setCloudGuest(next: boolean) {
+  if (cloudGuest === next) return;
+  cloudGuest = next;
+  listeners.forEach(listener => listener());
+}
+
+export function requestHostAuth(
+  returnPath?: string,
+  hookId?: 'studio_entry' | 'template_use' | 'studio_generate' | 'session_expired_401',
+) {
+  if (typeof window === 'undefined' || window.self === window.top) return false;
+  let targetPath = returnPath;
+  if (!targetPath) {
+    const rawPath = fromPublic(window.location.pathname);
+    const stripped = rawPath.startsWith('/opentv-app')
+      ? rawPath.slice('/opentv-app'.length) || '/'
+      : rawPath || '/';
+    targetPath = stripped + window.location.search;
+  }
+  window.parent.postMessage(
+    {
+      type: 'opentv:auth-required',
+      returnPath: tvRoute(targetPath).path,
+      ...(hookId ? { hookId } : {}),
+    },
+    window.location.origin,
+  );
+  return true;
+}
 
 export function cloudNodeBusy(jobs: WorkflowJob[], project: string | null, canvas: string | null, node: string) {
   return isCloud() && jobs.some(job => job.projectId === project && job.canvasId === canvas &&
@@ -43,6 +76,9 @@ export function switchWorkspace(id?: string) {
   const previous = scope;
   if (previous?.id && previous.id !== id) {
     clearWorkspaceSignedCache(previous.id);
+  }
+  if (id && /^[\w-]+$/.test(id)) {
+    cloudGuest = false;
   }
   scope = id === undefined ? undefined : { generation: ++generation, id, controller: new AbortController() };
   previous?.controller.abort();

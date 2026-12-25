@@ -1,4 +1,4 @@
-import { isCloud, cloudSignal } from './cloud.ts';
+import { isCloud, isCloudGuest, cloudSignal } from './cloud.ts';
 import { workflowJob, type JobRow } from './cloudJobs.ts';
 import { getHost } from '../host.ts';
 import { connectJobEvents, notifyJobProgress } from './job-poll.ts';
@@ -9,7 +9,7 @@ import type { AppEvent, WorkflowJob } from '@shared/types';
 type ApiEvents = EventTarget & Pick<EventSource, 'readyState' | 'close'>;
 
 export function openApiEvents(projectId?: string | null): ApiEvents {
-  if (!canOpenEvents()) {
+  if (!canOpenEvents() || isCloudGuest()) {
     return Object.assign(new EventTarget(), { readyState: EventSource.CLOSED, close() {} });
   }
   const cloud = isCloud();
@@ -64,7 +64,7 @@ export function subscribeEvents(
   projectId?: string | null,
   options?: { pauseWhenHidden?: boolean },
 ): () => void {
-  if (typeof EventSource === 'undefined') return () => {};
+  if (typeof EventSource === 'undefined' || isCloudGuest()) return () => {};
   let source: ReturnType<typeof openApiEvents> | null = null;
   let closed = false;
   let reconnectTimer: number | null = null;

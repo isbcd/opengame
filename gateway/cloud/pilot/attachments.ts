@@ -25,6 +25,7 @@ import { isUuid } from '../../../shared/project-validation.ts';
 import type { ScenarioRun } from '../../../shared/scenario-runs.ts';
 import { findScenario, type ScenarioDefinition } from '../../../shared/scenarios.ts';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent.ts';
+import { isWorkflowChannelPack, type WorkflowChannelPack } from '../../../shared/workflow-channel.ts';
 import { SANDBOX_WORKSPACE_ROOT } from '../../../shared/agent-projects.ts';
 import { gameAttachmentPath, type GameAttachmentCopy } from '../shelf/attachments.ts';
 import { CloudTurnError } from './models.ts';
@@ -343,12 +344,14 @@ type Resolved =
       run: ScenarioRun;
       designStudioEnabled: boolean;
       locale?: string;
+      workflowChannel?: WorkflowChannelPack;
       poolFiles: ResolvedWorkflowPoolFile[];
     }
   | {
       kind: 'workflow-template';
       scenario: ScenarioDefinition;
       designStudioEnabled: boolean;
+      workflowChannel?: WorkflowChannelPack;
     };
 
 /** Checks every attachment against what the server stored; throws a `CloudTurnError` for one it cannot hand over. */
@@ -361,6 +364,10 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       if (sawWorkflow || !attachment.id) {
         throw unsupported();
       }
+      if (attachment.workflowChannel !== undefined && !isWorkflowChannelPack(attachment.workflowChannel)) {
+        throw unsupported();
+      }
+      const workflowChannel = attachment.workflowChannel;
       sawWorkflow = true;
       if (attachment.runId === undefined) {
         const scenario = findScenario(attachment.id);
@@ -369,6 +376,7 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
           kind: 'workflow-template',
           scenario,
           designStudioEnabled: sources.designStudioEnabled ?? Boolean(sources.hasDesign),
+          ...(workflowChannel ? { workflowChannel } : {}),
         });
         continue;
       }
@@ -414,6 +422,7 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
         run: bound.run,
         designStudioEnabled: bound.designStudioEnabled,
         ...(bound.locale ? { locale: bound.locale } : {}),
+        ...(workflowChannel ? { workflowChannel } : {}),
         poolFiles,
       });
       continue;
@@ -445,7 +454,7 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       const gameId = annotation.artifactKind === 'game-project' ? annotation.projectId : undefined;
       const designProjectId = annotation.artifactKind === 'design-project' ? annotation.projectId?.trim() || undefined : undefined;
       // Motion annotations were accepted before they carried the project; one without a valid project ID still goes.
-      const motion = annotation.artifactKind === 'motion-project' && isUuid(annotation.projectId) ? annotation.projectId : undefined;
+      const motion = motionAttachmentProjectId(attachment);
       if (gameId && !(await sources.hasGame(gameId))) {
         throw new CloudTurnError(404, 'annotation_game_not_found', PILOT_ATTACHMENT_MESSAGES.gameNotFound);
       }
@@ -687,6 +696,7 @@ export async function preparePilotAttachments(
           run: workflowItem.run,
           designStudioEnabled: workflowItem.designStudioEnabled,
           locale: workflowItem.locale,
+          ...(workflowItem.workflowChannel ? { workflowChannel: workflowItem.workflowChannel } : {}),
           poolAssetPaths,
           ...(options?.contextTags?.length ? { contextTags: options.contextTags } : {}),
         }));
@@ -694,6 +704,7 @@ export async function preparePilotAttachments(
         blocks.push(buildPilotWorkflowTemplateContext({
           scenario: workflowTemplateItem.scenario,
           designStudioEnabled: workflowTemplateItem.designStudioEnabled,
+          ...(workflowTemplateItem.workflowChannel ? { workflowChannel: workflowTemplateItem.workflowChannel } : {}),
           ...(options?.contextTags?.length ? { contextTags: options.contextTags } : {}),
         }));
       }
@@ -710,16 +721,41 @@ export async function preparePilotAttachments(
   };
 }
 
+// Legacy annotations can describe a selection without identifying a project.
+function motionAttachmentProjectId(item: SuperAgentResourceAttachment) {
+  const id = item.kind === 'motion-project' ? item.id
+    : item.kind === 'browser-annotation' && item.annotation?.artifactKind === 'motion-project' ? item.annotation.projectId
+    : undefined;
+  return isUuid(id) ? id : undefined;
+}
+
+/** An explicit attachment or annotation takes precedence over the open project in every studio. */
+export function attachedProjectTarget(attachments: readonly SuperAgentResourceAttachment[] | undefined) {
+  if (!attachments) return undefined;
+  for (let index = attachments.length - 1; index >= 0; index--) {
+    const item = attachments[index];
+    if (item.kind === 'game-project' && item.id) return { studio: 'game', projectId: item.id } as const;
+    if (item.kind === 'design-project' && item.id) return { studio: 'design', projectId: item.id } as const;
+    const motion = motionAttachmentProjectId(item);
+    if (motion) return { studio: 'motion', projectId: motion } as const;
+    if (item.kind === 'tv-project' && typeof item.id === 'string' && /^[\w-]{1,128}$/.test(item.id.trim())) {
+      return { studio: 'tv', projectId: item.id.trim() } as const;
+    }
+    if (item.kind === 'browser-annotation' && item.annotation?.projectId) {
+      const { artifactKind, projectId } = item.annotation;
+      if (artifactKind === 'game-project') return { studio: 'game', projectId } as const;
+      if (artifactKind === 'design-project') return { studio: 'design', projectId } as const;
+    }
+  }
+}
+
 /**
  * The Motion projects the turn's attachments name: attached Motion projects and the projects of Motion editor
  * annotations, in order and without repeats. IDs that are not Motion project IDs are left out.
  */
 export function attachedMotionProjectIds(attachments: readonly SuperAgentResourceAttachment[] | undefined): string[] {
-  const ids = (attachments ?? []).flatMap(attachment =>
-    attachment.kind === 'motion-project' ? [attachment.id]
-      : attachment.kind === 'browser-annotation' && attachment.annotation?.artifactKind === 'motion-project' ? [attachment.annotation.projectId]
-        : []);
-  return [...new Set(ids.filter(isUuid))];
+  const ids = (attachments ?? []).map(motionAttachmentProjectId);
+  return [...new Set(ids.filter(id => id !== undefined))];
 }
 
 /**

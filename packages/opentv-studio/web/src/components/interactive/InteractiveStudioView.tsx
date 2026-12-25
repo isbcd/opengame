@@ -5,7 +5,7 @@ import { useI18n } from '@/store/useI18n';
 import { use, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Badge } from 'open-design-ui/badge';
 import { Divider } from 'open-design-ui/divider';
 import {
@@ -108,6 +108,8 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
   const [story, setStory] = useState<Story | null>(null);
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
+  const interactiveSyncSeq = useAppStore(state => state.interactiveSyncSeq);
+  const lastSync = useRef(interactiveSyncSeq);
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [rendering, setRendering] = useState(false);
@@ -143,6 +145,12 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
   const videoCount = stages.filter(stage => stage === 'video').length;
   const node = story?.nodes.find(item => item.id === selected) ?? null;
 
+  useEffect(() => {
+    if (lastSync.current === interactiveSyncSeq) return;
+    lastSync.current = interactiveSyncSeq;
+    if (!isCloud() && saving === 'saved' && !saves.hasUnsavedChanges(saveKey)) setReload(current => current + 1);
+  }, [interactiveSyncSeq, saveKey, saves, saving]);
+
   // Reading the latest locale and selection must not restart the story request.
   const checkSaved = useEffectEvent((key: string) => {
     if (saves.hasUnsavedChanges(key)) throw new Error(studio.unsavedEdits);
@@ -176,6 +184,7 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
       checkSaved(key);
       const response = await interactiveApi.getStory(projectId, id);
       if (cancelled) return;
+      checkSaved(key);
       latest.current = response.story;
       setStory(response.story);
       selectStartNode(response.story.startNodeId);
@@ -659,11 +668,18 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
             </>
           )}
           {renaming && story ? (
-            <input autoFocus className="otv-ig-input otv-ig-rename-input" aria-label={studio.filmTitle}
-              data-testid="studio-title" value={story.title} disabled={busy}
+            <Input
+              autoFocus
+              size="small"
+              className="otv-ig-rename-input"
+              aria-label={studio.filmTitle}
+              data-testid="studio-title"
+              value={story.title}
+              disabled={busy}
               onChange={event => edit({ ...story, title: event.target.value })}
               onBlur={() => setRenaming(false)}
-              onKeyDown={event => { if (event.key === 'Enter' || event.key === 'Escape') setRenaming(false); }} />
+              onKeyDown={event => { if (event.key === 'Enter' || event.key === 'Escape') setRenaming(false); }}
+            />
           ) : (
             <Dropdown>
               <DropdownTrigger render={
@@ -802,7 +818,7 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
             )}
             <Dropdown>
               <DropdownTrigger render={
-                <IconButton size="sm" variant="ghost" disabled={busy} icon={<RiMoreLine size={16} />}
+                <Button size="sm" variant="ghost" disabled={busy} icon={<RiMoreLine size={16} />}
                   aria-label={studio.moreActions} />
               } />
               <DropdownContent container={portalContainer} placement="bottom-end" positionerClassName="otv-od-positioner">

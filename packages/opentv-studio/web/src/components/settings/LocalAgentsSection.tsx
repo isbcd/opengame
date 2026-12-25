@@ -15,7 +15,7 @@ import RiTerminalBoxLine from 'open-design-ui/icons/terminal-box-line';
 import { resolveAgentBrandId } from '@shared/brand-icons';
 import { formatReasoningLabel, getAgentModelItems, getLocalAgentProbeState } from '@shared/agent-utils';
 import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import type { LocalAgentInfo } from '@shared/types';
 import { useAppStore } from '../../store/useAppStore';
 import type { AgentModelsStatus } from '@shared/agent-models';
@@ -261,16 +261,15 @@ export function LocalAgentsSection() {
           )}
 
           <div className="otv-sc-list-search-row">
-            <div className="otv-sc-search-wrap">
-              <RiSearchLine size={13} />
-              <input
-                className="otv-sc-search-input"
-                value={agentQuery}
-                onChange={(e) => setAgentQuery(e.target.value)}
-                placeholder={isZh ? '搜索 Agent...' : 'Search Agents...'}
-              />
-            </div>
-            <IconButton
+            <Input
+              type="text"
+              className="otv-sc-search-input-wrap"
+              prefix={<RiSearchLine size={13} aria-hidden="true" />}
+              value={agentQuery}
+              onChange={(e) => setAgentQuery(e.target.value)}
+              placeholder={isZh ? '搜索 Agent...' : 'Search Agents...'}
+            />
+            <Button
               type="button"
               variant={onlyInstalled ? 'primary' : 'secondary'}
               size="sm"
@@ -285,7 +284,7 @@ export function LocalAgentsSection() {
             <span>
               {isZh ? '本机 Agent' : 'Local Agents'} · {filteredAgents.length}
             </span>
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="xs"
@@ -376,8 +375,7 @@ export function LocalAgentsSection() {
                   <div className="otv-sc-form-grid">
                     <label className="otv-sc-field">
                       <span className="otv-sc-field-label">Agent ID</span>
-                      <input
-                        className="otv-sc-input"
+                      <Input
                         value={customId}
                         onChange={(e) => setCustomId(e.target.value)}
                         placeholder="e.g. my-director"
@@ -385,8 +383,7 @@ export function LocalAgentsSection() {
                     </label>
                     <label className="otv-sc-field">
                       <span className="otv-sc-field-label">{isZh ? '显示名称' : 'Display name'}</span>
-                      <input
-                        className="otv-sc-input"
+                      <Input
                         value={customLabel}
                         onChange={(e) => setCustomLabel(e.target.value)}
                         placeholder="My Local Director"
@@ -394,8 +391,7 @@ export function LocalAgentsSection() {
                     </label>
                     <label className="otv-sc-field">
                       <span className="otv-sc-field-label">{isZh ? '命令行可执行文件' : 'CLI binary'}</span>
-                      <input
-                        className="otv-sc-input"
+                      <Input
                         value={customBin}
                         onChange={(e) => setCustomBin(e.target.value)}
                         placeholder="codex / agy / claude"
@@ -403,8 +399,7 @@ export function LocalAgentsSection() {
                     </label>
                     <label className="otv-sc-field">
                       <span className="otv-sc-field-label">{isZh ? '模型列表（逗号分隔）' : 'Models (comma-separated)'}</span>
-                      <input
-                        className="otv-sc-input"
+                      <Input
                         value={customModels}
                         onChange={(e) => setCustomModels(e.target.value)}
                         placeholder="gpt-5.4, claude-opus-4.6"
@@ -614,7 +609,7 @@ export function LocalAgentsSection() {
                     >
                       <span>{probeCopy.rescanInstalled}</span>
                     </Button>
-                    <IconButton
+                    <Button
                       type="button"
                       variant="secondary"
                       size="sm"
@@ -633,9 +628,8 @@ export function LocalAgentsSection() {
                 )}
                 {addingModel && (
                   <div className="otv-sc-row-actions" style={{ width: '100%' }}>
-                    <input
-                      className="otv-sc-input"
-                      style={{ flex: 1 }}
+                    <Input
+                      className="flex-1"
                       value={newModelId}
                       onChange={(e) => setNewModelId(e.target.value)}
                       placeholder={isZh ? '输入自定义模型 ID，例如 gpt-5.4' : 'Enter model ID, e.g. gpt-5.4'}
@@ -654,15 +648,14 @@ export function LocalAgentsSection() {
                   </div>
                 )}
 
-                <div className="otv-sc-search-wrap">
-                  <RiSearchLine size={13} />
-                  <input
-                    className="otv-sc-search-input"
-                    value={modelQuery}
-                    onChange={(e) => setModelQuery(e.target.value)}
-                    placeholder={isZh ? '搜索模型...' : 'Search models...'}
-                  />
-                </div>
+                <Input
+                  type="text"
+                  className="otv-sc-search-input-wrap"
+                  prefix={<RiSearchLine size={13} aria-hidden="true" />}
+                  value={modelQuery}
+                  onChange={(e) => setModelQuery(e.target.value)}
+                  placeholder={isZh ? '搜索模型...' : 'Search models...'}
+                />
 
                 <div className="otv-sc-agent-models">
                   <Button

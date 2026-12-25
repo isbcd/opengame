@@ -1,4 +1,4 @@
-import { IconButton } from '../components/ui';
+import { Button } from 'open-design-ui/button';
 import { Menu, MenuItem, MenuSeparator } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
 import { useReviewPresentationStore } from './reviewPresentationStore';
@@ -21,7 +21,7 @@ export function ReviewPlayerControls({ projectId, disabled }: { projectId: strin
   const label = t('Comments');
   return <div className="motion-review-player flex shrink-0 items-center" data-review-player data-studio-keyboard-owner>
     <Menu modal={false} align="start" side="top" aria-label={label} tooltip={label}
-      trigger={<IconButton size="xs" className="size-ctl-sm" aria-label={label} aria-pressed={Boolean(mode)} variant={mode ? 'primary' : 'ghost'}
+      trigger={<Button size="xs" className="size-ctl-sm" aria-label={label} aria-pressed={Boolean(mode)} variant={mode ? 'primary' : 'ghost'}
         icon={<RiChat1Line size={16} />}
         onKeyDown={event => {
           if (event.key === 'Escape' && mode && !busy && event.currentTarget.getAttribute('aria-expanded') !== 'true') {

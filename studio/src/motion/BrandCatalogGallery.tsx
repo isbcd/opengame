@@ -21,7 +21,7 @@ const card = (entry: BrandCatalogEntry): GalleryTemplate => {
   return { id: entry.id, title: entry.name, author: entry.name, brand: entry.name, sourceUrl: entry.websiteUrl || entry.sourceUrl, brandLogoUrl: brandCatalogFile(entry.id, 'favicon'), posterUrl: brandCatalogFile(entry.id, 'style-cover.svg'), width, height, duration, subtitle: entry.category, description: entry.description, collection: "reference", kind: "reference", tags: entry.tags };
 };
 
-export const BrandCatalogGallery = memo(function BrandCatalogGallery({ onImport, onCreate, busy, previewsEnabled, scrollRoot, query, onQueryChange }: { onImport: (id: string, visible: string[], trigger?: HTMLElement) => Promise<void>; onCreate: () => void; busy: boolean; previewsEnabled: boolean; scrollRoot: RefObject<HTMLElement | null>; query: string; onQueryChange: (value: string) => void }) {
+export const BrandCatalogGallery = memo(function BrandCatalogGallery({ onImport, onCreate, onEntriesLoaded, busy, previewsEnabled, scrollRoot, query, onQueryChange }: { onImport: (id: string, visible: string[], trigger?: HTMLElement, entry?: BrandCatalogEntry) => Promise<void>; onCreate: () => void; onEntriesLoaded?: (entries: BrandCatalogEntry[]) => void; busy: boolean; previewsEnabled: boolean; scrollRoot: RefObject<HTMLElement | null>; query: string; onQueryChange: (value: string) => void }) {
   const { t } = useI18n();
   const [catalog, setCatalog] = useState<BrandCatalog>(), [error, setError] = useState(false), [revision, setRevision] = useState(0);
   const [filters, setFilters] = useState<GalleryFilters>({}), [draft, setDraft] = useState<GalleryFilters>({});
@@ -32,9 +32,14 @@ export const BrandCatalogGallery = memo(function BrandCatalogGallery({ onImport,
   useEffect(() => {
     let disposed = false;
     setError(false);
-    void brandRequest<BrandCatalog>('/catalog').then(result => { if (!disposed) setCatalog(result); }, () => { if (!disposed) setError(true); });
+    void brandRequest<BrandCatalog>('/catalog').then(result => {
+      if (!disposed) {
+        setCatalog(result);
+        if (Array.isArray(result?.entries)) onEntriesLoaded?.(result.entries);
+      }
+    }, () => { if (!disposed) setError(true); });
     return () => { disposed = true; };
-  }, [revision]);
+  }, [revision, onEntriesLoaded]);
   const entries = catalog?.entries || [];
   const cards = useMemo(() => new Map(entries.map(entry => [entry.id, card(entry)])), [entries]);
   const groups = useMemo(() => [
@@ -74,8 +79,9 @@ export const BrandCatalogGallery = memo(function BrandCatalogGallery({ onImport,
     observer.observe(node);
     return () => observer.disconnect();
   }, [renderLimit, visible.length, scrollRoot]);
+  const entryById = useMemo(() => new Map(entries.map(entry => [entry.id, entry])), [entries]);
   const lastRandom = useRef<string | null>(null);
-  const openEntry = useCallback((id: string, trigger?: HTMLElement) => { if (!busy) void onImport(id, visibleIds, trigger).catch(() => {}); }, [busy, onImport, visibleIds]);
+  const openEntry = useCallback((id: string, trigger?: HTMLElement) => { if (!busy) void onImport(id, visibleIds, trigger, entryById.get(id)).catch(() => {}); }, [busy, onImport, visibleIds, entryById]);
   const selectCard = useCallback((template: GalleryTemplate, trigger: HTMLButtonElement) => openEntry(template.id, trigger), [openEntry]);
   const setCardPriority = useCallback((id: string | null) => setPriority(id), []);
   const surprise = () => {

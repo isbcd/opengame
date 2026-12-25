@@ -1,9 +1,31 @@
-.otv-modal.otv-run-review {
-  width: min(460px, calc(100vw - 32px));
+[data-slot='modal-panel'][data-odui-component='modal'].otv-run-review {
+  width: min(460px, calc(100vw - var(--od-space-32)));
   max-height: min(80vh, 720px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
-.otv-run-review .otv-modal-body {
+[data-slot='modal-panel'][data-odui-component='modal'].otv-run-review > div:not([data-slot='modal-footer']) {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.otv-run-review-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--od-space-12);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.otv-run-review-body {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
 }
 

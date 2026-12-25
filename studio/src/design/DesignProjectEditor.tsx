@@ -13,7 +13,7 @@ import {
   type DesignComment, type DesignCommentAnchor, type DesignExportFormat, type DesignProjectDetail, type DesignViewportId,
 } from '../../../shared/design-project';
 import type { ReviewAnnotation, ReviewPoint } from '../../../shared/review-comments';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Tooltip } from '../components/ui';
 import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -24,12 +24,15 @@ import { ResizablePane } from '../motion/ResizablePane';
 import { ReviewAnnotationGraphic } from '../motion/ReviewAnnotationGraphic';
 import { ProjectPresenceBar, ProjectVisibilityControl } from '../motion/ProjectCollabControls';
 import { trackV2ElementClicked } from '../motion/trackingV2';
+import { FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
+import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
 import { trackDesignEditorElementClick, useDesignPreviewLoadTracking } from './useDesignPreviewLoadTracking';
 import { captureSuperAgentPreviewSnapshot } from '../super-agent/superAgentClient';
 import { CodeViewer } from './CodeViewer';
 import { DesignZoomControls } from './DesignToolbarControls';
 import { DesignApiError, designClient, makeRequestId } from './designClient';
+import { annotationBounds, escapeHtml, escapeInlineJson, formatBytes, formatTime } from './designEditorHelpers';
 import { buildDesignCodeSelectionAttachment, buildDesignSelectionAttachment, designCommentToAttachment, readDomCodeSelection, readTextareaCodeSelection, type DesignCodeSelection } from './designSuperAgentBridge';
 import { useDesignPreviewDocument } from './useDesignPreviewDocument';
 import { looksLikeDeck, parseDeckSlides, parseSpeakerNotes, type PickedElement } from './previewBridge';
@@ -108,29 +111,6 @@ function PositionedStroke({
       </g>
     </svg>
   );
-}
-
-function formatTime(ms: number) {
-  try { return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch { return ''; }
-}
-
-function formatBytes(bytes: number) {
-  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
-}
-
-function annotationBounds(annotation: ReviewAnnotation) {
-  const pts = annotation.marks.flatMap(m => m.points);
-  if (!pts.length) return { minX: 0.05, minY: 0.05, maxX: 0.2, maxY: 0.2 };
-  const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
-  return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
-}
-
-function escapeHtml(value: string) {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
-
-function escapeInlineJson(value: unknown) {
-  return JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 }
 
 /** Build isolated Presenter popup HTML with sandboxed deck iframe and escaped title/notes. */
@@ -424,6 +404,7 @@ export function DesignProjectEditor({
   const [agentNote, setAgentNote] = useState('');
   const [manualCopy, setManualCopy] = useState<string | null>(null);
   const [exporting, setExporting] = useState<DesignExportFormat | null>(null);
+  const [exported, setExported] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [openInOpen, setOpenInOpen] = useState(false);
   const [deviceOpen, setDeviceOpen] = useState(false);
@@ -891,7 +872,11 @@ export function DesignProjectEditor({
         : isHtmlActive ? effectiveFile : project.entry;
       const filename = await designClient.downloadExport(project.id, { format, versionId: exportVersionId, filePath });
       showToast(t('Exported {filename}', { filename }), 'info', 'feedback');
+      setExported(true);
     } catch (err) {
+      if (handleMonetizationGateError(err, { pageName: 'creative_studio', studioId: 'design', modality: 'image' })) {
+        return;
+      }
       showToast(err instanceof Error ? err.message : t('Export failed'), 'error', 'feedback');
     } finally {
       setExporting(null);
@@ -1422,7 +1407,7 @@ export function DesignProjectEditor({
 
   const panelToggle = embedded && (
     <Tooltip label={t('Files, Comments & Versions')}>
-      <IconButton size="xs"
+      <Button size="xs"
         aria-label={t('Toggle panel')}
         aria-pressed={sidebarOpen}
         variant={sidebarOpen ? 'secondary' : 'ghost'}
@@ -1433,10 +1418,10 @@ export function DesignProjectEditor({
   );
 
   const embeddedTitle = embedded && (
-    <input
-      className="om-design-title-input om-design-title-input-inline"
+    <Input
+      className="size-auto overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+      inputClassName="om-design-title-input om-design-title-input-inline px-0"
       aria-label={t('Project title')}
-      size={Math.max(6, Math.min(26, (titleDraft || project.title).length))}
       value={titleDraft}
       onChange={e => setTitleDraft(e.target.value)}
       onBlur={commitTitle}
@@ -1446,12 +1431,12 @@ export function DesignProjectEditor({
 
   const deckControls = embedded && isDeck && effectiveViewMode === 'preview' && (
     <div className="om-design-header-group om-design-embedded-deck-ctl">
-      <Tooltip label={t('Previous slide')}><IconButton size="xs" aria-label={t('Previous slide')} icon={<RiArrowLeftSLine size={15} />} onClick={() => sendDeckCommand('prev')} /></Tooltip>
+      <Tooltip label={t('Previous slide')}><Button variant="ghost" size="xs" aria-label={t('Previous slide')} icon={<RiArrowLeftSLine size={15} />} onClick={() => sendDeckCommand('prev')} /></Tooltip>
       <span className="om-design-muted" style={{ minWidth: 36, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>{activeSlide + 1} / {Math.max(1, slideCount || deckSlides.length)}</span>
-      <Tooltip label={t('Next slide')}><IconButton size="xs" aria-label={t('Next slide')} icon={<RiArrowRightSLine size={15} />} onClick={() => sendDeckCommand('next')} /></Tooltip>
+      <Tooltip label={t('Next slide')}><Button variant="ghost" size="xs" aria-label={t('Next slide')} icon={<RiArrowRightSLine size={15} />} onClick={() => sendDeckCommand('next')} /></Tooltip>
       <Button type="button" size="xs" variant={notesOpen ? 'secondary' : 'ghost'} onClick={() => setNotesOpen(v => !v)}>{t('Notes')}</Button>
       <Tooltip label={t('Present')}>
-        <IconButton size="xs" aria-label={t('Present')} icon={<RiFullscreenLine size={14} />} onClick={() => iframeRef.current?.requestFullscreen?.()} />
+        <Button variant="ghost" size="xs" aria-label={t('Present')} icon={<RiFullscreenLine size={14} />} onClick={() => iframeRef.current?.requestFullscreen?.()} />
       </Tooltip>
       <Button type="button" size="xs" variant="ghost" onClick={() => void openPresenterPopup()}>{t('Presenter view')}</Button>
     </div>
@@ -1474,7 +1459,7 @@ export function DesignProjectEditor({
           <Button key={tool} type="button" size="xs" variant={activeTool === tool ? 'secondary' : 'ghost'} {...props}>{hint}</Button>
         ) : (
           <Tooltip key={tool} label={hint}>
-            <IconButton size="xs" aria-label={label} variant={activeTool === tool ? 'primary' : 'ghost'} {...props} />
+            <Button size="xs" aria-label={label} variant={activeTool === tool ? 'primary' : 'ghost'} {...props} />
           </Tooltip>
         );
       })}
@@ -1485,7 +1470,7 @@ export function DesignProjectEditor({
     <>
       {frameWidth && frameHeight && (
         <Tooltip label={t('Rotate orientation')}>
-          <IconButton size="xs"
+          <Button size="xs"
             aria-label={t('Rotate orientation')}
             variant={rotated ? 'secondary' : 'ghost'}
             icon={<RiClockwiseLine size={14} />}
@@ -1550,7 +1535,7 @@ export function DesignProjectEditor({
             tooltip={t('Annotation tools')}
             className="om-design-annotation-menu"
             trigger={
-              <IconButton size="xs"
+              <Button size="xs"
                 aria-label={t('Annotation tools')}
                 variant={activeTool !== 'none' || annotationMenuOpen ? 'secondary' : 'ghost'}
                 icon={<RiChat1Line size={15} />}
@@ -1565,7 +1550,7 @@ export function DesignProjectEditor({
               align="end"
               aria-label={t('Slides')}
               tooltip={t('Slides')}
-              trigger={<IconButton size="xs" variant="ghost" aria-label={t('Slides')} icon={<RiSlideshowLine size={15} />} />}
+              trigger={<Button size="xs" variant="ghost" aria-label={t('Slides')} icon={<RiSlideshowLine size={15} />} />}
             >
               <div className="om-design-tools-popup">{deckControls}</div>
             </ToolPopover>
@@ -1662,12 +1647,12 @@ export function DesignProjectEditor({
         <header className="om-design-header">
           <div className="om-design-header-group">
             <Tooltip label={t('Back to projects')}>
-              <IconButton size="xs" aria-label={t('Back to projects')} icon={<RiArrowLeftLine size={16} />} onClick={onBack} />
+              <Button variant="ghost" size="xs" aria-label={t('Back to projects')} icon={<RiArrowLeftLine size={16} />} onClick={onBack} />
             </Tooltip>
-            <input
-              className="om-design-title-input"
+            <Input
+              className="size-auto overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+              inputClassName="om-design-title-input px-0"
               aria-label={t('Project title')}
-              size={Math.max(6, Math.min(32, (titleDraft || project.title).length))}
               value={titleDraft}
               onChange={e => setTitleDraft(e.target.value)}
               onBlur={commitTitle}
@@ -1828,14 +1813,18 @@ export function DesignProjectEditor({
         </header>
       )}
 
+      {exported && (
+        <FirstExportUpsellBar studioId="design" pageName="creative_studio" />
+      )}
+
       {embedded ? embeddedToolbar : (
         <div className="om-design-toolbar">
           <div className="om-design-header-group">
             <Tooltip label={t('Toggle panel')}>
-              <IconButton size="xs" aria-label={t('Toggle panel')} icon={<RiSideBarLine size={15} />} onClick={() => setSidebarOpen(v => !v)} />
+              <Button variant="ghost" size="xs" aria-label={t('Toggle panel')} icon={<RiSideBarLine size={15} />} onClick={() => setSidebarOpen(v => !v)} />
             </Tooltip>
             <Tooltip label={t('Reload preview')}>
-              <IconButton size="xs" aria-label={t('Reload preview')} icon={<RiRefreshLine size={15} />} onClick={() => { setReloadNonce(n => n + 1); void refresh(); }} />
+              <Button variant="ghost" size="xs" aria-label={t('Reload preview')} icon={<RiRefreshLine size={15} />} onClick={() => { setReloadNonce(n => n + 1); void refresh(); }} />
             </Tooltip>
 
             <div className="om-design-segmented" role="group" aria-label={t('View mode')}>
@@ -1881,16 +1870,16 @@ export function DesignProjectEditor({
               </Button>
             )}
             <Tooltip label={t('Open preview in new tab')}>
-              <IconButton size="xs" aria-label={t('Open preview in new tab')} icon={<RiExternalLinkLine size={15} />} onClick={() => window.open(baseRawPreviewUrl, '_blank', 'noopener,noreferrer')} />
+              <Button variant="ghost" size="xs" aria-label={t('Open preview in new tab')} icon={<RiExternalLinkLine size={15} />} onClick={() => window.open(baseRawPreviewUrl, '_blank', 'noopener,noreferrer')} />
             </Tooltip>
           </div>
 
           {/* Deck controls (centered in 3-column toolbar grid) */}
           {isDeck && effectiveViewMode === 'preview' ? (
             <div className="om-design-header-group">
-              <Tooltip label={t('Previous slide')}><IconButton size="xs" aria-label={t('Previous slide')} icon={<RiArrowLeftSLine size={16} />} onClick={() => sendDeckCommand('prev')} /></Tooltip>
+              <Tooltip label={t('Previous slide')}><Button variant="ghost" size="xs" aria-label={t('Previous slide')} icon={<RiArrowLeftSLine size={16} />} onClick={() => sendDeckCommand('prev')} /></Tooltip>
               <span className="om-design-muted" style={{ minWidth: 40, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>{activeSlide + 1} / {Math.max(1, slideCount || deckSlides.length)}</span>
-              <Tooltip label={t('Next slide')}><IconButton size="xs" aria-label={t('Next slide')} icon={<RiArrowRightSLine size={16} />} onClick={() => sendDeckCommand('next')} /></Tooltip>
+              <Tooltip label={t('Next slide')}><Button variant="ghost" size="xs" aria-label={t('Next slide')} icon={<RiArrowRightSLine size={16} />} onClick={() => sendDeckCommand('next')} /></Tooltip>
               <Button type="button" size="xs" variant={notesOpen ? 'secondary' : 'ghost'} onClick={() => setNotesOpen(v => !v)}>{t('Notes')}</Button>
               <Button type="button" size="xs" variant="ghost" icon={<RiFullscreenLine size={14} />} onClick={() => iframeRef.current?.requestFullscreen?.()}>{t('Present')}</Button>
               <Button type="button" size="xs" variant="ghost" onClick={() => void openPresenterPopup()}>{t('Presenter view')}</Button>
@@ -1901,7 +1890,7 @@ export function DesignProjectEditor({
           <div className="om-design-header-group">
             <div className="om-design-header-group" role="group" aria-label={t('Annotation tools')} style={{ gap: 2 }}>
               <Tooltip label={t('Comment on element')}>
-                <IconButton size="xs"
+                <Button size="xs"
                   aria-label={t('Comment')}
                   disabled={Boolean(previewVersion)}
                   variant={activeTool === 'comment' ? 'primary' : 'ghost'}
@@ -1910,7 +1899,7 @@ export function DesignProjectEditor({
                 />
               </Tooltip>
               <Tooltip label={t('Mark region')}>
-                <IconButton size="xs"
+                <Button size="xs"
                   aria-label={t('Region')}
                   disabled={Boolean(previewVersion)}
                   variant={activeTool === 'region' ? 'primary' : 'ghost'}
@@ -1919,7 +1908,7 @@ export function DesignProjectEditor({
                 />
               </Tooltip>
               <Tooltip label={t('Draw pen annotation')}>
-                <IconButton size="xs"
+                <Button size="xs"
                   aria-label={t('Draw')}
                   disabled={Boolean(previewVersion)}
                   variant={activeTool === 'pen' ? 'primary' : 'ghost'}
@@ -2001,13 +1990,14 @@ export function DesignProjectEditor({
                       <span className="om-design-file-size">{formatBytes(file.size)}</span>
                     </Button>
                     <Tooltip label={t('Attach file')}>
-                      <IconButton
+                      <Button
                         variant="plain"
                         className="om-design-file-attach-btn"
                         aria-label={`${t('Attach file')}: ${file.path}`}
-                        icon={<RiAddLine size={13} />}
                         onClick={() => onAttachFile(file.path)}
-                      />
+                      >
+                        <RiAddLine size={13} />
+                      </Button>
                     </Tooltip>
                   </div>
                 ) : (
@@ -2160,7 +2150,7 @@ export function DesignProjectEditor({
                               {t('Copy')}
                             </Button>
                           )}
-                          <IconButton size="xs" aria-label={t('Delete annotation')} icon={<RiDeleteBinLine size={14} />} onClick={() => void removeComment(comment.id)} />
+                          <Button variant="ghost" size="xs" aria-label={t('Delete annotation')} icon={<RiDeleteBinLine size={14} />} onClick={() => void removeComment(comment.id)} />
                         </div>
                       </div>
                     );
@@ -2201,7 +2191,7 @@ export function DesignProjectEditor({
             <div className="om-design-banner" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <strong>{t('Copy this MCP instruction manually')}</strong>
-                <IconButton size="xs" aria-label={t('Close')} icon={<RiCloseLine size={14} />} onClick={() => setManualCopy(null)} />
+                <Button variant="ghost" size="xs" aria-label={t('Close')} icon={<RiCloseLine size={14} />} onClick={() => setManualCopy(null)} />
               </div>
               <textarea className="om-design-textarea" readOnly value={manualCopy} onFocus={e => e.currentTarget.select()} />
             </div>
@@ -2383,7 +2373,7 @@ export function DesignProjectEditor({
                         <div className="om-design-popover" style={{ position: 'absolute', left, top, width: popW, maxHeight: Math.max(180, oh - 24), overflowY: 'auto', pointerEvents: 'auto', zIndex: 25 }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                             <strong>{pendingDraft.element ? `<${pendingDraft.element.tagName}> ${pendingDraft.element.label}` : pendingDraft.region ? t('Region annotation') : t('Pen annotation')}</strong>
-                            <IconButton size="xs" aria-label={t('Cancel')} icon={<RiCloseLine size={14} />} onClick={() => setPendingDraft(null)} />
+                            <Button variant="ghost" size="xs" aria-label={t('Cancel')} icon={<RiCloseLine size={14} />} onClick={() => setPendingDraft(null)} />
                           </div>
                           <AnnotationVisualPreview
                             region={pendingDraft.region}

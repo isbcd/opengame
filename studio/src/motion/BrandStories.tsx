@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { isEditableTemplate, type GalleryTemplate } from '../../../shared/catalog';
 import { useI18n } from '../i18n/I18n';
@@ -67,7 +66,7 @@ function BrandWorkActions({ template, onCopy, onDownload, onDetails, trackingVie
       <div className={styles.recreateRow}>
         <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={copying} onClick={() => void recreate()}>{copying ? t('Loading instruction…') : t('Recreate template')}<RiSparklingLine size={17} className="motion-icon" /></Button>
         <Tooltip withinDialog wrap label={t('Recreate and submit')}>
-          <IconButton variant="plain" className={`om-button om-icon-button ${styles.submitAction}`} disabled={copying} aria-label={t('Recreate and submit')} onClick={() => void recreate(true)} icon={<RiGitBranchLine size={18} className="motion-icon" />} />
+          <Button variant="plain" className={`om-button om-icon-button ${styles.submitAction}`} disabled={copying} aria-label={t('Recreate and submit')} onClick={() => void recreate(true)}><RiGitBranchLine size={18} className="motion-icon" /></Button>
         </Tooltip>
       </div>
       <div className={styles.resourceLinks}>
@@ -199,7 +198,7 @@ export function BrandStoriesDialog({ series, covered, onClose, onTemplate, onCom
   const openTemplate = (item: GalleryTemplate, guide = false) => { stop(); reportSeriesClick(trackingView, 'open_detail', item); recordBrandReview('brand_template', { brand: series.name, templateId: item.id, view: 'timeline' }); onTemplate(item, guide); };
   const purposeChange = (next: string) => { stop(); setPurpose(next); reportSeriesClick(trackingView, 'filter_option', undefined, { purpose: next || 'all', selected: Boolean(next) }); recordBrandReview('brand_purpose', { brand: series.name, purpose: next }); };
   return <dialog ref={dialog} className={styles.storyDialog} aria-label={t('{brand} brand story', { brand: series.name })} onCancel={event => { event.preventDefault(); event.stopPropagation(); close(); }} onKeyDown={event => event.stopPropagation()}>
-    <header className={styles.storyHeader}><Button size="sm" variant="ghost" className="om-button h-auto" onClick={close}><RiArrowLeftLine size={17} className="motion-icon" />{t('Back to template library')}</Button><span className={styles.storyHeaderLabel}>{t('Brand release history')}</span><IconButton size="xs" variant="ghost" className="om-button om-icon-button" onClick={close} aria-label={t('Close brand story')} autoFocus icon={<RiCloseLine size={19} className="motion-icon" />} /></header>
+    <header className={styles.storyHeader}><Button size="sm" variant="ghost" className="om-button h-auto" onClick={close}><RiArrowLeftLine size={17} className="motion-icon" />{t('Back to template library')}</Button><span className={styles.storyHeaderLabel}>{t('Brand release history')}</span><Button size="xs" variant="ghost" className="om-button om-icon-button" onClick={close} aria-label={t('Close brand story')} autoFocus icon={<RiCloseLine size={19} className="motion-icon" />} /></header>
     <div className={styles.storyIntro}>
       <div className={styles.brandHeading}><TemplateIdentity template={series.items[0]} brand /><h1>{series.name}</h1><span className={styles.brandMeta}>{t('{count} works', { count: series.items.length })}{years && <> · {years}</>}</span>{series.videoInsight && <p className={styles.brandDescription}>{series.videoInsight}</p>}</div>
     </div>

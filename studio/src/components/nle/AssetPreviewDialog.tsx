@@ -4,7 +4,7 @@ import { useI18n } from "../../i18n/I18n";
 import { useToast } from "../../hooks/useToast";
 import { StudioToastViewport } from "../StudioToastViewport";
 import { Button } from "open-design-ui/button";
-import { IconButton, Tooltip } from "../ui";
+import { Tooltip } from "../ui";
 import { MediaPreviewPlayer } from "./MediaPreviewPlayer";
 import { RiCloseLine, RiMusic2Line } from "open-design-ui/icons";
 
@@ -47,7 +47,7 @@ export function AssetPreviewDialog({ url, kind, name, onClose, onAdd }: {
             {onAdd && <Button size="sm" type="button" variant="primary" loading={adding} onClick={add}>
               {t(adding ? "Adding…" : "Use")}
             </Button>}
-            <Dialog.Close render={<IconButton size="xs" className="shrink-0" aria-label={t("Close preview")} icon={<RiCloseLine size={16} />} />} />
+            <Dialog.Close render={<Button variant="ghost" size="xs" className="shrink-0" aria-label={t("Close preview")} icon={<RiCloseLine size={16} />} />} />
           </div>
         </div>
         <MediaPreviewPlayer key={`${kind}:${url}`} url={url} kind={kind} name={name} />

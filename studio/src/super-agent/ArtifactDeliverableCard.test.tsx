@@ -212,7 +212,7 @@ describe('ArtifactDeliverableCard', () => {
           createdAt: 1,
           updatedAt: 2,
         },
-        expected: ['Open editor', 'Share'],
+        expected: ['Open editor', 'Publish project preview'],
       },
       {
         artifact: {
@@ -286,7 +286,7 @@ describe('ArtifactDeliverableCard', () => {
       const { root, container } = renderCard({
         id: 'artifact', kind, title: 'Reel', projectId: 'motion-reel', createdAt: 1, updatedAt: 1,
       });
-      expect(Boolean(container.querySelector('button[aria-label="Share"]'))).toBe(kind === 'motion-project');
+      expect(Boolean(container.querySelector('button[aria-label="Publish project preview"]'))).toBe(kind === 'motion-project');
       act(() => root.unmount());
     },
   );

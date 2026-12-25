@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { cloudScope } from '@/api/cloud';
+import { cloudScope, isCloudGuest } from '@/api/cloud';
 import { remakeApi } from '../../api/remake';
 import {
   cacheRemakePlatformImport,
@@ -9,7 +9,7 @@ import {
 } from './remakeCapabilities';
 
 export function useRemakeCapabilities(scrape: boolean, enabled = true) {
-  const cloudGeneration = enabled ? cloudScope()?.generation ?? null : null;
+  const cloudGeneration = enabled && !isCloudGuest() ? cloudScope()?.generation ?? null : null;
   const [capabilitiesResolution, setCapabilitiesResolution] = useState<RemakeCapabilityResolution | null>(
     () => getCachedRemakePlatformImport(cloudGeneration),
   );

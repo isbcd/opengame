@@ -49,13 +49,12 @@ import { setPilotCatalog, type PilotCatalog } from './cloud/pilot/catalog.ts';
 import { checkPilotDelivery } from './cloud/pilot/delivery.ts';
 import { setPilotMediaTaskObserver, type ObservedRemoteMediaTask, type PilotMediaTaskObserver } from './cloud/pilot/media-observer.ts';
 import { setLibraryAccess, type LibraryIndexInput, type LibraryVersionFile } from './cloud/shelf/library-index.ts';
-import {
-  runWithMotionProjectScope, setMotionProjectLister, setMotionProjectLookup, type CloudMotionProjectScope, type CloudMotionProjectSummary,
-} from './cloud/motion-projects.ts';
+import { runWithMotionProjectScope, setMotionProjectLister, setMotionProjectLookup, type CloudMotionProjectScope, type CloudMotionProjectSummary } from './cloud/motion-projects.ts';
 import { setScenarioAccess, type ResolvedCloudScenarioAsset } from './cloud/scenario-runs.ts';
 import { shelfGameMediaStore } from './cloud/shelf/game-media.ts';
 import { cloudTrailerRunner, serveCloudTrailerMedia, type CloudTrailerServices } from './cloud/game-trailer.ts';
 import { configuredRemixShelf } from './cloud/shelf-remix.ts';
+import { setMotionDeliverableLookup, type MotionMetaResolver } from './cloud/motion-deliverables.ts';
 import { cloudDataDir, cloudDataKey, isCloudDataOwner, listCloudDataOwners, type CloudDataOwner } from '../shared/cloud-data-dir.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import type { CloudChannelBridgePort } from '../src/channels/cloud-adapters.ts';
@@ -169,6 +168,7 @@ export type CloudBridgeOptions = {
   scenarios?: ScenarioStoresByOwner;
   /** The Motion Skill and template catalog of the api's MCP tools (OPEND-6350); attached Skills and templates are checked against it. */
   motionCatalog?: PilotCatalog;
+  resolveMotionDeliverableMeta?: MotionMetaResolver;
   /**
    * The workspace's Motion projects, which the api keeps in PostgreSQL (OPEND-6673, OPEND-6781): `find` checks one
    * non-trashed project by ID before a cloud turn starts, and `list` enumerates attachable Motion projects for the
@@ -463,6 +463,8 @@ export async function createCloudBridge(
           local: false,
         });
       }
+      const resolveMeta = options.resolveMotionDeliverableMeta;
+      if (resolveMeta) setMotionDeliverableLookup(store.directory, cards => resolveMeta(owner, cards));
       const motionProjects = options.motionProjects;
       if (motionProjects) {
         setMotionProjectLookup(store.directory, projectId => motionProjects.find(owner.workspaceId, projectId));
@@ -838,6 +840,7 @@ export async function createCloudBridge(
       );
       for (const store of stores.values()) {
         setPilotMediaTaskObserver(store.directory, undefined);
+        setMotionDeliverableLookup(store.directory, undefined);
       }
       await Promise.allSettled([
         releaseSessionRevoked?.(),

@@ -4,7 +4,6 @@ import RiCrosshair2Line from 'open-design-ui/icons/crosshair-2-line';
 import RiLinkUnlink from 'open-design-ui/icons/link-unlink';
 import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Popover, PopoverContent, PopoverTrigger } from 'open-design-ui/popover';
 import { useAppStore } from '@/store/useAppStore';
 import { useI18n } from '@/store/useI18n';
@@ -137,7 +136,7 @@ export const CanvasAuditPopover: React.FC<CanvasAuditPopoverProps> = ({
                 <span className="otv-audit-row-msg">{describeIssue(issue)}</span>
               </div>
               <div className="otv-audit-row-actions">
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   size="xs"

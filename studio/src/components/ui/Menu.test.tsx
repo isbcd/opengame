@@ -5,17 +5,25 @@ import path from "node:path";
 import React, { act, useState } from "react";
 import { compile } from "tailwindcss";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { Button } from "open-design-ui/button";
+import { IconButton } from "open-design-ui/icon-button";
 import { loadStylesheet, STYLES_DIR } from "../../styles/styleSources";
 import {
   ContextMenu,
+  createMenuHandle,
   Menu,
+  MenuCheckboxItem,
   MenuGroup,
   MenuGroupLabel,
   MenuItem,
   MenuRadioGroup,
   MenuRadioItem,
   MenuSeparator,
+  MenuSubmenu,
+  SharedMenuRoot,
+  SharedMenuTrigger,
 } from "./Menu";
+import { StudioPortalProvider } from "./PortalContainer";
 import { Popover } from "./Popover";
 import { isTypingTarget } from "../../utils/typingTarget";
 import { shouldIgnorePlaybackShortcutTarget } from "../../player/lib/playbackShortcuts";
@@ -490,4 +498,218 @@ it.each(["menu", "popover"])("keeps %s activation and dismissal intact with a to
   expect(action).toHaveBeenCalledTimes(1);
   if (kind === "popover") { key("Escape"); await settle(); }
   expect(trigger().getAttribute("aria-expanded")).toBe("false");
+});
+
+describe("open-design-ui adapter contracts", () => {
+  it("renders Menu on open-design-ui/dropdown compact surface with danger tone attributes intact", async () => {
+    await openActionMenu();
+
+    const menu = popup()!;
+    expect(menu.getAttribute("data-odui-component")).toBe("dropdown");
+    expect(menu.getAttribute("data-slot")).toBe("dropdown");
+    expect(menu.getAttribute("data-density")).toBe("compact");
+    const positioner = menu.closest<HTMLElement>('[data-slot="dropdown-positioner"]');
+    expect(positioner?.className).toContain("z-200");
+
+    const dangerItem = items()[2]!;
+    expect(dangerItem.getAttribute("data-slot")).toBe("dropdown-item");
+    expect(dangerItem.getAttribute("data-tone")).toBe("danger");
+    expect(dangerItem.getAttribute("data-menu-tone")).toBe("danger");
+    expect(dangerItem.className).toContain("text-danger-ink");
+    expect(dangerItem.className).not.toContain("text-text-1");
+  });
+
+  it("renders presentation='panel' with MenuPanel and preview state attributes without nested panels", async () => {
+    render(
+      <Menu
+        open
+        presentation="panel"
+        aria-label="Panel menu"
+        data-preview-state="open"
+        trigger={<button data-testid="trigger">More</button>}
+      >
+        <MenuItem data-preview-state="hover">Rename</MenuItem>
+      </Menu>,
+    );
+    await settle();
+
+    const menu = popup()!;
+    expect(menu.getAttribute("data-odui-component")).toBe("dropdown");
+    expect(menu.hasAttribute("data-menu-panel")).toBe(true);
+    expect(menu.getAttribute("data-preview-state")).toBe("open");
+    expect(menu.className).toContain("motion-menu-panel");
+    expect(menu.className).toContain("motion-positioned-menu");
+    expect(menu.querySelector("[data-menu-panel]")).toBeNull();
+
+    const item = items()[0]!;
+    expect(item.getAttribute("data-preview-state")).toBe("hover");
+  });
+
+  it("renders ContextMenu and its nested MenuItem/MenuSeparator/MenuShortcut on open-design-ui/context-menu", async () => {
+    render(
+      <ContextMenu aria-label="Clip menu" trigger={<div data-testid="trigger">clip</div>}>
+        <MenuItem shortcut="⌘D">Duplicate</MenuItem>
+        <MenuSeparator />
+        <MenuItem tone="danger">Delete</MenuItem>
+      </ContextMenu>,
+    );
+
+    rightClick(trigger());
+    await settle();
+
+    const menu = popup()!;
+    expect(menu.getAttribute("data-odui-component")).toBe("context-menu");
+    expect(menu.getAttribute("data-slot")).toBe("context-menu");
+    expect(menu.getAttribute("data-density")).toBe("compact");
+    const row = items()[0]!;
+    expect(row.getAttribute("data-slot")).toBe("context-menu-item");
+    expect(row.querySelector('[data-slot="context-menu-shortcut"]')?.getAttribute("aria-hidden")).toBe("true");
+    expect(menu.querySelector('[data-slot="context-menu-separator"]')).not.toBeNull();
+  });
+
+  it("shares one dropdown surface across triggers via SharedMenuRoot, SharedMenuTrigger and createMenuHandle", async () => {
+    const picked: string[] = [];
+
+    function SharedHarness(): React.JSX.Element {
+      const [handle] = useState(() => createMenuHandle<{ id: string; label: string }>());
+      return (
+        <div>
+          <SharedMenuTrigger
+            handle={handle}
+            payload={{ id: "a", label: "Alpha" }}
+            trigger={<Button data-testid="trigger-a">A</Button>}
+          />
+          <SharedMenuTrigger
+            handle={handle}
+            payload={{ id: "b", label: "Beta" }}
+            trigger={<Button data-testid="trigger-b">B</Button>}
+          />
+          <SharedMenuRoot handle={handle} aria-label="Row actions">
+            {(payload) =>
+              payload ? (
+                <MenuItem onClick={() => picked.push(payload.id)}>Open {payload.label}</MenuItem>
+              ) : null
+            }
+          </SharedMenuRoot>
+        </div>
+      );
+    }
+
+    render(<SharedHarness />);
+    const triggerB = one<HTMLElement>('[data-testid="trigger-b"]', "trigger B");
+    expect(triggerB.getAttribute("data-slot")).toBe("button");
+    expect(triggerB.getAttribute("data-odui-component")).toBe("button");
+
+    clickWithMouse(triggerB);
+    await settle();
+    expect(popup()?.getAttribute("data-odui-component")).toBe("dropdown");
+    expect(items().map((el) => el.textContent)).toEqual(["Open Beta"]);
+
+    act(() => items()[0]!.click());
+    await settle();
+    expect(picked).toEqual(["b"]);
+    expect(popup()).toBeNull();
+  });
+
+  it("renders MenuSubmenu with detail text and a single trailing chevron icon", async () => {
+    render(
+      <Menu open aria-label="Account" trigger={<button data-testid="trigger">Account</button>}>
+        <MenuSubmenu label="Appearance" detail="Dark" aria-label="Appearance">
+          <MenuItem>Light</MenuItem>
+          <MenuItem>Dark</MenuItem>
+        </MenuSubmenu>
+      </Menu>,
+    );
+    await settle();
+
+    const subTrigger = one<HTMLElement>('[data-slot="dropdown-sub-trigger"]', "submenu trigger");
+    expect(subTrigger.querySelector(".om-menu-detail")?.textContent).toBe("Dark");
+    expect(subTrigger.querySelectorAll("svg")).toHaveLength(1);
+  });
+
+  it("toggles MenuCheckboxItem without closing by default and closes MenuRadioItem when closeOnClick is set", async () => {
+    function ChoiceHarness(): React.JSX.Element {
+      const [checked, setChecked] = useState(false);
+      const [mode, setMode] = useState("a");
+      return (
+        <Menu trigger={<button data-testid="trigger">Choices</button>} aria-label="Choices">
+          <MenuCheckboxItem checked={checked} onCheckedChange={setChecked}>
+            Show grid
+          </MenuCheckboxItem>
+          <MenuRadioGroup value={mode} onValueChange={(next) => setMode(String(next))}>
+            <MenuRadioItem value="a" closeOnClick>
+              Mode A
+            </MenuRadioItem>
+            <MenuRadioItem value="b" closeOnClick>
+              Mode B
+            </MenuRadioItem>
+          </MenuRadioGroup>
+        </Menu>
+      );
+    }
+
+    render(<ChoiceHarness />);
+    clickWithMouse(trigger());
+    await settle();
+
+    const checkbox = one<HTMLElement>('[role="menuitemcheckbox"]', "checkbox item");
+    expect(checkbox.getAttribute("aria-checked")).toBe("false");
+    act(() => checkbox.click());
+    await settle();
+    expect(checkbox.getAttribute("aria-checked")).toBe("true");
+    expect(popup()).not.toBeNull();
+
+    const radioB = document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[1]!;
+    act(() => radioB.click());
+    await settle();
+    expect(popup()).toBeNull();
+  });
+
+  it("respects StudioPortalProvider and explicit container overrides, and preserves ODUI trigger slots", async () => {
+    const providerHost = document.createElement("div");
+    const explicitHost = document.createElement("div");
+    document.body.append(providerHost, explicitHost);
+
+    try {
+      render(
+        <StudioPortalProvider value={providerHost}>
+          <Menu
+            open
+            tooltip="Icon menu"
+            aria-label="Provider menu"
+            trigger={<IconButton data-testid="icon-trigger" aria-label="Icon menu" icon={<span />} />}
+          >
+            <MenuItem>Inside provider</MenuItem>
+          </Menu>
+        </StudioPortalProvider>,
+      );
+      await settle();
+
+      const iconTrigger = one<HTMLElement>('[data-testid="icon-trigger"]', "icon trigger");
+      expect(iconTrigger.getAttribute("data-slot")).toBe("icon-button");
+      expect(iconTrigger.getAttribute("data-odui-component")).toBe("icon-button");
+      expect(providerHost.contains(popup())).toBe(true);
+      cleanupMounted();
+
+      render(
+        <StudioPortalProvider value={providerHost}>
+          <Menu
+            open
+            container={explicitHost}
+            aria-label="Explicit menu"
+            trigger={<button data-testid="trigger">Explicit</button>}
+          >
+            <MenuItem>Inside explicit</MenuItem>
+          </Menu>
+        </StudioPortalProvider>,
+      );
+      await settle();
+
+      expect(explicitHost.contains(popup())).toBe(true);
+      expect(providerHost.contains(popup())).toBe(false);
+    } finally {
+      providerHost.remove();
+      explicitHost.remove();
+    }
+  });
 });

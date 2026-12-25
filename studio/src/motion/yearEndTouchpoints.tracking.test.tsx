@@ -166,7 +166,7 @@ describe('Year-End touchpoints report v1 and v2 exposure and click under one ent
     const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!;
     await act(async () => { trigger.click(); });
     await settle();
-    await clickLink(document.querySelector<HTMLAnchorElement>('.om-picker-yearend-link')!);
+    await clickLink(document.querySelector<HTMLAnchorElement>('.om-sa-model-yearend-bar')!);
     const { view } = await expectFunnel('ye_05', 'model_picker', { page: 'studio', area: 'composer', element: 'upgrade', hook_id: 'pricing_cta', nav_target: 'pricing' });
     expect(view).toMatchObject({ element: 'upgrade', hook_id: 'header_pricing', modality: 'video' });
     // Cloud Web follows the hosted checkout instead of the local account refresh (no settings/account read).

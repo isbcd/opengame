@@ -1,4 +1,3 @@
-import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
 import { systemMessage } from "../../i18n/systemMessages";
 import { useI18n } from "../../i18n/I18n";
@@ -135,14 +134,15 @@ function FxMoveButton({
   onClick(): void;
 }) {
   return (
-    <IconButton variant="plain" aria-label={label}
+    <Button variant="plain" aria-label={label}
       type="button"
       className="hf-fx-move px-1 font-mono text-[10px] text-panel-text-2 hover:text-panel-text-0 disabled:opacity-25"
       title={label}
       disabled={disabled}
       onClick={onClick}
-      icon={glyph}
-    />
+    >
+      {glyph}
+    </Button>
   );
 }
 
@@ -219,14 +219,15 @@ function FxNodeHeader({
         disabled={Boolean(disabled) || last}
         onClick={() => onMove(1)}
       />
-      <IconButton variant="plain" aria-label={t("Remove")}
+      <Button variant="plain" aria-label={t("Remove")}
         type="button"
         className="hf-fx-remove px-1 font-mono text-[11px] text-panel-text-2 hover:text-danger-ink disabled:opacity-40"
         title={t("Remove")}
         disabled={disabled}
         onClick={onRemove}
-        icon="&times;"
-      />
+      >
+        &times;
+      </Button>
     </div>
   );
 }

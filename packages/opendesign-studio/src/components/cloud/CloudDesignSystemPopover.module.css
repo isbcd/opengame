@@ -50,9 +50,15 @@
   color: var(--motion-muted);
 }
 
+.search [data-slot="input-prefix"],
+.search [data-slot="input-suffix"] {
+  padding: 0;
+}
+
 .search input {
   flex: 1;
   min-width: 0;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--motion-strong);

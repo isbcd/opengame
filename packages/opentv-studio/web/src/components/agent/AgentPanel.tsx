@@ -65,6 +65,7 @@ import type {
 import { publicSkillTrackingId } from '@shared/skill-catalog';
 import { api } from '@/api/client';
 import { GenerationModelMentions } from './GenerationModelMentions';
+import { stripTrailingMentionTrigger } from '../home/superAgentHandoff';
 import { ComposerAttachmentTray, FileKindIcon } from '@/components/common/ComposerAttachmentTray';
 import {
   AGENT_INLINE_COMPOSER_POPOVERS,
@@ -88,7 +89,7 @@ import {
 import { hasConfiguredRemoteProvider } from '../../utils/providerReadiness';
 import { SelectDropdown } from '../common/SelectDropdown';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from 'open-design-ui/popover';
 import { PortalContainer } from '../../productRoot';
 import { AgentModelPicker } from './AgentModelPicker';
@@ -1154,10 +1155,14 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
     setMentions((prev) =>
       prev.some((m) => m.kind === item.kind && m.id === item.id) ? prev : [...prev, item],
     );
-    const token = item.kind === 'file' ? `@file:${item.label} ` : `${item.value} `;
-    setInput((prev) =>
-      prev.endsWith('@') ? `${prev.slice(0, -1)}${token}` : `${prev}${prev ? ' ' : ''}${token}`,
-    );
+    if (item.kind === 'model') {
+      setInput(stripTrailingMentionTrigger);
+    } else {
+      const token = item.kind === 'file' ? `@file:${item.label} ` : `${item.value} `;
+      setInput((prev) =>
+        prev.endsWith('@') ? `${prev.slice(0, -1)}${token}` : `${prev}${prev ? ' ' : ''}${token}`,
+      );
+    }
     setActivePopover((cur) => setComposerPopoverOpen(cur, 'mention', false));
   }, []);
 
@@ -1422,7 +1427,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
           </Button>
 
           <div className="otv-agent-head-btns">
-            <IconButton
+            <Button
               variant="plain"
               className="otv-icon-action"
               onClick={() => {
@@ -1442,11 +1447,12 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
               }}
               title={isZh ? '新建会话' : 'New session'}
               aria-label={isZh ? '新建会话' : 'New session'}
-              icon={<RiAddLine size={15} />}
-            />
+            >
+              <RiAddLine size={15} />
+            </Button>
             {activeSession && activeSession.messages.length > 0 && (
               <>
-                <IconButton
+                <Button
                   variant="plain"
                   className="otv-icon-action"
                   onClick={() => {
@@ -1458,8 +1464,9 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                   }}
                   title={isZh ? '压缩上下文' : 'Compact context'}
                   aria-label={isZh ? '压缩上下文' : 'Compact context'}
-                  icon={<CompactContextIcon size={13} />}
-                />
+                >
+                  <CompactContextIcon size={13} />
+                </Button>
                 <a
                   className="otv-icon-action"
                   href={api.getAgentSessionExportUrl(activeProjectId, activeSession.id)}
@@ -1476,7 +1483,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                 </a>
               </>
             )}
-            <IconButton
+            <Button
               variant="plain"
               className="otv-icon-action"
               onClick={() => {
@@ -1505,15 +1512,14 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                     ? '切换悬浮窗口'
                     : 'Float Window'
               }
-              icon={
-                agentDock === 'floating' ? (
+            >
+              {agentDock === 'floating' ? (
                   <RiLayoutRightLine size={14} />
                 ) : (
                   <RiPictureInPicture2Line size={14} />
-                )
-              }
-            />
-            <IconButton
+                )}
+            </Button>
+            <Button
               variant="plain"
               className="otv-icon-action"
               onClick={() => {
@@ -1525,8 +1531,9 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
               }}
               title={isZh ? '收起对话面板' : 'Collapse panel'}
               aria-label={isZh ? '收起对话面板' : 'Collapse panel'}
-              icon={<RiSubtractLine size={14} />}
-            />
+            >
+              <RiSubtractLine size={14} />
+            </Button>
           </div>
         </div>
 
@@ -1684,9 +1691,11 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                 {queuedMessages.map((q) => (
                   <div key={q.id} className="otv-queue-item">
                     {editingQueueId === q.id ? (
-                      <input
+                      <Input
+                        size="mini"
                         type="text"
                         className="otv-session-rename-input"
+                        inputClassName="otv-session-rename-field"
                         value={editingQueueText}
                         autoFocus
                         onChange={(e) => setEditingQueueText(e.target.value)}
@@ -1725,7 +1734,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                       </span>
                     )}
                     <div className="otv-queue-actions">
-                      <IconButton
+                      <Button
                         variant="plain"
                         className="otv-icon-action"
                         onClick={() =>
@@ -1733,9 +1742,10 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                         }
                         title={isZh ? '立即发送（打断当前步骤）' : 'Send now'}
                         aria-label={isZh ? '立即发送' : 'Send now'}
-                        icon={<RiPlayLine size={11} />}
-                      />
-                      <IconButton
+                      >
+                        <RiPlayLine size={11} />
+                      </Button>
+                      <Button
                         variant="plain"
                         className="otv-icon-action is-danger"
                         onClick={() =>
@@ -1743,8 +1753,9 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                         }
                         title={isZh ? '删除' : 'Remove'}
                         aria-label={isZh ? '删除' : 'Remove'}
-                        icon={<RiDeleteBinLine size={11} />}
-                      />
+                      >
+                        <RiDeleteBinLine size={11} />
+                      </Button>
                     </div>
                   </div>
                 ))}
@@ -2351,7 +2362,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
 
           <div className="otv-agent-composer-toolbar" data-testid="agent-composer-toolbar">
             <div className="otv-agent-composer-left">
-              <IconButton
+              <Button
                 variant="plain"
                 className="otv-icon-action otv-editor-toggle"
                 disabled={hasPendingApproval || uploadingFiles}
@@ -2365,15 +2376,14 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                 title={isZh ? '附加文件或文件夹' : 'Attach files or folders'}
                 aria-label={isZh ? '附加文件或文件夹' : 'Attach files or folders'}
                 aria-expanded={attachOpen}
-                icon={
-                  uploadingFiles ? (
+              >
+                {uploadingFiles ? (
                     <RiLoader4Line size={14} className="otv-spin" />
                   ) : (
                     <RiAttachment2 size={14} />
-                  )
-                }
-              />
-              <IconButton
+                  )}
+              </Button>
+              <Button
                 variant="plain"
                 className="otv-icon-action otv-editor-toggle"
                 disabled={hasPendingApproval}
@@ -2387,9 +2397,10 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                 title={isZh ? '引用画布节点、角色或生成模型' : 'Reference nodes, characters, or generation models'}
                 aria-label={isZh ? '引用画布节点、角色或生成模型' : 'Reference nodes, characters, or generation models'}
                 aria-expanded={mentionOpen}
-                icon={<RiAtLine size={14} />}
-              />
-              <IconButton
+              >
+                <RiAtLine size={14} />
+              </Button>
+              <Button
                 variant="plain"
                 className="otv-icon-action otv-editor-toggle"
                 disabled={hasPendingApproval}
@@ -2404,8 +2415,9 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                 title={isZh ? '快捷指令' : 'Quick commands'}
                 aria-label={isZh ? '快捷指令' : 'Quick commands'}
                 aria-expanded={slashOpen}
-                icon={<RiSlashCommands2 size={14} />}
-              />
+              >
+                <RiSlashCommands2 size={14} />
+              </Button>
               <AgentModelPicker
                 agentId={currentAgentId}
                 modelId={currentModelId || previewModelId || ''}

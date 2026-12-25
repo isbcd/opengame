@@ -1,3 +1,4 @@
+import { isCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { tvRoute } from '../../../shared/tv-route';
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import { findTemplateCollection, type TemplateCollection } from './templateCollectionRoutes';
@@ -147,9 +148,12 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
     ? search
     : (pathname && pathname !== '/' ? spaPathnameToSearch(pathname, search) : search);
   const query = new URLSearchParams(effectiveSearch);
-  const rawQueryPage = query.get('page');
-  const page = directRoute ?? (rawQueryPage === 'odi' || rawQueryPage === 'channels' ? rawQueryPage : workspacePageName(query, hash));
   const section = query.get('section');
+  const rawQueryPage = query.get('page');
+  const requestedPage = directRoute ?? (rawQueryPage === 'odi' || rawQueryPage === 'channels' ? rawQueryPage : workspacePageName(query, hash));
+  // Map deep links before choosing a lazy page, including TV scene and canvas paths.
+  const disabledTvRoute = requestedPage === 'tv' && !isCloudFeatureEnabled('opentvCloud');
+  const page = disabledTvRoute ? 'short-drama' : requestedPage;
   const odi = page === 'odi';
   const settings = page === 'channels' ? 'channels' : page === 'brand-kit' ? 'brand-kit' : page === 'mcp' ? 'mcp' : page === 'settings'
     ? settingsSections.find(value => value === section) ?? 'general' : null;
@@ -211,7 +215,8 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
     ? (query.get('mode') ?? (isLegacyApiLink ? 'game' : null))
     : null;
   const superAgentMode: SuperAgentRouteMode | null =
-    superAgentModes.find(value => value === rawSuperAgentMode) ?? null;
+    rawSuperAgentMode === 'tv' && !isCloudFeatureEnabled('opentvCloud') ? null
+      : superAgentModes.find(value => value === rawSuperAgentMode) ?? null;
   const rawSuperAgentDesignModule = page === 'agent' && superAgentMode === 'design' ? query.get('scene') : null;
   const superAgentDesignModule: SuperAgentDesignModuleId | null =
     isSuperAgentDesignModule(rawSuperAgentDesignModule) ? rawSuperAgentDesignModule : null;
@@ -247,7 +252,7 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
     client: mcpClients.find(value => value.id === query.get('host'))?.id ?? 'codex',
     setup: query.get('setup') === 'manual' ? 'manual' : 'agent',
     provider: settings === 'providers' ? query.get('provider') || null : null,
-    template: specialty?.id === 'tv' && !templates ? null : query.get('template') || null };
+    template: (disabledTvRoute || specialty?.id === 'tv') && !templates ? null : query.get('template') || null };
 }
 
 export type WorkspacePagePatch = Partial<WorkspacePage> & {

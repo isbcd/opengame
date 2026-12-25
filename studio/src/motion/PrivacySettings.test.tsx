@@ -15,7 +15,7 @@ afterEach(() => { act(() => root?.unmount()); root = undefined; document.body.in
 async function open() {
   const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   await act(async () => root!.render(<I18nProvider initialLocale="en"><PrivacySettings onClose={() => {}} /></I18nProvider>));
-  return container.querySelector<HTMLButtonElement>('[role=switch]')!;
+  return document.querySelector<HTMLButtonElement>('[role=switch]')!;
 }
 
 it('shows the enabled default and persists a user opt-out while stopping browser collection', async () => {
@@ -79,12 +79,12 @@ it('translates an existing failure without refetching or replacing the privacy f
   }
   const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   await act(async () => root!.render(<I18nProvider initialLocale="en"><App /></I18nProvider>));
-  const toggle = container.querySelector<HTMLButtonElement>('[role=switch]')!;
+  const toggle = document.querySelector<HTMLButtonElement>('[role=switch]')!;
   await act(async () => toggle.click());
   expect(document.querySelector('[role=alert]')?.textContent).toBe('Changes could not be saved.');
   await act(async () => container.querySelector('button')!.click());
   expect(document.querySelector('[role=alert]')?.textContent).toBe(translate('ja', 'Changes could not be saved.'));
-  expect(container.querySelector('[role=switch]')).toBe(toggle);
+  expect(document.querySelector('[role=switch]')).toBe(toggle);
   expect((toggle.getAttribute('aria-checked') === 'true')).toBe(true);
   expect(fetcher).toHaveBeenCalledTimes(2);
 });

@@ -23,23 +23,15 @@
 .otv-usage-balance button:hover:not(:disabled) { color: var(--otv-text-1); }
 .otv-usage-root .otv-kpi-cell { overflow-wrap: anywhere; }
 
-.otv-usage-project-filters .otv-search-wrap {
+.otv-usage-project-filters .otv-usage-project-search {
   flex: 1 1 180px;
   min-width: 0;
+  width: auto;
 }
 
-.otv-usage-project-filters label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--od-space-6);
+.otv-usage-project-filters [data-slot='checkbox'] {
   font-size: var(--od-text-sm);
   color: var(--otv-text-2);
-  cursor: pointer;
-}
-
-.otv-usage-project-filters input[type="checkbox"] {
-  margin: 0;
-  accent-color: var(--otv-accent);
 }
 
 .otv-ledger-row--interactive {

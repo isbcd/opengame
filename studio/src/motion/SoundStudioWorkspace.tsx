@@ -1,6 +1,6 @@
 import './assets.css';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { assetMediaUrl, assetVersion, type AssetVersion, type LibraryAsset } from '../../../shared/asset-library';
 import { classifyAudioKind, type AudioKind } from '../../../shared/audio-kind';
@@ -16,7 +16,6 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { formatTime } from '../utils/formatTime';
 import type { useAssetBrowser } from './AssetBrowser';
-import { AssetsGuestEmptyState } from './EntitlementTouchpointCards';
 import { openEntitlementModal } from './entitlementModalBus';
 import type { AssetDraft } from './AssetComposer';
 import type { StudioCreation } from './CreativeWorkspace';
@@ -193,14 +192,15 @@ function SoundGeneratingRow({
 
       <div className="om-sound-row-actions">
         <Tooltip label={t('Recreate')}>
-          <IconButton
+          <Button
             type="button"
             variant="plain"
             className="om-nav-item om-sound-row-action"
             aria-label={t('Recreate')}
             onClick={() => onRecreate(job)}
-            icon={<RiSparklingLine size={15} />}
-          />
+          >
+            <RiSparklingLine size={15} />
+          </Button>
         </Tooltip>
         {working && (
           <Button size="sm"
@@ -319,15 +319,16 @@ function SoundFailedRow({
             </strong>
             {diagnostic && (
               <Tooltip label={t('Failure details')}>
-                <IconButton
+                <Button
                   type="button"
                   variant="plain"
                   className="om-nav-item om-sound-reset-icon"
                   aria-label={t('Failure details')}
                   aria-expanded={showError}
                   onClick={() => setShowError(v => !v)}
-                  icon={<RiInformationLine size={14} />}
-                />
+                >
+                  <RiInformationLine size={14} />
+                </Button>
               </Tooltip>
             )}
           </div>
@@ -338,14 +339,15 @@ function SoundFailedRow({
 
         <div className="om-sound-row-actions">
           <Tooltip label={t('Recreate')}>
-            <IconButton
+            <Button
               type="button"
               variant="plain"
               className="om-nav-item om-sound-row-action"
               aria-label={t('Recreate')}
               onClick={() => onRecreate(job)}
-              icon={<RiSparklingLine size={15} />}
-            />
+            >
+              <RiSparklingLine size={15} />
+            </Button>
           </Tooltip>
           <Button size="sm"
             type="button"
@@ -752,7 +754,7 @@ export function SoundStudioWorkspace({
 
   const hasQueryOrSource = Boolean(browser.query.trim() || browser.source !== 'all');
   const hasFilters = Boolean(hasQueryOrSource || typeFilter !== 'all');
-  const libraryEmpty = browser.data !== undefined && browser.data.total === 0 && !hasFilters;
+  const libraryEmpty = (guestLibrary || (browser.data !== undefined && browser.data.total === 0)) && !hasFilters;
   const starterTab: SoundLiveTabId | null = typeFilter === 'music' || typeFilter === 'sfx' || typeFilter === 'speech'
     ? typeFilter
     : libraryEmpty && (activeTab === 'music' || activeTab === 'sfx' || activeTab === 'speech' || activeTab === 'voice-clone')
@@ -760,7 +762,7 @@ export function SoundStudioWorkspace({
       : null;
   const showStarters = Boolean(
     starterTab
-    && browser.data !== undefined
+    && (guestLibrary || browser.data !== undefined)
     && streamEntries.length === 0
     && !hasQueryOrSource,
   );
@@ -1056,15 +1058,16 @@ export function SoundStudioWorkspace({
         data-located={locatedTrackId === track.id || undefined}
       >
         <Tooltip label={t(isPlaying ? 'Pause' : 'Play')}>
-          <IconButton
+          <Button
             type="button"
             variant="plain"
             className={isPlaying ? 'om-sound-row-play hf-od-primary' : 'om-sound-row-play'}
             data-playing={isPlaying || undefined}
             aria-label={t(isPlaying ? 'Pause {name}' : 'Play {name}', { name: asset.name })}
             onClick={() => player.playTrack(track)}
-            icon={(isPlaying ? <RiPauseFill size={16} className={!isPlaying ? 'om-sound-play-glyph' : undefined} /> : <RiPlayFill size={16} className={!isPlaying ? 'om-sound-play-glyph' : undefined} />)}
-          />
+          >
+            {isPlaying ? <RiPauseFill size={16} className={!isPlaying ? 'om-sound-play-glyph' : undefined} /> : <RiPlayFill size={16} className={!isPlaying ? 'om-sound-play-glyph' : undefined} />}
+          </Button>
         </Tooltip>
 
         <Button
@@ -1117,7 +1120,7 @@ export function SoundStudioWorkspace({
         <div className="om-sound-row-actions">
           {!readOnly && version.prompt && (
             <Tooltip label={t('Recreate')}>
-              <IconButton type="button" variant="plain" className="om-nav-item om-sound-row-action" aria-label={t('Recreate')} onClick={() => reuseTrack(track)} icon={<RiSparklingLine size={15} />} />
+              <Button type="button" variant="plain" className="om-nav-item om-sound-row-action" aria-label={t('Recreate')} onClick={() => reuseTrack(track)}><RiSparklingLine size={15} /></Button>
             </Tooltip>
           )}
           <Tooltip label={t('Download')}>
@@ -1137,13 +1140,14 @@ export function SoundStudioWorkspace({
             aria-label={t('More actions')}
             className="om-sound-row-menu"
             trigger={
-              <IconButton
+              <Button
                 type="button"
                 variant="plain"
                 className="om-nav-item om-sound-row-action"
                 aria-label={t('More actions')}
-                icon={<RiMoreFill size={15} />}
-              />
+              >
+                <RiMoreFill size={15} />
+              </Button>
             }
           >
             <MenuItem
@@ -1280,17 +1284,17 @@ export function SoundStudioWorkspace({
                     </div>
                   )}
 
-                  <label className="om-field om-sound-search">
-                    <RiSearchLine size={15} />
-                    <input
-                      type="search"
-                      aria-label={t('Search audio')}
-                      placeholder={t('Search audio...')}
-                      value={browser.query}
-                      onChange={event => browser.setQuery(event.target.value)}
-                      maxLength={200}
-                    />
-                  </label>
+                  <Input
+                    size="default"
+                    type="search"
+                    className="om-sound-search"
+                    prefix={<RiSearchLine size={15} className="text-text-muted" />}
+                    aria-label={t('Search audio')}
+                    placeholder={t('Search audio...')}
+                    value={browser.query}
+                    onChange={event => browser.setQuery(event.target.value)}
+                    maxLength={200}
+                  />
 
                   <div className="om-sound-select">
                     <Select
@@ -1317,7 +1321,15 @@ export function SoundStudioWorkspace({
 
               <main className="om-sound-content">
                 <section className="om-sound-section om-sound-library-section" aria-label={t('Audio library')}>
-                  {guestLibrary ? <AssetsGuestEmptyState /> : browser.error && streamEntries.length === 0 ? (
+                  {guestLibrary && streamEntries.length === 0 ? (hasQueryOrSource ? (
+                    <div className="om-empty om-sound-state-box">
+                      <RiSearchLine size={28} />
+                      <h2 className="om-subtitle">{t('No matching assets')}</h2>
+                      <Button size="sm" type="button" variant="ghost" className="om-button h-auto" onClick={clearAllFilters}>
+                        {t('Clear filters')}
+                      </Button>
+                    </div>
+                  ) : null) : browser.error && streamEntries.length === 0 ? (
                     <div className="om-empty om-sound-state-box">
                       <RiErrorWarningLine size={28} />
                       <p>{t('Could not load assets')}</p>
@@ -1432,7 +1444,7 @@ export function SoundStudioWorkspace({
                           data-playing={(player.track?.id === featuredDemoTrack.id && player.playing) || undefined}
                         >
                           <Tooltip label={t(player.track?.id === featuredDemoTrack.id && player.playing ? 'Pause' : 'Play')}>
-                            <IconButton
+                            <Button
                               type="button"
                               variant="plain"
                               className={player.track?.id === featuredDemoTrack.id && player.playing ? 'om-sound-row-play hf-od-primary' : 'om-sound-row-play'}
@@ -1442,8 +1454,9 @@ export function SoundStudioWorkspace({
                                 { name: t(featuredRecipe.title) },
                               )}
                               onClick={() => player.playTrack(featuredDemoTrack)}
-                              icon={(player.track?.id === featuredDemoTrack.id && player.playing ? <RiPauseFill size={16} className={!(player.track?.id === featuredDemoTrack.id && player.playing) ? 'om-sound-play-glyph' : undefined} /> : <RiPlayFill size={16} className={!(player.track?.id === featuredDemoTrack.id && player.playing) ? 'om-sound-play-glyph' : undefined} />)}
-                            />
+                            >
+                              {player.track?.id === featuredDemoTrack.id && player.playing ? <RiPauseFill size={16} className={!(player.track?.id === featuredDemoTrack.id && player.playing) ? 'om-sound-play-glyph' : undefined} /> : <RiPlayFill size={16} className={!(player.track?.id === featuredDemoTrack.id && player.playing) ? 'om-sound-play-glyph' : undefined} />}
+                            </Button>
                           </Tooltip>
                           <div className="om-sound-row-info">
                             <div className="om-sound-row-title-line">

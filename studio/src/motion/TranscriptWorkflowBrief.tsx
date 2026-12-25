@@ -6,6 +6,7 @@ import { defaultPlatformExportTarget, platformExportTargets, type PlatformExport
 import { useI18n } from '../i18n/I18n';
 import { useStudioShellContext } from '../contexts/StudioContext';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useIntegrationInfo } from './useIntegrationInfo';
 import { SettingsError, SettingsLoading } from './settingsPrimitives';
@@ -33,7 +34,7 @@ export function TranscriptWorkflowBrief({ projectId, sourcePaths, transcript }: 
   const languageSummary = sourceLanguage ? t('Source language') : [...subtitleLanguages.filter(language => languages.includes(language.id)).map(language => language.label), otherLanguages.trim()].filter(Boolean).join(' · ');
   const field = (label: string, value: string, change: (v: string) => void, multiline = false) => <label className="flex flex-col gap-1.5 text-step-11 text-text-3">{t(label)}{multiline
     ? <textarea className="om-field w-full resize-y text-step-12" aria-label={t(label)} disabled={busy} value={value} rows={2} maxLength={3000} onChange={event => change(event.target.value)} />
-    : <input className="om-field w-full text-step-12" aria-label={t(label)} disabled={busy} value={value} maxLength={500} onChange={event => change(event.target.value)} />}</label>;
+    : <Input size="small" className="w-full" aria-label={t(label)} disabled={busy} value={value} maxLength={500} onChange={event => change(event.target.value)} />}</label>;
   function togglePlatform(id: PlatformExportTarget) {
     setPlatforms(current => current.includes(id) ? current.filter(value => value !== id) : [...current, id]);
   }

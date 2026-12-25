@@ -9,7 +9,7 @@ import {
   designBriefPrompt, findDesignScenario,
   type DesignSkillSummary, type DesignTemplateSummary,
 } from '../../../../shared/design-project';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { rankSearchResults } from '../../../../shared/fuzzy-search';
 import { StudioToastViewport } from '../../components/StudioToastViewport';
 import { useToast } from '../../hooks/useToast';
@@ -670,14 +670,14 @@ export function DesignScenePage({
                         <span key={tpl.id} className="om-design-badge">
                           <RiLayoutLine size={12} />
                           <span>@template:{tpl.id}</span>
-                          <IconButton size="xs" aria-label={t('Clear template')} icon={<RiCloseLine size={12} />} onClick={() => setSelectedTemplates(prev => prev.filter(x => x.id !== tpl.id))} />
+                          <Button variant="ghost" size="xs" aria-label={t('Clear template')} icon={<RiCloseLine size={12} />} onClick={() => setSelectedTemplates(prev => prev.filter(x => x.id !== tpl.id))} />
                         </span>
                       ))}
                       {selectedSkills.map(sk => (
                         <span key={sk.id} className="om-design-badge">
                           <RiBookOpenLine size={12} />
                           <span>@skill:{sk.id}</span>
-                          <IconButton size="xs" aria-label={t('Clear design skill')} icon={<RiCloseLine size={12} />} onClick={() => setSelectedSkills(prev => prev.filter(x => x.id !== sk.id))} />
+                          <Button variant="ghost" size="xs" aria-label={t('Clear design skill')} icon={<RiCloseLine size={12} />} onClick={() => setSelectedSkills(prev => prev.filter(x => x.id !== sk.id))} />
                         </span>
                       ))}
                     </div>
@@ -726,9 +726,12 @@ export function DesignScenePage({
                         <Popover.Portal>
                           <Popover.Positioner side="top" align="start" sideOffset={6} className="z-150">
                             <Popover.Popup className="om-design-popover" style={{ width: 340, maxHeight: 340 }}>
-                              <input
+                              <Input
                                 type="search"
+                                size="default"
                                 className="om-design-input"
+                                inputClassName="px-0"
+                                aria-label={t('Search design skills…')}
                                 placeholder={t('Search design skills…')}
                                 value={skillQuery}
                                 onChange={e => setSkillQuery(e.target.value)}

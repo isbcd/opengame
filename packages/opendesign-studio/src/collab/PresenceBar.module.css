@@ -79,33 +79,18 @@
   font-size: 9px;
 }
 
-.popover {
-  position: absolute;
-  top: calc(100% + 10px);
-  right: 0;
+.popoverPositioner {
   z-index: 2000;
-  width: min(300px, calc(100vw - 32px));
-  padding: 10px;
-  border: 1px solid var(--border, #d8dbe2);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--bg-panel, #fff) 96%, transparent);
-  box-shadow:
-    0 18px 50px color-mix(in srgb, #000 18%, transparent),
-    0 0 0 1px color-mix(in srgb, #fff 32%, transparent) inset;
-  color: var(--text, #111827);
 }
 
-.popover::before {
-  content: '';
-  position: absolute;
-  top: -6px;
-  right: 26px;
-  width: 10px;
-  height: 10px;
-  border-top: 1px solid var(--border, #d8dbe2);
-  border-left: 1px solid var(--border, #d8dbe2);
-  background: color-mix(in srgb, var(--bg-panel, #fff) 96%, transparent);
-  transform: rotate(45deg);
+.popover {
+  inline-size: min(300px, calc(100vw - var(--od-space-32)));
+  padding: var(--od-space-10);
+  border: 1px solid var(--od-border);
+  border-radius: var(--r4);
+  background: var(--od-raised);
+  box-shadow: var(--od-shadow-popover-v33);
+  color: var(--od-text);
 }
 
 .popoverHeader {

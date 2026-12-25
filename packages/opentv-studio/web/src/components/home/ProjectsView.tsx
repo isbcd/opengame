@@ -10,8 +10,10 @@ import RiSearchLine from 'open-design-ui/icons/search-line';
 import RiStackLine from 'open-design-ui/icons/stack-line';
 import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
+import { LazyStyle } from '../common/LazyStyle';
+import projectsViewCss from './projects-view.css?inline';
 import { Link, useNavigate } from 'react-router';
 import { isZipArchiveFile, PROJECT_IMPORT_ACCEPT } from '@shared/asset-drop';
 import type { ProjectMetadata } from '@shared/types';
@@ -156,6 +158,7 @@ export function ProjectsView() {
           </div>
         </div>
       )}
+      <LazyStyle id="otv-projects-view" css={projectsViewCss} />
       <div className="otv-page-header">
         <h1 className="otv-page-title">{t.home.allProjects}</h1>
 
@@ -246,15 +249,14 @@ export function ProjectsView() {
           </TabsList>
         </Tabs>
 
-        <div className="otv-search-wrap" style={{ width: 'min(240px, 100%)', maxWidth: '100%' }}>
-          <RiSearchLine size={14} className="otv-subtle" />
-          <input
-            type="text"
-            placeholder={t.home.searchProjects}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </div>
+        <Input
+          type="text"
+          className="otv-projects-search"
+          prefix={<RiSearchLine size={14} className="otv-subtle" aria-hidden="true" />}
+          placeholder={t.home.searchProjects}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
       </div>
 
       {!projectsLoaded && projects.length === 0 ? (
@@ -323,7 +325,7 @@ export function ProjectsView() {
                 )}
                 <div className="otv-project-actions">
                   <ProjectDownload projectId={p.id} projectLabel={label} />
-                  <IconButton
+                  <Button
                     type="button"
                     variant="ghost"
                     size="sm"
@@ -337,7 +339,7 @@ export function ProjectsView() {
                     aria-label={`${isZh ? '重命名' : 'Rename'} ${label}`}
                     icon={<RiPencilLine size={13} aria-hidden="true" />}
                   />
-                  <IconButton
+                  <Button
                     type="button"
                     variant="ghost"
                     size="sm"
@@ -389,7 +391,7 @@ export function ProjectsView() {
             <ModalTitle className="otv-modal-title">
               {isZh ? '重命名项目' : 'Rename Project'}
             </ModalTitle>
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="sm"
@@ -407,9 +409,8 @@ export function ProjectsView() {
               void handleCommitRename();
             }}
           >
-            <input
+            <Input
               type="text"
-              className="otv-input"
               autoFocus
               maxLength={120}
               value={renameDraft}

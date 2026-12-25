@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { Popover } from '../components/ui/Popover';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { useStudioShellContext } from '../contexts/StudioContext';
@@ -87,9 +86,9 @@ function RecordingActions({ onAddToTimeline }: { onAddToTimeline: (path: string)
       } catch (e) { if (alive.current) error(e instanceof Error ? e.message : 'Could not add music'); }
       finally { locked.current = false; if (alive.current) setBusy(false); } })();
     }} />
-    <Tooltip label={t('Manual captions')}><IconButton size="xs" variant="ghost" aria-label={t('Manual captions')} disabled={disabled} icon={<RiText size={16} />} onClick={() => useCaptionWorkspace.getState().open(shell.projectId, { compositionPath: shell.activeCompPath || 'index.html', mode: 'manual' })} /></Tooltip>
-    <Tooltip label={t('Add music')}><IconButton size="xs" variant="ghost" aria-label={t('Add music')} disabled={disabled || busy || capturing} icon={<RiMusic2Line size={16} />} onClick={() => musicInput.current?.click()} /></Tooltip>
-    <Popover side="top" align="start" open={open} onOpenChange={value => { if (!capturing && !busy) setOpen(value); }} tooltip={t(capturing ? 'Recording…' : 'Record voiceover')} aria-label={t('Record voiceover')} trigger={<IconButton size="xs" variant={capturing ? 'primary' : 'ghost'} disabled={disabled && !capturing} aria-label={t('Record voiceover')} aria-pressed={capturing} icon={<RiMicLine size={16} />} />}>
+    <Tooltip label={t('Manual captions')}><Button size="xs" variant="ghost" aria-label={t('Manual captions')} disabled={disabled} icon={<RiText size={16} />} onClick={() => useCaptionWorkspace.getState().open(shell.projectId, { compositionPath: shell.activeCompPath || 'index.html', mode: 'manual' })} /></Tooltip>
+    <Tooltip label={t('Add music')}><Button size="xs" variant="ghost" aria-label={t('Add music')} disabled={disabled || busy || capturing} icon={<RiMusic2Line size={16} />} onClick={() => musicInput.current?.click()} /></Tooltip>
+    <Popover side="top" align="start" open={open} onOpenChange={value => { if (!capturing && !busy) setOpen(value); }} tooltip={t(capturing ? 'Recording…' : 'Record voiceover')} aria-label={t('Record voiceover')} trigger={<Button size="xs" variant={capturing ? 'primary' : 'ghost'} disabled={disabled && !capturing} aria-label={t('Record voiceover')} aria-pressed={capturing} icon={<RiMicLine size={16} />} />}>
       <div className="flex w-64 max-w-[calc(100vw-3rem)] flex-col gap-3" onKeyDown={e => e.stopPropagation()}>
         <div className="flex items-center gap-2"><RiMicLine size={18} /><h2 className="text-step-14 font-semibold">{t('Record voiceover')}</h2></div>
         <p className="text-step-11 text-text-3">{t('Record, listen back, then add it at the playhead. Your recording stays local.')}</p>
@@ -106,6 +105,6 @@ function RecordingActions({ onAddToTimeline }: { onAddToTimeline: (path: string)
         </> : <Button size="sm" variant="primary" disabled={disabled} onClick={() => { usePlayerStore.getState().setIsPlaying(false); void recorder.start(); }}>{t('Start recording')}</Button>}
       </div>
     </Popover>
-    {transcriptServiceAvailable && <Tooltip label={t('Open transcript')}><IconButton size="xs" aria-label={t('Open transcript')} onClick={() => useDockLayoutStore.getState().activatePanel('transcript')} icon={<RiFileTextLine size={16} />} /></Tooltip>}
+    {transcriptServiceAvailable && <Tooltip label={t('Open transcript')}><Button variant="ghost" size="xs" aria-label={t('Open transcript')} onClick={() => useDockLayoutStore.getState().activatePanel('transcript')} icon={<RiFileTextLine size={16} />} /></Tooltip>}
   </div>;
 }

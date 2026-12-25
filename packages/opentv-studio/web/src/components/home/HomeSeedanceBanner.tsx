@@ -7,7 +7,7 @@ import RiShining2Fill from 'open-design-ui/icons/shining-2-fill';
 import { BRAND } from '@shared/brand';
 import cobaltBackdrop from '../../assets/seedance-banner/seedance-2-6-cobalt-bg.jpg';
 import { LazyStyle } from '@/components/common/LazyStyle';
-import { cloudEnabled } from '../../api/cloud';
+import { cloudEnabled, isCloudGuest, requestHostAuth } from '../../api/cloud';
 import { buildWorkspacePath } from '../../router/paths';
 import { confirmCanvasLeave, useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
@@ -54,7 +54,7 @@ export function HomeSeedanceBanner({ busy, openingCaseId, onOpeningChange }: Hom
   const models = useAppStore((s) => s.models);
   const pushToast = useAppStore((s) => s.pushToast);
   const resolvedBannerModel = useMemo(() => resolveSeedanceBannerModel(models), [models]);
-  const displayVersion = isSeedance25FallbackModel(resolvedBannerModel)
+  const displayVersion = !isCloudGuest() && isSeedance25FallbackModel(resolvedBannerModel)
     ? '2.5'
     : copy.wordmarkVersion;
 
@@ -119,6 +119,10 @@ export function HomeSeedanceBanner({ busy, openingCaseId, onOpeningChange }: Hom
 
   const handleLaunchNode = async () => {
     if (busy || opening) return;
+    if (isCloudGuest()) {
+      requestHostAuth('/', 'template_use');
+      return;
+    }
     if (!(await confirmCanvasLeave())) return;
     trackUiClick('home_banner', 'launch_seedance_banner', {
       nav_target: 'canvas',
