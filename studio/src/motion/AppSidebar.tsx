@@ -2,7 +2,7 @@ import { workspaceSearchTargets } from './workspaceSearchTargets';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Component, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useEffectiveStudioContext } from './useEffectiveStudioContext';
 import { createPortal } from 'react-dom';
 import type { Modality } from '../../../shared/gateway';
@@ -65,6 +65,7 @@ import { useWorkspaceChrome } from './WorkspaceChromeContext';
 import type { DesignSceneTarget, SettingsSection, SuperAgentRouteMode } from './workspacePageRouting';
 import { WorkspaceSearchTrigger } from './WorkspaceSearchTrigger';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
+import { FlyoutErrorBoundary, FlyoutReadyFocus } from './sidebarFlyoutGuards';
 import { useSidebarHoverPill } from './useSidebarHoverPill';
 import './appSidebar.css';
 import './sidebarFlyout.css';
@@ -97,42 +98,6 @@ const loadAudioNavMenu = () => {
 const LazyImageMegaMenu = lazyWithChunkReload(loadImageMegaMenu);
 const LazyVideoMegaMenu = lazyWithChunkReload(loadVideoMegaMenu);
 const LazyAudioNavMenu = lazyWithChunkReload(loadAudioNavMenu);
-
-class FlyoutErrorBoundary extends Component<
-  { children: ReactNode },
-  { hasError: boolean }
-> {
-  state = { hasError: false };
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-  render() {
-    return this.state.hasError ? null : this.props.children;
-  }
-}
-
-function FlyoutReadyFocus({
-  hostRef,
-  keyboardRef,
-}: {
-  hostRef: RefObject<HTMLDivElement | null>;
-  keyboardRef: RefObject<boolean>;
-}) {
-  useEffect(() => {
-    if (!keyboardRef.current) return;
-    const host = hostRef.current;
-    if (!host) return;
-    // Move focus to the first interactive item once a lazy flyout resolves if
-    // initial keyboard open landed on the empty dialog wrapper.
-    const active = document.activeElement;
-    if (active && host.contains(active) && active.getAttribute('role') !== 'dialog') return;
-    const focusable = host.querySelector<HTMLElement>(
-      'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    );
-    focusable?.focus();
-  }, [hostRef, keyboardRef]);
-  return null;
-}
 
 function preloadSidebarFlyoutMenu(id: SidebarFlyoutId): void {
   if (id === 'image') void loadImageMegaMenu().catch(() => {});
