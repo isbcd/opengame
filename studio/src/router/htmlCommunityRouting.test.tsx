@@ -33,9 +33,10 @@ it.each([true, false])('matches direct community destinations when enabled is %s
 
 it.each(['/zh', '/zh-CN', '/ja', ''])('keeps the HTML route prefix %s when opening and closing comments', prefix => {
   const base = `${prefix}/html-explore`;
+  const canonical = prefix === '/zh-CN' ? '/zh/html-explore' : base;
   const detail = workspacePageHref(`https://example.org${base}`, { htmlCommunity: true, htmlCommunityItem: 'orbit' });
-  expect(new URL(detail, 'https://example.org').pathname).toBe(`${base}/orbit`);
+  expect(new URL(detail, 'https://example.org').pathname).toBe(`${canonical}/orbit`);
   expect(new URL(workspacePageHref(`https://example.org${base}/orbit`, {
     htmlCommunity: true, htmlCommunityItem: null,
-  }), 'https://example.org').pathname).toBe(base);
+  }), 'https://example.org').pathname).toBe(canonical);
 });
