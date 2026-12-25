@@ -60,7 +60,9 @@ export function createPrivateWorkspaceRouter(): Hono {
   const app = new Hono();
   app.use('*', async (c, next) => {
     await next();
-    c.header('Cache-Control', 'private, no-store');
+    if (!c.res.headers.has('Cache-Control')) {
+      c.header('Cache-Control', 'private, no-store');
+    }
   });
   app.onError((error, c) => {
     if (isCloudError(error)) {

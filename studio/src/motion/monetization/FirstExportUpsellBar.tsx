@@ -16,6 +16,7 @@ import { reportEntitlementGateClick, reportEntitlementGateView } from '../pageTr
 import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewedWithEntryId } from '../trackingV2';
 import { toV2MonetizationStudio, type MonetizationStudioId } from '../../../../shared/monetization-studio';
 import { openBalanceGate } from './monetizationGateBus';
+import './monetizationGate.css';
 
 const DISMISSED_KEY_PREFIX = 'opengame.first-export-upsell.dismissed.v1:';
 const dismissedAccountsInMemory = new Set<string>();
@@ -215,7 +216,7 @@ export function FirstExportUpsellBar({
 
   return (
     <div
-      className={className}
+      className={['om-first-export-upsell-bar', className].filter(Boolean).join(' ')}
       role="status"
       data-testid="first-export-upsell-bar"
       style={{
@@ -227,7 +228,6 @@ export function FirstExportUpsellBar({
         padding: '8px 10px',
         marginTop: '8px',
         borderRadius: 'var(--motion-radius-lg, 10px)',
-        background: 'var(--motion-inset)',
         border: '1px solid var(--motion-border-subtle)',
       }}
     >
