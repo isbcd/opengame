@@ -16,6 +16,7 @@ import { newCampaignEntryId } from '../motion/campaignAttribution';
 import { reportEntitlementRefresh } from '../motion/pageTracking';
 import { notifyProvidersChanged } from '../motion/useProviderDirectory';
 import { accountHandoffReducer, planMediaEntitlement, type AccountHandoffState } from './accountHandoff';
+import { subscribeRejectedDraftReady } from './rejectedChatDraft';
 
 export type AccountHandoffResume = (card: SuperAgentActionCard, account: { plan?: string; key: string; submission?: ChatSubmission }) => void | Promise<unknown>;
 // Allow the full 15-minute device authorization window, matching the gateway's backstop.
@@ -376,7 +377,8 @@ export function useDraftRecovery(
     const attempt = () => refresh(n => n + 1);
     const offBound = onceChatAccountBound(attempt);
     const offChanged = subscribeAccountChanged(attempt);
-    return () => { offBound(); offChanged(); };
+    const offDraft = subscribeRejectedDraftReady(attempt);
+    return () => { offBound(); offChanged(); offDraft(); };
   }, [active, scope, ownerEpoch]);
   useEffect(() => { restore(ownerEpoch); }, [active, seed, scope, ownerEpoch, publication]);
 }
