@@ -1,5 +1,8 @@
-import { draftOwnerHeaders } from '../utils/loginResume';
-import type { LoginSubmission } from './guestAgentSend';
+import { ownsSend } from '../utils/loginResume';
+import { isLoginSubmission } from './guestAgentSend';
+import { AcceptedChatOutsideScope, captureChatResponseScope } from '../utils/chatResponseScope';
+import type { NewChat } from './chatSend';
+import { chatHeaders, type ChatSubmission } from '../../../shared/chat-submission';
 import type { BrowserScreenshotResult } from '../../../shared/browser';
 import type { PreviewKind } from '../../../shared/game-asset-preview';
 import { assetMediaUrl, assetVersion } from '../../../shared/asset-library';
@@ -9,13 +12,9 @@ import type {
   SuperAgentArtifact,
   SuperAgentChat,
   SuperAgentChatSummary,
-  SuperAgentEngine,
-  SuperAgentExternalHandoff,
   SuperAgentExternalTaskSummary,
   SuperAgentFeedbackReason,
   SuperAgentFeedbackScene,
-  SuperAgentIntent,
-  SuperAgentInteractionTrack,
   SuperAgentModeId,
   SuperAgentPermissionMode,
   SuperAgentPreferences,
@@ -201,9 +200,14 @@ export function prefetchSuperAgentWorkspace(): void {
   }
 }
 
-async function saRequest<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal, submission?: LoginSubmission): Promise<T> {
+async function saRequest<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal, submission?: ChatSubmission): Promise<T> {
   const owner = synchronizeCacheOwner();
-  const headers = draftOwnerHeaders(submission?.binding.owner);
+  const scope = submission && owner !== 'local' ? captureChatResponseScope(submission) : undefined;
+  const headers = submission ? await chatHeaders(submission) : {};
+  // Check after awaiting headers, including on the legacy first-turn path.
+  if (isLoginSubmission(submission) && !ownsSend(submission.binding.owner)) {
+    throw Object.assign(new Error('The active workspace changed.'), { code: 'DRAFT_OWNER_MISMATCH' });
+  }
   const response = await gameFetch(`${SUPER_AGENT_API}${path}`, {
     method,
     ...(signal ? { signal } : {}),
@@ -211,7 +215,10 @@ async function saRequest<T>(path: string, method = 'GET', body?: unknown, signal
     ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) }),
   });
   const text = await response.text();
-  if (owner !== superAgentCacheOwner()) throw new DOMException('The active workspace changed.', 'AbortError');
+  if (owner !== superAgentCacheOwner() && response.status !== 409) {
+    if (!submission || !response.ok) throw new DOMException('The active workspace changed.', 'AbortError');
+    if (!getCachedCloudDisklessMode() || !scope?.hydrated()) throw new AcceptedChatOutsideScope();
+  }
   let data: any = {};
   try {
     data = text ? JSON.parse(text) : {};
@@ -220,7 +227,7 @@ async function saRequest<T>(path: string, method = 'GET', body?: unknown, signal
   }
   if (!response.ok) {
     const error = new Error(typeof data?.error === 'string' ? data.error : `Request failed (${response.status})`);
-    if (submission && response.status === 409 && data?.current) {
+    if (isLoginSubmission(submission) && response.status === 409 && data?.current) {
       const expected = submission.binding.owner;
       submission.conflict = data.current.user !== expected.user || data.current.workspace !== expected.workspace;
     }
@@ -392,25 +399,7 @@ export async function dismissExternalSuperAgentTask(studio: 'game', projectId: s
   return saRequest<{ dismissed: boolean }>(`/external-tasks/${encodeURIComponent(studio)}/${encodeURIComponent(projectId)}/dismiss`, 'POST');
 }
 
-export async function createSuperAgentChat(body: {
-  title?: string;
-  intent?: SuperAgentIntent;
-  initialArtifact?: Partial<SuperAgentArtifact>;
-  externalHandoff?: SuperAgentExternalHandoff;
-  runtimeId?: string;
-  engine?: SuperAgentEngine;
-  model?: string;
-  permissionMode?: SuperAgentPermissionMode;
-  interactionTrack?: SuperAgentInteractionTrack;
-  supportsChoiceCard?: boolean;
-  /** Creating again with the same ID returns the same conversation. */
-  requestId?: string;
-  /**
-   * The first message, started in the same request. If it cannot start, the conversation is not kept and the
-   * request fails with the turn's error (OPEND-6641).
-   */
-  turn?: SuperAgentTurnInput;
-} = {}, submission?: LoginSubmission) {
+export async function createSuperAgentChat(body: NewChat = {}, submission?: ChatSubmission) {
   invalidateChatListCache();
   let res: { conversation: SuperAgentChat; turnStarted?: boolean };
   try {
@@ -463,9 +452,10 @@ export async function updateSuperAgentChat(
     addArtifact?: Partial<SuperAgentArtifact>;
     removeArtifactId?: string;
   },
+  submission?: ChatSubmission,
 ) {
   invalidateChatListCache();
-  const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}`, 'PATCH', patch);
+  const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}`, 'PATCH', patch, undefined, submission);
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
   return res;
 }
@@ -477,7 +467,7 @@ export async function deleteSuperAgentChat(id: string) {
   return saRequest<{ deleted: boolean }>(`/chats/${encodeURIComponent(id)}`, 'DELETE');
 }
 
-export async function startSuperAgentTurn(id: string, input: SuperAgentTurnInput, submission?: LoginSubmission) {
+export async function startSuperAgentTurn(id: string, input: SuperAgentTurnInput, submission?: ChatSubmission) {
   invalidateChatListCache();
   const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}/turn`, 'POST', input, undefined, submission);
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
@@ -495,9 +485,9 @@ export async function switchSuperAgentChatModel(id: string, model: string, reque
   return res;
 }
 
-export async function enqueueSuperAgentMessage(id: string, input: SuperAgentTurnInput) {
+export async function enqueueSuperAgentMessage(id: string, input: SuperAgentTurnInput, submission?: ChatSubmission) {
   invalidateChatListCache();
-  const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}/queue`, 'POST', input);
+  const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}/queue`, 'POST', input, undefined, submission);
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
   return res;
 }
@@ -506,12 +496,13 @@ export async function updateSuperAgentQueuedMessage(
   id: string,
   queueId: string,
   patch: Omit<Partial<SuperAgentTurnInput>, 'mode'> & { mode?: SuperAgentModeId | null },
+  submission?: ChatSubmission,
 ) {
   invalidateChatListCache();
   const res = await saRequest<{ conversation: SuperAgentChat }>(
     `/chats/${encodeURIComponent(id)}/queue/${encodeURIComponent(queueId)}`,
     'PATCH',
-    patch,
+    patch, undefined, submission,
   );
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
   return res;
@@ -527,12 +518,12 @@ export async function deleteSuperAgentQueuedMessage(id: string, queueId: string)
   return res;
 }
 
-export async function sendSuperAgentQueuedMessageNow(id: string, queueId: string) {
+export async function sendSuperAgentQueuedMessageNow(id: string, queueId: string, submission?: ChatSubmission) {
   invalidateChatListCache();
   const res = await saRequest<{ conversation: SuperAgentChat }>(
     `/chats/${encodeURIComponent(id)}/queue/${encodeURIComponent(queueId)}/send`,
     'POST',
-    {},
+    {}, undefined, submission,
   );
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
   return res;
@@ -550,13 +541,14 @@ export async function approveSuperAgentAction(
   approvalId: string,
   accepted: boolean,
   alwaysAllow = false,
+  submission?: ChatSubmission,
 ) {
   invalidateChatListCache();
   const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}/approve`, 'POST', {
     approvalId,
     accepted,
     ...(alwaysAllow ? { alwaysAllow: true } : {}),
-  });
+  }, undefined, submission);
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
   return res;
 }
