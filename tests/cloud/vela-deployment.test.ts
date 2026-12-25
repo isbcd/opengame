@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -48,7 +48,7 @@ test('Vela installer rejects a missing registry and checks the digest before ext
   const run = (registry: string) => spawnSync('sh', [script], {
     cwd: dir,
     encoding: 'utf8',
-    env: { PATH: dir + ':' + process.env.PATH, OPENGAME_NPM_REGISTRY: registry },
+    env: { PATH: [dir, dirname(process.execPath), '/usr/bin', '/bin'].join(':'), OPENGAME_NPM_REGISTRY: registry },
   });
   writeFileSync(join(dir, 'npm'), `#!/bin/sh
 set -eu
