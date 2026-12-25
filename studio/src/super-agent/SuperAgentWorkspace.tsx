@@ -687,7 +687,7 @@ export function SuperAgentWorkspace({
   const { data: runtimesDir, error: runtimesError, loading: runtimesLoading, refresh: refreshRuntimes } = useAgentRuntimes();
   const isCloudOnly = cloud || !externalAgentSetup || runtimesDir?.deploymentMode === 'cloud';
   const launchHostAgent = useLaunchHostAgent();
-  const agents = agentDir?.agents ?? [];
+  const agents = useMemo(() => agentDir?.agents ?? [], [agentDir?.agents]);
 
   const availableRuntimes = useMemo<AgentRuntimeInfo[]>(
     () => buildAvailableRuntimes({
@@ -3755,15 +3755,14 @@ export function SuperAgentWorkspace({
         }
       } catch (error) {
         if (!scopeStillOwned()) return;
-        if (existingChatId) { showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent')); return; }
-        setAttachments(handoffAttachments);
-        setDraftSeed(buildHandoffDraftSeed(++handoffSeqRef.current, payload));
         const activeRunning = conversations.filter(item => item.state === 'running').length;
+        const wfId = handoffAttachments.find(item => item.kind === 'workflow')?.id;
+        const handoffStudioId = payload.sourceStudio ?? (payload.requestId?.startsWith('ads-hub-') ? 'ads' : wfId === 'motion-full-chain' || wfId === 'gemini-4-neon' ? 'motion' : wfId === 'black-friday' || wfId === 'ai-influencer' || wfId === 'design-full-chain' ? 'ads' : payload.mode === 'game' || payload.mode === 'motion' || payload.mode === 'design' ? payload.mode : undefined);
         const gateHandled = handleMonetizationGateError(error, {
-          provider: selection.runtimeId === PILOT_RUNTIME_ID ? 'opendesign' : undefined,
-          pageName: activeChat ? 'creative_studio' : 'explore',
-          ...(activeRunning > 0 ? { activeCount: activeRunning } : {}),
+          provider: selection.runtimeId === PILOT_RUNTIME_ID ? 'opendesign' : undefined, pageName: 'creative_studio',
+          ...(handoffStudioId ? { studioId: handoffStudioId } : {}), ...(activeRunning > 0 ? { activeCount: activeRunning } : {}),
         });
+        if (!existingChatId) { setAttachments(handoffAttachments); setDraftSeed(buildHandoffDraftSeed(++handoffSeqRef.current, payload)); }
         if (!gateHandled) showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent'));
       } finally {
         setPendingAutoSends(current => current.filter(entry => entry.id !== activeEntryId));
