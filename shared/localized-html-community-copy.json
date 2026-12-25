@@ -91,9 +91,9 @@
   },
   "locales": {
     "en": {
-      "hubTitle": "OpenDesign Explore — HTML Community, Free HTML Hosting & Interactive Creations",
-      "hubDescription": "Explore open-source HTML creations, interactive games, web prototypes, slide decks, and dashboards. Upload any HTML file, folder, or ZIP for free one-click cloud hosting, live preview, team review comments, and AI remixing.",
-      "hubHeading": "OpenDesign Explore · Free HTML Hosting & HTML Community",
+      "hubTitle": "Interactive HTML Examples, Live Preview & Free Hosting | OpenDesign Explore",
+      "hubDescription": "Explore interactive HTML apps, WebGL demos, dashboards, and games. Preview live, remix with AI, or host and share your own HTML artifacts free on OpenDesign.",
+      "hubHeading": "Explore Interactive HTML Creations & Live Artifacts",
       "brandSuffix": "OpenDesign Explore",
       "byTemplate": "By {author}",
       "detailDescTemplate": "Interactive {category} created by {author}. Preview live, leave review pins, or remix on OpenDesign Explore.",
@@ -102,9 +102,9 @@
       "categoryPrefix": "Category"
     },
     "zh-CN": {
-      "hubTitle": "OpenDesign Explore — HTML 社区、免费 HTML 托管与在线预览",
-      "hubDescription": "探索开源 HTML 互动作品、小游戏、网页原型、演示文稿与数据看板。上传 HTML 文件、文件夹或 ZIP，免费一键云端托管、实时预览、打点评审与 AI 二次创作。",
-      "hubHeading": "OpenDesign Explore · 免费 HTML 托管与互动社区",
+      "hubTitle": "交互式 HTML 作品广场、在线预览与免费托管 | OpenDesign Explore",
+      "hubDescription": "探索高质量交互式 HTML 网页、3D 动效、数据看板与小游戏。支持浏览器实时预览、AI 一键二创，免费托管并分享你的 HTML 与 AI 交互作品。",
+      "hubHeading": "探索交互式 HTML 作品与在线演示",
       "brandSuffix": "OpenDesign Explore",
       "byTemplate": "作者 {author}",
       "detailDescTemplate": "由 {author} 创作的互动{category}。支持实时预览、画面打点评论与 OpenDesign 一键二创。",
@@ -113,7 +113,7 @@
       "categoryPrefix": "分类"
     },
     "ja": {
-      "hubTitle": "OpenDesign Explore — HTML コミュニティ・無料 HTML ホスティング＆ライブプレビュー",
+      "hubTitle": "HTML コミュニティ・無料 HTML ホスティング＆ライブプレビュー | OpenDesign Explore",
       "hubDescription": "オープンソースの HTML 作品、ブラウザゲーム、Web プロトタイプ、スライド、ダッシュボードを探索。HTML ファイルや ZIP を無料でワンクリック公開し、ライブプレビューやコメントレビュー、AI リミックスができます。",
       "hubHeading": "OpenDesign Explore · 無料 HTML ホスティング＆コミュニティ",
       "brandSuffix": "OpenDesign Explore",
@@ -124,7 +124,7 @@
       "categoryPrefix": "カテゴリ"
     },
     "ko": {
-      "hubTitle": "OpenDesign Explore — HTML 커뮤니티, 무료 HTML 호스팅 및 라이브 미리보기",
+      "hubTitle": "HTML 커뮤니티, 무료 HTML 호스팅 및 라이브 미리보기 | OpenDesign Explore",
       "hubDescription": "오픈소스 HTML 작품, 인터랙티브 게임, 웹 프로토타입, 슬라이드 덱, 대시보드를 탐색하세요. HTML 파일이나 ZIP을 무료로 원클릭 배포하고 실시간 미리보기, 핀 리뷰, AI 리믹스를 이용할 수 있습니다.",
       "hubHeading": "OpenDesign Explore · 무료 HTML 호스팅 & 커뮤니티",
       "brandSuffix": "OpenDesign Explore",
@@ -135,7 +135,7 @@
       "categoryPrefix": "카테고리"
     },
     "de": {
-      "hubTitle": "OpenDesign Explore — HTML-Community, kostenloses HTML-Hosting & Live-Vorschau",
+      "hubTitle": "HTML-Community, kostenloses HTML-Hosting & Live-Vorschau | OpenDesign Explore",
       "hubDescription": "Entdecke Open-Source-HTML-Projekte, interaktive Spiele, Web-Prototypen, Präsentationen und Dashboards. Lade HTML-Dateien oder ZIP-Archive kostenlos mit einem Klick hoch für Live-Vorschau, Pin-Reviews und KI-Remix.",
       "hubHeading": "OpenDesign Explore · Kostenloses HTML-Hosting & Community",
       "brandSuffix": "OpenDesign Explore",
@@ -146,7 +146,7 @@
       "categoryPrefix": "Kategorie"
     },
     "fr": {
-      "hubTitle": "OpenDesign Explore — Communauté HTML, hébergement HTML gratuit & aperçu en direct",
+      "hubTitle": "Communauté HTML, hébergement HTML gratuit & aperçu en direct | OpenDesign Explore",
       "hubDescription": "Explorez des créations HTML open source, jeux interactifs, prototypes web, présentations et tableaux de bord. Importez un fichier HTML ou ZIP pour un hébergement cloud gratuit en un clic, des avis épinglés et le remix IA.",
       "hubHeading": "OpenDesign Explore · Hébergement HTML gratuit & communauté",
       "brandSuffix": "OpenDesign Explore",
@@ -157,7 +157,7 @@
       "categoryPrefix": "Catégorie"
     },
     "ru": {
-      "hubTitle": "OpenDesign Explore — HTML-сообщество, бесплатный хостинг HTML и живой просмотр",
+      "hubTitle": "HTML-сообщество, бесплатный хостинг HTML и живой просмотр | OpenDesign Explore",
       "hubDescription": "Изучайте open-source HTML-работы, браузерные игры, веб-прототипы, презентации и дашборды. Загрузите HTML или ZIP в один клик для бесплатного облачного хостинга, комментариев по точкам и ремикса с ИИ.",
       "hubHeading": "OpenDesign Explore · Бесплатный HTML-хостинг и сообщество",
       "brandSuffix": "OpenDesign Explore",
@@ -168,7 +168,7 @@
       "categoryPrefix": "Категория"
     },
     "es": {
-      "hubTitle": "OpenDesign Explore — Comunidad HTML, hosting HTML gratuito y vista previa en vivo",
+      "hubTitle": "Comunidad HTML, hosting HTML gratuito y vista previa en vivo | OpenDesign Explore",
       "hubDescription": "Explora creaciones HTML de código abierto, juegos interactivos, prototipos web, presentaciones y paneles. Sube cualquier archivo HTML o ZIP para alojarlo gratis en un clic con vista previa, comentarios con pines y remix con IA.",
       "hubHeading": "OpenDesign Explore · Hosting HTML gratuito y comunidad",
       "brandSuffix": "OpenDesign Explore",
@@ -179,7 +179,7 @@
       "categoryPrefix": "Categoría"
     },
     "pt-BR": {
-      "hubTitle": "OpenDesign Explore — Comunidade HTML, hospedagem HTML gratuita e prévia ao vivo",
+      "hubTitle": "Comunidade HTML, hospedagem HTML gratuita e prévia ao vivo | OpenDesign Explore",
       "hubDescription": "Explore criações HTML open source, jogos interativos, protótipos web, apresentações e dashboards. Envie um arquivo HTML ou ZIP para hospedagem gratuita em um clique, revisão com pins e remix com IA.",
       "hubHeading": "OpenDesign Explore · Hospedagem HTML gratuita e comunidade",
       "brandSuffix": "OpenDesign Explore",
@@ -190,7 +190,7 @@
       "categoryPrefix": "Categoria"
     },
     "it": {
-      "hubTitle": "OpenDesign Explore — Community HTML, hosting HTML gratuito e anteprima live",
+      "hubTitle": "Community HTML, hosting HTML gratuito e anteprima live | OpenDesign Explore",
       "hubDescription": "Esplora creazioni HTML open source, giochi interattivi, prototipi web, presentazioni e dashboard. Carica file HTML o ZIP per hosting cloud gratuito in un clic, commenti con pin e remix con IA.",
       "hubHeading": "OpenDesign Explore · Hosting HTML gratuito e community",
       "brandSuffix": "OpenDesign Explore",
@@ -201,7 +201,7 @@
       "categoryPrefix": "Categoria"
     },
     "tr": {
-      "hubTitle": "OpenDesign Explore — HTML Topluluğu, Ücretsiz HTML Barındırma ve Canlı Önizleme",
+      "hubTitle": "HTML Topluluğu, Ücretsiz HTML Barındırma ve Canlı Önizleme | OpenDesign Explore",
       "hubDescription": "Açık kaynak HTML çalışmalarını, etkileşimli oyunları, web prototiplerini, sunumları ve panoları keşfedin. HTML dosyası veya ZIP yükleyerek tek tıkla ücretsiz bulut barındırma, pinli yorum ve yapay zeka remixi kullanın.",
       "hubHeading": "OpenDesign Explore · Ücretsiz HTML Barındırma ve Topluluk",
       "brandSuffix": "OpenDesign Explore",

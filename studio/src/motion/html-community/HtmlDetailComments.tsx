@@ -9,6 +9,7 @@ import {
   type HtmlCommunityReactionId,
 } from '../../../../shared/html-community';
 import {
+  getLocalizedHtmlDetailFaqs,
   localizedHtmlCommunityPath,
   type HtmlCommunityLocale,
 } from '../../../../shared/localized-html-community';
@@ -388,12 +389,18 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
                   ref={commentInputRef} data-panel-search-input className="om-html-detail-comment-input"
                   value={commentBody} onChange={e => setCommentBody(e.target.value)}
                   onKeyDown={e => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();
                       void handleSubmit();
                     }
                   }}
-                  placeholder={pin.pendingAnchor ? t('Write a pinned review comment…') : t('Write a comment…')}
+                  placeholder={
+                    replyTo
+                      ? t('Replying to {name}', { name: replyTo.authorName })
+                      : pin.pendingAnchor
+                        ? t('Write a pinned review comment…')
+                        : t('Write a comment…')
+                  }
                 />
                 <Button
                   type="button" size="sm" variant="plain" className="om-html-detail-comment-post"
@@ -406,6 +413,13 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
                 <div className="om-html-comment-list">
                   {topComments.map(comment => {
                     const pinIdx = comment.anchor ? pin.pinnedComments.findIndex(p => p.id === comment.id) + 1 : 0;
+                    const beginReply = (target: HtmlCommunityComment) => {
+                      setReplyTo(target);
+                      window.requestAnimationFrame(() => {
+                        commentInputRef.current?.focus();
+                        commentInputRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                      });
+                    };
                     return (
                       <div key={comment.id} className="om-html-detail-comment-thread">
                         <div
@@ -427,7 +441,7 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
                                 </span>
                               )}
                             </span>
-                            <Button type="button" size="sm" variant="plain" className="om-html-detail-reply-btn" onClick={() => setReplyTo(comment)}>
+                            <Button type="button" size="sm" variant="plain" className="om-html-detail-reply-btn" onClick={() => beginReply(comment)}>
                               {t('Reply')}
                             </Button>
                           </div>
@@ -435,13 +449,18 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
                         </div>
                         {(repliesByParent.get(comment.id) ?? []).map(reply => (
                           <div key={reply.id} className="om-html-comment-item om-html-comment-reply">
-                            <span className="om-html-detail-comment-author">
-                              <CreatorAvatar
-                                authorId={reply.authorId || reply.authorName} authorName={reply.authorName}
-                                avatarSpec={commentAvatarMap.get(reply.authorId || reply.authorName)} size="xs"
-                              />
-                              <strong className="om-html-detail-comment-name">{reply.authorName}</strong>
-                            </span>
+                            <div className="om-html-detail-comment-row">
+                              <span className="om-html-detail-comment-author">
+                                <CreatorAvatar
+                                  authorId={reply.authorId || reply.authorName} authorName={reply.authorName}
+                                  avatarSpec={commentAvatarMap.get(reply.authorId || reply.authorName)} size="xs"
+                                />
+                                <strong className="om-html-detail-comment-name">{reply.authorName}</strong>
+                              </span>
+                              <Button type="button" size="sm" variant="plain" className="om-html-detail-reply-btn" onClick={() => beginReply(reply)}>
+                                {t('Reply')}
+                              </Button>
+                            </div>
                             <p className="om-html-detail-comment-body">{reply.body}</p>
                           </div>
                         ))}
@@ -452,23 +471,66 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
               )}
             </div>
 
+            {activeItem && (
+              <details className="om-html-detail-seo-fold">
+                <summary className="om-html-detail-seo-fold-summary">
+                  <span>{t('About this HTML work & FAQ')}</span>
+                  <RemixIcon name="arrow-down-s-line" size={15} className="om-html-detail-seo-fold-chevron" />
+                </summary>
+                <div className="om-html-detail-seo-fold-body">
+                  <p>
+                    {localizedDescription || t('Interactive HTML creation hosted for instant browser preview on OpenDesign.')}
+                  </p>
+                  <p>
+                    {locale.toLowerCase().startsWith('zh')
+                      ? `「${localizedTitle}」由 ${activeItem.authorName} 发布在 OpenDesign Explore「${t(CATEGORY_VISUAL_META[activeItem.category].label)}」分类，支持在浏览器中免安装直接运行、画面打点评论协作，以及一键 Remix 进入 OpenDesign 进行二次创作与免费云端托管。`
+                      : `${localizedTitle} by ${activeItem.authorName} runs directly in your browser under ${t(CATEGORY_VISUAL_META[activeItem.category].label)} on OpenDesign Explore. Preview it live with zero setup, leave anchored visual review pins, or remix it into your own project.`}
+                  </p>
+                  <dl className="om-html-detail-seo-faq">
+                    {getLocalizedHtmlDetailFaqs(locale, localizedTitle).map((faq, idx) => (
+                      <div key={idx}>
+                        <dt>{faq.q}</dt>
+                        <dd>{faq.a}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              </details>
+            )}
+
             {relatedItems.length > 0 && (
               <div className="om-html-detail-related">
                 <h3 className="om-html-detail-comments-title">{t('Related HTML works')}</h3>
                 <div className="om-html-detail-related-list">
                   {relatedItems.slice(0, 4).map(rel => {
                     const relLoc = localizeHtmlItem(rel, locale);
+                    const relKey = rel.slug || rel.id;
                     return (
                       <a
                         key={rel.id}
-                        href={localizedHtmlCommunityPath(communityLocale, rel.slug || rel.id)}
+                        href={localizedHtmlCommunityPath(communityLocale, relKey)}
                         className="om-html-detail-related-item"
-                        onClick={ev => { ev.preventDefault(); onNavigateItem(rel.id); }}
+                        onClick={ev => {
+                          if (!ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey) {
+                            ev.preventDefault();
+                            onNavigateItem(relKey);
+                          }
+                        }}
                       >
-                        <span className="om-html-detail-related-title">{relLoc.title}</span>
-                        <span className="om-html-detail-related-meta">
-                          {rel.authorName} · {t(CATEGORY_VISUAL_META[rel.category].label)}
+                        <span className="om-html-detail-related-thumb" aria-hidden="true">
+                          {rel.coverUrl ? (
+                            <img src={rel.coverUrl} alt="" loading="lazy" />
+                          ) : (
+                            <RemixIcon name={CATEGORY_VISUAL_META[rel.category].lineIcon as never} size={16} />
+                          )}
                         </span>
+                        <span className="om-html-detail-related-copy">
+                          <span className="om-html-detail-related-title">{relLoc.title}</span>
+                          <span className="om-html-detail-related-meta">
+                            {rel.authorName} · {t(CATEGORY_VISUAL_META[rel.category].label)}
+                          </span>
+                        </span>
+                        <RemixIcon name="arrow-right-up-line" size={14} className="om-html-detail-related-arrow" />
                       </a>
                     );
                   })}
