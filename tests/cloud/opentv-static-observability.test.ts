@@ -6,6 +6,11 @@ import test from 'node:test';
 import { Hono } from 'hono';
 import { buildBrowserObservabilityConfig, parseSentryDsn } from '../../packages/observability/config.ts';
 import {
+  installBrowserMemoryMonitor,
+  resetBrowserMemoryMonitorForTests,
+} from '../../packages/observability/memory.ts';
+import { pageFields, trackingRoute } from '../../packages/opentv-studio/web/src/tracking/page-privacy.ts';
+import {
   CLOUD_HTTP_PROPAGATION_EXCLUDE_RE,
   createCloudReactErrorHandlers,
   initCloudBrowserObservability,
@@ -770,5 +775,108 @@ test('cloudSentry prioritizes errorSampleRate, captures fatal render crashes at 
     } else {
       (globalThis as { _sentryDebugIds?: Record<string, string> })._sentryDebugIds = prevDebugIds;
     }
+  }
+});
+
+test('OpenTV cloudSentry attaches extra.browser_memory with zero extra events and pageFields preserves closed route_template for renderer_memory_sample', () => {
+  const capturedBodies: string[] = [];
+  const stopMonitor = installBrowserMemoryMonitor({
+    surface: 'opentv_iframe',
+    getProductDomain: () => 'tv',
+    getRouteTemplate: () => '/opentv-app/projects/:id/canvas',
+    embedded: true,
+    sampleRate: 0,
+    initialDelayMs: 0,
+    win: { self: {}, top: {}, location: { search: '' } },
+    doc: {
+      hidden: false,
+      getElementsByTagName: (tag: string) =>
+        tag === '*'
+          ? { length: 840 }
+          : tag === 'video'
+            ? [{ currentSrc: 'blob:https://apps.open-design.ai/clip1', readyState: 4 }]
+            : tag === 'canvas'
+              ? { length: 3 }
+              : { length: 0 },
+    },
+    nav: { webdriver: false, doNotTrack: null, globalPrivacyControl: false },
+    perf: {
+      memory: {
+        usedJSHeapSize: 450 * 1024 * 1024,
+        totalJSHeapSize: 512 * 1024 * 1024,
+        jsHeapSizeLimit: 2048 * 1024 * 1024,
+      },
+    },
+    now: () => 1_700_000_000_000,
+  });
+
+  try {
+    const reporter = createCloudSentryReporter(
+      {
+        dsn: 'https://pub123@o100.ingest.sentry.io/42',
+        environment: 'production',
+        sampleRate: 1,
+        product: 'opentv',
+        surface: 'cloud',
+        app: 'opentv-cloud-web',
+      },
+      {
+        fetchImpl: async (_input, init) => {
+          capturedBodies.push(String(init?.body ?? ''));
+          return new Response('', { status: 200 });
+        },
+        random: () => 0,
+        now: () => 1_700_000_000_000,
+        isDnt: () => false,
+        getLocationUrl: () => 'https://apps.open-design.ai/opentv-app/projects/proj-secret-1/canvas',
+        getRouteTemplate: () => '/opentv-app/projects/:id/canvas',
+        storage: createMemoryStorage(),
+      },
+    );
+    assert.ok(reporter);
+    assert.equal(reporter.capture(new Error('WebGL texture allocation failed'), { kind: 'window_error' }), true);
+    assert.equal(capturedBodies.length, 1, 'attaching browser_memory must not create any extra Sentry event');
+
+    const payload = JSON.parse(capturedBodies[0].split('\n')[2]) as {
+      extra?: { browser_memory?: Record<string, unknown> };
+    };
+    assert.deepEqual(payload.extra?.browser_memory, {
+      memory_api: 'chromium_performance_memory',
+      used_js_heap_mb: 450,
+      total_js_heap_mb: 512,
+      js_heap_limit_mb: 2048,
+      heap_utilization_pct: 22,
+      dom_nodes: 840,
+      media_elements: 1,
+      active_media_elements: 1,
+      canvas_elements: 3,
+      product_domain: 'tv',
+      surface: 'opentv_iframe',
+      route_template: '/opentv-app/projects/:id/canvas',
+      session_age_bucket: 'lt_10m',
+      session_age_min: 0,
+      embedded: true,
+    });
+
+    // Verify OpenTV Tracert pageFields and trackingRoute enforce closed-set route templates (zero unknown slug leakage).
+    assert.equal(trackingRoute('/opentv-app'), '/');
+    assert.equal(trackingRoute('/opentv-app/'), '/');
+    assert.equal(trackingRoute('/studio/opentv-app/'), '/');
+    assert.equal(trackingRoute('/studio/opentv-app/projects/secret-user-project/canvas/secret-canvas-9'), '/projects/:id/canvas/:cid');
+    assert.equal(trackingRoute('/opentv-app/unknown-private/alice-secret'), '/other');
+
+    const fields = pageFields(
+      undefined,
+      '/opentv-app/projects/secret-user-project/canvas/secret-canvas-9',
+      'en-US',
+      3,
+      {},
+      'renderer_memory_sample',
+    );
+    assert.equal(fields.properties.route_template, '/projects/:id/canvas/:cid');
+    assert.ok(!JSON.stringify(fields).includes('secret-user-project'));
+  } finally {
+    stopMonitor();
+    resetBrowserMemoryMonitorForTests();
   }
 });
