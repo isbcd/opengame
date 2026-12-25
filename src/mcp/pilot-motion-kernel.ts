@@ -430,10 +430,17 @@ function catalogStudioMismatchMessage(
   kind: string,
   expectedStudio: 'design' | 'game',
   actualStudio: 'game' | 'design' | 'motion' | 'tv',
+  action: 'list' | 'search' | 'get' = 'list',
 ): string {
   const validKinds = VALID_CATALOG_KINDS_BY_STUDIO[actualStudio].join(', ');
   const tvHint = actualStudio === 'tv' ? ' (or read_skill for TV playbooks)' : '';
-  return `kind="${kind}" belongs to studio="${expectedStudio}" (got "${actualStudio}"). Valid kinds for studio="${actualStudio}": ${validKinds}${tvHint}.`;
+  const safeAction = expectedStudio === 'game' && action === 'get' ? 'list' : action;
+  const exampleArgs = safeAction === 'get'
+    ? `studio="${expectedStudio}", kind="${kind}", action="get", id="<id>"`
+    : safeAction === 'search'
+      ? `studio="${expectedStudio}", kind="${kind}", action="search", query="<query>"`
+      : `studio="${expectedStudio}", kind="${kind}", action="list"`;
+  return `CATALOG_STUDIO_KIND_MISMATCH: kind="${kind}" belongs to studio="${expectedStudio}" (got "${actualStudio}"). Valid kinds for studio="${actualStudio}": ${validKinds}${tvHint}. Example: opendesign_catalog(${exampleArgs}).`;
 }
 
 /**
@@ -460,7 +467,7 @@ export async function dispatchCloudCatalog(
 
   if (kind === 'scenarios') {
     if (studio && studio !== 'design') {
-      throw new ToolInputError(catalogStudioMismatchMessage('scenarios', 'design', studio), 'studio', 'invalid_combination');
+      throw new ToolInputError(catalogStudioMismatchMessage('scenarios', 'design', studio, action), 'studio', 'invalid_combination');
     }
     const scenarios = design.scenarios();
     if (action === 'get') {
@@ -485,7 +492,7 @@ export async function dispatchCloudCatalog(
 
   if (kind === 'craft') {
     if (studio && studio !== 'design') {
-      throw new ToolInputError(catalogStudioMismatchMessage('craft', 'design', studio), 'studio', 'invalid_combination');
+      throw new ToolInputError(catalogStudioMismatchMessage('craft', 'design', studio, action), 'studio', 'invalid_combination');
     }
     if (action === 'get') {
       if (!id) throw new ToolInputError('id is required for craft get.', 'id', 'missing');
@@ -508,7 +515,7 @@ export async function dispatchCloudCatalog(
 
   if (kind === 'design_systems') {
     if (studio && studio !== 'design') {
-      throw new ToolInputError(catalogStudioMismatchMessage('design_systems', 'design', studio), 'studio', 'invalid_combination');
+      throw new ToolInputError(catalogStudioMismatchMessage('design_systems', 'design', studio, action), 'studio', 'invalid_combination');
     }
     if (action === 'get') {
       if (!id) throw new ToolInputError('id is required for design_systems get.', 'id', 'missing');
@@ -835,11 +842,11 @@ export async function dispatchCloudCatalog(
 
   if (isGameAssetCatalogKind(kind)) {
     if (studio && studio !== 'game') {
-      throw new ToolInputError(catalogStudioMismatchMessage(kind, 'game', studio), 'studio', 'invalid_combination');
+      throw new ToolInputError(catalogStudioMismatchMessage(kind, 'game', studio, action), 'studio', 'invalid_combination');
     }
     if (action === 'get') {
       throw new ToolInputError(
-        `kind="${kind}" supports action="list" or action="search"; use opendesign_asset_write(action="acquire_catalog", catalogId=...) to import a catalog item.`,
+        `UNSUPPORTED_ACTION: kind="${kind}" supports action="list" or action="search". Example: opendesign_catalog(studio="game", kind="${kind}", action="search", query="<query>"), then opendesign_asset_write(action="acquire_catalog", catalogId="<catalogId>", params={ projectId: "<gameId>" }).`,
         'action',
         'invalid_enum',
       );
@@ -901,7 +908,24 @@ export async function dispatchCloudCatalog(
     };
   }
 
-  throw new ToolInputError(`Unsupported catalog kind '${kind}'.`, 'kind', 'invalid_enum');
+  throw new ToolInputError(
+    `UNSUPPORTED_CATALOG_KIND: Unsupported catalog kind "${kind}". Example: opendesign_catalog(studio="${studio ?? 'design'}", kind="templates", action="list").`,
+    'kind',
+    'invalid_enum',
+  );
+}
+
+function assertNotOutputsMotionProjectId(projectId: string | undefined): void {
+  if (projectId !== '_outputs') return;
+  throw new CloudError(
+    'FORBIDDEN',
+    'OUTPUTS_NOT_A_PROJECT: "_outputs" is the conversation outputs folder for standalone media, not a Motion project. Example: opendesign_project_read(studio="motion", action="list") to list Motion projects, or opendesign_asset_write(action="import", params={ source: "conversation_outputs", path: "assets/example.mp4" }) to index a file in _outputs.',
+    {
+      status: 403,
+      applied: false,
+      details: { legacyCode: 'project_not_mounted', studio: 'motion', projectId: '_outputs' },
+    },
+  );
 }
 
 function assertNoNestedIdentityOrControls(
@@ -990,7 +1014,11 @@ export function preparePilotMotionOperation(
       const action = String(input.action ?? '');
       if (action === 'list') {
         if (input.projectId !== undefined) {
-          throw new ToolInputError('Omit projectId when listing Motion projects.', 'projectId', 'invalid_combination');
+          throw new ToolInputError(
+            'INVALID_COMBINATION: Omit projectId when listing Motion projects. Example: opendesign_project_read(studio="motion", action="list").',
+            'projectId',
+            'invalid_combination',
+          );
         }
         return {
           write: false,
@@ -1021,6 +1049,7 @@ export function preparePilotMotionOperation(
         throw new ToolInputError(`projectId is required for opendesign_project_read(action="${action}").`, 'projectId', 'missing');
       }
       const projectId = input.projectId;
+      assertNotOutputsMotionProjectId(projectId);
 
       if (action === 'versions') {
         return {
@@ -1061,7 +1090,11 @@ export function preparePilotMotionOperation(
         };
       }
 
-      throw new ToolInputError(`Unsupported project_read action "${action}" for studio="motion".`, 'action', 'invalid_enum');
+      throw new ToolInputError(
+        `UNSUPPORTED_ACTION: Unsupported opendesign_project_read action "${action}" for studio="motion" (supported: list, get, versions). Example: opendesign_project_read(studio="motion", action="get", projectId="${projectId}").`,
+        'action',
+        'invalid_enum',
+      );
     }
 
     case 'opendesign_file_read': {
@@ -1069,6 +1102,7 @@ export function preparePilotMotionOperation(
         throw new ToolInputError('projectId is required for opendesign_file_read.', 'projectId', 'missing');
       }
       const projectId = input.projectId;
+      assertNotOutputsMotionProjectId(projectId);
       const filePath = typeof input.path === 'string' && input.path.trim() ? input.path : undefined;
       return {
         write: false,
@@ -1108,7 +1142,7 @@ export function preparePilotMotionOperation(
       const verifier = String(input.verifier ?? '');
       if (verifier !== 'info' && verifier !== 'lint') {
         throw new ToolInputError(
-          `verifier="${verifier}" is not supported for studio="motion" in cloud. Use "info" or "lint".`,
+          `UNSUPPORTED_VERIFIER: verifier="${verifier}" is not supported for studio="motion" in cloud. Use "info" or "lint". Example: opendesign_verify(studio="motion", projectId="${input.projectId}", verifier="lint").`,
           'verifier',
           'invalid_enum',
         );
@@ -1116,6 +1150,7 @@ export function preparePilotMotionOperation(
       const safeParams = assertNoNestedIdentityOrControls(params, { context: 'opendesign_verify(studio="motion")' });
       const inspect = normalizeMotionInspection(safeParams);
       const projectId = input.projectId;
+      assertNotOutputsMotionProjectId(projectId);
 
       return {
         write: false,
@@ -1144,7 +1179,11 @@ export function preparePilotMotionOperation(
       });
 
       if (action === 'set_status') {
-        throw new ToolInputError('set_status is only supported for studio="game".', 'action', 'invalid_combination');
+        throw new ToolInputError(
+          'UNSUPPORTED_ACTION: action="set_status" is only supported for studio="game", not studio="motion". Example: opendesign_project_write(studio="game", action="set_status", projectId="<gameId>", status="ready").',
+          'action',
+          'invalid_combination',
+        );
       }
 
       if (action === 'create') {
@@ -1227,6 +1266,7 @@ export function preparePilotMotionOperation(
         throw new ToolInputError(`projectId is required for opendesign_project_write(action="${action}").`, 'projectId', 'missing');
       }
       const projectId = input.projectId;
+      assertNotOutputsMotionProjectId(projectId);
       const requestId = typeof input.requestId === 'string' ? input.requestId : undefined;
 
       if (action === 'update_meta') {
@@ -1339,16 +1379,25 @@ export function preparePilotMotionOperation(
         };
       }
 
-      throw new ToolInputError(`Unsupported project_write action "${action}" for studio="motion".`, 'action', 'invalid_enum');
+      throw new ToolInputError(
+        `UNSUPPORTED_ACTION: Unsupported opendesign_project_write action "${action}" for studio="motion" (supported: create, update_meta, duplicate, archive, restore, restore_version). Example: opendesign_project_write(studio="motion", action="update_meta", projectId="${projectId}", title="My Video").`,
+        'action',
+        'invalid_enum',
+      );
     }
 
     case 'opendesign_file_write': {
       if (input.action !== 'write') {
-        throw new ToolInputError('Motion file_write in cloud supports action="write".', 'action', 'invalid_enum');
+        throw new ToolInputError(
+          `UNSUPPORTED_ACTION: Motion opendesign_file_write only supports action="write" (got "${String(input.action ?? '')}"). Example: opendesign_file_write(studio="motion", action="write", projectId="<projectId>", expectedRevision="<rev>", expectedVersionId="<ver>", files=[{ path: "index.html", content: "..." }]).`,
+          'action',
+          'invalid_enum',
+        );
       }
       if (typeof input.projectId !== 'string' || !input.projectId.trim()) {
         throw new ToolInputError('projectId is required for opendesign_file_write.', 'projectId', 'missing');
       }
+      assertNotOutputsMotionProjectId(input.projectId);
       if (typeof input.expectedRevision !== 'string' || !input.expectedRevision.trim()) {
         throw new ToolInputError(
           'expectedRevision is required for Motion opendesign_file_write. Read the project with opendesign_project_read(studio="motion", action="get") first.',
@@ -1433,6 +1482,7 @@ export function preparePilotMotionOperation(
     case 'opendesign_studio_action': {
       const action = String(input.action ?? '');
       const projectId = typeof input.projectId === 'string' && input.projectId.trim() ? input.projectId : undefined;
+      assertNotOutputsMotionProjectId(projectId);
       const requestId = typeof input.requestId === 'string' && input.requestId.trim() ? input.requestId : undefined;
 
       if (action === 'export') {
@@ -1490,11 +1540,10 @@ export function preparePilotMotionOperation(
             },
           };
         }
-        const resolvedExportRequestId =
-          requestId
-          ?? (subAction === 'request'
-            ? synthesizeMotionRequestId('auto-exp', { projectId, subAction, exportArgs })
-            : undefined);
+        // Do NOT synthesize an automatic export requestId here before the project's immutable content
+        // version is locked and resolved in ExportService.startExport; forwarding omitted requestId
+        // lets ExportService bind automatic idempotency to the actual locked (versionId, revision)
+        // and effective export options, preventing stale cross-version replay.
         return {
           write: true,
           scopes: subAction === 'record_review' ? ['projects:write'] : ['exports:write'],
@@ -1510,7 +1559,7 @@ export function preparePilotMotionOperation(
                     ...exportArgs,
                     action: subAction,
                     projectId,
-                    ...(resolvedExportRequestId ? { requestId: resolvedExportRequestId } : {}),
+                    ...(requestId ? { requestId } : {}),
                   },
                   meta,
                 );
@@ -1615,7 +1664,11 @@ export function preparePilotMotionOperation(
         };
       }
 
-      throw new ToolInputError('For Motion, action must be one of [export, canvas, work_round].', 'action', 'invalid_enum');
+      throw new ToolInputError(
+        `UNSUPPORTED_ACTION: For studio="motion", opendesign_studio_action supports action="export", "canvas", or "work_round" (got "${action}"). Example: opendesign_studio_action(studio="motion", action="export", projectId="${projectId ?? '<projectId>'}").`,
+        'action',
+        'invalid_enum',
+      );
     }
 
     default:

@@ -42,6 +42,33 @@ function isPlainRecord(value: unknown): value is Args {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
+function outputsNotAProjectError(
+  studio: 'design' | 'game' | 'motion' | 'tv',
+  context: 'project_read' | 'present' | 'publish',
+): CloudError {
+  const studioLabel =
+    studio === 'game' ? 'game' : studio === 'design' ? 'design' : studio === 'motion' ? 'Motion' : 'TV';
+  const example =
+    context === 'present'
+      ? 'opendesign_asset_write(action="import", params={ source: "conversation_outputs", path: "assets/example.png" }) followed by opendesign_present(target="artifact", assetId="<assetId>")'
+      : context === 'publish'
+        ? `opendesign_project_read(studio="${studio}", action="list")`
+        : studio === 'design'
+          ? 'opendesign_project_read(studio="design", action="list") or opendesign_project_write(studio="design", action="create", requestId="create-design-1", title="My Project", scenario="prototype")'
+          : studio === 'game'
+            ? 'opendesign_project_read(studio="game", action="list") or opendesign_project_write(studio="game", action="create", requestId="create-game-1", prompt="...")'
+            : `opendesign_project_read(studio="${studio}", action="list")`;
+  return new CloudError(
+    'FORBIDDEN',
+    `OUTPUTS_NOT_A_PROJECT: "_outputs" is the conversation outputs folder for standalone media and loose files, not a ${studioLabel} project. Example: ${example}.`,
+    {
+      status: 403,
+      applied: false,
+      details: { legacyCode: 'project_not_mounted', studio, projectId: '_outputs' },
+    },
+  );
+}
+
 function assertPilotWritable(auth: AuthContext): void {
   if (!hasMinRole(auth, 'editor') || (auth.effectiveWriteAccess !== undefined && auth.effectiveWriteAccess !== 'writable')) {
     throw new CloudError('FORBIDDEN', 'This workspace is read-only.', { status: 403, applied: false });
@@ -133,6 +160,13 @@ export async function handlePilotPresent(
 
   const now = Date.now();
   if (typeof input.assetId === 'string' && input.assetId.trim()) {
+    if (typeof input.projectId === 'string' && input.projectId.trim()) {
+      throw new ToolInputError(
+        'INVALID_COMBINATION: Pass either assetId or studio+projectId for target="artifact", not both. Example: opendesign_present(target="artifact", assetId="<assetId>").',
+        'projectId',
+        'invalid_combination',
+      );
+    }
     requireScopes(ctx.auth, ['assets:read']);
     if (!ports.assets) {
       throw new CloudError('SERVICE_UNAVAILABLE', 'Asset library service is not wired', { status: 503, applied: false });
@@ -203,6 +237,10 @@ export async function handlePilotPresent(
     throw new ToolInputError('Explicit studio ("game" | "design" | "motion" | "tv") is required with projectId.', 'studio', 'missing');
   }
   requireScopes(ctx.auth, ['projects:read']);
+
+  if (projectId === '_outputs' && (studio === 'design' || studio === 'game' || studio === 'motion' || studio === 'tv')) {
+    throw outputsNotAProjectError(studio, 'present');
+  }
 
   if (studio === 'tv') {
     if (!projectId) {
@@ -433,6 +471,25 @@ export async function handlePilotPresent(
     }
     const design = isPlainRecord(rawDesign) ? rawDesign : {};
     const entry = typeof design.entry === 'string' && design.entry.trim() ? design.entry.trim() : 'index.html';
+    if (design.isStarterPlaceholder === true) {
+      const mountPath = isPlainRecord(design.mount) && typeof design.mount.path === 'string'
+        ? design.mount.path
+        : `/workspace/projects/${projectId}/`;
+      throw new CloudError(
+        'INVALID_ARGUMENT',
+        `DESIGN_STARTER_PLACEHOLDER: Design project "${projectId}" still contains the unmodified blank starter ${entry} placeholder and cannot be presented as a completed deliverable. Write your actual deliverable files into ${mountPath}${entry} first, then retry opendesign_present(target="artifact", studio="design", projectId="${projectId}").`,
+        {
+          status: 422,
+          applied: false,
+          details: {
+            legacyCode: 'DESIGN_STARTER_PLACEHOLDER',
+            projectId,
+            entry,
+            mountPath,
+          },
+        },
+      );
+    }
     const revision = typeof design.revision === 'string' ? design.revision : '';
     const previewBase = typeof design.previewBase === 'string' && design.previewBase.trim() ? design.previewBase.trim() : undefined;
     const baseRawUrl = previewBase ? `${previewBase}${entry}` : designRoutes.raw(projectId, entry);
@@ -835,7 +892,11 @@ export async function handlePilotAssetWrite(
         call = { outputPath, revisions };
       } else {
         if (projectId === '_outputs') {
-          throw new ToolInputError('Use source="conversation_outputs" with an assets/ path and no project ID.', 'params', 'invalid_format');
+          throw new ToolInputError(
+            'OUTPUTS_NOT_A_PROJECT: "_outputs" is the conversation outputs folder, not a projectId. Example: opendesign_asset_write(action="import", params={ source: "conversation_outputs", path: "assets/example.png" }).',
+            'params',
+            'invalid_format',
+          );
         }
         let paths: string[] | undefined;
         if (params.paths !== undefined) {
@@ -1097,6 +1158,13 @@ export async function handlePilotProjectReadExtra(
 ): Promise<{ result: Args; workId?: string }> {
   const def = pilotTurnToolsByName.get('opendesign_project_read')!;
   const design = rawArgs.studio === 'design';
+  if (design && typeof rawArgs.action === 'string' && rawArgs.action !== 'get' && rawArgs.action !== 'list') {
+    throw new ToolInputError(
+      `UNSUPPORTED_ACTION: opendesign_project_read(studio="design") only supports action="list" or action="get" (got "${rawArgs.action}"). Example: opendesign_project_read(studio="design", action="list").`,
+      'action',
+      'invalid_enum',
+    );
+  }
   const input = design ? rawArgs : normalizeGameKernelArgs('opendesign_project_read', rawArgs) as Args;
   validateInput(design ? pilotDesignReadSchema : def.inputSchema, input);
   requireScopes(ctx.auth, ['projects:read']);
@@ -1104,6 +1172,13 @@ export async function handlePilotProjectReadExtra(
   if (design) {
     const designAction = String(input.action || 'get');
     if (designAction === 'list') {
+      if (input.projectId !== undefined) {
+        throw new ToolInputError(
+          'INVALID_COMBINATION: Omit projectId when listing design projects (use action="get" to read a specific project). Example: opendesign_project_read(studio="design", action="list").',
+          'projectId',
+          'invalid_combination',
+        );
+      }
       const listDesigns = ports.pilotGames?.listDesigns;
       if (!listDesigns) {
         throw new CloudError('SERVICE_UNAVAILABLE', 'Design listing is unavailable.', { status: 503, applied: false });
@@ -1127,6 +1202,9 @@ export async function handlePilotProjectReadExtra(
     }
     const id = typeof input.projectId === 'string' ? input.projectId.trim() : '';
     if (!id) throw new ToolInputError('A mounted design projectId is required.', 'projectId', 'missing');
+    if (id === '_outputs') {
+      throw outputsNotAProjectError('design', 'project_read');
+    }
     const getDesign = ports.pilotGames?.getDesign;
     if (!getDesign) {
       throw new CloudError('SERVICE_UNAVAILABLE', 'Design storage is unavailable.', { status: 503, applied: false });
@@ -1142,7 +1220,11 @@ export async function handlePilotProjectReadExtra(
   const action = String(input.action);
   if (action === 'list') {
     if (input.projectId !== undefined) {
-      throw new ToolInputError('Omit projectId when listing games.', 'projectId', 'invalid_combination');
+      throw new ToolInputError(
+        'INVALID_COMBINATION: Omit projectId when listing games. Example: opendesign_project_read(studio="game", action="list").',
+        'projectId',
+        'invalid_combination',
+      );
     }
     const listGames = ports.pilotGames?.listGames;
     if (!listGames) {
@@ -1163,6 +1245,9 @@ export async function handlePilotProjectReadExtra(
   const projectId = typeof input.projectId === 'string' && input.projectId.trim() ? input.projectId.trim() : undefined;
   if (!projectId) {
     throw new ToolInputError('projectId is required for opendesign_project_read(studio="game", action="versions").', 'projectId', 'missing');
+  }
+  if (projectId === '_outputs') {
+    throw outputsNotAProjectError('game', 'project_read');
   }
   const getGameVersions = ports.pilotGames?.getGameVersions;
   if (!getGameVersions) {
@@ -1208,13 +1293,16 @@ export async function handlePilotPublishCloudWeb(
 
   if (action !== 'status' && action !== 'deploy_status') {
     throw new ToolInputError(
-      `Unsupported cloud_web action "${action}". Use "status" or "deploy_status" to inspect live link status.`,
+      `UNSUPPORTED_ACTION: Unsupported cloud_web action "${action}". Use "status" or "deploy_status" to inspect live link status. Example: opendesign_publish(target="cloud_web", studio="${studio}", action="status", projectId="${projectId}").`,
       'action',
       'invalid_enum',
     );
   }
 
   requireScopes(ctx.auth, ['projects:read']);
+  if (projectId === '_outputs' && (studio === 'design' || studio === 'game')) {
+    throw outputsNotAProjectError(studio, 'publish');
+  }
   if (studio === 'design') {
     if (!ports.designPublication) {
       throw new CloudError('SERVICE_UNAVAILABLE', 'Design publication service is unavailable.', { status: 503, applied: false });

@@ -873,6 +873,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
         const messages = chat.messages.filter(item => item.id !== turn.turnUserMessageId
           && !(item.role === 'assistant' && item.text === PILOT_SESSION_RESTARTED_NOTICE));
         const hasHistory = Boolean(chat.compactedSummary?.trim())
+          || (chat.artifacts?.length ?? 0) > 0
           || messages.some(item => (item.role === 'user' || item.role === 'assistant') && item.text.trim());
         return hasHistory ? conversationDigest({ ...chat, messages }) : '';
       } catch {

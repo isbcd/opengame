@@ -353,7 +353,9 @@ describe('MotionWriteCoordinator & OPEND-8678 Motion concurrency fixes', () => {
     assert.equal(recorded.op, 'exportRequest');
     assert.equal(recorded.args.versionId, 'ver-1');
     assert.equal('expectedVersionId' in recorded.args, false);
-    assert.match(String(recorded.args.requestId), /^auto-exp-[a-f0-9]{24}$/);
+    // Omitted requestId is intentionally deferred so ExportService synthesizes a version-bound
+    // auto-idempotency key inside the project row lock (preventing stale cross-version reuse).
+    assert.equal('requestId' in recorded.args, false);
 
     // Explicit conflicting requestId still fails with actionable recovery hint.
     await assert.rejects(
