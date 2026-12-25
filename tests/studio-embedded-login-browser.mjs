@@ -162,7 +162,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         await context.route('https://releases.open-design.ai/open-game/media/sha256/*', async route => {
           const url = route.request().url();
           requests.push(url);
-          if (!slow || url.endsWith('.mp4')) return route.fulfill({ status: 404 });
+          if (!slow || !url.endsWith('.webp')) return route.fulfill({ status: 404 });
           await posters.promise;
           await route.fulfill({ path: new URL('editor-assets/epm-card-media.webp', build).pathname, contentType: 'image/webp' });
         });
@@ -255,11 +255,15 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           const fallback = showcase.locator('.om-auth-tile img:first-child');
           await fallback.evaluateAll(images => Promise.all(images.map(image => image.decode())));
           assert.equal(await fallback.count(), 8, 'each tile has local artwork while posters load or fail');
+          await page.waitForFunction(() => document.querySelectorAll('.om-auth-models img[src^="/design-system/"]').length === 22);
+          const models = showcase.locator('.om-auth-models img');
+          await models.evaluateAll(images => Promise.all(images.map(image => image.decode())));
+          assert.equal(await models.count(), 22, 'both model strips retain local marks on CDN failure');
           if (slow) {
             posters.resolve();
             await showcase.locator('img[src^="https:"]').evaluateAll(images => Promise.all(images.map(image => image.decode())));
             await page.waitForFunction(() => document.querySelectorAll('.om-auth-tile img').length === 8);
-            assert.equal(await showcase.locator('img[src^="https:"]:visible').count(), 5);
+            assert.equal(await showcase.locator('.om-auth-tile img[src^="https:"]:visible').count(), 8);
             assert.equal(await showcase.locator('video').count(), 0, 'reduced motion keeps still posters');
             await page.emulateMedia({ reducedMotion: 'no-preference' });
             await closeButton.hover();

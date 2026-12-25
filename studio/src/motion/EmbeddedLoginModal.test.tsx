@@ -512,7 +512,7 @@ it('keeps the static collage and usable form if the showcase decode times out', 
   const decode = vi.spyOn(HTMLImageElement.prototype, 'decode').mockReturnValue(late.promise);
   try {
     await render();
-    expect(host.querySelectorAll('.om-auth-tile img[hidden]')).toHaveLength(5);
+    expect(host.querySelectorAll('.om-auth-tile img[hidden]')).toHaveLength(8);
     await act(async () => { await vi.advanceTimersByTimeAsync(15001); });
     await act(async () => { late.resolve(); });
     expect(host.querySelectorAll('.om-auth-tile img[hidden]')).toHaveLength(0);

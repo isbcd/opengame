@@ -45,6 +45,7 @@ function Artwork({ card, motion }: { card: ShowcaseCard; motion: boolean }) {
 
 export function SignInShowcase() {
   const motion = useMotionAllowed();
+  const loadRemote = canLoadShowcase();
   return <>
     <div aria-hidden="true">
       {cards.map(card => <Artwork key={card.slot} card={card} motion={motion} />)}
@@ -52,8 +53,12 @@ export function SignInShowcase() {
     <div className="om-auth-lockup">
       <h2><span className="sr-only">OpenDesign</span></h2>
       <div className="om-auth-models" aria-hidden="true">
-        <div>{[0, 1].map(copy => modelIcons.map(({ src, tile }) =>
-          <img key={copy + src} src={src} data-tile-icon={tile || undefined} alt="" onError={event => { event.currentTarget.hidden = true; }} />))}</div>
+        <div>{[0, 1].map(copy => modelIcons.map(({ src, fallback, tile }) =>
+          <img key={copy + src} src={loadRemote ? src : fallback} data-tile-icon={tile || undefined} alt=""
+            onError={({ currentTarget }) => {
+              if (currentTarget.getAttribute('src') === fallback) currentTarget.hidden = true;
+              else currentTarget.src = fallback;
+            }} />))}</div>
       </div>
     </div>
   </>;
