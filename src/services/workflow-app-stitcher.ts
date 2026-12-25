@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -179,8 +180,31 @@ export function buildFfmpegNormalizeConcatArgs(
   return ffmpegArgs;
 }
 
-export function buildFfmpegSubtitleBurnArgs(cleanPath: string, srtPath: string, finalPath: string): string[] {
-  const escapedSrt = srtPath.replace(/\\/g, '\\\\').replace(/:/g, '\\:').replace(/'/g, "\\'");
+export interface SubtitleBurnOptions {
+  readonly fontName?: string;
+  readonly fontsDir?: string;
+}
+
+function escapeFfmpegFilterPath(filePath: string): string {
+  return filePath.replace(/\\/g, '\\\\').replace(/:/g, '\\:').replace(/'/g, "\\'");
+}
+
+function sanitizeAssFontName(fontName: string): string {
+  return fontName.replace(/[,':;\\[\]{}]/g, '').trim();
+}
+
+export function buildFfmpegSubtitleBurnArgs(
+  cleanPath: string,
+  srtPath: string,
+  finalPath: string,
+  options?: SubtitleBurnOptions,
+): string[] {
+  const escapedSrt = escapeFfmpegFilterPath(srtPath);
+  const fontsDirClause = options?.fontsDir
+    ? `:fontsdir='${escapeFfmpegFilterPath(options.fontsDir)}'`
+    : '';
+  const safeFontName = options?.fontName ? sanitizeAssFontName(options.fontName) : '';
+  const fontStylePrefix = safeFontName ? `FontName=${safeFontName},` : '';
   return [
     '-y',
     '-protocol_whitelist',
@@ -188,7 +212,7 @@ export function buildFfmpegSubtitleBurnArgs(cleanPath: string, srtPath: string, 
     '-i',
     cleanPath,
     '-vf',
-    `subtitles='${escapedSrt}':force_style='FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=1.5,MarginV=42'`,
+    `subtitles='${escapedSrt}'${fontsDirClause}:force_style='${fontStylePrefix}FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=1.5,MarginV=42'`,
     '-c:v',
     'libx264',
     '-preset',
@@ -270,18 +294,56 @@ function canStreamCopyConcat(probed: readonly ProbedClipMeta[]): boolean {
   );
 }
 
-async function hasCjkFontInstalled(env: Record<string, string>): Promise<boolean> {
+const PREFERRED_CJK_FONT_PATTERNS: readonly RegExp[] = [
+  /^Noto Sans CJK SC$/i,
+  /^Noto Sans CJK/i,
+  /^PingFang SC$/i,
+  /^Source Han Sans SC$/i,
+  /^Source Han Sans/i,
+  /^Hiragino Sans GB$/i,
+  /^Microsoft YaHei$/i,
+  /^WenQuanYi/i,
+];
+
+export function selectPreferredCjkFontFamily(fcListOutput: string): string | null {
+  const families: string[] = [];
+  const seen = new Set<string>();
+  for (const rawLine of fcListOutput.split(/\r?\n/)) {
+    for (const segment of rawLine.split(',')) {
+      const cleaned = sanitizeAssFontName(segment);
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      families.push(cleaned);
+    }
+  }
+  if (families.length === 0) return null;
+  for (const pattern of PREFERRED_CJK_FONT_PATTERNS) {
+    const matched = families.find((family) => pattern.test(family));
+    if (matched) return matched;
+  }
+  return families[0];
+}
+
+async function resolveCjkFontFamily(env: Record<string, string>): Promise<string | null> {
   try {
     const { stdout } = await execFileAsync('fc-list', [':lang=zh', 'family'], {
       timeout: 3_000,
       maxBuffer: 512 * 1024,
       env,
     });
-    return stdout.trim().length > 0;
+    return selectPreferredCjkFontFamily(stdout);
   } catch {
     // fail-open: skip burning CJK subtitles if fontconfig/CJK fonts are unavailable.
-    return false;
+    return null;
   }
+}
+
+function resolveContainerFontsDir(): string | undefined {
+  if (existsSync('/app/fonts/noto')) return '/app/fonts/noto';
+  if (existsSync('/app/fonts')) return '/app/fonts';
+  return undefined;
 }
 
 export interface WorkflowAppStitchResult {
@@ -411,24 +473,42 @@ export function createFfmpegWorkflowAppStitcher(
         }
 
         const srtHasNonAscii = /[^\x00-\x7f]/.test(srt);
-        const canBurnSubtitles = srt.trim().length > 0 && (!srtHasNonAscii || (await hasCjkFontInstalled(subprocessEnv)));
+        const cjkFontFamily =
+          srt.trim().length > 0 && srtHasNonAscii ? await resolveCjkFontFamily(subprocessEnv) : null;
+        const canBurnSubtitles = srt.trim().length > 0 && (!srtHasNonAscii || Boolean(cjkFontFamily));
+        const fontsDir = resolveContainerFontsDir();
         if (canBurnSubtitles) {
           try {
-            await execFileAsync(ffmpegBin, buildFfmpegSubtitleBurnArgs(cleanPath, srtPath, finalPath), {
-              timeout: 180_000,
-              maxBuffer: 16 * 1024 * 1024,
-              env: subprocessEnv,
-            });
+            await execFileAsync(
+              ffmpegBin,
+              buildFfmpegSubtitleBurnArgs(cleanPath, srtPath, finalPath, {
+                ...(cjkFontFamily ? { fontName: cjkFontFamily } : {}),
+                ...(fontsDir ? { fontsDir } : {}),
+              }),
+              {
+                timeout: 180_000,
+                maxBuffer: 16 * 1024 * 1024,
+                env: subprocessEnv,
+              },
+            );
             finalBytesBuf = await readFile(finalPath);
           } catch (subErr) {
             // fail-open: preserve clean stitched video if libass/subtitles filter is unavailable in container.
             logger?.warn('FFmpeg subtitle burn-in failed; publishing clean stitched video as final output', {
               runId,
+              cjkFontFamily,
+              fontsDir: fontsDir ?? null,
               error: subErr instanceof Error ? subErr.message : String(subErr),
             });
             finalBytesBuf = cleanBytesBuf;
           }
         } else {
+          if (srt.trim().length > 0 && srtHasNonAscii) {
+            logger?.warn(
+              'Skipping CJK subtitle burn-in because no CJK font was detected by fc-list; publishing clean video as final output',
+              { runId, fontsDir: fontsDir ?? null },
+            );
+          }
           finalBytesBuf = cleanBytesBuf;
         }
       } finally {

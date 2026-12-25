@@ -43,7 +43,7 @@ interface DramaAdIntakePanelProps {
   readonly onToggleDraftSelected: (id: string, selected: boolean) => void;
   readonly onUpdateActiveDraft: (patch: Partial<Pick<DraftScriptItem, 'title' | 'script'>>) => void;
   readonly onRemoveActiveDraft: () => void;
-  readonly onFilesSelected: (files: FileList | null) => void;
+  readonly onFilesSelected: (files: readonly File[] | FileList | null) => void;
   readonly onRunModeChange: (mode: WorkflowAppRunMode) => void;
   readonly onChooseImageModel: (id: string) => void;
   readonly onChooseVideoModel: (id: string) => void;
@@ -119,13 +119,20 @@ export function DramaAdIntakePanel({
   );
 
   const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
-    onFilesSelected(event.target.files);
+    // Snapshot the live FileList BEFORE resetting input.value so browsers never clear files mid-read.
+    const selectedFiles = event.target.files ? Array.from(event.target.files) : [];
     event.target.value = '';
+    if (selectedFiles.length > 0) {
+      onFilesSelected(selectedFiles);
+    }
   };
 
   const handleDrop = (event: DragEvent<HTMLButtonElement>) => {
     event.preventDefault();
-    onFilesSelected(event.dataTransfer.files);
+    const droppedFiles = event.dataTransfer.files ? Array.from(event.dataTransfer.files) : [];
+    if (droppedFiles.length > 0) {
+      onFilesSelected(droppedFiles);
+    }
   };
 
   return (
