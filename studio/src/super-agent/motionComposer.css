@@ -198,7 +198,8 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .om-sa-motion-tabs[data-sweep]::before {
+  .om-sa-motion-tabs[data-sweep]::before,
+  .om-sa-design-module-strip.om-sa-design-deck[data-sweep]::before {
     content: '';
     position: absolute;
     inset: 0;
@@ -375,9 +376,13 @@
   transform: none;
 
   &:disabled {
-    opacity: .5;
+    opacity: 1;
     background: var(--od-strong);
     color: var(--od-bg);
+  }
+
+  &:disabled[data-sending] {
+    opacity: .6;
   }
 
   &:enabled:is(:hover, :focus-visible) {

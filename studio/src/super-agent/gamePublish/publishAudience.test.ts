@@ -94,7 +94,7 @@ describe('publishAudience', () => {
     const chinaIds = chinaPublishPlatformIds();
     expect(chinaIds).toEqual(['wechat', 'douyin-minigame', 'qq', 'taptap', 'xiaohongshu', 'douyin']);
 
-    expect(FEATURED_PUBLISH_TARGETS.cn).toEqual(['wechat', 'douyin-minigame', 'qq', 'taptap', 'xiaohongshu']);
-    expect(FEATURED_PUBLISH_TARGETS.global).toEqual(['itch', 'telegram', 'google', 'meta', 'tiktok']);
+    expect(FEATURED_PUBLISH_TARGETS.cn).toEqual(['meta', 'google', 'tiktok', 'unity', 'applovin']);
+    expect(FEATURED_PUBLISH_TARGETS.global).toEqual(['meta', 'google', 'tiktok', 'unity', 'applovin']);
   });
 });

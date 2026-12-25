@@ -140,11 +140,13 @@ export function DesignModuleDeck({
   activeScenario,
   onSelectImage,
   onSelectScenario,
+  showSweep = false,
 }: {
   isHtml: boolean;
   activeScenario: DesignScenarioId;
   onSelectImage: () => void;
   onSelectScenario: (scenario: DesignScenarioId) => void;
+  showSweep?: boolean;
 }) {
   const { t, locale } = useI18n();
   const routeCtx = useV2RouteContext({ page: 'home', scene: 'design', studio: 'super_agent', workType: 'design' });
@@ -156,6 +158,7 @@ export function DesignModuleDeck({
   return (
     <div
       className="om-sa-design-module-strip om-sa-design-deck"
+      data-sweep={showSweep || undefined}
       role="group"
       aria-label={t('Design module')}
     >

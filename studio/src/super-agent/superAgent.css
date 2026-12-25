@@ -1,5 +1,6 @@
 @import './composerInput.css';
 @import './motionComposer.css';
+@import './gameComposer.css';
 @import './modelPickerSearch.css';
 
 .om-super-agent {
@@ -7497,13 +7498,13 @@ button.om-sa-stream-title:hover:not(:disabled) {
   gap: var(--motion-space-4);
 }
 
-.om-sa-stream[data-mode='game'] .om-sa-composer-top-pill[data-active] {
+.om-sa-stream[data-mode='game'] .om-sa-composer-top-pill:not([data-ghost-trigger])[data-active] {
   background: color-mix(in srgb, var(--motion-neutral-n0) 15%, transparent) padding-box;
   border-color: color-mix(in srgb, var(--motion-neutral-n0) 32%, transparent);
   color: var(--motion-neutral-n1);
 }
 
-:where([data-motion-studio][data-theme='paper']) .om-sa-stream[data-mode='game'] .om-sa-composer-top-pill[data-active] {
+:where([data-motion-studio][data-theme='paper']) .om-sa-stream[data-mode='game'] .om-sa-composer-top-pill:not([data-ghost-trigger])[data-active] {
   background: var(--motion-neutral-n3);
   border-color: var(--motion-neutral-n4);
   color: var(--motion-neutral-n11);

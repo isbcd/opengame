@@ -1212,6 +1212,7 @@ export function ModeComposerTopBar({
   disabled,
   showPlayableAdSwitch = true,
   designSlot = 'all',
+  gameSlot = 'all',
   onChange,
   onCatalogModelsChange,
   onCatalogChange,
@@ -1227,6 +1228,7 @@ export function ModeComposerTopBar({
   showPlayableAdSwitch?: boolean;
   /** Splits Design Studio controls into top-left inner header pill vs bottom toolbar controls. */
   designSlot?: 'all' | 'header' | 'footer';
+  gameSlot?: 'all' | 'footer';
   onChange: (patch: Partial<ModeComposerOptions>, explicitKeys?: readonly string[]) => void;
   onCatalogModelsChange?: (models: Model[]) => void;
   onCatalogChange?: (catalog: { models: Model[]; routes: GatewayStatus['routes']; providers?: GatewayStatus['providers'] }) => void;
@@ -3299,6 +3301,7 @@ export function ModeComposerTopBar({
   }
 
   if (modeId === 'game') {
+    const isGameFooter = gameSlot === 'footer';
     const gameOrientation = effectiveGameOrientation(options);
     const displayedOrientation = gameOrientation ?? options.gameTemplate?.orientation ?? 'landscape';
     const isPortrait = displayedOrientation === 'portrait';
@@ -3341,10 +3344,11 @@ export function ModeComposerTopBar({
               className="om-sa-composer-top-pill"
               data-active={Boolean(selectedId) || openMenu === menuKey || undefined}
               data-open={openMenu === menuKey || undefined}
+              data-ghost-trigger={isGameFooter ? '' : undefined}
               disabled={disabled}
             >
               <span key={selectedId ?? 'any'} className="om-sa-pill-swap">
-                {selectedCover ? (
+                {selectedCover && !isGameFooter ? (
                   <img className="om-sa-game-pill-thumb" data-genre-figure={menuKey === 'game-genre' || undefined} src={selectedCover} alt="" decoding="async" />
                 ) : fallbackIcon(13)}
                 <span className="om-sa-composer-top-pill-label">
@@ -3412,8 +3416,8 @@ export function ModeComposerTopBar({
     };
 
     return (
-      <div className="om-sa-composer-top-bar" role="group" aria-label={t('Game studio options')}>
-        {renderGameArtPicker({
+      <div className={isGameFooter ? 'om-sa-game-footer-controls' : 'om-sa-composer-top-bar'} role="group" aria-label={t('Game studio options')}>
+        {!isGameFooter && renderGameArtPicker({
           menuKey: 'game-genre',
           fallbackIcon: size => <RemixIcon name="stack-line" size={size} />,
           label: t('Genre'),
@@ -3460,6 +3464,7 @@ export function ModeComposerTopBar({
               className="om-sa-composer-top-pill"
               data-active={Boolean(gameOrientation) || openMenu === 'game-orientation' || undefined}
               data-open={openMenu === 'game-orientation' || undefined}
+              data-ghost-trigger={isGameFooter ? '' : undefined}
               aria-description={t('Screen layout')}
               aria-haspopup="listbox"
               aria-expanded={openMenu === 'game-orientation'}

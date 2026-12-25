@@ -26,7 +26,7 @@ it('features five China platforms and full platform directory for China audience
   try {
     await act(async () => root.render(<I18nProvider initialLocale="en"><PublishTargets /></I18nProvider>));
     const names = [...host.querySelectorAll('[role="img"]')].map(mark => mark.getAttribute('aria-label'));
-    expect(names).toEqual(['WeChat Mini Game', 'Douyin Mini Game', 'QQ Mini Game', 'TapTap', 'Xiaohongshu Mini Tool']);
+    expect(names).toEqual(['Meta', 'Google Ads', 'TikTok / Pangle', 'Unity', 'AppLovin']);
     const trigger = host.querySelector('button')!;
     expect(trigger.textContent).toBe('View all');
     await act(async () => trigger.click());
@@ -53,7 +53,7 @@ it('features five global destinations and hides China-only platforms for global 
   try {
     await act(async () => root.render(<I18nProvider initialLocale="en"><PublishTargets /></I18nProvider>));
     const names = [...host.querySelectorAll('[role="img"]')].map(mark => mark.getAttribute('aria-label'));
-    expect(names).toEqual(['itch.io', 'Telegram Mini App', 'Google Ads', 'Meta', 'TikTok / Pangle']);
+    expect(names).toEqual(['Meta', 'Google Ads', 'TikTok / Pangle', 'Unity', 'AppLovin']);
     const trigger = host.querySelector('button')!;
     await act(async () => trigger.click());
 
@@ -79,7 +79,7 @@ it('still resolves global destinations when an unsupported browser language fall
   try {
     await act(async () => root.render(<I18nProvider><PublishTargets /></I18nProvider>));
     const names = [...host.querySelectorAll('[role="img"]')].map(mark => mark.getAttribute('aria-label'));
-    expect(names).toEqual(['itch.io', 'Telegram 小程序', 'Google Ads', 'Meta', 'TikTok / Pangle']);
+    expect(names).toEqual(['Meta', 'Google Ads', 'TikTok / Pangle', 'Unity', 'AppLovin']);
   } finally {
     await act(async () => root.unmount());
     host.remove();
