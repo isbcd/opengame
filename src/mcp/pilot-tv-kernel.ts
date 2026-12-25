@@ -37,6 +37,7 @@ import {
   type TvInternalIngestProjectAssetResponse,
   type TvInternalInteractiveStoryGraph,
   type TvInternalJobRecord,
+  type TvInternalModelCapabilitiesResponse,
   type TvInternalProduceRequest,
   type TvInternalProduceResponse,
   type TvInternalProjectListItem,
@@ -120,6 +121,8 @@ export interface PilotTvActor {
 export interface PilotTvPort {
   listProjects(actor: PilotTvActor, options?: { limit?: number; cursor?: string }): Promise<{ projects: TvInternalProjectListItem[]; nextCursor?: string | null }>;
   listTemplates?(actor: PilotTvActor, options?: { locale?: string; query?: string }): Promise<TvInternalTemplateListResponse>;
+  /** Read-only live model capability hints used by deterministic `canvas_audit` checks. */
+  listModelCapabilities?(actor: PilotTvActor): Promise<TvInternalModelCapabilitiesResponse>;
   getCanvas(actor: PilotTvActor, input: { projectId: string; canvasId?: string }): Promise<TvInternalCanvasRecord>;
   /** Read generated canvas node media outputs with signed URLs for SuperAgent review (OPEND-8746). */
   getCanvasOutputs?(
@@ -1083,10 +1086,22 @@ export async function dispatchPilotTvTool(
             : undefined)
           ?? graphAspectRatio
           ?? recordAspectRatio;
+        let knownModels: TvInternalModelCapabilitiesResponse['models'] | undefined;
+        if (tvPort?.listModelCapabilities) {
+          try {
+            const catalogRes = await tvPort.listModelCapabilities(actor);
+            if (Array.isArray(catalogRes?.models) && catalogRes.models.length > 0) {
+              knownModels = catalogRes.models;
+            }
+          } catch {
+            // fail-open: deterministic canvas_audit still runs if live model catalog is temporarily unreachable.
+          }
+        }
         const report = runTvCanvasAudit(graph, {
           ...(effectiveTargetAspectRatio ? { targetAspectRatio: effectiveTargetAspectRatio } : {}),
           ...(typeof params.maxDurationSec === 'number' ? { maxDurationSec: params.maxDurationSec } : {}),
           ...(typeof params.maxShotDurationSec === 'number' ? { maxShotDurationSec: params.maxShotDurationSec } : {}),
+          ...(knownModels ? { knownModels } : {}),
         });
         return {
           workId: projectId,
@@ -2737,6 +2752,10 @@ export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvP
       if (opts?.locale) qs.set('locale', opts.locale);
       if (opts?.query) qs.set('query', opts.query);
       return requestJson<TvInternalTemplateListResponse>('GET', `/templates?${qs.toString()}`, actor);
+    },
+    listModelCapabilities: (actor) => {
+      const qs = new URLSearchParams({ workspaceId: actor.workspaceId });
+      return requestJson<TvInternalModelCapabilitiesResponse>('GET', `/models?${qs.toString()}`, actor);
     },
     getCanvas: (actor, input) => {
       const qs = new URLSearchParams({ workspaceId: actor.workspaceId });

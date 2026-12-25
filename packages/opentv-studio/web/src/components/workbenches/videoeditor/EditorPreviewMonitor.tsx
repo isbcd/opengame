@@ -32,6 +32,7 @@ import {
   formatTimecode,
   getPreviewCssFilter,
   parseAspectNumeric,
+  resolveEffectiveClipKeepAudio,
   resolveTimelineClipMediaCandidates,
 } from './timelineUtils';
 
@@ -316,8 +317,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
     const speed = clampNum(activeClip.speed ?? 1, 0.5, 2.0);
     const targetTime = computeClipTargetTime(activeClip, playheadSec, el.duration);
     el.playbackRate = speed;
-    const effectiveKeepClipAudio =
-      activeClip.keepAudio ?? timeline.packaging?.keepClipAudio ?? timeline.keepClipAudio;
+    const effectiveKeepClipAudio = resolveEffectiveClipKeepAudio(activeClip, timeline);
     el.muted =
       muted ||
       autoplayMutedRef.current ||

@@ -386,7 +386,7 @@ export function buildResolvedStitchPlan(input: {
         const srcNativeAudio = srcNode?.type === 'video' && srcNode.data?.generateAudio === true;
         let keepAudio: boolean | undefined;
         let speechAudio: boolean | undefined;
-        if (videoAudioMuted) {
+        if (videoAudioMuted || packaging.keepClipAudio === false) {
           keepAudio = false;
         } else if (typeof cl.keepAudio === 'boolean') {
           keepAudio = cl.keepAudio;

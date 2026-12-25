@@ -12,6 +12,7 @@ import {
   type TvCanvasGraphNode,
   type TvInternalInteractiveScene,
   type TvInternalInteractiveStoryGraph,
+  type TvInternalModelCapabilityHint,
 } from '../../packages/opentv-contracts/index.ts';
 
 export type TvAuditSeverity = 'error' | 'warning';
@@ -26,17 +27,7 @@ export interface TvAuditIssue {
   readonly choiceId?: string;
 }
 
-export interface TvModelCapabilityHint {
-  readonly id: string;
-  readonly modality?: 'image' | 'video' | 'audio' | '3d';
-  readonly audioSubKind?: 'tts' | 'music' | 'sfx';
-  readonly supportedModes?: readonly string[];
-  readonly maxInputImages?: number;
-  readonly supportedDurations?: readonly number[];
-  readonly supportsImageReference?: boolean;
-  readonly supportsFirstLastFrame?: boolean;
-  readonly supportsMultiRefWithFrames?: boolean;
-}
+export type TvModelCapabilityHint = TvInternalModelCapabilityHint;
 
 export interface TvCanvasAuditOptions {
   readonly targetAspectRatio?: string;
@@ -185,8 +176,17 @@ function normalizedModeOf(node: TvCanvasGraphNode): string {
   ).toLowerCase();
 }
 
+function lookupModelHint(
+  modelId: string,
+  hints: ReadonlyMap<string, TvModelCapabilityHint>,
+): TvModelCapabilityHint | undefined {
+  const exact = modelId.trim().toLowerCase();
+  if (!exact) return undefined;
+  return hints.get(exact) ?? hints.get(exact.replace(/^opendesign:/, ''));
+}
+
 function inferModelModality(modelId: string, hints: ReadonlyMap<string, TvModelCapabilityHint>): 'image' | 'video' | 'audio' | undefined {
-  const hint = hints.get(modelId.toLowerCase());
+  const hint = lookupModelHint(modelId, hints);
   if (hint?.modality && hint.modality !== '3d') return hint.modality;
   if (AUDIO_MODEL_RE.test(modelId)) return 'audio';
   if (VIDEO_MODEL_RE.test(modelId)) return 'video';
@@ -288,7 +288,13 @@ export function runTvCanvasAudit(
 
   const modelHints = new Map<string, TvModelCapabilityHint>();
   for (const hint of options.knownModels ?? []) {
-    modelHints.set(hint.id.toLowerCase(), hint);
+    const exactKey = hint.id.trim().toLowerCase();
+    if (!exactKey) continue;
+    modelHints.set(exactKey, hint);
+    const bareKey = exactKey.replace(/^opendesign:/, '');
+    if (bareKey && !modelHints.has(bareKey)) {
+      modelHints.set(bareKey, hint);
+    }
   }
 
   // 1. Index nodes, flag duplicate IDs, check empty canvas and canonical node types.
@@ -952,7 +958,7 @@ export function runTvCanvasAudit(
     // 5c. Model / mode compatibility checks.
     const modelId = str(data.model);
     if (modelId && (type === 'image' || type === 'video' || type === 'audio')) {
-      const hint = modelHints.get(modelId.toLowerCase());
+      const hint = lookupModelHint(modelId, modelHints);
       const inferredModality = inferModelModality(modelId, modelHints);
       if (inferredModality && inferredModality !== type) {
         issues.push({
@@ -1009,7 +1015,7 @@ export function runTvCanvasAudit(
       if (
         (type === 'image' || type === 'video')
         && typeof hint?.maxInputImages === 'number'
-        && hint.maxInputImages > 0
+        && hint.maxInputImages >= 0
       ) {
         const distinctVisualSources = new Set(incomingVisuals.map(item => item.sourceNode.id));
         if (distinctVisualSources.size > hint.maxInputImages) {
@@ -1042,7 +1048,7 @@ export function runTvCanvasAudit(
       }
     }
 
-    const modelHintForVideo = modelId ? modelHints.get(modelId.toLowerCase()) : undefined;
+    const modelHintForVideo = modelId ? lookupModelHint(modelId, modelHints) : undefined;
     if (
       type === 'video'
       && (mode === 'image-to-video' || mode === 'i2v' || mode === 'first-last-frame' || mode === 'flf')

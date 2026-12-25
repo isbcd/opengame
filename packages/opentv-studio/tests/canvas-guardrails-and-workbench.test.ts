@@ -12,6 +12,10 @@ import {
 import {
   applyEditorQuickTemplate,
   buildInitialTimelineFromCanvas,
+  resolveAudioTrackKind,
+  resolveEffectiveClipKeepAudio,
+  resolveMediaTrack,
+  setTimelineKeepClipAudio,
   syncTimelineFromCanvas,
 } from '../web/src/components/workbenches/videoeditor/timelineUtils.ts';
 
@@ -547,4 +551,40 @@ test('OPEND-8751: applyEditorQuickTemplate preserves aspect ratio and applies vi
   assert.equal(hybridTimeline.clips.find((c) => c.sourceNodeId === 'vo-bridge')?.startSec, 0.5);
   const hybridDrama = applyEditorQuickTemplate(hybridTimeline, 'drama-batch', { defaultSubtitleText: 'Sample' });
   assert.equal(hybridDrama.keepClipAudio, true, 'drama-batch must preserve native audio clips on hybrid canvases');
+
+  // Toggle Keep Clip Audio off -> on must mute preview when off without destroying per-clip keepAudio,
+  // and must restore native clip audio (while keeping silent clips muted) when re-enabled.
+  const vIntroBefore = hybridTimeline.clips.find((c) => c.sourceNodeId === 'v-intro')!;
+  const vTalkBefore = hybridTimeline.clips.find((c) => c.sourceNodeId === 'v-talk')!;
+  assert.equal(resolveEffectiveClipKeepAudio(vIntroBefore, hybridTimeline), false);
+  assert.equal(resolveEffectiveClipKeepAudio(vTalkBefore, hybridTimeline), true);
+
+  const mutedTimeline = setTimelineKeepClipAudio(
+    { ...hybridTimeline, packaging: { ...hybridTimeline.packaging, keepClipAudio: true } },
+    false,
+  );
+  assert.equal(mutedTimeline.keepClipAudio, false);
+  assert.equal(mutedTimeline.packaging?.keepClipAudio, false);
+  const vTalkMuted = mutedTimeline.clips.find((c) => c.sourceNodeId === 'v-talk')!;
+  assert.equal(vTalkMuted.keepAudio, true, 'disabling Keep Clip Audio must not overwrite per-clip keepAudio intent');
+  assert.equal(vTalkMuted.speechAudio, true);
+  assert.equal(resolveEffectiveClipKeepAudio(vTalkMuted, mutedTimeline), false, 'preview must mute native clip while global toggle is off');
+
+  const restoredTimeline = setTimelineKeepClipAudio(mutedTimeline, true);
+  assert.equal(restoredTimeline.keepClipAudio, true);
+  assert.equal(restoredTimeline.packaging?.keepClipAudio, true);
+  const vIntroRestored = restoredTimeline.clips.find((c) => c.sourceNodeId === 'v-intro')!;
+  const vTalkRestored = restoredTimeline.clips.find((c) => c.sourceNodeId === 'v-talk')!;
+  assert.equal(resolveEffectiveClipKeepAudio(vIntroRestored, restoredTimeline), false, 'silent non-native clip stays muted after re-enable');
+  assert.equal(resolveEffectiveClipKeepAudio(vTalkRestored, restoredTimeline), true, 'native speech clip restores audio after re-enable');
+
+  // Editor audio-role aliases must match server stitch-plan/plan.ts (score, data.kind, sound-effect(s)).
+  assert.equal(resolveAudioTrackKind({ data: { audioTrackKind: 'score' } as never }), 'audio-bgm');
+  assert.equal(resolveAudioTrackKind({ data: { kind: 'score' } as never }), 'audio-bgm');
+  assert.equal(resolveAudioTrackKind({ data: { kind: 'bgm' } as never }), 'audio-bgm');
+  assert.equal(resolveAudioTrackKind({ data: { audioTrackKind: 'sound-effects' } as never }), 'audio-sfx');
+  assert.equal(resolveAudioTrackKind({ data: { kind: 'sound_effects' } as never }), 'audio-sfx');
+  assert.equal(resolveAudioTrackKind({ data: { role: 'sound-effect' } as never }), 'audio-sfx');
+  assert.equal(resolveMediaTrack({ kind: 'audio', role: 'score' }, null), 'audio-bgm');
+  assert.equal(resolveMediaTrack({ kind: 'audio', role: 'sound-effects' }, null), 'audio-sfx');
 });

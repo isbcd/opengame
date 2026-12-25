@@ -498,8 +498,27 @@ describe('Dynamic AMR model capability extraction & parameter adaptation', () =>
       {},
     );
     assert.ok(frameOnlyRow);
+    assert.equal(frameOnlyRow!.supportedModes.includes('image-to-video'), true);
     assert.equal(frameOnlyRow!.supportedModes.includes('reference-to-video'), false);
     assert.equal(frameOnlyRow!.supportedModes.includes('first-last-frame'), false);
+
+    const textOnlyVideoRow = normalizeCloudCatalogRow(
+      {
+        model: 't2v-only',
+        kind: 'video',
+        capabilities: { max_input_images: 0 },
+      },
+      {},
+    );
+    assert.ok(textOnlyVideoRow);
+    assert.equal(textOnlyVideoRow!.capabilities?.maxInputImages, 0);
+    assert.deepEqual(textOnlyVideoRow!.supportedModes, ['text-to-video']);
+    const zeroCapReconciled = reconcileCloudVideoMediaInputs(
+      [{ key: 'a', role: 'first_frame' }],
+      [],
+      { mode: 'text-to-video', maxInputImages: 0 },
+    );
+    assert.deepEqual(zeroCapReconciled.images, []);
 
     const ttsCatalog: CloudCatalogModelEntry[] = [
       {

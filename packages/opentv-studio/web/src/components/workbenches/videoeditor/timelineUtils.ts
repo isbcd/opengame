@@ -34,6 +34,9 @@ export function matchesMediaTarget(kind: AssetRef['kind'], target: MediaTarget |
   return target === 'video' ? kind === 'image' || kind === 'video' : kind === 'audio';
 }
 
+const BGM_ROLE_ALIASES = new Set(['bgm', 'music', 'score']);
+const SFX_ROLE_ALIASES = new Set(['sfx', 'sound-effect', 'sound-effects', 'sound_effect', 'sound_effects']);
+
 export function resolveMediaTrack(
   asset: Pick<AssetRef, 'kind' | 'role'>,
   target: MediaTarget | null,
@@ -42,11 +45,41 @@ export function resolveMediaTrack(
   if (asset.kind !== 'audio') return 'video';
   if (target === 'audio-vo') return target;
   const normalizedRole = typeof asset.role === 'string' ? asset.role.trim().toLowerCase() : '';
-  if (hint === 'audio-sfx' || normalizedRole === 'sfx') return 'audio-sfx';
-  if (target === 'audio-bgm' || hint === 'audio-bgm' || normalizedRole === 'bgm' || normalizedRole === 'music') {
+  if (hint === 'audio-sfx' || SFX_ROLE_ALIASES.has(normalizedRole)) return 'audio-sfx';
+  if (target === 'audio-bgm' || hint === 'audio-bgm' || BGM_ROLE_ALIASES.has(normalizedRole)) {
     return 'audio-bgm';
   }
   return 'audio-vo';
+}
+
+/**
+ * Updates the project-wide Keep Clip Audio toggle without overwriting per-clip `keepAudio`
+ * flags so re-enabling restores native-audio vs silent-clip intent on hybrid canvases.
+ */
+export function setTimelineKeepClipAudio(
+  timeline: EditorTimelineState,
+  enabled: boolean,
+): EditorTimelineState {
+  return {
+    ...timeline,
+    keepClipAudio: enabled,
+    ...(timeline.packaging?.keepClipAudio !== undefined
+      ? { packaging: { ...timeline.packaging, keepClipAudio: enabled } }
+      : {}),
+  };
+}
+
+/**
+ * Resolves effective clip audio retention for preview/UI parity: explicit project-level
+ * `keepClipAudio: false` acts as a master mute without destroying per-clip `keepAudio`.
+ */
+export function resolveEffectiveClipKeepAudio(
+  clip: Pick<EditorTimelineClip, 'keepAudio'>,
+  timeline: Pick<EditorTimelineState, 'keepClipAudio' | 'packaging'>,
+): boolean | undefined {
+  const globalKeep = timeline.packaging?.keepClipAudio ?? timeline.keepClipAudio;
+  if (globalKeep === false) return false;
+  return clip.keepAudio ?? globalKeep;
 }
 
 
@@ -123,28 +156,25 @@ export function resolveAudioTrackKind(
   asset?: Pick<AssetRef, 'role'>,
 ): Exclude<EditorTrackKind, 'video'> {
   const data = (node.data ?? {}) as Record<string, unknown>;
-  const trackKind = String(data.audioTrackKind ?? data.trackKind ?? '').trim().toLowerCase();
+  const trackKind = String(data.audioTrackKind ?? data.trackKind ?? data.kind ?? '').trim().toLowerCase();
   const nodeRole = typeof data.role === 'string' ? data.role.trim().toLowerCase() : '';
   const assetRole = typeof asset?.role === 'string' ? asset.role.trim().toLowerCase() : '';
   const mode = typeof data.mode === 'string' ? data.mode.trim().toLowerCase() : '';
   const model = typeof data.model === 'string' ? data.model.trim() : '';
 
   if (
-    trackKind === 'bgm' ||
-    trackKind === 'music' ||
-    nodeRole === 'bgm' ||
-    nodeRole === 'music' ||
-    assetRole === 'bgm' ||
-    assetRole === 'music' ||
+    BGM_ROLE_ALIASES.has(trackKind) ||
+    BGM_ROLE_ALIASES.has(nodeRole) ||
+    BGM_ROLE_ALIASES.has(assetRole) ||
     mode === 'text-to-music' ||
     (model && MUSIC_MODEL_RE.test(model))
   ) {
     return 'audio-bgm';
   }
   if (
-    trackKind === 'sfx' ||
-    nodeRole === 'sfx' ||
-    assetRole === 'sfx' ||
+    SFX_ROLE_ALIASES.has(trackKind) ||
+    SFX_ROLE_ALIASES.has(nodeRole) ||
+    SFX_ROLE_ALIASES.has(assetRole) ||
     mode === 'text-to-sfx' ||
     mode === 'sfx' ||
     (model && SFX_MODEL_RE.test(model))

@@ -198,7 +198,7 @@ export function extractCloudModelCapabilities(row: Record<string, unknown>): Clo
   const finalDefaultResolution = resolutions?.default ?? outputProfiles?.generations?.default?.resolution;
 
   const maxInputImages =
-    typeof caps.max_input_images === 'number' && Number.isInteger(caps.max_input_images) && caps.max_input_images > 0
+    typeof caps.max_input_images === 'number' && Number.isInteger(caps.max_input_images) && caps.max_input_images >= 0
       ? caps.max_input_images
       : undefined;
 
@@ -566,7 +566,7 @@ export function reconcileCloudVideoMediaInputs<
   },
 ): { images: TImage[]; videos: TVideo[]; hasFrameInput: boolean } {
   const maxImages =
-    typeof opts?.maxInputImages === 'number' && Number.isInteger(opts.maxInputImages) && opts.maxInputImages > 0
+    typeof opts?.maxInputImages === 'number' && Number.isInteger(opts.maxInputImages) && opts.maxInputImages >= 0
       ? opts.maxInputImages
       : undefined;
   const cap = <T>(list: T[]): T[] => (maxImages !== undefined ? list.slice(0, maxImages) : list);

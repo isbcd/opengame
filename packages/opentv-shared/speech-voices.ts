@@ -280,8 +280,28 @@ export function reconcileSpeechVoiceForCatalog(
   const normalizedPreferredLang = preferredLanguage?.trim().toLowerCase() || undefined;
 
   if (requested) {
-    const semanticHints = SEMANTIC_VOICE_KEYWORDS[requested.toLowerCase()];
+    const requestedLower = requested.toLowerCase();
+    const semanticHints = SEMANTIC_VOICE_KEYWORDS[requestedLower];
     if (semanticHints) {
+      const explicitAliasLang = requestedLower.endsWith('_en') ? 'en' : undefined;
+      const semanticTargetLang = explicitAliasLang ?? normalizedPreferredLang;
+      if (semanticTargetLang) {
+        const langVoices = catalogVoices.filter(voice => inferSpeechVoiceTraits(voice).language === semanticTargetLang);
+        if (langVoices.length > 0) {
+          for (const hint of semanticHints) {
+            const matched = langVoices.find(voice => voiceMatchesHint(voice, hint));
+            if (matched) return matched;
+          }
+          return langVoices[0];
+        }
+        const untaggedVoices = catalogVoices.filter(voice => !inferSpeechVoiceTraits(voice).language);
+        if (untaggedVoices.length > 0) {
+          for (const hint of semanticHints) {
+            const matched = untaggedVoices.find(voice => voiceMatchesHint(voice, hint));
+            if (matched) return matched;
+          }
+        }
+      }
       for (const hint of semanticHints) {
         const matched = catalogVoices.find(voice => voiceMatchesHint(voice, hint));
         if (matched) return matched;

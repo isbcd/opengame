@@ -74,6 +74,22 @@ export interface TvInternalTemplateListResponse {
   templates: TvInternalTemplateItem[];
 }
 
+export interface TvInternalModelCapabilityHint {
+  readonly id: string;
+  readonly modality?: 'image' | 'video' | 'audio' | '3d';
+  readonly audioSubKind?: 'tts' | 'music' | 'sfx';
+  readonly supportedModes?: readonly string[];
+  readonly maxInputImages?: number;
+  readonly supportedDurations?: readonly number[];
+  readonly supportsImageReference?: boolean;
+  readonly supportsFirstLastFrame?: boolean;
+  readonly supportsMultiRefWithFrames?: boolean;
+}
+
+export interface TvInternalModelCapabilitiesResponse {
+  models: TvInternalModelCapabilityHint[];
+}
+
 export interface TvSuperAgentCanvasSummary {
   projectId: string;
   canvasId: string;

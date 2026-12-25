@@ -16,6 +16,8 @@ import {
   type TvInternalEditorStitchResponse,
   type TvInternalInteractiveStoryGraph,
   type TvInternalJobRecord,
+  type TvInternalModelCapabilitiesResponse,
+  type TvInternalModelCapabilityHint,
   type TvInternalNodeOutputAsset,
   type TvInternalNodeOutputSummary,
   type TvInternalProduceResponse,
@@ -860,6 +862,60 @@ export function internalSuperAgentRoutes(
     return c.json({
       templates: filtered.map(({ searchText: _searchText, ...item }) => item),
     });
+  });
+
+  // 0b. Read-only live model capability hints for deterministic canvas auditing
+  app.get('/models', async c => {
+    const workspaceId = c.req.query('workspaceId') || c.req.header('x-od-workspace-id') || '';
+    if (workspaceId && !workspaceIdStr.safeParse(workspaceId).success) {
+      return c.json({ error: 'invalid_workspace' }, 400);
+    }
+    const loadCatalog = options.listCloudModels ?? options.media?.catalog;
+    if (!loadCatalog) {
+      return c.json({ models: [] } satisfies TvInternalModelCapabilitiesResponse);
+    }
+    const memberId = c.req.header('x-od-member-id')?.trim() || 'system';
+    const role = c.req.header('x-od-member-role')?.trim() || 'editor';
+    const catalog = await loadCatalog({
+      workspaceId,
+      memberId,
+      role,
+      appUserId: memberId,
+      writable: false,
+    });
+    const models: TvInternalModelCapabilityHint[] = [];
+    for (const entry of catalog ?? []) {
+      if (entry.modality !== 'image' && entry.modality !== 'video' && entry.modality !== 'audio') continue;
+      const maxInputImages = entry.capabilities?.maxInputImages;
+      const supportedDurations = entry.capabilities?.durations;
+      const supportsImageReference =
+        entry.modality === 'image'
+          ? entry.capabilities?.edits === false || maxInputImages === 0
+            ? false
+            : entry.capabilities?.edits === true || (typeof maxInputImages === 'number' && maxInputImages > 0)
+              ? true
+              : undefined
+          : undefined;
+      const supportsFirstLastFrame =
+        entry.modality === 'video'
+          ? entry.supportedModes?.includes('first-last-frame')
+            ? true
+            : typeof maxInputImages === 'number' && maxInputImages < 2
+              ? false
+              : undefined
+          : undefined;
+      models.push({
+        id: entry.id,
+        modality: entry.modality,
+        ...(entry.audioSubKind ? { audioSubKind: entry.audioSubKind } : {}),
+        ...(entry.supportedModes?.length ? { supportedModes: entry.supportedModes } : {}),
+        ...(maxInputImages !== undefined ? { maxInputImages } : {}),
+        ...(supportedDurations?.length ? { supportedDurations } : {}),
+        ...(supportsImageReference !== undefined ? { supportsImageReference } : {}),
+        ...(supportsFirstLastFrame !== undefined ? { supportsFirstLastFrame } : {}),
+      });
+    }
+    return c.json({ models } satisfies TvInternalModelCapabilitiesResponse);
   });
 
   // 1. List TV projects + primary canvas metadata

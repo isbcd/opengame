@@ -205,6 +205,55 @@ describe('OPEND-8740 & OPEND-8745 cloud FFmpeg stitcher filtergraph & captions',
     assert.equal(tlPlan.clipConfigs[0].keepAudio, false);
     assert.equal(tlPlan.clipConfigs[1].keepAudio, false);
     assert.equal(tlPlan.audioTracks.length, 0, 'muted audio track must still be excluded');
+
+    // 4. Hybrid timeline Keep Clip Audio toggle off -> on: global false mutes per-clip keepAudio=true without
+    // losing per-clip intent, and re-enabling restores native speech retention in both plan and filtergraph.
+    const hybridTimelineNodes = [
+      { id: 'v-intro', type: 'video', data: { generateAudio: false, outputAssets: [{ id: 'v-intro.mp4', relativePath: 'v-intro.mp4' }] } },
+      { id: 'v-talk', type: 'video', data: { generateAudio: true, outputAssets: [{ id: 'v-talk.mp4', relativePath: 'v-talk.mp4' }] } },
+      { id: 'bgm1', type: 'audio', data: { audioTrackKind: 'bgm', outputAssets: [{ id: 'bgm1.mp3', relativePath: 'bgm1.mp3' }] } },
+    ];
+    const hybridClips = [
+      { track: 'video', sourceNodeId: 'v-intro', startSec: 0, keepAudio: false },
+      { track: 'video', sourceNodeId: 'v-talk', startSec: 5, keepAudio: true, speechAudio: true },
+      { track: 'audio-bgm', sourceNodeId: 'bgm1', startSec: 0 },
+    ];
+    const toggleOffPlan = buildResolvedStitchPlan({
+      nodes: [
+        ...hybridTimelineNodes,
+        { id: 'ed1', type: 'editor', data: { editorTimeline: { keepClipAudio: false, clips: hybridClips } } },
+      ],
+      edges: [],
+      nodeId: 'ed1',
+    });
+    assert.equal(toggleOffPlan.packaging.keepClipAudio, false);
+    assert.equal(toggleOffPlan.clipConfigs[0].keepAudio, false);
+    assert.equal(toggleOffPlan.clipConfigs[1].keepAudio, false);
+    assert.equal(toggleOffPlan.clipConfigs[1].speechAudio, undefined);
+
+    const toggleOffGraph = buildStitchFilterGraph(
+      [
+        videoClip('v-intro.mp4', 5, {}, { keepAudio: false }),
+        videoClip('v-talk.mp4', 5, {}, { keepAudio: true, speechAudio: true }),
+      ],
+      [{ file: 'bgm1.mp3', startSec: 0, role: 'bgm' }],
+      [],
+      { keepClipAudio: false },
+    ).filters.join(';');
+    assert.ok(!toggleOffGraph.includes('[1:a:0]'), 'explicit packaging.keepClipAudio=false must mute even per-clip keepAudio=true');
+
+    const toggleOnPlan = buildResolvedStitchPlan({
+      nodes: [
+        ...hybridTimelineNodes,
+        { id: 'ed1', type: 'editor', data: { editorTimeline: { keepClipAudio: true, clips: hybridClips } } },
+      ],
+      edges: [],
+      nodeId: 'ed1',
+    });
+    assert.equal(toggleOnPlan.packaging.keepClipAudio, true);
+    assert.equal(toggleOnPlan.clipConfigs[0].keepAudio, false);
+    assert.equal(toggleOnPlan.clipConfigs[1].keepAudio, true);
+    assert.equal(toggleOnPlan.clipConfigs[1].speechAudio, true);
   });
 
   it('renders styled ASS subtitles with speaker colors/tags and title/episode/ending overlay cards', () => {

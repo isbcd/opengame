@@ -40,6 +40,7 @@ import {
   getPreviewCssFilter,
   MIN_CLIP_DURATION_SEC,
   roundSec,
+  setTimelineKeepClipAudio,
   splitClipAtTime,
 } from './timelineUtils';
 
@@ -1213,24 +1214,7 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
             }
             checked={(timeline.packaging?.keepClipAudio ?? timeline.keepClipAudio) !== false}
             onChange={(e) => {
-              const enabled = e.target.checked;
-              onChangeTimeline(
-                {
-                  ...timeline,
-                  keepClipAudio: enabled,
-                  ...(timeline.packaging?.keepClipAudio !== undefined
-                    ? { packaging: { ...timeline.packaging, keepClipAudio: enabled } }
-                    : {}),
-                  ...(!enabled
-                    ? {
-                        clips: timeline.clips.map((c) =>
-                          c.track === 'video' && c.keepAudio === true ? { ...c, keepAudio: false } : c,
-                        ),
-                      }
-                    : {}),
-                },
-                true,
-              );
+              onChangeTimeline(setTimelineKeepClipAudio(timeline, e.target.checked), true);
             }}
           >
             <span className="otv-ve-toggle-label">{isZh ? '保留原片声音' : 'Keep Clip Audio'}</span>

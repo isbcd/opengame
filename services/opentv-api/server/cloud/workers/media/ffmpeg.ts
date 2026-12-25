@@ -401,6 +401,7 @@ export function buildStitchFilterGraph(
   const hasExternalAudio = audioTracks.length > 0;
   const defaultKeepClipAudio = packaging.keepClipAudio ?? !hasExternalAudio;
   const isClipKept = (clip: StitchClipInput, i: number): boolean => {
+    if (packaging.keepClipAudio === false) return false;
     const keep = clip.keepAudio ?? defaultKeepClipAudio;
     return keep && clip.info.hasAudio && !clip.info.isImage && clipMetrics[i].outDuration > 0;
   };

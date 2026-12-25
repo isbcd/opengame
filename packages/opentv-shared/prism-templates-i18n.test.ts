@@ -197,4 +197,23 @@ test('OPEND-8875: reconcileSpeechVoiceForCatalog dynamically maps stale, cross-p
     reconcileSpeechVoiceForCatalog('', noZhMaleCatalog, 'en_male_tim_uranus_bigtts', 'zh'),
     'zh_female_vv_uranus_bigtts',
   );
+  // Semantic aliases must honor preferredLanguage='zh' rather than falling through to an English male voice.
+  assert.equal(
+    reconcileSpeechVoiceForCatalog('narrator_elder', noZhMaleCatalog, 'en_male_tim_uranus_bigtts', 'zh'),
+    'zh_female_vv_uranus_bigtts',
+  );
+  assert.equal(
+    reconcileSpeechVoiceForCatalog('narrator_elder', ['en_male_story_uranus_bigtts', 'zh_male_m191_uranus_bigtts'], undefined, 'zh'),
+    'zh_male_m191_uranus_bigtts',
+  );
+  // Multilingual untagged catalogs (e.g. ElevenLabs) still match semantic gender hints when preferredLanguage='zh'.
+  assert.equal(
+    reconcileSpeechVoiceForCatalog('narrator_elder', liveElevenLabs, undefined, 'zh'),
+    'JBFqnCBsd6RMkjVDRZzb',
+  );
+  // Explicit English semantic aliases retain English selection even when preferredLanguage='zh'.
+  assert.equal(
+    reconcileSpeechVoiceForCatalog('narrator_en', ['zh_male_m191_uranus_bigtts', 'en_female_stokie_uranus_bigtts'], undefined, 'zh'),
+    'en_female_stokie_uranus_bigtts',
+  );
 });
