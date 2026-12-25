@@ -279,7 +279,7 @@ function buildDefaultTemplateVars(code: ChannelErrorCode, vars?: ChannelErrorTem
     publicOrigin,
     channelsUrl: vars?.channelsUrl ?? (publicOrigin ? `${publicOrigin}/settings/channels` : ''),
     odiUrl: vars?.odiUrl ?? (publicOrigin ? `${publicOrigin}/studio` : ''),
-    billingUrl: vars?.billingUrl ?? (publicOrigin ? `${publicOrigin}/settings/billing` : ''),
+    billingUrl: vars?.billingUrl ?? (publicOrigin ? `${publicOrigin}/settings/subscription` : ''),
     code,
     rawMessage: rawMessage ?? vars?.rawMessage ?? '',
   };

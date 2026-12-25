@@ -105,6 +105,9 @@ it('keeps entry_from while switching settings sections and clears it when leavin
   const subscription = new URL(workspacePageHref(account.href, { settings: 'subscription' }), source);
   expect(subscription.pathname).toBe('/settings/subscription');
   expect(subscription.searchParams.get('entry_from')).toBe('agent_media_upgrade_go');
+  // Legacy /settings/billing deep links resolve to Settings -> Subscription (OPEND-9125).
+  expect(readWorkspacePage('', '', '/settings/billing')).toMatchObject({ notFound: false, settings: 'subscription' });
+  expect(workspacePageHref('http://localhost/settings/billing', {})).toBe('/settings/subscription');
   const brandKit = new URL(workspacePageHref(subscription.href, { settings: 'brand-kit' }), source);
   expect(brandKit.searchParams.has('entry_from')).toBe(false);
   expect(new URL(workspacePageHref(brandKit.href, { settings: 'account' }), source).searchParams.has('entry_from')).toBe(false);

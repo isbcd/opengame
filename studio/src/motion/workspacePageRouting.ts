@@ -149,9 +149,10 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
   const rawQueryPage = query.get('page');
   const page = directRoute ?? (rawQueryPage === 'odi' || rawQueryPage === 'channels' ? rawQueryPage : workspacePageName(query, hash));
   const section = query.get('section');
+  const normalizedSection = section === 'billing' ? 'subscription' : section;
   const odi = page === 'odi';
   const settings = page === 'channels' ? 'channels' : page === 'brand-kit' ? 'brand-kit' : page === 'mcp' ? 'mcp' : page === 'settings'
-    ? settingsSections.find(value => value === section) ?? 'general' : null;
+    ? settingsSections.find(value => value === normalizedSection) ?? 'general' : null;
   const sceneId = query.get('scene'), model = query.get('model') || null;
   const rawDesignProject = page === 'design' ? query.get('designProject') || null : null;
   const isDesignHtmlScene = page === 'design' && (!sceneId || isDesignScenario(sceneId) || sceneId === 'projects' || Boolean(rawDesignProject));

@@ -8,6 +8,7 @@ import {
 } from '../../../../shared/channel-error-catalog/index';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
+import { studioPathname } from '../../utils/publicBase';
 
 export type ChannelErrorAlertProps = {
   platform?: ChannelPlatform;
@@ -26,6 +27,23 @@ function toneIconName(tone: WebErrorTone): string {
 
 function isExternalUrl(url: string): boolean {
   return /^https?:\/\//i.test(url);
+}
+
+function isChannelsPagePathname(pathname: string): boolean {
+  const normalized = studioPathname(pathname).replace(/\/+$/, '') || '/';
+  return normalized === '/settings/channels' || normalized === '/channels';
+}
+
+function isSameOriginChannelsSettingsLink(url: string, currentOrigin: string): boolean {
+  try {
+    const baseOrigin = currentOrigin || 'http://workspace.local';
+    const parsed = new URL(url, baseOrigin);
+    if (parsed.origin !== baseOrigin) return false;
+    return isChannelsPagePathname(parsed.pathname);
+  } catch {
+    // fail-open: malformed action URLs are treated as non-channels links.
+    return false;
+  }
 }
 
 export function ChannelErrorAlert({
@@ -54,7 +72,7 @@ export function ChannelErrorAlert({
         publicOrigin,
         channelsUrl: publicOrigin ? `${publicOrigin}/settings/channels` : '/settings/channels',
         odiUrl: publicOrigin ? `${publicOrigin}/studio` : '/studio',
-        billingUrl: publicOrigin ? `${publicOrigin}/settings/billing` : '/settings/billing',
+        billingUrl: publicOrigin ? `${publicOrigin}/settings/subscription` : '/settings/subscription',
       },
     });
   }, [code, httpStatus, locale, platform, rawMessage]);
@@ -62,7 +80,14 @@ export function ChannelErrorAlert({
   const hasDetails = alert.bullets.length > 0 || Boolean(alert.hint);
   const showRaw = Boolean(alert.rawMessage && alert.rawMessage.trim() && alert.rawMessage !== alert.summary);
   const hasGuideAction = alert.actions.some((action) => action.kind === 'guide');
-  const linkActions = alert.actions.filter((action) => Boolean(action.url));
+  const currentOrigin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+  const onChannelsPage = typeof window !== 'undefined'
+    && isChannelsPagePathname(window.location?.pathname ?? '');
+  const linkActions = alert.actions.filter((action) => {
+    if (!action.url) return false;
+    if (onChannelsPage && isSameOriginChannelsSettingsLink(action.url, currentOrigin)) return false;
+    return true;
+  });
 
   return (
     <div

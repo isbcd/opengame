@@ -227,6 +227,8 @@ export function reencryptChannelCredentials(
   return cipher.reencryptChannelCredentials(scope, row);
 }
 
+const SAFE_TOKEN_PREFIXES = ['xoxb-', 'xapp-'] as const;
+
 export function maskChannelCredentials(credentials: ChannelCredentialsInput): ChannelCredentialsMask {
   const configuredFields: ChannelCredentialField[] = [];
   const hints: Partial<Record<ChannelCredentialField, string>> = {};
@@ -236,10 +238,16 @@ export function maskChannelCredentials(credentials: ChannelCredentialsInput): Ch
     configuredFields.push(field);
     if (PUBLIC_CREDENTIAL_FIELDS.has(field)) {
       hints[field] = value;
-    } else if (value.length <= 6) {
-      hints[field] = '••••';
     } else {
-      hints[field] = `••••${value.slice(-4)}`;
+      const safePrefix = SAFE_TOKEN_PREFIXES.find((prefix) => value.startsWith(prefix));
+      if (safePrefix) {
+        const rest = value.slice(safePrefix.length);
+        hints[field] = rest.length <= 6 ? `${safePrefix}••••` : `${safePrefix}••••${rest.slice(-4)}`;
+      } else if (value.length <= 6) {
+        hints[field] = '••••';
+      } else {
+        hints[field] = `••••${value.slice(-4)}`;
+      }
     }
   }
   return { configuredFields, hints };

@@ -20,7 +20,8 @@ import {
 } from '../../shared/channel-error-catalog/index.ts';
 import { buildFeishuCardPayload } from '../../src/channels/adapters/feishu-cards.ts';
 import { buildDiscordMessagePayload } from '../../src/channels/adapters/discord.ts';
-import { buildSlackBlocks } from '../../src/channels/adapters/slack.ts';
+import { buildSlackBlocks, slackAdapter } from '../../src/channels/adapters/slack.ts';
+import { maskChannelCredentials } from '../../src/channels/crypto.ts';
 import { buildChannelErrorOutbound, enrichChannelTestFailure } from '../../src/channels/error-presenter.ts';
 import { createChannelRouter } from '../../src/channels/router.ts';
 import { createChannelService } from '../../src/channels/service.ts';
@@ -163,7 +164,7 @@ test('10-locale deterministic fallback chain and template interpolation work end
   assert.equal(twResolved.title, '已達今日額度上限');
   // Falls back from zh-TW -> zh-CN for fields omitted in zh-TW.
   assert.ok(twResolved.summary.includes('工作区'));
-  assert.equal(twResolved.actions[0]?.url, 'https://app.example.test/settings/billing');
+  assert.equal(twResolved.actions[0]?.url, 'https://app.example.test/settings/subscription');
 
   const jaResolved = resolveChannelErrorEntry(catalog, 'BILLING_DAILY_LIMIT_EXCEEDED', {
     locale: 'ja',
@@ -373,24 +374,24 @@ test('error-presenter renders localized 422 BILLING_DAILY_LIMIT_EXCEEDED cards w
       assert.ok(outbound.text.includes(localeCase.expectedReset));
       assert.equal(outbound.text.includes(rawDebug), false);
       assert.equal(outbound.text.includes('ws_secret_123'), false);
-      assert.ok(outbound.links?.some((link) => link.url === 'https://cloud.example.test/settings/billing'));
+      assert.ok(outbound.links?.some((link) => link.url === 'https://cloud.example.test/settings/subscription'));
       assert.ok(outbound.links?.some((link) => link.url === 'https://cloud.example.test/studio'));
 
       if (platform === 'feishu') {
         const card = buildFeishuCardPayload(outbound);
         assert.equal(card.schema, '2.0');
-        assert.ok(JSON.stringify(card).includes('https://cloud.example.test/settings/billing'));
+        assert.ok(JSON.stringify(card).includes('https://cloud.example.test/settings/subscription'));
         assert.equal(JSON.stringify(card).includes(rawDebug), false);
       } else if (platform === 'discord') {
         const payload = buildDiscordMessagePayload(outbound);
         assert.ok(payload.embeds?.[0]);
-        assert.ok(JSON.stringify(payload.components).includes('https://cloud.example.test/settings/billing'));
+        assert.ok(JSON.stringify(payload.components).includes('https://cloud.example.test/settings/subscription'));
         assert.equal(JSON.stringify(payload).includes(rawDebug), false);
       } else {
         const blocks = buildSlackBlocks(outbound);
         assert.ok(blocks.some((block) => block.type === 'header'));
         assert.ok(blocks.some((block) => block.type === 'actions'));
-        assert.ok(JSON.stringify(blocks).includes('https://cloud.example.test/settings/billing'));
+        assert.ok(JSON.stringify(blocks).includes('https://cloud.example.test/settings/subscription'));
         assert.equal(JSON.stringify(blocks).includes(rawDebug), false);
       }
     }
@@ -611,4 +612,192 @@ test('seed error catalog avoids /claim slash commands across all codes and local
     classifyChannelError({ rawMessage: 'Send /claim first to link this DM' }).code,
     'PAIRING_REQUIRED',
   );
+});
+
+test('Slack token_expired errors classify as Slack token errors instead of TURN_EXECUTION_FAILED (OPEND-9120)', async () => {
+  const baseChannel: DecryptedChannel = {
+    id: 'ch-slack-exp',
+    workspaceId: 'ws-1',
+    ownerId: 'owner-1',
+    platform: 'slack',
+    name: 'Slack Bot',
+    enabled: true,
+    transport: 'slack_socket_mode',
+    config: {
+      accessPolicy: 'pairing',
+      allowedSenders: [],
+      collaboratorSenders: [],
+      groupRequireMention: true,
+      paidGenerationPolicy: 'auto',
+      allowWebDeploy: true,
+      requireDeployApproval: false,
+    },
+    credentialsKeyVersion: 1,
+    credentialsEncrypted: '',
+    webhookSecretHash: null,
+    botIdentity: null,
+    status: 'error',
+    lastError: null,
+    lastConnectedAt: null,
+    lastEventAt: null,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    credentials: {
+      botToken: ['xoxb', 'fixture', 'bot', 'GgrT'].join('-'),
+      appToken: ['xapp', '1', 'fixture', 'app', 'YwYg'].join('-'),
+    },
+  };
+
+  // apps.connections.open token_expired -> SLACK_APP_TOKEN_INVALID
+  const appExpired = await slackAdapter.testConnection(baseChannel, async (input) => {
+    const url = String(input);
+    if (url.endsWith('/auth.test')) {
+      return Response.json({ ok: true, user_id: 'U1', user: 'odi_bot', team: 'Powerformer' });
+    }
+    return Response.json({ ok: false, error: 'token_expired' });
+  });
+  const appEnriched = enrichChannelTestFailure('slack', appExpired);
+  assert.equal(appEnriched.ok, false);
+  assert.equal(appEnriched.errorCode, 'SLACK_APP_TOKEN_INVALID');
+
+  // auth.test token_expired -> SLACK_BOT_TOKEN_INVALID
+  const botExpired = await slackAdapter.testConnection(baseChannel, async () =>
+    Response.json({ ok: false, error: 'token_expired' }),
+  );
+  const botEnriched = enrichChannelTestFailure('slack', botExpired);
+  assert.equal(botEnriched.ok, false);
+  assert.equal(botEnriched.errorCode, 'SLACK_BOT_TOKEN_INVALID');
+
+  // Legacy bare token_expired stored on Slack still classifies cleanly instead of TURN_EXECUTION_FAILED.
+  assert.equal(
+    classifyChannelError({ platform: 'slack', rawMessage: 'token_expired' }).code,
+    'SLACK_BOT_TOKEN_INVALID',
+  );
+
+  // Transient Slack 429/timeout failures stay RATE_LIMITED / TURN_TIMEOUT rather than misclassifying as invalid tokens.
+  const rateLimited = await slackAdapter.testConnection(baseChannel, async (input) => {
+    if (String(input).endsWith('/auth.test')) {
+      return Response.json({ ok: true, user_id: 'U1', user: 'odi_bot', team: 'Powerformer' });
+    }
+    return Response.json({ ok: false, error: 'ratelimited' }, { status: 429 });
+  });
+  assert.equal(enrichChannelTestFailure('slack', rateLimited).errorCode, 'RATE_LIMITED');
+
+  const timedOut = await slackAdapter.testConnection(baseChannel, async (input) => {
+    if (String(input).endsWith('/auth.test')) {
+      return Response.json({ ok: true, user_id: 'U1', user: 'odi_bot', team: 'Powerformer' });
+    }
+    return Response.json({ ok: false, error: 'request_timeout' }, { status: 504 });
+  });
+  assert.equal(enrichChannelTestFailure('slack', timedOut).errorCode, 'TURN_TIMEOUT');
+});
+
+test('service.update clears stale DB lastError when updating credentials or toggling enabled (OPEND-9123)', async () => {
+  const recordedPatches: Array<Record<string, unknown>> = [];
+  const existing: DecryptedChannel = {
+    id: 'ch-slack-stale',
+    workspaceId: 'ws-1',
+    ownerId: 'owner-1',
+    platform: 'slack',
+    name: 'Slack Bot',
+    enabled: true,
+    transport: 'slack_socket_mode',
+    config: {
+      accessPolicy: 'pairing',
+      allowedSenders: [],
+      collaboratorSenders: [],
+      groupRequireMention: true,
+      paidGenerationPolicy: 'auto',
+      allowWebDeploy: true,
+      requireDeployApproval: false,
+    },
+    credentialsKeyVersion: 1,
+    credentialsEncrypted: '',
+    webhookSecretHash: null,
+    botIdentity: null,
+    status: 'error',
+    lastError: 'token_expired',
+    lastConnectedAt: null,
+    lastEventAt: null,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    credentials: {
+      botToken: ['xoxb', 'old', '1111'].join('-'),
+      appToken: ['xapp', 'old', '2222'].join('-'),
+    },
+  };
+  const service = createChannelService({
+    store: {
+      getByOwner: async () => existing,
+      update: async (_owner: unknown, _id: string, patch: Partial<DecryptedChannel>) => {
+        recordedPatches.push(patch as unknown as Record<string, unknown>);
+        return {
+          ...existing,
+          ...patch,
+          credentials: patch.credentials ?? existing.credentials,
+          config: patch.config ?? existing.config,
+        };
+      },
+      listPairings: async () => [],
+      expireOwnerClaimCodes: async () => 0,
+    } as never,
+    coordinator: createLocalChannelCoordinator(),
+    router: {
+      handleInbound: async () => ({ handled: false, replies: [] }),
+      handleConcurrencyLimited: async () => {},
+      abortChannelTurns: () => 0,
+    },
+    publicOrigin: 'https://cloud.example.test',
+  });
+
+  const credUpdate = await service.update(
+    { workspaceId: 'ws-1', ownerId: 'owner-1' },
+    existing.id,
+    { credentials: { appToken: ['xapp', 'new', '3333'].join('-') } },
+  );
+  assert.equal(credUpdate.channel.lastError, null);
+  assert.equal(credUpdate.channel.status, 'connecting');
+  assert.equal(recordedPatches[0]?.lastError, null);
+  assert.equal(recordedPatches[0]?.status, 'connecting');
+
+  const disabledUpdate = await service.update(
+    { workspaceId: 'ws-1', ownerId: 'owner-1' },
+    existing.id,
+    { enabled: false },
+  );
+  assert.equal(disabledUpdate.channel.lastError, null);
+  assert.equal(disabledUpdate.channel.status, 'disconnected');
+});
+
+test('maskChannelCredentials preserves safe Slack xoxb-/xapp- prefixes without leaking secret body (OPEND-9122)', () => {
+  const masked = maskChannelCredentials({
+    botToken: ['xoxb', 'fixture', 'secret', 'GgrT'].join('-'),
+    appToken: ['xapp', '1', 'fixture', 'secret', 'YwYg'].join('-'),
+    appId: 'cli_a1b2c3d4',
+    appSecret: ['fixture', 'secret', '9876'].join('-'),
+  });
+  assert.equal(masked.hints.botToken, 'xoxb-••••GgrT');
+  assert.equal(masked.hints.appToken, 'xapp-••••YwYg');
+  assert.equal(masked.hints.appId, 'cli_a1b2c3d4');
+  assert.equal(masked.hints.appSecret, '••••9876');
+
+  const shortSlack = maskChannelCredentials({
+    botToken: ['xoxb', '123456'].join('-'),
+    appToken: ['xapp', 'abc'].join('-'),
+  });
+  assert.equal(shortSlack.hints.botToken, 'xoxb-••••');
+  assert.equal(shortSlack.hints.appToken, 'xapp-••••');
+});
+
+test('402 BILLING_INSUFFICIENT_CREDITS Feishu card links directly to /settings/subscription (OPEND-9125)', () => {
+  const outbound = buildChannelErrorOutbound({
+    platform: 'feishu',
+    chatId: 'oc_dm_billing',
+    isZh: true,
+    publicOrigin: 'https://cloud.example.test',
+    httpStatus: 402,
+    code: 'BILLING_INSUFFICIENT_CREDITS',
+  });
+  assert.ok(outbound.links?.some((link) => link.url === 'https://cloud.example.test/settings/subscription'));
+  assert.equal(outbound.links?.some((link) => link.url.includes('/settings/billing')), false);
 });
