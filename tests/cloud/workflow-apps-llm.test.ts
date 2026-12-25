@@ -976,6 +976,23 @@ describe('Script-owned dialogue and timing', () => {
     assert.throws(() => normalizeParsedDramaPlan({ ...output, characters: output.characters.slice(1) }, input), /missing a speaking character/);
   });
 
+  it('keeps device displays off camera even in saved directions and avoids adding screens to unrelated shots', () => {
+    const plan = { ...normalizeParsedDramaPlan(output, input), productProp: '手机、纸袋' };
+    const shot = { ...plan.beats[0], camera: '手机屏幕特写', visualPrompt: '双手合拢' };
+    const prompt = compileDramaAdVideoPrompt({ plan, shot, script });
+    assert.match(prompt, /只见设备背面或侧边/);
+    assert.match(prompt, /只用空手比划/);
+    assert.match(prompt, /今天九点九元/);
+    const other = compileDramaAdVideoPrompt({ plan, shot: plan.beats[1], script: '她提到了手机。' });
+    assert.doesNotMatch(other, /设备拍法/);
+    const silent = compileDramaAdVideoPrompt({
+      plan: { ...plan, continuityNote: '', productProp: 'tablet' },
+      shot: { durationSec: 4, dialogue: '', camera: 'A tablet in the left hand', visualPrompt: '' },
+    });
+    assert.match(silent, /Show only the device edge or back/);
+    assert.doesNotMatch(silent, /Dialogue schedule/);
+  });
+
   it('never silently truncates a spoken line at the generation prompt boundary', () => {
     const plan = normalizeParsedDramaPlan(output, input);
     assert.throws(() => compileDramaAdVideoPrompt({

@@ -37,6 +37,8 @@ The user input JSON contains the original script (in any language, genre, length
      - Use shot-reverse-shot with matched eyelines, expressive facial close-ups on emotional turns, and causal prop/product macro evidence when selling points appear.
      - Carry long lines across cuts to hands, textures, action demonstrations, or listener reactions. Keep the same speaker and voice during inserts. Return to that speaker for the end of the line. Show a listener reacting silently, never mouthing the other person's words.
      - Keep actions physically possible. Track hands, held props, gaze and screen position across cuts. Keep mouth movements visible during speech and allow time to put down or pick up objects. Stage a dialogue handoff on the actual scheduled speaker change.
+     - Track every important prop at the start and end of each beat. Carry its owner, holding hand and placement forward to the next beat. Show a handoff, pocketing or set-down before changing ownership or freeing both hands. A reference sheet is an inventory. Keep unused items out of the scene.
+     - For app or website actions, film the user's expression, fingers on a device edge or the device back. Keep the display angled toward its user and away from camera. No screen-facing close-ups, simulated interface, search results, product listings, readable prices, extra steps or invented proof. Keep original spoken instructions and use only authentic supplied screen assets in post.
      - End the final shot with a clear reaction or comedic/emotional payoff.
      - Include concrete ambient sound and Foley SFX cues in every shot.
      - NEVER include the turnaround reference sheet itself, split-screen panels, floating text, subtitles, phone-screen gibberish, or end cards.
@@ -66,6 +68,8 @@ Vertical 9:16 immersive short-drama film strictly faithful to the story genre an
 <!-- section: video_meta_json -->
 {
   "zh": {
+    "propContinuity": "道具连戏优先。保持持有人、持物手和摆放位置一致。交给他人、放下或收起都要拍出过程。手中有物时只用空手比划，不做双手合拢动作。",
+    "deviceBlocking": "设备拍法优先于前述分镜。屏幕始终朝使用者，镜头只见设备背面或侧边。屏幕特写一律改拍操作手指侧面和人物反应，不生成界面、字样、商品列表或价格。设备始终留在原手中，除非拍出放下或交接过程。",
     "dialogueLabel": "对白时间表：",
     "secondUnit": "秒",
     "openQuote": "“",
@@ -79,6 +83,8 @@ Vertical 9:16 immersive short-drama film strictly faithful to the story genre an
     "currencyUnits": ["块", "元", "克", "斤", "两", "折", "倍", "个", "袋", "盒", "瓶", "口", "件", "箱", "份", "岁", "天", "年", "秒", "分"]
   },
   "en": {
+    "propContinuity": "Match each prop to its holder, hand and position through cuts. Show transfers, pocketing and set-downs. Gesture with the free hand while holding objects.",
+    "deviceBlocking": "Override any screen insert with a side view of the tapping hand or a reaction shot. Keep the display facing its user throughout. Show only the device edge or back. Never synthesize UI, text, listings or prices. Maintain the grip until a visible handoff or set-down.",
     "dialogueLabel": "Dialogue schedule: ",
     "castLabel": "Reference image 1 cast",
     "secondUnit": "s",

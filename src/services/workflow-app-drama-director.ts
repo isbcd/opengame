@@ -20,6 +20,8 @@ export interface DramaSoftRoleHint {
 }
 
 interface ZhVideoMeta {
+  readonly propContinuity: string;
+  readonly deviceBlocking: string;
   readonly castLabel: string;
   readonly dialogueLabel: string;
   readonly secondUnit: string;
@@ -34,6 +36,8 @@ interface ZhVideoMeta {
 }
 
 interface EnVideoMeta {
+  readonly propContinuity: string;
+  readonly deviceBlocking: string;
   readonly castLabel: string;
   readonly dialogueLabel: string;
   readonly secondUnit: string;
@@ -312,8 +316,16 @@ export function compileDramaAdVideoPrompt(input: {
     parts.push(`${label}${feedback}`);
   }
 
+  const m = lang === 'zh' ? skill.meta.zh : skill.meta.en;
+  // Apply staging rules to saved plans too. Only the current shot determines
+  // device use. A shared inventory or a spoken mention must never add one.
+  const blocking = [camera, visual, feedback].filter(Boolean).join(' ');
+  if (input.plan.productProp?.trim()) parts.push(m.propContinuity);
+  if (/(?:手机|平板电脑|触屏|触控屏|电脑屏幕|显示屏|触摸屏|滑动屏幕|点击屏幕|屏幕操作|\b(?:smartphone|phone|tablet|touchscreen|laptop|device screen)\b)/iu.test(blocking)) {
+    parts.push(m.deviceBlocking);
+  }
+
   if (hasDialogue) {
-    const m = lang === 'zh' ? skill.meta.zh : skill.meta.en;
     const formattedLines = rawLines.map((line) => {
       const spoken = lang === 'zh' ? expandChineseSpokenNumbers(line.text.trim()) : line.text.trim();
       const who = line.speaker.trim();
