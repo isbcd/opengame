@@ -23,7 +23,9 @@ function GenerationReturn({ children }: { children: ReactNode }) {
   if (waiting && ready) setWaiting(false);
   if (waiting && !ready) {
     return error
-      ? <ErrorNotice message="Could not update account" action={{ label: 'Try again', run: () => void refresh() }} />
+      ? <div className="flex w-full min-w-0 items-center justify-center">
+          <ErrorNotice message="Could not update account" action={{ label: 'Try again', run: () => void refresh() }} />
+        </div>
       : <RouteLoadingFallback />;
   }
   return children;
