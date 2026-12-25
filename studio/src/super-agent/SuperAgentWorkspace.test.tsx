@@ -1645,7 +1645,7 @@ it.each(['motion', 'media'] as const)('shows the correct %s controls and support
     const label = () => modelTrigger().querySelector('.om-sa-composer-top-pill-label')?.textContent;
     expect(label()).toBe('Fixture Video');
     expect(modelTrigger().hasAttribute('data-active')).toBe(true);
-    expect(modelTrigger().querySelector('.om-sa-mode-param-avatar .om-avatar')).toBeTruthy();
+    expect(modelTrigger().querySelector<HTMLElement>('.om-sa-mode-param-avatar [data-slot="avatar"]')?.style.width).toBe('16px');
 
     await act(async () => modelTrigger().click());
     const options = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-mode-model-row')];
@@ -8116,8 +8116,8 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
   }
 });
 
-function expectDesignParameterChoices(panel: Element) {
-  expect(panel.classList.contains('om-parameter-popover')).toBe(true);
+function expectDesignParameterChoices(panel: Element, selector = '.om-parameter-popover') {
+  expect(panel.matches(selector)).toBe(true);
   const choices = panel.querySelectorAll('.om-sa-popover-pills');
   expect(choices.length).toBeGreaterThan(0);
   for (const group of choices) {
@@ -9103,7 +9103,7 @@ it('drives Image SSOT model switching, collapsible advanced parameters, paramete
   await act(async () => modelTrigger.click());
   await flush();
   const settings = document.querySelector('.om-sa-creation-settings[aria-label="Parameter settings"]')!;
-  expectDesignParameterChoices(settings);
+  expectDesignParameterChoices(settings, '.om-asset-parameters[data-slot="popover"]');
   expect(settings.querySelector('[role="listbox"] [aria-selected="true"]')).not.toBeNull();
   const choiceGroup = (label: string) => settings.querySelector<HTMLElement>(`[role="group"][aria-label="${label}"]`)!;
   const activeChoices = (label: string) => [...choiceGroup(label).querySelectorAll('[aria-pressed="true"]')]

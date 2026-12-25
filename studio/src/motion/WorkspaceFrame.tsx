@@ -524,15 +524,15 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       // Returning from the login page must not start a billable generation.
       if (!draftOnly) persistDraft();
       openEntitlementModal({
-        mode: 'guest',
-        hookId,
-        returnTo,
+        mode: 'guest', hookId, returnTo,
+        ...(intent.entryId ? { entryId: intent.entryId } : {}),
+        ...(intent.signInClickTracked ? { signInClickTracked: true } : {}),
         ...(draftOnly ? { onBeforeAuthRedirect: persistDraft } : {}),
       });
       return;
     }
     persistDraft();
-    const loginUrl = buildLoginUrl(returnTo, reportSignInClick(hookId, 'entitlement_gate'));
+    const loginUrl = buildLoginUrl(returnTo, intent.signInClickTracked && intent.entryId ? { hookId, entryId: intent.entryId } : reportSignInClick(hookId, 'entitlement_gate'));
     if (isDesktopApp()) {
       void startDesktopBrowserLogin({ loginUrl, returnTo });
     } else {

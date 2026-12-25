@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
+import { reportAdsClick } from './adsTracking';
 
 type SlotMeta = {
   labelKey: string;
@@ -340,12 +341,16 @@ export function AdsHeroKitStage({
   };
   const handlePinFromMaterial = () => {
     setIntroExpanded(false);
+    if (!pinned) {
+      reportAdsClick('ads_hero', 'expand_preview', { filterValue: activeCase.id });
+    }
     setPinned(true);
   };
   const handleCollapsePinned = () => {
     setIntroExpanded(false);
     setPinned(false);
     setHovered(false);
+    reportAdsClick('ads_hero', 'restore_preview', { filterValue: activeCase.id });
   };
 
   return (
@@ -548,7 +553,10 @@ export function AdsHeroKitStage({
               aria-label={label}
               data-active={isActive ? 'true' : 'false'}
               onClick={() => {
-                if (idx !== caseIdx) transitionToCase(idx);
+                if (idx !== caseIdx) {
+                  reportAdsClick('ads_hero', 'slide_select', { filterValue: item.id, position: idx });
+                  transitionToCase(idx);
+                }
               }}
             >
               <span className="om-kit-thumb-img">
