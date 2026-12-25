@@ -35,10 +35,20 @@ const callbackWindowNs = 300_000n * nsPerMs;
 
 // Go Time.String uses the numeric offset for wall time. The monotonic reading is process-local.
 function goCallbackTimeNs(timestamp: string): bigint | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))? ([+-])(\d{2})(\d{2}) [A-Z]{2,5}(?: m=[+-]\d{1,10}(?:\.\d{1,9})?)?$/.exec(timestamp);
+  const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d{0,8}[1-9]))? ([+-])(\d{2})(\d{2}) (\S+)(?: m=(\S+))?$/.exec(timestamp);
   if (!match) return null;
   const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number);
-  const [fraction = '', sign, offsetHour, offsetMinute] = match.slice(7);
+  const [fraction = '', sign, offsetHour, offsetMinute, zone, reading] = match.slice(7);
+  if (!/^[A-Z]{2,5}$/.test(zone)) {
+    const offsetText = sign + offsetHour + offsetMinute;
+    if (zone !== offsetText && !(offsetMinute === '00' && zone === sign + offsetHour)) return null;
+  }
+  if (reading !== undefined) {
+    // Time.String prints a signed int64 nanosecond count with exactly nine fractional digits.
+    if (!/^[+-](?:0|[1-9]\d{0,9})\.\d{9}$/.test(reading) || reading === '-0.000000000') return null;
+    const ns = BigInt(reading.replace('.', ''));
+    if (BigInt.asIntN(64, ns) !== ns) return null;
+  }
   if (hour > 23 || minute > 59 || second > 59 || Number(offsetHour) > 23 || Number(offsetMinute) > 59) return null;
   const wall = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
   if (wall.getUTCFullYear() !== year || wall.getUTCMonth() !== month - 1 || wall.getUTCDate() !== day) return null;
@@ -71,8 +81,16 @@ function timestampFormat(value: string) {
     return callbackTime(value) === null ? 'rfc850_like' : 'rfc850_cst';
   }
   if (/^\d{4}-\d{2}-\d{2}T/.test(value)) return 'iso8601_like';
-  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)? [+-]\d{4} \S+/.test(value)) {
-    return / m=[+-]/.test(value) ? 'datetime_offset_monotonic' : 'datetime_offset';
+  const zone = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)? [+-]\d{4} (\S+)/.exec(value)?.[1];
+  if (zone) {
+    const monotonic = / m=[+-]/.test(value);
+    if (/^[+-]\d{2}(?:\d{2})?$/.test(zone)) {
+      return monotonic ? 'datetime_offset_monotonic_numeric_zone' : 'datetime_offset_numeric_zone';
+    }
+    if (/^[A-Z]{2,5}$/.test(zone)) {
+      return monotonic ? 'datetime_offset_monotonic_alpha_zone' : 'datetime_offset_alpha_zone';
+    }
+    return monotonic ? 'datetime_offset_monotonic_other_zone' : 'datetime_offset_other_zone';
   }
   if (/^[A-Za-z]+, \d{1,2} [A-Za-z]+ \d{4} /.test(value)) return 'rfc1123_like';
   return 'other';

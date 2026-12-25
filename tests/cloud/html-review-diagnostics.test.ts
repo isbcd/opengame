@@ -44,8 +44,12 @@ test('Feishu rejection logs contain only fixed diagnostics and schema paths', as
   for (const [timestamp, format] of [
     ['', 'empty'], ['1668412417000', 'digits_13'], ['1668412417000000', 'digits_16'],
     ['1668412417000000000', 'digits_19'], ['Monday, 14-Nov-22 15:53:37 UTC', 'rfc850_like'],
-    ['2022-11-14T07:53:37Z', 'iso8601_like'], ['2022-11-14 15:53:37.123 +0860 CST', 'datetime_offset'],
-    ['2022-11-14 15:53:37.123 +0860 CST m=+0.123', 'datetime_offset_monotonic'],
+    ['2022-11-14T07:53:37Z', 'iso8601_like'], ['2022-11-14 15:53:37.123 +0860 CST', 'datetime_offset_alpha_zone'],
+    ['2022-11-14 15:53:37.123 +0860 CST m=+0.123000000', 'datetime_offset_monotonic_alpha_zone'],
+    ['2022-11-14 15:53:37 +0800 +09', 'datetime_offset_numeric_zone'],
+    ['2022-11-14 15:53:37 +0800 -08 m=+1.000000000', 'datetime_offset_monotonic_numeric_zone'],
+    ['2022-11-14 15:53:37 +0800 Asia/Shanghai', 'datetime_offset_other_zone'],
+    ['2022-11-14 15:53:37 +0800 +8 m=-0.000000001', 'datetime_offset_monotonic_other_zone'],
     ['Mon, 14 Nov 2022 07:53:37 GMT', 'rfc1123_like'], [randomUUID(), 'other'],
   ]) {
     const request = signed(data, { timestamp });
@@ -53,8 +57,9 @@ test('Feishu rejection logs contain only fixed diagnostics and schema paths', as
     await mismatch(request, format);
   }
   for (const [timestamp, timestampFormat] of [
-    ['2022-11-14 15:43:37 +0800 CST', 'datetime_offset'],
-    ['2022-11-14 15:43:37 +0800 CST m=+123.456', 'datetime_offset_monotonic'],
+    ['2022-11-14 15:43:37 +0800 CST', 'datetime_offset_alpha_zone'],
+    ['2022-11-14 15:43:37 +0800 CST m=+123.456000000', 'datetime_offset_monotonic_alpha_zone'],
+    ['2022-11-14 15:43:37 +0800 +08 m=+0.000000001', 'datetime_offset_monotonic_numeric_zone'],
     ['1668411817', 'digits_10'], ['Monday, 14-Nov-22 15:43:37 CST', 'rfc850_cst'],
   ]) {
     const request = signed(data, { timestamp });
@@ -180,35 +185,46 @@ test('review callbacks honor numeric offsets and fractional seconds in Go timest
   const route = createFeishuReviewRoutes(config, async () => { calls++; return 'accepted'; },
     createLogger({ sink: (_, line) => logs.push(line) }));
   const post = (timestamp: string) => route.request('/feishu', signed(data, { timestamp }));
-  const timestamp = '2024-03-01 00:00:00.331 +0800 CST m=+123.456';
-  for (const time of [
+  const timestamp = '2024-03-01 00:00:00.331 +0800 CST m=+123.456000000';
+  const valid = [
     timestamp, '2024-02-29 12:30:00.331000001 -0330 CST m=-0.000000001',
-    '2024-02-29 21:45:00 +0545 NPT', '2024-02-29 16:00:00.3 +0000 UTC m=+1',
+    '2024-02-29 21:45:00 +0545 NPT', '2024-02-29 16:00:00.3 +0000 UTC m=+1.000000000',
     '2024-02-29 15:55:00.331 +0000 UTC', '2024-02-29 16:05:00.331 +0000 UTC',
-  ]) assert.equal((await post(time)).status, 200);
-  assert.equal(calls, 6);
+    '2024-03-01 00:00:00 +0800 +08 m=+9223372036.854775807',
+    '2024-03-01 00:00:00.1 +0800 +0800 m=-9223372036.854775808',
+    '2024-02-29 21:45:00.331 +0545 +0545 m=+0.000000000',
+    '2024-02-29 12:30:00 -0330 -0330', '2024-02-29 13:00:00 -0300 -03',
+  ];
+  for (const time of valid) assert.equal((await post(time)).status, 200);
+  assert.equal(calls, valid.length);
   assert.deepEqual(logs, []);
   const changed = signed(data, { timestamp });
   changed.headers['X-Lark-Request-Timestamp'] = timestamp.replace('+123.456', '+123.457');
   assert.equal((await route.request('/feishu', changed)).status, 403);
   assertWarning(logs, 'bad_signature', {
-    timestampFormat: 'datetime_offset_monotonic', signatureFormat: 'hex_64', legacySignatureMatched: false,
+    timestampFormat: 'datetime_offset_monotonic_alpha_zone', signatureFormat: 'hex_64', legacySignatureMatched: false,
   });
   for (const time of ['2024-02-29 15:55:00.330999999 +0000 UTC', '2024-02-29 16:05:00.331000001 +0000 UTC']) {
     logs.length = 0;
     assert.equal((await post(time)).status, 403);
-    assertWarning(logs, 'expired_timestamp', { timestampFormat: 'datetime_offset' });
+    assertWarning(logs, 'expired_timestamp', { timestampFormat: 'datetime_offset_alpha_zone' });
   }
   for (const time of [
     '2024-02-30 00:00:00 +0800 CST', '2024-02-29 24:00:00 +0800 CST',
     '2024-02-29 23:59:60 +0800 CST', '2024-03-01 00:00:00 +2400 CST',
     '2024-03-01 00:00:00 +0760 CST', '2024-03-01 00:00:00.1234567890 +0800 CST',
     '2024-03-01 00:00:00 +0800', '2024-03-01 00:00:00 +0800 CST m=1.2',
+    ...['+09', '-08', '+0815', '+0800x', '+8', 'Asia/Shanghai', 'local'].map(zone => '2024-03-01 00:00:00 +0800 ' + zone),
+    '2024-02-29 21:45:00 +0545 +05', '2024-02-29 21:45:00 +0545 +0530',
+    ...['0', '100', '123000000'].map(fraction => '2024-03-01 00:00:00.' + fraction + ' +0800 CST'),
+    ...['+1', '-0.1', '+123.456', '+00001.123456789', '1.123456789', '-0.000000000',
+      '+1.0000000000', '+9223372036.854775808', '-9223372036.854775809',
+    ].map(reading => '2024-03-01 00:00:00 +0800 CST m=' + reading),
     timestamp + ' suffix', timestamp + '.', timestamp.replace(' +0800', '  +0800'),
   ]) {
     logs.length = 0;
     assert.equal((await post(time)).status, 403);
     assert.equal(JSON.parse(logs[0]!).reason, 'bad_timestamp');
   }
-  assert.equal(calls, 6);
+  assert.equal(calls, valid.length);
 });

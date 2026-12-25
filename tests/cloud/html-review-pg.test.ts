@@ -5,7 +5,8 @@ import { author, bundle, config, payload, pgOnly, pgReview, reviewerA, reviewerB
 
 function cardClick(data: unknown, nonce?: string, now = Date.now()) {
   const local = new Date(now + 8 * 3_600_000).toISOString().slice(0, -1).replace('T', ' ');
-  return signed(data, { timestamp: local + ' +0800 CST m=+123.456789012', nonce });
+  const wall = local.replace(/\.?0+$/, '');
+  return signed(data, { timestamp: wall + ' +0800 +08 m=+123.456789012', nonce });
 }
 
 for (const decision of ['approved', 'rejected', 'taken_down'] as const) {
