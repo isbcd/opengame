@@ -133,3 +133,13 @@ it('keeps an unreadable submission pending without dispatching an untagged write
   expect(read).toHaveBeenCalledTimes(3);
   expect(new Headers(read.mock.calls[2][1].headers).get('x-studio-draft-user-id')).toBe('first');
 });
+
+it('rejects a cloud turn when a successful account response lacks an owner', async () => {
+  const { resetAccountSummaryCacheForTest } = await import('../motion/AccountSettings');
+  resetAccountSummaryCacheForTest();
+  const read = vi.fn(async () => Response.json({}));
+  vi.stubGlobal('fetch', read);
+  await expect(startSuperAgentTurn('chat', turn, captureChatSubmission())).rejects.toThrow('Could not update account');
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledWith(expect.stringContaining('/account/summary'), expect.objectContaining({ method: 'GET' }));
+});
