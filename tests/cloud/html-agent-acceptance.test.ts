@@ -135,7 +135,9 @@ for (const kind of ['single', 'pilot', 'directory', 'near-limit'] as const) {
     if (kind === 'pilot') assert.ok(tools.some(entry => entry.name === 'opendesign_catalog'));
     const uri = 'opendesign://workflow/html-community/start';
     assert.ok((await client.listResources()).resources.some(resource => resource.uri === uri));
-    assert.match(String((await client.readResource({ uri })).contents[0]?.text), /prepare_upload/);
+    const [content] = (await client.readResource({ uri })).contents;
+    assert.ok(content && 'text' in content, 'Expected a text resource for ' + uri);
+    assert.match(content.text, /prepare_upload/);
     const call = async (action: string, params: Record<string, unknown>, approvalId?: string) => {
       const result = await client.callTool({
         name, arguments: { target: 'html_community', action, params, approvalId },
