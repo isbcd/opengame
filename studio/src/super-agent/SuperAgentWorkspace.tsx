@@ -96,6 +96,13 @@ import {
   tightenHandoffPermissionMode,
   type TvInteractiveMode,
 } from '../../../shared/tv-studio-host';
+import {
+  applyResolvedTvCanvasUrls,
+  parseSingleTvCanvasTargetsKey,
+  serializeSingleTvCanvasTargetsKey,
+  tvCanvasSyncKey,
+  tvTargetKey,
+} from './tvCanvasCompanion';
 import { useAccountSummary } from '../motion/AccountSettings';
 import type { PendingTvCanvasFocus } from './TvCanvasArtifactView';
 import type { TvStageQuoteFocusPayload } from './TvStageQuoteCard';
@@ -658,61 +665,6 @@ function artifactToResourceAttachment(artifact: SuperAgentArtifact): SuperAgentR
   return null;
 }
 
-function readTvArtifactWorkspaceId(url?: string | null): string | undefined {
-  if (!url) return undefined;
-  const queryStart = url.indexOf('?');
-  if (queryStart < 0) return undefined;
-  const value = new URLSearchParams(url.slice(queryStart + 1)).get('workspaceId')?.trim();
-  return value || undefined;
-}
-
-function applyResolvedTvCanvasUrls(
-  artifacts: SuperAgentArtifact[],
-  resolvedCanvasByProject: Record<string, string>,
-): SuperAgentArtifact[] {
-  if (Object.keys(resolvedCanvasByProject).length === 0 || artifacts.length === 0) return artifacts;
-  const tvCountByProject = new Map<string, number>();
-  for (const item of artifacts) {
-    if (!isTvCanvasArtifact(item)) continue;
-    const parsed = parseTvCanvasArtifactUrl(item.url);
-    if (!parsed) continue;
-    tvCountByProject.set(parsed.projectId, (tvCountByProject.get(parsed.projectId) ?? 0) + 1);
-  }
-  let changed = false;
-  const next = artifacts.map(item => {
-    if (!isTvCanvasArtifact(item)) return item;
-    const parsed = parseTvCanvasArtifactUrl(item.url);
-    if (!parsed || tvCountByProject.get(parsed.projectId) !== 1) return item;
-    const latestCanvasId = resolvedCanvasByProject[parsed.projectId];
-    if (!latestCanvasId || latestCanvasId === parsed.canvasId) return item;
-    changed = true;
-    return {
-      ...item,
-      url: buildTvCanvasArtifactUrl(parsed.projectId, latestCanvasId, readTvArtifactWorkspaceId(item.url)),
-    };
-  });
-  return changed ? next : artifacts;
-}
-
-type RequestedTvTarget = {
-  kind?: 'canvas' | 'interactive';
-  projectId: string;
-  canvasId?: string;
-  storyId?: string;
-  mode?: TvInteractiveMode;
-  workspaceId?: string;
-};
-
-function tvTargetKey(target: RequestedTvTarget): string {
-  const projectId = target.projectId.trim();
-  const canvasId = target.canvasId?.trim() ?? '';
-  if (target.kind === 'interactive') {
-    const storyId = target.storyId?.trim() ?? '';
-    return `interactive:${projectId}:${storyId}:${canvasId}:${target.mode ?? ''}`;
-  }
-  return `${projectId}:${canvasId}`;
-}
-
 export function SuperAgentWorkspace({
   active,
   chatId,
@@ -1153,53 +1105,35 @@ export function SuperAgentWorkspace({
   const activeTvWorkspaceId = readValidTvWorkspaceId(
     activeTvAccount?.activeWorkspace?.externalWorkspaceId ?? activeTvAccount?.activeWorkspace?.id ?? null,
   ) ?? undefined;
+  const activeTvWorkspaceIdRef = useRef(activeTvWorkspaceId);
+  activeTvWorkspaceIdRef.current = activeTvWorkspaceId;
   const resolvedChatArtifacts = useMemo(
     () => applyResolvedTvCanvasUrls(chatArtifacts.artifacts, resolvedTvCanvasByProject),
     [chatArtifacts.artifacts, resolvedTvCanvasByProject],
   );
-  const singleTvCanvasTargetsKey = useMemo(() => {
-    const tvTargets = new Map<string, { canvasId: string; workspaceId?: string; count: number }>();
-    for (const item of chatArtifacts.artifacts) {
-      if (!isTvCanvasArtifact(item)) continue;
-      const parsed = parseTvCanvasArtifactUrl(item.url);
-      if (!parsed) continue;
-      const existing = tvTargets.get(parsed.projectId);
-      tvTargets.set(parsed.projectId, {
-        canvasId: parsed.canvasId,
-        workspaceId: readTvArtifactWorkspaceId(item.url) ?? activeTvWorkspaceId,
-        count: (existing?.count ?? 0) + 1,
-      });
-    }
-    return [...tvTargets.entries()]
-      .filter(([, info]) => info.count === 1)
-      .map(([projectId, info]) => `${projectId}\0${info.canvasId}\0${info.workspaceId ?? ''}`)
-      .sort()
-      .join('\n');
-  }, [chatArtifacts.artifacts, activeTvWorkspaceId]);
+  const singleTvCanvasTargetsKey = useMemo(
+    () => serializeSingleTvCanvasTargetsKey(chatArtifacts.artifacts, activeTvWorkspaceId),
+    [chatArtifacts.artifacts, activeTvWorkspaceId],
+  );
   useEffect(() => {
     const id = effectiveActiveChat?.id;
     if (!active || !id || !singleTvCanvasTargetsKey) return;
-    const candidates = singleTvCanvasTargetsKey
-      .split('\n')
-      .map(entry => {
-        const [projectId, canvasId, workspaceId] = entry.split('\0');
-        return { projectId, canvasId, workspaceId: workspaceId || undefined };
-      })
+    const candidates = parseSingleTvCanvasTargetsKey(singleTvCanvasTargetsKey)
       .filter(target => (
         Boolean(target.projectId)
         && !explicitTvCanvasProjectRef.current.has(target.projectId)
-        && !syncedTvActiveCanvasRef.current.has(`${id}:${target.projectId}:${target.workspaceId ?? ''}`)
+        && !syncedTvActiveCanvasRef.current.has(tvCanvasSyncKey(id, target.projectId, target.workspaceId))
       ));
     if (candidates.length === 0) return;
     let cancelled = false;
     const startedSyncKeys: string[] = [];
     for (const target of candidates) {
-      const syncKey = `${id}:${target.projectId}:${target.workspaceId ?? ''}`;
+      const syncKey = tvCanvasSyncKey(id, target.projectId, target.workspaceId);
       syncedTvActiveCanvasRef.current.add(syncKey);
       startedSyncKeys.push(syncKey);
       void fetchTvProjectOverview(target.projectId, target.workspaceId, { needCanvasId: true })
         .then(overview => {
-          if (cancelled || !overview?.canvasId) return;
+          if (cancelled || !overview?.canvasId || explicitTvCanvasProjectRef.current.has(target.projectId)) return;
           const nextCanvasId = overview.canvasId;
           setResolvedTvCanvasByProject(prev => (
             prev[target.projectId] === nextCanvasId ? prev : { ...prev, [target.projectId]: nextCanvasId }
@@ -1864,6 +1798,9 @@ export function SuperAgentWorkspace({
     }
     let exitingStaleChat = false;
     if (isConcreteCloudSwitch) {
+      explicitTvCanvasProjectRef.current.clear();
+      syncedTvActiveCanvasRef.current.clear();
+      setResolvedTvCanvasByProject({});
       setRequestedMineGame(null);
       hasLoadedListRef.current = false;
       refreshConversations();
@@ -2981,6 +2918,29 @@ export function SuperAgentWorkspace({
   const openingTvCanvasRef = useRef<string | null>(null);
   const openedTvCanvasRef = useRef<{ key: string; projectId: string } | null>(null);
   const handedOffTvCanvasRef = useRef<string | null>(null);
+  const recordTvCanvasSelection = useCallback((
+    targetChatId: string,
+    projectId: string,
+    requestedCanvasId: string | undefined,
+    resolvedCanvasId: string | undefined,
+    workspaceId?: string,
+  ) => {
+    if (requestedCanvasId) {
+      explicitTvCanvasProjectRef.current.add(projectId);
+    } else {
+      explicitTvCanvasProjectRef.current.delete(projectId);
+    }
+    if (!resolvedCanvasId) return;
+    syncedTvActiveCanvasRef.current.add(tvCanvasSyncKey(targetChatId, projectId, workspaceId));
+    const fallbackWorkspaceId = activeTvWorkspaceIdRef.current;
+    if (!workspaceId && fallbackWorkspaceId) {
+      syncedTvActiveCanvasRef.current.add(tvCanvasSyncKey(targetChatId, projectId, fallbackWorkspaceId));
+    }
+    setResolvedTvCanvasByProject(prev => (
+      prev[projectId] === resolvedCanvasId ? prev : { ...prev, [projectId]: resolvedCanvasId }
+    ));
+  }, []);
+
   const openTvCanvasInAgent = useCallback(async (
     target: {
       kind?: 'canvas' | 'interactive';
@@ -3094,17 +3054,7 @@ export function SuperAgentWorkspace({
           return;
         }
         const resolvedCanvasId = requestedCanvasId ?? overview?.canvasId;
-        if (requestedCanvasId) {
-          explicitTvCanvasProjectRef.current.add(projectId);
-        } else {
-          explicitTvCanvasProjectRef.current.delete(projectId);
-        }
-        if (resolvedCanvasId) {
-          syncedTvActiveCanvasRef.current.add(`${linked.id}:${projectId}`);
-          setResolvedTvCanvasByProject(prev => (
-            prev[projectId] === resolvedCanvasId ? prev : { ...prev, [projectId]: resolvedCanvasId }
-          ));
-        }
+        recordTvCanvasSelection(linked.id, projectId, requestedCanvasId, resolvedCanvasId, target.workspaceId);
         const expectedArtifactId = requestedCanvasId ? `tv:${projectId}:${requestedCanvasId}` : undefined;
         pendingTvOpenRef.current = {
           chatId: linked.id,
@@ -3163,6 +3113,9 @@ export function SuperAgentWorkspace({
           ? `open-tv-interactive:${projectId}:${requestedStoryId ?? 'default'}`
           : `open-tv:${projectId}:${resolvedCanvasId}`,
       });
+      if (!isInteractive) {
+        recordTvCanvasSelection(conversation.id, projectId, requestedCanvasId, resolvedCanvasId, target.workspaceId);
+      }
       pendingTvOpenRef.current = { chatId: conversation.id, projectId, artifactId };
       applyChatSnapshot(conversation, true);
       setOpenTabIds(prev => (prev.includes(artifactId) ? prev : [...prev, artifactId]));
@@ -3220,6 +3173,7 @@ export function SuperAgentWorkspace({
     onChatIdChange,
     onCloseTvCanvas,
     openLocalPreviewArtifact,
+    recordTvCanvasSelection,
     t,
   ]);
 
