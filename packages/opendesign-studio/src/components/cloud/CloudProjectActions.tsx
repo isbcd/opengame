@@ -203,6 +203,7 @@ export function CloudProjectActions({
       <Modal
         open
         size="md"
+        className="od-cloud-modal"
         confirmLoading={pending}
         labels={{ close: t('common.close') }}
         onOpenChange={next => {

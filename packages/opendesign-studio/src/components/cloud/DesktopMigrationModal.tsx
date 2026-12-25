@@ -127,7 +127,7 @@ export function DesktopMigrationModal({ adapter, workspaceId, onClose, onComplet
     <Modal
       open
       size="lg"
-      className={styles.migration}
+      className={`od-cloud-modal ${styles.migration}`}
       confirmLoading={busy && step !== 1}
       labels={{ close: t('common.close') }}
       onOpenChange={next => {

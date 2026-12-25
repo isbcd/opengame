@@ -330,8 +330,7 @@ export function SoundParameters({
             className="om-sound-duration-input"
             id={`${idPrefix}-${field.key}`}
             aria-label={t('Custom duration (seconds)')}
-            min={(field.min ?? unit) / unit}
-            max={field.max === undefined ? undefined : field.max / unit}
+            // Keep out-of-range values until blur/submit like the native number input; InputNumber's min/max clamp immediately while typing.
             step={(field.step ?? unit) / unit}
             disabled={disabled}
             placeholder="--"

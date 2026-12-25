@@ -505,6 +505,7 @@ function Projects({
         <Modal
           open
           size="sm"
+          className="od-cloud-modal"
           title={isZh ? '彻底删除设计项目' : 'Delete project permanently'}
           confirmLoading={Boolean(trashBusyId)}
           labels={{ close: t('common.close') }}

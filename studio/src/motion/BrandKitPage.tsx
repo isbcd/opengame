@@ -453,6 +453,8 @@ export function BrandKitPage({
       <div className="om-media-detail-stage"><div className="om-media-detail-glass" /><div className="om-media-detail-media om-brand-video"><div className="om-brand-preview-placeholder"><RiPaletteLine size={36} /><span className="om-title">Brand Kit</span></div></div></div>
       <aside className="om-media-detail-info"><div className="om-media-detail-nav"><Button variant="plain" className="om-gallery-round-button" aria-label={t('All brand kits')} onClick={back}><RiCloseLine size={20} /></Button></div><div className="om-media-detail-body"><BrandKitCreate busy={busy} deferred={deferred} onCreate={create} /></div></aside>
     </div>}
+  </>;
+  const overlays = <>
     {selected && <BrandKitDetail key={selected.id} kit={selected} busy={busy} onAction={action} onCopy={copy} onRunInSuperAgent={chrome?.openInSuperAgent ? () => chrome.openInSuperAgent!(buildSuperAgentHandoff({ kind: 'brand-kit', id: selected.catalogId || selected.id, title: selected.nameOverride || selected.name, subtitle: selected.websiteUrl || selected.url || selected.category, websiteUrl: selected.websiteUrl || selected.url, swatches: selected.sample?.colors, catalog: Boolean(selected.catalogId) }, { hiddenInstructions: brandKitInstruction(selected), locale })) : undefined} onDownload={download} previewsEnabled={previewsEnabled} onClose={back} returnFocus={detailReturnFocus.current?.isConnected ? detailReturnFocus : root} position={detailPosition < 0 ? 1 : detailPosition + 1} total={detailOrder.length || 1} onNavigate={navigate} refreshFailed={error} onRefresh={refreshStatus} />}
     {detailId && kits && !selected && (
       <Modal
@@ -469,12 +471,15 @@ export function BrandKitPage({
       />
     )}
   </>;
-  if (inWorkspace) return <div ref={root} tabIndex={-1} className="om-gallery-surface om-brand-library" data-workspace-gallery data-library-integrated={integratedLibrary || undefined} role="region" aria-label={t('Brand Kit')}>{content}</div>;
-  return <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
-    <Dialog.Portal>
-      <Dialog.Popup ref={root} className="om-gallery-surface om-gallery-popup om-brand-library" data-feedback-modal aria-label={t('Brand Kit')}>{content}</Dialog.Popup>
-    </Dialog.Portal>
-  </Dialog.Root>;
+  if (inWorkspace) return <div ref={root} tabIndex={-1} className="om-gallery-surface om-brand-library" data-workspace-gallery data-library-integrated={integratedLibrary || undefined} role="region" aria-label={t('Brand Kit')}>{content}{overlays}</div>;
+  return <>
+    <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
+      <Dialog.Portal>
+        <Dialog.Popup ref={root} className="om-gallery-surface om-gallery-popup om-brand-library" data-feedback-modal aria-label={t('Brand Kit')}>{content}</Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+    {overlays}
+  </>;
 }
 
 function BrandKitCreate({

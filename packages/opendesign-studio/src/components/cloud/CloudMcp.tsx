@@ -94,7 +94,7 @@ function Manager({ client, projectId, writable, close }: Props & { close(): void
       size="md"
       title={title}
       labels={{ close: t('common.close') }}
-      className={`${actions.dialog} ${styles.manager} ph-no-capture`}
+      className={`od-cloud-modal ${actions.dialog} ${styles.manager} ph-no-capture`}
       onOpenChange={next => {
         if (!next) close();
       }}

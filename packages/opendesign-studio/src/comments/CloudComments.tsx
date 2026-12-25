@@ -2,8 +2,7 @@ import { Textarea } from '../shims/components';
 import { Badge } from 'open-design-ui/badge';
 import { Button } from 'open-design-ui/button';
 import { RiMessage3Line } from 'open-design-ui/icons';
-import { Modal } from 'open-design-ui/modal';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import { canEditComment, type CloudCommentController } from './useCloudComments';
 import { getCloudCommentStreamCopy } from './cloud-comments-copy';
@@ -119,8 +118,12 @@ function CommentsDialog({ comments, pending, error, refresh, mutate, canComment,
   const { locale, t } = useI18n();
   const [, , resolve, resolved] = cloudLabels[locale];
   const pendingReviewLabel = getCloudVisualEditCopy(locale).pendingReview;
+  const dialog = useRef<HTMLDialogElement>(null);
   const [editing, setEditing] = useState<string>();
   const [draft, setDraft] = useState('');
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
   const selected = comments?.find(row => row.commentId === editing);
   const writable = editing === undefined ? canComment : canEditComment(selected);
 
@@ -140,19 +143,8 @@ function CommentsDialog({ comments, pending, error, refresh, mutate, canComment,
   }
 
   return (
-    <Modal
-      open
-      size="md"
-      title={t('chat.tabComments')}
-      labels={{ close: t('common.close') }}
-      className={styles.dialog}
-      onOpenChange={next => {
-        if (!next) close();
-      }}
-      footer={
-        <Button type="button" variant="ghost" size="xs" onClick={close}>{t('common.close')}</Button>
-      }
-    >
+    <dialog ref={dialog} className={styles.dialog} aria-label={t('chat.tabComments')} onClose={close}>
+      <h2>{t('chat.tabComments')}</h2>
       {!comments && (error
         ? <Button size="xs" variant="secondary" type="button" onClick={() => refresh()}>{t('preview.retry')}</Button>
         : t('common.loading'))}
@@ -224,6 +216,7 @@ function CommentsDialog({ comments, pending, error, refresh, mutate, canComment,
         </form>
       )}
       {error && <p role="alert" className={styles.error}>{error}</p>}
-    </Modal>
+      <Button type="button" variant="ghost" size="xs" onClick={close}>{t('common.close')}</Button>
+    </dialog>
   );
 }

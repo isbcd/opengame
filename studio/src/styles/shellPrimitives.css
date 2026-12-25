@@ -219,14 +219,6 @@
  * while remaining below popovers, tooltips, and context menus (z-200). */
 :root[data-motion-ui] [data-slot="modal-backdrop"] {
   z-index: 150;
-  -webkit-backdrop-filter: var(--motion-glass-backdrop);
-  backdrop-filter: var(--motion-glass-backdrop);
-}
-@media (prefers-reduced-transparency: reduce) {
-  :root[data-motion-ui] [data-slot="modal-backdrop"] {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
 }
 :root[data-motion-ui] [data-slot="modal-panel"][data-odui-component="modal"] {
   z-index: 151;

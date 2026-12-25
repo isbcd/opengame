@@ -43,6 +43,7 @@ export const BrandKitDetail = memo(function BrandKitDetail({ kit, busy, onAction
   const poster = kit.catalogId && (liveCatalog || !ready || !kit.poster) ? brandCatalogFile(kit.catalogId, "poster.svg")
     : ready && kit.poster ? brandFile(kit, "poster.png") : undefined;
   return (
+    <>
     <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
       <Dialog.Portal>
         <Dialog.Popup className="om-media-detail-surface om-media-detail-popup" data-feedback-modal aria-label={t("Brand details")} initialFocus={close} finalFocus={returnFocus}>
@@ -102,41 +103,42 @@ export const BrandKitDetail = memo(function BrandKitDetail({ kit, busy, onAction
               </div>
             </aside>
           </div>
-          {editing && kit.sample && (
-            <BrandStyleEditor
-              kit={kit}
-              busy={busy}
-              close={() => setEditing(false)}
-              save={async (body) => {
-                await onAction("edit", body);
-                setEditing(false);
-              }}
-            />
-          )}
-          {deleting && (
-            <Modal
-              open
-              size="sm"
-              title={t("Delete Brand Kit")}
-              confirmVariant="danger"
-              confirmLoading={busy}
-              labels={{ cancel: t("Cancel"), confirm: t("Delete"), close: t("Close") }}
-              onOpenChange={open => { if (!open && !busy) setDeleting(false); }}
-              onConfirm={async () => {
-                await onAction("delete").catch(() => {});
-                return false;
-              }}
-            >
-              <p className="m-0 text-text-muted">
-                {t(
-                  "Delete this local kit and its preview? Downloaded copies and existing projects are kept.",
-                )}
-              </p>
-            </Modal>
-          )}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
+    {editing && kit.sample && (
+      <BrandStyleEditor
+        kit={kit}
+        busy={busy}
+        close={() => setEditing(false)}
+        save={async (body) => {
+          await onAction("edit", body);
+          setEditing(false);
+        }}
+      />
+    )}
+    {deleting && (
+      <Modal
+        open
+        size="sm"
+        title={t("Delete Brand Kit")}
+        confirmVariant="danger"
+        confirmLoading={busy}
+        labels={{ cancel: t("Cancel"), confirm: t("Delete"), close: t("Close") }}
+        onOpenChange={open => { if (!open && !busy) setDeleting(false); }}
+        onConfirm={async () => {
+          await onAction("delete").catch(() => {});
+          return false;
+        }}
+      >
+        <p className="m-0 text-text-muted">
+          {t(
+            "Delete this local kit and its preview? Downloaded copies and existing projects are kept.",
+          )}
+        </p>
+      </Modal>
+    )}
+    </>
   );
 });
 

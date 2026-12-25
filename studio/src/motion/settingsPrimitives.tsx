@@ -44,7 +44,7 @@ export function SettingsDialog({ title, headerContent, onClose, children, return
       onOpenChange={open => { if (!open) onClose(); }}
     >
       <div className="contents" onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
-        {headerContent && <header className="om-settings-row">{headerContent}</header>}
+        {headerContent && <header className="om-settings-row om-settings-dialog-header">{headerContent}</header>}
         {children}
       </div>
     </Modal>

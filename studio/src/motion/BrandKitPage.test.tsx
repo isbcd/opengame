@@ -415,6 +415,7 @@ it('keeps nested actions and editors inside the full-window detail dismissal bou
   const editor = document.querySelector<HTMLInputElement>('.om-brand-edit input')!;
   expect(editor.value).toBe('Sample Brand');
   expect(document.querySelector('[data-slot="modal-panel"][data-odui-component="modal"]')).toBeTruthy();
+  expect(document.querySelector('[data-slot="modal-backdrop"]')).toBeTruthy();
   await act(async () => editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   expect(document.querySelector('.om-brand-edit')).toBeNull();
   expect(document.querySelector('[data-slot="modal-panel"][data-odui-component="modal"]')).toBeNull();
@@ -424,6 +425,16 @@ it('keeps nested actions and editors inside the full-window detail dismissal bou
   expect(button('Preview Brand Kit Sample Brand')).toBeTruthy();
 });
 
+
+it('mounts the delete confirmation modal outside the detail dialog so its backdrop renders', async () => {
+  records = [structuredClone(kit)];
+  await act(async () => root.render(<Harness selected={kit.id} />));
+  await click('Brand Kit actions');
+  const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === 'Delete Brand Kit')!;
+  await act(async () => remove.click());
+  expect(document.querySelector('[data-slot="modal-panel"][data-odui-component="modal"]')).toBeTruthy();
+  expect(document.querySelector('[data-slot="modal-backdrop"]')).toBeTruthy();
+});
 
 it('limits surprise to matching official kits and retains discovery state after closing detail', async () => {
   serveCatalog();
