@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { guideBridgeScript } from '../shared/template-motion-guide-document.ts';
 import { presenterScript } from './src/design/presenterScript';
 import { videoEscapeScript } from './src/motion/xVideoEmbed';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { build as esbuild } from 'esbuild';
@@ -13,6 +13,7 @@ import path from 'node:path';
 import { resolveDesignSystemFile } from '../packages/design-system/index.js';
 import { isDisplayableCommunityItem, type CommunityFeedItem } from '../shared/game-community-feed.ts';
 import { isListedGameTemplate } from '../shared/game-contract.ts';
+import { resolveDevServerPrismVisualConfig } from '../shared/prism-visual-manifest.ts';
 import { resolveNodeProductId } from '../shared/product-identity.ts';
 import {
   createSentryVitePlugins,
@@ -339,6 +340,25 @@ export default defineConfig({
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+        if (pathname === '/prism-visual.json' && (req.method === 'GET' || req.method === 'HEAD')) {
+          const viteEnv = loadEnv(server.config.mode, server.config.envDir || server.config.root, 'VITE_');
+          const manifest = resolveDevServerPrismVisualConfig(viteEnv);
+          if (!manifest) {
+            res.writeHead(404, {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'X-Robots-Tag': 'noindex, nofollow',
+            });
+            return res.end(req.method === 'HEAD' ? undefined : 'Not Found');
+          }
+          const payload = JSON.stringify(manifest);
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'X-Robots-Tag': 'noindex, nofollow',
+          });
+          return res.end(req.method === 'HEAD' ? undefined : payload);
+        }
         // Let Vite serve hydrated drafts with byte ranges. A Git LFS pointer needs the hosted file.
         if (pathname.startsWith('/preview-media/')) {
           const asset = studioPreviews.get(pathname.slice('/preview-media/'.length));

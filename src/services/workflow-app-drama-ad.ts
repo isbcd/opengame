@@ -10,12 +10,13 @@ import {
   type WorkflowAppStepStatus,
 } from '../../shared/workflow-apps.ts';
 import type { Model } from '../../shared/gateway.ts';
-import { generationOptions } from '../../shared/generation-options.ts';
+import { generationOptions, usesInputImageRatio } from '../../shared/generation-options.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { Logger } from '../infra/logger.ts';
 import type { MediaJobPort } from '../routes/models.ts';
 import {
   DEFAULT_DRAMA_AD_CONFIG,
+  buildDramaAdTurnaroundPrompt,
   pad2,
   parseMediaJobPayload,
   resolveLiveImageModel,
@@ -26,6 +27,7 @@ import {
   type WorkflowAppAssetByteReader,
   type WorkflowAppLlmPort,
 } from './workflow-app-runner-helpers.ts';
+import { WorkflowAppLeaseLostError } from './workflow-app-llm.ts';
 import type { WorkflowAppStitchPort } from './workflow-app-stitcher.ts';
 import type { WorkflowAppsStore } from './workflow-apps-store.ts';
 
@@ -98,13 +100,23 @@ export async function advanceDramaAdRun(
       return;
     }
     const requestId = `${run.runId}_llm_plan`;
-    const plan = await ctx.llm.planDramaAd({
-      title: run.title,
-      script: run.input.script || run.title,
-      adaptationNote: run.input.adaptationNote,
-      config: cfg,
-      requestId,
-    });
+    let plan;
+    try {
+      plan = await ctx.llm.planDramaAd({
+        title: run.title,
+        script: run.input.script || run.title,
+        adaptationNote: run.input.adaptationNote,
+        config: cfg,
+        requestId,
+        actor,
+        onHeartbeat: () => ctx.store.renewRunLease(run.workspaceId, run.runId, ctx.workerId, ctx.leaseMs),
+      });
+    } catch (error) {
+      if (error instanceof WorkflowAppLeaseLostError) {
+        return;
+      }
+      throw error;
+    }
 
     const finishedIso = new Date().toISOString();
     const outputs: Record<string, WorkflowAppArtifactRecord> = {
@@ -154,7 +166,7 @@ export async function advanceDramaAdRun(
         id: `trace_${requestId}`,
         stepId: 'plan',
         operation: 'atomic_llm',
-        model: cfg.llmModel,
+        model: plan.modelUsed ?? cfg.llmModel,
         requestId,
         status: 'succeeded',
         startedAt: nowIso,
@@ -186,13 +198,12 @@ export async function advanceDramaAdRun(
       }
       const liveModels = await loadLiveModels(ctx, actor);
       const resolvedImage = resolveLiveImageModel(cfg.imageModel, liveModels, '3:2');
-      const castDesc = state.plan.characters
-        .map((c) => `${c.name}: ${c.appearance}; wardrobe: ${c.wardrobe}`)
-        .join(' | ');
-      const adjustSuffix = turnaround?.feedback?.trim() ? ` Refinement: ${turnaround.feedback.trim()}.` : '';
-      const prompt = `${cfg.turnaroundPromptPrefix}. Style: ${state.plan.visualStyle}. Characters: ${castDesc}.${
-        run.input.adaptationNote?.trim() ? ` Adaptation note: ${run.input.adaptationNote.trim()}.` : ''
-      }${adjustSuffix}`;
+      const prompt = buildDramaAdTurnaroundPrompt({
+        plan: state.plan,
+        config: cfg,
+        adaptationNote: run.input.adaptationNote,
+        feedback: turnaround?.feedback,
+      });
 
       const submitted = parseMediaJobPayload(
         await ctx.mediaJobs.submitGeneration(actor, {
@@ -419,9 +430,14 @@ export async function advanceDramaAdRun(
         .map((candidate) => liveVideoModels.find((m) => m.modelId === candidate))
         .find((m): m is Model => Boolean(m)) ?? liveVideoModels[0];
     const resolvedVideoModelId = matchedVideoModel?.modelId ?? cfg.videoModel;
+    const prefersReferenceRole =
+      matchedVideoModel === undefined ||
+      matchedVideoModel.maxInputImages === undefined ||
+      matchedVideoModel.maxInputImages > 1;
+    const turnaroundRefRole = prefersReferenceRole ? ('reference' as const) : ('first_frame' as const);
     const turnaroundRef =
       state.turnaround.assetId && state.turnaround.versionId
-        ? [{ assetId: state.turnaround.assetId, versionId: state.turnaround.versionId, role: 'first_frame' as const }]
+        ? [{ assetId: state.turnaround.assetId, versionId: state.turnaround.versionId, role: turnaroundRefRole }]
         : [];
     const feedbackNote = state.turnaround.feedback?.trim()
       ? ` User adjustment: ${state.turnaround.feedback.trim()}.`
@@ -435,9 +451,11 @@ export async function advanceDramaAdRun(
         ? Math.round(durationField.default)
         : 5;
 
-    const hasFirstFrameRef = turnaroundRef.length > 0;
+    const omitVideoRatio =
+      (turnaroundRef.length > 0 && turnaroundRefRole === 'first_frame') ||
+      (matchedVideoModel ? usesInputImageRatio(matchedVideoModel, turnaroundRef, {}) : false);
     const pickTextToVideoRatio = (): string | undefined => {
-      if (hasFirstFrameRef) return undefined;
+      if (omitVideoRatio) return undefined;
       if (!matchedVideoModel) return cfg.aspectRatio;
       if (!ratioField) return undefined;
       const choices = (ratioField.choices ?? []).map((c) => String(c.value));

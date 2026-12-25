@@ -93,6 +93,10 @@ const rawConfigSchema = z.object({
   AMR_EMBEDDED_AUTH_CLIENT_SECRET: optionalNonEmptyString.pipe(z.string().min(32).optional()),
   PRISM_CONTENT_ENV: z.preprocess(value => value === '' ? undefined : value, z.enum(['dev', 'prod']).optional()),
   PRISM_PUBLIC_ORIGIN: optionalUrl,
+  // Optional RSA SPKI PEM public key used to encrypt production `/prism-visual.json` (`VisualEnvelope`).
+  PRISM_VISUAL_PUBLIC_KEY_PEM: optionalNonEmptyString,
+  PRISM_VISUAL_KEY_ID: optionalNonEmptyString,
+  GIT_SHA: optionalNonEmptyString,
   PRISM_CATALOG_READINESS_TIMEOUT_MS: z.preprocess(
     value => typeof value === 'string' && value.trim() === '' ? undefined : value,
     z.coerce.number().int().min(0).max(30_000).optional(),
@@ -559,6 +563,7 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   return Object.freeze({
     ...config,
+    isProductionCloud,
     ...(gameTestVerifier && { gameTestVerifier }),
     objectStorageConfigured: Boolean(env.S3_BUCKET || config.S3_ENDPOINT || config.S3_ACCESS_KEY_ID),
     gameShelfConfigured,
