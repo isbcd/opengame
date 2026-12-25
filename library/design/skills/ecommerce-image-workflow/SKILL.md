@@ -45,6 +45,11 @@ selected. If the product is missing or ambiguous, ask for the photo or the
 intended item. Identify which reference defines the product and which only
 illustrates styling. Never replace the former with the latter.
 
+For an existing cutout or a visible detail, finish the edit with pixel operations.
+A crop, resize, white fill, or alpha composite is already the final image.
+Never send it to an image model for polishing. A changed angle, lettering or
+part is a failed result even if it looks sharper.
+
 ## Choose the requested output
 
 An explicit count, aspect, pixel size or named subset wins. A listing **set**
@@ -77,7 +82,9 @@ ask which placements to support. Never invent a marketplace approval.
    perspective, space and support plane. Place any contact shadow on the plate
    behind the product. Composite the original foreground once. Verify the base
    touches the surface. Never use another generated product as the next reference.
-4. Use [local pixel operations](references/composition.md) when available.
+4. With FFmpeg use [local pixel operations](references/composition.md).
+   For a white detail on a cutout, crop the part and composite over white
+   without regenerating it. Reuse the same foreground for every requested size.
    If isolation cannot preserve transparent edges or exact labels, report the
    affected shot and request a clean reference. Do not silently redraw it.
 
@@ -85,7 +92,10 @@ ask which placements to support. Never invent a marketplace approval.
 
 Run the [checklist](references/checklist.md). Save distinct PNGs in the host's
 deliverable location, one per requested shot or size. Keep masks, attempts and
-plates out of the final selection. Reopen each file and present the actual saved
+plates out of the final selection. In the cloud, save the finished
+PNGs under the writable conversation outputs assets folder. Import the files
+from conversation outputs, then use the returned asset versions for presentation.
+Reopen each file and present the actual saved
 assets. Report partial output by name and recover only missing or rejected shots
 within the original authorization. Never retry an uncertain paid job as a new one.
 

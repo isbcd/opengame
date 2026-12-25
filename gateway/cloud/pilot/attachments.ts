@@ -14,7 +14,7 @@
  *   `studio="motion"` tools (OPEND-6673);
  * - a preview annotation or runtime errors are written out, because they are text;
  * - a Motion Skill or template is named by its ID and title, checked against the catalog the Agent's Motion tools
- *   read. Library skills include the exact catalog lookup, technique-only cards carry their guidance inline.
+ *   read. Selected skills carry their catalog instructions when they fit and keep the exact lookup for references.
  *
  * The server looks every upload and screenshot up by its own ID; paths and locations sent by the browser are
  * not used. Kinds the cloud Agent cannot use are refused, so nothing the user attached is silently dropped.
@@ -117,7 +117,7 @@ export type PilotAttachmentSources = {
    * A catalog entry by its kind and ID, from the catalog the Agent's tools read; null when there is none, and
    * undefined when the deployment has no catalog of that kind.
    */
-  catalogEntry?(kind: CatalogKind, id: string): Promise<{ title: string; technique?: string; repository?: string; scenario?: string } | null | undefined>;
+  catalogEntry?(kind: CatalogKind, id: string): Promise<{ title: string; instructions?: string; technique?: string; repository?: string; scenario?: string } | null | undefined>;
   /** Whether the design project belongs to this workspace (OPEND-6489). Absent when the deployment keeps no design projects. */
   hasDesign?(projectId: string): Promise<boolean>;
   /** Explicit cloud Design Studio enablement flag for unbound workflow templates (when `hasDesign` is always bound). */
@@ -337,7 +337,7 @@ type Resolved =
   | { kind: 'motion-project'; projectId: string; title?: string; checked: boolean }
   | { kind: 'tv-project'; projectId: string; title?: string }
   | { kind: 'annotation'; attachment: SuperAgentResourceAttachment; screenshot: Stored | null; gameId?: string; designProjectId?: string; motionProjectId?: string }
-  | { kind: 'catalog'; type: CatalogKind; id: string; title: string; technique?: string; repository?: string; scenario?: string }
+  | { kind: 'catalog'; type: CatalogKind; id: string; title: string; instructions?: string; technique?: string; repository?: string; scenario?: string }
   | {
       kind: 'workflow';
       scenario: ScenarioDefinition;
@@ -548,7 +548,7 @@ function placedFields(file: Stored, placed: Placed): Entry {
   return at ? { path: at.path, ...(at.shown ? { shownToModel: true } : {}) } : {};
 }
 
-function render(resolved: Resolved[], placed: Placed, max: number): string {
+function render(resolved: Resolved[], placed: Placed, max: number, includeInstructions = false): string {
   const standard = resolved.filter(
     (item): item is Exclude<Resolved, { kind: 'workflow' | 'workflow-template' }> =>
       item.kind !== 'workflow' && item.kind !== 'workflow-template',
@@ -590,6 +590,7 @@ function render(resolved: Resolved[], placed: Placed, max: number): string {
           type: item.type,
           skillId: item.id,
           title: item.title,
+          ...(includeInstructions && item.instructions ? { instructions: item.instructions } : {}),
           ...(technique
             ? { technique: clip(technique, Math.max(max, 2000)) }
             : { catalogLookup: { studio, kind: 'skills', action: 'get', id: item.id } }),
@@ -682,10 +683,12 @@ export async function preparePilotAttachments(
         return [file, { path: sandboxPath, shown: shownPaths.has(sandboxPath) }];
       }));
       // Long texts (element markup, code, error lines) are cut until the list fits; no attachment is left out.
-      let attachmentsText = '';
+      // Inline only complete, server-resolved instructions. Drop them before compacting
+      // any user context. The catalog lookup remains available even for large selections.
+      let attachmentsText = render(resolved, placed, 4000, true);
       for (const max of [4000, 1000, 300, 80]) {
-        attachmentsText = render(resolved, placed, max);
         if (Buffer.byteLength(attachmentsText, 'utf8') <= PILOT_ATTACHMENTS_MAX_BYTES) break;
+        attachmentsText = render(resolved, placed, max);
       }
       const blocks: string[] = [];
       if (attachmentsText) blocks.push(attachmentsText);

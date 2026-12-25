@@ -22,7 +22,8 @@ Author, adapt, edit, and export editable multi-scene motion videos and motion-gr
 
 ## 2. Core production & export workflow (80% path)
 
-1. **Ground cross-artifact inputs:** When creating a promo trailer for an existing Game or Website, read its summary (highlights, verified screenshots, palette, brand voice) first—inspect read-only mounted files if needed—and never mutate the source project.
+1. **Work in one target project.** Use the current project or create one for a new film. Learn conventions from its starter files and read-only catalog references. Do not create study projects or browse unrelated workspace projects. Only use other projects when the user selects them.
+   **Ground cross-artifact inputs:** When creating a promo trailer for an existing Game or Website, read its summary (highlights, verified screenshots, palette, brand voice) first—inspect read-only mounted files if needed—and never mutate the source project.
 2. **Respect spend boundaries:** When the user asks for pure code / procedural motion or forbids paid media generation, execute **zero** paid image/video/audio generation calls.
 3. **Verify before export & delivery:**
    - Inspect project structure, asset references, font availability, audio sync, safe zones, and frame layout before requesting export.

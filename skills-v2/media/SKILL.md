@@ -27,7 +27,7 @@ Produce verified, independently saved image, video, audio, and 3D assets with st
 
 ## 2. Core workflow (80% path)
 
-1. **Plan the requested files.** Match count, format, framing, duration and continuity. For one line of speech, choose one voice and one take unless alternatives are requested. Keep acting directions out of the spoken text. For a package shot or detail crop, prefer the source pixels. Use an attached product workflow for the requested subset.
+1. **Plan the requested files.** Match count, format, framing, duration and continuity. For one line of speech, choose one voice and one take unless alternatives are requested. Keep acting directions out of the spoken text. Deliver crops, size variants and plain backgrounds on supplied cutouts directly from source pixels. These operations need no image generation.
 2. **Maintain cross-turn & cross-asset continuity:** When extending a prior turn's style or editing a user attachment, pass the approved image as reference and explicitly lock preserved elements (character face/outfit, transparent glass/bottle geometry, brand text, first-frame vehicle details).
 3. **Execute, await in batch & inspect honestly:**
    - Submit independent parallel image/audio/video/3D generations concurrently with stable unique request IDs (use dry-run quotes when confirming pricing or inputs before spend).

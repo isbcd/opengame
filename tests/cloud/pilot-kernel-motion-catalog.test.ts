@@ -297,23 +297,25 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
         copyToGame: async () => {},
         catalogEntry: async (type, key) => {
           const found = type === 'design-skill' ? catalog.skill(key) : motion.get(key);
-          return found ? { title: found.title } : null;
+          return found ? { title: found.title, instructions: 'instructions' in found ? found.instructions : found.content } : null;
         },
       });
       assert.ok(prepared);
       const { text } = await prepared.handOver({ showImages: false });
-      const [{ catalogLookup }] = JSON.parse(text.split('\n').slice(1, -1).join('\n'));
+      const [{ catalogLookup, instructions }] = JSON.parse(text.split('\n').slice(1, -1).join('\n'));
       const result = await dispatcher.dispatch('opendesign_catalog', catalogLookup, ctx);
       assert.notEqual(result.isError, true);
       if (kind === 'skill') {
         assert.equal(result.structuredContent?.studio, 'motion');
         assert.equal(result.structuredContent?.id, id);
-        assert.ok(result.structuredContent?.instructions);
+        assert.ok(instructions);
+        assert.equal(instructions, motion.get(id)?.instructions);
         continue;
       }
       const { skill } = result.structuredContent as { skill: { id: string; content: string; references: string[] } };
       assert.equal(skill.id, id);
       assert.equal(skill.content, catalog.skill(id)?.content);
+      assert.equal(instructions, skill.content);
       if (id === 'ecommerce-image-workflow') {
         const referencePath = 'references/composition.md';
         assert.ok(skill.references.includes(referencePath));

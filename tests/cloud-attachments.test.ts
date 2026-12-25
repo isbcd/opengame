@@ -968,6 +968,24 @@ test('a Motion Skill or template is named by its ID and catalog title, with or w
   );
 });
 
+test('explicit selections carry complete catalog instructions with a lookup fallback when space is tight', async () => {
+  const items: SuperAgentResourceAttachment[] = [
+    { kind: 'design-skill', id: 'products', title: 'Untrusted', subtitle: 'Wrong body' },
+    { kind: 'skill', id: 'video-deals', title: 'Untrusted' },
+  ];
+  const body = 'Read the product brief.\nCheck the label.';
+  const make = (instructions: string) => handOver(items, {
+    sources: sources({ catalogEntry: async (_kind, id) => ({ title: id, instructions }) }),
+  });
+  const small = await make(body);
+  assert.deepEqual(parse(small.text).map(a => a.instructions), [body, body]);
+  const large = await make('细'.repeat(PILOT_ATTACHMENTS_MAX_BYTES));
+  assert.ok(Buffer.byteLength(large.text) <= PILOT_ATTACHMENTS_MAX_BYTES);
+  const selected = parse(large.text);
+  assert.deepEqual(selected.map(a => a.catalogLookup.id), items.map(a => a.id));
+  assert.ok(selected.every(a => !('instructions' in a)), 'never send partial Skill text');
+});
+
 test('a Skills page technique card without a library SKILL.md hands the Agent its technique (OPEND-6350)', async () => {
   const cards = await loadSkillCards();
   const library = new Set((await loadLibrarySkills(undefined, false)).map(item => item.id));

@@ -8643,7 +8643,11 @@ export class SuperAgentConversations {
         if (kind === 'skill') return pilotCatalog()?.skill(id);
         if (kind === 'motion-template') return pilotCatalog()?.template(id);
         const design = designCatalog();
-        const entry = kind === 'design-template' ? design.template(id) : kind === 'design-skill' ? design.skill(id) : design.system(id);
+        if (kind === 'design-skill') {
+          const skill = design.skill(id);
+          return skill ? { title: skill.title, scenario: skill.scenario ?? undefined, instructions: skill.content } : null;
+        }
+        const entry = kind === 'design-template' ? design.template(id) : design.system(id);
         if (!entry) return null;
         return { title: entry.title, ...('scenario' in entry && typeof entry.scenario === 'string' ? { scenario: entry.scenario } : {}) };
       },

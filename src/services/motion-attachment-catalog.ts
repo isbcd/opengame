@@ -18,7 +18,7 @@ import { loadProjectOrThrow } from './project-files-service.ts';
 export type MotionAttachmentCatalogSource = { catalog: Pick<CatalogPort, 'getTemplate'>; runtimeRoot: string };
 
 export type MotionAttachmentCatalog = {
-  skill(id: string): Promise<{ title: string; technique?: string; repository?: string } | null>;
+  skill(id: string): Promise<{ title: string; instructions?: string; technique?: string; repository?: string } | null>;
   template(id: string): Promise<{ title: string } | null>;
 };
 
@@ -32,7 +32,7 @@ export function motionAttachmentCatalog(source: () => MotionAttachmentCatalogSou
     async skill(id) {
       const { runtimeRoot } = bound();
       const found = (await loadLibrarySkills(runtimeRoot, false)).find((skill) => skill.id === id);
-      if (found) return { title: found.title };
+      if (found) return { title: found.title, instructions: found.instructions };
       const card = (await loadSkillCards(runtimeRoot)).get(id);
       return card?.technique
         ? { title: card.title || id, technique: card.technique, ...(card.repository ? { repository: card.repository } : {}) }

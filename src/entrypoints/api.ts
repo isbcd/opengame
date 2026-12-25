@@ -662,7 +662,7 @@ interface CloudBridgeModule {
     disableLegacyMotionDesignWrites?: boolean;
     designPreviewBase?: (owner: CloudDataOwner, projectId: string) => string;
     motionCatalog?: {
-      skill(id: string): Promise<{ title: string; technique?: string; repository?: string } | null>;
+      skill(id: string): Promise<{ title: string; instructions?: string; technique?: string; repository?: string } | null>;
       template(id: string): Promise<{ title: string } | null>;
     };
     resolveMotionDeliverableMeta?: ReturnType<typeof createCloudBridgeMotionBindings>['resolveMotionDeliverableMeta'];

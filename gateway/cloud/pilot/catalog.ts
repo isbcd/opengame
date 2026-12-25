@@ -10,7 +10,7 @@ export type PilotCatalog = {
    * A Skill of the Skills page by its ID; null when there is none. `technique` is set for a technique card that
    * has no library SKILL.md, so `openmotion_get_skill` cannot read it and the Agent follows the technique instead.
    */
-  skill(id: string): Promise<{ title: string; technique?: string; repository?: string } | null>;
+  skill(id: string): Promise<{ title: string; instructions?: string; technique?: string; repository?: string } | null>;
   /** A Motion template by its ID; null when there is none. */
   template(id: string): Promise<{ title: string } | null>;
 };

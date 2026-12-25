@@ -28,9 +28,9 @@ const templates: MotionAttachmentCatalogSource['catalog'] = {
 describe('Skill and template lookup for cloud turn attachments (OPEND-6350)', () => {
   const lookup = motionAttachmentCatalog(() => ({ catalog: templates, runtimeRoot: ROOT }));
 
-  it('names a library Skill by its title and a technique card by its technique', async () => {
+  it('loads a library Skill with its instructions and a technique card with its technique', async () => {
     const library = (await loadLibrarySkills(ROOT, false))[0];
-    assert.deepEqual(await lookup.skill(library.id), { title: library.title });
+    assert.deepEqual(await lookup.skill(library.id), { title: library.title, instructions: library.instructions });
     const godot = await lookup.skill('godot');
     assert.ok(godot?.technique, 'godot is a Skills page technique card');
     assert.equal(typeof godot.title, 'string');
