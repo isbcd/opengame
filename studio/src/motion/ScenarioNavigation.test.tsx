@@ -243,7 +243,7 @@ it('lists the cloud studios in order: Marketing & Ads, Motion, Game, Cinema, Sho
 it('localizes the workspace sidebar studios and Generate media order in zh-CN and en', async () => {
   for (const [locale, expectedStudios, expectedMediaSection, expectedMedia] of [
     ['en', ['Marketing & Ads', 'Film & Drama', 'Motion Studio', 'Design Studio', 'Game Studio'], 'Generate', ['Video', 'Image', 'Audio']],
-    ['zh-CN', ['营销广告', '影视漫剧', '动效视频', '视觉设计', '游戏创作'], '快速生成', ['视频', '图片', '音频']],
+    ['zh-CN', ['营销广告', '影视漫剧', '视频工作室', '设计工作室', '游戏工作室'], '快速生成', ['视频', '图片', '音频']],
   ] as const) {
     await act(async () => {
       root!.render(
@@ -286,7 +286,7 @@ it('localizes the sidebar studios including OpenAds and never lists Design Studi
     expect(labels, locale).toHaveLength(7);
     expect(labels, locale).not.toContain('Design Studio');
     if (locale === 'zh-CN') {
-      expect(labels).toEqual(['营销广告', '动效视频', '游戏创作', '影视工作室', '短视频工作室', '营销工作室', '讲解视频工作室']);
+      expect(labels).toEqual(['营销广告', '视频工作室', '游戏工作室', '影视工作室', '短视频工作室', '营销工作室', '讲解视频工作室']);
     }
     if (locale === 'en') expect(labels).toEqual(SIDEBAR_STUDIOS_EN);
   }

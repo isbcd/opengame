@@ -1831,7 +1831,7 @@ it('localizes every top navigation destination and workspace rail label in Chine
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
   expect(railNav.querySelector('[role="group"][aria-label="快速生成"] h2')?.textContent).toBe('快速生成');
-  expect(railDestinations).toEqual(['灵感探索', '资产库', 'MCP', '营销广告', '影视漫剧', '动效视频', '视觉设计', '游戏创作', '视频', '图片', '音频']);
+  expect(railDestinations).toEqual(['灵感探索', '资产库', 'MCP', '营销广告', '影视漫剧', '视频工作室', '设计工作室', '游戏工作室', '视频', '图片', '音频']);
   expect(container.querySelector('.om-app-sidebar-tasks .om-sa-chat-empty')?.textContent).toBe('创作任务会记录在这里');
   expect(container.querySelector('.om-app-sidebar .om-app-sidebar-new-task .om-app-sidebar-item-label')?.textContent?.trim()).toBe('创作');
 });

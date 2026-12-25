@@ -2,7 +2,7 @@ import { workspaceSearchTargets } from './workspaceSearchTargets';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Component, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useEffectiveStudioContext } from './useEffectiveStudioContext';
 import { createPortal } from 'react-dom';
 import type { Modality } from '../../../shared/gateway';
@@ -65,6 +65,14 @@ import { useWorkspaceChrome } from './WorkspaceChromeContext';
 import type { DesignSceneTarget, SettingsSection, SuperAgentRouteMode } from './workspacePageRouting';
 import { WorkspaceSearchTrigger } from './WorkspaceSearchTrigger';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
+import {
+  buildWorkspaceStudioEntries,
+  SIDEBAR_STUDIO_LABELS,
+  SIDEBAR_STUDIO_ORDER,
+  WORKSPACE_SIDEBAR_MEDIA_ORDER,
+  WORKSPACE_STUDIO_ICONS,
+} from './sidebarCatalogOrder';
+import { FlyoutErrorBoundary, FlyoutReadyFocus } from './sidebarFlyoutGuards';
 import './appSidebar.css';
 import './sidebarFlyout.css';
 import './appSidebarMotion.css';
@@ -96,42 +104,6 @@ const LazyImageMegaMenu = lazyWithChunkReload(loadImageMegaMenu);
 const LazyVideoMegaMenu = lazyWithChunkReload(loadVideoMegaMenu);
 const LazyAudioNavMenu = lazyWithChunkReload(loadAudioNavMenu);
 
-class FlyoutErrorBoundary extends Component<
-  { children: ReactNode },
-  { hasError: boolean }
-> {
-  state = { hasError: false };
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-  render() {
-    return this.state.hasError ? null : this.props.children;
-  }
-}
-
-function FlyoutReadyFocus({
-  hostRef,
-  keyboardRef,
-}: {
-  hostRef: RefObject<HTMLDivElement | null>;
-  keyboardRef: RefObject<boolean>;
-}) {
-  useEffect(() => {
-    if (!keyboardRef.current) return;
-    const host = hostRef.current;
-    if (!host) return;
-    // Move focus to the first interactive item once a lazy flyout resolves if
-    // initial keyboard open landed on the empty dialog wrapper.
-    const active = document.activeElement;
-    if (active && host.contains(active) && active.getAttribute('role') !== 'dialog') return;
-    const focusable = host.querySelector<HTMLElement>(
-      'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    );
-    focusable?.focus();
-  }, [hostRef, keyboardRef]);
-  return null;
-}
-
 function preloadSidebarFlyoutMenu(id: SidebarFlyoutId): void {
   if (id === 'image') void loadImageMegaMenu().catch(() => {});
   else if (id === 'video') void loadVideoMegaMenu().catch(() => {});
@@ -149,22 +121,6 @@ const FLYOUT_CLOSE_DELAY_MS = 150;
 const FLYOUT_MIN_HEIGHT_PX = 416;
 
 const STUDIOS_EXPANDED_STORAGE_KEY = 'openmotion.app-sidebar.studios-expanded';
-
-const WORKSPACE_STUDIO_ICONS: Partial<Record<string, string>> = {
-  ads: 'ads-studio-line', motion: 'film-ai-line', design: 'pencil-ruler-2-line',
-};
-
-/** Same studios, same order as the cloud sidebar. Design Studio stays routable but is not listed yet. */
-const SIDEBAR_STUDIO_ORDER: readonly string[] = ['ads', 'motion', 'game', 'cinema', 'shorts', 'marketing', 'explainer'];
-
-const SIDEBAR_STUDIO_LABELS: Partial<Record<string, string>> = {
-  ads: 'Marketing & Ads',
-  motion: 'Motion Studio',
-  design: 'Design Studio',
-  game: 'Game Studio',
-};
-
-const WORKSPACE_SIDEBAR_MEDIA_ORDER: readonly Modality[] = ['video', 'image', 'audio'];
 
 function readStudiosExpanded(): boolean {
   try {
@@ -978,16 +934,7 @@ export function AppSidebar({
   const navView = useNavigationViews(routeCtx, 'workspace_rail', visible);
   // Reserve distinct impression positions after the existing studios, even when the drawer list is folded.
   const threeDPosition = orderedStudios.length + 1;
-  const workspaceStudioEntries = (() => {
-    const entries: Array<{ kind: 'studio'; studio: CreativeStudio } | { kind: 'short-drama' }> = [];
-    const adsStudio = workspacePrimaryStudios.find(studio => studio.id === 'ads');
-    if (adsStudio) entries.push({ kind: 'studio', studio: adsStudio });
-    if (onOpenShortDrama) entries.push({ kind: 'short-drama' });
-    for (const studio of workspacePrimaryStudios) {
-      if (studio.id !== 'ads') entries.push({ kind: 'studio', studio });
-    }
-    return entries;
-  })();
+  const workspaceStudioEntries = buildWorkspaceStudioEntries(workspacePrimaryStudios, Boolean(onOpenShortDrama));
   const shortDramaWorkspacePosition = workspaceStudioEntries.findIndex(entry => entry.kind === 'short-drama') + 1;
   const shortDramaPosition = workspaceOnly
     ? (shortDramaWorkspacePosition || workspacePrimaryStudios.length + 1)
