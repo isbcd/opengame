@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { planMediaEntitlement } from '../../../shared/account-plan';
-import { isModelRunnableOnProvider, type GatewayStatus, type Modality, type Model } from '../../../shared/gateway';
+import { isModelRunnableOnProvider, requiresImageSignupGrant, type GatewayStatus, type Modality, type Model } from '../../../shared/gateway';
 import { isUnifiedCloudGateway } from '../../../shared/monetization-gate';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { newCampaignEntryId } from '../motion/campaignAttribution';
 import { openEntitlementModal } from '../motion/entitlementModalBus';
-import { isOpenDesignProvider, openDesignImageModelTier } from '../motion/imageMenuModels';
+import { isOpenDesignProvider } from '../motion/imageMenuModels';
+import { imageResolutionCapForModel } from '../../../shared/image-resolution-cap';
+import { exceedsResolutionCap, imageResolutionCap } from '../motion/imageResolution';
+import { useI18n } from '../i18n/I18n';
 import { openBalanceGate, openResolutionGate } from '../motion/monetization/monetizationGateBus';
 import { normalizePlanTier } from '../motion/yearEndFlagships';
 import { reportYearEndClickV2 } from '../motion/yearEndTracking';
@@ -16,7 +19,7 @@ import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
 
 type ComposerModelTierState =
   | { kind: 'free'; label: string; locked: false }
-  | { kind: 'plus' | 'pro'; label: string; locked: true }
+  | { kind: 'plus' | 'upgrade'; label: string; locked: true }
   | { kind: 'none'; locked: false };
 
 export function useComposerMonetizationGates({
@@ -30,6 +33,7 @@ export function useComposerMonetizationGates({
   openMenu: string | null;
   setOpenMenu: (next: null) => void;
 }) {
+  const { t } = useI18n();
   const { account } = useAccountSummary({ eager: false });
   const cloudGuest = useIsKnownCloudGuest();
   const pickerStudioId = resolvePickerStudioId(modeId);
@@ -53,8 +57,6 @@ export function useComposerMonetizationGates({
     && (normalizedTier === 'free' || normalizedTier === 'go' || planMediaEntitlement(resolvedPlan) === 'not-included');
   const isPlusPlanUser = signedInAccount && planAuthorityResolved && normalizedTier === 'plus';
   const isProOrAbove = signedInAccount && planAuthorityResolved && (normalizedTier === 'pro' || normalizedTier === 'max' || normalizedTier === 'ultra');
-  const rawBalance = account?.balance != null ? Number(account.balance) : null;
-  const freeTrialActive = isFreePlanUser && (rawBalance == null || !Number.isFinite(rawBalance) || rawBalance > 0);
   const unifiedCloud = isUnifiedCloudGateway(providers);
   const prevModelMenuOpenRef = useRef(false);
   const isModelMenuOpen = openMenu === 'image-model' || openMenu === 'video-model' || openMenu === 'audio-model';
@@ -80,26 +82,24 @@ export function useComposerMonetizationGates({
   const resolveModelTierState = (model?: Model): ComposerModelTierState => {
     if (!model) return { kind: 'none', locked: false };
     const accountBilled = model.provider === 'account' || (model.provider === 'opendesign' && unifiedCloud);
-    const imageTier = accountBilled ? openDesignImageModelTier(model) : null;
-    if (cloudGuest && accountBilled) {
-      if (imageTier === 'free') return { kind: 'free', label: 'Free', locked: false };
-      if (imageTier === 'pro') return { kind: 'pro', label: 'Pro / Max', locked: true };
-      return { kind: 'plus', label: 'Plus', locked: true };
-    }
-    if (signedInAccount && imageTier) {
-      if (isProOrAbove) return { kind: 'none', locked: false };
-      if (isPlusPlanUser) {
-        return imageTier === 'pro' ? { kind: 'pro', label: 'Pro / Max', locked: true } : { kind: 'none', locked: false };
+    if (model.modality === 'image') {
+      if (!accountBilled) return { kind: 'none', locked: false };
+      const provider = providers.find(item => item.id === model.provider);
+      if (cloudGuest) {
+        if (unifiedCloud && provider?.mediaEntitlement === 'unknown') return { kind: 'none', locked: false };
+        return { kind: 'upgrade', label: t('Sign in'), locked: true };
       }
-      if (isFreePlanUser) {
-        const freeEntitled = isModelFreeEntitled(model);
-        if (imageTier === 'free' && freeTrialActive && freeEntitled) return { kind: 'free', label: 'Free', locked: false };
-        if (freeEntitled) return { kind: 'none', locked: false };
-        return imageTier === 'pro'
-          ? { kind: 'pro', label: 'Pro / Max', locked: true }
-          : { kind: 'plus', label: 'Plus', locked: true };
+      // The scoped catalog, including time-limited grants, is authoritative for images.
+      if (!provider || account?.state !== 'signed-in' || account.billingUnavailable) return { kind: 'none', locked: false };
+      if ((provider.available || provider.mediaEntitlement === 'not-included') && !isModelRunnableOnProvider(model, providers)) {
+        return { kind: 'upgrade', label: t('Upgrade'), locked: true };
       }
+      if (requiresImageSignupGrant(model, provider) && provider.signupGrantState === 'active' && isModelRunnableOnProvider(model, providers)) {
+        return { kind: 'free', label: t('Free'), locked: false };
+      }
+      return { kind: 'none', locked: false };
     }
+    if (cloudGuest && accountBilled) return { kind: 'plus', label: 'Plus', locked: true };
     if (signedInAccount && isFreePlanUser && accountBilled && !isModelFreeEntitled(model)) {
       return { kind: 'plus', label: 'Plus', locked: true };
     }
@@ -110,7 +110,7 @@ export function useComposerMonetizationGates({
     if (tier.kind === 'free') {
       return <span className="om-picker-free-badge" data-testid="sa-model-picker-free-badge">{tier.label}</span>;
     }
-    if (tier.kind === 'plus' || tier.kind === 'pro') {
+    if (tier.locked) {
       return (
         <span className="om-picker-lock-badge" data-tier={tier.kind} data-testid={`sa-model-picker-lock-${tier.kind}`}>
           <RemixIcon name="lock-line" size={11} />
@@ -161,8 +161,7 @@ export function useComposerMonetizationGates({
         modality: pickerModality,
         entryId,
         hookId: 'model_picker_upgrade',
-        requiredPlan: tier.kind === 'pro' ? 'pro' : 'plus',
-        recommendedPlan: tier.kind === 'pro' ? 'pro' : 'plus',
+        ...(tier.kind === 'plus' ? { requiredPlan: 'plus', recommendedPlan: 'plus' } as const : {}),
       });
       return;
     }
@@ -171,6 +170,15 @@ export function useComposerMonetizationGates({
 
   const isLockedHighResForModel = (model?: Model) => (value: string): boolean => {
     if (!model || !isOpenDesignProvider(model.provider)) return false;
+    if (model.modality === 'image') {
+      const provider = providers.find(item => item.id === model.provider);
+      if (!provider || cloudGuest || account?.state !== 'signed-in' || account.billingUnavailable
+        || requiresImageSignupGrant(model, provider)) return false;
+      const cap = model.provider === 'account'
+        ? imageResolutionCapForModel(provider.imageResolutionLimits, model.modelId)
+        : unifiedCloud ? imageResolutionCap(account, model.modelId) : undefined;
+      return exceedsResolutionCap(value, cap);
+    }
     const lockedByPlan = cloudGuest
       || (signedInAccount && !isProOrAbove && (isFreePlanUser || isPlusPlanUser));
     if (!lockedByPlan) return false;
