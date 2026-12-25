@@ -7,7 +7,7 @@ import { isApiMounted } from '../../api/transport';
 import { remakeApi, remakeErrorMessage } from '../../api/remake';
 import { cloudEnabled, isCloud } from '@/api/cloud';
 import agentPanelCss from '../agent/agent-panel.css?inline';
-import { launchCloudPrompt } from './cloudLaunch';
+import { appendCloudMentionContext, launchCloudPrompt, stripTrailingMentionTrigger } from './cloudLaunch';
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
@@ -470,10 +470,7 @@ export function HomeView() {
     if (!mentions.some((m) => m.kind === item.kind && m.id === item.id)) {
       setMentions((prev) => [...prev, item]);
     }
-    const token = `${item.value} `;
-    setPrompt((prev) =>
-      prev.endsWith('@') ? `${prev.slice(0, -1)}${token}` : `${prev}${prev ? ' ' : ''}${token}`,
-    );
+    setPrompt(stripTrailingMentionTrigger);
     setActivePopover((cur) => setComposerPopoverOpen(cur, 'mention', false));
     requestAnimationFrame(() => composerInputRef.current?.focus());
   };
@@ -725,8 +722,11 @@ export function HomeView() {
           option_value: filesToUpload.some(file => !validateVideo(file)) ? 'upload' : 'story',
         });
       }
+      const baseCloudPrompt = chatAdaptation ? trimmedPrompt : effectivePrompt;
+      const cloudPrompt = appendCloudMentionContext(baseCloudPrompt, mentions, t.home.preferredModelsLabel);
       await launchCloudPrompt({
-        prompt: chatAdaptation ? trimmedPrompt : effectivePrompt,
+        prompt: cloudPrompt,
+        projectTitle: baseCloudPrompt,
         adaptation: chatAdaptation ? {
           target,
           list: listingHistory,
@@ -748,6 +748,7 @@ export function HomeView() {
         fallbackError: t.cloud.failed,
         onSuccess: () => {
           setPrompt('');
+          setMentions([]);
           clearStagedFiles();
           setAdaptChoice(fromBookmark ? { key: choiceKey, active: false } : undefined);
           draftTracking.reset(scope);

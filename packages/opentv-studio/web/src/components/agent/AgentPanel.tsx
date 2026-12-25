@@ -65,6 +65,7 @@ import type {
 import { publicSkillTrackingId } from '@shared/skill-catalog';
 import { api } from '@/api/client';
 import { GenerationModelMentions } from './GenerationModelMentions';
+import { stripTrailingMentionTrigger } from '../home/superAgentHandoff';
 import { ComposerAttachmentTray, FileKindIcon } from '@/components/common/ComposerAttachmentTray';
 import {
   AGENT_INLINE_COMPOSER_POPOVERS,
@@ -1154,10 +1155,14 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
     setMentions((prev) =>
       prev.some((m) => m.kind === item.kind && m.id === item.id) ? prev : [...prev, item],
     );
-    const token = item.kind === 'file' ? `@file:${item.label} ` : `${item.value} `;
-    setInput((prev) =>
-      prev.endsWith('@') ? `${prev.slice(0, -1)}${token}` : `${prev}${prev ? ' ' : ''}${token}`,
-    );
+    if (item.kind === 'model') {
+      setInput(stripTrailingMentionTrigger);
+    } else {
+      const token = item.kind === 'file' ? `@file:${item.label} ` : `${item.value} `;
+      setInput((prev) =>
+        prev.endsWith('@') ? `${prev.slice(0, -1)}${token}` : `${prev}${prev ? ' ' : ''}${token}`,
+      );
+    }
     setActivePopover((cur) => setComposerPopoverOpen(cur, 'mention', false));
   }, []);
 

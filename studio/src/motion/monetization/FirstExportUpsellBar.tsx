@@ -12,6 +12,7 @@ import { newCampaignEntryId } from '../campaignAttribution';
 import { templateTrackingIds } from '../entitlementAttribution';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../pageTracking';
 import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewedWithEntryId } from '../trackingV2';
+import { toV2MonetizationStudio, type MonetizationStudioId } from '../../../../shared/monetization-studio';
 import { openBalanceGate } from './monetizationGateBus';
 import { RiCloseLine, RiSparklingLine } from 'open-design-ui/icons';
 import './monetizationGate.css';
@@ -68,8 +69,12 @@ export function resetFirstExportUpsellDismissal(): void {
   for (const listener of dismissalListeners) listener();
 }
 
-const STUDIO_COPY: Record<'motion' | 'game' | 'design', { title: string; subtitle: string }> = {
+const STUDIO_COPY: Record<MonetizationStudioId, { title: string; subtitle: string }> = {
   motion: {
+    title: 'Upgrade to Plus to unlock hosted image, video & audio generation',
+    subtitle: 'Includes 20 concurrent tasks and 30+ flagship models.',
+  },
+  ads: {
     title: 'Upgrade to Plus to unlock hosted image, video & audio generation',
     subtitle: 'Includes 20 concurrent tasks and 30+ flagship models.',
   },
@@ -81,10 +86,14 @@ const STUDIO_COPY: Record<'motion' | 'game' | 'design', { title: string; subtitl
     title: 'Upgrade to Plus to unlock flagship models & cloud deploys',
     subtitle: 'Includes hosted image generation and 3 cloud deploys/mo.',
   },
+  super_agent: {
+    title: 'Upgrade to Plus to unlock flagship models & hosted generation',
+    subtitle: 'Includes 20 concurrent tasks and hosted image, video & audio models.',
+  },
 };
 
 export interface FirstExportUpsellBarProps {
-  studioId: 'motion' | 'game' | 'design';
+  studioId: MonetizationStudioId;
   pageName?: CreativePage;
   className?: string;
 }
@@ -107,6 +116,7 @@ export function FirstExportUpsellBar({
   const entryIdRef = useRef(entryId);
   entryIdRef.current = entryId;
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(pageName) });
+  const v2Studio = toV2MonetizationStudio(studioId);
   const viewedAccountRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -138,7 +148,7 @@ export function FirstExportUpsellBar({
         entry_id: entryIdRef.current,
         ...templateTrackingIds(),
       },
-      { studio: studioId, viewKey: `first_export_upsell_bar:${studioId}` },
+      { studio: v2Studio, viewKey: `first_export_upsell_bar:${studioId}` },
     );
     const effectiveEntryId =
       v2Result?.status === 'duplicate' && v2Result.entryId ? v2Result.entryId : entryIdRef.current;
@@ -150,7 +160,7 @@ export function FirstExportUpsellBar({
       studio_id: studioId,
       entry_id: effectiveEntryId,
     });
-  }, [eligible, routeCtx.suppressed, routeCtx.page, routeCtx.scene, accountKey, pageName, studioId]);
+  }, [eligible, routeCtx.suppressed, routeCtx.page, routeCtx.scene, accountKey, pageName, studioId, v2Studio]);
 
   if (!eligible) return null;
 
@@ -172,7 +182,7 @@ export function FirstExportUpsellBar({
         entry_id: clickedId,
         ...templateTrackingIds(),
       },
-      { studio: studioId },
+      { studio: v2Studio },
     );
     openBalanceGate({
       reason: 'plan_not_included',
@@ -198,7 +208,7 @@ export function FirstExportUpsellBar({
         entry_id: entryIdRef.current,
         ...templateTrackingIds(),
       },
-      { studio: studioId },
+      { studio: v2Studio },
     );
     if (isCurrentPrivateStorageEpoch(storageEpoch)) writeDismissed(accountKey);
   }

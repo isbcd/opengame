@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import qrcode from 'qrcode-generator';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { currentProductId } from '../../../shared/product-identity';
 import type { AccountSummary } from '../../../shared/provider-directory';
@@ -20,9 +19,11 @@ import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV
 import { resolveRemixOutputRevision, useCopySyncedVersion } from '../motion/game/gameSkins';
 import { Popover } from './ui/Popover';
 import { supportsHostedWebPublish, WebPublishApiError, webPublishClient, webPublishErrorKind, type WebPublishErrorKind } from './webPublishClient';
+import { buildShareQrDataUrl } from './webPublishQr';
 import { WebPublishStatsStrip } from './WebPublishStatsStrip';
 import { normalizeWebPublishStats } from './webPublishStats';
 import { webPublishActionLabel, webPublishLinkAccessDescription, webPublishNotifyMessage, webPublishSignedOutDescription } from './webPublishMotionCopy';
+import { WebPublishUpsellSection } from './WebPublishUpsellSection';
 import './webPublishPopover.css';
 import { RiCheckLine, RiCheckboxCircleLine, RiCloseLine, RiErrorWarningLine, RiExternalLinkLine, RiLink, RiLoader4Line, RiRefreshLine, RiShareForwardLine, RiSparklingLine, RiUploadLine } from 'open-design-ui/icons';
 
@@ -97,17 +98,6 @@ export function buildSharePitchText(
   return cleanTitle
     ? format('Check out "{title}" made with OpenDesign: {url}', { title: cleanTitle, url })
     : format('Check out what I made with OpenDesign: {url}', { url });
-}
-
-function buildShareQrDataUrl(url: string): string | null {
-  try {
-    const qr = qrcode(0, 'M');
-    qr.addData(url);
-    qr.make();
-    return qr.createDataURL(4, 2);
-  } catch {
-    return null;
-  }
 }
 
 function formatPublishError(err: unknown, fallback: string, t: (key: string) => string, hosted: boolean): string {
@@ -874,6 +864,12 @@ export function WebPublishPopover({
             )}
           </div>
           <WebPublishCollabRow account={account} workId={validWorkId} studio={publishStudio} workType={publishWorkType} />
+
+          <WebPublishUpsellSection
+            open={open} signedIn={signedIn} account={account} targetKind={targetKind}
+            isPublished={isPublished} publishedUrl={pub?.url}
+            publishStudio={publishStudio} publishWorkType={publishWorkType} validWorkId={validWorkId}
+          />
         </>
       ) : (
         <>
