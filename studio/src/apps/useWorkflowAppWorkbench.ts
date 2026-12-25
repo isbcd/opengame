@@ -26,6 +26,7 @@ import {
   CLONE_PERSONA_POOL,
   CLONE_SCENE_POOL,
   DEFAULT_SLUG,
+  dramaVideoWarning,
   estimateDraftBatch,
   runPricingPreset,
   type DraftScriptItem,
@@ -45,6 +46,7 @@ import {
   isWorkflowAppAuthError,
   listWorkflowAppRuns,
   listWorkflowApps,
+  recoverWorkflowAppClips,
   rerollWorkflowAppCast,
   rerollWorkflowAppShot,
   retryWorkflowAppStitch,
@@ -61,7 +63,6 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
 
   const [apps, setApps] = useState<WorkflowAppDefinition[]>([...BUILTIN_WORKFLOW_APPS]);
   const [bootstrap, setBootstrap] = useState<WorkflowAppBootstrapInfo | null>(null);
-  const models = useDramaAdModels(account, bootstrap?.modelPresets);
   const [runs, setRuns] = useState<WorkflowAppRunRecord[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
@@ -69,6 +70,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
   const { showToast } = toast;
   const notify = useCallback((message: string) => showToast(message, 'info'), [showToast]);
   const [submitting, setSubmitting] = useState(false);
+  const [recoveringClips, setRecoveringClips] = useState(false);
 
   const [draftInputs, setDrafts] = useState<DraftScriptItem[]>([
     { id: 'initial', title: '', script: '', selected: true },
@@ -337,6 +339,13 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
   };
 
   const selectedDrafts = useMemo(() => drafts.filter((d) => d.selected && d.script.trim()), [drafts]);
+  const selectedClips = useMemo(() => selectedDrafts.flatMap((draft) => draft.plan.shots), [selectedDrafts]);
+  // Reopening a run after refresh may leave the editor empty. Keep the
+  // default retry model compatible with its saved timeline in that case.
+  const modelClips = stageOpen && !selectedDrafts.length && selectedRun?.state.plan?.sourceTimeline
+    ? selectedRun.state.shots ?? selectedClips : selectedClips;
+  const models = useDramaAdModels(account, bootstrap?.modelPresets, modelClips);
+  const videoModelWarning = selectedDrafts.length ? dramaVideoWarning(models.selectedVideoModel, selectedClips, t) : undefined;
   const selectedShotCounts = useMemo(() => selectedDrafts.map((d) => d.plan.shots.length), [selectedDrafts]);
   const selectedPreset = models.pricingRows.find((row) => row.isSelected)?.preset;
   const liveEstimate = selectedPreset ? estimateDraftBatch(selectedPreset, selectedShotCounts, runMode) : null;
@@ -437,6 +446,10 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     }
     if (selectedDrafts.length === 0) {
       showToast(t('Select at least one script with dialogue content.'));
+      return;
+    }
+    if (videoModelWarning) {
+      showToast(videoModelWarning);
       return;
     }
     if (models.selectedImageModel && models.catalogProviders.length > 0 && !isModelRunnableOnProvider(models.selectedImageModel, models.catalogProviders)) {
@@ -558,7 +571,12 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
         retryAllFailed,
       });
       applyRunChanges([updated]);
-      if (retryAllFailed) {
+      if (retryAllFailed && !run.state.shots?.some(s => s.status === 'failed') && models.selectedVideoModel) {
+        notify(t('Continue with {model} ({count})', {
+          model: models.selectedVideoModel.label,
+          count: run.state.shots?.filter(s => s.status === 'pending' && !s.mediaJobId).length ?? 0,
+        }));
+      } else if (retryAllFailed) {
         notify(
           modelChanged && models.selectedVideoModel
             ? t('Retrying all failed clips with {model}...', { model: models.selectedVideoModel.label })
@@ -580,6 +598,18 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
       }
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const handleRecoverClips = async (run: WorkflowAppRunRecord) => {
+    setRecoveringClips(true);
+    try {
+      const updated = await recoverWorkflowAppClips(activeSlug, run.runId);
+      applyRunChanges([updated]);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error));
+    } finally {
+      setRecoveringClips(false);
     }
   };
 
@@ -654,6 +684,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     activeDraft,
     setActiveDraftId,
     selectedDraftCount: selectedDrafts.length,
+    videoModelWarning,
     runMode,
     setRunMode,
     adaptationNote,
@@ -715,6 +746,8 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     handleBatchApprove,
     handleRerollCast,
     handleRerollShot,
+    recoveringClips,
+    handleRecoverClips,
     handleRetryStitch,
     handleCloneVariants,
     handleCancelRun,

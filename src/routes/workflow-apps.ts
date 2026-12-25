@@ -267,6 +267,14 @@ export function createWorkflowAppRoutes(deps: WorkflowAppRoutesDeps): Hono {
     },
   );
 
+  app.post('/:slug/runs/:runId/recover-clips', async (c) => {
+    const auth = authorize(c, writeBillable);
+    const updated = await deps.store.recoverClips(workspaceOwner(auth), c.req.param('slug'), c.req.param('runId'));
+    if (!updated) throw new CloudError('NOT_FOUND', 'Workflow run not found', { status: 404 });
+    deps.runner.nudge();
+    return c.json({ run: updated }, 200);
+  });
+
   app.post('/:slug/runs/:runId/retry-stitch', async (c) => {
     const auth = authorize(c, writeBillable);
     const updated = await deps.store.retryStitch(workspaceOwner(auth), c.req.param('slug'), c.req.param('runId'));

@@ -18,6 +18,7 @@ interface DramaAdIntakePanelProps {
   readonly drafts: readonly PlannedDraft[];
   readonly activeDraft: PlannedDraft | null;
   readonly selectedDraftCount: number;
+  readonly videoModelWarning?: string;
   readonly runMode: WorkflowAppRunMode;
   readonly modelPresetId: string;
   readonly modelSelectOptions: readonly SelectOption[];
@@ -87,6 +88,7 @@ export function DramaAdIntakePanel({
   drafts,
   activeDraft,
   selectedDraftCount,
+  videoModelWarning,
   runMode,
   modelPresetId,
   modelSelectOptions,
@@ -413,7 +415,7 @@ export function DramaAdIntakePanel({
               : t('Full run est. (24h auto · {count})', { count: selectedDraftCount })}
           </span>
           <span className="od-wa-est-usd od-wa-mono">
-            {!tooManyScripts && liveEstimate ? fmtUsd(liveEstimate.stageNowUsd) : t('Estimate unavailable')}
+            {!tooManyScripts && !videoModelWarning && liveEstimate ? fmtUsd(liveEstimate.stageNowUsd) : t('Estimate unavailable')}
           </span>
         </div>
         <div className="od-wa-est-sub">
@@ -423,7 +425,13 @@ export function DramaAdIntakePanel({
               {t('Select up to {limit} scripts per batch.', { limit: MAX_BATCH_ITEMS })}
             </span>
           )}
-          {!tooManyScripts && liveEstimate && selectedDraftCount > 0 && (
+          {!tooManyScripts && videoModelWarning && (
+            <span className="od-wa-script-warning" role="alert">
+              <RemixIcon name="error-warning-line" size={13} />
+              {videoModelWarning}
+            </span>
+          )}
+          {!tooManyScripts && !videoModelWarning && liveEstimate && selectedDraftCount > 0 && (
             <>
               {t('Est. per clip: {usd}', { usd: fmtUsd(liveEstimate.unitShotUsd) })}
               {runMode === 'confirm_turnaround' && ` · ${t('Est. video: {video} · Total: {total}', {
@@ -441,7 +449,7 @@ export function DramaAdIntakePanel({
           className="od-wa-cta-full"
           loading={submitting}
           icon={<RemixIcon name="sparkling-line" size={15} />}
-          disabled={submitting || selectedDraftCount === 0 || tooManyScripts}
+          disabled={submitting || selectedDraftCount === 0 || tooManyScripts || Boolean(videoModelWarning)}
           onClick={onSubmitBatch}
         >
           {submitting

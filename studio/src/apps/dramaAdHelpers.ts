@@ -1,4 +1,5 @@
 import { planDramaScript } from '../../../shared/drama-ad-timeline';
+import { incompatibleDramaClip } from '../../../shared/drama-ad-video';
 import {
   isModelRunnableOnProvider,
   type Model,
@@ -81,6 +82,15 @@ export function fmtUsd(value: number): string {
 }
 
 type TimedClip = { readonly durationSec: number };
+
+export function dramaVideoWarning(model: Model | undefined, clips: readonly TimedClip[], t: Translate): string | undefined {
+  if (!model) return undefined;
+  const sec = incompatibleDramaClip(model, clips);
+  if (sec === undefined) return undefined;
+  return sec === 0
+    ? t('{model} cannot use a turnaround for portrait video. Choose a different video model.', { model: model.label })
+    : t('{model} cannot render {sec}s clips. Choose a different video model.', { model: model.label, sec });
+}
 
 export function totalSeconds(clips: readonly TimedClip[]): number {
   return Number(clips.reduce((sum, clip) => sum + clip.durationSec, 0).toFixed(2));
@@ -247,6 +257,7 @@ export function pickPreferredCatalogModel(
   providers: readonly ProviderState[],
   preferredOrder: readonly string[],
   selectedId: string | null,
+  clips?: readonly TimedClip[],
 ): Model | undefined {
   if (models.length === 0) return undefined;
   if (selectedId) {
@@ -254,7 +265,9 @@ export function pickPreferredCatalogModel(
     if (exact) return exact;
   }
   const runnable = models.filter((m) => isModelRunnableOnProvider(m, providers));
-  const pool = runnable.length > 0 ? runnable : models;
+  const available = runnable.length > 0 ? runnable : models;
+  const compatible = clips && available.filter((m) => incompatibleDramaClip(m, clips) === undefined);
+  const pool = compatible?.length ? compatible : available;
   for (const modelId of preferredOrder) {
     const hit = pool.find((m) => m.modelId === modelId);
     if (hit) return hit;

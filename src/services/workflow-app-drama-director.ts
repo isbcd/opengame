@@ -1,3 +1,5 @@
+import { supportsDramaReference } from '../../shared/drama-ad-video.ts';
+export { snapVideoDurationToModel } from '../../shared/drama-ad-video.ts';
 import { isDramaVoiceOnly, planDramaScript } from '../../shared/drama-ad-timeline.ts';
 import { readFileSync } from 'node:fs';
 import {
@@ -211,45 +213,6 @@ export function estimateNaturalShotDurationSec(
 }
 
 /**
- * Snaps a desired shot duration onto the selected video model's actually supported `duration`
- * range or discrete choices so every video submission is both well-paced and 400-safe.
- */
-export function snapVideoDurationToModel(
-  targetSec: number,
-  model: Model | undefined,
-  hasInputs: boolean,
-): { readonly paramDuration?: number; readonly effectiveSec: number } {
-  const clampedTarget = Math.max(4, Math.min(15, Math.round(targetSec || 5)));
-  if (!model) {
-    return { effectiveSec: clampedTarget };
-  }
-  const opts = generationOptions(model, hasInputs);
-  const durationField = opts?.fields.find((f) => f.key === 'duration');
-  if (!durationField) {
-    return { effectiveSec: clampedTarget };
-  }
-  if (durationField.kind === 'number') {
-    const min = typeof durationField.min === 'number' ? durationField.min : 4;
-    const max = typeof durationField.max === 'number' ? durationField.max : 10;
-    const step = typeof durationField.step === 'number' && durationField.step > 0 ? durationField.step : 1;
-    const clamped = Math.max(min, Math.min(max, clampedTarget));
-    const snapped = Math.round((clamped - min) / step) * step + min;
-    const finalSec = Math.max(min, Math.min(max, snapped));
-    return { paramDuration: finalSec, effectiveSec: finalSec };
-  }
-  const numericChoices = (durationField.choices ?? [])
-    .map((c) => Number(c.value))
-    .filter((v) => Number.isFinite(v) && v > 0)
-    .sort((a, b) => a - b);
-  if (numericChoices.length === 0) {
-    const fallback = typeof durationField.default === 'number' && durationField.default > 0 ? durationField.default : 5;
-    return { effectiveSec: Math.round(fallback) };
-  }
-  const chosen = numericChoices.find((v) => v >= clampedTarget) ?? numericChoices[numericChoices.length - 1];
-  return { paramDuration: chosen, effectiveSec: chosen };
-}
-
-/**
  * Returns `true` when the selected video model exposes an explicit `generate_audio` toggle
  * (e.g., Seedance 2.5 / 2.6). Models with permanently locked-on audio (`magi-2`, `wan-2.7`)
  * omit the toggle field and generate native audio automatically.
@@ -432,9 +395,7 @@ export function resolveDramaAdVideoTarget(input: {
       .find((m): m is Model => Boolean(m)) ?? liveVideoModels[0];
   const resolvedVideoModelId = matchedVideoModel?.modelId ?? input.preferredModelId;
   const prefersReferenceRole =
-    matchedVideoModel === undefined ||
-    matchedVideoModel.maxInputImages === undefined ||
-    matchedVideoModel.maxInputImages > 1;
+    matchedVideoModel === undefined || supportsDramaReference(matchedVideoModel);
   const turnaroundRefRole = prefersReferenceRole ? ('reference' as const) : ('first_frame' as const);
   const turnaroundRef =
     input.turnaroundAssetId && input.turnaroundVersionId

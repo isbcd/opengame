@@ -9,6 +9,8 @@
     "Approve all": "一键确认",
     "Approved {count} turnaround(s) and queued video generation.": "已批量锁定 {count} 篇三视图并推入并发出片队列。",
     "Best for": "适用场景",
+    "Billed again": "重新计费",
+    "Check and recover original jobs": "检查并恢复原任务",
     "Bustling street market": "菜市场摊位",
     "Cancel run": "取消任务",
     "Cast: {roles}": "角色：{roles}",
@@ -186,7 +188,10 @@
     "Confirm & render": "确认三视图并生成视频",
     "Reroll": "重抽",
     "Turnaround approved for \"{title}\". Video queued.": "已确认《{title}》三视图，视频已入队。",
-    "Select up to {limit} scripts per batch.": "每批最多选择 {limit} 篇脚本。"
+    "Select up to {limit} scripts per batch.": "每批最多选择 {limit} 篇脚本。",
+    "{model} cannot render {sec}s clips. Choose a different video model.": "{model} 不支持 {sec} 秒的片段，请切换视频底模。",
+    "{model} cannot use a turnaround for portrait video. Choose a different video model.": "{model} 不支持用三视图作为竖屏视频参考，请切换视频底模。",
+    "Continue with {model} ({count})": "用 {model} 继续生成 {count} 段"
   },
   "ja": {
     "24h Production Queue": "24時間制作キュー",
@@ -198,6 +203,8 @@
     "Approve all": "すべて承認",
     "Approved {count} turnaround(s) and queued video generation.": "{count} 件の三面図を承認し、動画生成キューに投入しました。",
     "Best for": "おすすめの用途",
+    "Billed again": "再課金あり",
+    "Check and recover original jobs": "元のジョブを確認して復元",
     "Bustling street market": "賑わう商店街・市場",
     "Cancel run": "実行をキャンセル",
     "Cast: {roles}": "登場人物: {roles}",
@@ -375,7 +382,10 @@
     "Confirm & render": "確定して動画を生成",
     "Reroll": "再生成",
     "Turnaround approved for \"{title}\". Video queued.": "「{title}」の三面図を承認し、動画をキューに追加しました。",
-    "Select up to {limit} scripts per batch.": "1 バッチにつき台本を {limit} 本まで選択できます。"
+    "Select up to {limit} scripts per batch.": "1 バッチにつき台本を {limit} 本まで選択できます。",
+    "{model} cannot render {sec}s clips. Choose a different video model.": "{model} は {sec} 秒のクリップに対応していません。別の動画モデルを選択してください。",
+    "{model} cannot use a turnaround for portrait video. Choose a different video model.": "{model} は三面図を参照した縦型動画に対応していません。別の動画モデルを選択してください。",
+    "Continue with {model} ({count})": "{model} で {count} 本の生成を続ける"
   },
   "ko": {
     "24h Production Queue": "24시간 제작 대기열",
@@ -387,6 +397,8 @@
     "Approve all": "일괄 승인",
     "Approved {count} turnaround(s) and queued video generation.": "삼면도 {count}건을 승인하고 영상 생성 대기열에 등록했습니다.",
     "Best for": "추천 용도",
+    "Billed again": "다시 과금됨",
+    "Check and recover original jobs": "기존 작업 확인 및 복구",
     "Bustling street market": "활기찬 재래시장",
     "Cancel run": "작업 취소",
     "Cast: {roles}": "등장인물: {roles}",
@@ -564,7 +576,10 @@
     "Confirm & render": "확인 후 영상 생성",
     "Reroll": "다시 생성",
     "Turnaround approved for \"{title}\". Video queued.": "\"{title}\" 삼면도를 승인하고 영상을 대기열에 추가했습니다.",
-    "Select up to {limit} scripts per batch.": "한 번에 대본을 최대 {limit}개까지 선택하세요."
+    "Select up to {limit} scripts per batch.": "한 번에 대본을 최대 {limit}개까지 선택하세요.",
+    "{model} cannot render {sec}s clips. Choose a different video model.": "{model}은(는) {sec}초 클립을 지원하지 않습니다. 다른 동영상 모델을 선택하세요.",
+    "{model} cannot use a turnaround for portrait video. Choose a different video model.": "{model}은(는) 삼면도를 참조한 세로 동영상을 지원하지 않습니다. 다른 동영상 모델을 선택하세요.",
+    "Continue with {model} ({count})": "{model}으로 클립 {count}개 계속 생성"
   },
   "de": {
     "24h Production Queue": "24h-Produktionswarteschlange",
@@ -576,6 +591,8 @@
     "Approve all": "Alle freigeben",
     "Approved {count} turnaround(s) and queued video generation.": "{count} Turnaround(s) freigegeben und Videogenerierung eingereiht.",
     "Best for": "Ideal für",
+    "Billed again": "Erneut kostenpflichtig",
+    "Check and recover original jobs": "Originalaufträge prüfen und fortsetzen",
     "Bustling street market": "Lebhafter Wochenmarkt",
     "Cancel run": "Lauf abbrechen",
     "Cast: {roles}": "Rollen: {roles}",
@@ -753,7 +770,10 @@
     "Confirm & render": "Bestätigen und rendern",
     "Reroll": "Neu generieren",
     "Turnaround approved for \"{title}\". Video queued.": "Figurenansicht für „{title}“ bestätigt. Video eingereiht.",
-    "Select up to {limit} scripts per batch.": "Pro Stapel höchstens {limit} Skripte auswählen."
+    "Select up to {limit} scripts per batch.": "Pro Stapel höchstens {limit} Skripte auswählen.",
+    "{model} cannot render {sec}s clips. Choose a different video model.": "{model} unterstützt keine Clips mit {sec} s. Wähle ein anderes Videomodell.",
+    "{model} cannot use a turnaround for portrait video. Choose a different video model.": "{model} unterstützt keine Figurenreferenz für Hochformatvideos. Wähle ein anderes Videomodell.",
+    "Continue with {model} ({count})": "Mit {model} fortfahren ({count})"
   },
   "fr": {
     "24h Production Queue": "File de production 24h",
@@ -765,6 +785,8 @@
     "Approve all": "Tout approuver",
     "Approved {count} turnaround(s) and queued video generation.": "{count} planche(s) approuvée(s) et génération vidéo mise en file.",
     "Best for": "Idéal pour",
+    "Billed again": "Facturé à nouveau",
+    "Check and recover original jobs": "Vérifier et récupérer les tâches d’origine",
     "Bustling street market": "Marché de rue animé",
     "Cancel run": "Annuler la tâche",
     "Cast: {roles}": "Rôles : {roles}",
@@ -942,7 +964,10 @@
     "Confirm & render": "Valider et générer",
     "Reroll": "Régénérer",
     "Turnaround approved for \"{title}\". Video queued.": "Planche de « {title} » validée. Vidéo en file d’attente.",
-    "Select up to {limit} scripts per batch.": "Sélectionnez jusqu’à {limit} scripts par lot."
+    "Select up to {limit} scripts per batch.": "Sélectionnez jusqu’à {limit} scripts par lot.",
+    "{model} cannot render {sec}s clips. Choose a different video model.": "{model} ne prend pas en charge les clips de {sec} s. Choisissez un autre modèle vidéo.",
+    "{model} cannot use a turnaround for portrait video. Choose a different video model.": "{model} ne peut pas utiliser de planche de référence pour une vidéo verticale. Choisissez un autre modèle vidéo.",
+    "Continue with {model} ({count})": "Continuer avec {model} ({count})"
   },
   "ru": {
     "24h Production Queue": "Очередь производства 24ч",
@@ -954,6 +979,8 @@
     "Approve all": "Одобрить все",
     "Approved {count} turnaround(s) and queued video generation.": "Одобрено листов: {count}. Генерация видео поставлена в очередь.",
     "Best for": "Лучше всего для",
+    "Billed again": "Повторное списание",
+    "Check and recover original jobs": "Проверить и восстановить исходные задания",
     "Bustling street market": "Оживлённый уличный рынок",
     "Cancel run": "Отменить задачу",
     "Cast: {roles}": "Роли: {roles}",
@@ -1131,7 +1158,10 @@
     "Confirm & render": "Подтвердить и создать видео",
     "Reroll": "Создать заново",
     "Turnaround approved for \"{title}\". Video queued.": "Лист персонажей «{title}» утверждён. Видео в очереди.",
-    "Select up to {limit} scripts per batch.": "Выберите до {limit} сценариев для одного пакета."
+    "Select up to {limit} scripts per batch.": "Выберите до {limit} сценариев для одного пакета.",
+    "{model} cannot render {sec}s clips. Choose a different video model.": "{model} не поддерживает клипы длиной {sec} с. Выберите другую видеомодель.",
+    "{model} cannot use a turnaround for portrait video. Choose a different video model.": "{model} не поддерживает лист ракурсов для вертикального видео. Выберите другую видеомодель.",
+    "Continue with {model} ({count})": "Продолжить с {model} ({count})"
   },
   "es": {
     "24h Production Queue": "Cola de producción 24h",
@@ -1143,6 +1173,8 @@
     "Approve all": "Aprobar todo",
     "Approved {count} turnaround(s) and queued video generation.": "Se aprobaron {count} hoja(s) y se encoló la generación de video.",
     "Best for": "Ideal para",
+    "Billed again": "Nuevo cobro",
+    "Check and recover original jobs": "Comprobar y recuperar tareas originales",
     "Bustling street market": "Mercado callejero animado",
     "Cancel run": "Cancelar ejecución",
     "Cast: {roles}": "Personajes: {roles}",
@@ -1320,7 +1352,10 @@
     "Confirm & render": "Confirmar y generar",
     "Reroll": "Regenerar",
     "Turnaround approved for \"{title}\". Video queued.": "Vistas de «{title}» aprobadas. Vídeo en cola.",
-    "Select up to {limit} scripts per batch.": "Selecciona hasta {limit} guiones por lote."
+    "Select up to {limit} scripts per batch.": "Selecciona hasta {limit} guiones por lote.",
+    "{model} cannot render {sec}s clips. Choose a different video model.": "{model} no admite clips de {sec} s. Elige otro modelo de vídeo.",
+    "{model} cannot use a turnaround for portrait video. Choose a different video model.": "{model} no admite vistas de referencia para vídeos verticales. Elige otro modelo de vídeo.",
+    "Continue with {model} ({count})": "Continuar con {model} ({count})"
   },
   "pt-BR": {
     "24h Production Queue": "Fila de produção 24h",
@@ -1332,6 +1367,8 @@
     "Approve all": "Aprovar tudo",
     "Approved {count} turnaround(s) and queued video generation.": "{count} folha(s) aprovada(s) e geração de vídeo colocada na fila.",
     "Best for": "Ideal para",
+    "Billed again": "Nova cobrança",
+    "Check and recover original jobs": "Verificar e recuperar tarefas originais",
     "Bustling street market": "Feira de rua movimentada",
     "Cancel run": "Cancelar execução",
     "Cast: {roles}": "Personagens: {roles}",
@@ -1509,7 +1546,10 @@
     "Confirm & render": "Confirmar e gerar",
     "Reroll": "Gerar novamente",
     "Turnaround approved for \"{title}\". Video queued.": "Vistas de “{title}” aprovadas. Vídeo na fila.",
-    "Select up to {limit} scripts per batch.": "Selecione até {limit} roteiros por lote."
+    "Select up to {limit} scripts per batch.": "Selecione até {limit} roteiros por lote.",
+    "{model} cannot render {sec}s clips. Choose a different video model.": "{model} não aceita clipes de {sec} s. Escolha outro modelo de vídeo.",
+    "{model} cannot use a turnaround for portrait video. Choose a different video model.": "{model} não aceita vistas de referência para vídeos verticais. Escolha outro modelo de vídeo.",
+    "Continue with {model} ({count})": "Continuar com {model} ({count})"
   },
   "it": {
     "24h Production Queue": "Coda di produzione 24h",
@@ -1521,6 +1561,8 @@
     "Approve all": "Approva tutto",
     "Approved {count} turnaround(s) and queued video generation.": "Approvate {count} schede e generazione video messa in coda.",
     "Best for": "Ideale per",
+    "Billed again": "Nuovo addebito",
+    "Check and recover original jobs": "Controlla e recupera i processi originali",
     "Bustling street market": "Mercato rionale vivace",
     "Cancel run": "Annulla esecuzione",
     "Cast: {roles}": "Personaggi: {roles}",
@@ -1698,7 +1740,10 @@
     "Confirm & render": "Conferma e genera",
     "Reroll": "Rigenera",
     "Turnaround approved for \"{title}\". Video queued.": "Viste di «{title}» approvate. Video in coda.",
-    "Select up to {limit} scripts per batch.": "Seleziona fino a {limit} copioni per lotto."
+    "Select up to {limit} scripts per batch.": "Seleziona fino a {limit} copioni per lotto.",
+    "{model} cannot render {sec}s clips. Choose a different video model.": "{model} non supporta clip da {sec} s. Scegli un altro modello video.",
+    "{model} cannot use a turnaround for portrait video. Choose a different video model.": "{model} non supporta le viste di riferimento per i video verticali. Scegli un altro modello video.",
+    "Continue with {model} ({count})": "Continua con {model} ({count})"
   },
   "tr": {
     "24h Production Queue": "24s Üretim Kuyruğu",
@@ -1710,6 +1755,8 @@
     "Approve all": "Tümünü onayla",
     "Approved {count} turnaround(s) and queued video generation.": "{count} çoklu açı sayfası onaylandı ve video üretimi kuyruğa alındı.",
     "Best for": "En uygun kullanım",
+    "Billed again": "Tekrar ücretli",
+    "Check and recover original jobs": "Asıl işleri kontrol et ve kurtar",
     "Bustling street market": "Kalabalık semt pazarı",
     "Cancel run": "Çalıştırmayı iptal et",
     "Cast: {roles}": "Roller: {roles}",
@@ -1887,6 +1934,9 @@
     "Confirm & render": "Onayla ve oluştur",
     "Reroll": "Yeniden oluştur",
     "Turnaround approved for \"{title}\". Video queued.": "“{title}” için karakter görünümleri onaylandı. Video sıraya alındı.",
-    "Select up to {limit} scripts per batch.": "Grup başına en fazla {limit} senaryo seçin."
+    "Select up to {limit} scripts per batch.": "Grup başına en fazla {limit} senaryo seçin.",
+    "{model} cannot render {sec}s clips. Choose a different video model.": "{model}, {sec} saniyelik klipleri desteklemiyor. Başka bir video modeli seçin.",
+    "{model} cannot use a turnaround for portrait video. Choose a different video model.": "{model}, dikey video için üç görünüşü referans olarak kullanamıyor. Başka bir video modeli seçin.",
+    "Continue with {model} ({count})": "{model} ile devam et ({count})"
   }
 }

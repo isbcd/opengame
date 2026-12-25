@@ -1,3 +1,4 @@
+import { incompatibleDramaClip } from '../../shared/drama-ad-video.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { planDramaScript } from '../../shared/drama-ad-timeline.ts';
@@ -901,6 +902,43 @@ describe('Script-owned dialogue and timing', () => {
       { index: 2, camera: '特写' },
     ],
   };
+
+  it('checks the live reference role, ratio and every exact duration before spending on the cast', async () => {
+    const restricted: Model = {
+      id: 'opendesign:short', provider: 'opendesign', source: 'live', modelId: 'short',
+      label: 'Short', modality: 'video', mode: 'text-to-video', maxInputImages: 1,
+      nativeOptions: { max_input_images: 5, durations: [4, 5, 10], ratios: ['9:16'] },
+    };
+    const shots = [4, 10, 6].map(durationSec => ({ durationSec }));
+    assert.equal(incompatibleDramaClip(restricted, shots), 6);
+    const options = { durations: [4, 5, 6, 7, 8, 9, 10], image_roles: ['reference'] };
+    assert.equal(incompatibleDramaClip({ ...restricted, nativeOptions: options }, shots), undefined);
+    assert.equal(incompatibleDramaClip({ ...restricted, nativeOptions: { ...options, ratios: ['16:9'] } }, shots), 0);
+    assert.equal(incompatibleDramaClip({ ...restricted, nativeOptions: { ...options, image_roles: ['first_frame'] } }, shots), 0);
+    const store = createMemoryWorkflowAppsStore();
+    const actor = makeAuth();
+    const app = (await store.getApp('drama-ad', actor.workspaceId))!;
+    const [run] = await store.createRuns(actor, [{
+      batchId: 'batch_short', appSlug: app.slug, title: input.title, mode: 'auto',
+      input: { title: input.title, script, videoModel: restricted.modelId },
+      state: buildInitialWorkflowRunState(app, 'auto'), actorSnapshot: buildActorSnapshotFromAuth(actor),
+    }]);
+    let submissions = 0;
+    const runner = new WorkflowAppRunner({
+      store, listModels: async () => [restricted],
+      llm: { planDramaAd: async () => normalizeParsedDramaPlan(output, input) },
+      mediaJobs: {
+        async submitGeneration() { submissions++; throw new Error('Unexpected paid job'); },
+        async getJob() { throw new Error('unexpected poll'); },
+        async cancelJob() { return {}; },
+      },
+    });
+    await runner.tickOnce();
+    await runner.tickOnce();
+    assert.equal(submissions, 0);
+    const failed = await store.getRun(actor, app.slug, run.runId);
+    assert.match(failed?.errorMessage ?? '', /cannot render 6s clips/);
+  });
 
   it('keeps program timing, speaker and original price even if the visual planner supplies different dialogue or captions', () => {
     const plan = normalizeParsedDramaPlan(output, input);

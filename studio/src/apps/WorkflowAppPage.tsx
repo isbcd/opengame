@@ -102,6 +102,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
             drafts={wb.drafts}
             activeDraft={wb.activeDraft}
             selectedDraftCount={wb.selectedDraftCount}
+            videoModelWarning={wb.videoModelWarning}
             runMode={wb.runMode}
             modelPresetId={wb.modelPresetId}
             modelSelectOptions={wb.modelSelectOptions}
@@ -198,6 +199,8 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                 void wb.handleRerollShot(run, shotIndex, retryAllFailed)
               }
               onRetryStitch={(run) => void wb.handleRetryStitch(run)}
+              recoveringClips={wb.recoveringClips}
+              onRecoverClips={(run) => void wb.handleRecoverClips(run)}
               onCancelRun={(run) => void wb.handleCancelRun(run)}
             />
           )}

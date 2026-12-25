@@ -368,6 +368,110 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
     assert.equal(cloneJson.runs.length, 3);
   });
 
+  for (const submitted of [0, 1]) {
+    it(`resumes an approved plan after ${submitted} clip submissions without resubmitting paid work`, async () => {
+      const auth = makeAuth();
+      const { app, runner, store, media } = mountTestApp({ defaultAuth: auth, pollsBeforeComplete: 0 });
+      const post = (path: string, payload: object) => app.request(workflowAppsApiPath('/drama-ad/runs' + path), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      });
+      const created = await post('', {
+        mode: 'confirm_turnaround', modelPresetId: 'magi2', videoModel: 'magi-2',
+        items: [{ title: 'Two shots', script: '(1) 5s\nA: Good morning!\n(2) 5s\nB: Hello!' }],
+      });
+      const { runs } = await created.json() as { runs: { runId: string }[] };
+      const id = runs[0].runId;
+      const read = () => store.getRun(auth, 'drama-ad', id);
+      const retry = () => post(`/${id}/shots/1/reroll`, {
+        retryAllFailed: true, videoModel: 'doubao-seedance-2-5-flash-261115',
+      });
+      await runner.tickOnce();
+      await runner.tickOnce();
+      assert.equal((await retry()).status, 409);
+      const approved = await store.confirmRunCheckpoint(auth, 'drama-ad', id);
+      assert.equal(approved?.state.shots?.length, 2);
+
+      const submit = media.port.submitGeneration;
+      let count = 0;
+      media.port.submitGeneration = async (...args) => {
+        if (count++ === submitted) throw new Error('Submit interrupted');
+        return submit(...args);
+      };
+      await runner.tickOnce();
+      const failed = await read();
+      assert.equal(failed?.status, 'failed');
+      assert.equal(failed?.state.shots?.filter(s => s.mediaJobId).length, submitted);
+      const responses = await Promise.all([retry(), retry()]);
+      assert.deepEqual(responses.map(r => r.status).sort(), [200, 409]);
+      const resumed = await read();
+      assert.equal(resumed?.input.modelPresetId, 'seedance25_flash');
+      assert.deepEqual(resumed?.state.turnaround, approved?.state.turnaround);
+      assert.deepEqual(resumed?.state.plan, approved?.state.plan);
+      assert.deepEqual(resumed?.state.shots?.map(s => s.version), [1, 1]);
+      await runner.tickOnce();
+      await runner.tickOnce();
+      const done = await read();
+      assert.equal(done?.status, 'succeeded');
+      assert.equal(done?.state.spentUsd, submitted ? 0.20 : 0.14);
+      assert.equal(media.submittedRequestIds.length, 3);
+      assert.equal(new Set(media.submittedRequestIds).size, 3);
+      assert.equal((await retry()).status, 409);
+    });
+  }
+
+  for (const mixed of [false, true]) {
+    it(`recovers paid clips in place with no new submission (terminal and unsubmitted clips: ${mixed})`, async () => {
+      const auth = makeAuth();
+      const { app, runner, store, media } = mountTestApp({ defaultAuth: auth, pollsBeforeComplete: 0 });
+      const script = ['One', 'Two', 'Three', 'Four'].slice(0, mixed ? 4 : 2)
+        .map((word, i) => `(${i + 1}) 4s\nA: ${word}!`).join('\n');
+      const created = await app.request(workflowAppsApiPath('/drama-ad/runs'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'confirm_turnaround', items: [{ title: 'Recover', script }] }),
+      });
+      const { runs } = await created.json() as { runs: { runId: string }[] };
+      const id = runs[0].runId;
+      const recover = () => app.request(workflowAppsApiPath(`/drama-ad/runs/${id}/recover-clips`), { method: 'POST' });
+      await runner.tickOnce();
+      await runner.tickOnce();
+      await store.confirmRunCheckpoint(auth, 'drama-ad', id);
+      const submit = media.port.submitGeneration;
+      const jobs: string[] = [];
+      media.port.submitGeneration = async (...args) => {
+        if (jobs.length === 3) throw new Error('Submission interrupted');
+        const { job } = await submit(...args) as { job: { id: string } };
+        jobs.push(job.id);
+        return { job: { id: job.id, state: 'failed', error: 'Outcome unknown' } };
+      };
+      await runner.tickOnce();
+      assert.equal((await store.getRun(auth, 'drama-ad', id))?.status, 'failed');
+      const get = media.port.getJob;
+      media.port.getJob = async (actor, jobId) => jobId === jobs[0] ? get(actor, jobId) : { job: {
+        id: jobId, state: 'failed', modality: 'video', model: { provider: 'opendesign' },
+        remoteId: 'remote_' + jobId, remoteTerminal: jobId === jobs[2], error: 'Check upstream',
+      } };
+      const resumed: string[] = [];
+      Object.assign(media.port, {
+        async resumeJob(actor: AuthContext, jobId: string) {
+          resumed.push(jobId);
+          return get(actor, jobId);
+        },
+      });
+      assert.equal((await recover()).status, 200);
+      assert.equal((await recover()).status, 409);
+      await runner.tickOnce();
+      if (!mixed) await runner.tickOnce();
+      const result = await store.getRun(auth, 'drama-ad', id);
+      assert.equal(result?.status, mixed ? 'failed' : 'succeeded');
+      assert.deepEqual(result?.state.shots?.map(s => s.status), mixed
+        ? ['succeeded', 'succeeded', 'failed', 'pending'] : ['succeeded', 'succeeded']);
+      assert.deepEqual(result?.state.shots?.map(s => s.mediaJobId).filter(Boolean), jobs);
+      assert.ok(result?.state.shots?.every(s => s.version === 1));
+      assert.deepEqual(resumed, [jobs[1]]);
+      assert.equal(media.submittedRequestIds.length, mixed ? 4 : 3);
+    });
+  }
+
   it('publishes custom atomic_chain apps and chains previous step asset references', async () => {
     const auth = makeAuth();
     const { app, runner, media } = mountTestApp({ defaultAuth: auth, pollsBeforeComplete: 0 });
@@ -680,6 +784,7 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
       [`/drama-ad/runs/${runId}/reroll-cast`, { adjustPrompt: 'Brighter' }],
       [`/drama-ad/runs/${runId}/shots/1/reroll`, { adjustPrompt: 'Closer' }],
       [`/drama-ad/runs/${runId}/retry-stitch`, {}],
+      [`/drama-ad/runs/${runId}/recover-clips`, {}],
       [`/drama-ad/runs/${runId}/clone-variants`, { count: 1 }],
       [`/drama-ad/runs/${runId}/cancel`, {}],
     ];

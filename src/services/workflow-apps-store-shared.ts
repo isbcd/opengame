@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import {
   BUILTIN_WORKFLOW_APPS,
+  DRAMA_AD_MODEL_PRESETS,
   MAX_BATCH_ITEMS,
   type CreateWorkflowAppInput,
   type WorkflowAppConfig,
@@ -167,6 +168,7 @@ export interface WorkflowAppsStore {
       readonly retryAllFailed?: boolean;
     },
   ): Promise<WorkflowAppRunRecord | null>;
+  recoverClips(owner: CloudDataOwner, appSlug: string, runId: string): Promise<WorkflowAppRunRecord | null>;
   retryStitch(owner: CloudDataOwner, appSlug: string, runId: string): Promise<WorkflowAppRunRecord | null>;
   cancelRun(owner: CloudDataOwner, appSlug: string, runId: string): Promise<WorkflowAppRunRecord | null>;
 }
@@ -303,6 +305,14 @@ export function buildRerollTurnaroundState(
   };
 }
 
+function assertFailedVideoStep(existing: WorkflowAppRunRecord): void {
+  if (existing.status !== 'failed' || existing.currentStep !== 'shots' ||
+    !existing.state.plan || existing.state.turnaround?.status !== 'succeeded' ||
+    (existing.mode === 'confirm_turnaround' && !existing.state.turnaround.confirmedAt)) {
+    throw new CloudError('VERSION_CONFLICT', 'Only a failed video step with a ready cast can resume', { status: 409 });
+  }
+}
+
 export function buildRerollShotState(
   existing: WorkflowAppRunRecord,
   shotIndex: number,
@@ -312,13 +322,14 @@ export function buildRerollShotState(
 ): WorkflowAppRunState {
   const shots = existing.state.shots ?? [];
   const target = shots.find((s) => s.index === shotIndex);
-  if (!retryAllFailed && !target) {
+  if (!target) {
     throw new CloudError('NOT_FOUND', `Shot #${shotIndex} not found on run ${existing.runId}`, { status: 404 });
   }
+  if (retryAllFailed) assertFailedVideoStep(existing);
 
   const shouldResetShot = (shot: WorkflowAppShotState): boolean =>
     retryAllFailed
-      ? shot.status === 'failed' || shot.status === 'pending' || shot.index === shotIndex
+      ? shot.status === 'failed' || (shot.status === 'pending' && !shot.mediaJobId)
       : shot.index === shotIndex;
 
   let resetCount = 0;
@@ -326,6 +337,8 @@ export function buildRerollShotState(
   const updatedShots = shots.map((shot) => {
     if (!shouldResetShot(shot)) return shot;
     resetCount += 1;
+    // No generation was recorded. Keep the same request ID across transport retries.
+    if (retryAllFailed && shot.status === 'pending') return { ...shot, stage: undefined };
     const nextVersion = (shot.version || 1) + 1;
     lastVersion = nextVersion;
     const existingShotVersions = shot.versions ?? [];
@@ -365,7 +378,7 @@ export function buildRerollShotState(
   });
 
   if (resetCount === 0) {
-    throw new CloudError('NOT_FOUND', `Shot #${shotIndex} not found on run ${existing.runId}`, { status: 404 });
+    throw new CloudError('VERSION_CONFLICT', 'No failed or pending clips to resume', { status: 409 });
   }
 
   const nextOutputs = { ...existing.state.outputs };
@@ -385,7 +398,7 @@ export function buildRerollShotState(
           finishedAt: undefined,
           error: undefined,
           summary:
-            retryAllFailed && resetCount > 1
+            retryAllFailed
               ? `Retrying ${resetCount} clips`
               : `Rerolling clip ${String(shotIndex).padStart(2, '0')} (v${lastVersion})`,
         };
@@ -412,7 +425,7 @@ export type WorkflowRunStepResetter = (
 
 export function createWorkflowRunResetMethods(
   resetRunForStep: WorkflowRunStepResetter,
-): Pick<WorkflowAppsStore, 'rerollTurnaround' | 'rerollShot' | 'retryStitch'> {
+): Pick<WorkflowAppsStore, 'rerollTurnaround' | 'rerollShot' | 'recoverClips' | 'retryStitch'> {
   return {
     rerollTurnaround(owner, appSlug, runId, adjustPrompt) {
       return resetRunForStep(owner, appSlug, runId, 'reroll turnaround', 'turnaround', (existing, nowIso) => ({
@@ -422,8 +435,10 @@ export function createWorkflowRunResetMethods(
     rerollShot(owner, appSlug, runId, shotIndex, adjustPrompt, options) {
       return resetRunForStep(owner, appSlug, runId, 'reroll shot', 'shots', (existing, nowIso) => {
         const nextVideoModel = options?.videoModel?.trim() || undefined;
+        const modelId = nextVideoModel?.replace(/^[^:]+:/, '');
+        const modelPresetId = DRAMA_AD_MODEL_PRESETS.find((preset) => preset.modelId === modelId)?.id;
         return {
-          ...(nextVideoModel ? { input: { ...existing.input, videoModel: nextVideoModel } } : {}),
+          ...(nextVideoModel ? { input: { ...existing.input, videoModel: nextVideoModel, modelPresetId } } : {}),
           state: buildRerollShotState(
             existing,
             shotIndex,
@@ -432,6 +447,26 @@ export function createWorkflowRunResetMethods(
             Boolean(options?.retryAllFailed),
           ),
         };
+      });
+    },
+    recoverClips(owner, appSlug, runId) {
+      return resetRunForStep(owner, appSlug, runId, 'recover clips', 'shots', (existing) => {
+        assertFailedVideoStep(existing);
+        const { state } = existing;
+        if (!state.shots?.some(s => s.mediaJobId && s.status !== 'succeeded')) {
+          throw new CloudError('VERSION_CONFLICT', 'No original video jobs to inspect', { status: 409 });
+        }
+        return { state: {
+          ...state,
+          shots: state.shots.map(shot => {
+            if (shot.status === 'succeeded') return shot;
+            if (!shot.mediaJobId) return { ...shot, stage: 'recovery_only' };
+            return { ...shot, status: 'pending', stage: 'checking_original', error: undefined };
+          }),
+          steps: state.steps.map(step => step.id === 'shots'
+            ? { ...step, status: 'running', finishedAt: undefined, error: undefined, summary: 'Checking original jobs' }
+            : step),
+        } };
       });
     },
     retryStitch(owner, appSlug, runId) {

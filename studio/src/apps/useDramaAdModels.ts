@@ -32,6 +32,7 @@ import {
 export function useDramaAdModels(
   account: CloudAccountSummary | null,
   bootstrapPresets: readonly DramaAdModelPreset[] | undefined,
+  clips: readonly { readonly durationSec: number }[],
 ) {
   const { t } = useI18n();
   const { catalog } = useMediaCatalog(true, true);
@@ -84,8 +85,8 @@ export function useDramaAdModels(
     [pickerImageModels, catalogProviders, selectedImageModelId],
   );
   const selectedVideoModel = useMemo(
-    () => pickPreferredCatalogModel(pickerVideoModels, catalogProviders, PREFERRED_VIDEO_MODEL_IDS, selectedVideoModelId),
-    [pickerVideoModels, catalogProviders, selectedVideoModelId],
+    () => pickPreferredCatalogModel(pickerVideoModels, catalogProviders, PREFERRED_VIDEO_MODEL_IDS, selectedVideoModelId, clips),
+    [pickerVideoModels, catalogProviders, selectedVideoModelId, clips],
   );
   const effectivePresetId = selectedVideoModel
     ? presetIdForVideoModel(selectedVideoModel.modelId)

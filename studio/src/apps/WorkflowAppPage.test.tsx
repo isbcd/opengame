@@ -546,6 +546,113 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(postedBodies[0].videoModel).toBe('magi-2');
   });
 
+  function videoCatalog(url: string) {
+    const base = { provider: 'opendesign', modality: 'video', mode: 'text-to-video', source: 'live', maxInputImages: 4 };
+    if (url.includes('/models/status') || url.includes('/models/capabilities')) {
+      return Response.json({
+        providers: [{ id: 'opendesign', available: true, enabled: true, configured: true, credentialSource: 'environment', mediaEntitlement: 'included', plan: 'pro' }],
+        agents: [], routes: {}, capabilities: [],
+      });
+    }
+    if (url.includes('/models/catalog') || /\/models(?:\?|$)/.test(url)) {
+      return Response.json({ mode: 'opendesign', models: [
+        { ...base, id: 'opendesign:magi-2', modelId: 'magi-2', label: 'Magi 2', nativeOptions: { durations: [4, 5] } },
+        { ...base, id: 'opendesign:doubao-seedance-2-6-261215', modelId: 'doubao-seedance-2-6-261215', label: 'Seedance 2.6', nativeOptions: { durations: [4, 5, 6, 7, 8, 9, 10] } },
+        { ...base, id: 'opendesign:frame', modelId: 'frame', label: 'Frame only', nativeOptions: { image_roles: ['first_frame'] } },
+      ] });
+    }
+  }
+
+  async function selectVideo(label: string) {
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
+    await act(async () => button(label, document.querySelector('[role="listbox"][aria-label="Generation model"]')!).click());
+  }
+
+  it('selects a compatible model for the entire batch and keeps an explicit choice while preventing invalid submissions', async () => {
+    const { requests } = await renderWorkbench([], videoCatalog);
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const editor = intake.querySelector('textarea')!;
+    const submit = button('Generate turnarounds & queue', intake);
+    await enterDialogue(editor, '（1）6秒\n店主：早上好。');
+    await act(async () => button('New script', intake).click());
+    await enterDialogue(editor, '店主：再见。');
+    expect(intake.textContent).toContain('Seedance 2.6');
+    expect(submit.disabled).toBe(false);
+
+    await selectVideo('Magi 2');
+    expect(intake.querySelector('[role="alert"]')?.textContent).toContain('Magi 2 cannot render 6s clips.');
+    expect(submit.disabled).toBe(true);
+    await act(async () => submit.click());
+    expect(requests.mock.calls.some(([url, init]) => url === dramaRunsPath && init?.method === 'POST')).toBe(false);
+    await act(async () => intake.querySelector<HTMLElement>('[aria-label="Select script Script 1"]')!.click());
+    expect(intake.querySelector('[role="alert"]')).toBeNull();
+    expect(submit.disabled).toBe(false);
+    await selectVideo('Frame only');
+    expect(intake.querySelector('[role="alert"]')?.textContent).toContain('Frame only cannot use a turnaround for portrait video.');
+    expect(submit.disabled).toBe(true);
+    await selectVideo('Seedance 2.6');
+    expect(submit.disabled).toBe(false);
+    await act(async () => submit.click());
+    const request = requests.mock.calls.find(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
+    expect(JSON.parse(String(request?.[1]?.body)).videoModel).toBe('doubao-seedance-2-6-261215');
+  });
+
+  function interruptedVideo(status: 'failed' | 'pending'): WorkflowAppRunRecord {
+    const run = makeSampleRun({ status: 'failed', currentStep: 'shots', mode: 'auto', errorMessage: 'Interrupted' });
+    return {
+      ...run,
+      input: { ...run.input, videoModel: 'magi-2' },
+      state: {
+        ...run.state,
+        plan: { title: run.title, sourceTimeline: true, visualStyle: 'Film', characters: [], beats: [], srt: '' },
+        shots: [
+          { ...run.state.shots![0], status: 'succeeded', mediaJobId: 'existing' },
+          { ...run.state.shots![1], durationSec: 6, status, mediaJobId: status === 'failed' ? 'original' : undefined },
+        ],
+      },
+    };
+  }
+
+  it('resumes only the unsubmitted clips after switching model on an interrupted automatic run', async () => {
+    const run = interruptedVideo('pending');
+    const path = `${dramaRunsPath}/${run.runId}/shots/2/reroll`;
+    const { requests } = await renderWorkbench([run], (url) =>
+      url === path ? Response.json({ run: { ...run, status: 'queued' } }) : videoCatalog(url));
+    await act(async () => button('24h Queue').click());
+    await act(async () => button(run.title, queue()!).click());
+    expect(button('Continue with Seedance 2.6 (1)', stage()!).disabled).toBe(false);
+    await selectVideo('Magi 2');
+    expect(stage()?.textContent).toContain('Script Intake → Video model engine');
+    expect(button('Continue with Magi 2 (1)', stage()!).disabled).toBe(true);
+    expect(stage()?.textContent).not.toContain('Check and recover original jobs');
+    await selectVideo('Seedance 2.6');
+    const resume = button('Continue with Seedance 2.6 (1)', stage()!);
+    expect(resume.textContent).toContain('Est. $0.07');
+    await act(async () => resume.click());
+    const posts = requests.mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(posts.map(([url]) => url)).toEqual([path]);
+    expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ retryAllFailed: true, videoModel: 'doubao-seedance-2-6-261215' });
+  });
+
+  it('checks the original failed jobs without a generation payload, independently of the current model', async () => {
+    const run = interruptedVideo('failed');
+    const path = `${dramaRunsPath}/${run.runId}/recover-clips`;
+    const { requests } = await renderWorkbench([run], (url) =>
+      url === path ? Response.json({ run: { ...run, status: 'queued' } }) : videoCatalog(url));
+    await act(async () => button('24h Queue').click());
+    await act(async () => button(run.title, queue()!).click());
+    await selectVideo('Magi 2');
+    expect(stage()?.textContent).not.toContain('Continue with');
+    const retry = button('Retry all failed', stage()!);
+    expect(retry.textContent).toContain('Billed again');
+    expect(retry.disabled).toBe(true);
+    await act(async () => button('Check and recover original jobs', stage()!).click());
+    const posts = requests.mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(posts.map(([url]) => url)).toEqual([path]);
+    expect(posts[0][1]?.body).toBeUndefined();
+    expect(stage()?.textContent).not.toContain('Check and recover original jobs');
+  });
+
   it('renders real per-shot stage, percentage, and blended top progress bar for running clips', async () => {
     const runningRun = makeSampleRun({
       status: 'running',
