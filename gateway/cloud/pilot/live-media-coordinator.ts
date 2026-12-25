@@ -132,6 +132,11 @@ export function scheduleLocalQueueGraceTimer(input: {
     if (active.stopped || active.deleted) return;
     const current = active.liveMediaJobs?.get(key);
     if (!current || current.stage !== 'submitting') return;
+    const remainingMs = LOCAL_QUEUE_CONFIRM_GRACE_MS - Math.max(0, Date.now() - acceptedAt);
+    if (remainingMs > 0) {
+      scheduleLocalQueueGraceTimer(input);
+      return;
+    }
     if (input.isUuid) {
       void input.getJob(jobId).then(
         fresh => {

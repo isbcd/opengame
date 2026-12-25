@@ -312,7 +312,9 @@ test('OPEND-7941: local ModelGateway turn-scoped sync streams progress without w
       await pollUntil(
         async () => {
           const snap = await service.get(chat.id);
-          return snap.turnActivity?.liveMediaJobs?.find(j => j.id === 'req-queued-slot')?.stage === 'queued';
+          const jobs = snap.turnActivity?.liveMediaJobs ?? [];
+          return jobs.find(j => j.id === 'req-queued-slot')?.stage === 'queued'
+            && jobs.find(j => j.id === 'req-non-uuid')?.stage === 'queued';
         },
         Boolean,
         { timeoutMs: 3_000, intervalMs: 50 },
