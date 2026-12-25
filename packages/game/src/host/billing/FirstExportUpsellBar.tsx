@@ -12,7 +12,14 @@ import { openBalanceGate } from './gates.ts';
 // Dismissal survives panel remounts without retaining a user identifier or writing browser storage.
 const dismissed = new WeakSet<AbortSignal>();
 
-export function FirstExportUpsellBar({ studioId, className }: { studioId: 'game'; className?: string }) {
+export function FirstExportUpsellBar({
+  studioId,
+  className,
+}: {
+  studioId: 'motion' | 'game' | 'design' | 'super_agent' | 'ads';
+  pageName?: string;
+  className?: string;
+}) {
   const { t } = getGameHost().i18n.useI18n();
   const { account } = useAccountSummary();
   const store = gameAccount();

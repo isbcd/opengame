@@ -2,8 +2,6 @@ import { clearAuthPendingDraft, currentReturnToPath, matchesAuthReturnPath, read
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
 import type { WorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { isKnownCloudGuest } from '../utils/cloudRuntime';
-import type { ScenarioId } from '../../../shared/scenarios';
-import { reportAdsClick } from './adsTracking';
 
 export function initialScenarioHeroUrl(savedHeroUrl?: string): string {
   if (savedHeroUrl) return savedHeroUrl;
@@ -18,11 +16,8 @@ export function handleScenarioBriefAccess(options: {
   cloudGuest: boolean;
   chrome?: Pick<WorkspaceChrome, 'guestMode' | 'startGuestSignIn'> | null;
   instruction: string;
-  targetId: ScenarioId;
-  promptEdited: boolean;
 }): boolean {
-  const { cloudGuest, chrome, instruction, targetId, promptEdited } = options;
-  reportAdsClick('ads_hero', 'try_prompt', { sceneId: targetId, promptEdited });
+  const { cloudGuest, chrome, instruction } = options;
   if (cloudGuest || chrome?.guestMode || isKnownCloudGuest()) {
     const returnTo = currentReturnToPath();
     const persistDraft = () => {

@@ -437,7 +437,7 @@ export const V2_ELEMENTS = [
   'toggle_setting',
   'manage_api_tokens',
   'cursor_deeplink',
-  'card', 'open_external', 'install_plugin', 'design_module_select', 'design_format_select', 'image_scene_select',
+  'card', 'open_external', 'install_plugin', 'design_module_select', 'design_format_select', 'image_scene_select', 'open_history', 'slide_select', 'detail_previous', 'detail_next',
 ] as const;
 export type V2Element = string;
 
