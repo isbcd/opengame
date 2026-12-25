@@ -27,7 +27,7 @@ const cancel = vi.fn(() => { visible = false; });
 const exchange = vi.fn();
 const summary = vi.fn();
 const session = vi.fn(async () => Response.json({ authenticated: false }));
-const challenge = vi.fn(async () => Response.json({ challengeId: 'test', nonce: 'test', clientId: 'test' }));
+const challenge = vi.fn(async () => Response.json({ challengeId: 'test', nonce: 'test', clientId: 'test', expiresAt: new Date(Date.now() + 900_000).toISOString() }));
 const signedIn = { authenticated: true, user: { id: 'A', displayName: 'A' } };
 const age = () => 3000;
 
@@ -172,7 +172,46 @@ it('releases a failed confirmation without treating an unknown session as a gues
   expect(prompt).not.toHaveBeenCalled();
 });
 
-it('waits for the iframe timeout and then prompts immediately for a guest', async () => {
+it('bounds silent sign-in for a fresh guest without prompting while the frame is pending', async () => {
+  await act(async () => root.render(<Hosted />));
+  await act(async () => vi.advanceTimersByTimeAsync(1499));
+  expect(prompt).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(501));
+  const callsAtTwoSeconds = prompt.mock.calls.length;
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(callsAtTwoSeconds).toBe(1);
+  expect(prompt).toHaveBeenCalledOnce();
+});
+
+it('cancels the expired prompt and ignores late credentials even with a skewed clock', async () => {
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(false);
+  const serverNow = Date.parse('2035-01-01T00:00:00Z');
+  challenge.mockResolvedValueOnce(Response.json({
+    challengeId: 'test', nonce: 'test', clientId: 'test', expiresAt: new Date(serverNow + 900_000).toISOString(),
+  }, { headers: { Date: new Date(serverNow).toUTCString() } }));
+  await act(async () => root.render(<Hosted />));
+  await act(async () => vi.advanceTimersByTimeAsync(840_000));
+  expect(visible).toBe(true);
+  await act(async () => vi.advanceTimersByTimeAsync(60_001));
+  expect(visible).toBe(false);
+  await act(async () => callback({ credential: 'late' }));
+  expect(exchange).not.toHaveBeenCalled();
+  expect(cancel).toHaveBeenCalledOnce();
+});
+
+it('checks expiry again after a pending session probe even when timers have not fired', async () => {
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(false);
+  const probe = Promise.withResolvers<Response>();
+  session.mockReturnValueOnce(probe.promise);
+  await act(async () => root.render(<Hosted />));
+  await act(async () => callback({ credential: 'fixture' }));
+  vi.setSystemTime(Date.now() + 901_000);
+  await act(async () => probe.resolve(Response.json({ authenticated: false })));
+  expect(exchange).not.toHaveBeenCalled();
+});
+
+it('keeps the full iframe timeout for a returning guest', async () => {
+  safeLocalStorage()?.setItem('om:account-change', 'prior');
   await act(async () => root.render(<Hosted />));
   await act(async () => vi.advanceTimersByTimeAsync(OD_SILENT_SIGNIN_TIMEOUT_MS - 1));
   expect(prompt).not.toHaveBeenCalled();

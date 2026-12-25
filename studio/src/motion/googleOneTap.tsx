@@ -208,7 +208,7 @@ export function consumeOneTapLogoutSuppression(): boolean {
   return suppressed;
 }
 
-export function loadGoogleGisScript(timeoutMs = GOOGLE_GIS_LOAD_TIMEOUT_MS): Promise<GoogleAccountsIdApi> {
+export function loadGoogleGisScript(timeoutMs = GOOGLE_GIS_LOAD_TIMEOUT_MS, signal?: AbortSignal): Promise<GoogleAccountsIdApi> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return Promise.reject(new Error('script_load_failed'));
   }
@@ -225,6 +225,7 @@ export function loadGoogleGisScript(timeoutMs = GOOGLE_GIS_LOAD_TIMEOUT_MS): Pro
 
     const cleanup = () => {
       window.clearTimeout(timer);
+      signal?.removeEventListener('abort', fail);
       scriptEl?.removeEventListener('load', onLoad);
       scriptEl?.removeEventListener('error', onError);
     };
@@ -253,6 +254,7 @@ export function loadGoogleGisScript(timeoutMs = GOOGLE_GIS_LOAD_TIMEOUT_MS): Pro
     };
 
     const timer = window.setTimeout(fail, timeoutMs);
+    signal?.addEventListener('abort', fail, { once: true });
 
     if (!scriptEl) {
       scriptEl = document.createElement('script');
@@ -769,11 +771,13 @@ export function useMotionGoogleOneTap({
     const generationAtStart = oneTapGeneration;
     let disposed = false;
     let timerId: number | null = null;
+    let expiryTimer: number | undefined;
     const abortController = new AbortController();
 
     const cancelRun = () => {
       if (disposed) return;
       disposed = true;
+      window.clearTimeout(expiryTimer);
       if (timerId !== null) {
         window.clearTimeout(timerId);
         timerId = null;
@@ -812,6 +816,12 @@ export function useMotionGoogleOneTap({
     const promptNotBefore = Date.now() + (isExplicitRetry ? 0 : Math.max(0, delayMs - pageAgeRef.current()));
 
     void (async () => {
+      // Let the account effect start its silent check before requesting a binding.
+      await Promise.resolve();
+      if (!stillGuest()) return;
+      const startedAt = Date.now();
+      const startedMono = performance.now();
+      let lifetimeMs: number;
       // Acquire a one-time anti-replay challenge bound to a same-origin HttpOnly cookie.
       let challenge: { challengeId: string; nonce: string; clientId: string; expiresAt: string };
       try {
@@ -823,7 +833,7 @@ export function useMotionGoogleOneTap({
           signal: createFetchSignal(abortController.signal, exchangeTimeoutMs),
         });
         if (!challengeRes.ok) {
-          if (challengeRes.status !== 404 && !isStale()) {
+          if (!isStale()) {
             const errData = (await challengeRes.json().catch(() => null)) as {
               code?: string;
               message?: string;
@@ -845,7 +855,12 @@ export function useMotionGoogleOneTap({
           return;
         }
         const payload = (await challengeRes.json()) as Partial<typeof challenge>;
-        if (!payload.challengeId || !payload.nonce || !payload.clientId) {
+        // HTTP Date has second precision. Count network time against the lifetime
+        // and use the earlier of wall and monotonic deadlines after a clock change.
+        const serverDate = Date.parse(challengeRes.headers.get('date') ?? '');
+        const issuedAt = Number.isFinite(serverDate) ? serverDate + 1000 : startedAt;
+        lifetimeMs = Math.min(900_000, Date.parse(payload.expiresAt ?? '') - issuedAt);
+        if (!payload.challengeId || !payload.nonce || !payload.clientId || !Number.isFinite(lifetimeMs) || lifetimeMs <= 0) {
           if (!isStale()) {
             void trackMotion('onetap_prompt_observed', {
               surface: 'motion_web',
@@ -878,10 +893,21 @@ export function useMotionGoogleOneTap({
       }
 
       if (isStale()) return;
+      const remainingMs = () => lifetimeMs - Math.max(Date.now() - startedAt, performance.now() - startedMono);
+      const expired = () => {
+        if (remainingMs() > 0) return false;
+        if (!isStale()) {
+          settleWithoutSignIn();
+          cancelRun();
+          if (explicitButton) onErrorRef.current?.('Sign-in expired. Please try again.', 'CHALLENGE_INVALID');
+        }
+        return true;
+      };
+      if (expired()) return;
       if (explicitButton) challengeReadyRef.current?.(challenge.challengeId);
 
       // Contact Google only once a valid challenge shows One Tap is available here (5000ms load timeout).
-      const gis = await loadGoogleGisScript(loadTimeoutMs).then(
+      const gis = await loadGoogleGisScript(loadTimeoutMs, abortController.signal).then(
         api => api,
         () => null,
       );
@@ -913,6 +939,7 @@ export function useMotionGoogleOneTap({
       }
 
       if (!stillGuest()) return settleWithoutSignIn();
+      if (expired()) return;
       const isDesktopViewport = window.innerWidth >= ONETAP_DESKTOP_MIN_WIDTH;
       const currentDeviceType: 'desktop' | 'mobile' = isDesktopViewport ? 'desktop' : 'mobile';
       if (isDesktopViewport) {
@@ -968,7 +995,7 @@ export function useMotionGoogleOneTap({
         cancel_on_tap_outside: false,
         ...(isDesktopViewport ? { prompt_parent_id: ONETAP_ANCHOR_ID } : {}),
         callback: (credentialResponse: GoogleCredentialResponse) => {
-          if (!stillGuest()) return;
+          if (credentialReceived || !stillGuest() || expired()) return;
           const idToken = credentialResponse?.credential?.trim();
           if (!idToken) { settleWithoutSignIn(); return; }
           credentialReceived = true;
@@ -1004,6 +1031,10 @@ export function useMotionGoogleOneTap({
                 if (state === 'authenticated') return syncExistingSession();
                 if (state !== 'guest') return settleWithoutSignIn();
               }
+              if (expired()) return;
+              // The server owns an exchange once submitted. Do not abort a valid
+              // sign-in or its account confirmation when the prompt deadline passes.
+              window.clearTimeout(expiryTimer);
               exchangeRes = await fetch('/auth/one-tap', {
                 method: 'POST',
                 credentials: 'same-origin',
@@ -1152,6 +1183,11 @@ export function useMotionGoogleOneTap({
 
       if (isStale()) return;
 
+      const scheduleExpiry = () => {
+        if (!isStale() && !expired()) expiryTimer = window.setTimeout(scheduleExpiry, Math.max(1, Math.ceil(remainingMs())));
+      };
+      scheduleExpiry();
+      if (isStale()) return;
       void trackMotion('onetap_prompt_attempt', {
         surface: 'motion_web',
         attempt_id: attemptId,

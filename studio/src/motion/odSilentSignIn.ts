@@ -5,7 +5,9 @@ import { dispatchPrivateAccountChanged } from './swrCache';
 import { useSyncExternalStore } from 'react';
 import { isDesktopApp } from '../utils/platformHost';
 import { isCloudWebMode, isEntitlementModalOpen } from './entitlementModalBus';
-import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
+import { HAD_AUTH_SESSION_KEY } from './authRecoveryStore';
+import { PRIVATE_SCOPE_STORAGE_KEY, STUDIO_LOGOUT_REVISION } from './privateAccountStorage';
+import { isEmbeddedAuthEnabled, isKnownCloudGuest } from '../utils/cloudRuntime';
 import { isBrowserTrackingSuppressed } from './tracking';
 import { getBrowserTrackingDeviceId } from './trackingDeviceId';
 import { hashMessageKey } from '../../../shared/message-key';
@@ -34,6 +36,7 @@ export const OD_SILENT_SIGNIN_OPT_OUT_KEY = 'om_od_silent_signin_opt_out' as con
 /** Lightweight same-origin landing page for the hidden frame (served by the auth routes). */
 export const OD_SILENT_SIGNIN_COMPLETE_PATH = '/auth/silent-complete' as const;
 export const OD_SILENT_SIGNIN_TIMEOUT_MS = 5000;
+const NEW_GUEST_TIMEOUT_MS = 1500;
 const AUTOMATED_AGENT_RE = /bot|crawler|spider|crawling|headless|lighthouse/i;
 
 let initialResolutionHandled = false;
@@ -86,6 +89,23 @@ export function silentSignInFrameUrl(): string {
   if (deviceId) params.set('device_id', deviceId);
   // On the merged host the sign-in routes sit under its sign-in prefix; elsewhere this is the same path.
   return apiPath(`/auth/login?${params.toString()}`);
+}
+
+// A guest shell says nothing about the website session. Preserve the full
+// window for prior Studio and landing sign-ins, and when evidence is unavailable.
+function silentSignInTimeoutMs(): number {
+  if (!isKnownCloudGuest()) return OD_SILENT_SIGNIN_TIMEOUT_MS;
+  try {
+    const session = window.sessionStorage;
+    const local = window.localStorage;
+    if ([HAD_AUTH_SESSION_KEY, 'od-cloud-accepted-account', 'od-auth-flow', 'od_onetap_suppressed_once',
+      OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY, targetsKey].some(key => session.getItem(key) !== null)
+      || [PRIVATE_SCOPE_STORAGE_KEY, STUDIO_LOGOUT_REVISION, 'om:account-change', LOGOUT_PENDING,
+        'auth.pending-revocation'].some(key => local.getItem(key) !== null)) return OD_SILENT_SIGNIN_TIMEOUT_MS;
+    return NEW_GUEST_TIMEOUT_MS;
+  } catch {
+    return OD_SILENT_SIGNIN_TIMEOUT_MS;
+  }
 }
 
 /** Loads the silent sign-in in a hidden frame; settles when the frame finishes or the timeout elapses. */
@@ -261,7 +281,7 @@ export function startOdSilentSignInIfEligible(): Promise<boolean> | null {
   initialResolutionHandled = true;
   if (!isEligibleEnvironment() || isOdSilentSignInOptedOut() || (isEmbeddedAuthEnabled() && isEntitlementModalOpen())) return null;
   const returning = finishHandoff(false);
-  inflight = odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS).then(async authenticated => {
+  inflight = odSilentSignInFrame.run(silentSignInFrameUrl(), silentSignInTimeoutMs()).then(async authenticated => {
     // Recheck: another tab may have signed out while the frame ran.
     if (!authenticated && !returning && !isOdSilentSignInOptedOut()) await startSilentSignInPageFallback();
     return authenticated;

@@ -6,9 +6,8 @@ import {
 import { AmrPilotAuthClient } from '../../src/auth/amr-pilot-auth.ts';
 import type { AppConfig } from '../../src/infra/config.ts';
 
-export async function checkExplicitSessions(
-  config: AppConfig, extractCookieValue: (headers: string[], name: string) => string | null,
-) {
+export function oneTapSessionFixture(config: AppConfig, lifetimeMs = 300_000) {
+  const consumed = new Set<string>();
   const store = new InMemoryAuthStore();
   const cache = new InMemoryAuthCache();
   let attempt = 0;
@@ -16,15 +15,20 @@ export async function checkExplicitSessions(
     apiUrl: config.OPENDESIGN_API_URL!, internalToken: config.OPENDESIGN_INTERNAL_API_TOKEN!,
     oneTapApiUrl: config.OPENDESIGN_ONE_TAP_INTERNAL_URL!, oneTapInternalToken: config.OPENDESIGN_ONE_TAP_INTERNAL_TOKEN!,
     cache,
-    fetcher: async input => {
+    fetcher: async (input, init) => {
       const pathname = new URL(String(input)).pathname;
       if (pathname.endsWith('/challenge')) return Response.json({
-        challengeId: `fixture-${++attempt}`, nonce: 'fixture-nonce', clientId: 'fixture-client', expiresAt: new Date(Date.now() + 300_000).toISOString(),
+        challengeId: `fixture-${++attempt}`, nonce: 'fixture-nonce', clientId: 'fixture-client', expiresAt: new Date(Date.now() + lifetimeMs).toISOString(),
       });
-      if (pathname.endsWith('/exchange')) return Response.json({
-        ok: true, authUserId: 'ba_fixture', appUserId: 'app_fixture', email: 'fixture@example.test',
-        name: 'Fixture', image: null, isNewUser: false, planTier: 'free',
-      });
+      if (pathname.endsWith('/exchange')) {
+        const { challengeId } = JSON.parse(String(init?.body));
+        if (consumed.has(challengeId)) return Response.json({ code: 'CHALLENGE_INVALID' }, { status: 400 });
+        consumed.add(challengeId);
+        return Response.json({
+          ok: true, authUserId: 'ba_fixture', appUserId: 'app_fixture', email: 'fixture@example.test',
+          name: 'Fixture', image: null, isNewUser: false, planTier: 'free',
+        });
+      }
       if (pathname.endsWith('/identity/ba_fixture')) return Response.json({
         active: true, status: 'active', authUserId: 'ba_fixture', appUserId: 'app_fixture', email: 'fixture@example.test',
         name: 'Fixture', image: null, workspace: { workspaceId: 'ws_fixture', workspaceName: 'Fixture', workspaceType: 'personal', workspaceMemberId: 'wm_fixture', role: 'owner', lifecycleState: 'active', effectiveWriteAccess: 'writable' },
@@ -43,6 +47,13 @@ export async function checkExplicitSessions(
       ...(challengeId ? { 'x-one-tap-challenge': challengeId } : {}),
     }, body: JSON.stringify(body) });
 
+  return { app, cache, post, consumed };
+}
+
+export async function checkExplicitSessions(
+  config: AppConfig, extractCookieValue: (headers: string[], name: string) => string | null,
+) {
+  const { app, post } = oneTapSessionFixture(config, 900_000);
   let previousSession = '';
   for (const terminal of ['cancel', 'finish', 'switch'] as const) {
     const challenge = await post('/auth/one-tap/challenge', { explicit: true }, previousSession);
@@ -53,7 +64,7 @@ export async function checkExplicitSessions(
     const exchange = await post('/auth/one-tap', { challengeId, idToken: 'fixture-token' }, `${name}=${value}; ${previousSession}`);
     assert.equal(exchange.status, 200);
     const issuedContext = exchange.headers.getSetCookie().find(header => header.startsWith(name + '='));
-    assert.ok(issuedContext && !issuedContext.includes('Max-Age=0'), 'Explicit context survives exchange until account confirmation');
+    assert.ok(issuedContext?.includes('Max-Age=300'), 'Explicit context survives exchange until account confirmation');
     const session = extractCookieValue(exchange.headers.getSetCookie(), SESSION_COOKIE_NAME)!;
     const cookie = `${name}=${value}; ${SESSION_COOKIE_NAME}=${session}`;
     const action = terminal === 'switch' ? 'finish' : terminal;
