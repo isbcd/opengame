@@ -102,6 +102,7 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
   }, [activeItem?.id]);
 
   const { topComments, repliesByParent } = useMemo(() => {
+    const byId = new Map(comments.map(comment => [comment.id, comment]));
     const tops: HtmlCommunityComment[] = [];
     const byParent = new Map<string, HtmlCommunityComment[]>();
     for (const comment of comments) {
@@ -109,9 +110,17 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
         tops.push(comment);
         continue;
       }
-      const list = byParent.get(comment.parentId) ?? [];
+      // Keep the reply target intact while displaying descendants under the thread root.
+      let root = byId.get(comment.parentId);
+      const visited = new Set([comment.id]);
+      while (root?.parentId && !visited.has(root.id)) {
+        visited.add(root.id);
+        root = byId.get(root.parentId);
+      }
+      if (!root || root.parentId) continue;
+      const list = byParent.get(root.id) ?? [];
       list.push(comment);
-      byParent.set(comment.parentId, list);
+      byParent.set(root.id, list);
     }
     return { topComments: tops, repliesByParent: byParent };
   }, [comments]);

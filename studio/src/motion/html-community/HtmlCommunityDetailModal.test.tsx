@@ -131,6 +131,40 @@ describe('HtmlCommunityDetailModal', () => {
     });
   });
 
+  it('shows a posted reply to another reply in the original thread', async () => {
+    const reply = { ...SAMPLE_COMMENT, id: 'reply', parentId: SAMPLE_COMMENT.id, body: 'Agreed' };
+    const nested = { ...reply, id: 'nested', parentId: reply.id, body: 'Thank you' };
+    vi.mocked(htmlCommunityClient.fetchItem).mockResolvedValueOnce({
+      item: SAMPLE_ITEMS[0]!, comments: [SAMPLE_COMMENT, reply], related: [],
+      viewer: { liked: false, bookmarked: false, reactions: [] },
+    });
+    const post = vi.spyOn(htmlCommunityClient, 'addComment').mockResolvedValue({
+      comment: nested, comments: [SAMPLE_COMMENT, reply, nested],
+    });
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <I18nProvider locale="en">
+          <HtmlCommunityDetailModal
+            itemId="item-1" poolItems={SAMPLE_ITEMS} onClose={() => {}} onRemix={() => {}}
+            onItemUpdated={() => {}} onSelectTopic={() => {}}
+          />
+        </I18nProvider>,
+      );
+    });
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-action="comments"] button')!.click(); });
+    await act(async () => { document.querySelector<HTMLButtonElement>('.om-html-comment-reply .om-html-detail-reply-btn')!.click(); });
+    const input = document.querySelector<HTMLInputElement>('.om-html-detail-comment-input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, nested.body);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    expect(post).toHaveBeenCalledWith('item-1', { body: nested.body, parentId: reply.id });
+    expect(Array.from(document.querySelectorAll('.om-html-comment-reply .om-html-detail-comment-body'), el => el.textContent))
+      .toEqual([reply.body, nested.body]);
+  });
+
   afterEach(async () => {
     await act(async () => {
       root?.unmount();
