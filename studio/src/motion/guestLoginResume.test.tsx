@@ -548,6 +548,55 @@ function enableEmbeddedLogin() {
   return () => meta.remove();
 }
 
+it.each(['Dismiss', 'Continue', 'switch account'])('protects the Home brief on prepared popup login then %s', async choice => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-09T12:00:00+08:00'));
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCloudFeatureOverridesForTest({ gameStudio: true });
+  setCloudAuthHint('guest');
+  const popup = await import('../utils/hostedPopup');
+  const hosted = vi.spyOn(popup, 'hostedPopupApi', 'get').mockReturnValue('https://accounts.example.test');
+  const bus = await import('./entitlementModalBus');
+  const modal = vi.spyOn(bus, 'openEntitlementModal').mockImplementation(() => {});
+  onTestFinished(() => { hosted.mockRestore(); modal.mockRestore(); });
+  history.replaceState(null, '', preparedIntent.returnTo);
+  seedPreparedTemplate();
+  stubGuestApi();
+  const prompt = 'Race gliders through a canyon.';
+  saveAuthPendingDraft({ action: 'create_brief', instruction: prompt, returnTo: '/explore' });
+  await mountApp();
+  const entry = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Open this project');
+  await act(async () => entry!.click());
+  const offer = modal.mock.calls.at(-1)![0].onOfferContinue!;
+  const api = stubSignedInApi();
+  setCloudAuthHint('authenticated');
+  await act(async () => window.dispatchEvent(new Event('motion:account-changed')));
+  await settle();
+  await act(async () => { await offer(); });
+  await settle();
+  const banner = () => host.querySelector('[data-kind="pending_draft"]');
+  expect(banner()).toBeTruthy();
+  expect(projectPosts(api.calls)).toEqual([]);
+  if (choice === 'switch account') {
+    act(() => { setPrivateSwrIdentity({ userId: 'user-2', workspaceId: 'ws-2' }); });
+    expect(banner()).toBeNull();
+    expect(projectPosts(api.calls)).toEqual([]);
+    return;
+  }
+  const button = [...banner()!.querySelectorAll('button')].find(item => item.textContent === choice);
+  await act(async () => button!.click());
+  await settle();
+  if (choice === 'Continue') {
+    expect(projectPosts(api.calls)).toEqual([SAMPLE]);
+    expect(location.pathname).toBe('/editor/' + SAMPLE);
+    expect(readAuthPendingDraft()).toMatchObject({ action: 'create_brief', instruction: prompt });
+  } else {
+    expect(projectPosts(api.calls)).toEqual([]);
+    await returnFromLogin('/explore');
+    expect(host.querySelector<HTMLTextAreaElement>('.om-home-agent-input')?.value).toBe(prompt);
+  }
+});
+
 it('does not submit a prepared project when another account signs in before confirmation', async () => {
   onTestFinished(enableEmbeddedLogin());
   history.replaceState(null, '', preparedIntent.returnTo);

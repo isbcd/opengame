@@ -538,12 +538,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         }
         const target = parent.pathname + parent.search + parent.hash;
         if (!isCurrentPrivateStorageEpoch(epoch) || !matchesAuthReturnPath(target)) return;
-        if (prepared) {
-          saveAuthPendingDraft({ ...intent, returnTo: target, autoResume: false });
-          return;
-        }
         setOpening({ epoch, draft: {
-          action: intent.action, templateId: intent.templateId, returnTo: target,
+          action: intent.action, templateId: intent.templateId, projectId: intent.projectId, returnTo: target,
           idempotencyKey: intent.idempotencyKey ?? crypto.randomUUID(), savedAt: Date.now(),
         } });
       };
@@ -566,6 +562,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       window.location.assign(loginUrl);
     }
   }, [cloudWeb]);
+  const openingRef = useRef(opening);
+  useLayoutEffect(() => { openingRef.current = opening; }, [opening]);
   const resumePendingDraft = useCallback(async (draft: AuthPendingDraft): Promise<boolean> => {
     // Home drafts are restored by the original composer, never replayed.
     if (isHomeBriefDraftAction(draft.action)) return false;
@@ -613,7 +611,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     }
     if (!matchesAuthReturnPath(draft.returnTo)) return false;
     if (draft.action === 'open_template_project') {
-      return draft.projectId ? workspace.open('projects', draft.projectId, draft) : false;
+      const offer = openingRef.current;
+      const isCurrentOpening = offer?.draft === draft ? () => openingRef.current === offer && isCurrentPrivateStorageEpoch(offer.epoch) : undefined;
+      return draft.projectId ? workspace.open('projects', draft.projectId, { draft, isCurrentOpening }) : false;
     }
     if (draft.action === 'use_template' && draft.templateId) {
       return sessionId
