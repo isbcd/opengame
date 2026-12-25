@@ -488,7 +488,7 @@ export function AdsTemplateRecreateDialog({
                     disabled={productUploadPendingOrFailed}
                     className="om-hub-lightbox-cta om-ads-recreate-primary"
                     onClick={() => {
-                      reportAdsClick('ads_recreate', 'open_studio', {
+                      reportAdsClick('ads_recreate', 'start_use', {
                         templateId: template.id,
                         sceneId: targetScenarioId,
                         templateAction: 'open_edit',

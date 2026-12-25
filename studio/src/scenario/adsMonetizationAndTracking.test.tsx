@@ -178,14 +178,14 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
     });
 
     const copyBtn = document.querySelector<HTMLButtonElement>('.om-hub-lightbox-copy')!;
-    const secondaryBtn = document.querySelector<HTMLButtonElement>('.om-ads-lightbox-secondary')!;
+    const createSingleBtn = document.querySelector<HTMLButtonElement>('.om-ads-recreate-primary')!;
     const nextBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Next showcase"]')!;
     const closeBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
 
     await act(async () => {
       copyBtn.click();
       nextBtn.click();
-      secondaryBtn.click();
+      createSingleBtn.click();
       closeBtn.click();
     });
 
