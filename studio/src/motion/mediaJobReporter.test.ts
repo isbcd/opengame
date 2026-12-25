@@ -177,7 +177,7 @@ it('does not poll before acknowledgement or resurrect a task after a late reply'
 it.each([
   ['image', saved, 'SUCCEEDED'],
   ['video', job({ modality: 'video', state: 'failed', updatedAt: 2 }), 'FAILED'],
-] as const)('checks a %s job once on focus without resubmitting', async (modality, result, state) => {
+] as const)('checks the %s job once on focus without resubmitting', async (modality, result, state) => {
   lease.reporter.created(job({ modality }));
   await vi.advanceTimersByTimeAsync(1000);
   read.mockResolvedValue({ job: result });

@@ -558,3 +558,34 @@ it('reports the submitted execution and its fresh merged result without adopting
     vi.unstubAllGlobals();
   }
 });
+
+it.each(['browser', 'legacy', 'supported'])('does not submit on return in a %s host', async host => {
+  const report = vi.fn().mockResolvedValue({ ok: true, data: null });
+  vi.stubGlobal('odJobsV1', host === 'browser' ? undefined : host === 'legacy' ? {} : { report });
+  try {
+    await render();
+    await click('Selected picture');
+    await click('Edit as new version');
+    await click('Submit fixture task');
+    vi.mocked(assetRequest).mockClear();
+    const gateway = vi.mocked(gatewayRequest).mockClear();
+    gateway.mockResolvedValue({ job: job('edit', 60, 'failed') });
+    await act(async () => {
+      window.dispatchEvent(new Event('offline'));
+      window.dispatchEvent(new Event('online'));
+      window.dispatchEvent(new Event('focus'));
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(assetRequest).not.toHaveBeenCalled();
+    expect(gateway.mock.calls.map(([, , body]) => body)).toEqual(host === 'supported' ? [
+      { name: 'openmotion_assets_use', channel: 'gui', arguments: { action: 'status', jobId: 'edit' } },
+    ] : []);
+    if (host === 'supported') {
+      expect(report).toHaveBeenLastCalledWith({ jobId: 'opengame/image/edit', state: 'FAILED', seq: 1 });
+    } else {
+      expect(report).not.toHaveBeenCalled();
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
