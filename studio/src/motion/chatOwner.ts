@@ -42,7 +42,7 @@ export function bindChatAccount(account: CloudAccountSummary | null) {
   } else if (!account || account.state === 'signed-out') owners.update();
 }
 
-export function captureChatSubmission() {
+export function captureChatSubmission(observeOnly = false) {
   if (isDesktopApp() || !(getCachedCloudDisklessMode() || hasDocumentCloudAuthMeta())) return;
-  return owners.capture(isKnownCloudGuest());
+  return owners.capture(observeOnly || isKnownCloudGuest());
 }

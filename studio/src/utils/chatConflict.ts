@@ -42,10 +42,10 @@ export function clearCardRetry(card: string) {
 
 export function chatConflict(error: unknown, t: Translate, submission?: ChatSubmission, text?: string, card?: string) {
   const conflict = error as { status?: number; code?: string; current?: ChatOwner & { label: string } };
-  if (conflict?.status !== 409 || !conflict.current) return;
-  const { user, workspace, label } = conflict.current;
+  if (conflict?.status !== 409) return;
+  const { user, workspace } = conflict.current ?? {};
   if (conflict.code === 'DRAFT_WORKSPACE_MISMATCH') {
-    if ((text || card) && user === submission?.binding.owner?.user && user === captureChatSubmission()?.binding.owner?.user) {
+    if ((text || card) && user && workspace && user === submission?.binding.owner?.user && user === captureChatSubmission()?.binding.owner?.user) {
       try {
         writeStorage('session', workspaceRetryKey, JSON.stringify({
           user, workspace, text: text ?? '', card, route: currentReturnToPath(), expires: Date.now() + 15 * 60_000,
@@ -57,6 +57,15 @@ export function chatConflict(error: unknown, t: Translate, submission?: ChatSubm
     return t('Your workspace changed. Refresh the page and send again.');
   }
   if (conflict.code !== 'DRAFT_OWNER_MISMATCH') return;
-  if (submission) submission.retry = { user, workspace };
-  return t('You are now signed in as {account}. Sending again will use this account and charge its credits.', { account: label });
+  if (submission) submission.ownerMismatch = { revision: submission.session?.revision };
+  return t('Account changed. Nothing was sent. Switch back to the original account to retry.');
+}
+
+export function canRetryCard(submission?: ChatSubmission) {
+  if (!submission?.ownerMismatch) return true;
+  const current = captureChatSubmission(true);
+  const owner = submission.binding.owner;
+  return Boolean(owner && current?.session && current.session === submission.session
+    && current.session.revision !== submission.ownerMismatch.revision
+    && current.binding.owner?.user === owner.user && current.binding.owner.workspace === owner.workspace);
 }

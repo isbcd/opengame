@@ -1,7 +1,7 @@
 import type { ChatSend, ChatQueueEdit } from './chatSend';
-import { subscribeAccountChanged } from '../gameHostBoundary/account';
+import { draftRoute, takeRejectedDraft } from './rejectedChatDraft';
 import { manualSubmission, type ChatSubmission } from '../../../shared/chat-submission';
-import { captureChatSubmission, onceChatAccountBound } from '../motion/chatOwner';
+import { captureChatSubmission } from '../motion/chatOwner';
 import { SuspenseMountSignal } from './SuspenseMountSignal';
 import { SessionActions } from '../contexts/SessionActions';
 import { buildResendTurnOptions, resolveFallbackCloudModel, type TurnRecoveryMode } from './pilotFallbackModel';
@@ -19,7 +19,7 @@ import { getGameRoot } from '../gameHostBoundary/chrome';
 import { captureStorageScope, readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Suspense, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Suspense, useCallback, useContext, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { designRoutes, findDesignScenario } from '../../../shared/design-project';
 import { designClient } from '../design/designClient';
@@ -123,7 +123,7 @@ import { GameStudioEntry } from './GameStudioEntry';
 import { HostAppHandoff } from './HostAppHandoff';
 import { hostAppLabel } from '../../../shared/host-default-agent';
 import { compactDirLabel, isInternalManagedStorageDir } from './changedFilePaths';
-import { restoreWorkspaceRetry, type AccountHandoffResume } from './useAccountHandoff';
+import { useDraftRecovery, type AccountHandoffResume } from './useAccountHandoff';
 import type { SuperAgentTurnFeedbackSubmit } from './ExecutionTimeline';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import { loadApprovalCardComponent, loadExecutionTimelineComponent } from './executionTimelinePreload';
@@ -168,7 +168,7 @@ import {
 } from './ModeComposerControls';
 import { CreationHome } from './CreationHome';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
-import { getPrivateAccountLeaveEpoch, getPrivateSwrIdentity } from '../motion/swrCache';
+import { getPrivateSwrIdentity } from '../motion/swrCache';
 import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
@@ -748,6 +748,9 @@ export function ConversationStream({
     if (!draftSeed || appliedDraftSeedRef.current === draftSeed.id) return;
     appliedDraftSeedRef.current = draftSeed.id;
     if (draftSeed.restoreOnly && (composerRef.current?.getSnapshot().text || attachmentsRef.current.length)) return;
+    applySeed(draftSeed);
+  }, [draftSeed]);
+  const applySeed = useEffectEvent((draftSeed: Omit<SuperAgentDraftSeed, 'id'>) => {
     if (draftSeed.attachments) onAttachmentsChange(draftSeed.attachments);
     draftSubmission.current = draftSeed.submission;
     invalidatePendingUploads();
@@ -775,7 +778,7 @@ export function ConversationStream({
     }
     if (draftSeed.remix) triggerRemixAttention();
     requestAnimationFrame(() => composerRef.current?.focus());
-  }, [draftSeed, onAttachmentsChange, chat?.messages.length, enterMode, invalidatePendingUploads, resetModeOptions, triggerRemixAttention]);
+  });
 
   // Runs after the `draftSeed` effect so a handoff switching chats in the same commit keeps its
   // seeded prompt and attachments, while any ordinary task switch cancels in-flight uploads and
@@ -793,6 +796,9 @@ export function ConversationStream({
     submittingRef.current = false;
     if (!seededThisCommitRef.current && !restoredStudioRef.current) {
       pendingDraftRequestIdRef.current = null;
+      draftSubmission.current = undefined;
+      pendingHiddenInstructionsRef.current = undefined;
+      pendingContextTagsRef.current = undefined;
       exampleDraftRef.current = null;
       setSelectedStarter(null);
       setText('');
@@ -1583,17 +1589,13 @@ export function ConversationStream({
     restoredStudioRef.current = false;
   });
 
-  const ownerEpoch = getPrivateAccountLeaveEpoch();
-  useEffect(() => {
-    if (!active || draftSeed || cloudGuest) return;
-    const restore = () => {
-      restoreWorkspaceRetry(ownerEpoch, composerRef, attachmentsRef, setText);
-    };
-    restore();
-    const unsubscribeBound = onceChatAccountBound(restore);
-    const unsubscribeChanged = subscribeAccountChanged(restore);
-    return () => { unsubscribeBound(); unsubscribeChanged(); };
-  }, [active, cloudGuest, draftSeed, effectiveScopeKey, ownerEpoch]);
+  const readyForRecovery = active && !cloudGuest && !loading && (!activeUploadChatId || activeUploadChatId === chat?.id);
+  useDraftRecovery(readyForRecovery, effectiveScopeKey, draftSeed, composerRef, attachmentsRef, setText, () => {
+    const saved = takeRejectedDraft(draftRoute(activeUploadChatId, draftStudio));
+    if (!saved) return false;
+    applySeed(saved);
+    return true;
+  });
 
   // Back from the sign-in page started by the send button: put the guest's draft back once (OPEND-6277),
   // with its picked template and, for a prefilled "make a game based on …", the same replaceable example.
@@ -2022,7 +2024,7 @@ export function ConversationStream({
   };
 
   const restoreComposerDraft = (snapshot: ComposerDraft & { scopeKey: string; editingQueuedId?: string | null }) => {
-    if (!mountedRef.current || effectiveScopeKeyRef.current !== snapshot.scopeKey) {
+    if (snapshot.submission?.ownerMismatch || !mountedRef.current || effectiveScopeKeyRef.current !== snapshot.scopeKey) {
       return;
     }
     const currentSnap = composerRef.current?.getSnapshot();
@@ -2765,7 +2767,7 @@ export function ConversationStream({
           interactionTrack: enableCreativeAlign ? 'creative-align' : 'direct',
           supportsChoiceCard: enableCreativeAlign,
         });
-        if (!ok) {
+        if (!ok && !submission?.ownerMismatch) {
           if (canMergeChoiceCardDraft && activeCardDraft) {
             activeChoiceCardDraftRef.current = activeCardDraft;
           }

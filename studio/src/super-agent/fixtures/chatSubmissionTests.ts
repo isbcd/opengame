@@ -107,7 +107,7 @@ export function registerChatSubmissionTests(
           const user = headers.get('x-studio-draft-user-id');
           const workspace = headers.get('x-studio-draft-workspace-id');
           posts.push({ user, workspace, body: JSON.parse(String(init.body)) });
-          if (user === current.user && workspace === current.workspace) return Response.json({ conversation: chat });
+          if (posts.length > 1 && user === account.user && workspace === account.workspace) return Response.json({ conversation: chat });
           await conflict.promise;
           return Response.json({ current, code: change === 'account' ? 'DRAFT_OWNER_MISMATCH' : 'DRAFT_WORKSPACE_MISMATCH' }, { status: 409 });
         }
@@ -155,10 +155,16 @@ export function registerChatSubmissionTests(
         await harness.render(chat.id);
       }
       await vi.waitFor(() => expect(button()?.textContent).toContain('Retry'));
+      if (change === 'account') {
+        bind('second', 'shared');
+        await act(async () => button().click());
+        expect(posts).toHaveLength(1);
+        bind('first', 'shared');
+      }
       await act(async () => { const retry = button(); retry.click(); retry.click(); });
       await vi.waitFor(() => expect(posts).toHaveLength(2));
       const { requestId, ...body } = posts[0].body;
-      expect(posts[1]).toMatchObject({ user: current.user, workspace: current.workspace, body });
+      expect(posts[1]).toMatchObject({ user: account.user, workspace: account.workspace, body });
       if (change === 'account') expect(posts[1].body.requestId).toBe(requestId);
       checkDraft();
     });
@@ -180,7 +186,7 @@ export function registerChatSubmissionTests(
     bind('first');
     skins.startAgentEdit(gameId, { prompt, kind: 'gameplay' });
     skins.finishAgentEdit(gameId);
-    onTestFinished(() => { skins.clearAgentEdit(gameId); bindChatAccount(null); setCachedCloudDisklessMode(null); });
+    onTestFinished(() => { skins.clearAgentEdit(gameId); bindChatAccount(null); setPrivateSwrIdentity(null); setCachedCloudDisklessMode(null); });
     const fallback = globalThis.fetch;
     const writes: string[][] = [];
     const targets: unknown[] = [];
@@ -210,10 +216,18 @@ export function registerChatSubmissionTests(
     bind('second');
     await act(async () => save.resolve(undefined));
     await vi.waitFor(() => expect(writes).toEqual([['first', next]]));
-    await vi.waitFor(() => expect(getComposerEditor(getContainer()).textContent).toBe(next));
-    expect(document.body.textContent).toContain('Second');
+    expect(getComposerEditor(getContainer()).textContent).toBe('');
     await act(async () => getContainer().querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
-    await vi.waitFor(() => expect(writes).toEqual([['first', next], ['second', next]]));
+    expect(writes).toHaveLength(1);
+    await act(async () => {
+      bind('first');
+      setPrivateSwrIdentity({ userId: 'first', workspaceId: 'shared' });
+      dispatchPrivateAccountChanged(false);
+    });
+    await vi.waitFor(() => expect(getComposerEditor(getContainer()).textContent).toBe(next));
+    expect(document.body.textContent).toContain('Switch back to the original account');
+    await act(async () => getContainer().querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+    await vi.waitFor(() => expect(writes).toEqual([['first', next], ['first', next]]));
     expect(targets[0]).toHaveLength(1);
     expect(targets[1]).toEqual(targets[0]);
   });
@@ -321,12 +335,12 @@ export function registerChatSubmissionTests(
     await vi.waitFor(() => expect(writes).toEqual([['shared', prompt], ['next', prompt]]));
   });
 
-  it.each(['account', 'workspace'])('restores the brief and attachment when the %s changes during chat creation', async change => {
+  it.each(['account', 'workspace', 'logout', 'stale tab', 'new input'])('isolates the rejected brief and attachment during chat creation (%s)', async change => {
     const container = getContainer();
     const bind = (userId: string, id: string) => bindChatAccount({
       state: 'signed-in', userId, activeWorkspace: { id },
     } as Parameters<typeof bindChatAccount>[0]);
-    const current = change === 'account'
+    const current = change !== 'workspace'
       ? { user: 'second', workspace: 'shared', label: 'Second' }
       : { user: 'first', workspace: 'other', label: 'First' };
     const harness = setup();
@@ -341,7 +355,7 @@ export function registerChatSubmissionTests(
       if (init?.method === 'POST' && String(input).startsWith(SUPER_AGENT_API + '/chats')) {
         const headers = new Headers(init.headers);
         const body = JSON.parse(String(init.body));
-        if (writes.length && change === 'account') retryTurn = body.turn ?? body;
+        if (writes.length && change !== 'workspace') retryTurn = body.turn ?? body;
         writes.push([headers.get('x-studio-draft-user-id')!, headers.get('x-studio-draft-workspace-id')!, (body.turn ?? body).text]);
         if (writes.length > 1) return Response.json({ conversation: harness.handoffChat, turnStarted: true });
       }
@@ -357,15 +371,47 @@ export function registerChatSubmissionTests(
       attachments: [{ id: 'source', kind: 'asset', title: 'source.png', modality: 'image', versionId: 'v1' }] });
     await harness.render(null);
     await vi.waitFor(() => expect(harness.createStarted()).toBe(true));
-    bind(current.user, current.workspace);
-    await act(async () => { setPrivateSwrIdentity({ userId: current.user, workspaceId: current.workspace }); });
+    const switchTo = async (userId: string, workspaceId: string) => act(async () => {
+      bind(userId, workspaceId);
+      setPrivateSwrIdentity({ userId, workspaceId });
+    });
+    if (change !== 'stale tab') await switchTo(current.user, current.workspace);
+    if (change === 'new input') await typeInComposer(getComposerEditor(container), 'New user message');
     await act(async () => harness.settleCreate(Response.json({
-      code: change === 'account' ? 'DRAFT_OWNER_MISMATCH' : 'DRAFT_WORKSPACE_MISMATCH', current,
+      code: change !== 'workspace' ? 'DRAFT_OWNER_MISMATCH' : 'DRAFT_WORKSPACE_MISMATCH', current,
     }, { status: 409 })));
+    if (change !== 'workspace') {
+      expect(getComposerEditor(container).textContent).toBe(change === 'new input' ? 'New user message' : '');
+      expect(container.textContent).not.toContain('source.png');
+      expect(container.textContent).not.toContain(prompt);
+      expect(document.body.textContent).toContain('Switch back to the original account');
+      await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+      if (change === 'new input') {
+        await vi.waitFor(() => expect(writes[1]).toEqual(['second', 'shared', 'New user message']));
+        expect(retryTurn).not.toHaveProperty('hiddenInstructions');
+        expect(retryTurn).toMatchObject({ attachments: [] });
+        return;
+      }
+      expect(writes).toEqual([['first', 'shared', prompt]]);
+      await harness.unmount();
+      if (change === 'logout') {
+        bindChatAccount(null);
+        setPrivateSwrIdentity(null);
+        await switchTo('first', 'shared');
+        await harness.render(null);
+        expect(getComposerEditor(container).textContent).toBe('');
+        expect(container.textContent).not.toContain('source.png');
+        return;
+      }
+      await switchTo('first', 'other');
+      await harness.render(null);
+      expect(getComposerEditor(container).textContent).toBe('');
+      await switchTo('first', 'shared');
+    }
     await vi.waitFor(() => expect(getComposerEditor(container).textContent).toBe(prompt));
     expect(container.textContent).toContain('source.png');
     expect(writes).toEqual([['first', 'shared', prompt]]);
-    expect(document.body.textContent).toContain(change === 'account' ? 'Second' : 'Your workspace changed');
+    if (change === 'workspace') expect(document.body.textContent).toContain('Your workspace changed');
     if (change === 'workspace') {
       await harness.unmount();
       await harness.render(null);
@@ -374,8 +420,8 @@ export function registerChatSubmissionTests(
     }
     await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
     await vi.waitFor(() => expect(writes).toHaveLength(2));
-    expect(writes[1]).toEqual([current.user, current.workspace, prompt]);
-    if (change === 'account') expect(retryTurn).toMatchObject({ hiddenInstructions: 'Keep the brief', attachments: [{ id: 'source' }] });
+    expect(writes[1]).toEqual(['first', change === 'workspace' ? 'other' : 'shared', prompt]);
+    if (change !== 'workspace') expect(retryTurn).toMatchObject({ hiddenInstructions: 'Keep the brief', attachments: [{ id: 'source' }] });
     expect(harness.onChatIdChange).toHaveBeenCalledTimes(1);
   });
 }

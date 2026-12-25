@@ -3,6 +3,7 @@ import type { ChatSubmission } from '../../../shared/chat-submission';
 import { captureChatSubmission } from '../motion/chatOwner';
 import { AcceptedChatOutsideScope } from '../utils/chatResponseScope';
 import { chatConflict } from '../utils/chatConflict';
+import { accountMismatch, draftRoute, holdRejectedDraft } from './rejectedChatDraft';
 import { artifactKindFromContentType } from './artifactContentType';
 import { SessionActionsInViewer } from '../contexts/SessionActions';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
@@ -802,11 +803,16 @@ export function SuperAgentWorkspace({
     });
   }, [externalGameRemixSeed]);
   const [pendingAutoSends, setPendingAutoSends] = useState<QueuedAutoSendHandoff[]>([]);
-  // A late conflict may restore the rejected draft only on its original route, into an empty editor.
+  const returnRoute = draftRoute(chatId, studio);
   const restoreRejectedDraft = useCallback((route: number, error: unknown, draft: Omit<SuperAgentDraftSeed, 'id'>) => {
+    if (accountMismatch(error)) {
+      holdRejectedDraft(returnRoute, draft);
+      showConflict(error, draft.submission);
+      return;
+    }
     if (composerScopeRef.current.route !== route || !showConflict(error, draft.submission, draft.text)) return;
     setDraftSeed({ ...draft, id: ++handoffSeqRef.current, restoreOnly: true });
-  }, [showConflict]);
+  }, [returnRoute, showConflict]);
   const pendingAutoSend = pendingAutoSends.find(entry => !entry.inFlight);
   const pendingExternalHandoff = usePendingSuperAgentHandoff();
   const dispatchedHandoffIdsRef = useRef<Set<number>>(new Set());
@@ -1548,6 +1554,7 @@ export function SuperAgentWorkspace({
       : null;
     latestSnapshot.current = null;
     pendingCreatedChatIdRef.current = null;
+    setDraftSeed(null);
     setActiveChat(null);
     setLoadingChat(false);
     setLoadFailed(false);
@@ -2081,10 +2088,7 @@ export function SuperAgentWorkspace({
 
   const resumeRequestIds = useRef(new Map<string, string>());
   const handleSend: ChatSend = async (text, meta) => {
-    // The composer's draft and attachments belong to the conversation on screen and to its blank-draft generation.
-    // Once the user has opened another conversation or reset the blank task, a finished or failed send leaves that
-    // composer alone, while a first send that materializes this draft into its own chat keeps the same scope and
-    // still clears the attachments it sent (OPEND-6641, OPEND-6676).
+    // A late result can only update its original composer, including a draft materialized in place.
     const submission = meta?.submission ?? captureChatSubmission();
     const outgoingAttachments = meta?.overrideAttachments ?? attachmentsRef.current;
     const { key: sendScopeKey, route } = composerScopeRef.current;
@@ -2171,7 +2175,7 @@ export function SuperAgentWorkspace({
         if (meta.continuationKey) throw Object.assign(new Error(t('Could not continue the conversation. Try again.')), { status: 409 });
         return false;
       }
-      if ((!scopeStillOwned() || meta?.gamePrompt) && (error as { current?: unknown })?.current) {
+      if (accountMismatch(error) || ((!scopeStillOwned() || meta?.gamePrompt) && (error as { current?: unknown })?.current)) {
         const { mode, requestId, hiddenInstructions, contextTags } = meta ?? {};
         restoreRejectedDraft(route, error, { text, submission, mode, requestId, hiddenInstructions, contextTags, attachments: outgoingAttachments });
         return !scopeStillOwned();
@@ -2265,6 +2269,7 @@ export function SuperAgentWorkspace({
       return true;
     } catch (error) {
       if (error instanceof AcceptedChatOutsideScope) return true;
+      if (accountMismatch(error)) holdRejectedDraft(returnRoute, { ...patch, mode: patch.mode ?? undefined, submission });
       if (!showConflict(error, submission, patch.text)) showToast(error instanceof Error ? error.message : t('Could not update queued message'));
       return false;
     } finally {
@@ -3739,7 +3744,7 @@ export function SuperAgentWorkspace({
         }
       } catch (error) {
         if (error instanceof AcceptedChatOutsideScope) return;
-        if (!scopeStillOwned()) return restoreRejectedDraft(route, error, { ...buildHandoffDraftSeed(0, payload), attachments: handoffAttachments });
+        if (accountMismatch(error) || !scopeStillOwned()) return restoreRejectedDraft(route, error, { ...buildHandoffDraftSeed(0, payload), attachments: handoffAttachments });
         const conflict = showConflict(error, payload.submission, payload.prompt);
         const activeRunning = conversations.filter(item => item.state === 'running').length;
         const wfId = handoffAttachments.find(item => item.kind === 'workflow')?.id;

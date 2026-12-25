@@ -39,14 +39,14 @@ it.each([['second', 'shared'], ['first', 'other']])('pins Home through a queued 
     .toEqual(Array(3).fill(['first', 'shared']));
 });
 
-it('binds the first guest login once and requires an explicit send to accept another account', async () => {
+it('keeps the first guest login even on manual retry after a conflict', async () => {
   setCloudAuthHint('guest');
   const draft = captureChatSubmission()!;
   bind('first', 'shared');
   bind('second', 'shared');
-  draft.retry = { user: 'second', workspace: 'shared' };
+  draft.ownerMismatch = { revision: draft.session?.revision };
   expect((await chatHeaders(draft))['x-studio-draft-user-id']).toBe('first');
-  expect((await chatHeaders(manualSubmission(draft)))['x-studio-draft-user-id']).toBe('second');
+  expect((await chatHeaders(manualSubmission(draft)))['x-studio-draft-user-id']).toBe('first');
   expect((await chatHeaders(draft))['x-studio-draft-user-id']).toBe('first');
 });
 

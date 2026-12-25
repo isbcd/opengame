@@ -335,8 +335,9 @@ describe('per-locale lazy i18n loading', () => {
       expect(isLocaleNamespaceLoaded(locale, 'super-agent')).toBe(false);
       const message = (code: string) => chatConflict({ status: 409, code, current }, (key, vars) => translate(locale, key, vars));
       const account = message('DRAFT_OWNER_MISMATCH');
-      expect(account, locale).toContain(current.label);
-      expect(account, locale).not.toContain('You are now signed in as');
+      expect(account, locale).toBeTruthy();
+      expect(account, locale).not.toContain(current.label);
+      expect(account, locale).not.toBe('Account changed. Nothing was sent. Switch back to the original account to retry.');
       const workspace = message('DRAFT_WORKSPACE_MISMATCH');
       expect(workspace, locale).toBeTruthy();
       expect(workspace, locale).not.toBe('Your workspace changed. Refresh the page and send again.');

@@ -82,10 +82,8 @@ test('mounted translations reuse Studio overrides, load by locale and include la
   assert.notEqual(tools.errorNoticeMessage(unknown), unknown);
   for (const { locale } of ui.languages) {
     if (locale === 'en') continue;
-    const key = 'You are now signed in as {account}. Sending again will use this account and charge its credits.';
-    const message = ui.translate(locale, key, { account: 'CurrentUser' });
-    assert.ok(message.includes('CurrentUser'));
-    assert.notEqual(message, key.replace('{account}', 'CurrentUser'), locale);
+    const key = 'Account changed. Nothing was sent. Switch back to the original account to retry.';
+    assert.notEqual(ui.translate(locale, key), key, locale);
     const workspace = 'Your workspace changed. Refresh the page and send again.';
     assert.notEqual(ui.translate(locale, workspace), workspace, locale);
   }

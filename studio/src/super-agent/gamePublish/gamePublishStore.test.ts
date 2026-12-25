@@ -671,7 +671,7 @@ describe('gamePublishStore', () => {
     expect(await gamePublishActions.portWechatGame(input.artifactId, submission)).toBe(false);
     expect(startBgTask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ submission }));
     expect(gamePublishSessionFor(input.artifactId)).toMatchObject({
-      gameId: input.gameId, wechat: { actionError: expect.stringContaining('Second'), busyAction: undefined },
+      gameId: input.gameId, wechat: { actionError: expect.stringContaining('Switch back to the original account'), busyAction: undefined },
     });
   });
 

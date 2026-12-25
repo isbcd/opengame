@@ -7,31 +7,35 @@ export type ChatSubmission = {
   binding: Binding;
   initial?: Promise<ChatOwner | undefined>;
   unconfirmed?: boolean;
-  /** Offered only by a conflict shown to the user. Automatic continuations keep the original binding. */
-  retry?: ChatOwner;
+  /** Shared only within this mount and signed-in lifetime. A logout retires all pending drafts. */
+  session?: { revision: number };
+  ownerMismatch?: { revision?: number };
 };
 
 /** One binding per verified session scope. Cold starts and guests acquire their first owner exactly once. */
 export function createChatOwners(resolve?: (observed: () => ChatOwner | undefined) => Promise<ChatOwner | undefined>) {
   let binding: Binding = {};
+  let session = { revision: 0 };
   return {
     capture(guest = false): ChatSubmission {
       // Start a cold read at the user action, before waiting for an upload, save or queue.
-      if (binding.owner || !resolve || guest) return { binding };
+      if (binding.owner || !resolve || guest) return { binding, session };
       // The click's own response can arrive after a newer account has already been published.
       const scope = binding;
       const initial = resolve(() => scope.owner).catch(() => {
         console.warn('Could not read the current account for chat submission');
         return undefined;
       });
-      return { binding, initial };
+      return { binding, initial, session };
     },
     update(user?: string, workspace?: string) {
       if (!user) {
+        session = { revision: 0 };
         if (binding.owner) binding = {};
         return;
       }
       if (binding.owner) binding = {};
+      session.revision++;
       binding.owner = { user, workspace };
     },
   };
@@ -39,7 +43,7 @@ export function createChatOwners(resolve?: (observed: () => ChatOwner | undefine
 
 export function manualSubmission(original: ChatSubmission | undefined) {
   if (original?.unconfirmed) return;
-  return original?.retry ? { binding: { owner: original.retry } } : original;
+  return original;
 }
 
 export async function chatHeaders(submission?: ChatSubmission): Promise<Record<string, string>> {

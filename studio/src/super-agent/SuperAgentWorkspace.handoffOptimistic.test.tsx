@@ -507,6 +507,7 @@ for (const autoSend of [true, false]) {
   it.each(hydrationCases)(`${autoSend ? 'Home handoff' : 'Studio send'} during $stage hydration ($change)`, async testCase => {
     const harness = createHarness({ hydration: testCase });
     const hydration = harness.hydration!;
+    const restore = hydration.rejected && testCase.change === 'workspace';
     const prompt = 'Make a bottle ad';
     queueSuperAgentHandoff({
       prompt, newChat: true, autoSend,
@@ -526,9 +527,9 @@ for (const autoSend of [true, false]) {
     } else {
       expect(harness.onChatIdChange).not.toHaveBeenCalledWith(id, true);
       expect(peekCachedSuperAgentChat(id)).toBeUndefined();
-      expect(harness.container.textContent?.includes(prompt)).toBe(hydration.rejected);
-      expect(harness.container.textContent?.includes('bottle.png')).toBe(hydration.rejected);
+      expect(harness.container.textContent?.includes(prompt)).toBe(restore);
+      expect(harness.container.textContent?.includes('bottle.png')).toBe(restore);
     }
-    expect(harness.container.querySelector('.om-sa-composer-editor')?.textContent).toBe(hydration.rejected ? prompt : '');
+    expect(harness.container.querySelector('.om-sa-composer-editor')?.textContent).toBe(restore ? prompt : '');
   });
 }

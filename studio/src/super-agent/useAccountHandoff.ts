@@ -1,12 +1,12 @@
 import { manualSubmission, type ChatSubmission } from '../../../shared/chat-submission';
-import { clearCardRetry, hasCardRetry, takeWorkspaceRetry } from '../utils/chatConflict';
+import { clearCardRetry, hasCardRetry, takeWorkspaceRetry, canRetryCard } from '../utils/chatConflict';
 import type { ConversationPromptEditorHandle } from './ConversationPromptEditor';
 import { getPrivateAccountLeaveEpoch } from '../motion/swrCache';
-import { captureChatSubmission } from '../motion/chatOwner';
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { captureChatSubmission, onceChatAccountBound } from '../motion/chatOwner';
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from 'react';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import type { SuperAgentActionCard, SuperAgentResourceAttachment } from '../../../shared/super-agent';
-import { notifyAccountChanged, useAccountLifetime } from '../gameHostBoundary/account';
+import { notifyAccountChanged, subscribeAccountChanged, useAccountLifetime } from '../gameHostBoundary/account';
 import { gatewayRequest } from '../motion/gatewayClient';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { openEntitlementModal, useCloudWebMode } from '../motion/entitlementModalBus';
@@ -207,8 +207,8 @@ export function useAccountHandoff(
     if (!mounted.current || !['idle', 'failed'].includes(current.current.status)) return;
     const previous = current.current;
     if (previous.status === 'failed' && previous.reason === 'continue_failed' && submission.current) {
-      const draft = submission.current;
-      submission.current = draft.retry ? manualSubmission(draft) : captureChatSubmission();
+      if (!canRetryCard(submission.current)) return;
+      submission.current = manualSubmission(submission.current) ?? captureChatSubmission();
       transition({ status: 'resuming', plan: previous.plan });
       return;
     }
@@ -348,20 +348,35 @@ export function useAccountHandoff(
   };
 }
 
-export function restoreWorkspaceRetry(
-  ownerEpoch: number,
+export function useDraftRecovery(
+  active: boolean,
+  scope: string,
+  seed: unknown,
   composerRef: RefObject<ConversationPromptEditorHandle | null>,
   attachmentsRef: RefObject<SuperAgentResourceAttachment[]>,
   setText: (text: string) => void,
+  restoreAccount: () => boolean,
 ) {
-  // An account event can precede the scope reset. Let the new scope's effect restore instead.
-  if (ownerEpoch !== getPrivateAccountLeaveEpoch()) return;
-  const editor = composerRef.current;
-  if (!editor || editor.getSnapshot().text || attachmentsRef.current.length) return;
-  takeWorkspaceRetry(text => {
-    editor.setStructuredContent(text, [], [], { resetHistory: true });
-    if (editor.getSnapshot().text !== text) return false;
-    setText(text);
-    return true;
+  const ownerEpoch = getPrivateAccountLeaveEpoch();
+  const [publication, refresh] = useState(0);
+  const restore = useEffectEvent((epoch: number) => {
+    // A change notification can precede the editor reset. Let the new scope handle recovery.
+    if (!active || epoch !== getPrivateAccountLeaveEpoch()) return;
+    const editor = composerRef.current;
+    if (!editor || editor.getSnapshot().text || attachmentsRef.current.length || restoreAccount() || seed) return;
+    takeWorkspaceRetry(text => {
+      editor.setStructuredContent(text, [], [], { resetHistory: true });
+      if (editor.getSnapshot().text !== text) return false;
+      setText(text);
+      return true;
+    });
   });
+  useEffect(() => {
+    if (!active) return;
+    const attempt = () => refresh(n => n + 1);
+    const offBound = onceChatAccountBound(attempt);
+    const offChanged = subscribeAccountChanged(attempt);
+    return () => { offBound(); offChanged(); };
+  }, [active, scope, ownerEpoch]);
+  useEffect(() => { restore(ownerEpoch); }, [active, seed, scope, ownerEpoch, publication]);
 }
