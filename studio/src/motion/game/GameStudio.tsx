@@ -57,7 +57,7 @@ import { projectHref } from '../workspaceRouting';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { isolatedPreviewOrigin } from '../../player/lib/previewLease';
 import { isExternalEmbedRemixBlocked, useExternalPlayableGames, warmExternalGameOrigins } from './externalPlayableGames';
-import { GameMasonry, interleavePortrait } from './GameMasonry';
+import { GameMasonry, orderGameGalleryDefault } from './GameMasonry';
 import { gamesByDate } from './gameCatalogValidation';
 import { GameFeedStage, type GameReactionOrder } from './GameFeedStage';
 import { canPromptGameInteractionSignIn, isConfirmedCloudGuest, openGameInteractionSignIn, requireGameRemixSignIn } from './gameAuthPrompt';
@@ -866,7 +866,7 @@ export function GameStudio({
       setTrialCard(rawOpened);
     }
   }, [rawOpened, trialCard]);
-  const fanned = all.filter(game => game.source !== 'mine' && game.status === 'published' && coverUrl(game)).slice(0, 5);
+  const fanned = orderGameGalleryDefault(publishedAll.filter(game => Boolean(coverUrl(game))), locale).slice(0, 5);
   const searchOutcome = useMemo(() => {
     const needle = searchQuery.trim();
     // Explore lists templates and community games only; games made here live in Assets → Games.
@@ -885,7 +885,7 @@ export function GameStudio({
       ? [...result.matches].sort((a, b) => b.plays - a.plays)
       : sort === 'newest'
         ? gamesByDate(result.matches, 'createdAt')
-        : needle ? [...result.matches] : interleavePortrait(result.matches);
+        : needle ? [...result.matches] : orderGameGalleryDefault(result.matches, locale);
     return {
       matches: orderedMatches,
       fallbackKind: result.fallbackKind,
