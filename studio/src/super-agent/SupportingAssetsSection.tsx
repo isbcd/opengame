@@ -23,10 +23,12 @@ import { ConcurrencyQueueUpgradeBar } from '../motion/monetization/ConcurrencyQu
 import { useModelThumbnail } from '../motion/modelThumbnail';
 import { deterministicWaveform, resampleWaveform } from '../motion/soundPresets';
 import { formatArtifactSubDetail } from './ArtifactDeliverableCard';
+import { LiveMediaFailureGateButton } from './LiveMediaFailureGateButton';
 import { useSupportingAssetDownload, useLiveWorkspaceImages } from './useSupportingAssetActions';
 import { ParticleMatrixAudioCanvas, ParticleMatrixVisualCanvas } from './MediaLoadingParticles';
 import { formatAudioClock, useInlineAudioPlayer } from './MediaPreviewLightbox';
 import {
+  formatLiveMediaElapsed,
   formatLiveMediaStageLabel,
   isRemoteReadyLiveJob,
   resolveFrozenRemoteElapsedMs,
@@ -88,14 +90,6 @@ export function formatSupportingAudioClock(seconds: number, subSecondMode = fals
     return `${Math.max(0, seconds).toFixed(1)}s`;
   }
   return formatAudioClock(seconds);
-}
-
-function formatLiveMediaElapsed(ms: number): string {
-  const totalSec = Math.max(0, Math.floor(ms / 1000));
-  if (totalSec < 60) return `${totalSec}s`;
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  return `${mins}m ${String(secs).padStart(2, '0')}s`;
 }
 
 function useLiveMediaElapsedMs(startedAt: number | undefined, active: boolean): number {
@@ -547,9 +541,11 @@ function VisualAssetCard({
 function LiveVisualJobCard({
   job,
   mediaHeight,
+  studioId,
 }: {
   job: SuperAgentLiveMediaJob;
   mediaHeight: number;
+  studioId?: string;
 }) {
   const { t } = useI18n();
   const isRemoteReady = isRemoteReadyLiveJob(job);
@@ -651,6 +647,7 @@ function LiveVisualJobCard({
 
       <div className="om-sa-visual-card-foot">
         <strong className="om-sa-visual-card-title">{job.title}</strong>
+        <LiveMediaFailureGateButton job={job} studioId={studioId} fallbackModality={visualModality === 'video' ? 'video' : 'image'} />
       </div>
     </div>
   );
@@ -829,7 +826,7 @@ function AudioAssetRow({
   );
 }
 
-function LiveAudioJobRow({ job }: { job: SuperAgentLiveMediaJob }) {
+function LiveAudioJobRow({ job, studioId }: { job: SuperAgentLiveMediaJob; studioId?: string }) {
   const { t } = useI18n();
   const isRemoteReady = isRemoteReadyLiveJob(job);
   const isActiveLoading = (job.state === 'queued' || job.state === 'running') && !isRemoteReady;
@@ -892,6 +889,8 @@ function LiveAudioJobRow({ job }: { job: SuperAgentLiveMediaJob }) {
           {formatLiveMediaElapsed(frozenElapsedMs)}
         </span>
       ) : null}
+
+      <LiveMediaFailureGateButton job={job} studioId={studioId} fallbackModality="audio" />
 
       {hasRealProgress && (
         <span className="om-sa-live-media-progress om-sa-live-media-progress--thin" aria-hidden="true">
@@ -1655,7 +1654,7 @@ export function LiveMediaShelf({
                 );
               }
             }
-            return <LiveVisualJobCard key={job.id} job={job} mediaHeight={mediaHeight} />;
+            return <LiveVisualJobCard key={job.id} job={job} mediaHeight={mediaHeight} studioId={studioId} />;
           })}
         </HorizontalVisualRail>
       )}
@@ -1681,7 +1680,7 @@ export function LiveMediaShelf({
                   );
                 }
               }
-              return <LiveAudioJobRow key={job.id} job={job} />;
+              return <LiveAudioJobRow key={job.id} job={job} studioId={studioId} />;
             })}
           </div>
 
