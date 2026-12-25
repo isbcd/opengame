@@ -17,7 +17,8 @@ import { currentProductId, type ProductId } from '../../shared/product-identity.
 import { buildAmrUpstreamHeaders } from './amr-upstream-headers.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
 import { classifyAudioKind } from '../../shared/audio-kind.ts';
-import { buildAmrVideoSubmitPayload, readInvalidAmrVideoParams } from './amr-video-adaptation.ts';
+import { readAmrValidation } from './amr-validation.ts';
+import { buildAmrVideoSubmitPayload } from './amr-video-adaptation.ts';
 import { generationOptions, resolveGenerationParameters, validateGenerationOptions } from '../../shared/generation-options.ts';
 import { buildImageSubmitRequest, normalizeImageParameters } from './image-profile-compat.ts';
 import { createVelaCloudClient } from './vela-cloud-client.ts';
@@ -148,12 +149,11 @@ function readErrorDetails(body: Record<string, unknown>, headerRetryAfterMs?: nu
   const rawCode = [error?.code, error?.error_code, body.error_code, body.code, body.error].find(
     (code): code is string => typeof code === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(code),
   );
-  const invalidParams = readInvalidAmrVideoParams(body, error);
   const status = error?.status ?? body.status;
   const retryAfterMs = headerRetryAfterMs ?? readBodyRetryAfterMs(body, error);
   return {
     rawCode,
-    ...(invalidParams.length > 0 ? { invalidParams } : {}),
+    ...readAmrValidation(body, error),
     status: typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599 ? status : undefined,
     retryable: typeof error?.retryable === 'boolean' ? error.retryable : undefined,
     ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
@@ -169,7 +169,7 @@ function httpGatewayError(status: number, body: Record<string, unknown> = {}, he
     status,
     retryable: details.retryable ?? (status === 408 || status === 429 || status >= 500),
   });
-  return new GatewayError(error.code, error.message, { ...error, status, ...(details.invalidParams ? { invalidParams: details.invalidParams } : {}) });
+  return new GatewayError(error.code, error.message, { ...error, status, invalidParams: details.invalidParams, invalidReason: details.invalidReason });
 }
 
 function isTimeoutErrorLike(error: unknown): boolean {

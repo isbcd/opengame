@@ -30,7 +30,7 @@ import type { Logger } from '../infra/logger.ts';
 import { cancelChannel, jobChannel, type RedisEventBus } from '../infra/redis.ts';
 import { thumbnailKey, workspaceBlobKey } from '../infra/storage.ts';
 import type { ThumbnailFormat } from '../services/image-thumbnail.ts';
-import { GatewayError } from '../services/model-gateway.ts';
+import { GatewayError, OUTCOME_UNKNOWN_CODES } from '../services/model-gateway.ts';
 import {
   deterministicUuid,
   locationColumns,
@@ -334,7 +334,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   const emitMediaResult = (
     jobState: 'completed' | 'failed' | 'cancelled',
     _assetCount: number,
-    failure?: { errorCode?: string; errorMessage?: string; stage?: string; upstreamErrorCode?: string },
+    failure?: { errorCode?: string; stage?: string; upstreamErrorCode?: string; gateway?: GatewayError; outcomeUnknown?: boolean },
   ) => {
     if (terminalResultTracked || !parsedModality || !deps.cloudTracking) return;
     terminalResultTracked = true;
@@ -350,6 +350,11 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       failInfo?.failureCode === 'invalid_input'
         ? extractInvalidInputTrackingFields(failure?.errorCode)
         : undefined;
+    const gateway = failure?.gateway;
+    const code = failure?.errorCode?.toLowerCase();
+    const receiptCode = code && (OUTCOME_UNKNOWN_CODES.has(code) || code === 'idempotency_key_reused')
+      ? code
+      : gateway?.outcomeUnknown || failure?.outcomeUnknown ? 'request_state_unknown' : undefined;
     const createdAtMs = claimedJob?.createdAt ? claimedJob.createdAt.getTime() : startedRunMs;
     const queuedAtMs = spec?.attemptQueuedAtMs ?? createdAtMs;
     const effectiveStartMs = claimedJob?.startedAt ? claimedJob.startedAt.getTime() : startedRunMs;
@@ -394,8 +399,12 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           : {}),
         ...(safeUpstreamCode ? { upstream_error_code: safeUpstreamCode } : {}),
         ...(invalidInputMeta
-          ? { error_code: invalidInputMeta.errorCode, invalid_field: invalidInputMeta.invalidField, error_reason: invalidInputMeta.errorReason }
-          : {}),
+          ? {
+              error_code: invalidInputMeta.errorCode,
+              invalid_field: gateway?.invalidParams?.[0] ?? invalidInputMeta.invalidField,
+              error_reason: gateway?.invalidReason ?? invalidInputMeta.errorReason,
+            }
+          : receiptCode ? { error_code: receiptCode } : {}),
         duration_ms: durationMs,
         queue_ms: queueMs,
         ...(workId ? { work_id: workId } : {}),
@@ -925,6 +934,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             errorCode,
             stage: 'upstream',
             upstreamErrorCode: pollResult.error?.upstreamCode,
+            outcomeUnknown,
           });
         }
         await settleGenerationReservation(deps.db, 'released').catch(() => { /* fail-open: terminal cleanup is best effort. */ });
@@ -1016,9 +1026,9 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           });
           emitMediaResult('failed', 0, {
             errorCode,
-            errorMessage,
             stage: 'upstream',
             upstreamErrorCode: pollResult.error?.upstreamCode,
+            outcomeUnknown,
           });
         }
         await settleGenerationReservation(deps.db, 'released').catch(() => { /* fail-open: terminal cleanup is best effort. */ });
@@ -1441,7 +1451,10 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           if (classifyGenerationFailure(finalCode, currentStage, rawUpstreamCode).failureCode === 'insufficient_balance') {
             await tripMediaBalanceCircuit(workspaceId, { redis: deps.balanceCircuitRedis });
           }
-          emitMediaResult('failed', 0, { errorCode: finalCode, errorMessage, stage: currentStage, upstreamErrorCode: rawUpstreamCode });
+          emitMediaResult('failed', 0, {
+            errorCode: finalCode, stage: currentStage, upstreamErrorCode: rawUpstreamCode,
+            gateway: error instanceof GatewayError ? error : undefined,
+          });
         }
       }
     }

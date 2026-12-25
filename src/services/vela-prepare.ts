@@ -1,6 +1,6 @@
 import { createLogger } from '../infra/logger.ts';
 import { signupRestrictionError } from './amr-error.ts';
-import { readInvalidAmrVideoParams } from './amr-video-adaptation.ts';
+import { readAmrValidation } from './amr-validation.ts';
 import { GatewayError, classifyGatewayError } from './model-gateway.ts';
 
 const logger = createLogger();
@@ -55,7 +55,7 @@ function velaGatewayError(details: WireRequest, status: number, rawCode?: string
     retryAfterMs: typeof details.retryAfterMs === 'number' ? details.retryAfterMs : undefined,
   });
   return new GatewayError(classified.code, classified.message, {
-    ...classified, status, invalidParams: readInvalidAmrVideoParams(details),
+    ...classified, status, ...readAmrValidation(details),
   });
 }
 
