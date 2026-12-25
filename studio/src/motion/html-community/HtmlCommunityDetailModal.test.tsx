@@ -13,7 +13,7 @@ import { htmlCommunityClient } from './htmlCommunityClient';
 function makeItem(id: string, title: string, category: HtmlCommunityCategory, authorId: string): HtmlCommunityItem {
   return {
     id,
-    slug: id,
+    slug: `work-${id}`,
     title,
     description: `${title} description`,
     category,
@@ -87,7 +87,7 @@ describe('HtmlCommunityDetailModal', () => {
     document.body.appendChild(container);
 
     vi.spyOn(htmlCommunityClient, 'fetchItem').mockImplementation(async (id: string) => {
-      const found = SAMPLE_ITEMS.find(item => item.id === id) ?? SAMPLE_ITEMS[0]!;
+      const found = SAMPLE_ITEMS.find(item => item.id === id || item.slug === id)!;
       return {
         item: found,
         comments: found.id === 'item-1' ? [SAMPLE_COMMENT] : [],
@@ -105,7 +105,7 @@ describe('HtmlCommunityDetailModal', () => {
     });
 
     vi.spyOn(htmlCommunityClient, 'interact').mockImplementation(async (id: string) => {
-      const found = SAMPLE_ITEMS.find(item => item.id === id) ?? SAMPLE_ITEMS[0]!;
+      const found = SAMPLE_ITEMS.find(item => item.id === id || item.slug === id)!;
       return {
         item: found,
         viewer: {
@@ -147,7 +147,7 @@ describe('HtmlCommunityDetailModal', () => {
 
   it('supports up/down & random feed switching, Alt+Arrow shortcuts, wheel cooldown, and aside toggle', async () => {
     function Harness() {
-      const [activeId, setActiveId] = useState<string | null>('item-1');
+      const [activeId, setActiveId] = useState<string | null>(SAMPLE_ITEMS[0]!.slug);
       return (
         <I18nProvider locale="en">
           <HtmlCommunityDetailModal
@@ -192,6 +192,12 @@ describe('HtmlCommunityDetailModal', () => {
     expect(afterNext).not.toBe('Orbital Synth');
     expect(prevBtn().disabled).toBe(false);
     expect(document.body.querySelector('.om-html-detail-aside')).toBeNull();
+
+    await act(async () => { prevBtn().click(); });
+    expect(getTitle()).toBe('Orbital Synth');
+    expect(htmlCommunityClient.fetchItem).toHaveBeenLastCalledWith(SAMPLE_ITEMS[0]!.id);
+    await act(async () => { nextBtn().click(); });
+    expect(getTitle()).toBe(afterNext);
 
     // Click Random pick -> navigates to a distinct item.
     await act(async () => {
