@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button } from 'open-design-ui/button';
+import { Button } from 'open-design-ui-studio/button';
 import { classifyFailureCardGate } from '../../../../shared/failure-card-gate';
 import type { GenerationJob, Modality } from '../../../../shared/gateway';
 import { cleanBillingUrl } from '../../../../shared/product-identity';
@@ -55,7 +55,7 @@ export function FailureCardGateButton({
   pageName?: NonNullable<Fields<'surface_view'>['page_name']>;
   studioId?: string;
   fallbackModality?: Modality;
-  variant?: 'plain' | 'ghost';
+  variant?: 'plain' | 'ghost' | 'secondary';
   className?: string;
   onRetryJob?: (job: GenerationJob) => void | Promise<unknown>;
   onOpenBilling?: () => void;

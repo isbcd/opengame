@@ -806,11 +806,8 @@
 .om-studio-back, .om-back-to-explore { flex: none; }
 .om-creative-client-menu { width: min(420px, calc(100vw - var(--motion-space-24))); max-height: min(var(--available-height), 72dvh); overflow: auto; }
 .om-creative-client-menu h2 { margin: 0; padding: var(--motion-space-4) var(--motion-space-8) var(--motion-space-12); color: var(--motion-strong); font-size: var(--motion-text-heading); font-weight: var(--motion-weight-semibold); }
-[data-motion-studio] :is(.om-mcp-client-grid, .om-mcp-client-tabs) .om-mcp-generic-icon { background: var(--motion-brand-surface); color: var(--motion-neutral-n7); border-color: color-mix(in srgb, var(--motion-border) 55%, transparent); }
-.om-mcp-client-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--motion-space-4) var(--motion-space-8); }
-[data-motion-studio] .om-mcp-client-grid .om-nav-item { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--motion-space-10); padding: var(--motion-space-6) var(--motion-space-8); white-space: normal; text-align: start; overflow-wrap: anywhere; }
-[data-motion-studio] .om-mcp-client-grid .om-avatar { width: var(--motion-space-40); height: var(--motion-space-40); }
-[data-motion-studio] .om-mcp-client-grid .om-provider-avatar:is([data-provider="codex"], [data-provider="openai-codex"]) img { width: 88%; height: 88%; }
+.om-mcp-client-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--od-space-4) var(--od-space-8); }
+
 .om-creative-menu h2 { padding: var(--motion-space-4) var(--motion-space-10); }
 .om-creative-model-list { display: grid; grid-auto-rows: max-content; align-content: start; gap: var(--motion-space-2); overflow: auto; max-height: min(320px, 40dvh); overscroll-behavior: contain; }
 .om-creative-model-list > p { padding: var(--motion-space-8); }
@@ -902,7 +899,6 @@
 .om-skills-host[hidden] { display: none; }
 .om-assets-host { container: asset-workspace / inline-size; flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; contain: layout style; }
 .om-assets-host[hidden] { display: none; }
-.om-asset-pagination { display: flex; justify-content: center; align-items: center; gap: var(--motion-space-16); margin-block: var(--motion-space-24); }
 /* Shared media hover video and agent settings popover primitives used in SuperAgent and lazy galleries. */
 .om-asset-hover-video { position: absolute; inset: 0; pointer-events: none; }
 .om-agent-settings-popover { width: 300px; max-width: calc(100vw - 32px); display: grid; gap: var(--motion-space-16); }
@@ -1081,23 +1077,6 @@
   flex: 0 0 auto;
   white-space: nowrap;
 }
-.om-mcp-http-card {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--motion-space-12);
-  margin-top: var(--motion-space-12);
-  padding: var(--motion-space-12) var(--motion-space-16);
-}
-.om-mcp-http-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--motion-space-8);
-  min-width: 0;
-}
-
 /* Account sign-in flow and authorization polish */
 @keyframes om-account-enter {
   from {
@@ -1468,3 +1447,5 @@
   color: var(--motion-accent);
   font-weight: var(--motion-weight-medium);
 }
+
+.om-studio-heading-icon { display: inline-flex; flex: none; color: var(--creation-color); }
