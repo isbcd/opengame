@@ -1592,7 +1592,7 @@
   "Generate later": "Später generieren",
   "Other items require separate confirmation.": "Weitere Elemente erfordern eine separate Bestätigung.",
   "Recheck quote": "Angebot erneut prüfen",
-  "Confirm & run \u00b7 {credits} credits": "Bestätigen und starten · {credits} Credits",
+  "Confirm & run · {credits} credits": "Bestätigen und starten · {credits} Credits",
   "Adjust plan": "Plan anpassen",
   "Before generating, revise this batch and quote it again. Changes:": "Bitte vor der Generierung Folgendes ändern und ein neues Angebot erstellen:",
   "Keyframes": "Schlüsselbilder",
@@ -1805,5 +1805,7 @@
   "Social Carousel": "Social-Karussell",
   "ZIP Pack": "ZIP-Paket",
   "Expand to 6-piece kit": "Auf 6-teiliges Kit erweitern",
-  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "Behalten Sie den visuellen Stil von \"{title}\" bei und erweitern Sie ihn zum 6-teiligen Marketing-Kit (9:16 TikTok-Reel, Shop-Detailseite, 3 Social-Karussell-Karten und ZIP-Paket). Das erste Hero-Visual bleibt unverändert."
+  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "Behalten Sie den visuellen Stil von \"{title}\" bei und erweitern Sie ihn zum 6-teiligen Marketing-Kit (9:16 TikTok-Reel, Shop-Detailseite, 3 Social-Karussell-Karten und ZIP-Paket). Das erste Hero-Visual bleibt unverändert.",
+  "Anyone with the link can view this live design preview — not your conversation or source files.": "Jeder mit dem Link kann diese Live-Designvorschau ansehen — nicht aber Ihre Unterhaltung oder Quelldateien.",
+  "Sign in with your OpenDesign account to publish this design preview and generate a shareable cloud link.": "Melden Sie sich bei Ihrem OpenDesign-Konto an, um diese Designvorschau zu veröffentlichen und einen teilbaren Cloud-Link zu erstellen."
 }

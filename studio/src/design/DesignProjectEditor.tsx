@@ -1,16 +1,16 @@
 import { presenterScript } from './presenterScript';
 import { DesignDeployPopover } from './DesignDeployPopover';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Popover } from '@base-ui/react/popover';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Popover as ToolPopover } from '../components/ui/Popover';
 import { Button } from 'open-design-ui/button';
+import { Tab, Tabs, TabsIndicator, TabsList } from 'open-design-ui/tabs';
 import type { BrowserConsoleEntry } from '../../../shared/browser';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { RemixIcon } from '../icons/RemixIcons';
 import {
   designCommentsPrompt, designPreviewHref, designPreviewRenewAfterMs, designProjectPrompt, designRoutes, designViewports, findDesignScenario,
-  type DesignComment, type DesignCommentAnchor, type DesignExportFormat, type DesignProjectDetail, type DesignViewportId,
+  type DesignComment, type DesignCommentAnchor, type DesignExportFormat, type DesignProjectDetail, type DesignVersion, type DesignViewportId,
 } from '../../../shared/design-project';
 import type { ReviewAnnotation, ReviewPoint } from '../../../shared/review-comments';
 import { Input } from 'open-design-ui/input';
@@ -23,7 +23,6 @@ import { useI18n } from '../i18n/I18n';
 import { ResizablePane } from '../motion/ResizablePane';
 import { ReviewAnnotationGraphic } from '../motion/ReviewAnnotationGraphic';
 import { ProjectPresenceBar, ProjectVisibilityControl } from '../motion/ProjectCollabControls';
-import { trackV2ElementClicked } from '../motion/trackingV2';
 import { FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
 import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
@@ -61,6 +60,16 @@ const ZOOM_STEPS = [50, 75, 100, 125, 150];
 const ANNOTATION_PREVIEW_RATIO = 16 / 9;
 const ORIGIN = { x: 0, y: 0 };
 const DRAFT_ELEMENT_ID = 'pending';
+
+function versionSourceLabel(source: DesignVersion['source'], t: (key: string) => string): string {
+  switch (source) {
+    case 'create': return t('Initial version');
+    case 'manual': return t('Manual edit');
+    case 'agent': return t('Agent edit');
+    case 'restore': return t('Restored');
+    case 'import': return t('Imported');
+  }
+}
 
 function previewScrollOffset(captured: PreviewPoint = ORIGIN, current: PreviewPoint, nested: PreviewPoint = ORIGIN): PreviewPoint {
   return { x: captured.x - current.x + nested.x, y: captured.y - current.y + nested.y };
@@ -755,8 +764,15 @@ export function DesignProjectEditor({
     }
   }, [showToast, t]);
 
+  const titleCancelledRef = useRef(false);
+
   const commitTitle = async () => {
     if (!project) return;
+    if (titleCancelledRef.current) {
+      titleCancelledRef.current = false;
+      setTitleDraft(project.title);
+      return;
+    }
     const next = titleDraft.trim();
     if (!next || next === project.title) { setTitleDraft(project.title); return; }
     try {
@@ -766,6 +782,19 @@ export function DesignProjectEditor({
     } catch (err) {
       setTitleDraft(project.title);
       showToast(err instanceof Error ? err.message : t('Could not rename project'), 'error', 'feedback');
+    }
+  };
+
+  const handleTitleKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.currentTarget.blur();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      titleCancelledRef.current = true;
+      setTitleDraft(project?.title ?? '');
+      e.currentTarget.blur();
     }
   };
 
@@ -1357,18 +1386,18 @@ export function DesignProjectEditor({
 
   const versionsPopupBody = (
     <>
-      <strong>{t('Version history')}</strong>
+      <strong className="om-design-popover-title">{t('Version history')}</strong>
       {versions.length === 0 ? (
         <span className="om-design-muted">{t('No saved versions yet.')}</span>
       ) : versions.map(v => (
         <div key={v.id} className="om-design-item-card" data-active={v.id === (previewVersion?.id ?? currentVersionId)}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+          <div className="om-design-card-row">
             <strong>{v.label}</strong>
-            <span className="om-design-badge">{v.source}</span>
+            <span className="om-design-badge">{versionSourceLabel(v.source, t)}</span>
             <span className="om-design-muted">{formatTime(v.createdAt)}</span>
           </div>
           {v.summary && <span className="om-design-muted">{v.summary}</span>}
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div className="om-design-card-actions">
             <Button type="button" size="xs" variant="ghost" onClick={() => { handlePreviewVersion(v.id); setVersionsOpen(false); }}>
               {v.id === currentVersionId ? t('Current') : t('Preview')}
             </Button>
@@ -1385,15 +1414,15 @@ export function DesignProjectEditor({
 
   const exportPopupBody = (
     <>
-      <Button type="button" size="xs" variant="ghost" onClick={() => void handleExport('open-design')}>{t('Open Design project (.zip)')}</Button>
-      <Button type="button" size="xs" variant="ghost" onClick={() => void handleExport('zip')}>{t('Source archive (.zip)')}</Button>
-      <Button type="button" size="xs" variant="ghost" onClick={() => void handleExport('html')}>{t('Standalone HTML (.html)')}</Button>
+      <Button type="button" size="xs" variant="ghost" className="om-design-menu-item" onClick={() => void handleExport('open-design')}>{t('Open Design project (.zip)')}</Button>
+      <Button type="button" size="xs" variant="ghost" className="om-design-menu-item" onClick={() => void handleExport('zip')}>{t('Source archive (.zip)')}</Button>
+      <Button type="button" size="xs" variant="ghost" className="om-design-menu-item" onClick={() => void handleExport('html')}>{t('Standalone HTML (.html)')}</Button>
       {/* PDF, PNG and PPTX render in a headless browser, which the cloud API does not have (OPEND-6489). */}
       {!project?.previewBase && (
         <>
-          <Button type="button" size="xs" variant="ghost" onClick={() => void handleExport('pdf')}>{t('PDF document (.pdf)')}</Button>
-          <Button type="button" size="xs" variant="ghost" onClick={() => void handleExport('png')}>{t('PNG screenshot (.png)')}</Button>
-          {isDeck && <Button type="button" size="xs" variant="ghost" onClick={() => void handleExport('pptx')}>{t('PowerPoint deck (.pptx)')}</Button>}
+          <Button type="button" size="xs" variant="ghost" className="om-design-menu-item" onClick={() => void handleExport('pdf')}>{t('PDF document (.pdf)')}</Button>
+          <Button type="button" size="xs" variant="ghost" className="om-design-menu-item" onClick={() => void handleExport('png')}>{t('PNG screenshot (.png)')}</Button>
+          {isDeck && <Button type="button" size="xs" variant="ghost" className="om-design-menu-item" onClick={() => void handleExport('pptx')}>{t('PowerPoint deck (.pptx)')}</Button>}
         </>
       )}
     </>
@@ -1425,7 +1454,7 @@ export function DesignProjectEditor({
       value={titleDraft}
       onChange={e => setTitleDraft(e.target.value)}
       onBlur={commitTitle}
-      onKeyDown={e => { if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur(); }}
+      onKeyDown={handleTitleKeyDown}
     />
   );
 
@@ -1506,20 +1535,22 @@ export function DesignProjectEditor({
   );
 
   const exportButton = embedded && (
-    <Popover.Root modal={false} open={exportOpen} onOpenChange={setExportOpen}>
-      <Popover.Trigger render={
+    <ToolPopover
+      open={exportOpen}
+      onOpenChange={setExportOpen}
+      side="bottom"
+      align="end"
+      initialFocus={false}
+      aria-label={t('Export')}
+      className="om-design-popover om-design-popover-menu"
+      trigger={
         <Button type="button" size="xs" variant="ghost" aria-label={t('Export')} loading={Boolean(exporting)} icon={<RiDownload2Line size={14} />}>
           <span className="om-design-embedded-hide-narrow">{t('Export')}</span>
         </Button>
-      } />
-      <Popover.Portal>
-        <Popover.Positioner side="bottom" align="end" sideOffset={6} className="z-150">
-          <Popover.Popup initialFocus={false} className="om-design-popover">
-            {exportPopupBody}
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
+      }
+    >
+      {exportPopupBody}
+    </ToolPopover>
   );
 
   const embeddedToolbar = embedded && (toolbar ? (
@@ -1584,23 +1615,24 @@ export function DesignProjectEditor({
             {file.path}
           </Button>
         ))}
-        <Popover.Root modal={false} open={versionsOpen} onOpenChange={setVersionsOpen}>
-          <Popover.Trigger render={
-            <Tooltip label={t('Version history')}>
-              <Button type="button" size="xs" variant="ghost" icon={<RiHistoryLine size={14} />}>
-                {project.versionLabel ?? 'v1'}
-                <RiArrowDownSLine size={13} />
-              </Button>
-            </Tooltip>
-          } />
-          <Popover.Portal>
-            <Popover.Positioner side="bottom" align="start" sideOffset={6} className="z-150">
-              <Popover.Popup initialFocus={false} className="om-design-popover" style={{ maxHeight: 340, overflowY: 'auto' }}>
-                {versionsPopupBody}
-              </Popover.Popup>
-            </Popover.Positioner>
-          </Popover.Portal>
-        </Popover.Root>
+        <ToolPopover
+          open={versionsOpen}
+          onOpenChange={setVersionsOpen}
+          side="bottom"
+          align="start"
+          initialFocus={false}
+          aria-label={t('Version history')}
+          tooltip={t('Version history')}
+          className="om-design-popover om-design-popover-scroll"
+          trigger={
+            <Button type="button" size="xs" variant="ghost" icon={<RiHistoryLine size={14} />}>
+              {project.versionLabel ?? 'v1'}
+              <RiArrowDownSLine size={13} />
+            </Button>
+          }
+        >
+          {versionsPopupBody}
+        </ToolPopover>
       </div>
       {deckControls}
       <div className="om-design-header-group" style={{ marginLeft: 'auto' }}>
@@ -1640,14 +1672,18 @@ export function DesignProjectEditor({
     </div>
   ));
 
+  const availableEditors = (editors ?? []).filter(e => e.available);
+  const hasLocalPath = Boolean(project.path?.trim());
+  const canOpenLocally = availableEditors.length > 0 || hasLocalPath;
+
   return (
     <div className="om-design-shell" data-design-editor={project.id} data-embedded={embedded || undefined}>
       {/* Standalone top header (omitted in Super Agent embedded mode where ArtifactBrowserPane owns the frame chrome) */}
       {!embedded && (
         <header className="om-design-header">
-          <div className="om-design-header-group">
+          <div className="om-design-header-group om-design-header-title-group">
             <Tooltip label={t('Back to projects')}>
-              <Button variant="ghost" size="xs" aria-label={t('Back to projects')} icon={<RiArrowLeftLine size={16} />} onClick={onBack} />
+              <Button variant="ghost" size="sm" aria-label={t('Back to projects')} icon={<RiArrowLeftLine size={16} />} onClick={onBack} />
             </Tooltip>
             <Input
               className="size-auto overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
@@ -1656,7 +1692,7 @@ export function DesignProjectEditor({
               value={titleDraft}
               onChange={e => setTitleDraft(e.target.value)}
               onBlur={commitTitle}
-              onKeyDown={e => { if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur(); }}
+              onKeyDown={handleTitleKeyDown}
             />
             {findDesignScenario(project.scenario) && (
               <span className="om-design-badge">
@@ -1671,7 +1707,7 @@ export function DesignProjectEditor({
             ))}
           </div>
 
-          <div className="om-design-header-group">
+          <div className="om-design-header-group om-design-header-actions">
             <ProjectPresenceBar
               kind="design"
               projectId={project.id}
@@ -1701,27 +1737,31 @@ export function DesignProjectEditor({
               }}
             />
             {/* Versions popover */}
-            <Popover.Root modal={false} open={versionsOpen} onOpenChange={setVersionsOpen}>
-              <Popover.Trigger render={
-                <Button type="button" size="xs" variant="ghost" icon={<RiHistoryLine size={15} />}>
+            <ToolPopover
+              open={versionsOpen}
+              onOpenChange={setVersionsOpen}
+              side="bottom"
+              align="end"
+              initialFocus={false}
+              aria-label={t('Version history')}
+              className="om-design-popover om-design-popover-scroll"
+              trigger={
+                <Button type="button" size="sm" variant="ghost" className="om-design-header-quiet" icon={<RiHistoryLine size={14} />}>
                   {project.versionLabel ?? 'v1'}
                 </Button>
-              } />
-              <Popover.Portal>
-                <Popover.Positioner side="bottom" align="end" sideOffset={6} className="z-150">
-                  <Popover.Popup initialFocus={false} className="om-design-popover" style={{ maxHeight: 360, overflowY: 'auto' }}>
-                    {versionsPopupBody}
-                  </Popover.Popup>
-                </Popover.Positioner>
-              </Popover.Portal>
-            </Popover.Root>
+              }
+            >
+              {versionsPopupBody}
+            </ToolPopover>
 
             {/* Share live deploy popover */}
             <DesignDeployPopover
               projectId={project.id}
               filePath={isHtmlActive ? activeFile : project.entry}
+              fileCount={project.files.length}
               title={project.title}
-              revisionKey={project.revision} triggerClassName="om-design-header-action"
+              revisionKey={project.revision}
+              triggerClassName="om-design-header-action"
               onNotify={(message, variant = 'info') => showToast(message, variant, 'feedback')}
               onCopyUrl={async url => {
                 try {
@@ -1734,81 +1774,91 @@ export function DesignProjectEditor({
             />
 
             {/* Export menu */}
-            <Popover.Root modal={false} open={exportOpen} onOpenChange={setExportOpen}>
-              <Popover.Trigger render={
-                <Button type="button" size="xs" variant="secondary" className="om-design-header-action" loading={Boolean(exporting)} icon={<RiDownload2Line size={14} />}>
+            <ToolPopover
+              open={exportOpen}
+              onOpenChange={setExportOpen}
+              side="bottom"
+              align="end"
+              initialFocus={false}
+              aria-label={t('Export')}
+              className="om-design-popover om-design-popover-menu"
+              trigger={
+                <Button type="button" size="sm" variant="ghost" className="om-design-header-action" loading={Boolean(exporting)} icon={<RiDownload2Line size={14} />}>
                   {t('Export')}
                 </Button>
-              } />
-              <Popover.Portal>
-                <Popover.Positioner side="bottom" align="end" sideOffset={6} className="z-150">
-                  <Popover.Popup initialFocus={false} className="om-design-popover">
-                    {exportPopupBody}
-                  </Popover.Popup>
-                </Popover.Positioner>
-              </Popover.Portal>
-            </Popover.Root>
+              }
+            >
+              {exportPopupBody}
+            </ToolPopover>
 
-            {/* Open in menu */}
-            <Popover.Root modal={false} open={openInOpen} onOpenChange={setOpenInOpen}>
-              <Popover.Trigger render={
-                <Button type="button" size="xs" variant="ghost" icon={<RiFolderOpenLine size={14} />}>
-                  {t('Open in')}
-                </Button>
-              } />
-              <Popover.Portal>
-                <Popover.Positioner side="bottom" align="end" sideOffset={6} className="z-150">
-                  <Popover.Popup initialFocus={false} className="om-design-popover">
-                    {editors.filter(e => e.available).map(ed => (
-                      <Button key={ed.id} type="button" size="xs" variant="ghost" icon={<RemixIcon name={ed.icon} size={14} />} onClick={() => void handleOpenIn(ed.id, ed.label)}>
-                        {ed.label}
-                      </Button>
-                    ))}
-                    <Button type="button" size="xs" variant="ghost" icon={<RiFileCopyLine size={14} />} onClick={() => { setOpenInOpen(false); void copyPrompt(project.path); }}>
-                      {t('Copy local path')}
-                    </Button>
-                  </Popover.Popup>
-                </Popover.Positioner>
-              </Popover.Portal>
-            </Popover.Root>
+            {/* Open in menu (local runtime only; hidden in cloud when no editors or local path exist) */}
+            {canOpenLocally && (
+              <ToolPopover
+                open={openInOpen}
+                onOpenChange={setOpenInOpen}
+                side="bottom"
+                align="end"
+                initialFocus={false}
+                aria-label={t('Open in')}
+                className="om-design-popover om-design-popover-menu"
+                trigger={
+                  <Button type="button" size="sm" variant="ghost" className="om-design-header-action" icon={<RiFolderOpenLine size={14} />}>
+                    {t('Open in')}
+                  </Button>
+                }
+              >
+                {availableEditors.map(ed => (
+                  <Button key={ed.id} type="button" size="xs" variant="ghost" className="om-design-menu-item" icon={<RemixIcon name={ed.icon} size={14} />} onClick={() => void handleOpenIn(ed.id, ed.label)}>
+                    {ed.label}
+                  </Button>
+                ))}
+                {hasLocalPath && (
+                  <Button type="button" size="xs" variant="ghost" className="om-design-menu-item" icon={<RiFileCopyLine size={14} />} onClick={() => { setOpenInOpen(false); void copyPrompt(project.path); }}>
+                    {t('Copy local path')}
+                  </Button>
+                )}
+              </ToolPopover>
+            )}
 
             {/* Copy to Agent (MCP) */}
-            <Popover.Root modal={false} open={agentOpen} onOpenChange={setAgentOpen}>
-              <Popover.Trigger render={
-                <Button type="button" size="xs" variant="primary" className="om-design-header-primary" icon={<RiPlugLine size={14} />}>
+            <ToolPopover
+              open={agentOpen}
+              onOpenChange={setAgentOpen}
+              side="bottom"
+              align="end"
+              initialFocus={false}
+              aria-label={t('Copy to Agent')}
+              className="om-design-popover om-design-popover-agent"
+              trigger={
+                <Button type="button" size="sm" variant="primary" className="om-design-header-primary" icon={<RiPlugLine size={14} />}>
                   {t('Copy to Agent')}
                 </Button>
-              } />
-              <Popover.Portal>
-                <Popover.Positioner side="bottom" align="end" sideOffset={8} className="z-150">
-                  <Popover.Popup className="om-design-popover" style={{ width: 340 }}>
-                    <strong>{t('Hand off to Codex or Claude Code (MCP)')}</strong>
-                    <span className="om-design-muted">{t('OpenMotion does not run a built-in agent. Copy this MCP instruction into your connected Agent to edit this project.')}</span>
-                    <textarea
-                      className="om-design-textarea"
-                      placeholder={t('Optional change request for your Agent…')}
-                      value={agentNote}
-                      onChange={e => setAgentNote(e.target.value)}
-                    />
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      {openComments.length > 0 && (
-                        <Button type="button" size="xs" variant="primary" onClick={() => { void copyPrompt(designCommentsPrompt(project, openComments, agentNote, promptOptions)); setAgentOpen(false); }}>
-                          {t('Copy {count} open annotations', { count: openComments.length })}
-                        </Button>
-                      )}
-                      <Button type="button" size="xs" variant={openComments.length > 0 ? 'secondary' : 'primary'} onClick={() => { void copyPrompt(designProjectPrompt(project, agentNote, promptOptions)); setAgentOpen(false); }}>
-                        {t('Copy project brief')}
-                      </Button>
-                      {onOpenMcp && (
-                        <Button type="button" size="xs" variant="ghost" onClick={() => { setAgentOpen(false); onOpenMcp(); }}>
-                          {t('Connect MCP')}
-                        </Button>
-                      )}
-                    </div>
-                  </Popover.Popup>
-                </Popover.Positioner>
-              </Popover.Portal>
-            </Popover.Root>
+              }
+            >
+              <strong className="om-design-popover-title">{t('Hand off to Codex or Claude Code (MCP)')}</strong>
+              <span className="om-design-muted">{t('Copy this MCP instruction into Codex, Claude Code, or another connected Agent to edit this OpenDesign project directly.')}</span>
+              <textarea
+                className="om-design-textarea"
+                placeholder={t('Optional change request for your Agent…')}
+                value={agentNote}
+                onChange={e => setAgentNote(e.target.value)}
+              />
+              <div className="om-design-card-actions">
+                {openComments.length > 0 && (
+                  <Button type="button" size="xs" variant="primary" onClick={() => { void copyPrompt(designCommentsPrompt(project, openComments, agentNote, promptOptions)); setAgentOpen(false); }}>
+                    {t('Copy {count} open annotations', { count: openComments.length })}
+                  </Button>
+                )}
+                <Button type="button" size="xs" variant={openComments.length > 0 ? 'secondary' : 'primary'} onClick={() => { void copyPrompt(designProjectPrompt(project, agentNote, promptOptions)); setAgentOpen(false); }}>
+                  {t('Copy project brief')}
+                </Button>
+                {onOpenMcp && (
+                  <Button type="button" size="xs" variant="ghost" onClick={() => { setAgentOpen(false); onOpenMcp(); }}>
+                    {t('Connect MCP')}
+                  </Button>
+                )}
+              </div>
+            </ToolPopover>
           </div>
         </header>
       )}
@@ -1819,78 +1869,106 @@ export function DesignProjectEditor({
 
       {embedded ? embeddedToolbar : (
         <div className="om-design-toolbar">
-          <div className="om-design-header-group">
+          <div className="om-design-toolbar-group">
             <Tooltip label={t('Toggle panel')}>
-              <Button variant="ghost" size="xs" aria-label={t('Toggle panel')} icon={<RiSideBarLine size={15} />} onClick={() => setSidebarOpen(v => !v)} />
+              <Button
+                variant="ghost"
+                size="sm"
+                className="om-design-toolbar-btn"
+                data-active={sidebarOpen || undefined}
+                aria-label={t('Toggle panel')}
+                aria-pressed={sidebarOpen}
+                icon={<RiSideBarLine size={15} />}
+                onClick={() => setSidebarOpen(v => !v)}
+              />
             </Tooltip>
             <Tooltip label={t('Reload preview')}>
-              <Button variant="ghost" size="xs" aria-label={t('Reload preview')} icon={<RiRefreshLine size={15} />} onClick={() => { setReloadNonce(n => n + 1); void refresh(); }} />
+              <Button variant="ghost" size="sm" aria-label={t('Reload preview')} icon={<RiRefreshLine size={15} />} onClick={() => { setReloadNonce(n => n + 1); void refresh(); }} />
             </Tooltip>
 
-            <div className="om-design-segmented" role="group" aria-label={t('View mode')}>
-              <Button type="button" size="xs" variant={effectiveViewMode === 'preview' ? 'secondary' : 'ghost'} icon={<RiEyeLine size={14} />} onClick={() => setEffectiveViewMode('preview')}>
-                {t('Preview')}
-              </Button>
-              <Button type="button" size="xs" variant={effectiveViewMode === 'code' ? 'secondary' : 'ghost'} icon={<RiCodeSSlashLine size={14} />} onClick={() => setEffectiveViewMode('code')}>
-                {t('Code')}
-              </Button>
-            </div>
+            <span className="om-design-divider" aria-hidden="true" />
+
+            <Tabs
+              variant="capsule"
+              size="mini"
+              value={effectiveViewMode}
+              onValueChange={next => setEffectiveViewMode(next as 'preview' | 'code')}
+            >
+              <TabsList className="om-design-view-tabs" aria-label={t('View mode')}>
+                <Tab value="preview" icon={<RiEyeLine size={14} />}>
+                  {t('Preview')}
+                </Tab>
+                <Tab value="code" icon={<RiCodeSSlashLine size={14} />}>
+                  {t('Code')}
+                </Tab>
+              </TabsList>
+            </Tabs>
 
             {/* Device selector */}
-            <Popover.Root modal={false} open={deviceOpen} onOpenChange={setDeviceOpen}>
-              <Popover.Trigger render={
-                <Button type="button" size="xs" variant="ghost" icon={<RemixIcon name={currentViewport.icon} size={14} />}>
+            <ToolPopover
+              open={deviceOpen}
+              onOpenChange={setDeviceOpen}
+              side="bottom"
+              align="start"
+              initialFocus={false}
+              aria-label={t(currentViewport.label)}
+              className="om-design-popover om-design-popover-menu"
+              trigger={
+                <Button type="button" size="sm" variant="ghost" className="om-design-toolbar-btn" icon={<RemixIcon name={currentViewport.icon} size={14} />}>
                   <span>{t(currentViewport.label)}</span>
                   <RiArrowDownSLine size={14} />
                 </Button>
-              } />
-              <Popover.Portal>
-                <Popover.Positioner side="bottom" align="start" sideOffset={6} className="z-150">
-                  <Popover.Popup initialFocus={false} className="om-design-popover" style={{ minWidth: 180 }}>
-                    {designViewports.map(vp => (
-                      <Button key={vp.id} type="button" size="xs" variant={effectiveViewportId === vp.id ? 'secondary' : 'ghost'}
-                        icon={<RemixIcon name={vp.icon} size={14} />}
-                        onClick={() => { setEffectiveViewportId(vp.id); setRotated(false); setDeviceOpen(false); }}>
-                        {t(vp.label)}{vp.width ? ` (${vp.width}×${vp.height})` : ''}
-                      </Button>
-                    ))}
-                    {effectiveViewportId !== 'desktop' && (
-                      <Button type="button" size="xs" variant="ghost" icon={<RiClockwiseLine size={14} />} onClick={() => { setRotated(r => !r); setDeviceOpen(false); }}>
-                        {t('Rotate orientation')}
-                      </Button>
-                    )}
-                  </Popover.Popup>
-                </Popover.Positioner>
-              </Popover.Portal>
-            </Popover.Root>
+              }
+            >
+              {designViewports.map(vp => (
+                <Button
+                  key={vp.id}
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  className="om-design-menu-item"
+                  data-selected={effectiveViewportId === vp.id || undefined}
+                  icon={<RemixIcon name={vp.icon} size={14} />}
+                  onClick={() => { setEffectiveViewportId(vp.id); setRotated(false); setDeviceOpen(false); }}
+                >
+                  {t(vp.label)}{vp.width ? ` (${vp.width}×${vp.height})` : ''}
+                </Button>
+              ))}
+              {effectiveViewportId !== 'desktop' && (
+                <Button type="button" size="xs" variant="ghost" className="om-design-menu-item" icon={<RiClockwiseLine size={14} />} onClick={() => { setRotated(r => !r); setDeviceOpen(false); }}>
+                  {t('Rotate orientation')}
+                </Button>
+              )}
+            </ToolPopover>
 
             {project.scenario === 'live-artifact' && (
-              <Button type="button" size="xs" variant="ghost" icon={<RiRefreshLine size={14} />} onClick={() => setReloadNonce(n => n + 1)}>
+              <Button type="button" size="sm" variant="ghost" className="om-design-toolbar-btn" icon={<RiRefreshLine size={14} />} onClick={() => setReloadNonce(n => n + 1)}>
                 {t('Refresh data')}
               </Button>
             )}
             <Tooltip label={t('Open preview in new tab')}>
-              <Button variant="ghost" size="xs" aria-label={t('Open preview in new tab')} icon={<RiExternalLinkLine size={15} />} onClick={() => window.open(baseRawPreviewUrl, '_blank', 'noopener,noreferrer')} />
+              <Button variant="ghost" size="sm" aria-label={t('Open preview in new tab')} icon={<RiExternalLinkLine size={15} />} onClick={() => window.open(baseRawPreviewUrl, '_blank', 'noopener,noreferrer')} />
             </Tooltip>
           </div>
 
-          {/* Deck controls (centered in 3-column toolbar grid) */}
-          {isDeck && effectiveViewMode === 'preview' ? (
-            <div className="om-design-header-group">
-              <Tooltip label={t('Previous slide')}><Button variant="ghost" size="xs" aria-label={t('Previous slide')} icon={<RiArrowLeftSLine size={16} />} onClick={() => sendDeckCommand('prev')} /></Tooltip>
-              <span className="om-design-muted" style={{ minWidth: 40, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>{activeSlide + 1} / {Math.max(1, slideCount || deckSlides.length)}</span>
-              <Tooltip label={t('Next slide')}><Button variant="ghost" size="xs" aria-label={t('Next slide')} icon={<RiArrowRightSLine size={16} />} onClick={() => sendDeckCommand('next')} /></Tooltip>
-              <Button type="button" size="xs" variant={notesOpen ? 'secondary' : 'ghost'} onClick={() => setNotesOpen(v => !v)}>{t('Notes')}</Button>
-              <Button type="button" size="xs" variant="ghost" icon={<RiFullscreenLine size={14} />} onClick={() => iframeRef.current?.requestFullscreen?.()}>{t('Present')}</Button>
-              <Button type="button" size="xs" variant="ghost" onClick={() => void openPresenterPopup()}>{t('Presenter view')}</Button>
+          {/* Deck controls */}
+          {isDeck && effectiveViewMode === 'preview' && (
+            <div className="om-design-toolbar-group om-design-toolbar-center">
+              <Tooltip label={t('Previous slide')}><Button variant="ghost" size="sm" aria-label={t('Previous slide')} icon={<RiArrowLeftSLine size={16} />} onClick={() => sendDeckCommand('prev')} /></Tooltip>
+              <span className="om-design-slide-counter">{activeSlide + 1} / {Math.max(1, slideCount || deckSlides.length)}</span>
+              <Tooltip label={t('Next slide')}><Button variant="ghost" size="sm" aria-label={t('Next slide')} icon={<RiArrowRightSLine size={16} />} onClick={() => sendDeckCommand('next')} /></Tooltip>
+              <span className="om-design-divider" aria-hidden="true" />
+              <Button type="button" size="sm" variant="ghost" className="om-design-toolbar-btn" data-active={notesOpen || undefined} onClick={() => setNotesOpen(v => !v)}>{t('Notes')}</Button>
+              <Button type="button" size="sm" variant="ghost" className="om-design-toolbar-btn" icon={<RiFullscreenLine size={14} />} onClick={() => iframeRef.current?.requestFullscreen?.()}>{t('Present')}</Button>
+              <Button type="button" size="sm" variant="ghost" className="om-design-toolbar-btn" onClick={() => void openPresenterPopup()}>{t('Presenter view')}</Button>
             </div>
-          ) : <div />}
+          )}
 
           {/* Annotation tools & Zoom */}
-          <div className="om-design-header-group">
-            <div className="om-design-header-group" role="group" aria-label={t('Annotation tools')} style={{ gap: 2 }}>
+          <div className="om-design-toolbar-group om-design-toolbar-end">
+            <div className="om-design-toolbar-compact-group" role="group" aria-label={t('Annotation tools')}>
               <Tooltip label={t('Comment on element')}>
-                <Button size="xs"
+                <Button size="sm"
                   aria-label={t('Comment')}
                   disabled={Boolean(previewVersion)}
                   variant={activeTool === 'comment' ? 'primary' : 'ghost'}
@@ -1899,7 +1977,7 @@ export function DesignProjectEditor({
                 />
               </Tooltip>
               <Tooltip label={t('Mark region')}>
-                <Button size="xs"
+                <Button size="sm"
                   aria-label={t('Region')}
                   disabled={Boolean(previewVersion)}
                   variant={activeTool === 'region' ? 'primary' : 'ghost'}
@@ -1908,7 +1986,7 @@ export function DesignProjectEditor({
                 />
               </Tooltip>
               <Tooltip label={t('Draw pen annotation')}>
-                <Button size="xs"
+                <Button size="sm"
                   aria-label={t('Draw')}
                   disabled={Boolean(previewVersion)}
                   variant={activeTool === 'pen' ? 'primary' : 'ghost'}
@@ -1921,8 +1999,10 @@ export function DesignProjectEditor({
             <Tooltip label={t('Comments')}>
               <Button
                 type="button"
-                size="xs"
-                variant={sidebarOpen && sidebarTab === 'comments' ? 'secondary' : 'ghost'}
+                size="sm"
+                variant="ghost"
+                className="om-design-toolbar-btn"
+                data-active={(sidebarOpen && sidebarTab === 'comments') || undefined}
                 aria-pressed={sidebarOpen && sidebarTab === 'comments'}
                 icon={<RiChat1Line size={14} />}
                 onClick={() => {
@@ -1937,6 +2017,8 @@ export function DesignProjectEditor({
                 {openComments.length}
               </Button>
             </Tooltip>
+
+            <span className="om-design-divider" aria-hidden="true" />
 
             <DesignZoomControls zoom={zoom} steps={ZOOM_STEPS} onChange={setZoom} />
           </div>
@@ -1964,13 +2046,22 @@ export function DesignProjectEditor({
                 <span className="om-design-muted">{project.versionLabel ?? 'v1'}</span>
               </div>
             )}
-            <div className="om-design-sidebar-tabs" role="tablist">
-              <Button type="button" size="xs" variant={sidebarTab === 'files' ? 'secondary' : 'ghost'} onClick={() => setSidebarTab('files')}>{t('Files')}</Button>
-              <Button type="button" size="xs" variant={sidebarTab === 'comments' ? 'secondary' : 'ghost'} onClick={() => setSidebarTab('comments')}>
-                {t('Comments')}{openComments.length ? ` (${openComments.length})` : ''}
-              </Button>
-              <Button type="button" size="xs" variant={sidebarTab === 'versions' ? 'secondary' : 'ghost'} onClick={() => setSidebarTab('versions')}>{t('Versions')}</Button>
-            </div>
+            <Tabs
+              variant="line"
+              size="sm"
+              className="om-design-sidebar-tabs-root"
+              value={sidebarTab}
+              onValueChange={next => setSidebarTab(next as SidebarTab)}
+            >
+              <TabsList className="om-design-sidebar-tabs" aria-label={t('Files, Comments & Versions')}>
+                <Tab value="files">{t('Files')}</Tab>
+                <Tab value="comments">
+                  {t('Comments')}{openComments.length ? ` (${openComments.length})` : ''}
+                </Tab>
+                <Tab value="versions">{t('Revisions')}</Tab>
+                <TabsIndicator />
+              </TabsList>
+            </Tabs>
 
             <div className="om-design-sidebar-scroll">
               {sidebarTab === 'files' && project.files.map(file => (
@@ -2001,10 +2092,15 @@ export function DesignProjectEditor({
                     </Tooltip>
                   </div>
                 ) : (
-                  <Button key={file.path} type="button" size="xs" variant={activeFile === file.path ? 'secondary' : 'ghost'}
-                    className="om-design-file-row"
+                  <Button
+                    key={file.path}
+                    type="button"
+                    size="sm"
+                    variant="plain"
+                    className="om-design-file-row om-design-file-row-standalone"
                     aria-current={activeFile === file.path || undefined}
-                    onClick={() => { setActiveFile(file.path); if (file.kind !== 'html') setEffectiveViewMode('code'); }}>
+                    onClick={() => { setActiveFile(file.path); if (file.kind !== 'html') setEffectiveViewMode('code'); }}
+                  >
                     <span className="om-design-file-name">
                       <RemixIcon name={file.kind === 'html' ? 'file-code-line' : file.kind === 'image' ? 'file-image-line' : 'file-text-line'} size={14} />
                       <span title={file.path}>{file.path}</span>
@@ -2016,17 +2112,22 @@ export function DesignProjectEditor({
 
               {sidebarTab === 'comments' && (
                 <>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <div className="om-design-segmented">
-                      {(['open', 'resolved', 'all'] as const).map(f => (
-                        <Button key={f} type="button" size="xs" variant={commentFilter === f ? 'secondary' : 'ghost'} onClick={() => setCommentFilter(f)}>
-                          {t(f === 'open' ? 'Open' : f === 'resolved' ? 'Resolved' : 'All')}
-                        </Button>
-                      ))}
-                    </div>
+                  <div className="om-design-comments-toolbar">
+                    <Tabs
+                      variant="capsule"
+                      size="mini"
+                      value={commentFilter}
+                      onValueChange={next => setCommentFilter(next as 'open' | 'resolved' | 'all')}
+                    >
+                      <TabsList className="om-design-filter-tabs" aria-label={t('Comments')}>
+                        <Tab value="open">{t('Unresolved')}</Tab>
+                        <Tab value="resolved">{t('Resolved')}</Tab>
+                        <Tab value="all">{t('All')}</Tab>
+                      </TabsList>
+                    </Tabs>
                     {openComments.length > 0 && (
                       embedded && onAttachToChat ? (
-                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                        <div className="om-design-card-actions">
                           <Button
                             type="button"
                             size="sm"
@@ -2162,13 +2263,13 @@ export function DesignProjectEditor({
                 <p className="om-design-muted">{t('No saved versions yet.')}</p>
               ) : versions.map(ver => (
                 <div key={ver.id} className="om-design-item-card" data-active={ver.id === (previewVersion?.id ?? currentVersionId)}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                  <div className="om-design-card-row">
                     <strong>{ver.label}</strong>
-                    <span className="om-design-badge">{ver.source}</span>
+                    <span className="om-design-badge">{versionSourceLabel(ver.source, t)}</span>
                   </div>
                   {ver.summary && <span className="om-design-muted">{ver.summary}</span>}
                   {ver.prompt && <span className="om-design-muted" style={{ fontStyle: 'italic' }}>{ver.prompt}</span>}
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <div className="om-design-card-actions">
                     <Button type="button" size="xs" variant="ghost" onClick={() => handlePreviewVersion(ver.id)}>
                       {ver.id === currentVersionId ? t('Current') : t('Preview')}
                     </Button>
@@ -2462,11 +2563,19 @@ export function DesignProjectEditor({
               {isDeck && deckSlides.length > 0 && (
                 <div className="om-design-deck-rail" role="tablist" aria-label={t('Slides')}>
                   {deckSlides.map(slide => (
-                    <Button key={slide.index} type="button" size="xs" variant={slide.index === activeSlide ? 'secondary' : 'ghost'}
-                      className="om-design-deck-thumb" data-active={slide.index === activeSlide}
-                      onClick={() => sendDeckCommand('go', slide.index)}>
+                    <Button
+                      key={slide.index}
+                      type="button"
+                      size="sm"
+                      variant="plain"
+                      role="tab"
+                      aria-selected={slide.index === activeSlide}
+                      className="om-design-deck-thumb"
+                      data-active={slide.index === activeSlide}
+                      onClick={() => sendDeckCommand('go', slide.index)}
+                    >
                       <span className="om-design-slide-num">{String(slide.index + 1).padStart(2, '0')}</span>
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>{slide.label}</span>
+                      <span className="om-design-deck-thumb-label">{slide.label}</span>
                     </Button>
                   ))}
                 </div>

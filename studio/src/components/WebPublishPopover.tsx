@@ -59,6 +59,8 @@ export interface WebPublishPopoverProps {
   onOpenChange?: (open: boolean) => void;
   /** Optional play count provided by a parent surface so the Share trigger can display a live badge before opening. */
   triggerPlaysCount?: number;
+  /** Optional fallback file count when cloud status has not built a bundle snapshot yet. */
+  fallbackFileCount?: number;
 }
 
 type ActiveOp = WebPublishMode | 'stop' | null;
@@ -160,7 +162,7 @@ export function WebPublishPopover({
   showTriggerTitle = true, iconOnly = false,
   autoOpen = false, onAutoOpenConsumed,
   side = 'bottom', align = 'end',
-  onNotify, onCopyUrl, onOpenAccount, onStatusChange, onOpenChange, triggerPlaysCount,
+  onNotify, onCopyUrl, onOpenAccount, onStatusChange, onOpenChange, triggerPlaysCount, fallbackFileCount,
 }: WebPublishPopoverProps) {
   const { t, locale } = useI18n();
   const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
@@ -562,6 +564,7 @@ export function WebPublishPopover({
   const fileCount =
     (typeof status?.fileCount === 'number' && status.fileCount > 0 ? status.fileCount : undefined)
     ?? (typeof pub?.fileCount === 'number' && pub.fileCount > 0 ? pub.fileCount : undefined)
+    ?? (typeof fallbackFileCount === 'number' && fallbackFileCount > 0 ? fallbackFileCount : undefined)
     ?? status?.fileCount
     ?? pub?.fileCount
     ?? 0;
@@ -681,7 +684,7 @@ export function WebPublishPopover({
           <div className="om-web-publish-row">
             <div className="om-web-publish-row-text">
               <strong>{t('Link access')}</strong>
-              <span>{webPublishLinkAccessDescription(isMotion, isStopped, isPublished, t)}</span>
+              <span>{webPublishLinkAccessDescription(isMotion, isStopped, isPublished, t, targetKind)}</span>
             </div>
             <Button
               variant="plain"
@@ -875,7 +878,7 @@ export function WebPublishPopover({
         <>
           <div className="om-web-publish-row-text">
             <strong>{t('Link access')}</strong>
-            <span>{webPublishSignedOutDescription(isMotion, t)}</span>
+            <span>{webPublishSignedOutDescription(isMotion, t, targetKind)}</span>
           </div>
 
           {isPublished && pub?.url && (

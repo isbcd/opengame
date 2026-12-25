@@ -1,36 +1,49 @@
-/* Unified Design Editor Top-Right Header Actions (Share & Export matched 1:1) */
+/* Unified Design Editor Top-Right Header Actions — strictly aligned to Open Design UI control tokens */
 :root[data-motion-ui][data-motion-studio] .om-design-header-group .om-design-header-action,
 .om-design-header-group .om-design-header-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 30px;
-  min-height: 30px;
-  padding: 0 11px;
-  border-radius: 8px;
-  font-size: 12.5px;
-  font-weight: 500;
+  gap: var(--motion-space-6);
+  height: var(--motion-control-sm);
+  min-height: var(--motion-control-sm);
+  padding: 0 var(--motion-space-10);
+  border-radius: var(--motion-radius-md);
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-medium);
   line-height: 1;
-  color: var(--motion-strong);
-  background: color-mix(in srgb, var(--motion-strong) 6%, var(--motion-bg));
-  border: 1px solid color-mix(in srgb, var(--motion-strong) 12%, transparent);
+  color: var(--motion-text);
+  background: color-mix(in srgb, var(--motion-strong) 8%, transparent);
+  border: 0;
   box-shadow: none;
-  transition: background-color 140ms var(--motion-ease-out), border-color 140ms var(--motion-ease-out);
+  transition: background-color var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-design-header-group .om-design-header-action:hover,
-.om-design-header-group .om-design-header-action:hover {
-  background: color-mix(in srgb, var(--motion-strong) 11%, var(--motion-bg));
-  border-color: color-mix(in srgb, var(--motion-strong) 22%, transparent);
+.om-design-header-group .om-design-header-action:hover,
+:root[data-motion-ui][data-motion-studio] .om-design-header-group .om-design-header-action[data-active],
+.om-design-header-group .om-design-header-action[data-active] {
+  background: color-mix(in srgb, var(--motion-strong) 14%, transparent);
+  color: var(--motion-strong);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-design-header-group .om-design-header-quiet,
+.om-design-header-group .om-design-header-quiet {
+  height: var(--motion-control-sm);
+  min-height: var(--motion-control-sm);
+  padding: 0 var(--motion-space-8);
+  border-radius: var(--motion-radius-md);
+  font-size: var(--motion-text-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 :root[data-motion-ui][data-motion-studio] .om-design-header-group .om-design-header-primary,
 .om-design-header-group .om-design-header-primary {
-  height: 30px;
-  min-height: 30px;
-  padding: 0 12px;
-  border-radius: 8px;
-  font-size: 12.5px;
-  font-weight: 600;
+  height: var(--motion-control-sm);
+  min-height: var(--motion-control-sm);
+  padding: 0 var(--motion-space-12);
+  border-radius: var(--motion-radius-md);
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-semibold);
 }

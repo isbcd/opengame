@@ -248,6 +248,7 @@ export function DesignProjectList({
   const [query, setQuery] = useState('');
   const [filterScenario, setFilterScenario] = useState<string>(scenario ?? 'all');
   const [trashed, setTrashed] = useState(false);
+  const [loadedTrashed, setLoadedTrashed] = useState(false);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [renaming, setRenaming] = useState<{ id: string; original: string; draft: string } | null>(null);
@@ -277,6 +278,7 @@ export function DesignProjectList({
       setDeferred(false);
       if (Array.isArray(res?.projects)) {
         setProjects(res.projects);
+        setLoadedTrashed(trashed);
         loadedAt.current = Date.now();
       }
     } catch (err) {
@@ -545,7 +547,18 @@ export function DesignProjectList({
           </div>
 
           <div className="om-design-header-group">
-            <Button type="button" size="xs" variant={trashed ? 'secondary' : 'ghost'} disabled={deferred} icon={<RiDeleteBinLine size={14} />} onClick={() => setTrashed(v => !v)}>
+            <Button
+              type="button"
+              size="xs"
+              variant={trashed ? 'secondary' : 'ghost'}
+              disabled={deferred}
+              icon={<RiDeleteBinLine size={14} />}
+              onClick={() => {
+                setLoading(true);
+                setProjects([]);
+                setTrashed(v => !v);
+              }}
+            >
               {trashed ? t('Viewing Trash') : t('Trash')}
             </Button>
             <input ref={fileInputRef} type="file" accept=".zip" style={{ display: 'none' }} onChange={handleImportFile} />
@@ -585,7 +598,7 @@ export function DesignProjectList({
       ) : <DesignProjectGrid
         filtered={filtered}
         compact={compact}
-        loading={loading}
+        loading={loading || loadedTrashed !== trashed}
         trashed={trashed}
         renaming={renaming}
         openActionsId={openActionsId}
@@ -680,7 +693,7 @@ export function DesignProjectList({
                           void handleOpenIn(project, ed);
                         }}
                       >
-                        {t('Open in')} {ed.label}
+                        {t('Open in {app}', { app: ed.label })}
                       </Button>
                     ))}
                     <Button

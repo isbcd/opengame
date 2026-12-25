@@ -1586,7 +1586,7 @@
   "Generate later": "後で生成",
   "Other items require separate confirmation.": "残りの生成には別途確認が必要です。",
   "Recheck quote": "見積もりを再確認",
-  "Confirm & run \u00b7 {credits} credits": "確認して生成 · {credits} クレジット",
+  "Confirm & run · {credits} credits": "確認して生成 · {credits} クレジット",
   "Adjust plan": "プランを調整",
   "Before generating, revise this batch and quote it again. Changes:": "生成前に次の変更を反映して、再見積もりしてください。",
   "Keyframes": "キーフレーム",
@@ -1799,5 +1799,7 @@
   "Social Carousel": "SNSカルーセル",
   "ZIP Pack": "ZIP一括パック",
   "Expand to 6-piece kit": "残り5点へ拡張",
-  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "「{title}」のビジュアル方向性を維持したまま、全6点のマーケティングキット（9:16 TikTokリール、EC商品詳細ページ、SNSカルーセル3枚、ZIPパッケージ）へ拡張してください。最初のメイン画像はそのまま維持してください。"
+  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "「{title}」のビジュアル方向性を維持したまま、全6点のマーケティングキット（9:16 TikTokリール、EC商品詳細ページ、SNSカルーセル3枚、ZIPパッケージ）へ拡張してください。最初のメイン画像はそのまま維持してください。",
+  "Anyone with the link can view this live design preview — not your conversation or source files.": "リンクを知っている人はこのライブデザインプレビューを閲覧できます。会話やソースファイルは表示されません。",
+  "Sign in with your OpenDesign account to publish this design preview and generate a shareable cloud link.": "OpenDesign アカウントにサインインすると、このデザインプレビューを公開して共有リンクを生成できます。"
 }

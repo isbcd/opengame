@@ -1586,7 +1586,7 @@
   "Generate later": "나중에 생성",
   "Other items require separate confirmation.": "나머지 항목은 별도로 승인해야 합니다.",
   "Recheck quote": "견적 다시 확인",
-  "Confirm & run \u00b7 {credits} credits": "승인 후 생성 · {credits} 크레딧",
+  "Confirm & run · {credits} credits": "승인 후 생성 · {credits} 크레딧",
   "Adjust plan": "계획 수정",
   "Before generating, revise this batch and quote it again. Changes:": "생성 전에 다음 변경 사항을 반영하고 다시 견적을 내 주세요.",
   "Keyframes": "키프레임",
@@ -1799,5 +1799,7 @@
   "Social Carousel": "소셜 캐러셀",
   "ZIP Pack": "ZIP 일괄 다운로드",
   "Expand to 6-piece kit": "나머지 5종 확장",
-  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "\"{title}\"의 비주얼 방향을 유지한 채 전체 6종 마케팅 키트(9:16 틱톡 릴스, 스토어 상세페이지, 소셜 캐러셀 3장, ZIP 패키지)로 확장해 주세요. 첫 대표 비주얼은 그대로 유지해 주세요."
+  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "\"{title}\"의 비주얼 방향을 유지한 채 전체 6종 마케팅 키트(9:16 틱톡 릴스, 스토어 상세페이지, 소셜 캐러셀 3장, ZIP 패키지)로 확장해 주세요. 첫 대표 비주얼은 그대로 유지해 주세요.",
+  "Anyone with the link can view this live design preview — not your conversation or source files.": "링크가 있는 사람은 이 실시간 디자인 미리보기를 볼 수 있으며, 대화나 소스 파일은 표시되지 않습니다.",
+  "Sign in with your OpenDesign account to publish this design preview and generate a shareable cloud link.": "OpenDesign 계정에 로그인하여 이 디자인 미리보기를 게시하고 공유 가능한 클라우드 링크를 생성하세요."
 }

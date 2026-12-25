@@ -1586,7 +1586,7 @@
   "Generate later": "暂不生成",
   "Other items require separate confirmation.": "后续生成需另行确认",
   "Recheck quote": "重新核对报价",
-  "Confirm & run \u00b7 {credits} credits": "确认并生成 · {credits} 积分",
+  "Confirm & run · {credits} credits": "确认并生成 · {credits} 积分",
   "Adjust plan": "调整方案",
   "Before generating, revise this batch and quote it again. Changes:": "请先调整本次生成方案并重新报价。我的修改意见是",
   "Keyframes": "关键帧",
@@ -1799,5 +1799,7 @@
   "Social Carousel": "社媒种草轮播",
   "ZIP Pack": "一键 ZIP 打包",
   "Expand to 6-piece kit": "扩展剩余 5 件套",
-  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "保持「{title}」的视觉与商品一致性，基于这张主视觉扩展剩余 5 件全渠道营销套件（9:16 竖屏短片、电商落地详情页、3 张社媒轮播图及 ZIP 打包），第一张主图直接复用无需重做。"
+  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "保持「{title}」的视觉与商品一致性，基于这张主视觉扩展剩余 5 件全渠道营销套件（9:16 竖屏短片、电商落地详情页、3 张社媒轮播图及 ZIP 打包），第一张主图直接复用无需重做。",
+  "Anyone with the link can view this live design preview — not your conversation or source files.": "获得链接的人可在线查看此实时设计预览，无法看到你的对话或源文件。",
+  "Sign in with your OpenDesign account to publish this design preview and generate a shareable cloud link.": "登录你的 OpenDesign 账户后，即可发布此设计预览并生成可分享的云端链接。"
 }

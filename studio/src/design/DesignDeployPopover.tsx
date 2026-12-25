@@ -4,6 +4,7 @@ import './designHeaderActions.css';
 export interface DesignDeployPopoverProps {
   projectId: string;
   filePath?: string;
+  fileCount?: number;
   title?: string;
   revisionKey?: string;
   onNotify: (message: string, variant?: 'info' | 'error') => void;
@@ -19,6 +20,7 @@ export interface DesignDeployPopoverProps {
 export function DesignDeployPopover({
   projectId,
   filePath,
+  fileCount,
   title,
   revisionKey,
   onNotify,
@@ -31,6 +33,7 @@ export function DesignDeployPopover({
       targetKind="design"
       targetId={projectId}
       filePath={filePath}
+      fallbackFileCount={fileCount}
       title={title}
       revisionKey={revisionKey}
       triggerClassName={triggerClassName}

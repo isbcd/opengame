@@ -1592,7 +1592,7 @@
   "Generate later": "Generar más tarde",
   "Other items require separate confirmation.": "Los demás elementos se confirman por separado.",
   "Recheck quote": "Volver a comprobar",
-  "Confirm & run \u00b7 {credits} credits": "Confirmar y generar · {credits} créditos",
+  "Confirm & run · {credits} credits": "Confirmar y generar · {credits} créditos",
   "Adjust plan": "Ajustar propuesta",
   "Before generating, revise this batch and quote it again. Changes:": "Antes de generar, actualiza el presupuesto con estos cambios:",
   "Keyframes": "Fotogramas clave",
@@ -1805,5 +1805,7 @@
   "Social Carousel": "Carrusel social",
   "ZIP Pack": "Paquete ZIP",
   "Expand to 6-piece kit": "Ampliar a kit de 6 piezas",
-  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "Mantén la dirección visual de \"{title}\" y amplíala al kit completo de marketing de 6 piezas (Reel TikTok 9:16, página de producto, 3 tarjetas de carrusel social y paquete ZIP). Conserva el primer visual principal tal cual."
+  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "Mantén la dirección visual de \"{title}\" y amplíala al kit completo de marketing de 6 piezas (Reel TikTok 9:16, página de producto, 3 tarjetas de carrusel social y paquete ZIP). Conserva el primer visual principal tal cual.",
+  "Anyone with the link can view this live design preview — not your conversation or source files.": "Quien tenga el enlace podrá ver esta vista previa de diseño en vivo, pero no tu conversación ni tus archivos fuente.",
+  "Sign in with your OpenDesign account to publish this design preview and generate a shareable cloud link.": "Inicia sesión en tu cuenta de OpenDesign para publicar esta vista previa de diseño y generar un enlace en la nube para compartir."
 }

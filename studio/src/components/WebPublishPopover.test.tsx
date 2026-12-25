@@ -1765,3 +1765,78 @@ it('renders localized Chinese error instead of raw English when share status ret
   expect(popover.textContent).toContain('仅项目创建者或团队管理员可管理此作品的分享。');
   expect(popover.textContent).not.toContain('Only the project owner can manage this preview.');
 });
+
+it('uses design-specific share copy and falls back to fallbackFileCount when status reports 0', async () => {
+  let signedIn = true;
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.endsWith('/settings/account')) {
+      return jsonResponse({
+        state: signedIn ? 'signed-in' : 'signed-out',
+        ...(signedIn ? { user: { id: 'u1', email: 'designer@example.com' } } : {}),
+        consoleUrl: 'https://open-design.app',
+      });
+    }
+    if (url.includes('/web-publish/design/des-copy')) {
+      return jsonResponse({
+        targetKind: 'design',
+        targetId: 'des-copy',
+        projectId: 'des-copy',
+        title: 'Landing Draft',
+        accountSignedIn: signedIn,
+        accountState: signedIn ? 'signed-in' : 'signed-out',
+        freshness: 'unknown',
+        fileCount: 0,
+        totalBytes: 0,
+        bundledAssetCount: 0,
+        entryPath: 'index.html',
+        publications: [],
+        deployments: [],
+        active: null,
+      });
+    }
+    return jsonResponse({});
+  });
+
+  await act(async () => {
+    root!.render(
+      <I18nProvider initialLocale="zh-CN">
+        <WebPublishPopover
+          targetKind="design"
+          targetId="des-copy"
+          title="Landing Draft"
+          fallbackFileCount={3}
+          autoOpen
+        />
+      </I18nProvider>,
+    );
+  });
+  await flushUi(6);
+
+  const popover = document.body.querySelector('.om-web-publish-popover') as HTMLElement;
+  expect(popover).toBeTruthy();
+  expect(popover.textContent).toContain('获得链接的人可在线查看此实时设计预览，无法看到你的对话或源文件。');
+  expect(popover.textContent).not.toContain('试玩');
+  expect(popover.textContent).toContain('3 个文件');
+
+  signedIn = false;
+  await act(async () => {
+    root!.render(
+      <I18nProvider initialLocale="zh-CN">
+        <WebPublishPopover
+          key="signed-out"
+          targetKind="design"
+          targetId="des-copy"
+          title="Landing Draft"
+          fallbackFileCount={3}
+          autoOpen
+        />
+      </I18nProvider>,
+    );
+  });
+  await flushUi(6);
+
+  const signedOutPopover = document.body.querySelector('.om-web-publish-popover') as HTMLElement;
+  expect(signedOutPopover.textContent).toContain('登录你的 OpenDesign 账户后，即可发布此设计预览并生成可分享的云端链接。');
+  expect(signedOutPopover.textContent).not.toContain('游戏');
+});

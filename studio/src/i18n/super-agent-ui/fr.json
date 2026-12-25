@@ -1592,7 +1592,7 @@
   "Generate later": "Générer plus tard",
   "Other items require separate confirmation.": "Les autres éléments nécessitent une confirmation distincte.",
   "Recheck quote": "Revérifier le devis",
-  "Confirm & run \u00b7 {credits} credits": "Confirmer et générer · {credits} crédits",
+  "Confirm & run · {credits} credits": "Confirmer et générer · {credits} crédits",
   "Adjust plan": "Modifier le plan",
   "Before generating, revise this batch and quote it again. Changes:": "Avant de générer, mettez à jour le devis avec ces changements :",
   "Keyframes": "Images clés",
@@ -1805,5 +1805,7 @@
   "Social Carousel": "Carrousel social",
   "ZIP Pack": "Pack ZIP",
   "Expand to 6-piece kit": "Étendre en kit 6 pièces",
-  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "Conservez la direction visuelle de « {title} » et étendez-la au kit marketing complet en 6 pièces (Reel TikTok 9:16, page produit, 3 cartes carrousel social et archive ZIP). Conservez le premier visuel principal tel quel."
+  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "Conservez la direction visuelle de « {title} » et étendez-la au kit marketing complet en 6 pièces (Reel TikTok 9:16, page produit, 3 cartes carrousel social et archive ZIP). Conservez le premier visuel principal tel quel.",
+  "Anyone with the link can view this live design preview — not your conversation or source files.": "Toute personne disposant du lien peut consulter cet aperçu de design en direct, sans voir votre conversation ni vos fichiers sources.",
+  "Sign in with your OpenDesign account to publish this design preview and generate a shareable cloud link.": "Connectez-vous à votre compte OpenDesign pour publier cet aperçu de design et générer un lien cloud partageable."
 }

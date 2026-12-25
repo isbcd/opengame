@@ -1591,7 +1591,7 @@
   "Generate later": "Создать позже",
   "Other items require separate confirmation.": "Остальные элементы нужно подтвердить отдельно.",
   "Recheck quote": "Проверить смету ещё раз",
-  "Confirm & run \u00b7 {credits} credits": "Подтвердить и создать · {credits} кредитов",
+  "Confirm & run · {credits} credits": "Подтвердить и создать · {credits} кредитов",
   "Adjust plan": "Изменить план",
   "Before generating, revise this batch and quote it again. Changes:": "Перед генерацией внеси изменения и пересчитай стоимость. Изменения:",
   "Keyframes": "Ключевые кадры",
@@ -1804,5 +1804,7 @@
   "Social Carousel": "Карусель для соцсетей",
   "ZIP Pack": "ZIP-архив",
   "Expand to 6-piece kit": "Расширить до 6 материалов",
-  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "Сохраните визуальный стиль «{title}» и расширьте его до полного маркетинг-кита из 6 материалов (ролик TikTok 9:16, страница товара, 3 карточки карусели для соцсетей и ZIP-архив). Оставьте первый главный визуал без изменений."
+  "Keep the visual direction of \"{title}\" and expand it into the full 6-piece marketing kit (9:16 TikTok reel, storefront PDP, 3 social carousel cards, and ZIP bundle). Keep the first hero visual as-is.": "Сохраните визуальный стиль «{title}» и расширьте его до полного маркетинг-кита из 6 материалов (ролик TikTok 9:16, страница товара, 3 карточки карусели для соцсетей и ZIP-архив). Оставьте первый главный визуал без изменений.",
+  "Anyone with the link can view this live design preview — not your conversation or source files.": "Любой, у кого есть ссылка, сможет открыть живой предпросмотр дизайна — без доступа к вашей переписке и исходным файлам.",
+  "Sign in with your OpenDesign account to publish this design preview and generate a shareable cloud link.": "Войдите в аккаунт OpenDesign, чтобы опубликовать предпросмотр дизайна и получить облачную ссылку для обмена."
 }

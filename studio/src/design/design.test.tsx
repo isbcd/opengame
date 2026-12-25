@@ -564,7 +564,7 @@ describe('DesignProjectEditor', () => {
     });
     expect(draftNote()).not.toBeNull();
     await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Toggle panel"]')!.click(); });
-    const versionsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tablist"] button')).find(button => button.textContent === 'Versions');
+    const versionsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tablist"] button')).find(button => button.textContent === 'Revisions');
     await act(async () => { versionsTab!.click(); });
     const versionButton = (version: string, action: string) => {
       const card = Array.from(container.querySelectorAll('.om-design-item-card')).find(item => item.querySelector('strong')?.textContent === version);
@@ -664,7 +664,7 @@ describe('DesignProjectEditor', () => {
       const button = Array.from(container.querySelectorAll<HTMLButtonElement>(selector)).find(item => item.textContent === label)!;
       await act(async () => button.click());
     };
-    await click('[role="tablist"] button', 'Versions');
+    await click('[role="tablist"] button', 'Revisions');
     await click('.om-design-item-card button', 'Preview');
     expect(fetcher).toHaveBeenCalledWith(expect.stringContaining(previewBase + 'slides/cover.html?version=v-0&r=0&omBridge=bridge-'),
       expect.objectContaining({ credentials: 'omit', referrerPolicy: 'no-referrer' }));
@@ -1630,5 +1630,114 @@ describe('DesignProjectEditor', () => {
       vi.useRealTimers();
       vi.unstubAllGlobals();
     }
+  });
+
+  it('hides Open in for cloud projects without local path, cancels inline title edits on Escape, and localizes Chinese tabs and version badges', async () => {
+    const cloudProject = { ...mockProject, path: '' };
+    const renameSpy = vi.spyOn(designClient, 'renameProject').mockResolvedValue({ project: cloudProject });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}));
+    vi.spyOn(designClient, 'getProject').mockResolvedValue({ project: cloudProject });
+    vi.spyOn(designClient, 'listComments').mockResolvedValue({ comments: [], sourceRevision: revision });
+    vi.spyOn(designClient, 'detectEditors').mockResolvedValue({ editors: [] });
+    vi.spyOn(designClient, 'readFile').mockResolvedValue({
+      path: cloudProject.entry,
+      content: '<h1>Cloud Deck</h1>',
+      revision,
+      size: 19,
+      nextOffset: null,
+    });
+    vi.spyOn(designClient, 'listVersions').mockResolvedValue({
+      versions: [{
+        id: 'v-1',
+        label: 'v1',
+        number: 1,
+        createdAt: 1700000000000,
+        source: 'create',
+        summary: null,
+        prompt: null,
+        restoredFrom: null,
+        files: cloudProject.files,
+      }],
+      currentVersionId: 'v-1',
+      nextCursor: null,
+    });
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <DesignProjectEditor projectId={projectId} onBack={() => {}} />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+
+    // Cloud projects with no detected editors and no local path should not render an empty Open in trigger.
+    const openInBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('打开方式'));
+    expect(openInBtn).toBeUndefined();
+
+    // Pressing Escape cancels an inline title edit without firing renameProject.
+    const titleInput = container.querySelector<HTMLInputElement>('input[aria-label="项目名称"]')!;
+    expect(titleInput).toBeTruthy();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(titleInput, 'Unsaved Title Draft');
+      titleInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(titleInput.value).toBe('Unsaved Title Draft');
+    await act(async () => {
+      titleInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(titleInput.value).toBe(cloudProject.title);
+    expect(renameSpy).not.toHaveBeenCalled();
+
+    // Sidebar Revisions tab and version source badge should be localized in zh-CN.
+    const revisionsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tablist"] button'))
+      .find(b => b.textContent?.trim() === '版本')!;
+    expect(revisionsTab).toBeTruthy();
+    await act(async () => { revisionsTab.click(); });
+    expect(container.textContent).toContain('初始版本');
+    expect(container.textContent).not.toContain('create');
+
+    // Comments filter tabs should also use localized labels.
+    const commentsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tablist"] button'))
+      .find(b => b.textContent?.includes('评论'))!;
+    await act(async () => { commentsTab.click(); });
+    expect(container.textContent).toContain('待处理');
+    expect(container.textContent).toContain('已解决');
+    expect(container.textContent).toContain('全部');
+  });
+
+  it('clears active cards immediately while loading Trash in DesignProjectList', async () => {
+    const trashDeferred = Promise.withResolvers<{ projects: typeof mockProject[]; total: number }>();
+    vi.spyOn(designClient, 'detectEditors').mockResolvedValue({ editors: [] });
+    vi.spyOn(designClient, 'listProjects').mockImplementation(async query => {
+      if (query?.trashed) return trashDeferred.promise;
+      return { projects: [{ ...mockProject, id: 'proj-active', title: 'Active Prototype' }], total: 1 };
+    });
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <DesignProjectList onOpen={vi.fn()} />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain('Active Prototype');
+    const trashBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(b => b.textContent?.includes('Trash'))!;
+    expect(trashBtn).toBeTruthy();
+
+    await act(async () => { trashBtn.click(); });
+    // Stale active card must not linger while Trash is still loading.
+    expect(container.textContent).not.toContain('Active Prototype');
+    expect(container.textContent).toContain('Loading design projects');
+
+    await act(async () => {
+      trashDeferred.resolve({ projects: [], total: 0 });
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Trash is empty.');
   });
 });

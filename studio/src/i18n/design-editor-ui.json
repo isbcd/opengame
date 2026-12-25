@@ -2,7 +2,7 @@
   "zh-CN": {
     "Loading design project…": "正在加载设计项目…",
     "Design project not found": "未找到该设计项目",
-    "Back to Design Studio": "返回 Design Studio",
+    "Back to Design Studio": "返回设计工作室",
     "Back to projects": "返回项目列表",
     "View mode": "视图模式",
     "Desktop": "桌面端",
@@ -15,10 +15,10 @@
     "PDF document (.pdf)": "PDF 文档 (.pdf)",
     "PNG screenshot (.png)": "PNG 截图 (.png)",
     "PowerPoint deck (.pptx)": "PowerPoint 演示文稿 (.pptx)",
-    "Open in": "用外部工具打开",
+    "Open in": "打开方式",
     "Copy local path": "复制本地路径",
     "Hand off to Codex or Claude Code (MCP)": "通过 MCP 交给 Codex 或 Claude Code",
-    "OpenMotion does not run a built-in agent. Copy this MCP instruction into your connected Agent to edit this project.": "OpenMotion 不内置运行 Agent。复制以下 MCP 指令粘贴到已连接的 Codex / Claude Code 等 Agent 中即可编辑当前项目。",
+    "Copy this MCP instruction into Codex, Claude Code, or another connected Agent to edit this OpenDesign project directly.": "复制以下 MCP 指令并粘贴到 Codex、Claude Code 或其他已连接的 Agent，即可直接编辑此 OpenDesign 项目。",
     "Optional change request for your Agent…": "可选：补充希望 Agent 修改的要求…",
     "Copy {count} open annotations": "复制 {count} 条待处理标注",
     "Copy project brief": "复制项目指令",
@@ -73,7 +73,12 @@
     "Loading file…": "正在加载文件…",
     "Overwrite with my draft": "用我的草稿覆盖保存",
     "Discard draft & reload latest": "放弃草稿并加载最新版",
-    "Could not reload file": "无法重新加载文件"
+    "Could not reload file": "无法重新加载文件",
+    "Open in {app}": "在 {app} 中打开",
+    "Revisions": "版本",
+    "Initial version": "初始版本",
+    "Agent edit": "Agent 编辑",
+    "Restored": "已恢复"
   },
   "ja": {
     "Loading design project…": "デザインプロジェクトを読み込み中…",
@@ -94,7 +99,7 @@
     "Open in": "外部アプリで開く",
     "Copy local path": "ローカルパスをコピー",
     "Hand off to Codex or Claude Code (MCP)": "Codex / Claude Code (MCP) へ引き継ぎ",
-    "OpenMotion does not run a built-in agent. Copy this MCP instruction into your connected Agent to edit this project.": "OpenMotionは内蔵エージェントを実行しません。このMCP指示を接続済みエージェントへ貼り付けて編集してください。",
+    "Copy this MCP instruction into Codex, Claude Code, or another connected Agent to edit this OpenDesign project directly.": "この MCP 指示を Codex、Claude Code、または接続済みの外部エージェントに貼り付けて、この OpenDesign プロジェクトを直接編集できます。",
     "Optional change request for your Agent…": "任意：エージェントへの変更依頼…",
     "Copy {count} open annotations": "未解決の注釈 {count}件をコピー",
     "Copy project brief": "プロジェクト指示をコピー",
@@ -149,7 +154,12 @@
     "Loading file…": "ファイルを読み込み中…",
     "Overwrite with my draft": "下書きで上書き保存",
     "Discard draft & reload latest": "下書きを破棄して最新を読み込む",
-    "Could not reload file": "ファイルを再読み込みできませんでした"
+    "Could not reload file": "ファイルを再読み込みできませんでした",
+    "Open in {app}": "{app} で開く",
+    "Revisions": "バージョン",
+    "Initial version": "初期バージョン",
+    "Agent edit": "エージェント編集",
+    "Restored": "復元済み"
   },
   "ko": {
     "Loading design project…": "디자인 프로젝트 불러오는 중…",
@@ -170,7 +180,7 @@
     "Open in": "다른 앱에서 열기",
     "Copy local path": "로컬 경로 복사",
     "Hand off to Codex or Claude Code (MCP)": "Codex 또는 Claude Code (MCP)로 전달",
-    "OpenMotion does not run a built-in agent. Copy this MCP instruction into your connected Agent to edit this project.": "OpenMotion은 내장 에이전트를 실행하지 않습니다. 이 MCP 지침을 연결된 에이전트에 붙여넣어 편집하세요.",
+    "Copy this MCP instruction into Codex, Claude Code, or another connected Agent to edit this OpenDesign project directly.": "이 MCP 지침을 Codex, Claude Code 또는 연결된 외부 에이전트에 붙여넣어 이 OpenDesign 프로젝트를 직접 편집할 수 있습니다.",
     "Optional change request for your Agent…": "선택: 에이전트에게 요청할 수정 사항…",
     "Copy {count} open annotations": "열린 주석 {count}개 복사",
     "Copy project brief": "프로젝트 브리프 복사",
@@ -225,7 +235,12 @@
     "Loading file…": "파일 불러오는 중…",
     "Overwrite with my draft": "내 초안으로 덮어쓰기",
     "Discard draft & reload latest": "초안 버리고 최신 불러오기",
-    "Could not reload file": "파일을 다시 불러올 수 없습니다"
+    "Could not reload file": "파일을 다시 불러올 수 없습니다",
+    "Open in {app}": "{app}에서 열기",
+    "Revisions": "버전",
+    "Initial version": "초기 버전",
+    "Agent edit": "에이전트 편집",
+    "Restored": "복원됨"
   },
   "de": {
     "Loading design project…": "Design-Projekt wird geladen…",
@@ -246,7 +261,7 @@
     "Open in": "Öffnen in",
     "Copy local path": "Lokalen Pfad kopieren",
     "Hand off to Codex or Claude Code (MCP)": "An Codex oder Claude Code (MCP) übergeben",
-    "OpenMotion does not run a built-in agent. Copy this MCP instruction into your connected Agent to edit this project.": "OpenMotion führt keinen eigenen Agenten aus. Kopieren Sie diese MCP-Anweisung in Ihren verbundenen Agenten.",
+    "Copy this MCP instruction into Codex, Claude Code, or another connected Agent to edit this OpenDesign project directly.": "Kopieren Sie diese MCP-Anweisung in Codex, Claude Code oder einen anderen verbundenen Agenten, um dieses OpenDesign-Projekt direkt zu bearbeiten.",
     "Optional change request for your Agent…": "Optional: Änderungswunsch für Ihren Agenten…",
     "Copy {count} open annotations": "{count} offene Annotationen kopieren",
     "Copy project brief": "Projektbriefing kopieren",
@@ -301,7 +316,12 @@
     "Loading file…": "Datei wird geladen…",
     "Overwrite with my draft": "Mit meinem Entwurf überschreiben",
     "Discard draft & reload latest": "Entwurf verwerfen & neueste Version laden",
-    "Could not reload file": "Datei konnte nicht neu geladen werden"
+    "Could not reload file": "Datei konnte nicht neu geladen werden",
+    "Open in {app}": "In {app} öffnen",
+    "Revisions": "Versionen",
+    "Initial version": "Erstversion",
+    "Agent edit": "Agent-Bearbeitung",
+    "Restored": "Wiederhergestellt"
   },
   "fr": {
     "Loading design project…": "Chargement du projet…",
@@ -322,7 +342,7 @@
     "Open in": "Ouvrir dans",
     "Copy local path": "Copier le chemin local",
     "Hand off to Codex or Claude Code (MCP)": "Transmettre à Codex ou Claude Code (MCP)",
-    "OpenMotion does not run a built-in agent. Copy this MCP instruction into your connected Agent to edit this project.": "OpenMotion n’intègre pas d’agent. Copiez cette instruction MCP dans votre agent connecté.",
+    "Copy this MCP instruction into Codex, Claude Code, or another connected Agent to edit this OpenDesign project directly.": "Copiez cette instruction MCP dans Codex, Claude Code ou un autre agent connecté pour modifier directement ce projet OpenDesign.",
     "Optional change request for your Agent…": "Facultatif : demande de modification pour l’agent…",
     "Copy {count} open annotations": "Copier {count} annotations ouvertes",
     "Copy project brief": "Copier le brief du projet",
@@ -377,7 +397,12 @@
     "Loading file…": "Chargement du fichier…",
     "Overwrite with my draft": "Écraser avec mon brouillon",
     "Discard draft & reload latest": "Abandonner le brouillon et recharger",
-    "Could not reload file": "Impossible de recharger le fichier"
+    "Could not reload file": "Impossible de recharger le fichier",
+    "Open in {app}": "Ouvrir dans {app}",
+    "Revisions": "Versions",
+    "Initial version": "Version initiale",
+    "Agent edit": "Édition par agent",
+    "Restored": "Restaurée"
   },
   "ru": {
     "Loading design project…": "Загрузка дизайн-проекта…",
@@ -398,7 +423,7 @@
     "Open in": "Открыть в",
     "Copy local path": "Скопировать путь",
     "Hand off to Codex or Claude Code (MCP)": "Передать в Codex или Claude Code (MCP)",
-    "OpenMotion does not run a built-in agent. Copy this MCP instruction into your connected Agent to edit this project.": "OpenMotion не запускает встроенного агента. Скопируйте инструкцию MCP в подключённого агента.",
+    "Copy this MCP instruction into Codex, Claude Code, or another connected Agent to edit this OpenDesign project directly.": "Скопируйте эту инструкцию MCP в Codex, Claude Code или другого подключённого агента, чтобы напрямую редактировать этот проект OpenDesign.",
     "Optional change request for your Agent…": "Необязательно: опишите нужные правки…",
     "Copy {count} open annotations": "Скопировать {count} открытых аннотаций",
     "Copy project brief": "Скопировать бриф проекта",
@@ -453,7 +478,12 @@
     "Loading file…": "Загрузка файла…",
     "Overwrite with my draft": "Перезаписать моим черновиком",
     "Discard draft & reload latest": "Отменить черновик и загрузить последнюю версию",
-    "Could not reload file": "Не удалось перезагрузить файл"
+    "Could not reload file": "Не удалось перезагрузить файл",
+    "Open in {app}": "Открыть в {app}",
+    "Revisions": "Версии",
+    "Initial version": "Начальная версия",
+    "Agent edit": "Правка агента",
+    "Restored": "Восстановлено"
   },
   "es": {
     "Loading design project…": "Cargando proyecto de diseño…",
@@ -474,7 +504,7 @@
     "Open in": "Abrir en",
     "Copy local path": "Copiar ruta local",
     "Hand off to Codex or Claude Code (MCP)": "Entregar a Codex o Claude Code (MCP)",
-    "OpenMotion does not run a built-in agent. Copy this MCP instruction into your connected Agent to edit this project.": "OpenMotion no ejecuta un agente integrado. Copia esta instrucción MCP en tu agente conectado.",
+    "Copy this MCP instruction into Codex, Claude Code, or another connected Agent to edit this OpenDesign project directly.": "Copia esta instrucción MCP en Codex, Claude Code u otro agente conectado para editar directamente este proyecto de OpenDesign.",
     "Optional change request for your Agent…": "Opcional: solicitud de cambio para tu agente…",
     "Copy {count} open annotations": "Copiar {count} anotaciones abiertas",
     "Copy project brief": "Copiar brief del proyecto",
@@ -529,7 +559,12 @@
     "Loading file…": "Cargando archivo…",
     "Overwrite with my draft": "Sobrescribir con mi borrador",
     "Discard draft & reload latest": "Descartar borrador y cargar la última versión",
-    "Could not reload file": "No se pudo recargar el archivo"
+    "Could not reload file": "No se pudo recargar el archivo",
+    "Open in {app}": "Abrir en {app}",
+    "Revisions": "Versiones",
+    "Initial version": "Versión inicial",
+    "Agent edit": "Edición de agente",
+    "Restored": "Restaurada"
   },
   "pt-BR": {
     "Loading design project…": "Carregando projeto de design…",
@@ -550,7 +585,7 @@
     "Open in": "Abrir em",
     "Copy local path": "Copiar caminho local",
     "Hand off to Codex or Claude Code (MCP)": "Enviar ao Codex ou Claude Code (MCP)",
-    "OpenMotion does not run a built-in agent. Copy this MCP instruction into your connected Agent to edit this project.": "O OpenMotion não executa um agente próprio. Copie esta instrução MCP para o seu agente conectado.",
+    "Copy this MCP instruction into Codex, Claude Code, or another connected Agent to edit this OpenDesign project directly.": "Copie esta instrução MCP para o Codex, Claude Code ou outro agente conectado para editar este projeto OpenDesign diretamente.",
     "Optional change request for your Agent…": "Opcional: pedido de alteração para o agente…",
     "Copy {count} open annotations": "Copiar {count} anotações abertas",
     "Copy project brief": "Copiar briefing do projeto",
@@ -605,7 +640,12 @@
     "Loading file…": "Carregando arquivo…",
     "Overwrite with my draft": "Sobrescrever com meu rascunho",
     "Discard draft & reload latest": "Descartar rascunho e carregar última versão",
-    "Could not reload file": "Não foi possível recarregar o arquivo"
+    "Could not reload file": "Não foi possível recarregar o arquivo",
+    "Open in {app}": "Abrir no {app}",
+    "Revisions": "Versões",
+    "Initial version": "Versão inicial",
+    "Agent edit": "Edição do agente",
+    "Restored": "Restaurada"
   },
   "it": {
     "Loading design project…": "Caricamento progetto di design…",
@@ -626,7 +666,7 @@
     "Open in": "Apri in",
     "Copy local path": "Copia percorso locale",
     "Hand off to Codex or Claude Code (MCP)": "Passa a Codex o Claude Code (MCP)",
-    "OpenMotion does not run a built-in agent. Copy this MCP instruction into your connected Agent to edit this project.": "OpenMotion non esegue un agente integrato. Copia questa istruzione MCP nel tuo agente connesso.",
+    "Copy this MCP instruction into Codex, Claude Code, or another connected Agent to edit this OpenDesign project directly.": "Copia questa istruzione MCP in Codex, Claude Code o un altro agente connesso per modificare direttamente questo progetto OpenDesign.",
     "Optional change request for your Agent…": "Facoltativo: richiesta di modifica per l’agente…",
     "Copy {count} open annotations": "Copia {count} annotazioni aperte",
     "Copy project brief": "Copia brief del progetto",
@@ -681,7 +721,12 @@
     "Loading file…": "Caricamento file…",
     "Overwrite with my draft": "Sovrascrivi con la mia bozza",
     "Discard draft & reload latest": "Scarta bozza e carica l’ultima versione",
-    "Could not reload file": "Impossibile ricaricare il file"
+    "Could not reload file": "Impossibile ricaricare il file",
+    "Open in {app}": "Apri in {app}",
+    "Revisions": "Versioni",
+    "Initial version": "Versione iniziale",
+    "Agent edit": "Modifica agente",
+    "Restored": "Ripristinata"
   },
   "tr": {
     "Loading design project…": "Tasarım projesi yükleniyor…",
@@ -702,7 +747,7 @@
     "Open in": "Şurada aç",
     "Copy local path": "Yerel yolu kopyala",
     "Hand off to Codex or Claude Code (MCP)": "Codex veya Claude Code (MCP) ile paylaş",
-    "OpenMotion does not run a built-in agent. Copy this MCP instruction into your connected Agent to edit this project.": "OpenMotion yerleşik ajan çalıştırmaz. Bu MCP talimatını bağlı ajanınıza yapıştırın.",
+    "Copy this MCP instruction into Codex, Claude Code, or another connected Agent to edit this OpenDesign project directly.": "Bu OpenDesign projesini doğrudan düzenlemek için bu MCP talimatını Codex, Claude Code veya bağlı başka bir ajana yapıştırın.",
     "Optional change request for your Agent…": "İsteğe bağlı: Ajanınız için değişiklik isteği…",
     "Copy {count} open annotations": "{count} açık notu kopyala",
     "Copy project brief": "Proje özetini kopyala",
@@ -757,6 +802,11 @@
     "Loading file…": "Dosya yükleniyor…",
     "Overwrite with my draft": "Taslağımla üzerine yaz",
     "Discard draft & reload latest": "Taslağı at ve en son sürümü yükle",
-    "Could not reload file": "Dosya yeniden yüklenemedi"
+    "Could not reload file": "Dosya yeniden yüklenemedi",
+    "Open in {app}": "{app} içinde aç",
+    "Revisions": "Sürümler",
+    "Initial version": "İlk sürüm",
+    "Agent edit": "Ajan düzenlemesi",
+    "Restored": "Geri yüklendi"
   }
 }

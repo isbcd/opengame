@@ -1,3 +1,5 @@
+import type { WebPublishTargetKind } from '../../../shared/web-publish';
+
 type TranslateFn = (key: string) => string;
 
 export function webPublishNotifyMessage(
@@ -24,8 +26,13 @@ export function webPublishLinkAccessDescription(
   isStopped: boolean,
   isPublished: boolean,
   t: TranslateFn,
+  targetKind?: WebPublishTargetKind,
 ): string {
-  if (!isMotion) return t('Recipients can view and play this live preview — not your conversation or code.');
+  if (!isMotion) {
+    return targetKind === 'design'
+      ? t('Anyone with the link can view this live design preview — not your conversation or source files.')
+      : t('Recipients can view and play this live preview — not your conversation or code.');
+  }
   if (isStopped) {
     return t('Link disabled. Reopening restores the previously published snapshot on the same link. Publishing a new link uses your current saved project with a new address.');
   }
@@ -35,10 +42,14 @@ export function webPublishLinkAccessDescription(
   return t('Publishes a read-only browser preview of your current saved project. Viewers cannot edit it.');
 }
 
-export function webPublishSignedOutDescription(isMotion: boolean, t: TranslateFn): string {
-  return isMotion
-    ? t('Sign in to OpenDesign to publish a read-only browser preview of your current saved project.')
-    : t('Sign in with your OpenDesign account to deploy this interactive preview and generate a shareable cloud link.');
+export function webPublishSignedOutDescription(isMotion: boolean, t: TranslateFn, targetKind?: WebPublishTargetKind): string {
+  if (isMotion) {
+    return t('Sign in to OpenDesign to publish a read-only browser preview of your current saved project.');
+  }
+  if (targetKind === 'design') {
+    return t('Sign in with your OpenDesign account to publish this design preview and generate a shareable cloud link.');
+  }
+  return t('Sign in with your OpenDesign account to deploy this interactive preview and generate a shareable cloud link.');
 }
 
 export function webPublishActionLabel(
