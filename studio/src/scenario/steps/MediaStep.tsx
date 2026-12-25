@@ -3,7 +3,7 @@ import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type 
 import { assetDownloadUrl, assetMediaUrl, assetUploadAccept, type AssetReference, type LibraryAsset } from '../../../../shared/asset-library';
 import { modelReferenceLimit } from '../../../../shared/gateway';
 import { formatResolutionLabel, usesInputImageRatio, type GenerationOption } from '../../../../shared/generation-options';
-import { durationKeys, pickMinimalFields, workflowMusicDurationField } from './mediaStepParams';
+import { durationKeys, findUpstreamScript, pickMinimalFields, secondsDurationField, workflowMusicDurationField } from './mediaStepParams';
 import type { PoolItem, ScenarioRun, StepIteration } from '../../../../shared/scenario-runs';
 import { prepareScenarioMediaParameters } from '../../../../shared/scenario-media-parameters';
 import { resolveScenarioStepPrompt } from '../../../../shared/scenario-prompts';
@@ -33,6 +33,7 @@ import {
 import { requiredPlanForResolution } from '../../motion/monetization/monetizationGateBus';
 import { useBlackFridayActive } from '../../motion/campaignAttribution';
 import { ConcurrencyQueueUpgradeBar } from '../../motion/monetization/ConcurrencyQueueUpgradeBar';
+import { handleMediaStepGateError, MediaStepExportUpsell, MediaStepFailureGateButton } from './MediaStepMonetization';
 import { useMediaCatalog } from '../../motion/useMediaCatalog';
 import { ScenarioApiError } from '../scenarioClient';
 import type { StepProps } from '../stepContract';
@@ -65,28 +66,6 @@ function AudioPreviewCard({ src }: { src: string }) {
   return <AssetAudioPreview src={src} onError={() => setFailed(true)} />;
 }
 
-function findUpstreamScript(run: ScenarioRun | null): string {
-  if (!run) return '';
-  for (const stepState of Object.values(run.steps)) {
-    const active = stepState.iterations.find(iter => iter.id === stepState.activeIterationId);
-    const activeScript = active?.outputs.find((out): out is { type: 'script'; text: string } => out.type === 'script');
-    if (activeScript?.text.trim()) return activeScript.text;
-    for (let i = stepState.iterations.length - 1; i >= 0; i -= 1) {
-      const out = stepState.iterations[i].outputs.find((item): item is { type: 'script'; text: string } => item.type === 'script');
-      if (out?.text.trim()) return out.text;
-    }
-  }
-  return '';
-}
-
-function secondsDurationField(field: GenerationOption): GenerationOption | undefined {
-  if (!durationKeys.has(field.key)) return;
-  if (field.kind === 'choice' && field.choices?.every(choice => typeof choice.value === 'number')) return field;
-  if (field.kind !== 'number' || field.min === undefined || field.max === undefined || field.max <= field.min) return;
-  if (field.key !== 'music_length_ms') return field;
-  return { ...field, min: field.min / 1000, max: field.max / 1000, step: (field.step ?? 1000) / 1000 };
-}
-
 export function MediaStep(props: StepProps) {
   const {
     scenario,
@@ -106,6 +85,7 @@ export function MediaStep(props: StepProps) {
   } = props;
 
   const { t, locale } = useI18n();
+  const [downloadedOutput, setDownloadedOutput] = useState(false);
   const modality: 'image' | 'video' | 'audio' =
     step.type === 'video' ? 'video' : step.type === 'audio' ? 'audio' : 'image';
   const uploadHintId = useId();
@@ -314,8 +294,8 @@ export function MediaStep(props: StepProps) {
     );
 
     setGenerating(true);
+    const model = availableModels.find(item => item.id === targetModel);
     try {
-      const model = availableModels.find(model => model.id === targetModel);
       if (!model) throw new Error('Selected model is not available.');
       const validatedParams = prepareScenarioMediaParameters(model, chosenParams, targetRefs.some(id => pool.byId.get(id)?.kind === 'image'));
       await api.mutate(`generate:${step.id}`, 'generate', {
@@ -331,6 +311,7 @@ export function MediaStep(props: StepProps) {
       });
       toast.showToast(t('Generation started'), 'info', 'feedback');
     } catch (error) {
+      if (handleMediaStepGateError(error, modality, model?.provider, scenario)) return;
       if (error instanceof ScenarioApiError && error.code === 'PROVIDER_UNAVAILABLE') {
         setProviderUnavailable(true);
         toast.showToast(t('No configured model provider is available for this step.'), 'error', 'feedback');
@@ -1089,6 +1070,13 @@ export function MediaStep(props: StepProps) {
                 )}
                 {activeIteration.job.state === 'failed' && (
                   <>
+                    <MediaStepFailureGateButton
+                      iteration={activeIteration}
+                      availableModels={availableModels}
+                      modelLabel={activeJobModelLabel}
+                      fallbackModality={modality}
+                      scenario={scenario}
+                    />
                     <Button
                       variant={showLimitHint && !switchedModel ? 'secondary' : 'ghost'}
                       size="xs"
@@ -1120,7 +1108,7 @@ export function MediaStep(props: StepProps) {
                       <img src={src} alt={item.label} loading="lazy" />
                       <figcaption className="om-step-media-caption">
                         <span>{item.label}</span>
-                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })}>
+                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })} onClick={() => setDownloadedOutput(true)}>
                           <RiDownload2Line size={14} />
                         </a>
                       </figcaption>
@@ -1134,7 +1122,7 @@ export function MediaStep(props: StepProps) {
                       <StepVideoPreview key={src} src={src} active={active} label={item.label} />
                       <figcaption className="om-step-media-caption">
                         <span>{item.label}</span>
-                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })}>
+                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })} onClick={() => setDownloadedOutput(true)}>
                           <RiDownload2Line size={14} />
                         </a>
                       </figcaption>
@@ -1148,7 +1136,7 @@ export function MediaStep(props: StepProps) {
                       <AudioPreviewCard src={src} />
                       <div className="om-step-media-caption">
                         <span>{item.label}</span>
-                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })}>
+                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })} onClick={() => setDownloadedOutput(true)}>
                           <RiDownload2Line size={14} />
                         </a>
                       </div>
@@ -1173,6 +1161,7 @@ export function MediaStep(props: StepProps) {
           ) : (
             <p className="om-step-muted">{t('No media outputs attached to this version yet.')}</p>
           )}
+          {downloadedOutput && <MediaStepExportUpsell scenario={scenario} />}
         </section>
         );
         return renderOutputPanel

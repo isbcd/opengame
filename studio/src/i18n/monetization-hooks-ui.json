@@ -27,6 +27,8 @@
     "Couldn't start OpenDesign sign-in. Try again.": "无法发起 OpenDesign 登录，请重试。",
     "Unlisted link (private playtest)": "仅链接可见（私密试玩）",
     "Free links are shared in the community. Upgrade to Go+ to keep playtest links unlisted.": "Free 用户的试玩链接默认公开至社区；升级 Go+ 可设为仅链接可见，方便内部试玩。",
+    "Unlisted link (private preview)": "仅链接可见（私密预览）",
+    "Free links are shared in the community. Upgrade to Go+ to keep share links unlisted.": "Free 用户的分享链接默认公开至社区；升级 Go+ 可设为仅链接可见，方便私密预览。",
     "Upgrade · 50% OFF": "升级 · 5 折",
     "Upgrade to Go+": "升级至 Go+",
     "Unlisted playtest links unlocked on your plan": "当前套餐已解锁「仅链接可见」私密试玩",
@@ -154,7 +156,9 @@
     "Session expired": "登录已过期",
     "Sign in & resume": "登录并继续",
     "Action needed": "需要处理",
-    "Upgrade to {plan} to unlock {res}": "升级 {plan} 解锁 {res}"
+    "Upgrade to {plan} to unlock {res}": "升级 {plan} 解锁 {res}",
+    "Upgrade to Plus to unlock flagship models & hosted generation": "升级到 Plus，解锁旗舰模型与托管生成",
+    "Includes 20 concurrent tasks and hosted image, video & audio models.": "含 20 个任务并发与托管图 / 视 / 音模型。"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -184,6 +188,8 @@
     "Couldn't start OpenDesign sign-in. Try again.": "OpenDesign サインインを開始できませんでした。もう一度お試しください。",
     "Unlisted link (private playtest)": "限定公開リンク（非公開テストプレイ）",
     "Free links are shared in the community. Upgrade to Go+ to keep playtest links unlisted.": "Freeプランのリンクはコミュニティに公開されます。Go+にアップグレードすると限定公開にできます。",
+    "Unlisted link (private preview)": "限定公開リンク（非公開プレビュー）",
+    "Free links are shared in the community. Upgrade to Go+ to keep share links unlisted.": "Freeプランのリンクはコミュニティに公開されます。Go+にアップグレードすると共有リンクを限定公開にできます。",
     "Upgrade · 50% OFF": "アップグレード · 50% OFF",
     "Upgrade to Go+": "Go+ にアップグレード",
     "Unlisted playtest links unlocked on your plan": "ご利用プランでは限定公開リンクが利用可能です",
@@ -311,7 +317,9 @@
     "Session expired": "セッション期限切れ",
     "Sign in & resume": "サインインして続行",
     "Action needed": "対応が必要",
-    "Upgrade to {plan} to unlock {res}": "{plan} にアップグレードして {res} を解放"
+    "Upgrade to {plan} to unlock {res}": "{plan} にアップグレードして {res} を解放",
+    "Upgrade to Plus to unlock flagship models & hosted generation": "Plus にアップグレードしてフラッグシップモデルとホスト型生成を解除",
+    "Includes 20 concurrent tasks and hosted image, video & audio models.": "同時実行20件とホスト型の画像・動画・音声モデルが含まれます。"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -341,6 +349,8 @@
     "Couldn't start OpenDesign sign-in. Try again.": "OpenDesign 로그인을 시작할 수 없습니다. 다시 시도해 주세요.",
     "Unlisted link (private playtest)": "일부 공개 링크(비공개 플레이테스트)",
     "Free links are shared in the community. Upgrade to Go+ to keep playtest links unlisted.": "Free 링크는 커뮤니티에 공개됩니다. Go+로 업그레이드하면 링크를 비공개로 유지할 수 있습니다.",
+    "Unlisted link (private preview)": "일부 공개 링크(비공개 미리보기)",
+    "Free links are shared in the community. Upgrade to Go+ to keep share links unlisted.": "Free 링크는 커뮤니티에 공개됩니다. Go+로 업그레이드하면 공유 링크를 비공개로 유지할 수 있습니다.",
     "Upgrade · 50% OFF": "업그레이드 · 50% 할인",
     "Upgrade to Go+": "Go+로 업그레이드",
     "Unlisted playtest links unlocked on your plan": "현재 플랜에서 일부 공개 링크가 활성화되어 있습니다",
@@ -468,7 +478,9 @@
     "Session expired": "세션 만료됨",
     "Sign in & resume": "로그인 후 계속",
     "Action needed": "조치 필요",
-    "Upgrade to {plan} to unlock {res}": "{plan}로 업그레이드하여 {res} 잠금 해제"
+    "Upgrade to {plan} to unlock {res}": "{plan}로 업그레이드하여 {res} 잠금 해제",
+    "Upgrade to Plus to unlock flagship models & hosted generation": "Plus로 업그레이드하여 플래그십 모델과 호스팅 생성 잠금 해제",
+    "Includes 20 concurrent tasks and hosted image, video & audio models.": "20개 동시 작업 및 호스팅 이미지·비디오·오디오 모델 포함."
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -498,6 +510,8 @@
     "Couldn't start OpenDesign sign-in. Try again.": "OpenDesign-Anmeldung konnte nicht gestartet werden. Bitte erneut versuchen.",
     "Unlisted link (private playtest)": "Nicht gelisteter Link (privater Playtest)",
     "Free links are shared in the community. Upgrade to Go+ to keep playtest links unlisted.": "Free-Links werden in der Community geteilt. Upgrade auf Go+ für nicht gelistete Links.",
+    "Unlisted link (private preview)": "Nicht gelisteter Link (private Vorschau)",
+    "Free links are shared in the community. Upgrade to Go+ to keep share links unlisted.": "Free-Links werden in der Community geteilt. Upgrade auf Go+, um geteilte Links nicht gelistet zu halten.",
     "Upgrade · 50% OFF": "Upgraden · 50 % Rabatt",
     "Upgrade to Go+": "Auf Go+ upgraden",
     "Unlisted playtest links unlocked on your plan": "Nicht gelistete Playtest-Links sind in deinem Tarif enthalten",
@@ -625,7 +639,9 @@
     "Session expired": "Sitzung abgelaufen",
     "Sign in & resume": "Anmelden & fortfahren",
     "Action needed": "Aktion erforderlich",
-    "Upgrade to {plan} to unlock {res}": "Auf {plan} upgraden, um {res} freizuschalten"
+    "Upgrade to {plan} to unlock {res}": "Auf {plan} upgraden, um {res} freizuschalten",
+    "Upgrade to Plus to unlock flagship models & hosted generation": "Upgrade auf Plus für Flaggschiff-Modelle & gehostete Generierung",
+    "Includes 20 concurrent tasks and hosted image, video & audio models.": "Enthält 20 parallele Aufgaben sowie gehostete Bild-, Video- und Audiomodelle."
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -655,6 +671,8 @@
     "Couldn't start OpenDesign sign-in. Try again.": "Impossible de démarrer la connexion OpenDesign. Réessayez.",
     "Unlisted link (private playtest)": "Lien non répertorié (test privé)",
     "Free links are shared in the community. Upgrade to Go+ to keep playtest links unlisted.": "Les liens Free sont partagés dans la communauté. Passez à Go+ pour des liens privés.",
+    "Unlisted link (private preview)": "Lien non répertorié (aperçu privé)",
+    "Free links are shared in the community. Upgrade to Go+ to keep share links unlisted.": "Les liens Free sont partagés dans la communauté. Passez à Go+ pour garder vos liens partagés non répertoriés.",
     "Upgrade · 50% OFF": "Passer au supérieur · -50 %",
     "Upgrade to Go+": "Passer à Go+",
     "Unlisted playtest links unlocked on your plan": "Liens non répertoriés débloqués avec votre forfait",
@@ -782,7 +800,9 @@
     "Session expired": "Session expirée",
     "Sign in & resume": "Se connecter et reprendre",
     "Action needed": "Action requise",
-    "Upgrade to {plan} to unlock {res}": "Passez à {plan} pour débloquer {res}"
+    "Upgrade to {plan} to unlock {res}": "Passez à {plan} pour débloquer {res}",
+    "Upgrade to Plus to unlock flagship models & hosted generation": "Passez à Plus pour débloquer les modèles phares et la génération hébergée",
+    "Includes 20 concurrent tasks and hosted image, video & audio models.": "Inclut 20 tâches simultanées et les modèles d’image, de vidéo et d’audio hébergés."
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -812,6 +832,8 @@
     "Couldn't start OpenDesign sign-in. Try again.": "Не удалось начать вход в OpenDesign. Попробуйте снова.",
     "Unlisted link (private playtest)": "Доступ по ссылке (приватный тест)",
     "Free links are shared in the community. Upgrade to Go+ to keep playtest links unlisted.": "Ссылки Free публикуются в сообществе. Перейдите на Go+, чтобы скрыть их из общего списка.",
+    "Unlisted link (private preview)": "Доступ по ссылке (приватный просмотр)",
+    "Free links are shared in the community. Upgrade to Go+ to keep share links unlisted.": "Ссылки Free публикуются в сообществе. Перейдите на Go+, чтобы скрыть общие ссылки из общего списка.",
     "Upgrade · 50% OFF": "Обновить · -50%",
     "Upgrade to Go+": "Перейти на Go+",
     "Unlisted playtest links unlocked on your plan": "Приватные ссылки доступны на вашем тарифе",
@@ -939,7 +961,9 @@
     "Session expired": "Сеанс истёк",
     "Sign in & resume": "Войти и продолжить",
     "Action needed": "Требуется действие",
-    "Upgrade to {plan} to unlock {res}": "Перейдите на {plan}, чтобы открыть {res}"
+    "Upgrade to {plan} to unlock {res}": "Перейдите на {plan}, чтобы открыть {res}",
+    "Upgrade to Plus to unlock flagship models & hosted generation": "Перейдите на Plus для доступа к флагманским моделям и облачной генерации",
+    "Includes 20 concurrent tasks and hosted image, video & audio models.": "Включает 20 параллельных задач и облачные модели для изображений, видео и аудио."
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -969,6 +993,8 @@
     "Couldn't start OpenDesign sign-in. Try again.": "No se pudo iniciar sesión en OpenDesign. Inténtalo de nuevo.",
     "Unlisted link (private playtest)": "Enlace oculto (prueba privada)",
     "Free links are shared in the community. Upgrade to Go+ to keep playtest links unlisted.": "Los enlaces Free se publican en la comunidad. Mejora a Go+ para mantenerlos ocultos.",
+    "Unlisted link (private preview)": "Enlace oculto (vista previa privada)",
+    "Free links are shared in the community. Upgrade to Go+ to keep share links unlisted.": "Los enlaces Free se publican en la comunidad. Mejora a Go+ para mantener los enlaces compartidos ocultos.",
     "Upgrade · 50% OFF": "Mejorar · 50% DTO",
     "Upgrade to Go+": "Mejorar a Go+",
     "Unlisted playtest links unlocked on your plan": "Enlaces ocultos desbloqueados en tu plan",
@@ -1096,7 +1122,9 @@
     "Session expired": "Sesión caducada",
     "Sign in & resume": "Iniciar sesión y continuar",
     "Action needed": "Acción necesaria",
-    "Upgrade to {plan} to unlock {res}": "Actualiza a {plan} para desbloquear {res}"
+    "Upgrade to {plan} to unlock {res}": "Actualiza a {plan} para desbloquear {res}",
+    "Upgrade to Plus to unlock flagship models & hosted generation": "Mejora a Plus para desbloquear modelos insignia y generación alojada",
+    "Includes 20 concurrent tasks and hosted image, video & audio models.": "Incluye 20 tareas simultáneas y modelos alojados de imagen, video y audio."
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -1126,6 +1154,8 @@
     "Couldn't start OpenDesign sign-in. Try again.": "Não foi possível iniciar o login no OpenDesign. Tente novamente.",
     "Unlisted link (private playtest)": "Link não listado (playtest privado)",
     "Free links are shared in the community. Upgrade to Go+ to keep playtest links unlisted.": "Links Free são públicos na comunidade. Faça upgrade para Go+ para manter links não listados.",
+    "Unlisted link (private preview)": "Link não listado (prévia privada)",
+    "Free links are shared in the community. Upgrade to Go+ to keep share links unlisted.": "Links Free são públicos na comunidade. Faça upgrade para Go+ para manter links compartilhados não listados.",
     "Upgrade · 50% OFF": "Upgrade · 50% OFF",
     "Upgrade to Go+": "Fazer upgrade para Go+",
     "Unlisted playtest links unlocked on your plan": "Links não listados desbloqueados no seu plano",
@@ -1253,7 +1283,9 @@
     "Session expired": "Sessão expirada",
     "Sign in & resume": "Entrar e continuar",
     "Action needed": "Ação necessária",
-    "Upgrade to {plan} to unlock {res}": "Faça upgrade para o {plan} para desbloquear {res}"
+    "Upgrade to {plan} to unlock {res}": "Faça upgrade para o {plan} para desbloquear {res}",
+    "Upgrade to Plus to unlock flagship models & hosted generation": "Faça upgrade para Plus para liberar modelos principais e geração hospedada",
+    "Includes 20 concurrent tasks and hosted image, video & audio models.": "Inclui 20 tarefas simultâneas e modelos hospedados de imagem, vídeo e áudio."
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -1283,6 +1315,8 @@
     "Couldn't start OpenDesign sign-in. Try again.": "Impossibile avviare l'accesso a OpenDesign. Riprova.",
     "Unlisted link (private playtest)": "Link non in elenco (playtest privato)",
     "Free links are shared in the community. Upgrade to Go+ to keep playtest links unlisted.": "I link Free sono condivisi nella community. Passa a Go+ per mantenerli non in elenco.",
+    "Unlisted link (private preview)": "Link non in elenco (anteprima privata)",
+    "Free links are shared in the community. Upgrade to Go+ to keep share links unlisted.": "I link Free sono condivisi nella community. Passa a Go+ per mantenere i link condivisi non in elenco.",
     "Upgrade · 50% OFF": "Upgrade · -50%",
     "Upgrade to Go+": "Passa a Go+",
     "Unlisted playtest links unlocked on your plan": "Link non in elenco sbloccati nel tuo piano",
@@ -1410,7 +1444,9 @@
     "Session expired": "Sessione scaduta",
     "Sign in & resume": "Accedi e riprendi",
     "Action needed": "Azione richiesta",
-    "Upgrade to {plan} to unlock {res}": "Passa a {plan} per sbloccare {res}"
+    "Upgrade to {plan} to unlock {res}": "Passa a {plan} per sbloccare {res}",
+    "Upgrade to Plus to unlock flagship models & hosted generation": "Passa a Plus per sbloccare modelli di punta e generazione ospitata",
+    "Includes 20 concurrent tasks and hosted image, video & audio models.": "Include 20 attività simultanee e modelli ospitati di immagine, video e audio."
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -1440,6 +1476,8 @@
     "Couldn't start OpenDesign sign-in. Try again.": "OpenDesign girişi başlatılamadı. Tekrar deneyin.",
     "Unlisted link (private playtest)": "Liste dışı bağlantı (özel test)",
     "Free links are shared in the community. Upgrade to Go+ to keep playtest links unlisted.": "Free bağlantıları toplulukta paylaşılır. Liste dışı tutmak için Go+ planına geçin.",
+    "Unlisted link (private preview)": "Liste dışı bağlantı (özel önizleme)",
+    "Free links are shared in the community. Upgrade to Go+ to keep share links unlisted.": "Free bağlantıları toplulukta paylaşılır. Paylaşım bağlantılarını liste dışı tutmak için Go+ planına geçin.",
     "Upgrade · 50% OFF": "Yükselt · %50 İNDİRİM",
     "Upgrade to Go+": "Go+ Planına Geç",
     "Unlisted playtest links unlocked on your plan": "Planınızda liste dışı oyun bağlantıları açık",
@@ -1567,6 +1605,8 @@
     "Session expired": "Oturum süresi doldu",
     "Sign in & resume": "Giriş yap ve devam et",
     "Action needed": "İşlem gerekli",
-    "Upgrade to {plan} to unlock {res}": "{res} kilidini açmak için {plan} planına yükseltin"
+    "Upgrade to {plan} to unlock {res}": "{res} kilidini açmak için {plan} planına yükseltin",
+    "Upgrade to Plus to unlock flagship models & hosted generation": "Amiral gemisi modeller ve barındırılan üretim için Plus'a yükseltin",
+    "Includes 20 concurrent tasks and hosted image, video & audio models.": "20 eşzamanlı görev ile barındırılan görsel, video ve ses modelleri içerir."
   }
 }

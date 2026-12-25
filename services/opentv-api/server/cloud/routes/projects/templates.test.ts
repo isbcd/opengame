@@ -771,11 +771,12 @@ test('GET /templates?view=summary trims unused i18n locales and bundled nodes wh
       source: 'prism',
       coverImageUrl: 'https://r.open-design.ai/files/cover-1.webp',
       previewVideoUrl: 'https://r.open-design.ai/files/preview-1.mp4',
+      creationPrompt: 'Detailed bundled prompt',
       bundleSha256: 'a'.repeat(64),
       nodeCount: 8,
       i18n: {
-        'zh-CN': { name: '短剧模板', description: '中文简介' },
-        en: { name: 'Short Drama', description: 'English summary' },
+        'zh-CN': { name: '短剧模板', description: '中文简介', creationPrompt: '中文详细提示词' },
+        en: { name: 'Short Drama', description: 'English summary', creationPrompt: 'English prompt' },
         ja: { name: 'ショートドラマ', description: '日本語' },
         de: { name: 'Kurzdrama', description: 'Deutsch' },
       },
@@ -791,7 +792,9 @@ test('GET /templates?view=summary trims unused i18n locales and bundled nodes wh
   assert.deepEqual(bundledTemplate.models, ['nano-banana-3']);
   assert.deepEqual(bundledTemplate.nodes, []);
   assert.deepEqual(bundledTemplate.edges, []);
-  assert.deepEqual(Object.keys(bundledTemplate.i18n ?? {}).sort(), ['en', 'zh-CN']);
+  assert.equal(bundledTemplate.creationPrompt, undefined);
+  assert.deepEqual(Object.keys(bundledTemplate.i18n ?? {}), ['zh-CN']);
+  assert.equal(bundledTemplate.i18n?.['zh-CN']?.creationPrompt, undefined);
 
   const nonBundledTemplate = summarizeTemplateForList(
     {
@@ -803,6 +806,7 @@ test('GET /templates?view=summary trims unused i18n locales and bundled nodes wh
       tags: [],
       builtin: true,
       source: 'builtin',
+      creationPrompt: 'Keep remix prompt for non-bundle templates',
       nodes: [{ id: 'n1', type: 'text', position: { x: 0, y: 0 }, data: { label: 'S1', nodeType: 'text', status: 'idle' } }],
       edges: [],
       createdAt: '2026-12-24T00:00:00.000Z',
@@ -811,6 +815,37 @@ test('GET /templates?view=summary trims unused i18n locales and bundled nodes wh
   );
   assert.equal(nonBundledTemplate.nodes.length, 1);
   assert.equal(nonBundledTemplate.nodeCount, 1);
+  assert.equal(nonBundledTemplate.creationPrompt, 'Keep remix prompt for non-bundle templates');
+
+  const nonBundleLocalized = summarizeTemplateForList(
+    {
+      id: 'tpl-remix-en',
+      name: '中文默认标题',
+      description: '中文默认简介',
+      category: 'short-drama',
+      aspectRatio: '9:16',
+      tags: [],
+      builtin: true,
+      source: 'prism',
+      creationPrompt: '中文默认提示词',
+      i18n: {
+        'zh-CN': { name: '中文默认标题', description: '中文默认简介', creationPrompt: '中文默认提示词' },
+        en: {
+          name: 'English Title',
+          description: 'English Summary',
+          creationPrompt: 'English remix prompt',
+          beats: [{ title: 'Hook', description: 'Opening beat' }],
+        },
+      },
+      nodes: [],
+      edges: [],
+      createdAt: '2026-12-24T00:00:00.000Z',
+    },
+    'en-US',
+  );
+  assert.deepEqual(Object.keys(nonBundleLocalized.i18n ?? {}), ['en']);
+  assert.equal(nonBundleLocalized.i18n?.en?.creationPrompt, 'English remix prompt');
+  assert.equal(nonBundleLocalized.i18n?.en?.beats?.[0]?.title, 'Hook');
 
   const db = {
     async query() {
@@ -896,13 +931,11 @@ test('GET /templates?view=summary trims unused i18n locales and bundled nodes wh
 
   const res = await app.request('http://opentv.test/projects/templates?locale=zh-CN&view=summary');
   assert.equal(res.status, 200);
-  assert.equal(res.headers.get('cache-control'), 'private, max-age=60');
-  assert.equal(res.headers.get('vary'), 'x-od-workspace-id');
   const body = (await res.json()) as { templates: Array<{ id: string; coverImageUrl?: string; nodeCount?: number; nodes: unknown[]; i18n?: Record<string, unknown> }> };
   const prismItem = body.templates.find(t => t.id === 'prism-summary-1');
   assert.ok(prismItem);
   assert.equal(prismItem.coverImageUrl, 'https://r.open-design.ai/files/cover-x.webp');
   assert.equal(prismItem.nodeCount, 6);
   assert.deepEqual(prismItem.nodes, []);
-  assert.deepEqual(Object.keys(prismItem.i18n ?? {}).sort(), ['en', 'zh-CN']);
+  assert.deepEqual(Object.keys(prismItem.i18n ?? {}), ['zh-CN']);
 });

@@ -102,9 +102,39 @@ export function handleMonetizationGateError(error: unknown, context?: Monetizati
 }
 
 type GateOptions = Omit<MonetizationGateRequest, 'kind'>;
+export const openMonetizationGate = (gate: MonetizationGateRequest) => openGate(gate);
 export const openBalanceGate = (options: GateOptions = {}) => openGate({ kind: 'balance', ...options });
 export const openConcurrencyGate = (options: GateOptions = {}) => openGate({ kind: 'concurrency', ...options });
-export const openResolutionGate = (options: GateOptions = {}) => openGate({ kind: 'resolution', ...options });
+export function requiredPlanForResolution(
+  resolutionLabel?: string,
+  explicit?: MonetizationGateRequest['requiredPlan'],
+): 'pro' | 'max' | 'ultra' {
+  if (explicit === 'ultra' || explicit === 'max' || explicit === 'pro') return explicit;
+  const raw = resolutionLabel?.trim().toLowerCase() ?? '';
+  if (!raw) return 'pro';
+  const parts = raw.split(/[\/,|·]+/).map(part => part.trim()).filter(Boolean);
+  const tokens = parts.length > 0 ? parts : [raw];
+  const plans = tokens.map(token => {
+    if (token === '8k' || token === '4320p' || /\b8k\b/.test(token)) return 'ultra' as const;
+    if (token === '4k' || token === '2160p' || /\b4k\b/.test(token)) return 'max' as const;
+    return 'pro' as const;
+  });
+  if (plans.includes('pro')) return 'pro';
+  if (plans.includes('max')) return 'max';
+  return 'ultra';
+}
+
+export const openResolutionGate = (options: GateOptions = {}) => {
+  const requiredPlan = options.requiredPlan ?? requiredPlanForResolution(options.resolutionLabel);
+  return openGate({ kind: 'resolution', reason: 'high_resolution', requiredPlan, ...options });
+};
+
+export function failureCardHookId(gate: Pick<MonetizationGateRequest, 'kind' | 'reason'>) {
+  if (gate.kind === 'plan') return 'failure_card_tier_upgrade' as const;
+  if (gate.kind === 'concurrency') return 'failure_card_concurrency' as const;
+  if (gate.kind === 'resolution') return 'studio_res_gate' as const;
+  return gate.reason === 'billing_past_due' ? 'failure_card_billing_attention' as const : 'failure_card_topup' as const;
+}
 
 export function resolveWorkspaceBillingNotice(
   account?: { activeWorkspace?: { workspaceType?: 'personal' | 'team'; role?: 'owner' | 'admin' | 'editor' | 'viewer'; name?: string } | null } | null,

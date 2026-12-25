@@ -480,7 +480,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
 
   const renderChoicePills = (field: GenerationOption, closeOnPick = false) => {
     const options = choicesFor(field);
-    if (isResolutionParameterField(field)) return renderResolutionList(field, options, closeOnPick);
+    if (isResolutionParameterField(field) && !combined) return renderResolutionList(field, options, closeOnPick);
     return (
       <>
         <div className={pillGroupClass} role="group" aria-label={t(field.label)}>
@@ -500,7 +500,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
                 data-locked={locked || undefined}
                 onClick={() => set(field, option.value, closeOnPick)}
               >
-                {t(combined && field.key === 'background' && option.value === 'auto' ? 'Smart' : field.key === 'resolution' ? formatResolutionLabel(option.label) : option.label)}
+                {t(combined && field.key === 'background' && option.value === 'auto' ? 'Smart' : isResolutionParameterField(field) ? formatResolutionLabel(option.label) : option.label)}
                 {locked && <LockedTierBadge fieldKey={field.key} value={option.value} iconSize={11} />}
               </Button>
             );

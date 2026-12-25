@@ -23,7 +23,7 @@ export interface ImageDockSettings extends ImageSettings {
 /** Unified MediaModelPopover aligned 1:1 with ModelPickerMenu (A1 compact single-line style + search + Year-End bar). */
 export function MediaModelPopover({
   open, onOpenChange, title, modality, list, providers: _providers, defaultRouteModel, selectedModel,
-  parameterStyle, modelsActive = true, fallbackLabel = title, disabled, imageSettings, onSelect, onOpenModelSettings, dock,
+  parameterStyle, modelsActive = true, fallbackLabel = title, disabled, imageSettings, onSelect, onOpenModelSettings, modelTier, dock,
   showAuto = false, showYearEndBar = true, previewYearEndHover = false, side = 'top', align = 'start', trigger, triggerRole, triggerAriaLabel, studioId = 'model_picker',
 }: {
   open: boolean;
@@ -50,6 +50,7 @@ export function MediaModelPopover({
   triggerRole?: string;
   triggerAriaLabel?: string;
   studioId?: string;
+  modelTier?: (model: Model) => { locked: boolean; badge: ReactNode };
   dock?: {
     label: (model: Model) => string;
     total: number;
@@ -158,7 +159,7 @@ export function MediaModelPopover({
             )}
 
             {filteredList.map(model => {
-              const tier = dock?.tier(model);
+              const tier = modelTier?.(model) ?? dock?.tier(model);
               const isLocked = Boolean(tier?.locked);
               const isSelected = modelsActive && activeModelId === model.id && !isLocked;
               return (
@@ -179,7 +180,7 @@ export function MediaModelPopover({
                   mainClassName="om-sa-mode-model-row"
                   onSelect={() => {
                     onSelect(model.id, model);
-                    if (!imageSettings) onOpenChange(false);
+                    if (!imageSettings || isLocked) onOpenChange(false);
                   }}
                 />
               );
