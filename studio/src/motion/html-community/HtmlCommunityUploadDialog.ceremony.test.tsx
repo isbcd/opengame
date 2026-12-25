@@ -7,6 +7,7 @@ import { readZipEntries } from '../../../../shared/browser-zip';
 import type { HtmlCommunityItem } from '../../../../shared/html-community';
 import { I18nProvider } from '../../i18n/I18n';
 import { HtmlCommunityUploadDialog } from './HtmlCommunityUploadDialog';
+import { HtmlUploadResultPanel } from './HtmlUploadResultPanel';
 import { HtmlCommunityApiError, htmlCommunityClient } from './htmlCommunityClient';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -269,6 +270,30 @@ describe('HtmlCommunityUploadDialog ceremony and launch choreography', () => {
     } finally {
       meta.remove();
     }
+  });
+
+  it.each([
+    ['en', 'Copy share link', 'Share link copied'],
+    ['zh-CN', '复制分享链接', '分享链接已复制'],
+  ] as const)('copies the full share URL from the result actions in %s', async (locale, label, feedback) => {
+    const item = { ...makeDeployedItem(), shareUrl: '/share/html/ceremony-orbit-demo/' };
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <I18nProvider initialLocale={locale}>
+          <HtmlUploadResultPanel
+            item={item} nextVersionNum={null} resultPreview={{ src: null, srcDoc: null }}
+            coverTab="desktop" onSelectCoverTab={() => {}} onFireConfetti={() => {}}
+          />
+        </I18nProvider>,
+      );
+    });
+    const action = container.querySelector<HTMLButtonElement>('.om-html-share-actions button')!;
+    const initialLabel = action.textContent;
+    await act(async () => { action.click(); });
+    expect(clipboardWrite).toHaveBeenCalledExactlyOnceWith(new URL(item.shareUrl, window.location.origin).href);
+    expect(initialLabel).toBe(label);
+    expect(container.querySelector('.om-html-share-momentum')?.textContent).toContain(feedback);
   });
 
   it('animates step connector, launches full-viewport confetti, and activates share momentum on Copy link', async () => {
