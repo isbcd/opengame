@@ -47,7 +47,9 @@ illustrates styling. Never replace the former with the latter.
 
 For an existing cutout or a visible detail, finish the edit with pixel operations.
 A crop, resize, white fill, or alpha composite is already the final image.
-Never send it to an image model for polishing. A changed angle, lettering or
+Do not submit these to generation, editing or background removal. An existing alpha
+channel can look black in a preview. Inspect it and composite over white directly.
+A changed angle, lettering or
 part is a failed result even if it looks sharper.
 
 ## Choose the requested output
