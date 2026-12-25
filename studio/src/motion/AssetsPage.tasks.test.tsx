@@ -589,3 +589,41 @@ it.each(['browser', 'legacy', 'supported'])('does not submit on return in a %s h
     vi.unstubAllGlobals();
   }
 });
+
+it.each(['late', 'present'])('registers once and reconciles only by ID with a %s bridge', async arrival => {
+  const report = vi.fn().mockResolvedValue({ ok: true, data: null });
+  vi.stubGlobal('odJobsV1', arrival === 'late' ? undefined : { report });
+  try {
+    await render();
+    vi.stubGlobal('odJobsV1', { report });
+    const ready = () => window.dispatchEvent(new Event('od-jobs-v1-ready'));
+    ready();
+    ready();
+    await click('Selected picture');
+    await click('Edit as new version');
+    await click('Submit fixture task');
+    ready();
+    expect(report).toHaveBeenCalledTimes(1);
+    vi.mocked(assetRequest).mockClear();
+    const gateway = vi.mocked(gatewayRequest).mockClear();
+    gateway.mockResolvedValue({ job: job('edit', 60, 'failed') });
+    await act(async () => {
+      window.dispatchEvent(new Event('od-jobs-v1-reconcile'));
+      window.dispatchEvent(new Event('od-jobs-v1-reconcile'));
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(assetRequest).not.toHaveBeenCalled();
+    expect(gateway.mock.calls.map(([, , body]) => body)).toEqual([
+      { name: 'openmotion_assets_use', channel: 'gui', arguments: { action: 'status', jobId: 'edit' } },
+    ]);
+    expect(report).toHaveBeenCalledTimes(2);
+    expect(report).toHaveBeenLastCalledWith({ jobId: 'opengame/image/edit', state: 'FAILED', seq: 1 });
+    const remove = vi.spyOn(window, 'removeEventListener');
+    await act(async () => root.render(<AssetsPage active={false} />));
+    for (const name of ['od-jobs-v1-ready', 'od-jobs-v1-reconcile']) {
+      expect(remove).toHaveBeenCalledWith(name, expect.any(Function));
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

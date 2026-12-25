@@ -186,6 +186,7 @@ function createReporter() {
   window.addEventListener('online', reconnect);
   window.addEventListener('offline', invalidate);
   window.addEventListener('pageshow', reconnect);
+  window.addEventListener('od-jobs-v1-reconcile', reconnect);
   document.addEventListener('visibilitychange', visibility);
 
   return {
@@ -222,6 +223,7 @@ function createReporter() {
       window.removeEventListener('online', reconnect);
       window.removeEventListener('offline', invalidate);
       window.removeEventListener('pageshow', reconnect);
+      window.removeEventListener('od-jobs-v1-reconcile', reconnect);
       document.removeEventListener('visibilitychange', visibility);
     },
   };

@@ -353,11 +353,15 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const reportEpoch = getPrivateCacheEpoch();
   useLayoutEffect(() => {
     if (!active || hostedGuest) return;
-    const lease = acquireMediaJobReporter();
-    mediaReporter.current = lease;
+    const register = () => {
+      mediaReporter.current ??= acquireMediaJobReporter();
+    };
+    window.addEventListener('od-jobs-v1-ready', register);
+    register();
     return () => {
+      window.removeEventListener('od-jobs-v1-ready', register);
+      mediaReporter.current?.release();
       mediaReporter.current = undefined;
-      lease?.release();
     };
   }, [active, hostedGuest]);
   const knownConversations = useRef<AssetChatSummary[]>(initialHistory?.conversations ?? []);
