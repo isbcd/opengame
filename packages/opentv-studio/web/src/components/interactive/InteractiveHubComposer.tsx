@@ -3,11 +3,8 @@ import { useNavigate } from 'react-router';
 import { Button } from 'open-design-ui/button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownSeparator, DropdownTrigger } from 'open-design-ui/dropdown';
 import RiAddLine from 'open-design-ui/icons/add-line';
-import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
 import RiArrowUpLine from 'open-design-ui/icons/arrow-up-line';
 import RiAttachment2 from 'open-design-ui/icons/attachment-2';
-import RiBrainLine from 'open-design-ui/icons/brain-line';
-import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiEqualizerLine from 'open-design-ui/icons/equalizer-line';
 import RiFileTextLine from 'open-design-ui/icons/file-text-line';
 import RiShieldCheckLine from 'open-design-ui/icons/shield-check-line';
@@ -228,23 +225,24 @@ export function InteractiveHubComposer({ zh, busy: disabled, setCreating, onImpo
                 <DropdownItem icon={<RiFileTextLine />} onClick={onImport}>{hub.importDirect}</DropdownItem>
               </DropdownContent>
             </Dropdown>
-            {isCloud() && effectiveCloudModel && <Dropdown>
-              <DropdownTrigger render={<Button variant="plain" type="button" className="otv-mode-status-chip"
-                disabled={disabled} aria-label={hub.model + ' · ' + effectiveCloudModel.label} style={{ maxWidth: 180 }}>
-                <RiBrainLine size={12} /><span className="otv-truncate">{effectiveCloudModel.label}</span><RiArrowDownSLine size={12} />
-              </Button>} />
-              <DropdownContent container={portal} placement="bottom-start" positionerClassName="otv-od-positioner"
-                style={{ maxHeight: 280, overflowY: 'auto' }}>
-                {models.map(model => <DropdownItem key={model.id} data-selected={model.id === effectiveCloudModel.id || undefined}
-                  onClick={() => {
-                    setCloudModel(model.id);
-                    try { preferences.set(modelKey, model.id); } catch { /* Keep the session selection. */ }
-                  }}>
-                  <span className="otv-truncate">{model.label}</span>
-                  {model.id === effectiveCloudModel.id && <RiCheckLine size={13} />}
-                </DropdownItem>)}
-              </DropdownContent>
-            </Dropdown>}
+            {isCloud() && effectiveCloudModel && (
+              <AgentModelPicker
+                cloudMode
+                agentId="cloud"
+                modelId={effectiveCloudModel.id}
+                side="bottom"
+                align="start"
+                disabled={disabled}
+                isZh={zh}
+                testId="interactive-cloud-model-picker"
+                onSelect={next => {
+                  setCloudModel(next.modelId);
+                  try {
+                    preferences.set(modelKey, next.modelId);
+                  } catch { /* Keep the session selection. */ }
+                }}
+              />
+            )}
             {!isCloud() && <AgentModelPicker agentId={agentId} modelId={selectedModelId || 'default'} reasoning={selected?.reasoning}
               side="bottom" align="start" disabled={disabled} isZh={zh}
               onOpen={() => void useAppStore.getState().refreshAgents()}
