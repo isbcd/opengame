@@ -116,6 +116,7 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
   { kind: 'per-locale-dir', dir: 'studio/src/i18n/scenario-ui', namespace: 'scenario' },
   { kind: 'multi-locale-json', path: 'shared/scenario-media-titles.json', namespace: 'scenario' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/desktop-platform-ui.json', namespace: 'core' },
+  { kind: 'multi-locale-json', path: 'studio/src/i18n/tv-studio-ui.json', namespace: 'core' },
 ];
 
 /**

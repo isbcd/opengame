@@ -128,6 +128,7 @@ export function BrandKitPage({
   const root = useRef<HTMLDivElement>(null),
     [priority, setPriority] = useState<string | null>(null);
   useEffect(() => { if (collectionRoute) setDetailCollection(collectionRoute); }, [collectionRoute]);
+  useEffect(() => { if (!isCloudGuest && guestPreviewKit) setGuestPreviewKit(null); }, [isCloudGuest, guestPreviewKit]);
   useEffect(() => {
     if (deferred || isCloudGuest) {
       if (isCloudGuest) {
@@ -315,6 +316,10 @@ export function BrandKitPage({
     body?: unknown,
     expectedUpdatedAt?: string,
   ) => {
+    if (isCloudGuest || guestPreviewKit) {
+      promptGuestSignIn();
+      return Promise.resolve(undefined);
+    }
     const subject = selected, view = detailView.current;
     const result = run(async () => {
       if (!selected) return;
@@ -347,9 +352,13 @@ export function BrandKitPage({
     if (subject && !busy) void result.then(() => tracking.reportBrandActionResult(subject, operation, "success", view),
       () => tracking.reportBrandActionResult(subject, operation, "failure", view));
     return result;
-  }, [back, busy, notify, run, selected]);
+  }, [back, busy, guestPreviewKit, isCloudGuest, notify, promptGuestSignIn, run, selected]);
   const copy = useCallback(() => {
     if (!selected) return;
+    if (isCloudGuest || guestPreviewKit) {
+      promptGuestSignIn();
+      return;
+    }
     const attempt = tracking.newTrackingId(), view = detailView.current;
     tracking.reportBrandDetailClick(selected, "copy_instruction", view, { copy_attempt_id: attempt });
     void copyTextWithMethod(brandKitInstruction(selected)).then(
@@ -364,7 +373,7 @@ export function BrandKitPage({
       },
       () => { notify("Could not copy the instruction", true); tracking.reportBrandCopyResult(selected, "failed", attempt, view); },
     );
-  }, [notify, selected]);
+  }, [guestPreviewKit, isCloudGuest, notify, promptGuestSignIn, selected]);
   const download = useCallback(() => {
     if (!selected) return;
     if (isCloudGuest || guestPreviewKit) {
@@ -387,7 +396,7 @@ export function BrandKitPage({
       notify("Package download started");
       tracking.reportBrandDownloadResult(selected, "browser_save_requested", attempt, view);
     }).catch(() => { tracking.reportBrandDownloadResult(selected, "fetch_failed", attempt, view); });
-  }, [busy, notify, run, selected]);
+  }, [busy, guestPreviewKit, isCloudGuest, notify, promptGuestSignIn, run, selected]);
   const switchCollection = useCallback((next: BrandCollection) => {
     if (next === collectionRoute) return;
     tracking.reportBrandCollectionTab(next);
@@ -543,7 +552,21 @@ export function BrandKitPage({
     </>}
     {selectedId === 'new' && <div className="om-media-detail-grid om-brand-detail">
       <div className="om-media-detail-stage"><div className="om-media-detail-glass" /><div className="om-media-detail-media om-brand-video"><div className="om-brand-preview-placeholder"><RiPaletteLine size={36} /><span className="om-title">Brand Kit</span></div></div></div>
-      <aside className="om-media-detail-info"><div className="om-media-detail-nav"><Button variant="plain" className="om-gallery-round-button" aria-label={t('All brand kits')} onClick={back}><RiCloseLine size={20} /></Button></div><div className="om-media-detail-body"><BrandKitCreate busy={busy} deferred={deferred} onCreate={create} /></div></aside>
+      <aside className="om-media-detail-info"><div className="om-media-detail-nav"><Button variant="plain" className="om-gallery-round-button" aria-label={t('All brand kits')} onClick={back}><RiCloseLine size={20} /></Button></div><div className="om-media-detail-body">{isCloudGuest ? (
+        <div className="om-empty" data-brand-guest-create="true">
+          <RiPaletteLine size={32} />
+          <h2 className="om-subtitle">{t('Sign in to access your asset library')}</h2>
+          <p className="om-muted">{t('Create or import your own Brand Kits once you sign in, or browse the official collection first.')}</p>
+          <div className="om-control-row">
+            <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-primary onClick={promptGuestSignIn}>
+              <RiLoginBoxLine size={16} />{t('Sign in with OpenDesign')}
+            </Button>
+            <Button size="sm" variant="ghost" type="button" className="om-button h-auto" onClick={() => onSelect(null)}>
+              {t('Official collection')}
+            </Button>
+          </div>
+        </div>
+      ) : <BrandKitCreate busy={busy} deferred={deferred} onCreate={create} />}</div></aside>
     </div>}
   </>;
   const overlays = <>

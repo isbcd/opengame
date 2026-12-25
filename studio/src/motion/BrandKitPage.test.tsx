@@ -548,12 +548,22 @@ it('lets signed-out cloud guests browse and preview official Brand Kits without 
     const requestedUrls = requests.mock.calls.map(([url]) => String(url));
     expect(requestedUrls.some(url => url === '/motion-api/brand-kits')).toBe(false);
 
-    // Clicking an official kit opens interactive preview directly without POST /import and hides mutating actions menu.
+    // Clicking an official kit opens interactive preview directly without POST /import and hides mutating actions/editor controls.
     await click('Preview Brand Kit Azure');
     expect(detail()).toBeTruthy();
     expect(detail().textContent).toContain('Azure');
     expect(requests.mock.calls.some(([url]) => String(url).endsWith('/import'))).toBe(false);
     expect(button('Brand Kit actions')).toBeUndefined();
+    expect(button('Add files')).toBeUndefined();
+    expect(button('Add a folder')).toBeUndefined();
+    expect(button('Write a rule')).toBeUndefined();
+
+    // Copy for Agent and Download package both prompt guest sign-in rather than copying or downloading a missing package.
+    await click('Copy for Agent');
+    expect(copy).not.toHaveBeenCalled();
+    expect(modals.at(-1)).toEqual(expect.objectContaining({ mode: 'guest', hookId: 'template_use' }));
+    await click('Download package');
+    expect(modals.length).toBeGreaterThanOrEqual(2);
 
     // Closing preview returns to official catalog; switching to My brand kits shows friendly sign-in prompt instead of error.
     await click('Close Brand Kit preview');
@@ -564,6 +574,11 @@ it('lets signed-out cloud guests browse and preview official Brand Kits without 
     // Clicking New Brand Kit triggers guest sign-in modal.
     await click('New Brand Kit');
     expect(modals).toContainEqual(expect.objectContaining({ mode: 'guest', hookId: 'template_use' }));
+
+    // Deep-linking directly to /brand-kit/new as a cloud guest renders the sign-in gate instead of the extraction form.
+    await act(async () => root.render(<Harness key="deep-link-new" selected="new" />));
+    expect(page().querySelector('[data-brand-guest-create="true"]')).toBeTruthy();
+    expect(page().querySelector('input[aria-label="Website address"]')).toBeNull();
   } finally {
     unsub();
     setCloudAuthHint(null);

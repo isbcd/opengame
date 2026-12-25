@@ -30,7 +30,7 @@ const WORKFLOW_COVER_BY_ID: Record<string, string> = {
   'tpl-ab-compare-h3-happywan': '/api/opentv/covers/ab-compare.jpg',
 };
 
-const WORKFLOW_EN_COPY: Record<string, { title: string; description: string; category: string; tags: string[] }> = {
+const WORKFLOW_COPY_KEYS: Record<string, { title: string; description: string; category: string; tags: readonly string[] }> = {
   'tpl-short-drama-9x16': {
     title: 'Neon Rain · 9:16 Urban Suspense Short Drama',
     description: 'End-to-end 9:16 short drama pipeline with character sheet, multi-shot keyframes, video motion, dialogue TTS, and final stitch.',
@@ -57,13 +57,6 @@ const WORKFLOW_EN_COPY: Record<string, { title: string; description: string; cat
   },
 };
 
-const WORKFLOW_CATEGORY_ZH: Record<string, string> = {
-  'short-drama': '短剧',
-  'comic-drama': '漫剧',
-  lipsync: '数字人',
-  commercial: '工作流',
-};
-
 const INTERACTIVE_STILL_BY_ID: Record<string, string> = {
   'midnight-station': '/api/opentv/stills/ig-midnight-station.webp',
   'palace-reborn-vertical': '/api/opentv/stills/ig-palace-reborn.webp',
@@ -74,30 +67,25 @@ const INTERACTIVE_STILL_BY_ID: Record<string, string> = {
   'unboxing-showcase': '/api/opentv/stills/ig-game-cyber-boss.webp',
 };
 
-function isZhLocale(locale: string): boolean {
-  return locale.trim().toLowerCase().startsWith('zh');
-}
-
 export function TvStudioGuestGallery({ returnTo }: { returnTo: string }) {
   const { locale, t } = useI18n();
-  const zh = isZhLocale(locale);
   const [filter, setFilter] = useState<GuestFilter>('all');
 
   const cards = useMemo<GuestTemplateCard[]>(() => {
     const workflowCards: GuestTemplateCard[] = BUILTIN_WORKFLOW_TEMPLATES.map((tpl) => {
-      const en = WORKFLOW_EN_COPY[tpl.id];
+      const copy = WORKFLOW_COPY_KEYS[tpl.id];
       const cover = WORKFLOW_COVER_BY_ID[tpl.id] ?? '/api/opentv/covers/neon-rain.jpg';
       const nodeCount = tpl.nodes?.length ?? 0;
       const ratio = tpl.aspectRatio ?? '9:16';
       return {
         id: tpl.id,
         kind: 'workflow',
-        title: zh ? tpl.name : (en?.title ?? tpl.name),
-        description: zh ? tpl.description : (en?.description ?? tpl.description),
-        categoryLabel: zh ? (WORKFLOW_CATEGORY_ZH[tpl.category] ?? '短剧工作流') : (en?.category ?? 'Workflow'),
+        title: copy ? t(copy.title) : tpl.name,
+        description: copy ? t(copy.description) : tpl.description,
+        categoryLabel: t(copy?.category ?? 'Workflow'),
         aspectRatio: ratio,
-        metaLabel: zh ? `${nodeCount} 节点` : `${nodeCount} nodes`,
-        tags: (zh ? tpl.tags : (en?.tags ?? tpl.tags)).slice(0, 3),
+        metaLabel: t('{count} nodes', { count: nodeCount }),
+        tags: (copy ? copy.tags.map((tag) => t(tag)) : tpl.tags).slice(0, 3),
         coverUrl: toPublic(cover),
         returnPath: tvHostPath(`/featured?template=${encodeURIComponent(tpl.id)}`),
       };
@@ -112,9 +100,9 @@ export function TvStudioGuestGallery({ returnTo }: { returnTo: string }) {
         kind: 'interactive',
         title: tpl.title,
         description: tpl.description,
-        categoryLabel: tpl.category || (zh ? '互动短剧' : 'Interactive'),
+        categoryLabel: tpl.category || t('Interactive Episodes'),
         aspectRatio: tpl.aspectRatio || '16:9',
-        metaLabel: zh ? `${scenes} 幕 · ${endings} 结局` : `${scenes} scenes · ${endings} endings`,
+        metaLabel: t('{scenes} scenes · {endings} endings', { scenes, endings }),
         tags: (tpl.tags ?? []).slice(0, 3),
         coverUrl: toPublic(cover),
         returnPath: tvHostPath('/interactive'),
@@ -122,7 +110,7 @@ export function TvStudioGuestGallery({ returnTo }: { returnTo: string }) {
     });
 
     return [...workflowCards, ...interactiveCards];
-  }, [locale, zh]);
+  }, [locale, t]);
 
   const visibleCards = useMemo(
     () => (filter === 'all' ? cards : cards.filter((card) => card.kind === filter)),
@@ -166,12 +154,12 @@ export function TvStudioGuestGallery({ returnTo }: { returnTo: string }) {
         </header>
 
         <div className="om-tv-guest-toolbar">
-          <div className="om-choice-tabs" role="tablist" aria-label={zh ? '模板分类' : 'Template categories'}>
+          <div className="om-choice-tabs" role="tablist" aria-label={t('Template categories')}>
             {(
               [
-                ['all', zh ? `全部模板 (${cards.length})` : `All templates (${cards.length})`],
-                ['workflow', zh ? '短剧工作流' : 'Short Drama Workflows'],
-                ['interactive', zh ? '互动短剧' : 'Interactive Episodes'],
+                ['all', t('All templates ({count})', { count: cards.length })],
+                ['workflow', t('Short Drama Workflows')],
+                ['interactive', t('Interactive Episodes')],
               ] as const
             ).map(([key, label]) => (
               <Button
@@ -190,11 +178,11 @@ export function TvStudioGuestGallery({ returnTo }: { returnTo: string }) {
           </div>
           <span className="om-muted om-tv-guest-hint">
             <RiSparklingLine size={14} aria-hidden="true" />
-            {zh ? '浏览官方短剧与互动剧模板，点击使用后登录即可开画布创作' : 'Browse official drama & interactive templates — sign in when ready to remix'}
+            {t('Browse official drama & interactive templates — sign in when ready to remix')}
           </span>
         </div>
 
-        <section className="om-tv-guest-grid" aria-label={zh ? '官方模板与灵感' : 'Official templates & inspiration'}>
+        <section className="om-tv-guest-grid" aria-label={t('Official templates & inspiration')}>
           {visibleCards.map((card) => (
             <article key={`${card.kind}:${card.id}`} className="om-tv-guest-card" data-tv-guest-template={card.id}>
               <div className="om-tv-guest-cover">
@@ -232,7 +220,7 @@ export function TvStudioGuestGallery({ returnTo }: { returnTo: string }) {
                     data-primary
                     onClick={() => signInWithReturn(card.returnPath, 'template_use')}
                   >
-                    {zh ? '使用模板' : 'Use template'}
+                    {t('Use template')}
                     <RiArrowRightUpLine size={14} />
                   </Button>
                 </div>

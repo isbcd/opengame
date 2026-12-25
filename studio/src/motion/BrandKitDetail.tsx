@@ -100,7 +100,7 @@ export const BrandKitDetail = memo(function BrandKitDetail({ kit, busy, readOnly
                     {kit.category && <div><dt>{t('Categories')}</dt><dd><span className="om-badge">{t(kit.category)}</span></dd></div>}
                   </dl>
                 </>}
-                {kit.sample && <BrandKitInspector kit={kit} busy={busy || !ready} save={(body, revision) => onAction("context", body, revision)} />}
+                {kit.sample && <BrandKitInspector kit={kit} busy={busy || !ready} readOnly={readOnly} save={(body, revision) => onAction("context", body, revision)} />}
               </div>
             </aside>
           </div>
