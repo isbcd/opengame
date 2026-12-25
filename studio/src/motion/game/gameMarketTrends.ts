@@ -5,6 +5,7 @@
 // official portal directory links. Third-party commercial game titles, trademarks, store
 // descriptions, and copyrighted artwork are never stored or re-hosted here.
 import { gameGenres, type GameGenre, type GameSetting } from '../../../../shared/game-contract';
+import { isChineseLocale } from '../../../../shared/studio-locale';
 import rawSnapshot from './game-market-trends.json';
 
 const VALID_GAME_GENRES = new Set<string>(gameGenres);
@@ -330,12 +331,13 @@ const BUNDLED_SEO_KEYWORDS_BY_MECHANIC = new Map<MechanicId, readonly string[]>(
 
 export function opportunityPromptForLocale(mechanicId: MechanicId, locale: string, _seoKeywords?: string[]): string {
   const spec = MECHANIC_DESCRIPTORS[mechanicId];
-  const base = locale === 'zh-CN' ? spec.promptZh : spec.promptEn;
+  const isZh = isChineseLocale(locale);
+  const base = isZh ? spec.promptZh : spec.promptEn;
   // Auto-sent prompts always draw keywords exclusively from OpenGame's local curated snapshot,
   // never forwarding untrusted remote keyword strings into Agent instructions.
   const safeKeywords = BUNDLED_SEO_KEYWORDS_BY_MECHANIC.get(mechanicId) ?? [];
   const kwLine = safeKeywords.length
-    ? locale === 'zh-CN'
+    ? isZh
       ? `\n推荐自然玩法关键词：${safeKeywords.join('、')}`
       : `\nSuggested generic gameplay keywords: ${safeKeywords.join(', ')}`
     : '';

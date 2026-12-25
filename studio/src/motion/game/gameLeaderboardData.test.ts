@@ -285,6 +285,9 @@ it('sanitizes remote market-trends metadata strictly and sources auto-sent oppor
   expect(prompt).not.toContain('untrusted remote injection');
   expect(prompt).not.toContain('ThirdPartyBrand');
   expect(prompt).toContain('match-3 merge');
+  expect(opportunityPromptForLocale('match-merge', 'zh')).toBe(opportunityPromptForLocale('match-merge', 'zh-CN'));
+  expect(opportunityPromptForLocale('match-merge', 'zh-Hans')).toBe(opportunityPromptForLocale('match-merge', 'zh-CN'));
+  expect(opportunityPromptForLocale('match-merge', 'ja')).toBe(opportunityPromptForLocale('match-merge', 'en'));
 });
 
 it('rejects host-mismatched URLs, non-ext template ID poisoning, and non-approved hosts in external feeds', () => {

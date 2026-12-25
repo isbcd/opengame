@@ -1,6 +1,7 @@
 import { HOME_PLACEHOLDER_PROMPTS } from './homePlaceholderPrompts';
 import type { DesignScenarioId } from '../../../shared/design-project';
-import { isLocale, translate, type Locale, type Translate } from '../i18n/messages';
+import { normalizeStudioLocale } from '../../../shared/studio-locale';
+import { translate, type Locale, type Translate } from '../i18n/messages';
 import { gamePreviewUrl } from '../motion/game/gamePreviewUrl';
 import aestheticsPoster from './art/example-aesthetics.webp';
 import driftPoster from '../../../templates/games/apex-drift-3d/cover.webp';
@@ -547,9 +548,8 @@ export const DEFAULT_RANDOM_INSPIRATION_IDS: readonly string[] = [
   'demo_pomodoro_timer',
 ];
 
-function resolveStarterLocale(locale?: string): Locale {
-  if (locale && isLocale(locale)) return locale;
-  return (locale ?? '').toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+export function resolveStarterLocale(locale?: string): Locale {
+  return normalizeStudioLocale(locale);
 }
 
 export function getMotionSceneTabs(locale: string) {
@@ -859,7 +859,7 @@ export function getStudioPromptStarters(
   translateFn?: Translate,
 ): StudioPromptStarter[] {
   const resolved = resolveStarterLocale(locale);
-  const isZh = resolved.startsWith('zh');
+  const isZh = resolved === 'zh-CN';
   const tr = (key: string) => (translateFn ? translateFn(key) : translate(resolved, key));
   if (studio === 'motion') {
     const localize = (key: string) => translateFn
@@ -876,9 +876,23 @@ export function getStudioPromptStarters(
         prompt: tr(en.prompt),
       };
     }
+    if (isZh && zh) {
+      return {
+        ...card,
+        ...zh,
+      };
+    }
+    if (resolved !== 'en') {
+      return {
+        ...card,
+        label: tr(en.label),
+        hint: literalHint ? en.hint : tr(en.hint),
+        prompt: tr(en.prompt),
+      };
+    }
     return {
       ...card,
-      ...(isZh && zh ? zh : en),
+      ...en,
     };
   });
 }
@@ -1153,25 +1167,37 @@ const MOTION_CATEGORY_INSPIRATIONS: Record<string, LocalizedInspirationPool> = {
   },
 };
 
+function resolveInspirationPool(
+  pool: LocalizedInspirationPool,
+  locale?: string,
+  translateFn?: Translate,
+): readonly string[] {
+  const resolved = resolveStarterLocale(locale);
+  if (resolved === 'zh-CN') return pool.zh;
+  if (resolved === 'en') return pool.en;
+  const tr = (key: string) => (translateFn ? translateFn(key) : translate(resolved, key));
+  return pool.en.map(tr);
+}
+
 export function getDesignScenarioInspirations(
   scenario: string | null | undefined,
   locale?: string,
+  translateFn?: Translate,
 ): readonly string[] {
-  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
   const pool = (scenario && DESIGN_SCENARIO_INSPIRATIONS[scenario]) || RANDOM_INSPIRATIONS.design;
-  return isZh ? pool.zh : pool.en;
+  return resolveInspirationPool(pool, locale, translateFn);
 }
 
 export function getMotionCategoryInspirations(
   category: string | null | undefined,
   locale?: string,
+  translateFn?: Translate,
 ): readonly string[] {
-  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
   if (category === 'video-model') {
-    return isZh ? RANDOM_INSPIRATIONS.video.zh : RANDOM_INSPIRATIONS.video.en;
+    return resolveInspirationPool(RANDOM_INSPIRATIONS.video, locale, translateFn);
   }
   const pool = (category && MOTION_CATEGORY_INSPIRATIONS[category]) || RANDOM_INSPIRATIONS.motion;
-  return isZh ? pool.zh : pool.en;
+  return resolveInspirationPool(pool, locale, translateFn);
 }
 
 export function getStudioRandomInspirations(
@@ -1182,10 +1208,15 @@ export function getStudioRandomInspirations(
   if (studio === 'default') {
     const resolved = resolveStarterLocale(locale);
     const tr = (key: string) => (translateFn ? translateFn(key) : translate(resolved, key));
-    return RANDOM_INSPIRATIONS.default.en.map(tr);
+    return RANDOM_INSPIRATIONS.default.en.map((enItem, index) => {
+      const translated = tr(enItem);
+      if (resolved === 'zh-CN' && translated === enItem) {
+        return RANDOM_INSPIRATIONS.default.zh[index] ?? translated;
+      }
+      return translated;
+    });
   }
-  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
-  return isZh ? RANDOM_INSPIRATIONS[studio].zh : RANDOM_INSPIRATIONS[studio].en;
+  return resolveInspirationPool(RANDOM_INSPIRATIONS[studio], locale, translateFn);
 }
 
 export function pickNextRandomInspiration(

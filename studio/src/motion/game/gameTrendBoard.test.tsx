@@ -224,7 +224,10 @@ it('builds accurate, IP-free multi-axis briefs without falling back to mismatche
     },
   });
   const digZh = trendBoardItemToOpportunity(digHole, 'zh-CN');
+  const digZhShort = trendBoardItemToOpportunity(digHole, 'zh');
   const digEn = trendBoardItemToOpportunity(digHole, 'en');
+  expect(digZhShort.prompt).toBe(digZh.prompt);
+  expect(trendBoardItemToOpportunity(digHole, 'ja').prompt).toBe(digEn.prompt);
   expect(digZh.orientation).toBe('landscape');
   expect(digZh.prompt).not.toContain('小食铺');
   expect(digZh.prompt).not.toContain('Dig A Hole');

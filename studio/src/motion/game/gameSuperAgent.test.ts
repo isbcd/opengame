@@ -8,10 +8,15 @@ import { isPlayableAdArtifact } from '../../../../shared/super-agent';
 import { buildModeHiddenDirective, canChoosePlayableAd, DEFAULT_MODE_COMPOSER_OPTIONS, effectiveGameOrientation, formatModePromptPrefix, isPlayableAd, withoutImplicitPlayableAd } from '../../super-agent/ModeComposerControls';
 import {
   buildDirectGamePrompt,
+  buildGameBriefUserPrompt,
   buildGameHiddenInstructions,
+  buildGameUserPrompt,
   GAME_STUDIO_QUICK_IDEAS,
   isBuiltInTemplateCopyInstruction,
   isPlayableGameCopy,
+  localizedGameControls,
+  localizedGameDescription,
+  localizedGameTitle,
   planRemixCopySend,
   matchesDefaultGameDescription,
   readDirectGameBrief,
@@ -330,5 +335,120 @@ describe('editing a playable remix copy', () => {
     expect(directive).toMatch(/APK/i);
     expect(directive).toMatch(/only when multiplayer or paid generation is asked/i);
     expect(directive).not.toMatch(/Little Prince|Beardie Craft|小王子|胡子大叔/i);
+  });
+});
+
+describe('starter and auto-composed game prompt locale alignment', () => {
+  it('resolves game i18n entries across regional, shorthand, and lowercase BCP-47 tags', () => {
+    const localized = game({
+      title: 'Apex Drift 3D',
+      description: 'Nail razor-close hairpin drifts with one-thumb timing.',
+      controls: 'Hold before corners.',
+      i18n: {
+        'zh-CN': { title: '巅峰漂移', description: '一指入弯极限漂移赛车。', controls: '入弯按住屏幕触发漂移。' },
+        ja: { title: 'アペックスドリフト3D', description: '親指のタイミングでドリフト。', controls: 'コーナー前に長押し。' },
+        'pt-br': { title: 'Drift no limite 3D', description: 'Realize manobras de drift em curvas apertadas.', controls: 'Pressione antes das curvas.' },
+      },
+    });
+
+    for (const zhLocale of ['zh-CN', 'zh', 'zh-Hans', 'zh_CN', ' ZH ']) {
+      expect(localizedGameTitle(localized, zhLocale)).toBe('巅峰漂移');
+      expect(localizedGameDescription(localized, zhLocale)).toBe('一指入弯极限漂移赛车。');
+      expect(localizedGameControls(localized, zhLocale)).toBe('入弯按住屏幕触发漂移。');
+    }
+
+    expect(localizedGameTitle(localized, 'ja-JP')).toBe('アペックスドリフト3D');
+    expect(localizedGameDescription(localized, 'ja-JP')).toBe('親指のタイミングでドリフト。');
+    expect(localizedGameTitle(localized, 'pt-BR')).toBe('Drift no limite 3D');
+    expect(localizedGameDescription(localized, 'pt-BR')).toBe('Realize manobras de drift em curvas apertadas.');
+    expect(localizedGameControls(localized, 'pt')).toBe('Pressione antes das curvas.');
+    expect(localizedGameTitle(localized, 'en-US')).toBe('Apex Drift 3D');
+    expect(localizedGameTitle(localized, 'vi')).toBe('Apex Drift 3D');
+  });
+
+  it('aligns buildGameUserPrompt with active UI locale without leaking English descriptions while preserving raw user input priority', () => {
+    const templateWithoutZhDesc = game({
+      source: 'template',
+      title: 'Coin Cascade',
+      description: 'Pull pins to pour coins into the vault.',
+      i18n: {
+        'zh-CN': { title: '拔针接金币' },
+        'pt-br': { title: 'Cascata de Moedas', description: 'Puxe os pinos para coletar moedas.' },
+      },
+    });
+
+    // Explicit user input always wins verbatim, even when it differs from the active UI locale.
+    expect(buildGameUserPrompt(templateWithoutZhDesc, 'zh-CN', '  Make a neon cyber pinball game  ')).toBe('Make a neon cyber pinball game');
+    expect(buildGameUserPrompt(templateWithoutZhDesc, 'en', '把主角换成一只小猫')).toBe('把主角换成一只小猫');
+    expect(buildGameUserPrompt(templateWithoutZhDesc, 'zh', '日本語でアクションゲームを作って')).toBe('日本語でアクションゲームを作って');
+
+    // Chinese UI (`zh-CN` / `zh` / `zh-Hans`) never leaks an untranslated English template description.
+    for (const zhLocale of ['zh-CN', 'zh', 'zh-Hans']) {
+      expect(buildGameUserPrompt(templateWithoutZhDesc, zhLocale)).toBe('帮我制作小游戏「拔针接金币」。');
+    }
+
+    // English and unsupported locales retain the English description.
+    expect(buildGameUserPrompt(templateWithoutZhDesc, 'en')).toBe('Pull pins to pour coins into the vault.');
+    expect(buildGameUserPrompt(templateWithoutZhDesc, 'en-US')).toBe('Pull pins to pour coins into the vault.');
+    expect(buildGameUserPrompt(templateWithoutZhDesc, 'ar')).toBe('Pull pins to pour coins into the vault.');
+
+    // Non-zh/en Studio locales use matching i18n description when available and localized fallback otherwise.
+    expect(buildGameUserPrompt(templateWithoutZhDesc, 'pt-BR')).toBe('Puxe os pinos para coletar moedas.');
+    expect(buildGameUserPrompt(templateWithoutZhDesc, 'ja')).toBe('ゲーム「Coin Cascade」を作ってください。');
+    expect(buildGameUserPrompt(templateWithoutZhDesc, 'ja-JP')).toBe('ゲーム「Coin Cascade」を作ってください。');
+    expect(buildGameUserPrompt(templateWithoutZhDesc, 'fr-FR')).toBe('Crée le jeu « Coin Cascade ».');
+
+    // Original user-authored games keep their own non-English description when it matches the active script,
+    // while template remixes still prevent English base description leaks.
+    const originalZhMine = game({
+      source: 'mine',
+      remixOf: null,
+      title: '星际躲避',
+      description: '单指控制飞船躲避陨石并收集能量核心。',
+    });
+    expect(buildGameUserPrompt(originalZhMine, 'zh-CN')).toBe('单指控制飞船躲避陨石并收集能量核心。');
+    expect(buildGameUserPrompt(originalZhMine, 'zh')).toBe('单指控制飞船躲避陨石并收集能量核心。');
+
+    const remixWithEnglishBase = game({
+      source: 'mine',
+      remixOf: 'coin-cascade',
+      title: 'Coin Cascade',
+      description: 'Pull pins to pour coins into the vault.',
+      i18n: { 'zh-CN': { title: '拔针接金币' } },
+    });
+    expect(buildGameUserPrompt(remixWithEnglishBase, 'zh-CN')).toBe('帮我制作小游戏「拔针接金币」。');
+  });
+
+  it('localizes auto-composed option briefs across zh, en, and other Studio locales without overriding typed input', () => {
+    const emptyBrief = {
+      prompt: '',
+      genre: 'racing' as const,
+      style: 'pixel' as const,
+      setting: 'cyberpunk' as const,
+      multiplayer: false,
+    };
+
+    // Raw typed prompt always wins unchanged regardless of UI locale.
+    expect(buildGameBriefUserPrompt({ ...emptyBrief, prompt: 'Build a cozy farm sim' }, 'zh-CN')).toBe('Build a cozy farm sim');
+    expect(buildGameBriefUserPrompt({ ...emptyBrief, prompt: '做一个像素风农场游戏' }, 'en')).toBe('做一个像素风农场游戏');
+
+    // Empty input aligns with active UI locale.
+    expect(buildGameBriefUserPrompt(emptyBrief, 'en')).toBe('Pixel art style, Racing, Cyberpunk setting');
+    expect(buildGameBriefUserPrompt(emptyBrief, 'ar')).toBe('Pixel art style, Racing, Cyberpunk setting');
+    for (const zhLocale of ['zh-CN', 'zh', 'zh-Hans']) {
+      const zhPrompt = buildGameBriefUserPrompt(emptyBrief, zhLocale);
+      expect(zhPrompt).toContain('帮我制作一款');
+      expect(zhPrompt).toContain('竞速');
+      expect(zhPrompt).toContain('赛博朋克');
+      expect(zhPrompt).not.toMatch(/Pixel art|Racing|Cyberpunk/i);
+    }
+
+    const jaPrompt = buildGameBriefUserPrompt(emptyBrief, 'ja-JP');
+    expect(jaPrompt).toContain('ゲームを作る');
+    expect(jaPrompt).not.toMatch(/Pixel art style|Cyberpunk setting/i);
+
+    const frPrompt = buildGameBriefUserPrompt(emptyBrief, 'fr');
+    expect(frPrompt).toContain('Créer un jeu');
+    expect(frPrompt).not.toContain('Pixel art style');
   });
 });

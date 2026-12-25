@@ -510,6 +510,34 @@ test('OpenTV iframe HTML projects entry scripts, preloads and the public base on
   }
 });
 
+test('mountOpentvStaticApp serves bundled font and media assets with gateway-compatible MIME types and immutable caching', async (t) => {
+  const runtimeRoot = createTempDist(t);
+  const assetsDir = path.join(runtimeRoot, 'packages', 'opentv-studio', 'web', 'dist', 'assets');
+  mkdirSync(assetsDir, { recursive: true });
+  const fixtures = [
+    ['DMSerifText-Regular-RZDsWePl.ttf', 'font/ttf'],
+    ['Display-12345678.otf', 'font/otf'],
+    ['hero-12345678.avif', 'image/avif'],
+    ['spinner-12345678.gif', 'image/gif'],
+    ['cue-12345678.m4a', 'audio/mp4'],
+  ] as const;
+  for (const [name] of fixtures) {
+    writeFileSync(path.join(assetsDir, name), 'fixture-bytes');
+  }
+
+  const app = new Hono<{ Variables: Record<string, unknown> }>();
+  mountOpentvStaticApp(app, { runtimeRoot, documentHeaders: {} });
+
+  for (const [name, expectedType] of fixtures) {
+    for (const method of ['GET', 'HEAD'] as const) {
+      const res = await app.request(`/opentv-app/assets/${name}`, { method });
+      assert.equal(res.status, 200, `${method} ${name}`);
+      assert.equal(res.headers.get('content-type'), expectedType, `${method} ${name}`);
+      assert.equal(res.headers.get('cache-control'), 'public, max-age=31536000, immutable', `${method} ${name}`);
+    }
+  }
+});
+
 test('cloudSentry prioritizes errorSampleRate, captures fatal render crashes at 100%, keeps no-op onCaughtError, parses Safari/V8 stacks with abs_path, and matches debug_meta', () => {
   // Prefer unified errorSampleRate over legacy sampleRate, and never coerce null/empty to 0 kill-switch.
   const cfg = readCloudBrowserSentryConfig({

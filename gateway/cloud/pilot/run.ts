@@ -1454,11 +1454,19 @@ export async function runPilotTurn(
       );
       const activeDesignArtifact = chat.artifacts.find(item => item.id === chat.activeArtifactId && item.kind === 'design-project');
       const activeDesignRecord = context.activeRecord?.studio === 'design' ? context.activeRecord : undefined;
+      const hasMotionProject =
+        context.activeRecord?.studio === 'motion'
+        || current.projects.some(item => item.studio === 'motion')
+        || chat.artifacts.some(item => item.kind === 'motion-project' || item.kind === 'motion-export')
+        || (turnUserMessage?.attachments ?? []).some(
+          item => item.kind === 'motion-project' || item.kind === 'motion-template',
+        );
       const designGuidance = pilotDesignRuntimeGuidance({
         entryMode,
         ...(designScenario ? { designScenario } : {}),
         hasWritableDesignProject: designMounts.some(item => item.access === 'rw'),
         hasReadOnlyDesignProject: designMounts.some(item => item.access === 'ro'),
+        hasMotionProject,
         hasGameProject: Boolean(current.game) || current.projects.some(item => item.studio === 'game'),
         hasPublishInstructions: Boolean(publishInstructions),
         activeDesignAccess: activeDesignRecord?.access,
