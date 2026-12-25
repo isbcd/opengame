@@ -32,8 +32,8 @@ Produce verified, independently saved image, video, audio, and 3D assets with st
 3. **Execute, await in batch & inspect honestly:**
    - Submit independent parallel image/audio/video/3D generations concurrently with stable unique request IDs (use dry-run quotes when confirming pricing or inputs before spend).
    - Await submitted jobs together in batch (`wait_all`), and recover/cancel cleanly via job management without re-billing on uncertain outcomes—never treat queued or running jobs as completed assets.
-   - Visually or structurally verify every generated asset (non-empty file, clean edges/transparency for cutouts, legible preserved text on poster edits, valid watertight `.glb` for 3D props, audible voice/SFX match) before handoff.
-   - Report exact saved deliverables concisely in the user's language without naming internal tools or credentials.
+   - Verify each saved asset against the brief in one pass. Combine file checks (non-empty, format, dimensions or duration as applicable) with content review at the intended use size or playback conditions. Check cutout edges, preserved text, watertight 3D props or audible voice/SFX match as applicable.
+   - Reuse an acceptable result directly. Only rework a specific unmet requirement within the approved scope and budget. After processing, verify and hand off the final version, keeping scripts, test renders and review crops out of delivery. Report exact saved deliverables concisely in the user's language without naming internal tools or credentials.
 
 ## 3. Hard pre-read triggers for Tier-3 references (20% specialized branches)
 
