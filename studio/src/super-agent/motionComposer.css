@@ -10,8 +10,8 @@
 }
 
 @media (forced-colors: none) {
-  /* Shared soft, wide ambient skylight for Motion Studio and Design Studio landings. */
-  .om-sa-stream:is([data-mode='motion']:has([data-motion-layout='tabs']), [data-mode='design']:has([data-design-layout='tabs'])) {
+  /* Shared soft, wide ambient skylight for Motion Studio, Design Studio, and Game Studio landings. */
+  .om-sa-stream:is([data-mode='motion']:has([data-motion-layout='tabs']), [data-mode='design']:has([data-design-layout='tabs']), [data-mode='game']:has([data-game-layout='tabs'])) {
     --studio-overhead-light:
       radial-gradient(
         ellipse 66% 62% at 50% -10%,
@@ -27,7 +27,7 @@
       );
   }
 
-  :root:is([data-theme='paper'], [data-theme='light']) .om-sa-stream:is([data-mode='motion']:has([data-motion-layout='tabs']), [data-mode='design']:has([data-design-layout='tabs'])) {
+  :root:is([data-theme='paper'], [data-theme='light']) .om-sa-stream:is([data-mode='motion']:has([data-motion-layout='tabs']), [data-mode='design']:has([data-design-layout='tabs']), [data-mode='game']:has([data-game-layout='tabs'])) {
     --studio-overhead-light:
       radial-gradient(
         ellipse 66% 62% at 50% -10%,
