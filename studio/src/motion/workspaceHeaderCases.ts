@@ -13,6 +13,21 @@ interface HeaderFixture {
 }
 
 export function registerWorkspaceHeaderCases(getFixture: () => HeaderFixture) {
+  it('keeps the workspace video header clear of breadcrumbs across scene changes from Explore', async () => {
+    const { container, mount, click } = getFixture();
+    history.replaceState(null, '', '/explore?entry=workspace&medium=video');
+    await mount();
+    const example = container.querySelector<HTMLButtonElement>('[aria-labelledby="explore-seedance"] .om-story-card')!;
+    await act(async () => example.click());
+    const tabs = container.querySelector('[data-media-tabs] .om-asset-tabs')!;
+    expect(tabs.querySelectorAll('button')).toHaveLength(3);
+    for (const label of ['Create video', 'Camera control', 'Multi-shot']) {
+      if (label !== 'Create video') await click(label);
+      expect(tabs.querySelector('[aria-current="page"]')?.textContent).toBe(label);
+      expect(container.querySelector('.om-workspace-breadcrumb')).toBeNull();
+    }
+  });
+
   it('keeps the workspace sidebar when opening and returning from the Fable model hub', async () => {
     const { container, mount, waitForMount } = getFixture();
     history.replaceState(null, '', '/explore?entry=workspace');

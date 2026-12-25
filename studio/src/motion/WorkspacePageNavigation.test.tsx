@@ -1572,7 +1572,7 @@ it('carries a Community template brief and an Explore image example without subm
   expect(page().studio).toMatchObject({ landing: true, scene: { id: 'text-to-video' } });
   expect(location.pathname).toBe('/create/text-to-video');
   expect(container.querySelector<HTMLInputElement>('.om-creative-workspace input')?.value).toBe('A slow product reveal.');
-  await returnThroughBreadcrumb('Product films');
+  await traverse(-1);
   expect(location.href).toBe(collectionUrl);
   // Image examples left home; the filtered Image page carries them.
   await visitExplore();
@@ -2850,7 +2850,7 @@ it.each(['happywan', 'seedance-2-6'])('keeps Video selected in the workspace sid
   await act(async () => container.querySelector<HTMLButtonElement>(`.om-sa-home [data-hub="${hub}"]`)!.click());
   expect(location.pathname).toBe('/create/text-to-video');
   expect(page()).toMatchObject({ studio: { workspaceRail: true }, studioTab: 'community', communityHub: hub });
-  expect(Boolean(container.querySelector('.om-workspace-breadcrumb'))).toBe(hub !== 'seedance-2-6');
+  expect(container.querySelector('.om-workspace-breadcrumb')).toBeNull();
   expect(container.querySelector('.om-app-sidebar')).toBe(rail);
   expect(rail?.querySelector('[data-modality="video"]')?.getAttribute('aria-current')).toBe('page');
   expect(container.querySelector('.om-home-topnav')).toBeNull();

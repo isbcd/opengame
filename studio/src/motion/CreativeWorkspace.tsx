@@ -265,7 +265,7 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
   const showTopStudioBar = (!isImageStudio && !panelTabsHost) || Boolean(onBackToExplore || onOpenBrandKit);
   return <div className="om-assets-host om-creative-workspace">
     {!destination.home && <>
-    {breadcrumb}
+    {!(showVideoBar && mediaHost) && breadcrumb}
     <header className="om-studio-bar" data-sound-bar={showSoundBar || undefined} data-image-bar={showImageBar || undefined} data-video-bar={showVideoBar || undefined} data-image-dock-bar={isImageStudio || undefined} data-empty={!showTopStudioBar || (!!headerTabs && !onOpenBrandKit && !(showVideoBar && onBackToExplore)) || undefined}>
       {!showSoundBar && !showVideoBar && onBackToExplore && <BackToExploreButton onClick={onBackToExplore} />}
       <h1 className={hideHeading ? 'sr-only' : 'om-subtitle'}>
