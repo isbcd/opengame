@@ -150,7 +150,7 @@ export function buildChannelErrorOutbound(input: BuildChannelErrorOutboundInput)
       publicOrigin: safeOrigin,
       channelsUrl: safeOrigin ? `${safeOrigin}/settings/channels` : '',
       odiUrl: safeOrigin ? `${safeOrigin}/studio` : '',
-      billingUrl: safeOrigin ? `${safeOrigin}/settings/billing` : '',
+      billingUrl: safeOrigin ? `${safeOrigin}/settings/subscription` : '',
     },
   });
 

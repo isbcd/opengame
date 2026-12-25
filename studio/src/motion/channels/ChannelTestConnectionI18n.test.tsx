@@ -6,6 +6,7 @@ import { apiUrl } from '../../../../shared/api-paths';
 import type { ChannelSummary } from '../../../../shared/channels';
 import { I18nProvider } from '../../i18n/I18n';
 import { ChannelSettings } from '../ChannelSettings';
+import { ChannelErrorAlert } from './ChannelErrorAlert';
 import { resetChannelSetupGuideCacheForTests } from './ChannelSetupGuide';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -69,6 +70,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  window.history.replaceState(null, '', '/');
   vi.restoreAllMocks();
 });
 
@@ -192,5 +194,212 @@ describe('ChannelSettings test connection i18n (OPEND-8975)', () => {
     const feedbackBox = container.querySelector('.om-channel-feedback[data-tone="success"]');
     expect(feedbackBox?.textContent).toContain('已连接到 Acme Workspace（@odi_bot）');
     expect(feedbackBox?.textContent).not.toContain('Connected to Acme Workspace as @odi_bot');
+  });
+
+  it('shows localized Slack token_expired toast, clears stale test error on save or recovery, scrolls editor into view, and preserves xoxb-/xapp- edit hints (OPEND-9120..9124)', async () => {
+    window.history.replaceState(null, '', '/settings/channels');
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+
+    let slackState = makeChannel({
+      id: 'ch_slack_qa',
+      platform: 'slack',
+      name: 'Slack Bot',
+      transport: 'slack_socket_mode',
+      status: 'error',
+      lastError: null,
+      credentials: {
+        configuredFields: ['botToken', 'appToken'],
+        hints: { botToken: 'xoxb-••••GgrT', appToken: 'xapp-••••YwYg' },
+      },
+      botIdentity: { botId: 'U1', botUsername: 'odi_bot', botName: 'odi_bot', teamName: 'Powerformer' },
+    });
+    const discordConnecting = makeChannel({
+      id: 'ch_discord_qa',
+      platform: 'discord',
+      name: 'Discord Bot',
+      transport: 'discord_gateway',
+      status: 'connecting',
+      lastError: 'Discord Gateway closed (1006: Going away); reconnecting...',
+      credentials: { configuredFields: ['botToken'], hints: { botToken: '••••10oc' } },
+      botIdentity: { botId: '999', botUsername: 'NEXU1', botName: 'NEXU1' },
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+          return jsonResponse({ channels: [slackState, discordConnecting] });
+        }
+        if (url.endsWith(apiUrl('channels/ch_slack_qa/test')) && method === 'POST') {
+          return jsonResponse({
+            ok: false,
+            error: 'Slack App Token error (apps.connections.open): token_expired',
+            errorCode: 'SLACK_APP_TOKEN_INVALID',
+          });
+        }
+        if (url.endsWith(apiUrl('channels/ch_slack_qa')) && method === 'PATCH') {
+          slackState = {
+            ...slackState,
+            status: 'connected',
+            lastError: null,
+            credentials: {
+              configuredFields: ['botToken', 'appToken'],
+              hints: { botToken: 'xoxb-••••GgrT', appToken: 'xapp-••••QxMQ' },
+            },
+          };
+          return jsonResponse({ channel: slackState });
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ChannelSettings />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    const slackCard = container.querySelector('.om-channel-saved-card[data-platform="slack"]')!;
+    const discordCard = container.querySelector('.om-channel-saved-card[data-platform="discord"]')!;
+
+    // OPEND-9124: connecting Discord card renders calm reconnect detail, not a red TURN_EXECUTION_FAILED alert.
+    const discordDetail = discordCard.querySelector('[data-status-detail="connecting"]');
+    expect(discordDetail?.textContent).toContain('Discord Gateway closed (1006: Going away); reconnecting...');
+    expect(discordCard.querySelector('.om-channel-error-alert')).toBeNull();
+
+    // OPEND-9120: Slack test failure shows localized error toast (never generic fallback) and SLACK_APP_TOKEN_INVALID card.
+    const testBtn = Array.from(slackCard.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('测试连接'),
+    )!;
+    await act(async () => {
+      testBtn.click();
+    });
+    await flushMicrotasks();
+
+    const alertToast = document.querySelector('[data-toast-tone="error"]');
+    expect(alertToast?.textContent).toContain('Slack App Token 无效或缺少权限');
+    expect(alertToast?.textContent).not.toContain('操作未完成，请重试');
+    expect(slackCard.querySelector('.om-channel-error-alert')?.getAttribute('data-error-code')).toBe('SLACK_APP_TOKEN_INVALID');
+
+    // OPEND-9121 & OPEND-9122: clicking Edit scrolls editor into view and retains xoxb-/xapp- hints in placeholders.
+    const editBtn = Array.from(slackCard.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('修改'),
+    )!;
+    await act(async () => {
+      editBtn.click();
+    });
+    await flushMicrotasks();
+
+    expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+    const botInput = container.querySelector<HTMLInputElement>('#om-ch-slack-botToken')!;
+    const appInput = container.querySelector<HTMLInputElement>('#om-ch-slack-appToken')!;
+    expect(botInput.placeholder).toContain('xoxb-...');
+    expect(appInput.placeholder).toContain('xapp-...');
+
+    // OPEND-9123: saving updated Slack credentials immediately clears stale savedTestErrors card.
+    const form = container.querySelector<HTMLFormElement>('.om-channel-form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushMicrotasks();
+
+    const updatedSlackCard = container.querySelector('.om-channel-saved-card[data-platform="slack"]')!;
+    expect(updatedSlackCard.querySelector('.om-channel-error-alert')).toBeNull();
+    expect(updatedSlackCard.textContent).toContain('xapp-••••QxMQ');
+  });
+
+  it('hides redundant back-to-channels link on /settings/channels and points billing alert CTA to /settings/subscription (OPEND-9120, OPEND-9125)', async () => {
+    window.history.replaceState(null, '', '/settings/channels');
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <div>
+            <ChannelErrorAlert platform="slack" code="TURN_EXECUTION_FAILED" rawMessage="unknown" />
+            <ChannelErrorAlert platform="feishu" code="BILLING_INSUFFICIENT_CREDITS" httpStatus={402} />
+          </div>
+        </I18nProvider>,
+      );
+    });
+    const linksOnChannels = Array.from(container.querySelectorAll<HTMLAnchorElement>('.om-channel-error-alert-link'));
+    expect(linksOnChannels.some((a) => a.href.includes('/settings/channels'))).toBe(false);
+    expect(linksOnChannels.some((a) => a.href.includes('/settings/subscription'))).toBe(true);
+    expect(linksOnChannels.some((a) => a.href.includes('/settings/billing'))).toBe(false);
+
+    // Outside /settings/channels (e.g. /odi), the channels link still renders.
+    window.history.replaceState(null, '', '/odi');
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ChannelErrorAlert platform="slack" code="TURN_EXECUTION_FAILED" rawMessage="unknown" />
+        </I18nProvider>,
+      );
+    });
+    const linksOnOdi = Array.from(container.querySelectorAll<HTMLAnchorElement>('.om-channel-error-alert-link'));
+    expect(linksOnOdi.some((a) => a.href.includes('/settings/channels'))).toBe(true);
+  });
+
+  it('clears stale savedTestErrors when channel refreshes to connected with no lastError (OPEND-9123)', async () => {
+    let recovered = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+          return jsonResponse({
+            channels: [
+              makeChannel({
+                id: 'ch_slack_poll',
+                platform: 'slack',
+                name: 'Slack Poll Bot',
+                transport: 'slack_socket_mode',
+                status: recovered ? 'connected' : 'error',
+                lastError: null,
+              }),
+            ],
+          });
+        }
+        if (url.endsWith(apiUrl('channels/ch_slack_poll/test')) && method === 'POST') {
+          return jsonResponse({ ok: false, error: 'token_expired' });
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ChannelSettings />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    const testBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-saved-card button')).find((b) =>
+      b.textContent?.includes('测试连接'),
+    )!;
+    await act(async () => {
+      testBtn.click();
+    });
+    await flushMicrotasks();
+    expect(container.querySelector('.om-channel-error-alert')?.getAttribute('data-error-code')).toBe('SLACK_BOT_TOKEN_INVALID');
+
+    recovered = true;
+    const refreshBtn = container.querySelector<HTMLButtonElement>('button[aria-label="刷新"]')!;
+    await act(async () => {
+      refreshBtn.click();
+    });
+    await flushMicrotasks();
+    expect(container.querySelector('.om-channel-error-alert')).toBeNull();
   });
 });

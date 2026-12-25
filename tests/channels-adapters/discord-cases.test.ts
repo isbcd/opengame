@@ -276,4 +276,122 @@ test('Discord slash command maps data.resolved.attachments onto InboundChannelEv
   }
 });
 
+test('Discord gateway preserves reconnect detail on non-fatal close and restores connected status on RESUMED (OPEND-9124)', async () => {
+  const OriginalWebSocket = globalThis.WebSocket;
+  const OriginalSetTimeout = globalThis.setTimeout;
+  const sockets: Array<EventTarget & { url: string; sent: Array<Record<string, unknown>>; readyState: number; close: () => void }> = [];
+  class FakeDiscordResumeSocket extends EventTarget {
+    readyState = 1;
+    static OPEN = 1;
+    url: string;
+    sent: Array<Record<string, unknown>> = [];
+    constructor(url: string) {
+      super();
+      this.url = url;
+      sockets.push(this);
+      queueMicrotask(() => {
+        this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ op: 10, d: { heartbeat_interval: 60000 } }) }));
+      });
+    }
+    send(raw: string) {
+      this.sent.push(JSON.parse(raw) as Record<string, unknown>);
+    }
+    close() {
+      this.readyState = 3;
+    }
+  }
+  globalThis.WebSocket = FakeDiscordResumeSocket as unknown as typeof WebSocket;
+  globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) =>
+    OriginalSetTimeout(fn, typeof ms === 'number' && ms >= 1000 ? 10 : ms, ...args)) as typeof setTimeout;
+
+  const adapter = getChannelAdapter('discord');
+  const channel = makeTestChannel({
+    platform: 'discord',
+    transport: 'discord_gateway',
+    credentials: { botToken: 'bot-tok-resume' },
+  });
+  const statuses: Array<{ status: string; error: string | null | undefined }> = [];
+  const fetchStub = (async (url: string | URL | Request) => {
+    if (String(url).endsWith('/gateway/bot')) {
+      return Response.json({ url: 'wss://discord-initial.example.test' });
+    }
+    return Response.json({});
+  }) as typeof fetch;
+
+  try {
+    const transport = await adapter.startTransport!(
+      channel,
+      {
+        onInbound: async () => {},
+        onStatus: async (status, error) => {
+          statuses.push({ status, error });
+        },
+      },
+      { fetchImpl: fetchStub },
+    );
+    await new Promise((r) => OriginalSetTimeout(r, 20));
+    const firstWs = sockets[0]!;
+    assert.ok(firstWs);
+    firstWs.dispatchEvent(new MessageEvent('message', {
+      data: JSON.stringify({
+        op: 0,
+        s: 42,
+        t: 'READY',
+        d: {
+          session_id: 'sess-resume-1',
+          resume_gateway_url: 'wss://discord-resume.example.test',
+          user: { id: 'bot-99', username: 'NEXU1' },
+        },
+      }),
+    }));
+    await new Promise((r) => OriginalSetTimeout(r, 10));
+    assert.equal(statuses.at(-1)?.status, 'connected');
+    assert.equal(statuses.at(-1)?.error, null);
+
+    // Non-fatal gateway close triggers reconnect with preserved close detail.
+    const closeEvt = new Event('close') as Event & { code?: number; reason?: string };
+    closeEvt.code = 1006;
+    closeEvt.reason = 'Going away';
+    firstWs.dispatchEvent(closeEvt);
+
+    await new Promise((r) => OriginalSetTimeout(r, 40));
+    const secondWs = sockets[1]!;
+    assert.ok(secondWs, 'Expected Discord adapter to open a resume WebSocket');
+    assert.ok(secondWs.url.startsWith('wss://discord-resume.example.test'));
+    const resumePayload = secondWs.sent.find((msg) => msg.op === 6);
+    assert.ok(resumePayload, 'Expected op:6 RESUME frame on reconnect');
+
+    const connectingStatusesAfterClose = statuses.slice(2);
+    assert.ok(connectingStatusesAfterClose.length >= 2);
+    for (const entry of connectingStatusesAfterClose) {
+      assert.equal(entry.status, 'connecting');
+      assert.equal(entry.error, 'Discord Gateway closed (1006: Going away); reconnecting...');
+    }
+
+    // Receiving RESUMED restores connected status and clears reconnect detail.
+    secondWs.dispatchEvent(new MessageEvent('message', {
+      data: JSON.stringify({ op: 0, s: 43, t: 'RESUMED', d: {} }),
+    }));
+    await new Promise((r) => OriginalSetTimeout(r, 10));
+    assert.deepEqual(statuses.at(-1), { status: 'connected', error: null });
+
+    // Non-resumable close code 4009 clears stale resume session so next reconnect performs fresh IDENTIFY (op:2).
+    const timeoutClose = new Event('close') as Event & { code?: number; reason?: string };
+    timeoutClose.code = 4009;
+    timeoutClose.reason = 'Session timed out';
+    secondWs.dispatchEvent(timeoutClose);
+    await new Promise((r) => OriginalSetTimeout(r, 40));
+    const thirdWs = sockets[2]!;
+    assert.ok(thirdWs, 'Expected Discord adapter to reconnect after 4009');
+    assert.ok(thirdWs.url.startsWith('wss://discord-initial.example.test'));
+    assert.ok(thirdWs.sent.some((msg) => msg.op === 2), 'Expected fresh op:2 IDENTIFY after 4009');
+    assert.equal(thirdWs.sent.some((msg) => msg.op === 6), false);
+
+    await transport.stop();
+  } finally {
+    globalThis.WebSocket = OriginalWebSocket;
+    globalThis.setTimeout = OriginalSetTimeout;
+  }
+});
+
 }

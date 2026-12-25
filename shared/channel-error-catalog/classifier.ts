@@ -164,7 +164,7 @@ const PATTERN_RULES: readonly PatternRule[] = [
   {
     code: 'SLACK_BOT_TOKEN_INVALID',
     platforms: ['slack'],
-    pattern: /bot[\s-]?token|xoxb-|invalid_auth|not_authed|token_revoked|account_inactive|auth\.test/i,
+    pattern: /bot[\s-]?token|xoxb-|invalid_auth|not_authed|token_revoked|token_expired|account_inactive|auth\.test/i,
   },
 
   // Billing & quota errors
@@ -228,7 +228,7 @@ const PATTERN_RULES: readonly PatternRule[] = [
   },
   {
     code: 'TURN_TIMEOUT',
-    pattern: /\btime[d\s_-]*out\b|deadline\s+exceeded|abort(?:ed|error)|gateway\s+timeout/i,
+    pattern: /(?:^|[\s_-])time[d\s_-]*out\b|deadline\s+exceeded|abort(?:ed|error)|gateway\s+timeout/i,
   },
 ];
 

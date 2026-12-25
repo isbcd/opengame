@@ -279,7 +279,9 @@ export function ChannelEditorForm({
                       value={inputValue}
                       placeholder={
                         configured
-                          ? t('Leave blank to keep saved credential')
+                          ? (field.formatHint
+                              ? t('Leave blank to keep saved ({format})', { format: field.formatHint })
+                              : t('Leave blank to keep saved credential'))
                           : t(field.placeholder)
                       }
                       onChange={(event) => {

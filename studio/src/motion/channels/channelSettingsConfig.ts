@@ -2,6 +2,10 @@ import { isDesktopApp, startDesktopBrowserLogin } from '../../utils/platformHost
 import { buildLoginUrl } from '../accountLogin';
 import { currentReturnToPath, isUpstreamServiceAuthError } from '../authRecoveryStore';
 import {
+  getSeedChannelErrorCatalog,
+  renderWebError,
+} from '../../../../shared/channel-error-catalog/index';
+import {
   buildDiscordBotInviteUrl,
   buildSlackPrefilledAppUrl,
   CHANNEL_PLATFORMS,
@@ -9,6 +13,7 @@ import {
   type ChannelCredentialsInput,
   type ChannelPairingRecord,
   type ChannelPlatform,
+  type ChannelStatus,
   type ChannelSummary,
   type ChannelTestResult,
   type ChannelTransport,
@@ -29,6 +34,7 @@ export type CloudFieldSpec = {
   key: 'appId' | 'appSecret' | 'botToken' | 'appToken';
   label: string;
   placeholder: string;
+  formatHint?: string;
   secret: boolean;
 };
 
@@ -105,8 +111,8 @@ export const CLOUD_PLATFORM_SPECS: readonly CloudPlatformConfig[] = [
     consoleUrl: 'https://api.slack.com/apps',
     consoleLabel: 'Open Slack App Dashboard',
     fields: [
-      { key: 'botToken', label: 'Bot Token', placeholder: 'xoxb-...', secret: true },
-      { key: 'appToken', label: 'App Token', placeholder: 'xapp-...', secret: true },
+      { key: 'botToken', label: 'Bot Token', placeholder: 'xoxb-...', formatHint: 'xoxb-...', secret: true },
+      { key: 'appToken', label: 'App Token', placeholder: 'xapp-...', formatHint: 'xapp-...', secret: true },
     ],
     setupSteps: [
       'Click Create Slack App above to create a ready-to-use Socket Mode app.',
@@ -273,4 +279,73 @@ export function formatChannelTestSuccessMessage(
     return t('Connected to {name}', { name: team });
   }
   return t('Connection verified');
+}
+
+export type ChannelErrorMeta = { code?: string; httpStatus?: number };
+
+export function extractChannelErrorMeta(err: unknown): ChannelErrorMeta | null {
+  if (!err || typeof err !== 'object') return null;
+  const apiErr = err as { errorCode?: string; code?: string; status?: number };
+  const code = apiErr.errorCode ?? apiErr.code;
+  const httpStatus = typeof apiErr.status === 'number' ? apiErr.status : undefined;
+  if (!code && httpStatus === undefined) return null;
+  return { ...(code ? { code } : {}), ...(httpStatus !== undefined ? { httpStatus } : {}) };
+}
+
+export function formatChannelErrorToastMessage(params: {
+  platform?: ChannelPlatform;
+  locale: string;
+  rawMessage?: string | null;
+  code?: string | null;
+  httpStatus?: number | null;
+  fallback: string;
+}): string {
+  const rendered = renderWebError({
+    catalog: getSeedChannelErrorCatalog(),
+    locale: params.locale,
+    platform: params.platform,
+    code: params.code,
+    httpStatus: params.httpStatus,
+    rawMessage: params.rawMessage,
+  });
+  return rendered.title || params.fallback;
+}
+
+export type SavedTestErrorEntry = {
+  message: string;
+  code?: string;
+  httpStatus?: number;
+  channelStatus?: ChannelStatus;
+  channelUpdatedAt?: string;
+  channelLastConnectedAt?: string | null;
+};
+
+export function pruneRecoveredSavedTestErrors(
+  prev: Record<string, SavedTestErrorEntry>,
+  channels: readonly ChannelSummary[],
+): Record<string, SavedTestErrorEntry> {
+  const keys = Object.keys(prev);
+  if (keys.length === 0) return prev;
+  const byId = new Map(channels.map((item) => [item.id, item]));
+  let changed = false;
+  const next = { ...prev };
+  for (const id of keys) {
+    const entry = prev[id];
+    const channel = byId.get(id);
+    if (!channel) {
+      delete next[id];
+      changed = true;
+      continue;
+    }
+    if (channel.status === 'connected' && !channel.lastError) {
+      const transitionedToConnected = entry?.channelStatus !== 'connected';
+      const stateAdvanced = (entry?.channelUpdatedAt !== undefined && channel.updatedAt !== entry.channelUpdatedAt)
+        || (entry?.channelLastConnectedAt !== undefined && channel.lastConnectedAt !== entry.channelLastConnectedAt);
+      if (transitionedToConnected || stateAdvanced) {
+        delete next[id];
+        changed = true;
+      }
+    }
+  }
+  return changed ? next : prev;
 }
