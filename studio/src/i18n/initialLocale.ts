@@ -57,6 +57,16 @@ export function landingLocaleToStudioLocale(value: string | null | undefined): L
   return undefined;
 }
 
+/** Normalize any UI or BCP-47 locale tag (e.g. `zh`, `zh-Hans`, `pt-br`, `ja-JP`) to a supported Studio locale, defaulting to `en`. */
+export function normalizeStudioLocale(value: string | null | undefined): Locale {
+  return landingLocaleToStudioLocale(value) ?? 'en';
+}
+
+/** True when `value` normalizes to Simplified Chinese (`zh-CN`, `zh`, `zh-Hans`, `zh_CN`, etc.). */
+export function isChineseLocale(value: string | null | undefined): boolean {
+  return normalizeStudioLocale(value) === 'zh-CN';
+}
+
 function browserLocale(): Locale | undefined {
   if (typeof navigator === 'undefined') return undefined;
   const preferred = navigator.languages?.length ? navigator.languages : [navigator.language];

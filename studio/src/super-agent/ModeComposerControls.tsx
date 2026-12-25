@@ -31,6 +31,7 @@ import {
   styleLabels,
   worldSettingLabels,
 } from '../motion/game/gameCatalogRuntime';
+import { localizedGameTitle } from '../motion/game/gameSuperAgent';
 import {
   providerRank,
   providerReady,
@@ -1108,7 +1109,7 @@ export function buildModeContextTags(
     if (layout) add('gameOrientation', layout === 'portrait' ? '9:16' : '16:9');
     if (canChoosePlayableAd(options)) add('gamePlayableAd', t(options.gamePlayableAd ? 'Ad-revenue game' : 'Viral game'));
     if (options.gameTemplate) {
-      const title = options.gameTemplate.i18n?.[locale]?.title || options.gameTemplate.title;
+      const title = localizedGameTitle(options.gameTemplate, locale);
       add('gameTemplate', `${t('Remix', undefined, 'game')} · ${title}`);
     }
   } else if (mode.id === 'design' && options.designFormat === 'html') {

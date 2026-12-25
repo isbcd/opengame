@@ -69,6 +69,7 @@ function renderStream(
   sidebarOpen = false,
   mode: 'game' | 'motion' | null = 'game',
   handoff: ReturnType<typeof createComposerHandoff> | null = null,
+  initialLocale: 'en' | 'zh-CN' | 'ja' = 'en',
 ): Harness {
   const sends: SendPayload[] = [];
   const attachmentChanges: SuperAgentResourceAttachment[][] = [];
@@ -80,7 +81,7 @@ function renderStream(
   };
   act(() => {
     const stream = (
-      <I18nProvider initialLocale="en">
+      <I18nProvider initialLocale={initialLocale}>
         <ConversationStream
           active
           chat={null}
@@ -425,4 +426,60 @@ it('places random inspiration after Motion cards and replaces the selected sugge
   expect(editor.textContent?.trim()).toBeTruthy();
   expect(row.querySelector('[data-active="true"]')).toBeNull();
   expect(harness.sends).toHaveLength(0);
+});
+
+it('auto-composes Game Studio option sends in Chinese UI without English leaks while keeping explicit user input verbatim', async () => {
+  const zhOptionHandoff = await coldDraft('');
+  const zhHarness = renderStream([], false, 'game', zhOptionHandoff, 'zh-CN');
+  await flush();
+
+  const racingGenreBtn = container!.querySelector<HTMLButtonElement>('.om-sa-game-genre-card[data-genre="racing"]');
+  expect(racingGenreBtn).toBeTruthy();
+  await act(async () => { racingGenreBtn!.click(); });
+  await flush();
+
+  // Picking a genre card in Chinese UI prefills a localized Chinese prompt (no English leak).
+  const editor = container!.querySelector('.om-sa-composer-editor');
+  expect(editor?.textContent).toMatch(/[\u3400-\u9fff]/u);
+  expect(editor?.textContent).not.toMatch(/\bRacing\b/i);
+
+  // Clearing the prefilled text while keeping the genre chip selected still auto-composes a Chinese prompt on Send.
+  await act(async () => {
+    zhOptionHandoff.editor![0].update(() => {
+      $getRoot().clear().append($createParagraphNode());
+    });
+  });
+  await flush();
+
+  const sendBtn = container!.querySelector<HTMLButtonElement>('.om-sa-send-btn');
+  expect(sendBtn?.disabled).toBe(false);
+  await act(async () => { sendBtn!.click(); });
+  await flush();
+
+  expect(zhHarness.sends).toHaveLength(1);
+  expect(zhHarness.sends[0].text).toContain('帮我制作一款');
+  expect(zhHarness.sends[0].text).toContain('竞速');
+  expect(zhHarness.sends[0].text).not.toMatch(/\bRacing\b/i);
+  await act(async () => { zhHarness.releaseSend(); });
+  await flush();
+
+  // Explicit English raw input in a Chinese UI session must be sent verbatim unchanged.
+  const englishRawPrompt = 'Build a retro pixel racing game in English';
+  const zhColdHandoff = await coldDraft(englishRawPrompt);
+  zhColdHandoff.submit = englishRawPrompt;
+  const zhRawHarness = renderStream([], false, 'game', zhColdHandoff, 'zh-CN');
+  await flush();
+  expect(zhRawHarness.sends.map(send => send.text)).toEqual([englishRawPrompt]);
+  await act(async () => { zhRawHarness.releaseSend(); });
+  await flush();
+
+  // Explicit Chinese raw input in an English UI session must also be sent verbatim unchanged.
+  const chineseRawPrompt = '帮我做一个复古像素赛车小游戏';
+  const enColdHandoff = await coldDraft(chineseRawPrompt);
+  enColdHandoff.submit = chineseRawPrompt;
+  const enRawHarness = renderStream([], false, 'game', enColdHandoff, 'en');
+  await flush();
+  expect(enRawHarness.sends.map(send => send.text)).toEqual([chineseRawPrompt]);
+  await act(async () => { enRawHarness.releaseSend(); });
+  await flush();
 });

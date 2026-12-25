@@ -27,6 +27,7 @@ import { designClient } from '../design/designClient';
 
 import { MotionEditorLink } from '../motion/MotionEditorLink';
 import { useI18n } from '../i18n/I18n';
+import { isChineseLocale } from '../i18n/initialLocale';
 import { MoneyGameCoverGallery, useGameHeroPlayback } from './GameHeroCovers';
 import { HorizontalRail } from '../motion/HorizontalRail';
 import { GamepadIcon } from '../icons/GamepadIcon';
@@ -1192,7 +1193,7 @@ export function ModeResourceShowcase({
   motionEditorDisabled?: boolean;
 }) {
   const { t, locale } = useI18n();
-  const isZh = locale === 'zh-CN';
+  const isZh = isChineseLocale(locale);
   const templateHeadingId = useId();
 
   // Motion & Cinema modes share Explore's full covered Motion template catalog.

@@ -1,14 +1,16 @@
 import { gamePublishPath, selectedGameRevision } from '../../../../shared/taptap-publish';
 import { gameAssetInstructions, gameGenreLabels, gameGenres, gameSettings, gameStyles, stripGameBriefPromptSuffixes } from '../../../../shared/game-contract';
 import type { CapabilityResourceRef } from '../../../../shared/capability-hub';
-import type { GameCard, GameEditableKind, GameGenre, GameSetting, GameStyle } from '../../../../shared/game-contract';
+import type { GameBrief, GameCard, GameEditableKind, GameGenre, GameSetting, GameStyle } from '../../../../shared/game-contract';
 import {
   type SuperAgentArtifact,
   type SuperAgentToolEvent,
   type SuperAgentContextTag,
   type SuperAgentResourceAttachment,
 } from '../../../../shared/super-agent';
-import { coverUrl, gameTrialPath, genreLabels, styleLabels, worldSettingLabels } from './gameCatalogRuntime';
+import { landingLocaleToStudioLocale, normalizeStudioLocale } from '../../i18n/initialLocale';
+import { translate, type Locale, type Translate } from '../../i18n/messages';
+import { composeBrief, coverUrl, gameTrialPath, genreLabels, settingLabels, styleLabels, worldSettingLabels } from './gameCatalogRuntime';
 
 export function gamePlayPath(id: string): string {
   return gameTrialPath(id);
@@ -22,16 +24,48 @@ export function isMultiplayerGameArtifact(artifact: Pick<SuperAgentArtifact, 'ki
   return artifact.kind === 'game-project' && artifact.subtitle?.endsWith(' · Multiplayer') === true;
 }
 
+type GameI18nFields = NonNullable<GameCard['i18n']>[string];
+
+function findGameI18nEntry(
+  game: Pick<GameCard, 'i18n'>,
+  locale: string | null | undefined,
+): GameI18nFields | undefined {
+  const i18n = game.i18n;
+  if (!i18n) return undefined;
+  const trimmed = typeof locale === 'string' ? locale.trim() : '';
+  if (!trimmed) return undefined;
+  if (Object.hasOwn(i18n, trimmed)) return i18n[trimmed];
+  const canonical = landingLocaleToStudioLocale(trimmed);
+  if (canonical && Object.hasOwn(i18n, canonical)) return i18n[canonical];
+  const normalized = trimmed.toLowerCase().replaceAll('_', '-');
+  const canonicalLower = canonical?.toLowerCase();
+  for (const [key, value] of Object.entries(i18n)) {
+    const keyNorm = key.toLowerCase().replaceAll('_', '-');
+    if (keyNorm === normalized || (canonicalLower && keyNorm === canonicalLower)) {
+      return value;
+    }
+  }
+  const primary = (canonicalLower ?? normalized).split('-')[0];
+  if (primary && primary !== 'en') {
+    for (const [key, value] of Object.entries(i18n)) {
+      if (key.toLowerCase().replaceAll('_', '-').split('-')[0] === primary) {
+        return value;
+      }
+    }
+  }
+  return undefined;
+}
+
 export function localizedGameTitle(game: GameCard, locale: string): string {
-  return game.i18n?.[locale]?.title || game.title;
+  return findGameI18nEntry(game, locale)?.title || game.title;
 }
 
 export function localizedGameDescription(game: GameCard, locale: string): string {
-  return game.i18n?.[locale]?.description || game.description;
+  return findGameI18nEntry(game, locale)?.description || game.description;
 }
 
 export function localizedGameControls(game: GameCard, locale: string): string {
-  return game.i18n?.[locale]?.controls || game.controls || '';
+  return findGameI18nEntry(game, locale)?.controls || game.controls || '';
 }
 
 export function matchesDefaultGameDescription(game: Pick<GameCard, 'description' | 'i18n'>, text: string): boolean {
@@ -109,15 +143,138 @@ export function buildGameContextTags(
   return tags;
 }
 
+const LOCALIZED_BUILD_GAME_PROMPT: Record<Locale, (title: string) => string> = {
+  en: title => `Build the game "${title}".`,
+  'zh-CN': title => `帮我制作小游戏「${title}」。`,
+  ja: title => `ゲーム「${title}」を作ってください。`,
+  ko: title => `「${title}」 게임을 만들어 주세요.`,
+  de: title => `Erstelle das Spiel „${title}“.`,
+  fr: title => `Crée le jeu « ${title} ».`,
+  ru: title => `Создай игру «${title}».`,
+  es: title => `Crea el juego «${title}».`,
+  'pt-BR': title => `Crie o jogo "${title}".`,
+  it: title => `Crea il gioco "${title}".`,
+  tr: title => `"${title}" oyununu oluştur.`,
+};
+
+const LOCALIZED_CREATE_GAME_LEAD: Record<Locale, string> = {
+  en: 'Create a game',
+  'zh-CN': '做一个游戏',
+  ja: 'ゲームを作る',
+  ko: '게임 만들기',
+  de: 'Spiel erstellen',
+  fr: 'Créer un jeu',
+  ru: 'Создать игру',
+  es: 'Crear un juego',
+  'pt-BR': 'Criar um jogo',
+  it: 'Crea un gioco',
+  tr: 'Oyun oluştur',
+};
+
+const ZH_GAME_GENRE_FALLBACK: Record<GameGenre, string> = {
+  shooter: '射击',
+  platformer: '平台跳跃',
+  story: '视觉小说',
+  casual: '超休闲',
+  racing: '竞速',
+  horror: '恐怖',
+  strategy: '策略塔防',
+};
+
+const ZH_GAME_STYLE_FALLBACK: Record<GameStyle, string> = {
+  pixel: '像素艺术',
+  minimal: '极简',
+  ascii: 'ASCII',
+  voxel: '体素',
+  anime: '动漫',
+  '3d': '3D',
+};
+
+const ZH_GAME_SETTING_FALLBACK: Record<GameSetting, string> = {
+  medieval: '中世纪',
+  cyberpunk: '赛博朋克',
+  retro: '复古',
+  modern: '现代',
+  space: '太空',
+  fantasy: '奇幻',
+};
+
+function matchesNonEnglishScript(text: string, locale: Locale): boolean {
+  switch (locale) {
+    case 'zh-CN':
+      return /[\u3400-\u9fff]/.test(text);
+    case 'ja':
+      return /[\u3040-\u30ff]/.test(text);
+    case 'ko':
+      return /[\uac00-\ud7af]/.test(text);
+    case 'ru':
+      return /[\u0400-\u04ff]/.test(text);
+    default:
+      return false;
+  }
+}
+
 export function buildGameUserPrompt(game: GameCard, locale: string, userNotes?: string): string {
+  // Explicit user input always wins unchanged regardless of active UI locale.
   const notes = userNotes?.trim();
   if (notes) return notes;
-  const desc = localizedGameDescription(game, locale)?.trim();
-  if (desc) return desc;
+
+  const resolvedLocale = normalizeStudioLocale(locale);
+  const localizedDesc = findGameI18nEntry(game, locale)?.description?.trim();
+  if (localizedDesc) return localizedDesc;
+
+  const rawDesc = game.description?.trim();
+  if (rawDesc) {
+    // Base descriptions on templates, community cards, and template remixes are authored in English.
+    // Prevent untranslated English base descriptions from leaking into non-English UI turns; only
+    // reuse `game.description` directly for English UI or user-authored original games in that script.
+    if (resolvedLocale === 'en') return rawDesc;
+    if (game.source === 'mine' && !game.remixOf && matchesNonEnglishScript(rawDesc, resolvedLocale)) {
+      return rawDesc;
+    }
+  }
+
   const title = localizedGameTitle(game, locale)?.trim() || game.title;
-  return locale.toLowerCase().startsWith('zh')
-    ? `帮我制作小游戏「${title}」。`
-    : `Build the game "${title}".`;
+  return LOCALIZED_BUILD_GAME_PROMPT[resolvedLocale](title);
+}
+
+/**
+ * Build a locale-aligned auto-composed game prompt from selected composer options when the user
+ * left the text input empty. Whenever the user typed explicit text, return it verbatim unchanged.
+ */
+export function buildGameBriefUserPrompt(
+  brief: GameBrief,
+  locale: string,
+  translateFn?: Translate,
+): string {
+  const rawPrompt = brief.prompt.trim();
+  if (rawPrompt) return rawPrompt;
+  if (!brief.genre && !brief.style && !brief.setting && !brief.multiplayer) return '';
+
+  const resolvedLocale = normalizeStudioLocale(locale);
+  if (resolvedLocale === 'en') {
+    return composeBrief(brief);
+  }
+
+  const tr = (key: string) => (translateFn ? translateFn(key) : translate(resolvedLocale, key));
+  const translateWithZhFallback = (key: string, zhFallback?: string) => {
+    const translated = tr(key);
+    if (resolvedLocale === 'zh-CN' && translated === key && zhFallback) return zhFallback;
+    return translated;
+  };
+
+  const parts = [
+    brief.setting ? translateWithZhFallback(settingLabels[brief.setting], ZH_GAME_SETTING_FALLBACK[brief.setting]) : '',
+    brief.style ? translateWithZhFallback(styleLabels[brief.style], ZH_GAME_STYLE_FALLBACK[brief.style]) : '',
+    brief.genre ? translateWithZhFallback(genreLabels[brief.genre], ZH_GAME_GENRE_FALLBACK[brief.genre]) : '',
+    brief.multiplayer ? translateWithZhFallback('Multiplayer', '多人游戏') : '',
+  ].filter(Boolean);
+
+  if (resolvedLocale === 'zh-CN') {
+    return `帮我制作一款${parts.join('、')}小游戏。`;
+  }
+  const lead = LOCALIZED_CREATE_GAME_LEAD[resolvedLocale];
+  return parts.length > 0 ? `${lead}: ${parts.join(' · ')}` : lead;
 }
 
 export type GameHiddenInstructionOptions = {

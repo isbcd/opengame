@@ -1,6 +1,7 @@
 import { rankSearchResults } from '../../../../shared/fuzzy-search';
 import { compareGameCatalogOrder, type GameCard } from '../../../../shared/game-contract';
-import type { Translate } from '../../i18n/messages';
+import { isChineseLocale, normalizeStudioLocale } from '../../i18n/initialLocale';
+import type { Locale, Translate } from '../../i18n/messages';
 import { buildGameSearchDoc, galleryGenreId } from '../../../../shared/game-gallery';
 import { rankRelaxedGameMatches } from '../../../../shared/game-search';
 
@@ -35,7 +36,7 @@ export const GAME_POPULAR_SEARCH_TOPICS_EN: readonly string[] = [
 ];
 
 export function popularGameSearchTopics(locale: string): readonly string[] {
-  return locale.startsWith('zh') ? GAME_POPULAR_SEARCH_TOPICS_ZH : GAME_POPULAR_SEARCH_TOPICS_EN;
+  return isChineseLocale(locale) ? GAME_POPULAR_SEARCH_TOPICS_ZH : GAME_POPULAR_SEARCH_TOPICS_EN;
 }
 
 /**
@@ -117,10 +118,22 @@ export function searchGamesWithFallback(
   };
 }
 
+const LOCALIZED_GAME_SEARCH_CREATE_PROMPT: Record<Locale, (query: string) => string> = {
+  en: query => `Create a playable "${query}" game with crisp controls, clear goals, and polished visuals.`,
+  'zh-CN': query => `帮我做一款「${query}」主题的可玩小游戏，玩法流畅、上手简单、画面精致。`,
+  ja: query => `「${query}」をテーマにした遊べるミニゲームを作ってください。操作しやすく、目標が分かりやすく、洗練されたビジュアルにしてください。`,
+  ko: query => `「${query}」 테마의 플레이 가능한 미니 게임을 만들어 주세요. 조작이 깔끔하고 목표가 분명하며 비주얼이 세련되면 좋겠습니다.`,
+  de: query => `Erstelle ein spielbares „${query}“-Spiel mit präziser Steuerung, klaren Zielen und ansprechender Grafik.`,
+  fr: query => `Crée un jeu jouable sur le thème « ${query} » avec des commandes réactives, des objectifs clairs et des visuels soignés.`,
+  ru: query => `Создай играбельную мини-игру на тему «${query}» с отзывчивым управлением, понятными целями и аккуратной графикой.`,
+  es: query => `Crea un juego jugable de temática «${query}» con controles precisos, objetivos claros y gráficos cuidados.`,
+  'pt-BR': query => `Crie um jogo jogável com tema "${query}", controles responsivos, objetivos claros e visual caprichado.`,
+  it: query => `Crea un gioco giocabile a tema "${query}" con comandi precisi, obiettivi chiari e grafica curata.`,
+  tr: query => `"${query}" temalı, akıcı kontrollere, net hedeflere ve özenli görsellere sahip oynanabilir bir oyun oluştur.`,
+};
+
 export function buildGameSearchCreatePrompt(query: string, locale: string): string {
   const q = query.trim();
   if (!q) return '';
-  return locale.startsWith('zh')
-    ? `帮我做一款「${q}」主题的可玩小游戏，玩法流畅、上手简单、画面精致。`
-    : `Create a playable "${q}" game with crisp controls, clear goals, and polished visuals.`;
+  return LOCALIZED_GAME_SEARCH_CREATE_PROMPT[normalizeStudioLocale(locale)](q);
 }

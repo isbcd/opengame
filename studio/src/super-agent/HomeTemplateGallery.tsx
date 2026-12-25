@@ -14,6 +14,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { HomeDesignCards } from '../design/scenes/HomeDesignShelf';
 import { useNearViewport } from '../hooks/useNearViewport';
 import { useI18n } from '../i18n/I18n';
+import { isChineseLocale } from '../i18n/initialLocale';
 import type { AssetDraft } from '../motion/AssetComposer';
 import { AssetHoverVideo } from '../motion/AssetHoverVideo';
 import { HomeGameCard } from '../motion/HomeGameShelf';
@@ -404,9 +405,10 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
   }, [enabled, designEnabled, designs, attempt]);
 
   const media = useMemo(() => {
-    const video = buildCinemaCardsByCategory('all-media', locale === 'zh-CN', 'motion');
+    const isZh = isChineseLocale(locale);
+    const video = buildCinemaCardsByCategory('all-media', isZh, 'motion');
     return {
-      image: [...imageRecommendations(locale === 'zh-CN'), ...buildImageCardsByCategory('all-image', locale === 'zh-CN')],
+      image: [...imageRecommendations(isZh), ...buildImageCardsByCategory('all-image', isZh)],
       video,
       featuredVideo: videoRecommendations(video),
     };
