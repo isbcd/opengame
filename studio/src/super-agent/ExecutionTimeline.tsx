@@ -7,7 +7,6 @@ import { PILOT_MODEL_AUTH_FAILED_MESSAGE, isPilotModelAuthFailedMessage } from '
 import { stripWorkflowSummaryForDisplay } from '../../../shared/workflow-summary';
 import {
   APPROVAL_CONNECTION_MESSAGE,
-  describeSuperAgentApproval,
   gameValidationPassed,
   hasStreamingChoiceCardFence,
   isRawJsonToolSummary,
@@ -16,7 +15,6 @@ import {
   resolveCanonicalGameToolAction,
   stripStreamingChoiceCardFence,
   type SuperAgentActionCard,
-  type SuperAgentApproval,
   type SuperAgentArtifact,
   type SuperAgentChat,
   type SuperAgentFeedbackReason,
@@ -60,7 +58,7 @@ import { focusRunningTask } from '../gameHostBoundary/chrome';
 import { reportAgentGateClickV2, reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
-import { normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
+import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import { DeliverablesTurnGroup } from './DeliverableKitBundleCard';
 import { isLightboxMediaArtifact } from './MediaPreviewLightbox';
 import { LiveMediaShelf, formatLiveMediaStageLabel } from './SupportingAssetsSection';
@@ -68,6 +66,7 @@ import { dedupeTurnProjectArtifacts, presentedAssetIds } from './assetPresentati
 import { FilesChangedCard, UnifiedDiffView } from './ChangedFilesTree';
 import { InlineMentionChip } from './MentionNode';
 import { ResourceThumbImage, resourceIcon, resourceImagePreviewUrl, resourceKey } from './ResourcePickerDialog';
+import { ApprovalCard } from './ApprovalCard';
 import { ReasoningStepRow } from './ReasoningStepRow';
 import { PilotSummary, usePilotFollow } from './PilotProgress';
 import { SimpleMarkdown } from './SimpleMarkdown';
@@ -79,7 +78,7 @@ import { canExpandQuickHeroTurn } from './marketingKitExpand';
 import { formatElapsedDuration, formatWorkingDuration, useLiveElapsedMs } from './timelineDuration';
 import type { SuperAgentTuningCard } from '../../../shared/game-tuning';
 
-export { formatElapsedDuration };
+export { ApprovalCard, formatElapsedDuration };
 export type { SuperAgentChoiceCardDraft, SuperAgentChoiceCardSubmit };
 
 type TurnGroup = {
@@ -4064,129 +4063,5 @@ export function GateActionCard({
         </div>
       )}
     </div>
-  );
-}
-
-function approvalKindIcon(kind: SuperAgentApproval['kind']): string {
-  switch (kind) {
-    case 'command':
-      return 'terminal-box-fill';
-    case 'file':
-      return 'file-code-line';
-    case 'generation':
-      return 'sparkling-line';
-    default:
-      return 'shield-check-line';
-  }
-}
-
-export function ApprovalCard({
-  approval,
-  sending,
-  onApprove,
-}: {
-  approval: SuperAgentApproval;
-  sending: boolean;
-  onApprove: (approvalId: string, accepted: boolean, alwaysAllow?: boolean) => void;
-}) {
-  const { t } = useI18n();
-  const display = useMemo(() => describeSuperAgentApproval(approval), [approval]);
-  const heading = display.headingFallback ? t(display.headingFallback) : t(display.headingKey);
-  const summaryText = display.summaryText ?? t(display.summaryKey, display.summaryVars);
-
-  return (
-    <section className="om-sa-approval" aria-label={heading}>
-      <div className="om-sa-approval-head">
-        <span className="om-sa-approval-icon" data-kind={approval.kind}>
-          <RemixIcon name={approvalKindIcon(approval.kind)} size={17} />
-        </span>
-        <div className="om-sa-approval-copy">
-          <div className="om-sa-approval-title-row">
-            <h3 className="om-sa-approval-title">{heading}</h3>
-            {display.target && (
-              <span className="om-sa-approval-target" title={display.target}>
-                {display.target}
-              </span>
-            )}
-          </div>
-          <p className="om-sa-approval-summary">{summaryText}</p>
-        </div>
-      </div>
-
-      {display.technicalDetail && (
-        <details className="om-sa-approval-details">
-          <summary className="om-sa-approval-details-toggle">
-            <span>{t('View details')}</span>
-            <RemixIcon name="arrow-down-s-line" size={14} />
-          </summary>
-          <pre className="om-sa-approval-pre">{display.technicalDetail}</pre>
-        </details>
-      )}
-
-      <div className="om-sa-approval-actions">
-        <Button
-          variant="plain"
-          className="om-sa-approval-btn"
-          data-primary
-          disabled={sending}
-          onClick={() => {
-            trackV2ElementClicked(
-              {
-                page: 'chat',
-                area: 'agent_approval',
-                element: 'approve_action',
-                option_value: sanitizeSnakeEnum(approval.kind),
-              },
-              { studio: 'super_agent' },
-            );
-            onApprove(approval.id, true);
-          }}
-        >
-          <RemixIcon name="check-line" size={15} />
-          <span>{t('Approve')}</span>
-        </Button>
-        {!approval.singleUse && (
-          <Button
-            variant="plain"
-            className="om-sa-approval-btn"
-            disabled={sending}
-            onClick={() => {
-              trackV2ElementClicked(
-                {
-                  page: 'chat',
-                  area: 'agent_approval',
-                  element: 'always_allow_action',
-                  option_value: sanitizeSnakeEnum(approval.kind),
-                },
-                { studio: 'super_agent' },
-              );
-              onApprove(approval.id, true, true);
-            }}
-          >
-            <span>{t('Always allow')}</span>
-          </Button>
-        )}
-        <Button
-          variant="plain"
-          className="om-sa-approval-btn"
-          data-quiet
-          disabled={sending}
-          onClick={() => {
-            trackV2ElementClicked(
-              {
-                page: 'chat',
-                area: 'agent_approval',
-                element: 'reject_action',
-                option_value: sanitizeSnakeEnum(approval.kind),
-              },
-              { studio: 'super_agent' },
-            );
-            onApprove(approval.id, false);
-          }}
-        >
-          <span>{t('Decline')}</span>
-        </Button>
-      </div>
-    </section>
   );
 }
