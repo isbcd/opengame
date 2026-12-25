@@ -688,7 +688,7 @@ export function SuperAgentWorkspace({
   const { data: runtimesDir, error: runtimesError, loading: runtimesLoading, refresh: refreshRuntimes } = useAgentRuntimes();
   const isCloudOnly = cloud || !externalAgentSetup || runtimesDir?.deploymentMode === 'cloud';
   const launchHostAgent = useLaunchHostAgent();
-  const agents = agentDir?.agents ?? [];
+  const agents = useMemo(() => agentDir?.agents ?? [], [agentDir?.agents]);
 
   const availableRuntimes = useMemo<AgentRuntimeInfo[]>(
     () => buildAvailableRuntimes({

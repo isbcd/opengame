@@ -8,7 +8,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { uploadLibraryAsset } from '../motion/assetClient';
 import '../motion/sceneDiscovery.css';
-import { reportAdsClick, reportAdsDismiss, reportAdsRecreateModalShown } from './adsTracking';
+import { reportAdsClick, reportAdsDismiss, reportAdsRecreateModalShown, reportAdsRecreateV2Click } from './adsTracking';
 import { resolveCuratedTemplateTrackingModality } from './adsTemplateLayout';
 import { formatKitStyleTitle } from './adsKitStyleCatalog';
 import type { CuratedAdTemplate } from './curatedAdTemplates';
@@ -403,7 +403,10 @@ export function AdsTemplateRecreateDialog({
                     variant="plain"
                     className="om-ads-lightbox-upload-remove"
                     aria-label={t('Remove product photo')}
-                    onClick={() => setProductPhoto(null)}
+                    onClick={() => {
+                      reportAdsRecreateV2Click(template.id, 'dismiss', 'product_photo', { modality: templateTrackingModality });
+                      setProductPhoto(null);
+                    }}
                   >
                     <RemixIcon name="close-line" size={14} aria-hidden="true" />
                   </Button>
@@ -413,7 +416,10 @@ export function AdsTemplateRecreateDialog({
                   type="button"
                   variant="plain"
                   className="om-ads-lightbox-upload-trigger"
-                  onClick={() => productInputRef.current?.click()}
+                  onClick={() => {
+                    reportAdsRecreateV2Click(template.id, 'upload_asset', undefined, { modality: templateTrackingModality });
+                    productInputRef.current?.click();
+                  }}
                 >
                   <span className="om-ads-lightbox-upload-icon" aria-hidden="true">
                     <RemixIcon name="image-line" size={16} />
@@ -440,7 +446,11 @@ export function AdsTemplateRecreateDialog({
                   variant="plain"
                   className="om-ads-lightbox-prompt-toggle"
                   aria-expanded={promptExpanded}
-                  onClick={() => setPromptExpanded(prev => !prev)}
+                  onClick={() => {
+                    const next = !promptExpanded;
+                    reportAdsRecreateV2Click(template.id, 'toggle_instruction', next ? 'on' : 'off', { modality: templateTrackingModality });
+                    setPromptExpanded(next);
+                  }}
                 >
                   <span>{t('Prompt')}</span>
                   <RemixIcon

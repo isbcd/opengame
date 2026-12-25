@@ -8,6 +8,7 @@ import {
   type SuperAgentInteractionTrack,
   type SuperAgentResourceAttachment,
 } from './super-agent.ts';
+import type { WorkflowChannelPack } from './workflow-channel.ts';
 
 export type CapabilityDomainId =
   | 'motion'
@@ -220,6 +221,7 @@ export type CapabilityResourceRef =
       category?: string;
       runId?: string;
       stepId?: string;
+      workflowChannel?: WorkflowChannelPack;
       attachments?: SuperAgentResourceAttachment[];
     }
   | {
@@ -352,6 +354,7 @@ export function capabilityRefToAttachment(ref: CapabilityResourceRef): SuperAgen
         id: ref.id,
         kind: 'workflow',
         ...(ref.runId ? { runId: ref.runId } : {}),
+        ...(ref.workflowChannel ? { workflowChannel: ref.workflowChannel } : {}),
         title: ref.title,
         subtitle: ref.subtitle || ref.category || 'Workflow',
       };
