@@ -197,7 +197,7 @@ function ProfileItemCard({
   const catMeta = CATEGORY_VISUAL_META[item.category];
   const relDate = isOwned ? formatRelativeTime(item.updatedAt, locale) : '';
   const isSub = item.id.startsWith('sub-');
-  const canSubmit = item.visibility !== 'private' && (item.moderationStatus === 'none' || item.moderationStatus === 'rejected');
+  const canSubmit = item.moderationStatus === 'none' || item.moderationStatus === 'rejected';
   const canWithdraw = item.moderationStatus === 'pending' || item.moderationStatus === 'approved' || item.moderationStatus === 'featured';
   const shareShellEnabled = Boolean(item.showShareShell);
 
