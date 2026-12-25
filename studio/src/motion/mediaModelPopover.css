@@ -433,13 +433,13 @@
 
 .om-sa-creation-settings .om-sa-mode-model-row {
   align-items: center;
-  gap: var(--motion-space-8);
-  padding: var(--motion-space-6) var(--motion-space-8);
+  gap: var(--od-space-8);
+  padding: var(--od-space-6) var(--od-space-8);
 }
 
 .om-sa-creation-settings .om-picker-yearend-footer {
   flex-shrink: 0;
-  padding: var(--motion-space-8) 0 0;
+  padding: var(--od-space-8) 0 0;
   margin-top: 0;
 }
 
