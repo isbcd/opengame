@@ -41,7 +41,9 @@ export function readAmrValidation(body: Record<string, unknown>, error?: Record<
     if (!params.size) invalidReason = REASONS.get(issue.message);
     params.add(field);
   }
-  for (const value of [error?.param, body.param, body.invalidParam]) {
+  // The SDK derives invalidParam from the first path segment. A nested
+  // output.resolution issue must not also count as an output rejection.
+  for (const value of [error?.param, body.param, params.size ? undefined : body.invalidParam]) {
     const field = fieldName(value);
     if (field) params.add(field);
   }

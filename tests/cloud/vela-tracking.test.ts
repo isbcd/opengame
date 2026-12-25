@@ -15,6 +15,9 @@ test('HTTP and SDK paths use the same closed set of fields and reasons', () => {
       invalidParams: ['resolution'], invalidReason: 'blank_or_conflicting_output',
     });
   }
+  assert.deepEqual(readAmrValidation({
+    invalidParam: 'output', issues: [{ path: 'output.resolution' }, { path: 'output.aspect_ratio' }],
+  }), { invalidParams: ['resolution', 'aspect_ratio'] });
   assert.deepEqual(readAmrValidation({ invalidParam: 'user_secret', invalidReason: 'user_secret',
     issues: [{ path: 'private_path', message: 'user_secret' }] }), {});
   assert.deepEqual(readAmrValidation({ issues: [{ path: 'duration', message: 'user_secret' }] }), { invalidParams: ['duration'] });
