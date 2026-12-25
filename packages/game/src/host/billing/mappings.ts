@@ -13,4 +13,6 @@ export default [
   { from: "studio/src/motion/BalanceEntry.tsx", to: "./balance.ts", exports: ["formatBalance", "quotaShare"] },
   { from: "studio/src/motion/monetization/monetizationGateBus.ts", to: "./gates.ts",
     exports: ["openMonetizationGate", "openBalanceGate", "openConcurrencyGate", "openResolutionGate", "failureCardHookId", "handleMonetizationGateError", "detectMonetizationGateFromError", "resolveWorkspaceBillingNotice"] },
+  { from: "studio/src/motion/monetization/SignupGrantRescueHint.tsx", to: "./SignupGrantRescueHint.tsx",
+    exports: ["SignupGrantRescueHint"] },
 ] as const satisfies readonly HostMapping[];

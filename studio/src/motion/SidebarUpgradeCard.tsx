@@ -6,6 +6,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { isDesktopApp } from '../utils/platformHost';
 import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
+import { useIsActiveSignupGrantCardVisible } from './SidebarLoginBonusCard';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 import { useAccountSummary, type CloudAccountSummary } from './AccountSettings';
 import { getHostedSubscriptionAccount } from './accountOffer';
@@ -108,7 +109,8 @@ export function SidebarUpgradeCard({
   const isTeamNonOwner = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null).isTeamNonOwner;
   const awaitingCloudAccount = cloudWeb && !account && !getHostedSubscriptionAccount();
   const guestOffer = useSignupGrantOffer(cloudWeb && account?.state === 'signed-out');
-  const hidden = isTeamNonOwner || awaitingCloudAccount || Boolean(defaultSignupGrantImageModel(guestOffer)) || (isUltraPlan && billingInterval !== 'month');
+  const activeGrantCardVisible = useIsActiveSignupGrantCardVisible(account, !cloudWeb);
+  const hidden = isTeamNonOwner || awaitingCloudAccount || Boolean(defaultSignupGrantImageModel(guestOffer)) || activeGrantCardVisible || (isUltraPlan && billingInterval !== 'month');
   const isYearEndActive = campaign;
 
   const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;

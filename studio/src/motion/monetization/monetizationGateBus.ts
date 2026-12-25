@@ -15,8 +15,8 @@ import {
   type MonetizationGateReason,
 } from '../../../../shared/monetization-gate';
 import type { EntitlementHookId } from '../../../../tracking/events.ts';
-import type { CloudAccountSummary, CloudWorkspaceSummary } from '../AccountSettings';
 import { getHostedSubscriptionAccount, type HostedSubscriptionAccount } from '../accountOffer';
+import type { CloudAccountSummary, CloudWorkspaceSummary } from '../cloudAccountTypes';
 import { readGenerationJobErrorCode } from '../../../../shared/failure-card-gate';
 import type { Fields } from '../reporting';
 import * as trackingV2 from '../trackingV2';
@@ -213,7 +213,7 @@ export interface WorkspaceBillingNotice {
 
 /**
  * Resolves whether the signed-in user can manage billing directly or must contact the team
- * workspace owner when credits are depleted or billing is past due.
+ * workspace owner when credits are depleted or billing is past due (ODC-116).
  */
 export function resolveWorkspaceBillingNotice(
   account?: CloudAccountSummary | HostedSubscriptionAccount | null,
@@ -260,7 +260,6 @@ export function resolveHostedWorkspaceBillingNotice(
   const billingNotice = resolveWorkspaceBillingNotice(hostedAccount);
   return { hostedAccount, billingNotice, isTeamNonOwner: billingNotice.isTeamNonOwner };
 }
-
 /** Reads an optional `?previewGate=plan|balance|concurrency|resolution` query parameter for QA and PM preview. */
 export function readPreviewGateFromSearch(search: string): MonetizationGateRequest | null {
   const param = new URLSearchParams(search).get('previewGate');
