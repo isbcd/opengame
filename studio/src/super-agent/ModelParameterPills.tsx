@@ -41,6 +41,7 @@ export function ModelParameterPills({
   disabled,
   isLockedResolution,
   onLockedResolutionClick,
+  onLockedResolutionViewed,
   onOpenMenuChange,
   onChange,
 }: {
@@ -55,6 +56,7 @@ export function ModelParameterPills({
   disabled?: boolean;
   isLockedResolution?: (value: string) => boolean;
   onLockedResolutionClick?: (value: string, label: string, entryId?: string) => void;
+  onLockedResolutionViewed?: () => void;
   onOpenMenuChange: (menu: ModelParamMenuKey | null) => void;
   onChange: (nextValues: Record<string, unknown>, chosenField?: string) => void;
 }) {
@@ -90,6 +92,20 @@ export function ModelParameterPills({
   useEffect(() => {
     setAdvancedOpen(defaultAdvancedOpen);
   }, [model?.id, modality, defaultAdvancedOpen]);
+
+  const hasVisibleLockedResolution = Boolean(
+    isLockedResolution
+      && (inline || openMenu === 'param-all')
+      && schema.fields.some(field =>
+        field.kind === 'choice'
+        && (field.key === 'resolution' || field.standardKey === 'resolution')
+        && (field.choices ?? []).some(option => typeof option.value === 'string' && isLockedResolution(option.value)),
+      ),
+  );
+
+  useEffect(() => {
+    if (hasVisibleLockedResolution) onLockedResolutionViewed?.();
+  }, [hasVisibleLockedResolution, onLockedResolutionViewed]);
 
   // Track active sibling requirements across current effective values
   const activeConstraints: Record<string, string | number> = {};

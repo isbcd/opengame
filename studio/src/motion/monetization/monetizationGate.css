@@ -25,6 +25,13 @@
   box-shadow: var(--motion-shadow-lg);
   color: var(--motion-text);
   overflow: hidden;
+  outline: none;
+}
+
+.om-mg-popup:focus,
+.om-mg-popup:focus-visible {
+  outline: none !important;
+  box-shadow: var(--motion-shadow-lg);
 }
 
 :where([data-theme="paper"]) .om-mg-popup {
@@ -113,10 +120,6 @@
 :where([data-theme="paper"]) .om-mg-tag[data-tone="yearend"] {
   background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 12%, transparent);
   color: var(--motion-yearend-arcade-extrude-1);
-}
-
-.om-mg-popup:focus {
-  outline: none;
 }
 
 .om-mg-close {
