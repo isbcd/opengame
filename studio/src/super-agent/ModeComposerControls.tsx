@@ -45,9 +45,11 @@ import {
   preferredImageModelFilters,
   preferredVideoModelFilter,
   resolveEffectiveMediaModel,
+  resolveImageWireParameters,
   resolveSubmittedMediaParameters,
   type ModelFilter,
 } from './modelParams';
+import { useComposerMonetizationGates } from './useComposerMonetizationGates';
 import { ModelParameterPills, ratioPreviewBox, type ModelParamMenuKey } from './ModelParameterPills';
 import type { SuperAgentCreationModeId, SuperAgentModeSpec } from './ModeResourceShowcase';
 import { DESIGN_DECK_ITEMS, DesignDeckArtwork } from './DesignModuleDeck';
@@ -574,22 +576,6 @@ export type MediaPromptExtra = {
   hasInputImage?: boolean;
   attachedImageReferences?: { assetId: string; versionId: string }[];
 };
-
-function resolveImageWireParameters(
-  imageScene: ImageDesignScene,
-  schemaFields: readonly { standardKey?: string; key: string }[],
-  submittedWire: Record<string, unknown>,
-): { hasNativeBackground: boolean; wireParameters: Record<string, unknown> } {
-  const hasNativeBackground = schemaFields.some(
-    field => field.standardKey === 'background' || field.key === 'background',
-  );
-  const wireParameters = imageScene === 'remove-background'
-    && hasNativeBackground
-    && submittedWire.background === undefined
-    ? { ...submittedWire, background: 'transparent' }
-    : submittedWire;
-  return { hasNativeBackground, wireParameters };
-}
 
 export function buildDesignHiddenDirective(
   options: ModeComposerOptions,
@@ -1321,6 +1307,8 @@ export function ModeComposerTopBar({
   }, [catalog, onCatalogModelsChange, onCatalogChange]);
 
   const providers = catalog?.status.providers ?? [];
+  const { modelTierFor, interceptModelSelect, isLockedHighResForModel, handleLockedResolutionClick } =
+    useComposerMonetizationGates({ modeId, providers, openMenu, setOpenMenu });
 
   const getModelsFor = useMemo(() => {
     const all = catalog?.models ?? [];
@@ -1460,7 +1448,8 @@ export function ModeComposerTopBar({
         fallbackLabel={fallbackLabel}
         disabled={disabled}
         imageSettings={imageSettings && { ...imageSettings, advancedCount: imageParameters.activeAdvancedCount }}
-        onSelect={onSelect}
+        modelTier={modelTierFor}
+        onSelect={interceptModelSelect(modality, list, onSelect)}
         onOpenModelSettings={modelProvidersEnabled ? onOpenModelSettings : undefined}
       />
     );
@@ -2007,6 +1996,8 @@ export function ModeComposerTopBar({
                     hasInputImage={hasInputImage}
                     openMenu={openMenu}
                     disabled={disabled}
+                    isLockedResolution={isLockedHighResForModel(effectiveImageModel)}
+                    onLockedResolutionClick={handleLockedResolutionClick('image')}
                     onOpenMenuChange={next => setOpenMenu(next)}
                     onChange={(nextParams, field) => onChange({ imageParams: nextParams }, field ? [`imageParams.${field}`] : [])}
                   />
@@ -2414,6 +2405,8 @@ export function ModeComposerTopBar({
               hasInputImage={hasInputImage}
               openMenu={openMenu}
               disabled={disabled}
+              isLockedResolution={isLockedHighResForModel(effectiveImageModel)}
+              onLockedResolutionClick={handleLockedResolutionClick('image')}
               onOpenMenuChange={next => setOpenMenu(next)}
               onChange={(nextParams, field) => onChange({ imageParams: nextParams }, field ? [`imageParams.${field}`] : [])}
             />
@@ -2942,6 +2935,8 @@ export function ModeComposerTopBar({
               hasInputImage={hasInputImage}
               openMenu={openMenu}
               disabled={disabled}
+              isLockedResolution={isLockedHighResForModel(effectiveVideoModel)}
+              onLockedResolutionClick={handleLockedResolutionClick('video')}
               onOpenMenuChange={next => setOpenMenu(next)}
               onChange={(nextParams, field) => onChange({ videoParams: nextParams }, field ? [`videoParams.${field}`] : [])}
             />
@@ -3117,6 +3112,8 @@ export function ModeComposerTopBar({
           hasInputImage={hasInputImage}
           openMenu={openMenu}
           disabled={disabled}
+          isLockedResolution={isLockedHighResForModel(effectiveImageModel)}
+          onLockedResolutionClick={handleLockedResolutionClick('image')}
           onOpenMenuChange={next => setOpenMenu(next)}
           onChange={(nextParams, field) => onChange({ imageParams: nextParams }, field ? [`imageParams.${field}`] : [])}
         />

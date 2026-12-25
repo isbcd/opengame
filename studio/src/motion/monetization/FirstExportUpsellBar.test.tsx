@@ -242,4 +242,52 @@ describe('FirstExportUpsellBar', () => {
     });
     expect(mocks.trackV2ElementViewedWithEntryId).not.toHaveBeenCalled();
   });
+
+  it('attributes studioId="ads" to ads in V1/gate while mapping V2 tracking studio to motion', async () => {
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <FirstExportUpsellBar studioId="ads" pageName="creative_studio" />
+        </I18nProvider>,
+      );
+    });
+
+    const bar = host.querySelector('[data-testid="first-export-upsell-bar"]');
+    expect(bar).not.toBeNull();
+    expect(mocks.trackV2ElementViewedWithEntryId).toHaveBeenCalledWith(
+      expect.objectContaining({
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: 'artifact_upgrade',
+      }),
+      { studio: 'motion', viewKey: 'first_export_upsell_bar:ads' },
+    );
+    expect(mocks.reportEntitlementGateView).toHaveBeenCalledWith(
+      'creative_studio',
+      'export_done_upsell',
+      expect.objectContaining({ studio_id: 'ads' }),
+    );
+
+    const upgradeBtn = Array.from(bar!.querySelectorAll('button')).find(b => /Upgrade to Plus/i.test(b.textContent ?? ''));
+    expect(upgradeBtn).toBeTruthy();
+    await act(async () => { upgradeBtn!.click(); });
+
+    expect(mocks.trackV2ElementClicked).toHaveBeenCalledWith(
+      expect.objectContaining({ element: 'upgrade', hook_id: 'artifact_upgrade' }),
+      { studio: 'motion' },
+    );
+    expect(mocks.reportEntitlementGateClick).toHaveBeenCalledWith(
+      'creative_studio',
+      'open_pricing',
+      'export_done_upsell',
+      expect.objectContaining({ studio_id: 'ads' }),
+    );
+    expect(mocks.openBalanceGate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reason: 'plan_not_included',
+        hookId: 'export_done_upsell',
+        studioId: 'ads',
+      }),
+    );
+  });
 });

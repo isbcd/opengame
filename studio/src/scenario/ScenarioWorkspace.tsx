@@ -3,22 +3,18 @@ import { peekAdsStudioSeed, writeSavedOutputsPanelPref } from './adsStudioSeed';
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type ReactNode,
 } from 'react';
-import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import { localizedScenarioMediaLabel } from '../../../shared/scenario-media-names';
 import {
   scenarioConcisePrompt,
   findScenarioStep,
   scenarioCategories,
-  type PoolKind,
-  type ScenarioStepDefinition,
   type ScenarioWorkspaceMode,
 } from '../../../shared/scenarios';
 import type {
@@ -36,6 +32,8 @@ import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
+import { FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
+import { handleScenarioRetryGateError, resolveScenarioMonetizationStudioId } from './steps/MediaStepMonetization';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
 import { startBackgroundSuperAgentTask } from '../super-agent/backgroundSuperAgentTask';
@@ -64,68 +62,16 @@ import {
   readStoredPoolCollapsed, readStoredPoolWidth, readStoredWorkbenchWidth,
   WORKBENCH_KEYBOARD_STEP, WORKBENCH_WIDTH_STORAGE_KEY,
 } from './scenarioWorkspacePrefs';
+import {
+  primarySlotForStep,
+  StepCardPopoverPortal,
+  StepIterationsBridge,
+  type StepOutputToolbarState,
+} from './scenarioWorkspaceHelpers';
 import './scenarioStyles';
 import { RiArrowLeftLine, RiArrowRightLine, RiDownload2Line, RiErrorWarningLine, RiHistoryLine, RiRobotLine, RiRouteLine, RiStackLine, RiTimeLine } from 'open-design-ui/icons';
 
 export type { ScenarioWorkspaceProps };
-
-function primarySlotForStep(step: ScenarioStepDefinition, kind: PoolKind): string {
-  switch (step.type) {
-    case 'image':
-      return 'references';
-    case 'web-page':
-      return 'embedImages';
-    case 'video':
-      return kind === 'audio' ? 'soundtrack' : 'firstFrame';
-    case 'audio':
-      return 'script';
-    case 'social-pack':
-      return 'postMedia';
-    default:
-      return 'inputs';
-  }
-}
-
-type StepOutputToolbarState = {
-  mounted: boolean;
-  status?: 'running' | 'failed' | 'ready';
-  version?: number;
-};
-
-function StepCardPopoverPortal({
-  host,
-  status,
-  version,
-  onMetaChange,
-  children,
-}: {
-  host: HTMLElement | null;
-  status?: 'running' | 'failed' | 'ready';
-  version?: number;
-  onMetaChange: (next: StepOutputToolbarState) => void;
-  children: ReactNode;
-}) {
-  useLayoutEffect(() => {
-    onMetaChange({ mounted: true, status, version });
-    return () => onMetaChange({ mounted: false });
-  }, [onMetaChange, status, version]);
-
-  if (host) {
-    return createPortal(children, host);
-  }
-  return null;
-}
-
-function StepIterationsBridge({
-  renderOutput,
-  renderOutputRef,
-}: {
-  renderOutput: (iteration: StepIteration) => ReactNode;
-  renderOutputRef: { current: ((iteration: StepIteration) => ReactNode) | null };
-}) {
-  renderOutputRef.current = renderOutput;
-  return null;
-}
 
 export function ScenarioWorkspace({
   scenarioId,
@@ -678,12 +624,13 @@ export function ScenarioWorkspace({
         });
         toast.showToast(t('Generation started'), 'info', 'feedback');
       } catch (err) {
+        if (handleScenarioRetryGateError(err, iteration.job, scenario)) return;
         if (!isScenarioConflictError(err)) {
           toast.showToast(err instanceof Error ? err.message : t('Could not retry generation'), 'error', 'feedback');
         }
       }
     },
-    [mutate, t, toast],
+    [mutate, scenario, t, toast],
   );
 
   const handleRetryStep = useCallback(
@@ -1168,6 +1115,10 @@ export function ScenarioWorkspace({
           exportReport={exportReport}
           onOpenStep={handleOpenStepInManual}
         />
+      )}
+
+      {scopedExportState?.status === 'ready' && (
+        <FirstExportUpsellBar studioId={resolveScenarioMonetizationStudioId(scenario)} pageName="creative_studio" />
       )}
 
       <div

@@ -24,12 +24,15 @@ import { ResizablePane } from '../motion/ResizablePane';
 import { ReviewAnnotationGraphic } from '../motion/ReviewAnnotationGraphic';
 import { ProjectPresenceBar, ProjectVisibilityControl } from '../motion/ProjectCollabControls';
 import { trackV2ElementClicked } from '../motion/trackingV2';
+import { FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
+import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
 import { trackDesignEditorElementClick, useDesignPreviewLoadTracking } from './useDesignPreviewLoadTracking';
 import { captureSuperAgentPreviewSnapshot } from '../super-agent/superAgentClient';
 import { CodeViewer } from './CodeViewer';
 import { DesignZoomControls } from './DesignToolbarControls';
 import { DesignApiError, designClient, makeRequestId } from './designClient';
+import { annotationBounds, escapeHtml, escapeInlineJson, formatBytes, formatTime } from './designEditorHelpers';
 import { buildDesignCodeSelectionAttachment, buildDesignSelectionAttachment, designCommentToAttachment, readDomCodeSelection, readTextareaCodeSelection, type DesignCodeSelection } from './designSuperAgentBridge';
 import { useDesignPreviewDocument } from './useDesignPreviewDocument';
 import { looksLikeDeck, parseDeckSlides, parseSpeakerNotes, type PickedElement } from './previewBridge';
@@ -108,29 +111,6 @@ function PositionedStroke({
       </g>
     </svg>
   );
-}
-
-function formatTime(ms: number) {
-  try { return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch { return ''; }
-}
-
-function formatBytes(bytes: number) {
-  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
-}
-
-function annotationBounds(annotation: ReviewAnnotation) {
-  const pts = annotation.marks.flatMap(m => m.points);
-  if (!pts.length) return { minX: 0.05, minY: 0.05, maxX: 0.2, maxY: 0.2 };
-  const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
-  return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
-}
-
-function escapeHtml(value: string) {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
-
-function escapeInlineJson(value: unknown) {
-  return JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 }
 
 /** Build isolated Presenter popup HTML with sandboxed deck iframe and escaped title/notes. */
@@ -424,6 +404,7 @@ export function DesignProjectEditor({
   const [agentNote, setAgentNote] = useState('');
   const [manualCopy, setManualCopy] = useState<string | null>(null);
   const [exporting, setExporting] = useState<DesignExportFormat | null>(null);
+  const [exported, setExported] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [openInOpen, setOpenInOpen] = useState(false);
   const [deviceOpen, setDeviceOpen] = useState(false);
@@ -891,7 +872,11 @@ export function DesignProjectEditor({
         : isHtmlActive ? effectiveFile : project.entry;
       const filename = await designClient.downloadExport(project.id, { format, versionId: exportVersionId, filePath });
       showToast(t('Exported {filename}', { filename }), 'info', 'feedback');
+      setExported(true);
     } catch (err) {
+      if (handleMonetizationGateError(err, { pageName: 'creative_studio', studioId: 'design', modality: 'image' })) {
+        return;
+      }
       showToast(err instanceof Error ? err.message : t('Export failed'), 'error', 'feedback');
     } finally {
       setExporting(null);
@@ -1826,6 +1811,10 @@ export function DesignProjectEditor({
             </Popover.Root>
           </div>
         </header>
+      )}
+
+      {exported && (
+        <FirstExportUpsellBar studioId="design" pageName="creative_studio" />
       )}
 
       {embedded ? embeddedToolbar : (
