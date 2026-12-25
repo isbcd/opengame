@@ -6680,7 +6680,6 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     rateLimiter,
     authStore,
     authCache,
-    balanceCircuitRedis: redisCmd,
     channelRedis: redisCmd,
     mcpSessionStore,
     pilotSkillBundleStore,
