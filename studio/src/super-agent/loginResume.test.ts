@@ -2,12 +2,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { assetRequest } from '../motion/assetClient';
 import { setPrivateSwrIdentity } from '../motion/swrCache';
-import { createSuperAgentChat } from '../super-agent/superAgentClient';
-import type { LoginSubmission } from '../super-agent/guestAgentSend';
-import { confirmedOwner } from './loginResume';
+import { createSuperAgentChat } from './superAgentClient';
+import type { LoginSubmission } from './guestAgentSend';
+import { confirmedOwner } from '../utils/loginResume';
 
-vi.mock('./hostedPopup', async original => ({
-  ...await original<typeof import('./hostedPopup')>(), hostedPopupApi: 'https://accounts.example.test',
+vi.mock('../utils/hostedPopup', async original => ({
+  ...await original<typeof import('../utils/hostedPopup')>(), hostedPopupApi: 'https://accounts.example.test',
 }));
 
 const headers = {

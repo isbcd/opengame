@@ -63,6 +63,7 @@ export function prepareGenerationResume(draftKey: string, model: string | undefi
       if (readPendingGuestStudioAutoSubmit(draftKey)?.ticket !== ticket) return false;
       return ticket;
     } catch {
+      console.warn('[auth] Could not prepare the Studio generation for sign-in.');
       return false;
     }
   };
@@ -95,7 +96,7 @@ export async function consumeGenerationResume(
       else submit({ owner, requestIds, input, model, draftKey });
     });
   } catch {
-    // Fail closed when the browser cannot arbitrate ownership.
+    console.warn('[auth] Could not claim the pending Studio generation.');
   } finally {
     lock?.setWaiting(false);
   }
