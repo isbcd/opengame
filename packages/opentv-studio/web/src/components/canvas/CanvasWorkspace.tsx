@@ -271,6 +271,7 @@ function isEditableTarget(target: EventTarget | null) {
 }
 
 const CanvasInner: React.FC = () => {
+  const t = useI18n();
   const locale = useAppStore((s) => s.locale);
   const bootstrapped = useAppStore((s) => s.bootstrapped);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
@@ -1492,8 +1493,11 @@ const CanvasInner: React.FC = () => {
         return;
       }
 
-      const nodeType: NodeType =
-        asset.kind === 'video' ? 'video' : asset.kind === 'audio' ? 'audio' : 'image';
+      if (asset.kind !== 'image' && asset.kind !== 'video' && asset.kind !== 'audio') {
+        pushToast(t.app.unsupportedCanvasAsset, 'warning');
+        return;
+      }
+      const nodeType: NodeType = asset.kind;
       const inferredAr = inferAspectRatioFromDimensions(asset.width, asset.height);
       addNode(nodeType, {
         position,
