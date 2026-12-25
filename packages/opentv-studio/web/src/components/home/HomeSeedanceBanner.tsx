@@ -54,7 +54,7 @@ export function HomeSeedanceBanner({ busy, openingCaseId, onOpeningChange }: Hom
   const models = useAppStore((s) => s.models);
   const pushToast = useAppStore((s) => s.pushToast);
   const resolvedBannerModel = useMemo(() => resolveSeedanceBannerModel(models), [models]);
-  const displayVersion = isSeedance25FallbackModel(resolvedBannerModel)
+  const displayVersion = !isCloudGuest() && isSeedance25FallbackModel(resolvedBannerModel)
     ? '2.5'
     : copy.wordmarkVersion;
 
