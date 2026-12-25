@@ -325,7 +325,7 @@ export function AgentModelPicker({
   const currentEngineChoice = engineChoices.find(item => item.id === selection.engine);
 
   const query = search.trim().toLowerCase();
-  const previews = !query ? locked : activeRailChoice?.ready ? locked.filter(model => matchesChatModel(model, query)) : [];
+  const previews = activeRailChoice?.ready ? locked.filter(model => matchesChatModel(model, query)) : [];
   const footerPlan = previews[0]?.minPlan;
   const mixedPlans = !onGuestPick && previews.some(model => model.minPlan !== footerPlan);
   const showYearEnd = campaign && !locked.length && !query;

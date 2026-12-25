@@ -402,3 +402,10 @@ it('reports one Year-End exposure and click for the actual campaign link', async
   expect(click).toHaveBeenCalledOnce();
   expect(legacy).toHaveBeenCalledOnce();
 });
+
+it.each([mixedPreviews, mixedPreviews.slice(0, 1)].map(locked => ({ locked })))('hides offline previews and their footer ($locked.length rows)', async ({ locked }) => {
+  vi.spyOn(campaign, 'useBlackFridayActive').mockReturnValue(true);
+  await mount({ locked, offline: true });
+  expect(document.querySelector('[data-locked]')).toBeNull();
+  expect(footer()).toBeNull();
+});
