@@ -207,7 +207,7 @@ export function useComposerMonetizationGates({
     }
     openResolutionGate({
       resolutionLabel: labelText,
-      requiredPlan: requiredPlanForResolution(value || labelText),
+      requiredPlan: requiredPlanForResolution([value, labelText].filter(Boolean).join(' / ')),
       pageName: 'creative_studio',
       studioId: pickerStudioId,
       modality: modality === 'image' || modality === 'video' || modality === 'audio' ? modality : 'all',

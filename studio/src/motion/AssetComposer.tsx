@@ -1081,7 +1081,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       preview: studio.guestPreview,
     }) : undefined}
     onLockedResolutionClick={(val, labelText, entryId) => {
-      const requiredPlan = requiredPlanForResolution(val || labelText);
+      const requiredPlan = requiredPlanForResolution([val, labelText].filter(Boolean).join(' / '));
       openResolutionGate({ resolutionLabel: labelText, requiredPlan, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, ...(entryId ? { entryId } : {}) });
     }}
     onChange={value => {

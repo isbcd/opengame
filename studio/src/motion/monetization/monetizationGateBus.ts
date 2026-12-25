@@ -7,6 +7,7 @@
  * plan or balance refusal reveals stale client state.
  */
 import { useSyncExternalStore } from 'react';
+import { requiredPlanForResolution } from '../../../../shared/image-resolution-cap';
 import {
   classifyMonetizationGateError,
   type MonetizationGateClassification,
@@ -141,29 +142,7 @@ export function openConcurrencyGate(options: Omit<MonetizationGateRequest, 'kind
   openMonetizationGate({ kind: 'concurrency', pageName: 'creative_studio', studioId: resolveDefaultGateStudioId(), ...options });
 }
 
-/**
- * Resolves the minimum plan tier required to unlock a resolution value or compound label
- * (e.g. "2K" -> "pro", "4K" / "4K / 8K" -> "max", "8K" -> "ultra").
- * For compound labels, selects the lowest required tier among the listed locked resolutions.
- */
-export function requiredPlanForResolution(
-  resolutionLabel?: string,
-  explicit?: MonetizationGateRequest['requiredPlan'],
-): 'pro' | 'max' | 'ultra' {
-  if (explicit === 'ultra' || explicit === 'max' || explicit === 'pro') return explicit;
-  const raw = resolutionLabel?.trim().toLowerCase() ?? '';
-  if (!raw) return 'pro';
-  const parts = raw.split(/[\/,|·]+/).map(part => part.trim()).filter(Boolean);
-  const tokens = parts.length > 0 ? parts : [raw];
-  const plans = tokens.map(token => {
-    if (token === '8k' || token === '4320p' || /\b8k\b/.test(token)) return 'ultra' as const;
-    if (token === '4k' || token === '2160p' || /\b4k\b/.test(token)) return 'max' as const;
-    return 'pro' as const;
-  });
-  if (plans.includes('pro')) return 'pro';
-  if (plans.includes('max')) return 'max';
-  return 'ultra';
-}
+export { requiredPlanForResolution };
 
 export function openResolutionGate(options: Omit<MonetizationGateRequest, 'kind'> = {}) {
   const requiredPlan = options.requiredPlan ?? requiredPlanForResolution(options.resolutionLabel);

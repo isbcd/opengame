@@ -53,6 +53,38 @@ export function normalizeBareModelId(modelId?: string): string | undefined {
   return colon >= 0 ? modelId.slice(colon + 1) : modelId;
 }
 
+function requiredPlanForSingleResolution(token: string): 'pro' | 'max' | 'ultra' {
+  const score = parseResolutionScore(token);
+  if (score !== undefined) {
+    if (score > RESOLUTION_RANK['4K']) return 'ultra';
+    if (score > RESOLUTION_RANK['2K']) return 'max';
+    return 'pro';
+  }
+  const lower = token.trim().toLowerCase();
+  if (/\b(?:8k|4320p)\b/.test(lower)) return 'ultra';
+  if (/\b(?:4k|3k|2160p)\b/.test(lower)) return 'max';
+  return 'pro';
+}
+
+/**
+ * Resolves the minimum plan tier required to unlock every resolution in a value or compound label
+ * (e.g. "2K" -> "pro", "3K"/"4K"/"3840x2160" -> "max", "8K"/"7680x4320"/"4K / 8K" -> "ultra").
+ */
+export function requiredPlanForResolution(
+  resolutionLabel?: string,
+  explicit?: string,
+): 'pro' | 'max' | 'ultra' {
+  if (explicit === 'ultra' || explicit === 'max' || explicit === 'pro') return explicit;
+  const raw = resolutionLabel?.trim() ?? '';
+  if (!raw) return 'pro';
+  const parts = raw.split(/[\/,|·]+/).map(part => part.trim()).filter(Boolean);
+  const tokens = parts.length > 0 ? parts : [raw];
+  const plans = tokens.map(requiredPlanForSingleResolution);
+  if (plans.includes('ultra')) return 'ultra';
+  if (plans.includes('max')) return 'max';
+  return 'pro';
+}
+
 export function isResolutionLockedForComposer(
   value: string,
   modality: string,

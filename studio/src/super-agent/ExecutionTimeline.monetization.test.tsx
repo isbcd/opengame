@@ -944,10 +944,13 @@ describe('OPEND-9135 & OPEND-9136 regressions: team non-owner boundaries and res
 
   it('locks Seedream size fields and resolves dynamic Max/Ultra plan targeting for compound 4K / 8K labels', async () => {
     expect(requiredPlanForResolution('2K')).toBe('pro');
-    expect(requiredPlanForResolution('2K / 4K')).toBe('pro');
+    expect(requiredPlanForResolution('2K / 4K')).toBe('max');
+    expect(requiredPlanForResolution('3K')).toBe('max');
     expect(requiredPlanForResolution('4K')).toBe('max');
-    expect(requiredPlanForResolution('4K / 8K')).toBe('max');
+    expect(requiredPlanForResolution('3840x2160')).toBe('max');
+    expect(requiredPlanForResolution('4K / 8K')).toBe('ultra');
     expect(requiredPlanForResolution('8K')).toBe('ultra');
+    expect(requiredPlanForResolution('7680x4320')).toBe('ultra');
     expect(requiredPlanForResolution('2160p')).toBe('max');
 
     vi.spyOn(campaignAttribution, 'useBlackFridayActive').mockReturnValue(false);
@@ -1006,17 +1009,17 @@ describe('OPEND-9135 & OPEND-9136 regressions: team non-owner boundaries and res
     const lockedRows = listbox!.querySelectorAll('[role="option"][data-locked="true"]');
     expect(lockedRows.length).toBe(2);
 
-    // Non-campaign upgrade bar for Pro user locking 4K / 8K must target Max, not Pro.
+    // Non-campaign upgrade bar for Pro user locking 4K / 8K targets Max and lists only 4K (the tier Max unlocks).
     const upgradeBar = container!.querySelector<HTMLButtonElement>('.om-sa-model-yearend-bar');
     expect(upgradeBar).not.toBeNull();
-    expect(upgradeBar!.textContent).toContain('Upgrade to Max to unlock 4K / 8K');
+    expect(upgradeBar!.textContent).toContain('Upgrade to Max to unlock 4K');
     await act(async () => {
       upgradeBar!.click();
     });
-    expect(onLocked).toHaveBeenCalledWith('4K', '4K / 8K');
+    expect(onLocked).toHaveBeenCalledWith('4K', '4K');
 
-    // Opening MonetizationGateModal with compound "4K / 8K" resolves requiredPlan='max', not 'pro'.
-    openResolutionGate({ resolutionLabel: '4K / 8K', studioId: 'super_agent', modality: 'image' });
+    // Opening MonetizationGateModal with 4K or pixel-dimension 3840x2160 resolves requiredPlan='max', not 'pro'.
+    openResolutionGate({ resolutionLabel: '3840x2160', studioId: 'super_agent', modality: 'image' });
     expect(getMonetizationGateSnapshot()?.requiredPlan).toBe('max');
 
     await act(async () => {
@@ -1030,9 +1033,12 @@ describe('OPEND-9135 & OPEND-9136 regressions: team non-owner boundaries and res
     expect(modalText).toContain('OpenDesign Max or above');
     expect(modalText).not.toContain('OpenDesign Pro or above');
 
-    // Max user locking only 8K resolves to Ultra.
+    // Compound "4K / 8K" or 8K/7680x4320 resolves to Ultra so every listed resolution is unlocked.
     closeMonetizationGate();
-    openResolutionGate({ resolutionLabel: '8K', studioId: 'super_agent', modality: 'image' });
+    openResolutionGate({ resolutionLabel: '4K / 8K', studioId: 'super_agent', modality: 'image' });
+    expect(getMonetizationGateSnapshot()?.requiredPlan).toBe('ultra');
+    closeMonetizationGate();
+    openResolutionGate({ resolutionLabel: '7680x4320', studioId: 'super_agent', modality: 'image' });
     expect(getMonetizationGateSnapshot()?.requiredPlan).toBe('ultra');
   });
 });

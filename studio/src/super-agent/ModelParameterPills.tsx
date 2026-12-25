@@ -15,9 +15,8 @@ import {
   ModelPickerTierTag,
   ModelPickerUpgradeBar,
   resolutionLockedTier,
-  resolutionUpgradePlanLabel,
+  resolveLockedResolutionUpgradeTarget,
 } from '../motion/ModelPickerMenu';
-import { requiredPlanForResolution } from '../motion/monetization/monetizationGateBus';
 import { useBlackFridayActive } from '../motion/campaignAttribution';
 import {
   applyModelParamChange,
@@ -169,14 +168,12 @@ export function ModelParameterPills({
         ? choices.filter(o => o.value !== undefined && isLockedResolution(String(o.value)))
         : [];
       if (isResolutionField && lockedResChoices.length > 0) {
-        const lockedLabels = lockedResChoices
-          .map(o => formatResolutionLabel(formatParamDisplayValue(field, o.value, t)))
-          .join(' / ');
-        const targetPlan = requiredPlanForResolution(lockedLabels);
-        const targetPlanLabel = resolutionUpgradePlanLabel(targetPlan);
-        const firstLockedValue = String(
-          (lockedResChoices.find(o => requiredPlanForResolution(String(o.value)) === targetPlan) ?? lockedResChoices[0]).value,
-        );
+        const upgradeTarget = resolveLockedResolutionUpgradeTarget(
+          lockedResChoices.map(o => ({
+            value: String(o.value),
+            label: formatResolutionLabel(formatParamDisplayValue(field, o.value, t)),
+          })),
+        )!;
         return (
           <div key={field.key} className="om-sa-mode-field">
             {renderHeader}
@@ -216,9 +213,9 @@ export function ModelParameterPills({
               <div className="om-sa-resolution-yearend-wrap">
                 <ModelPickerUpgradeBar
                   copy={campaign
-                    ? t('Year-End 60% off · Unlock {res}', { res: lockedLabels })
-                    : t('Upgrade to {plan} to unlock {res}', { plan: targetPlanLabel, res: lockedLabels })}
-                  onClick={() => onLockedResolutionClick(firstLockedValue, lockedLabels)}
+                    ? t('Year-End 60% off · Unlock {res}', { res: upgradeTarget.unlockLabel })
+                    : t('Upgrade to {plan} to unlock {res}', { plan: upgradeTarget.planLabel, res: upgradeTarget.unlockLabel })}
+                  onClick={() => onLockedResolutionClick(upgradeTarget.primaryValue, upgradeTarget.unlockLabel)}
                 />
               </div>
             )}

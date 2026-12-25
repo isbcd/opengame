@@ -1,4 +1,5 @@
 import type { UpgradeAttribution } from '@opendesignai/contracts';
+import { requiredPlanForResolution } from '../../../../../shared/image-resolution-cap.ts';
 import { classifyMonetizationGateError } from '../../../../../shared/monetization-gate.ts';
 import { directAttributedBillingUrl } from '../../../../../shared/product-identity.ts';
 import type { HostedSubscriptionAccount } from '../../../../../studio/src/motion/accountOffer.ts';
@@ -105,24 +106,7 @@ type GateOptions = Omit<MonetizationGateRequest, 'kind'>;
 export const openMonetizationGate = (gate: MonetizationGateRequest) => openGate(gate);
 export const openBalanceGate = (options: GateOptions = {}) => openGate({ kind: 'balance', ...options });
 export const openConcurrencyGate = (options: GateOptions = {}) => openGate({ kind: 'concurrency', ...options });
-export function requiredPlanForResolution(
-  resolutionLabel?: string,
-  explicit?: MonetizationGateRequest['requiredPlan'],
-): 'pro' | 'max' | 'ultra' {
-  if (explicit === 'ultra' || explicit === 'max' || explicit === 'pro') return explicit;
-  const raw = resolutionLabel?.trim().toLowerCase() ?? '';
-  if (!raw) return 'pro';
-  const parts = raw.split(/[\/,|·]+/).map(part => part.trim()).filter(Boolean);
-  const tokens = parts.length > 0 ? parts : [raw];
-  const plans = tokens.map(token => {
-    if (token === '8k' || token === '4320p' || /\b8k\b/.test(token)) return 'ultra' as const;
-    if (token === '4k' || token === '2160p' || /\b4k\b/.test(token)) return 'max' as const;
-    return 'pro' as const;
-  });
-  if (plans.includes('pro')) return 'pro';
-  if (plans.includes('max')) return 'max';
-  return 'ultra';
-}
+export { requiredPlanForResolution };
 
 export const openResolutionGate = (options: GateOptions = {}) => {
   const requiredPlan = options.requiredPlan ?? requiredPlanForResolution(options.resolutionLabel);

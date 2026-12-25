@@ -27,10 +27,9 @@ import {
   ModelPickerTierTag,
   ModelPickerUpgradeBar,
   resolutionLockedTier,
-  resolutionUpgradePlanLabel,
+  resolveLockedResolutionUpgradeTarget,
   useMediaModelTierGate,
 } from '../../motion/ModelPickerMenu';
-import { requiredPlanForResolution } from '../../motion/monetization/monetizationGateBus';
 import { useBlackFridayActive } from '../../motion/campaignAttribution';
 import { ConcurrencyQueueUpgradeBar } from '../../motion/monetization/ConcurrencyQueueUpgradeBar';
 import { handleMediaStepGateError, MediaStepExportUpsell, MediaStepFailureGateButton } from './MediaStepMonetization';
@@ -809,12 +808,9 @@ export function MediaStep(props: StepProps) {
                   if (isResolutionField && lockedResChoices.length > 0) {
                     const activeChoice = field.choices.find(ch => String(ch.value) === val);
                     const triggerLabel = formatResolutionLabel(activeChoice?.label ?? val);
-                    const lockedLabels = lockedResChoices.map(ch => formatResolutionLabel(ch.label)).join(' / ');
-                    const targetPlan = requiredPlanForResolution(lockedLabels);
-                    const targetPlanLabel = resolutionUpgradePlanLabel(targetPlan);
-                    const firstLockedVal = String(
-                      (lockedResChoices.find(ch => requiredPlanForResolution(String(ch.value)) === targetPlan) ?? lockedResChoices[0]).value,
-                    );
+                    const upgradeTarget = resolveLockedResolutionUpgradeTarget(
+                      lockedResChoices.map(ch => ({ value: String(ch.value), label: formatResolutionLabel(ch.label) })),
+                    )!;
                     return (
                       <div key={field.key} className="om-step-param-field">
                         <span className="om-step-field-label">{t(field.label)}</span>
@@ -868,11 +864,11 @@ export function MediaStep(props: StepProps) {
                             <div className="om-sa-resolution-yearend-wrap">
                               <ModelPickerUpgradeBar
                                 copy={campaign
-                                  ? t('Year-End 60% off · Unlock {res}', { res: lockedLabels })
-                                  : t('Upgrade to {plan} to unlock {res}', { plan: targetPlanLabel, res: lockedLabels })}
+                                  ? t('Year-End 60% off · Unlock {res}', { res: upgradeTarget.unlockLabel })
+                                  : t('Upgrade to {plan} to unlock {res}', { plan: upgradeTarget.planLabel, res: upgradeTarget.unlockLabel })}
                                 onClick={() => {
                                   setResolutionMenuOpen(false);
-                                  tierGate.handleLockedResolutionClick(firstLockedVal, lockedLabels);
+                                  tierGate.handleLockedResolutionClick(upgradeTarget.primaryValue, upgradeTarget.unlockLabel);
                                 }}
                               />
                             </div>

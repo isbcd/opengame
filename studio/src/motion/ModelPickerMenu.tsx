@@ -526,7 +526,7 @@ export function isResolutionParameterField(field: { key?: string; standardKey?: 
 }
 
 /** Display plan name for resolution upgrade copy (e.g. "Pro", "Max", "Ultra"). */
-export function resolutionUpgradePlanLabel(plan: 'pro' | 'max' | 'ultra'): string {
+function resolutionUpgradePlanLabel(plan: 'pro' | 'max' | 'ultra'): string {
   if (plan === 'ultra') return 'Ultra';
   if (plan === 'max') return 'Max';
   return 'Pro';
@@ -534,10 +534,37 @@ export function resolutionUpgradePlanLabel(plan: 'pro' | 'max' | 'ultra'): strin
 
 /** Canonical tier badge for a locked high-resolution choice (aligned with shared/image-resolution-cap.ts). */
 export function resolutionLockedTier(value: string): { tier: 'pro' | 'max'; label: string } {
-  const normalized = value.trim().toLowerCase();
-  if (normalized === '8k') return { tier: 'max', label: 'Ultra' };
-  if (normalized === '4k' || normalized === '2160p') return { tier: 'max', label: 'Max' };
+  const required = requiredPlanForResolution(value);
+  if (required === 'ultra') return { tier: 'max', label: 'Ultra' };
+  if (required === 'max') return { tier: 'max', label: 'Max' };
   return { tier: 'pro', label: 'Pro' };
+}
+
+/**
+ * Picks the next upgrade tier for a locked-resolution banner and lists only the
+ * resolutions that tier actually unlocks so bar copy, badges, and modal recovery agree.
+ */
+export function resolveLockedResolutionUpgradeTarget(
+  lockedOptions: ReadonlyArray<{ value: string; label: string }>,
+): { targetPlan: 'pro' | 'max' | 'ultra'; planLabel: string; primaryValue: string; unlockLabel: string } | null {
+  if (lockedOptions.length === 0) return null;
+  const withPlans = lockedOptions.map(option => ({
+    ...option,
+    plan: requiredPlanForResolution(option.value || option.label),
+  }));
+  const targetPlan: 'pro' | 'max' | 'ultra' = withPlans.some(item => item.plan === 'pro')
+    ? 'pro'
+    : withPlans.some(item => item.plan === 'max')
+      ? 'max'
+      : 'ultra';
+  const matching = withPlans.filter(item => item.plan === targetPlan);
+  const unlockLabel = [...new Set(matching.map(item => item.label))].join(' / ');
+  return {
+    targetPlan,
+    planLabel: resolutionUpgradePlanLabel(targetPlan),
+    primaryValue: matching[0].value,
+    unlockLabel,
+  };
 }
 
 /**
@@ -722,7 +749,7 @@ export function useMediaModelTierGate({
       });
       return;
     }
-    const requiredPlan = requiredPlanForResolution(value || labelText);
+    const requiredPlan = requiredPlanForResolution([value, labelText].filter(Boolean).join(' / '));
     openResolutionGate({
       resolutionLabel: labelText,
       requiredPlan,
