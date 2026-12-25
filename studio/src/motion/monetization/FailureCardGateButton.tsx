@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui-studio/button';
+import { classifyFailureCardGate } from '../../../../shared/failure-card-gate';
 import type { GenerationJob, Modality } from '../../../../shared/gateway';
 import { cleanBillingUrl } from '../../../../shared/product-identity';
 import { useI18n } from '../../i18n/I18n';
@@ -6,11 +7,10 @@ import { isDesktopApp, openExternalUrl } from '../../utils/platformHost';
 import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount } from '../accountOffer';
 import { useCloudWebMode } from '../entitlementModalBus';
 import { isExternalBalanceFailure } from '../assetTasks';
-import { jobErrorCode } from '../jobErrors';
 import { newTrackingId, reportEntitlementGateClick } from '../pageTracking';
 import type { Fields } from '../reporting';
 import { useOptionalWorkspaceChrome } from '../WorkspaceChromeContext';
-import { detectMonetizationGateFromError, failureCardHookId, openMonetizationGate } from './monetizationGateBus';
+import { openMonetizationGate } from './monetizationGateBus';
 
 export function resolveFailureCardGate(
   job: Pick<GenerationJob, 'state' | 'error' | 'errorCode' | 'result' | 'modality' | 'model'>,
@@ -20,26 +20,19 @@ export function resolveFailureCardGate(
     fallbackModality?: Modality;
   },
 ) {
-  if (job.state !== 'failed') return null;
-  const modality: Modality =
-    job.modality === 'image' || job.modality === 'video' || job.modality === 'audio'
-      ? job.modality
-      : (context.fallbackModality ?? 'image');
-  const code = jobErrorCode(job);
-  const gate = detectMonetizationGateFromError(
-    { code, message: !code || code === 'rate_limited' ? job.error : undefined },
-    {
-      pageName: context.pageName,
-      studioId: context.studioId,
-      modality,
-      provider: job.model.provider,
-    },
-  );
-  if (!gate) return null;
+  const match = classifyFailureCardGate(job, context.fallbackModality);
+  if (!match) return null;
+  const { classified, modality, hookId } = match;
   return {
-    gate,
+    gate: {
+      kind: classified.kind,
+      reason: classified.reason,
+      pageName: context.pageName,
+      ...(context.studioId !== undefined ? { studioId: context.studioId } : {}),
+      modality,
+    },
     modality,
-    hookId: gate.reason === 'quota_exceeded' ? 'failure_card_tier_upgrade' as const : failureCardHookId(gate),
+    hookId,
   };
 }
 
