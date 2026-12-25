@@ -45,7 +45,7 @@ export function describePlanGate(tier: PlanGateTier | undefined, t: ReturnType<t
       badge: 'Ultra',
       requiredPlanLabel: 'Ultra',
       title: t('Upgrade to OpenDesign Ultra'),
-      description: t('Unlock 8K output, up to 100 parallel builds, highest priority queue, and up to $8,000/mo quota pool. I’ll continue automatically after upgrade.'),
+      description: t('Unlock 4K output, up to 100 parallel builds, highest priority queue, and up to $8,000/mo quota pool. I’ll continue automatically after upgrade.'),
       perksTitle: t('Included with OpenDesign Ultra'),
       ctaLabel: t('Upgrade to Ultra'),
     };

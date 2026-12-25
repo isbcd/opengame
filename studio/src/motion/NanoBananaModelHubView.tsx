@@ -547,7 +547,7 @@ export function NanoBananaModelHubView({
                 <div className="om-nb3-panel">
                   <span className="om-nb3-panel-badge">{t('Ultra HD Upscale')}</span>
                   <h3 className="om-nb3-panel-heading">
-                    {t('Go from 0.5K drafts to 4K / 8K print-ready macro clarity')}
+                    {t('Go from 0.5K drafts to 4K print-ready macro clarity')}
                   </h3>
                   <div className="om-nb3-subtabs" role="tablist" aria-label={t('Resolution presets')}>
                     {UPSCALE_LEVELS.map(level => (

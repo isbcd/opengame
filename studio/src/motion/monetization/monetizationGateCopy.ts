@@ -22,8 +22,8 @@ export function adsBalanceDescription(t: Translate, options: { isPastDue?: boole
 
 export function gateHighResPerk(gate: Pick<MonetizationGateRequest, 'studioId'>, t: Translate): string {
   return isMarketingStudioGate(gate.studioId)
-    ? t('Unlock 4K / 8K product posters & 1080p promo videos')
-    : t('Unlock 4K / 8K images, video, 3D & audio across all studios');
+    ? t('Unlock 4K product posters & 1080p promo videos')
+    : t('Unlock 4K images, video, 3D & audio across all studios');
 }
 
 export function gateBundlePerk(gate: Pick<MonetizationGateRequest, 'studioId'>, campaign: boolean, t: Translate): string {

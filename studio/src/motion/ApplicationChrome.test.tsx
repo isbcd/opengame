@@ -1332,3 +1332,35 @@ it('cleans ?workspaceId without switching when already active and fails open on 
     window.history.replaceState(null, '', originalHref);
   }
 });
+
+it('hides account menu upgrade and year-end promo entries for team non-owners (OPEND-9135)', async () => {
+  accountHook.account = {
+    state: 'signed-in',
+    userId: 'u-1',
+    authMode: 'oidc',
+    plan: 'free',
+    billingUnavailable: false,
+    user: { name: 'Member', email: 'member@example.test' },
+    activeWorkspace: {
+      id: 'ws-team',
+      slug: 'team-plus',
+      name: 'Team plus',
+      role: 'editor',
+      externalWorkspaceId: 'ext-team',
+      workspaceType: 'team',
+    },
+    workspaces: [
+      { id: 'ws-team', slug: 'team-plus', name: 'Team plus', role: 'editor', externalWorkspaceId: 'ext-team', workspaceType: 'team' },
+    ],
+  };
+  mountHost(
+    <I18nProvider initialLocale="en">
+      <ApplicationAccountMenu settings={null} openSettings={() => {}} trackingPage="explore" />
+    </I18nProvider>,
+  );
+  await settle();
+  await click(document.querySelector('[aria-label="Account menu"]'));
+  expect(document.querySelector('.om-account-upgrade')).toBeNull();
+  expect(document.body.textContent).not.toContain('Year-End');
+  expect(document.body.textContent).not.toContain('60%');
+});
