@@ -13,7 +13,7 @@ import nanoCatalog from '../motion/model-hubs/nano-banana-3/catalog.json';
 import { mediaEditorDestination } from '../motion/studioDestinations';
 import * as runtime from '../motion/game/gameCatalogRuntime';
 import { setCachedCloudDisklessMode, setCloudAuthHint, useCloudDisklessMode } from '../utils/cloudRuntime';
-import { HomeTemplateGallery } from './HomeTemplateGallery';
+import { bundledFeaturedById, clearFeaturedGameCacheForTest, featuredGameIds, HomeTemplateGallery } from './HomeTemplateGallery';
 
 const catalog = Array.from({ length: 12 }, (_, i) => ({
   id: 'motion-' + i, title: 'Film ' + i, tags: [], description: '', previewUrl: '/film-' + i + '.mp4',
@@ -75,6 +75,7 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  clearFeaturedGameCacheForTest();
   setCloudAuthHint(null);
   setCachedCloudDisklessMode(null);
   vi.useRealTimers();
@@ -521,4 +522,33 @@ test('PromptCard stops playing when a focused video card leaves the message scro
   expect(card.querySelector('video')).not.toBeNull();
   await act(async () => visibility(false));
   expect(card.querySelector('video')).toBeNull();
+});
+
+test('hydrates missing featured games via cloudCard when cloud builds prune manifests', async () => {
+  const bundledId = featuredGameIds[0];
+  const originalBundled = new Map(bundledFeaturedById);
+  const bundle = vi.spyOn(runtime, 'loadBundledGames');
+  const cloudCardSpy = vi.spyOn(runtime.gameApi, 'cloudCard').mockImplementation(async (id: string) => ({
+    ...race, id, cover: `https://r.open-design.ai/files/${id}.webp`,
+  }));
+  try {
+    for (const id of featuredGameIds.slice(1)) bundledFeaturedById.delete(id);
+    await act(async () => root.render(null));
+    await act(async () => root.render(
+      <I18nProvider initialLocale="en">
+        <HomeTemplateGallery active onOpenGame={onOpenGame} onOpenProject={onOpenProject} onNavigate={onNavigate} />
+      </I18nProvider>,
+    ));
+    expect(bundle).not.toHaveBeenCalled();
+    expect(cloudCardSpy).toHaveBeenCalledTimes(featuredGameIds.length - 1);
+    const covers = [...group('game').querySelectorAll<HTMLImageElement>('.om-home-game-cover')];
+    expect(covers).toHaveLength(featuredGameIds.length);
+    expect(covers.map(img => img.getAttribute('src'))).toEqual(
+      featuredGameIds.map(id => (id === bundledId
+        ? runtime.coverUrl({ id: bundledId, cover: 'cover.webp' })
+        : `https://r.open-design.ai/files/${id}.webp`)),
+    );
+  } finally {
+    for (const [id, card] of originalBundled) bundledFeaturedById.set(id, card);
+  }
 });

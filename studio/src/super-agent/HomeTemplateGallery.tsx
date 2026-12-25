@@ -66,15 +66,32 @@ const featuredMeta = import.meta.glob(
   '../../../templates/games/{plants-vs-zombies,boba-tea-adventure,assault-duel-combat,zuma-marble-blast,dream-kitchen-chef,heroes-tactics-war,bear-dash-runner,billiards-3d-pro}/game.json',
   { eager: true, import: 'default' },
 ) as Record<string, Pick<GameCard, 'title' | 'i18n'>>;
-const featuredGames = [
+export const featuredGameIds = [
   'plants-vs-zombies', 'boba-tea-adventure', 'assault-duel-combat', 'zuma-marble-blast',
   'dream-kitchen-chef', 'heroes-tactics-war', 'bear-dash-runner', 'billiards-3d-pro',
-].flatMap(id => {
+] as const;
+
+type FeaturedGame = Pick<GameCard, 'id' | 'source' | 'cover' | 'title' | 'i18n'>;
+export const bundledFeaturedById = new Map<string, FeaturedGame>();
+for (const id of featuredGameIds) {
   const meta = featuredMeta[`../../../templates/games/${id}/game.json`];
-  return meta && isListedGameTemplate(id)
-    ? [{ id, title: meta.title, i18n: meta.i18n, source: 'template' as const, cover: 'cover.webp' }]
-    : [];
-});
+  if (meta && isListedGameTemplate(id)) {
+    bundledFeaturedById.set(id, { id, title: meta.title, i18n: meta.i18n, source: 'template', cover: 'cover.webp' });
+  }
+}
+
+const cloudFeaturedCardCache = new Map<string, GameCard>();
+
+export function clearFeaturedGameCacheForTest() {
+  cloudFeaturedCardCache.clear();
+}
+
+function resolveFeaturedGames(cloudCards: ReadonlyMap<string, GameCard>): FeaturedGame[] {
+  return featuredGameIds.flatMap(id => {
+    const game = cloudCards.get(id) ?? bundledFeaturedById.get(id);
+    return game ? [game] : [];
+  });
+}
 
 type MediaTemplate = ReturnType<typeof buildImageCardsByCategory>[number] & {
   community?: { hubId: ModelHubId; aspectRatio: number; video?: string; durationSec?: number };
@@ -373,6 +390,15 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
   const browseGames = filter === 'game' || (filter === 'recommended' && Boolean(query));
   const games = useGameGallery(enabled && gamesEnabled && cloud && browseGames, 'all', query, 'relevance', locale);
   const local = useLocalGameCatalog(enabled && gamesEnabled && !cloud && browseGames);
+  const [cloudFeaturedCards, setCloudFeaturedCards] = useState<ReadonlyMap<string, GameCard>>(
+    () => new Map(cloudFeaturedCardCache),
+  );
+  const [cloudFeaturedPending, setCloudFeaturedPending] = useState(false);
+  const attemptedFeaturedIdsRef = useRef<Set<string>>(new Set());
+  const missingFeaturedIds = useMemo(
+    () => featuredGameIds.filter(id => !bundledFeaturedById.has(id) && !cloudFeaturedCards.has(id)),
+    [cloudFeaturedCards],
+  );
   const motion = useCoveredTemplates(locale, enabled, {
     showFirstPage: true, covered: false, firstPageSize: batch,
     firstPageOnly: filter !== 'motion' && !(filter === 'recommended' && query),
@@ -380,6 +406,40 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
   const [designs, setDesigns] = useState<DesignTemplateSummary[] | null>(null);
   const [designError, setDesignError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!enabled || !gamesEnabled || !cloud || browseGames) return;
+    const attempted = attemptedFeaturedIdsRef.current;
+    const toFetch = missingFeaturedIds.filter(id => !attempted.has(id));
+    if (!toFetch.length) return;
+    const controller = new AbortController();
+    let settled = false;
+    for (const id of toFetch) attempted.add(id);
+    setCloudFeaturedPending(true);
+    void Promise.allSettled(
+      toFetch.map(id => gameApi.cloudCard(id, controller.signal)),
+    ).then(results => {
+      if (controller.signal.aborted) return;
+      settled = true;
+      let changed = false;
+      for (const result of results) {
+        if (result.status === 'fulfilled' && result.value?.id) {
+          cloudFeaturedCardCache.set(result.value.id, result.value);
+          changed = true;
+        }
+      }
+      if (changed) setCloudFeaturedCards(new Map(cloudFeaturedCardCache));
+      setCloudFeaturedPending(false);
+    });
+    return () => {
+      controller.abort();
+      if (!settled) {
+        for (const id of toFetch) {
+          if (!cloudFeaturedCardCache.has(id)) attempted.delete(id);
+        }
+      }
+    };
+  }, [enabled, gamesEnabled, cloud, browseGames, missingFeaturedIds]);
 
   useEffect(() => {
     if (!enabled || !designEnabled || designs) return;
@@ -408,13 +468,15 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
 
   function group(id: Category): Group {
     if (id === 'game') {
-      const list = !browseGames ? featuredGames : cloud ? games.page.games
+      const featured = resolveFeaturedGames(cloudFeaturedCards);
+      const loadingFeatured = !browseGames && cloudFeaturedPending && featured.length < featuredGameIds.length;
+      const list = loadingFeatured ? [] : !browseGames ? featured : cloud ? games.page.games
         : (needle ? local.games : applyGameGalleryDisplayPolicy(local.games, locale)).filter(game =>
             matches(localizedGameTitle(game, locale), game.external?.author, t(genreLabels[game.genre])));
       return {
-        count: list.length, pending: cloud ? games.pending : local.pending,
-        retry: cloud ? (games.error ? games.fetchPage : undefined) : local.retry,
-        loadMore: cloud && games.page.nextOffset != null ? games.fetchPage : undefined,
+        count: list.length, pending: !browseGames ? loadingFeatured : cloud ? games.pending : local.pending,
+        retry: !browseGames ? undefined : cloud ? (games.error ? games.fetchPage : undefined) : local.retry,
+        loadMore: cloud && browseGames && games.page.nextOffset != null ? games.fetchPage : undefined,
         grid: <div ref={prioritizeVisibleCovers} className="om-home-template-grid">
           {list.slice(0, size).map((game, index) => (
             <HomeGameCard key={game.id} game={game} locale={locale} onOpen={() => {
