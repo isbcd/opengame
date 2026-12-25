@@ -117,7 +117,6 @@ import { isMotionMedia, MotionMediaPicker } from './MotionMediaPicker';
 import { PromptStarterCard } from './PromptStarterCard';
 import { designModuleExamplePrompt } from './DesignModuleDeck';
 import { ExternalHandoffReadyPanel, ExternalMcpHandoffPanel } from './ExternalMcpHandoffPanel';
-import { GameStudioEntry } from './GameStudioEntry';
 import { HostAppHandoff } from './HostAppHandoff';
 import { hostAppLabel } from '../../../shared/host-default-agent';
 import { compactDirLabel, isInternalManagedStorageDir } from './changedFilePaths';
@@ -3324,8 +3323,6 @@ export function ConversationStream({
           </div>
         )}
       </header>}
-
-      {active && isGameStudioRoute && hasGameLanding && <GameStudioEntry />}
 
       <div
         ref={listRef}
