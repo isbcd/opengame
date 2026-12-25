@@ -1,5 +1,6 @@
 import { hasOneTapGuestEvidence, pauseAutomaticOneTap, probeBrowserSession, publishOneTapAccount } from './oneTapAccountCheck';
-import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
+import { type ResolutionTier } from '../../../shared/image-resolution-cap';
+export { parseResolutionScore, imageResolutionCap, exceedsResolutionCap } from '../../../shared/image-resolution-cap';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
 import { deferLogoutNavigation, motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
@@ -93,40 +94,11 @@ export type { CloudAccountSummary, CloudWorkspaceSummary } from './cloudAccountT
 
 export type { ResolutionTier };
 
-const RESOLUTION_RANK: Record<ResolutionTier, number> = { '1K': 1, '2K': 2, '4K': 4 };
-
-export function parseResolutionScore(value: unknown): number | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim().toUpperCase();
-  const kMatch = /^(\d+(?:\.\d+)?)K$/.exec(trimmed);
-  if (kMatch) {
-    const score = Number.parseFloat(kMatch[1]!);
-    return Number.isFinite(score) && score > 0 ? score : undefined;
-  }
-  const dimMatch = /^(\d{3,5})\s*[X×]\s*(\d{3,5})$/.exec(trimmed);
-  if (dimMatch) {
-    const longest = Math.max(Number.parseInt(dimMatch[1]!, 10), Number.parseInt(dimMatch[2]!, 10));
-    if (Number.isFinite(longest) && longest > 0) return longest / 1024;
-  }
-  return undefined;
-}
-
 export function parseResolutionTier(value: unknown): ResolutionTier | undefined {
   if (typeof value !== 'string') return undefined;
   const upper = value.trim().toUpperCase();
   if (upper === '1K' || upper === '2K' || upper === '4K') return upper;
   return undefined;
-}
-
-export function imageResolutionCap(account: CloudAccountSummary | null | undefined, modelId?: string): ResolutionTier | undefined {
-  if (account?.state !== 'signed-in' || account.billingUnavailable) return undefined;
-  return imageResolutionCapForPlan(account.plan, modelId);
-}
-
-export function exceedsResolutionCap(selectedResolution: unknown, cap: ResolutionTier | undefined): boolean {
-  if (!cap) return false;
-  const score = parseResolutionScore(selectedResolution);
-  return Boolean(score !== undefined && score > RESOLUTION_RANK[cap]);
 }
 
 export function isInsufficientBalanceError(error: string | null | undefined): boolean {

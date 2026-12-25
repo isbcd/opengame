@@ -344,11 +344,13 @@ it('edits ratio, compatible resolution and count in the same image settings pane
     expect(trigger.getAttribute('aria-label')).toBe('Generation settings, 16:9, 2K, x1');
     await act(async () => trigger.click());
     const panel = document.querySelector('.om-image-settings-popover')!;
-    const options = (name: string) => [...panel.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${name}"] button`)];
+    const options = (name: string) => [
+      ...panel.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${name}"] button, [role="listbox"][aria-label="${name}"] [role="option"]`),
+    ];
     const pick = async (name: string, text: string) =>
       act(async () => options(name).find(button => button.textContent === text)!.click());
     for (const name of ['Aspect ratio', 'Resolution', 'Output count']) {
-      const section = panel.querySelector(`[role="group"][aria-label="${name}"]`)!.closest('.om-image-setting')!;
+      const section = panel.querySelector(`[aria-label="${name}"]`)!.closest('.om-image-setting')!;
       expect(section.querySelector('.om-image-setting-head')?.textContent).toBe(name);
     }
     expect(options('Resolution').map(button => button.textContent)).toEqual(['2K']);
@@ -459,14 +461,14 @@ it('auto-closes video resolution/ratio quick pickers, supports direct switching,
     expect(document.querySelector('.om-choice-popover')).not.toBeNull();
 
     // Picking an unlocked resolution commits and auto-closes.
-    const pill1080 = [...document.querySelectorAll<HTMLButtonElement>('.om-choice-popover .om-option-pill')].find(el => el.textContent?.trim() === '1080p')!;
+    const pill1080 = [...document.querySelectorAll<HTMLButtonElement>('.om-choice-popover [role="option"]')].find(el => el.textContent?.trim() === '1080p')!;
     await act(async () => pill1080.click());
     expect(onChange).toHaveBeenLastCalledWith({ values: { ratio: '9:16', resolution: '1080p' }, advanced: '{}' });
     expect(document.querySelector('.om-choice-popover')).toBeNull();
 
     // Picking a locked resolution triggers the gate and closes the quick picker.
     await act(async () => videoResTrigger.click());
-    const pill2k = [...document.querySelectorAll<HTMLButtonElement>('.om-choice-popover .om-option-pill')].find(el => el.textContent?.includes('2K'))!;
+    const pill2k = [...document.querySelectorAll<HTMLButtonElement>('.om-choice-popover [role="option"]')].find(el => el.textContent?.includes('2K'))!;
     await act(async () => pill2k.click());
     expect(onLocked).toHaveBeenCalledExactlyOnceWith('2k', '2K');
     expect(document.querySelector('.om-choice-popover')).toBeNull();

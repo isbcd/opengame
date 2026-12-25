@@ -93,7 +93,7 @@ export function describePlanGate(tier: PlanGateTier | undefined, t: ReturnType<t
       badge: t('Plus or above'),
       requiredPlanLabel: t('Plus or above'),
       title: t('Upgrade to Plus'),
-      description: t('Upgrade to Plus to generate 3D assets, game art, SFX, music, and video. Pro and Max include them too.'),
+      description: t('Upgrade to Plus to generate images, video, 3D assets, SFX, and music across all studios. Pro and Max include them too.'),
       perksTitle: t('Included with OpenDesign Plus & above'),
       ctaLabel: t('Upgrade plan'),
     };

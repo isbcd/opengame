@@ -2,12 +2,14 @@ import { findScenario, scenarioCategories, type ScenarioCategory } from './scena
 import { modeToSuperAgentIntent, type SuperAgentChat, type SuperAgentModeId } from './super-agent.ts';
 
 export type V2SuperAgentStudioId = 'game' | 'motion' | 'design' | 'super_agent';
-export type MonetizationStudioId = V2SuperAgentStudioId | 'ads';
+type LiveMediaStudioId = V2SuperAgentStudioId | 'tv';
+export type MonetizationStudioId = LiveMediaStudioId | 'ads';
 
 export function resolveLiveMediaStudioId(
   chat: Pick<SuperAgentChat, 'projectKind' | 'intent'>,
-): V2SuperAgentStudioId {
+): LiveMediaStudioId {
   if (chat.projectKind === 'game' || chat.intent === 'game') return 'game';
+  if (chat.intent === 'tv') return 'tv';
   if (chat.projectKind === 'motion' || chat.intent === 'video' || chat.intent === 'audio') return 'motion';
   if (
     chat.projectKind === 'design'
@@ -27,7 +29,7 @@ export function resolveLiveMediaStudioId(
 export function resolvePickerStudioId(
   mode: SuperAgentModeId | 'poster' | null,
   chat?: Pick<SuperAgentChat, 'projectKind' | 'intent'> | null,
-): V2SuperAgentStudioId {
+): LiveMediaStudioId {
   return resolveLiveMediaStudioId(mode ? { intent: modeToSuperAgentIntent(mode) } : chat ?? {});
 }
 
@@ -65,5 +67,5 @@ export function resolveMonetizationStudioId(
 
 /** Maps a fine-grained monetization studio ID into the locked Tracking V2 `V2Studio` enum. */
 export function toV2MonetizationStudio(studioId: MonetizationStudioId): V2SuperAgentStudioId {
-  return studioId === 'ads' ? 'motion' : studioId;
+  return studioId === 'ads' || studioId === 'tv' ? 'motion' : studioId;
 }

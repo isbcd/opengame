@@ -74,6 +74,10 @@ const STUDIO_COPY: Record<MonetizationStudioId, { title: string; subtitle: strin
     title: 'Upgrade to Plus to unlock hosted image, video & audio generation',
     subtitle: 'Includes 20 concurrent tasks and 30+ flagship models.',
   },
+  tv: {
+    title: 'Upgrade to Plus to unlock hosted image, video & audio generation',
+    subtitle: 'Includes 20 concurrent tasks and 30+ flagship models.',
+  },
   ads: {
     title: 'Upgrade to Plus to unlock hosted image, video & audio generation',
     subtitle: 'Includes 20 concurrent tasks and 30+ flagship models.',

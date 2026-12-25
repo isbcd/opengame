@@ -8,6 +8,7 @@ import {
 it.each([
   ['super_agent', null, 'chat'],
   ['game', 'game', 'game'],
+  ['tv', 'tv', 'tv'],
   ['motion', 'motion', 'video'],
   ['design', 'design', 'design'],
   ['design', 'website', 'website'],

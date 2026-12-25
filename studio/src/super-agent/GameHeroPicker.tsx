@@ -11,6 +11,8 @@ import { addHeroToLibrary, heroDataUrl, heroPreviewUrl, lookFor, useRemixState, 
 import { drawHero, heroPrompt, HeroDrawError } from '../motion/game/heroDrawing';
 import { reportGameRemixClick, reportGameRemixResult } from '../motion/game/gameTracking';
 import { detectMonetizationGateFromError } from '../motion/monetization/monetizationGateBus';
+import { newCampaignEntryId } from '../motion/campaignAttribution';
+import { openEntitlementModal, useCloudWebMode } from '../motion/entitlementModalBus';
 import type { GameCard } from '../../../shared/game-contract';
 import type { SuperAgentActionCard } from '../../../shared/super-agent';
 import { RemixGateCard, remixDrawGate, type RemixGate } from './GameRemixGate';
@@ -39,6 +41,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
   onAskAgent?: (description: string) => void;
 }) {
   const { t } = useI18n();
+  const cloudWeb = useCloudWebMode();
   const remix = useRemixState();
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploadFailed, setUploadFailed] = useState(false);
@@ -144,7 +147,21 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
     let setup: Awaited<ReturnType<typeof remixDrawGate>>;
     try { setup = await remixDrawGate(); } catch { if (!stale()) showFailure('failed'); return; }
     if (stale()) return;
-    if (setup.gate) { showGate(setup.gate); return; }
+    if (setup.gate) {
+      if (setup.gate === 'sign_in' && cloudWeb) {
+        setDrawing('idle');
+        openEntitlementModal({
+          mode: 'guest',
+          hookId: 'studio_generate',
+          entryId: newCampaignEntryId(),
+          preferPopup: true,
+          attribution: { studioId: 'game', modality: 'image' },
+        });
+        return;
+      }
+      showGate(setup.gate);
+      return;
+    }
     if (!setup.model) { showFailure('no_model'); return; }
     const model = setup.model;
     const controller = new AbortController();

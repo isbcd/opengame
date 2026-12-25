@@ -130,7 +130,10 @@ it('edits a reference with a supported model, preserves placement and applies on
   }));
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await act(async () => root!.render(<I18nProvider initialLocale="en"><MediaGenerator request={{ id: 'edit', intent: 'edit', selection: reference, prompt: 'golden sunset', placement: { start: 2, duration: 6, track: 1 }, target: { projectId: 'native', compositionId: 'main', place, replace, currentPlacement: () => ({ start: 2, duration: 6, track: 1 }), importFiles: async () => {} } }} onClose={() => {}} onSettings={() => {}} /></I18nProvider>));
-  expect(document.querySelector('select[aria-label="Generation model"]')?.textContent).not.toContain('Flux');
+  const modelTrigger = document.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!;
+  await act(async () => modelTrigger.click());
+  expect([...document.querySelectorAll('[role="option"]')].map(node => node.textContent).join(' ')).not.toContain('Flux');
+  await act(async () => modelTrigger.click());
   expect(document.querySelector('input[type="number"]')?.hasAttribute('disabled')).toBe(true);
   await act(async () => button('Generate').click());
   expect(submitted).toMatchObject({ referenceAsset: 'assets/original.png', model: model.id, usage: { compositionId: 'main', elementId: 'image', property: 'src' } });
@@ -317,11 +320,10 @@ it('fills displayed video defaults for OpenDesign and Account models in MediaGen
   });
 
   // 2) Switching to a 5s-only model constrains the displayed Duration control to 5 and submits 5 (never shows 6s while submitting 5s).
-  const modelSelect = document.querySelector<HTMLSelectElement>('select[aria-label="Generation model"]')!;
-  await act(async () => {
-    modelSelect.value = only5s.id;
-    modelSelect.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  const modelTrigger = document.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!;
+  await act(async () => modelTrigger.click());
+  const only5sOption = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(el => el.textContent?.includes(only5s.label))!;
+  await act(async () => only5sOption.click());
   expect(shapeSelect().value).toBe('16:9');
   expect(durationControl().value).toBe('5');
   await act(async () => button('Generate').click());

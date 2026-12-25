@@ -12,7 +12,7 @@ export default [
   { from: "studio/src/motion/upgradeIntent.ts", to: "./upgrade.ts", exports: ["clearUpgradeIntent"] },
   { from: "studio/src/motion/BalanceEntry.tsx", to: "./balance.ts", exports: ["formatBalance", "quotaShare"] },
   { from: "studio/src/motion/monetization/monetizationGateBus.ts", to: "./gates.ts",
-    exports: ["openMonetizationGate", "openBalanceGate", "openConcurrencyGate", "openResolutionGate", "failureCardHookId", "handleMonetizationGateError", "detectMonetizationGateFromError", "resolveWorkspaceBillingNotice", "closeMonetizationGate", "notifyEntitlementStateChanged", "buildCloudSubscriptionUrl", "getHostedSubscriptionAccount"] },
+    exports: ["openMonetizationGate", "openBalanceGate", "openConcurrencyGate", "openResolutionGate", "requiredPlanForResolution", "failureCardHookId", "handleMonetizationGateError", "detectMonetizationGateFromError", "resolveWorkspaceBillingNotice", "closeMonetizationGate", "notifyEntitlementStateChanged", "buildCloudSubscriptionUrl", "getHostedSubscriptionAccount"] },
   { from: "studio/src/motion/monetization/FirstExportUpsellBar.tsx", to: "./FirstExportUpsellBar.tsx",
     exports: ["FirstExportUpsellBar"] },
   { from: "studio/src/motion/monetization/FailureCardGateButton.tsx", to: "./FailureCardGateButton.tsx",

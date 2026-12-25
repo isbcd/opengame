@@ -3233,7 +3233,24 @@ export function ExecutionTimeline({
         />
       )}
 
-      {pilotFailure && pilotFailure.guidance !== 'top_up' && (
+      {pilotFailure && pilotFailure.guidance === 'upgrade' && (
+        <GateActionCard
+          key={`pilot-upgrade:${chat.id}:${chat.updatedAt}`}
+          card={{
+            id: 'pilot-upgrade-tier',
+            kind: 'upgrade_tier',
+            entry: 'agent_media_upgrade_free',
+          }}
+          handoffKey={`pilot-failure:${chat.id}:${chat.updatedAt}`}
+          studioId={resolvedChatStudio}
+          onTrigger={onTriggerActionCard}
+          onResume={onResumeAfterAccount}
+          onOpenSettings={onOpenActionCardSettings}
+          onChooseModel={onChooseModel}
+        />
+      )}
+
+      {pilotFailure && pilotFailure.guidance !== 'top_up' && pilotFailure.guidance !== 'upgrade' && (
         <PilotFailureCard
           key={`pilot-failure:${chat.id}:${chat.updatedAt}`}
           failure={pilotFailure}
@@ -3616,6 +3633,7 @@ export function GateActionCard({
   onTrigger,
   onResume,
   onOpenSettings,
+  onChooseModel,
 }: {
   card: SuperAgentActionCard;
   modelQuota?: boolean;
@@ -3624,6 +3642,7 @@ export function GateActionCard({
   onTrigger?: (card: SuperAgentActionCard) => void;
   onResume?: AccountHandoffResume;
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
+  onChooseModel?: () => void;
 }) {
   const { t } = useI18n();
   const routeCtx = useV2RouteContext({ page: 'chat' });
@@ -3680,12 +3699,14 @@ export function GateActionCard({
   const isConcurrency = card.kind === 'concurrency_limit';
   const isTierUpgrade = card.kind === 'upgrade_tier';
   const isBillingAttention = card.kind === 'billing_attention';
-  const { account } = useAccountSummary({ eager: (isTopUp || isConcurrency || isBillingAttention) && !recovered });
+  const { account } = useAccountSummary({ eager: (isTopUp || isConcurrency || isTierUpgrade || isBillingAttention) && !recovered });
   if (hidden) return null;
   const billingNotice = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null);
   const isTeamMemberBillingCard = billingNotice.isTeamNonOwner && (isTopUp || isBillingAttention);
   const normalizedPlan = account?.state === 'signed-in' ? account.plan?.trim().toLowerCase() : undefined;
-  const isTopConcurrencyPlan = Boolean(normalizedPlan && ['pro', 'max', 'ultra', 'team', 'enterprise'].includes(normalizedPlan));
+  const isTopConcurrencyPlan = Boolean(
+    normalizedPlan && (isUltraPlanTier(normalizedPlan) || ['team', 'enterprise'].includes(normalizedPlan)),
+  );
 
   const handleRecovered = onResume
     ? async () => {
@@ -3730,7 +3751,7 @@ export function GateActionCard({
         {
           page: 'chat',
           area: 'entitlement_gate',
-          element: isSignIn ? 'sign_in' : isTopUp ? 'recharge' : 'upgrade',
+          element: isSignIn ? 'sign_in' : isTopUp ? 'recharge' : isBillingAttention ? 'manage_subscription' : 'upgrade',
           hook_id: normalizeHookId(hookId),
           entry_id: entryId,
         },
@@ -3751,6 +3772,7 @@ export function GateActionCard({
       return;
     }
     if (isConcurrency) {
+      if (billingNotice.isTeamNonOwner) return;
       const clickedId = entryId;
       openConcurrencyGate({
         reason: 'concurrency_limit',
@@ -3766,6 +3788,7 @@ export function GateActionCard({
       return;
     }
     if (isTierUpgrade) {
+      if (billingNotice.isTeamNonOwner) return;
       const clickedId = entryId;
       const tierPlan = card.currentPlan ?? normalizedPlan;
       const targetTier = isUltraPlanTier(tierPlan)
@@ -3825,32 +3848,12 @@ export function GateActionCard({
     focusRunningTask();
   }
 
-  function handleViewBilling() {
-    if (hookId) {
-      reportAgentGateClickV2('view_billing', hookId, entryId, { studio: resolvedStudio });
-      reportEntitlementGateClick(
-        'creative_studio',
-        'view_billing',
-        hookId,
-        { studio_id: resolvedStudio, entry_id: entryId, ...yearEnd },
-      );
-    }
-    if (onOpenSettings) {
-      onOpenSettings(card, 'account');
-      return;
-    }
-    openBalanceGate({
-      reason: 'billing_past_due',
-      pageName: 'creative_studio',
-      studioId: resolvedStudio,
-      entryId,
-      hookId: hookId ?? 'failure_card_billing_attention',
-      ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
-    });
-  }
-
   const accountIsUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
-  const showCampaignPromo = campaign && !accountIsUltra && !isUltraPlanTier(card.currentPlan);
+  const showCampaignPromo = campaign
+    && !accountIsUltra
+    && !isUltraPlanTier(card.currentPlan)
+    && !billingNotice.isTeamNonOwner
+    && !(isConcurrency && isTopConcurrencyPlan);
   const ctaLabel = (isConcurrency || isTierUpgrade) && showCampaignPromo ? t('Upgrade · 60% OFF') : t(meta.cta);
 
   if (isTopUp) {
@@ -3917,7 +3920,14 @@ export function GateActionCard({
 
   if (isConcurrency) {
     return (
-      <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" role="group" aria-label={t(meta.title)}>
+      <div
+        className="om-sa-action-card om-sa-action-card-structured"
+        data-kind={card.kind}
+        data-paid={billingNotice.isTeamNonOwner ? undefined : 'true'}
+        data-role-notice={billingNotice.isTeamNonOwner ? 'team-member' : undefined}
+        role="group"
+        aria-label={t(meta.title)}
+      >
         <div className="om-sa-action-card-head">
           <div className="om-sa-action-card-title">
             <span className="om-sa-action-card-icon" aria-hidden="true">
@@ -3930,6 +3940,16 @@ export function GateActionCard({
 
         <div className="om-sa-action-card-body om-sa-action-card-copy">
           <p id={descriptionId}>{t(meta.description, meta.descriptionParams)}</p>
+          {billingNotice.isTeamNonOwner && (
+            <div className="om-mg-status" data-tone="warn" role="status" data-testid="gate-action-contact-owner">
+              <RiInformationLine size={14} />
+              <span>
+                {billingNotice.workspaceName
+                  ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: billingNotice.workspaceName })
+                  : t('Only the workspace owner can top up credits or update billing.')}
+              </span>
+            </div>
+          )}
           <div className="om-sa-action-card-kv-list">
             {card.activeCount != null && card.limitCount != null && (
               <div className="om-sa-action-card-kv">
@@ -3946,7 +3966,7 @@ export function GateActionCard({
             <div className="om-sa-action-card-promo">
               <span className="om-sa-action-card-promo-copy">
                 <RiFlashlightFill size={12} />
-                <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
+                <span>{t('Year-End 60% off · 10 flagship models up to 365 days unlimited')}</span>
               </span>
               <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
             </div>
@@ -3963,7 +3983,7 @@ export function GateActionCard({
             >
               {t('View running tasks')}
             </Button>
-            {!isTopConcurrencyPlan && (
+            {!isTopConcurrencyPlan && !billingNotice.isTeamNonOwner && (
               <Button
                 variant="plain"
                 type="button"
@@ -3982,14 +4002,15 @@ export function GateActionCard({
   }
 
   if (isTierUpgrade) {
-    const planDisplay = formatPlanDisplayName(card.currentPlan);
-    const isAlreadyUltra = isUltraPlanTier(card.currentPlan);
-    const isUltraUpgrade = isMaxPlanTier(card.currentPlan);
+    const effectiveCurrentPlan = card.currentPlan ?? normalizedPlan;
+    const planDisplay = formatPlanDisplayName(effectiveCurrentPlan);
+    const isAlreadyUltra = isUltraPlanTier(effectiveCurrentPlan);
+    const isUltraUpgrade = isMaxPlanTier(effectiveCurrentPlan);
     const requiredTier = isAlreadyUltra
       ? 'Ultra'
       : isUltraUpgrade
         ? 'Ultra'
-        : isProPlanTier(card.currentPlan)
+        : isProPlanTier(effectiveCurrentPlan)
           ? 'Max'
           : t('Pro or above');
     const tierTitle = isUltraUpgrade ? t('Upgrade to OpenDesign Ultra') : t(meta.title);
@@ -3999,7 +4020,15 @@ export function GateActionCard({
     const tierTag = isAlreadyUltra ? planDisplay : isUltraUpgrade ? 'Max → Ultra' : (showCampaignPromo ? t('60% OFF') : meta.tag);
     const tierCta = isAlreadyUltra ? t('More plans') : isUltraUpgrade ? t('Upgrade to Ultra') : ctaLabel;
     return (
-      <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" data-target-tier={isUltraUpgrade ? 'ultra' : undefined} role="group" aria-label={tierTitle}>
+      <div
+        className="om-sa-action-card om-sa-action-card-structured"
+        data-kind={card.kind}
+        data-paid={billingNotice.isTeamNonOwner ? undefined : 'true'}
+        data-role-notice={billingNotice.isTeamNonOwner ? 'team-member' : undefined}
+        data-target-tier={isUltraUpgrade ? 'ultra' : undefined}
+        role="group"
+        aria-label={tierTitle}
+      >
         <div className="om-sa-action-card-head">
           <div className="om-sa-action-card-title">
             <span className="om-sa-action-card-icon" aria-hidden="true">
@@ -4012,6 +4041,16 @@ export function GateActionCard({
 
         <div className="om-sa-action-card-body om-sa-action-card-copy">
           <p id={descriptionId}>{tierDescription}</p>
+          {billingNotice.isTeamNonOwner && (
+            <div className="om-mg-status" data-tone="warn" role="status" data-testid="gate-action-contact-owner">
+              <RiInformationLine size={14} />
+              <span>
+                {billingNotice.workspaceName
+                  ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: billingNotice.workspaceName })
+                  : t('Only the workspace owner can top up credits or update billing.')}
+              </span>
+            </div>
+          )}
           <div className="om-sa-action-card-kv-list">
             <div className="om-sa-action-card-kv">
               <span>{t('Current plan')}</span>
@@ -4036,7 +4075,7 @@ export function GateActionCard({
             <div className="om-sa-action-card-promo">
               <span className="om-sa-action-card-promo-copy">
                 <RiFlashlightFill size={12} />
-                <span>{isUltraUpgrade ? t('Year-End 60% off · Ultra from $200/mo') : t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
+                <span>{isUltraUpgrade ? t('Year-End 60% off · Ultra from $200/mo') : t('Year-End 60% off · 10 flagship models up to 365 days unlimited')}</span>
               </span>
               <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
             </div>
@@ -4045,7 +4084,28 @@ export function GateActionCard({
 
         <div className="om-sa-action-card-foot">
           <div className="om-sa-action-card-actions">
-            {onOpenSettings && modelProvidersEnabled && (
+            {onChooseModel ? (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-action-card-ghost om-sa-action-card-btn"
+                onClick={() => {
+                  trackV2ElementClicked(
+                    {
+                      page: 'chat',
+                      area: 'chat_action_card',
+                      element: 'cta_secondary',
+                      hook_id: normalizeHookId(hookId) ?? 'other_hook',
+                      entry_id: entryId,
+                    },
+                    { studio: resolvedStudio },
+                  );
+                  onChooseModel();
+                }}
+              >
+                {t('Switch model')}
+              </Button>
+            ) : onOpenSettings && modelProvidersEnabled ? (
               <Button
                 variant="plain"
                 type="button"
@@ -4066,17 +4126,19 @@ export function GateActionCard({
               >
                 {t('Use my own API key')}
               </Button>
+            ) : null}
+            {!billingNotice.isTeamNonOwner && (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-deliverable-btn om-sa-action-card-btn"
+                data-primary
+                aria-describedby={descriptionId}
+                onClick={handleTrigger}
+              >
+                <span>{tierCta}</span>
+              </Button>
             )}
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-deliverable-btn om-sa-action-card-btn"
-              data-primary
-              aria-describedby={descriptionId}
-              onClick={handleTrigger}
-            >
-              <span>{tierCta}</span>
-            </Button>
           </div>
         </div>
       </div>
@@ -4145,26 +4207,16 @@ export function GateActionCard({
                 <span>{t('Check balance')}</span>
               </Button>
             ) : (
-              <>
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-sa-action-card-ghost om-sa-action-card-btn"
-                  onClick={handleViewBilling}
-                >
-                  {t('View billing')}
-                </Button>
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-sa-deliverable-btn om-sa-action-card-btn"
-                  data-primary
-                  aria-describedby={descriptionId}
-                  onClick={handleTrigger}
-                >
-                  <span>{t(meta.cta)}</span>
-                </Button>
-              </>
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-deliverable-btn om-sa-action-card-btn"
+                data-primary
+                aria-describedby={descriptionId}
+                onClick={handleTrigger}
+              >
+                <span>{t(meta.cta)}</span>
+              </Button>
             )}
           </div>
         </div>

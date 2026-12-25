@@ -213,8 +213,8 @@ describe('Super Agent P0 monetization gates', () => {
       );
     });
 
-    const lockedButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-popover-pill[data-locked="true"]'));
-    expect(lockedButtons.map(btn => btn.textContent?.trim())).toEqual(['2K', '4K']);
+    const lockedButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-resolution-list [role="option"][data-locked="true"]'));
+    expect(lockedButtons.map(btn => btn.querySelector('strong')?.textContent?.trim())).toEqual(['2K', '4K']);
 
     await act(async () => {
       lockedButtons[1].click();
@@ -248,8 +248,8 @@ describe('Super Agent P0 monetization gates', () => {
       );
     });
 
-    const lockedButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-popover-pill[data-locked="true"]'));
-    expect(lockedButtons.map(btn => btn.textContent?.trim())).toEqual(['2K', '4K']);
+    const lockedButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-resolution-list [role="option"][data-locked="true"]'));
+    expect(lockedButtons.map(btn => btn.querySelector('strong')?.textContent?.trim())).toEqual(['2K', '4K']);
 
     await act(async () => {
       lockedButtons[0].click();
@@ -258,8 +258,8 @@ describe('Super Agent P0 monetization gates', () => {
     expect(onLocked).toHaveBeenCalledWith('2K', '2K');
     expect(onChange).not.toHaveBeenCalled();
 
-    const nonResButton = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-popover-pill'))
-      .find(btn => btn.textContent?.trim() === '1024x1024');
+    const nonResButton = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-resolution-list [role="option"]'))
+      .find(btn => btn.querySelector('strong')?.textContent?.trim() === '1024x1024');
     expect(nonResButton?.getAttribute('data-locked')).toBeNull();
   });
 

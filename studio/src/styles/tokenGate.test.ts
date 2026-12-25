@@ -37,6 +37,8 @@ async function resolvable(candidates: string[]): Promise<Set<string>> {
     "../motion/scenarioNavigation.css",
     "../motion/modelAssetPreview.css",
     "../motion/mediaModelPopover.css",
+    "../motion/modelPickerMenu.css",
+    "../super-agent/balanceGateActionCard.css",
     "../motion/workspace-search.css",
     "../design/designHeaderActions.css",
     "../motion/appSidebarMotion.css",

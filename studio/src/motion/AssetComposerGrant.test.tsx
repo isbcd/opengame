@@ -284,9 +284,9 @@ it.each([
   const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
   const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
   const { mediaEditorDestination } = await import('./creativeStudios');
-  const gate = await import('./monetization/monetizationGateBus');
+  const modelPickerMenu = await import('./ModelPickerMenu');
   const clicks = vi.spyOn(await import('./trackingV2'), 'trackV2ElementClicked').mockReturnValue('disabled');
-  const balance = vi.spyOn(gate, 'openBalanceGate').mockImplementation(() => {});
+  const openPricing = vi.spyOn(modelPickerMenu, 'openModelPickerPricing').mockImplementation(() => {});
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCachedCloudDisklessMode(true);
   resetAccountSummaryCacheForTest();
@@ -319,9 +319,9 @@ it.each([
     expect(options.length).toBeGreaterThan(1);
     expect([...options].every(option => option.getAttribute('data-locked') === 'true')).toBe(true);
     await act(async () => row.click());
-    expect(balance).toHaveBeenCalledWith(expect.objectContaining({ hookId: 'model_picker_upgrade', modality }));
+    expect(openPricing).toHaveBeenCalledWith(expect.objectContaining({ modality }));
     expect(clicks).toHaveBeenCalledWith(expect.objectContaining({
-      hook_id: 'model_switcher_gate', entry_id: balance.mock.calls[0][0]?.entryId,
+      hook_id: 'model_switcher_gate', entry_id: openPricing.mock.calls[0][0]?.entryId,
     }), expect.anything());
     if (image) await openImageSettings();
     else await act(async () => container.querySelector<HTMLButtonElement>('.om-video-param-strip')!.click());
@@ -331,10 +331,10 @@ it.each([
     expect(choice.dataset.locked).toBe('true');
     expect(choice.querySelector('svg')).toBeTruthy();
     await act(async () => choice.click());
-    expect(balance).toHaveBeenCalledTimes(2);
+    expect(openPricing).toHaveBeenCalledTimes(2);
     if (!image) {
       await act(async () => container.querySelector<HTMLButtonElement>('.om-video-batch-stepper [aria-label="Next"]')!.click());
-      expect(balance).toHaveBeenCalledTimes(3);
+      expect(openPricing).toHaveBeenCalledTimes(3);
     }
     expect(container.querySelector('textarea')?.value).toBe(draft.prompt);
     expect(props.setDraft).not.toHaveBeenCalled();
@@ -349,12 +349,12 @@ it.each([
     if (image) await openImageSettings();
     else await act(async () => container.querySelector<HTMLButtonElement>('.om-video-param-strip')!.click());
     expect(parameterChoice().dataset.locked).toBeUndefined();
-    balance.mockClear();
+    openPricing.mockClear();
     await act(async () => parameterChoice().click());
-    expect(balance).not.toHaveBeenCalled();
+    expect(openPricing).not.toHaveBeenCalled();
   } finally {
     clicks.mockRestore();
-    balance.mockRestore();
+    openPricing.mockRestore();
     vi.unstubAllGlobals();
     setCachedCloudDisklessMode(null);
     resetAccountSummaryCacheForTest();
@@ -370,8 +370,8 @@ it.each([
   const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
   const { mediaEditorDestination, supportsScene } = await import('./creativeStudios');
   const { guestMediaCatalog } = await import('./guestMediaCatalog');
-  const gate = await import('./monetization/monetizationGateBus');
-  const balance = vi.spyOn(gate, 'openBalanceGate').mockImplementation(() => {});
+  const modelPickerMenu = await import('./ModelPickerMenu');
+  const openPricing = vi.spyOn(modelPickerMenu, 'openModelPickerPricing').mockImplementation(() => {});
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCachedCloudDisklessMode(true);
   resetAccountSummaryCacheForTest();
@@ -406,22 +406,22 @@ it.each([
 
     await render({ ...unifiedCloudProvider, plan, available: false, mediaEntitlement: 'not-included' }, []);
     await changeFeature();
-    expect(balance).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ hookId: 'model_picker_upgrade', modality: draft.modality }));
+    expect(openPricing).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ modality: draft.modality }));
     expect(props.setDraft).not.toHaveBeenCalled();
     expect(draft).toEqual(original);
     expect(generate).not.toHaveBeenCalled();
 
-    balance.mockClear();
+    openPricing.mockClear();
     await render({ ...unifiedCloudProvider, plan: 'pro' }, [{ ...preview, source: 'live' }]);
     await changeFeature();
-    expect(balance).not.toHaveBeenCalled();
+    expect(openPricing).not.toHaveBeenCalled();
     expect(props.setDraft).toHaveBeenCalledOnce();
     const [update] = vi.mocked(props.setDraft).mock.calls[0];
     expect(typeof update === 'function' ? update(draft) : update).toEqual({
       ...original, [field]: { [key]: next }, capabilityOptions: { [key]: next },
     });
   } finally {
-    balance.mockRestore();
+    openPricing.mockRestore();
     vi.unstubAllGlobals();
     setCachedCloudDisklessMode(null);
     resetAccountSummaryCacheForTest();

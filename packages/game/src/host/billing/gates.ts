@@ -1,4 +1,5 @@
 import type { UpgradeAttribution } from '@opendesignai/contracts';
+import { requiredPlanForResolution } from '../../../../../shared/image-resolution-cap.ts';
 import { classifyMonetizationGateError } from '../../../../../shared/monetization-gate.ts';
 import { directAttributedBillingUrl } from '../../../../../shared/product-identity.ts';
 import type { HostedSubscriptionAccount } from '../../../../../studio/src/motion/accountOffer.ts';
@@ -105,7 +106,12 @@ type GateOptions = Omit<MonetizationGateRequest, 'kind'>;
 export const openMonetizationGate = (gate: MonetizationGateRequest) => openGate(gate);
 export const openBalanceGate = (options: GateOptions = {}) => openGate({ kind: 'balance', ...options });
 export const openConcurrencyGate = (options: GateOptions = {}) => openGate({ kind: 'concurrency', ...options });
-export const openResolutionGate = (options: GateOptions = {}) => openGate({ kind: 'resolution', reason: 'high_resolution', ...options });
+export { requiredPlanForResolution };
+
+export const openResolutionGate = (options: GateOptions = {}) => {
+  const requiredPlan = options.requiredPlan ?? requiredPlanForResolution(options.resolutionLabel);
+  return openGate({ kind: 'resolution', reason: 'high_resolution', requiredPlan, ...options });
+};
 
 export function failureCardHookId(gate: Pick<MonetizationGateRequest, 'kind' | 'reason'>) {
   if (gate.kind === 'plan') return 'failure_card_tier_upgrade' as const;

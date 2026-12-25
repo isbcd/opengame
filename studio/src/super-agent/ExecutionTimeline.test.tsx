@@ -77,7 +77,7 @@ const timelineCallbacks = {
 
 it.each([
   { code: 'quota_exceeded', canContinue: false, guidance: 'top_up', primary: 'Top up credits', secondary: null },
-  { code: 'model_not_entitled', canContinue: false, guidance: 'upgrade', primary: 'Choose model', secondary: 'Upgrade plan' },
+  { code: 'model_not_entitled', canContinue: false, guidance: 'upgrade', primary: 'Upgrade plan', secondary: 'Switch model' },
 ] as const)('shows $code actions only with usable billing and always hides Continue', async ({ primary, secondary, ...pilotFailure }) => {
   const chat = { ...chatWithCards([]), state: 'failed' as const, error: 'An opaque failure message', pilotFailure };
   const openSubscriptionSettings = vi.fn();
@@ -100,15 +100,19 @@ it.each([
   await render();
   const card = container.querySelector('.om-sa-action-card');
   const topUp = pilotFailure.guidance === 'top_up';
-  expect(card?.textContent).toContain(topUp ? 'Credits required to continue' : 'An opaque failure message');
+  expect(card?.textContent).toContain(topUp ? 'Credits required to continue' : 'Upgrade plan for this model');
   expect(container.querySelector('.om-sa-error-card')).toBeNull();
   const buttons = [...card!.querySelectorAll('button')];
-  expect(buttons.map(button => button.textContent)).toEqual(secondary ? [secondary, primary] : [expect.stringMatching(/Upgrade · 60% OFF|More plans/), primary]);
+  expect(buttons.map(button => button.textContent)).toEqual(
+    topUp
+      ? [expect.stringMatching(/Upgrade · 60% OFF|More plans/), primary]
+      : [secondary, expect.stringMatching(/Upgrade · 60% OFF|Upgrade plan/)],
+  );
   buttons[0]!.click();
-  if (!topUp) expect(openSubscriptionSettings).toHaveBeenCalledOnce();
+  if (!topUp) expect(onChooseModel).toHaveBeenCalledOnce();
   buttons[1]!.click();
   expect(onChooseModel).toHaveBeenCalledTimes(topUp ? 0 : 1);
-  expect(getMonetizationGateSnapshot()?.reason).toBe(topUp ? 'insufficient_balance' : undefined);
+  expect(getMonetizationGateSnapshot()?.reason).toBe(topUp ? 'insufficient_balance' : 'plan_not_included');
   expect(getMonetizationGateSnapshot()?.onRecovered).toBeUndefined();
 });
 

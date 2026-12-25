@@ -25,28 +25,37 @@
 .om-sa-popover-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--motion-space-4);
+  gap: var(--motion-space-6);
 }
 
 .om-sa-popover-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--od-space-6);
+  min-height: 30px;
   padding: 4px var(--motion-space-10);
-  border-radius: 999px;
-  border: 0;
-  background: transparent;
+  border-radius: var(--motion-radius-md);
+  border: 1px solid var(--motion-border-subtle);
+  background: var(--motion-inset);
   color: var(--motion-muted);
   font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-medium);
+  line-height: 1;
   text-transform: capitalize;
-  transition: background var(--motion-duration-fast) var(--motion-ease-out), color var(--motion-duration-fast) var(--motion-ease-out);
+  transition: background var(--motion-duration-fast) var(--motion-ease-out), border-color var(--motion-duration-fast) var(--motion-ease-out), color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 .om-sa-popover-pill:hover:not([data-active]) {
   background: var(--motion-hover);
+  border-color: var(--motion-border);
   color: var(--motion-text);
 }
 
 .om-sa-popover-pill[data-active] {
   background: light-dark(var(--motion-raised), var(--motion-chrome-active));
-  color: var(--motion-text);
+  border-color: var(--motion-border);
+  color: var(--motion-strong);
   font-weight: var(--motion-weight-semibold);
 }
 
@@ -117,9 +126,9 @@
 }
 
 .om-sa-composer-top-pill[data-active] {
-  background: color-mix(in srgb, var(--motion-accent) 10%, var(--motion-panel));
-  border-color: color-mix(in srgb, var(--motion-accent) 34%, transparent);
-  color: var(--motion-accent);
+  background: light-dark(var(--motion-raised), var(--motion-chrome-active));
+  border-color: var(--motion-border);
+  color: var(--motion-strong);
   font-weight: var(--motion-weight-semibold);
 }
 
@@ -194,7 +203,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 var(--motion-space-4);
+  padding: 0 0 var(--motion-space-8);
+  border-bottom: 1px solid var(--motion-border-subtle);
 }
 
 .om-sa-mode-menu-count {
@@ -215,104 +225,9 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 2px 0;
-  max-height: 268px;
+  max-height: 280px;
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-
-.om-sa-mode-model-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--motion-space-10);
-  flex: 0 0 auto;
-  min-height: 46px;
-  width: 100%;
-  padding: var(--motion-space-8) var(--motion-space-10);
-  border-radius: var(--motion-radius-md);
-  border: 0;
-  background: transparent;
-  color: var(--motion-text);
-  text-align: left;
-  transition: background var(--motion-duration-fast) var(--motion-ease-out);
-}
-
-.om-sa-mode-model-row:hover:not(:disabled) {
-  background: var(--motion-hover);
-}
-
-.om-sa-mode-model-row[data-active] {
-  background: var(--motion-accent-soft);
-}
-
-.om-sa-mode-model-row[data-locked] {
-  align-items: center;
-}
-
-.om-sa-mode-model-row[data-locked] .om-sa-mode-model-copy strong {
-  color: var(--motion-muted);
-}
-
-.om-sa-mode-model-avatar {
-  width: 26px;
-  height: 26px;
-  border-radius: var(--motion-radius-sm);
-  background: var(--motion-inset);
-  color: var(--motion-accent);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  margin-top: 1px;
-  overflow: hidden;
-}
-
-.om-sa-mode-model-avatar .om-avatar {
-  width: 24px;
-  height: 24px;
-  border-radius: var(--motion-radius-xs);
-  border: 0;
-}
-
-.om-sa-mode-model-copy {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.om-sa-mode-model-title-line {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.om-sa-mode-model-copy strong {
-  font-size: var(--motion-text-sm);
-  font-weight: var(--motion-weight-medium);
-  color: var(--motion-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.om-sa-mode-model-copy > span:last-child {
-  font-size: var(--motion-text-xs);
-  color: var(--motion-muted);
-  line-height: 1.35;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.om-sa-mode-model-row > svg {
-  color: var(--motion-accent);
-  flex-shrink: 0;
-  margin-top: 4px;
 }
 
 .om-sa-mode-popover .om-sa-mode-menu {
@@ -386,14 +301,7 @@
 
 .om-sa-creation-settings > .om-sa-mode-menu {
   min-width: 0;
-  min-height: 0;
   max-height: none;
-}
-
-/* Keep the left model column header + search bar fixed above a clipped scrollport so scrolled
-   items never bleed above "Search models..." (OPEND-8420). */
-.om-sa-creation-settings > .om-sa-mode-menu:first-child {
-  overflow: hidden;
 }
 
 .om-parameter-popover > .om-sa-mode-menu {
@@ -403,11 +311,6 @@
 
 .om-sa-creation-settings .om-picker-search {
   grid-column: 1 / -1;
-  flex: 0 0 auto;
-  position: relative;
-  z-index: 2;
-  background: var(--motion-raised);
-  margin-bottom: var(--motion-space-4);
 }
 
 :is(.om-sa-creation-settings, .om-sa-motion-settings) .om-sa-mode-menu-head {
@@ -422,16 +325,14 @@
 }
 
 .om-sa-creation-settings .om-sa-mode-model-list {
-  flex: 1 1 0;
-  min-height: 0;
+  flex: 1 0 auto;
   max-height: none;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow: visible;
 }
 
 /* In the light theme the inset and hover surfaces coincide. Give the current
-   model row a distinct elevated surface while parameter pills keep semantic accent feedback. */
-[data-motion-studio] .om-sa-creation-settings.om-parameter-popover [role="listbox"] > button[aria-selected="true"] {
+   model and each pressed parameter a distinct surface in both studios. */
+[data-motion-studio] .om-sa-creation-settings.om-parameter-popover :is(.om-parameter-choices, [role="listbox"]) > button:is([aria-pressed="true"], [aria-selected="true"]) {
   background: light-dark(var(--motion-raised), var(--motion-hover));
 }
 
@@ -469,7 +370,7 @@
 }
 
 .om-parameter-popover .om-sa-popover-pill[aria-pressed="true"] {
-  font-weight: var(--motion-weight-semibold);
+  font-weight: var(--motion-weight-medium);
 }
 
 .om-parameter-popover [role="option"] :is(strong, .om-sa-game-choice-check),
@@ -564,20 +465,9 @@
   border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--motion-strong);
-  font-size: var(--motion-text-sm);
+  color: var(--motion-muted);
   box-shadow: none;
   font-weight: var(--motion-weight-medium);
-}
-
-.om-sa-design-footer-controls .om-sa-composer-top-pill > svg:first-child {
-  color: inherit;
-  width: 14px;
-  height: 14px;
-}
-
-.om-sa-design-footer-controls .om-sa-pill-chevron {
-  display: none;
 }
 
 .om-sa-design-footer-controls .om-sa-composer-top-pill:hover:not(:disabled) {

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { planMediaEntitlement } from '../../../shared/account-plan';
 import { isModelRunnableOnProvider, type GatewayStatus, type Modality, type Model } from '../../../shared/gateway';
+import { isResolutionLockedForComposer } from '../../../shared/image-resolution-cap';
 import { isUnifiedCloudGateway } from '../../../shared/monetization-gate';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { newCampaignEntryId } from '../motion/campaignAttribution';
 import { openEntitlementModal } from '../motion/entitlementModalBus';
 import { isOpenDesignProvider, openDesignImageModelTier } from '../motion/imageMenuModels';
-import { openBalanceGate, openResolutionGate } from '../motion/monetization/monetizationGateBus';
+import { ModelPickerTierTag } from '../motion/ModelPickerMenu';
+import { openBalanceGate, openResolutionGate, requiredPlanForResolution } from '../motion/monetization/monetizationGateBus';
 import { normalizePlanTier } from '../motion/yearEndFlagships';
 import { reportYearEndClickV2 } from '../motion/yearEndTracking';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
@@ -108,14 +109,17 @@ export function useComposerMonetizationGates({
 
   const renderModelTierBadge = (tier: ComposerModelTierState) => {
     if (tier.kind === 'free') {
-      return <span className="om-picker-free-badge" data-testid="sa-model-picker-free-badge">{tier.label}</span>;
+      return <ModelPickerTierTag tone="free" label={tier.label} className="om-picker-free-badge" testId="sa-model-picker-free-badge" />;
     }
     if (tier.kind === 'plus' || tier.kind === 'pro') {
       return (
-        <span className="om-picker-lock-badge" data-tier={tier.kind} data-testid={`sa-model-picker-lock-${tier.kind}`}>
-          <RemixIcon name="lock-line" size={11} />
-          <span>{tier.label}</span>
-        </span>
+        <ModelPickerTierTag
+          tone="locked"
+          tier={tier.kind}
+          label={tier.label}
+          className="om-picker-lock-badge"
+          testId={`sa-model-picker-lock-${tier.kind}`}
+        />
       );
     }
     return undefined;
@@ -171,13 +175,23 @@ export function useComposerMonetizationGates({
 
   const isLockedHighResForModel = (model?: Model) => (value: string): boolean => {
     if (!model || !isOpenDesignProvider(model.provider)) return false;
-    const lockedByPlan = cloudGuest
-      || (signedInAccount && !isProOrAbove && (isFreePlanUser || isPlusPlanUser));
-    if (!lockedByPlan) return false;
-    return /^(2k|4k|8k|2160p|1440p)$/i.test(value.trim());
+    if (!cloudGuest && !planAuthorityResolved) return false;
+    const rawPlan = resolvedPlan?.trim().toLowerCase();
+    const isTeamOrEnterprise = rawPlan === 'team' || rawPlan === 'enterprise';
+    const highResLockedForPlan = cloudGuest
+      || (signedInAccount && !isProOrAbove && !isTeamOrEnterprise && (isFreePlanUser || isPlusPlanUser));
+    return isResolutionLockedForComposer(
+      value,
+      model.modality,
+      account,
+      model.modelId ?? model.id,
+      rawPlan,
+      isFreePlanUser,
+      highResLockedForPlan,
+    );
   };
 
-  const handleLockedResolutionClick = (modality: Modality) => (_value: string, labelText: string, entryId?: string) => {
+  const handleLockedResolutionClick = (modality: Modality) => (value: string, labelText: string, entryId?: string) => {
     if (cloudGuest) {
       openEntitlementModal({
         mode: 'guest',
@@ -193,6 +207,7 @@ export function useComposerMonetizationGates({
     }
     openResolutionGate({
       resolutionLabel: labelText,
+      requiredPlan: requiredPlanForResolution([value, labelText].filter(Boolean).join(' / ')),
       pageName: 'creative_studio',
       studioId: pickerStudioId,
       modality: modality === 'image' || modality === 'video' || modality === 'audio' ? modality : 'all',
