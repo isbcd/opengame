@@ -47,7 +47,9 @@ class PublicModelFetchError extends Error {
   }
 }
 
-let cachedPublicCatalog: { key: string; models: CloudModel[] } | null = null;
+const PICKER_CATALOG_TTL_MS = 60_000;
+let pendingPickerCatalog: { key: string; promise: Promise<CloudModel[] | null> } | null = null;
+let cachedPublicCatalog: { key: string; models: CloudModel[]; fetchedAt: number } | null = null;
 
 function catalogCacheKey(env: NodeJS.ProcessEnv = process.env): string {
   return pilotAddresses(env).join(',');
@@ -63,6 +65,7 @@ function getCachedCloudModels(env: NodeJS.ProcessEnv = process.env): CloudModel[
 /** Clears the process-wide public cloud model cache (for tests). */
 export function resetCloudModelCacheForTest(): void {
   cachedPublicCatalog = null;
+  pendingPickerCatalog = null;
 }
 
 export async function guestPilotDirectory(origin: string, allowStaticFallback = false): Promise<AgentRuntimeDirectory> {
@@ -71,6 +74,20 @@ export async function guestPilotDirectory(origin: string, allowStaticFallback = 
   const cached = getCachedCloudModels();
   const fallback = allowStaticFallback && !cached?.length ? await listCloudModels() : cached;
   return cloudRuntimeDirectory(fallback, origin);
+}
+
+// Only the unauthenticated catalog is reusable. Each picker still filters it against its own grants.
+function pickerCatalog(): Promise<CloudModel[] | null> {
+  const key = catalogCacheKey();
+  if (cachedPublicCatalog?.key === key && Date.now() - cachedPublicCatalog.fetchedAt < PICKER_CATALOG_TTL_MS) {
+    return Promise.resolve(cachedPublicCatalog.models);
+  }
+  if (pendingPickerCatalog?.key === key) return pendingPickerCatalog.promise;
+  const promise = listPublicCloudModels({ retryOnColdStart: false, timeoutMs: 1000 }).finally(() => {
+    if (pendingPickerCatalog?.promise === promise) pendingPickerCatalog = null;
+  });
+  pendingPickerCatalog = { key, promise };
+  return promise;
 }
 
 /** Guests already read the public catalog. Signed-in callers supply only granted models. */
@@ -83,9 +100,7 @@ export async function pilotPickerDirectory(
   if (models === null || !pilotPreviewModels.length) return directory;
   const plans = new Map(pilotPreviewModels.map(({ provider, id, minPlan }) => [`${provider}/${id}`, minPlan]));
   const granted = new Set(audience === 'guest' ? [] : models.map(model => model.value));
-  const catalog = audience === 'guest' ? models : await listPublicCloudModels({
-    freshOnly: true, retryOnColdStart: false, timeoutMs: 1000,
-  });
+  const catalog = audience === 'guest' ? models : await pickerCatalog();
   const previews: AgentPreviewModel[] = [];
   for (const { value, provider, id, label, hasNonTextOutput } of catalog ?? []) {
     const minPlan = plans.get(value);
@@ -278,7 +293,7 @@ export async function listPublicCloudModels(options: {
     const response = await source(AbortSignal.timeout(overallBudgetMs));
     const normalized = normalizeModelList(response?.models);
     if (key) {
-      cachedPublicCatalog = { key, models: normalized };
+      cachedPublicCatalog = { key, models: normalized, fetchedAt: Date.now() };
     }
     return normalized;
   };

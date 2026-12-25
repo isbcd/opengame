@@ -11,6 +11,7 @@ import {
   createCloudModelReader,
   listPublicCloudModels,
   normalizeModelList,
+  pilotPickerDirectory,
   resetCloudModelCacheForTest,
   resolveCloudTurnModel,
   splitModelValue,
@@ -212,6 +213,52 @@ describe('cloud model image input', () => {
 });
 
 describe('public cloud model catalog and fallback', () => {
+  it('shares only the public picker catalog for 60 seconds and retains it on timeout', async t => {
+    const saved = process.env.PILOT_URLS;
+    process.env.PILOT_URLS = 'https://pilot.example.test';
+    resetCloudModelCacheForTest();
+    t.after(() => {
+      resetCloudModelCacheForTest();
+      if (saved === undefined) delete process.env.PILOT_URLS;
+      else process.env.PILOT_URLS = saved;
+    });
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    let down = true;
+    let reads = 0;
+    const [first, second] = pilotPreviewModels;
+    t.mock.method(globalThis, 'fetch', async () => {
+      reads++;
+      if (down) throw new DOMException('Timed out', 'TimeoutError');
+      return Response.json({ models: [first, { ...second, label: 'Revision ' + reads }] });
+    });
+    const read = async (grant = first) => {
+      const dir = await pilotPickerDirectory(normalizeModelList([grant]), '', 'signed-in');
+      return dir.runtimes[0].agents[0];
+    };
+    const cold = await quiet(read);
+    assert.equal(cold.previewModels, undefined);
+    assert.equal(cold.models[0].id, first.provider + '/' + first.id);
+    assert.equal(reads, 1);
+    down = false;
+    const [a, b] = await Promise.all([read(), read(second)]);
+    assert.equal(reads, 2);
+    assert.equal(a.previewModels?.[0].id, second.id);
+    assert.equal(b.previewModels?.[0].id, first.id);
+    now += 59_999;
+    assert.deepEqual(await read(), a);
+    assert.equal(reads, 2);
+    now++;
+    assert.equal((await read()).previewModels?.[0].label, 'Revision 3');
+    down = true;
+    now += 60_000;
+    assert.equal((await quiet(read)).previewModels?.[0].label, 'Revision 3');
+    assert.equal(reads, 4);
+    process.env.PILOT_URLS = 'https://other.example.test';
+    assert.equal((await quiet(read)).previewModels, undefined);
+    assert.equal(reads, 5);
+  });
+
   it('reads Pilot /v1/models without Authorization, retries once on cold-start failure, and caches the last good list', async () => {
     resetCloudModelCacheForTest();
     let calls = 0;
@@ -406,7 +453,8 @@ describe('public cloud model catalog and fallback', () => {
       assert.deepEqual(empty?.agents[0]?.models, []);
       assert.deepEqual(empty?.runnableAgentIds, []);
       assert.deepEqual(empty?.agents[0]?.previewModels, guest?.previewModels);
-      const locked = (await registry.directory(origin, free.access)).runtimes[0]?.agents[0];
+      const lockedDir = await registry.directory(origin, free.access);
+      const locked = lockedDir.runtimes[0]?.agents[0];
       assert.deepEqual(locked?.models, freeDir.runtimes[0]?.agents[0]?.models);
       assert.deepEqual(locked?.previewModels, [paid, other, imageChat, fileChat]);
       const go = (await registry.directory(origin, makeAccess('go-ticket').access)).runtimes[0]?.agents[0];
@@ -417,7 +465,7 @@ describe('public cloud model catalog and fallback', () => {
       assert.deepEqual(upgraded?.models, proDir.runtimes[0]?.agents[0]?.models);
 
       unavailable = true;
-      assert.deepEqual(await quiet(() => registry.directory(origin, free.access)), freeDir);
+      assert.deepEqual(await quiet(() => registry.directory(origin, free.access)), lockedDir);
       const cached = await quiet(() => registry.directory(origin));
       assert.deepEqual(cached.runtimes[0]?.agents[0]?.models, guest?.models);
       assert.equal(cached.runtimes[0]?.agents[0]?.previewModels, undefined);
