@@ -5,9 +5,17 @@ import { createCloudTracking } from '../../src/cloud-tracking.ts';
 import { readAmrValidation } from '../../src/services/amr-validation.ts';
 import { GatewayError } from '../../src/services/model-gateway.ts';
 import { prepareVelaRequest } from '../../src/services/vela-prepare.ts';
-import { processMediaGenerateJob } from '../../src/workers/media-generate.ts';
+import { blockedPreflight } from '../../src/services/vela-preflight.ts';
+import { classifyMediaGenerationFailure, processMediaGenerateJob } from '../../src/workers/media-generate.ts';
 import { FakeLibraryFileStore } from './fake-library-store.ts';
 import { createStatefulJobDb, JID, makeJobRow, SILENT_LOGGER, WID } from './media-queue-test-helpers.ts';
+
+test('a tier exclusion in SDK preflight is attributed to user entitlement, not upstream availability', () => {
+  const blocked = blockedPreflight({ action: 'upgrade', code: 'media_tier_not_included', alternatives: [] });
+  assert.deepEqual(classifyMediaGenerationFailure(blocked.code, 'upstream', false, {
+    upstreamCode: blocked.upstreamCode,
+  }), { failureStage: 'upstream', failureCode: 'entitlement_required', failureCategory: 'user' });
+});
 
 test('HTTP and SDK paths use the same closed set of fields and reasons', () => {
   for (const path of [['request', 'output', 'resolution'], 'output.resolution', 'resolution']) {

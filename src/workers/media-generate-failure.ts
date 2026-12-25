@@ -69,6 +69,7 @@ export function classifyMediaGenerationFailure(
     return { failureStage: mappedStage, failureCode: 'upstream_error', failureCategory: 'infra' };
   }
   if (
+    code === 'MEDIA_TIER_NOT_INCLUDED' ||
     code.includes('ENTITLEMENT') ||
     code.includes('NOT_ENTITLED') ||
     code.includes('TIER_MODEL_NOT_ENTITLED') ||

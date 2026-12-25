@@ -26,7 +26,7 @@ test('API preflight and media submission share the digest-pinned SDK layer', () 
   assert.match(dockerfile, /^FROM prod-base AS catalog-sync$/m);
 });
 
-test('Compose and Kubernetes keep API and media worker on the same opt-in flag', () => {
+test('Compose and Kubernetes keep API and media worker on the same opt-in flag and console URL', () => {
   const compose = manifest('docker-compose.services.yml');
   assert.match(manifest('services.env.example'), /^OPENDESIGN_VELA_SDK_ENABLED=false$/m);
   assert.match(manifest('k8s/configmap.yaml'), /^  OPENDESIGN_VELA_SDK_ENABLED: "false"$/m);
@@ -35,6 +35,9 @@ test('Compose and Kubernetes keep API and media worker on the same opt-in flag',
     assert.ok(service);
     assert.ok(service.includes(`target: ${role}\n`));
     assert.match(service, /^      OPENDESIGN_VELA_SDK_ENABLED: \$\{OPENDESIGN_VELA_SDK_ENABLED:-false\}$/m);
+    assert.ok(service.includes('      OPENDESIGN_CONSOLE_URL: ${OPENDESIGN_CONSOLE_URL:-https://open-design.ai/cloud}\n'));
+    assert.match(manifest(`k8s/${role}-deployment.yaml`),
+      /- name: OPENDESIGN_CONSOLE_URL\s+valueFrom:\s+configMapKeyRef:\s+name: openmotion-config\s+key: OPENDESIGN_CONSOLE_URL\b/);
     assert.match(manifest(`k8s/${role}-deployment.yaml`),
       /- name: OPENDESIGN_VELA_SDK_ENABLED\s+valueFrom:\s+configMapKeyRef:\s+name: openmotion-config\s+key: OPENDESIGN_VELA_SDK_ENABLED\b/);
   }
