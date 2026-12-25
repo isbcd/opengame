@@ -169,7 +169,11 @@ export function ChannelSavedCard({
         </span>
       </div>
 
-      {(savedTestError || channel.lastError) && (
+      {!savedTestError && tone === 'connecting' && channel.lastError ? (
+        <p className="om-channel-saved-meta" role="status" data-status-detail="connecting">
+          {channel.lastError}
+        </p>
+      ) : (savedTestError || channel.lastError) && (
         <ChannelErrorAlert
           platform={channel.platform}
           rawMessage={savedTestError?.message ?? channel.lastError}

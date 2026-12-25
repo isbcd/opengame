@@ -149,6 +149,7 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
     : (pathname && pathname !== '/' ? spaPathnameToSearch(pathname, search) : search);
   const query = new URLSearchParams(effectiveSearch);
   const section = query.get('section');
+  const normalizedSection = section === 'billing' ? 'subscription' : section;
   const rawQueryPage = query.get('page');
   const requestedPage = directRoute ?? (rawQueryPage === 'odi' || rawQueryPage === 'channels' ? rawQueryPage : workspacePageName(query, hash));
   // Map deep links before choosing a lazy page, including TV scene and canvas paths.
@@ -156,7 +157,7 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
   const page = disabledTvRoute ? 'short-drama' : requestedPage;
   const odi = page === 'odi';
   const settings = page === 'channels' ? 'channels' : page === 'brand-kit' ? 'brand-kit' : page === 'mcp' ? 'mcp' : page === 'settings'
-    ? settingsSections.find(value => value === section) ?? 'general' : null;
+    ? settingsSections.find(value => value === normalizedSection) ?? 'general' : null;
   const sceneId = query.get('scene'), model = query.get('model') || null;
   const normalizedDesignScene = normalizeDesignScenario(sceneId);
   const rawDesignProject = page === 'design' ? query.get('designProject') || null : null;
