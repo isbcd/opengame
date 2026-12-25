@@ -1,14 +1,39 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AgentRuntimeDirectory } from '../../../../../shared/agent-runtimes.ts';
 import type { AgentDirectory, LocalAgent } from '../../../../../shared/local-agents.ts';
-import { getGameHost } from '../binding.ts';
+import { getGameHost, isCurrentGameHost } from '../binding.ts';
 import { gatewayRequest } from './client.ts';
 import { applyPilotModels, shellCatalog } from './models.ts';
 
-const listeners = new Set<() => void>();
+const listeners = new Map<() => void, 'agents' | 'runtimes'>();
+const lastPickerReturn = new WeakMap<ReturnType<typeof getGameHost>, number>();
+const FRESH_MS = 5_000;
 
 export function notifyRuntimesChanged() {
-  for (const refresh of listeners) refresh();
+  for (const refresh of listeners.keys()) refresh();
+}
+
+export function useCloudPickerReturns(open: boolean) {
+  const host = getGameHost();
+  useEffect(() => {
+    if (!open) return;
+    const doc = host.root.ownerDocument;
+    const resume = () => {
+      if (!isCurrentGameHost(host) || doc.visibilityState !== 'visible') return;
+      const now = performance.now();
+      if (now - (lastPickerReturn.get(host) ?? -Infinity) < FRESH_MS) return;
+      lastPickerReturn.set(host, now);
+      for (const [refresh, key] of listeners) {
+        if (key === 'runtimes') refresh();
+      }
+    };
+    doc.defaultView?.addEventListener('focus', resume);
+    doc.addEventListener('visibilitychange', resume);
+    return () => {
+      doc.defaultView?.removeEventListener('focus', resume);
+      doc.removeEventListener('visibilitychange', resume);
+    };
+  }, [host, open]);
 }
 
 export const notifyAgentsChanged = notifyRuntimesChanged;
@@ -38,7 +63,7 @@ function useDirectory<T extends AgentDirectory | AgentRuntimeDirectory>(path: st
     data: null, owner, error: false, loading: !!owner || key === 'runtimes',
   });
   useEffect(() => {
-    listeners.add(refresh);
+    listeners.set(refresh, key);
     const off = key === 'runtimes' ? models?.on('catalogChanged', () => refresh()) : undefined;
     return () => { off?.(); listeners.delete(refresh); };
   }, [refresh, models, key]);
@@ -49,7 +74,10 @@ function useDirectory<T extends AgentDirectory | AgentRuntimeDirectory>(path: st
     }
     const controller = new AbortController();
     const { signal } = controller;
-    setState(prev => ({ owner, data: prev.owner === owner ? prev.data : null, loading: true, error: false }));
+    setState(prev => {
+      const data = prev.owner === owner ? prev.data : null;
+      return { owner, data, loading: key === 'agents' || !data, error: false };
+    });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = async (retry: boolean) => {
       try {
@@ -60,7 +88,7 @@ function useDirectory<T extends AgentDirectory | AgentRuntimeDirectory>(path: st
         if (!Array.isArray(data?.[key])) throw new Error('Invalid Agent directory');
         if (signal.aborted) return;
         if ('runtimes' in data) applyPilotModels(data as AgentRuntimeDirectory, catalog);
-        freshUntil.current = Date.now() + 5000;
+        freshUntil.current = Date.now() + FRESH_MS;
         setState({ data, owner, loading: false, error: false });
       } catch {
         if (signal.aborted) return;
