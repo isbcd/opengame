@@ -5,7 +5,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { usePilotFollow } from './PilotProgress';
 import { SimpleMarkdown } from './SimpleMarkdown';
-import { formatElapsedDuration, useLiveElapsedMs } from './executionTime';
+import { formatElapsedDuration, useLiveElapsedMs } from './timelineDuration';
 
 export function ReasoningStepRow({
   message,

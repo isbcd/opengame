@@ -70,15 +70,16 @@ import { InlineMentionChip } from './MentionNode';
 import { ResourceThumbImage, resourceIcon, resourceImagePreviewUrl, resourceKey } from './ResourcePickerDialog';
 import { ReasoningStepRow } from './ReasoningStepRow';
 import { PilotSummary, usePilotFollow } from './PilotProgress';
-import { formatElapsedDuration, useLiveElapsedMs } from './executionTime';
-export { formatElapsedDuration } from './executionTime';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import { PreviewLink, PreviewLinkContext } from './PreviewLink';
 import { taptapStoreImages } from './gamePublish/taptapStoreImages';
 import { InlineTuningCard } from './InlineTuningCard';
 import { ChoiceCard, type SuperAgentChoiceCardDraft, type SuperAgentChoiceCardSubmit } from './ChoiceCard';
+import { canExpandQuickHeroTurn } from './marketingKitExpand';
+import { formatElapsedDuration, formatWorkingDuration, useLiveElapsedMs } from './timelineDuration';
 import type { SuperAgentTuningCard } from '../../../shared/game-tuning';
 
+export { formatElapsedDuration };
 export type { SuperAgentChoiceCardDraft, SuperAgentChoiceCardSubmit };
 
 type TurnGroup = {
@@ -97,15 +98,6 @@ type TurnGroup = {
   hasFailure: boolean;
   durationMs?: number;
 };
-
-function formatWorkingDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return '1s';
-  const totalSecs = Math.max(1, Math.floor(ms / 1000));
-  if (totalSecs < 60) return `${totalSecs}s`;
-  const mins = Math.floor(totalSecs / 60);
-  const remSecs = totalSecs % 60;
-  return `${mins}m ${remSecs}s`;
-}
 
 function isWorkItem(message: SuperAgentMessage): boolean {
   return message.role === 'tool' || (message.role === 'reasoning' && Boolean(message.text.trim()));
@@ -2468,6 +2460,7 @@ export function ExecutionTimeline({
   onOpenInBrandKit,
   onApprove,
   onContinue,
+  onExpandMarketingKit,
   onChooseModel,
   fallbackCloudModel,
   onRecoverTurn,
@@ -2505,6 +2498,7 @@ export function ExecutionTimeline({
   onOpenInBrandKit?: (kitId?: string) => void;
   onApprove: (approvalId: string, accepted: boolean, alwaysAllow?: boolean) => void;
   onContinue?: () => void;
+  onExpandMarketingKit?: (heroArtifact: SuperAgentArtifact) => void;
   onChooseModel?: () => void;
   fallbackCloudModel?: FallbackCloudModel;
   onRecoverTurn?: (mode: TurnRecoveryMode, modelId?: string) => void;
@@ -2847,6 +2841,11 @@ export function ExecutionTimeline({
                 />
               ) : null;
 
+              const isQuickHeroMarketingTurn = canExpandQuickHeroTurn({
+                isActiveTurn, isLastTurn, hasExpandHandler: Boolean(onExpandMarketingKit),
+                heroDeliverableCount: heroDeliverables.length, userMessage: turn.user, t,
+              });
+
               const deliverablesSection = deliverableArtifacts.length > 0 ? (
                 <DeliverablesTurnGroup
                   deliverableArtifacts={deliverableArtifacts}
@@ -2865,6 +2864,8 @@ export function ExecutionTimeline({
                   onOpenInMotionStudio={onOpenInMotionStudio}
                   onOpenInAssets={onOpenInAssets}
                   onOpenInBrandKit={onOpenInBrandKit}
+                  onExpandToFullKit={isQuickHeroMarketingTurn ? onExpandMarketingKit : undefined}
+                  expandDisabled={busy || sending || Boolean(chat.approvals?.length)}
                 />
               ) : null;
 

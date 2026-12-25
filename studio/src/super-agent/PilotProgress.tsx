@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type UIEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { formatElapsedDuration } from './executionTime';
+import { formatElapsedDuration } from './timelineDuration';
 
 // The live step and the whole log follow independently. Scrolling back to the
 // bottom resumes following, and reopening a running log starts at its latest step.

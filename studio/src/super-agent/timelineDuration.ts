@@ -10,6 +10,15 @@ export function formatElapsedDuration(ms?: number): string {
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
+export function formatWorkingDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '1s';
+  const totalSecs = Math.max(1, Math.floor(ms / 1000));
+  if (totalSecs < 60) return `${totalSecs}s`;
+  const mins = Math.floor(totalSecs / 60);
+  const remSecs = totalSecs % 60;
+  return `${mins}m ${remSecs}s`;
+}
+
 export function useLiveElapsedMs(startedAt: number | undefined, active: boolean, intervalMs = 500): number {
   const [elapsedMs, setElapsedMs] = useState(() =>
     active && typeof startedAt === 'number' ? Math.max(0, Date.now() - startedAt) : 0,
