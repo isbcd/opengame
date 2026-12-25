@@ -14,11 +14,14 @@ import {
   startDirectGuestSignIn,
 } from './directEntitlementHandoff';
 import { EmbeddedLoginModal } from './EmbeddedLoginModal';
+import { templateTrackingIds } from './entitlementAttribution';
 import type {
   EntitlementAttributionContext,
   EntitlementHookId,
   EntitlementModalMode,
 } from './entitlementModalBus';
+import { trackV2ElementClicked } from './trackingV2';
+import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 
 export interface EntitlementPromoModalProps {
   open: boolean;
