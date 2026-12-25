@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { planMediaEntitlement } from '../../../shared/account-plan';
 import { isModelRunnableOnProvider, requiresImageSignupGrant, type GatewayStatus, type Modality, type Model } from '../../../shared/gateway';
 import { isUnifiedCloudGateway } from '../../../shared/monetization-gate';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { newCampaignEntryId } from '../motion/campaignAttribution';
@@ -11,8 +12,13 @@ import { exceedsResolutionCap, imageResolutionCapForModel } from '../../../share
 import { activeSignupGrant, signupGrantImageModel, signupImageSizeAllowed } from '../../../shared/signup-grant';
 import { useI18n } from '../i18n/I18n';
 import { openBalanceGate, openResolutionGate } from '../motion/monetization/monetizationGateBus';
+import {
+  isTrackingV2Protocol,
+  trackV2ElementClicked,
+  trackV2ElementViewedWithEntryId,
+} from '../motion/trackingV2';
 import { normalizePlanTier } from '../motion/yearEndFlagships';
-import { reportYearEndClickV2 } from '../motion/yearEndTracking';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { resolvePickerStudioId } from './chatStudioId';
 import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
@@ -25,11 +31,13 @@ type ComposerModelTierState =
 export function useComposerMonetizationGates({
   modeId,
   providers,
+  models,
   openMenu,
   setOpenMenu,
 }: {
   modeId: SuperAgentCreationModeId;
   providers: GatewayStatus['providers'];
+  models?: Model[];
   openMenu: string | null;
   setOpenMenu: (next: null) => void;
 }) {
@@ -37,7 +45,13 @@ export function useComposerMonetizationGates({
   const { account } = useAccountSummary({ eager: false });
   const cloudGuest = useIsKnownCloudGuest();
   const pickerStudioId = resolvePickerStudioId(modeId);
-  const [pickerTierEntryId, setPickerTierEntryId] = useState(newCampaignEntryId);
+  const routeCtx = useV2RouteContext({ page: 'studio', studio: pickerStudioId });
+  const [pickerTierEntryId, setPickerTierEntryId] = useState<string>(newCampaignEntryId);
+  const pickerTierEntryIdRef = useRef(pickerTierEntryId);
+  pickerTierEntryIdRef.current = pickerTierEntryId;
+  const [resGateEntryId, setResGateEntryId] = useState<string>(newCampaignEntryId);
+  const resGateEntryIdRef = useRef(resGateEntryId);
+  resGateEntryIdRef.current = resGateEntryId;
 
   const accountProviderPlan = providers.find(provider => isOpenDesignProvider(provider.id) && provider.plan)?.plan;
   const resolvedPlan = account?.plan ?? accountProviderPlan;
@@ -61,25 +75,15 @@ export function useComposerMonetizationGates({
   const prevModelMenuOpenRef = useRef(false);
   const isModelMenuOpen = openMenu === 'image-model' || openMenu === 'video-model' || openMenu === 'audio-model';
 
-  useEffect(() => {
-    if (isModelMenuOpen) {
-      prevModelMenuOpenRef.current = true;
-      return;
-    }
-    if (!prevModelMenuOpenRef.current) return;
-    prevModelMenuOpenRef.current = false;
-    setPickerTierEntryId(newCampaignEntryId());
-  }, [isModelMenuOpen]);
-
-  const isModelFreeEntitled = (model: Model): boolean => {
+  const isModelFreeEntitled = useCallback((model: Model): boolean => {
     if (!isModelRunnableOnProvider(model, providers)) return false;
     const provider = providers.find(item => item.id === model.provider);
     if (!provider) return false;
     if (provider.mediaEntitlement === 'included') return true;
     return Boolean(provider.entitledModelIds?.includes(model.id));
-  };
+  }, [providers]);
 
-  const resolveModelTierState = (model?: Model): ComposerModelTierState => {
+  const resolveModelTierState = useCallback((model?: Model): ComposerModelTierState => {
     if (!model) return { kind: 'none', locked: false };
     const accountBilled = model.provider === 'account' || (model.provider === 'opendesign' && unifiedCloud);
     if (model.modality === 'image') {
@@ -104,7 +108,67 @@ export function useComposerMonetizationGates({
       return { kind: 'plus', label: 'Plus', locked: true };
     }
     return { kind: 'none', locked: false };
-  };
+  }, [account?.billingUnavailable, account?.state, cloudGuest, isFreePlanUser, isModelFreeEntitled, providers, signedInAccount, t, unifiedCloud]);
+
+  const activeModelMenuModality: Modality | null =
+    openMenu === 'image-model' ? 'image'
+      : openMenu === 'video-model' ? 'video'
+        : openMenu === 'audio-model' ? 'audio'
+          : null;
+  const openMenuHasLockedModels = Boolean(
+    activeModelMenuModality
+      && (models
+        ? models.some(item => item.modality === activeModelMenuModality && resolveModelTierState(item).locked)
+        : (cloudGuest || (signedInAccount && !isProOrAbove && (isFreePlanUser || isPlusPlanUser)))),
+  );
+
+  useEffect(() => {
+    if (isModelMenuOpen) {
+      prevModelMenuOpenRef.current = true;
+      if (openMenuHasLockedModels && !routeCtx.suppressed) {
+        const result = trackV2ElementViewedWithEntryId(
+          {
+            page: routeCtx.page,
+            ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+            area: 'composer',
+            element: 'upgrade',
+            hook_id: 'model_switcher_gate',
+            entry_id: pickerTierEntryIdRef.current,
+          },
+          { studio: pickerStudioId, viewKey: `composer_model_picker:${pickerStudioId}:${openMenu}` },
+        );
+        if (result.status === 'duplicate' && result.entryId && result.entryId !== pickerTierEntryIdRef.current) {
+          pickerTierEntryIdRef.current = result.entryId;
+          setPickerTierEntryId(result.entryId);
+        }
+      }
+      return;
+    }
+    if (!prevModelMenuOpenRef.current) return;
+    prevModelMenuOpenRef.current = false;
+    if (!isTrackingV2Protocol()) {
+      setPickerTierEntryId(newCampaignEntryId());
+    }
+  }, [isModelMenuOpen, openMenu, openMenuHasLockedModels, pickerStudioId, routeCtx.page, routeCtx.scene, routeCtx.suppressed]);
+
+  const notifyLockedResolutionViewed = useCallback(() => {
+    if (routeCtx.suppressed) return;
+    const result = trackV2ElementViewedWithEntryId(
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'composer',
+        element: 'upgrade',
+        hook_id: 'plan_tier_gate',
+        entry_id: resGateEntryIdRef.current,
+      },
+      { studio: pickerStudioId, viewKey: `composer_res_gate:${pickerStudioId}` },
+    );
+    if (result.status === 'duplicate' && result.entryId && result.entryId !== resGateEntryIdRef.current) {
+      resGateEntryIdRef.current = result.entryId;
+      setResGateEntryId(result.entryId);
+    }
+  }, [pickerStudioId, routeCtx.page, routeCtx.scene, routeCtx.suppressed]);
 
   const renderModelTierBadge = (tier: ComposerModelTierState) => {
     if (tier.kind === 'free') {
@@ -135,14 +199,28 @@ export function useComposerMonetizationGates({
     const tier = resolveModelTierState(targetModel);
     if (targetModel && tier.locked) {
       const pickerModality = modality === 'image' || modality === 'video' || modality === 'audio' ? modality : 'all';
-      const entryId = pickerTierEntryId;
+      const entryId = pickerTierEntryIdRef.current;
+      trackV2ElementClicked(
+        {
+          page: routeCtx.page,
+          ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+          area: 'composer',
+          element: cloudGuest ? 'sign_in' : 'upgrade',
+          hook_id: 'model_switcher_gate',
+          entry_id: entryId,
+        },
+        { studio: pickerStudioId },
+      );
       setOpenMenu(null);
-      window.setTimeout(() => setPickerTierEntryId(newCampaignEntryId()), 0);
+      if (!isTrackingV2Protocol()) {
+        window.setTimeout(() => setPickerTierEntryId(newCampaignEntryId()), 0);
+      }
       if (cloudGuest) {
         openEntitlementModal({
           mode: 'guest',
           hookId: 'model_picker_upgrade',
           entryId,
+          signInClickTracked: true,
           attribution: {
             studioId: pickerStudioId,
             modelId: targetModel.modelId,
@@ -153,7 +231,6 @@ export function useComposerMonetizationGates({
         });
         return;
       }
-      reportYearEndClickV2('media_picker_locked', 'studio', entryId);
       openBalanceGate({
         reason: 'plan_not_included',
         pageName: 'creative_studio',
@@ -189,12 +266,27 @@ export function useComposerMonetizationGates({
     return /^(2k|4k|8k|2160p|1440p)$/i.test(value.trim());
   };
 
-  const handleLockedResolutionClick = (modality: Modality) => (_value: string, labelText: string, entryId?: string) => {
+  const handleLockedResolutionClick = (modality: Modality) => (value: string, labelText: string, entryId?: string) => {
+    const resolvedEntryId = entryId ?? resGateEntryIdRef.current;
+    const optionValue = sanitizeSnakeEnum(labelText || value);
+    trackV2ElementClicked(
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'composer',
+        element: cloudGuest ? 'sign_in' : 'upgrade',
+        ...(optionValue ? { option_value: optionValue } : {}),
+        hook_id: 'plan_tier_gate',
+        entry_id: resolvedEntryId,
+      },
+      { studio: pickerStudioId },
+    );
     if (cloudGuest) {
       openEntitlementModal({
         mode: 'guest',
         hookId: 'studio_res_gate',
-        ...(entryId ? { entryId } : {}),
+        entryId: resolvedEntryId,
+        signInClickTracked: true,
         attribution: {
           studioId: pickerStudioId,
           modality: modality === 'image' || modality === 'video' || modality === 'audio' ? modality : 'image',
@@ -208,14 +300,22 @@ export function useComposerMonetizationGates({
       pageName: 'creative_studio',
       studioId: pickerStudioId,
       modality: modality === 'image' || modality === 'video' || modality === 'audio' ? modality : 'all',
-      ...(entryId ? { entryId } : {}),
+      entryId: resolvedEntryId,
     });
   };
+
+  const resolutionGateProps = (modality: Modality, model?: Model) => ({
+    isLockedResolution: isLockedHighResForModel(model),
+    onLockedResolutionClick: handleLockedResolutionClick(modality),
+    onLockedResolutionViewed: notifyLockedResolutionViewed,
+  });
 
   return {
     modelTierFor,
     interceptModelSelect,
     isLockedHighResForModel,
     handleLockedResolutionClick,
+    notifyLockedResolutionViewed,
+    resolutionGateProps,
   };
 }

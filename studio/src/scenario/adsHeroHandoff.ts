@@ -4,7 +4,7 @@ import { scenarioConcisePrompt, type ScenarioDefinition } from '../../../shared/
 import type { ScenarioRun } from '../../../shared/scenario-runs';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import type { SignupGrantUsage } from '../../../shared/signup-grant';
-import { heroSignupGrantGuidance, productUrlGuidance, type UploadedSeedReference } from './adsStudioSeed';
+import { heroSignupGrantGuidance, productUrlGuidance, type AdsChannelPackId, type UploadedSeedReference } from './adsStudioSeed';
 import type { CuratedAdTemplate } from './curatedAdTemplates';
 
 export type AdsHeroHandoffInput = {
@@ -18,6 +18,7 @@ export type AdsHeroHandoffInput = {
   uploadedPhoto: UploadedSeedReference | null;
   heroStyleTemplate: CuratedAdTemplate | null;
   channelAspect: string;
+  workflowChannel?: AdsChannelPackId;
   activeChannelLabel: string;
   activeChannelTrigger: string;
   activeChannelSub: string;
@@ -41,6 +42,7 @@ export function buildAdsHeroHandoffPayload({
   uploadedPhoto,
   heroStyleTemplate,
   channelAspect,
+  workflowChannel,
   activeChannelLabel,
   activeChannelTrigger,
   activeChannelSub,
@@ -132,6 +134,7 @@ export function buildAdsHeroHandoffPayload({
           title: t(scenarioDef.title),
           subtitle: t(scenarioDef.subtitle),
           category: scenarioDef.category,
+          ...(workflowChannel ? { workflowChannel } : {}),
           ...(ensuredRun ? { runId: ensuredRun.id } : {}),
           ...(extraAttachments.length > 0 ? { attachments: extraAttachments } : {}),
         },

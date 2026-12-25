@@ -10,7 +10,8 @@ import {
   SQUARE_CURATED_SUITE_IDS,
   WIDE_CURATED_SUITE_IDS,
 } from './sTierAdTemplates';
-import { TIKTOK_UGC_VIDEO_IDS } from './tiktokUgcVideoTemplates';
+import { marketplaceImageTemplates } from './marketplaceImageTemplates';
+import { TIKTOK_UGC_VIDEO_IDS, tiktokUgcVideoTemplates } from './tiktokUgcVideoTemplates';
 
 export type AdsCollectionTabId = 'all' | 'product' | 'landing' | 'ugc' | 'tiktok' | 'promo';
 
@@ -373,4 +374,20 @@ export function interleaveMixedFormats(
   for (const item of mobilePool) push(item);
 
   return out;
+}
+
+const ALL_CURATED_AD_TEMPLATES_BY_ID: ReadonlyMap<string, CuratedAdTemplate> = new Map(
+  [
+    ...tiktokUgcVideoTemplates,
+    ...marketplaceImageTemplates,
+    ...flagshipSuiteTemplates,
+    ...curatedConversionTemplates,
+    ...curatedAdTemplatesExtra,
+    ...curatedAdTemplates,
+  ].map(item => [item.id, item] as const),
+);
+
+export function findCuratedAdTemplateById(id: string | null | undefined): CuratedAdTemplate | null {
+  if (!id) return null;
+  return ALL_CURATED_AD_TEMPLATES_BY_ID.get(id) ?? null;
 }

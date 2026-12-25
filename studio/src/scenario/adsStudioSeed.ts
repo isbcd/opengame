@@ -1,6 +1,7 @@
 import type { AssetReference } from '../../../shared/asset-library';
 import type { ScenarioId } from '../../../shared/scenarios';
 import { activeSignupGrant, signupGrantSupportsImage, type SignupGrantUsage } from '../../../shared/signup-grant';
+import type { WorkflowChannelPack } from '../../../shared/workflow-channel';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 
 const MARKETING_STUDIO_USED_PREFIX = 'om.marketingStudio.used.v2:';
@@ -89,13 +90,7 @@ export type GameDeliverySlotId =
   | 'promo-video'
   | 'in-game-offers';
 
-export type AdsChannelPackId =
-  | 'quick-hero'
-  | 'all-channel'
-  | 'storefront'
-  | 'short-video'
-  | 'social-seed'
-  | 'launch-x';
+export type AdsChannelPackId = WorkflowChannelPack;
 
 export type AdsHeroGuestDraft = {
   heroUrl: string;

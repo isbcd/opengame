@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
@@ -6,7 +6,8 @@ import type { V2WorkType } from '../../../tracking/v2/enums';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
-import { trackV2ElementClicked } from '../motion/trackingV2';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import { DeliverableExportUpsell } from './DeliverableExportUpsell';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import {
@@ -486,13 +487,34 @@ export function DeliverablesTurnGroup({
   onExpandToFullKit,
   expandDisabled = false,
 }: DeliverablesTurnGroupProps) {
-  if (deliverableArtifacts.length === 0) return null;
-  const useKitBundle = shouldRenderDeliverableKitBundle(heroDeliverables, supportingAssets, {
+  const routeCtx = useV2RouteContext({ page: 'chat', studio: 'motion' });
+  const useKitBundle = deliverableArtifacts.length > 0 && shouldRenderDeliverableKitBundle(heroDeliverables, supportingAssets, {
     preserveIndividualCards,
   });
-  const singleHeroForExpand = !useKitBundle && heroDeliverables.length === 1 && onExpandToFullKit
+  const singleHeroForExpand = deliverableArtifacts.length > 0 && !useKitBundle && heroDeliverables.length === 1 && onExpandToFullKit
     ? heroDeliverables[0]
     : null;
+  const expandWorkId = singleHeroForExpand
+    ? sanitizeV2EntityId(singleHeroForExpand.projectId ?? singleHeroForExpand.assetId ?? singleHeroForExpand.id)
+    : undefined;
+  const viewedExpandIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!singleHeroForExpand || routeCtx.suppressed || viewedExpandIdRef.current === singleHeroForExpand.id) return;
+    viewedExpandIdRef.current = singleHeroForExpand.id;
+    trackV2ElementViewed(
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'chat_action_card',
+        element: 'cta_primary',
+        ...(expandWorkId ? { work_id: expandWorkId } : {}),
+      },
+      { studio: 'motion', viewKey: `marketing_kit_expand:${singleHeroForExpand.id}` },
+    );
+  }, [singleHeroForExpand, expandWorkId, routeCtx.page, routeCtx.scene, routeCtx.suppressed]);
+
+  if (deliverableArtifacts.length === 0) return null;
 
   return (
     <div
@@ -567,6 +589,8 @@ function MarketingKitExpandCard({
   onExpand: () => void;
 }) {
   const { t } = useI18n();
+  const routeCtx = useV2RouteContext({ page: 'chat', studio: 'motion' });
+  const workId = sanitizeV2EntityId(heroArtifact.projectId ?? heroArtifact.assetId ?? heroArtifact.id);
   return (
     <section
       className="om-sa-kit-expand"
@@ -592,7 +616,20 @@ function MarketingKitExpandCard({
         disabled={disabled}
         className="om-sa-kit-bundle-cta"
         aria-label={`${t('Expand to 6-piece kit')}: ${heroArtifact.title}`}
-        onClick={onExpand}
+        onClick={() => {
+          trackV2ElementClicked(
+            {
+              page: routeCtx.page,
+              ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+              area: 'chat_action_card',
+              element: 'cta_primary',
+              option_value: 'expand_marketing_kit',
+              ...(workId ? { work_id: workId } : {}),
+            },
+            { studio: 'motion' },
+          );
+          onExpand();
+        }}
       >
         <span>{t('Expand to 6-piece kit')}</span>
         <RemixIcon name="arrow-right-line" size={13} aria-hidden="true" />

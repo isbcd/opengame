@@ -7,7 +7,7 @@ import type { SignupGrantUsage } from '../../../shared/signup-grant';
 import { I18nProvider } from '../i18n/I18n';
 import { WorkspaceChromeContext, type WorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
-import { clearAdsHeroGuestDraft, clearAdsStudioSeed } from './adsStudioSeed';
+import { clearAdsHeroGuestDraft, clearAdsStudioSeed, consumeAdsHeroGuestDraft } from './adsStudioSeed';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -44,6 +44,18 @@ vi.mock('../motion/AccountSettings', async importOriginal => {
     useAccountSummary: () => ({ account: hubMockState.account, refresh: vi.fn() }),
   };
 });
+
+vi.mock('../super-agent/StudioLauncherModelPicker', () => ({
+  StudioLauncherModelPicker: ({ onGuestPick }: { onGuestPick?: (entryId: string) => void }) => (
+    <button
+      type="button"
+      data-testid="mock-guest-model-picker"
+      onClick={() => onGuestPick?.('entry-guest-model-pick')}
+    >
+      Pick cloud model
+    </button>
+  ),
+}));
 
 import { ScenarioHub } from './ScenarioHub';
 
@@ -397,5 +409,86 @@ describe('ScenarioHub review regressions', () => {
     hubMockState.account = { state: 'signed-in', userId: 'user-free-b', plan: 'free', hasBalance: true };
     await renderHub(chrome);
     expect(host.querySelector('[data-hero-channel-select]')?.textContent).toContain('Hero Visual');
+  });
+
+  it('persists guest Hero draft (including styleTemplateId) before sign-in from model picker and full-kit fallback, and restores it after sign-in', async () => {
+    const chrome = makeChrome();
+    hubMockState.cloudGuest = true;
+    hubMockState.account = null;
+    await renderHub(chrome);
+
+    // Apply a template style first (triggers guest full-kit fallback toast)
+    await openFirstTemplateAndClickFullKit();
+    const textarea = host.querySelector<HTMLTextAreaElement>('.om-sume-composer-input')!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setValue.call(textarea, 'Ceramic pour-over kettle brief');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    // (1) Clicking full-kit fallback Sign in button persists brief + styleTemplateId before redirect
+    const guestToast = Array.from(document.querySelectorAll('.motion-feedback-layer [role="status"]')).at(-1)!;
+    await act(async () => {
+      guestToast.querySelector<HTMLButtonElement>('button')!.click();
+    });
+    expect(chrome.startGuestSignIn).toHaveBeenCalledTimes(1);
+    const savedFromFallback = consumeAdsHeroGuestDraft();
+    expect(savedFromFallback?.heroUrl).toBe('Ceramic pour-over kettle brief');
+    expect(savedFromFallback?.channelId).toBe('quick-hero');
+    expect(savedFromFallback?.styleTemplateId).toBeTruthy();
+
+    // (2) Clicking cloud model picker as guest also persists the full draft before redirect
+    const modelPickerBtn = host.querySelector<HTMLButtonElement>('[data-testid="mock-guest-model-picker"]')!;
+    expect(modelPickerBtn).toBeTruthy();
+    await act(async () => {
+      modelPickerBtn.click();
+    });
+    expect(chrome.startGuestSignIn).toHaveBeenCalledTimes(2);
+
+    // (3) Returning signed-in restores heroUrl, channelId, styleId, and the applied styleTemplate chip
+    hubMockState.cloudGuest = false;
+    hubMockState.accountEpoch = 1;
+    hubMockState.account = { state: 'signed-in', userId: 'user-restored', plan: 'free', hasBalance: true };
+    await renderHub(chrome);
+    expect(host.querySelector<HTMLTextAreaElement>('.om-sume-composer-input')?.value).toBe('Ceramic pour-over kettle brief');
+    expect(host.querySelector('.om-sume-style-chip')).toBeTruthy();
+  });
+
+  it('passes validated workflowChannel on workflow attachments for Hero Visual and All-channel launches', async () => {
+    const chrome = makeChrome();
+    hubMockState.cloudGuest = false;
+    hubMockState.account = { state: 'signed-in', userId: 'user-channel-check', plan: 'pro', hasBalance: true };
+    await renderHub(chrome);
+
+    const textarea = host.querySelector<HTMLTextAreaElement>('.om-sume-composer-input')!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setValue.call(textarea, 'Single hero poster launch');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('.om-sume-submit-btn')!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const firstPayload = vi.mocked(chrome.openInSuperAgent!).mock.calls[0]?.[0];
+    const firstWorkflow = firstPayload?.attachments?.find(item => item.kind === 'workflow');
+    expect(firstWorkflow?.workflowChannel).toBe('quick-hero');
+
+    // Second launch for returning paid user defaults to All-channel kit
+    await act(async () => {
+      setValue.call(textarea, 'Full multi-channel campaign');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('.om-sume-submit-btn')!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const secondPayload = vi.mocked(chrome.openInSuperAgent!).mock.calls[1]?.[0];
+    const secondWorkflow = secondPayload?.attachments?.find(item => item.kind === 'workflow');
+    expect(secondWorkflow?.workflowChannel).toBe('all-channel');
   });
 });
