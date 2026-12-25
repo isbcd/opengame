@@ -173,3 +173,38 @@ it('does not poll before acknowledgement or resurrect a task after a late reply'
   await vi.advanceTimersByTimeAsync(60_000);
   expect(read).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['image', saved, 'SUCCEEDED'],
+  ['video', job({ modality: 'video', state: 'failed', updatedAt: 2 }), 'FAILED'],
+] as const)('checks a %s job once on focus without resubmitting', async (modality, result, state) => {
+  lease.reporter.created(job({ modality }));
+  await vi.advanceTimersByTimeAsync(1000);
+  read.mockResolvedValue({ job: result });
+  window.dispatchEvent(new Event('focus'));
+  await vi.advanceTimersByTimeAsync(500);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(read.mock.calls[0][2]).toEqual({
+    name: 'openmotion_assets_use', channel: 'gui', arguments: { action: 'status', jobId: 'execution' },
+  });
+  expect(report.mock.calls.at(-1)?.[0].state).toBe(state);
+  expect(read.mock.calls.filter(([, , body]) => JSON.stringify(body).includes('generate'))).toHaveLength(0);
+});
+
+it('coalesces online, visible, pageshow and focus and only reads the tracked execution', async () => {
+  lease.reporter.created(job());
+  hide();
+  connect(false);
+  await vi.advanceTimersByTimeAsync(1000);
+  read.mockResolvedValue({ job: saved });
+  connect(true);
+  hidden = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  window.dispatchEvent(new Event('pageshow'));
+  window.dispatchEvent(new Event('focus'));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(read.mock.calls.map(([, , body]) => body)).toEqual([
+    { name: 'openmotion_assets_use', channel: 'gui', arguments: { action: 'status', jobId: 'execution' } },
+  ]);
+  expect(report.mock.calls.at(-1)?.[0].state).toBe('SUCCEEDED');
+});

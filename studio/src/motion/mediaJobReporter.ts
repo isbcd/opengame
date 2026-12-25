@@ -1,10 +1,8 @@
 import type { GenerationJob } from '../../../shared/gateway';
 import { gatewayRequest } from './gatewayClient';
 import { hasSavedGeneration } from './assetTasks';
+import { desktopJobsBridge, type Report, type State } from '../utils/desktopJobs';
 
-type State = 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED';
-type Report = { jobId: string; state: State; seq: number; progress?: number };
-type Bridge = { report(input: Report): Promise<{ ok: boolean; data?: null }> };
 type Job = GenerationJob & { progress?: number };
 type Entry = {
   jobId: string;
@@ -19,14 +17,6 @@ type Entry = {
   last?: Report;
   timer?: ReturnType<typeof setTimeout>;
 };
-
-function bridge() {
-  try {
-    if (typeof window === 'undefined' || window.top !== window) return;
-    const host = (window as Window & { odJobsV1?: Bridge }).odJobsV1;
-    if (typeof host?.report === 'function') return host;
-  } catch { /* Optional desktop capability. */ }
-}
 
 function stateOf(job: Job): State | undefined {
   if (job.savePending && job.state === 'completed') return 'RUNNING';
@@ -47,6 +37,7 @@ function createReporter() {
   let controller = new AbortController();
   let interval: ReturnType<typeof setInterval> | undefined;
   let refreshing = false;
+  let lastRecovery = -Infinity;
   let revision = 0;
 
   function schedule() {
@@ -75,7 +66,7 @@ function createReporter() {
       }, 500 - elapsed);
       return;
     }
-    const host = bridge();
+    const host = desktopJobsBridge();
     if (!host) return reset();
     const input: Report = { jobId: entry.jobId, state, seq: entry.seq++ };
     if (progress !== undefined) input.progress = progress;
@@ -117,7 +108,7 @@ function createReporter() {
 
   async function refresh(onlyMissing = false) {
     if (refreshing || !navigator.onLine || !jobs.size) return;
-    if (!bridge()) return reset();
+    if (!desktopJobsBridge()) return reset();
     refreshing = true;
     const signal = controller.signal;
     const request = ++revision;
@@ -142,6 +133,7 @@ function createReporter() {
   }
 
   function invalidate() {
+    lastRecovery = -Infinity;
     controller.abort();
     controller = new AbortController();
     refreshing = false;
@@ -163,7 +155,21 @@ function createReporter() {
   }
 
   function reconnect() {
+    if (!jobs.size || !navigator.onLine) return;
+    // An offline transition can cancel the first acknowledgement. Wait until
+    // visible to reconcile that batch instead of consuming its recovery event.
+    if (document.hidden && [...jobs.values()].some(entry => !entry.accepted)) {
+      schedule();
+      return;
+    }
+    // Chromium can deliver online, pageshow, visibility and focus for one return.
+    const now = performance.now();
+    if (now - lastRecovery < 500) {
+      schedule();
+      return;
+    }
     invalidate();
+    lastRecovery = now;
     void refresh();
   }
 
@@ -172,6 +178,11 @@ function createReporter() {
     else schedule();
   }
 
+  function focus() {
+    if (!document.hidden) reconnect();
+  }
+
+  window.addEventListener('focus', focus);
   window.addEventListener('online', reconnect);
   window.addEventListener('offline', invalidate);
   window.addEventListener('pageshow', reconnect);
@@ -207,6 +218,7 @@ function createReporter() {
     },
     dispose() {
       reset();
+      window.removeEventListener('focus', focus);
       window.removeEventListener('online', reconnect);
       window.removeEventListener('offline', invalidate);
       window.removeEventListener('pageshow', reconnect);
@@ -220,7 +232,7 @@ let shared: Reporter | undefined;
 let users = 0;
 
 export function acquireMediaJobReporter() {
-  if (!bridge()) return;
+  if (!desktopJobsBridge()) return;
   const reporter = shared ??= createReporter();
   users++;
   return {
