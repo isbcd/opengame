@@ -48,17 +48,17 @@ import {
   resolveMarketingStudioAccountKey,
   saveAdsHeroGuestDraft,
   setAdsStudioSeed,
-  writeSavedOutputsPanelPref,
   type UploadedSeedReference,
 } from './adsStudioSeed';
+import { provisionBoundAdsHeroRun } from './adsHeroRunProvision';
 import {
   AdsTemplateCollection,
   type AdsVerticalTrack,
 } from './AdsTemplateCollection';
 import { AdsTemplateRecreateDialog, type AdsTemplateDraft, type RecreateSinglePayload } from './AdsTemplateRecreateDialog';
+import { findCuratedAdTemplateById } from './adsTemplateLayout';
 import { reportAdsClick } from './adsTracking';
 import { curatedAdArtwork, type CuratedAdTemplate } from './curatedAdTemplates';
-import { scenarioClient } from './scenarioClient';
 import type { StudioSceneId } from './scenarioStudios';
 import '../../../packages/design-system/studio/discovery.css';
 import '../motion/sceneDiscovery.css';
@@ -235,6 +235,30 @@ export function ScenarioHub({
   const activeHeroChannel = HERO_CHANNEL_OPTIONS[heroChannelIdx] ?? HERO_CHANNEL_OPTIONS[0];
   const activeHeroStyle = HERO_STYLE_OPTIONS[heroStyleIdx] ?? HERO_STYLE_OPTIONS[0];
 
+  const latestHeroDraftRef = useRef({
+    heroUrl,
+    channelId: activeHeroChannel.id,
+    styleId: activeHeroStyle.id,
+    styleTemplateId: heroStyleTemplate?.id,
+  });
+  latestHeroDraftRef.current = {
+    heroUrl,
+    channelId: activeHeroChannel.id,
+    styleId: activeHeroStyle.id,
+    styleTemplateId: heroStyleTemplate?.id,
+  };
+
+  const persistGuestHeroDraft = useCallback((override?: { heroUrl?: string; styleTemplateId?: string }) => {
+    const current = latestHeroDraftRef.current;
+    const resolvedStyleTemplateId = override?.styleTemplateId ?? current.styleTemplateId;
+    saveAdsHeroGuestDraft({
+      heroUrl: (override?.heroUrl ?? current.heroUrl).trim(),
+      channelId: current.channelId,
+      styleId: current.styleId,
+      ...(resolvedStyleTemplateId ? { styleTemplateId: resolvedStyleTemplateId } : {}),
+    });
+  }, []);
+
   const triggerComposerPulse = useCallback(() => {
     setStyleAppliedSeq(prev => prev + 1);
     setStyleJustApplied(true);
@@ -259,6 +283,10 @@ export function ScenarioHub({
     }
     const stIdx = HERO_STYLE_OPTIONS.findIndex(opt => opt.id === restored.styleId);
     if (stIdx >= 0) setHeroStyleIdx(stIdx);
+    if (restored.styleTemplateId) {
+      const matchedTemplate = findCuratedAdTemplateById(restored.styleTemplateId);
+      if (matchedTemplate) setHeroStyleTemplate(matchedTemplate);
+    }
     triggerComposerPulse();
     toast.showToast(
       t('Restored your product brief — click send to start generating'),
@@ -422,74 +450,26 @@ export function ScenarioHub({
 
         let ensuredRun: ScenarioRun | null = null;
         if (workflowsEnabled && !cloudGuest && scenarioDef) {
-          try {
-            const briefPayload: Record<string, string | string[]> = {
-              idea: ideaPart || visiblePrompt,
-              aspect: activeHeroChannel.aspect,
-              language: locale,
-              ...(urlPart ? { pageUrl: urlPart } : {}),
-              ...(activeHeroStyle.id !== 'auto'
-                ? { visualStyle: `${activeStyleLabel} — ${activeStyleSub}` }
-                : {}),
-            };
-            const created = await scenarioClient.create({
-              requestId: `ads-hub-create-${requestToken}`,
-              scenarioId: targetId,
-              title: chatTitle,
-              brief: briefPayload,
-              locale,
-            });
-            ensuredRun = created.run;
-          } catch (err) {
-            if (handleAdsMonetizationError(err, { sceneId: targetId, modality: 'all', onRetry: () => handleHeroStart(overrideBrief, { isRetry: true }) })) {
-              return;
-            }
-            console.warn('[marketing-studio] scenarioClient.create failed; launching Super Agent without bound run', err);
-            ensuredRun = null;
-          }
-
-          if (heroPhoto?.uploaded && ensuredRun) {
-            try {
-              const added = await scenarioClient.addPool({
-                runId: ensuredRun.id,
-                expectedRevision: ensuredRun.revision,
-                requestId: `ads-hub-pool-${requestToken}`,
-                items: [{
-                  ref: {
-                    type: 'asset',
-                    assetId: heroPhoto.uploaded.reference.assetId,
-                    versionId: heroPhoto.uploaded.reference.versionId,
-                  },
-                  label: heroPhoto.uploaded.name,
-                  tags: ['product', 'product-photo'],
-                  source: 'upload',
-                }],
-              });
-              ensuredRun = added.run;
-            } catch (err) {
-              console.warn('[marketing-studio] scenarioClient.addPool failed; keeping created run', err);
-            }
-          }
-
-          for (const stepId of skippedSteps) {
-            if (!ensuredRun || !ensuredRun.steps[stepId]) continue;
-            try {
-              const updated = await scenarioClient.updateStep({
-                runId: ensuredRun.id,
-                expectedRevision: ensuredRun.revision,
-                requestId: `ads-hub-skip-${stepId}-${requestToken}`,
-                stepId,
-                status: 'skipped',
-              });
-              ensuredRun = updated.run;
-            } catch (err) {
-              console.warn(`[marketing-studio] scenarioClient.updateStep(${stepId}) failed; keeping created run`, err);
-            }
-          }
-
-          if (ensuredRun) {
-            writeSavedOutputsPanelPref(ensuredRun.id, true);
-          }
+          const provisioned = await provisionBoundAdsHeroRun({
+            requestToken,
+            targetId,
+            chatTitle,
+            idea: ideaPart || visiblePrompt,
+            aspect: activeHeroChannel.aspect,
+            locale,
+            urlPart,
+            visualStyle: activeHeroStyle.id !== 'auto' ? `${activeStyleLabel} — ${activeStyleSub}` : undefined,
+            uploadedPhoto: heroPhoto?.uploaded ?? null,
+            skippedSteps,
+            onCreateError: err =>
+              handleAdsMonetizationError(err, {
+                sceneId: targetId,
+                modality: 'all',
+                onRetry: () => handleHeroStart(overrideBrief, { isRetry: true }),
+              }),
+          });
+          if (provisioned.aborted) return;
+          ensuredRun = provisioned.run;
         }
 
         const isQuickHero = activeHeroChannel.id === 'quick-hero';
@@ -509,6 +489,7 @@ export function ScenarioHub({
           uploadedPhoto: heroPhoto?.uploaded ?? null,
           heroStyleTemplate,
           channelAspect: activeHeroChannel.aspect,
+          workflowChannel: activeHeroChannel.id,
           activeChannelLabel,
           activeChannelTrigger,
           activeChannelSub,
@@ -621,7 +602,12 @@ export function ScenarioHub({
       setHeroChannelIdx(0);
       const notice = FULL_KIT_FALLBACK_NOTICE[kitActionMode];
       const onAction = notice.actionKind === 'guest-signin'
-        ? (chrome?.startGuestSignIn ? () => chrome.startGuestSignIn?.({ action: 'use_template', templateId: template.id }) : undefined)
+        ? (chrome?.startGuestSignIn
+            ? () => {
+                persistGuestHeroDraft({ styleTemplateId: template.id });
+                chrome.startGuestSignIn?.({ action: 'use_template', templateId: template.id });
+              }
+            : undefined)
         : (chrome?.openSubscriptionSettings ? () => chrome.openSubscriptionSettings?.() : undefined);
       toast.showToast(
         t(notice.messageKey),
@@ -635,7 +621,7 @@ export function ScenarioHub({
     window.setTimeout(() => {
       heroInputRef.current?.focus();
     }, 220);
-  }, [account?.hasBalance, account?.plan, chrome, cloudGuest, t, toast, triggerComposerPulse]);
+  }, [account?.hasBalance, account?.plan, chrome, cloudGuest, persistGuestHeroDraft, t, toast, triggerComposerPulse]);
 
   const handleHeroUpgradeToKit = (_scenarioId: ScenarioId, payload: RecreateSinglePayload) => {
     applyTemplateStyleToComposer(payload.template, payload.uploadedReference, payload.customProductPreview);
@@ -711,10 +697,13 @@ export function ScenarioHub({
               activeHeroStyle={activeHeroStyle}
               onSelectStyleIdx={setHeroStyleIdx}
               onAgentSelectionChange={handleHeroAgentSelectionChange}
-              onGuestModelPick={() => {
+              onGuestModelPick={entryId => {
+                persistGuestHeroDraft();
                 chrome?.startGuestSignIn?.({
                   action: 'create_brief',
                   hookId: 'model_picker_upgrade',
+                  entryId,
+                  signInClickTracked: true,
                 });
               }}
               heroSubmitting={heroSubmitting}

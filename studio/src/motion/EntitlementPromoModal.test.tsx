@@ -342,6 +342,57 @@ describe('EntitlementPromoModal (retired marketing modal -> direct handoff)', ()
 
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(readAuthPendingDraft()).toMatchObject({ instruction: 'keep me' });
+    expect(mocks.trackV2ElementClicked).toHaveBeenCalledWith(
+      expect.objectContaining({
+        area: 'entitlement_gate',
+        element: 'dismiss',
+        option_value: 'escape_key',
+        hook_id: 'onboarding_signin',
+      }),
+      expect.any(Object),
+    );
+  });
+
+  it('emits symmetric dismiss(close_button) on Cancel button click and skips duplicate sign_in click when signInClickTracked=true', () => {
+    const assign = vi.fn();
+    vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign } as Location);
+    const onClose = vi.fn();
+
+    act(() => {
+      root.render(
+        <EntitlementPromoModal
+          open
+          mode="guest"
+          hookId="model_picker_upgrade"
+          entryId="entry-tracked-1"
+          signInClickTracked
+          attribution={{ studioId: 'ads' }}
+          returnTo="/studios/ads"
+          onClose={onClose}
+        />,
+      );
+    });
+
+    expect(mocks.trackV2ElementClicked).not.toHaveBeenCalledWith(
+      expect.objectContaining({ element: 'sign_in' }),
+      expect.anything(),
+    );
+
+    const cancelBtn = document.querySelector<HTMLButtonElement>('.motion-loading button')!;
+    expect(cancelBtn).not.toBeNull();
+    act(() => cancelBtn.click());
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mocks.trackV2ElementClicked).toHaveBeenCalledWith(
+      expect.objectContaining({
+        area: 'entitlement_gate',
+        element: 'dismiss',
+        option_value: 'close_button',
+        hook_id: 'model_switcher_gate',
+        entry_id: 'entry-tracked-1',
+      }),
+      { studio: 'ads' },
+    );
   });
 
   it('announces a late verified session after unmount without replaying the cancelled prompt', async () => {

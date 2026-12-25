@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiUrl } from '../../../shared/api-paths';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
+import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config.ts';
 import { I18nProvider } from '../i18n/I18n';
 import {
   closeMonetizationGate,
@@ -504,5 +505,84 @@ describe('DeliverableKitBundleCard', () => {
     const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
     expect(view.getUint32(0, true)).toBe(0x04034b50);
     expect(parseZipEntryNames(zip)).toEqual(['kit/hello.txt']);
+  });
+
+  it('tracks v2 element_viewed once per singleHeroForExpand and element_clicked on MarketingKitExpandCard CTA', async () => {
+    const sent: Array<{ event_name: string; studio: string; properties: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input, init?: RequestInit) => {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as { events?: typeof sent };
+        if (Array.isArray(parsed.events)) sent.push(...parsed.events);
+        return Response.json({ ok: true });
+      }),
+    );
+    trackingV2.configureTrackingV2(
+      buildBrowserTrackingRuntimeConfig({
+        protocol: 'v2',
+        env: 'test',
+        surface: 'cloud_web',
+        posthogEnabled: true,
+        allowlistEnabled: true,
+        appVersion: '2.0.0',
+        appCommit: '1234567',
+        testRunId: '55555555-5555-4555-8555-555555555555',
+      }),
+    );
+    const onExpandToFullKit = vi.fn();
+    const renderTree = () => (
+      <I18nProvider initialLocale="en">
+        <DeliverablesTurnGroup
+          deliverableArtifacts={[imageArtifact]}
+          heroDeliverables={[imageArtifact]}
+          supportingAssets={[]}
+          heroPreviewGallery={[imageArtifact]}
+          useHeroSingleLayout
+          chatId="chat-hero-expand"
+          onOpenArtifactId={vi.fn()}
+          onExpandToFullKit={onExpandToFullKit}
+        />
+      </I18nProvider>
+    );
+
+    try {
+      await act(async () => root.render(renderTree()));
+      await act(async () => root.render(renderTree()));
+      await trackingV2.flushTrackingV2();
+
+      const views = sent.filter(e => e.event_name === 'element_viewed');
+      expect(views).toHaveLength(1);
+      expect(views[0]).toMatchObject({
+        studio: 'motion',
+        properties: {
+          page: 'chat',
+          area: 'chat_action_card',
+          element: 'cta_primary',
+          work_id: imageArtifact.assetId,
+        },
+      });
+
+      const cta = host.querySelector<HTMLButtonElement>('[data-kit-expand-card] button')!;
+      expect(cta).not.toBeNull();
+      await act(async () => cta.click());
+      await trackingV2.flushTrackingV2();
+
+      expect(onExpandToFullKit).toHaveBeenCalledExactlyOnceWith(imageArtifact);
+      const clicks = sent.filter(e => e.event_name === 'element_clicked');
+      expect(clicks).toHaveLength(1);
+      expect(clicks[0]).toMatchObject({
+        studio: 'motion',
+        properties: {
+          page: 'chat',
+          area: 'chat_action_card',
+          element: 'cta_primary',
+          option_value: 'expand_marketing_kit',
+          work_id: imageArtifact.assetId,
+        },
+      });
+    } finally {
+      trackingV2.resetTrackingV2ForTests();
+      vi.unstubAllGlobals();
+    }
   });
 });

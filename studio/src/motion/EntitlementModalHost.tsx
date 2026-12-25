@@ -6,6 +6,7 @@ import { useI18n } from '../i18n/I18n';
 import { resolveNavTrackingPage, resolveV2PageArrival } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
+import { hostedPopupApi } from '../utils/hostedPopup';
 import { isDesktopApp } from '../utils/platformHost';
 import { cancelAuthPendingIntent, currentReturnToPath } from './authRecoveryStore';
 import { newCampaignEntryId } from './campaignAttribution';
@@ -24,7 +25,7 @@ import {
 } from './entitlementModalBus';
 import { gatewayRequest } from './gatewayClient';
 import { cancelActiveAuthPopup } from './popupAuth';
-import { getV2ActivePageContext, trackV2ElementViewedWithEntryId } from './trackingV2';
+import { getV2ActivePageContext, trackV2ElementClicked, trackV2ElementViewedWithEntryId } from './trackingV2';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { readWorkspacePage } from './workspacePageRouting';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
@@ -76,7 +77,7 @@ function emitHostExposure(
   request: EntitlementModalRequest & { entryId: string },
   callerEntryId: string | undefined,
 ): string {
-  if (typeof window === 'undefined') return request.entryId;
+  if (typeof window === 'undefined' || request.mode !== 'guest') return request.entryId;
   // Section 7.1 Rule 3: outer modal host owns the single `element_viewed` exposure;
   // inner `EntitlementPromoModal` / direct handoff MUST NOT emit duplicate exposure events.
   const activeCtx = getV2ActivePageContext();
@@ -107,7 +108,7 @@ function emitHostExposure(
     },
     {
       studio: request.attribution?.studioId ?? activeCtx?.studio ?? fallbackArrival?.studio,
-      workType: request.attribution?.modality === 'video' ? 'motion' : undefined,
+      workType: request.attribution?.workType ?? (request.attribution?.modality === 'video' ? 'motion' : undefined),
       viewKey,
     },
   );
@@ -165,11 +166,27 @@ export function EntitlementModalHost() {
     }
   };
 
-  const closeDirect = (id: number, cancelled: boolean) => {
+  const closeDirect = (id: number, cancelled: boolean, dismissMethod?: 'close_button' | 'escape_key') => {
     const current = activeRef.current;
     clearDirectRefs(id);
     dismissFailureToast();
     if (cancelled && current?.kind === 'direct' && current.id === id) {
+      if (dismissMethod) {
+        const ctx = routeCtxRef.current;
+        trackV2ElementClicked(
+          {
+            page: ctx.page,
+            ...(ctx.scene ? { scene: ctx.scene } : {}),
+            area: 'entitlement_gate',
+            element: 'dismiss',
+            option_value: dismissMethod,
+            hook_id: normalizeHookId(current.request.hookId),
+            entry_id: current.request.entryId,
+            ...templateTrackingIds(current.request.attribution),
+          },
+          { studio: current.request.attribution?.studioId ?? ctx.studio },
+        );
+      }
       cancelAuthPendingIntent();
       current.request.onAuthCancel?.();
     }
@@ -180,7 +197,7 @@ export function EntitlementModalHost() {
     setActive(prev => (prev?.id === id ? null : prev));
   };
 
-  const runDirectAttempt = (id: number, request: EntitlementModalRequest & { entryId: string }) => {
+  const runDirectAttempt = (id: number, request: EntitlementModalRequest & { entryId: string }, isRetry = false) => {
     dismissFailureToast();
     activeDirectAbortRef.current?.abort();
     activeDirectIdRef.current = id;
@@ -205,6 +222,7 @@ export function EntitlementModalHost() {
     const handle = startDirectGuestSignIn({
       hookId: request.hookId,
       entryId: request.entryId,
+      signInClickTracked: isRetry ? false : request.signInClickTracked,
       attribution: request.attribution,
       returnTo: request.returnTo,
       preferPopup: request.preferPopup,
@@ -260,7 +278,7 @@ export function EntitlementModalHost() {
             key: `retry-signin-${id}-${attemptSeq}`,
             onClick: () => {
               if (!isCurrent()) return;
-              runDirectAttempt(id, request);
+              runDirectAttempt(id, request, true);
             },
           },
         );
@@ -322,7 +340,7 @@ export function EntitlementModalHost() {
         return;
       }
 
-      if (isEmbeddedAuthEnabled() && !isDesktopApp()) {
+      if ((hostedPopupApi || isEmbeddedAuthEnabled()) && !isDesktopApp()) {
         const embeddedState: ActiveEmbeddedRequest = { kind: 'embedded', id, request: resolvedRequest };
         activeRef.current = embeddedState;
         setEntitlementModalOpenSignal(true);
@@ -347,7 +365,7 @@ export function EntitlementModalHost() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
-      closeDirect(activeId, true);
+      closeDirect(activeId, true, 'escape_key');
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -378,7 +396,7 @@ export function EntitlementModalHost() {
 
   // Warm the embedded modal chunk during browser idle only when embedded auth is enabled.
   useEffect(() => {
-    if (typeof window === 'undefined' || !isEmbeddedAuthEnabled() || isDesktopApp()) return;
+    if (typeof window === 'undefined' || !(hostedPopupApi || isEmbeddedAuthEnabled()) || isDesktopApp()) return;
     let idleId: number | null = null;
     let timerId: number | null = null;
     const scheduleWarmup = () => {
@@ -486,6 +504,7 @@ export function EntitlementModalHost() {
       mode={active.request.mode}
       hookId={active.request.hookId}
       entryId={active.request.entryId}
+      signInClickTracked={active.request.signInClickTracked}
       attribution={active.request.attribution}
       returnTo={active.request.returnTo}
       preferPopup={active.request.preferPopup}
@@ -493,6 +512,7 @@ export function EntitlementModalHost() {
       pendingRedirectDraft={active.request.pendingRedirectDraft}
       onBeforeAuthRedirect={active.request.onBeforeAuthRedirect}
       onAuthSuccess={active.request.onAuthSuccess}
+      onOfferContinue={active.request.onOfferContinue}
       onCompleted={() => setActive(current => (current?.id === active.id ? null : current))}
       onClose={() => {
         // Dismissing the guest sign-in prompt cancels the login intent saved by the click.
@@ -510,7 +530,7 @@ export function EntitlementModalHost() {
       <StudioToastViewport toasts={toast.toasts} dismissToast={handleDismissToast} />
       {embeddedOverlay}
       {active?.kind === 'direct' && active.redirecting && (
-        <DirectSignInOverlay onCancel={() => closeDirect(active.id, true)} />
+        <DirectSignInOverlay onCancel={() => closeDirect(active.id, true, 'close_button')} />
       )}
     </>
   );

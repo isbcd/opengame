@@ -47,6 +47,26 @@ function adsV2Context(hints: AdsWorkTypeHint = {}): { studio: typeof ADS_V2_STUD
   return { studio: ADS_V2_STUDIO, workType: resolveAdsV2WorkType(hints) };
 }
 
+const ADS_V2_OPTION_ALIASES: Readonly<Record<string, string>> = {
+  'bf-studio': 'style_studio',
+  bf_studio: 'style_studio',
+  'bf-luxury': 'style_luxury',
+  bf_luxury: 'style_luxury',
+  'bf-bold': 'style_bold',
+  bf_bold: 'style_bold',
+  'bf-lifestyle': 'style_lifestyle',
+  bf_lifestyle: 'style_lifestyle',
+  'black-friday': 'marketing_campaign',
+  black_friday: 'marketing_campaign',
+};
+
+function toAdsV2Option(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim().toLowerCase();
+  const mapped = ADS_V2_OPTION_ALIASES[trimmed] ?? raw;
+  return sanitizeSnakeEnum(mapped);
+}
+
 /** One page_view per Ads Studio hub activation (v2 page_viewed is centralized in WorkspaceFrame.tsx). */
 export function reportAdsHubPageView(hasProject: boolean): void {
   send('page_view', {
@@ -96,6 +116,9 @@ const ADS_V2_ELEMENT_MAP: Partial<Record<Click['element'], string>> = {
 function resolveAdsV2Element(area: AdsArea, element: Click['element']): string {
   if (element === 'start_use') {
     return area === 'ads_recreate' ? 'recreate_template' : 'start_entry';
+  }
+  if (area === 'ads_recreate' && element === 'open_studio') {
+    return 'recreate_template';
   }
   if (element === 'expand_preview' && area === 'ads_workbench') {
     return 'open_detail';
@@ -239,13 +262,13 @@ export function reportAdsClick(
     ...(templateAction ? { template_action: templateAction } : {}),
     ...(promptEdited === undefined ? {} : { prompt_edited: promptEdited }),
   });
-  const v2Area = ADS_V2_AREA_MAP[area];
+  const v2Area = area === 'ads_hero' && element === 'try_prompt' ? 'composer' : ADS_V2_AREA_MAP[area];
   const v2Element = resolveAdsV2Element(area, element);
   const validTemplateId = sanitizeV2EntityId(templateId);
   const isHeroPinToggle = area === 'ads_hero' && (element === 'expand_preview' || element === 'restore_preview');
   const optionValue = isHeroPinToggle
     ? (element === 'expand_preview' ? 'on' : 'off')
-    : sanitizeSnakeEnum(resolvedFilter ?? templateAction ?? sceneId);
+    : toAdsV2Option(resolvedFilter ?? templateAction ?? sceneId);
   const v2Position = typeof position === 'number' && Number.isFinite(position)
     ? Math.max(0, Math.floor(position)) + 1
     : undefined;
@@ -257,6 +280,44 @@ export function reportAdsClick(
     ...(optionValue ? { option_value: optionValue } : {}),
     ...(v2Position !== undefined ? { position: v2Position } : {}),
   }, adsV2Context({ workTypeHint, modality, filterValue: resolvedFilter, sceneId }));
+}
+
+/** Direct v2 interaction helper for Marketing Studio hero composer controls. */
+export function reportAdsComposerV2Click(
+  element: 'filter' | 'upload_asset' | 'dismiss',
+  optionValue?: string,
+): void {
+  const option = toAdsV2Option(optionValue);
+  trackV2ElementClicked(
+    {
+      page: 'studio',
+      area: 'composer',
+      element,
+      ...(option ? { option_value: option } : {}),
+    },
+    { studio: 'motion' },
+  );
+}
+
+/** Direct v2 interaction helper for Marketing Studio template recreate dialog controls. */
+export function reportAdsRecreateV2Click(
+  templateId: string,
+  element: 'upload_asset' | 'dismiss' | 'toggle_instruction' | 'copy_brief' | 'open_template',
+  optionValue?: string,
+  hints: AdsWorkTypeHint = {},
+): void {
+  const validTemplateId = sanitizeV2EntityId(templateId);
+  const option = sanitizeSnakeEnum(optionValue);
+  trackV2ElementClicked(
+    {
+      page: 'template_detail',
+      area: 'template_detail',
+      element,
+      ...(validTemplateId ? { template_id: validTemplateId } : {}),
+      ...(option ? { option_value: option } : {}),
+    },
+    adsV2Context(hints),
+  );
 }
 
 /** Observed reference upload outcome in Ads Studio recreate modal or 3-step workbench. */

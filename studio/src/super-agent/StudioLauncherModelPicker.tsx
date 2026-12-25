@@ -4,9 +4,12 @@ import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { pickDefaultAgent } from '../../../shared/host-default-agent';
 import type { LocalAgent } from '../../../shared/local-agents';
 import type { SuperAgentEngine } from '../../../shared/super-agent';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { useI18n } from '../i18n/I18n';
+import { trackV2ElementClicked } from '../motion/trackingV2';
 import { openAgentRuntimesSettings, useAgentRuntimes } from '../motion/useAgentRuntimes';
 import { openAgentSettings, useLocalAgents } from '../motion/useLocalAgents';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { useCloudAccountEpoch, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { loadLastCloudModel, saveLastCloudModel } from '../utils/superAgentPreferences';
@@ -20,15 +23,18 @@ export type LauncherAgentSelection = NonNullable<SuperAgentHandoffPayload['agent
 export function StudioLauncherModelPicker({
   active,
   disabled,
+  studioId = 'super_agent',
   onSelectionChange,
   onGuestPick,
 }: {
   active: boolean;
   disabled?: boolean;
+  studioId?: 'super_agent' | 'game' | 'motion' | 'design';
   onSelectionChange: (selection: LauncherAgentSelection | null) => void;
   onGuestPick?: (entryId: string) => void;
 }) {
   const { t } = useI18n();
+  const routeCtx = useV2RouteContext({ page: 'studio', studio: studioId });
   const cloudGuest = useIsKnownCloudGuest();
   const cloudAccountEpoch = useCloudAccountEpoch();
   const externalAgentSetup = useExternalAgentSetupAvailable();
@@ -227,17 +233,28 @@ export function StudioLauncherModelPicker({
   const handleChangeSelection = useCallback((next: AgentSelection) => {
     userPickedRef.current = true;
     setUserPicked(true);
+    const modelOption = sanitizeSnakeEnum(next.model);
+    trackV2ElementClicked(
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'composer',
+        element: 'filter',
+        ...(modelOption ? { option_value: modelOption } : {}),
+      },
+      { studio: studioId },
+    );
     const isPilotPick = (next.runtimeId ?? selection.runtimeId) === PILOT_RUNTIME_ID && next.model !== 'default';
     if (isPilotPick && next.model !== lastCloudModel) {
       setLastCloudModel(next.model);
       saveLastCloudModel(next.model);
     }
     setSelection(next);
-  }, [selection.runtimeId, lastCloudModel]);
+  }, [selection.runtimeId, lastCloudModel, routeCtx.page, routeCtx.scene, studioId]);
 
   return (
     <AgentModelPicker
-      studioId="super_agent"
+      studioId={studioId}
       open={open}
       onOpenChange={setOpen}
       disabled={disabled}
