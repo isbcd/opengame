@@ -115,7 +115,7 @@ describe('Studio UI layout regressions', () => {
     const inspectorDockBlock = assetsCss.match(
       /:root\[data-motion-ui\]\[data-motion-studio\] \.om-asset-inspector-pane \.om-image-dock-composer\s*\{([\s\S]*?)\}/,
     );
-    expect(inspectorDockBlock?.[1]).toContain('padding: var(--motion-space-12);');
+    expect(inspectorDockBlock?.[1]).toContain('padding: var(--od-space-12);');
     expect(inspectorDockBlock?.[1]).toContain('overflow-y: auto;');
 
     const controlsRowBlock = assetsCss.match(/\.om-dock-controls-row\s*\{([\s\S]*?)\}/);
@@ -150,5 +150,24 @@ describe('Studio UI layout regressions', () => {
       /\.om-app-stage-body \.om-creative-workspace:has\(> \.om-studio-bar:is\(\[data-video-bar\], \[data-image-dock-bar\]\):not\(\[data-empty\]\)\) \.om-assets-page:is\(\[data-create-video-layout\], \[data-image-dock="true"\]\) \.om-assets-library\s*\{([^}]*)\}/,
     );
     expect(innerResetRule?.[1]).toContain('padding-block-start: 0;');
+  });
+
+  it('keeps the full-width stage top bar transparent at y=0 and restores frosted glass on scroll across studios', () => {
+    const cornerCss = readStudioCss('./AppsCornerEntries.module.css');
+    const barBlock = cornerCss.match(/^\.stageTopRightBar\s*\{([\s\S]*?)\}/m);
+    expect(barBlock?.[1]).toContain('position: absolute;');
+    expect(barBlock?.[1]).toContain('inset-inline: 0;');
+    expect(barBlock?.[1]).toContain('width: 100%;');
+    expect(barBlock?.[1]).toContain('background: transparent;');
+    expect(barBlock?.[1]).not.toContain('width: auto;');
+
+    const sidebarCss = readStudioCss('./appSidebar.css');
+    expect(sidebarCss).toContain('.om-app-stage-body > :is(.om-stage-top-right-bar, .om-app-collapsed-bar[data-variant=\'bar\']:not([data-under-top-nav=\'true\'])) {');
+    expect(sidebarCss).not.toContain('.om-stage-top-right-bar:has(> [data-media-tabs]:not(:empty))');
+    const scrollTimelineBlock = sidebarCss.match(
+      /@supports \(timeline-scope: --stage-scroll\) and \(animation-timeline: scroll\(\)\)\s*\{([\s\S]*?)animation: stage-header-glass/,
+    );
+    expect(scrollTimelineBlock?.[1]).toContain('.om-explore,');
+    expect(scrollTimelineBlock?.[1]).not.toContain('.om-explore:not(.om-ads-framer-hub');
   });
 });

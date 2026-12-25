@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
-import { Button } from 'open-design-ui/button';
+import { Button, buttonClasses, buttonSizes } from 'open-design-ui-studio/button';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
+import { RiArrowRightUpLine, RiCloseLine, RiSparklingFill } from 'open-design-ui-studio/icons';
 import { isDesktopApp, openBillingAndRefreshOnFocus } from '../../utils/platformHost';
 import { safeLocalStorage } from '../../utils/safeStorage';
 import {
@@ -223,13 +223,13 @@ export function McpPostCopyUpsellCard({
     >
       <div className={styles.lead}>
         <span className={styles.icon} aria-hidden="true">
-          <RemixIcon name="sparkling-fill" size={14} />
+          <RiSparklingFill size={14} />
         </span>
         <span className={styles.copy}>{copy}</span>
       </div>
       <div className={styles.actions}>
         <a
-          className={styles.cta}
+          className={buttonClasses('primary', buttonSizes.xs)}
           href={href}
           {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
           data-testid="mcp-post-copy-upsell-cta"
@@ -239,18 +239,15 @@ export function McpPostCopyUpsellCard({
           }}
         >
           <span>{ctaLabel}</span>
-          <RemixIcon name="arrow-right-up-line" size={13} aria-hidden="true" />
+          <RiArrowRightUpLine size={13} aria-hidden="true" />
         </a>
         <Button
-          variant="plain"
+          variant="ghost" size="xxs" icon={<RiCloseLine size={14} />}
           type="button"
-          className={styles.dismiss}
           aria-label={t('Dismiss')}
           data-testid="mcp-post-copy-upsell-dismiss"
           onClick={handleDismiss}
-        >
-          <RemixIcon name="close-line" size={14} aria-hidden="true" />
-        </Button>
+        />
       </div>
     </div>
   );
