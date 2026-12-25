@@ -50,6 +50,7 @@ export function useInstantStarterPreview(params: {
   locale: string;
   t: Translate;
   cloudGuest: boolean;
+  homeVisit?: number;
   requestedMode: SuperAgentCreationModeId | null;
   chatId: string | null;
   activeChat: SuperAgentChat | null;
@@ -64,6 +65,7 @@ export function useInstantStarterPreview(params: {
     locale,
     t,
     cloudGuest,
+    homeVisit,
     requestedMode,
     chatId,
     activeChat,
@@ -102,6 +104,18 @@ export function useInstantStarterPreview(params: {
     });
   }, [clearInstantPreviewTimers, newViewerTabId, setActiveTabId, setOpenTabIds, setViewerExpanded, setViewerOpen]);
 
+  const prevHomeVisitRef = useRef(homeVisit);
+  useEffect(() => {
+    if (prevHomeVisitRef.current === homeVisit) return;
+    prevHomeVisitRef.current = homeVisit;
+    clearInstantPreview();
+  }, [homeVisit, clearInstantPreview]);
+  const prevGuestRef = useRef(cloudGuest);
+  useEffect(() => {
+    const changed = prevGuestRef.current !== cloudGuest;
+    prevGuestRef.current = cloudGuest;
+    if (changed && !cloudGuest) clearInstantPreview();
+  }, [cloudGuest, clearInstantPreview]);
   const prevRequestedModeRef = useRef(requestedMode);
   useEffect(() => {
     if (prevRequestedModeRef.current === requestedMode) return;
@@ -225,8 +239,10 @@ export function useInstantStarterPreview(params: {
   return {
     instantPreview,
     clearInstantPreview,
-    handleRunInstantStarter,
-    handleResolveInstantHandoff,
-    handleHandoffInstantStarter,
+    streamProps: {
+      onRunInstantStarter: handleRunInstantStarter,
+      onResolveInstantHandoff: handleResolveInstantHandoff,
+      onHandoffInstantStarter: handleHandoffInstantStarter,
+    },
   };
 }

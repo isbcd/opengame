@@ -1402,13 +1402,15 @@ export function ConversationStream({
         onBeforeAuthRedirect: () => {
           if (isCurrentDraft()) saveRedirectDraft();
         },
-        onAuthSuccess: () => {
-          if (!mountedRef.current || !activeRef.current || guestSignInIntentRef.current !== entryId || !resolvedInstantHandoff) return;
-          guestSignInIntentRef.current = null;
-          if (cloudGuestRef.current) { saveRedirectDraft(); return; }
-          try { if (readStorage('session', GUEST_SEND_DRAFT_KEY) === serializedDraft) writeStorage('session', GUEST_SEND_DRAFT_KEY, null); } catch { /* fail-open: session draft cleanup is best-effort */ }
-          applyRestoredGuestDraft(draft);
-        },
+        ...(resolvedInstantHandoff ? {
+          onAuthSuccess: () => {
+            if (!mountedRef.current || !activeRef.current || guestSignInIntentRef.current !== entryId) return;
+            guestSignInIntentRef.current = null;
+            if (cloudGuestRef.current) { saveRedirectDraft(); return; }
+            try { if (readStorage('session', GUEST_SEND_DRAFT_KEY) === serializedDraft) writeStorage('session', GUEST_SEND_DRAFT_KEY, null); } catch { /* fail-open: session draft cleanup is best-effort */ }
+            applyRestoredGuestDraft(draft);
+          },
+        } : {}),
         onAuthCancel: () => {
           if (guestSignInIntentRef.current === entryId) guestSignInIntentRef.current = null;
           try {
