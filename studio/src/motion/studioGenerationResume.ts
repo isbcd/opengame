@@ -1,9 +1,8 @@
 import type { AssetDraft } from './AssetComposer';
 import {
   armGuestStudioAutoSubmit, clearGuestStudioAutoSubmit, currentReturnToPath,
-  hasPendingGuestStudioAutoSubmit, PENDING_DRAFT_TTL_MS, readPersistedStudioDrafts,
+  readPendingGuestStudioAutoSubmit, PENDING_DRAFT_TTL_MS, readPersistedStudioDrafts,
 } from './authRecoveryStore';
-import { GUEST_STUDIO_AUTOSUBMIT_KEY, studioSessionStorage } from './studioDraftSession';
 import { getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch } from './swrCache';
 
 // Only the active login can issue a ticket. Never copy draft content into shared storage.
@@ -45,11 +44,9 @@ export async function consumeGenerationResume(
   draftKey: string, model: string, draft: AssetDraft, lowBalance: boolean,
   submit: (resumed: boolean) => void, showBalance: () => void,
 ) {
-  if (!hasPendingGuestStudioAutoSubmit(draftKey, Date.now(), model)) return;
-  const storage = studioSessionStorage();
-  const raw = storage?.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
-  if (!raw) return;
-  const { ticket, input, returnTo } = JSON.parse(raw);
+  const entry = readPendingGuestStudioAutoSubmit(draftKey, Date.now(), model);
+  if (!entry) return;
+  const { ticket, input, returnTo } = entry;
   clearGuestStudioAutoSubmit(draftKey);
   if (!ticket) return submit(false);
   const epoch = getPrivateStorageEpoch();
@@ -58,7 +55,8 @@ export async function consumeGenerationResume(
     await navigator.locks.request(ticketKey, () => {
       if (localStorage.getItem(ticketKey) !== ticket) return;
       localStorage.removeItem(ticketKey);
-      if (!getPrivateSwrIdentity() || !isCurrentPrivateStorageEpoch(epoch) ||
+      const saved = readPersistedStudioDrafts<AssetDraft>()[draftKey];
+      if (!saved || snapshot(saved) !== input || !getPrivateSwrIdentity() || !isCurrentPrivateStorageEpoch(epoch) ||
           currentReturnToPath() !== returnTo || snapshot(draft) !== input) return;
       if (lowBalance) showBalance();
       else submit(true);

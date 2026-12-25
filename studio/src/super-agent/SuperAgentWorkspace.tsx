@@ -1749,6 +1749,7 @@ export function SuperAgentWorkspace({
     requestId?: string;
     turn?: SuperAgentTurnInput;
     selectionOverride?: AgentSelection;
+    guestOwner?: import('./guestAgentSend').GuestAgentOwner;
   }): Promise<SuperAgentChat> => {
     const routeAtRequest = routedChatIdRef.current;
     // The composer belongs to the conversation on screen and to its blank-draft generation, so a creation that
@@ -1770,7 +1771,7 @@ export function SuperAgentWorkspace({
       ...(init?.supportsChoiceCard !== undefined ? { supportsChoiceCard: init.supportsChoiceCard } : {}),
       ...(init?.requestId ? { requestId: init.requestId } : {}),
       ...(init?.turn ? { turn: init.turn } : {}),
-    });
+    }, ...(init?.guestOwner ? [init.guestOwner] as const : []));
     if (routedChatIdRef.current !== routeAtRequest || composerScopeRef.current.key !== scopeKeyAtRequest) {
       if (upsertGlobalConversation) upsertGlobalConversation(conversation, summarizeSuperAgentChat(conversation));
       else setConversations(prev => upsertChatSummary(prev, conversation));
@@ -2087,6 +2088,7 @@ export function SuperAgentWorkspace({
       overrideAttachments?: SuperAgentResourceAttachment[];
       initialArtifact?: Partial<SuperAgentArtifact>;
       followUpBehavior?: SuperAgentFollowUpMode;
+      guestOwner?: import('./guestAgentSend').GuestAgentOwner;
       /** Reuse a caller-owned requestId so retries of the same logical send are deduplicated by the gateway. */
       requestId?: string;
       /** Told which conversation the message went to (the running one, or the one created for it). */
@@ -2110,6 +2112,7 @@ export function SuperAgentWorkspace({
     const scopeStillOwned = () => composerScopeRef.current.key === sendScopeKey;
     beginSending();
     try {
+      if (meta?.guestOwner && activeChat) return false;
       const requestId = meta?.requestId ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
         : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
@@ -2177,12 +2180,17 @@ export function SuperAgentWorkspace({
         applyChatSnapshot(result.conversation, false);
       } else {
         // A new conversation and its first message go in one request, so a failed send leaves no empty one.
-        const created = await createChat({ ...init, ...(meta?.requestId ? { requestId: meta.requestId } : {}), turn: turnPayload });
+        const created = await createChat({ ...init, guestOwner: meta?.guestOwner, ...(meta?.requestId ? { requestId: meta.requestId } : {}), turn: turnPayload });
         meta?.onTargetChat?.(created.id);
       }
       if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
       return true;
     } catch (error) {
+      if (meta?.guestOwner && error instanceof Error && 'code' in error &&
+          (error.code === 'DRAFT_OWNER_MISMATCH' || error.code === 'DRAFT_WORKSPACE_MISMATCH')) {
+        showToast(t('Your account or workspace changed. Review your draft before sending.'), 'error', 'feedback');
+        return false;
+      }
       if (error instanceof Error && 'code' in error && error.code === 'MODEL_UNAVAILABLE') refreshRuntimes();
       const activeRunning = conversations.filter(item => item.state === 'running').length;
       const gateHandled = handleMonetizationGateError(error, {

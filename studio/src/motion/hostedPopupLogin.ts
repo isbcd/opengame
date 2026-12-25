@@ -18,7 +18,7 @@ interface Options {
   onExchanging?: () => void;
   disconnect: (providerFailed: boolean) => void;
   beforeRedirect: (blocked: boolean) => void;
-  complete: (result: { method: 'provider' } | { method: 'email'; ownerEpoch?: number }) => void;
+  complete: (result: { method: 'provider' } | { method: 'email'; ownerEpoch?: number }, account: import('./cloudAccountTypes').CloudAccountSummary) => void;
   cancel: () => void;
 }
 
@@ -119,7 +119,7 @@ export function beginStudioLogin(options: Options) {
       abort();
       cancelAuthPendingIntent();
       dispatchPrivateAccountChanged(false);
-      options.complete(expectedEmail === undefined ? { method: 'provider' } : { method: 'email', ownerEpoch: emailOwnerEpoch });
+      options.complete(expectedEmail === undefined ? { method: 'provider' } : { method: 'email', ownerEpoch: emailOwnerEpoch }, confirmed);
     } catch {
       fallback();
     } finally {

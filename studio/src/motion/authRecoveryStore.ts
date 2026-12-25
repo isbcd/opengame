@@ -371,6 +371,9 @@ export function clearAuthPendingDraft(): void {
 }
 
 interface GuestStudioAutoSubmitEntry {
+  ticket?: string;
+  returnTo?: string;
+  input?: string;
   model?: string;
   draftKey: string;
   savedAt: number;
@@ -421,28 +424,32 @@ export function clearGuestStudioAutoSubmit(draftKey?: string): void {
 }
 
 export function hasPendingGuestStudioAutoSubmit(draftKey: string, nowMs = Date.now(), selectedModel?: string): boolean {
-  if (typeof window === 'undefined' || !draftKey) return false;
+  return Boolean(readPendingGuestStudioAutoSubmit(draftKey, nowMs, selectedModel));
+}
+
+export function readPendingGuestStudioAutoSubmit(draftKey: string, nowMs = Date.now(), selectedModel?: string): Partial<GuestStudioAutoSubmitEntry> | null {
+  if (typeof window === 'undefined' || !draftKey) return null;
   try {
     const url = new URL(window.location.href);
     if (url.searchParams.get('auth_cancelled') === '1') {
       clearGuestStudioAutoSubmit(draftKey);
-      return false;
+      return null;
     }
     const raw = studioSessionStorage()?.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
-    if (!raw) return false;
+    if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<GuestStudioAutoSubmitEntry>;
-    if (parsed.draftKey !== draftKey) return false;
+    if (parsed.draftKey !== draftKey) return null;
     if (selectedModel && parsed.model !== selectedModel) {
       clearGuestStudioAutoSubmit(draftKey);
-      return false;
+      return null;
     }
     if (typeof parsed.savedAt !== 'number' || nowMs - parsed.savedAt > PENDING_DRAFT_TTL_MS) {
       studioSessionStorage()?.removeItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
-      return false;
+      return null;
     }
-    return true;
+    return parsed;
   } catch {
-    return false;
+    return null;
   }
 }
 

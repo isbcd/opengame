@@ -537,3 +537,51 @@ it('opens media sign-in in place and preserves the template model if sign-in red
     unsubscribe();
   }
 });
+
+it.each(['confirmed', 'dismissed', 'edited', 'workspace', 'account', 'reload'])(
+  'resumes the original Agent send only after a confirmed popup (%s)', async outcome => {
+    const popup = await import('../utils/hostedPopup');
+    const api = vi.spyOn(popup, 'hostedPopupApi', 'get').mockReturnValue('https://accounts.example.test');
+    const { setPrivateSwrIdentity } = await import('../motion/swrCache');
+    const requests: EntitlementModalRequest[] = [];
+    const unsubscribe = subscribeEntitlementModal(request => requests.push(request));
+    const account = { state: 'signed-in' as const, userId: 'user', activeWorkspace: { id: 'ws', role: 'owner' as const, slug: 'ws', name: 'Studio' } };
+    try {
+      render('A small garden', undefined, { key: 90, mode: null });
+      await flush();
+      await act(async () => sendButton()!.click());
+      const request = requests[0];
+      expect(request.onAgentLogin).toBeDefined();
+      if (outcome === 'dismissed') request.onAuthCancel?.();
+      if (outcome === 'edited') render('Another prompt', undefined, { key: 90, mode: null });
+      await act(async () => {
+        setPrivateSwrIdentity({ userId: 'user', workspaceId: 'ws' });
+        request.onAgentLogin?.(account);
+        request.onAgentLogin?.(account);
+        if (outcome === 'workspace') setPrivateSwrIdentity({ userId: 'user', workspaceId: 'another' });
+        if (outcome === 'account') setPrivateSwrIdentity({ userId: 'other', workspaceId: 'ws' });
+      });
+      cloudState.guest = false;
+      const options = {
+        key: outcome === 'reload' ? 91 : 90, mode: null,
+        selection: { runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: 'default', reasoning: 'default' },
+        runtimes: [{
+          id: PILOT_RUNTIME_ID, kind: 'remote-service', name: 'Cloud', status: 'online',
+          agents: [{ id: PILOT_AGENT_ID, label: 'Cloud', bin: PILOT_AGENT_ID, icon: 'cloud', website: '', installed: true, auth: 'signed-in', models: [] }],
+          runnableAgentIds: [PILOT_AGENT_ID],
+        }] as AgentRuntimeInfo[],
+      };
+      const { onSend } = render(undefined, undefined, options);
+      await flush();
+      expect(onSend).toHaveBeenCalledTimes(outcome === 'confirmed' ? 1 : 0);
+      if (outcome === 'confirmed') expect(onSend).toHaveBeenCalledWith('A small garden', expect.objectContaining({ requestId: expect.any(String) }));
+      const next = render(undefined, undefined, options);
+      await flush();
+      expect(next.onSend).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+      api.mockRestore();
+      setPrivateSwrIdentity(null);
+    }
+  },
+);

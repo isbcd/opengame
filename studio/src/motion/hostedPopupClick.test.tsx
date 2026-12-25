@@ -25,7 +25,10 @@ vi.mock('./hostedPopupLogin', () => ({
   },
 }));
 vi.mock('../api/directEmail', () => ({
-  directEmail: () => ({ transport: { start: async () => ({ kind: 'password' }) } }),
+  directEmail: () => ({ transport: {
+    start: async () => ({ kind: 'password' }),
+    password: async () => { throw { code: 'INVALID_EMAIL_OR_PASSWORD' }; },
+  } }),
 }));
 vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: null }) }));
 
@@ -119,9 +122,44 @@ it.each(['email', 'provider', 'cancel', 'change address', 'provider retry', 'sta
       const result = email && method !== 'change address'
         ? { method: 'email' as const, ownerEpoch: getPrivateStorageEpoch() + Number(method === 'stale account') }
         : { method: 'provider' as const };
-      await act(async () => { await exchange.complete(result); await exchange.complete(result); });
+      await act(async () => { await exchange.complete(result, { state: 'signed-in' }); await exchange.complete(result, { state: 'signed-in' }); });
       expect(offer).toHaveBeenCalledTimes(method === 'email' || method === 'provider' ? 1 : 0);
       expect(readAuthPendingDraft()).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  },
+);
+
+it.each(['email', 'failed email', 'provider', 'retry', 'blocked', 'mismatch', 'cancel'])(
+  'hands generation to the original confirmed login or blocked popup only (%s)', async method => {
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    const resume = vi.fn();
+    try {
+      await act(async () => root.render(<EmbeddedLoginModal open mode="guest" hookId="studio_generate"
+        onGenerationLogin={resume} onClose={() => {}} />));
+      const email = method.includes('email');
+      if (email) {
+        const submit = () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await act(async () => { submit(); });
+        if (method === 'failed email') await act(async () => { submit(); });
+      } else {
+        const provider = host.querySelector<HTMLButtonElement>('[data-auth-provider=github]')!;
+        await act(async () => provider.click());
+        if (method === 'retry') await act(async () => provider.click());
+      }
+      if (method === 'cancel') await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click());
+      expect(resume).not.toHaveBeenCalled();
+      if (method === 'blocked' || method === 'mismatch') {
+        await act(async () => exchange.beforeRedirect(method === 'blocked'));
+      } else {
+        const result = email ? { method: 'email' as const, ownerEpoch: getPrivateStorageEpoch() } : { method: 'provider' as const };
+        await act(async () => { await exchange.complete(result, { state: 'signed-in' }); await exchange.complete(result, { state: 'signed-in' }); });
+      }
+      expect(resume.mock.calls).toEqual(method === 'blocked' ? [['redirect']] :
+        method === 'email' || method === 'provider' ? [['popup']] : []);
     } finally {
       act(() => root.unmount());
       host.remove();

@@ -33,6 +33,7 @@ export type EmbeddedAuthFormProps = {
   expired?: boolean;
   providerFailed?: boolean;
   initialEmail?: string;
+  onEmailFailure?: () => void;
   onEmailStart?: (email: string) => void;
   hostedRecoveryNotice?: string;
 };
@@ -179,6 +180,7 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
         await props.onAuthenticated();
       }
     } catch (failure) {
+      props.onEmailFailure?.();
       const { code = 'AUTH_UNAVAILABLE', status, retryAfterSeconds } = failure as { code?: string; status?: number; retryAfterSeconds?: number };
       setErrorCode(code);
       if (consumed.has(code) || (status && status >= 500 && !(direct && ['TURNSTILE_FAILED', 'CHALLENGE_UNAVAILABLE'].includes(code)))) setRestart(true);

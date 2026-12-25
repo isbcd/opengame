@@ -53,6 +53,22 @@ describe.each(['image', 'audio'] as const)('%s guest generation', modality => {
     expect(submit).not.toHaveBeenCalled();
     expect(balance).toHaveBeenCalledTimes(reason === 'balance' ? 1 : 0);
   });
+  it('rejects a draft edited while waiting for the other tab', async () => {
+    const lock = Promise.withResolvers<void>();
+    vi.stubGlobal('navigator', { locks: { request: async (_name: string, run: () => void) => {
+      await lock.promise;
+      run();
+    } } });
+    const resume = click();
+    setPrivateSwrIdentity({ userId: 'first' });
+    resume('popup');
+    const pending = consume();
+    savePersistedStudioDraft(key, { ...draft, parameters: { style: 'edited' } });
+    lock.resolve();
+    await pending;
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it('leaves legacy redirect submission synchronous', () => {
     armGuestStudioAutoSubmit(key, 'model');
     void consume();
