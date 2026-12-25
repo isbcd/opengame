@@ -1,10 +1,4 @@
-import { apiPath, toPublic } from '../../../../shared/public-base.ts';
-import {
-  DEFAULT_MEMORY_SAMPLE_RATE,
-  DEFAULT_MEMORY_SIGNAL_ENDPOINT,
-  installBrowserMemoryMonitor,
-  sendBrowserMemorySignal,
-} from '../../../observability/memory.ts';
+import { toPublic } from '../../../../shared/public-base.ts';
 import { tvPublicHref } from '../../../../shared/tv-route.ts';
 import { cloudScope, isCloud, isCloudGuest, setCloudGuest, standaloneWorkspace, switchWorkspace } from './api/cloud';
 import { StrictMode } from 'react';
@@ -30,7 +24,7 @@ import {
   initCloudBrowserObservability,
   setCloudObservabilityContext,
 } from './observability/cloudSentry';
-import { trackingRoute } from './tracking/page-privacy';
+import { installOpenTvCloudMemoryMonitor } from './observability/cloudMemory';
 import {
   getTrackingRuntimeStatus,
   shouldSuppressServerTracking,
@@ -65,23 +59,12 @@ function startApp() {
     : null;
   installGlobalClientDiagnostics();
   if (isCloud()) {
-    const stopMemoryMonitor = installBrowserMemoryMonitor({
-      surface: 'opentv_iframe',
-      getProductDomain: () => 'tv',
-      getRouteTemplate: () => trackingRoute(window.location.pathname),
+    const stopMemoryMonitor = installOpenTvCloudMemoryMonitor({
       embedded: studioEmbed,
-      sampleRate: DEFAULT_MEMORY_SAMPLE_RATE,
-      onSample: (sample) => {
+      getTrackingStatus: getTrackingRuntimeStatus,
+      shouldSuppressServerTracking,
+      trackSample: (sample) => {
         trackRendererMemorySample({ ...sample });
-      },
-      onThresholdSignal: (signal) => {
-        const status = getTrackingRuntimeStatus();
-        if (!isCloud() || shouldSuppressServerTracking() || !status.configured || status.locked || status.dntBlocked) {
-          return;
-        }
-        sendBrowserMemorySignal(signal, {
-          endpoint: apiPath(DEFAULT_MEMORY_SIGNAL_ENDPOINT),
-        });
       },
     });
     import.meta.hot?.dispose(stopMemoryMonitor);

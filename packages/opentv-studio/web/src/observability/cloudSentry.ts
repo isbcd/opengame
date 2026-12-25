@@ -6,7 +6,10 @@ import type {
   PrimitiveTagValue,
   WebMonitorPlugin,
 } from '@powerformer/lens';
-import { getLatestMemorySnapshot } from '../../../../observability/memory.ts';
+import {
+  getLatestMemorySnapshot,
+  sanitizeMemoryRouteTemplate,
+} from '../../../../observability/memory.ts';
 
 export const CLOUD_OBSERVABILITY_GLOBAL_KEY = '__OPENMOTION_OBSERVABILITY__' as const;
 export const DEFAULT_CLOUD_SENTRY_SAMPLE_RATE = 0.1;
@@ -269,7 +272,9 @@ function sanitizeRecord(
       out[key] =
         key === 'url' || key === 'from' || key === 'to'
           ? sanitizeCloudUrl(value)
-          : sanitizeCloudText(value);
+          : key === 'route_template'
+            ? sanitizeMemoryRouteTemplate(value)
+            : sanitizeCloudText(value);
       count += 1;
     } else if (typeof value === 'number' || typeof value === 'boolean') {
       out[key] = value;
