@@ -59,6 +59,23 @@ test('a settings save respects a concurrent review decision', async t => {
   assert.equal(current.showShareShell, false);
 });
 
+test('private profile submissions require explicit public visibility before review', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const owner = { ...author, userId: 'user-plus-1', plan: 'plus' };
+  const { submission: item } = await h.service.uploadAndDeploy(owner, { ...bundle, visibility: 'private' });
+  const input = {
+    submissionId: item.id, shareUrl: item.shareUrl, snapshotRevision: item.snapshotRevision!, updatedAt: item.updatedAt,
+  };
+  await assert.rejects(h.service.createSubmission(owner, input), { status: 409, code: 'VISIBILITY_REQUIRED' });
+  assert.equal((await h.store.getSubmission(item.id))?.visibility, 'private');
+
+  const { submission } = await h.service.createSubmission(owner, { ...input, visibility: 'public' });
+  assert.equal(submission.id, item.id);
+  assert.equal(submission.visibility, 'public');
+  assert.equal(submission.moderationStatus, 'pending');
+});
+
 for (const path of ['profile', 'settings', 'resubmit'] as const) {
   test('eligible works follow the same automatic policy through ' + path, async t => {
     const h = await createHarness({ autoApproveEnabled: true });
