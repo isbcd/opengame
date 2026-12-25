@@ -50,6 +50,25 @@ describe('OpenDesignModelGateway single video submission', () => {
     }]);
   });
 
+  it('never converts a rejected 9:16 reference into a second paid first-frame submission', async () => {
+    const calls: unknown[] = [];
+    const gateway = new OpenDesignModelGateway({
+      ...options,
+      fetcher: async (_url, init) => {
+        calls.push(JSON.parse(String(init?.body)));
+        return Response.json({ error: 'invalid_request', issues: [{ path: ['images'] }] }, { status: 400 });
+      },
+    });
+    await assert.rejects(gateway.submitTask(ctx, {
+      ...input, modelId: 'frame-only-video', parameters: { ratio: '9:16' },
+      inputs: [{ remoteAssetId: 'med_turnaround_1', role: 'reference' }],
+    }), { code: 'invalid_request', invalidParams: ['images'], retryable: false });
+    assert.deepEqual(calls, [{
+      model: 'frame-only-video', prompt: input.prompt, ratio: '9:16',
+      images: [{ asset_id: 'med_turnaround_1', role: 'reference' }],
+    }]);
+  });
+
   for (const path of ['duration', ['duration'], undefined]) {
     it(`surfaces 400 with path ${JSON.stringify(path)} without changing the request or retrying`, async () => {
       const calls: unknown[] = [];
