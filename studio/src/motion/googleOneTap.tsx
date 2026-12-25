@@ -743,8 +743,7 @@ export function useMotionGoogleOneTap({
     const postOneTap = (path: string, init: RequestInit, onHeaders?: (ok: boolean) => void) => runWithRequestTimeout(async signal => {
       const response = await fetch(path, { ...init, signal });
       if (!signal.aborted) onHeaders?.(response.ok);
-      const body: unknown = response.status === 404 && path === '/auth/one-tap/challenge'
-        ? null : await response.json().catch(() => null);
+      const body: unknown = await response.json().catch(() => null);
       return { response, body };
     }, exchangeTimeoutMs, abortController.signal);
     let credentialReceived = false;
@@ -770,7 +769,7 @@ export function useMotionGoogleOneTap({
           body: JSON.stringify({ attemptId, ...(explicitButton ? { explicit: true } : {}) }),
         });
         if (!challengeRes.ok) {
-          if (challengeRes.status !== 404 && !isStale()) {
+          if (!isStale()) {
             const errData = body as {
               code?: string;
               message?: string;

@@ -396,17 +396,13 @@ it('never requests the Google GIS script when the challenge is unavailable or re
     expect(document.querySelector(`script[src="${GOOGLE_GIS_SCRIPT_URL}"]`)).toBeNull();
     expect(document.getElementById(ONETAP_ANCHOR_ID)).toBeNull();
     expect(tracked.some(entry => entry.event === 'onetap_login_failed')).toBe(false);
-    if (status === 404) {
-      expect(tracked.some(entry => entry.event === 'onetap_prompt_observed')).toBe(false);
-    } else {
-      const observed = tracked.find(entry => entry.event === 'onetap_prompt_observed');
-      expect(observed?.properties).toMatchObject({
-        surface: 'motion_web',
-        outcome: 'challenge_failed',
-        reason: 'ONE_TAP_UNAVAILABLE',
-      });
-      expect(validProperties(studioEvents, 'onetap_prompt_observed', observed!.properties)).toBe(true);
-    }
+    const observed = tracked.find(entry => entry.event === 'onetap_prompt_observed');
+    expect(observed?.properties).toMatchObject({
+      surface: 'motion_web',
+      outcome: 'challenge_failed',
+      reason: 'ONE_TAP_UNAVAILABLE',
+    });
+    expect(validProperties(studioEvents, 'onetap_prompt_observed', observed!.properties)).toBe(true);
 
     act(() => root?.unmount());
     root = undefined;
