@@ -2634,7 +2634,7 @@ it('surfaces Game Studio on home through the top bar, the deduplicated game shel
   expect(page().specialty?.id).toBe('game');
   expect(location.pathname).toBe('/studios/game');
   const gameComposer = container.querySelector('.om-sa-stream[data-mode="game"] .om-sa-composer')!;
-  expect(gameComposer.querySelector('.om-sa-composer-top-bar')).not.toBeNull();
+  expect(gameComposer.querySelector('.om-sa-game-footer-controls')).not.toBeNull();
   expect(gameComposer.querySelector('.om-sa-active-mode-pill')).toBeNull();
 
   await visitExplore();
@@ -3121,7 +3121,9 @@ it('keeps separate drafts across workspace destinations and direct visits to Ope
   };
   const home = await fill(1);
   await click('Game Studio');
-  const game = await fill(0);
+  expect(editor().textContent).toBe('');
+  await act(async () => { editor().focus(); editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })); });
+  const game = editor().textContent; expect(game).toBeTruthy();
   await click('Motion Studio');
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-motion-tab')!.click());
   const motion = await fill(0);
