@@ -162,6 +162,11 @@ export function signupGrantSupportsImage(rule: SignupGrantModel, referenceCount:
   return referenceCount === 1 && rule.imageToImage === true && (rule.maxInputImages ?? 0) >= 1;
 }
 
+export function signupImageSizeAllowed(rule: SignupGrantModel, selected: unknown): boolean {
+  const size = rule.parameters?.size;
+  return !size || (typeof selected === 'string' && size.allowedValues.some(value => value.toLowerCase() === selected.toLowerCase()));
+}
+
 // Match the billing service's quality and size limits before pinning a job.
 // Never replace a caller's explicit choice with a cheaper setting.
 export function signupImageParameters(
@@ -177,8 +182,7 @@ export function signupImageParameters(
   const selectedSize = output?.resolution ?? input.resolution ?? input.size;
   if (quality && input.quality !== undefined
     && (typeof input.quality !== 'string' || !quality.allowedValues.includes(input.quality))) return;
-  if (size && selectedSize !== undefined
-    && (typeof selectedSize !== 'string' || !size.allowedValues.some(value => value.toLowerCase() === selectedSize.toLowerCase()))) return;
+  if (selectedSize !== undefined && !signupImageSizeAllowed(rule, selectedSize)) return;
   const result = { ...input };
   if (quality) result.quality ??= quality.defaultValue;
   if (size && selectedSize === undefined && input.output === undefined) {

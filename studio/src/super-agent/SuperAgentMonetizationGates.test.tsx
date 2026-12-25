@@ -333,6 +333,17 @@ describe('Super Agent P0 monetization gates', () => {
     const grant = { ...hosted, signupGrantOnlyModelIds: [model.id], signupGrantState: 'active' as const };
     await check(grant, [false, false, false]);
     expect(container.querySelector('[data-testid="sa-model-picker-free-badge"]')).not.toBeNull();
+    mocks.account.signupGrantUsage = {
+      enabled: true, status: 'active', balanceUsd: '1', expiresAt: null, defaultImageModelId: 'custom',
+      models: [{
+        publicModelId: 'custom', requestKind: 'image_generations', textToImage: false, imageToImage: true, maxInputImages: 1,
+        parameters: { size: { defaultValue: '1K', allowedValues: ['1K', '2k'] } },
+      }],
+    };
+    await check(grant, [false, false, true]);
+    mocks.account.imageResolutionLimits = { default: '4K' };
+    await check(grant, [false, false, true]);
+    await check({ ...hosted }, [false, false, false]);
     await check({ ...grant, signupGrantExpiresAt: '2000-01-01T00:00:00Z' }, [true, false, false]);
     await check({ ...hosted, credentialSource: 'stored', entitledModelIds: [] }, [false, false, false]);
     await check({ ...mocks.catalog.status.providers[0]!, imageResolutionLimits: { default: '1K' } }, [false, true, true]);

@@ -7,8 +7,8 @@ import { useAccountSummary } from '../motion/AccountSettings';
 import { newCampaignEntryId } from '../motion/campaignAttribution';
 import { openEntitlementModal } from '../motion/entitlementModalBus';
 import { isOpenDesignProvider } from '../motion/imageMenuModels';
-import { imageResolutionCapForModel } from '../../../shared/image-resolution-cap';
-import { exceedsResolutionCap, imageResolutionCap } from '../motion/imageResolution';
+import { exceedsResolutionCap, imageResolutionCapForModel } from '../../../shared/image-resolution-cap';
+import { activeSignupGrant, signupGrantImageModel, signupImageSizeAllowed } from '../../../shared/signup-grant';
 import { useI18n } from '../i18n/I18n';
 import { openBalanceGate, openResolutionGate } from '../motion/monetization/monetizationGateBus';
 import { normalizePlanTier } from '../motion/yearEndFlagships';
@@ -172,11 +172,15 @@ export function useComposerMonetizationGates({
     if (!model || !isOpenDesignProvider(model.provider)) return false;
     if (model.modality === 'image') {
       const provider = providers.find(item => item.id === model.provider);
-      if (!provider || cloudGuest || account?.state !== 'signed-in' || account.billingUnavailable
-        || requiresImageSignupGrant(model, provider)) return false;
-      const cap = model.provider === 'account'
-        ? imageResolutionCapForModel(provider.imageResolutionLimits, model.modelId)
-        : unifiedCloud ? imageResolutionCap(account, model.modelId) : undefined;
+      if (!provider || cloudGuest || account?.state !== 'signed-in' || account.billingUnavailable) return false;
+      if (model.provider !== 'account' && !unifiedCloud) return false;
+      if (requiresImageSignupGrant(model, provider)) {
+        if (!isModelRunnableOnProvider(model, providers)) return false;
+        const rule = signupGrantImageModel(activeSignupGrant(account.signupGrantUsage), model.modelId);
+        return Boolean(rule && !signupImageSizeAllowed(rule, value));
+      }
+      const limits = model.provider === 'account' ? provider.imageResolutionLimits : account.imageResolutionLimits;
+      const cap = imageResolutionCapForModel(limits, model.modelId);
       return exceedsResolutionCap(value, cap);
     }
     const lockedByPlan = cloudGuest
