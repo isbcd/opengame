@@ -53,12 +53,7 @@ function openGate(gate: MonetizationGateRequest) {
   const request = { hookId, entryId, attribution };
   const checkout = gateReason === 'insufficient_credits' || gate.reason === 'billing_past_due';
   const failed = account.failureHandler('billing');
-  const chatUpgrade = hookId === 'model_picker_upgrade' && modality === 'all' && gateReason === 'plan_locked';
-  const pickerPlan = chatUpgrade ? account.billing.read().plan : undefined;
   const resume = gate.onRecovered && (() => {
-    // The chat picker already reloads the directory on a plan change, even while closed.
-    const currentPlan = account.billing.read().plan;
-    if (pickerPlan && currentPlan && currentPlan !== pickerPlan) return;
     if (currentReturnToPath() === returnTo) return gate.onRecovered?.();
   });
   void account.billing.open(checkout ? request : { ...request, mode: 'upgrade', returnTo }, resume).catch(failed);

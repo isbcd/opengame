@@ -28,7 +28,7 @@ test('mounted clients route account operations to the host and isolate late tuni
     export { gatewayRequest } from '../../../studio/src/motion/gatewayClient';
     export { assetRequest } from '../../../studio/src/motion/assetClient';
     export { motionApi } from '../../../studio/src/motion/useWorkspace';
-    export { useAgentRuntimes, useCloudPickerReturns } from '../../../studio/src/motion/useAgentRuntimes';
+    export { useAgentRuntimes, useCloudPickerReturns, notifyRuntimesChanged } from '../../../studio/src/motion/useAgentRuntimes';
     export { useMediaCatalog } from '../../../studio/src/motion/useMediaCatalog';
     export { studioApiFetch, studioProjectUrl } from '../../../studio/src/utils/studioApiFetch';
     export { readPreviewBytes } from '../../../studio/src/motion/gameAssetPreview/formats';
@@ -144,6 +144,45 @@ test('mounted clients route account operations to the host and isolate late tuni
       now += 5_000;
       await focus();
       assert.equal(reads, 2);
+    } finally {
+      await act(async () => root.unmount());
+      detach();
+      await window.happyDOM.close();
+    }
+  });
+  await t.test('manual recovery and multiple subscribers join the same plan confirmation', async t => {
+    const window = testWindow(t);
+    const root = createRoot(window.document.body);
+    const { host, state } = await mount(t, signedIn());
+    const pending = Promise.withResolvers();
+    const signals = [];
+    const detach = ui.bindGameHost({
+      ...host, root: window.document.body, storage: { generation: () => 0 },
+      api: { async request(path, { signal }) {
+        assert.match(path, /agent-runtimes$/);
+        signals.push(signal);
+        if (signals.length === 2) return pending.promise;
+        return Response.json({ runtimes: [{ name: 'Free' }] });
+      } },
+    });
+    let refresh;
+    function Picker() {
+      const directory = ui.useAgentRuntimes();
+      refresh = directory.refresh;
+      return directory.loading ? 'Loading' : directory.data.runtimes[0].name;
+    }
+    try {
+      await act(async () => root.render(createElement('div', null, createElement(Picker), createElement(Picker))));
+      assert.equal(window.document.body.textContent, 'FreeFree');
+      assert.equal(signals.length, 1);
+      await act(async () => { state.update({ available: true, plan: 'plus' }); });
+      await act(async () => { refresh({ force: true }); });
+      await act(async () => { ui.notifyRuntimesChanged(); });
+      assert.equal(signals.length, 2);
+      assert.equal(signals[1].aborted, false);
+      assert.equal(window.document.body.textContent, 'LoadingLoading');
+      await act(async () => { pending.resolve(Response.json({ runtimes: [{ name: 'Plus' }] })); });
+      assert.equal(window.document.body.textContent, 'PlusPlus');
     } finally {
       await act(async () => root.unmount());
       detach();
