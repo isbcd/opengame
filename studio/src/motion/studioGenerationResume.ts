@@ -3,13 +3,27 @@ import {
   armGuestStudioAutoSubmit, clearGuestStudioAutoSubmit, currentReturnToPath,
   readPendingGuestStudioAutoSubmit, PENDING_DRAFT_TTL_MS, readPersistedStudioDrafts,
 } from './authRecoveryStore';
-import { getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch } from './swrCache';
+import { useRef, useState } from 'react';
+import type { CloudAccountSummary } from './cloudAccountTypes';
+import { getPrivateAccountLeaveEpoch } from './swrCache';
+import { claimTicket, confirmedOwner, issueTicket, logoutRevision, ownsSend, redirectOwner, takeReceipt, type SendOwner } from '../utils/loginResume';
 
-// Only the active login can issue a ticket. Never copy draft content into shared storage.
 const ticketKey = 'om:studio-generation-ticket.v1';
-export type GenerationResume = (mode: 'popup' | 'redirect') => void;
+export type GenerationResume = (mode: 'popup' | 'redirect' | 'interrupted', account?: CloudAccountSummary) => void | false | string;
+export type GenerationClaim = { owner: SendOwner; requestIds: string[]; model: string; input: string; draftKey: string };
+// An in-place confirmation cannot survive a document reload.
+let popup: { ticket: string; owner: SendOwner } | undefined;
 
-function snapshot(draft: AssetDraft) {
+export function useGenerationClaim() {
+  const waiting = useRef(false);
+  const [pending, setPending] = useState(false);
+  return { pending, waiting, setWaiting(value: boolean) {
+    waiting.current = value;
+    setPending(value);
+  } };
+}
+
+export function snapshot(draft: AssetDraft) {
   return JSON.stringify([
     draft.modality, draft.prompt, draft.references, draft.parameters, draft.capabilityOptions,
     draft.shotPreferences, draft.relight, draft.batchCount ?? 1, draft.target?.versionId,
@@ -23,45 +37,59 @@ export function prepareGenerationResume(draftKey: string, model: string | undefi
   const input = snapshot(draft);
   let used = false;
   clearGuestStudioAutoSubmit();
-  return mode => {
-    if (used) return;
+  return (mode, account) => {
+    if (used) return false;
     used = true;
-    if (!model || currentReturnToPath() !== returnTo || getPrivateAccountLeaveEpoch() !== leaveEpoch ||
-        (mode === 'popup' && !getPrivateSwrIdentity()) || Date.now() - savedAt > PENDING_DRAFT_TTL_MS) return;
-    const saved = readPersistedStudioDrafts<AssetDraft>()[draftKey];
-    if (!saved || snapshot(saved) !== input) return;
     try {
-      const ticket = crypto.randomUUID();
-      localStorage.setItem(ticketKey, ticket);
-      armGuestStudioAutoSubmit(draftKey, model, { ticket, returnTo, input, savedAt });
+      if (!model || currentReturnToPath() !== returnTo || getPrivateAccountLeaveEpoch() !== leaveEpoch ||
+          Date.now() - savedAt > PENDING_DRAFT_TTL_MS) return false;
+      const saved = readPersistedStudioDrafts<AssetDraft>()[draftKey];
+      if (!saved || snapshot(saved) !== input) return false;
+      const owner = account && confirmedOwner(account);
+      if (mode === 'popup' && (!owner || !ownsSend(owner))) return false;
+      const ticket = issueTicket(ticketKey);
+      popup = owner ? { ticket, owner } : undefined;
+      const requestIds = Array.from({ length: draft.batchCount ?? 1 }, () => crypto.randomUUID());
+      armGuestStudioAutoSubmit(draftKey, model, {
+        ticket, returnTo, input, savedAt, revision: logoutRevision(), requestIds, reviewOnly: mode === 'interrupted',
+      });
+      if (readPendingGuestStudioAutoSubmit(draftKey)?.ticket !== ticket) return false;
+      return ticket;
     } catch {
-      // Without shared storage a duplicated tab cannot be excluded. Keep the manual draft.
+      return false;
     }
   };
 }
 
 export async function consumeGenerationResume(
   draftKey: string, model: string, draft: AssetDraft, lowBalance: boolean,
-  submit: (resumed: boolean) => void, showBalance: () => void,
+  submit: (claim?: GenerationClaim) => void, showBalance: () => void,
+  lock?: ReturnType<typeof useGenerationClaim>,
 ) {
   const entry = readPendingGuestStudioAutoSubmit(draftKey, Date.now(), model);
   if (!entry) return;
-  const { ticket, input, returnTo } = entry;
+  const { ticket, input, returnTo, requestIds, savedAt } = entry;
   clearGuestStudioAutoSubmit(draftKey);
-  if (!ticket) return submit(false);
-  const epoch = getPrivateStorageEpoch();
+  if (!ticket) return submit();
+  const local = popup?.ticket === ticket ? popup.owner : undefined;
+  if (local) popup = undefined;
+  const owner = local ?? redirectOwner(ticket, entry.revision);
+  if (!owner || !requestIds?.length || !savedAt || !input) return;
   try {
-    // A duplicated tab inherits sessionStorage. Claim the shared ticket before any billing UI or request.
+    if ((!local && !takeReceipt(ticket)) || entry.reviewOnly || !ownsSend(owner)) return;
+    lock?.setWaiting(true);
+    // A duplicated tab inherits sessionStorage. Claim before any billing UI or request.
     await navigator.locks.request(ticketKey, () => {
-      if (localStorage.getItem(ticketKey) !== ticket) return;
-      localStorage.removeItem(ticketKey);
+      if (!claimTicket(ticketKey, ticket)) return;
       const saved = readPersistedStudioDrafts<AssetDraft>()[draftKey];
-      if (!saved || snapshot(saved) !== input || !getPrivateSwrIdentity() || !isCurrentPrivateStorageEpoch(epoch) ||
+      if (!saved || snapshot(saved) !== input || !ownsSend(owner) || Date.now() - savedAt > PENDING_DRAFT_TTL_MS ||
           currentReturnToPath() !== returnTo || snapshot(draft) !== input) return;
       if (lowBalance) showBalance();
-      else submit(true);
+      else submit({ owner, requestIds, input, model, draftKey });
     });
   } catch {
     // Fail closed when the browser cannot arbitrate ownership.
+  } finally {
+    lock?.setWaiting(false);
   }
 }

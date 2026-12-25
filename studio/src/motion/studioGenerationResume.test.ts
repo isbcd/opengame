@@ -2,9 +2,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { armGuestStudioAutoSubmit, cancelAuthPendingIntent, savePersistedStudioDraft } from './authRecoveryStore';
 import { prepareGenerationResume, consumeGenerationResume } from './studioGenerationResume';
+import { readPersistedStudioDrafts } from './authRecoveryStore';
 import { setPrivateSwrIdentity } from './swrCache';
 
+const flags = vi.hoisted(() => ({ hostedPopupApi: 'https://account.example.test' as string | null }));
+vi.mock('../utils/hostedPopup', () => flags);
+const identity = { userId: 'first', workspaceId: 'ws' };
+const confirmed = { state: 'signed-in' as const, userId: 'first', activeWorkspace: { id: 'ws', name: 'Workspace', slug: 'ws', role: 'owner' as const } };
 beforeEach(() => {
+  flags.hostedPopupApi = 'https://account.example.test';
+  vi.spyOn(performance, 'getEntriesByType').mockReturnValue([{ type: 'navigate', name: 'https://studio.example.test/create' } as PerformanceNavigationTiming]);
   vi.stubGlobal('navigator', { locks: { request: async (_name: string, run: () => void) => run() } });
   history.replaceState(null, '', '/create');
 });
@@ -13,6 +20,7 @@ afterEach(() => {
   sessionStorage.clear();
   localStorage.clear();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe.each(['image', 'audio'] as const)('%s guest generation', modality => {
@@ -31,10 +39,11 @@ describe.each(['image', 'audio'] as const)('%s guest generation', modality => {
   it.each(['popup', 'redirect'] as const)('consumes one %s click across duplicate callbacks, tabs and reloads', async mode => {
     const resume = click();
     cancelAuthPendingIntent();
-    if (mode === 'popup') setPrivateSwrIdentity({ userId: 'first' });
-    resume(mode);
+    if (mode === 'popup') setPrivateSwrIdentity(identity);
+    const ticket = resume(mode, mode === 'popup' ? confirmed : undefined);
+    if (mode === 'redirect') sessionStorage.setItem('om:studio-login-success', JSON.stringify({ ticket, user: 'first', workspace: 'ws' }));
     const copy = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i)!).map(name => [name, sessionStorage.getItem(name)!]);
-    setPrivateSwrIdentity({ userId: 'first' });
+    setPrivateSwrIdentity(identity);
     await consume();
     resume(mode);
     await consume();
@@ -44,8 +53,8 @@ describe.each(['image', 'audio'] as const)('%s guest generation', modality => {
   });
   it.each(['dismiss', 'switch', 'edit', 'navigate', 'balance', 'failed'])('never retries after %s', async reason => {
     const resume = click();
-    setPrivateSwrIdentity({ userId: 'first' });
-    if (reason !== 'dismiss' && reason !== 'failed') resume('popup');
+    setPrivateSwrIdentity(identity);
+    if (reason !== 'dismiss' && reason !== 'failed') resume('popup', confirmed);
     if (reason === 'switch') setPrivateSwrIdentity({ userId: 'second' });
     if (reason === 'navigate') history.pushState(null, '', '/other');
     await consume(reason === 'balance', reason === 'edit' ? { ...draft, prompt: 'Changed' } : draft);
@@ -60,8 +69,8 @@ describe.each(['image', 'audio'] as const)('%s guest generation', modality => {
       run();
     } } });
     const resume = click();
-    setPrivateSwrIdentity({ userId: 'first' });
-    resume('popup');
+    setPrivateSwrIdentity(identity);
+    resume('popup', confirmed);
     const pending = consume();
     savePersistedStudioDraft(key, { ...draft, parameters: { style: 'edited' } });
     lock.resolve();
@@ -69,9 +78,48 @@ describe.each(['image', 'audio'] as const)('%s guest generation', modality => {
     expect(submit).not.toHaveBeenCalled();
   });
 
+  it.each(['expired', 'disabled', 'logout'])('revokes a pending lock when %s', async reason => {
+    const lock = Promise.withResolvers<void>();
+    vi.stubGlobal('navigator', { locks: { request: async (_name: string, run: () => void) => {
+      await lock.promise;
+      run();
+    } } });
+    const resume = click();
+    setPrivateSwrIdentity(identity);
+    expect(resume('popup', confirmed)).toBeTypeOf('string');
+    const pending = consume();
+    if (reason === 'expired') vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31 * 60_000);
+    if (reason === 'disabled') flags.hostedPopupApi = null;
+    if (reason === 'logout') localStorage.setItem('om:studio-logout-revision', 'new');
+    lock.resolve();
+    await pending;
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('keeps a proven draft when the callback returns with the feature disabled', async () => {
+    const ticket = click()('redirect');
+    sessionStorage.setItem('om:studio-login-success', JSON.stringify({ ticket, user: 'first', workspace: 'ws' }));
+    flags.hostedPopupApi = null;
+    setPrivateSwrIdentity(identity);
+    await consume();
+    expect(submit).not.toHaveBeenCalled();
+    expect(readPersistedStudioDrafts()[key]).toMatchObject({ prompt: 'Morning' });
+  });
+
   it('leaves legacy redirect submission synchronous', () => {
     armGuestStudioAutoSubmit(key, 'model');
     void consume();
     expect(submit).toHaveBeenCalledOnce();
   });
+});
+
+it.each(['image', 'audio'] as const)('does not adopt a %s redirect without a successful callback', async modality => {
+  const draft = { modality, prompt: 'Private', references: [] };
+  savePersistedStudioDraft('draft', draft);
+  prepareGenerationResume('draft', 'model', draft)('redirect');
+  setPrivateSwrIdentity({ userId: 'unrelated', workspaceId: 'other' });
+  const submit = vi.fn();
+  await consumeGenerationResume('draft', 'model', draft, false, submit, vi.fn());
+  expect(submit).not.toHaveBeenCalled();
+  expect(readPersistedStudioDrafts().draft).toBeUndefined();
 });

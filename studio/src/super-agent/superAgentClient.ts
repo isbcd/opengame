@@ -1,4 +1,4 @@
-import { agentOwnerHeaders, type GuestAgentOwner } from './guestAgentSend';
+import { draftOwnerHeaders, type SendOwner } from '../utils/loginResume';
 import type { BrowserScreenshotResult } from '../../../shared/browser';
 import type { PreviewKind } from '../../../shared/game-asset-preview';
 import { assetMediaUrl, assetVersion } from '../../../shared/asset-library';
@@ -200,12 +200,12 @@ export function prefetchSuperAgentWorkspace(): void {
   }
 }
 
-async function saRequest<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal, guestOwner?: GuestAgentOwner): Promise<T> {
+async function saRequest<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal, guestOwner?: SendOwner): Promise<T> {
   const owner = synchronizeCacheOwner();
   const response = await gameFetch(`${SUPER_AGENT_API}${path}`, {
     method,
     ...(signal ? { signal } : {}),
-    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json', ...agentOwnerHeaders(guestOwner) }, body: JSON.stringify(body) }),
+    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json', ...draftOwnerHeaders(guestOwner) }, body: JSON.stringify(body) }),
   });
   const text = await response.text();
   if (owner !== superAgentCacheOwner()) throw new DOMException('The active workspace changed.', 'AbortError');
@@ -403,7 +403,7 @@ export async function createSuperAgentChat(body: {
    * request fails with the turn's error (OPEND-6641).
    */
   turn?: SuperAgentTurnInput;
-} = {}, guestOwner?: GuestAgentOwner) {
+} = {}, guestOwner?: SendOwner) {
   invalidateChatListCache();
   let res: { conversation: SuperAgentChat; turnStarted?: boolean };
   try {
@@ -470,7 +470,7 @@ export async function deleteSuperAgentChat(id: string) {
   return saRequest<{ deleted: boolean }>(`/chats/${encodeURIComponent(id)}`, 'DELETE');
 }
 
-export async function startSuperAgentTurn(id: string, input: SuperAgentTurnInput, guestOwner?: GuestAgentOwner) {
+export async function startSuperAgentTurn(id: string, input: SuperAgentTurnInput, guestOwner?: SendOwner) {
   invalidateChatListCache();
   const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}/turn`, 'POST', input, undefined, guestOwner);
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);

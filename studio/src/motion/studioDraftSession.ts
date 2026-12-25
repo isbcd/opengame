@@ -1,4 +1,5 @@
 import { CARRY_STUDIO_DRAFTS_KEY, STUDIO_DRAFT_OWNER_KEY as ownerKey } from '../../../shared/draft-carry';
+import { redirectOwner } from '../utils/loginResume';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { PRIVATE_SCOPE_STORAGE_KEY, STUDIO_LOGOUT_REVISION } from './privateAccountStorage';
 import { getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from './swrCache';
@@ -60,6 +61,16 @@ export function bindStudioStorage(storage: Storage, shared: Storage | null, scop
   const owner = storage.getItem(ownerKey);
   if (owner === binding) return;
   if (owner !== guest) discardSession(storage);
+  else if (scope) {
+    // A login in another tab must not adopt an abandoned full-page generation.
+    const pending = JSON.parse(storage.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY) ?? 'null');
+    if (pending?.ticket && !redirectOwner(pending.ticket, pending.revision)) {
+      const drafts = JSON.parse(storage.getItem(STUDIO_DRAFTS_STORAGE_KEY) ?? '{}');
+      delete drafts[pending.draftKey];
+      storage.setItem(STUDIO_DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
+      revokeStudioIntent(storage);
+    }
+  }
   storage.setItem(ownerKey, binding);
 }
 

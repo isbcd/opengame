@@ -371,6 +371,9 @@ export function clearAuthPendingDraft(): void {
 }
 
 interface GuestStudioAutoSubmitEntry {
+  revision?: string | null;
+  requestIds?: string[];
+  reviewOnly?: boolean;
   ticket?: string;
   returnTo?: string;
   input?: string;
@@ -380,7 +383,7 @@ interface GuestStudioAutoSubmitEntry {
 }
 
 export function armGuestStudioAutoSubmit(
-  draftKey: string, model?: string, resume?: { ticket: string; returnTo: string; input: string; savedAt: number },
+  draftKey: string, model?: string, resume?: Omit<GuestStudioAutoSubmitEntry, 'draftKey' | 'model'>,
 ): void {
   if (typeof window === 'undefined' || !draftKey) return;
   try {

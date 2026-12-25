@@ -70,8 +70,10 @@ export async function startAccountLogin(
     }, { signInClickReported: true });
     return;
   }
-  onGenerationLogin?.('redirect');
-  window.location.assign(publicUrl(buildLoginUrl(returnTo, attribution)));
+  const resume = onGenerationLogin?.('redirect');
+  if (resume === false) return;
+  const login = buildLoginUrl(returnTo, attribution);
+  window.location.assign(resume ? login + '&studio_resume=' + encodeURIComponent(resume) : publicUrl(login));
 }
 
 /** Create is the default workspace. Keep the offer off existing chats and editor modes. */

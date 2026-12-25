@@ -1749,7 +1749,7 @@ export function SuperAgentWorkspace({
     requestId?: string;
     turn?: SuperAgentTurnInput;
     selectionOverride?: AgentSelection;
-    guestOwner?: import('./guestAgentSend').GuestAgentOwner;
+    guestOwner?: import('../utils/loginResume').SendOwner;
   }): Promise<SuperAgentChat> => {
     const routeAtRequest = routedChatIdRef.current;
     // The composer belongs to the conversation on screen and to its blank-draft generation, so a creation that
@@ -2088,7 +2088,7 @@ export function SuperAgentWorkspace({
       overrideAttachments?: SuperAgentResourceAttachment[];
       initialArtifact?: Partial<SuperAgentArtifact>;
       followUpBehavior?: SuperAgentFollowUpMode;
-      guestOwner?: import('./guestAgentSend').GuestAgentOwner;
+      guestOwner?: import('../utils/loginResume').SendOwner;
       /** Reuse a caller-owned requestId so retries of the same logical send are deduplicated by the gateway. */
       requestId?: string;
       /** Told which conversation the message went to (the running one, or the one created for it). */

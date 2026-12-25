@@ -227,7 +227,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           saveForRedirect.current();
           // A failed or mismatched exchange must not carry consent into a second sign-in.
           const carry = interactionOwner.current === 'guest' && (blocked || !openingProviderStarted.current);
-          if (carry && generation && generation === latest.current.onGenerationLogin) generation('redirect');
+          if (generation && generation === latest.current.onGenerationLogin) return generation(carry ? 'redirect' : 'interrupted');
           if (agent && agent === latest.current.onAgentLogin) return agent(carry ? 'redirect' : 'interrupted');
         },
         cancel: () => latest.current.onClose(),
@@ -251,7 +251,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
             : owner === attempt.signal && result.ownerEpoch !== undefined
               && current.onAuthSuccess === originalInteraction && isCurrentPrivateStorageEpoch(result.ownerEpoch);
           if (mayResume && agent && agent === current.onAgentLogin) agent(account);
-          else if (mayResume && generation && generation === current.onGenerationLogin) generation('popup');
+          else if (mayResume && generation && generation === current.onGenerationLogin) generation('popup', account);
           else if (mayResume && offer && current.onOfferContinue === offer) {
             try { await offer(); } catch {
               // fail-open: Navigation failures must not undo a confirmed login.
@@ -366,10 +366,10 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     password: ({ password, turnstileToken }) => request('password', { password, ...(turnstileToken ? { turnstileToken } : {}) }, activeId.current!),
   };
   if (!props.open) return null;
-  return <dialog ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme}
+  return <dialog ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme} data-hosted-login={hostedPopupApi ? true : undefined}
     {...directCaptureAttributes}
     data-challenge-required={configuration?.embeddedEmailEnabled && configuration.turnstile.enabled ? true : undefined} aria-label={t('Welcome to OpenDesign')}
-    onPointerDown={event => { pressedBackdrop.current = onBackdrop(event); }}
+    onPointerDown={event => { pressedBackdrop.current = Boolean(hostedPopupApi) && onBackdrop(event); }}
     onPointerCancel={() => { pressedBackdrop.current = false; }}
     onClick={event => {
       const dismiss = pressedBackdrop.current && onBackdrop(event);

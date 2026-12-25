@@ -76,7 +76,7 @@
 }
 
 @media (width < 640px) {
-  [data-motion-studio] .om-embedded-auth {
+  [data-motion-studio] .om-embedded-auth[data-hosted-login] {
     inset: 0;
     margin: 0;
     width: 100%;
@@ -90,7 +90,7 @@
       max(var(--motion-space-16), env(safe-area-inset-bottom))
       max(var(--motion-space-16), env(safe-area-inset-left));
   }
-  .om-embedded-auth-layout { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 100%; }
+  [data-hosted-login] .om-embedded-auth-layout { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 100%; }
 }
 
 @media (width >= 960px) {

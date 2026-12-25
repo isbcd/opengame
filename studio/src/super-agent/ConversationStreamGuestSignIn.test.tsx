@@ -594,3 +594,21 @@ it.each(['confirmed', 'dismissed', 'edited', 'workspace', 'account', 'reload', '
     }
   },
 );
+
+it.each(['unverified', 'expired', 'signed out'])('never shows a previous %s login draft to a different user', async reason => {
+  const { setPrivateSwrIdentity } = await import('../motion/swrCache');
+  setPrivateSwrIdentity({ userId: 'second', workspaceId: 'workspace' });
+  try {
+    cloudState.guest = false;
+    writeStorage('session', DRAFT_KEY, JSON.stringify({
+      text: 'Private message', sendTicket: 'unverified',
+      savedAt: Date.now() - (reason === 'expired' ? 31 * 60_000 : 0),
+      revision: reason === 'signed out' ? 'prior' : null,
+    }));
+    render(undefined, undefined, { key: 101, mode: null });
+    await flush();
+    expect(container!.textContent).not.toContain('Private message');
+  } finally {
+    setPrivateSwrIdentity(null);
+  }
+});

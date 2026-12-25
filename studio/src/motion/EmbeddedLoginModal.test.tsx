@@ -582,7 +582,7 @@ it('asks the browser to pan when only the visual viewport shrinks and the dialog
   expect(document.activeElement).toBe(field);
 });
 
-it('dismisses only a primary click that starts and ends outside the dialog', async () => {
+it('keeps the legacy embedded login open after a backdrop click', async () => {
   const onClose = vi.fn();
   await render({ onClose });
   const dialog = host.querySelector('dialog')!;
@@ -602,5 +602,5 @@ it('dismisses only a primary click that starts and ends outside the dialog', asy
     point(dialog, 'pointerdown', 5);
     point(dialog, 'click', 5);
   });
-  expect(onClose).toHaveBeenCalledOnce();
+  expect(onClose).not.toHaveBeenCalled();
 });
