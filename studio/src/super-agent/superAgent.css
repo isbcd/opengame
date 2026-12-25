@@ -2616,12 +2616,17 @@ button.om-sa-stream-title:hover:not(:disabled) {
 }
 
 .om-sa-model-search:focus-within {
-  border-bottom-color: var(--motion-accent);
+  border-bottom-color: var(--motion-border);
 }
 
 .om-sa-model-search > svg {
   flex: 0 0 auto;
   color: var(--motion-muted);
+  transition: color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-sa-model-search:focus-within > svg {
+  color: var(--motion-text);
 }
 
 .om-sa-model-search input,
