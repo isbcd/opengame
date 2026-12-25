@@ -115,9 +115,7 @@ export function HtmlCommunityPage({
     const prevTitle = document.title;
     const localeCopy = getHtmlCommunityLocaleCopy(locale);
     const nextTitle = topic
-      ? (locale === 'zh-CN'
-          ? `#${topic} 交互式 HTML 作品与在线预览 | OpenDesign Explore`
-          : `#${topic} Interactive HTML Examples & Live Preview | OpenDesign Explore`)
+      ? `#${topic} ${localeCopy.seo.tagTitle} | OpenDesign Explore`
       : category !== 'all'
         ? `${localeCopy.categoryLabel(category)} — Interactive HTML Demos | OpenDesign Explore`
         : localeCopy.hubTitle;

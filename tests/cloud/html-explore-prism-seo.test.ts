@@ -4,6 +4,7 @@ import { rankHtmlCommunityFeed } from '../../shared/html-community-ranking.ts';
 import {
   localizeHtmlItemText,
   localizedHtmlCommunityPath,
+  localizedHtmlTagPath,
   parseLocalizedHtmlCommunityPath,
   type HtmlCommunityLocale,
 } from '../../shared/localized-html-community.ts';
@@ -164,6 +165,8 @@ describe('HTML Explore Prism 11-locale consumer, clean 2-level slugs, and /zh ro
     const tagHtml = injectHtmlCommunitySeo(shell, '/html-explore/tag/webgl', 'https://open-design.ai', null, {
       listItems: [item],
     });
+    assert.equal(localizedHtmlTagPath('zh-CN', 'WebGL'), '/zh/html-explore/tag/webgl');
+    assert.doesNotMatch(tagHtml, /html-viewer|html-hosting|html-to-pdf|html-to-image/);
     assert.match(tagHtml, /<title>#webgl Interactive HTML Examples &amp; Live Preview \| OpenDesign Explore<\/title>/);
     assert.match(tagHtml, /rel="canonical" href="https:\/\/open-design\.ai\/html-explore\/tag\/webgl"/);
 

@@ -36,7 +36,7 @@ import {
   rankHtmlCommunityFeed,
 } from '../../../shared/html-community-ranking.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
-import { assertFreeQuotas, assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, needsManualReview } from './policy.ts';
+import { assertFreeQuotas, assertOwnerMayEdit, canViewItem, createHtmlCommunityPolicy, HtmlCommunityError, needsManualReview } from './policy.ts';
 import {
   emptyHtmlStats,
   executeUploadAndDeploy,
@@ -56,16 +56,6 @@ import type {
 export { HtmlCommunityError, type UploadAndDeployInput };
 
 const STATEFUL_TOGGLE_ACTIONS = new Set<HtmlUserEngagementAction>(['like', 'bookmark', 'reaction', 'not_interested']);
-
-function canViewItem(item: HtmlCommunityItem, viewer: HtmlCloudViewer): boolean {
-  if (item.moderationStatus === 'taken_down') return false;
-  if (viewer.userId && item.authorId === viewer.userId) return true;
-  if (needsManualReview(item) || item.visibility === 'private' || item.moderationStatus === 'rejected') return false;
-  if (item.visibility === 'public' && item.sourceKind === 'user-published') {
-    return item.moderationStatus === 'approved' || item.moderationStatus === 'featured';
-  }
-  return true;
-}
 
 export class HtmlCommunityService {
   private readonly store: HtmlCommunityStorePort;

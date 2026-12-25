@@ -13,7 +13,7 @@ import { htmlCommunityClient } from './htmlCommunityClient';
 function makeItem(id: string, title: string, category: HtmlCommunityCategory, authorId: string): HtmlCommunityItem {
   return {
     id,
-    slug: id,
+    slug: `work-${id}`,
     title,
     description: `${title} description`,
     category,
@@ -87,7 +87,7 @@ describe('HtmlCommunityDetailModal', () => {
     document.body.appendChild(container);
 
     vi.spyOn(htmlCommunityClient, 'fetchItem').mockImplementation(async (id: string) => {
-      const found = SAMPLE_ITEMS.find(item => item.id === id) ?? SAMPLE_ITEMS[0]!;
+      const found = SAMPLE_ITEMS.find(item => item.id === id || item.slug === id)!;
       return {
         item: found,
         comments: found.id === 'item-1' ? [SAMPLE_COMMENT] : [],
@@ -105,7 +105,7 @@ describe('HtmlCommunityDetailModal', () => {
     });
 
     vi.spyOn(htmlCommunityClient, 'interact').mockImplementation(async (id: string) => {
-      const found = SAMPLE_ITEMS.find(item => item.id === id) ?? SAMPLE_ITEMS[0]!;
+      const found = SAMPLE_ITEMS.find(item => item.id === id || item.slug === id)!;
       return {
         item: found,
         viewer: {
@@ -131,6 +131,40 @@ describe('HtmlCommunityDetailModal', () => {
     });
   });
 
+  it('shows a posted reply to another reply in the original thread', async () => {
+    const reply = { ...SAMPLE_COMMENT, id: 'reply', parentId: SAMPLE_COMMENT.id, body: 'Agreed' };
+    const nested = { ...reply, id: 'nested', parentId: reply.id, body: 'Thank you' };
+    vi.mocked(htmlCommunityClient.fetchItem).mockResolvedValueOnce({
+      item: SAMPLE_ITEMS[0]!, comments: [SAMPLE_COMMENT, reply], related: [],
+      viewer: { liked: false, bookmarked: false, reactions: [] },
+    });
+    const post = vi.spyOn(htmlCommunityClient, 'addComment').mockResolvedValue({
+      comment: nested, comments: [SAMPLE_COMMENT, reply, nested],
+    });
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <I18nProvider locale="en">
+          <HtmlCommunityDetailModal
+            itemId="item-1" poolItems={SAMPLE_ITEMS} onClose={() => {}} onRemix={() => {}}
+            onItemUpdated={() => {}} onSelectTopic={() => {}}
+          />
+        </I18nProvider>,
+      );
+    });
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-action="comments"] button')!.click(); });
+    await act(async () => { document.querySelector<HTMLButtonElement>('.om-html-comment-reply .om-html-detail-reply-btn')!.click(); });
+    const input = document.querySelector<HTMLInputElement>('.om-html-detail-comment-input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, nested.body);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    expect(post).toHaveBeenCalledWith('item-1', { body: nested.body, parentId: reply.id });
+    expect(Array.from(document.querySelectorAll('.om-html-comment-reply .om-html-detail-comment-body'), el => el.textContent))
+      .toEqual([reply.body, nested.body]);
+  });
+
   afterEach(async () => {
     await act(async () => {
       root?.unmount();
@@ -145,9 +179,49 @@ describe('HtmlCommunityDetailModal', () => {
     vi.restoreAllMocks();
   });
 
+  it.each([true, false])('retains history across recommendations with the initial item in the feed: %s', async inFeed => {
+    const first = SAMPLE_ITEMS[0]!;
+    const pool = inFeed ? [first] : [];
+    vi.mocked(htmlCommunityClient.fetchFeed).mockResolvedValue({
+      items: pool, nextCursor: null, totalCount: pool.length, categoryCounts: { all: pool.length }, trendingTopics: [],
+    });
+    function Harness() {
+      const [activeId, setActiveId] = useState(first.slug);
+      return (
+        <I18nProvider locale="en">
+          <HtmlCommunityDetailModal
+            itemId={activeId} poolItems={pool} onSelectItem={setActiveId}
+            onClose={() => {}} onRemix={() => {}} onItemUpdated={() => {}} onSelectTopic={() => {}}
+          />
+        </I18nProvider>
+      );
+    }
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Harness />);
+    });
+    const title = () => document.querySelector('.om-html-detail-bar-title')?.textContent;
+    const move = async (action: 'previous' | 'next') => {
+      const button = document.querySelector<HTMLButtonElement>(`[data-action="${action}"] button`)!;
+      expect(button.disabled).toBe(false);
+      await act(async () => { button.click(); });
+    };
+    expect(title()).toBe(first.title);
+    await move('next');
+    const secondTitle = title();
+    expect(SAMPLE_ITEMS.slice(1).map(entry => entry.title)).toContain(secondTitle);
+    await move('previous');
+    expect(title()).toBe(first.title);
+    expect(htmlCommunityClient.fetchItem).toHaveBeenLastCalledWith(first.id);
+    await move('next');
+    expect(title()).toBe(secondTitle);
+    await move('previous');
+    expect(title()).toBe(first.title);
+  });
+
   it('supports up/down & random feed switching, Alt+Arrow shortcuts, wheel cooldown, and aside toggle', async () => {
     function Harness() {
-      const [activeId, setActiveId] = useState<string | null>('item-1');
+      const [activeId, setActiveId] = useState<string | null>(SAMPLE_ITEMS[0]!.slug);
       return (
         <I18nProvider locale="en">
           <HtmlCommunityDetailModal
@@ -192,6 +266,12 @@ describe('HtmlCommunityDetailModal', () => {
     expect(afterNext).not.toBe('Orbital Synth');
     expect(prevBtn().disabled).toBe(false);
     expect(document.body.querySelector('.om-html-detail-aside')).toBeNull();
+
+    await act(async () => { prevBtn().click(); });
+    expect(getTitle()).toBe('Orbital Synth');
+    expect(htmlCommunityClient.fetchItem).toHaveBeenLastCalledWith(SAMPLE_ITEMS[0]!.id);
+    await act(async () => { nextBtn().click(); });
+    expect(getTitle()).toBe(afterNext);
 
     // Click Random pick -> navigates to a distinct item.
     await act(async () => {

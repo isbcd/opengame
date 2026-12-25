@@ -9,6 +9,7 @@ import {
   type HtmlCommunityReactionId,
 } from '../../../../shared/html-community';
 import {
+  getHtmlCommunityLocaleCopy,
   getLocalizedHtmlDetailFaqs,
   localizedHtmlCommunityPath,
   type HtmlCommunityLocale,
@@ -97,6 +98,7 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
   }, [activeItem?.id]);
 
   const { topComments, repliesByParent } = useMemo(() => {
+    const byId = new Map(comments.map(comment => [comment.id, comment]));
     const tops: HtmlCommunityComment[] = [];
     const byParent = new Map<string, HtmlCommunityComment[]>();
     for (const comment of comments) {
@@ -104,9 +106,17 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
         tops.push(comment);
         continue;
       }
-      const list = byParent.get(comment.parentId) ?? [];
+      // Keep the reply target intact while displaying descendants under the thread root.
+      let root = byId.get(comment.parentId);
+      const visited = new Set([comment.id]);
+      while (root?.parentId && !visited.has(root.id)) {
+        visited.add(root.id);
+        root = byId.get(root.parentId);
+      }
+      if (!root || root.parentId) continue;
+      const list = byParent.get(root.id) ?? [];
       list.push(comment);
-      byParent.set(comment.parentId, list);
+      byParent.set(root.id, list);
     }
     return { topComments: tops, repliesByParent: byParent };
   }, [comments]);
@@ -482,9 +492,10 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
                     {localizedDescription || t('Interactive HTML creation hosted for instant browser preview on OpenDesign.')}
                   </p>
                   <p>
-                    {locale.toLowerCase().startsWith('zh')
-                      ? `「${localizedTitle}」由 ${activeItem.authorName} 发布在 OpenDesign Explore「${t(CATEGORY_VISUAL_META[activeItem.category].label)}」分类，支持在浏览器中免安装直接运行、画面打点评论协作，以及一键 Remix 进入 OpenDesign 进行二次创作与免费云端托管。`
-                      : `${localizedTitle} by ${activeItem.authorName} runs directly in your browser under ${t(CATEGORY_VISUAL_META[activeItem.category].label)} on OpenDesign Explore. Preview it live with zero setup, leave anchored visual review pins, or remix it into your own project.`}
+                    {getHtmlCommunityLocaleCopy(communityLocale).seo.about.replace(
+                      /\{(title|author|category)\}/g,
+                      (_, key) => key === 'title' ? localizedTitle : key === 'author' ? activeItem.authorName : t(CATEGORY_VISUAL_META[activeItem.category].label),
+                    )}
                   </p>
                   <dl className="om-html-detail-seo-faq">
                     {getLocalizedHtmlDetailFaqs(locale, localizedTitle).map((faq, idx) => (
