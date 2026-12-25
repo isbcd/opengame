@@ -660,6 +660,13 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
     assert.deepEqual(revokedCancel, ['grant_123']);
   });
 
+  it('expands whole grouped amounts for speech without converting only a suffix of unsupported values', () => {
+    assert.equal(expandChineseSpokenNumbers('原价1,299元，现价1,099.50元。'), '原价一千二百九十九元，现价一千零九十九点五零元。');
+    assert.equal(expandChineseSpokenNumbers('1,250块9到手。'), '一千二百五十块九到手。');
+    const unsupported = '128,000元，123456元，99.999元，1,23元，9块999。';
+    assert.equal(expandChineseSpokenNumbers(unsupported), unsupported);
+  });
+
   it('loads AI Director Skill, compiles Chinese/English/silent video prompts with continuity + spoken dialogue schedule, and enables generate_audio + adaptive duration', async () => {
     const skill = loadDramaAdDirectorSkill();
     assert.match(skill.directorSkill, /Core Creative Principles/);

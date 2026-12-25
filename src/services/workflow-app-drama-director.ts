@@ -160,31 +160,20 @@ function integerToChineseSpoken(num: number, digits: readonly string[], units: r
 export function expandChineseSpokenNumbers(text: string): string {
   const { digits, units, point, currencyUnits } = loadDramaAdDirectorSkill().meta.zh;
   const unitGroup = currencyUnits.join('|');
-  // 1. Price pattern like "39块9" or "9块99"
   const priceUnit = currencyUnits[0];
-  let out = text.replace(
-    new RegExp(`(\\d{1,5})${priceUnit}(\\d{1,2})`, 'g'),
-    (_m, whole: string, frac: string) =>
-      `${integerToChineseSpoken(Number(whole), digits, units)}${priceUnit}${frac
-        .split('')
-        .map((c) => digits[Number(c)] ?? c)
-        .join('')}`,
+  // Match a whole amount first. Converting just the final digits of a large
+  // number or a malformed decimal could turn a price into a different claim.
+  const amount = new RegExp(
+    `(?<!\\d)(\\d+(?:[,.]\\d+)*)(?:${priceUnit}(\\d+)|(${unitGroup}))`, 'gu',
   );
-  // 2. Decimal + unit like "9.9元" or "3.5折"
-  out = out.replace(
-    new RegExp(`(\\d{1,5})\\.(\\d{1,2})(${unitGroup})`, 'g'),
-    (_m, whole: string, frac: string, unit: string) =>
-      `${integerToChineseSpoken(Number(whole), digits, units)}${point}${frac
-        .split('')
-        .map((c) => digits[Number(c)] ?? c)
-        .join('')}${unit}`,
-  );
-  // 3. Integer + unit like "380克", "4袋", "1元"
-  out = out.replace(
-    new RegExp(`(\\d{1,5})(${unitGroup})`, 'g'),
-    (_m, whole: string, unit: string) => `${integerToChineseSpoken(Number(whole), digits, units)}${unit}`,
-  );
-  return out;
+  return text.replace(amount, (original: string, number: string, cents?: string, unit?: string) => {
+    if (!/^(?:\d{1,5}|\d{1,2},\d{3})(?:\.\d{1,2})?$/u.test(number)) return original;
+    const [whole, decimal] = number.replace(',', '').split('.');
+    if (cents && (cents.length > 2 || decimal)) return original;
+    const spoken = integerToChineseSpoken(Number(whole), digits, units);
+    const fraction = Array.from(decimal ?? cents ?? '', (digit) => digits[Number(digit)]).join('');
+    return cents ? `${spoken}${priceUnit}${fraction}` : `${spoken}${decimal ? point : ''}${fraction}${unit}`;
+  });
 }
 
 /**

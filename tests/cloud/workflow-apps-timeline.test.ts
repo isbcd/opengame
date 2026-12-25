@@ -81,6 +81,16 @@ describe('Drama ad dialogue timeline', () => {
     assert.deepEqual(timed(43).shots.map(s => s.durationSec), [10]);
   });
 
+  it('keeps annotated offscreen narrators distinct from named speakers and speech cues', () => {
+    const plan = planDramaScript([
+      '画外音（女）：早安。', '旁白说：出发。', '画外音说道：等等。',
+      '画外音-小李：你好。', 'VO Mia: Hello.', '小李：欢迎。', 'Mia: Thanks!',
+    ].join('\n'));
+    assert.deepEqual(plan.roles, ['小李', 'Mia']);
+    assert.deepEqual(plan.shots.flatMap(s => s.lines.map(l => l.speaker)),
+      ['画外音', '旁白', '画外音', '小李', 'Mia', '小李', 'Mia']);
+  });
+
   it('prefers complete clauses and keeps prices and brands together when splitting a turn', () => {
     const first = '一二三四五六七八九十'.repeat(2) + '。';
     assert.equal(planDramaScript('甲：' + first + '乙'.repeat(24)).shots[0].lines[0].text, first);
@@ -93,6 +103,13 @@ describe('Drama ad dialogue timeline', () => {
       const plan = planDramaScript('小张：' + text);
       assert.equal(plan.shots.length, 2);
       assert.ok(plan.shots.some(s => s.lines[0].text.includes(token)));
+      assert.equal(dialogue(plan), text);
+    }
+    for (const token of ['3.5斤', '950克', '99元购', '2件', '1块钱']) {
+      const text = '甲'.repeat(20) + token + '乙'.repeat(24);
+      const plan = planDramaScript('小张：' + text);
+      assert.equal(plan.shots.length, 2);
+      assert.ok(plan.shots.some(s => s.lines[0].text.includes(token)), token);
       assert.equal(dialogue(plan), text);
     }
   });

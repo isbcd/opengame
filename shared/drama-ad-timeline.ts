@@ -12,7 +12,7 @@ export type DramaScriptPlan = {
 
 const VOICE_OVER = /^(?:旁白|画外音?|解说员?|narrator|announcer|off-?camera|voice[- ]?over|v\.?o\.?)$/iu;
 const OFFSCREEN_CUE = /[（(][^（）()]*(?:旁白|画外|解说|off-?camera|voice[- ]?over|\bv\.?o\b)[^（）()]*[）)]/iu;
-const OFFSCREEN_PREFIX = /^(?:画外音?|旁白|voice[- ]?over\s+|off-?camera\s+|v\.?o\.?\s+)\s*(?=\p{L})/iu;
+const OFFSCREEN_PREFIX = /^(?:画外音|画外(?!音)|旁白|voice[- ]?over\s+|off-?camera\s+|v\.?o\.?\s+)\s*(?:[-—]\s*)?(?=\p{L})/iu;
 const SECTION = /^(?:[（(]\s*\d+\s*[)）]|第\s*\d+\s*段)\s*(\d+(?:\.\d+)?)\s*(?:秒|s|sec)$/iu;
 const META = /^(?:画面(?:描述)?|场景|镜头|动作|音效|字幕|背景音乐|标题|脚本|时间|scene|camera|sfx|music|title|action)\s*\d*$/iu;
 const SPEECH_CUE = /(?:大声|轻声|笑着|哭着|生气地|急忙|激动地)?(?:大?喊道?|问道|说道|说到|答道|回答道?|说|问|道)$/u;
@@ -25,7 +25,10 @@ export function isDramaVoiceOnly(prefix: string): boolean {
 /** Extract the subject of a speech cue, never the person being addressed. */
 export function dramaSpeakerName(prefix: string): string {
   const cue = prefix.trim();
-  return speakerSubject(VOICE_OVER.test(cue) ? cue : cue.replace(OFFSCREEN_PREFIX, ''));
+  const subject = speakerSubject(cue);
+  // A narrator with a direction or a speech verb is still the entire subject.
+  if (VOICE_OVER.test(subject) || !OFFSCREEN_PREFIX.test(cue)) return subject;
+  return speakerSubject(cue.replace(OFFSCREEN_PREFIX, ''));
 }
 
 function speakerSubject(prefix: string): string {
@@ -46,10 +49,11 @@ const PRICE = /[$€£¥￥]?\p{N}+(?:[.,]\p{N}+)*(?:元|块|折|%)?/u;
 const WORD = '(?:(?!' + SYLLABLE.source + ')[\\p{L}\\p{M}\\p{N}])+';
 const SPEECH_UNIT = new RegExp('(' + SYLLABLE.source + ')|(' + PRICE.source + ')|' + WORD, 'gu');
 
-// Keep fractions, shorthand prices and contractions intact at a clip boundary.
-const CENTS = /(?<=块)\d{1,2}(?!\d)/u;
-const NATURAL_UNIT = new RegExp('(' + SYLLABLE.source + ')|(' + PRICE.source +
-  '(?:' + CENTS.source + ')?)|' + WORD + "(?:['’]" + WORD + ')*', 'gu');
+// Keep quantities and their spoken units together across clip boundaries.
+// The original PRICE pattern remains in use for persisted legacy plans.
+const QUANTITY = /[$€£¥￥]?\p{N}+(?:[.,]\p{N}+)*(?:块\d{1,2}(?!\d)|块钱|元购|[块元克斤两折倍个袋盒瓶口件箱份岁天年秒分%％])?/u;
+const NATURAL_UNIT = new RegExp('(' + SYLLABLE.source + ')|(' + QUANTITY.source +
+  ')|' + WORD + "(?:['’]" + WORD + ')*', 'gu');
 
 function numberSeconds(token: string, cjk: boolean): number {
   const [price, cents] = token.split(/块/u);
@@ -65,8 +69,10 @@ function numberSeconds(token: string, cjk: boolean): number {
   const integer = whole.length > 5 || whole.startsWith('0') ? whole.length
     : whole.replace(/0+$/u, '').replace(/0+/gu, '0').length +
       whole.slice(0, -1).replace(/0/gu, '').length - (/^1\d$/u.test(whole) ? 1 : 0);
-  const unit = token.endsWith('%') ? 3 : /[元块折¥￥$€£]/u.test(token) ? 1 : 0;
-  return (integer + unit + (decimal ? decimal.length + 1 : 0) + (cents?.length ?? 0)) / 4.2;
+  const unit = /[%％]$/u.test(token) ? 3
+    : token.match(/\p{Script=Han}/gu)?.length ?? Number(/[¥￥$€£]/u.test(token));
+  const fraction = cents && /^\d+$/u.test(cents) ? cents.length : 0;
+  return (integer + unit + (decimal ? decimal.length + 1 : 0) + fraction) / 4.2;
 }
 
 function pauseSeconds(text: string): number {
