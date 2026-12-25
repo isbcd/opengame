@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, type ComponentProps, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { AssetsPage } from './AssetsPage';
 import type { AssetComposer } from './AssetComposer';
 import { assetRequest } from './assetClient';
@@ -537,12 +537,20 @@ it('groups new external audio failures in Sound Studio even when no running job 
   expect(cards()).toHaveLength(0);
 });
 
+async function renderJobPage() {
+  const original = location.href;
+  const state = history.state;
+  history.replaceState(null, '', '/create/image-edit');
+  onTestFinished(() => history.replaceState(state, '', original));
+  await render();
+}
+
 it('reports the submitted execution and its fresh merged result without adopting workspace history', async () => {
   const report = vi.fn().mockResolvedValue({ ok: true, data: null });
   vi.stubGlobal('odJobsV1', { report });
   try {
     jobs = [job('other')];
-    await render();
+    await renderJobPage();
     expect(report).not.toHaveBeenCalled();
     await click('Selected picture');
     await click('Edit as new version');
@@ -563,7 +571,7 @@ it.each(['browser', 'legacy', 'supported'])('does not submit on return in a %s h
   const report = vi.fn().mockResolvedValue({ ok: true, data: null });
   vi.stubGlobal('odJobsV1', host === 'browser' ? undefined : host === 'legacy' ? {} : { report });
   try {
-    await render();
+    await renderJobPage();
     await click('Selected picture');
     await click('Edit as new version');
     await click('Submit fixture task');
@@ -597,7 +605,7 @@ it.each(['late', 'present'])('registers once and reconciles only by ID with a %s
   vi.stubGlobal('odJobsV1', arrival === 'late' ? undefined : { report });
   try {
     const listen = vi.spyOn(window, 'addEventListener');
-    await render();
+    await renderJobPage();
     vi.stubGlobal('odJobsV1', { report });
     const ready = () => window.dispatchEvent(new Event('od-jobs-v1-ready'));
     ready();
@@ -637,7 +645,7 @@ it('ignores event payloads without a bridge and registers again after returning'
   const report = vi.fn().mockResolvedValue({ ok: true, data: null });
   vi.stubGlobal('odJobsV1', undefined);
   try {
-    await render();
+    await renderJobPage();
     const gateway = vi.mocked(gatewayRequest).mockClear();
     vi.mocked(assetRequest).mockClear();
     const detail = vi.fn(() => ({ report }));
@@ -671,7 +679,7 @@ it.each([false, true])('keeps pre-bridge submissions only for the active page (l
   const report = vi.fn().mockResolvedValue({ ok: true, data: null });
   try {
     jobs = [job('history')];
-    await render();
+    await renderJobPage();
     await click('Selected picture');
     await click('Edit as new version');
     await click('Submit fixture task');
@@ -684,8 +692,39 @@ it.each([false, true])('keeps pre-bridge submissions only for the active page (l
     vi.stubGlobal('odJobsV1', { report });
     window.dispatchEvent(new Event('od-jobs-v1-ready'));
     await tick();
-    expect(report.mock.calls).toEqual(left ? [] : [[{ jobId: 'opengame/image/edit', state: 'FAILED', seq: 0 }]]);
+    expect(report.mock.calls).toEqual(left ? [] : [
+      [{ jobId: 'opengame/image/edit', state: 'RUNNING', seq: 0 }],
+      [{ jobId: 'opengame/image/edit', state: 'FAILED', seq: 1 }],
+    ]);
   } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+const identityChanges = (['userId', 'workspaceId'] as const).flatMap(key => [true, false].map(late => ({ key, late })));
+it.each(identityChanges)('discards submissions from the previous $key (late bridge: $late)', async ({ key, late }) => {
+  const { setPrivateSwrIdentity } = await import('./swrCache');
+  const identity = { userId: 'one', workspaceId: 'space' };
+  setPrivateSwrIdentity(identity);
+  const report = vi.fn().mockResolvedValue({ ok: true, data: null });
+  vi.stubGlobal('odJobsV1', late ? undefined : { report });
+  try {
+    await renderJobPage();
+    await click('Selected picture');
+    await click('Edit as new version');
+    await click('Submit fixture task');
+    expect(report).toHaveBeenCalledTimes(late ? 0 : 1);
+    report.mockClear();
+    vi.mocked(gatewayRequest).mockClear();
+    await act(async () => { setPrivateSwrIdentity({ ...identity, [key]: 'other' }); });
+    vi.stubGlobal('odJobsV1', { report });
+    window.dispatchEvent(new Event('od-jobs-v1-ready'));
+    window.dispatchEvent(new Event('od-jobs-v1-reconcile'));
+    await tick();
+    expect(report).not.toHaveBeenCalled();
+    expect(vi.mocked(gatewayRequest).mock.calls.some(([route]) => route === 'phase1/call')).toBe(false);
+  } finally {
+    await act(async () => { setPrivateSwrIdentity(null); });
     vi.unstubAllGlobals();
   }
 });

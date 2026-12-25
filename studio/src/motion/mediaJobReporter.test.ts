@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GenerationJob } from '../../../shared/gateway';
 import { gatewayRequest } from './gatewayClient';
-import { acquireMediaJobReporter } from './mediaJobReporter';
+import { acquireMediaJobReporter, queuePendingMediaJob } from './mediaJobReporter';
 
 vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn() }));
 const read = vi.mocked(gatewayRequest);
@@ -27,6 +27,7 @@ const connect = (value: boolean) => {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  history.replaceState(null, '', '/create/text-to-image');
   hidden = false;
   online = true;
   vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
@@ -229,7 +230,6 @@ it('keeps the latest snapshot through a missing bridge and deduplicates accepted
 
 it.each([
   [{ ok: false, error: { retryable: false } }, 1],
-  [{ ok: false }, 3],
   [{ ok: true }, 1],
 ] as const)('limits unsuccessful acknowledgements for %j', async (response, count) => {
   report.mockResolvedValue(response);
@@ -254,12 +254,12 @@ it('handles a replacement bridge becoming ready before the previous channel clos
   r.ready();
   r.beginPoll()!([job({ updatedAt: 2 })]);
   first.resolve({ ok: false });
-  await vi.advanceTimersByTimeAsync(500);
+  await vi.advanceTimersByTimeAsync(1200);
   expect(replacement).toHaveBeenCalledExactlyOnceWith({
     jobId: 'opengame/image/execution', state: 'RUNNING', progress: 0.25, seq: 1,
   });
   r.beginPoll()!([saved]);
-  await vi.advanceTimersByTimeAsync(500);
+  await vi.advanceTimersByTimeAsync(1200);
   expect(replacement).toHaveBeenLastCalledWith({ jobId: 'opengame/image/execution', state: 'SUCCEEDED', seq: 2 });
 });
 
@@ -273,4 +273,146 @@ it.each([401, 403])('discards pending retries after status access is denied with
   lease.reporter.ready();
   lease.reporter.beginPoll()!([saved]);
   expect(report).toHaveBeenCalledTimes(1);
+});
+
+it.each(['late install', 'closed channel'])('requires an accepted active sample before completion after %s', async timing => {
+  const queued = job({ state: 'queued' });
+  const ack = Promise.withResolvers<typeof ok>();
+  if (timing === 'closed channel') {
+    report.mockResolvedValueOnce({ ok: false });
+    lease.reporter.created(queued);
+    await vi.advanceTimersByTimeAsync(600);
+    lease.reporter.beginPoll()!([saved]);
+    vi.stubGlobal('odJobsV1', { report });
+    report.mockClear();
+  }
+  report.mockReturnValueOnce(ack.promise);
+  if (timing === 'late install') lease.reporter.created(queued, saved);
+  else lease.reporter.ready();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(report.mock.calls.map(([input]) => input.state)).toEqual(['QUEUED']);
+  ack.resolve(ok);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(report.mock.calls.map(([input]) => input.state)).toEqual(['QUEUED', 'SUCCEEDED']);
+});
+
+it.each([false, true])('waits a full rate window after the response despite wakeups (%s)', async wake => {
+  const delay = Promise.withResolvers<{ ok: boolean; error: { retryable: boolean } }>();
+  report.mockReturnValueOnce(delay.promise);
+  lease.reporter.created(job());
+  await vi.advanceTimersByTimeAsync(150);
+  delay.resolve({ ok: false, error: { retryable: true } });
+  read.mockResolvedValue({ job: saved });
+  for (let i = 0; i < 5; i++) {
+    await vi.advanceTimersByTimeAsync(205);
+    if (wake) {
+      lease.reporter.ready();
+      window.dispatchEvent(new Event('od-jobs-v1-reconcile'));
+    }
+  }
+  expect(report).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(600);
+  expect(report.mock.calls.map(([input]) => input.state)).toEqual(wake ? ['RUNNING', 'RUNNING', 'SUCCEEDED'] : ['RUNNING', 'RUNNING']);
+});
+
+it('automatically retries a hidden timeout and reads completion on the same bridge', async () => {
+  report.mockResolvedValueOnce({ ok: false });
+  read.mockResolvedValue({ job: saved });
+  lease.reporter.created(job());
+  hide();
+  await vi.advanceTimersByTimeAsync(91_000);
+  expect(report.mock.calls.map(([input]) => input.state)).toEqual(['RUNNING', 'RUNNING', 'SUCCEEDED']);
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it.each(['ready', 'reconcile'])('allows one recovery read for a paused hidden terminal via %s', async signal => {
+  report.mockResolvedValueOnce(ok).mockResolvedValue({ ok: false });
+  const r = lease.reporter;
+  r.created(job());
+  await vi.advanceTimersByTimeAsync(500);
+  r.beginPoll()!([saved]);
+  hide();
+  await vi.advanceTimersByTimeAsync(91_000);
+  expect(report).toHaveBeenCalledTimes(4);
+  expect(read).not.toHaveBeenCalled();
+  report.mockResolvedValue(ok);
+  read.mockResolvedValue({ job: saved });
+  for (let i = 0; i < 3; i++) {
+    if (signal === 'ready') r.ready();
+    else window.dispatchEvent(new Event('od-jobs-v1-reconcile'));
+  }
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(report.mock.calls.map(([input]) => input.state)).toEqual(['RUNNING', 'SUCCEEDED', 'SUCCEEDED', 'SUCCEEDED', 'SUCCEEDED']);
+});
+
+it('resumes a paused initial report without adopting the terminal snapshot as its first sample', async () => {
+  report.mockResolvedValue({ ok: false });
+  lease.reporter.created(job());
+  hide();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(report).toHaveBeenCalledTimes(3);
+  report.mockResolvedValue(ok);
+  read.mockResolvedValue({ job: saved });
+  lease.reporter.ready();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(report.mock.calls.slice(3).map(([input]) => input.state)).toEqual(['RUNNING', 'SUCCEEDED']);
+});
+
+it('uses separate retry budgets for an active sample and its terminal update', async () => {
+  for (let i = 0; i < 2; i++) report.mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce(ok);
+  lease.reporter.created(job(), saved);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(report.mock.calls.map(([input]) => input.state)).toEqual(['RUNNING', 'RUNNING', 'RUNNING', 'SUCCEEDED', 'SUCCEEDED', 'SUCCEEDED']);
+});
+
+it('stops immediately on permanent rejection even after an accepted sample', async () => {
+  report.mockResolvedValueOnce(ok).mockResolvedValue({ ok: false, error: { retryable: false } });
+  lease.reporter.created(job({ state: 'queued' }));
+  await vi.advanceTimersByTimeAsync(500);
+  lease.reporter.beginPoll()!([job({ updatedAt: 2 })]);
+  await vi.advanceTimersByTimeAsync(2000);
+  lease.reporter.ready();
+  lease.reporter.beginPoll()!([saved]);
+  expect(report).toHaveBeenCalledTimes(2);
+});
+
+it('bounds pre-bridge snapshots to the first sixteen direct jobs and excludes submission data', () => {
+  const pending = new Map();
+  for (let i = 0; i < 17; i++) queuePendingMediaJob(pending, job({ id: String(i) }));
+  expect(pending.size).toBe(16);
+  expect(pending.has('16')).toBe(false);
+  expect(JSON.stringify([...pending.values()])).not.toContain('private');
+});
+
+it('bounds automatic retries for a bare transport failure without wakeups', async () => {
+  report.mockResolvedValue({ ok: false });
+  lease.reporter.created(job());
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(report).toHaveBeenCalledTimes(3);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('sends the latest terminal after rate limiting an intermediate update without a wakeup', async () => {
+  report.mockResolvedValueOnce(ok).mockResolvedValueOnce({ ok: false, error: { retryable: true } });
+  const r = lease.reporter;
+  r.created(job({ state: 'queued' }));
+  await vi.advanceTimersByTimeAsync(500);
+  r.beginPoll()!([job({ updatedAt: 2 })]);
+  await vi.advanceTimersByTimeAsync(100);
+  r.beginPoll()!([saved]);
+  await vi.advanceTimersByTimeAsync(950);
+  expect(report).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(report.mock.calls.map(([input]) => input.state)).toEqual(['QUEUED', 'RUNNING', 'SUCCEEDED']);
+});
+
+it('does not substitute the saving indicator for the actual submission sample', async () => {
+  const r = lease.reporter;
+  r.created(job({ state: 'queued' }), job({ ...saved, updatedAt: 2, savePending: true }));
+  await vi.advanceTimersByTimeAsync(500);
+  r.beginPoll()!([saved]);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(report.mock.calls.map(([input]) => input.state)).toEqual(['QUEUED', 'SUCCEEDED']);
 });

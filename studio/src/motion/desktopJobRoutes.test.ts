@@ -2,6 +2,7 @@
 import { expect, it } from 'vitest';
 import { renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
 import { findMediaStudio, studioScenes } from '../../../shared/studio-catalog';
+import { desktopJobScene } from './mediaJobReporter';
 import { readWorkspacePage } from './workspacePageRouting';
 
 // Changes to this list require coordination with desktop and gateway document policies.
@@ -26,12 +27,17 @@ it('keeps desktop job paths aligned with the media catalog and both Studio mount
     try {
       for (const path of paths) {
         const id = path.split('/')[2];
+        expect(desktopJobScene(prefix + path)).toBe(id);
         const modality = studioScenes.find(scene => scene.id === id)!.modality;
         expect(readWorkspacePage('', '', prefix + path), prefix + path).toMatchObject({
           notFound: false,
           studio: { studio: { surface: 'media', id: modality === 'image' ? 'design' : 'cinema' }, scene: { id, modality } },
         });
       }
+      for (const path of ['/assets', '/sound/music', '/create/character', '/create/image-edit/', '/cinema/relight', '/design/text-to-video']) {
+        expect(desktopJobScene(prefix + path)).toBeUndefined();
+      }
+      expect(desktopJobScene((prefix ? '' : '/studio') + '/create/text-to-image')).toBeUndefined();
     } finally {
       document.querySelector('meta[name="od-public-base"]')?.remove();
       resetPublicBaseCache();

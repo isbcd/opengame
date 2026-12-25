@@ -11,10 +11,12 @@ import { readWorkspacePage, workspacePageHref } from './workspacePageRouting';
 vi.mock('./WorkspaceFrame', () => ({ useWorkspaceChrome: () => ({}) }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(), uploadLibraryAsset: vi.fn() }));
-vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn(), peekCachedGateway: vi.fn(), loadGateway: vi.fn() }));
+vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn(), peekCachedGateway: vi.fn(), loadGateway: vi.fn(async () => ({ models: [], status: { providers: [], routes: {} } })) }));
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string) => text, formatDate: () => 'Today' }) }));
 
-it.each(['/create/text-to-image', '/design/image-edit'])('recovers an unacknowledged submission across the library transition from %s', async path => {
+it.each(['/create/text-to-image', '/design/image-edit'].flatMap(path =>
+  ['recover', 'pending', 'tracking', 'outside', 'late submission'].map(scenario => ({ path, scenario })),
+))('handles $scenario across the library transition from $path', async ({ path, scenario }) => {
   vi.useFakeTimers();
   vi.clearAllMocks();
   const original = location.href;
@@ -27,13 +29,17 @@ it.each(['/create/text-to-image', '/design/image-edit'])('recovers an unacknowle
   const model = { id: 'codex:image', provider: 'codex', modelId: 'image', label: 'Image', modality: 'image' as const,
     source: 'builtin' as const, mode: 'text-to-image', supportsImageReference: true };
   const catalog = { models: [model], status: { routes: {}, providers: [{ id: 'codex', label: 'Codex', available: true }] } };
-  const first = Promise.withResolvers<{ ok: boolean }>();
+  const first = Promise.withResolvers<{ ok: boolean; data?: null }>();
   const oldReport = vi.fn(() => first.promise);
   const report = vi.fn().mockResolvedValue({ ok: true, data: null });
-  vi.stubGlobal('odJobsV1', { report: oldReport });
+  const generated = Promise.withResolvers<void>();
+  vi.stubGlobal('odJobsV1', scenario === 'pending' ? undefined : { report: oldReport });
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}')));
   vi.mocked(assetRequest).mockImplementation(async args => {
-    if (args.action === 'generate') return { job: { ...queued, model, parameters: {} } };
+    if (args.action === 'generate') {
+      if (scenario === 'late submission') await generated.promise;
+      return { job: { ...queued, model, parameters: {} } };
+    }
     if (args.action === 'jobs') return { jobs: [] };
     if (args.action === 'list') return { assets: [], total: 0, nextOffset: null };
     throw Error(String(args.action));
@@ -41,6 +47,7 @@ it.each(['/create/text-to-image', '/design/image-edit'])('recovers an unacknowle
   vi.mocked(gatewayRequest).mockImplementation(async route => route === 'phase1/call' ? { job: saved } : { conversations: [] });
   const renderPage = () => {
     const page = readWorkspacePage(location.search, '', location.pathname);
+    if (!page.studio) return root.render(<AssetsPage active />);
     root.render(<AssetsPage active studio={{
       destination: page.studio!, initialTab: page.studioTab, chooseModel: vi.fn(), remember: vi.fn(),
       catalog: { catalog, failed: false, retry: vi.fn() },
@@ -57,7 +64,24 @@ it.each(['/create/text-to-image', '/design/image-edit'])('recovers an unacknowle
     const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
     expect(submit.disabled).toBe(false);
     await act(async () => submit.click());
-    expect(location.pathname + location.search).toBe(path.replace('/design/', '/create/') + '?tab=library');
+    if (scenario !== 'late submission') {
+      expect(location.pathname + location.search).toBe(path.replace('/design/', '/create/') + '?tab=library');
+    }
+    if (scenario !== 'recover') {
+      history.replaceState(null, '', scenario === 'outside' ? '/assets' : '/create/relight');
+      await act(async () => renderPage());
+      vi.stubGlobal('odJobsV1', { report });
+      first.resolve({ ok: true, data: null });
+      generated.resolve();
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      window.dispatchEvent(new Event('od-jobs-v1-ready'));
+      window.dispatchEvent(new Event('od-jobs-v1-reconcile'));
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(report).not.toHaveBeenCalled();
+      expect(vi.mocked(gatewayRequest).mock.calls.filter(([route]) => route === 'phase1/call')).toHaveLength(0);
+      expect(vi.mocked(assetRequest).mock.calls.filter(([args]) => args.action === 'generate')).toHaveLength(1);
+      return;
+    }
     expect(oldReport).toHaveBeenCalledTimes(1);
     vi.stubGlobal('odJobsV1', undefined);
     first.resolve({ ok: false });
@@ -65,7 +89,7 @@ it.each(['/create/text-to-image', '/design/image-edit'])('recovers an unacknowle
     vi.stubGlobal('odJobsV1', { report });
     window.dispatchEvent(new Event('od-jobs-v1-ready'));
     window.dispatchEvent(new Event('od-jobs-v1-ready'));
-    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
     expect(report).toHaveBeenCalledExactlyOnceWith({ jobId: 'opengame/image/edit', state: 'QUEUED', seq: 1 });
     window.dispatchEvent(new Event('od-jobs-v1-reconcile'));
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
