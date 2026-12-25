@@ -47,7 +47,10 @@ export function buildLoginUrl(
   return publicUrl(`/auth/login?${params.toString()}`);
 }
 
-export async function startAccountLogin(attribution: EntryAttribution & { workType?: string }): Promise<AccountSummary | undefined> {
+export async function startAccountLogin(
+  attribution: EntryAttribution & { workType?: string },
+  onGenerationLogin?: import('./studioGenerationResume').GenerationResume,
+): Promise<AccountSummary | undefined> {
   if (attribution.hookId !== 'studio_generate') clearGuestStudioAutoSubmit();
   const returnTo = currentReturnToPath();
   if (!await resolvePendingCloudDisklessMode()) {
@@ -62,11 +65,12 @@ export async function startAccountLogin(attribution: EntryAttribution & { workTy
   if (hostedPopupApi && hasEntitlementModalListeners()) {
     openEntitlementModal({
       mode: 'guest', hookId: isEntitlementHookId(attribution.hookId) ? attribution.hookId : 'other_hook',
-      entryId: attribution.entryId, returnTo,
+      entryId: attribution.entryId, returnTo, onGenerationLogin,
       attribution: { studioId: attribution.studioId, workType: attribution.workType },
     }, { signInClickReported: true });
     return;
   }
+  onGenerationLogin?.('redirect');
   window.location.assign(publicUrl(buildLoginUrl(returnTo, attribution)));
 }
 

@@ -17,7 +17,7 @@ interface Options {
   onEmailExpired?: () => void;
   onExchanging?: () => void;
   disconnect: (providerFailed: boolean) => void;
-  beforeRedirect: () => void;
+  beforeRedirect: (blocked: boolean) => void;
   complete: (result: { method: 'provider' } | { method: 'email'; ownerEpoch?: number }) => void;
   cancel: () => void;
 }
@@ -39,16 +39,17 @@ export function beginStudioLogin(options: Options) {
   };
   let current = () => !signal.aborted;
   let emailSelected = false;
-  const fallback = () => {
+  const redirect = (blocked: boolean) => {
     if (!current()) return;
     abort();
     cancelAuthPendingIntent();
-    options.beforeRedirect();
+    options.beforeRedirect(blocked);
     const login = new URL(buildLoginUrl(options.returnTo, attribution), location.origin);
     // An interrupted email exchange must never silently adopt a different browser account.
     if (emailSelected) login.searchParams.set('prompt', 'login');
     window.location.assign(login.href);
   };
+  const fallback = () => redirect(false);
   try {
     if (!api) throw new Error('Login unavailable');
     current = claimHostedPopup(cancel, signal);
@@ -159,7 +160,7 @@ export function beginStudioLogin(options: Options) {
         unlock();
         return;
       }
-      if (outcome.kind !== 'success') return fallback();
+      if (outcome.kind !== 'success') return redirect(outcome.kind === 'blocked');
       const confirmed = outcome.verifiedViaSession || await ready();
       if (!owns()) return;
       if (!confirmed) return fallback();

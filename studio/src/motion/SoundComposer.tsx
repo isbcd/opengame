@@ -1,3 +1,5 @@
+import { hostedPopupApi } from '../utils/hostedPopup';
+import { consumeGenerationResume, prepareGenerationResume, type GenerationResume } from './studioGenerationResume';
 import { startAccountLogin } from './accountLogin';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
@@ -8,7 +10,6 @@ import {
   armGuestStudioAutoSubmit,
   clearGuestStudioAutoSubmit,
   currentReturnToPath,
-  hasPendingGuestStudioAutoSubmit,
   savePersistedStudioDraft,
 } from './authRecoveryStore';
 import { FreePlanGenerationGate } from './EntitlementTouchpointCards';
@@ -276,8 +277,8 @@ export function SoundComposer({
   const tags = tabId === 'sfx' ? SOUND_SFX_TAGS : SOUND_MUSIC_TAGS;
   const showStarterChips = effectiveTab === 'music' || effectiveTab === 'sfx' || effectiveTab === 'speech';
 
-  const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});
-  const submit = async (autoRetry = false) => {
+  const submitRef = useRef<(autoRetry?: boolean, resumed?: boolean) => Promise<void>>(async () => {});
+  const submit = async (autoRetry = false, resumed = false) => {
     if (!selected || accountNotIncluded || !promptReady || promptTooLong || !referencesReady || busy) return;
     setBusy(true);
     const studioContext = { studio: studio.destination.studio.id, scene: effectiveTab, model: selected.id, ...(activeCapability ? { capabilityId: activeCapability.id } : {}) };
@@ -327,7 +328,7 @@ export function SoundComposer({
           studioId,
           modality: 'audio',
           provider: selected.provider,
-          onRecovered: () => {
+          onRecovered: resumed ? undefined : () => {
             if (!mounted.current) return;
             return submitRef.current(true);
           },
@@ -344,10 +345,11 @@ export function SoundComposer({
   const soundDraftKey = studio.draftKey ?? `sound/${effectiveTab}`;
   useEffect(() => {
     if (!active || cloudGuestSubmit || cloudFreeUpgradeSubmit || !canSubmit || !selected) return;
-    if (!hasPendingGuestStudioAutoSubmit(soundDraftKey, Date.now(), selected.id)) return;
-    clearGuestStudioAutoSubmit(soundDraftKey);
-    void submitRef.current();
-  }, [active, cloudGuestSubmit, cloudFreeUpgradeSubmit, canSubmit, soundDraftKey, selected]);
+    void consumeGenerationResume(soundDraftKey, selected.id, draft,
+      account?.hasBalance === false || accountBalanceLow,
+      resumed => { if (mounted.current) void submitRef.current(false, resumed); },
+      () => openBalanceGate({ reason: 'insufficient_balance', pageName: 'creative_studio', studioId, modality: 'audio' }));
+  }, [active, cloudGuestSubmit, cloudFreeUpgradeSubmit, canSubmit, soundDraftKey, selected, account?.hasBalance, accountBalanceLow]);
 
   const signInInFlightRef = useRef(false);
   const signInUnlockTimerRef = useRef<number | null>(null);
@@ -411,9 +413,12 @@ export function SoundComposer({
       return;
     }
     if (signInInFlightRef.current || busy) return;
+    let resume: GenerationResume | undefined;
     savePersistedStudioDraft(soundDraftKey, draft);
     if ((modelId || preferred) && draft.prompt.trim() && !promptTooLong && referencesReady) {
-      armGuestStudioAutoSubmit(soundDraftKey, modelId ?? preferred?.id);
+      const model = modelId ?? preferred?.id;
+      if (hostedPopupApi) resume = prepareGenerationResume(soundDraftKey, model, draft);
+      else armGuestStudioAutoSubmit(soundDraftKey, model);
       armedSignInRef.current = { draftKey: soundDraftKey, returnTo: currentReturnToPath() };
     } else {
       clearGuestStudioAutoSubmit(soundDraftKey);
@@ -429,8 +434,8 @@ export function SoundComposer({
     signInInFlightRef.current = true;
     setBusy(true);
     try {
-      await startAccountLogin({ hookId, entryId, studioId, modality, workType });
-      keepLocked = cloudWeb && !isDesktopApp();
+      await startAccountLogin({ hookId, entryId, studioId, modality, workType }, ...(resume ? [resume] as const : []));
+      keepLocked = !resume && cloudWeb && !isDesktopApp();
       if (keepLocked && typeof window !== 'undefined') {
         clearSignInUnlockTimer();
         // Unlock the CTA if the user aborts a slow navigation (e.g. Esc) while keeping

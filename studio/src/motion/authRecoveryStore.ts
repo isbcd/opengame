@@ -376,11 +376,13 @@ interface GuestStudioAutoSubmitEntry {
   savedAt: number;
 }
 
-export function armGuestStudioAutoSubmit(draftKey: string, model?: string): void {
+export function armGuestStudioAutoSubmit(
+  draftKey: string, model?: string, resume?: { ticket: string; returnTo: string; input: string; savedAt: number },
+): void {
   if (typeof window === 'undefined' || !draftKey) return;
   try {
     const savedModel = model ?? readPersistedStudioDrafts<{ model?: string }>()[draftKey]?.model;
-    const entry: GuestStudioAutoSubmitEntry = { draftKey, model: savedModel, savedAt: Date.now() };
+    const entry: GuestStudioAutoSubmitEntry = { draftKey, model: savedModel, savedAt: Date.now(), ...resume };
     studioSessionStorage()?.setItem(GUEST_STUDIO_AUTOSUBMIT_KEY, JSON.stringify(entry));
   } catch {
     // Ignore storage quota / private mode failures.
