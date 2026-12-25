@@ -1,10 +1,10 @@
 import { Button } from 'open-design-ui/button';
+import { Checkbox } from 'open-design-ui/checkbox';
 import { Input } from 'open-design-ui/input';
 import { useId, useRef, type ChangeEvent, type DragEvent } from 'react';
 import type { Model, ProviderState } from '../../../shared/gateway';
 import type { activeSignupGrant } from '../../../shared/signup-grant';
 import { MAX_BATCH_ITEMS, type DramaAdCostEstimate, type WorkflowAppRunMode } from '../../../shared/workflow-apps';
-import { Checkbox } from '../components/ui/Checkbox';
 import { Select, type SelectOption } from '../components/ui/Select';
 import { Tab, Tabs, TabsList } from '../components/ui/Tabs';
 import { Tooltip } from '../components/ui/Tooltip';
@@ -42,7 +42,7 @@ interface DramaAdIntakePanelProps {
   readonly onAddBlankDraft: () => void;
   readonly onSelectDraft: (id: string) => void;
   readonly onToggleDraftSelected: (id: string, selected: boolean) => void;
-  readonly onUpdateActiveDraft: (patch: Partial<Pick<PlannedDraft, 'title' | 'script'>>) => void;
+  readonly onUpdateActiveDraft: (patch: Partial<Pick<PlannedDraft, 'title' | 'script' | 'timingMode'>>) => void;
   readonly onRemoveActiveDraft: () => void;
   readonly onFilesSelected: (files: readonly File[] | FileList | null) => void;
   readonly onRunModeChange: (mode: WorkflowAppRunMode) => void;
@@ -77,7 +77,7 @@ function ScriptTiming({ draft }: { draft: PlannedDraft }) {
           {t('Original {from}s → recommended {to}s · Clips {count}', { from: requestedSec, to: sec, count: shots.length })}
         </span>
       ) : (
-        <span className="od-wa-mono">{`≈ ${clipSummary(shots, t)}`}</span>
+        <span className="od-wa-mono">{draft.timingMode !== 'original' && '≈ '}{clipSummary(shots, t)}</span>
       )}
       {sections.length > 1 && <span>{t('Script timing: {timing}', { timing })}</span>}
     </>
@@ -139,9 +139,11 @@ export function DramaAdIntakePanel({
 
   const renderDraftCheckbox = (draft: PlannedDraft) => (
     <Checkbox
+      className="shrink-0"
       checked={draft.selected}
+      aria-checked={draft.selected}
       aria-label={t('Select script {title}', { title: draftTitle(draft) })}
-      onCheckedChange={(selected) => onToggleDraftSelected(draft.id, selected)}
+      onChange={(event) => onToggleDraftSelected(draft.id, event.target.checked)}
     />
   );
 
@@ -261,6 +263,16 @@ export function DramaAdIntakePanel({
                 {plan.roles.length > 0 && <span>{t('Cast: {roles}', { roles: plan.roles.join(', ') })}</span>}
                 {plan.turns > 0 && <span>{t('Dialogue turns: {turns}', { turns: plan.turns })}</span>}
                 <ScriptTiming draft={activeDraft} />
+                {activeDraft.canUseOriginal && (
+                  <Checkbox
+                    className="text-step-12"
+                    checked={activeDraft.timingMode === 'original'}
+                    disabled={submitting}
+                    onChange={(event) => onUpdateActiveDraft({ timingMode: event.target.checked ? 'original' : 'smart' })}
+                  >
+                    {t('Use original timing')}
+                  </Checkbox>
+                )}
                 {plan.warnings.map((warning) => (
                   <span key={warning} className="od-wa-script-warning">
                     <RemixIcon name="error-warning-line" size={13} />

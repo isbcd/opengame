@@ -250,10 +250,47 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(summary.textContent).toContain('Original 33s → recommended 45s · Clips 5');
     expect(summary.textContent).toContain('Script timing: 12s + 15s + 6s → 16s + 19s + 10s');
     expect(summary.querySelector('.od-wa-script-warning')).toBeNull();
+    const timing = summary.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(timing.checked).toBe(false);
+    await act(async () => timing.click());
+    expect(summary.textContent).toContain('Clips: 5 · 33s');
+    expect(summary.textContent).toContain('Script timing: 12s + 15s + 6s');
+    expect(summary.textContent).not.toContain('recommended');
+    expect(summary.textContent).toContain('Dialogue may sound rushed.');
+    expect(button('Generate turnarounds & queue', intake).disabled).toBe(false);
+    await act(async () => timing.click());
+    expect(summary.textContent).toContain('recommended 45s');
     expect(intake.textContent).toContain('Est. video: $0.35 · Total: $0.39');
     await act(async () => button('Generate turnarounds & queue', intake).click());
     const request = requests.mock.calls.find(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
     expect(JSON.parse(String(request?.[1]?.body)).items).toMatchObject([{ script }]);
+  });
+
+  it('keeps original timing per script and rechecks model compatibility when it changes', async () => {
+    const { requests } = await renderWorkbench([], videoCatalog);
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const editor = intake.querySelector('textarea')!;
+    const timing = () => intake.querySelector<HTMLInputElement>('.od-wa-editor-foot input[type="checkbox"]');
+    const submit = button('Generate turnarounds & queue', intake);
+    await enterDialogue(editor, '（1）2秒\n售票员：你好。');
+    expect(timing()).toBeNull();
+    const script = '（1）8秒\n售票员：你好。';
+    await enterDialogue(editor, script);
+    await act(async () => timing()!.click());
+    expect(intake.textContent).toContain('Seedance 2.6');
+    await selectVideo('Magi 2');
+    expect(intake.textContent).toContain('Magi 2 cannot render 8s clips.');
+    expect(submit.disabled).toBe(true);
+    await selectVideo('Seedance 2.6');
+    expect(submit.disabled).toBe(false);
+    await act(async () => button('New script', intake).click());
+    await enterDialogue(editor, '旅客：再见。');
+    expect(timing()).toBeNull();
+    await act(async () => submit.click());
+    const request = requests.mock.calls.find(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
+    const { items } = JSON.parse(String(request?.[1]?.body));
+    expect(items[0]).toMatchObject({ script, timingMode: 'original' });
+    expect(items[1].timingMode).toBeUndefined();
   });
 
   it('previews script sections, speaker turns and timed clips, and reprices selected scripts on edit', async () => {

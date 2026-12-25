@@ -57,6 +57,35 @@ describe('Drama ad dialogue timeline', () => {
     assert.equal(dialogue(saved), dialogue(plan));
   });
 
+  it('locks each original section without changing speaker detection, prices or the smart default', () => {
+    const script = [
+      '（1）12秒', '记者身穿外套对着男生问道：你准备出发了吗？', '男生：准备好了。',
+      '(2) 15s', '旁白：' + '集市里的新鲜水果只要1块钱，快来看看。'.repeat(5),
+      '（3）6秒', '男生：我想去！', '记者：现在出发！',
+    ].join('\n');
+    const original = planDramaScript(script, 6, 'original');
+    assert.deepEqual(original.roles, ['记者', '男生']);
+    assert.deepEqual(original.shots.map(s => s.sectionIndex), [1, 1, 2, 2, 3]);
+    assert.deepEqual([1, 2, 3].map(section =>
+      original.shots.filter(s => s.sectionIndex === section).reduce((sum, s) => sum + s.durationSec, 0)), [12, 15, 6]);
+    assert.ok(original.warnings.includes('dense'));
+    assert.equal(dialogue(original), dialogue(planDramaScript(script)));
+    assert.ok(original.shots.every(s => s.durationSec >= 4 && s.durationSec <= 10));
+    assert.deepEqual(planDramaScript(script), planDramaScript(script, 6, 'smart'));
+    assert.notDeepEqual(planDramaScript(script).shots, original.shots);
+    assert.throws(() => planDramaScript(script, 4, 'original'), /Original timing/);
+  });
+
+  it('never silently substitutes a recommended duration for unsupported original timings', () => {
+    for (const input of ['A: One', '(1) 3s\nA: One', '(1) 4.5s\nA: One', '(1) 70s\nA: One',
+      'A: One\n(1) 6s\nB: Two', '(1) 6s\nA: One\n(2) 5s', '(1) 6s\nOne line\nB: Two']) {
+      assert.throws(() => planDramaScript(input, 6, 'original'), /Original timing/);
+    }
+    const visual = planDramaScript('(1) 6s\n画面：空旷车站\n(2) 5s\n甲：车来了！', 6, 'original');
+    assert.deepEqual(visual.shots.map(s => s.durationSec), [6, 5]);
+    assert.equal(visual.shots[0].lines.length, 0);
+  });
+
   it('schedules short dialogue without padding and treats voice-only roles as spoken lines', () => {
     const script = 'A (VO): Bonjour !\n女记者（画外音）：你好。\n旁白：出发。\nVO: Ready?\n小张：走！';
     const plan = planDramaScript(script);

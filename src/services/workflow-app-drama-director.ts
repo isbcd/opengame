@@ -20,6 +20,7 @@ export interface DramaSoftRoleHint {
 }
 
 interface ZhVideoMeta {
+  readonly originalTiming: string;
   readonly propContinuity: string;
   readonly deviceBlocking: string;
   readonly castLabel: string;
@@ -36,6 +37,7 @@ interface ZhVideoMeta {
 }
 
 interface EnVideoMeta {
+  readonly originalTiming: string;
   readonly propContinuity: string;
   readonly deviceBlocking: string;
   readonly castLabel: string;
@@ -326,6 +328,7 @@ export function compileDramaAdVideoPrompt(input: {
   }
 
   if (hasDialogue) {
+    if (input.plan.timingMode === 'original') parts.push(m.originalTiming);
     const formattedLines = rawLines.map((line) => {
       const spoken = lang === 'zh' ? expandChineseSpokenNumbers(line.text.trim()) : line.text.trim();
       const who = line.speaker.trim();
@@ -442,7 +445,7 @@ export function verifyDramaSourceTimeline(
   script: string,
   maxShots: number,
   shots: readonly Pick<WorkflowAppShotState, 'index' | 'dialogue' | 'lines' | 'durationSec'>[],
-  mode: 'smart' | 'legacy' = 'smart',
+  mode: 'smart' | 'original' | 'legacy' = 'smart',
 ): void {
   const expected = planDramaScript(script, maxShots, mode).shots;
   if (!expected.length || expected.length !== shots.length) {

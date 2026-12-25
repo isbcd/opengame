@@ -118,6 +118,7 @@ export async function advanceDramaAdRun(
       plan = await ctx.llm.planDramaAd({
         title: run.title,
         script: run.input.script || run.title,
+        timingMode: run.input.timingMode,
         adaptationNote: run.input.adaptationNote,
         config: cfg,
         requestId,
@@ -131,6 +132,9 @@ export async function advanceDramaAdRun(
       throw error;
     }
 
+    if (run.input.timingMode === 'original' && (!plan.sourceTimeline || plan.timingMode !== 'original')) {
+      throw new Error('The storyboard did not preserve the requested original timing.');
+    }
     if (plan.sourceTimeline) {
       verifyDramaSourceTimeline(run.input.script || run.title, cfg.shotCount, plan.beats, plan.timingMode ?? 'legacy');
     }
@@ -207,6 +211,10 @@ export async function advanceDramaAdRun(
   const needsVideo = state.turnaround?.status === 'succeeded' &&
     (run.mode === 'auto' || state.turnaround.confirmedAt) &&
     state.shots?.some((shot) => shot.status === 'pending' && !shot.mediaJobId && shot.stage !== 'recovery_only');
+  if ((needsImage || needsVideo) && run.input.timingMode === 'original' &&
+      (!state.plan.sourceTimeline || state.plan.timingMode !== 'original')) {
+    throw new Error('The saved storyboard does not preserve the requested original timing.');
+  }
   if (state.plan.sourceTimeline && (needsImage || needsVideo)) {
     verifyDramaSourceTimeline(
       run.input.script || run.title, cfg.shotCount, state.shots ?? [], state.plan.timingMode ?? 'legacy',

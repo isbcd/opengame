@@ -264,8 +264,8 @@ export interface WorkflowAppDramaPlan {
   readonly productProp?: string;
   readonly turnaroundPrompt?: string;
   readonly sourceTimeline?: boolean;
-  /** Missing on saved runs that used the script's original seconds. */
-  readonly timingMode?: 'smart';
+  /** Missing on previously saved runs that need the legacy timing algorithm. */
+  readonly timingMode?: 'smart' | 'original';
   readonly modelUsed?: string;
   readonly lockedKeywords?: readonly string[];
   readonly characters: readonly WorkflowAppPlanCharacter[];
@@ -371,6 +371,7 @@ export interface WorkflowAppAtomicTrace {
 
 export interface WorkflowAppRunInput {
   readonly title: string;
+  readonly timingMode?: 'smart' | 'original';
   readonly script?: string;
   readonly adaptationNote?: string;
   readonly modelPresetId?: string;

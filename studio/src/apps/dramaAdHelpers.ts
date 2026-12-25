@@ -10,6 +10,7 @@ import {
   estimateDramaVideoUsd,
   findDramaAdModelPreset,
   type DramaAdModelPreset,
+  type WorkflowAppRunInput,
   type WorkflowAppRunRecord,
   type WorkflowAppRunMode,
 } from '../../../shared/workflow-apps';
@@ -21,6 +22,7 @@ export interface DraftScriptItem {
   readonly title: string;
   readonly script: string;
   readonly selected: boolean;
+  readonly timingMode?: WorkflowAppRunInput['timingMode'];
 }
 
 export type DramaAdQueueFilter = 'all' | 'review' | 'running' | 'done' | 'error';
@@ -109,12 +111,22 @@ export function clipSummary(clips: readonly TimedClip[], t: Translate): string {
 }
 
 export function analyzeDraft(draft: DraftScriptItem, maxShots?: number) {
-  const plan = planDramaScript(draft.script, maxShots);
+  const smart = planDramaScript(draft.script, maxShots);
+  let original: typeof smart | undefined;
+  if (smart.requestedSections?.length && smart.shots.length) {
+    try {
+      original = planDramaScript(draft.script, maxShots, 'original');
+    } catch {
+      // fail-open: incomplete or unsupported timing marks still allow smart planning.
+    }
+  }
+  const plan = draft.timingMode === 'original' && original ? original : smart;
+  const timingMode: WorkflowAppRunInput['timingMode'] = plan === original ? 'original' : 'smart';
   const sections = new Map<number, number>();
   for (const { sectionIndex, durationSec } of plan.shots) {
     if (sectionIndex !== undefined) sections.set(sectionIndex, (sections.get(sectionIndex) ?? 0) + durationSec);
   }
-  return { ...draft, plan, sec: totalSeconds(plan.shots), sections: [...sections.values()] };
+  return { ...draft, timingMode, canUseOriginal: Boolean(original), plan, sec: totalSeconds(plan.shots), sections: [...sections.values()] };
 }
 
 export type PlannedDraft = ReturnType<typeof analyzeDraft>;

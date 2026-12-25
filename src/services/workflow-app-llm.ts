@@ -135,6 +135,7 @@ export function normalizeParsedDramaPlan(
   input: {
     readonly title: string;
     readonly script?: string;
+    readonly timingMode?: WorkflowAppDramaPlan['timingMode'];
     readonly config: WorkflowAppDramaAdConfig;
   },
   modelUsed?: string,
@@ -148,7 +149,7 @@ export function normalizeParsedDramaPlan(
     [input.script ?? '', input.title, cleanString(parsed.continuityNote, 400)].join('\n'),
   );
   const maxShots = Math.max(1, Math.min(12, input.config.shotCount || 6));
-  const timeline = planDramaScript(input.script ?? '', maxShots);
+  const timeline = planDramaScript(input.script ?? '', maxShots, input.timingMode);
   const locked = timeline.shots.length > 0;
   if (locked && rawBeats.length !== timeline.shots.length) {
     throw new Error(`Storyboard must match all ${timeline.shots.length} scheduled shots. Please retry planning.`);
@@ -246,7 +247,7 @@ export function normalizeParsedDramaPlan(
     ...(turnaroundPrompt ? { turnaroundPrompt } : {}),
     ...(lockedKeywords.length > 0 ? { lockedKeywords } : {}),
     ...(modelUsed ? { modelUsed } : {}),
-    ...(locked ? { sourceTimeline: true, timingMode: 'smart' } : {}),
+    ...(locked ? { sourceTimeline: true, timingMode: input.timingMode ?? 'smart' } : {}),
     characters,
     beats,
     srt: rawSrt || buildSrtFromBeats(beats, lockedKeywords),
@@ -257,8 +258,11 @@ function buildDramaPlannerUserPrompt(input: WorkflowAppLlmPlanInput): string {
   const maxShots = Math.max(1, Math.min(12, input.config.shotCount || 6));
   const scriptLang = detectDramaScriptLanguage(input.script || input.title);
   const candidateRoster = extractSoftRoleRoster(input.script);
-  const timeline = planDramaScript(input.script, maxShots);
+  const timeline = planDramaScript(input.script, maxShots, input.timingMode);
   const locked = timeline.shots.length > 0;
+  const timingDirection = input.timingMode === 'original'
+    ? `The section durations are fixed. ${loadDramaAdDirectorSkill().meta.en.originalTiming} Use the supplied speaker changes.`
+    : 'The original script timestamps are estimates. Use the adjusted clip durations and speaker changes in lockedTimeline.';
   const langDirective =
     scriptLang === 'zh'
       ? 'Script language is Chinese. Write ALL JSON text fields (title, visualStyle, continuityNote, turnaroundPrompt, characters, beats[].camera, beats[].action and beats[].visualPrompt) in natural cinematic Chinese, keeping every spoken line verbatim.'
@@ -277,6 +281,7 @@ function buildDramaPlannerUserPrompt(input: WorkflowAppLlmPlanInput): string {
         aspectRatio: input.config.aspectRatio,
         maxShots,
         ...(locked ? {
+          ...(input.timingMode === 'original' ? { timingMode: 'original' } : {}),
           requiredOnScreenSpeakers: timeline.roles,
           lockedTimeline: timeline.shots.map((shot, i) => ({ index: i + 1, ...shot })),
           requiredBeatCount: timeline.shots.length,
@@ -293,7 +298,7 @@ function buildDramaPlannerUserPrompt(input: WorkflowAppLlmPlanInput): string {
     input.script,
     '',
     ...(locked ? [
-      'Return exactly one visual beat per lockedTimeline index in order. The original script timestamps are estimates. Use the adjusted clip durations and speaker changes in lockedTimeline. Local timestamps start again at 0 in each beat. Do not return dialogue, lines, subtitles or duration. Use every requiredOnScreenSpeakers name exactly in characters.',
+      `Return exactly one visual beat per lockedTimeline index in order. ${timingDirection} Local timestamps start again at 0 in each beat. Do not return dialogue, lines, subtitles or duration. Use every requiredOnScreenSpeakers name exactly in characters.`,
     ] : []),
     'Required JSON schema:',
     JSON.stringify(
@@ -477,6 +482,9 @@ export function createPilotWorkflowAppLlmPort(deps: PilotWorkflowAppLlmDeps): Wo
         const sessionReqId = `${input.requestId}_s`.slice(0, 120);
         const turnReqId = `${input.requestId}_t`.slice(0, 120);
         const baseDirectorSkill = loadDramaAdDirectorSkill().directorSkill;
+        const timingOverride = input.timingMode === 'original'
+          ? '\n\nFor this original-timing run, the supplied lockedTimeline preserves exact section lengths. These durations are mandatory. Fit actions and reactions into the scheduled clips.'
+          : '';
         const customPrompt =
           input.config.systemPrompt.trim() &&
           input.config.systemPrompt.trim() !== DEFAULT_DRAMA_AD_CONFIG.systemPrompt.trim()
@@ -487,7 +495,7 @@ export function createPilotWorkflowAppLlmPort(deps: PilotWorkflowAppLlmDeps): Wo
           body: {
             modelProvider: selectedModel.provider,
             modelId: selectedModel.id,
-            instructions: `${baseDirectorSkill}${customPrompt}`,
+            instructions: `${baseDirectorSkill}${customPrompt}${timingOverride}`,
             requestId: sessionReqId,
           },
         });
@@ -598,7 +606,7 @@ export function createPilotWorkflowAppLlmPort(deps: PilotWorkflowAppLlmDeps): Wo
 
         return normalizeParsedDramaPlan(
           parsedJson,
-          { title: input.title, script: input.script, config: input.config },
+          input,
           `${selectedModel.provider}/${selectedModel.id}`,
         );
       } finally {

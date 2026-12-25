@@ -68,6 +68,7 @@ Vertical 9:16 immersive short-drama film strictly faithful to the story genre an
 <!-- section: video_meta_json -->
 {
   "zh": {
+    "originalTiming": "严格按原稿时长完成对白。口播短促紧凑、清晰利落，按时间表立即接话，动作与对白同时进行，不留空拍。所有台词逐字说完，不增删、不改写、不截尾。",
     "propContinuity": "道具连戏优先。保持持有人、持物手和摆放位置一致。交给他人、放下或收起都要拍出过程。手中有物时只用空手比划，不做双手合拢动作。",
     "deviceBlocking": "设备拍法优先于前述分镜。屏幕始终朝使用者，镜头只见设备背面或侧边。屏幕特写一律改拍操作手指侧面和人物反应，不生成界面、字样、商品列表或价格。设备始终留在原手中，除非拍出放下或交接过程。",
     "dialogueLabel": "对白时间表：",
@@ -83,6 +84,7 @@ Vertical 9:16 immersive short-drama film strictly faithful to the story genre an
     "currencyUnits": ["块", "元", "克", "斤", "两", "折", "倍", "个", "袋", "盒", "瓶", "口", "件", "箱", "份", "岁", "天", "年", "秒", "分"]
   },
   "en": {
+    "originalTiming": "Keep the original timing. Deliver every spoken word clearly at a brisk, compact pace. Pick up each cue immediately and perform actions during speech. Preserve every line verbatim without additions, omissions, paraphrases or clipped endings.",
     "propContinuity": "Match each prop to its holder, hand and position through cuts. Show transfers, pocketing and set-downs. Gesture with the free hand while holding objects.",
     "deviceBlocking": "Override any screen insert with a side view of the tapping hand or a reaction shot. Keep the display facing its user throughout. Show only the device edge or back. Never synthesize UI, text, listings or prices. Maintain the grip until a visible handoff or set-down.",
     "dialogueLabel": "Dialogue schedule: ",

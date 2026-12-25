@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { planDramaScript } from '../../shared/drama-ad-timeline.ts';
 import {
   DRAMA_AD_MODEL_PRESETS,
   estimateDramaAdCost,
@@ -162,6 +163,19 @@ export function createWorkflowAppRoutes(deps: WorkflowAppRoutesDeps): Hono {
     if (!found) throw new CloudError('NOT_FOUND', `Workflow app "${slug}" not found`, { status: 404 });
 
     const { mode, items } = parseCreateBatchInput(await readJsonBody(c));
+    // Reject the entire batch before creating any billable work if an exact schedule is impossible.
+    for (const [i, item] of items.entries()) {
+      if (item.timingMode !== 'original') continue;
+      if (found.orchestratorKind !== 'drama_ad' || !item.script) {
+        throw new CloudError('INVALID_ARGUMENT', `items[${i}] requires a timed drama script`, { status: 400 });
+      }
+      try {
+        planDramaScript(item.script, found.config.dramaAd?.shotCount, 'original');
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : 'Invalid section durations';
+        throw new CloudError('INVALID_ARGUMENT', `items[${i}].timingMode: ${reason}`, { status: 400 });
+      }
+    }
     const batchId = `batch_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
     const actorSnapshot = buildActorSnapshotFromAuth(auth);
 

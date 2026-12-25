@@ -370,6 +370,33 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
     assert.equal(cloneJson.runs.length, 3);
   });
 
+  it('validates exact timing before creating any runs and preserves the mode per script through rendering', async () => {
+    const auth = makeAuth();
+    const { app, store, runner, media } = mountTestApp({ defaultAuth: auth, pollsBeforeComplete: 0 });
+    const create = (items: object[]) => app.request(workflowAppsApiPath('/drama-ad/runs'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'auto', items }),
+    });
+    const script = '(1) 4s\n店主：我们刚到了一批新鲜的水果，来尝一尝今天的特价品吧。';
+    const fixed = { title: 'Short', timingMode: 'original', script };
+    for (const invalid of [{ ...fixed, timingMode: 'legacy' }, { ...fixed, script: '店主：你好。' }, { ...fixed, script: '' }]) {
+      assert.equal((await create([fixed, invalid])).status, 400);
+    }
+    assert.equal(await runner.tickOnce(), false);
+    assert.equal(media.submittedRequestIds.length, 0);
+    const response = await create([fixed, { title: 'Smart', script, timingMode: 'smart' }]);
+    assert.equal(response.status, 201);
+    const { runs } = await response.json() as { runs: { runId: string }[] };
+    for (let n = 0; n < 8; n++) await runner.tickOnce();
+    const [original, smart] = await Promise.all(runs.map(run => store.getRun(auth, 'drama-ad', run.runId)));
+    assert.equal(original?.input.timingMode, 'original');
+    assert.equal(original?.state.plan?.timingMode, 'original');
+    assert.equal(original?.state.shots?.[0].durationSec, 4);
+    assert.equal(original?.status, 'succeeded');
+    assert.equal(smart?.state.plan?.timingMode, 'smart');
+    assert.ok((smart?.state.shots?.[0].durationSec ?? 0) > 4);
+    assert.equal(smart?.status, 'succeeded');
+  });
+
   for (const submitted of [0, 1]) {
     it(`resumes an approved plan after ${submitted} clip submissions without resubmitting paid work`, async () => {
       const auth = makeAuth();

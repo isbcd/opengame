@@ -423,7 +423,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     setActiveDraftId(next.id);
   };
 
-  const updateActiveDraft = (patch: Partial<Pick<DraftScriptItem, 'title' | 'script'>>) => {
+  const updateActiveDraft = (patch: Partial<Pick<DraftScriptItem, 'title' | 'script' | 'timingMode'>>) => {
     if (!activeDraft) return;
     setDrafts((prev) => prev.map((d) => (d.id === activeDraft.id ? { ...d, ...patch } : d)));
   };
@@ -475,6 +475,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
         items: selectedDrafts.map((d) => ({
           title: draftTitle(d),
           script: d.script,
+          ...(d.timingMode === 'original' ? { timingMode: d.timingMode } : {}),
           modelPresetId: models.effectivePresetId,
           ...(imageModel ? { imageModel } : {}),
           ...(videoModel ? { videoModel } : {}),

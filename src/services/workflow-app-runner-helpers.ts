@@ -1,6 +1,6 @@
 import { planDramaScript } from '../../shared/drama-ad-timeline.ts';
 import { timedCaptionCues } from './workflow-app-captions.ts';
-import { dialogueFromBeatLines, extractSoftRoleRoster } from './workflow-app-drama-director.ts';
+import { dialogueFromBeatLines, extractSoftRoleRoster, loadDramaAdDirectorSkill } from './workflow-app-drama-director.ts';
 import {
   BUILTIN_WORKFLOW_APPS,
   workflowAppsApiPath,
@@ -93,6 +93,7 @@ export function renderPromptTemplate(template: string, values: Record<string, st
 export interface WorkflowAppLlmPlanInput {
   readonly title: string;
   readonly script: string;
+  readonly timingMode?: WorkflowAppDramaPlan['timingMode'];
   readonly adaptationNote?: string;
   readonly config: WorkflowAppDramaAdConfig;
   readonly requestId: string;
@@ -197,11 +198,12 @@ export function buildSrtFromBeats(beats: readonly WorkflowAppPlanBeat[], lockedK
 export function compileDramaAdPlanFallback(input: {
   title: string;
   script: string;
+  timingMode?: WorkflowAppDramaPlan['timingMode'];
   adaptationNote?: string;
   config: WorkflowAppDramaAdConfig;
 }): WorkflowAppDramaPlan {
   const maxShots = Math.max(1, Math.min(12, input.config.shotCount || 6));
-  const timeline = planDramaScript(input.script, maxShots);
+  const timeline = planDramaScript(input.script, maxShots, input.timingMode);
   const characters: WorkflowAppPlanCharacter[] = extractSoftRoleRoster(input.script)
     .filter((role) => !role.voiceOnly)
     .map(({ name }) => ({
@@ -252,7 +254,7 @@ export function compileDramaAdPlanFallback(input: {
       : 'Story-faithful vertical short drama (9:16)',
     continuityNote: `Cast: ${castSummary}. Original dialogue & promo terms strictly locked.`,
     lockedKeywords,
-    ...(timeline.shots.length ? { sourceTimeline: true, timingMode: 'smart' } : {}),
+    ...(timeline.shots.length ? { sourceTimeline: true, timingMode: input.timingMode ?? 'smart' } : {}),
     characters,
     beats,
     srt: buildSrtFromBeats(beats, lockedKeywords),
@@ -277,7 +279,7 @@ export function createDefaultWorkflowAppLlmPort(
         return compileDramaAdPlanFallback(input);
       }
       try {
-        const timeline = planDramaScript(input.script, Math.max(1, Math.min(12, input.config.shotCount || 6)));
+        const timeline = planDramaScript(input.script, Math.max(1, Math.min(12, input.config.shotCount || 6)), input.timingMode);
         const endpoint = apiUrl.endsWith('/chat/completions')
           ? apiUrl
           : `${apiUrl.replace(/\/+$/, '')}/chat/completions`;
@@ -301,6 +303,10 @@ export function createDefaultWorkflowAppLlmPort(
                   adaptationNote: input.adaptationNote ?? '',
                   shotCount: timeline.shots.length || input.config.shotCount,
                   lockedTimeline: timeline.shots.length ? timeline.shots : undefined,
+                  ...(input.timingMode === 'original' ? {
+                    timingMode: 'original',
+                    performanceDirection: loadDramaAdDirectorSkill().meta.en.originalTiming,
+                  } : {}),
                   shotDurationSec: input.config.shotDurationSec,
                   aspectRatio: input.config.aspectRatio,
                 }),
@@ -354,7 +360,7 @@ export function createDefaultWorkflowAppLlmPort(
           visualStyle: String(parsed.visualStyle || '9:16 vertical short drama'),
           characters,
           beats,
-          ...(timeline.shots.length ? { sourceTimeline: true, timingMode: 'smart' } : {}),
+          ...(timeline.shots.length ? { sourceTimeline: true, timingMode: input.timingMode ?? 'smart' } : {}),
           srt: !timeline.shots.length && typeof parsed.srt === 'string' && parsed.srt.trim() ? parsed.srt : buildSrtFromBeats(beats),
         };
       } catch (error) {

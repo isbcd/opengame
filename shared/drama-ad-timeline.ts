@@ -189,9 +189,9 @@ function planNaturalShots(plan: DramaScriptPlan, units: Unit[], sections: Sectio
 export function planDramaScript(
   script: string,
   maxShots = 6,
-  mode: 'smart' | 'legacy' = 'smart',
+  mode: 'smart' | 'original' | 'legacy' = 'smart',
 ): DramaScriptPlan {
-  const smart = mode === 'smart';
+  const smart = mode !== 'legacy';
   const plan: DramaScriptPlan = { roles: [], turns: 0, warnings: [], shots: [] };
   const limit = Number.isFinite(maxShots) ? Math.max(1, Math.floor(maxShots)) : 6;
   const sections: Section[] = [];
@@ -245,6 +245,20 @@ export function planDramaScript(
   if (smart && sections.length) {
     plan.requestedSections = sections.map(section => section.seconds);
     plan.requestedSec = Number(plan.requestedSec?.toFixed(2));
+  }
+  if (mode === 'original') {
+    // Retain the current speaker, price and pause parsing. Only the section durations are locked.
+    // Splitting a section across model-sized clips must never move speech to a different section.
+    const valid = !unparsed && !plan.warnings.length && units.length && sections.length &&
+      sections.find(s => s.units.length)?.units[0] === units[0] &&
+      sections.every(s => (s.units.length || s.visual) && Number.isInteger(s.seconds) && s.seconds >= 4);
+    const count = sections.reduce((total, s) => total + Math.ceil(s.seconds / 10), 0);
+    if (!valid || count > limit) {
+      throw new Error('Original timing requires complete timed sections of at least 4 whole seconds within the clip limit.');
+    }
+    if (sections.some(s => speechSeconds(s.units) > s.seconds + 1e-6)) plan.warnings.push('dense');
+    plan.shots = sections.flatMap((section, i) => schedule(section, i + 1, true));
+    return plan;
   }
   if (unparsed || !units.length) {
     if (sections.length && !plan.warnings.includes('timing')) plan.warnings.push('timing');

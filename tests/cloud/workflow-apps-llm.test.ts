@@ -35,6 +35,7 @@ import {
   buildActorSnapshotFromAuth,
   buildInitialWorkflowRunState,
   compileDramaAdPlanFallback,
+  createDefaultWorkflowAppLlmPort,
 } from '../../src/services/workflow-app-runner.ts';
 import { createMemoryWorkflowAppsStore } from '../../src/services/workflow-apps-store.ts';
 
@@ -243,6 +244,48 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
     assert.match(prompt, /"plannedTotalSec": 24/);
     assert.doesNotMatch(prompt.split('Required JSON schema:')[1], /"lines"|"durationSec"|"dialogue"/);
     assert.deepEqual((inputReq.body as Record<string, unknown>).mediaPolicy, { version: 1, mode: 'forbid' });
+    assert.doesNotMatch(prompt, /Pick up each cue immediately/);
+
+    directed.beats.pop();
+    const original = await llm.planDramaAd({
+      title: 'Original timing', script: FAIRY_TALE_SCRIPT, config: DRAMA_AD_CONFIG,
+      timingMode: 'original', requestId: 'run_original', actor: makeAuth(),
+    });
+    const timedInput = pilotRequests.filter(r => r.url.endsWith('/inputs') && r.method === 'POST').at(-1)!;
+    const timedPrompt = String((timedInput.body as Record<string, unknown>).text);
+    assert.match(timedPrompt, /"plannedTotalSec": 23/);
+    assert.match(timedPrompt, /Pick up each cue immediately/);
+    assert.doesNotMatch(timedPrompt, /timestamps are estimates/);
+    assert.equal(original.timingMode, 'original');
+    assert.deepEqual(original.beats.map(beat => beat.durationSec), [7, 6, 10]);
+    verifyDramaSourceTimeline(FAIRY_TALE_SCRIPT, 6, original.beats, 'original');
+    assert.throws(() => verifyDramaSourceTimeline(FAIRY_TALE_SCRIPT, 6, original.beats), /no longer matches/);
+  });
+
+  it('keeps exact dialogue, timing and captions in the fixture and fallback planners only when requested', async () => {
+    const input = {
+      title: 'Fixed', script: FAIRY_TALE_SCRIPT, config: DRAMA_AD_CONFIG,
+      timingMode: 'original' as const, requestId: 'fixture_original',
+    };
+    const fallback = compileDramaAdPlanFallback(input);
+    const llm = createDefaultWorkflowAppLlmPort({
+      apiUrl: 'https://fixture.example.test', apiKey: 'fixture',
+      fetchImpl: async () => Response.json({ choices: [{ message: { content: JSON.stringify({
+        ...sampleFairyTaleLlmJson(), title: 'Fixture', srt: 'Ignore this',
+      }) } }] }),
+    });
+    const fixture = await llm.planDramaAd(input);
+    assert.equal(fixture.title, 'Fixture');
+    for (const plan of [fixture, fallback]) {
+      assert.equal(plan.timingMode, 'original');
+      verifyDramaSourceTimeline(input.script, 6, plan.beats, 'original');
+      assert.match(plan.srt, / --> 00:00:23,000/);
+      const prompt = compileDramaAdVideoPrompt({ plan, shot: plan.beats[2], script: input.script });
+      assert.match(prompt, /立即接话/);
+      assert.ok(prompt.includes(plan.beats[2].lines![0].text));
+    }
+    const smart = compileDramaAdPlanFallback({ ...input, timingMode: 'smart' });
+    assert.doesNotMatch(compileDramaAdVideoPrompt({ plan: smart, shot: smart.beats[0], script: input.script }), /立即接话/);
   });
 
   it('resolves AMR identity when appUserId is absent, fails loudly on 402/error without template fallback, and always revokes grant', async () => {
