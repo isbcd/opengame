@@ -182,7 +182,24 @@ describe('ScenarioHub review regressions', () => {
     await act(async () => { host.querySelector<HTMLButtonElement>('.om-sume-submit-btn')!.click(); });
     expect(chrome.openInSuperAgent).toHaveBeenCalledOnce();
     const instructions = vi.mocked(chrome.openInSuperAgent!).mock.calls[0]![0].hiddenInstructions;
+    if (offer === 'all') {
+      expect(instructions).toContain('Deliver the generated image directly as the only artwork');
+      expect(instructions).toContain('only published aspect ratio and resolution pairs');
+    }
+    if (input === 'photo+url') {
+      expect(instructions).toContain('Keep the uploaded photo as the sole reference');
+      expect(instructions).not.toContain('import useful product photos');
+    }
     if (input === 'url') {
+      expect(instructions).toContain('Agent calls can consume credits');
+      expect(instructions).toContain('do not claim the balance is unchanged');
+      expect(instructions).toContain('If the product cannot be verified, stop');
+      if (offer !== 'text-only') {
+        expect(instructions).toContain('exactly one photo');
+        expect(instructions).toContain('do not suggest multiple uploads');
+      } else {
+        expect(instructions).not.toContain('ask the user to upload');
+      }
       expect(instructions).toContain('Inspect https://shop.example/product');
       expect(instructions).not.toContain('No starter credit image model supports this input');
       if (offer === 'edit-only') {

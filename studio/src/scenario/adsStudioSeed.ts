@@ -5,6 +5,13 @@ import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 
 const MARKETING_STUDIO_USED_PREFIX = 'om.marketingStudio.used.v2:';
 
+export function productUrlGuidance(urlPart: string | undefined, starter: boolean, hasPhoto: boolean) {
+  if (!urlPart) return null;
+  if (!starter) return `- Product URL guidance: Inspect ${urlPart} using available web/browser tools to ground the exact product name, appearance, selling points, price, and official product photos (import useful product photos into the asset library for visual consistency). If the site hits an anti-bot wall, login wall, or CAPTCHA, do not fabricate product details — stop concisely and ask the user for a product screenshot or photo.`;
+  if (hasPhoto) return `- Product URL guidance: Keep the uploaded photo as the sole reference. Use ${urlPart} only for verifiable product facts. Skip inaccessible pages.`;
+  return `- Product URL guidance: Inspect ${urlPart} for verified product facts and an official image. Respect access restrictions. Follow the starter credit rules above if the page or image is unavailable.`;
+}
+
 export function heroSignupGrantGuidance(
   usage: SignupGrantUsage | undefined,
   input: 'brief' | 'photo' | 'url',
@@ -23,12 +30,19 @@ export function heroSignupGrantGuidance(
   }
   const guidance = [
     '- Free starter credit: Use only an eligible image model with its allowed default quality and size. Do not switch to paid generation.',
+    'Agent calls can consume credits even when no image is generated. Report only verified charges and do not claim the balance is unchanged.',
+    'Deliver the generated image directly as the only artwork. Put the headline and bullet points in the reply. Skip separate layouts, exports, and duplicate imports.',
+    'Use only published aspect ratio and resolution pairs for the selected operation. Omit optional size settings when unsure.',
   ];
   if (input === 'photo') {
     guidance.push(`Use the uploaded product photo as the sole reference with: ${withPhoto}.`);
   } else if (withPhoto) {
     guidance.push(`After importing one product photo, use it as the sole reference with: ${withPhoto}.`);
-    if (!withoutPhoto) guidance.push('If import fails, ask the user to upload a product photo.');
+    guidance.push('If import fails, stop and ask the user to upload a product photo (exactly one photo, do not suggest multiple uploads) or share a working product link.');
+  }
+  if (input === 'url') {
+    guidance.push('If the product cannot be verified, stop. Never invent product details or generate a substitute.');
+    if (!withPhoto) guidance.push('Ask for a working link or a verified brief if the page is inaccessible.');
   }
   if (withoutPhoto) guidance.push(`Without a reference, use: ${withoutPhoto}.`);
   return guidance.join(' ');

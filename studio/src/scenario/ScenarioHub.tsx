@@ -47,6 +47,7 @@ import {
   markMarketingStudioUsed,
   resolveMarketingStudioAccountKey,
   heroSignupGrantGuidance,
+  productUrlGuidance,
   saveAdsHeroGuestDraft,
   setAdsStudioSeed,
   writeSavedOutputsPanelPref,
@@ -539,6 +540,9 @@ export function ScenarioHub({
         const baseWorkflowInstructions = scenarioDef
           ? scenarioConcisePrompt(scenarioDef, ensuredRun, { customPrompt: visiblePrompt, locale })
           : '';
+        const starterGuidance = isQuickHero && !cloudGuest && (!isPaidPlan || account?.hasBalance === false)
+          ? heroSignupGrantGuidance(account?.signupGrantUsage, hasPhoto ? 'photo' : urlPart ? 'url' : 'brief')
+          : null;
         const adsGuidanceLines = [
           isQuickHero
             ? '[Marketing Studio Fast-Start Directives (Phase 1 · Hero Visual)]'
@@ -547,17 +551,13 @@ export function ScenarioHub({
           isQuickHero
             ? '- Fast-Start scope & budget: Generate ONE publication-ready hero visual poster (image) plus a concise headline and 3 selling-point bullets within 60–90 seconds (aim for <= 8 tool calls). Do NOT build landing pages, multi-scene videos, or ZIP bundles in this turn. Once delivered, the user can expand this hero visual into a full 6-piece kit with one click.'
             : null,
-          isQuickHero && !cloudGuest && (!isPaidPlan || account?.hasBalance === false)
-            ? heroSignupGrantGuidance(account?.signupGrantUsage, hasPhoto ? 'photo' : urlPart ? 'url' : 'brief')
-            : null,
+          starterGuidance,
           styleRefTitle
             ? `- Selected template visual direction: "${styleRefTitle}"${styleRefPrompt ? ` — ${styleRefPrompt}` : ''}. Match its art direction, lighting, typography hierarchy, and pacing while featuring the user's actual product.`
             : activeHeroStyle.id === 'auto'
               ? '- Visual style direction: Auto-match palette, lighting, and typography to the product category and brand tone.'
               : `- Visual style direction: ${activeStyleLabel} — ${activeStyleSub}.`,
-          urlPart
-            ? `- Product URL guidance: Inspect ${urlPart} using available web/browser tools to ground the exact product name, appearance, selling points, price, and official product photos (import useful product photos into the asset library for visual consistency). If the site hits an anti-bot wall, login wall, or CAPTCHA, do not fabricate product details — stop concisely and ask the user for a product screenshot or photo.`
-            : null,
+          productUrlGuidance(urlPart, Boolean(starterGuidance), hasPhoto),
           heroPhoto?.uploaded
             ? `- Product reference locked: assetId="${heroPhoto.uploaded.reference.assetId}", versionId="${heroPhoto.uploaded.reference.versionId}" ("${heroPhoto.uploaded.name}"). Preserve exact product shape, color, packaging, and branding across every generated image and video.`
             : null,
