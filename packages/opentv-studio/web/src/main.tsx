@@ -101,7 +101,10 @@ function startApp() {
       if (typeof data.guest === 'boolean') {
         const wasGuest = isCloudGuest();
         setCloudGuest(data.guest);
-        if (wasGuest && !data.guest && typeof data.workspaceId === 'string' && /^[\w-]+$/.test(data.workspaceId)) {
+        if (data.guest && !wasGuest) {
+          switchWorkspace('');
+          void useAppStore.getState().bootstrap().catch(() => {});
+        } else if (wasGuest && !data.guest && typeof data.workspaceId === 'string' && /^[\w-]+$/.test(data.workspaceId)) {
           tabStorage().setItem('opentv.cloud.workspace', data.workspaceId);
           setCloudObservabilityContext({ workspaceId: data.workspaceId });
           switchWorkspace(data.workspaceId);

@@ -174,10 +174,12 @@ test('public guest catalog endpoints serve read-only features and official templ
 
   const pubFeatures = await app.request('/api/opentv/public/features', { headers });
   assert.equal(pubFeatures.status, 200);
+  assert.equal(pubFeatures.headers.get('cache-control'), 'public, max-age=60');
   assert.equal((await pubFeatures.json() as { SingleMainShell?: boolean }).SingleMainShell, true);
 
   const interactiveRes = await app.request('/api/opentv/interactive/templates?locale=zh-CN', { headers });
   assert.equal(interactiveRes.status, 200);
+  assert.equal(interactiveRes.headers.get('cache-control'), 'public, max-age=60');
   const interactiveBody = await interactiveRes.json() as { templates: unknown[] };
   assert.ok(interactiveBody.templates.length > 0);
 

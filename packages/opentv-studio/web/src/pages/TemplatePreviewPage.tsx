@@ -5,6 +5,7 @@ import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import { Button } from 'open-design-ui/button';
 import type { TemplatePreviewResponse } from '@shared/types';
 import { api } from '@/api/client';
+import { isCloudGuest, requestHostAuth } from '@/api/cloud';
 import { LazyStyle } from '@/components/common/LazyStyle';
 import { markCanvasPendingTemplateLayout } from '@/components/canvas/useTemplateAutoLayout';
 import { TemplatePreviewCanvas } from '@/components/templates/TemplatePreviewCanvas';
@@ -76,6 +77,13 @@ export function TemplatePreviewPage() {
 
   const handleFork = useCallback(async () => {
     if (!preview || forking || !canFork) return;
+    if (isCloudGuest()) {
+      requestHostAuth(
+        preview.template.id ? `/featured?template=${encodeURIComponent(preview.template.id)}` : '/featured',
+        'template_use',
+      );
+      return;
+    }
     setForking(true);
     try {
       const tpl = preview.template;
