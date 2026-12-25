@@ -179,4 +179,31 @@ describe('Studio UI layout regressions', () => {
     );
     expect(innerResetRule?.[1]).toContain('padding-block-start: 0;');
   });
+
+  it('keeps Motion Studio PromptInput surface, 24px radius, 16px inner padding, and expanded dock aligned with ODUI 0.4.1', () => {
+    const composerCss = readStudioCss('../super-agent/composerInput.css');
+    const promptRule = composerCss.match(/\.om-sa-motion-prompt\[data-slot='prompt-input'\]\s*\{([^}]*)\}/);
+    expect(promptRule?.[1]).toContain('background: var(--od-bg);');
+    expect(promptRule?.[1]).toContain('border-radius: var(--r6);');
+    expect(promptRule?.[1]).not.toContain('background: var(--od-outline-border);');
+
+    const tabsPromptRule = composerCss.match(
+      /\.om-sa-motion-tabs \+ \.om-sa-dock-slot \.om-sa-motion-prompt\s*\{[\s\S]*?& > div\s*\{([^}]*)\}/,
+    );
+    expect(tabsPromptRule?.[1]).toContain('padding: var(--motion-space-16);');
+    expect(tabsPromptRule?.[1]).toContain('border-radius: calc(var(--r6) - 1px);');
+
+    const motionCss = readStudioCss('../super-agent/motionComposer.css');
+    const expandedDockRule = motionCss.match(/&\[data-position='expanded'\] \.om-sa-dock-frame\s*\{([^}]*)\}/);
+    expect(expandedDockRule?.[1]).toContain('background: var(--od-bg);');
+    expect(expandedDockRule?.[1]).not.toContain('background: var(--od-outline-border);');
+  });
+
+  it('preserves Design Studio deck card radial glow and suppresses global button hover box', () => {
+    const superAgentCss = readStudioCss('../super-agent/superAgent.css');
+    expect(superAgentCss).not.toMatch(/\.om-sa-design-deck-card\[aria-pressed='true'\]::before\s*\{[^}]*background:\s*var\(--motion-gallery-surface\)/);
+
+    const controlStatesCss = readStudioCss('../../../packages/design-system/studio/control-states.css');
+    expect(controlStatesCss).toContain('.om-sa-design-deck-card');
+  });
 });

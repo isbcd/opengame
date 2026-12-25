@@ -12532,8 +12532,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
 }
 
 :root:not([data-theme='paper'], [data-theme='light']) {
-  .om-sa-design-deck + .om-sa-dock-slot[data-position='inline'] .om-sa-composer[data-design-integrated],
-  .om-sa-design-deck-card[aria-pressed='true']::before {
+  .om-sa-design-deck + .om-sa-dock-slot[data-position='inline'] .om-sa-composer[data-design-integrated] {
     background: var(--motion-gallery-surface);
   }
 }

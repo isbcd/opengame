@@ -311,7 +311,7 @@
     width: min(600px, calc(100% - var(--motion-space-32)));
     border: 0;
     border-radius: var(--r6);
-    background: var(--od-outline-border);
+    background: var(--od-bg);
   }
 }
 
