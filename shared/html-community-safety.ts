@@ -45,8 +45,9 @@ interface AstNode {
 const BINARY_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif|ico|woff2?|ttf|otf|eot|mp3|wav|ogg|m4a|mp4|webm|glb|bin|wasm)$/i;
 const JS_SCAN_EXT_RE = /\.(?:m?js|cjs)$/i;
 const HTML_SCAN_EXT_RE = /\.html?$/i;
-const MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
-const MAX_TEXT_BUNDLE_BYTES = 8 * 1024 * 1024;
+const AUTO_REVIEW_FILE_BYTES = 2 * 1024 * 1024;
+const AUTO_REVIEW_BUNDLE_BYTES = 8 * 1024 * 1024;
+const MAX_TEXT_BUNDLE_BYTES = 50 * 1024 * 1024;
 
 function incompleteScan(path: string): HtmlSafetyIssue {
   return {
@@ -330,15 +331,19 @@ export function runHtmlSafetyChecks(input: {
   for (const file of input.files) {
     totalBytes += file.bytes.byteLength;
     if (BINARY_EXT_RE.test(file.path)) continue;
-    if (file.bytes.byteLength > Math.min(remainingBytes, MAX_TEXT_FILE_BYTES)) {
-      issues.push(incompleteScan(file.path));
-      continue;
+    if (file.bytes.byteLength > remainingBytes) {
+      issues.push({ code: 'TEXT_LIMIT', severity: 'blocker', path: file.path, message: 'Text exceeds the safety scan budget.' });
+      break;
     }
     remainingBytes -= file.bytes.byteLength;
+    // Large assets still require editorial review, even after running the full content rules.
+    if (file.bytes.byteLength > AUTO_REVIEW_FILE_BYTES || MAX_TEXT_BUNDLE_BYTES - remainingBytes > AUTO_REVIEW_BUNDLE_BYTES) {
+      issues.push({ code: 'LARGE_TEXT', severity: 'warning', path: file.path, message: `${file.path} requires manual review due to its size.` });
+    }
     try {
       textFiles.set(file.path, decoder.decode(file.bytes));
     } catch {
-      issues.push(incompleteScan(file.path));
+      issues.push({ code: 'INVALID_TEXT', severity: 'blocker', path: file.path, message: `${file.path} is not valid UTF-8 text.` });
     }
   }
 
@@ -358,6 +363,12 @@ export function runHtmlSafetyChecks(input: {
     issues.push(...rule.check(ctx));
   }
 
+  const incomplete = new Set(issues.filter(issue => issue.code === 'INCOMPLETE_SCAN').map(issue => issue.path));
+  for (const file of input.files) {
+    if (file.bytes.byteLength > 1_500_000 && incomplete.has(file.path)) {
+      issues.push({ code: 'UNSCANNED_SCRIPT', severity: 'blocker', path: file.path, message: `Cannot fully inspect ${file.path}. Split or simplify the script.` });
+    }
+  }
   const blockers = issues.filter((i) => i.severity === 'blocker').map((i) => i.message);
   const warnings = issues.filter((i) => i.severity === 'warning').map((i) => i.message);
   const autoScore = blockers.length > 0
@@ -367,7 +378,7 @@ export function runHtmlSafetyChecks(input: {
   return {
     issues,
     preflight: {
-      ok: blockers.length === 0 && !issues.some(issue => issue.code === 'INCOMPLETE_SCAN'),
+      ok: blockers.length === 0 && !issues.some(issue => issue.code === 'INCOMPLETE_SCAN' || issue.code === 'LARGE_TEXT'),
       warnings,
       ...(blockers.length > 0 ? { blockers } : {}),
       autoScore,

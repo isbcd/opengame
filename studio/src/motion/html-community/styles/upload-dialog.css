@@ -755,7 +755,7 @@
 /* Full-page drop curtain + live split paste preview + multi-host agent connect tabs */
 .om-html-drop-curtain {
   position: fixed;
-  inset: 0;
+  inset: var(--om-desktop-safe-top, 0px) 0 0;
   z-index: 55;
   display: grid;
   place-items: center;

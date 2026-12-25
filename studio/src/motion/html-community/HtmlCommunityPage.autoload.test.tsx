@@ -168,6 +168,43 @@ describe('HtmlCommunityPage automatic scroll loading', () => {
     vi.restoreAllMocks();
   });
 
+  it('persists both follow and unfollow for categories, topics and creators across feed reloads', async () => {
+    const feed = makeFeedResponse([makeItem('orbit', 'Orbit', 'games', 'alice')], null, 1);
+    feed.suggestedAuthors = [{ authorId: 'alice', authorName: 'Alice', primaryCategory: 'games', itemCount: 1, totalLikes: 1 }];
+    vi.spyOn(htmlCommunityClient, 'fetchFeed').mockImplementation(async () => structuredClone(feed));
+    const update = vi.spyOn(htmlCommunityClient, 'updateFollows').mockImplementation(async patch => {
+      const follows = feed.viewer.follows;
+      if (patch.category) follows.categories = patch.on ? [patch.category] : [];
+      if (patch.topic) follows.topics = patch.on ? [patch.topic] : [];
+      if (patch.authorId) follows.authors = patch.on ? [patch.authorId] : [];
+      return { follows: structuredClone(follows) };
+    });
+    const click = async (selector: string) => {
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>(selector)!.click();
+        await flushMicrotasks();
+      });
+    };
+    root = createRoot(container);
+    const render = async (key: string) => {
+      await act(async () => {
+        root!.render(<I18nProvider locale="en"><HtmlCommunityPage key={key} initialTopic="html5"
+          onRemixItem={() => {}} onOpenProfile={() => {}} onOpenMcp={() => {}} /></I18nProvider>);
+        await flushMicrotasks();
+      });
+      await click('.om-html-cat-chip[data-category="games"]');
+    };
+    for (const on of [true, false]) {
+      await render(String(on));
+      await click('.om-html-filter-pill[data-kind="category"]');
+      await click('.om-html-filter-pill[data-kind="topic"]');
+      await click('.om-html-follow-btn');
+      expect(update.mock.calls.slice(-3)).toEqual([[{ category: 'games', on }], [{ topic: 'html5', on }], [{ authorId: 'alice', on }]]);
+    }
+    await render('reloaded');
+    expect(container.querySelector('.om-html-filter-pill[data-active], .om-html-follow-btn[data-following]')).toBeNull();
+  });
+
   function findSentinelObserver(): RecordedObserver | undefined {
     return [...observers].reverse().find(rec =>
       !rec.disconnected && rec.targets.some(target => target.classList.contains('om-html-feed-sentinel')),

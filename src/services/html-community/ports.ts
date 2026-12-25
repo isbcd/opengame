@@ -35,6 +35,7 @@ export interface HtmlCommunityStorePort {
   getSubmissionsByIds(ids: readonly string[]): Promise<HtmlCommunityItem[]>;
   listModerationQueue(options?: { status?: HtmlCommunityModerationStatus; limit?: number }): Promise<HtmlCommunityItem[]>;
   countPendingModeration(): Promise<number>;
+  recordDeployment(authorId: string): Promise<void>;
   countAuthorDailyDeploys(authorId: string, sinceMs: number): Promise<number>;
   countAuthorPublicLinks(authorId: string): Promise<number>;
   hasDuplicateFingerprint(fingerprint: string, excludeId?: string): Promise<boolean>;

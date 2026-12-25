@@ -81,9 +81,10 @@ export async function assertFreeQuotas(
   viewer: HtmlCloudViewer,
   visibility: HtmlCommunityVisibility,
   previousVisibility: HtmlCommunityVisibility | undefined,
+  deploying: boolean,
 ): Promise<void> {
   if (!viewer.userId || policy.isPaidViewer(viewer)) return;
-  if (previousVisibility === undefined) {
+  if (deploying) {
     const daily = await store.countAuthorDailyDeploys(viewer.userId, Date.now() - DAY_MS);
     if (daily >= policy.limits.freeDailyDeployLimit) {
       throw new HtmlCommunityError(

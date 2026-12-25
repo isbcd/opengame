@@ -5,7 +5,7 @@ import type { HtmlCommunityCategory, HtmlCommunityItem } from '../../../../share
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { copyTextToClipboard } from '../../utils/clipboard';
-import { buildHtmlEmbedCode, buildShareOnXUrl } from './htmlDropIngestion';
+import { buildShareOnXUrl } from './htmlDropIngestion';
 import { CoverPreviewShowcase, LiveCoverFrame, type CoverPreviewTab } from './HtmlUploadMetadataForm';
 
 export type ConfettiMode = 'celebrate' | 'share' | 'micro';
@@ -238,13 +238,11 @@ export function HtmlUploadResultPanel({
 }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
-  const [embedCopied, setEmbedCopied] = useState(false);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [justShared, setJustShared] = useState(false);
 
   useEffect(() => {
     setCopied(false);
-    setEmbedCopied(false);
     setShareFeedback(null);
     setJustShared(false);
   }, [item.id, item.shareUrl]);
@@ -280,14 +278,6 @@ export function HtmlUploadResultPanel({
     setCopied(true);
     markShared(t('Link copied! Paste it in a chat or post to show it off'));
     setTimeout(() => setCopied(false), 2200);
-  };
-
-  const copyEmbedCode = async () => {
-    if (!fullShareUrl) return;
-    await copyTextToClipboard(buildHtmlEmbedCode(fullShareUrl, item.title));
-    setEmbedCopied(true);
-    markShared(t('Embed code copied! Drop it into any blog, doc, or portfolio'));
-    setTimeout(() => setEmbedCopied(false), 2200);
   };
 
   const saveQrImage = () => {
@@ -394,10 +384,6 @@ export function HtmlUploadResultPanel({
               </a>
             </div>
             <div className="om-html-share-actions">
-              <Button type="button" size="sm" variant="plain" className="om-html-warm-soft-btn" onClick={() => void copyEmbedCode()}>
-                <RemixIcon name={embedCopied ? 'check-line' : 'code-s-slash-line'} size={14} />
-                <span>{t(embedCopied ? 'Embed copied' : 'Copy embed code')}</span>
-              </Button>
               {shareOnXHref && (
                 <a
                   href={shareOnXHref}

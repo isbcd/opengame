@@ -477,7 +477,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_publish',
     title: 'OpenDesign · Publish',
     description:
-      'Publish or share deliverables online. REDLINE: never auto-publish during drafting; validate first. target=cloud_web publishes/updates/checks/unpublishes/lists live HTTPS OpenDesign Cloud links (studio+projectId, or html via params.targetKind="html" + htmlContent/files/zipBase64; params.publishToCommunity=true lists on OpenDesign Explore; params.showShareShell toggles review bar; if signed out, surface settingsHandoff). target=html_community manages listings (list|status|submit|withdraw). target=local_market publishes locally when asked. target=wechat_minigame manages WeChat Mini Game (check status first; .key stays in Studio\'s Publish panel; set_appid; confirm milestones; confirm_upload(present)).',
+      'Publish or share deliverables online with teammates or friends. REDLINE: never auto-publish during drafting; validate first. target=cloud_web publishes/updates/checks/unpublishes/lists live HTTPS OpenDesign Cloud links (studio+projectId, or html via params.targetKind="html" + htmlContent/files/zipBase64; params.publishToCommunity=true lists on OpenDesign Explore; params.showShareShell toggles review bar; if signed out, surface settingsHandoff). target=html_community manages listings (list|status|submit|withdraw). target=local_market publishes locally when asked. target=wechat_minigame manages WeChat Mini Game (check status first; .key stays in Studio\'s Publish panel; set_appid; confirm milestones; confirm_upload(present)).',
     inputSchema: obj(
       {
         target: { enum: ['cloud_web', 'html_community', 'local_market', 'wechat_minigame'] },

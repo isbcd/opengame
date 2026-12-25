@@ -412,9 +412,9 @@
 
 .om-html-confetti-viewport {
   position: fixed;
-  inset: 0;
+  inset: var(--om-desktop-safe-top, 0px) 0 0;
   width: 100vw;
-  height: 100vh;
+  height: calc(100dvh - var(--om-desktop-safe-top, 0px));
   z-index: 75;
   pointer-events: none;
 }

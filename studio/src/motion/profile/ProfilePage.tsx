@@ -385,6 +385,7 @@ export function ProfilePage({
               void runSubmissionAction(
                 item.id,
                 () => htmlCommunityClient.submitExisting({
+                  visibility: 'public',
                   submissionId: item.id.startsWith('sub-') ? item.id : undefined,
                   targetKind: item.webPublish?.targetKind,
                   targetId: item.webPublish?.targetId,
@@ -414,7 +415,6 @@ export function ProfilePage({
               );
             }}
             onRemixItem={onRemixItem}
-            onNotify={onNotify}
           />
         ) : (
           <ProfileFollowingPanel data={data} onUnfollow={patch => { void handleUnfollow(patch); }} />

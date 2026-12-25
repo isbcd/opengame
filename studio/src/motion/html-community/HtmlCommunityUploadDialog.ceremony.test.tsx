@@ -281,6 +281,7 @@ describe('HtmlCommunityUploadDialog ceremony and launch choreography', () => {
       // Clicking Copy link triggers clipboard write, updates momentum banner, and fires share confetti
       const copyBtn = Array.from(document.body.querySelectorAll('button')).find(btn => btn.textContent?.includes('Copy link'));
       expect(copyBtn).toBeDefined();
+      expect(document.body.textContent).not.toContain('Copy embed code');
       await act(async () => {
         copyBtn!.click();
         await flushMicrotasks();

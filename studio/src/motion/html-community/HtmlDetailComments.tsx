@@ -22,7 +22,6 @@ import type { DetailPinContext } from './HtmlDetailStage';
 import { isLocalHtmlPreviewUrl } from './HtmlItemThumb';
 import { localizeHtmlItem } from './htmlCommunityClient';
 import { CATEGORY_VISUAL_META, CreatorAvatar, type PixelAvatarSpec } from './htmlCommunityVisuals';
-import { buildHtmlEmbedCode } from './htmlDropIngestion';
 
 const REACTION_EMOJI: Record<HtmlCommunityReactionId, string> = {
   love: '❤️',
@@ -48,7 +47,6 @@ type HtmlDetailCommentsProps = {
   localizedTitle: string;
   localizedDescription: string;
   communityLocale: HtmlCommunityLocale;
-  embedShareUrl: string;
   fullShareUrl: string;
   loading: boolean;
   comments: readonly HtmlCommunityComment[];
@@ -76,7 +74,7 @@ type HtmlDetailCommentsProps = {
 
 export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
   const {
-    activeItem, localizedTitle, localizedDescription, communityLocale, embedShareUrl, fullShareUrl,
+    activeItem, localizedTitle, localizedDescription, communityLocale, fullShareUrl,
     loading, comments, relatedItems, commentAvatarMap, viewer, copied, commentInputRef, pin,
     onCloseAside, onCloseModal, onRemix, onToggleLike, onToggleBookmark, onToggleReaction,
     onCopyShareUrl, onRecordShare, onSubmitComment, onSelectTopic, onNavigateItem,
@@ -87,7 +85,6 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
   const [commentBody, setCommentBody] = useState('');
   const [replyTo, setReplyTo] = useState<HtmlCommunityComment | null>(null);
   const [posting, setPosting] = useState(false);
-  const [embedCopied, setEmbedCopied] = useState(false);
   const [downloadingHtml, setDownloadingHtml] = useState(false);
 
   useEffect(() => {
@@ -95,7 +92,6 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
     setTagsExpanded(false);
     setCommentBody('');
     setReplyTo(null);
-    setEmbedCopied(false);
     setDownloadingHtml(false);
   }, [activeItem?.id]);
 
@@ -145,18 +141,6 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
     } finally {
       setPosting(false);
     }
-  };
-
-  const copyEmbedCode = async () => {
-    if (!embedShareUrl || !activeItem) return;
-    try {
-      await navigator.clipboard.writeText(buildHtmlEmbedCode(embedShareUrl, localizedTitle));
-    } catch (err) {
-      console.debug('[HtmlDetailComments] clipboard embed copy failed:', err);
-    }
-    setEmbedCopied(true);
-    window.setTimeout(() => setEmbedCopied(false), 2000);
-    onRecordShare();
   };
 
   const downloadHtmlSource = async () => {
@@ -292,19 +276,13 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
               </Tooltip>
             </div>
 
-            {(embedShareUrl || shareOnXHref || canDownloadHtml || activeItem.sourceRepoUrl) && (
+            {(shareOnXHref || canDownloadHtml || activeItem.sourceRepoUrl) && (
               <div className="om-html-detail-share-row">
                 {activeItem.sourceRepoUrl && (
                   <a href={activeItem.sourceRepoUrl} target="_blank" rel="noopener noreferrer" className="om-html-detail-tool-btn">
                     <RemixIcon name="github-fill" size={13} />
                     <span>{t('Source')}{activeItem.sourceLicense ? ` · ${activeItem.sourceLicense}` : ''}</span>
                   </a>
-                )}
-                {embedShareUrl && (
-                  <Button type="button" size="sm" variant="plain" className="om-html-detail-tool-btn" onClick={() => void copyEmbedCode()}>
-                    <RemixIcon name={embedCopied ? 'check-line' : 'code-s-slash-line'} size={13} />
-                    <span>{t(embedCopied ? 'Embed copied' : 'Copy embed code')}</span>
-                  </Button>
                 )}
                 {shareOnXHref && (
                   <a

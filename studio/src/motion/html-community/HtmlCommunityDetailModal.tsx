@@ -504,7 +504,7 @@ export function HtmlCommunityDetailModal({
           {asideOpen && (
             <HtmlDetailComments
               activeItem={activeItem} localizedTitle={localized.title} localizedDescription={localized.description}
-              communityLocale={communityLocale} embedShareUrl={embedShareUrl} fullShareUrl={fullShareUrl}
+              communityLocale={communityLocale} fullShareUrl={fullShareUrl}
               loading={loading} comments={comments} relatedItems={relatedItems}
               commentAvatarMap={commentAvatarMap} viewer={viewer} copied={copied}
               commentInputRef={commentInputRef}

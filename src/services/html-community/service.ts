@@ -88,6 +88,10 @@ export class HtmlCommunityService {
     this.adminToken = options.adminToken?.trim() || undefined;
   }
 
+  get maxUploadBytes() {
+    return Math.max(this.policy.limits.freeMaxBundleBytes, this.policy.limits.paidMaxBundleBytes);
+  }
+
   private async attachStats(
     seeded: readonly HtmlCommunityItem[],
     submissions: readonly HtmlCommunityItem[],
@@ -138,7 +142,7 @@ export class HtmlCommunityService {
   }
 
   private async saveOwnerSubmission(
-    viewer: HtmlCloudViewer, item: HtmlCommunityItem, previous: HtmlCommunityItem | null, expectedRevision?: string,
+    viewer: HtmlCloudViewer, item: HtmlCommunityItem, previous: HtmlCommunityItem | null, expectedRevision?: string, deploying = false,
   ) {
     if (!viewer.userId || item.authorId !== viewer.userId) {
       throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can save this submission');
@@ -151,8 +155,11 @@ export class HtmlCommunityService {
         || current?.visibility !== previous?.visibility || current?.snapshotRevision !== previous?.snapshotRevision) {
         throw new HtmlCommunityError(409, 'SUBMISSION_CHANGED', 'The submission changed. Refresh and try again.');
       }
-      await assertFreeQuotas(this.policy, store, viewer, item.visibility, current?.visibility);
-      return store.upsertSubmission(item);
+      const consumesSlot = deploying || !current;
+      await assertFreeQuotas(this.policy, store, viewer, item.visibility, current?.visibility, consumesSlot);
+      const saved = await store.upsertSubmission(item);
+      if (consumesSlot) await store.recordDeployment(item.authorId);
+      return saved;
     });
   }
 
@@ -324,8 +331,8 @@ export class HtmlCommunityService {
         store: this.store,
         publisher: this.publisher,
         policy: this.policy,
-        checkUploadQuota: (visibility, previous) => assertFreeQuotas(this.policy, this.store, viewer, visibility, previous),
-        saveSubmission: (item, previous) => this.saveOwnerSubmission(viewer, item, previous, expectedRevision),
+        checkUploadQuota: (visibility, previous) => assertFreeQuotas(this.policy, this.store, viewer, visibility, previous, true),
+        saveSubmission: (item, previous) => this.saveOwnerSubmission(viewer, item, previous, expectedRevision, true),
       },
       viewer,
       input,

@@ -519,5 +519,6 @@ describe('HtmlCommunityDetailModal', () => {
       await flushMicrotasks();
     });
     expect(document.body.querySelector('.om-html-detail-aside')?.textContent).toContain('Persisted pin note');
+    expect(document.body.textContent).not.toContain('Copy embed code');
   });
 });

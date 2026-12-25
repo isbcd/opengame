@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -66,13 +67,10 @@ async function createHarness(options?: { billing?: { plan: string; unavailable?:
   ]);
 
   const store = createInMemoryHtmlCommunityStore();
+  const publisher = createCloudHtmlArtifactPublisher({ shareOrigin, trustedOrigins: [shareOrigin, appOrigin], dataDir: dir });
   const service = new HtmlCommunityService({
     store,
-    publisher: createCloudHtmlArtifactPublisher({
-      shareOrigin,
-      trustedOrigins: [shareOrigin, appOrigin],
-      dataDir: dir,
-    }),
+    publisher,
     policy: createHtmlCommunityPolicy({
       freeDailyDeployLimit: options?.freeDailyDeployLimit ?? 10,
       freeMaxPublicLinks: options?.freeMaxPublicLinks ?? 30,
@@ -112,6 +110,8 @@ async function createHarness(options?: { billing?: { plan: string; unavailable?:
 
   return {
     app,
+    dir,
+    publisher,
     store,
     service,
     adminToken,
@@ -436,7 +436,7 @@ const freeOwner = { ...owner, userId: 'user-free-1', plan: 'free' };
 
 for (const action of ['deployment', 'settings', 'submission']) {
   test(`public link quotas apply to ${action} visibility changes`, async (t) => {
-    const h = await createHarness({ freeMaxPublicLinks: 1, freeDailyDeployLimit: 2 });
+    const h = await createHarness({ freeMaxPublicLinks: 1, freeDailyDeployLimit: action === 'deployment' ? 3 : 2 });
     t.after(h.cleanup);
     const first = await h.service.uploadAndDeploy(freeOwner, { ...bundle, visibility: 'public' });
     const { submission } = await h.service.uploadAndDeploy(freeOwner, { ...bundle, visibility: 'unlisted' });
@@ -458,7 +458,9 @@ test('existing public links remain editable at the account limits', async (t) =>
   t.after(h.cleanup);
   const { submission } = await h.service.uploadAndDeploy(freeOwner, { ...bundle, visibility: 'public' });
   const input = { submissionId: submission.id, visibility: 'public' as const };
-  await h.service.uploadAndDeploy(freeOwner, { ...bundle, ...input });
+  await assert.rejects(h.service.uploadAndDeploy(freeOwner, { ...bundle, ...input }), {
+    status: 429, code: 'DAILY_DEPLOY_QUOTA_EXCEEDED',
+  });
   await h.service.createSubmission(freeOwner, input);
   const updated = await h.service.updateSubmissionSettings(freeOwner, submission.id, { title: 'Voyage' });
   assert.equal(updated.submission.title, 'Voyage');
@@ -783,10 +785,10 @@ test('encoded uploads report the request limit before processing oversized conte
   const result = await h.app.request(apiUrl('html-community/upload-deploy'), {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-test-user': owner.userId },
-    body: JSON.stringify({ zipBase64: 'A'.repeat(32 * 1024 * 1024) }),
+    body: JSON.stringify({ zipBase64: 'A'.repeat(69 * 1024 * 1024) }),
   });
   assert.equal(result.status, 413);
-  assert.match((await result.json()).error.message, /32 MiB/);
+  assert.match((await result.json()).error.message, /69 MiB/);
 });
 
 test('private creation details open only for the signed-in owner', async t => {
@@ -798,4 +800,65 @@ test('private creation details open only for the signed-in owner', async t => {
   assert.equal((await open(owner.userId)).status, 200);
   assert.equal((await open(freeOwner.userId)).status, 404);
   assert.equal((await h.app.request(url)).status, 404);
+});
+
+test('successful versions consume rolling deployment slots even after deletion', async t => {
+  const h = await createHarness({ freeDailyDeployLimit: 3 });
+  t.after(h.cleanup);
+  const create = () => h.service.uploadAndDeploy(freeOwner, bundle);
+  const items = await Promise.all([create(), create()]);
+  const updates = await Promise.allSettled(items.map(({ submission }) => h.service.uploadAndDeploy(freeOwner, {
+    submissionId: submission.id, htmlContent: VALID_HTML,
+  })));
+  assert.equal(updates.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(updates.find(result => result.status === 'rejected')?.reason.code, 'DAILY_DEPLOY_QUOTA_EXCEEDED');
+  for (const { submission } of items) await h.service.deleteSubmission(freeOwner, submission.id);
+  assert.equal(await h.store.countAuthorDailyDeploys(freeOwner.userId, 0), 3);
+  await assert.rejects(create, { status: 429 });
+});
+
+test('unsafe text at the end of a large script is rejected before any snapshot or submission write', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const publish = t.mock.method(h.publisher, 'publishBundle');
+  const save = t.mock.method(h.store, 'upsertSubmission');
+  for (const size of [1_500_000, 1_500_001, 2_100_000]) {
+    const text = 'field.type = "password";'.padStart(size);
+    await assert.rejects(h.service.uploadAndDeploy(owner, {
+      files: [bundle.files[0]!, { path: 'orbit.js', text }],
+    }), { code: 'SAFETY_CHECK_FAILED' });
+  }
+  await assert.rejects(h.service.uploadAndDeploy(owner, {
+    files: [bundle.files[0]!, { path: 'orbit.js', text: 'const invalid ='.padStart(1_500_001) }],
+  }), { code: 'SAFETY_CHECK_FAILED' });
+  assert.equal(publish.mock.callCount(), 0);
+  assert.equal(save.mock.callCount(), 0);
+});
+
+test('paid ZIP uploads larger than 25 MiB survive Base64 encoding', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const zip = await createZipArchive([
+    { name: 'index.html', data: Buffer.from(VALID_HTML.replace('</body>', '<img src="image.png"></body>')) },
+    { name: 'image.png', data: Buffer.alloc(26 * 1024 * 1024) },
+  ], { deflate: false });
+  assert.ok(zip.byteLength > 25 * 1024 * 1024);
+  const result = await h.app.request(apiUrl('html-community/upload-deploy'), {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-test-user': owner.userId },
+    body: JSON.stringify({ zipBase64: Buffer.from(zip).toString('base64') }),
+  });
+  assert.equal(result.status, 201);
+  assert.ok((await result.json()).optimization.keptBytes > 25 * 1024 * 1024);
+});
+
+test('failed local avatar and cover writes leave the profile intact', async t => {
+  const h = await createHarness();
+  t.after(h.cleanup);
+  const key = createHash('sha256').update(Buffer.from(TINY_PNG_BASE64, 'base64')).digest('hex') + '.png';
+  await mkdir(path.join(h.dir, 'html-community/media', key), { recursive: true });
+  const save = t.mock.method(h.store, 'saveProfile');
+  for (const kind of ['avatar', 'cover'] as const) {
+    await assert.rejects(h.service.uploadProfileMedia(owner, { kind, mime: 'image/png', dataBase64: TINY_PNG_BASE64 }));
+  }
+  assert.equal(save.mock.callCount(), 0);
 });

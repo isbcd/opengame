@@ -731,12 +731,12 @@
 
 .om-html-dialog-popup {
   position: fixed;
-  top: 50%;
+  top: calc(50% + var(--om-desktop-safe-top, 0px) / 2);
   left: 50%;
   transform: translate(-50%, -50%);
   z-index: 60;
   width: min(760px, calc(100vw - 32px));
-  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - var(--om-desktop-safe-top, 0px) - 48px);
   overflow-x: hidden;
   overflow-y: auto;
   display: grid;
@@ -752,10 +752,10 @@
 
 .om-html-detail-popup {
   position: fixed;
-  inset: 0;
+  inset: var(--om-desktop-safe-top, 0px) 0 0;
   z-index: 60;
   width: 100vw;
-  height: 100vh;
+  height: calc(100dvh - var(--om-desktop-safe-top, 0px));
   display: flex;
   flex-direction: column;
   overflow: hidden;

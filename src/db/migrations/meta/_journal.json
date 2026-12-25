@@ -253,6 +253,13 @@
       "when": 1798617600000,
       "tag": "0035_html_community",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798704000000,
+      "tag": "0036_html_community_deployments",
+      "breakpoints": true
     }
   ]
 }

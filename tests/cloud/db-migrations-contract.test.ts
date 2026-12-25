@@ -9,7 +9,8 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { STUDIO_PRODUCT_LIMITS, type StudioProduct } from '../../shared/studio-products.ts';
 import type { CloudError } from '../../src/contracts/errors.ts';
-import { createDbHandle, createDbPool } from '../../src/db/client.ts';
+import { createPgHtmlCommunityStore } from '../../src/services/html-community/pg-store.ts';
+import { createDb, createDbHandle, createDbPool } from '../../src/db/client.ts';
 import { createMigrationPool, runMigrations } from '../../src/db/migrate.ts';
 import { createPgStudioProductStore } from '../../src/services/studio-products.ts';
 import { createBrowserSession, resolveBrowserSession, revokeSessionLineage } from '../../src/auth/session.ts';
@@ -46,6 +47,7 @@ const CORE_CLOUD_TABLES = [
   'workflow_apps',
   'workflow_app_runs',
   'html_community_submissions',
+  'html_community_deployments',
   'html_community_profiles',
   'html_community_comments',
   'html_community_stats',
@@ -61,7 +63,8 @@ function stripSqlComments(sqlText: string): string {
 
 describe('Database migrations contract', () => {
   it('matches community tables across the schema, migration and live contract', async () => {
-    const sql = stripSqlComments(await readFile(path.join(MIGRATIONS_DIR, '0035_html_community.sql'), 'utf8'));
+    const communityMigrations = ['0035_html_community.sql', '0036_html_community_deployments.sql'];
+    const sql = stripSqlComments((await Promise.all(communityMigrations.map(file => readFile(path.join(MIGRATIONS_DIR, file), 'utf8')))).join('\n'));
     const created = [...sql.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?"(html_community_\w+)"/gi)].map(match => match[1]).sort();
     const expected = Object.values(communitySchema).map(table => getTableName(table)).sort();
     assert.deepEqual(created, expected);
@@ -173,6 +176,30 @@ describe('Database migrations contract', () => {
           for (const table of CORE_CLOUD_TABLES) {
             assert.ok(present.has(table), `Expected core cloud table "${table}" to exist after migrations`);
           }
+          const store = createPgHtmlCommunityStore(createDb(checkPool));
+          const handle = randomUUID().slice(0, 12);
+          const save = (viewerId: string) => store.withUserLock(viewerId, async tx => {
+            const saved = await tx.saveProfile({
+              viewerId, handle, displayName: 'Orbit', bio: '', engagements: [], updatedAt: Date.now(),
+              follows: { categories: [], topics: [], authors: [] },
+              likedIds: [], bookmarkedIds: [], notInterestedIds: [], reactions: {},
+            });
+            await tx.recordDeployment(viewerId);
+            return saved.handle;
+          });
+          const users = [randomUUID(), randomUUID()];
+          const handles = await Promise.all(users.map(save));
+          assert.equal(new Set(handles).size, 2);
+          assert.ok(handles.includes(handle));
+          for (const id of users) {
+            assert.equal(await store.countAuthorDailyDeploys(id, 0), 1);
+            assert.equal(await store.countAuthorDailyDeploys(id, Date.now() + 60_000), 0);
+          }
+          await assert.rejects(store.withUserLock(users[0]!, async tx => {
+            await tx.recordDeployment(users[0]!);
+            throw new Error('Roll back deployment');
+          }), /Roll back deployment/);
+          assert.equal(await store.countAuthorDailyDeploys(users[0]!, 0), 1);
         } finally {
           await checkPool.end();
         }
@@ -260,7 +287,7 @@ describe('auth_sessions.lineage_root (merged-site sign-in lineage)', () => {
  */
 const ROLLBACK_SQL = [
   'DROP TABLE IF EXISTS "studio_products"',
-  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at IN (1798272000000, 1798358400000, 1798444800000, 1798531200000, 1798617600000)`,
+  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at IN (1798272000000, 1798358400000, 1798444800000, 1798531200000, 1798617600000, 1798704000000)`,
 ];
 
 const product = (id: string, overrides: Partial<StudioProduct> = {}): StudioProduct => ({
@@ -344,8 +371,8 @@ describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
           const migrated = await journalRows();
           assert.deepEqual(migrated.slice(0, original.length), original);
           assert.deepEqual(
-            migrated.slice(-4).map(row => Number(row.created_at)),
-            [1798358400000, 1798444800000, 1798531200000, 1798617600000],
+            migrated.slice(-5).map(row => Number(row.created_at)),
+            [1798358400000, 1798444800000, 1798531200000, 1798617600000, 1798704000000],
           );
           await runMigrations({ connectionString });
           assert.deepEqual(await journalRows(), migrated);

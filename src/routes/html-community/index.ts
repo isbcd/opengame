@@ -63,8 +63,8 @@ const submissionSettingsSchema = z.object({
   allowRemix: z.boolean().optional(),
 });
 
-const MAX_UPLOAD_REQUEST_BYTES = 32 * 1024 * 1024;
-const uploadContent = z.string().max(MAX_UPLOAD_REQUEST_BYTES).optional();
+// The route bounds the entire encoded body. The service checks the decoded bundle against the viewer's plan.
+const uploadContent = z.string().optional();
 
 const uploadDeployBodySchema = z
   .object({
@@ -310,10 +310,13 @@ export function createHtmlCommunityRoutes(deps: {
     }
   });
 
-  app.post('/upload-deploy', bodyLimit({
-    maxSize: MAX_UPLOAD_REQUEST_BYTES,
-    onError: c => c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'The encoded upload exceeds 32 MiB. Compress the files or reduce their size.' } }, 413),
-  }), deps.authenticate, requirePublishBrowser, async (c) => {
+  // Reserve room for Base64 padding, file paths and the JSON envelope.
+  const mib = 1024 * 1024;
+  const encodedLimitMiB = Math.ceil(4 * Math.ceil(deps.service.maxUploadBytes / 3) / mib) + 2;
+  app.post('/upload-deploy', deps.authenticate, requirePublishBrowser, bodyLimit({
+    maxSize: encodedLimitMiB * mib,
+    onError: c => c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: `The encoded upload exceeds ${encodedLimitMiB} MiB. Compress the files or reduce their size.` } }, 413),
+  }), async (c) => {
     if (!(await checkLimit(c, 'html-community-upload', 15))) {
       return c.json({ error: { code: 'RATE_LIMITED', message: 'Too many uploads' } }, 429);
     }

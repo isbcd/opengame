@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { HtmlCommunityError } from './policy.ts';
 import { and, asc, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 import {
@@ -14,6 +15,7 @@ import type { Database } from '../../db/client.ts';
 import { asInsert, asUpdate } from '../../db/helpers.ts';
 import {
   htmlCommunityComments,
+  htmlCommunityDeployments,
   htmlCommunityModerationLog,
   htmlCommunityProfiles,
   htmlCommunityStats,
@@ -170,13 +172,17 @@ function createStoreOnExecutor(exec: DbExecutor, inTransaction: boolean): HtmlCo
       return Number(row?.count ?? 0);
     },
 
+    async recordDeployment(authorId) {
+      await exec.insert(htmlCommunityDeployments).values({ id: randomUUID(), authorId });
+    },
+
     async countAuthorDailyDeploys(authorId, sinceMs) {
       const [row] = await exec
         .select({ count: sql<number>`count(*)::int` })
-        .from(htmlCommunitySubmissions)
+        .from(htmlCommunityDeployments)
         .where(and(
-          eq(htmlCommunitySubmissions.authorId, authorId),
-          gte(htmlCommunitySubmissions.createdAt, new Date(sinceMs)),
+          eq(htmlCommunityDeployments.authorId, authorId),
+          gte(htmlCommunityDeployments.deployedAt, new Date(sinceMs)),
         ));
       return Number(row?.count ?? 0);
     },

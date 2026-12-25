@@ -173,6 +173,7 @@ export const htmlCommunityClient = {
   },
 
   submitExisting(body: {
+    visibility?: HtmlCommunityVisibility;
     submissionId?: string;
     targetKind?: WebPublishTargetKind;
     targetId?: string;

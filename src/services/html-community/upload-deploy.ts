@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readZipEntries } from '../../../shared/browser-zip.ts';
+import { readZipEntries, ZipError } from '../../../shared/browser-zip.ts';
 import {
   treeShakeHtmlBundle,
   type HtmlBundleOptimizationSummary,
@@ -72,6 +72,9 @@ async function decodeUploadBundle(
     const extracted = await readZipEntries(zipBytes, {
       maxFiles: MAX_UPLOAD_FILES,
       maxExpandedBytes: maxBytes * 2,
+    }).catch(error => {
+      if (!(error instanceof ZipError)) throw error;
+      throw new HtmlCommunityError(error.code === 'ZIP_TOO_LARGE' ? 413 : 400, error.code, error.message);
     });
     for (const [p, bytes] of extracted.entries()) rawFiles.set(p, bytes);
   } else if (Array.isArray(input.files) && input.files.length > 0) {

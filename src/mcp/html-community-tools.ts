@@ -121,7 +121,12 @@ async function changePublication(
     auth, action, submissionId: current?.id ?? uploadId!, visibility, approvalId, title,
     contentHash: sha256Canonical({ owner: viewer.userId, revision, params, upload: staged?.contentHash }),
   });
-  if (decision.status === 'required') return decision.result;
+  if (decision.status === 'required') {
+    // Keep the browser handoff intact for clients that retry the approved request.
+    return auth.authMethod === 'pilot_turn'
+      ? { ...decision.result, error: { code: 'FORBIDDEN', status: 403, message: decision.result.message } }
+      : decision.result;
+  }
 
   if (action === 'submit') return service.updateSubmissionSettings(viewer, current!.id, { visibility }, revision);
   if (action === 'withdraw') return service.withdrawSubmission(viewer, current!.id, revision);

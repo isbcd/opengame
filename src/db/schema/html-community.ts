@@ -20,6 +20,14 @@ import type {
   HtmlUserFollows,
 } from '../../../shared/html-community.ts';
 
+export const htmlCommunityDeployments = pgTable('html_community_deployments', {
+  id: text('id').primaryKey(),
+  authorId: text('author_id').notNull(),
+  deployedAt: timestamp('deployed_at', { withTimezone: true }).notNull().defaultNow(),
+}, table => [
+  index('idx_html_community_deployments_author_time').on(table.authorId, table.deployedAt),
+]);
+
 export const htmlCommunitySubmissions = pgTable('html_community_submissions', {
   id: text('id').primaryKey(),
   slug: text('slug').notNull(),

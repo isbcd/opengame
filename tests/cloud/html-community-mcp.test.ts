@@ -73,7 +73,7 @@ async function setup(t: TestContext, paid = false, enabled = true, product = 'op
     assert.equal(response.status, 201);
     return { uploadId: ticket.uploadId, title: 'Orbit' };
   };
-  return { app, auth, invoke, approve, store, publish, studio, cookie, pat, service, approvals, stage, objects };
+  return { app, auth, dispatcher, invoke, approve, store, publish, studio, cookie, pat, service, approvals, stage, objects };
 }
 
 for (const [product, restricted] of [['openmotion', false], ['opengame', true]] as const) for (const enabled of [true, false]) {
@@ -103,6 +103,21 @@ test(product + ' HTML discovery, workflow and calls follow the feature flag ' + 
   const uri = 'opendesign://workflow/html-community/start';
   assert.ok((await rpc('resources/list', {}, init.id)).result.resources.some((r: { uri: string }) => r.uri === uri));
   assert.match((await rpc('resources/read', { uri }, init.id)).result.contents[0].text, /prepare_upload/);
+  const publish = async (action: string, params: object, approvalId?: string) => (await rpc('tools/call', {
+    name: 'opendesign_publish', arguments: { target, action, params, approvalId },
+  }, init.id)).result.structuredContent;
+  const ticket = await publish('prepare_upload', { kind: 'html', filename: 'index.html', sizeBytes: html.length });
+  const uploaded = await h.app.request(ticket.uploadUrl, {
+    method: 'PUT', headers: { Authorization: 'Bearer ' + h.pat.token }, body: html,
+  });
+  assert.equal(uploaded.status, 201);
+  const params = { uploadId: ticket.uploadId, title: 'Remote Orbit' };
+  const pending = await publish('publish', params);
+  assert.equal(pending.code, 'PUBLISH_APPROVAL_REQUIRED');
+  assert.equal(h.publish.mock.callCount(), 0);
+  await h.approve(pending.approvalId);
+  assert.equal((await publish('publish', params, pending.approvalId)).submission.title, 'Remote Orbit');
+  assert.equal(h.publish.mock.callCount(), 1);
 });
 }
 
@@ -251,4 +266,42 @@ test('Pilot advertises browser-approved HTML actions only with the upload servic
   assert.throws(() => validateInput(enabled.inputSchema, { target: 'cloud_web', action: 'publish', studio: 'game', projectId: 'example' }));
   assert.throws(() => validateInput(publishing(true, false).inputSchema, publish));
   assert.doesNotMatch(JSON.stringify(publishing(false, true)), /html_community|html-community/);
+});
+
+test('write-scoped Pilot actions require a browser decision before any publication write', async t => {
+  const h = await setup(t);
+  const auth = { ...h.auth, authMethod: 'pilot_turn' as const, pilotTurn: { chatId: randomUUID(), turnId: randomUUID() } };
+  const { submission } = await (await h.studio()).json() as any;
+  const staged = await h.stage();
+  const writes = [
+    t.mock.method(h.service, 'uploadAndDeploy'),
+    t.mock.method(h.service, 'updateSubmissionSettings'),
+    t.mock.method(h.service, 'withdrawSubmission'),
+    t.mock.method(h.store, 'upsertSubmission'),
+    t.mock.method(h.store, 'recordDeployment'),
+  ];
+  for (const action of ['publish', 'deploy', 'submit', 'withdraw']) {
+    const params = action === 'publish' || action === 'deploy' ? staged : { submissionId: submission.id };
+    const result = await h.invoke(action, params, undefined, auth);
+    assert.equal(result.error.status, 403);
+    assert.equal(result.applied, false);
+    assert.ok(result.approvalUrl);
+    for (const write of writes) assert.equal(write.mock.callCount(), 0);
+    assert.equal(h.publish.mock.callCount(), 1);
+    assert.equal(h.objects.size, 1);
+  }
+});
+
+test('Pilot searches and reads Explore and lists owned publications without a project', async t => {
+  const h = await setup(t);
+  const auth = { ...h.auth, authMethod: 'pilot_turn' as const, pilotTurn: { chatId: randomUUID(), turnId: randomUUID() } };
+  const { submission } = await (await h.studio()).json() as any;
+  await h.store.upsertSubmission({ ...submission, moderationStatus: 'approved', visibility: 'public', title: 'Orbit' });
+  const catalog = async (args: object) => {
+    const response = await h.dispatcher.dispatch('opendesign_catalog', { kind: target, ...args }, { auth, supportsMcpAppsUi: false });
+    return response.structuredContent as Record<string, any>;
+  };
+  assert.equal((await catalog({ action: 'search', query: 'Orbit' })).items[0].id, submission.id);
+  assert.equal((await catalog({ action: 'get', id: submission.slug })).item.id, submission.id);
+  assert.equal((await h.invoke('list', {}, undefined, auth)).publications[0].id, submission.id);
 });

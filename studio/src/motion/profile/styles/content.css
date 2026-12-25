@@ -609,11 +609,13 @@
 
 .om-profile-qr-dialog {
   position: fixed;
-  top: 50%;
+  top: calc(50% + var(--om-desktop-safe-top, 0px) / 2);
   left: 50%;
   transform: translate(-50%, -50%);
   z-index: 60;
   width: min(360px, calc(100vw - 32px));
+  max-height: calc(100dvh - var(--om-desktop-safe-top, 0px) - var(--motion-space-32));
+  overflow: auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--motion-space-14);

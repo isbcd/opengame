@@ -13,6 +13,7 @@ function emptyStats(): HtmlCommunityStats {
 }
 
 export function createInMemoryHtmlCommunityStore(): HtmlCommunityStorePort {
+  const deployments: { authorId: string; at: number }[] = [];
   const locks = new Map<string, Promise<void>>();
   const submissions = new Map<string, HtmlCommunityItem>();
   const profiles = new Map<string, HtmlUserProfile>();
@@ -60,8 +61,11 @@ export function createInMemoryHtmlCommunityStore(): HtmlCommunityStorePort {
     async countPendingModeration() {
       return [...submissions.values()].filter((item) => item.moderationStatus === 'pending').length;
     },
+    async recordDeployment(authorId) {
+      deployments.push({ authorId, at: Date.now() });
+    },
     async countAuthorDailyDeploys(authorId, sinceMs) {
-      return [...submissions.values()].filter((item) => item.authorId === authorId && item.createdAt >= sinceMs).length;
+      return deployments.filter(item => item.authorId === authorId && item.at >= sinceMs).length;
     },
     async countAuthorPublicLinks(authorId) {
       return [...submissions.values()].filter(

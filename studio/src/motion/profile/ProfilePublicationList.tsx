@@ -10,7 +10,7 @@ import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { HtmlItemThumb, isLocalHtmlPreviewUrl, resolveHtmlCoverSrc } from '../html-community/HtmlItemThumb';
 import { CATEGORY_VISUAL_META, CreatorAvatar, formatCompactMetric, formatRelativeTime } from '../html-community/htmlCommunityVisuals';
-import { buildHtmlEmbedCode, buildShareOnXUrl } from '../html-community/htmlDropIngestion';
+import { buildShareOnXUrl } from '../html-community/htmlDropIngestion';
 import type { ProfileTabId } from './ProfilePage';
 
 export type PublicationLinkFilter = 'all' | 'cloud' | 'pending' | 'approved' | 'local';
@@ -25,7 +25,6 @@ type PublicationCardActions = {
   onWithdraw: (item: HtmlCommunityItem) => void;
   onDelete: (item: HtmlCommunityItem) => void;
   onRemixItem: (item: HtmlCommunityItem) => void;
-  onNotify?: (message: string, variant?: 'info' | 'error') => void;
 };
 
 const PROFILE_SKELETON_COUNT = 6;
@@ -171,7 +170,6 @@ function ProfileItemCard({
   onWithdraw,
   onDelete,
   onRemixItem,
-  onNotify,
 }: PublicationCardActions & {
   item: HtmlCommunityItem;
   mode: 'owned' | 'saved';
@@ -321,18 +319,6 @@ function ProfileItemCard({
                 {isSub && (
                   <MenuItem icon={<RemixIcon name="refresh-line" size={14} />} onClick={() => onUpdateVersion(item)}>
                     {t('Update version')}
-                  </MenuItem>
-                )}
-                {fullShareUrl && (
-                  <MenuItem
-                    icon={<RemixIcon name="code-s-slash-line" size={14} />}
-                    onClick={() => {
-                      // fail-open: clipboard write may be denied outside secure user gesture
-                      void navigator.clipboard.writeText(buildHtmlEmbedCode(fullShareUrl, item.title)).catch(() => {});
-                      onNotify?.(t('Embed code copied'), 'info');
-                    }}
-                  >
-                    {t('Copy embed code')}
                   </MenuItem>
                 )}
                 {fullShareUrl && /^https?:\/\//i.test(fullShareUrl) && (

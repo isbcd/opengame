@@ -73,13 +73,11 @@ export function createCloudHtmlArtifactPublisher(options: {
     ...(options.trustedOrigins ?? []).map((u) => new URL(u).origin),
   ]);
 
+  const dataDir = options.dataDir ?? path.join(process.cwd(), '.html-community-snapshots');
   const snapshotStorage = options.storage
     ? new MotionShareStorage({ storage: options.storage })
-    : new MotionShareStorage({ dataDir: options.dataDir ?? path.join(process.cwd(), '.html-community-snapshots') });
-
-  const mediaRootDir = options.dataDir
-    ? path.join(options.dataDir, PROFILE_MEDIA_PREFIX)
-    : null;
+    : new MotionShareStorage({ dataDir });
+  const mediaRootDir = path.join(dataDir, PROFILE_MEDIA_PREFIX);
 
   return {
     shareOrigin,
@@ -158,11 +156,10 @@ export function createCloudHtmlArtifactPublisher(options: {
 
       if (options.storage) {
         await options.storage.putBlobIfAbsent(storageKey, input.bytes, mime, '*');
-      } else if (mediaRootDir) {
+      } else {
         await mkdir(mediaRootDir, { recursive: true });
         const target = path.join(mediaRootDir, key);
-        // fail-open: content-addressed media write may race with identical concurrent upload
-        await writeFile(target, input.bytes).catch(() => {});
+        await writeFile(target, input.bytes);
       }
 
       return {
@@ -182,16 +179,13 @@ export function createCloudHtmlArtifactPublisher(options: {
         const bytes = await options.storage.getObjectBuffer(storageKey);
         return { bytes, contentType };
       }
-      if (mediaRootDir) {
-        try {
-          const bytes = await readFile(path.join(mediaRootDir, key));
-          return { bytes, contentType };
-        } catch {
-          // fail-open: missing local profile media file returns null (404)
-          return null;
-        }
+      try {
+        const bytes = await readFile(path.join(mediaRootDir, key));
+        return { bytes, contentType };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw error;
       }
-      return null;
     },
 
     isTrustedShareUrl(rawUrl) {
