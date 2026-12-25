@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { matchRoutes } from 'react-router';
+import { createMemoryRouter, matchRoutes } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import { readWorkspacePage } from '../motion/workspacePageRouting';
 import { createAppRouteObjects } from './createAppRouter';
@@ -15,7 +15,7 @@ it.each([
   const fetchSpy = vi.spyOn(globalThis, 'fetch');
   try {
     const routes = createAppRouteObjects(null);
-    for (const path of ['/html-explore', '/zh/html-explore/orbit', '/html', '/ja/html/category/games', '/profile', '/profile/links']) {
+    for (const path of ['/html-explore', '/html-explore/tag/art', '/zh/html-explore/orbit', '/html', '/ja/html/category/games', '/profile', '/profile/links']) {
       const matched = matchRoutes(routes, path)?.at(-1)?.route.handle;
       const id = path.startsWith('/profile') ? 'profile' : 'html-community';
       expect(matched?.id, path).toBe(enabled ? id : 'not-found');
@@ -45,3 +45,29 @@ it.each([
     vi.unstubAllEnvs();
   }
 });
+
+it.each(['/html-explore', '/zh/html-explore', '/html', '/ja/html'])(
+  'opens, navigates to and reloads tags under %s',
+  async base => {
+    const routes = createAppRouteObjects(null);
+    const router = createMemoryRouter(routes, { initialEntries: [base + '/tag/art'] });
+    const check = (current: typeof router, topic: string) => {
+      expect(current.state.matches.at(-1)?.route.handle.id).toBe('html-community');
+      const { search, hash, pathname } = current.state.location;
+      expect(readWorkspacePage(search, hash, pathname)).toMatchObject({ htmlCommunity: true, htmlCommunityTopic: topic });
+    };
+    try {
+      check(router, 'art');
+      await router.navigate(base + '/tag/games');
+      check(router, 'games');
+      const refreshed = createMemoryRouter(routes, { initialEntries: [router.state.location] });
+      try {
+        check(refreshed, 'games');
+      } finally {
+        refreshed.dispose();
+      }
+    } finally {
+      router.dispose();
+    }
+  },
+);
