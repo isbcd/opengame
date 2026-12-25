@@ -105,7 +105,10 @@ export function readAgentDraft(
     } else {
       writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
     }
-  } catch { return; }
+  } catch {
+    console.warn('[auth] Could not restore the Agent draft.');
+    return;
+  }
   return { saved, returnOwner };
 }
 
@@ -174,7 +177,9 @@ export function useGuestAgentLogin({
     const saveRedirectDraft = () => {
       try {
         if (hasSavedDraft) writeStorage('session', GUEST_SEND_DRAFT_KEY, serializedDraft);
-      } catch { /* storage unavailable: sign in without keeping the draft */ }
+      } catch {
+        console.warn('[auth] Continuing sign-in without a saved Agent draft.');
+      }
     };
     if (pickerEntryId || mediaDraft || hasEntitlementModalListeners()) {
       guestSignInIntentRef.current = entryId;
@@ -225,7 +230,9 @@ export function useGuestAgentLogin({
           if (guestSignInIntentRef.current === entryId) guestSignInIntentRef.current = null;
           try {
             if (readStorage('session', GUEST_SEND_DRAFT_KEY) === serializedDraft) writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
-          } catch { /* ignore */ }
+          } catch {
+            console.warn('[auth] Could not clear the cancelled Agent draft.');
+          }
         },
       });
       return;

@@ -2774,7 +2774,7 @@ export function ConversationStream({
     if (!canSubmit || cloudGuest) return;
     setPendingSend(null);
     void submitPending(pendingSend);
-  }, [pendingSend, active, chat, guestDraftIdentity, resourceIdentity, canSubmit, cloudGuest, uploadBatchItems]);
+  }, [pendingSend, setPendingSend, active, chat, guestDraftIdentity, resourceIdentity, canSubmit, cloudGuest, uploadBatchItems]);
 
   useComposerHandoff(handoff, {
     active: active && !chat, text, game: activeMode?.id === 'game',
