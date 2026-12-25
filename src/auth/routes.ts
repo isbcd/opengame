@@ -786,7 +786,11 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     }
     let login;
     try {
+      const resume = c.req.query('studio_resume');
       login = await deps.oidc.startLogin(returnTo, {
+        ...(!popup && !silent && !switchAccount && resume && /^[a-f0-9-]{36}$/.test(resume)
+          && deps.config.STUDIO_HOSTED_POPUP_ORIGIN === requestAppOrigin(deps.config, c.req.raw)
+          ? { studioResumeId: resume } : {}),
         popup, popupAttemptId, trackingSuppressed: dntSuppressed, callbackUrl: mergedSiteCallbackUrl(deps.config, c.req.raw),
         ...(previous ? { previousUserId: previous.auth.userId } : {}),
         prompt: switchAccount ? 'login' : prompt,
@@ -963,7 +967,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         return new Response(null, { status: 302, headers });
       }
 
-      const { membership, returnTo, popup, popupAttemptId, sameAccount, oneTapVerified, idToken, motionSessionProof, amrPilotIdentity } = await deps.oidc.completeCallback(deps.store, {
+      const { membership, studioResumeId, returnTo, popup, popupAttemptId, sameAccount, oneTapVerified, idToken, motionSessionProof, amrPilotIdentity } = await deps.oidc.completeCallback(deps.store, {
         ...callback, code, amrIdentity: deps.amrIdentity, amrPilotAuth,
       });
 
@@ -1085,8 +1089,17 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           headers,
         });
       }
-      if (switchScript) {
-        return redirectWithAccountSwitch(headers, publicPage(assertSafeReturnTo(returnTo)), switchScript);
+      // Only a verified, completed interactive transaction can authorize this tab's draft.
+      // Never put account details in the redirect URL or expose the OIDC state to Studio.
+      const receipt = studioResumeId && !silentSignIn && !desktopTarget
+        ? serializeScriptJson({ ticket: studioResumeId, user: membership.user.id, workspace: membership.workspace.id })
+        : null;
+      const callbackScript = receipt
+        ? switchScript + `
+try { sessionStorage.setItem('om:studio-login-success', JSON.stringify(${receipt})); } catch {}`
+        : switchScript;
+      if (callbackScript) {
+        return redirectWithAccountSwitch(headers, publicPage(assertSafeReturnTo(returnTo)), callbackScript);
       }
       headers.set('Location', returnTo);
       return new Response(null, { status: 302, headers });

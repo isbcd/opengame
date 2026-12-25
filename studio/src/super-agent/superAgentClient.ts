@@ -1,3 +1,5 @@
+import { draftOwnerHeaders } from '../utils/loginResume';
+import type { LoginSubmission } from './guestAgentSend';
 import type { BrowserScreenshotResult } from '../../../shared/browser';
 import type { PreviewKind } from '../../../shared/game-asset-preview';
 import { assetMediaUrl, assetVersion } from '../../../shared/asset-library';
@@ -199,12 +201,14 @@ export function prefetchSuperAgentWorkspace(): void {
   }
 }
 
-async function saRequest<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+async function saRequest<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal, submission?: LoginSubmission): Promise<T> {
   const owner = synchronizeCacheOwner();
+  const headers = draftOwnerHeaders(submission?.binding.owner);
   const response = await gameFetch(`${SUPER_AGENT_API}${path}`, {
     method,
     ...(signal ? { signal } : {}),
-    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    ...(submission ? { redirect: 'error' } : {}),
+    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) }),
   });
   const text = await response.text();
   if (owner !== superAgentCacheOwner()) throw new DOMException('The active workspace changed.', 'AbortError');
@@ -216,7 +220,11 @@ async function saRequest<T>(path: string, method = 'GET', body?: unknown, signal
   }
   if (!response.ok) {
     const error = new Error(typeof data?.error === 'string' ? data.error : `Request failed (${response.status})`);
-    throw Object.assign(error, { status: response.status, ...(typeof data?.code === 'string' ? { code: data.code } : {}) });
+    if (submission && response.status === 409 && data?.current) {
+      const expected = submission.binding.owner;
+      submission.conflict = data.current.user !== expected.user || data.current.workspace !== expected.workspace;
+    }
+    throw Object.assign(error, { status: response.status, current: data?.current, ...(typeof data?.code === 'string' ? { code: data.code } : {}) });
   }
   return data as T;
 }
@@ -402,11 +410,11 @@ export async function createSuperAgentChat(body: {
    * request fails with the turn's error (OPEND-6641).
    */
   turn?: SuperAgentTurnInput;
-} = {}) {
+} = {}, submission?: LoginSubmission) {
   invalidateChatListCache();
   let res: { conversation: SuperAgentChat; turnStarted?: boolean };
   try {
-    res = await saRequest<{ conversation: SuperAgentChat; turnStarted?: boolean }>('/chats', 'POST', body);
+    res = await saRequest<{ conversation: SuperAgentChat; turnStarted?: boolean }>('/chats', 'POST', body, undefined, submission);
   } catch (error) {
     // Another tab may have listed the conversation before the server removed it.
     invalidateChatListCache();
@@ -416,7 +424,7 @@ export async function createSuperAgentChat(body: {
   // A server from before OPEND-6641 (still serving during a rolling deploy) creates the conversation and ignores
   // the message: start it the old way.
   if (body.turn && res?.conversation && !res.turnStarted) {
-    return { conversation: (await startSuperAgentTurn(res.conversation.id, body.turn)).conversation };
+    return { conversation: (await startSuperAgentTurn(res.conversation.id, body.turn, submission)).conversation };
   }
   return { conversation: res.conversation };
 }
@@ -469,9 +477,9 @@ export async function deleteSuperAgentChat(id: string) {
   return saRequest<{ deleted: boolean }>(`/chats/${encodeURIComponent(id)}`, 'DELETE');
 }
 
-export async function startSuperAgentTurn(id: string, input: SuperAgentTurnInput) {
+export async function startSuperAgentTurn(id: string, input: SuperAgentTurnInput, submission?: LoginSubmission) {
   invalidateChatListCache();
-  const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}/turn`, 'POST', input);
+  const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}/turn`, 'POST', input, undefined, submission);
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
   return res;
 }
