@@ -54,7 +54,7 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
       const status = trackV2ElementViewed(
         {
           page: 'explore',
-          area: 'explore_design',
+          area: 'explore_collection',
           element: 'card',
           template_id: cleanId,
           position: index + 1,
