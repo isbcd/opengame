@@ -402,4 +402,72 @@ describe('ChannelSettings test connection i18n (OPEND-8975)', () => {
     await flushMicrotasks();
     expect(container.querySelector('.om-channel-error-alert')).toBeNull();
   });
+
+  it('clears stale savedTestErrors when re-enabling a channel whose PATCH response clears lastError', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+          return jsonResponse({
+            channels: [
+              makeChannel({
+                id: 'ch_disabled_err',
+                platform: 'slack',
+                name: 'Disabled Slack Bot',
+                enabled: false,
+                status: 'disconnected',
+                lastError: null,
+              }),
+            ],
+          });
+        }
+        if (url.endsWith(apiUrl('channels/ch_disabled_err/test')) && method === 'POST') {
+          return jsonResponse({ ok: false, error: 'token_expired' });
+        }
+        if (url.endsWith(apiUrl('channels/ch_disabled_err')) && method === 'PATCH') {
+          return jsonResponse({
+            channel: makeChannel({
+              id: 'ch_disabled_err',
+              platform: 'slack',
+              name: 'Disabled Slack Bot',
+              enabled: true,
+              status: 'connecting',
+              lastError: null,
+            }),
+          });
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ChannelSettings />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    // 1. Failing test while disabled surfaces savedTestError alert.
+    const testBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-saved-card button')).find((b) =>
+      b.textContent?.includes('测试连接'),
+    )!;
+    await act(async () => {
+      testBtn.click();
+    });
+    await flushMicrotasks();
+    expect(container.querySelector('.om-channel-error-alert')).not.toBeNull();
+
+    // 2. Re-enabling the channel via switch clears stale savedTestError immediately when PATCH returns lastError: null.
+    const enableSwitch = container.querySelector<HTMLButtonElement>('.om-channel-saved-card [role="switch"]')!;
+    expect(enableSwitch).not.toBeNull();
+    await act(async () => {
+      enableSwitch.click();
+    });
+    await flushMicrotasks();
+    expect(container.querySelector('.om-channel-error-alert')).toBeNull();
+  });
 });
