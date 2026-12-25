@@ -35,6 +35,7 @@ import { reportHubCardImpression, reportHubClick, reportHubPageView, reportHubPr
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
+import { resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import { isUltraPlanTier } from './yearEndFlagships';
 import { newTrackingId } from './pageTracking';
 import { send, slugField } from './reporting';
@@ -290,7 +291,8 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
   const markPlansCheckoutReturn = useCheckoutReturnRefresh('model_hub', 'model_hub_upgrade');
   const bfPillReportedRef = useRef<string | null>(null);
   const bfPillImpressionEntryRef = useRef<{ hubId: string; entryId: string } | null>(null);
-  const showBfPill = Boolean(hub && bfActive && !isUltra && ((isShowcaseHub && promoBadgeText) || hub.kind === 'game'));
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(account.account).isTeamNonOwner;
+  const showBfPill = Boolean(hub && bfActive && !isUltra && !isTeamNonOwner && ((isShowcaseHub && promoBadgeText) || hub.kind === 'game'));
   useEffect(() => {
     if (!hub || !showBfPill) { bfPillImpressionEntryRef.current = null; return; }
     if (bfPillImpressionEntryRef.current?.hubId !== hub.id) {
@@ -527,17 +529,11 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
       onSettings('account');
       return;
     }
-    if (cloudWeb) {
-      setPendingAttribution('subscription', 'model_hub_upgrade', entryId);
-      track('hub_availability', 'view_plans', { hookId: 'model_hub_upgrade', entryId });
-      onSettings('subscription');
-      return;
-    }
     markPlansCheckoutReturn(entryId);
-    void openPlansDialogWith({ hookId: 'model_hub_upgrade', entryId, studioId: 'model_hub', modality: 'all' }).then(
+    void openPlansDialogWith({ hookId: 'model_hub_upgrade', entryId, studioId: 'model_hub', modality: 'all', billing: 'plan' }).then(
       () => track('hub_availability', 'view_plans', { hookId: 'model_hub_upgrade', entryId, destination: 'amr_plans' }),
       () => {
-        // The local service could not open it: fall back to Settings › Subscription, as before (no plans destination).
+        // The local service or popup could not open it: fall back to Settings › Subscription (no plans destination).
         track('hub_availability', 'view_plans', { hookId: 'model_hub_upgrade', entryId });
         setPendingAttribution('subscription', 'model_hub_upgrade', entryId);
         onSettings('subscription');
@@ -581,7 +577,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
               <div className="om-hub-editorial-title-block">
                 <div className="om-hub-editorial-heading-row">
                   <h1>{hub.latestModel}</h1>
-                  {bfActive && !isUltra && promoBadgeText && (
+                  {bfActive && !isUltra && !isTeamNonOwner && promoBadgeText && (
                     <a
                       className="om-hub-promo-pill"
                       href={pricingHref}

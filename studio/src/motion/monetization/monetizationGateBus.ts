@@ -7,6 +7,7 @@
  * plan or balance refusal reveals stale client state.
  */
 import { useSyncExternalStore } from 'react';
+import type { GenerationJob, Modality } from '../../../../shared/gateway';
 import {
   classifyMonetizationGateError,
   type MonetizationGateClassification,
@@ -14,6 +15,9 @@ import {
   type MonetizationGateReason,
 } from '../../../../shared/monetization-gate';
 import type { EntitlementHookId } from '../../../../tracking/events.ts';
+import type { CloudAccountSummary, CloudWorkspaceSummary } from '../AccountSettings';
+import { getHostedSubscriptionAccount, type HostedSubscriptionAccount } from '../accountOffer';
+import { jobErrorCode } from '../jobErrors';
 import type { Fields } from '../reporting';
 import * as trackingV2 from '../trackingV2';
 import { notifyProvidersChanged } from '../useProviderDirectory';
@@ -200,6 +204,37 @@ export function handleMonetizationGateError(
   return gate;
 }
 
+export interface WorkspaceBillingNotice {
+  /** True when the active workspace is a team workspace and the signed-in user is not its owner. */
+  isTeamNonOwner: boolean;
+  workspaceName: string | null;
+  role: CloudWorkspaceSummary['role'] | null;
+}
+
+/**
+ * Resolves whether the signed-in user can manage billing directly or must contact the team
+ * workspace owner when credits are depleted or billing is past due.
+ */
+export function resolveWorkspaceBillingNotice(
+  account?: CloudAccountSummary | HostedSubscriptionAccount | null,
+): WorkspaceBillingNotice {
+  const stored = getHostedSubscriptionAccount();
+  const ws = (account?.activeWorkspace ?? stored?.activeWorkspace ?? null) as (Partial<CloudWorkspaceSummary> & { workspaceType?: string | null }) | null;
+  if (!ws || ws.workspaceType !== 'team') {
+    return {
+      isTeamNonOwner: false,
+      workspaceName: ws?.name?.trim() || null,
+      role: ws?.role ?? null,
+    };
+  }
+  const role = ws.role ?? null;
+  return {
+    isTeamNonOwner: role !== null && role !== 'owner',
+    workspaceName: ws.name?.trim() || null,
+    role,
+  };
+}
+
 /** Reads an optional `?previewGate=plan|balance|concurrency|resolution` query parameter for QA and PM preview. */
 export function readPreviewGateFromSearch(search: string): MonetizationGateRequest | null {
   const param = new URLSearchParams(search).get('previewGate');
@@ -228,6 +263,37 @@ export function gateTemplateContextExtras(
     ...(activeTpl?.hubId ? { hubId: activeTpl.hubId } : {}),
     ...(activeTpl?.skillId ? { skillId: activeTpl.skillId } : {}),
     ...(subGate ? { subGate } : {}),
+  };
+}
+
+export function resolveFailureCardGate(
+  job: Pick<GenerationJob, 'state' | 'error' | 'errorCode' | 'result' | 'modality' | 'model'>,
+  context: {
+    pageName: NonNullable<Fields<'surface_view'>['page_name']>;
+    studioId?: string;
+    fallbackModality?: Modality;
+  },
+) {
+  if (job.state !== 'failed') return null;
+  const modality: Modality =
+    job.modality === 'image' || job.modality === 'video' || job.modality === 'audio'
+      ? job.modality
+      : (context.fallbackModality ?? 'image');
+  const code = jobErrorCode(job);
+  const gate = detectMonetizationGateFromError(
+    { code, message: !code || code === 'rate_limited' ? job.error : undefined },
+    {
+      pageName: context.pageName,
+      studioId: context.studioId,
+      modality,
+      provider: job.model.provider,
+    },
+  );
+  if (!gate) return null;
+  return {
+    gate,
+    modality,
+    hookId: gate.reason === 'quota_exceeded' ? ('failure_card_tier_upgrade' as const) : failureCardHookId(gate),
   };
 }
 

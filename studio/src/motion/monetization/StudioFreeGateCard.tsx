@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
+import { useAccountSummary, type CloudAccountSummary } from '../AccountSettings';
+import { resolveWorkspaceBillingNotice } from './monetizationGateBus';
 import {
   campaignPricingUrl,
   newCampaignEntryId,
@@ -59,6 +61,8 @@ export function StudioFreeGateCard({
   onUpgrade,
 }: StudioFreeGateCardProps) {
   const { locale, t } = useI18n();
+  const { account } = useAccountSummary({ eager: false });
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null).isTeamNonOwner;
   const campaign = useBlackFridayActive();
   const [entryId, setEntryId] = useState(() => externalEntryId ?? newCampaignEntryId());
   const entryIdRef = useRef(entryId);
@@ -85,7 +89,7 @@ export function StudioFreeGateCard({
   const yearEnd = yearEndFields('ye_10', { campaign, targetTier: 'plus' });
 
   useEffect(() => {
-    if (reportedRef.current) return;
+    if (isTeamNonOwner || reportedRef.current) return;
     reportedRef.current = true;
     tracking.reportEntitlementGateView(pageName, 'studio_free_gate', {
       studio_id: effectiveStudioId,
@@ -94,10 +98,10 @@ export function StudioFreeGateCard({
       entry_id: entryIdRef.current,
       ...yearEnd,
     });
-  }, [pageName, effectiveStudioId, modality, validGameId, campaign]);
+  }, [isTeamNonOwner, pageName, effectiveStudioId, modality, validGameId, campaign]);
 
   useEffect(() => {
-    if (suppressViewTracking || routeCtx.suppressed || v2ReportedRef.current) return;
+    if (isTeamNonOwner || suppressViewTracking || routeCtx.suppressed || v2ReportedRef.current) return;
     const emitV2View = () => {
       const currentRoute = routeCtxRef.current;
       if (v2ReportedRef.current || currentRoute.suppressed) return;
@@ -130,6 +134,8 @@ export function StudioFreeGateCard({
     }
     return onTrackingV2Activated(emitV2View);
   }, [suppressViewTracking, routeCtx.suppressed, routeCtx.page, routeCtx.scene, effectiveStudioId, validGameId]);
+
+  if (isTeamNonOwner) return null;
 
   const upgrade = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryIdRef.current;
@@ -199,8 +205,8 @@ export function StudioFreeGateCard({
               : t('Unlock AI image, audio & 3D generation with Plus')}
         </p>
         {campaign && (
-          <span className={styles.discount} aria-hidden="true" lang="en">
-            -60%
+          <span className={styles.discount} aria-hidden="true">
+            {t('60% off')}
           </span>
         )}
       </div>

@@ -10,6 +10,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from '../motion/campaignAttribution';
 import { markExternalCheckoutPending, useCloudWebMode } from '../motion/entitlementModalBus';
+import { resolveWorkspaceBillingNotice } from '../motion/monetization/monetizationGateBus';
 import { routeUpgradeClick } from '../motion/upgradeRouting';
 import { isUltraPlanTier } from '../motion/yearEndFlagships';
 import { interactionMethod, reportYearEndClick, reportYearEndClickV2, reportYearEndView, reportYearEndViewV2, useYearEndExposure, yearEndExposureKey, yearEndFields } from '../motion/yearEndTracking';
@@ -115,7 +116,8 @@ export function GameBuildWaitStage({
   const { account } = useAccountSummary();
   const cloudWeb = useCloudWebMode();
   const [campaignEntryId, setCampaignEntryId] = useState(newCampaignEntryId);
-  const showYearEndStrip = campaign && !(account?.state === 'signed-in' && isUltraPlanTier(account.plan));
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(account).isTeamNonOwner;
+  const showYearEndStrip = campaign && !isTeamNonOwner && !(account?.state === 'signed-in' && isUltraPlanTier(account.plan));
   const yearEndSource = productCampaignSource('header_pricing');
   const yearEndHandoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
   const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;

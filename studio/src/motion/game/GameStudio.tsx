@@ -1438,9 +1438,6 @@ function GameProject({
   const trailerStep = trailer ? trailerStepLabel(trailer) : null;
   const trailerReady = trailersEnabled && trailer?.status === 'ready' && Boolean(trailer.videoUrl);
   const canTrailer = trailersEnabled && playable && !game.external && !offline;
-  const trailerFailureGate = trailer?.status === 'failed'
-    ? detectGameMonetizationGate({ message: trailer.error }, 'video')
-    : null;
   const status = statusLabel(game);
   useEffect(() => {
     if (!playable) return;
@@ -1739,33 +1736,9 @@ function GameProject({
               <Button variant="ghost" className="om-button h-auto" onClick={() => void startTrailer(true)}><RemixIcon name="refresh-line" size={15} />{t('Regenerate')}</Button>
             </span></>
           : <Button variant="ghost" className="om-button h-auto om-game-trailer-cta" onClick={() => void startTrailer(false)}><RemixIcon name="film-line" size={16} />{t('Create trailer')}</Button>}
-        {trailer?.status === 'failed' && <>
+        {trailer?.status === 'failed' && (
           <p className="om-game-trailer-error">{t('The trailer could not be made: {reason}', { reason: trailer.error ?? '' })}</p>
-          {trailerFailureGate && (
-            <Button
-              variant="ghost"
-              type="button"
-              className="om-button h-auto"
-              onClick={() => {
-                const entryId = newCampaignEntryId();
-                const safeAttributedGameId = attributedGameIdFor(game);
-                trackV2ElementClicked(
-                  { page: 'studio', area: 'entitlement_gate', element: 'recharge', hook_id: 'insufficient_balance_gate', entry_id: entryId, work_id: sanitizeV2EntityId(game.id) },
-                  { studio: 'game', workType: 'game' },
-                );
-                reportEntitlementGateClick('creative_studio', 'open_pricing', 'failure_card_topup', {
-                  entry_id: entryId, studio_id: 'game', modality: 'video', ...(safeAttributedGameId ? { game_id: safeAttributedGameId } : {}),
-                });
-                openMonetizationGate({
-                  ...trailerFailureGate, entryId, hookId: 'failure_card_topup', subGate: 'failure_topup',
-                  ...(safeAttributedGameId ? { gameId: safeAttributedGameId } : {}), onRecovered: () => startTrailer(true),
-                });
-              }}
-            >
-              {t('Top up or upgrade')}
-            </Button>
-          )}
-        </>}
+        )}
       </div>}
       {playable && !game.external && !mine && <footer className="om-game-actions" role="toolbar" aria-label={t('Game actions')}>
         {!game.multiplayer && <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => onRemix()}><RemixIcon name="add-line" size={16} />{t('Remix', undefined, 'game')}</Button>}

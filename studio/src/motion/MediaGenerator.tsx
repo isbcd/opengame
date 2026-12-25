@@ -16,8 +16,6 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { isStudioSaveErrorAlreadyToasted } from '../utils/studioSaveDiagnostics';
 import { TimelineMediaActionError, timelineMediaActionOutcome } from '../utils/timelineMediaActionError';
 import { handleMonetizationGateError } from './monetization/monetizationGateBus';
-import { FailureCardGateButton } from './monetization/FailureCardGateButton';
-import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
@@ -350,34 +348,9 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
         onSettings();
       }}>{t('Connect a provider to generate this media')}</Button>
     )}
-    {visibleJobs.length > 0 && (
-      <ConcurrencyQueueUpgradeBar
-        jobs={visibleJobs.map(job => ({
-          state: job.state,
-          phase: job.phase,
-          queueReason: job.queueReason,
-          concurrencyLimit: job.concurrencyLimit,
-          provider: job.model.provider,
-        }))}
-        pageName="studio"
-        studioId="motion"
-      />
-    )}
     {visibleJobs.length > 0 && <div className="motion-generation-results" aria-live="polite">{visibleJobs.slice(0, 8).map(job => <article key={job.id}>
       <div className="motion-media-row"><span title={job.prompt}>{job.model.label} <small>{t(job.state === 'queued' && job.queueReason === 'concurrency_limit' ? 'Queued · waiting for slot…' : job.state === 'queued' && job.phase === 'queued_busy' ? 'Service busy · retrying automatically…' : job.state)}</small></span>{['queued', 'running'].includes(job.state) && <Button variant="plain" disabled={cancelling.includes(job.id)} aria-busy={cancelling.includes(job.id)} onClick={() => void cancel(job)}>{t('Cancel')}</Button>}</div>
-      {job.error && (
-        <>
-          <p className="motion-media-error">{t(job.error)}</p>
-          <FailureCardGateButton
-            job={job}
-            pageName="studio"
-            studioId="motion"
-            fallbackModality={mediaKind}
-            className="motion-media-connect"
-            onRetryJob={retryFailedJob}
-          />
-        </>
-      )}
+      {job.error && <p className="motion-media-error">{t(job.error)}</p>}
       {job.assets.map(asset => <div className="motion-generated-asset" key={asset.path}>
         {asset.available !== false && nativeProjectId && asset.mimeType.startsWith('image/') && <img alt={job.prompt} src={`/api/projects/${encodeURIComponent(nativeProjectId)}/preview/${asset.path}`} />}
         <span><strong>{asset.path.split('/').pop()}</strong><small>{t(asset.available === false ? 'File moved or removed · check the media library' : 'Saved to project assets')}</small></span>

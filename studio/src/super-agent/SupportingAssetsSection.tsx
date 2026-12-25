@@ -19,7 +19,6 @@ import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { ModelAssetPreview } from '../motion/ModelAssetPreview';
-import { ConcurrencyQueueUpgradeBar } from '../motion/monetization/ConcurrencyQueueUpgradeBar';
 import { useModelThumbnail } from '../motion/modelThumbnail';
 import { deterministicWaveform, resampleWaveform } from '../motion/soundPresets';
 import {
@@ -28,7 +27,6 @@ import {
   safeFilenameSlug,
   triggerFetchDownload,
 } from './ArtifactDeliverableCard';
-import { LiveMediaFailureGateButton } from './LiveMediaFailureGateButton';
 import { ParticleMatrixAudioCanvas, ParticleMatrixVisualCanvas } from './MediaLoadingParticles';
 import { formatAudioClock, useInlineAudioPlayer } from './MediaPreviewLightbox';
 import {
@@ -670,7 +668,6 @@ function LiveVisualJobCard({
 
       <div className="om-sa-visual-card-foot">
         <strong className="om-sa-visual-card-title">{job.title}</strong>
-        <LiveMediaFailureGateButton job={job} studioId={studioId} fallbackModality={visualModality === 'video' ? 'video' : 'image'} />
       </div>
     </div>
   );
@@ -929,8 +926,6 @@ function LiveAudioJobRow({ job, studioId }: { job: SuperAgentLiveMediaJob; studi
           {formatLiveMediaElapsed(frozenElapsedMs)}
         </span>
       ) : null}
-
-      <LiveMediaFailureGateButton job={job} studioId={studioId} fallbackModality="audio" />
 
       {hasRealProgress && (
         <span className="om-sa-live-media-progress om-sa-live-media-progress--thin" aria-hidden="true">
@@ -1678,8 +1673,6 @@ export function LiveMediaShelf({
       role="region"
       aria-label={t('Live media generation')}
     >
-      <ConcurrencyQueueUpgradeBar jobs={jobs} pageName="creative_studio" studioId={studioId} />
-
       {showFilterBar && (
         <ModalityFilterBar activeFilter={activeFilter} tabs={filterTabs} onSelect={setActiveFilter} />
       )}

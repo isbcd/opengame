@@ -23,8 +23,7 @@ import type { StudioCreation } from './CreativeWorkspace';
 import { emptyParameters, type ParameterDraft } from './GenerationParameters';
 import { ResizablePane } from './ResizablePane';
 import { assetRequest } from './assetClient';
-import { FailureCardGateButton, resolveFailureCardGate } from './monetization/FailureCardGateButton';
-import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
+import { resolveFailureCardGate } from './monetization/monetizationGateBus';
 import { SoundComposer, resolveSoundModels } from './SoundComposer';
 import { SoundPlayerDock, useSoundPlayer, type SoundPlayableTrack } from './SoundPlayerDock';
 import {
@@ -271,16 +270,6 @@ function SoundFailedRow({
             <RemixIcon name={cancelled ? 'close-line' : 'error-warning-line'} size={14} />
             <span>{t(cancelled ? 'Cancelled' : 'Failed')}</span>
           </span>
-          <FailureCardGateButton
-            job={job}
-            pageName="creative_studio"
-            studioId={studioId ?? 'sound'}
-            fallbackModality="audio"
-            variant="ghost"
-            className="om-button h-auto om-sound-row-pill-btn"
-            onRetryJob={onRetryJob}
-            onOpenBilling={openBilling}
-          />
           {job.savePending && onRetrySave && (
             <Tooltip label={t('Retry saving without generating again.')} wrap>
               <Button
@@ -1350,13 +1339,6 @@ export function SoundStudioWorkspace({
                     </div>
                   ) : streamEntries.length > 0 ? (
                     <>
-                      {streamJobs.length > 0 && (
-                        <ConcurrencyQueueUpgradeBar
-                          jobs={streamJobs}
-                          pageName="creative_studio"
-                          studioId={studio.destination.studio.id}
-                        />
-                      )}
                       <div className="om-sound-day-stream" aria-busy={browser.loading} inert={browser.stale && !browser.error}>
                         {groupedStream.map(group => (
                           <div key={group.key} className="om-sound-day-group">

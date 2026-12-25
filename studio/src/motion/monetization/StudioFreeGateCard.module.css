@@ -14,24 +14,22 @@
 }
 
 .bar[data-campaign="year-end"] {
-  background:
-    radial-gradient(
-      ellipse 88% 200% at 92% 50%,
-      color-mix(in srgb, var(--motion-yearend-arcade-orchid) 34%, transparent) 0%,
-      color-mix(in srgb, var(--motion-yearend-arcade-violet) 16%, transparent) 48%,
-      transparent 82%
-    ),
-    var(--motion-yearend-arcade-ink-deep);
-  color: var(--motion-yearend-arcade-headline);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--motion-yearend-arcade-violet) 54%, var(--motion-panel)) 0%,
+    color-mix(in srgb, var(--motion-yearend-arcade-neon) 62%, var(--motion-panel)) 100%
+  );
+  color: var(--motion-yearend-arcade-white);
 }
 
 :global([data-theme="paper"]) .bar[data-campaign="year-end"] {
   background: linear-gradient(
-    105deg,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 10%, var(--motion-inset)) 0%,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 22%, var(--motion-inset)) 100%
+    90deg,
+    color-mix(in srgb, var(--motion-yearend-arcade-violet) 12%, var(--motion-bg)) 0%,
+    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 22%, var(--motion-bg)) 100%
   );
-  color: var(--motion-strong);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--motion-yearend-arcade-violet) 22%, transparent);
+  color: var(--motion-yearend-arcade-extrude-1);
 }
 
 .lead {
@@ -93,8 +91,8 @@
 }
 
 :global([data-theme="paper"]) .discount {
-  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 14%, transparent);
-  color: var(--motion-yearend-arcade-extrude-1);
+  background: var(--motion-yearend-arcade-violet);
+  color: var(--motion-yearend-arcade-white);
 }
 
 .cta {
@@ -142,12 +140,12 @@
 }
 
 :global([data-theme="paper"]) .bar[data-campaign="year-end"] .cta {
-  background: var(--motion-action);
-  color: var(--motion-on-action);
+  background: var(--motion-yearend-arcade-violet);
+  color: var(--motion-yearend-arcade-white);
 }
 
 :global([data-theme="paper"]) .bar[data-campaign="year-end"] .cta:hover,
 :global([data-theme="paper"]) .bar[data-campaign="year-end"] .cta:focus-visible {
-  background: var(--motion-action-hover);
-  color: var(--motion-on-action);
+  background: var(--motion-yearend-arcade-extrude-1);
+  color: var(--motion-yearend-arcade-white);
 }

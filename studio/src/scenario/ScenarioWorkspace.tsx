@@ -33,8 +33,7 @@ import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
-import { FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
-import { handleScenarioRetryGateError, resolveScenarioMonetizationStudioId } from './steps/MediaStepMonetization';
+import { handleScenarioRetryGateError } from './steps/MediaStepMonetization';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
 import { startBackgroundSuperAgentTask } from '../super-agent/backgroundSuperAgentTask';
@@ -1115,10 +1114,6 @@ export function ScenarioWorkspace({
           exportReport={exportReport}
           onOpenStep={handleOpenStepInManual}
         />
-      )}
-
-      {scopedExportState?.status === 'ready' && (
-        <FirstExportUpsellBar studioId={resolveScenarioMonetizationStudioId(scenario)} pageName="creative_studio" />
       )}
 
       <div
