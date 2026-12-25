@@ -818,6 +818,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   ), [navigatePage]);
   const openAccountSettings = useCallback(() => openSettings('account'), [openSettings]);
   const openSubscriptionSettings = useCallback(() => openSettings('subscription'), [openSettings]);
+  const openFreeImageStudio = useCallback((modelId?: string | null) => navigatePage({ studio: mediaEditorDestination('text-to-image', modelId ? `opendesign:${modelId}` : null), skill: null, studioTab: null, communityHub: null, settings: null, assets: false, skills: false, templates: false, ...lastExplore.current }, false, 'from-page'), [navigatePage]);
   const effectiveSaveState = editorState?.saveState || saveState;
   const chromeAssetsOpen = assetsOpen && !settings && !templatesPage;
   const chromeSkillsOpen = skillsOpen && !settings;
@@ -830,17 +831,56 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     </span> : null
   ), [showProjectNavigation, editorActive, sidebarOpen, narrow, toggleSidebar, archives, projectId, projectQuery, openSettings, openMotionTemplates]);
   const value: WorkspaceChrome = useMemo(() => ({
-    workspace, switchingDisabled, guestMode, startGuestSignIn, setSourceUpdateAnchor, setSidebarTriggerHost,
-    saveState: effectiveSaveState, registerEditor, beforeViewChange, openLibrary, openConnections,
-    openModelSettings, openProviderSettings, openAccountSettings, openSubscriptionSettings,
-    openHome, openHtmlCommunity, openProfile, openAssets, openAsset, openInSuperAgent, openSuperAgentChat,
-    preloadSurface: preloadWorkspaceSurface, assetsOpen: chromeAssetsOpen, openSkills, skillsOpen: chromeSkillsOpen,
-    toggleSidebar, sidebarOpen, navigationCollapsed, projectNavigation, settingsOpen: chromeSettingsOpen,
+    workspace,
+    switchingDisabled,
+    guestMode,
+    startGuestSignIn,
+    setSourceUpdateAnchor,
+    setSidebarTriggerHost,
+    saveState: effectiveSaveState,
+    registerEditor,
+    beforeViewChange,
+    openLibrary,
+    openConnections,
+    openModelSettings,
+    openProviderSettings,
+    openAccountSettings, openSubscriptionSettings, openFreeImageStudio,
+    openHome, openHtmlCommunity, openProfile, openAssets, openAsset,
+    openInSuperAgent,
+    openSuperAgentChat,
+    preloadSurface: preloadWorkspaceSurface,
+    assetsOpen: chromeAssetsOpen,
+    openSkills,
+    skillsOpen: chromeSkillsOpen,
+    toggleSidebar,
+    sidebarOpen,
+    navigationCollapsed,
+    projectNavigation,
+    settingsOpen: chromeSettingsOpen,
   }), [
-    workspace, switchingDisabled, guestMode, startGuestSignIn, effectiveSaveState, registerEditor, beforeViewChange,
-    openLibrary, openConnections, openModelSettings, openProviderSettings, openAccountSettings, openSubscriptionSettings,
-    openHome, openHtmlCommunity, openProfile, openAssets, openAsset, openInSuperAgent, openSuperAgentChat,
-    chromeAssetsOpen, openSkills, chromeSkillsOpen, toggleSidebar, sidebarOpen, navigationCollapsed, projectNavigation, chromeSettingsOpen,
+    workspace,
+    switchingDisabled,
+    guestMode,
+    startGuestSignIn,
+    effectiveSaveState,
+    registerEditor,
+    beforeViewChange,
+    openLibrary,
+    openConnections,
+    openModelSettings,
+    openProviderSettings,
+    openAccountSettings, openSubscriptionSettings, openFreeImageStudio,
+    openHome, openHtmlCommunity, openProfile, openAssets, openAsset,
+    openInSuperAgent,
+    openSuperAgentChat,
+    chromeAssetsOpen,
+    openSkills,
+    chromeSkillsOpen,
+    toggleSidebar,
+    sidebarOpen,
+    navigationCollapsed,
+    projectNavigation,
+    chromeSettingsOpen,
   ]);
   const openSkill = (skill: string, mode?: 'sidebar-search') => {
     const specialty = creativeStudios.find((entry): entry is TechniqueStudio => entry.surface === 'techniques' && (openAdsEnabled || entry.id !== 'ads') && (gameStudioEnabled || entry.id !== 'game') && entry.techniques.some(id => id === skill));
@@ -1162,8 +1202,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const navStandaloneMcp = navPage.settings === 'mcp' && !navPage.mcpInSettings;
   const navSettings = navTemplatesPage || navStandaloneMcp ? null : navPage.settings;
   const navSuperAgentActive = navPage.superAgent && !navSettings && !navTemplatesPage;
-  const helpInSidebar = navPage.workflowApps || (narrow && navSuperAgentActive && (!navPage.superAgentMode || Boolean(navPage.superAgentChat)));
   const navCurrentPage = navTemplatesPage || navPage.explore || ((Boolean(navPage.modelHub) || Boolean(navPage.modelOverview)) && !navSettings) || (navPage.skills && !navSettings) ? 'explore' : (navPage.htmlCommunity && !navSettings) ? 'html-community' : (navPage.profile && !navSettings) ? 'profile' : navStandaloneMcp ? 'mcp' : (navPage.plugins && !navSettings) ? 'plugins' : navSuperAgentActive ? 'agent' : null;
+  const helpInSidebar = navPage.workflowApps || (narrow && (navSuperAgentActive || (!navSettings && !navTemplatesPage && navPage.specialty?.id === 'game')));
   const navEditorRoute = !navStandaloneMcp && !navSettings && !isWorkspacePageOpen(navPage, navTemplatesPage);
   const navEditorActive = navEditorRoute && !navConnectionsOpen;
 
@@ -1405,7 +1445,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                 showFooterAccount={editorRoute}
                 visible={appSidebarOpen}
                 onCollapse={() => updateAppSidebarOpen(false)}
-                loginBonus={cloudWeb && !hostChrome && !presentation.embedded && !narrow && appSidebarOpen ? <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} /> : undefined}
+                loginBonus={cloudWeb && !hostChrome && !presentation.embedded && !narrow && appSidebarOpen ? <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} suppressed={campaignModalOpen} onActivateFreeImage={openFreeImageStudio} /> : undefined}
               />
             </div>
           )}
@@ -1454,7 +1494,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
               )}
               <div className="motion-workspace">
                 {cloudWeb && !hostChrome && !presentation.embedded && !navPage.workflowApps && (!dockWorkspaceRail || !appSidebarOpen || narrow) && <div className="om-app-floating-login-bonus">
-                  <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} />
+                  <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} suppressed={campaignModalOpen} onActivateFreeImage={openFreeImageStudio} />
                 </div>}
       {isRoutePending && <div className="motion-route-progress" role="progressbar" aria-hidden="true" />}
       <Dialog.Portal>
