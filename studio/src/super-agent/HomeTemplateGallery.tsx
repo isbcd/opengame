@@ -14,7 +14,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { HomeDesignCards } from '../design/scenes/HomeDesignShelf';
 import { useNearViewport } from '../hooks/useNearViewport';
 import { useI18n } from '../i18n/I18n';
-import { isChineseLocale } from '../i18n/initialLocale';
+import { isChineseLocale } from '../../../shared/studio-locale';
 import type { AssetDraft } from '../motion/AssetComposer';
 import { AssetHoverVideo } from '../motion/AssetHoverVideo';
 import { HomeGameCard } from '../motion/HomeGameShelf';

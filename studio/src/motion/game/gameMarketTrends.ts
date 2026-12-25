@@ -5,7 +5,7 @@
 // official portal directory links. Third-party commercial game titles, trademarks, store
 // descriptions, and copyrighted artwork are never stored or re-hosted here.
 import { gameGenres, type GameGenre, type GameSetting } from '../../../../shared/game-contract';
-import { isChineseLocale } from '../../i18n/initialLocale';
+import { isChineseLocale } from '../../../../shared/studio-locale';
 import rawSnapshot from './game-market-trends.json';
 
 const VALID_GAME_GENRES = new Set<string>(gameGenres);

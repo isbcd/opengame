@@ -1,6 +1,6 @@
 import { rankSearchResults } from '../../../../shared/fuzzy-search';
 import { compareGameCatalogOrder, type GameCard } from '../../../../shared/game-contract';
-import { isChineseLocale, normalizeStudioLocale } from '../../i18n/initialLocale';
+import { isChineseLocale, normalizeStudioLocale } from '../../../../shared/studio-locale';
 import type { Locale, Translate } from '../../i18n/messages';
 import { buildGameSearchDoc, galleryGenreId } from '../../../../shared/game-gallery';
 import { rankRelaxedGameMatches } from '../../../../shared/game-search';

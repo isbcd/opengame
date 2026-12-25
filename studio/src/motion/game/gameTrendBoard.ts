@@ -3,7 +3,7 @@
 // and live market trends snapshot (`game-market-trends.json`).
 import { useEffect, useSyncExternalStore } from 'react';
 import { getGameFetch } from '../../gameHostBoundary/api';
-import { isChineseLocale } from '../../i18n/initialLocale';
+import { isChineseLocale } from '../../../../shared/studio-locale';
 import type { GameCard, GameGenre } from '../../../../shared/game-contract';
 import { EXTERNAL_PLAYABLE_PROVIDER_HOSTS } from '../../../../shared/external-playable-feed';
 import {

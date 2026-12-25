@@ -1,71 +1,26 @@
 import { matchStudioLocale } from '../../../packages/design-system/metadata.js';
+import {
+  isChineseLocale,
+  landingLocaleToStudioLocale,
+  normalizeStudioLocale,
+  studioLocaleToLandingLocale,
+  type LandingLocale,
+  type StudioLocale,
+} from '../../../shared/studio-locale';
 import { isLocale, type Locale } from './manifest';
 
 export const LOCALE_STORAGE_KEY = 'motion.studio.locale';
 export const LANDING_LOCALE_STORAGE_KEY = 'od.preferredLocale';
 export const LANDING_LOCALE_QUERY_PARAM = 'od_locale';
 
-const STUDIO_TO_LANDING_LOCALE = {
-  en: 'en',
-  'zh-CN': 'zh',
-  ja: 'ja',
-  ko: 'ko',
-  de: 'de',
-  fr: 'fr',
-  ru: 'ru',
-  es: 'es',
-  'pt-BR': 'pt-br',
-  it: 'it',
-  tr: 'tr',
-} as const satisfies Record<Locale, string>;
-
-type LandingLocale = typeof STUDIO_TO_LANDING_LOCALE[Locale];
-
-const LANDING_TO_STUDIO_LOCALE: Readonly<Record<LandingLocale, Locale>> = {
-  en: 'en',
-  zh: 'zh-CN',
-  ja: 'ja',
-  ko: 'ko',
-  de: 'de',
-  fr: 'fr',
-  ru: 'ru',
-  es: 'es',
-  'pt-br': 'pt-BR',
-  it: 'it',
-  tr: 'tr',
+export {
+  isChineseLocale,
+  landingLocaleToStudioLocale,
+  normalizeStudioLocale,
+  studioLocaleToLandingLocale,
+  type LandingLocale,
+  type StudioLocale,
 };
-
-export function studioLocaleToLandingLocale(locale: Locale): LandingLocale {
-  return STUDIO_TO_LANDING_LOCALE[locale];
-}
-
-export function landingLocaleToStudioLocale(value: string | null | undefined): Locale | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  if (!trimmed) return undefined;
-  const normalized = trimmed.toLowerCase().replaceAll('_', '-');
-  if (Object.hasOwn(LANDING_TO_STUDIO_LOCALE, normalized)) {
-    return LANDING_TO_STUDIO_LOCALE[normalized as LandingLocale];
-  }
-  // Accept standard BCP-47 variants emitted by handoff links or legacy storage
-  // (e.g. zh-CN, zh-Hans, zh-TW, en-US, ja-JP, pt-BR, pt), matching od-landing's normalizeLocale.
-  const primary = normalized.split('-')[0];
-  if (primary === 'pt') return 'pt-BR';
-  if (Object.hasOwn(LANDING_TO_STUDIO_LOCALE, primary)) {
-    return LANDING_TO_STUDIO_LOCALE[primary as LandingLocale];
-  }
-  return undefined;
-}
-
-/** Normalize any UI or BCP-47 locale tag (e.g. `zh`, `zh-Hans`, `pt-br`, `ja-JP`) to a supported Studio locale, defaulting to `en`. */
-export function normalizeStudioLocale(value: string | null | undefined): Locale {
-  return landingLocaleToStudioLocale(value) ?? 'en';
-}
-
-/** True when `value` normalizes to Simplified Chinese (`zh-CN`, `zh`, `zh-Hans`, `zh_CN`, etc.). */
-export function isChineseLocale(value: string | null | undefined): boolean {
-  return normalizeStudioLocale(value) === 'zh-CN';
-}
 
 function browserLocale(): Locale | undefined {
   if (typeof navigator === 'undefined') return undefined;

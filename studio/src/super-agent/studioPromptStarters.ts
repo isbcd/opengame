@@ -1,6 +1,6 @@
 import { HOME_PLACEHOLDER_PROMPTS } from './homePlaceholderPrompts';
 import type { DesignScenarioId } from '../../../shared/design-project';
-import { normalizeStudioLocale } from '../i18n/initialLocale';
+import { normalizeStudioLocale } from '../../../shared/studio-locale';
 import { translate, type Locale, type Translate } from '../i18n/messages';
 import { gamePreviewUrl } from '../motion/game/gamePreviewUrl';
 import aestheticsPoster from './art/example-aesthetics.webp';

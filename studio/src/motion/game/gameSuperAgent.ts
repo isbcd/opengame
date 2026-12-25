@@ -8,7 +8,7 @@ import {
   type SuperAgentContextTag,
   type SuperAgentResourceAttachment,
 } from '../../../../shared/super-agent';
-import { landingLocaleToStudioLocale, normalizeStudioLocale } from '../../i18n/initialLocale';
+import { landingLocaleToStudioLocale, normalizeStudioLocale } from '../../../../shared/studio-locale';
 import { translate, type Locale, type Translate } from '../../i18n/messages';
 import { composeBrief, coverUrl, gameTrialPath, genreLabels, settingLabels, styleLabels, worldSettingLabels } from './gameCatalogRuntime';
 

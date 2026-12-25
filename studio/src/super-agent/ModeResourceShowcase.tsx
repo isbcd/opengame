@@ -27,7 +27,7 @@ import { designClient } from '../design/designClient';
 
 import { MotionEditorLink } from '../motion/MotionEditorLink';
 import { useI18n } from '../i18n/I18n';
-import { isChineseLocale } from '../i18n/initialLocale';
+import { isChineseLocale } from '../../../shared/studio-locale';
 import { MoneyGameCoverGallery, useGameHeroPlayback } from './GameHeroCovers';
 import { HorizontalRail } from '../motion/HorizontalRail';
 import { GamepadIcon } from '../icons/GamepadIcon';
