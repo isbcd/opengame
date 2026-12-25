@@ -1,5 +1,10 @@
 import type { AgentPreviewModel } from '../../../shared/agent-runtimes.ts';
 
+export const pilotFreeModels = new Set([
+  'deepseek/deepseek-v4.1-flash',
+  'deepseek/deepseek-v4.1-flash-1214',
+]);
+
 /**
  * Chat previews reviewed against public pricing on 2026-12-24. Manually verify text-only
  * output and the minimum plan before listing a model. Pilot reports input
@@ -22,6 +27,11 @@ export const pilotPreviewModels: Omit<AgentPreviewModel, 'label'>[] = [
   { provider: 'zhipu', id: 'glm-5.3-flash', minPlan: 'go' },
   { provider: 'moonshot', id: 'kimi-k2.7-code', minPlan: 'go' },
   { provider: 'openai', id: 'hy4', minPlan: 'go' },
+  { provider: 'moonshot', id: 'kimi-k3.2-flash', minPlan: 'go' },
+  { provider: 'openai', id: 'hy4.1-flash', minPlan: 'go' },
+  { provider: 'qwen', id: 'qwen4-max', minPlan: 'plus' },
+  { provider: 'qwen', id: 'qwen3.7-max', minPlan: 'plus' },
+  { provider: 'openai', id: 'gpt-6.1-sol', minPlan: 'plus' },
   { provider: 'openai', id: 'gpt-6-sol', minPlan: 'plus' },
   { provider: 'openai', id: 'gpt-6.1-terra', minPlan: 'plus' },
   { provider: 'openai', id: 'gpt-6.2-sol', minPlan: 'plus' },

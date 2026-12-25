@@ -16,7 +16,7 @@ import {
   type AgentPreviewModel,
 } from '../../../shared/agent-runtimes.ts';
 import { observePilotRequest, recordPilotRequest } from '../../../src/observability/gateway-metrics.ts';
-import { pilotPreviewModels } from './preview-models.ts';
+import { pilotFreeModels, pilotPreviewModels } from './preview-models.ts';
 import { pilotAddresses, pilotClient } from './client.ts';
 
 export type CloudModel = {
@@ -77,7 +77,7 @@ export async function guestPilotDirectory(origin: string, allowStaticFallback = 
   if (models?.length) return pilotPickerDirectory(models, origin, 'guest');
   const cached = getCachedCloudModels();
   const fallback = allowStaticFallback && !cached?.length ? await listCloudModels() : cached;
-  return cloudRuntimeDirectory(fallback, origin);
+  return pilotPickerDirectory(fallback, origin, 'guest');
 }
 
 function cachedPickerCatalog(key: string, maxAgeMs: number): CloudModel[] | null {
@@ -113,8 +113,9 @@ export async function pilotPickerDirectory(
   publicOrigin: string,
   audience: 'guest' | 'signed-in',
 ): Promise<AgentRuntimeDirectory> {
-  const directory = cloudRuntimeDirectory(models, publicOrigin);
-  if (models === null || !pilotPreviewModels.length) return directory;
+  if (models === null || (audience === 'signed-in' && !pilotPreviewModels.length)) {
+    return cloudRuntimeDirectory(models, publicOrigin);
+  }
   const plans = new Map(pilotPreviewModels.map(({ provider, id, minPlan }) => [`${provider}/${id}`, minPlan]));
   const granted = new Set(audience === 'guest' ? [] : models.map(model => model.value));
   const catalog = audience === 'guest' ? models : await pickerCatalog();
@@ -126,6 +127,17 @@ export async function pilotPickerDirectory(
     const { provider, id, label } = model;
     previews.push({ provider, id, label, minPlan });
   }
+  // Guest selection and default restoration use models, while lock labels use previewModels.
+  let visible = models;
+  if (audience === 'guest') {
+    const locked = new Set(previews.map(({ provider, id }) => `${provider}/${id}`));
+    visible = models.filter(model => pilotFreeModels.has(model.value) || locked.has(model.value));
+    if (visible.length && !visible.some(model => model.isDefault)) {
+      const fallback = visible.find(model => pilotFreeModels.has(model.value)) ?? visible[0];
+      visible = visible.map(model => model === fallback ? { ...model, isDefault: true } : model);
+    }
+  }
+  const directory = cloudRuntimeDirectory(visible, publicOrigin);
   const agent = directory.runtimes[0]?.agents[0];
   if (agent && previews.length) agent.previewModels = previews;
   return directory;

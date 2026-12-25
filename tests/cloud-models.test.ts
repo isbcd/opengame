@@ -9,6 +9,7 @@ import {
   CloudTurnError,
   cloudModelAcceptsImages,
   createCloudModelReader,
+  guestPilotDirectory,
   listPublicCloudModels,
   normalizeModelList,
   pilotPickerDirectory,
@@ -316,6 +317,49 @@ describe('public cloud model catalog and fallback', () => {
     assert.equal(reads, 5);
   });
 
+  it('keeps all reviewed guest rows after Free login and only adds unlisted grants', async t => {
+    setupPickerCatalog(t);
+    const free = ['deepseek-v4.1-flash', 'deepseek-v4.1-flash-1214'].map(id => ({ provider: 'deepseek', id }));
+    const extra = { provider: 'qwen', id: 'qwen3.8-max' };
+    const hidden = { provider: 'google', id: 'gemini-helium', default: true };
+    const models = [hidden, extra, ...pilotPreviewModels, ...free];
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ models }));
+    const guest = (await guestPilotDirectory('')).runtimes[0].agents[0];
+    const signed = (await pilotPickerDirectory(normalizeModelList([...free, extra]), '', 'signed-in')).runtimes[0].agents[0];
+    const ids = (rows: typeof models) => rows.map(({ provider, id }) => provider + '/' + id);
+    assert.deepEqual(guest.models.map(m => m.id), ids([...pilotPreviewModels, ...free]));
+    assert.deepEqual(guest.models.filter(m => m.default).map(m => m.id), ids([free[0]]));
+    assert.deepEqual(signed.models.map(m => m.id), ids([...free, extra]));
+    assert.deepEqual(signed.previewModels, guest.previewModels);
+    assert.deepEqual(ids(signed.previewModels ?? []), ids(pilotPreviewModels));
+    for (const value of ['qwen/qwen4-max', 'qwen/qwen3.7-max', 'openai/gpt-6.1-sol', 'moonshot/kimi-k3.2-flash', 'openai/hy4.1-flash']) {
+      assert.ok(ids(guest.previewModels ?? []).includes(value), value);
+    }
+  });
+
+  it('filters static fallback and restores a visible default when only a locked row remains', async t => {
+    const env = setupPickerCatalog(t);
+    const saved = env.PILOT_TICKET;
+    t.after(() => {
+      if (saved === undefined) delete env.PILOT_TICKET;
+      else env.PILOT_TICKET = saved;
+    });
+    env.PILOT_TICKET = 'test-only';
+    const [reviewed] = pilotPreviewModels;
+    const server = createServer((req, res) => {
+      if (!req.headers.authorization) return res.writeHead(503).end();
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ models: [{ provider: 'test', id: 'e2e' }, reviewed] }));
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => { server.close(); });
+    env.PILOT_URLS = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+    const agent = (await quiet(() => guestPilotDirectory('', true))).runtimes[0].agents[0];
+    assert.deepEqual(agent.models.map(m => m.id), [reviewed.provider + '/' + reviewed.id]);
+    assert.equal(agent.models[0].default, true);
+    assert.deepEqual(agent.previewModels?.map(m => m.id), [reviewed.id]);
+  });
+
   it('orders previews by the curated Go, Plus and Pro list even for a reversed catalog', async () => {
     const models = [...pilotPreviewModels].reverse();
     const dir = await pilotPickerDirectory(normalizeModelList(models), '', 'guest');
@@ -509,7 +553,7 @@ describe('public cloud model catalog and fallback', () => {
         ...generators.map(({ id }) => ({ ...paid, id })), { ...paid, id: 'missing' },
       );
       const guest = (await registry.directory(origin)).runtimes[0]?.agents[0];
-      assert.equal(guest?.models.length, publicModels.length);
+      assert.deepEqual(guest?.models.map(m => m.id), normalizeModelList([HAIKU, SONNET, alternate, vision, reader]).map(m => m.value));
       const other = { provider: alternate.provider, id: alternate.id, label: alternate.label, minPlan: 'pro' };
       assert.deepEqual(guest?.previewModels, [
         { provider: HAIKU.provider, id: HAIKU.id, label: HAIKU.label, minPlan: 'go' }, imageChat, paid, fileChat, other,
@@ -533,7 +577,7 @@ describe('public cloud model catalog and fallback', () => {
       assert.deepEqual(await quiet(() => registry.directory(origin, free.access)), lockedDir);
       const cached = await quiet(() => registry.directory(origin));
       assert.deepEqual(cached.runtimes[0]?.agents[0]?.models, guest?.models);
-      assert.equal(cached.runtimes[0]?.agents[0]?.previewModels, undefined);
+      assert.deepEqual(cached.runtimes[0]?.agents[0]?.previewModels, guest?.previewModels);
       unavailable = false;
 
       // Transient 503 on first attempt recovers automatically via single retry.
