@@ -1,3 +1,4 @@
+import { isCloudGuest, requestHostAuth } from '../../api/cloud';
 import { getHost, menu, projectShortcuts } from '../../host';
 import { projectShortcut } from '../../utils/projectShortcuts';
 import { createContext, useContext, useEffect, useEffectEvent, useState, type ReactNode } from 'react';
@@ -24,6 +25,10 @@ function useProjectActionState() {
   };
 
   const handleQuickNew = async () => {
+    if (isCloudGuest()) {
+      requestHostAuth('/', 'studio_entry');
+      return;
+    }
     if (workspaceReadOnly) {
       pushToast(
         locale === 'zh-CN'

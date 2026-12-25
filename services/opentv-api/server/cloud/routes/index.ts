@@ -12,6 +12,7 @@ import { OPENTV_INTERNAL_PREFIX, OPENTV_PREVIEW_PREFIX } from '../../../../../pa
 import { standaloneApiPrefix } from '../../../../../packages/opentv-shared/api-prefix.ts';
 import { cloudPrefix } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { cloudFeatures } from '../../../../../packages/opentv-shared/cloud-features.ts';
+import { getLocalizedInteractiveTemplates } from '../../../../../packages/opentv-shared/interactive-templates.ts';
 import { guardApiRequests } from '../../request-guard.ts';
 import { Denied } from '../pilot/access.ts';
 import type { Amr } from '../auth/amr.ts';
@@ -32,6 +33,7 @@ import { createCachedCatalogLoader } from '../pilot/catalog-guard.ts';
 import type { Storage } from '../storage/index.ts';
 import { publishJobSnapshots, transport, type Transport } from '../workers/gen/queue.ts';
 import { projects } from './projects/index.ts';
+import { publicTemplates } from './projects/templates.ts';
 import { createOpenTvPresenceStore } from '../collab/presence.ts';
 import { assets } from './assets/index.ts';
 import { classifyCloudRouteError, handleCloudRouteError } from './error-handler.ts';
@@ -290,6 +292,10 @@ export function cloudApp(
       return c.notFound();
     }
   });
+  app.get(cloudPrefix + '/public/features', c => c.json(cloudFeatures));
+  app.get(cloudPrefix + '/interactive/templates', c =>
+    c.json({ templates: getLocalizedInteractiveTemplates(c.req.query('locale')) }));
+  app.route(cloudPrefix + '/public/templates', publicTemplates(db, tracedFetch));
   app.use(cloudPrefix + '/*', requireWorkspace(db, amr, resolvers));
   app.get(cloudPrefix + '/features', c => c.json(cloudFeatures));
   app.get(cloudPrefix + '/pilot/status', c =>

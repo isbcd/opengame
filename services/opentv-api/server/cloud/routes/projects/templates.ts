@@ -709,6 +709,62 @@ export function summarizeTemplateForList(
   return base;
 }
 
+export function publicTemplates(db: Pool, request = fetch) {
+  const app = router();
+  const catalog = createCloudTemplateCatalog(request);
+  const previewService = createTemplatePreviewService(db, catalog, request);
+
+  app.get('/', async c => {
+    const locale = c.req.query('locale');
+    const summaryView = c.req.query('view') === 'summary';
+    const published = await catalog(locale);
+    const templates = summaryView
+      ? published.map(tpl => summarizeTemplateForList(tpl, locale))
+      : published;
+    c.header('Cache-Control', 'public, max-age=60');
+    return c.json({ templates });
+  });
+
+  app.get('/:templateId/preview', async c => {
+    const templateId = c.req.param('templateId');
+    if (!templateId || templateId.length > 160 || templateId.includes('\0')) {
+      return c.json({ error: 'invalid_request' }, 400);
+    }
+    try {
+      const preview = await previewService.getPreview(undefined, templateId, c.req.query('locale'), c.get('publicPagePrefix'));
+      if (!preview) return c.json({ error: 'template_not_found' }, 404);
+      c.header('Cache-Control', 'public, max-age=300');
+      return c.json(preview);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'template_preview_unavailable';
+      return c.json({ error: 'template_preview_unavailable', message: msg }, 502);
+    }
+  });
+
+  app.get('/:templateId/preview-asset', async c => {
+    const templateId = c.req.param('templateId');
+    const relPath = c.req.query('path') ?? '';
+    if (!templateId || templateId.length > 160 || templateId.includes('\0')) {
+      return c.json({ error: 'invalid_request' }, 400);
+    }
+    try {
+      const result = await previewService.getPreviewAsset(undefined, templateId, relPath, c.req.query('locale'));
+      if (result.status !== 200) {
+        return c.json({ error: result.status === 400 ? 'invalid_asset_path' : 'asset_not_found' }, result.status);
+      }
+      c.header('Content-Type', result.contentType);
+      c.header('X-Content-Type-Options', 'nosniff');
+      c.header('Cache-Control', 'public, max-age=600');
+      return c.body(new Uint8Array(result.bytes), 200);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'template_asset_unavailable';
+      return c.json({ error: 'template_asset_unavailable', message: msg }, 502);
+    }
+  });
+
+  return app;
+}
+
 export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'catalog'>) {
   const app = router();
   const catalog = createCloudTemplateCatalog(request, cloudMedia);

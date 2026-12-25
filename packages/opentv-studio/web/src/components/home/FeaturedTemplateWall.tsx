@@ -38,7 +38,7 @@ import {
 } from './templateHelpers';
 import { requestSuperAgentHandoff } from './superAgentHandoff';
 import { isStudioEmbed } from '../../utils/studioEmbed';
-import { cloudEnabled } from '../../api/cloud';
+import { cloudEnabled, isCloudGuest, requestHostAuth } from '../../api/cloud';
 
 interface FeaturedTemplateWallProps {
   variant?: 'home' | 'page';
@@ -322,6 +322,11 @@ export function FeaturedTemplateWall({
       return;
     }
     if (busy) return;
+    if (isCloudGuest()) {
+      const tplId = item.serverTemplateId ?? item.id;
+      requestHostAuth(`/featured?template=${encodeURIComponent(tplId)}`, 'template_use');
+      return;
+    }
     const mode = resolveTemplateMode(item);
     const trackedTemplateId = normalizeTrackingTemplateId(item.serverTemplateId ?? item.id, true);
     trackUiClick(trigger === 'detail_modal' ? 'template_detail' : 'featured_wall', 'use_template', {

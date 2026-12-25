@@ -5,7 +5,7 @@ import { useRemakeCapabilities } from '../remake/useRemakeCapabilities';
 import { useLinkPreview } from '../remake/useLinkPreview';
 import { isApiMounted } from '../../api/transport';
 import { remakeApi, remakeErrorMessage } from '../../api/remake';
-import { cloudEnabled, isCloud } from '@/api/cloud';
+import { cloudEnabled, isCloud, isCloudGuest, requestHostAuth } from '@/api/cloud';
 import agentPanelCss from '../agent/agent-panel.css?inline';
 import { appendCloudMentionContext, launchCloudPrompt, stripTrailingMentionTrigger } from './cloudLaunch';
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -685,6 +685,10 @@ export function HomeView() {
     const trimmedPrompt = prompt.trim();
     const filesToUpload = stagedFiles.map((s) => s.file);
     if (writeDisabled || (reference.url && capabilities.loading) || (!target && !trimmedPrompt && filesToUpload.length === 0)) return;
+    if (isCloudGuest()) {
+      requestHostAuth('/', 'studio_generate');
+      return;
+    }
     if (cloud && adapting && /https?:\/\//i.test(trimmedPrompt)) {
       pushToast(t.home.cloudUploadRequired, 'warning');
       return;
@@ -867,6 +871,10 @@ export function HomeView() {
   const handleImportFiles = async (fileList: FileList | File[] | null) => {
     const files = fileList ? Array.from(fileList) : [];
     if (busy || files.length === 0) return;
+    if (isCloudGuest()) {
+      requestHostAuth('/', 'studio_generate');
+      return;
+    }
 
     const { zipFile, validEntries, unsupportedNames } = partitionHomeImportFiles(files);
     if (zipFile) {
@@ -1589,7 +1597,7 @@ export function HomeView() {
         </div>
       </section>
 
-      <section className="otv-home-hero-grid" data-projects={projects.length} aria-label={t.app.home}>
+      {!isCloudGuest() && <section className="otv-home-hero-grid" data-projects={projects.length} aria-label={t.app.home}>
         {isStudioEmbed() && (
           <div className="otv-projects-heading">
             <strong>{t.home.recentProjects}</strong>
@@ -1687,7 +1695,7 @@ export function HomeView() {
           />
         </div>
         {projects.length > 0 && <RecentProjects projects={projects} />}
-      </section>
+      </section>}
 
       <HomeSeedanceBanner busy={busy} openingCaseId={openingCaseId} onOpeningChange={setOpeningCaseId} />
       <FeaturedTemplateWall busy={busy} openingCaseId={openingCaseId} onOpeningChange={setOpeningCaseId} />

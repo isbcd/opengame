@@ -57,7 +57,13 @@ function safeHttpsUrl(raw: unknown): string | undefined {
   return parsed.href;
 }
 
-function previewAssetEndpointUrl(templateId: string, relativePath: string, workspaceId: string): string {
+function previewAssetEndpointUrl(templateId: string, relativePath: string, workspaceId?: string): string {
+  if (!workspaceId) {
+    return (
+      `${cloudPrefix}/public/templates/${encodeURIComponent(templateId)}/preview-asset` +
+      `?path=${encodeURIComponent(relativePath)}`
+    );
+  }
   return (
     `${cloudPrefix}/projects/templates/${encodeURIComponent(templateId)}/preview-asset` +
     `?path=${encodeURIComponent(relativePath)}&workspaceId=${encodeURIComponent(workspaceId)}`
@@ -223,12 +229,14 @@ export function createTemplatePreviewService(
   }
 
   async function resolveTemplate(
-    actor: WorkspaceActor,
+    actor: WorkspaceActor | undefined,
     templateId: string,
     locale?: string,
   ): Promise<WorkflowTemplate | undefined> {
-    const custom = await getWorkspaceCustomTemplate(db, actor.workspaceId, templateId);
-    if (custom) return custom;
+    if (actor) {
+      const custom = await getWorkspaceCustomTemplate(db, actor.workspaceId, templateId);
+      if (custom) return custom;
+    }
     const list = await catalog(locale, actor);
     return list.find((item) => item.id === templateId);
   }
@@ -239,7 +247,7 @@ export function createTemplatePreviewService(
      * Never writes to tv_projects, tv_canvases, tv_project_assets, or object storage.
      */
     async getPreview(
-      actor: WorkspaceActor,
+      actor: WorkspaceActor | undefined,
       templateId: string,
       locale?: string,
       prefix = '',
@@ -248,7 +256,7 @@ export function createTemplatePreviewService(
       if (!template) return null;
 
       let liveCatalog: CloudCatalogModelEntry[] | undefined;
-      if (cloudMedia) {
+      if (cloudMedia && actor) {
         try {
           liveCatalog = await cloudMedia.catalog(actor);
         } catch {
@@ -269,7 +277,7 @@ export function createTemplatePreviewService(
             const rel = ref.relativePath?.trim();
             if (!rel) return undefined;
             if (remoteByRel.has(rel)) return remoteByRel.get(rel);
-            if (bundledPaths.has(rel)) return prefix + previewAssetEndpointUrl(template.id, rel, actor.workspaceId);
+            if (bundledPaths.has(rel)) return prefix + previewAssetEndpointUrl(template.id, rel, actor?.workspaceId);
             return undefined;
           };
 
@@ -301,7 +309,7 @@ export function createTemplatePreviewService(
         });
 
         let customAssetUrls: Map<string, string> | undefined;
-        if (template.source === 'custom' && adaptedNodes.length > 0) {
+        if (actor && template.source === 'custom' && adaptedNodes.length > 0) {
           customAssetUrls = await resolveCustomTemplateAssetUrls(
             db,
             actor,
@@ -368,7 +376,7 @@ export function createTemplatePreviewService(
      * Serves a bundled read-only media asset from a template archive without persisting to S3/DB.
      */
     async getPreviewAsset(
-      actor: WorkspaceActor,
+      actor: WorkspaceActor | undefined,
       templateId: string,
       relativePath: string,
       locale?: string,

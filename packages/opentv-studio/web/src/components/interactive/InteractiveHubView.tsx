@@ -27,6 +27,7 @@ import { getLocalizedInteractiveTemplates, localizeInteractiveTemplateMeta } fro
 import type { InteractiveStoryDocument, InteractiveStorySummary, InteractiveTemplateMeta } from '@shared/interactive-types';
 import { InteractiveShareModal } from './InteractiveShareModal';
 import { normalizeTrackingTemplateId } from '@shared/tracking-config';
+import { isCloudGuest, requestHostAuth } from '@/api/cloud';
 import { interactiveApi } from '@/api/interactive';
 import { SelectDropdown } from '@/components/common/SelectDropdown';
 import { LazyStyle } from '../common/LazyStyle';
@@ -177,6 +178,11 @@ export function InteractiveHubView() {
     storiesLoading,
   } = deriveInteractiveHubStoriesState(stories, loadError);
   useEffect(() => {
+    if (isCloudGuest()) {
+      setLoadError(false);
+      setStories([]);
+      return;
+    }
     let cancelled = false;
     setLoadError(false);
     interactiveApi.listAllStories().then(result => {
@@ -225,6 +231,10 @@ export function InteractiveHubView() {
     void navigate(`${buildWorkspacePath(owner, 'interactive', canvasId)}?${params}`);
   }
   async function run(operation: () => Promise<void>) {
+    if (isCloudGuest()) {
+      requestHostAuth('/interactive', 'template_use');
+      return;
+    }
     if (busy || readOnly) return;
     setBusy(true);
     try {

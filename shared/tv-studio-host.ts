@@ -93,6 +93,7 @@ export function bindTvHostSync(
   workspaceId?: string | null,
   effectiveWriteAccess?: 'writable' | 'read_only' | 'unknown' | null,
   agentModels?: TvHostAgentModelsSync | null,
+  guest?: boolean,
 ): () => void {
   const validWorkspaceId = readValidTvWorkspaceId(workspaceId);
   const pushSync = () => {
@@ -103,6 +104,7 @@ export function bindTvHostSync(
         type: 'opentv:host-sync',
         theme: readTvHostTheme(),
         locale: toTvLocale(locale),
+        ...(typeof guest === 'boolean' ? { guest } : {}),
         ...(validWorkspaceId ? { workspaceId: validWorkspaceId } : {}),
         ...(effectiveWriteAccess ? { effectiveWriteAccess } : {}),
         ...(agentModels?.models.length

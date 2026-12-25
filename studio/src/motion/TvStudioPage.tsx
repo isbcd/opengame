@@ -13,10 +13,10 @@ import {
   type TvSuperAgentLaunchPayload,
 } from '../../../shared/tv-studio-host';
 import { useI18n } from '../i18n/I18n';
+import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { useAccountSummary } from './AccountSettings';
 import { buildLoginUrl, navigateToHostedLogin } from './accountLogin';
 import { useAgentRuntimes } from './useAgentRuntimes';
-import { TvStudioGuestGallery } from './TvStudioGuestGallery';
 import './tvStudio.css';
 
 export type TvSuperAgentLaunch = TvSuperAgentLaunchPayload;
@@ -40,7 +40,9 @@ export function TvStudioPage({
   onOpenSuperAgent,
 }: TvStudioPageProps) {
   const { locale, t } = useI18n();
+  const knownCloudGuest = useIsKnownCloudGuest();
   const { account } = useAccountSummary();
+  const isSignedOutGuest = knownCloudGuest || account?.state === 'signed-out';
   const { data: runtimesDir } = useAgentRuntimes();
   const hostAgentModels = useMemo<TvHostAgentModelsSync | null>(() => {
     const runtimes = runtimesDir?.runtimes;
@@ -95,7 +97,7 @@ export function TvStudioPage({
       embed: 'studio',
       theme: readTvHostTheme(),
       locale: toTvLocale(locale),
-      ...(activeWorkspaceId ? { workspaceId: activeWorkspaceId } : {}),
+      ...(isSignedOutGuest ? { guest: '1' } : activeWorkspaceId ? { workspaceId: activeWorkspaceId } : {}),
     });
     new URLSearchParams(search).forEach((value, key) => params.set(key, value));
     return toPublic(`/opentv-app${pathname}?${params.toString()}`);
@@ -103,8 +105,8 @@ export function TvStudioPage({
   }, []);
 
   useEffect(
-    () => bindTvHostSync(() => frameRef.current, locale, activeWorkspaceId, activeWriteAccess, hostAgentModels),
-    [locale, activeWorkspaceId, activeWriteAccess, hostAgentModels],
+    () => bindTvHostSync(() => frameRef.current, locale, activeWorkspaceId, activeWriteAccess, hostAgentModels, isSignedOutGuest),
+    [locale, activeWorkspaceId, activeWriteAccess, hostAgentModels, isSignedOutGuest],
   );
 
   // Exit any open project/canvas from the old workspace when the host switches workspaces.
@@ -167,6 +169,7 @@ export function TvStudioPage({
         type?: unknown;
         path?: unknown;
         returnPath?: unknown;
+        hookId?: unknown;
         prompt?: unknown;
         projectId?: unknown;
         canvasId?: unknown;
@@ -176,9 +179,16 @@ export function TvStudioPage({
         if (activeRef.current) {
           const sub = typeof payload.returnPath === 'string' ? normalizeTvSubPath(payload.returnPath) : '/';
           const returnTo = tvHostPath(sub);
+          const hookId =
+            payload.hookId === 'studio_entry' ||
+            payload.hookId === 'template_use' ||
+            payload.hookId === 'studio_generate' ||
+            payload.hookId === 'session_expired_401'
+              ? payload.hookId
+              : 'session_expired_401';
           void navigateToHostedLogin(
-            buildLoginUrl(returnTo, { hookId: 'session_expired_401' }),
-            { returnTo, hookId: 'session_expired_401', entryType: 'tv' },
+            buildLoginUrl(returnTo, { hookId }),
+            { returnTo, hookId, entryType: 'tv' },
           );
         }
         return;
@@ -230,13 +240,6 @@ export function TvStudioPage({
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
   }, []);
-
-  const isSignedOutGuest = account?.state === 'signed-out';
-
-  if (isSignedOutGuest) {
-    const returnTo = tvHostPath(normalizeTvSubPath(subPath));
-    return <TvStudioGuestGallery returnTo={returnTo} />;
-  }
 
   return (
     <iframe

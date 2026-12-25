@@ -1,4 +1,4 @@
-import { cloudEnabled, cloudScope, isCloud, subscribeWorkspace } from '../api/cloud';
+import { cloudEnabled, cloudScope, isCloud, isCloudGuest, subscribeWorkspace } from '../api/cloud';
 import { createConfirmationRequest, type ConfirmationState } from './appConfirmation';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
 import { safeAuthorizationUrl, type LoginError } from '../../../../../packages/opentv-shared/account-login.ts';
@@ -1914,6 +1914,23 @@ function createAppStore(
     if (bootstrapPromise) return waitForLocal ? localBootstrap : bootstrapPromise;
 
     const run = (async () => {
+      if (isCloudGuest()) {
+        set({
+          projects: [],
+          projectsLoaded: true,
+          accountStatus: {
+            mode: 'opendesign',
+            signedIn: false,
+            connectorInstalled: false,
+            checkedAt: new Date().toISOString(),
+          },
+          canLogin: false,
+          canLogout: false,
+        });
+        void api.listTemplates({ locale: get().locale }).then(templates => set({ templates })).catch(() => undefined);
+        set({ bootstrapped: true });
+        return;
+      }
       // Merge projects created while local reads and remote account checks are in flight.
       const projectsPromise = api
         .listProjects((message) => get().pushToast(message, 'error'))
@@ -2181,6 +2198,10 @@ function createAppStore(
   },
 
   refreshProjects: async () => {
+    if (isCloudGuest()) {
+      set({ projects: [], projectsLoaded: true });
+      return;
+    }
     try {
       const projects = await api.listProjects((message) => get().pushToast(message, 'error'));
       set({ projects, projectsLoaded: true });
@@ -4104,6 +4125,10 @@ function createAppStore(
   },
 
   refreshAllAssets: async () => {
+    if (isCloudGuest()) {
+      set({ allAssets: [], allAssetsLoading: false, allAssetsLoaded: true });
+      return;
+    }
     const seq = ++allAssetsSeq;
     set({ allAssetsLoading: true });
     try {
@@ -4148,6 +4173,7 @@ function createAppStore(
   },
 
   refreshUserPresets: async () => {
+    if (isCloudGuest()) return;
     if (!isCloud()) {
       set({ userPresets: readStoredPresets(preferences) });
       return;
@@ -4259,6 +4285,7 @@ function createAppStore(
   },
 
   refreshModels: async (opts) => {
+    if (isCloudGuest()) return false;
     if (isCloud() && !host) {
       const normalizeCloudModel = (m: ModelDescriptor, providerId: string): ModelDescriptor => {
         const isSeedance25 = m.modality === 'video' && /seedance-2\.5/i.test(m.id);
