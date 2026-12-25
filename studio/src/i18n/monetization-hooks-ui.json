@@ -1362,7 +1362,10 @@
     "Marketing posters, landing pages & promo videos in one plan": "Pôsteres de marketing, landing pages e vídeos promocionais em um só plano",
     "Year-End 60% off · Unlimited marketing assets up to 365 days": "Até 60% OFF · Assets de marketing ilimitados por até 365 dias",
     "Upgrade to Plus to unlock flagship models & hosted generation": "Faça upgrade para Plus para liberar modelos principais e geração hospedada",
-    "Includes 20 concurrent tasks and hosted image, video & audio models.": "Inclui 20 tarefas simultâneas e modelos hospedados de imagem, vídeo e áudio."
+    "Includes 20 concurrent tasks and hosted image, video & audio models.": "Inclui 20 tarefas simultâneas e modelos hospedados de imagem, vídeo e áudio.",
+    "This team workspace needs a higher plan to unlock this feature. Contact the workspace owner to upgrade, then click Check now to continue.": "Este espaço de equipe precisa de um plano superior para este recurso. Peça ao proprietário para fazer upgrade e clique em Verificar agora.",
+    "Only the owner of \"{workspace}\" can upgrade the plan or manage billing.": "Apenas o proprietário de \"{workspace}\" pode fazer upgrade do plano ou gerenciar a cobrança.",
+    "Only the workspace owner can upgrade the plan or manage billing.": "Apenas o proprietário do espaço de trabalho pode fazer upgrade do plano ou gerenciar a cobrança."
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
