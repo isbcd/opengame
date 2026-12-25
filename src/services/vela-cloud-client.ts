@@ -12,7 +12,7 @@ type Factory = (options: {
 
 /** Only the dedicated cloud build installs the optional candidate package. */
 function loadFactory(): Factory {
-  const sdk = createRequire(import.meta.url)('@powerformer/vela-sdk');
+  const sdk = createRequire(import.meta.url)('@powerformer-internal/vela-sdk');
   if (typeof sdk?.createMediaClient !== 'function') {
     throw new Error('INVALID_CONFIG: the installed Vela SDK does not export createMediaClient');
   }

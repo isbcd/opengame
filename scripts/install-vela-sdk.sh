@@ -1,10 +1,26 @@
 #!/bin/sh
-# Run only in the authenticated cloud image build. The integrity argument also
-# invalidates BuildKit's cache when the mounted secret changes.
+# The shared API/worker layer pins the artifact independently of registry tags.
 set -eu
-archive=${1:-/run/secrets/vela_sdk}
-integrity=${2:-}
-if [ -z "$integrity" ] && [ ! -f "$archive" ]; then exit 0; fi
+version='0.1.0-test.1'
+integrity='sha512-RWiA8eiYNs6IvZ/fx4PJHTYvlZgyUFAyehFs7rDVtg4SLtih1+LG/1NI/s/AJ3H/0SY1nn7Zzpk87k8AtiGJ5g=='
+registry=${OPENGAME_NPM_REGISTRY:?Missing private npm registry}
+node - <<'JS'
+const value = process.env.OPENGAME_NPM_REGISTRY;
+const registry = URL.canParse(value) && new URL(value);
+if (!registry || registry.protocol !== 'https:' || registry.username || registry.password ||
+    registry.search || registry.hash || registry.hostname === 'registry.npmjs.org') {
+  throw new Error('Expected a credential-free private HTTPS registry');
+}
+JS
+temp=$(mktemp -d)
+trap 'rm -rf "$temp"' EXIT
+(
+  cd "$temp"
+  env "npm_config_registry=$registry" "npm_config_@powerformer-internal:registry=$registry" \
+    npm pack --silent --ignore-scripts --no-audit --no-fund \
+      "@powerformer-internal/vela-sdk@$version" >/dev/null
+) || { echo 'Failed to fetch the private Vela SDK' >&2; exit 1; }
+archive="$temp/powerformer-internal-vela-sdk-$version.tgz"
 node - "$archive" "$integrity" <<'JS'
 const { readFileSync } = require('node:fs');
 const { createHash } = require('node:crypto');
@@ -13,16 +29,16 @@ const actual = 'sha512-' + createHash('sha512').update(readFileSync(file)).diges
 if (actual !== expected) throw new Error('Vela SDK archive integrity mismatch');
 JS
 # Only an approved, digest-pinned, self-contained npm pack may be used.
-destination=node_modules/@powerformer/vela-sdk
-mkdir -p node_modules/@powerformer
+destination=node_modules/@powerformer-internal/vela-sdk
+mkdir -p node_modules/@powerformer-internal
 mkdir "$destination"
 tar -xzf "$archive" --strip-components=1 -C "$destination" package/package.json package/dist
-node - <<'JS'
-const pkg = require('./node_modules/@powerformer/vela-sdk/package.json');
-if (pkg.name !== '@powerformer/vela-sdk' || Object.keys(pkg.dependencies || {}).length) {
+node - "$version" <<'JS'
+const pkg = require('./node_modules/@powerformer-internal/vela-sdk/package.json');
+if (pkg.name !== '@powerformer-internal/vela-sdk' || pkg.version !== process.argv[2] || Object.keys(pkg.dependencies || {}).length) {
   throw new Error('Expected a self-contained Vela SDK');
 }
-const { createMediaClient } = require('@powerformer/vela-sdk');
+const { createMediaClient } = require('@powerformer-internal/vela-sdk');
 const probe = createMediaClient({auth: 'build-check', baseUrl: 'https://example.invalid'});
 if (typeof probe.prepare !== 'function' || typeof probe.submitPrepared !== 'function') {
   throw new Error('Vela SDK does not support prepared submissions');

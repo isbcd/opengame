@@ -187,12 +187,12 @@ RUN if [ -n "${APP_COMMIT}" ]; then \
 
 # Only API preflight and media submission need the private SDK.
 FROM prod-base AS media-gateway
-ARG VELA_SDK_INTEGRITY
 ARG OPENDESIGN_VELA_SDK_ENABLED=false
-RUN --mount=type=secret,id=vela_sdk \
+RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=true \
+    --mount=type=cache,target=/root/.npm \
     --mount=type=bind,source=scripts/install-vela-sdk.sh,target=/install-vela-sdk.sh \
-    sh /install-vela-sdk.sh /run/secrets/vela_sdk "$VELA_SDK_INTEGRITY" \
-    && { [ "$OPENDESIGN_VELA_SDK_ENABLED" = false ] || { [ "$OPENDESIGN_VELA_SDK_ENABLED" = true ] && [ -n "$VELA_SDK_INTEGRITY" ]; }; }
+    sh /install-vela-sdk.sh \
+    && { [ "$OPENDESIGN_VELA_SDK_ENABLED" = false ] || [ "$OPENDESIGN_VELA_SDK_ENABLED" = true ]; }
 ENV OPENDESIGN_VELA_SDK_ENABLED=${OPENDESIGN_VELA_SDK_ENABLED}
 
 # -----------------------------------------------------------------------------

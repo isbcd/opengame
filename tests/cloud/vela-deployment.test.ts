@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 function manifest(name: string): string {
@@ -10,8 +14,9 @@ test('API preflight and media submission share the digest-pinned SDK layer', () 
   const dockerfile = manifest('Dockerfile.services');
   const layer = dockerfile.split(/^FROM prod-base AS media-gateway$/m)[1]?.split(/^FROM /m)[0];
   assert.ok(layer);
-  assert.match(layer, /--mount=type=secret,id=vela_sdk/);
-  assert.match(layer, /sh \/install-vela-sdk\.sh \/run\/secrets\/vela_sdk "\$VELA_SDK_INTEGRITY"/);
+  assert.match(layer, /--mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=true/);
+  assert.match(layer, /sh \/install-vela-sdk\.sh/);
+  assert.doesNotMatch(layer, /id=vela_sdk|ARG VELA_SDK_INTEGRITY/);
   assert.match(layer, /^ARG OPENDESIGN_VELA_SDK_ENABLED=false$/m);
   assert.match(layer, /^ENV OPENDESIGN_VELA_SDK_ENABLED=\$\{OPENDESIGN_VELA_SDK_ENABLED\}$/m);
   assert.deepEqual([...dockerfile.matchAll(/^FROM media-gateway AS (\S+)$/gm)].map(m => m[1]).sort(), ['api', 'worker-media']);
@@ -33,4 +38,31 @@ test('Compose and Kubernetes keep API and media worker on the same opt-in flag',
   }
   assert.equal(compose.match(/^      OPENDESIGN_VELA_SDK_ENABLED:/gm)?.length, 2);
   assert.doesNotMatch(manifest('k8s/worker-render-deployment.yaml'), /OPENDESIGN_VELA_SDK_ENABLED/);
+});
+
+test('Vela installer rejects a missing registry and checks the digest before extraction', t => {
+  if (process.platform === 'win32') return t.skip('Linux image build script');
+  const dir = mkdtempSync(join(tmpdir(), 'vela-install-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL('../../scripts/install-vela-sdk.sh', import.meta.url));
+  const run = (registry: string) => spawnSync('sh', [script], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { PATH: dir + ':' + process.env.PATH, OPENGAME_NPM_REGISTRY: registry },
+  });
+  writeFileSync(join(dir, 'npm'), `#!/bin/sh
+set -eu
+test "$npm_config_registry" = "https://private.invalid/"
+test "$1" = pack
+for arg do spec="$arg"; done
+version=$(printf '%s' "$spec" | sed -n 's|^@powerformer-internal/vela-sdk@||p')
+case "$version" in [0-9]*.[0-9]*.[0-9]*) ;; *) exit 2 ;; esac
+printf invalid > "powerformer-internal-vela-sdk-$version.tgz"
+`, { mode: 0o700 });
+  assert.match(run('').stderr, /Missing private npm registry/);
+  assert.match(run('https://registry.npmjs.org/').stderr, /private HTTPS registry/);
+  const mismatch = run('https://private.invalid/');
+  assert.notEqual(mismatch.status, 0);
+  assert.match(mismatch.stderr, /archive integrity mismatch/);
+  assert.equal(existsSync(join(dir, 'node_modules')), false);
 });

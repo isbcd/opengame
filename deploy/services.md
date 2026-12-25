@@ -19,7 +19,7 @@ Service images built from this repository default to `APP_PRODUCT=opengame`. The
 
 ### Optional private Vela SDK
 
-The API validates media parameters and the media worker submits queued jobs. Build both `api` and `worker-media` with the same approved, self-contained npm tarball. Add `--secret id=vela_sdk,src="$VELA_SDK_ARCHIVE" --build-arg VELA_SDK_INTEGRITY="$APPROVED_SHA512_INTEGRITY"` to each private BuildKit build. Keep the archive outside the checkout and use the approved npm pack integrity value. The render and catalog images do not inherit the SDK.
+The API validates media parameters and the media worker submits queued jobs. Their shared build stage uses the existing `npm_registry` secret to fetch `@powerformer-internal/vela-sdk`. Update the exact version and SHA-512 integrity together in `scripts/install-vela-sdk.sh` and rebuild both images. A missing package or mismatched digest fails the build. Render and catalog images do not inherit the SDK.
 
 The switch defaults to `false`. Deploy the matching AMR prepare endpoint and both SDK-equipped images before enabling it with `MODEL_GATEWAY_MODE=opendesign`. The OpenDesign gateway fails at startup if enabled without the package.
 
