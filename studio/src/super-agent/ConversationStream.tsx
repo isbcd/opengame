@@ -115,7 +115,7 @@ import { resolvePickerStudioId } from './chatStudioId';
 import { AgentModelPicker } from './AgentModelPicker';
 import { isMotionMedia, MotionMediaPicker } from './MotionMediaPicker';
 import { PromptStarterCard } from './PromptStarterCard';
-import { DESIGN_MODULE_EXAMPLE_PROMPTS } from './DesignModuleDeck';
+import { designModuleExamplePrompt } from './DesignModuleDeck';
 import { ExternalHandoffReadyPanel, ExternalMcpHandoffPanel } from './ExternalMcpHandoffPanel';
 import { GameStudioEntry } from './GameStudioEntry';
 import { HostAppHandoff } from './HostAppHandoff';
@@ -2937,8 +2937,7 @@ export function ConversationStream({
   const startingPendingChat = Boolean(!chat && effectivePendingSubmission);
   const hasModeLanding = hasCreationLanding && Boolean(activeMode);
   const showMotionMedia = Boolean(motionTabs && hasModeLanding);
-  const showDesignLandingTabs = Boolean(activeMode?.id === 'design' && hasModeLanding && !isExternalHandoffReady && !startingPendingChat);
-  const showFramedSendAction = showMotionMedia || showDesignLandingTabs;
+  const showDesignLandingTabs = activeMode?.id === 'design' && hasModeLanding && !isExternalHandoffReady && !startingPendingChat;
   const inlineKeySet = new Set(inlineMentions.map(resourceKey));
   const detached = attachments.filter(item => !inlineKeySet.has(resourceKey(item)));
   const motionMedia = showMotionMedia ? detached.filter(isMotionMedia) : [];
@@ -2994,7 +2993,7 @@ export function ConversationStream({
   ) : (
     <IconButton
       variant="plain"
-      className={showFramedSendAction ? 'om-sa-send-btn hf-od-primary' : 'om-sa-send-btn'}
+      className={showMotionMedia || showDesignLandingTabs ? 'om-sa-send-btn hf-od-primary' : 'om-sa-send-btn'}
       // A native hint keeps the button a direct child of the dock frame, which its layout rules expect.
       title={signInToSend ? t('Sign in to send') : undefined}
       data-ready={canSubmit || (signInToSend && hasDraft) || undefined}
@@ -3008,9 +3007,7 @@ export function ConversationStream({
         <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
           <path d="M10 17V3M3 10l7-7 7 7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
-      ) : showDesignLandingTabs && !sending && !effectivePendingSubmission && !scaffoldingGame && !startingSignIn && !editingQueuedId ? (
-        <RemixIcon name="arrow-up-line" size={16} className="om-sa-send-arrow" />
-      ) : <RemixIcon size={18} name={
+      ) : <RemixIcon size={showDesignLandingTabs && !sending && !effectivePendingSubmission && !scaffoldingGame && !startingSignIn && !editingQueuedId ? 16 : 18} className={showDesignLandingTabs ? 'om-sa-send-arrow' : undefined} name={
         (sending || Boolean(effectivePendingSubmission) || scaffoldingGame || startingSignIn) ? 'loader-4-line'
           : editingQueuedId ? 'check-line'
           : (activeMode?.id === 'design' || activeMode?.id === 'motion') ? 'arrow-up-line' : 'arrow-right-line'
@@ -3018,25 +3015,15 @@ export function ConversationStream({
     />
   ));
   const artifactCount = chat?.artifacts.length ?? 0;
-
-
   const gameHeroOnScreen = activeMode?.id === 'game' && !chat?.messages.length && !effectivePendingSubmission && !isExternalHandoffReady;
   const designIntegratedComposer = activeMode?.id === 'design' && !isExternalHandoffReady && !startingPendingChat;
   const motionIntegratedComposer = activeMode?.id === 'motion' && !isExternalHandoffReady && !startingPendingChat;
   const integratedComposer = designIntegratedComposer || motionIntegratedComposer || (activeMode?.id === 'game' && !startingPendingChat);
   const compactAgentPicker = integratedComposer || isGameStudioRoute || isHomeComposer;
-  const activeDesignModule: SuperAgentDesignModuleId = modeOptions.designFormat === 'image'
-    ? 'image'
-    : modeOptions.designScenario;
-  const designExamplePrompt = showDesignLandingTabs && !isRunning && !sending && !hasPendingApproval && !editingQueuedId
-    && !starterTemplate && !remixBorderGlow && !designReferenceUrl(modeOptions)
-    ? t(DESIGN_MODULE_EXAMPLE_PROMPTS[activeDesignModule])
-    : undefined;
-  const examplePrompt = designExamplePrompt
-    ?? (hasCreationLanding && showPromptSuggestions && !modeOptions.gameTemplate && !starterTemplate
-      && !remixBorderGlow && !scaffoldingGame && starterPlaceholderIndex >= 0 && placeholderPrompts.length > 0
-      ? motionTab?.prompt ?? placeholderPrompts[starterPlaceholderIndex % placeholderPrompts.length]
-      : undefined);
+  const examplePrompt = (showDesignLandingTabs && !isRunning && !sending && !hasPendingApproval && !editingQueuedId && !starterTemplate && !remixBorderGlow && !designReferenceUrl(modeOptions)
+    ? t(designModuleExamplePrompt(modeOptions.designFormat, modeOptions.designScenario)) : undefined)
+    ?? (hasCreationLanding && showPromptSuggestions && !modeOptions.gameTemplate && !starterTemplate && !remixBorderGlow && !scaffoldingGame && starterPlaceholderIndex >= 0 && placeholderPrompts.length > 0
+      ? motionTab?.prompt ?? placeholderPrompts[starterPlaceholderIndex % placeholderPrompts.length] : undefined);
   // Motion's opaque input sits above the dock and its starter row. Sweep only the input.
   const landingComposer = activeMode?.id === 'coding' || (!activeMode && !isHomeComposer)
     ? composerPlacement

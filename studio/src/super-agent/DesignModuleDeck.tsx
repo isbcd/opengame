@@ -29,10 +29,10 @@ export const DESIGN_DECK_ITEMS = DESIGN_DECK_ORDER.map(id => {
 });
 
 /** Top 5 Design Studio modules surfaced in the landing tab bar to mirror Motion Studio's 5-tab layout. */
-export const DESIGN_PRIMARY_DECK_ITEMS = DESIGN_DECK_ITEMS.slice(0, DESIGN_PRIMARY_DECK_COUNT);
+const DESIGN_PRIMARY_DECK_ITEMS = DESIGN_DECK_ITEMS.slice(0, DESIGN_PRIMARY_DECK_COUNT);
 
 /** Localized Tab-to-fill placeholder prompts shown directly inside the Design Studio composer per module. */
-export const DESIGN_MODULE_EXAMPLE_PROMPTS: Record<DesignDeckModuleId, string> = {
+const DESIGN_MODULE_EXAMPLE_PROMPTS: Record<DesignDeckModuleId, string> = {
   prototype: 'Build a responsive AI product landing page with interactive feature switcher, pricing toggle, and customer proof.',
   image: 'Generate a studio-lit matte ceramic wireless speaker hero visual with warm rim lighting on a dark slate surface.',
   'mobile-app': 'Prototype a mobile fitness coaching app covering goal setup, weekly plans, workout check-ins and progress review.',
@@ -43,6 +43,10 @@ export const DESIGN_MODULE_EXAMPLE_PROMPTS: Record<DesignDeckModuleId, string> =
   webgl: 'Build a WebGL2 hero with a flowing particle field that reacts to the pointer and scroll.',
   document: 'Draft a one-page resume for a senior product designer with summary, experience, skills and selected work.',
 };
+
+export function designModuleExamplePrompt(designFormat: string | undefined, designScenario: DesignScenarioId): string {
+  return DESIGN_MODULE_EXAMPLE_PROMPTS[designFormat === 'image' ? 'image' : designScenario];
+}
 
 /**
  * Minimal architectural line-and-accent glyphs for Design Studio.
