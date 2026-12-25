@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AgentRuntimeDirectory } from '../../../../../shared/agent-runtimes.ts';
 import type { AgentDirectory, LocalAgent } from '../../../../../shared/local-agents.ts';
+import { gameAccount } from '../account/index.ts';
 import { getGameHost, isCurrentGameHost } from '../binding.ts';
 import { gatewayRequest } from './client.ts';
 import { applyPilotModels, shellCatalog } from './models.ts';
@@ -62,6 +63,19 @@ function useDirectory<T extends AgentDirectory | AgentRuntimeDirectory>(path: st
   const [state, setState] = useState<{ data: T | null; owner: string | null; error: boolean; loading: boolean }>({
     data: null, owner, error: false, loading: !!owner || key === 'runtimes',
   });
+  useEffect(() => {
+    if (key !== 'runtimes' || !owner) return;
+    const store = gameAccount();
+    let plan = store.billing.read().plan;
+    return store.subscribeView(() => {
+      if (store.owner() !== owner) return;
+      const next = store.billing.read().plan;
+      if (!next || next === plan) return;
+      const previous = plan;
+      plan = next;
+      if (previous) refresh();
+    });
+  }, [key, owner, refresh]);
   useEffect(() => {
     listeners.set(refresh, key);
     const off = key === 'runtimes' ? models?.on('catalogChanged', () => refresh()) : undefined;

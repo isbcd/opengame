@@ -102,6 +102,66 @@ export function checkAvailability({ browser, entry, manifest }) {
     });
   }
 
+  for (const plan of ["go", "plus"]) test(`a closed Pilot picker unlocks on the first open after upgrading to ${plan}`, async t => {
+    const view = browser(t, "/studios/game?mode=game");
+    const element = view.document.body.appendChild(view.document.createElement("div"));
+    const host = createFakeHost({
+      product: manifest.name,
+      state: { account: { state: "signed-in", user: { id: "first" } }, billing: { available: true, plan: "free" } },
+    });
+    const fetch = globalThis.fetch;
+    let reads = 0;
+    let unlocked = false;
+    t.mock.method(globalThis, "fetch", async (input, init) => {
+      const path = new URL(input instanceof Request ? input.url : input, view.document.baseURI).pathname;
+      if (!path.endsWith("/agent-runtimes")) return fetch(input, init);
+      reads++;
+      const models = [{ id: "provider/base", label: "Base Chat", default: true }];
+      if (unlocked) models.push({ id: "provider/extra", label: "Extra Chat" });
+      return Response.json({
+        deploymentMode: "cloud", defaultRuntimeId: "service:pilot", localDirectAvailable: false, tokens: [],
+        runtimes: [{
+          id: "service:pilot", kind: "remote-service", name: "Cloud", status: "online", runnableAgentIds: ["pilot"],
+          agents: [{ id: "pilot", label: "Cloud", installed: true, auth: "signed-in", models,
+            previewModels: unlocked ? [] : [{ provider: "provider", id: "extra", label: "Extra Chat", minPlan: plan }] }],
+        }],
+      });
+    });
+    const { mount } = await import(entry);
+    const trigger = () => element.querySelector(".om-sa-model-trigger");
+    const open = () => act(async () => { trigger().click(); });
+    const locked = () => view.document.querySelector("[data-locked] [role=option]");
+    const summary = next => act(async () => { host.emit("billing@1", "summaryChanged", { available: true, plan: next }); });
+    let handle;
+    await act(async () => { handle = await mount(element, host.context()); });
+    try {
+      await open();
+      assert.match(locked().textContent, /Extra Chat/);
+      await act(async () => { locked().click(); });
+      assert.equal(trigger().getAttribute("aria-expanded"), "false");
+      assert.equal(reads, 1);
+      await summary("free");
+      assert.equal(reads, 1);
+      unlocked = true;
+      await summary(plan);
+      await act(async () => { view.dispatchEvent(new view.Event("focus")); });
+      await open();
+      assert.equal(Boolean(locked()), false);
+      assert.match(view.document.querySelector(".om-sa-model-list").textContent, /Extra Chat/);
+      assert.equal(reads, 2);
+      await summary(plan);
+      assert.equal(reads, 2);
+      unlocked = false;
+      host.state.billing = { available: true, plan: "free" };
+      await act(async () => { host.emit("session@1", "accountChanged", { state: "signed-in", user: { id: "second" } }); });
+      assert.equal(reads, 3);
+      if (trigger().getAttribute("aria-expanded") !== "true") await open();
+      assert.match(locked().textContent, /Extra Chat/);
+    } finally {
+      await act(async () => handle.unmount());
+    }
+  });
+
   const capabilities = [...manifest.od.capabilities, ...manifest.od.optionalCapabilities];
   for (const mode of ["missing", "degraded"]) {
     const offer = id => mode === "missing"
