@@ -1280,10 +1280,15 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       sanitizeChallengeId: (raw) => sanitizeOptionalShortString(raw, 256),
     });
     const explicitChallengeKey = oneTapExplicitChallengeKey;
-    const oneTapRateLimit = createOneTapRateLimiter(
-      deps.authRateLimiter,
-      deps.config.TRUST_PROXY_HOPS,
-    );
+    const oneTapRateLimit = createOneTapRateLimiter(deps.authRateLimiter, deps.config.TRUST_PROXY_HOPS);
+    const invalidBody = { code: 'INVALID_ARGUMENT', error: 'Invalid JSON body', message: 'Invalid JSON body' };
+    // An unavailable session store must not be interpreted as a signed-out browser.
+    const hasBrowserSession = async (cookies: ReturnType<typeof parseCookies>) => {
+      const token = readBrowserSessionToken(cookies);
+      return Boolean(token && await resolveBrowserSession(deps.store, token, {
+        authMode: deps.config.AUTH_MODE, cache: deps.cache,
+      }));
+    };
 
     app.post('/auth/one-tap/challenge', async (c) => {
       c.header('Cache-Control', 'no-store');
@@ -1308,17 +1313,11 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         try {
           const parsed = await c.req.json();
           if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            return c.json(
-              { code: 'INVALID_ARGUMENT', error: 'Invalid JSON body', message: 'Invalid JSON body' },
-              400,
-            );
+            return c.json(invalidBody, 400);
           }
           rawBody = parsed as Record<string, unknown>;
         } catch {
-          return c.json(
-            { code: 'INVALID_ARGUMENT', error: 'Invalid JSON body', message: 'Invalid JSON body' },
-            400,
-          );
+          return c.json(invalidBody, 400);
         }
       }
 
@@ -1341,7 +1340,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       }
 
       const explicit = rawBody.explicit === true && embeddedAuthConfigured(deps.config) && Boolean(deps.cache);
-      const embeddedCookie = parseCookies(c.req.header('cookie'))[EMBEDDED_AUTH_COOKIE];
+      const cookies = parseCookies(c.req.header('cookie'));
+      if (!explicit && await hasBrowserSession(cookies)) return c.json({ code: 'SESSION_ACTIVE' }, 409);
+      const embeddedCookie = cookies[EMBEDDED_AUTH_COOKIE];
       if (embeddedAuthConfigured(deps.config) && embeddedCookie && !explicit) {
         return c.json({ code: 'CHALLENGE_INVALID', message: 'An explicit sign-in is already in progress.' }, 409);
       }
@@ -1429,17 +1430,11 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       try {
         const parsed = await c.req.json();
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          return c.json(
-            { code: 'INVALID_ARGUMENT', error: 'Invalid JSON body', message: 'Invalid JSON body' },
-            400,
-          );
+          return c.json(invalidBody, 400);
         }
         rawBody = parsed as Record<string, unknown>;
       } catch {
-        return c.json(
-          { code: 'INVALID_ARGUMENT', error: 'Invalid JSON body', message: 'Invalid JSON body' },
-          400,
-        );
+        return c.json(invalidBody, 400);
       }
 
       const challengeId = sanitizeOptionalShortString(rawBody.challengeId, 256);
@@ -1482,6 +1477,10 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         );
       }
       const explicit = Boolean(await deps.cache?.get(explicitChallengeKey(browserBindingHash)));
+      if (!explicit && await hasBrowserSession(cookies)) {
+        c.header('Set-Cookie', clearCookie(matchedCookieName, secureCookie, matchedCookiePath));
+        return c.json({ code: 'SESSION_ACTIVE' }, 409);
+      }
       if (embeddedAuthConfigured(deps.config) && cookies[EMBEDDED_AUTH_COOKIE] && !explicit) {
         c.header('Set-Cookie', clearCookie(matchedCookieName, secureCookie, matchedCookiePath));
         return c.json({ code: 'CHALLENGE_INVALID', message: 'An explicit sign-in is already in progress.' }, 409);

@@ -88,7 +88,8 @@ export function mountWorkflowAppsApi(
     readonly assets: Pick<AssetLibraryService, 'openAssetVersionFile'>;
     readonly mediaJobs: Pick<MediaJobPort, 'submitGeneration' | 'getJob' | 'cancelJob'>;
     readonly listModels: (auth: AuthContext) => Promise<readonly Model[]>;
-    readonly storage: Pick<StoragePort, 'putObject' | 'getObjectBuffer'>;
+    readonly storage: Pick<StoragePort, 'putObject' | 'getObjectBuffer'> &
+      Partial<Pick<StoragePort, 'getObjectStream' | 'headObject'>>;
     readonly logger: Logger;
     readonly startBackgroundLoop: boolean;
   },

@@ -68,6 +68,7 @@ export function buildStudioDocumentSecurityHeaders(
     embeddedAuth?: boolean;
     allowSameOriginEmbed?: boolean;
     clarityEnabled?: boolean;
+    scriptHashes?: readonly string[];
   } = {},
 ): Record<string, string> {
   const preview = normalizeCspOrigin(options.previewOrigin) ?? '';
@@ -78,7 +79,7 @@ export function buildStudioDocumentSecurityHeaders(
   const uniqueSources = (sources: string[]) => [...new Set(sources.filter(Boolean))].join(' ');
   const scriptSrc = uniqueSources([
     "'self'",
-    "'unsafe-inline'",
+    ...(options.scriptHashes ?? []).filter(hash => /^[A-Za-z0-9+/]{43}=$/.test(hash)).map(hash => `'sha256-${hash}'`),
     "'wasm-unsafe-eval'",
     'https://accounts.google.com/gsi/client',
     'https://static.cloudflareinsights.com/beacon.min.js',
