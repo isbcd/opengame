@@ -1,5 +1,6 @@
 import { CARRY_STUDIO_DRAFTS_KEY, STUDIO_DRAFT_OWNER_KEY as ownerKey } from '../../../shared/draft-carry';
-import { redirectOwner } from '../utils/loginResume';
+import { hostedPopupApi } from '../utils/hostedPopup';
+import { guestDraftOwner, guestOwnerKey } from './studioDraftOwner';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { PRIVATE_SCOPE_STORAGE_KEY, STUDIO_LOGOUT_REVISION } from './privateAccountStorage';
 import { getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from './swrCache';
@@ -37,14 +38,17 @@ export function revokeStudioIntent(storage: Storage) {
 
 function discardSession(storage: Storage) {
   revokeStudioIntent(storage);
+  removeStoredValue(storage, guestOwnerKey);
   removeStoredValue(storage, STUDIO_DRAFTS_STORAGE_KEY);
   removeStoredValue(storage, ownerKey);
 }
 
 /** Inspect the intent without binding a guest session to a cached account. */
-export function hasTicketedStudioDraft(): boolean {
+export function needsStudioDraftAccount(): boolean {
   try {
-    const raw = safeSessionStorage()?.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
+    const storage = safeSessionStorage();
+    if (hostedPopupApi && storage?.getItem(STUDIO_DRAFTS_STORAGE_KEY)) return true;
+    const raw = storage?.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
     return Boolean(raw && JSON.parse(raw)?.ticket);
   } catch {
     // fail-open: Without a readable intent there is no ticket to resume.
@@ -70,18 +74,22 @@ export function bindStudioStorage(storage: Storage, shared: Storage | null, scop
   const guest = JSON.stringify([null, null, revision]);
   const binding = JSON.stringify([scope, shared?.getItem(PRIVATE_SCOPE_STORAGE_KEY), revision]);
   const owner = storage.getItem(ownerKey);
-  if (owner === binding) return;
-  if (owner !== guest) discardSession(storage);
-  else if (scope) {
-    // A login in another tab must not adopt an abandoned full-page generation.
+  if (owner === guest) {
+    // Capture the receipt even if the summary currently says guest. The composer
+    // may revoke auto-submit immediately, long before the next sign-in.
     const pending = JSON.parse(storage.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY) ?? 'null');
-    if (pending?.ticket && (pending.reviewOnly || !redirectOwner(pending.ticket, pending.revision))) {
-      const drafts = JSON.parse(storage.getItem(STUDIO_DRAFTS_STORAGE_KEY) ?? '{}');
-      delete drafts[pending.draftKey];
-      storage.setItem(STUDIO_DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
-      revokeStudioIntent(storage);
+    const expected = guestDraftOwner(storage, pending?.ticket);
+    if (!scope) return;
+    const abandoned = pending?.ticket && (pending.reviewOnly || pending.revision !== revision || !expected);
+    if (abandoned || (expected && expected !== scope)) {
+      discardSession(storage);
+      // The guest may already be editing after a 401. Retire in-memory copies too.
+      for (const listener of listeners) listener();
+    } else {
+      removeStoredValue(storage, guestOwnerKey);
     }
-  }
+  } else if (owner === binding) return;
+  else discardSession(storage);
   storage.setItem(ownerKey, binding);
 }
 

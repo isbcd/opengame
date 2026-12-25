@@ -51,19 +51,24 @@ export function draftOwnerHeaders(owner?: SendOwner): Record<string, string> {
 
 // Only the successful OIDC callback writes this tab-local receipt. A redirect URL alone
 // conveys no authority. Read the receipt before adopting any guest text on cold start.
-export function redirectOwner(ticket: string, revision: string | null | undefined): SendOwner | null {
+export function redirectReceipt(ticket: string): Pick<DraftOwner, 'user' | 'workspace'> | null {
   try {
     const receipt = JSON.parse(readStorage('session', receiptKey) ?? 'null');
-    if (receipt?.ticket !== ticket || revision !== logoutRevision()) return null;
-    const owner = { user: receipt.user, workspace: receipt.workspace, revision, epoch: getPrivateStorageEpoch() };
-    return ownsDraft(owner) ? owner : null;
+    return receipt?.ticket === ticket && typeof receipt.user === 'string' && receipt.user &&
+      typeof receipt.workspace === 'string' && receipt.workspace ? receipt : null;
   } catch {
     // fail-open: A missing, unreadable or malformed receipt never authorizes a redirect send.
     return null;
   }
 }
 
-// The auth recovery hook can strip the flag before the composer mounts.
+export function redirectOwner(ticket: string, revision: string | null | undefined): SendOwner | null {
+  const receipt = redirectReceipt(ticket);
+  if (!receipt || revision === undefined) return null;
+  const owner = { user: receipt.user, workspace: receipt.workspace, revision, epoch: getPrivateStorageEpoch() };
+  return ownsDraft(owner) ? owner : null;
+}
+
 export function cancelledLoginReturn() {
   const navigation = performance.getEntriesByType('navigation')[0];
   return [window.location.href, navigation?.name].some(url =>

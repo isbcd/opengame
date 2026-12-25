@@ -24,6 +24,7 @@ import { ProviderNetworkError } from '../api/hostedPopup';
 import { directEmail } from '../api/directEmail';
 import { isCurrentPrivateStorageEpoch } from './swrCache';
 import { beginStudioLogin } from './hostedPopupLogin';
+import { prepareVideoDraftRedirect } from './studioDraftOwner';
 import { publicUrl } from '../utils/publicBase';
 
 // Keep every direct sign-in control inside the same private surface.
@@ -231,6 +232,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           const carry = interactionOwner.current === 'guest' && (blocked || !openingProviderStarted.current);
           if (generation && generation === latest.current.onGenerationLogin) return generation(carry ? 'redirect' : 'interrupted');
           if (agent && agent === latest.current.onAgentLogin) return agent(carry ? 'redirect' : 'interrupted');
+          if (props.hookId === 'studio_generate' && props.attribution?.workType === 'motion') return prepareVideoDraftRedirect();
         },
         cancel: () => latest.current.onClose(),
         disconnect: failed => {

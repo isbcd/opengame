@@ -1,0 +1,27 @@
+import { useState, type ReactNode } from 'react';
+import { ErrorNotice } from '../components/ui/ErrorNotice';
+import { useAccountSummary } from '../motion/AccountSettings';
+import { needsStudioDraftAccount } from '../motion/studioDraftSession';
+import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
+import { RouteLoadingFallback, RouteSurface } from './RouteViewportSettings';
+
+// A composer mounted before the summary can retain rejected guest text in React
+// state and persist it again after the storage owner changes. Only gate cold returns.
+export function GenerationSurface({ children }: { children: ReactNode }) {
+  const [returning] = useState(() => getCachedCloudDisklessMode() && !isKnownCloudGuest() && needsStudioDraftAccount());
+  return <RouteSurface>{returning ? <GenerationReturn>{children}</GenerationReturn> : children}</RouteSurface>;
+}
+
+function GenerationReturn({ children }: { children: ReactNode }) {
+  const [waiting, setWaiting] = useState(true);
+  const { account, error, refresh } = useAccountSummary({ enabled: waiting });
+  // Later account refreshes must not unmount an editor that has already opened.
+  const ready = account?.state === 'signed-in' || account?.state === 'signed-out';
+  if (waiting && ready) setWaiting(false);
+  if (waiting && !ready) {
+    return error
+      ? <ErrorNotice message="Could not update account" action={{ label: 'Try again', run: () => void refresh() }} />
+      : <RouteLoadingFallback />;
+  }
+  return children;
+}
