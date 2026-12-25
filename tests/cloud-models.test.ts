@@ -259,6 +259,14 @@ describe('public cloud model catalog and fallback', () => {
     assert.equal(reads, 5);
   });
 
+  it('orders previews by the curated Go, Plus and Pro list even for a reversed catalog', async () => {
+    const models = [...pilotPreviewModels].reverse();
+    const dir = await pilotPickerDirectory(normalizeModelList(models), '', 'guest');
+    const previews = dir.runtimes[0].agents[0].previewModels!;
+    assert.deepEqual(previews.map(({ provider, id, minPlan }) => ({ provider, id, minPlan })), pilotPreviewModels);
+    assert.deepEqual([...new Set(previews.map(model => model.minPlan))], ['go', 'plus', 'pro']);
+  });
+
   it('reads Pilot /v1/models without Authorization, retries once on cold-start failure, and caches the last good list', async () => {
     resetCloudModelCacheForTest();
     let calls = 0;
@@ -440,14 +448,14 @@ describe('public cloud model catalog and fallback', () => {
       const imageChat = { ...paid, id: vision.id, minPlan: 'go' } as const;
       const fileChat = { ...paid, id: reader.id };
       pilotPreviewModels.push(
-        { ...HAIKU, minPlan: 'go' }, paid, paid, { ...alternate, minPlan: 'pro' },
-        imageChat, fileChat, ...generators.map(({ id }) => ({ ...paid, id })), { ...paid, id: 'missing' },
+        { ...HAIKU, minPlan: 'go' }, imageChat, paid, paid, fileChat, { ...alternate, minPlan: 'pro' },
+        ...generators.map(({ id }) => ({ ...paid, id })), { ...paid, id: 'missing' },
       );
       const guest = (await registry.directory(origin)).runtimes[0]?.agents[0];
       assert.equal(guest?.models.length, publicModels.length);
       const other = { provider: alternate.provider, id: alternate.id, label: alternate.label, minPlan: 'pro' };
       assert.deepEqual(guest?.previewModels, [
-        { provider: HAIKU.provider, id: HAIKU.id, label: HAIKU.label, minPlan: 'go' }, paid, other, imageChat, fileChat,
+        { provider: HAIKU.provider, id: HAIKU.id, label: HAIKU.label, minPlan: 'go' }, imageChat, paid, fileChat, other,
       ]);
       const empty = (await registry.directory(origin, makeAccess('empty-ticket').access)).runtimes[0];
       assert.deepEqual(empty?.agents[0]?.models, []);
@@ -456,12 +464,12 @@ describe('public cloud model catalog and fallback', () => {
       const lockedDir = await registry.directory(origin, free.access);
       const locked = lockedDir.runtimes[0]?.agents[0];
       assert.deepEqual(locked?.models, freeDir.runtimes[0]?.agents[0]?.models);
-      assert.deepEqual(locked?.previewModels, [paid, other, imageChat, fileChat]);
+      assert.deepEqual(locked?.previewModels, [imageChat, paid, fileChat, other]);
       const go = (await registry.directory(origin, makeAccess('go-ticket').access)).runtimes[0]?.agents[0];
-      assert.deepEqual(go?.previewModels, [paid, other, fileChat]);
+      assert.deepEqual(go?.previewModels, [paid, fileChat, other]);
       assert.deepEqual(go?.models.map(model => model.id), ['vela/claude-haiku-5.5', 'vela/vision']);
       const upgraded = (await registry.directory(origin, pro.access)).runtimes[0]?.agents[0];
-      assert.deepEqual(upgraded?.previewModels, [other, imageChat, fileChat]);
+      assert.deepEqual(upgraded?.previewModels, [imageChat, fileChat, other]);
       assert.deepEqual(upgraded?.models, proDir.runtimes[0]?.agents[0]?.models);
 
       unavailable = true;

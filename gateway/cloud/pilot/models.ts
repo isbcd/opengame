@@ -101,10 +101,13 @@ export async function pilotPickerDirectory(
   const plans = new Map(pilotPreviewModels.map(({ provider, id, minPlan }) => [`${provider}/${id}`, minPlan]));
   const granted = new Set(audience === 'guest' ? [] : models.map(model => model.value));
   const catalog = audience === 'guest' ? models : await pickerCatalog();
+  const byValue = new Map(catalog?.map(model => [model.value, model]));
   const previews: AgentPreviewModel[] = [];
-  for (const { value, provider, id, label, hasNonTextOutput } of catalog ?? []) {
-    const minPlan = plans.get(value);
-    if (minPlan && !hasNonTextOutput && !granted.has(value)) previews.push({ provider, id, label, minPlan });
+  for (const [value, minPlan] of plans) {
+    const model = byValue.get(value);
+    if (!model || model.hasNonTextOutput || granted.has(value)) continue;
+    const { provider, id, label } = model;
+    previews.push({ provider, id, label, minPlan });
   }
   const agent = directory.runtimes[0]?.agents[0];
   if (agent && previews.length) agent.previewModels = previews;
