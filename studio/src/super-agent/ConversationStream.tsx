@@ -288,9 +288,7 @@ export function ConversationStream({
   sending,
   stopping = false,
   modelSwitching = false,
-  sidebarOpen,
-  viewerOpen,
-  activeViewerArtifactId = null,
+  sidebarOpen, viewerOpen, activeViewerArtifactId = null, failedExportIds,
   readOnlyDesignProject = null,
   counts,
   attachments,
@@ -394,6 +392,7 @@ export function ConversationStream({
   sidebarOpen: boolean;
   viewerOpen: boolean;
   activeViewerArtifactId?: string | null;
+  failedExportIds?: ReadonlySet<string>;
   readOnlyDesignProject?: {
     projectId: string;
     title: string;
@@ -3704,6 +3703,7 @@ export function ConversationStream({
               continueDisabled={sending || modelSwitching || scaffoldingGame || busy || hasPendingApproval || runnableEngines.length === 0}
               engineLabel={agentLabelFor(displayChat.engine, displayChat.model)}
               activeViewerArtifactId={activeViewerArtifactId}
+              failedExportIds={failedExportIds}
               onOpenArtifactId={onOpenArtifactId}
               onFocusTvCanvasNodes={onFocusTvCanvasNodes}
               onAdjustTvQuote={request => {

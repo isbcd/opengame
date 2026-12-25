@@ -112,6 +112,10 @@ describe('Motion project lookup for cloud turn attachments (OPEND-6673, OPEND-67
       await insert(sharedTrashed, workspace, session, 'Team old cut', teammate, true);
 
       assert.deepEqual(await findAttachableMotionProject(db, workspace, live), { title: 'Promo cut' });
+      const scope = { restrictToOwnerUserId: user };
+      assert.deepEqual(await findAttachableMotionProject(db, workspace, live, scope), { title: 'Promo cut' });
+      assert.deepEqual(await findAttachableMotionProject(db, workspace, legacy, scope), { title: 'Legacy cut' });
+      assert.equal(await findAttachableMotionProject(db, workspace, shared, scope), null);
       assert.equal(await findAttachableMotionProject(db, workspace, trashed), null, 'a project in the trash');
       assert.equal(await findAttachableMotionProject(db, workspace, theirs), null, 'a project of another workspace');
       assert.equal(await findAttachableMotionProject(db, workspace, randomUUID()), null, 'a project that does not exist');

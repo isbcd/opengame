@@ -78,6 +78,7 @@ export async function loadExportArchives(
   db: Database,
   workspaceId: string,
   exportJobIds: readonly string[],
+  durationsByVersion?: Map<string, number>,
 ): Promise<Map<string, ExportArchiveStatus>> {
   const byArchiveId = new Map(exportJobIds.map((id) => [exportArchiveJobId(id), id]));
   const statuses = new Map<string, ExportArchiveStatus>();
@@ -86,7 +87,7 @@ export async function loadExportArchives(
     .select(archiveColumns)
     .from(jobs)
     .where(and(eq(jobs.workspaceId, workspaceId), eq(jobs.kind, 'media_ingest'), inArray(jobs.id, [...byArchiveId.keys()])));
-  const present = await presentVersionIds(db, workspaceId, rows);
+  const present = await presentVersionIds(db, workspaceId, rows, durationsByVersion);
   for (const row of rows) {
     const exportJobId = byArchiveId.get(row.id);
     if (!exportJobId) continue;
@@ -107,14 +108,19 @@ function savedVersionId(row: ArchiveJobRow): string | undefined {
  * The saved asset versions of completed archive rows that are still in the library. A version whose asset is in the
  * Trash does not count: the library list hides it, so the export offers saving again rather than a link to nothing.
  */
-async function presentVersionIds(db: Database, workspaceId: string, rows: readonly ArchiveJobRow[]): Promise<Set<string>> {
+async function presentVersionIds(db: Database, workspaceId: string, rows: readonly ArchiveJobRow[], durationsByVersion?: Map<string, number>): Promise<Set<string>> {
   const ids = rows.filter((row) => row.state === 'completed').map(savedVersionId).filter((id): id is string => Boolean(id));
   if (ids.length === 0) return new Set();
   const found = await db
-    .select({ id: assetVersions.id })
+    .select({ id: assetVersions.id, durationSec: assetVersions.durationSec })
     .from(assetVersions)
     .innerJoin(assets, and(eq(assets.id, assetVersions.assetId), eq(assets.workspaceId, workspaceId)))
     .where(and(eq(assetVersions.workspaceId, workspaceId), inArray(assetVersions.id, ids), eq(assets.trashed, false)));
+  if (durationsByVersion) {
+    for (const { id, durationSec } of found) {
+      if (durationSec && Number.isFinite(durationSec) && durationSec > 0) durationsByVersion.set(id, durationSec);
+    }
+  }
   return new Set(found.map((row) => row.id));
 }
 

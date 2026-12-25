@@ -27,7 +27,7 @@ import { ensureActiveLocaleNamespaces } from '../i18n/messages';
 import { motionApi } from '../motion/useWorkspace';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { selectedGameRevision } from '../../../shared/taptap-publish';
-import { assetKindForModality, isMediaArtifact, mediaArtifactAttachment, presentChatArtifacts, presentedAssetIds } from './assetPresentation';
+import { modeChatIntent, assetKindForModality, isMediaArtifact, mediaArtifactAttachment, presentChatArtifacts, presentedAssetIds } from './assetPresentation';
 import { isVisualMediaArtifact } from './imagePreviewReadiness';
 import {
   buildArtifactSnapshotTracking,
@@ -154,6 +154,7 @@ const LazySupportingAssetLightbox = preloadableLazyWithChunkReload(() =>
     ensureActiveLocaleNamespaces(['assets']).catch(() => {}),
   ]).then(([module]) => ({ default: module.SupportingAssetLightbox })),
 );
+import { isManualMotionSelection, mergeMotionDisplayFields, pruneRecoveredFailedExportIds, updateFailedExportIds, type ChatSnapshotSource } from './motionDisplayMerge';
 import {
   approveSuperAgentAction,
   closeSuperAgentBrowserTab,
@@ -186,6 +187,7 @@ import {
   updateSuperAgentQueuedMessage,
 } from './superAgentClient';
 import './superAgent.css';
+import './superAgentMotionDeliverables.css';
 
 type InternalArtifactRoute =
   | { kind: 'artifact'; artifactId: string }
@@ -376,16 +378,6 @@ export function resolveInternalArtifactRoute(
     return Boolean(itemPath && itemPath === normalizedTargetPath);
   });
   return directMatch ? { kind: 'artifact', artifactId: directMatch.id } : null;
-}
-
-function modeChatIntent(mode?: SuperAgentCreationModeId | null): SuperAgentIntent | undefined {
-  if (mode === 'game') return 'game';
-  if (mode === 'design') return 'design';
-  if (mode === 'research') return 'research';
-  if (mode === 'visualization') return 'visualization';
-  if (mode === 'tv') return 'tv';
-  if (mode === 'motion' || mode === 'media') return 'video';
-  return undefined;
 }
 
 function isCloudChat(chat: SuperAgentChat) {
@@ -1079,6 +1071,8 @@ export function SuperAgentWorkspace({
   const [openTabIds, setOpenTabIds] = useState<string[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>(NEW_VIEWER_TAB_ID);
   const [automaticallyOpenedMotionId, setAutomaticallyOpenedMotionId] = useState<string | null>(null);
+  const selectionSourceRef = useRef<'auto' | 'user'>('auto');
+  const [failedExportIds, setFailedExportIds] = useState<ReadonlySet<string>>(() => new Set());
   const activeTabIdRef = useRef(activeTabId);
   activeTabIdRef.current = activeTabId;
   const [previewArtifacts, setPreviewArtifacts] = useState<SuperAgentArtifact[]>([]);
@@ -1161,13 +1155,13 @@ export function SuperAgentWorkspace({
     lastArtifactStateRef.current = { ...EMPTY_ARTIFACT_TRACKING_STATE };
   }, [releasePreviewWebTabs, resetVisualAutoPreview]);
   const chatArtifacts = useMemo(() => {
-    const result = presentChatArtifacts(availableArtifacts(effectiveActiveChat?.artifacts ?? []));
+    const result = presentChatArtifacts(availableArtifacts(effectiveActiveChat?.artifacts ?? []), effectiveActiveChat?.messages);
     if (result.artifacts.some(item => item.kind === 'model-catalog')) {
       result.artifacts = result.artifacts.map(item => item.kind === 'model-catalog' && ['3D model catalog', 'Game asset catalog', 'Free 3D models'].includes(item.title)
         ? { ...item, title: t('Game asset catalog') } : item);
     }
     return result;
-  }, [effectiveActiveChat?.artifacts, t]);
+  }, [effectiveActiveChat?.artifacts, effectiveActiveChat?.messages, t]);
   const presentedChat = useMemo(() => effectiveActiveChat && chatArtifacts.artifacts !== effectiveActiveChat.artifacts
     ? { ...effectiveActiveChat, artifacts: chatArtifacts.artifacts }
     : effectiveActiveChat, [effectiveActiveChat, chatArtifacts]);
@@ -1284,6 +1278,7 @@ export function SuperAgentWorkspace({
     if (!active || !activeChat || activeChat.id !== chatId) return;
     const explicitIds = presentedAssetIds(activeChat);
     const latest = availableArtifacts(activeChat.artifacts).find(artifact => artifact.id === activeChat.activeArtifactId);
+    if (isManualMotionSelection(activeChat.artifacts, activeTabIdRef.current, selectionSourceRef.current)) return;
     if (!latest?.assetPresentationAt || !explicitIds.has(latest.id) || !hasAutoPreviewContent(activeChat)) return;
     const key = `motion.super-agent.viewed-presentation.${activeChat.id}`;
     const receipt = `${latest.id}:${latest.assetPresentationAt}`;
@@ -1629,7 +1624,7 @@ export function SuperAgentWorkspace({
   // Apply chat snapshot and sync tabs / agent choices
   const upsertGlobalConversation = agentTasks?.upsertConversation;
 
-  const applyChatSnapshot = useCallback((next: SuperAgentChat, isInitialLoad = false) => {
+  const applyChatSnapshot = useCallback((next: SuperAgentChat, isInitialLoad = false, source: ChatSnapshotSource = 'snapshot') => {
     if (!isInitialLoad) {
       if (routedChatIdRef.current && next.id !== routedChatIdRef.current) return;
       if (!routedChatIdRef.current && latestSnapshot.current?.id !== next.id) return;
@@ -1654,11 +1649,15 @@ export function SuperAgentWorkspace({
       }
     }
     const prevChat = latestSnapshot.current;
+    next = mergeMotionDisplayFields(prevChat, next, source);
+    if (prevChat && prevChat.id === next.id) {
+      setFailedExportIds(prev => pruneRecoveredFailedExportIds(prev, prevChat.artifacts, next.artifacts));
+    }
     for (const projectId of completedDesignReviews(prevChat, next).keys()) {
       window.dispatchEvent(new CustomEvent('od:comments-updated', { detail: { projectId } }));
     }
     latestSnapshot.current = next;
-    seedCachedSuperAgentChat(next); syncWorkflowAgentTaskFromChat(next);
+    seedCachedSuperAgentChat(next, source); syncWorkflowAgentTaskFromChat(next);
     setActiveChat(next);
     if (upsertGlobalConversation) {
       upsertGlobalConversation(next, summarizeSuperAgentChat(next));
@@ -1687,7 +1686,7 @@ export function SuperAgentWorkspace({
       cancelPendingVisualPreviewProbe();
     }
 
-    const { artifacts, replaced } = presentChatArtifacts(availableArtifacts(next.artifacts));
+    const { artifacts, replaced } = presentChatArtifacts(availableArtifacts(next.artifacts), next.messages);
     const activeId = next.activeArtifactId
       ? replaced.get(next.activeArtifactId) ?? next.activeArtifactId
       : undefined;
@@ -1695,11 +1694,7 @@ export function SuperAgentWorkspace({
     const chatSwitched = prev.chatId !== next.id;
     const switchedBetweenChats = prev.chatId !== null && prev.chatId !== next.id;
     const { tracking: nextTracking, prevPendingVisualSet, newIds } = buildArtifactSnapshotTracking({
-      next,
-      artifacts,
-      replaced,
-      activeId,
-      prev,
+      next, artifacts, replaced, activeId, prev,
       pendingPublicTrialIds: pendingPublicTrials.current,
     });
     const { artifactIds: allIds, presentedById, sig } = nextTracking;
@@ -1716,6 +1711,8 @@ export function SuperAgentWorkspace({
     }
 
     if (chatSwitched) {
+      selectionSourceRef.current = 'auto';
+      setFailedExportIds(new Set());
       setAutomaticallyOpenedMotionId(null);
       lastArtifactStateRef.current = nextTracking;
       const localIds = switchedBetweenChats
@@ -1794,7 +1791,7 @@ export function SuperAgentWorkspace({
         activeRePresented,
         presentTargetId,
         presentTargetArtifact,
-        shouldPresent,
+        shouldPresent: autoPresent,
         shouldVerifyVisualAutoOpen,
       } = selectSnapshotAutoPresentation({
         next,
@@ -1813,6 +1810,7 @@ export function SuperAgentWorkspace({
         pendingPublicTrialIds: pendingPublicTrials.current,
         isPreviewTabActive: previewArtifactIdsRef.current.has(activeTabIdRef.current),
       });
+      const shouldPresent = autoPresent && !isManualMotionSelection(artifacts, activeTabIdRef.current, selectionSourceRef.current);
       lastArtifactStateRef.current = nextTracking;
       setOpenTabIds(current => {
         const merged = [...new Set(current.map(id => replaced.get(id) ?? id))]
@@ -2011,7 +2009,7 @@ export function SuperAgentWorkspace({
       const restore = pendingViewerRestore.current;
       if (restore?.owner === chatOwner && restore.chatId === targetId) {
         pendingViewerRestore.current = null;
-        const { artifacts, replaced } = presentChatArtifacts(availableArtifacts(snapshot.artifacts));
+        const { artifacts, replaced } = presentChatArtifacts(availableArtifacts(snapshot.artifacts), snapshot.messages);
         const tabId = replaced.get(restore.tabId) ?? restore.tabId;
         if (tabId !== NEW_VIEWER_TAB_ID && artifacts.some(artifact => artifact.id === tabId)) {
           setActiveTabId(tabId);
@@ -2315,7 +2313,7 @@ export function SuperAgentWorkspace({
       if (init?.initialArtifact && !activeChat.artifacts.some(a => a.id === init.initialArtifact!.id)) {
         try {
           const res = await updateSuperAgentChat(activeChat.id, { addArtifact: init.initialArtifact });
-          applyChatSnapshot(res.conversation, false);
+          applyChatSnapshot(res.conversation, false, 'http-patch');
           if (composerScopeRef.current.key === createScopeKey) setViewerOpen(true);
           return res.conversation;
         } catch { /* fall through and return activeChat */ }
@@ -2323,7 +2321,7 @@ export function SuperAgentWorkspace({
       return activeChat;
     }
     return createChat(init);
-  }, [activeChat, createChat]);
+  }, [activeChat, applyChatSnapshot, createChat]);
 
   const handleCreateConversation = () => {
     pendingMaterializedRef.current = null;
@@ -2347,14 +2345,18 @@ export function SuperAgentWorkspace({
     if (sidebarAsDrawer) setSidebarOpen(false);
   };
 
+  const applyChatUpdate = (conversation: SuperAgentChat) => {
+    if (routedChatIdRef.current !== conversation.id || isStaleSuperAgentSnapshot(latestSnapshot.current, conversation)) return;
+    const next = mergeMotionDisplayFields(latestSnapshot.current, conversation, 'http-patch');
+    latestSnapshot.current = next;
+    setActiveChat(next);
+  };
+
   const handleTogglePin = async (id: string, pinned: boolean) => {
     try {
       const updated = await updateSuperAgentChat(id, { pinned });
       setConversations(prev => upsertChatSummary(prev, updated.conversation));
-      if (routedChatIdRef.current === id && !isStaleSuperAgentSnapshot(latestSnapshot.current, updated.conversation)) {
-        latestSnapshot.current = updated.conversation;
-        setActiveChat(updated.conversation);
-      }
+      applyChatUpdate(updated.conversation);
     } catch (error) {
       showToast(error instanceof Error ? error.message : t('Could not update conversation'));
     }
@@ -2364,10 +2366,7 @@ export function SuperAgentWorkspace({
     try {
       const updated = await updateSuperAgentChat(id, { title });
       setConversations(prev => upsertChatSummary(prev, updated.conversation));
-      if (routedChatIdRef.current === id && !isStaleSuperAgentSnapshot(latestSnapshot.current, updated.conversation)) {
-        latestSnapshot.current = updated.conversation;
-        setActiveChat(updated.conversation);
-      }
+      applyChatUpdate(updated.conversation);
     } catch (error) {
       showToast(error instanceof Error ? error.message : t('Could not rename conversation'));
     }
@@ -2407,10 +2406,7 @@ export function SuperAgentWorkspace({
     const targetId = activeChat.id;
     try {
       const updated = await updateSuperAgentChat(targetId, { permissionMode: nextMode });
-      if (routedChatIdRef.current === targetId && !isStaleSuperAgentSnapshot(latestSnapshot.current, updated.conversation)) {
-        latestSnapshot.current = updated.conversation;
-        setActiveChat(updated.conversation);
-      }
+      applyChatUpdate(updated.conversation);
     } catch (error) {
       showToast(error instanceof Error ? error.message : t('Could not update approval mode'));
     }
@@ -2525,6 +2521,7 @@ export function SuperAgentWorkspace({
       choiceCardResponse?: SuperAgentChoiceCardResponse;
     },
   ): Promise<boolean> => {
+    selectionSourceRef.current = 'auto';
     // The composer's draft and attachments belong to the conversation on screen and to its blank-draft generation.
     // Once the user has opened another conversation or reset the blank task, a finished or failed send leaves that
     // composer alone, while a first send that materializes this draft into its own chat keeps the same scope and
@@ -2701,7 +2698,7 @@ export function SuperAgentWorkspace({
         reasoning: selection.reasoning,
         permissionMode,
       });
-      applyChatSnapshot(res.conversation, false);
+      applyChatSnapshot(res.conversation, false, 'http-patch');
       showToast(t('Queued message updated'), 'info', 'feedback');
       return true;
     } catch (error) {
@@ -2726,6 +2723,7 @@ export function SuperAgentWorkspace({
   };
 
   const handleSendQueuedNow = async (queueId: string) => {
+    selectionSourceRef.current = 'auto';
     if (!activeChat) return;
     beginSending();
     try {
@@ -2742,6 +2740,8 @@ export function SuperAgentWorkspace({
     cancelPendingVisualPreviewProbe();
     previewNavigationSeqRef.current += 1;
     const artifactId = chatArtifacts.replaced.get(requestedId) ?? requestedId;
+    selectionSourceRef.current = 'user';
+    activeTabIdRef.current = artifactId;
     rememberViewerChoice(true);
     setAutomaticallyOpenedMotionId(null);
     setOpenTabIds(prev => (prev.includes(artifactId) ? prev : [...prev, artifactId]));
@@ -2750,10 +2750,7 @@ export function SuperAgentWorkspace({
     if (activeChat && activeChat.activeArtifactId !== artifactId && !previewArtifactIdsRef.current.has(artifactId)) {
       void updateSuperAgentChat(activeChat.id, { activeArtifactId: artifactId })
         .then(res => {
-          if (res?.conversation && routedChatIdRef.current === res.conversation.id && !isStaleSuperAgentSnapshot(latestSnapshot.current, res.conversation)) {
-            latestSnapshot.current = res.conversation;
-            setActiveChat(res.conversation);
-          }
+          if (res?.conversation) applyChatUpdate(res.conversation);
         })
         .catch(() => { /* local tab already focused */ });
     }
@@ -3755,7 +3752,7 @@ export function SuperAgentWorkspace({
     if (liveActiveChat && (game.source === 'mine' || (persisted && persisted.url !== patch.url))) {
       try {
         const res = await updateSuperAgentChat(liveActiveChat.id, { addArtifact: patch });
-        applyChatSnapshot(res.conversation, false);
+        applyChatSnapshot(res.conversation, false, 'http-patch');
         setViewerOpen(true);
         return artifactId;
       } catch (error) {
@@ -3784,7 +3781,7 @@ export function SuperAgentWorkspace({
         if (routedChatIdRef.current !== liveActiveChat.id || pendingPublicTrials.current.get(artifactId) !== fullArtifact) return artifactId;
         const latest = latestSnapshot.current;
         if (!latest || latest.id !== conversation.id || latest.updatedAt <= conversation.updatedAt) {
-          applyChatSnapshot(conversation, false);
+          applyChatSnapshot(conversation, false, 'http-patch');
         }
       } catch (error) {
         if (pendingPublicTrials.current.get(artifactId) !== fullArtifact || routedChatIdRef.current !== liveActiveChat.id) return null;
@@ -4425,6 +4422,7 @@ export function SuperAgentWorkspace({
   });
 
   const closeViewer = useCallback(() => {
+    selectionSourceRef.current = 'auto';
     resetVisualAutoPreview();
     pendingViewerRestore.current = null;
     setPendingDeployArtifactId(null);
@@ -5089,6 +5087,7 @@ export function SuperAgentWorkspace({
             modelSwitching={Boolean(effectiveActiveChat && switchingModelChatId === effectiveActiveChat.id)}
             sidebarOpen={usesGlobalSidebar ? true : (!sidebarAsDrawer && sidebarOpen)}
             viewerOpen={effectiveViewerOpen}
+            failedExportIds={failedExportIds}
             activeViewerArtifactId={effectiveViewerOpen ? (activeViewerArtifact?.id ?? null) : null}
             readOnlyDesignProject={readOnlyDesignProject}
             counts={resourcesCatalog?.counts ?? null}
@@ -5333,6 +5332,7 @@ export function SuperAgentWorkspace({
                   artifacts={viewerArtifacts}
                   openTabIds={openTabIds}
                   activeTabId={activeTabId}
+                  onMotionExportPlaybackState={(id, failed) => setFailedExportIds(prev => updateFailedExportIds(prev, id, failed))}
                   collapseMotionProjectListOnOpen={activeTabId === automaticallyOpenedMotionId}
                   expanded={viewerExpanded}
                   workspaceItems={resourcesCatalog?.items ?? []}

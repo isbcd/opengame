@@ -159,6 +159,60 @@ describe('DeliverableKitBundleCard', () => {
     vi.restoreAllMocks();
   });
 
+  it.each([false, true])('shows one main export and playable history per project (mixed kit: %s)', async mixed => {
+    const open = vi.fn();
+    const clip = (id: string, time: number) => ({
+      ...motionExportArtifact, id, title: id, jobId: id, exportRequestedAt: time, downloadUrl: apiUrl(`exports/${id}/file`),
+    });
+    const cards = [motionProjectArtifact, clip('v1', 1), clip('v3', 3), clip('v2', 2)];
+    if (mixed) cards.unshift(prototypeArtifact);
+    await act(async () => root.render(
+      <I18nProvider initialLocale="en">
+        <DeliverablesTurnGroup deliverableArtifacts={cards} heroDeliverables={cards} supportingAssets={[]}
+          heroPreviewGallery={[]} useHeroSingleLayout={false} onOpenArtifactId={open} />
+      </I18nProvider>,
+    ));
+    if (mixed) expect(host.querySelector('[data-kit-bundle-card] [data-artifact-id="design:p1"]')).not.toBeNull();
+    const main = host.querySelectorAll(mixed ? '[data-kind="motion-export"]' : '[data-kind="motion-export"][data-layout="hero"]');
+    expect(main).toHaveLength(1);
+    expect(main[0].textContent).toContain('v3');
+    const history = host.querySelector('details')!;
+    expect(history.open).toBe(false);
+    expect(history.querySelector('summary')!.textContent).toContain('2');
+    await act(async () => history.querySelector('summary')!.click());
+    const plays = history.querySelectorAll('button');
+    expect(plays[0].textContent).toContain('V2');
+    await act(async () => plays[1].click());
+    expect(open).toHaveBeenCalledWith('v1');
+    expect(history.querySelectorAll('a')[0].getAttribute('href')).toContain('/exports/v2/');
+  });
+
+  it('puts a finished Motion export above the compact editor for the same project only', async () => {
+    const open = vi.fn();
+    const render = async (projectId: string) => {
+      const cards = [motionProjectArtifact, { ...motionExportArtifact, projectId, downloadUrl: apiUrl('exports/e/file') }];
+      await act(async () => root.render(
+        <I18nProvider initialLocale="en">
+          <DeliverablesTurnGroup deliverableArtifacts={cards} heroDeliverables={cards} supportingAssets={[]}
+            heroPreviewGallery={[]} useHeroSingleLayout={false} onOpenArtifactId={open} />
+        </I18nProvider>,
+      ));
+    };
+    await render('m1');
+    const cards = host.querySelectorAll<HTMLElement>('.om-sa-deliverable-card');
+    expect([...cards].map(card => [card.dataset.kind, card.dataset.layout])).toEqual([
+      ['motion-export', 'hero'], ['motion-project', 'compact-motion-project'],
+    ]);
+    expect(cards[1].textContent).toContain('Edit latest project');
+    expect(cards[1].querySelector('[aria-label="Publish project preview"]')).toBeTruthy();
+    await act(async () => cards[0].querySelector<HTMLButtonElement>('[data-primary]')!.click());
+    expect(open).toHaveBeenCalledWith(motionExportArtifact.id);
+    await act(async () => cards[1].querySelector<HTMLButtonElement>('[data-primary]')!.click());
+    expect(open).toHaveBeenLastCalledWith(motionProjectArtifact.id);
+    await render('other');
+    expect(host.querySelector('.om-sa-deliverable-card[data-layout]')).toBeNull();
+  });
+
   it('activates for full kits including multi-asset media kits while leaving single, 2-image, preserveIndividualCards, or plain motion runs untouched', () => {
     const secondImage: SuperAgentArtifact = { ...imageArtifact, id: 'img:2', title: 'Detail Shot' };
     const thirdImage: SuperAgentArtifact = { ...imageArtifact, id: 'img:3', title: 'Lifestyle Shot' };

@@ -130,21 +130,20 @@ export function peekCachedSuperAgentChat(id: string): SuperAgentChat | undefined
  * currently held snapshot (e.g. a delayed Stop HTTP receipt resolving after a newer turn
  * has already started).
  */
-export function isStaleSuperAgentSnapshot(
-  current: SuperAgentChat | null | undefined,
-  incoming: SuperAgentChat,
-): boolean {
+import { mergeMotionDisplayFields, type ChatSnapshotSource } from './motionDisplayMerge';
+
+export function isStaleSuperAgentSnapshot(current: SuperAgentChat | null | undefined, incoming: SuperAgentChat): boolean {
   if (!current || current.id !== incoming.id) return false;
-  if (incoming.updatedAt < current.updatedAt) return true;
-  if (incoming.updatedAt === current.updatedAt && incoming.messages.length < current.messages.length) return true;
-  return false;
+  return incoming.updatedAt < current.updatedAt
+    || (incoming.updatedAt === current.updatedAt && incoming.messages.length < current.messages.length);
 }
 
-export function seedCachedSuperAgentChat(chat: SuperAgentChat): void {
+export function seedCachedSuperAgentChat(chat: SuperAgentChat, source: ChatSnapshotSource = 'snapshot'): void {
   synchronizeCacheOwner();
   if (!isClientCacheEnabled()) return;
   const existing = chatCache.get(chat.id)?.value;
   if (isStaleSuperAgentSnapshot(existing, chat)) return;
+  chat = mergeMotionDisplayFields(existing, chat, source);
   chatCache.delete(chat.id);
   chatCache.set(chat.id, { value: chat, expiresAt: Date.now() + CHAT_CACHE_TTL_MS });
   while (chatCache.size > MAX_CACHED_CHATS) {
@@ -458,7 +457,7 @@ export async function updateSuperAgentChat(
 ) {
   invalidateChatListCache();
   const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}`, 'PATCH', patch);
-  if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
+  if (res?.conversation) seedCachedSuperAgentChat(res.conversation, 'http-patch');
   return res;
 }
 
@@ -505,7 +504,7 @@ export async function updateSuperAgentQueuedMessage(
     'PATCH',
     patch,
   );
-  if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
+  if (res?.conversation) seedCachedSuperAgentChat(res.conversation, 'http-patch');
   return res;
 }
 
