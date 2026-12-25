@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
+import { RiFlashlightFill, RiFlashlightLine } from 'open-design-ui-studio/icons';
+import { buttonClasses, buttonSizes } from 'open-design-ui-studio/button';
 import {
   campaignPricingUrl,
   newCampaignEntryId,
@@ -45,7 +46,7 @@ export interface StudioFreeGateCardProps {
 
 /**
  * Proactive pre-generation inline upgrade bar rendered inside editors when a Free account enters a studio.
- * Follows Layer B campaign violet-gradient styling during promotions and falls back to borderless dark + brand-green CTA outside campaigns.
+ * Keeps campaign pricing and attribution on a native checkout link.
  */
 export function StudioFreeGateCard({
   pageName,
@@ -189,7 +190,7 @@ export function StudioFreeGateCard({
     >
       <div className={styles.lead}>
         <span className={styles.icon} aria-hidden="true">
-          <RemixIcon name={campaign ? 'flashlight-fill' : 'flashlight-line'} size={13} />
+          {campaign ? <RiFlashlightFill size={13} /> : <RiFlashlightLine size={13} />}
         </span>
         <p className={styles.copy}>
           {campaign
@@ -206,7 +207,7 @@ export function StudioFreeGateCard({
       </div>
       <div className={styles.actions}>
         <a
-          className={styles.cta}
+          className={buttonClasses('primary', buttonSizes.xs)}
           href={campaignPricingUrl(locale, 'opengame_studio_free_gate', entryId, {
             studioId: effectiveStudioId,
             modality: modality ?? 'all',

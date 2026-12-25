@@ -411,9 +411,9 @@ it.each([
         if (trigger.getAttribute('aria-expanded') !== 'true') await act(async () => trigger.click());
       } else {
         const control = scene === 'video-camera-control' ? 'Camera movement' : 'Shot count';
-        await act(async () => container.querySelector<HTMLElement>(`[role="combobox"][aria-label="${control}"]`)!.click());
+        await act(async () => container.querySelector<HTMLElement>(`button[aria-haspopup="menu"][aria-label="${control}"]`)!.click());
       }
-      const selector = scene === 'relight' ? '.om-relight-popover [role="group"] button' : '[data-slot="select-item"]';
+      const selector = scene === 'relight' ? '.om-relight-popover [role="group"] button' : '[role="menuitemradio"]';
       const option = [...document.querySelectorAll<HTMLElement>(selector)].find(item => item.textContent === label)!;
       await act(async () => option.click());
     };
