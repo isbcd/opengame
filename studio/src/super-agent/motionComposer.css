@@ -337,6 +337,33 @@
   }
 }
 
+/* Align Motion Studio's Parameter settings trigger flush with the media tile above, with no hover overlay. */
+.om-sa-composer[data-motion-integrated] .om-sa-mode-param-trigger[data-motion-params] {
+  padding-inline: 0;
+  margin-inline-start: var(--motion-space-4);
+  border-radius: var(--motion-radius-sm);
+  background: transparent;
+  box-shadow: none;
+  color: color-mix(in srgb, var(--motion-strong) 68%, transparent);
+}
+
+.om-sa-composer[data-motion-integrated] .om-sa-mode-param-trigger[data-motion-params] > svg {
+  color: currentColor;
+}
+
+.om-sa-composer[data-motion-integrated] .om-sa-mode-param-trigger[data-motion-params]:is(:hover:not(:disabled), [data-open]) {
+  background: transparent;
+  box-shadow: none;
+  color: var(--motion-strong);
+}
+
+.om-sa-composer[data-motion-integrated] .om-sa-mode-param-trigger[data-motion-params][data-active],
+.om-sa-composer[data-motion-integrated] .om-sa-mode-param-trigger[data-motion-params][data-active]:hover:not(:disabled) {
+  background: transparent;
+  box-shadow: none;
+  color: var(--motion-accent);
+}
+
 /* Match PromptInput's action in both the rich editor and the compact dock. */
 :root[data-motion-ui][data-motion-studio] .om-sa-dock-slot .om-sa-send-btn.hf-od-primary {
   width: calc(var(--motion-space-4) * 9);
