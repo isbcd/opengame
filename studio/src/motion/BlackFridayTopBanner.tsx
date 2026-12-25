@@ -5,6 +5,7 @@ import { isDesktopApp, openBillingAndRefreshOnFocus } from '../utils/platformHos
 import { useI18n } from '../i18n/I18n';
 import styles from './BlackFridayTopBanner.module.css';
 import { useAccountSummary } from './AccountSettings';
+import { resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import { COUNTDOWN_CYCLE_SECONDS, blackFridayActive, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, readBlackFridayCountdown } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { CreativePage } from './exploreTracking';
@@ -52,6 +53,7 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
   const { account, error: accountError } = useAccountSummary();
   const accountPending = cloudWeb && account === null && !accountError;
   const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
+  const isTeamNonOwner = account?.state === 'signed-in' && resolveWorkspaceBillingNotice(account).isTeamNonOwner;
   const [time, setTime] = useState(() => readBlackFridayCountdown());
   const bannerRef = useRef<HTMLElement>(null);
   const { content: placements, status: cmsStatus } = useGlobalPlacementsState(locale);
@@ -62,7 +64,7 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
   // fall back to native campaign rendering if Prism is unreachable (`error`).
   const cmsEmpty = cmsStatus === 'ready' && cmsNotices.length === 0;
   const cmsHidden = cmsPending || cmsEmpty;
-  const bannerHidden = isUltra || cmsHidden || accountPending;
+  const bannerHidden = isUltra || isTeamNonOwner || cmsHidden || accountPending;
   const [slideIndex, setSlideIndex] = useState(0);
   const [rotationPaused, setRotationPaused] = useState(false);
   const activeCmsNotice = cmsNotices.length > 0 ? cmsNotices[slideIndex % cmsNotices.length] : null;

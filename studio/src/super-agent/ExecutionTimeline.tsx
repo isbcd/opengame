@@ -4015,7 +4015,7 @@ export function GateActionCard({
           : t('Pro or above');
     const tierTitle = isUltraUpgrade ? t('Upgrade to OpenDesign Ultra') : t(meta.title);
     const tierDescription = isUltraUpgrade
-      ? t('Unlock 8K output, up to 100 parallel builds, highest priority queue, and up to $8,000/mo quota pool. I’ll continue automatically after upgrade.')
+      ? t('Unlock 4K output, up to 100 parallel builds, highest priority queue, and up to $8,000/mo quota pool. I’ll continue automatically after upgrade.')
       : t(meta.description);
     const tierTag = isAlreadyUltra ? planDisplay : isUltraUpgrade ? 'Max → Ultra' : (showCampaignPromo ? t('60% OFF') : meta.tag);
     const tierCta = isAlreadyUltra ? t('More plans') : isUltraUpgrade ? t('Upgrade to Ultra') : ctaLabel;
@@ -4063,7 +4063,7 @@ export function GateActionCard({
             {isUltraUpgrade && (
               <div className="om-sa-action-card-kv">
                 <span>{t('Ultra perks')}</span>
-                <strong>{t('8K · up to 100 concurrency · up to $8,000/mo')}</strong>
+                <strong>{t('4K · up to 100 concurrency · up to $8,000/mo')}</strong>
               </div>
             )}
             <div className="om-sa-action-card-kv">

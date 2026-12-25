@@ -11,6 +11,7 @@ import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
 import { useAccountSummary } from './AccountSettings';
+import { resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import { isMaxPlanTier, isUltraPlanTier } from './yearEndFlagships';
 import { reportYearEndView, reportYearEndViewV2, useYearEndExposure, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import styles from './PricingEntry.module.css';
@@ -35,6 +36,7 @@ export function PricingEntry({
   const cloudWeb = useCloudWebMode();
   const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
   const signedIn = account?.state === 'signed-in';
+  const isTeamNonOwner = signedIn && resolveWorkspaceBillingNotice(account).isTeamNonOwner;
   const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
   const href = campaignPricingHref(locale, productCampaignSource('header_pricing'), entryId, handoff, binding);
   const activePlan = signedIn && !account.billingUnavailable ? account.plan : undefined;
@@ -52,18 +54,18 @@ export function PricingEntry({
   const yearEnd = yearEndFields('ye_02', { account, campaign: showCampaignOffer, ...(showCampaignOffer && isMax ? { targetTier: 'ultra' as const } : {}) });
   // Waits for the account read, so one mount reports one exposure with the viewer's plan (v1 and v2, one entry_id).
   // Keyed by entry: the entry a click rotates in is shown, so it is an exposure of its own.
-  const afterExposure = useYearEndExposure(!routeCtx.suppressed && account !== null, yearEndExposureKey(yearEnd, entryId), () => {
+  const afterExposure = useYearEndExposure(!routeCtx.suppressed && account !== null && !isTeamNonOwner, yearEndExposureKey(yearEnd, entryId), () => {
     reportYearEndView(trackingPage, 'header', 'pricing_entry', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId });
   });
   // Retry only the V2 impression if the tracking config arrives after the account.
   const accountReady = account !== null;
   useEffect(() => {
-    if (routeCtx.suppressed || !accountReady) return;
+    if (routeCtx.suppressed || !accountReady || isTeamNonOwner) return;
     const report = () => reportYearEndViewV2(
       layout === 'sidebar' ? 'sidebar_card' : 'pricing_entry', routeCtx.page, entryId, {}, templateTrackingIds(),
     );
     if (report() === 'disabled') return onTrackingV2Activated(report);
-  }, [accountReady, routeCtx.suppressed, routeCtx.page, routeCtx.scene, layout, entryId]);
+  }, [accountReady, isTeamNonOwner, routeCtx.suppressed, routeCtx.page, routeCtx.scene, layout, entryId]);
 
   function open(event: MouseEvent<HTMLAnchorElement>) {
     const clickedEntryId = entryId;
@@ -99,6 +101,8 @@ export function PricingEntry({
     // Rotate once this entry's exposure is reported (it may still wait for the account read), so both carry one id.
     window.setTimeout(() => afterExposure(() => setEntryId(newCampaignEntryId())), 0);
   }
+
+  if (isTeamNonOwner) return null;
 
   return (
     <a

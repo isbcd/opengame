@@ -261,3 +261,23 @@ it('suppresses the free-tier upgrade card on Cloud Web while account summary fet
   // Ultra annual stays hidden with zero flash.
   expect(container.querySelector('section[data-campaign="year-end"]')).toBeNull();
 });
+
+it('hides the sidebar upgrade card for team workspace non-owners (OPEND-9135)', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    state: 'signed-in',
+    plan: 'free',
+    user: { email: 'member@example.test' },
+    activeWorkspace: {
+      id: 'ws-team-1',
+      slug: 'team-plus',
+      name: 'Team plus',
+      role: 'editor',
+      workspaceType: 'team',
+    },
+  })));
+
+  await render(<SidebarUpgradeCard trackingPage="explore" />);
+  await act(async () => { await Promise.resolve(); });
+  expect(container.querySelector('section[data-campaign="year-end"]')).toBeNull();
+  expect(container.textContent).toBe('');
+});

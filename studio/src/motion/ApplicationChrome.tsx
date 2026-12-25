@@ -31,6 +31,7 @@ import { isSigningOut, useSigningOut } from './hostedSignout';
 import { mergedSignoutEnabled } from './odSessionChannel';
 import { StartEntry } from './StartEntry';
 import { AccountAvatar, BalanceMenuItem, YearEndAccountMenuItem, planLabel, quotaShare } from './BalanceEntry';
+import { resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import balanceStyles from './BalanceEntry.module.css';
 import { useBlackFridayActive } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
@@ -405,7 +406,8 @@ export function ApplicationAccountMenu({
   const planText = signedIn && account.plan && !account.billingUnavailable ? planLabel(account.plan, t) : null;
   const campaignActive = useBlackFridayActive();
   const billingAvailable = signedIn && !account.billingUnavailable;
-  const showYearEndMenuItem = campaignActive && billingAvailable && !isUltraPlanTier(account.plan);
+  const isTeamNonOwner = signedIn && resolveWorkspaceBillingNotice(account).isTeamNonOwner;
+  const showYearEndMenuItem = !isTeamNonOwner && campaignActive && billingAvailable && !isUltraPlanTier(account.plan);
   // Touchpoint 06 outcome: the menu row is gone by the time the visitor returns from checkout, so the chrome listens.
   // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
   const markYearEndCheckoutReturn = useCheckoutReturnRefresh(trackingPage ?? 'explore', 'header_pricing',
@@ -413,7 +415,7 @@ export function ApplicationAccountMenu({
   // A known plan below the top tier gets a plain Upgrade row outside campaigns; during campaigns YearEndAccountMenuItem owns the offer.
   const normalizedPlanTier = planText !== null ? normalizePlanTier(account!.plan) : undefined;
   const normalizedPlanRaw = planText !== null ? account!.plan!.trim().toLowerCase().replace(/^go[ _]/, '') : '';
-  const canUpgrade = !showYearEndMenuItem && planText !== null && !TOP_PLANS.has(normalizedPlanRaw) && !(normalizedPlanTier && TOP_PLANS.has(normalizedPlanTier));
+  const canUpgrade = !isTeamNonOwner && !showYearEndMenuItem && planText !== null && !TOP_PLANS.has(normalizedPlanRaw) && !(normalizedPlanTier && TOP_PLANS.has(normalizedPlanTier));
 
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
   const v2RouteFields = {

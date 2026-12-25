@@ -127,6 +127,28 @@ describe('StageTopRightBar single commercial entry', () => {
     expect(pricingLink!.textContent).toBe('定价');
     expect(pricingLink!.textContent).not.toContain('4 折');
   });
+
+  it('hides the header Upgrade/Pricing entry for team workspace non-owners (OPEND-9135)', () => {
+    const bar = renderTopRightBar(
+      {
+        state: 'signed-in',
+        plan: 'free',
+        balance: '0.00',
+        consoleUrl: 'https://open-design.ai/cloud',
+        activeWorkspace: {
+          id: 'ws-team-1',
+          slug: 'team-plus',
+          name: 'Team plus',
+          role: 'editor',
+          workspaceType: 'team',
+        },
+      },
+      'zh-CN',
+    );
+    expect(bar.querySelector('a[data-campaign]')).toBeNull();
+    expect(bar.textContent).not.toContain('升级');
+    expect(bar.textContent).not.toContain('4 折');
+  });
 });
 
 describe('OPEND-8792: useCommunityLink uses OpenDesign branding instead of OpenMotion', () => {
