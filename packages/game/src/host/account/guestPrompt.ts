@@ -46,6 +46,7 @@ export async function startGuestRedirect(
 export interface GuestPrompt {
   readonly hookId: string;
   readonly entryId: string;
+  readonly signInClickTracked?: boolean;
   readonly attribution?: EntitlementAttributionContext;
   readonly draftPreserved?: boolean;
   /** Runs synchronously from the dialog's click so a sign-in window keeps the user gesture. */

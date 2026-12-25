@@ -15,9 +15,14 @@ import {
 import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
 import { FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
-import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import {
+  isTrackingV2Protocol,
+  trackV2ElementClicked,
+  trackV2ElementViewedWithEntryId,
+} from '../motion/trackingV2';
 import { routeUpgradeClick } from '../motion/upgradeRouting';
 import { normalizePlanTier } from '../motion/yearEndFlagships';
+import { useV2RouteContext } from '../router/V2RouteContext';
 
 type PublishStudio = 'game' | 'motion' | 'design' | 'super_agent';
 type PublishWorkType = 'game' | 'motion' | 'design' | 'prototype';
@@ -46,7 +51,10 @@ export function WebPublishUpsellSection({
   const { t, locale } = useI18n();
   const { account: planAccount } = useAccountSummary({ eager: false });
   const campaign = useBlackFridayActive();
-  const [unlistedEntryId, setUnlistedEntryId] = useState(newCampaignEntryId);
+  const routeCtx = useV2RouteContext({ page: 'studio' });
+  const [unlistedEntryId, setUnlistedEntryId] = useState<string>(newCampaignEntryId);
+  const unlistedEntryIdRef = useRef(unlistedEntryId);
+  unlistedEntryIdRef.current = unlistedEntryId;
   const markUnlistedCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'game_publish_unlisted_upgrade');
   const unlistedGateReportedRef = useRef(false);
 
@@ -65,36 +73,45 @@ export function WebPublishUpsellSection({
       unlistedGateReportedRef.current = false;
       return;
     }
-    if (!unlistedGateReportedRef.current) {
+    if (!unlistedGateReportedRef.current && !routeCtx.suppressed) {
       unlistedGateReportedRef.current = true;
-      trackV2ElementViewed(
+      const v2Result = trackV2ElementViewedWithEntryId(
         {
-          page: 'studio',
+          page: routeCtx.page,
+          ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
           area: 'publish_popover',
           element: 'upgrade',
           hook_id: normalizeHookId('game_publish_unlisted_upgrade'),
-          entry_id: unlistedEntryId,
+          entry_id: unlistedEntryIdRef.current,
           ...(validWorkId ? { work_id: validWorkId } : {}),
         },
         { studio: publishStudio, workType: publishWorkType },
       );
+      const effectiveEntryId =
+        v2Result.status === 'duplicate' && v2Result.entryId ? v2Result.entryId : unlistedEntryIdRef.current;
+      if (effectiveEntryId !== unlistedEntryIdRef.current) {
+        unlistedEntryIdRef.current = effectiveEntryId;
+        setUnlistedEntryId(effectiveEntryId);
+      }
       reportEntitlementGateView('creative_studio', 'game_publish_unlisted_upgrade', {
         studio_id: publishStudio,
         publish_target: targetKind,
-        entry_id: unlistedEntryId,
+        entry_id: effectiveEntryId,
         ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
       });
     }
-  }, [open, showUnlistedUpgrade, unlistedEntryId, validWorkId, publishStudio, publishWorkType, targetKind, campaign]);
+  }, [open, showUnlistedUpgrade, routeCtx.page, routeCtx.scene, routeCtx.suppressed, validWorkId, publishStudio, publishWorkType, targetKind, campaign]);
 
   const handleUnlistedUpgradeClick = (event: MouseEvent<HTMLAnchorElement>) => {
-    const clickedId = unlistedEntryId;
+    const clickedId = unlistedEntryIdRef.current;
     markUnlistedCheckoutReturn(clickedId);
     trackV2ElementClicked(
       {
-        page: 'studio',
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
         area: 'publish_popover',
         element: 'upgrade',
+        nav_target: 'pricing',
         hook_id: normalizeHookId('game_publish_unlisted_upgrade'),
         entry_id: clickedId,
         ...(validWorkId ? { work_id: validWorkId } : {}),
@@ -112,7 +129,9 @@ export function WebPublishUpsellSection({
         ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
       }),
     });
-    window.setTimeout(() => setUnlistedEntryId(newCampaignEntryId()), 0);
+    if (!isTrackingV2Protocol()) {
+      window.setTimeout(() => setUnlistedEntryId(newCampaignEntryId()), 0);
+    }
   };
 
   const unlistedUpgradeHref = showUnlistedUpgrade
