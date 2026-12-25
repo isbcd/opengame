@@ -5,6 +5,7 @@ import type {
   HtmlCommunityFeedResponse,
   HtmlCommunityItem,
   HtmlCommunitySortMode,
+  HtmlUserFollows,
 } from '../../../../shared/html-community';
 import { getHtmlCommunityLocaleCopy, parseLocalizedHtmlCommunityPath } from '../../../../shared/localized-html-community';
 import { useI18n } from '../../i18n/I18n';
@@ -43,6 +44,20 @@ const SEO_GUIDE_CARDS: ReadonlyArray<{ title: string; body: string }> = [
     body: 'Browse curated open-source HTML creations with full author attribution and GitHub repository links, or launch any work into OpenDesign to remix and customize it.',
   },
 ];
+
+type FollowTarget =
+  | { field: 'categories'; value: HtmlCommunityCategory }
+  | { field: 'topics' | 'authors'; value: string };
+type FollowChange = FollowTarget & { on: boolean };
+
+function applyFollow(follows: HtmlUserFollows, { field, value, on }: FollowChange): HtmlUserFollows {
+  const list = follows[field].filter(entry => entry !== value);
+  return { ...follows, [field]: on ? [...list, value] : list };
+}
+
+function withFollows(feed: HtmlCommunityFeedResponse, follows: HtmlUserFollows): HtmlCommunityFeedResponse {
+  return { ...feed, viewer: { ...feed.viewer, follows } };
+}
 
 function hasDragFiles(dataTransfer: DataTransfer | null): boolean {
   return Array.from(dataTransfer?.types ?? []).includes('Files');
@@ -97,6 +112,8 @@ export function HtmlCommunityPage({
   const [mcpModalOpen, setMcpModalOpen] = useState(false);
   const dragDepthRef = useRef(0);
   const requestSeqRef = useRef(0);
+  const followQueue = useRef<FollowChange[]>([]);
+  const followVersion = useRef(0);
   const loadingMoreRef = useRef(false);
   const inFlightCursorRef = useRef<string | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
@@ -159,6 +176,7 @@ export function HtmlCommunityPage({
       setLoadMoreError(false);
     }
     const seq = requestSeqRef.current;
+    const version = followVersion.current;
 
     try {
       const res = await htmlCommunityClient.fetchFeed({
@@ -171,7 +189,8 @@ export function HtmlCommunityPage({
         seed: feedSessionSeed,
       });
       if (requestSeqRef.current !== seq) return;
-      setFeed(res);
+      const preserveFollows = followQueue.current.length > 0 || version !== followVersion.current;
+      setFeed(prev => prev && preserveFollows ? withFollows(res, prev.viewer.follows) : res);
       setItems(prev => {
         if (!append) return res.items;
         const seen = new Set(prev.map(entry => entry.id));
@@ -243,28 +262,42 @@ export function HtmlCommunityPage({
     };
   }, [feed?.nextCursor, handleLoadMore, items.length, loadMoreError, loading, loadingMore]);
 
-  const toggleFollowCategory = async (cat: HtmlCommunityCategory) => {
-    const res = await htmlCommunityClient.updateFollows({ category: cat, on: !feed?.viewer.follows.categories.includes(cat) });
-    setFeed(prev => prev ? { ...prev, viewer: { ...prev.viewer, follows: res.follows } } : prev);
-    if (sort === 'for_you' || sort === 'following') void loadFeed(null, { silent: true });
-  };
+  const toggleFollow = async (target: FollowTarget) => {
+    if (!feed) return;
+    const queue = followQueue.current;
+    let confirmed = feed.viewer.follows;
+    const { field, value } = target;
+    const previous = queue.findLast(entry => entry.field === field && entry.value === value);
+    const on = !(previous?.on ?? confirmed[field].some(entry => entry === value));
+    const change = { ...target, on };
+    queue.push(change);
+    setFeed(prev => prev && withFollows(prev, applyFollow(prev.viewer.follows, change)));
+    if (queue.length > 1) return;
 
-  const toggleOptimisticFollow = async (field: 'topics' | 'authors', value: string) => {
-    const prevFollows = feed?.viewer.follows;
-    const on = !prevFollows?.[field].includes(value);
-    setFeed(prev => {
-      if (!prev) return prev;
-      const list = prev.viewer.follows[field];
-      const next = list.includes(value) ? list.filter(entry => entry !== value) : [...list, value];
-      return { ...prev, viewer: { ...prev.viewer, follows: { ...prev.viewer.follows, [field]: next } } };
-    });
-    try {
-      const res = await htmlCommunityClient.updateFollows(field === 'topics' ? { topic: value, on } : { authorId: value, on });
-      setFeed(prev => prev ? { ...prev, viewer: { ...prev.viewer, follows: res.follows } } : prev);
-      if (sort === 'following' && items.length === 0) void loadFeed(null, { silent: true });
-    } catch {
-      if (prevFollows) setFeed(prev => prev ? { ...prev, viewer: { ...prev.viewer, follows: prevFollows } } : prev);
+    // Each response contains all follows. Replay later clicks over the last confirmed state.
+    const seq = requestSeqRef.current;
+    let refreshFeed = false;
+    while (queue.length) {
+      const next = queue[0]!;
+      const patch = next.field === 'categories' ? { category: next.value }
+        : next.field === 'topics' ? { topic: next.value } : { authorId: next.value };
+      try {
+        confirmed = (await htmlCommunityClient.updateFollows({ ...patch, on: next.on })).follows;
+        if (next.field === 'categories' ? sort === 'for_you' || sort === 'following' : sort === 'following' && !items.length) {
+          refreshFeed = true;
+        }
+      } catch {
+        // A lost response can follow a successful write. Keep the last confirmation if offline.
+        const profile = await htmlCommunityClient.fetchProfile().catch(() => null);
+        if (profile) confirmed = profile.profile.follows;
+        onNotify?.(t('Could not update follows'), 'error');
+      }
+      queue.shift();
+      followVersion.current += 1;
+      const visible = queue.reduce(applyFollow, confirmed);
+      setFeed(prev => prev && withFollows(prev, visible));
     }
+    if (refreshFeed && seq === requestSeqRef.current) void loadFeed(null, { silent: true });
   };
 
   const handleQuickLike = async (item: HtmlCommunityItem) => {
@@ -383,7 +416,7 @@ export function HtmlCommunityPage({
       onQuickBookmark={entry => void handleQuickBookmark(entry)}
       onRemix={handleRemixCard}
       onCopyLink={entry => void copyItemLink(entry)}
-      onToggleFollowAuthor={authorId => void toggleOptimisticFollow('authors', authorId)}
+      onToggleFollowAuthor={authorId => void toggleFollow({ field: 'authors', value: authorId })}
       onNotInterested={entry => void handleNotInterested(entry)}
     />
   );
@@ -459,9 +492,9 @@ export function HtmlCommunityPage({
               query={query}
               onClearQuery={() => setQuery('')}
               followedCategories={followedCategories}
-              onToggleFollowCategory={cat => void toggleFollowCategory(cat)}
+              onToggleFollowCategory={cat => void toggleFollow({ field: 'categories', value: cat })}
               followedTopics={followedTopics}
-              onToggleFollowTopic={tag => void toggleOptimisticFollow('topics', tag)}
+              onToggleFollowTopic={tag => void toggleFollow({ field: 'topics', value: tag })}
               totalCount={loading ? undefined : (feed?.total ?? items.length)}
               onResetAll={resetAllFilters}
             />
@@ -551,7 +584,7 @@ export function HtmlCommunityPage({
             avatarMap={pageAvatarMap}
             onSelectItem={setDetailId}
             onToggleTopic={tag => setTopic(prev => (prev === tag ? '' : tag))}
-            onToggleFollowAuthor={authorId => void toggleOptimisticFollow('authors', authorId)}
+            onToggleFollowAuthor={authorId => void toggleFollow({ field: 'authors', value: authorId })}
           />
         </div>
 
