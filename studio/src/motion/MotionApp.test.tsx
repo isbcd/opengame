@@ -131,7 +131,8 @@ it.each([
     expect(document.querySelector('.hf-toast-viewport')?.textContent).toContain('Could not update account');
     expect(modal).not.toHaveBeenCalled();
     if (path.startsWith('/audio/')) {
-      expect(container.querySelector('.om-assets-guest-empty')).not.toBeNull();
+      expect(container.querySelector('.om-assets-guest-empty')).toBeNull();
+      expect(container.querySelector('.om-sound-starters')).not.toBeNull();
       expect(container.querySelector('.om-sound-track-skeleton')).toBeNull();
       await act(async () => container.querySelector<HTMLButtonElement>('.om-sound-toolbar-actions button')!.click());
       expect(modal).toHaveBeenCalledWith({ mode: 'guest', hookId: 'assets_empty' });

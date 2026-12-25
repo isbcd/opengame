@@ -16,9 +16,10 @@ import { brandCard, brandFile, brandKitInstruction, brandKitShowcase, brandStage
 import { templateRatio } from "./templateDiscovery";
 import { RiArrowDownSLine, RiArrowLeftLine, RiArrowRightLine, RiCloseLine, RiDownload2Line, RiFileCopyLine, RiLoader4Line, RiMoreLine, RiPaletteLine, RiSparklingLine } from "open-design-ui/icons";
 
-export const BrandKitDetail = memo(function BrandKitDetail({ kit, busy, onAction, onCopy, onRunInSuperAgent, onDownload, onClose, onNavigate, position, total, refreshFailed, onRefresh, returnFocus, previewsEnabled = true }: {
+export const BrandKitDetail = memo(function BrandKitDetail({ kit, busy, readOnly = false, onAction, onCopy, onRunInSuperAgent, onDownload, onClose, onNavigate, position, total, refreshFailed, onRefresh, returnFocus, previewsEnabled = true }: {
   kit: BrandKit;
   busy: boolean;
+  readOnly?: boolean;
   onAction: (action: "cancel" | "retry" | "delete" | "edit" | "context" | "rescan", body?: unknown, expectedUpdatedAt?: string) => Promise<BrandKit | undefined>;
   onCopy: () => void;
   onRunInSuperAgent?: () => void;
@@ -67,7 +68,7 @@ export const BrandKitDetail = memo(function BrandKitDetail({ kit, busy, onAction
               <div className="om-media-detail-body om-brand-detail-body">
                 <header className="om-brand-heading">
                   <h1 className="om-media-detail-title">{kit.name}</h1>
-                  {!processing && <Menu modal={false} align="end" className="om-selection-panel om-menu-panel" aria-label={t("Brand Kit actions")} trigger={<Button variant="plain" className="om-gallery-round-button" disabled={busy} aria-label={t("Brand Kit actions")}><RiMoreLine size={18} /></Button>}>
+                  {!processing && !readOnly && <Menu modal={false} align="end" className="om-selection-panel om-menu-panel" aria-label={t("Brand Kit actions")} trigger={<Button variant="plain" className="om-gallery-round-button" disabled={busy} aria-label={t("Brand Kit actions")}><RiMoreLine size={18} /></Button>}>
                     {ready && <MenuItem onClick={() => setEditing(true)}>{t("Edit brand styles")}</MenuItem>}
                     {ready && !kit.catalogId && <MenuItem onClick={() => void onAction("rescan", { rescan: true }).catch(() => {})}>{t("Scan website again")}</MenuItem>}
                     <MenuItem onClick={() => setDeleting(true)}>{t("Delete Brand Kit")}</MenuItem>
