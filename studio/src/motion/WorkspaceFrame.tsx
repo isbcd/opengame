@@ -1211,6 +1211,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     && !navPage.superAgent
     && !navPage.specialty
     && !navPage.designScene
+    && !navPage.shortDrama
     && !navPage.cinemaLanding
     && !navPage.scenario
     && !navPage.scenarioHub
@@ -1309,6 +1310,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     specialty: navPage.specialty,
     motionActive: !navTemplatesPage && (navPage.motion || navEditorActive || (navSuperAgentActive && !navPage.superAgentChat && navPage.superAgentMode === 'motion')),
     designActive: !navTemplatesPage && (Boolean(navPage.designScene) || navDesignWorkflow || (navSuperAgentActive && !navPage.superAgentChat && navPage.superAgentMode === 'design')),
+    shortDramaActive: !navTemplatesPage && navPage.shortDrama,
+    onOpenShortDrama: () => navigatePage({ shortDrama: true, templates: false }),
     cinemaActive: !navTemplatesPage && navPage.cinemaLanding,
     scenarioActive: !navTemplatesPage && !navSettings && !navDesignWorkflow
       ? (navPage.scenario ?? (navPage.scenarioHub ? 'hub' : null))

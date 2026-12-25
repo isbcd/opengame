@@ -274,6 +274,13 @@
       "when": 1798876800000,
       "tag": "0038_personal_agent",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798963200000,
+      "tag": "0039_reconcile_lane_cloud_schema",
+      "breakpoints": true
     }
   ]
 }
