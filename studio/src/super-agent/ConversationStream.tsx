@@ -3018,11 +3018,11 @@ export function ConversationStream({
   const motionIntegratedComposer = activeMode?.id === 'motion' && !isExternalHandoffReady && !startingPendingChat;
   const integratedComposer = designIntegratedComposer || motionIntegratedComposer || gameIntegratedComposer;
   const compactAgentPicker = integratedComposer || isGameStudioRoute || isHomeComposer;
-  const examplePrompt = (showDesignLandingTabs && !isRunning && !sending && !hasPendingApproval && !editingQueuedId && !starterTemplate && !remixBorderGlow && !designReferenceUrl(modeOptions)
+  const exampleIdle = !isRunning && !sending && !hasPendingApproval && !editingQueuedId && !starterTemplate && !remixBorderGlow;
+  const examplePrompt = (showDesignLandingTabs && exampleIdle && !designReferenceUrl(modeOptions)
     ? t(designModuleExamplePrompt(modeOptions.designFormat, modeOptions.designScenario)) : undefined)
-    ?? (showGameLandingTabs && !isRunning && !sending && !hasPendingApproval && !editingQueuedId && !modeOptions.gameTemplate && !starterTemplate && !remixBorderGlow && !scaffoldingGame
-      ? (modeOptions.gameGenre ? t(genrePlaceholders[modeOptions.gameGenre]) : placeholderPrompts[Math.max(0, starterPlaceholderIndex) % Math.max(1, placeholderPrompts.length)])
-      : undefined)
+    ?? (showGameLandingTabs && exampleIdle && !modeOptions.gameTemplate && !scaffoldingGame
+      ? (modeOptions.gameGenre ? t(genrePlaceholders[modeOptions.gameGenre]) : placeholderPrompts[Math.max(0, starterPlaceholderIndex) % Math.max(1, placeholderPrompts.length)]) : undefined)
     ?? (hasCreationLanding && showPromptSuggestions && !modeOptions.gameTemplate && !starterTemplate && !remixBorderGlow && !scaffoldingGame && starterPlaceholderIndex >= 0 && placeholderPrompts.length > 0
       ? motionTab?.prompt ?? placeholderPrompts[starterPlaceholderIndex % placeholderPrompts.length] : undefined);
   // Motion's opaque input sits above the dock and its starter row. Sweep only the input.
@@ -3114,33 +3114,16 @@ export function ConversationStream({
       mediaToolsExpected={!codingConversation}
     />
   );
-  const designFooterControls = designIntegratedComposer ? (
+  const footerControlMode = designIntegratedComposer ? 'design' : gameHeroOnScreen && !startingPendingChat ? 'game' : null;
+  const studioFooterControls = footerControlMode ? (
     <ModeComposerTopBar
-      active={active}
-      modeId="design"
-      designSlot="footer"
-      options={modeOptions}
-      attachments={attachments}
-      disabled={sending || hasPendingApproval}
-      onChange={changeLandingOptions}
-      onCatalogChange={handleCatalogChange}
-      onOpenResourcePicker={openTopBarResourcePicker}
-      onOpenModelSettings={openTopBarModelSettings}
-    />
-  ) : null;
-  const gameFooterControls = gameHeroOnScreen && !startingPendingChat ? (
-    <ModeComposerTopBar
-      active={active}
-      modeId="game"
-      gameSlot="footer"
-      options={modeOptions}
-      attachments={attachments}
-      disabled={sending || hasPendingApproval}
-      showPlayableAdSwitch={false}
-      onChange={changeLandingOptions}
-      onCatalogChange={handleCatalogChange}
-      onOpenResourcePicker={openTopBarResourcePicker}
-      onOpenModelSettings={openTopBarModelSettings}
+      active={active} modeId={footerControlMode}
+      designSlot={footerControlMode === 'design' ? 'footer' : undefined}
+      gameSlot={footerControlMode === 'game' ? 'footer' : undefined}
+      showPlayableAdSwitch={footerControlMode !== 'game'}
+      options={modeOptions} attachments={attachments} disabled={sending || hasPendingApproval}
+      onChange={changeLandingOptions} onCatalogChange={handleCatalogChange}
+      onOpenResourcePicker={openTopBarResourcePicker} onOpenModelSettings={openTopBarModelSettings}
     />
   ) : null;
 
@@ -4334,8 +4317,7 @@ export function ConversationStream({
               )}
 
               {!compactAgentPicker && agentModelPicker}
-              {designFooterControls}
-              {gameFooterControls}
+              {studioFooterControls}
             </div>
 
             <div className="om-sa-composer-send" data-compact-agent={compactAgentPicker || undefined}>

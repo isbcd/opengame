@@ -4383,7 +4383,7 @@ it('keeps multiplayer games playable in the standalone catalog and sends the gam
     const adTab = [...filters.querySelectorAll<HTMLButtonElement>('button')]
       .find(tab => tab.textContent?.startsWith('Playable ad'))!;
     const selectedShortcuts = () => container.querySelectorAll('.om-sa-game-genre-card[aria-pressed="true"]');
-    expect(container.querySelector('.om-sa-game-stage [role="radiogroup"]')).toBeNull();
+    expect(container.querySelector('.om-sa-mode-hero [role="radiogroup"]')).toBeNull();
     expect(footerControls.querySelector('[role="switch"]')).toBeNull();
     const orientationTrigger = footerControls.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!;
     const orientationRatio = () => orientationTrigger.querySelector('[data-ratio]')?.getAttribute('data-ratio');

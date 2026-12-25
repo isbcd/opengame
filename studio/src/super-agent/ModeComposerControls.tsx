@@ -1210,9 +1210,7 @@ export function ModeComposerTopBar({
   options,
   attachments,
   disabled,
-  showPlayableAdSwitch = true,
-  designSlot = 'all',
-  gameSlot = 'all',
+  showPlayableAdSwitch = true, designSlot = 'all', gameSlot = 'all',
   onChange,
   onCatalogModelsChange,
   onCatalogChange,
@@ -1226,9 +1224,8 @@ export function ModeComposerTopBar({
   disabled?: boolean;
   /** False on the Game Studio landing screen where new briefs use the default portrait mini-game format; shown inside active conversations. */
   showPlayableAdSwitch?: boolean;
-  /** Splits Design Studio controls into top-left inner header pill vs bottom toolbar controls. */
-  designSlot?: 'all' | 'header' | 'footer';
-  gameSlot?: 'all' | 'footer';
+  /** Splits Design/Game Studio controls into inner header pill vs bottom toolbar controls. */
+  designSlot?: 'all' | 'header' | 'footer'; gameSlot?: 'all' | 'footer';
   onChange: (patch: Partial<ModeComposerOptions>, explicitKeys?: readonly string[]) => void;
   onCatalogModelsChange?: (models: Model[]) => void;
   onCatalogChange?: (catalog: { models: Model[]; routes: GatewayStatus['routes']; providers?: GatewayStatus['providers'] }) => void;
@@ -3301,8 +3298,7 @@ export function ModeComposerTopBar({
   }
 
   if (modeId === 'game') {
-    const isGameFooter = gameSlot === 'footer';
-    const gameOrientation = effectiveGameOrientation(options);
+    const isGameFooter = gameSlot === 'footer', gameOrientation = effectiveGameOrientation(options);
     const displayedOrientation = gameOrientation ?? options.gameTemplate?.orientation ?? 'landscape';
     const isPortrait = displayedOrientation === 'portrait';
     const orientationLabel = t(isPortrait ? 'Portrait' : 'Landscape');
@@ -3343,8 +3339,7 @@ export function ModeComposerTopBar({
               type="button"
               className="om-sa-composer-top-pill"
               data-active={Boolean(selectedId) || openMenu === menuKey || undefined}
-              data-open={openMenu === menuKey || undefined}
-              data-ghost-trigger={isGameFooter ? '' : undefined}
+              data-open={openMenu === menuKey || undefined} data-ghost-trigger={isGameFooter ? '' : undefined}
               disabled={disabled}
             >
               <span key={selectedId ?? 'any'} className="om-sa-pill-swap">
@@ -3463,8 +3458,7 @@ export function ModeComposerTopBar({
               type="button"
               className="om-sa-composer-top-pill"
               data-active={Boolean(gameOrientation) || openMenu === 'game-orientation' || undefined}
-              data-open={openMenu === 'game-orientation' || undefined}
-              data-ghost-trigger={isGameFooter ? '' : undefined}
+              data-open={openMenu === 'game-orientation' || undefined} data-ghost-trigger={isGameFooter ? '' : undefined}
               aria-description={t('Screen layout')}
               aria-haspopup="listbox"
               aria-expanded={openMenu === 'game-orientation'}
