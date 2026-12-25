@@ -171,7 +171,7 @@ import {
 } from './ModeComposerControls';
 import type { SuperAgentMotionHandoffOptions } from '../../../shared/capability-hub';
 import { CreationHome } from './CreationHome';
-import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { getCachedCloudDisklessMode, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { getPrivateSwrIdentity } from '../motion/swrCache';
 import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
@@ -1001,7 +1001,7 @@ export function ConversationStream({
       ?? runtimes[0];
   }, [runtimes, selection.runtimeId]);
 
-  const cloud = activeRuntime?.id === PILOT_RUNTIME_ID || getCachedCloudDisklessMode();
+  const cloud = useCloudDisklessMode() || activeRuntime?.id === PILOT_RUNTIME_ID;
   const effectiveAgents = activeRuntime ? activeRuntime.agents : agents;
   const runtimeOnline = !activeRuntime || (activeRuntime.status !== 'offline' && activeRuntime.status !== 'disabled');
 
@@ -4654,7 +4654,7 @@ export function ConversationStream({
 
             <div className="om-sa-composer-send" data-compact-agent={compactAgentPicker || undefined}>
               {compactAgentPicker && agentModelPicker}
-              <Popover
+              {!cloud && <Popover
                 open={approvalMenuOpen}
                 onOpenChange={setApprovalMenuOpen}
                 side="top"
@@ -4702,7 +4702,7 @@ export function ConversationStream({
                       </Button>
                     </div>
                   </div>
-                  {!cloud && <div className="om-sa-popover-links">
+                  <div className="om-sa-popover-links">
                     <Button
                       variant="plain"
                       type="button"
@@ -4733,9 +4733,9 @@ export function ConversationStream({
                       <span>{t('MCP guide')}</span>
                       <RiArrowRightUpLine size={14} />
                     </Button>
-                  </div>}
+                  </div>
                 </div>
-              </Popover>
+              </Popover>}
 
               {busy ? (
                 <Button
