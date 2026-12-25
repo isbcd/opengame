@@ -20,6 +20,14 @@ describe('Studio UI layout regressions', () => {
     }
   });
 
+  it('reserves the viewer toggle space after the account actions until the viewer takes the right edge', () => {
+    const css = readStudioCss('../super-agent/superAgent.css');
+    expect(css).toMatch(/\.om-sa-center-slot:has\(\.om-sa-viewer-toggle\) \.om-sa-stream-head-actions\s*\{\s*margin-inline-end: var\(--sa-toggle-space\);/);
+    const split = css.split('@container app-stage (width > 820px)').find(rule => rule.includes('& .om-sa-viewer-win-actions'));
+    expect(split).toMatch(/& \.om-sa-stream-head-actions\s*\{\s*margin-inline-end: 0;/);
+    expect(split).toMatch(/& \.om-sa-viewer-win-actions\s*\{\s*margin-inline-end: var\(--sa-toggle-space\);/);
+  });
+
   it('keeps the conversation footer clear of floating Help without padding landing or split-view composers', () => {
     const css = readStudioCss('../super-agent/composerInput.css');
     const help = readStudioCss('./AppsCornerEntries.module.css');
