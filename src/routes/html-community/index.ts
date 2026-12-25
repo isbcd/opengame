@@ -244,6 +244,7 @@ export function createHtmlCommunityRoutes(deps: {
           sort,
           category,
           topic: c.req.query('topic') || undefined,
+          authorId: c.req.query('author')?.trim() || undefined,
           query: c.req.query('q') || undefined,
           limit: Number.isFinite(limit) ? limit : 24,
           cursor: c.req.query('cursor') || null,

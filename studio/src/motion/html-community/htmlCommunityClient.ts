@@ -123,6 +123,7 @@ export const htmlCommunityClient = {
     sort?: HtmlCommunitySortMode;
     category?: HtmlCommunityCategory | 'all';
     topic?: string;
+    authorId?: string;
     query?: string;
     limit?: number;
     cursor?: string | null;
@@ -133,6 +134,7 @@ export const htmlCommunityClient = {
     if (params.sort) query.set('sort', params.sort);
     if (params.category && params.category !== 'all') query.set('category', params.category);
     if (params.topic) query.set('topic', params.topic);
+    if (params.authorId) query.set('author', params.authorId);
     if (params.query) query.set('q', params.query);
     if (params.limit) query.set('limit', String(params.limit));
     if (params.cursor) query.set('cursor', params.cursor);

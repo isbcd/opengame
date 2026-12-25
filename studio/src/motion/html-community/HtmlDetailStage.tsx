@@ -6,6 +6,7 @@ import {
   type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
   type RefObject, type WheelEvent as ReactWheelEvent,
 } from 'react';
+import { HTML_DEMO_FRAME_ORIGINS } from '../../../../shared/html-community-frames';
 import type { HtmlCommentAnchor, HtmlCommunityComment, HtmlCommunityItem } from '../../../../shared/html-community';
 import { Menu, MenuItem, MenuSeparator } from '../../components/ui/Menu';
 import { OpenDesignLoadingMark } from '../../components/ui/OpenDesignLoadingMark';
@@ -54,6 +55,9 @@ function resolveIframeSandbox(item: HtmlCommunityItem): string {
 
 function resolveStageEmbedSrc(item: HtmlCommunityItem | null): string {
   const raw = item?.previewUrl || '';
+  if (item?.sourceKind === 'open-source' && raw && !raw.startsWith('/')) {
+    if (!HTML_DEMO_FRAME_ORIGINS.some(origin => raw === origin || raw.startsWith(origin + '/'))) return '';
+  }
   if (!raw || !item || !isUntrustedUserPreview(item) || !/(?:^|\/)share\/html(?:\/|$)/i.test(raw)) {
     return raw;
   }

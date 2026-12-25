@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { createMemoryRouter, matchRoutes } from 'react-router';
 import { expect, it, vi } from 'vitest';
-import { readWorkspacePage } from '../motion/workspacePageRouting';
+import { readWorkspacePage, workspacePageHref } from '../motion/workspacePageRouting';
 import { createAppRouteObjects } from './createAppRouter';
 
 it.each([
@@ -72,3 +72,13 @@ it.each(['/html-explore', '/zh/html-explore', '/html', '/ja/html'])(
     }
   },
 );
+
+it.each(['/zh', '/zh-CN', '/ja', ''])('keeps the HTML route prefix %s when opening and closing comments', prefix => {
+  const base = `${prefix}/html-explore`;
+  const canonical = prefix === '/zh-CN' ? '/zh/html-explore' : base;
+  const detail = workspacePageHref(`https://example.org${base}`, { htmlCommunity: true, htmlCommunityItem: 'orbit' });
+  expect(new URL(detail, 'https://example.org').pathname).toBe(`${canonical}/orbit`);
+  expect(new URL(workspacePageHref(`https://example.org${base}/orbit`, {
+    htmlCommunity: true, htmlCommunityItem: null,
+  }), 'https://example.org').pathname).toBe(canonical);
+});

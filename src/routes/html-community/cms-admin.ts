@@ -70,6 +70,15 @@ export function createHtmlCommunityCmsRoutes(deps: {
 }) {
   const app = new Hono();
 
+  app.use('*', async (c, next) => {
+    try {
+      deps.service.assertAdminToken(extractAdminToken(c));
+    } catch (err) {
+      return handleCmsError(c, err);
+    }
+    await next();
+  });
+
   if (deps.retryCard && deps.service.reviewerPreview) app.post('/items/:id/retry-review-card', requireReviewOrigin, bodyLimit({ maxSize: 4096 }), async c => {
     try {
       deps.service.assertAdminToken(extractAdminToken(c));

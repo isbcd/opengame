@@ -1,3 +1,4 @@
+import { useHtmlCommunityWrite } from './useHtmlCommunityWrite';
 import { Button } from 'open-design-ui/button';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
@@ -7,7 +8,7 @@ import type {
   HtmlCommunitySortMode,
   HtmlUserFollows,
 } from '../../../../shared/html-community';
-import { getHtmlCommunityLocaleCopy, parseLocalizedHtmlCommunityPath } from '../../../../shared/localized-html-community';
+import { localizedHtmlCommunityPath, getHtmlCommunityLocaleCopy, parseLocalizedHtmlCommunityPath } from '../../../../shared/localized-html-community';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import {
@@ -21,7 +22,7 @@ import { HtmlActiveFilterBar, HtmlCommunityDock } from './HtmlCommunityDock';
 import { HtmlCommunityHero } from './HtmlCommunityHero';
 import { HtmlCommunitySidebar } from './HtmlCommunitySidebar';
 import { HtmlCommunityUploadDialog } from './HtmlCommunityUploadDialog';
-import { createHtmlFeedSessionSeed, htmlCommunityClient } from './htmlCommunityClient';
+import { createHtmlFeedSessionSeed, HtmlCommunityApiError, htmlCommunityClient } from './htmlCommunityClient';
 import { assignUniquePixelAvatars } from './htmlCommunityVisuals';
 import { extractDroppedFiles, looksLikePasteableHtml } from './htmlDropIngestion';
 import './htmlCommunity.css';
@@ -94,6 +95,10 @@ export function HtmlCommunityPage({
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [feed, setFeed] = useState<HtmlCommunityFeedResponse | null>(null);
+  const authorId = typeof window === 'undefined' ? undefined : new URLSearchParams(window.location.search).get('author') || undefined;
+  const guest = feed?.viewer.viewerId === 'guest';
+  const write = useHtmlCommunityWrite(guest, onNotify);
+  const [commentsRequested, setCommentsRequested] = useState(false);
   const [items, setItems] = useState<HtmlCommunityItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -181,6 +186,7 @@ export function HtmlCommunityPage({
         sort,
         category,
         topic: topic || undefined,
+        authorId,
         query: debouncedQuery || undefined,
         limit: HTML_FEED_PAGE_SIZE,
         cursor,
@@ -207,7 +213,7 @@ export function HtmlCommunityPage({
         inFlightCursorRef.current = null;
       }
     }
-  }, [sort, category, topic, debouncedQuery, feedSessionSeed]);
+  }, [authorId, sort, category, topic, debouncedQuery, feedSessionSeed]);
 
   useEffect(() => { void loadFeed(null); }, [loadFeed]);
 
@@ -260,7 +266,7 @@ export function HtmlCommunityPage({
     };
   }, [feed?.nextCursor, handleLoadMore, items.length, loadMoreError, loading, loadingMore]);
 
-  const toggleFollow = async (target: FollowTarget) => {
+  const toggleFollow = (target: FollowTarget) => write(async () => {
     if (!feed) return;
     const queue = followQueue.current;
     let confirmed = feed.viewer.follows;
@@ -284,7 +290,13 @@ export function HtmlCommunityPage({
         if (next.field === 'categories' ? sort === 'for_you' || sort === 'following' : sort === 'following' && !items.length) {
           refreshFeed = true;
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof HtmlCommunityApiError && error.status === 401) {
+          queue.length = 0;
+          followVersion.current += 1;
+          setFeed(prev => prev && withFollows(prev, confirmed));
+          throw error;
+        }
         // A lost response can follow a successful write. Keep the last confirmation if offline.
         const profile = await htmlCommunityClient.fetchProfile().catch(() => {
           console.warn('Could not refresh HTML follow preferences');
@@ -299,26 +311,23 @@ export function HtmlCommunityPage({
       setFeed(prev => prev && withFollows(prev, visible));
     }
     if (refreshFeed && seq === requestSeqRef.current) void loadFeed(null, { silent: true });
-  };
+  });
 
   const handleQuickLike = async (item: HtmlCommunityItem) => {
-    // fail-open: keep optimistic UI intact if transient network error drops like toggle
-    const res = await htmlCommunityClient.interact(item.id, { action: 'like', on: !(feed?.viewer.likedIds.includes(item.id) ?? false) }).catch(() => null);
+    const res = await write(() => htmlCommunityClient.interact(item.id, { action: 'like', on: !(feed?.viewer.likedIds.includes(item.id) ?? false) }));
     if (!res) return;
     setItems(prev => prev.map(entry => (entry.id === item.id ? mergeUpdatedItem(entry, res.item) : entry)));
     setFeed(prev => prev ? { ...prev, viewer: { ...prev.viewer, likedIds: res.viewer.likedIds } } : prev);
   };
 
   const handleQuickBookmark = async (item: HtmlCommunityItem) => {
-    // fail-open: keep existing bookmark state if transient request fails
-    const res = await htmlCommunityClient.interact(item.id, { action: 'bookmark', on: !(feed?.viewer.bookmarkedIds.includes(item.id) ?? false) }).catch(() => null);
+    const res = await write(() => htmlCommunityClient.interact(item.id, { action: 'bookmark', on: !(feed?.viewer.bookmarkedIds.includes(item.id) ?? false) }));
     if (!res) return;
     setFeed(prev => prev ? { ...prev, viewer: { ...prev.viewer, bookmarkedIds: res.viewer.bookmarkedIds } } : prev);
   };
 
   const handleNotInterested = async (item: HtmlCommunityItem) => {
-    // fail-open: hide item locally even if background telemetry fails
-    await htmlCommunityClient.interact(item.id, { action: 'not_interested' }).catch(() => {});
+    if (!await write(() => htmlCommunityClient.interact(item.id, { action: 'not_interested' }))) return;
     setItems(prev => prev.filter(entry => entry.id !== item.id));
     onNotify?.(t('Got it — showing fewer items like this.'), 'info');
   };
@@ -411,7 +420,10 @@ export function HtmlCommunityPage({
       activeTopic={topic}
       sort={sort}
       avatarSpec={pageAvatarMap.get(item.authorId)}
-      onOpenDetail={setDetailId}
+      onOpenDetail={(id, comments) => {
+        setCommentsRequested(Boolean(comments));
+        setDetailId(id);
+      }}
       onToggleTopic={tag => setTopic(prev => (prev === tag ? '' : tag))}
       onQuickLike={entry => void handleQuickLike(entry)}
       onQuickBookmark={entry => void handleQuickBookmark(entry)}
@@ -472,6 +484,12 @@ export function HtmlCommunityPage({
       />
 
       <div className="om-html-hub">
+        {authorId && (
+          <div className="om-html-section-head">
+            <h1 className="om-html-section-title">{items[0]?.authorName}</h1>
+            <a href={localizedHtmlCommunityPath(locale)}>{t('HTML Hub', undefined, 'home nav')}</a>
+          </div>
+        )}
         <HtmlCommunityDock
           scrollRef={scrollRef}
           category={category}
@@ -611,11 +629,13 @@ export function HtmlCommunityPage({
         />
 
         <HtmlCommunityDetailModal
+          guest={guest}
+          openComments={commentsRequested}
           itemId={detailId}
           poolItems={items}
           onSelectItem={setDetailId}
           onLoadMore={feed?.nextCursor ? handleLoadMore : undefined}
-          onClose={() => setDetailId(null)}
+          onClose={() => { setCommentsRequested(false); setDetailId(null); }}
           onRemix={onRemixItem}
           onItemUpdated={updated => {
             setItems(prev => prev.map(entry => (entry.id === updated.id ? mergeUpdatedItem(entry, updated) : entry)));

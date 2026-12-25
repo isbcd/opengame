@@ -213,6 +213,7 @@ export class HtmlCommunityService extends HtmlModerationService {
       sort?: HtmlCommunitySortMode;
       category?: HtmlCommunityCategory | 'all';
       topic?: string;
+      authorId?: string;
       query?: string;
       limit?: number;
       cursor?: string | null;
@@ -228,7 +229,8 @@ export class HtmlCommunityService extends HtmlModerationService {
     const offset = params.cursor ? Math.max(0, Number.parseInt(params.cursor, 10) || 0) : 0;
     const limit = Math.min(60, Math.max(1, params.limit ?? 24));
     const sort: HtmlCommunitySortMode = params.sort ?? 'for_you';
-    const ranked = rankHtmlCommunityFeed(corpus, profile, {
+    const works = params.authorId ? corpus.filter(item => item.authorId === params.authorId) : corpus;
+    const ranked = rankHtmlCommunityFeed(works, profile, {
       sort,
       category: params.category ?? 'all',
       topic: params.topic,

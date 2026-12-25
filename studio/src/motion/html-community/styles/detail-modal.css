@@ -119,20 +119,20 @@
   font-weight: var(--motion-weight-semibold);
 }
 
-.om-html-detail-aside-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 18;
-  background: color-mix(in srgb, var(--motion-bg) 20%, transparent);
-  animation: omHtmlFadeIn var(--motion-duration-fast) var(--motion-ease-out);
+.om-html-detail-popup[data-aside-open]:not([data-fullscreen-stage]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(calc(var(--motion-space-44) * 8), 36vw);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.om-html-detail-stage-bar {
+  grid-column: 1 / -1;
 }
 
 .om-html-detail-aside {
-  position: fixed;
-  inset-block: var(--motion-space-12);
-  inset-inline-end: var(--motion-space-12);
-  z-index: 20;
-  width: min(calc(var(--motion-space-44) * 8), calc(100vw - var(--motion-space-24)));
+  grid-column: 2;
+  grid-row: 2;
+  margin: var(--motion-space-12);
   display: flex;
   flex-direction: column;
   gap: var(--motion-space-14);
@@ -721,12 +721,15 @@
     flex-direction: column;
   }
 
+  .om-html-detail-popup[data-aside-open]:not([data-fullscreen-stage]) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) minmax(0, 48%);
+  }
+
   .om-html-detail-aside {
-    inset-inline: var(--motion-space-8);
-    inset-block-start: auto;
-    inset-block-end: var(--motion-space-8);
-    width: auto;
-    max-height: 75vh;
+    grid-column: 1;
+    grid-row: 3;
+    margin: var(--motion-space-8);
   }
 
   .om-html-detail-swipe-strip {

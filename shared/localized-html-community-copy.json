@@ -226,7 +226,7 @@
     "zh-CN": [
       {
         "q": "如何在线预览并二创「{title}」HTML 作品？",
-        "a": "点击详情页中的「Remix」按钮，即可将该 HTML 作品的交互结构带入 OpenDesign 工作区，直接修改代码、样式或逻辑并免费发布上线。"
+        "a": "点击详情页中的「做同款」按钮，即可将该 HTML 作品的交互结构带入 OpenDesign 工作区，直接修改代码、样式或逻辑并免费发布上线。"
       },
       {
         "q": "如何免费托管并分享自己的 HTML 文件？",
@@ -337,7 +337,7 @@
       "tagDescription": "浏览与 #{tag} 相关的交互式 HTML 作品、在线实时预览与 AI 一键二创模板。",
       "preview": "在线预览与二创",
       "demo": "交互式 HTML 作品在线预览",
-      "about": "「{title}」由 {author} 发布在 OpenDesign Explore「{category}」分类，支持在浏览器中免安装直接运行、画面打点评论协作，以及一键 Remix 进入 OpenDesign 进行二次创作与免费云端托管。"
+      "about": "「{title}」由 {author} 发布在 OpenDesign Explore「{category}」分类，支持在浏览器中免安装直接运行、画面打点评论协作，以及点击「做同款」进入 OpenDesign 进行二次创作与免费云端托管。"
     }
   }
 }

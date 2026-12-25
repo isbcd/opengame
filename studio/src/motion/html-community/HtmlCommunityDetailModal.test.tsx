@@ -4,9 +4,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiUrl } from '../../../../shared/api-paths';
 import type { HtmlCommunityCategory, HtmlCommunityComment, HtmlCommunityItem } from '../../../../shared/html-community';
-import { I18nProvider } from '../../i18n/I18n';
+import { ensureLocaleNamespaces, I18nProvider } from '../../i18n/I18n';
 import { HtmlCommunityDetailModal } from './HtmlCommunityDetailModal';
-import { htmlCommunityClient } from './htmlCommunityClient';
+import { subscribeEntitlementModal } from '../entitlementModalBus';
+import { HtmlCommunityApiError, htmlCommunityClient } from './htmlCommunityClient';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -131,6 +132,20 @@ describe('HtmlCommunityDetailModal', () => {
     });
   });
 
+  it('localizes the Chinese FAQ heading and remix action', async () => {
+    await ensureLocaleNamespaces('zh-CN', ['core']);
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<I18nProvider initialLocale="zh-CN"><HtmlCommunityDetailModal openComments
+        itemId="item-1" poolItems={SAMPLE_ITEMS} onClose={() => {}} onRemix={() => {}}
+        onItemUpdated={() => {}} onSelectTopic={() => {}} /></I18nProvider>);
+    });
+    const copy = document.querySelector('.om-html-detail-seo-fold')?.textContent;
+    expect(copy).toContain('作品介绍与常见问题');
+    expect(copy).toContain('做同款');
+    expect(copy).not.toContain('Remix');
+  });
+
   it('shows a posted reply to another reply in the original thread', async () => {
     const reply = { ...SAMPLE_COMMENT, id: 'reply', parentId: SAMPLE_COMMENT.id, body: 'Agreed' };
     const nested = { ...reply, id: 'nested', parentId: reply.id, body: 'Thank you' };
@@ -217,6 +232,37 @@ describe('HtmlCommunityDetailModal', () => {
     expect(title()).toBe(secondTitle);
     await move('previous');
     expect(title()).toBe(first.title);
+  });
+
+  it('keeps failed engagement unselected and retains the comment draft after session expiry', async () => {
+    const login = vi.fn();
+    const unsubscribe = subscribeEntitlementModal(login);
+    const denied = new HtmlCommunityApiError('Request failed (401)', 401, 'UNAUTHORIZED');
+    vi.mocked(htmlCommunityClient.interact).mockRejectedValue(denied);
+    vi.spyOn(htmlCommunityClient, 'addComment').mockRejectedValue(denied);
+    try {
+      await act(async () => {
+        root = createRoot(container);
+        root.render(<I18nProvider locale="en"><HtmlCommunityDetailModal itemId="item-1" openComments
+          poolItems={SAMPLE_ITEMS} onClose={() => {}} onRemix={() => {}} onItemUpdated={() => {}}
+          onSelectTopic={() => {}} /></I18nProvider>);
+      });
+      for (const selector of ['[data-action="like"] button', '.om-html-detail-aside [aria-label="Save"]']) {
+        const button = document.querySelector<HTMLElement>(selector)!;
+        await act(async () => button.click());
+        expect(button.getAttribute('aria-pressed')).toBe('false');
+      }
+      const input = document.querySelector<HTMLInputElement>('.om-html-detail-comment-input')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'draft');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => document.querySelector<HTMLElement>('.om-html-detail-comment-post')!.click());
+      expect(login).toHaveBeenCalledTimes(3);
+      expect(input.value).toBe('draft');
+    } finally {
+      unsubscribe();
+    }
   });
 
   it('supports up/down & random feed switching, Alt+Arrow shortcuts, wheel cooldown, and aside toggle', async () => {
@@ -363,9 +409,9 @@ describe('HtmlCommunityDetailModal', () => {
     });
     expect(aside!.querySelectorAll('.om-html-detail-tags .om-html-topic-pill').length).toBe(5);
 
-    // Clicking the backdrop closes the overlay sheet without closing the modal.
+    // The rail remains accessible and closes the docked comments without closing the modal.
     await act(async () => {
-      document.body.querySelector<HTMLElement>('.om-html-detail-aside-backdrop')!.click();
+      commentsBtn().click();
       await flushMicrotasks();
     });
     expect(document.body.querySelector('.om-html-detail-aside')).toBeNull();

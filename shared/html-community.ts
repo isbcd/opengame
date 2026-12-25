@@ -269,6 +269,7 @@ export type HtmlCommunityViewerState = {
 };
 
 export type HtmlCommunityHotBoardItem = {
+  i18n?: HtmlCommunityItem['i18n'];
   id: string;
   title: string;
   category: HtmlCommunityCategory;
