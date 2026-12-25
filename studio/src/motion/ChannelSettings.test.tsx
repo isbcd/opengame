@@ -750,7 +750,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     await flushMicrotasks();
     const feishuConsoleLink = editor.querySelector<HTMLAnchorElement>('.om-channel-external-link');
     expect(feishuConsoleLink?.getAttribute('href')).toBe(`${FEISHU_OPEN_ORIGIN}/app`);
-    expect(feishuConsoleLink?.textContent).toContain('打开飞书开放平台');
+    expect(feishuConsoleLink?.textContent).toContain('飞书开放平台');
     const larkRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('.om-channel-region-segmented button')).find((btn) =>
       btn.textContent?.includes('Lark'),
     );
@@ -760,7 +760,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     const larkConsoleLink = editor.querySelector<HTMLAnchorElement>('.om-channel-external-link');
     expect(larkConsoleLink?.getAttribute('href')).toBe(`${LARK_OPEN_ORIGIN}/app`);
-    expect(larkConsoleLink?.textContent).toContain('打开 Lark 开放平台');
+    expect(larkConsoleLink?.textContent).toContain('Lark 开放平台');
     const pairingsBtn = Array.from(savedCard!.querySelectorAll<HTMLButtonElement>('.om-channel-saved-actions button')).find(
       (btn) => btn.textContent?.includes('配对与邀请'),
     );
@@ -1267,7 +1267,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     await flushMicrotasks();
     const consoleLink = editor.querySelector<HTMLAnchorElement>('.om-channel-external-link');
     expect(consoleLink?.getAttribute('href')).toBe(`${LARK_OPEN_ORIGIN}/app`);
-    expect(consoleLink?.textContent).toContain('打开 Lark 开放平台');
+    expect(consoleLink?.textContent).toContain('Lark 开放平台');
     const guideToggle = editor.querySelector<HTMLButtonElement>('.om-channel-guide-toggle')!;
     await act(async () => {
       guideToggle.click();

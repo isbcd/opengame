@@ -112,8 +112,9 @@ export function PersonalAgentDock({
     return () => window.clearInterval(timer);
   }, [authRequired, isEmpty, composerFocused, composerText]);
 
+  const activeExamplePrompt = t(ROTATING_PROMPT_PLACEHOLDERS[promptIndex] ?? ROTATING_PROMPT_PLACEHOLDERS[0]);
   const composerPlaceholder = isEmpty
-    ? t(ROTATING_PROMPT_PLACEHOLDERS[promptIndex] ?? ROTATING_PROMPT_PLACEHOLDERS[0])
+    ? t('Try: {prompt} (Enter to fill)', { prompt: activeExamplePrompt })
     : t('Tell me what to create in plain language, or type / for commands…');
 
   return (
@@ -331,6 +332,10 @@ export function PersonalAgentDock({
               }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
+                if (isEmpty && !composerText.trim()) {
+                  onComposerChange(activeExamplePrompt, activeExamplePrompt.length);
+                  return;
+                }
                 onSend();
               }
             }}

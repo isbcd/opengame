@@ -321,6 +321,11 @@
   box-sizing: border-box;
 }
 
+.om-pa-composer textarea::placeholder {
+  color: var(--motion-placeholder);
+  opacity: 1;
+}
+
 :root[data-motion-ui][data-motion-studio] .om-pa-composer textarea:focus,
 :root[data-motion-ui][data-motion-studio] .om-pa-composer textarea:focus-visible {
   outline: none;

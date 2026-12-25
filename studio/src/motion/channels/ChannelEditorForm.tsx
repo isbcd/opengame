@@ -7,7 +7,6 @@ import type {
   ChannelTestResult,
 } from '../../../../shared/channels';
 import { Select } from '../../components/ui/Select';
-import { Tooltip } from '../../components/ui/Tooltip';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { ChannelPlatformIcon } from '../ChannelPlatformIcon';
@@ -168,72 +167,63 @@ export function ChannelEditorForm({
 
       {manualOpen && (
         <form className="om-channel-form" onSubmit={(event) => void onSave(event)}>
-          <p className="om-muted om-channel-form-hint">
-            {form.platform === 'feishu'
-              ? t('For existing or team bots: only App ID and App Secret are required.')
-              : form.platform === 'discord'
-                ? t('Only Bot Token is required; the rest is optional.')
-                : t('Only Bot Token and App Token are required; the rest is optional.')}
-          </p>
-
-          <div className="om-channel-helper-row">
-            {slackPrefilledUrl && (
-              <a
-                href={slackPrefilledUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="om-button om-channel-link-btn"
-                data-primary=""
-              >
-                <RemixIcon name="flashlight-line" size={14} />
-                <span>{t('Create Slack App')}</span>
-              </a>
-            )}
+          <div className="om-channel-form-intro-row">
+            <p className="om-muted om-channel-form-hint">
+              {form.platform === 'feishu'
+                ? t('Only App ID and App Secret are required; the rest is optional.')
+                : form.platform === 'discord'
+                  ? t('Only Bot Token is required; the rest is optional.')
+                  : t('Only Bot Token and App Token are required; the rest is optional.')}
+            </p>
             <a
               href={consoleLink.url}
               target="_blank"
               rel="noopener noreferrer"
               className="om-channel-external-link"
             >
-              <RemixIcon name="external-link-line" size={13} />
               <span>{t(consoleLink.label)}</span>
+              <RemixIcon name="external-link-line" size={13} />
             </a>
-            {form.platform === 'feishu' && (
-              <Tooltip label={t('Paste into Permissions → Batch import in Console')} side="top">
-                <Button
-                  variant="ghost"
-                  type="button"
-                  className="om-button"
-                  onClick={() => void onCopyText(FEISHU_PERMISSIONS_JSON, t('Permissions JSON copied'))}
-                >
-                  <RemixIcon name="file-copy-line" size={13} />
-                  <span>{t('Copy permissions JSON')}</span>
-                </Button>
-              </Tooltip>
-            )}
-            {discordInviteUrl && !(testResult?.ok && testResult.botIdentity?.botId) && (
-              <>
+          </div>
+
+          {(slackPrefilledUrl || (discordInviteUrl && !(testResult?.ok && testResult.botIdentity?.botId))) && (
+            <div className="om-channel-helper-row">
+              {slackPrefilledUrl && (
                 <a
-                  href={discordInviteUrl}
+                  href={slackPrefilledUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="om-button om-channel-link-btn"
+                  data-primary=""
                 >
-                  <RemixIcon name="external-link-line" size={13} />
-                  <span>{t('Invite to server')}</span>
+                  <RemixIcon name="flashlight-line" size={14} />
+                  <span>{t('Create Slack App')}</span>
                 </a>
-                <Button
-                  variant="ghost"
-                  type="button"
-                  className="om-button"
-                  onClick={() => void onCopyText(discordInviteUrl, t('Invite link copied'))}
-                >
-                  <RemixIcon name="file-copy-line" size={13} />
-                  <span>{t('Copy invite link')}</span>
-                </Button>
-              </>
-            )}
-          </div>
+              )}
+              {discordInviteUrl && !(testResult?.ok && testResult.botIdentity?.botId) && (
+                <>
+                  <a
+                    href={discordInviteUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="om-button om-channel-link-btn"
+                  >
+                    <RemixIcon name="external-link-line" size={13} />
+                    <span>{t('Invite to server')}</span>
+                  </a>
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    className="om-button"
+                    onClick={() => void onCopyText(discordInviteUrl, t('Invite link copied'))}
+                  >
+                    <RemixIcon name="file-copy-line" size={13} />
+                    <span>{t('Copy invite link')}</span>
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
 
           <div ref={guideWrapperRef}>
             <ChannelSetupGuide
@@ -242,6 +232,7 @@ export function ChannelEditorForm({
               defaultExpanded={false}
               expandSignal={guideExpandSignal}
               fallbackSteps={activeSpec.setupSteps}
+              feishuPermissionsJson={form.platform === 'feishu' ? FEISHU_PERMISSIONS_JSON : undefined}
               onCopyText={onCopyText}
             />
           </div>

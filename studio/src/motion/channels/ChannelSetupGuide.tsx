@@ -19,6 +19,7 @@ export type ChannelSetupGuideProps = {
   defaultExpanded: boolean;
   expandSignal?: number;
   fallbackSteps: readonly string[];
+  feishuPermissionsJson?: string;
   onCopyText: (text: string, feedback: string) => Promise<void>;
 };
 
@@ -119,6 +120,7 @@ export function ChannelSetupGuide({
   defaultExpanded,
   expandSignal,
   fallbackSteps,
+  feishuPermissionsJson,
   onCopyText,
 }: ChannelSetupGuideProps) {
   const { t, locale } = useI18n();
@@ -205,6 +207,24 @@ export function ChannelSetupGuide({
     return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [lightbox]);
 
+  const permissionsBlock = feishuPermissionsJson ? (
+    <div className="om-channel-guide-permissions">
+      <div className="om-channel-guide-permissions-copy">
+        <strong>{t('Bot permissions JSON')}</strong>
+        <p>{t('Paste into Permissions → Batch import in Console to grant required bot scopes at once.')}</p>
+      </div>
+      <Button
+        variant="ghost"
+        type="button"
+        className="om-button"
+        onClick={() => void onCopyText(feishuPermissionsJson, t('Permissions JSON copied'))}
+      >
+        <RemixIcon name="file-copy-line" size={13} />
+        <span>{t('Copy permissions JSON')}</span>
+      </Button>
+    </div>
+  ) : null;
+
   if (!guide || !activeMode) {
     return (
       <div className="om-channel-guide" data-platform={platform}>
@@ -221,11 +241,14 @@ export function ChannelSetupGuide({
           </Button>
         </div>
         {expanded && (
-          <ol className="om-channel-steps">
-            {fallbackSteps.map((step) => (
-              <li key={step}>{t(step)}</li>
-            ))}
-          </ol>
+          <div className="om-channel-guide-body">
+            <ol className="om-channel-steps">
+              {fallbackSteps.map((step) => (
+                <li key={step}>{t(step)}</li>
+              ))}
+            </ol>
+            {permissionsBlock}
+          </div>
         )}
       </div>
     );
@@ -382,6 +405,7 @@ export function ChannelSetupGuide({
                 </li>
               ))}
             </ol>
+            {permissionsBlock}
           </div>
         </div>
       )}
