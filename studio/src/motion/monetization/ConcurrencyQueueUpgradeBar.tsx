@@ -1,8 +1,8 @@
-import { Button } from 'open-design-ui/button';
+import { Button } from 'open-design-ui-studio/button';
 import { useMemo } from 'react';
 import { resolvePlanConcurrencySlotCap } from '../../../../shared/monetization-gate';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
+import { RiStackLine, RiFlashlightLine } from 'open-design-ui-studio/icons';
 import { useAccountSummary } from '../AccountSettings';
 import { readAccountPlan } from '../entitlementAttribution';
 import { openConcurrencyGate, type MonetizationGateRequest } from './monetizationGateBus';
@@ -244,17 +244,16 @@ export function ConcurrencyQueueUpgradeBar({
     >
       <div className="om-concurrency-queue-bar__main">
         <span className="om-concurrency-queue-bar__icon" aria-hidden="true">
-          <RemixIcon name="stack-line" size={14} />
+          <RiStackLine size={14} />
         </span>
         <span className="om-concurrency-queue-bar__text">{summaryText}</span>
       </div>
       <Button
-        variant="plain"
-        className="om-concurrency-queue-bar__cta"
+        variant="secondary" size="xs"
         data-testid="concurrency-queue-upgrade-cta"
         onClick={handleUpgrade}
       >
-        <RemixIcon name="flashlight-line" size={13} />
+        <RiFlashlightLine size={13} />
         <span>{t('Upgrade for parallel speed')}</span>
       </Button>
     </div>

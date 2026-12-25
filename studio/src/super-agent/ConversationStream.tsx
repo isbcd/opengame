@@ -1,9 +1,10 @@
 import { SuspenseMountSignal } from './SuspenseMountSignal';
 import { SessionActions } from '../contexts/SessionActions';
-import { buildResendTurnOptions, resolveFallbackCloudModel, type SwitchModelRetryMode } from './pilotFallbackModel';
+import { buildResendTurnOptions, resolveFallbackCloudModel, type TurnRecoveryMode } from './pilotFallbackModel';
 import { ComposerAttachmentChip } from './ComposerAttachmentChip';
 import { selectPrimaryDeliverableArtifact, resolveCreationModeEntry, keepLatestDesignTemplate, gameStarterOptions, canPreScaffoldForEngine } from './composerCreation';
 export { selectPrimaryDeliverableArtifact, resolveCreationModeEntry, canPreScaffoldForEngine } from './composerCreation';
+import { buildMarketingKitExpandPrompt, DIRECT_KEEP_ATTACHMENTS_OPTS } from './marketingKitExpand';
 import { mergeSeededOptionTags } from './mergeSeededOptionTags';
 import { ComposerHandoff, useComposerHandoff } from './ComposerHandoff';
 import { gameOptionsDifferFrom } from './gameRemixOptions';
@@ -164,7 +165,7 @@ import {
 } from './ModeComposerControls';
 import type { SuperAgentMotionHandoffOptions } from '../../../shared/capability-hub';
 import { CreationHome } from './CreationHome';
-import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { getCachedCloudDisklessMode, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { getPrivateSwrIdentity } from '../motion/swrCache';
 import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
@@ -957,7 +958,7 @@ export function ConversationStream({
       ?? runtimes[0];
   }, [runtimes, selection.runtimeId]);
 
-  const cloud = activeRuntime?.id === PILOT_RUNTIME_ID || getCachedCloudDisklessMode();
+  const cloud = useCloudDisklessMode() || activeRuntime?.id === PILOT_RUNTIME_ID;
   const effectiveAgents = activeRuntime ? activeRuntime.agents : agents;
   const runtimeOnline = !activeRuntime || (activeRuntime.status !== 'offline' && activeRuntime.status !== 'disabled');
 
@@ -1000,11 +1001,11 @@ export function ConversationStream({
     return lastUser?.text.trim() ? onSend(lastUser.text, buildResendTurnOptions(lastUser, engine, model)) : false;
   }, [chat, onSend]);
   const fallbackCloudModel = useMemo(() => resolveFallbackCloudModel({ runtimeId: activeRuntime?.id, chatState: chat?.state, chatModel: chat?.model, selectedModel: selection.model, models: activeAgent?.models }), [activeAgent?.models, activeRuntime?.id, chat?.model, chat?.state, selection.model]);
-  const switchModelAndRetry = useCallback((modelId: string, mode: SwitchModelRetryMode) => {
+  const recoverTurn = useCallback((mode: TurnRecoveryMode, model = chat?.model) => {
     void (mode === 'continue'
-      ? onSend(t('Continue from where you stopped and finish the task.'), { interactionTrack: 'direct', supportsChoiceCard: false, keepDraftAttachments: true, model: modelId })
-      : resendFailedTurn(undefined, modelId));
-  }, [onSend, resendFailedTurn, t]);
+      ? onSend(t('Continue from where you stopped and finish the task.'), { interactionTrack: 'direct', supportsChoiceCard: false, overrideAttachments: [], keepDraftAttachments: true, model })
+      : resendFailedTurn(undefined, model));
+  }, [chat?.model, onSend, resendFailedTurn, t]);
   const [queueCollapsed, setQueueCollapsed] = useState(false);
   const [editingQueuedId, setEditingQueuedId] = useState<string | null>(null);
   const pendingApprovals = chat?.approvals ?? [];
@@ -1388,7 +1389,7 @@ export function ConversationStream({
         mode: 'guest',
         hookId,
         entryId,
-        ...(pickerEntryId || mediaDraft ? { preferPopup: true } : {}),
+        ...(pickerEntryId ? { signInClickTracked: true, preferPopup: true } : mediaDraft ? { preferPopup: true } : {}),
         returnTo: currentReturnToPath(),
         ...(studioId ? { attribution: { studioId } } : {}),
         onBeforeAuthRedirect: () => {
@@ -3497,7 +3498,7 @@ export function ConversationStream({
               busy={busy || Boolean(effectivePendingSubmission)}
               sending={sending || scaffoldingGame || Boolean(effectivePendingSubmission)}
               hideApprovals
-              continueDisabled={sending || scaffoldingGame || busy || hasPendingApproval || runnableEngines.length === 0}
+              continueDisabled={sending || modelSwitching || scaffoldingGame || busy || hasPendingApproval || runnableEngines.length === 0}
               engineLabel={agentLabelFor(displayChat.engine, displayChat.model)}
               activeViewerArtifactId={activeViewerArtifactId}
               onOpenArtifactId={onOpenArtifactId}
@@ -3519,12 +3520,9 @@ export function ConversationStream({
               onApprove={onApprove}
               onChooseModel={() => setModelMenuOpen(true)}
               fallbackCloudModel={fallbackCloudModel}
-              onSwitchModelAndRetry={switchModelAndRetry}
-              onContinue={() => void onSend(t('Continue from where you stopped and finish the task.'), {
-                interactionTrack: 'direct',
-                supportsChoiceCard: false,
-                keepDraftAttachments: true,
-              })}
+              onRecoverTurn={recoverTurn}
+              onContinue={() => void onSend(t('Continue from where you stopped and finish the task.'), DIRECT_KEEP_ATTACHMENTS_OPTS)}
+              onExpandMarketingKit={heroArtifact => void onSend(buildMarketingKitExpandPrompt(heroArtifact.title, t), DIRECT_KEEP_ATTACHMENTS_OPTS)}
               onSubmitChoiceCard={async submission => {
                 const prevDraft = activeChoiceCardDraftRef.current;
                 activeChoiceCardDraftRef.current = null;
@@ -4325,7 +4323,7 @@ export function ConversationStream({
 
             <div className="om-sa-composer-send" data-compact-agent={compactAgentPicker || undefined}>
               {compactAgentPicker && agentModelPicker}
-              <Popover
+              {!cloud && <Popover
                 open={approvalMenuOpen}
                 onOpenChange={setApprovalMenuOpen}
                 side="top"
@@ -4372,7 +4370,7 @@ export function ConversationStream({
                       </Button>
                     </div>
                   </div>
-                  {!cloud && <div className="om-sa-popover-links">
+                  <div className="om-sa-popover-links">
                     <Button
                       variant="plain"
                       type="button"
@@ -4403,9 +4401,9 @@ export function ConversationStream({
                       <span>{t('MCP guide')}</span>
                       <RemixIcon name="arrow-right-up-line" size={14} />
                     </Button>
-                  </div>}
+                  </div>
                 </div>
-              </Popover>
+              </Popover>}
 
               {busy ? (
                 <IconButton
