@@ -2910,3 +2910,96 @@ test('OPEND-8324: live-artifact + toolbar Clean designSystem resolves slug, mand
 });
 
 test('pilot turn: a selected Motion export uses its own project unless another project is attached', () => checkMotionExportContext(setup));
+
+test('pilot turn: runPilotTurn wires hasMotionProject into L4 Motion MCP guidance across entry modes (OPEND-9191)', async () => {
+  const motionMarker = 'cloud Motion projects are NOT mounted on `/workspace/` disk';
+
+  // 1. Pure image turn without any Motion project/artifact omits Motion MCP write guidance
+  {
+    const { pilot, turn, deps } = setup({
+      chat: chat({
+        intent: 'image',
+        messages: [{ id: 'm-img', role: 'user', text: 'Create a minimalist poster image', mode: 'image', createdAt: 1 }],
+      }),
+      session: { game: null, projects: [] },
+    });
+    turn.turnUserMessageId = 'm-img';
+    const outcome = await runPilotTurn(turn, { requestId: 'req-pure-image', text: 'Create a minimalist poster image' }, deps);
+    assert.equal(outcome.state, 'idle');
+    assert.ok(!pilot.sends[0].text.includes(motionMarker), pilot.sends[0].text);
+  }
+
+  // 2. Pure design turn without any Motion project/artifact omits Motion MCP write guidance
+  {
+    const { pilot, turn, deps } = setup({
+      chat: chat({
+        intent: 'design',
+        messages: [{ id: 'm-des', role: 'user', text: 'Build an analytics dashboard', mode: 'design', createdAt: 1 }],
+      }),
+      session: { game: null, projects: [{ studio: 'design', projectId: 'd-1', access: 'rw', addedAt: 1 }] },
+    });
+    turn.turnUserMessageId = 'm-des';
+    const outcome = await runPilotTurn(turn, { requestId: 'req-pure-design', text: 'Build an analytics dashboard' }, deps);
+    assert.equal(outcome.state, 'idle');
+    assert.ok(!pilot.sends[0].text.includes(motionMarker), pilot.sends[0].text);
+  }
+
+  // 3. Image turn with an active Motion project mounted includes Motion MCP write guidance
+  {
+    const { pilot, turn, deps } = setup({
+      chat: chat({
+        intent: 'image',
+        messages: [{ id: 'm-img-m', role: 'user', text: 'Generate a background and place it in my video', mode: 'image', createdAt: 1 }],
+      }),
+      session: { game: null, projects: [{ studio: 'motion', projectId: 'motion-1', access: 'rw', addedAt: 1 }] },
+    });
+    turn.turnUserMessageId = 'm-img-m';
+    const outcome = await runPilotTurn(turn, { requestId: 'req-image-motion', text: 'Generate a background and place it in my video' }, deps);
+    assert.equal(outcome.state, 'idle');
+    assert.ok(pilot.sends[0].text.includes(motionMarker), pilot.sends[0].text);
+  }
+
+  // 4. Design turn with a Motion artifact in chat history includes Motion MCP write guidance
+  {
+    const { pilot, turn, deps } = setup({
+      chat: chat({
+        intent: 'design',
+        artifacts: [{
+          id: 'motion:motion-2',
+          kind: 'motion-project',
+          projectId: 'motion-2',
+          title: 'Launch Video',
+          createdAt: 1,
+          updatedAt: 1,
+        }],
+        messages: [{ id: 'm-des-m', role: 'user', text: 'Update both the landing page and the video intro', mode: 'design', createdAt: 2 }],
+      }),
+      session: { game: null, projects: [{ studio: 'design', projectId: 'd-2', access: 'rw', addedAt: 1 }] },
+    });
+    turn.turnUserMessageId = 'm-des-m';
+    const outcome = await runPilotTurn(turn, { requestId: 'req-design-motion', text: 'Update both the landing page and the video intro' }, deps);
+    assert.equal(outcome.state, 'idle');
+    assert.ok(pilot.sends[0].text.includes(motionMarker), pilot.sends[0].text);
+  }
+
+  // 5. Game turn with a mounted Motion project activates the non-design Motion runtime rule branch
+  {
+    const { pilot, turn, deps } = setup({
+      chat: chat({
+        intent: 'game',
+        messages: [{ id: 'm-game-m', role: 'user', text: 'Export the promo clip', mode: 'game', createdAt: 1 }],
+      }),
+      session: {
+        game: { gameId: 'g-1' },
+        projects: [
+          { studio: 'game', projectId: 'g-1', access: 'rw', addedAt: 1 },
+          { studio: 'motion', projectId: 'motion-3', access: 'rw', addedAt: 2 },
+        ],
+      },
+    });
+    turn.turnUserMessageId = 'm-game-m';
+    const outcome = await runPilotTurn(turn, { requestId: 'req-game-motion', text: 'Export the promo clip' }, deps);
+    assert.equal(outcome.state, 'idle');
+    assert.ok(pilot.sends[0].text.includes(motionMarker), pilot.sends[0].text);
+  }
+});
