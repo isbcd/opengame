@@ -405,6 +405,7 @@ function ExploreCollection({ community, firstPages, blackFridayHero, ...props }:
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
   const openAdsEnabled = useCloudFeatureEnabled('openAds');
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
   const { active, onNavigate, onChooseStudio, onSkill, filters, onOpenGameStudio, onBuildGameInSuperAgent } = props;
   const { openLibrary, openSkills } = useWorkspaceChrome();
   const [templateFilter, setTemplateFilter] = useState<ExploreTemplateFilter>(props.initialTemplateCollection ?? 'all');
@@ -649,7 +650,7 @@ function ExploreCollection({ community, firstPages, blackFridayHero, ...props }:
         }} cards={shelfSkills.map(skill => <SkillFeedCard key={skill.id} skill={skill} section="skills" onSkill={onSkill} />)} />
       </ExploreShelf>
     </>}
-    {!community && !home && discoveryStudios.filter(studio => openAdsEnabled || studio.id !== 'ads').map(studioSection)}
+    {!community && !home && discoveryStudios.filter(studio => (openAdsEnabled || studio.id !== 'ads') && (opentvCloudEnabled || studio.id !== 'tv')).map(studioSection)}
   </>;
 }
 
