@@ -1,3 +1,4 @@
+import { workspaceNavigationTitle } from './workspaceNavigationTitle';
 import { WorkspaceSidebar } from './WorkspaceSidebar';
 import { useStudioDraftBoundary } from './useStudioDraftBoundary';
 import { preloadWorkspaceSurface } from './workspacePreload';
@@ -1203,7 +1204,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const navSettings = navTemplatesPage || navStandaloneMcp ? null : navPage.settings;
   const navSuperAgentActive = navPage.superAgent && !navSettings && !navTemplatesPage;
   const navCurrentPage = navTemplatesPage || navPage.explore || ((Boolean(navPage.modelHub) || Boolean(navPage.modelOverview)) && !navSettings) || (navPage.skills && !navSettings) ? 'explore' : (navPage.htmlCommunity && !navSettings) ? 'html-community' : (navPage.profile && !navSettings) ? 'profile' : navStandaloneMcp ? 'mcp' : (navPage.plugins && !navSettings) ? 'plugins' : navSuperAgentActive ? 'agent' : null;
-  const helpInSidebar = navPage.workflowApps || (narrow && (navSuperAgentActive || (!navSettings && !navTemplatesPage && navPage.specialty?.id === 'game')));
+  const helpInSidebar = navPage.htmlCommunity || navPage.workflowApps || (narrow && (navSuperAgentActive || (!navSettings && !navTemplatesPage && navPage.specialty?.id === 'game')));
   const navEditorRoute = !navStandaloneMcp && !navSettings && !isWorkspacePageOpen(navPage, navTemplatesPage);
   const navEditorActive = navEditorRoute && !navConnectionsOpen;
 
@@ -1214,37 +1215,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [navigatePage]);
 
   const navDesignWorkflow = navPage.scenarioEntry === 'design';
-  const collapsedPageTitle = (() => {
-    if (navSettings === 'brand-kit') return t('Library');
-    if (navSettings) return t('Settings');
-    if (navPage.assets && !navSettings && !navTemplatesPage) return t('Library');
-    if (navPage.modelHub) return t('Model Hub');
-    if (navPage.modelOverview) return t('Models');
-    if (navCurrentPage === 'html-community') return t('HTML Hub', undefined, 'home nav');
-    if (navCurrentPage === 'profile') return t('My Profile');
-    if (navCurrentPage === 'explore') return t('Explore');
-    if (navCurrentPage === 'mcp') return 'MCP';
-    if (navCurrentPage === 'plugins') return t('Plugins');
-    if (navDesignWorkflow) return t('Design Studio');
-    if (navPage.scenario || navPage.scenarioHub) return t('Marketing Studio');
-    if (navPage.specialty) return t(navPage.specialty.title);
-    if (navPage.motion || navEditorActive) return t('Motion Studio');
-    if (navPage.designScene) return t('Design Studio');
-    if (navPage.shortDrama) return t('Short Drama Studio');
-    if (navPage.cinemaLanding) return t('Cinema Studio');
-    if (navPage.studio) {
-      const modality = navPage.studio.scene.modality;
-      return t(modality === 'image' ? 'Image' : modality === 'video' ? 'Video' : 'Audio');
-    }
-    if (navCurrentPage === 'agent') {
-      if (navPage.superAgentChat) return undefined;
-      if (navPage.superAgentMode === 'game') return t('Game Studio');
-      if (navPage.superAgentMode === 'motion') return t('Motion Studio');
-      if (navPage.superAgentMode === 'design') return t('Design Studio');
-      return null;
-    }
-    return undefined;
-  })();
+  const collapsedPageTitle = workspaceNavigationTitle(navPage, navSettings, navTemplatesPage, navCurrentPage, navEditorActive, t);
   const showMobileNavigation = narrow && !hostChrome;
   // Browse pages (Explore home, Model hubs, Community, MCP, Plugins, Skills) and standalone media generators
   // (Image, Video, Audio) show the global horizontal top bar with full-bleed width.

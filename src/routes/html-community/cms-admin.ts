@@ -51,6 +51,15 @@ async function readJsonBody(c: Context, fallback: unknown = null): Promise<unkno
 export function createHtmlCommunityCmsRoutes(deps: { service: HtmlCommunityService }) {
   const app = new Hono();
 
+  app.use('*', async (c, next) => {
+    try {
+      deps.service.assertAdminToken(extractAdminToken(c));
+    } catch (err) {
+      return handleCmsError(c, err);
+    }
+    await next();
+  });
+
   app.get('/queue', async (c) => {
     try {
       const rawStatus = c.req.query('status')?.trim();

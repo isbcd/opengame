@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { matchRoutes } from 'react-router';
 import { expect, it, vi } from 'vitest';
-import { readWorkspacePage } from '../motion/workspacePageRouting';
+import { readWorkspacePage, workspacePageHref } from '../motion/workspacePageRouting';
 import { createAppRouteObjects } from './createAppRouter';
 
 it.each([true, false])('matches direct community destinations when enabled is %s', enabled => {
@@ -28,4 +28,13 @@ it.each([true, false])('matches direct community destinations when enabled is %s
     fetchSpy.mockRestore();
     runtime.remove();
   }
+});
+
+it.each(['/zh', '/zh-CN', '/ja', ''])('keeps the HTML route prefix %s when opening and closing comments', prefix => {
+  const base = `${prefix}/html-explore`;
+  const detail = workspacePageHref(`https://example.org${base}`, { htmlCommunity: true, htmlCommunityItem: 'orbit' });
+  expect(new URL(detail, 'https://example.org').pathname).toBe(`${base}/orbit`);
+  expect(new URL(workspacePageHref(`https://example.org${base}/orbit`, {
+    htmlCommunity: true, htmlCommunityItem: null,
+  }), 'https://example.org').pathname).toBe(base);
 });

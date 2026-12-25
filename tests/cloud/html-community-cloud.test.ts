@@ -211,6 +211,15 @@ test('cloud upload-deploy serves sandboxed snapshot, respects showShareShell tog
     const unauthCms = await h.app.request('/internal/cms/html-explore/queue');
     assert.equal(unauthCms.status, 403);
 
+    for (const action of ['moderate', 'takedown']) {
+      for (const token of ['', 'invalid']) {
+        const denied = await h.app.request(`/internal/cms/html-explore/items/test-id/${action}`, {
+          method: 'POST', headers: { 'x-html-community-admin-token': token }, body: '{"decision":false,"reason":false}',
+        });
+        assert.equal(denied.status, 403);
+      }
+    }
+
     const queueRes = await h.app.request('/internal/cms/html-explore/queue?status=pending', {
       headers: { 'x-html-community-admin-token': h.adminToken },
     });
@@ -863,4 +872,27 @@ test('failed local avatar and cover writes leave the profile intact', async t =>
     await assert.rejects(h.service.uploadProfileMedia(owner, { kind, mime: 'image/png', dataBase64: TINY_PNG_BASE64 }));
   }
   assert.equal(save.mock.callCount(), 0);
+});
+
+test('curated HTML frames use exact reviewed origins and creator pages filter public works', async () => {
+  const { buildStudioDocumentSecurityHeaders } = await import('../../src/entrypoints/studio-document-headers.ts');
+  const headers = buildStudioDocumentSecurityHeaders({ enforce: true });
+  const frames = headers['Content-Security-Policy'].split('; ').find(rule => rule.startsWith('frame-src '))!.split(' ');
+  assert.ok(frames.includes('https://canvas-gauges.com'));
+  assert.ok(!frames.includes('https:') && !frames.includes('*'));
+  const h = await createHarness();
+  try {
+    const viewer = { userId: null, displayName: 'Guest', handle: 'guest', signedIn: false };
+    const feed = await h.service.getFeed(viewer);
+    for (const item of feed.items) {
+      if (item.sourceKind === 'open-source' && item.previewUrl) assert.ok(frames.includes(new URL(item.previewUrl).origin));
+    }
+    assert.ok(feed.hotItems7d.some(entry => entry.i18n?.['zh-CN']?.title));
+    const author = feed.items[0]!.authorId;
+    const response = await h.app.request(apiUrl(`html-community/feed?author=${encodeURIComponent(author)}`));
+    const data = await response.json() as { items: Array<{ authorId: string }> };
+    assert.ok(data.items.length && data.items.every(item => item.authorId === author));
+  } finally {
+    await h.cleanup();
+  }
 });

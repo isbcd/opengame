@@ -110,7 +110,7 @@ type HtmlCommunityCardProps = {
   activeTopic: string;
   sort: HtmlCommunitySortMode;
   avatarSpec?: PixelAvatarSpec;
-  onOpenDetail: (id: string) => void;
+  onOpenDetail: (id: string, comments?: boolean) => void;
   onToggleTopic: (tag: string) => void;
   onQuickLike: (item: HtmlCommunityItem) => void;
   onQuickBookmark: (item: HtmlCommunityItem) => void;
@@ -218,7 +218,7 @@ export function HtmlCommunityCard({
         )}
 
         <div className="om-html-card-meta">
-          <span className="om-html-card-author">
+          <a className="om-html-card-author" href={`${localizedHtmlCommunityPath(locale)}?author=${encodeURIComponent(item.authorId)}`}>
             <CreatorAvatar
               authorId={item.authorId}
               authorName={item.authorName}
@@ -229,7 +229,7 @@ export function HtmlCommunityCard({
             <span className="om-html-author-name" title={item.authorHandle || item.authorName}>
               {item.authorName}
             </span>
-          </span>
+          </a>
           <span className="om-html-card-meta-right">
             <span className="om-html-view-stat" title={t('Total Views & Plays')}>
               <RemixIcon name="eye-line" size={12} />
@@ -259,7 +259,7 @@ export function HtmlCommunityCard({
               className="om-html-stat-btn"
               data-kind="comment"
               aria-label={t('Comments ({count})', { count: item.stats.comments })}
-              onClick={() => onOpenDetail(item.id)}
+              onClick={() => onOpenDetail(item.id, true)}
             >
               <RemixIcon name="chat-1-line" size={13} />
               <span>{formatCompactMetric(item.stats.comments)}</span>
