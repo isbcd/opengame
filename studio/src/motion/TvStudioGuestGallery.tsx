@@ -82,7 +82,7 @@ export function TvStudioGuestGallery({ returnTo }: { returnTo: string }) {
         kind: 'workflow',
         title: copy ? t(copy.title) : tpl.name,
         description: copy ? t(copy.description) : tpl.description,
-        categoryLabel: t(copy?.category ?? 'Workflow', undefined, 'tv studio'),
+        categoryLabel: t(copy?.category ?? 'Short Drama Workflows', undefined, 'tv studio'),
         aspectRatio: ratio,
         metaLabel: t('{count} nodes', { count: nodeCount }),
         tags: (copy ? copy.tags.map((tag) => t(tag, undefined, 'tv studio')) : tpl.tags).slice(0, 3),
