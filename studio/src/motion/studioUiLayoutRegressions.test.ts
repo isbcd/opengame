@@ -28,6 +28,14 @@ describe('Studio UI layout regressions', () => {
     expect(split).toMatch(/& \.om-sa-viewer-win-actions\s*\{\s*margin-inline-end: var\(--sa-toggle-space\);/);
   });
 
+  it('restores full pricing padding with the session label in split view', () => {
+    const pricing = readStudioCss('./PricingEntry.module.css');
+    const full = pricing.split('@container (min-width: 420px)')[1];
+    expect(pricing).toMatch(/\.trigger\s*\{[^}]*padding: var\(--pricing-header-padding\);/);
+    expect(full).toMatch(/:global\(\.om-session-actions\) \.trigger:not\(\.sidebar\)\s*\{\s*padding: var\(--pricing-header-padding\);/);
+    expect(full).toMatch(/\.label\s*\{\s*display: inline;/);
+  });
+
   it('keeps the conversation footer clear of floating Help without padding landing or split-view composers', () => {
     const css = readStudioCss('../super-agent/composerInput.css');
     const help = readStudioCss('./AppsCornerEntries.module.css');
