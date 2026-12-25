@@ -142,9 +142,13 @@ export function StudioFreeGateCard({
     return onTrackingV2Activated(emitV2View);
   }, [suppressImpressions, suppressViewTracking, routeCtx.suppressed, routeCtx.page, routeCtx.scene, effectiveStudioId, validGameId]);
 
-  if (isTeamNonOwner) return null;
+  if (isTeamNonOwner || awaitingCloudAccount) return null;
 
   const upgrade = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (isTeamNonOwner) {
+      event.preventDefault();
+      return;
+    }
     const clickedId = entryIdRef.current;
     onUpgrade?.();
     trackV2ElementClicked(

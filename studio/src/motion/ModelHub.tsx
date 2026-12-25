@@ -504,6 +504,10 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
   const primaryCtaText = hub.primaryCta ? t(hub.primaryCta) : t('Open in {studio}', { studio: t('Motion Studio') });
   const pricingHref = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', entryId);
   const claimBfOffer = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (isTeamNonOwner) {
+      event.preventDefault();
+      return;
+    }
     const clickedId = entryId;
     if (bfPillImpressionEntryRef.current?.hubId !== hub.id) {
       bfPillImpressionEntryRef.current = { hubId: hub.id, entryId: clickedId };
@@ -529,6 +533,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
       onSettings('account');
       return;
     }
+    if (isTeamNonOwner) return;
     markPlansCheckoutReturn(entryId);
     void openPlansDialogWith({ hookId: 'model_hub_upgrade', entryId, studioId: 'model_hub', modality: 'all', billing: 'plan' }).then(
       () => track('hub_availability', 'view_plans', { hookId: 'model_hub_upgrade', entryId, destination: 'amr_plans' }),
@@ -549,6 +554,10 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
   const masonryColumns = packMasonryColumns(filteredCases, Math.min(masonryCount, Math.max(1, filteredCases.length)));
 
   const claimPromo = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (isTeamNonOwner) {
+      event.preventDefault();
+      return;
+    }
     const clickedEntryId = entryId;
     markBfPillCheckoutReturn(clickedEntryId);
     track('hub_header', 'claim_offer', {
@@ -1078,8 +1087,17 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
               <span className="om-model-hub-path-label">{t('Recommended')}</span>
               {/* Signed-in people are never asked to sign in again; they see what their plan needs instead. */}
               <strong><RemixIcon name="account-circle-line" size={16} />{t(signedIn ? 'Use it with your OpenDesign plan' : 'Sign in and subscribe')}</strong>
-              <p>{t(signedIn ? '{model} appears here as soon as OpenDesign serves it on your plan. No API key needed.' : 'Sign in to OpenDesign with a paid plan and use {model} right away. No API key needed.', { model: hub.modelName })}</p>
-              <Button variant="ghost" className="om-button h-auto" data-primary onClick={viewPlans}>{t(signedIn ? 'View plans' : 'Sign in')}<RemixIcon name="arrow-right-line" size={16} /></Button>
+              <p>{t(
+                signedIn && isTeamNonOwner
+                  ? 'Contact your workspace owner to upgrade the workspace plan and use {model}. No API key needed.'
+                  : signedIn
+                    ? '{model} appears here as soon as OpenDesign serves it on your plan. No API key needed.'
+                    : 'Sign in to OpenDesign with a paid plan and use {model} right away. No API key needed.',
+                { model: hub.modelName },
+              )}</p>
+              {!(signedIn && isTeamNonOwner) && (
+                <Button variant="ghost" className="om-button h-auto" data-primary onClick={viewPlans}>{t(signedIn ? 'View plans' : 'Sign in')}<RemixIcon name="arrow-right-line" size={16} /></Button>
+              )}
             </div>
             {providersEnabled && <div className="om-model-hub-path">
               <strong><RemixIcon name="plug-line" size={16} />{t('Connect your own API key')}</strong>

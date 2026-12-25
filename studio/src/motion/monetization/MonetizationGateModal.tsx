@@ -35,6 +35,7 @@ import {
   notifyEntitlementStateChanged,
   openMonetizationGate,
   readPreviewGateFromSearch,
+  resolveWorkspaceBillingNotice,
   useMonetizationGate,
   type MonetizationGateKind,
   type MonetizationGateRequest,
@@ -402,9 +403,12 @@ export function MonetizationGateModal() {
         ...rawCloudAccount,
         appUserId: rawCloudAccount.appUserId ?? storedHostedAccount?.appUserId,
         activeWorkspace: rawCloudAccount.activeWorkspace ?? storedHostedAccount?.activeWorkspace,
+        workspaces: rawCloudAccount.workspaces ?? storedHostedAccount?.workspaces,
         authMode: rawCloudAccount.authMode ?? storedHostedAccount?.authMode,
       }
     : storedHostedAccount;
+  const billingNotice = resolveWorkspaceBillingNotice(hostedAccount);
+  const isTeamNonOwner = billingNotice.isTeamNonOwner;
   const accountPlanRaw = account?.state === 'signed-in' ? account.plan : undefined;
   const isPaidAccount = classifyBalanceGateAudience(accountPlanRaw) === 'paid';
   const isUltra = isUltraPlanTier(accountPlanRaw);
@@ -492,6 +496,10 @@ export function MonetizationGateModal() {
   }
 
   function handleOpenPricing(event: MouseEvent<HTMLAnchorElement>) {
+    if (isTeamNonOwner) {
+      event.preventDefault();
+      return;
+    }
     const activeEntryId = resolvedEntryIdRef.current;
     const activeTpl = resolveTemplateAttribution(gate);
     const clickContextExtras = gateTemplateContextExtras(activeTpl, gate?.subGate);
@@ -588,8 +596,8 @@ export function MonetizationGateModal() {
     void checkEntitlementNow(false);
   }
 
-  const showPerks = !chatModel && !isPastDue && !isUltraTopUpOnly && !isMediaTopUp && !isUltraMediaQuota && !(isPaidAccount && !isResolution && !isMax && !isPro && !isGoOrPlus);
-  const showCampaignPromo = campaign && !isPastDue && !isUltra && !isMediaTopUp;
+  const showPerks = !isTeamNonOwner && !chatModel && !isPastDue && !isUltraTopUpOnly && !isMediaTopUp && !isUltraMediaQuota && !(isPaidAccount && !isResolution && !isMax && !isPro && !isGoOrPlus);
+  const showCampaignPromo = campaign && !isPastDue && !isUltra && !isMediaTopUp && !isTeamNonOwner;
 
   const gatePerks = !showPerks
     ? []
@@ -717,7 +725,7 @@ export function MonetizationGateModal() {
           initialFocus={popupRef}
           className="om-mg-popup"
           data-paid="true"
-          data-campaign={campaign ? 'year-end' : undefined}
+          data-campaign={campaign && !isTeamNonOwner ? 'year-end' : undefined}
           data-testid={`${gate.kind}-gate-dialog`}
         >
           <header className="om-mg-head">
@@ -766,7 +774,22 @@ export function MonetizationGateModal() {
                   <RemixIcon name="flashlight-fill" size={13} className="om-mg-promo-icon" />
                   <span>{gateYearEndPromoCopy(gate, isMax, t)}</span>
                 </span>
-                <span className="om-mg-promo-badge" lang="en">-60%</span>
+                <span className="om-mg-promo-badge">{t('60% off')}</span>
+              </div>
+            )}
+
+            {isTeamNonOwner && (
+              <div className="om-mg-status" data-tone="notice" role="status" data-testid="monetization-gate-contact-owner">
+                <RemixIcon name="information-line" size={15} />
+                <span>
+                  {billingNotice.workspaceName
+                    ? isPastDue
+                      ? t('Only the owner of {workspace} can update workspace billing. Please contact your workspace owner to resolve this.', { workspace: billingNotice.workspaceName })
+                      : t('Only the owner of {workspace} can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.', { workspace: billingNotice.workspaceName })
+                    : isPastDue
+                      ? t('Only your team workspace owner can update workspace billing. Please contact your workspace owner to resolve this.')
+                      : t('Only your team workspace owner can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.')}
+                </span>
               </div>
             )}
 
@@ -818,9 +841,9 @@ export function MonetizationGateModal() {
 
           <footer className="om-mg-foot">
             <Button variant="plain" type="button" className="om-mg-secondary" onClick={() => handleDismiss('close_button')}>
-              {isUltraTopUpOnly || isUltraMediaQuota ? t('Close') : t('Not now')}
+              {isTeamNonOwner || isUltraTopUpOnly || isUltraMediaQuota ? t('Close') : t('Not now')}
             </Button>
-            {isPastDue && gate.onRecovered && !recovered && (
+            {isPastDue && !isTeamNonOwner && gate.onRecovered && !recovered && (
               <Button
                 variant="plain"
                 type="button"
@@ -832,7 +855,7 @@ export function MonetizationGateModal() {
                 {t("I've updated payment — continue")}
               </Button>
             )}
-            {isUltraMediaQuota ? <a
+            {!isTeamNonOwner && (isUltraMediaQuota ? <a
               className="om-mg-primary"
               href={workspacePageHref(window.location.href, { settings: 'subscription' })}
               onClick={event => {
@@ -855,7 +878,7 @@ export function MonetizationGateModal() {
               data-testid="monetization-gate-cta"
             >
               <span>{primaryLabel}</span>
-            </a>}
+            </a>)}
           </footer>
         </Dialog.Popup>
       </Dialog.Portal>

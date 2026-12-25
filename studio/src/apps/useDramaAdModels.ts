@@ -21,6 +21,7 @@ import {
   openDesignImageModelTier,
 } from '../motion/imageMenuModels';
 import { reportEntitlementGateClick } from '../motion/pageTracking';
+import { openPlanGate, resolveWorkspaceBillingNotice } from '../motion/monetization/monetizationGateBus';
 import { openPlansDialogWith } from '../motion/upgradeRouting';
 import { useMediaCatalog } from '../motion/useMediaCatalog';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
@@ -99,6 +100,18 @@ export function useDramaAdModels(
   const openLockedModelGate = useCallback((lockedModel: Model, modality: 'image' | 'video') => {
     const entryId = newCampaignEntryId();
     const recommendedPlan: 'plus' | 'pro' = openDesignImageModelTier(lockedModel) === 'pro' ? 'pro' : 'plus';
+    if (resolveWorkspaceBillingNotice(account).isTeamNonOwner) {
+      openPlanGate({
+        requiredPlan: recommendedPlan,
+        recommendedPlan,
+        pageName: 'creative_studio',
+        studioId: 'motion',
+        modality,
+        hookId: 'model_picker_upgrade',
+        entryId,
+      });
+      return;
+    }
     const attribution = {
       hookId: 'model_picker_upgrade' as const,
       entryId,

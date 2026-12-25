@@ -16,6 +16,8 @@ import { Select } from '../components/ui/Select';
 import { SelectArrow } from '../components/ui/SelectArrow';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
+import { useAccountSummary, type CloudAccountSummary } from './AccountSettings';
+import { resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
 import { peekCachedGateway } from './gatewayCache';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndClickV2, reportYearEndView, reportYearEndViewV2, yearEndExposureKey, yearEndFields } from './yearEndTracking';
@@ -256,8 +258,10 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
   onChange: (draft: ParameterDraft) => void;
 }) {
   const { t } = useI18n();
+  const { account } = useAccountSummary({ eager: false });
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null).isTeamNonOwner;
   const customVoiceIdEnabled = useCloudFeatureEnabled('customVoiceId');
-  const campaign = useBlackFridayActive() && !suppressCampaign;
+  const campaign = useBlackFridayActive() && !suppressCampaign && !isTeamNonOwner;
   // Touchpoint 08 entry: shared by the hint's exposure, its click and the resolution gate it opens (which reports the outcome).
   const [resolutionHintEntryId, setResolutionHintEntryId] = useState(newCampaignEntryId);
   const settingsLabelId = useId();
