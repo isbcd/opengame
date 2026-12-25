@@ -19,7 +19,7 @@ import { getGameRoot } from '../gameHostBoundary/chrome';
 import { captureStorageScope, readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Suspense, useCallback, useContext, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Suspense, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { designRoutes, findDesignScenario } from '../../../shared/design-project';
 import { designClient } from '../design/designClient';
@@ -744,13 +744,7 @@ export function ConversationStream({
     };
   }, []);
 
-  useEffect(() => {
-    if (!draftSeed || appliedDraftSeedRef.current === draftSeed.id) return;
-    appliedDraftSeedRef.current = draftSeed.id;
-    if (draftSeed.restoreOnly && (composerRef.current?.getSnapshot().text || attachmentsRef.current.length)) return;
-    applySeed(draftSeed);
-  }, [draftSeed]);
-  const applySeed = useEffectEvent((draftSeed: Omit<SuperAgentDraftSeed, 'id'>) => {
+  const applySeed = useCallback((draftSeed: Omit<SuperAgentDraftSeed, 'id'>) => {
     if (draftSeed.attachments) onAttachmentsChange(draftSeed.attachments);
     draftSubmission.current = draftSeed.submission;
     invalidatePendingUploads();
@@ -778,7 +772,13 @@ export function ConversationStream({
     }
     if (draftSeed.remix) triggerRemixAttention();
     requestAnimationFrame(() => composerRef.current?.focus());
-  });
+  }, [onAttachmentsChange, chat?.messages.length, enterMode, invalidatePendingUploads, resetModeOptions, triggerRemixAttention]);
+  useEffect(() => {
+    if (!draftSeed || appliedDraftSeedRef.current === draftSeed.id) return;
+    appliedDraftSeedRef.current = draftSeed.id;
+    if (draftSeed.restoreOnly && (composerRef.current?.getSnapshot().text || attachmentsRef.current.length)) return;
+    applySeed(draftSeed);
+  }, [draftSeed, applySeed]);
 
   // Runs after the `draftSeed` effect so a handoff switching chats in the same commit keeps its
   // seeded prompt and attachments, while any ordinary task switch cancels in-flight uploads and
