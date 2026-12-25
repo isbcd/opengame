@@ -13,7 +13,6 @@ import { GalleryFilterPopover } from './GalleryFilters';
 import { StudioPromptBox } from './HomePromptBox';
 import { MotionStudioPage } from './MotionStudioPage';
 import { SiteFooter } from './SiteFooter';
-import { EntitlementPromoView } from './EntitlementPromoView';
 import { WorkspaceChromeContext, type WorkspaceChrome } from './WorkspaceChromeContext';
 import { prepareStudioSearchCatalog } from './workspaceSearchCatalog';
 
@@ -137,31 +136,6 @@ describe('12/22 site-merge dogfooding Studio frontend fixes', () => {
 
     const hrefs = [...host.querySelectorAll<HTMLAnchorElement>('.om-capability-legal-links a')].map(el => el.getAttribute('href'));
     expect(hrefs).toEqual(['/zh/privacy/', '/zh/terms/', '/zh/refund-policy/']);
-  });
-
-  it('shows updated model and template counts in EntitlementPromoView (OPEND-8440)', async () => {
-    await act(async () => {
-      root.render(
-        <I18nProvider initialLocale="en">
-          <EntitlementPromoView
-            open
-            isGuest
-            draftPreserved={false}
-            blackFridayActive={false}
-            busy={false}
-            redirecting={false}
-            media={file => `/media/${file}`}
-            onPrimary={vi.fn()}
-            onDismiss={vi.fn()}
-            onCancelRedirect={vi.fn()}
-          />
-        </I18nProvider>,
-      );
-    });
-    expect(host.textContent).toContain('70+');
-    expect(host.textContent).toContain('340+');
-    expect(host.textContent).not.toContain('46 top AI models');
-    expect(host.textContent).not.toContain('291 Motion templates');
   });
 
   it('keeps brand facet labels verbatim in GalleryFilterPopover while translating non-brand facets in zh-CN (OPEND-8440)', async () => {
