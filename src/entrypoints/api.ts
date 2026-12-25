@@ -5906,7 +5906,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const { cookies: browserCookies, hasSession: hasValidBrowserSession, cloudAuthState } = page;
       const embeddedAuth = Boolean(embeddedAuthConfigured(config) && authDeps.cache?.getdel && authDeps.amrIdentity);
       // Only the public HTTPS account service can confirm a first-time guest.
-      const accountOrigin = oneTapEnabled && cloudAuthState === 'guest' && config.OPENDESIGN_API_URL
+      const accountOrigin = oneTapEnabled && cloudAuthState === 'guest' && !notFoundRoute
+        && !previewHostRequests.has(c.req.raw) && config.OPENDESIGN_API_URL
         ? new URL(config.OPENDESIGN_API_URL) : null;
       const guestProbe = accountOrigin?.protocol === 'https:' && config.OIDC_ISSUER
         && accountOrigin.origin === new URL(config.OIDC_ISSUER).origin

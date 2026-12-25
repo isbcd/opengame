@@ -117,6 +117,7 @@ function isNewGuest(): boolean {
     }
     return true;
   } catch {
+    // fail-open: A blocked storage read leaves the full five-second sync in place.
     return false;
   }
 }
@@ -124,8 +125,10 @@ function isNewGuest(): boolean {
 // The iframe remains authoritative. A slow redirect alone cannot distinguish
 // a first visit from a website session whose local storage was cleared.
 function scheduleGuestTimeout(finish: () => void): (() => void) | undefined {
-  const origin = document.head.querySelector('meta[name="openmotion-auth"]')?.getAttribute('data-one-tap-account-origin');
-  if (!origin || !origin.startsWith('https://') || !isNewGuest()) return;
+  const origin = document.head.querySelector('meta[data-one-tap-account-origin]')?.getAttribute('data-one-tap-account-origin');
+  if (!origin || !URL.canParse?.(origin) || !isNewGuest()) return;
+  const account = new URL(origin);
+  if (account.protocol !== 'https:' || account.origin !== origin) return;
   const controller = new AbortController();
   let confirmedGuest = false;
   // Do not make an extra request when the frame resolves promptly.

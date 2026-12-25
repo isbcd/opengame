@@ -227,7 +227,7 @@ it('uses server time when the client is ahead and clears the deadline on pagehid
   await act(async () => root.render(<Hosted />));
   expect(visible).toBe(true);
   const timers = vi.getTimerCount();
-  await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+  await act(async () => { document.body.dispatchEvent(new PageTransitionEvent('pagehide', { bubbles: true })); });
   expect(vi.getTimerCount()).toBeLessThan(timers);
   await act(async () => vi.advanceTimersByTimeAsync(20_000));
   expect(cancel).toHaveBeenCalledOnce();
