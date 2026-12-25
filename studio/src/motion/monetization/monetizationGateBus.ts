@@ -17,7 +17,7 @@ import {
 import type { EntitlementHookId } from '../../../../tracking/events.ts';
 import type { CloudAccountSummary, CloudWorkspaceSummary } from '../AccountSettings';
 import { getHostedSubscriptionAccount, type HostedSubscriptionAccount } from '../accountOffer';
-import { jobErrorCode } from '../jobErrors';
+import { readGenerationJobErrorCode } from '../../../../shared/failure-card-gate';
 import type { Fields } from '../reporting';
 import * as trackingV2 from '../trackingV2';
 import { notifyProvidersChanged } from '../useProviderDirectory';
@@ -285,7 +285,7 @@ export function resolveFailureCardGate(
     job.modality === 'image' || job.modality === 'video' || job.modality === 'audio'
       ? job.modality
       : (context.fallbackModality ?? 'image');
-  const code = jobErrorCode(job);
+  const code = readGenerationJobErrorCode(job);
   const gate = detectMonetizationGateFromError(
     { code, message: !code || code === 'rate_limited' ? job.error : undefined },
     {
