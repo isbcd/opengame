@@ -137,13 +137,34 @@ export function checkAvailability({ browser, entry, manifest }) {
       assert.equal(host.activeSubscriptions(), 0);
     });
 
-    test(`a ${mode} billing capability keeps the signed-in composer usable`, async t => {
+    const billingTest = `a ${mode} billing capability keeps the signed-in composer usable`;
+    test(billingTest, t => checkBilling(t, true));
+    if (mode === "degraded") {
+      test("billing recovery cannot show the campaign while Pilot is offline", t => checkBilling(t, false));
+    }
+
+    async function checkBilling(t, online) {
       const { document } = browser(t, "/studios/game?mode=game");
       const element = document.body.appendChild(document.createElement("div"));
       t.mock.method(Date, "now", () => Date.parse("2026-12-15T12:00:00Z"));
       const host = createFakeHost({
         product: manifest.name, ...offer("billing@1"),
         state: { account: { state: "signed-in", user: { id: "owner" } }, billing: { available: false } },
+      });
+      // The release server otherwise returns 503 for API routes, leaving readiness to a retry timer.
+      const fetch = globalThis.fetch;
+      t.mock.method(globalThis, "fetch", async (input, init) => {
+        const path = new URL(input instanceof Request ? input.url : input, document.baseURI).pathname;
+        if (!path.endsWith("/agent-runtimes")) return fetch(input, init);
+        return Response.json({
+          deploymentMode: "cloud", defaultRuntimeId: "service:pilot", localDirectAvailable: false, tokens: [],
+          runtimes: [{
+            id: "service:pilot", kind: "remote-service", name: "Cloud", status: online ? "online" : "offline",
+            runnableAgentIds: online ? ["pilot"] : [],
+            agents: [{ id: "pilot", label: "Cloud", installed: true, auth: "signed-in",
+              models: online ? [{ id: "provider/chat", label: "Fixture Chat", default: true }] : [] }],
+          }],
+        });
       });
       const { mount } = await import(entry);
       let handle;
@@ -154,7 +175,13 @@ export function checkAvailability({ browser, entry, manifest }) {
         const upgrade = () => document.querySelector(".om-sa-model-yearend-cta");
         assert.equal(upgrade(), null);
         await act(async () => { host.emit("billing@1", "summaryChanged", { available: true, plan: "free" }); });
-        assert.equal(Boolean(upgrade()), mode === "degraded");
+        if (online) {
+          assert.match(document.querySelector(".om-sa-model-list").textContent, /Fixture Chat/);
+          assert.equal(Boolean(upgrade()), mode === "degraded");
+        } else {
+          assert.match(document.querySelector(".om-sa-model-list").textContent, /Cloud models are temporarily unavailable/);
+          assert.equal(upgrade(), null);
+        }
         await act(async () => { host.emit("billing@1", "summaryChanged", { available: false }); });
         assert.equal(upgrade(), null);
         const calls = host.calls.filter(call => call.capability === "billing@1");
@@ -168,6 +195,6 @@ export function checkAvailability({ browser, entry, manifest }) {
         await act(async () => handle.unmount());
       }
       assert.equal(host.activeSubscriptions(), 0);
-    });
+    }
   }
 }
