@@ -1,4 +1,4 @@
-import type { GoogleAccountsIdApi, GoogleCredentialResponse, GooglePromptMomentNotification } from './googleIdentityTypes';
+import type { GoogleCredentialResponse, GooglePromptMomentNotification } from './googleIdentityTypes';
 export type { GoogleAccountsIdApi, GoogleAccountsIdInitializeConfig, GoogleCredentialResponse, GooglePromptMomentNotification } from './googleIdentityTypes';
 import { normalizeLoginErrorCode, sanitizeTelemetryCode, type RegisteredLoginErrorCode } from './oneTapErrors';
 export type { RegisteredLoginErrorCode } from './oneTapErrors';
@@ -24,8 +24,8 @@ import { resolveV2PageArrival } from '../router/routeRegistry';
 import { startAmrSessionSync } from './amrSessionSync';
 import { publicUrl } from '../utils/publicBase';
 
-export const GOOGLE_GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client' as const;
-export const GOOGLE_GIS_LOAD_TIMEOUT_MS = 5000;
+import { GOOGLE_GIS_LOAD_TIMEOUT_MS, loadGoogleGisScript } from './googleIdentityScript';
+export { GOOGLE_GIS_LOAD_TIMEOUT_MS, GOOGLE_GIS_SCRIPT_URL, loadGoogleGisScript } from './googleIdentityScript';
 export const MOTION_ONETAP_DELAY_MS = 2000;
 export const ONETAP_EXCHANGE_TIMEOUT_MS = 15_000;
 export const ONETAP_SUPPRESSED_ONCE_KEY = 'od_onetap_suppressed_once' as const;
@@ -206,72 +206,6 @@ export function consumeOneTapLogoutSuppression(): boolean {
   }
 
   return suppressed;
-}
-
-export function loadGoogleGisScript(timeoutMs = GOOGLE_GIS_LOAD_TIMEOUT_MS, signal?: AbortSignal): Promise<GoogleAccountsIdApi> {
-  if (typeof window === 'undefined' || typeof document === 'undefined') {
-    return Promise.reject(new Error('script_load_failed'));
-  }
-  const existingApi = window.google?.accounts?.id;
-  if (existingApi) {
-    return Promise.resolve(existingApi);
-  }
-
-  return new Promise<GoogleAccountsIdApi>((resolve, reject) => {
-    let settled = false;
-    let scriptEl = document.querySelector<HTMLScriptElement>(
-      `script[src="${GOOGLE_GIS_SCRIPT_URL}"]`,
-    );
-
-    const cleanup = () => {
-      window.clearTimeout(timer);
-      signal?.removeEventListener('abort', fail);
-      scriptEl?.removeEventListener('load', onLoad);
-      scriptEl?.removeEventListener('error', onError);
-    };
-
-    const fail = () => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(new Error('script_load_failed'));
-    };
-
-    const onLoad = () => {
-      if (settled) return;
-      const api = window.google?.accounts?.id;
-      if (!api) {
-        fail();
-        return;
-      }
-      settled = true;
-      cleanup();
-      resolve(api);
-    };
-
-    const onError = () => {
-      fail();
-    };
-
-    const timer = window.setTimeout(fail, timeoutMs);
-    signal?.addEventListener('abort', fail, { once: true });
-
-    if (!scriptEl) {
-      scriptEl = document.createElement('script');
-      scriptEl.src = GOOGLE_GIS_SCRIPT_URL;
-      scriptEl.async = true;
-      scriptEl.defer = true;
-      scriptEl.addEventListener('load', onLoad);
-      scriptEl.addEventListener('error', onError);
-      document.head.appendChild(scriptEl);
-    } else {
-      scriptEl.addEventListener('load', onLoad);
-      scriptEl.addEventListener('error', onError);
-      if (window.google?.accounts?.id) {
-        onLoad();
-      }
-    }
-  });
 }
 
 function readCleanString(raw: unknown): string | undefined {

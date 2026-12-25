@@ -77,7 +77,6 @@ import {
   DESKTOP_OIDC_CTX_COOKIE_NAME,
   OIDC_INTENT_COOKIE_NAME,
   OIDC_TX_COOKIE_NAME,
-  ONETAP_BINDING_MAX_TTL_SEC,
   ONETAP_CTX_COOKIE_NAME,
   ONETAP_CTX_COOKIE_PREFIX,
   ONETAP_CTX_TTL_SEC,
@@ -90,6 +89,7 @@ import {
   oidcEndSessionOnLogoutCacheKey,
   oidcIdTokenCacheKey,
   amrPilotSessionCacheKey,
+  oneTapBindingTtlSec,
   oneTapChallengeCookieName,
   oneTapRevokedBindingCacheKey,
   oneTapSessionBindingCacheKey,
@@ -1362,27 +1362,13 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         });
 
         const issuedAt = Date.now();
-        const bindingTtlSec = Math.min(
-          ONETAP_BINDING_MAX_TTL_SEC,
-          Math.floor((Date.parse(challenge.expiresAt) - issuedAt) / 1000),
-        );
-        if (!Number.isFinite(bindingTtlSec) || bindingTtlSec < 1) {
+        const bindingTtlSec = oneTapBindingTtlSec(challenge.expiresAt, issuedAt);
+        if (bindingTtlSec === null) {
           return c.json({ code: 'CHALLENGE_INVALID', message: 'Invalid One Tap challenge expiry.' }, 400);
         }
         // Keep explicit intent for the same window as the binding, until exchange.
-        if (explicit) {
-          await rememberExplicitOneTapChallenge(
-            deps.cache,
-            browserBindingHash,
-            bindingTtlSec,
-          );
-        }
-        await rememberIssuedOneTapBinding(
-          deps.cache,
-          challenge.challengeId,
-          browserBindingHash,
-          bindingTtlSec,
-        );
+        if (explicit) await rememberExplicitOneTapChallenge(deps.cache, browserBindingHash, bindingTtlSec);
+        await rememberIssuedOneTapBinding(deps.cache, challenge.challengeId, browserBindingHash, bindingTtlSec);
         const cookieName = oneTapChallengeCookieName(challenge.challengeId);
         const headers = new Headers({
           'content-type': 'application/json; charset=utf-8',

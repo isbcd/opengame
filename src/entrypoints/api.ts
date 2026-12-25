@@ -389,7 +389,7 @@ import {
 import { ShutdownCoordinator, closeHttpServerWithDrain, retireDrainingSockets } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
 import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
-import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin, studioDocumentPolicies } from './studio-document-headers.ts';
+import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin, oneTapGuestProbeMeta, studioDocumentPolicies } from './studio-document-headers.ts';
 import { missingStudioBuildAssetResponse } from './studio-build-assets.ts';
 export { buildStudioDocumentSecurityHeaders };
 import {
@@ -5899,19 +5899,11 @@ export function createApiApp(deps: CreateApiAppDeps): {
         ? `<meta name="cloud-features" content="${designStudioEnabled ? 'gameStudio,designStudio' : 'gameStudio'}">` : '';
       const previewOriginMeta = previewHostIsolationEnabled && previewOriginUrl
         ? `<meta name="openmotion-preview-origin" content="${previewOriginUrl.origin}">` : '';
-      // Expose the browser request's auth hint (`guest` when OIDC has no session cookie or
-      // Authorization header) and One Tap availability so Studio skips auth-only cold-load
-      // fetches for guests without delaying sign-in transitions.
-      // Validate the selected browser session before including authenticated editor preloads.
+      // Validate the browser session before advertising guest probes or private editor preloads.
       const { cookies: browserCookies, hasSession: hasValidBrowserSession, cloudAuthState } = page;
       const embeddedAuth = Boolean(embeddedAuthConfigured(config) && authDeps.cache?.getdel && authDeps.amrIdentity);
-      // Only the public HTTPS account service can confirm a first-time guest.
-      const accountOrigin = oneTapEnabled && cloudAuthState === 'guest' && !notFoundRoute
-        && !previewHostRequests.has(c.req.raw) && config.OPENDESIGN_API_URL
-        ? new URL(config.OPENDESIGN_API_URL) : null;
-      const guestProbe = accountOrigin?.protocol === 'https:' && config.OIDC_ISSUER
-        && accountOrigin.origin === new URL(config.OIDC_ISSUER).origin
-        ? ` data-one-tap-account-origin="${accountOrigin.origin}"` : '';
+      const guestProbe = oneTapEnabled && cloudAuthState === 'guest' && !notFoundRoute && !previewHostRequests.has(c.req.raw)
+        ? oneTapGuestProbeMeta(config) : '';
       const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuth ? '1' : '0'}"${guestProbe}${mergedSiteAmrSignoutMeta(config, c.req.raw)}>`;
       // Only a direct, explicit project open needs the editor inventory and root source.
       // The normal authenticated GETs consume these navigation-scoped browser preloads.

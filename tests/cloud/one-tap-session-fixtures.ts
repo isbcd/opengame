@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { it } from 'node:test';
 import {
   AmrIdentityClient, InMemoryAuthCache, InMemoryAuthStore, createAuthRoutes,
   oneTapChallengeCookieName, SESSION_COOKIE_NAME,
@@ -6,7 +7,7 @@ import {
 import { AmrPilotAuthClient } from '../../src/auth/amr-pilot-auth.ts';
 import type { AppConfig } from '../../src/infra/config.ts';
 
-export function oneTapSessionFixture(config: AppConfig, lifetimeMs = 300_000) {
+function oneTapSessionFixture(config: AppConfig, lifetimeMs = 300_000) {
   const consumed = new Set<string>();
   const store = new InMemoryAuthStore();
   const cache = new InMemoryAuthCache();
@@ -78,4 +79,58 @@ export async function checkExplicitSessions(
     assert.equal(status.authenticated, terminal !== 'cancel');
     if (terminal === 'finish') previousSession = `${SESSION_COOKIE_NAME}=${session}`;
   }
+}
+
+export function registerOneTapBindingTests(
+  makeConfig: () => AppConfig, extractCookieValue: (headers: string[], name: string) => string | null,
+) {
+  for (const minutes of [6, 14, 15]) {
+    it(`checks the One Tap binding after ${minutes} minutes`, async t => {
+      t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const { post, consumed, cache } = oneTapSessionFixture(makeConfig(), 900_000);
+      const writes = t.mock.method(cache, 'set');
+      const issue = await post('/auth/one-tap/challenge', {});
+      const { challengeId } = await issue.json() as { challengeId: string };
+      const name = oneTapChallengeCookieName(challengeId);
+      const cookie = name + '=' + extractCookieValue(issue.headers.getSetCookie(), name);
+      const exchange = (binding = cookie) => post('/auth/one-tap', { challengeId, idToken: 'fixture' }, binding);
+      t.mock.timers.tick(minutes * 60_000);
+      assert.equal((await exchange(name + '=other')).status, 400);
+      assert.equal(consumed.size, 0);
+      const result = await exchange();
+      assert.equal(result.status, minutes < 15 ? 200 : 400);
+      assert.equal(consumed.size, minutes < 15 ? 1 : 0);
+      assert.match(issue.headers.get('set-cookie')!, /Max-Age=900\b/);
+      if (minutes === 15) return;
+      assert.equal((await exchange()).status, 400, 'AMR refuses a consumed challenge');
+      const session = extractCookieValue(result.headers.getSetCookie(), SESSION_COOKIE_NAME);
+      const other = await post('/auth/one-tap/challenge', {});
+      const otherId = (await other.json() as { challengeId: string }).challengeId;
+      const otherName = oneTapChallengeCookieName(otherId);
+      const otherCookie = otherName + '=' + extractCookieValue(other.headers.getSetCookie(), otherName);
+      assert.equal((await post('/auth/logout', {}, `${SESSION_COOKIE_NAME}=${session}; ${otherCookie}`)).status, 200);
+      const barrier = writes.mock.calls.find(call => call.arguments[0].startsWith('om:onetap:logout-user:'));
+      assert.equal(barrier?.arguments[2], 300);
+      t.mock.timers.tick(360_000);
+      assert.equal((await post('/auth/one-tap', { challengeId: otherId, idToken: 'fixture' }, otherCookie)).status, 409);
+      assert.equal(consumed.size, 1);
+    });
+  }
+
+  it('caps long challenges, rounds partial seconds down and refuses expired challenges', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    for (const [ms, seconds] of [[1_800_000, 900], [43_900, 43], [0, 0]] as const) {
+      const { post, cache } = oneTapSessionFixture(makeConfig(), ms);
+      const writes = t.mock.method(cache, 'set');
+      const result = await post('/auth/one-tap/challenge', {});
+      if (!seconds) {
+        assert.equal(result.status, 400);
+        assert.equal(result.headers.has('set-cookie'), false);
+        assert.equal(writes.mock.callCount(), 0);
+        continue;
+      }
+      assert.ok(result.headers.get('set-cookie')?.includes('Max-Age=' + seconds));
+      assert.equal(writes.mock.calls[0].arguments[2], seconds);
+    }
+  });
 }
