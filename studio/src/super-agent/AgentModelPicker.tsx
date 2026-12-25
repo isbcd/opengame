@@ -326,7 +326,7 @@ export function AgentModelPicker({
   const previews = activeRailChoice?.ready ? locked.filter(model => matchesChatModel(model, query)) : [];
   const footerPlan = previews[0]?.minPlan;
   const mixedPlans = !onGuestPick && previews.some(model => model.minPlan !== footerPlan);
-  const showYearEnd = campaign && !locked.length && !query;
+  const showYearEnd = campaign && !locked.length && !query && runtimeOnline && activeRailChoice?.ready;
   const showPricing = mixedPlans || showYearEnd;
   const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId, modality: 'all' }, { enabled: showPricing && !isUltra && !cloudWeb });
   const canBookmarkCurrent = Boolean(!query && currentEngineChoice?.ready && selectedModelMeta);

@@ -61,7 +61,7 @@ async function mount(props: {
         studioId={props.studioId}
         onGuestPick={props.onGuestPick}
         activeRuntime={props.locked ? {
-          id: 'service:pilot', kind: 'remote-service', name: 'Cloud', status: 'online', agents: [pilot], runnableAgentIds: [],
+          id: 'service:pilot', kind: 'remote-service', name: 'Cloud', status: props.offline ? 'offline' : 'online', agents: [pilot], runnableAgentIds: [],
         } : undefined}
         compact={props.compact}
         noRunnableAgent={props.noRunnableAgent}
@@ -418,4 +418,18 @@ it.each([mixedPreviews, mixedPreviews.slice(0, 1)].map(locked => ({ locked })))(
   await mount({ locked, offline: true });
   expect(document.querySelector('[data-locked]')).toBeNull();
   expect(footer()).toBeNull();
+});
+
+it('hides the campaign and skips exposure when Pilot grants are unavailable', async () => {
+  vi.spyOn(campaign, 'useBlackFridayActive').mockReturnValue(true);
+  vi.spyOn(accounts, 'useAccountSummary').mockReturnValue({
+    account: { state: 'signed-in', plan: 'free' }, error: false, refresh: vi.fn(), setAccount: vi.fn(),
+  } as ReturnType<typeof accounts.useAccountSummary>);
+  setCachedCloudDisklessMode(true);
+  const view = vi.spyOn(yearEnd, 'reportYearEndView');
+  const viewV2 = vi.spyOn(yearEnd, 'reportYearEndViewV2');
+  await mount({ locked: [], offline: true, models: [] });
+  expect(footer()).toBeNull();
+  expect(view).not.toHaveBeenCalled();
+  expect(viewV2).not.toHaveBeenCalled();
 });

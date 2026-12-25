@@ -290,6 +290,11 @@ describe('public cloud model catalog and fallback', () => {
       return agent.previewModels;
     }));
     const initial = await both();
+    const unavailable = (await pilotPickerDirectory(null, '', 'signed-in')).runtimes[0];
+    assert.equal(unavailable.status, 'offline');
+    assert.deepEqual(unavailable.agents[0].models, []);
+    assert.equal(unavailable.agents[0].previewModels, undefined);
+    assert.equal(reads, 1);
     assert.deepEqual(initial.map(rows => rows?.[0].id), [grants[1].id, grants[0].id]);
     down = true;
     now = 29 * 60_000;
