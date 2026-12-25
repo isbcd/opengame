@@ -53,4 +53,4 @@ export const cards: ShowcaseCard[] = [
 export const modelIcons = [
   'claude-color', 'openai', 'gemini-color', 'models/bytedance-color', 'models/happywan',
   'models/elevenlabs', 'deepseek-color', 'kimi-color', 'minimax-color', 'grok', 'models/hunyuan-color',
-].map(name => `/design-system/providers/${name}.svg`);
+].map(name => ({ src: `/design-system/providers/${name}.svg`, tile: name === 'models/happywan' }));

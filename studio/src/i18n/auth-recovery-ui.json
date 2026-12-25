@@ -59,14 +59,16 @@
     "Sign up with your work email for 2× free credits.": "使用工作邮箱注册，可获双倍免费积分。",
     "Enter your password to continue.": "请输入密码以继续。",
     "Resend in {seconds}s": "{seconds} 秒后重新发送",
-    "or": "或",
-    "Remix Viral Videos": "二创热门视频",
-    "Brand Ads": "品牌广告",
-    "Prototypes": "原型",
-    "AAA Worlds": "3A 游戏",
-    "Hit Games": "热门游戏",
+    "or": "或使用邮箱",
+    "Remix Viral Videos": "复刻爆款视频",
+    "Brand Ads": "生成品牌广告",
+    "Prototypes": "生成原型",
+    "AAA Worlds": "生成3A大作",
+    "Hit Games": "生成爆款游戏",
     "UI Systems": "设计系统",
-    "Generate Images": "生成图片"
+    "Generate Images": "生成图片",
+    "Continue with {provider}": "使用 {provider} 继续",
+    "Enter your email address (work email recommended)": "输入邮箱地址（推荐企业邮箱）"
   },
   "ja": {
     "Signing out…": "ログアウト中…",
@@ -135,7 +137,9 @@
     "AAA Worlds": "AAAゲーム",
     "Hit Games": "人気ゲーム",
     "UI Systems": "UIシステム",
-    "Generate Images": "画像生成"
+    "Generate Images": "画像生成",
+    "Continue with {provider}": "次で続行 {provider}",
+    "Enter your email address (work email recommended)": "メールアドレスを入力（勤務先のメールを推奨）"
   },
   "ko": {
     "Signing out…": "로그아웃 중…",
@@ -204,7 +208,9 @@
     "AAA Worlds": "AAA 게임",
     "Hit Games": "인기 게임",
     "UI Systems": "UI 시스템",
-    "Generate Images": "이미지 생성"
+    "Generate Images": "이미지 생성",
+    "Continue with {provider}": "다음으로 계속 {provider}",
+    "Enter your email address (work email recommended)": "이메일 주소 입력 (직장 이메일 권장)"
   },
   "de": {
     "Signing out…": "Abmeldung läuft…",
@@ -273,7 +279,9 @@
     "AAA Worlds": "AAA-Welten",
     "Hit Games": "Topspiele",
     "UI Systems": "UI-Systeme",
-    "Generate Images": "Bilder erstellen"
+    "Generate Images": "Bilder erstellen",
+    "Continue with {provider}": "Weiter mit {provider}",
+    "Enter your email address (work email recommended)": "E-Mail-Adresse eingeben (geschäftliche E-Mail empfohlen)"
   },
   "fr": {
     "Signing out…": "Déconnexion en cours…",
@@ -342,7 +350,9 @@
     "AAA Worlds": "Univers AAA",
     "Hit Games": "Jeux phares",
     "UI Systems": "Systèmes UI",
-    "Generate Images": "Créer des images"
+    "Generate Images": "Créer des images",
+    "Continue with {provider}": "Continuer avec {provider}",
+    "Enter your email address (work email recommended)": "Saisissez votre adresse e-mail (e-mail professionnel recommandé)"
   },
   "ru": {
     "Signing out…": "Выход…",
@@ -411,7 +421,9 @@
     "AAA Worlds": "Миры AAA",
     "Hit Games": "Хиты игр",
     "UI Systems": "UI-системы",
-    "Generate Images": "Создать изображения"
+    "Generate Images": "Создать изображения",
+    "Continue with {provider}": "Продолжить через {provider}",
+    "Enter your email address (work email recommended)": "Введите адрес электронной почты (желательно рабочий)"
   },
   "es": {
     "Signing out…": "Cerrando sesión…",
@@ -480,7 +492,9 @@
     "AAA Worlds": "Mundos AAA",
     "Hit Games": "Juegos top",
     "UI Systems": "Sistemas UI",
-    "Generate Images": "Crear imágenes"
+    "Generate Images": "Crear imágenes",
+    "Continue with {provider}": "Continuar con {provider}",
+    "Enter your email address (work email recommended)": "Introduce tu correo electrónico (preferiblemente de trabajo)"
   },
   "pt-BR": {
     "Signing out…": "Saindo…",
@@ -549,7 +563,9 @@
     "AAA Worlds": "Mundos AAA",
     "Hit Games": "Sucessos",
     "UI Systems": "Sistemas UI",
-    "Generate Images": "Criar imagens"
+    "Generate Images": "Criar imagens",
+    "Continue with {provider}": "Continuar com {provider}",
+    "Enter your email address (work email recommended)": "Digite seu e-mail (de preferência profissional)"
   },
   "it": {
     "Signing out…": "Disconnessione…",
@@ -618,7 +634,9 @@
     "AAA Worlds": "Mondi AAA",
     "Hit Games": "Giochi top",
     "UI Systems": "Sistemi UI",
-    "Generate Images": "Crea immagini"
+    "Generate Images": "Crea immagini",
+    "Continue with {provider}": "Continua con {provider}",
+    "Enter your email address (work email recommended)": "Inserisci il tuo indirizzo email (preferibilmente di lavoro)"
   },
   "tr": {
     "Signing out…": "Çıkış yapılıyor…",
@@ -687,6 +705,8 @@
     "AAA Worlds": "AAA dünyaları",
     "Hit Games": "Hit oyunlar",
     "UI Systems": "UI sistemleri",
-    "Generate Images": "Görsel oluştur"
+    "Generate Images": "Görsel oluştur",
+    "Continue with {provider}": "Şununla devam et: {provider}",
+    "Enter your email address (work email recommended)": "E-posta adresinizi girin (iş e-postası önerilir)"
   }
 }

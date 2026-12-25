@@ -37,7 +37,7 @@ function Artwork({ card, motion }: { card: ShowcaseCard; motion: boolean }) {
   }, [remote]);
 
   return <div className="om-auth-tile" data-art={card.slot}>
-    <img src={card.fallback} alt="" />
+    {!ready && <img src={card.fallback} alt="" />}
     {remote && <img ref={poster} src={card.poster?.url} alt="" hidden={!ready} decoding="async" />}
     {motion && ready && card.clip && <video src={card.clip.url} autoPlay muted playsInline loop
       onPlaying={event => { event.currentTarget.dataset.playing = 'true'; }}
@@ -55,8 +55,8 @@ export function SignInShowcase() {
     <div className="om-auth-lockup">
       <h2><span className="sr-only">OpenDesign</span></h2>
       <div className="om-auth-models" aria-hidden="true">
-        <div>{[0, 1].map(copy => modelIcons.map(src =>
-          <img key={copy + src} src={src} alt="" onError={event => { event.currentTarget.hidden = true; }} />))}</div>
+        <div>{[0, 1].map(copy => modelIcons.map(({ src, tile }) =>
+          <img key={copy + src} src={src} data-tile-icon={tile || undefined} alt="" onError={event => { event.currentTarget.hidden = true; }} />))}</div>
       </div>
     </div>
   </>;

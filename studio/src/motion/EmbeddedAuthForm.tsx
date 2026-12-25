@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Eye, EyeSlash, RemixIcon } from '../../../packages/design-system/react/RemixIcons';
+import { Eye, EyeSlash } from '../../../packages/design-system/react/RemixIcons';
+import LoginIcon from 'open-design-ui/icons/login-circle-line';
 import { AuthProviderIcon } from '../../../packages/design-system/react/AuthProviderIcon';
 import { authCaptureAttributes } from '../../../packages/observability/auth-privacy';
 import { EmbeddedTurnstile } from './EmbeddedTurnstile';
@@ -173,7 +174,7 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
           <Button type="button" key={provider} variant="secondary" className="om-auth-control om-auth-provider"
             data-auth-provider={provider} aria-description={english ? 'This opens hosted sign-in.' : t('Opens provider page')} disabled={busy}
             onClick={() => void props.onProvider(provider)}>
-            <AuthProviderIcon provider={provider} /><span>{t('Continue with')} {providerNames[provider]}</span>
+            <AuthProviderIcon provider={provider} /><span>{t('Continue with {provider}', { provider: providerNames[provider] })}</span>
           </Button>)}
       </div>
       {emailEnabled && <div className="om-auth-divider">{t('or')}</div>}
@@ -185,7 +186,7 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
           : t('Sign up with your work email for 2× free credits.')}</div>
         <input className="om-field om-auth-control" type="email" name="email"
           aria-invalid={errorCode === 'EMAIL_DOMAIN_BLOCKED'} autoComplete="email" required maxLength={254}
-          aria-label={t(english ? 'Email address' : 'Email')} placeholder={t(props.compact || !english ? 'Enter your email address' : 'Enter your email address (work email recommended)')}
+          aria-label={t(english ? 'Email address' : 'Email')} placeholder={t(props.compact ? 'Enter your email address' : 'Enter your email address (work email recommended)')}
           value={email} onChange={event => { setErrorCode(''); setEmail(event.target.value); }} disabled={locked} />
       </> : <div className="om-auth-account"><span>{email}</span>
         <Button type="button" variant="ghost" disabled={busy} onClick={props.onRestart}>{t('Change')}</Button>
@@ -226,7 +227,7 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
       {restart && <Button type="button" variant="ghost" onClick={props.onRestart}>{t('Start again')}</Button>}
       <Button className="om-auth-control" type="submit" variant="primary" loading={busy}
         disabled={locked || ((!verifying && !profile) && missingToken)}>
-        {!busy && <RemixIcon name="login-box-line" size={16} />}{t(action)}
+        {!busy && <LoginIcon aria-hidden="true" size={16} />}{t(action)}
       </Button>
     </form>}
     <div className="om-auth-footer">

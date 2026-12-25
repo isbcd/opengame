@@ -258,8 +258,21 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           if (slow) {
             posters.resolve();
             await showcase.locator('img[src^="https:"]').evaluateAll(images => Promise.all(images.map(image => image.decode())));
+            await page.waitForFunction(() => document.querySelectorAll('.om-auth-tile img').length === 8);
+            assert.equal(await showcase.locator('img[src^="https:"]:visible').count(), 5);
             assert.equal(await showcase.locator('video').count(), 0, 'reduced motion keeps still posters');
             await page.emulateMedia({ reducedMotion: 'no-preference' });
+            await closeButton.hover();
+            await closeButton.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
+            assert.equal(await closeButton.evaluate(node => {
+              const css = getComputedStyle(node);
+              return css.backgroundColor !== 'rgba(0, 0, 0, 0)' && parseFloat(css.borderRadius) >= node.clientWidth / 2;
+            }), true, 'close gets a round hover surface');
+            await page.mouse.down();
+            await closeButton.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
+            assert.equal(await closeButton.evaluate(node => new DOMMatrix(getComputedStyle(node).transform).a), 0.95);
+            await page.mouse.move(0, 0);
+            await page.mouse.up();
             await page.waitForFunction(() => document.querySelectorAll('.om-auth-tile video').length === 3);
             assert.ok(await showcase.locator('video').evaluateAll(items => items.every(video => video.muted && video.playsInline && video.loop)));
             await page.emulateMedia({ reducedMotion: 'reduce' });
