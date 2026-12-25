@@ -1,4 +1,3 @@
-import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
 import { useI18n } from "../i18n/I18n";
 import { useState, useRef, type CSSProperties } from "react";
@@ -99,11 +98,12 @@ export function AskAgentModal({
               {selectionLabel.length > 50 ? `${selectionLabel.slice(0, 49)}…` : selectionLabel}
             </p>
           </div>
-          <IconButton variant="plain"
+          <Button variant="plain"
             className="p-1 rounded-md text-text-2 hover:text-text-0 hover:bg-hover active:scale-[0.98]"
             onClick={onClose}
             aria-label={t("Close")}
-            icon={<svg
+          >
+            <svg
               width="14"
               height="14"
               viewBox="0 0 24 24"
@@ -114,8 +114,8 @@ export function AskAgentModal({
             >
               <line x1="18" y1="6" x2="6" y2="18" />
               <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>}
-          />
+            </svg>
+          </Button>
         </div>
         <div className="px-5 py-4 space-y-3">
           <textarea

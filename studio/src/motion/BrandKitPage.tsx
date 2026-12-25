@@ -1,5 +1,6 @@
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
+import { Input } from "open-design-ui/input";
+import { Modal } from "open-design-ui/modal";
 import { brandCard } from "./brandKitClient";
 import { Dialog } from "@base-ui/react/dialog";
 import { BrandLogo } from "../../../packages/design-system/react/BrandLogo";
@@ -7,7 +8,6 @@ import { GalleryIntro } from "./GalleryIntro";
 import { brandKitContributionUrl } from "./templateContribution";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n/I18n";
-import { RemixIcon } from "../icons/RemixIcons";
 import { Tooltip } from "../components/ui/Tooltip";
 import { Skeleton } from "../components/ui/Skeleton";
 import { OpenDesignLoadingMark } from "../components/ui/OpenDesignLoadingMark";
@@ -19,11 +19,13 @@ import { TemplateGalleryCard } from "./TemplateGalleryCard";
 import { useTemplatePlayback } from "./useTemplatePlayback";
 import type { GalleryTemplate } from "../../../shared/catalog";
 import { rankSearchResults } from "../../../shared/fuzzy-search";
-import { brandCoverRevision } from "../../../shared/brand-catalog";
+import { brandCoverRevision, type BrandCatalogEntry } from "../../../shared/brand-catalog";
 import { buildSuperAgentHandoff } from "../../../shared/capability-hub";
+import { useIsKnownCloudGuest } from "../utils/cloudRuntime";
+import { useAccountSummary } from "./AccountSettings";
+import { openEntitlementModal, useCloudWebMode } from "./entitlementModalBus";
 import { useOptionalWorkspaceChrome } from "./WorkspaceChromeContext";
 import { BrandCatalogGallery } from "./BrandCatalogGallery";
-import { SettingsDialog } from "./settingsPrimitives";
 import { BrandKitDetail } from "./BrandKitDetail";
 import { GallerySearchField, GallerySortMenu } from "./GalleryFilters";
 import {
@@ -41,6 +43,26 @@ import '../../../packages/design-system/studio/discovery.css';
 import '../../../packages/design-system/studio/media-detail.css';
 import './assets.css';
 import "./brand-kits.css";
+import { RiAddLine, RiCloseLine, RiDeleteBinLine, RiErrorWarningLine, RiLink, RiLoginBoxLine, RiPaletteLine, RiSearchLine, RiTimeLine } from "open-design-ui/icons";
+
+function catalogEntryToPreviewKit(entry: BrandCatalogEntry): BrandKit {
+  return {
+    id: `catalog:${entry.id}`,
+    catalogId: entry.id,
+    kind: "brand-kit",
+    name: entry.name,
+    url: entry.websiteUrl || entry.sourceUrl,
+    websiteUrl: entry.websiteUrl,
+    category: entry.category,
+    state: "ready",
+    progress: 100,
+    createdAt: "",
+    updatedAt: "",
+    preview: false,
+    packagePath: "",
+    sample: entry.sample,
+  };
+}
 
 const sameKitList = (previous: BrandKit[] | undefined, next: BrandKit[]) => Boolean(previous && previous.length === next.length && previous.every((kit, index) => {
   const candidate = next[index];
@@ -78,12 +100,22 @@ export function BrandKitPage({
   const { t, locale } = useI18n(),
     chrome = useOptionalWorkspaceChrome(),
     toast = useToast();
+  const cloudWeb = useCloudWebMode();
+  const knownCloudGuest = useIsKnownCloudGuest();
+  const { account } = useAccountSummary({ enabled: cloudWeb });
   const [kits, setKits] = useState<BrandKit[]>(),
+    [catalogEntries, setCatalogEntries] = useState<BrandCatalogEntry[]>([]),
+    [guestPreviewKit, setGuestPreviewKit] = useState<BrandKit | null>(null),
+    [authRequired, setAuthRequired] = useState(false),
     [error, setError] = useState(false),
     [deferred, setDeferred] = useState(false),
     [revision, setRevision] = useState(0),
     [query, setQuery] = useState(""),
     [busy, setBusy] = useState(false);
+  const isCloudGuest = (cloudWeb && (knownCloudGuest || account?.state === "signed-out" || Boolean(chrome?.guestMode))) || authRequired;
+  const promptGuestSignIn = useCallback(() => {
+    openEntitlementModal({ mode: "guest", hookId: "template_use" });
+  }, []);
   const collectionRoute = selectedId === null || selectedId === "official" ? "official" : selectedId === "mine" ? "mine" : null;
   const detailId = collectionRoute === null && selectedId !== "new" ? selectedId : null;
   const [detailCollection, setDetailCollection] = useState<BrandCollection>(detailId ? "mine" : "official");
@@ -96,8 +128,15 @@ export function BrandKitPage({
   const root = useRef<HTMLDivElement>(null),
     [priority, setPriority] = useState<string | null>(null);
   useEffect(() => { if (collectionRoute) setDetailCollection(collectionRoute); }, [collectionRoute]);
+  useEffect(() => { if (!isCloudGuest && guestPreviewKit) setGuestPreviewKit(null); }, [isCloudGuest, guestPreviewKit]);
   useEffect(() => {
-    if (deferred) return;
+    if (deferred || isCloudGuest) {
+      if (isCloudGuest) {
+        setKits([]);
+        setError(false);
+      }
+      return;
+    }
     let disposed = false,
       request: AbortController | undefined,
       timer: ReturnType<typeof setTimeout> | undefined;
@@ -117,6 +156,13 @@ export function BrandKitPage({
         }
       } catch (err) {
         if (disposed) return;
+        const status = err && typeof err === "object" && "status" in err ? (err as { status?: number }).status : undefined;
+        if (status === 401) {
+          setAuthRequired(true);
+          setKits([]);
+          setError(false);
+          return;
+        }
         if (isDeferredP2Error(err)) {
           setDeferred(true);
           setError(false);
@@ -142,7 +188,7 @@ export function BrandKitPage({
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [revision, deferred]);
+  }, [revision, deferred, isCloudGuest]);
   const cards = useMemo(() => new Map((kits || []).map(kit => [kit.id, brandCard(kit, t("Style only"))])), [kits, t]);
   const filtered = useMemo(() => {
     if (!kits) return [];
@@ -169,7 +215,7 @@ export function BrandKitPage({
     priority,
     true,
   );
-  const selected = kits?.find((kit) => kit.id === detailId);
+  const selected = guestPreviewKit ?? kits?.find((kit) => kit.id === detailId);
   // One page view per visit; one detail view per opened kit, reported once its record is loaded.
   useEffect(() => { tracking.reportBrandKitPageView(collection, hasProject); }, []);
   const detailView = useRef<string | undefined>(undefined);
@@ -177,7 +223,13 @@ export function BrandKitPage({
     detailView.current = selected ? tracking.newTrackingId() : undefined;
     if (selected && detailView.current) tracking.reportBrandDetailShown(selected, detailView.current);
   }, [selected?.id]);
-  const back = useCallback(() => onSelect(collection === "official" ? null : "mine"), [onSelect, collection]);
+  const back = useCallback(() => {
+    if (guestPreviewKit) {
+      setGuestPreviewKit(null);
+      return;
+    }
+    onSelect(collection === "official" ? null : "mine");
+  }, [guestPreviewKit, onSelect, collection]);
   const notify = useCallback((message: string, failure = false) =>
     toast.showToast(t(message), failure ? "error" : "info", "feedback"), [t, toast.showToast]);
   const run = useCallback(async <T,>(action: () => Promise<T>) => {
@@ -221,7 +273,21 @@ export function BrandKitPage({
     if (!busy) void result.then(() => tracking.reportBrandKitCreateResult("success", attempt), () => tracking.reportBrandKitCreateResult("failure", attempt));
     return result;
   }, [busy, notify, onSelect, run]);
-  const importCatalog = useCallback((id: string, visible?: string[], trigger?: HTMLElement) => {
+  const importCatalog = useCallback((id: string, visible?: string[], trigger?: HTMLElement, entry?: BrandCatalogEntry) => {
+    if (isCloudGuest) {
+      if (visible) {
+        detailReturnFocus.current = trigger ?? document.activeElement as HTMLElement;
+        setCatalogOrder(visible);
+      }
+      setDetailCollection("official");
+      const matched = entry ?? catalogEntries.find(item => item.id === id);
+      if (matched) {
+        setGuestPreviewKit(catalogEntryToPreviewKit(matched));
+        return Promise.resolve();
+      }
+      promptGuestSignIn();
+      return Promise.resolve();
+    }
     const position = visible ? visible.indexOf(id) + 1 || undefined : undefined;
     let alreadyInLibrary = false;
     const result = run(async () => {
@@ -244,12 +310,16 @@ export function BrandKitPage({
     if (!busy) void result.then(() => tracking.reportBrandKitImportResult(id, "success", alreadyInLibrary, position),
       () => tracking.reportBrandKitImportResult(id, "failure", false, position));
     return result;
-  }, [busy, kits, notify, onSelect, run]);
+  }, [busy, catalogEntries, isCloudGuest, kits, notify, onSelect, promptGuestSignIn, run]);
   const action = useCallback((
     operation: "cancel" | "retry" | "delete" | "edit" | "context" | "rescan",
     body?: unknown,
     expectedUpdatedAt?: string,
   ) => {
+    if (isCloudGuest || guestPreviewKit) {
+      promptGuestSignIn();
+      return Promise.resolve(undefined);
+    }
     const subject = selected, view = detailView.current;
     const result = run(async () => {
       if (!selected) return;
@@ -282,9 +352,13 @@ export function BrandKitPage({
     if (subject && !busy) void result.then(() => tracking.reportBrandActionResult(subject, operation, "success", view),
       () => tracking.reportBrandActionResult(subject, operation, "failure", view));
     return result;
-  }, [back, busy, notify, run, selected]);
+  }, [back, busy, guestPreviewKit, isCloudGuest, notify, promptGuestSignIn, run, selected]);
   const copy = useCallback(() => {
     if (!selected) return;
+    if (isCloudGuest || guestPreviewKit) {
+      promptGuestSignIn();
+      return;
+    }
     const attempt = tracking.newTrackingId(), view = detailView.current;
     tracking.reportBrandDetailClick(selected, "copy_instruction", view, { copy_attempt_id: attempt });
     void copyTextWithMethod(brandKitInstruction(selected)).then(
@@ -299,9 +373,13 @@ export function BrandKitPage({
       },
       () => { notify("Could not copy the instruction", true); tracking.reportBrandCopyResult(selected, "failed", attempt, view); },
     );
-  }, [notify, selected]);
+  }, [guestPreviewKit, isCloudGuest, notify, promptGuestSignIn, selected]);
   const download = useCallback(() => {
     if (!selected) return;
+    if (isCloudGuest || guestPreviewKit) {
+      promptGuestSignIn();
+      return;
+    }
     if (busy) return;
     const attempt = tracking.newTrackingId(), view = detailView.current;
     tracking.reportBrandDetailClick(selected, "download_package", view, { download_attempt_id: attempt });
@@ -318,7 +396,7 @@ export function BrandKitPage({
       notify("Package download started");
       tracking.reportBrandDownloadResult(selected, "browser_save_requested", attempt, view);
     }).catch(() => { tracking.reportBrandDownloadResult(selected, "fetch_failed", attempt, view); });
-  }, [busy, notify, run, selected]);
+  }, [busy, guestPreviewKit, isCloudGuest, notify, promptGuestSignIn, run, selected]);
   const switchCollection = useCallback((next: BrandCollection) => {
     if (next === collectionRoute) return;
     tracking.reportBrandCollectionTab(next);
@@ -351,7 +429,14 @@ export function BrandKitPage({
     else onSelect(id);
   }, [busy, officialOrder, detailOrder, detailPosition, importCatalog, onSelect, selected]);
   const refreshStatus = useCallback(() => setRevision(value => value + 1), []);
-  const openCreate = useCallback(() => { tracking.reportNewBrandKitClicked(collection); onSelect('new'); }, [collection, onSelect]);
+  const openCreate = useCallback(() => {
+    tracking.reportNewBrandKitClicked(collection);
+    if (isCloudGuest) {
+      promptGuestSignIn();
+      return;
+    }
+    onSelect('new');
+  }, [collection, isCloudGuest, onSelect, promptGuestSignIn]);
   const listSuspended = Boolean(selected || (detailId && kits));
   const integratedLibrary = Boolean(inWorkspace && onOpenLibraryTab);
   const content = <>
@@ -365,10 +450,10 @@ export function BrandKitPage({
               <p className="om-muted">{t('One library for every creation.')}</p>
             </div>
             <div className="om-asset-actions">
-              <Button variant="ghost" type="button" className="om-button h-auto" data-primary onClick={openCreate}>
-                <RemixIcon name="add-line" size={16} />{t('New Brand Kit')}
+              <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-primary onClick={openCreate}>
+                <RiAddLine size={16} />{t('New Brand Kit')}
               </Button>
-              <IconButton variant="plain" type="button" className="om-gallery-round-button" aria-label={t('Close Brand Kit')} onClick={onClose} icon={<RemixIcon name="close-line" size={20} />} />
+              <Button variant="plain" type="button" className="om-gallery-round-button" aria-label={t('Close Brand Kit')} onClick={onClose}><RiCloseLine size={20} /></Button>
             </div>
           </header>
           <div className="om-asset-gallery-toolbar om-brand-library-toolbar">
@@ -394,23 +479,23 @@ export function BrandKitPage({
               </nav>
             </div>
             <div className="om-asset-gallery-tools">
-              <label className="om-field om-asset-search">
-                <RemixIcon name="search-line" size={16} />
-                <input
-                  type="search"
-                  aria-label={t('Search brand kits')}
-                  placeholder={t('Search brand kits')}
-                  value={query}
-                  onChange={event => setQuery(event.target.value)}
-                  maxLength={200}
-                />
-              </label>
+              <Input
+                size="default"
+                type="search"
+                className="om-asset-search"
+                prefix={<RiSearchLine size={16} className="text-text-muted" />}
+                aria-label={t('Search brand kits')}
+                placeholder={t('Search brand kits')}
+                value={query}
+                onChange={event => setQuery(event.target.value)}
+                maxLength={200}
+              />
               <Tooltip label={t('Trash')}>
-                <IconButton
-                  size="lg"
+                <Button
+                  size="sm"
                   variant="ghost"
                   aria-label={t('Trash')}
-                  icon={<RemixIcon name="delete-bin-line" size={16} />}
+                  icon={<RiDeleteBinLine size={16} />}
                   onClick={() => onOpenLibraryTab?.('trash')}
                 />
               </Tooltip>
@@ -426,42 +511,96 @@ export function BrandKitPage({
               <Button variant="plain" className="om-nav-item" aria-current={collection === 'mine' ? 'page' : undefined} onClick={() => switchCollection('mine')}>{t('My brand kits')}</Button>
             </nav>
             <div className="om-control-row om-gallery-header-actions">
-              <Button variant="ghost" type="button" className="om-button h-auto" data-primary onClick={openCreate}><RemixIcon name="add-line" size={16} />{t('New Brand Kit')}</Button>
+              <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-primary onClick={openCreate}><RiAddLine size={16} />{t('New Brand Kit')}</Button>
               {!chrome && <GallerySearchField label={t('Search brand kits')} value={query} onChange={setQuery} />}
-              <IconButton variant="plain" type="button" className="om-gallery-round-button" aria-label={t('Close Brand Kit')} onClick={onClose} icon={<RemixIcon name="close-line" size={20} />} />
+              <Button variant="plain" type="button" className="om-gallery-round-button" aria-label={t('Close Brand Kit')} onClick={onClose}><RiCloseLine size={20} /></Button>
             </div>
           </div>
         </header>
       )}
       <main className={listSuspended ? "om-brand-list-suspended" : undefined} aria-hidden={listSuspended || undefined} aria-label={t(collection === 'official' ? 'Official collection' : 'My brand kits')}>
-        {collection === "official" ? <BrandCatalogGallery scrollRoot={root} onImport={importCatalog} onCreate={openCreate} busy={busy} previewsEnabled={previewsEnabled && !detailId} query={query} onQueryChange={setQuery} /> : <>
+        {collection === "official" ? <BrandCatalogGallery scrollRoot={root} onImport={importCatalog} onCreate={openCreate} onEntriesLoaded={setCatalogEntries} busy={busy} previewsEnabled={previewsEnabled && !detailId && !guestPreviewKit} query={query} onQueryChange={setQuery} /> : isCloudGuest ? (
+          <div className="om-gallery-results">
+            <div className="om-empty" data-brand-guest-mine="true">
+              <RiPaletteLine size={32} />
+              <h2 className="om-subtitle">{t('Sign in to access your asset library')}</h2>
+              <p className="om-muted">{t('Create or import your own Brand Kits once you sign in, or browse the official collection first.')}</p>
+              <div className="om-control-row">
+                <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-primary onClick={promptGuestSignIn}>
+                  <RiLoginBoxLine size={16} />{t('Sign in with OpenDesign')}
+                </Button>
+                <Button size="sm" variant="ghost" type="button" className="om-button h-auto" onClick={() => switchCollection('official')}>
+                  {t('Official collection')}
+                </Button>
+              </div>
+            </div>
+          </div>
+        ) : <>
           <div className="om-gallery-toolbar"><div className="om-gallery-categories"><Button variant="plain" aria-pressed>{t('All')}</Button></div><div className="om-gallery-controls"><GallerySortMenu value={sort} options={[["newest", "Newest first"], ["oldest", "Oldest first"], ["name", "Name A–Z"]]} onChange={setSort} /></div></div>
           <div className="om-gallery-results">
             <div className="om-gallery-masonry" aria-busy={!kits && !error && !deferred} aria-label={!kits && !error && !deferred ? t('Loading Brand Kits') : undefined}>
               <GalleryIntro eyebrow={t('My brand kits')} title={t('Bring your brand into motion.')} count={t('{count} brand kits', { count: filtered.length })} disabled={busy || deferred || !filtered.some(kit => kit.state === 'ready')} onSurprise={surprise} submitLabel={t('Submit Brand Kit')} submitUrl={brandKitContributionUrl} createAction={{ label: t('New Brand Kit'), onClick: openCreate }} />
               {!kits && !error && !deferred && Array.from({ length: 8 }, (_, key) => <div className="om-gallery-skeleton" key={key} aria-hidden="true"><Skeleton className="om-brand-loading" /></div>)}
-              {filtered.map(kit => kit.state === 'ready' ? <TemplateGalleryCard key={kit.id + kit.updatedAt} template={cards.get(kit.id)!} resourceKind="brand-kit" coverUrl={`/motion-api/brand-kits/${kit.id}/cover?v=${brandCoverRevision}-${encodeURIComponent(kit.updatedAt)}`} active={priority === kit.id && playback.has(kit.id)} onPriority={setCardPriority} onSelect={selectPrivateCard} /> : <Button variant="plain" key={kit.id} className="om-card om-brand-task-card om-gallery-card" data-interactive onClick={event => openPrivateCard(kit.id, event.currentTarget)}>{isBrandKitBusy(kit) ? <OpenDesignLoadingMark height={24} className="motion-loading-mark" /> : <RemixIcon name="error-warning-line" size={28} />}<strong className="om-subtitle">{kit.name}</strong><span className="om-muted">{t(brandStage[kit.state])}</span>{isBrandKitBusy(kit) && <ProgressBar value={kit.progress} label={t(brandStage[kit.state])} />}</Button>)}
+              {filtered.map(kit => kit.state === 'ready' ? <TemplateGalleryCard key={kit.id + kit.updatedAt} template={cards.get(kit.id)!} resourceKind="brand-kit" coverUrl={`/motion-api/brand-kits/${kit.id}/cover?v=${brandCoverRevision}-${encodeURIComponent(kit.updatedAt)}`} active={priority === kit.id && playback.has(kit.id)} onPriority={setCardPriority} onSelect={selectPrivateCard} /> : <Button variant="plain" key={kit.id} className="om-card om-brand-task-card om-gallery-card" data-interactive onClick={event => openPrivateCard(kit.id, event.currentTarget)}>{isBrandKitBusy(kit) ? <OpenDesignLoadingMark height={24} className="motion-loading-mark" /> : <RiErrorWarningLine size={28} />}<strong className="om-subtitle">{kit.name}</strong><span className="om-muted">{t(brandStage[kit.state])}</span>{isBrandKitBusy(kit) && <ProgressBar value={kit.progress} label={t(brandStage[kit.state])} />}</Button>)}
             </div>
-            {deferred && <div className="om-empty" role="status" data-deferred-p2="true"><RemixIcon name="time-line" size={28} /><h2 className="om-subtitle">{t('Brand Kit capture is coming in Phase 2')}</h2><p className="om-muted">{t('Automated website style extraction and custom Brand Kit packages are scheduled for Phase 2.')}</p></div>}
-            {!deferred && error && !kits && <div className="om-empty" role="alert"><h2 className="om-subtitle">{t('Could not load Brand Kits')}</h2><Button variant="ghost" className="om-button h-auto" onClick={() => setRevision(n => n + 1)}>{t('Retry')}</Button></div>}
+            {deferred && <div className="om-empty" role="status" data-deferred-p2="true"><RiTimeLine size={28} /><h2 className="om-subtitle">{t('Brand Kit capture is coming in Phase 2')}</h2><p className="om-muted">{t('Automated website style extraction and custom Brand Kit packages are scheduled for Phase 2.')}</p></div>}
+            {!deferred && error && !kits && <div className="om-empty" role="alert"><h2 className="om-subtitle">{t('Could not load Brand Kits')}</h2><Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => setRevision(n => n + 1)}>{t('Retry')}</Button></div>}
             {!deferred && kits && !filtered.length && <div className="om-empty">{query ? t('No matching brand kits') : <BrandKitCreate busy={busy} deferred={deferred} onCreate={create} />}</div>}
           </div>
         </>}
       </main>
     </>}
     {selectedId === 'new' && <div className="om-media-detail-grid om-brand-detail">
-      <div className="om-media-detail-stage"><div className="om-media-detail-glass" /><div className="om-media-detail-media om-brand-video"><div className="om-brand-preview-placeholder"><RemixIcon name="palette-line" size={36} /><span className="om-title">Brand Kit</span></div></div></div>
-      <aside className="om-media-detail-info"><div className="om-media-detail-nav"><IconButton variant="plain" className="om-gallery-round-button" aria-label={t('All brand kits')} onClick={back} icon={<RemixIcon name="close-line" size={20} />} /></div><div className="om-media-detail-body"><BrandKitCreate busy={busy} deferred={deferred} onCreate={create} /></div></aside>
+      <div className="om-media-detail-stage"><div className="om-media-detail-glass" /><div className="om-media-detail-media om-brand-video"><div className="om-brand-preview-placeholder"><RiPaletteLine size={36} /><span className="om-title">Brand Kit</span></div></div></div>
+      <aside className="om-media-detail-info"><div className="om-media-detail-nav"><Button variant="plain" className="om-gallery-round-button" aria-label={t('All brand kits')} onClick={back}><RiCloseLine size={20} /></Button></div><div className="om-media-detail-body">{isCloudGuest ? (
+        <div className="om-empty" data-brand-guest-create="true">
+          <RiPaletteLine size={32} />
+          <h2 className="om-subtitle">{t('Sign in to access your asset library')}</h2>
+          <p className="om-muted">{t('Create or import your own Brand Kits once you sign in, or browse the official collection first.')}</p>
+          <div className="om-control-row">
+            <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-primary onClick={promptGuestSignIn}>
+              <RiLoginBoxLine size={16} />{t('Sign in with OpenDesign')}
+            </Button>
+            <Button size="sm" variant="ghost" type="button" className="om-button h-auto" onClick={() => onSelect(null)}>
+              {t('Official collection')}
+            </Button>
+          </div>
+        </div>
+      ) : <BrandKitCreate busy={busy} deferred={deferred} onCreate={create} />}</div></aside>
     </div>}
-    {selected && <BrandKitDetail key={selected.id} kit={selected} busy={busy} onAction={action} onCopy={copy} onRunInSuperAgent={chrome?.openInSuperAgent ? () => chrome.openInSuperAgent!(buildSuperAgentHandoff({ kind: 'brand-kit', id: selected.catalogId || selected.id, title: selected.nameOverride || selected.name, subtitle: selected.websiteUrl || selected.url || selected.category, websiteUrl: selected.websiteUrl || selected.url, swatches: selected.sample?.colors, catalog: Boolean(selected.catalogId) }, { hiddenInstructions: brandKitInstruction(selected), locale })) : undefined} onDownload={download} previewsEnabled={previewsEnabled} onClose={back} returnFocus={detailReturnFocus.current?.isConnected ? detailReturnFocus : root} position={detailPosition < 0 ? 1 : detailPosition + 1} total={detailOrder.length || 1} onNavigate={navigate} refreshFailed={error} onRefresh={refreshStatus} />}
-    {detailId && kits && !selected && <SettingsDialog title={t('Brand Kit not found')} onClose={back}><Button variant="ghost" className="om-button h-auto" onClick={back}>{t('All brand kits')}</Button></SettingsDialog>}
   </>;
-  if (inWorkspace) return <div ref={root} tabIndex={-1} className="om-gallery-surface om-brand-library" data-workspace-gallery data-library-integrated={integratedLibrary || undefined} role="region" aria-label={t('Brand Kit')}>{content}</div>;
-  return <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
-    <Dialog.Portal>
-      <Dialog.Popup ref={root} className="om-gallery-surface om-gallery-popup om-brand-library" data-feedback-modal aria-label={t('Brand Kit')}>{content}</Dialog.Popup>
-    </Dialog.Portal>
-  </Dialog.Root>;
+  const overlays = <>
+    {selected && <BrandKitDetail key={selected.id} kit={selected} busy={busy} readOnly={Boolean(guestPreviewKit)} onAction={action} onCopy={copy} onRunInSuperAgent={chrome?.openInSuperAgent ? () => {
+      if (isCloudGuest || guestPreviewKit) {
+        promptGuestSignIn();
+        return;
+      }
+      chrome.openInSuperAgent!(buildSuperAgentHandoff({ kind: 'brand-kit', id: selected.catalogId || selected.id, title: selected.nameOverride || selected.name, subtitle: selected.websiteUrl || selected.url || selected.category, websiteUrl: selected.websiteUrl || selected.url, swatches: selected.sample?.colors, catalog: Boolean(selected.catalogId) }, { hiddenInstructions: brandKitInstruction(selected), locale }));
+    } : undefined} onDownload={download} previewsEnabled={previewsEnabled} onClose={back} returnFocus={detailReturnFocus.current?.isConnected ? detailReturnFocus : root} position={detailPosition < 0 ? 1 : detailPosition + 1} total={detailOrder.length || 1} onNavigate={navigate} refreshFailed={error} onRefresh={refreshStatus} />}
+    {detailId && kits && !selected && (
+      <Modal
+        open
+        size="sm"
+        title={t('Brand Kit not found')}
+        labels={{ close: t('Close') }}
+        onOpenChange={open => { if (!open) back(); }}
+        footer={
+          <Button size="sm" variant="secondary" type="button" onClick={back}>
+            {t('All brand kits')}
+          </Button>
+        }
+      />
+    )}
+  </>;
+  if (inWorkspace) return <div ref={root} tabIndex={-1} className="om-gallery-surface om-brand-library" data-workspace-gallery data-library-integrated={integratedLibrary || undefined} role="region" aria-label={t('Brand Kit')}>{content}{overlays}</div>;
+  return <>
+    <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
+      <Dialog.Portal>
+        <Dialog.Popup ref={root} className="om-gallery-surface om-gallery-popup om-brand-library" data-feedback-modal aria-label={t('Brand Kit')}>{content}</Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+    {overlays}
+  </>;
 }
 
 function BrandKitCreate({
@@ -478,7 +617,7 @@ function BrandKitCreate({
   if (deferred) {
     return (
       <section className="om-brand-create" role="status" data-deferred-p2="true">
-        <RemixIcon name="time-line" size={40} />
+        <RiTimeLine size={40} />
         <h2 className="om-media-detail-title">{t("Brand Kit capture is coming in Phase 2")}</h2>
         <p className="om-muted">{t("Automated website style extraction and custom Brand Kit packages are scheduled for Phase 2.")}</p>
       </section>
@@ -486,7 +625,7 @@ function BrandKitCreate({
   }
   return (
     <section className="om-brand-create">
-      <RemixIcon name="palette-line" size={40} />
+      <RiPaletteLine size={40} />
       <h2 className="om-media-detail-title">{t("New Brand Kit")}</h2>
       <form
         onSubmit={(e) => {
@@ -494,19 +633,17 @@ function BrandKitCreate({
           void onCreate(url).catch(() => {});
         }}
       >
-        <label className="om-field">
-          <RemixIcon name="link" size={18} />
-          <input
-            required
-            maxLength={2048}
-            aria-label={t("Website address")}
-            placeholder="yourbrand.com"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            disabled={busy}
-          />
-        </label>
-        <Button variant="ghost"
+        <Input
+          prefix={<RiLink size={18} className="text-text-muted" />}
+          required
+          maxLength={2048}
+          aria-label={t("Website address")}
+          placeholder="yourbrand.com"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          disabled={busy}
+        />
+        <Button size="sm" variant="ghost"
           className="om-button h-auto"
           data-primary
           disabled={busy || !url.trim()}

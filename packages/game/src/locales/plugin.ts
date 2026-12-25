@@ -26,8 +26,8 @@ function workspaceKeys(watch: Watch) {
     'studio/src/{super-agent,motion/game,motion/gameAssetPreview,components/ui}/**/*.{ts,tsx}',
     'studio/src/components/{WebPublishPopover,GameShareStatsCard,WebPublishStatsStrip,StudioToast}.tsx',
     'studio/src/motion/ModelAssetPreview.tsx',
-    'studio/src/motion/EntitlementPromoView.tsx',
     'studio/src/motion/MediaModelPopover.tsx',
+    'studio/src/motion/ModelPickerMenu.tsx',
     'studio/src/motion/monetization/ConcurrencyQueueUpgradeBar.tsx',
   ], { cwd: root })) {
     if (file.includes('.test.') || /\/(?:views|agent|feedback)-test-[^/]+\//.test(file)) continue;

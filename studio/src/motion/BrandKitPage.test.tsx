@@ -3,6 +3,8 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n/I18n";
+import { setCachedCloudDisklessMode, setCloudAuthHint } from "../utils/cloudRuntime";
+import { subscribeEntitlementModal, type EntitlementModalRequest } from "./entitlementModalBus";
 import { BrandArtworkImage } from "./BrandArtworkImage";
 import { BrandKitPage } from "./BrandKitPage";
 import type { BrandKit } from "../../../shared/brand-kit";
@@ -414,16 +416,27 @@ it('keeps nested actions and editors inside the full-window detail dismissal bou
   await act(async () => edit.click());
   const editor = document.querySelector<HTMLInputElement>('.om-brand-edit input')!;
   expect(editor.value).toBe('Sample Brand');
-  expect(document.querySelector('.om-settings-backdrop')).toBeTruthy();
+  expect(document.querySelector('[data-slot="modal-panel"][data-odui-component="modal"]')).toBeTruthy();
+  expect(document.querySelector('[data-slot="modal-backdrop"]')).toBeTruthy();
   await act(async () => editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   expect(document.querySelector('.om-brand-edit')).toBeNull();
-  expect(document.querySelector('.om-settings-backdrop')).toBeNull();
+  expect(document.querySelector('[data-slot="modal-panel"][data-odui-component="modal"]')).toBeNull();
   expect(detail()).toBeTruthy();
   await click('Close Brand Kit preview');
   expect(detail()).toBeNull();
   expect(button('Preview Brand Kit Sample Brand')).toBeTruthy();
 });
 
+
+it('mounts the delete confirmation modal outside the detail dialog so its backdrop renders', async () => {
+  records = [structuredClone(kit)];
+  await act(async () => root.render(<Harness selected={kit.id} />));
+  await click('Brand Kit actions');
+  const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === 'Delete Brand Kit')!;
+  await act(async () => remove.click());
+  expect(document.querySelector('[data-slot="modal-panel"][data-odui-component="modal"]')).toBeTruthy();
+  expect(document.querySelector('[data-slot="modal-backdrop"]')).toBeTruthy();
+});
 
 it('limits surprise to matching official kits and retains discovery state after closing detail', async () => {
   serveCatalog();
@@ -518,4 +531,57 @@ it('starts artwork requests immediately and drains queued slots when Intersectio
   await act(async () => images[0].dispatchEvent(new Event('load')));
   expect(images[6].getAttribute('src')).toBe('/motion-api/brand-kits/catalog/brand-6/cover');
   await act(async () => { for (let i = 1; i < 7; i++) images[i].dispatchEvent(new Event('load')); });
+});
+
+it('lets signed-out cloud guests browse and preview official Brand Kits without calling private endpoints, and prompts sign-in for personal actions', async () => {
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('guest');
+  serveCatalog();
+  const modals: EntitlementModalRequest[] = [];
+  const unsub = subscribeEntitlementModal(req => { if (req) modals.push(req); });
+  try {
+    await act(async () => root.render(<Harness selected={null} />));
+
+    // Official catalog is rendered and private /motion-api/brand-kits endpoint is never requested.
+    expect(galleryCards()).toEqual(['azure', 'amber', 'moss']);
+    expect(page().textContent).not.toContain('Could not load Brand Kits');
+    const requestedUrls = requests.mock.calls.map(([url]) => String(url));
+    expect(requestedUrls.some(url => url === '/motion-api/brand-kits')).toBe(false);
+
+    // Clicking an official kit opens interactive preview directly without POST /import and hides mutating actions/editor controls.
+    await click('Preview Brand Kit Azure');
+    expect(detail()).toBeTruthy();
+    expect(detail().textContent).toContain('Azure');
+    expect(requests.mock.calls.some(([url]) => String(url).endsWith('/import'))).toBe(false);
+    expect(button('Brand Kit actions')).toBeUndefined();
+    expect(button('Add files')).toBeUndefined();
+    expect(button('Add a folder')).toBeUndefined();
+    expect(button('Write a rule')).toBeUndefined();
+
+    // Copy for Agent and Download package both prompt guest sign-in rather than copying or downloading a missing package.
+    await click('Copy for Agent');
+    expect(copy).not.toHaveBeenCalled();
+    expect(modals.at(-1)).toEqual(expect.objectContaining({ mode: 'guest', hookId: 'template_use' }));
+    await click('Download package');
+    expect(modals.length).toBeGreaterThanOrEqual(2);
+
+    // Closing preview returns to official catalog; switching to My brand kits shows friendly sign-in prompt instead of error.
+    await click('Close Brand Kit preview');
+    await click('My brand kits');
+    expect(page().textContent).not.toContain('Could not load Brand Kits');
+    expect(page().textContent).toContain('Sign in with OpenDesign');
+
+    // Clicking New Brand Kit triggers guest sign-in modal.
+    await click('New Brand Kit');
+    expect(modals).toContainEqual(expect.objectContaining({ mode: 'guest', hookId: 'template_use' }));
+
+    // Deep-linking directly to /brand-kit/new as a cloud guest renders the sign-in gate instead of the extraction form.
+    await act(async () => root.render(<Harness key="deep-link-new" selected="new" />));
+    expect(page().querySelector('[data-brand-guest-create="true"]')).toBeTruthy();
+    expect(page().querySelector('input[aria-label="Website address"]')).toBeNull();
+  } finally {
+    unsub();
+    setCloudAuthHint(null);
+    setCachedCloudDisklessMode(null);
+  }
 });

@@ -108,7 +108,7 @@
 .motion-timeline-caption-actions::before { inset-inline-start: -1px; }
 .motion-timeline-zoom::before { left: -7px; }
 .motion-timeline-zoom::after { right: -7px; }
-:root[data-motion-ui] .motion-timeline-zoom input[type="range"] { width: var(--motion-space-48); }
+:root[data-motion-ui] .motion-timeline-zoom [data-studio-control="timeline-zoom"] { width: var(--motion-space-48); }
 .motion-timeline-composition-nav { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center; }
 .motion-timeline-composition-back { display: inline-flex; align-items: center; gap: var(--motion-space-4); height: var(--motion-space-28); padding: 0 var(--motion-space-8); border: 0; border-radius: var(--motion-radius-md); background: transparent; color: var(--motion-strong); font-size: var(--motion-text-xs); white-space: nowrap; cursor: pointer; }
 .motion-timeline-composition-back:hover:enabled { background: var(--motion-hover); }
@@ -150,7 +150,8 @@
 }
 .motion-track-controls > div { margin-left: 0; }
 .motion-track-controls button { width: 24px; height: 24px; min-height: 0; flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: var(--motion-radius-xs); color: var(--motion-muted); background: transparent; cursor: pointer; }
-.motion-track-controls button > svg { width: 14px; height: 14px; }
+.motion-track-controls button > svg,
+.motion-track-controls button[data-odui-component="button"] > span > svg { width: 14px; height: 14px; }
 .motion-track-controls button:hover:enabled { color: var(--motion-strong); background: var(--motion-hover); }
 .motion-track-controls button[aria-pressed="true"] { color: var(--motion-accent); }
 .motion-track-controls button:disabled { color: var(--motion-control-disabled); cursor: not-allowed; }
@@ -214,7 +215,8 @@
   color: var(--motion-strong);
   background: transparent;
 }
-:root[data-motion-ui] .motion-timeline-toolbar.motion-timeline-icon-controls button > svg:first-child {
+:root[data-motion-ui] .motion-timeline-toolbar.motion-timeline-icon-controls button > svg:first-child,
+:root[data-motion-ui] .motion-timeline-toolbar.motion-timeline-icon-controls button[data-odui-component="button"] > span:first-child > svg {
   width: var(--motion-icon);
   height: var(--motion-icon);
   flex: none;

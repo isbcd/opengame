@@ -12,6 +12,7 @@ import { isUuid } from '../../shared/project-validation.ts';
 import type { ScenarioRun } from '../../shared/scenario-runs.ts';
 import { findScenario, type ScenarioDefinition } from '../../shared/scenarios.ts';
 import type { SuperAgentChat, SuperAgentResourceAttachment } from '../../shared/super-agent.ts';
+import { isWorkflowChannelPack } from '../../shared/workflow-channel.ts';
 import type { ScenarioRecordStore } from '../../src/contracts/scenario-store.ts';
 import { ScenarioRuns } from '../scenario-runs.ts';
 import { motionProjectLookupFor } from './motion-projects.ts';
@@ -99,6 +100,12 @@ export function validateWorkflowAttachments(attachments: readonly SuperAgentReso
   for (const attachment of attachments ?? []) {
     if (attachment.runId !== undefined && (attachment.kind !== 'workflow' || !isUuid(attachment.runId))) {
       throw new Error('Invalid saved workflow run association');
+    }
+    if (
+      attachment.workflowChannel !== undefined
+      && (attachment.kind !== 'workflow' || !isWorkflowChannelPack(attachment.workflowChannel))
+    ) {
+      throw new Error('Invalid workflow channel association');
     }
   }
 }
@@ -305,6 +312,37 @@ export async function indexAndWriteBackPilotTurnOutputs(params: {
             if (outputsBeforeTurn.get(file.path) !== file.etag) changed.add(file.path);
           }
           turnChangedOutputPaths = changed;
+        }
+      }
+      // Backfill confirmed library assetId/versionId onto pilot-asset: media artifacts so
+      // viewer "+ Attach" and tab deduplication resolve to the persisted asset (OPEND-8466, OPEND-8473).
+      if (!cancelled && receipts.length > 0 && Array.isArray(params.chat.artifacts) && params.chat.artifacts.length > 0) {
+        const normalizePath = (p?: string) => (p ?? '').trim().replace(/^\/+/, '').replace(/^\.\//, '');
+        const byPath = new Map<string, { assetId: string; versionId: string }>();
+        const byBase = new Map<string, { assetId: string; versionId: string } | null>();
+        for (const r of receipts) {
+          if (r.status !== 'confirmed') continue;
+          const norm = normalizePath(r.path);
+          if (!norm) continue;
+          const entry = { assetId: r.assetId, versionId: r.versionId };
+          byPath.set(norm, entry);
+          const base = norm.split('/').pop() ?? norm;
+          byBase.set(base, byBase.has(base) ? null : entry);
+        }
+        if (byPath.size > 0) {
+          const now = Date.now();
+          for (const artifact of params.chat.artifacts) {
+            if (!artifact.id.startsWith('pilot-asset:') || artifact.assetId || !artifact.filePath) continue;
+            const norm = normalizePath(artifact.filePath);
+            const base = norm.split('/').pop() ?? norm;
+            const matched = byPath.get(norm) ?? byBase.get(base) ?? null;
+            if (matched) {
+              artifact.assetId = matched.assetId;
+              artifact.versionId = matched.versionId;
+              if (!artifact.updatedAt) artifact.updatedAt = now;
+              chatMutated = true;
+            }
+          }
         }
       }
     }

@@ -1,12 +1,13 @@
+import { Modal } from "open-design-ui/modal";
 import { Button } from "open-design-ui/button";
 import { Tooltip } from "../components/ui/Tooltip";
-import { useState, type ReactNode } from 'react';
-import { Dialog } from '@base-ui/react/dialog';
+import { useEffect, useState, type ReactNode } from 'react';
 import { designSystemAsset, providerIcons, modelBrandId } from '../../../packages/design-system/index.js';
 import type { ProviderConnection } from '../../../shared/provider-directory';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { Skeleton } from '../components/ui/Skeleton';
+import { RiErrorWarningLine } from "open-design-ui/icons";
 
 // Version media-model artwork with the Studio bundle, including on already-running editor servers.
 const modelArtwork = import.meta.glob<string>([
@@ -22,17 +23,32 @@ export function SettingsLoading() {
 }
 export function SettingsError({ retry }: { retry: () => void }) {
   const { t } = useI18n();
-  return <div className="om-empty" role="alert"><RemixIcon name="error-warning-line" size={28} /><h2 className="om-subtitle">{t('Could not load settings')}</h2><p className="om-muted">{t('Check your connection and try again.')}</p><Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>;
+  return <div className="om-empty" role="alert"><RiErrorWarningLine size={28} /><h2 className="om-subtitle">{t('Could not load settings')}</h2><p className="om-muted">{t('Check your connection and try again.')}</p><Button size="sm" variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>;
 }
 export function SettingsDialog({ title, headerContent, onClose, children, returnFocus, className = '' }: { title: string; headerContent?: ReactNode; onClose: () => void; children: ReactNode; returnFocus?: HTMLElement | null; className?: string }) {
   const { t } = useI18n();
-  return <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}><Dialog.Portal>
-    <Dialog.Backdrop forceRender className="hf-overlay-backdrop om-settings-backdrop" />
-    <Dialog.Popup data-feedback-modal className={`om-dialog om-settings-dialog ${className}`} finalFocus={returnFocus ? closeType => (closeType === 'mouse' || closeType === 'touch' || closeType === 'pen' ? false : returnFocus) : undefined} onKeyDown={event => event.stopPropagation()}>
-      <header className="om-settings-row"><Dialog.Title className={headerContent ? "sr-only" : "om-subtitle"}>{title}</Dialog.Title>{headerContent}<Dialog.Close className="motion-icon-button" aria-label={t('Close')}><RemixIcon name="close-line" size={20} /></Dialog.Close></header>
-      {children}
-    </Dialog.Popup>
-  </Dialog.Portal></Dialog.Root>;
+  useEffect(() => () => {
+    if (!returnFocus) return;
+    window.requestAnimationFrame(() => {
+      if (returnFocus.isConnected) returnFocus.focus();
+    });
+  }, [returnFocus]);
+  return (
+    <Modal
+      open
+      size="lg"
+      className={`translate-none om-dialog om-settings-dialog ${className}`.trim()}
+      title={headerContent ? <span className="sr-only">{title}</span> : title}
+      labels={{ close: t('Close') }}
+      footer={null}
+      onOpenChange={open => { if (!open) onClose(); }}
+    >
+      <div className="contents" onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
+        {headerContent && <header className="om-settings-row om-settings-dialog-header">{headerContent}</header>}
+        {children}
+      </div>
+    </Modal>
+  );
 }
 export function Toggle({ label, checked, disabled, onChange }: { label: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
   return <Tooltip label={label} wrap><button type="button" className="om-switch" role="switch" aria-label={label} aria-checked={checked} disabled={disabled} onClick={() => onChange(!checked)} /></Tooltip>;

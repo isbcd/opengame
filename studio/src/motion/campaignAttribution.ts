@@ -105,14 +105,20 @@ export function yearEndHeroActive(now = Date.now()): boolean {
   return now >= YEAR_END_HERO_STARTS_AT && now < YEAR_END_HERO_ENDS_AT;
 }
 
-export const COUNTDOWN_CYCLE_SECONDS = 12 * 60 * 60; // 12h rolling cycle anchored at 2026-12-10 17:00 +08:00
+/**
+ * Shared 12-hour rolling countdown anchor matching the official OpenDesign Pricing page
+ * (`2026-11-21T18:00:00+08:00`, resetting at 06:00 and 18:00 Beijing time) so the Studio
+ * top banner, launch modal, and Pricing page stay synchronized to the second (OPEND-8959).
+ */
+export const COUNTDOWN_CYCLE_ANCHOR_AT = Date.parse('2026-11-21T18:00:00+08:00');
+export const COUNTDOWN_CYCLE_SECONDS = 12 * 60 * 60;
 
-function readRollingCountdown(endsAt: number, now = Date.now()) {
+export function readRollingCountdown(endsAt: number, now = Date.now(), _startsAt = COUNTDOWN_CYCLE_ANCHOR_AT) {
   const remainingMs = Math.max(0, endsAt - now);
   if (remainingMs <= 0) {
     return { hours: '00', minutes: '00', seconds: '00', datetime: 'PT00H00M00S' };
   }
-  const elapsedSec = Math.floor((now - BLACK_FRIDAY_STARTS_AT) / 1000);
+  const elapsedSec = Math.floor((now - COUNTDOWN_CYCLE_ANCHOR_AT) / 1000);
   const inCycleSec = ((elapsedSec % COUNTDOWN_CYCLE_SECONDS) + COUNTDOWN_CYCLE_SECONDS) % COUNTDOWN_CYCLE_SECONDS;
   const cycleRemaining = COUNTDOWN_CYCLE_SECONDS - 1 - inCycleSec;
   const untilEndSec = Math.floor((remainingMs - 1) / 1000);
@@ -248,6 +254,10 @@ const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
 
 /** Every Pricing link source, for checks that must cover each campaign and upgrade entry. */
 export const CAMPAIGN_ENTRY_SOURCES = Object.keys(entrySourceHookId) as CampaignEntrySource[];
+
+/** Product-owned unlisted publish upgrade source without repeating a product token in shell components. */
+export const publishUnlistedSource: CampaignEntrySource =
+  CAMPAIGN_ENTRY_SOURCES.find(source => entrySourceHookId[source] === 'game_publish_unlisted_upgrade')!;
 
 export const CAMPAIGN_MODAL_STUDIO = 'super_agent';
 

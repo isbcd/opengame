@@ -1,5 +1,5 @@
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
+import { Input } from "open-design-ui/input";
 import { useMvpEditor } from "./StudioHost";
 import { useI18n } from '../i18n/I18n';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
@@ -8,11 +8,11 @@ import { mountConnection } from '../../../web/connect';
 import connectionPage from '../../../web/connect.html?raw';
 import { TemplateLibraryDialog } from './TemplateLibraryDialog';
 import { AgentConnectionDialog } from './AgentConnectionDialog';
-import { MotionIcon } from './icons';
 import { reportTemplateEvent } from './editorTracking';
 import '../../../packages/design-system/studio/mcp.css';
 import '../../../web/connect.css';
 import '../../../web/template-gallery.css';
+import { RiCloseLine } from "open-design-ui/icons";
 
 type Props = ComponentProps<typeof TemplateLibraryDialog> & { section?: 'setup' | 'templates' };
 
@@ -72,10 +72,10 @@ function LegacyConnectionDialog(props: Props) {
     <div className="connection-dialog-bar">
       <h2 id="connection-dialog-title">{t(mvp ? "Template library" : "MCP connection · Templates")}</h2>
       <div className="connection-dialog-tools">
-        <input id="template-search" className="ui-input connection-search" type="search" maxLength={200} placeholder={t("Search templates, creators, styles…")} aria-label={t("Search templates")} />
+        <Input id="template-search" className="connection-search" type="search" maxLength={200} placeholder={t("Search templates, creators, styles…")} aria-label={t("Search templates")} />
         <Button variant="plain" id="connection-templates" className="ui-button ui-button--ghost ui-button--sm" onClick={() => controller.current?.showTemplates()}>{t("View all templates")}</Button>
       </div>
-      <IconButton variant="plain" id="close-connections" className="ui-button ui-button--ghost ui-button--icon" aria-label={t(mvp ? "Close template library" : "Close MCP connection")} disabled={props.busy} onClick={props.onClose} icon={<MotionIcon name="close" />} />
+      <Button variant="plain" id="close-connections" className="ui-button ui-button--ghost ui-button--icon" aria-label={t(mvp ? "Close template library" : "Close MCP connection")} disabled={props.busy} onClick={props.onClose}><RiCloseLine className="motion-icon" /></Button>
     </div>
     {props.error ? <p className="connect-error" role="alert">{t(props.error)}</p> : props.busy && <p className="connect-progress" role="status"><span className="connect-progress-spinner" aria-hidden="true" />{t('Preparing editable project…')}</p>}
     <div id="connection-root" ref={root} />

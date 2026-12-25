@@ -1,9 +1,9 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { GitHubMark } from '../../../../packages/design-system/react/GitHubMark';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
+import { RiArrowRightUpLine, RiCloseLine } from 'open-design-ui/icons';
 
 export type FeedNudgeTone = 'like' | 'github' | 'accent' | 'campaign' | 'neutral';
 
@@ -82,7 +82,7 @@ export function GameFeedNudgeCarousel({
       {iconNode}
       <span className="om-gf-nudge-label">{activeItem.label}</span>
       {activeItem.badge && <span className="om-gf-nudge-badge">{activeItem.badge}</span>}
-      {activeItem.href && <RemixIcon name="arrow-right-up-line" size={12} />}
+      {activeItem.href && <RiArrowRightUpLine size={12} />}
     </>
   );
 
@@ -144,13 +144,14 @@ export function GameFeedNudgeCarousel({
         </div>
       )}
 
-      <IconButton
+      <Button
         variant="plain"
         className="om-gf-nudge-close"
         aria-label={t('Dismiss')}
         onClick={onDismiss}
-        icon={<RemixIcon name="close-line" size={12} />}
-      />
+      >
+        <RiCloseLine size={12} />
+      </Button>
     </div>
   );
 }

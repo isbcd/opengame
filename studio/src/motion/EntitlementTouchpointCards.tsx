@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Button } from 'open-design-ui/button';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
+import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
 import {
   entitlementAttributionFields,
@@ -14,6 +14,7 @@ import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import offerStyles from './GenerationOffer.module.css';
 import './EntitlementTouchpointCards.css';
+import { RiArrowRightUpLine, RiBankCardLine, RiFolderOpenLine, RiLoginBoxLine, RiSparklingLine } from 'open-design-ui/icons';
 
 function trackGateClick(payload: {
   page_name: 'creative_studio' | 'assets';
@@ -147,7 +148,7 @@ export function FreePlanGenerationGate({
         <p title={details}>{details}</p>
         <Button variant="plain" onClick={openUpgradeModal}>
           {t('Upgrade', undefined, 'generation offer')}
-          <RemixIcon name="arrow-right-up-line" size={12} />
+          <RiArrowRightUpLine size={12} />
         </Button>
         {onOpenProviders && (
           <div className="om-entitlement-gate-secondary">
@@ -173,7 +174,7 @@ export function FreePlanGenerationGate({
           data-primary
           onClick={openUpgradeModal}
         >
-          <RemixIcon name="sparkling-line" size={15} />
+          <RiSparklingLine size={15} />
           {t('Upgrade to Plus')}
         </Button>
         {onOpenProviders && (
@@ -287,7 +288,7 @@ export function InsufficientBalanceFailureGate({
             });
           }}
         >
-          <RemixIcon name="bank-card-line" size={15} />
+          <RiBankCardLine size={15} />
           {t('Add credits')}
         </Button>
       </div>
@@ -298,8 +299,16 @@ export function InsufficientBalanceFailureGate({
 /**
  * U3 · Guest empty state for Web cloud `/assets` when unauthenticated (replaces raw 401 error).
  */
-export function AssetsGuestEmptyState({ suppressViewTracking = false }: { suppressViewTracking?: boolean } = {}) {
+export function AssetsGuestEmptyState({
+  suppressViewTracking = false,
+  onExplore,
+}: {
+  suppressViewTracking?: boolean;
+  onExplore?: () => void;
+} = {}) {
   const { t } = useI18n();
+  const chrome = useOptionalWorkspaceChrome();
+  const handleExplore = onExplore ?? chrome?.openHome;
   const routeCtx = useV2RouteContext({ page: 'home' });
   const entryIdRef = useRef<string>(newCampaignEntryId());
 
@@ -325,34 +334,48 @@ export function AssetsGuestEmptyState({ suppressViewTracking = false }: { suppre
   return (
     <section className="om-assets-guest-empty" aria-label={t('Sign in to access your asset library')}>
       <div className="om-assets-guest-icon" aria-hidden="true">
-        <RemixIcon name="folder-open-line" size={28} />
+        <RiFolderOpenLine size={28} />
       </div>
       <h2 className="om-title">{t('Sign in to access your asset library')}</h2>
       <p className="om-muted">{t('Your generated images, videos, audio clips, and reusable media stay synced across devices once you sign in.')}</p>
-      <Button
-        variant="plain"
-        className="om-button h-auto"
-        data-primary
-        onClick={() => {
-          const clickedEntryId = entryIdRef.current;
-          if (!isTrackingV2Protocol()) {
-            entryIdRef.current = newCampaignEntryId();
-          }
-          trackGateClick({ page_name: 'assets', area: 'entitlement_gate', element: 'sign_in', hook_id: 'assets_empty' });
-          trackV2ElementClicked({
-            page: routeCtx.page,
-            ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-            area: 'entitlement_gate',
-            element: 'sign_in',
-            hook_id: 'onboarding_signin',
-            entry_id: clickedEntryId,
-          });
-          openEntitlementModal({ mode: 'guest', hookId: 'assets_empty', entryId: clickedEntryId });
-        }}
-      >
-        <RemixIcon name="login-box-line" size={16} />
-        {t('Sign in with OpenDesign')}
-      </Button>
+      <div className="om-assets-guest-actions">
+        <Button
+          variant="plain"
+          className="om-button h-auto"
+          data-primary
+          onClick={() => {
+            const clickedEntryId = entryIdRef.current;
+            if (!isTrackingV2Protocol()) {
+              entryIdRef.current = newCampaignEntryId();
+            }
+            trackGateClick({ page_name: 'assets', area: 'entitlement_gate', element: 'sign_in', hook_id: 'assets_empty' });
+            trackV2ElementClicked({
+              page: routeCtx.page,
+              ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+              area: 'entitlement_gate',
+              element: 'sign_in',
+              hook_id: 'onboarding_signin',
+              entry_id: clickedEntryId,
+            });
+            openEntitlementModal({ mode: 'guest', hookId: 'assets_empty', entryId: clickedEntryId });
+          }}
+        >
+          <RiLoginBoxLine size={16} />
+          {t('Sign in with OpenDesign')}
+        </Button>
+        {handleExplore && (
+          <Button
+            variant="ghost"
+            size="sm"
+            type="button"
+            className="om-button h-auto"
+            onClick={handleExplore}
+          >
+            <RiSparklingLine size={16} />
+            {t('Explore inspiration')}
+          </Button>
+        )}
+      </div>
     </section>
   );
 }

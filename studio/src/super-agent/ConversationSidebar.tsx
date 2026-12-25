@@ -1,7 +1,6 @@
-import { useStudioPortalContainer } from '../components/ui/PortalContainer';
-import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
+import { Modal } from 'open-design-ui/modal';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { describeExternalMcpOrigin } from '../../../shared/external-mcp-origin';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
@@ -18,6 +17,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { ExternalMcpBadge } from './ExternalMcpBadge';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 import { sanitizeV2EntityId } from '../../../tracking/v2/contract';
+import { RiCloseLine, RiDeleteBinLine, RiEditLine, RiEyeOffLine, RiGamepadLine, RiLoader4Line, RiMore2Line, RiPokerDiamondsFill, RiPokerDiamondsLine, RiSearchLine, RiSettings3Line, RiSideBarLine, RiSparklingFill } from 'open-design-ui/icons';
 
 export const TASK_STATUS_LABELS = {
   running: 'Working…',
@@ -88,7 +88,7 @@ export function ConversationRowContent({ item, resultRead }: { item: SuperAgentC
           {labelledStatus ? (
             <span>{statusLabel}</span>
           ) : state === 'running' ? (
-            <RemixIcon name="loader-4-line" size={14} />
+            <RiLoader4Line size={14} />
           ) : (
             <span className="om-sa-chat-dot" aria-hidden="true" />
           )}
@@ -116,7 +116,7 @@ export function ExternalTaskRowContent({ item }: { item: SuperAgentExternalTaskS
           role="img"
           aria-label={t('Working…')}
         >
-          <RemixIcon name="loader-4-line" size={14} />
+          <RiLoader4Line size={14} />
         </span>
       ) : (
         <span className="om-badge om-sa-chat-status-badge om-sa-external-mcp-pill" aria-hidden="true">
@@ -166,11 +166,11 @@ export function ConversationSidebar({
   onOpenAgentSettings: () => void;
 }) {
   const { t } = useI18n();
-  const portalContainer = useStudioPortalContainer();
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
+  const [pendingDeleteItem, setPendingDeleteItem] = useState<SuperAgentChatSummary | null>(null);
   const cancelRenameRef = useRef(false);
   const chatListRef = useRef<HTMLDivElement>(null);
   const scrollTimerRef = useRef<number | null>(null);
@@ -237,25 +237,26 @@ export function ConversationSidebar({
             aria-label={t('External game actions')}
             className="om-selection-panel om-menu-panel"
             trigger={
-              <IconButton
+              <Button
                 variant="plain"
                 size="sm"
                 className="om-sa-chat-more"
                 aria-label={t('External game actions')}
-                icon={<RemixIcon name="more-2-line" size={14} />}
-              />
+              >
+                <RiMore2Line size={14} />
+              </Button>
             }
           >
             <MenuItem onClick={() => onSelectExternalGame?.(item.projectId)}>
               <span className="om-menu-label">
-                <RemixIcon name="gamepad-line" size={15} />
+                <RiGamepadLine size={15} />
                 {t('Open preview')}
               </span>
             </MenuItem>
             <MenuSeparator />
             <MenuItem onClick={() => void onDismissExternalTask(item.studio, item.projectId)}>
               <span className="om-menu-label">
-                <RemixIcon name="eye-off-line" size={15} />
+                <RiEyeOffLine size={15} />
                 {t('Hide from Tasks')}
               </span>
             </MenuItem>
@@ -292,9 +293,11 @@ export function ConversationSidebar({
             void commitRename(item.id);
           }}
         >
-          <input
+          <Input
             autoFocus
             maxLength={100}
+            className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+            inputClassName="px-0"
             value={draftTitle}
             aria-label={t('Conversation name')}
             onFocus={event => event.currentTarget.select()}
@@ -351,18 +354,19 @@ export function ConversationSidebar({
           aria-label={t('Conversation actions')}
           className="om-selection-panel om-menu-panel"
           trigger={
-            <IconButton
+            <Button
               variant="plain"
               size="sm"
               className="om-sa-chat-more"
               aria-label={t('Conversation actions')}
-              icon={<RemixIcon name="more-2-line" size={14} />}
-            />
+            >
+              <RiMore2Line size={14} />
+            </Button>
           }
         >
           <MenuItem onClick={() => onTogglePin(item.id, !item.pinned)}>
             <span className="om-menu-label">
-              <RemixIcon name={item.pinned ? 'poker-diamonds-fill' : 'poker-diamonds-line'} size={15} />
+              {item.pinned ? <RiPokerDiamondsFill size={15} /> : <RiPokerDiamondsLine size={15} />}
               {t(item.pinned ? 'Unpin conversation' : 'Pin conversation')}
             </span>
           </MenuItem>
@@ -373,14 +377,14 @@ export function ConversationSidebar({
             }}
           >
             <span className="om-menu-label">
-              <RemixIcon name="edit-line" size={15} />
+              <RiEditLine size={15} />
               {t('Rename')}
             </span>
           </MenuItem>
           <MenuSeparator />
-          <MenuItem onClick={() => onDelete(item.id)}>
+          <MenuItem onClick={() => setPendingDeleteItem(item)}>
             <span className="om-menu-label om-sa-danger-label">
-              <RemixIcon name="delete-bin-line" size={15} />
+              <RiDeleteBinLine size={15} />
               {t('Delete conversation')}
             </span>
           </MenuItem>
@@ -404,14 +408,14 @@ export function ConversationSidebar({
             }}
           >
             <span className="om-creation-icon om-sa-brand-badge" data-tone="agent" aria-hidden="true">
-              <RemixIcon name="sparkling-fill" size={14} />
+              <RiSparklingFill size={14} />
             </span>
             <strong>{t('Super Agent')}</strong>
           </Button>
         </Tooltip>
         <div className="om-sa-sidebar-head-actions">
           <Tooltip label={t('Search conversations')}>
-            <IconButton
+            <Button size="xs"
               variant="ghost"
               className="motion-icon-button"
               aria-label={t('Search conversations')}
@@ -419,16 +423,16 @@ export function ConversationSidebar({
                 setQuery('');
                 setSearchOpen(true);
               }}
-              icon={<RemixIcon name="search-line" size={16} />}
+              icon={<RiSearchLine size={16} />}
             />
           </Tooltip>
           <Tooltip label={t('Collapse sidebar')}>
-            <IconButton
+            <Button size="xs"
               variant="ghost"
               className="motion-icon-button"
               aria-label={t('Collapse sidebar')}
               onClick={onCollapse}
-              icon={<RemixIcon name="side-bar-line" size={16} />}
+              icon={<RiSideBarLine size={16} />}
             />
           </Tooltip>
         </div>
@@ -445,7 +449,7 @@ export function ConversationSidebar({
           }}
         >
           <span className="om-sa-chat-icon-wrap" aria-hidden="true">
-            <RemixIcon name="edit-line" size={14} />
+            <RiEditLine size={14} />
           </span>
           <span>{t('New task')}</span>
         </Button>
@@ -484,74 +488,69 @@ export function ConversationSidebar({
         </section>
       </div>
 
-      <Dialog.Root open={searchOpen} onOpenChange={setSearchOpen}>
-        <Dialog.Portal container={portalContainer}>
-          <Dialog.Backdrop className="om-sa-dialog-backdrop" />
-          <Dialog.Popup
-            data-feedback-modal
-            className="om-dialog om-sa-search-dialog"
-            onKeyDown={event => event.stopPropagation()}
-          >
-            <Dialog.Title className="sr-only">{t('Search conversations')}</Dialog.Title>
-            <div className="om-sa-search-modal-head">
-              <RemixIcon name="search-line" size={16} />
-              <input
-                autoFocus
-                type="search"
-                value={query}
-                onChange={event => setQuery(event.target.value)}
-                placeholder={t('Search conversations…')}
-                aria-label={t('Search conversations')}
-              />
-              {query && (
-                <IconButton
-                  variant="ghost"
-                  className="motion-icon-button"
-                  aria-label={t('Clear')}
-                  onClick={() => setQuery('')}
-                  icon={<RemixIcon name="close-line" size={14} />}
-                />
-              )}
-              <IconButton
+      <Modal
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        size="lg"
+        title={t('Search conversations')}
+        labels={{ close: t('Close') }}
+        footer={null}
+      >
+        <div onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
+          <div className="om-sa-search-modal-head">
+            <RiSearchLine size={16} />
+            <Input
+              autoFocus
+              type="search"
+              className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+              inputClassName="px-0"
+              value={query}
+              onChange={event => setQuery(event.target.value)}
+              placeholder={t('Search conversations…')}
+              aria-label={t('Search conversations')}
+            />
+            {query && (
+              <Button
+                size="xs"
                 variant="ghost"
                 className="motion-icon-button"
-                aria-label={t('Close')}
-                onClick={() => setSearchOpen(false)}
-                icon={<RemixIcon name="close-line" size={16} />}
+                aria-label={t('Clear')}
+                onClick={() => setQuery('')}
+                icon={<RiCloseLine size={14} />}
               />
-            </div>
+            )}
+          </div>
 
-            <div className="om-sa-search-modal-list">
-              {!searchResults.length ? (
-                <p className="om-sa-chat-empty">
-                  {t(normalizedQuery ? 'No matching conversations' : 'Start a new conversation to create sites, games, films, or media.')}
-                </p>
-              ) : (
-                searchResults.map(item => {
-                  const isActive = item.id === activeId;
-                  return (
-                    <Button
-                      key={item.id}
-                      variant="plain"
-                      type="button"
-                      className="om-sa-search-modal-item"
-                      data-active={isActive || undefined}
-                      onPointerEnter={() => onPrefetch?.(item.id)}
-                      onFocus={() => onPrefetch?.(item.id)}
-                      onClick={() => {
-                        onSelect(item.id);
-                        setSearchOpen(false);
-                      }}
-                    >
-                      <ConversationRowContent item={item} resultRead={taskResultRead(item)} />
-                    </Button>
-                  );
-                })
-              )}
-            </div>
-          </Dialog.Popup>
-        </Dialog.Portal>
-      </Dialog.Root>
+          <div className="om-sa-search-modal-list max-h-96">
+            {!searchResults.length ? (
+              <p className="om-sa-chat-empty">
+                {t(normalizedQuery ? 'No matching conversations' : 'Start a new conversation to create sites, games, films, or media.')}
+              </p>
+            ) : (
+              searchResults.map(item => {
+                const isActive = item.id === activeId;
+                return (
+                  <Button
+                    key={item.id}
+                    variant="plain"
+                    type="button"
+                    className="om-sa-search-modal-item"
+                    data-active={isActive || undefined}
+                    onPointerEnter={() => onPrefetch?.(item.id)}
+                    onFocus={() => onPrefetch?.(item.id)}
+                    onClick={() => {
+                      onSelect(item.id);
+                      setSearchOpen(false);
+                    }}
+                  >
+                    <ConversationRowContent item={item} resultRead={taskResultRead(item)} />
+                  </Button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </Modal>
 
       <div className="om-sa-sidebar-foot">
         <Button
@@ -579,9 +578,29 @@ export function ConversationSidebar({
               </>
             )}
           </span>
-          <RemixIcon name="settings-3-line" size={14} />
+          <RiSettings3Line size={14} />
         </Button>
       </div>
+      {pendingDeleteItem && (
+        <Modal
+          open
+          size="sm"
+          title={t('Delete conversation')}
+          confirmVariant="danger"
+          labels={{ cancel: t('Cancel'), confirm: t('Delete'), close: t('Close') }}
+          onOpenChange={open => { if (!open) setPendingDeleteItem(null); }}
+          onConfirm={() => {
+            const targetId = pendingDeleteItem.id;
+            setPendingDeleteItem(null);
+            onDelete(targetId);
+            return false;
+          }}
+        >
+          <p className="m-0 text-text-muted">
+            {t('Delete "{title}"? This cannot be undone.', { title: pendingDeleteItem.title })}
+          </p>
+        </Modal>
+      )}
     </aside>
   );
 }

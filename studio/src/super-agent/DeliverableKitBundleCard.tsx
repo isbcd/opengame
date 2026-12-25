@@ -1,8 +1,16 @@
-import { useCallback, useMemo, useState } from 'react';
+import { computeMotionExportVersionMeta, groupTurnMotionExports, type MotionExportVersionMeta } from './assetPresentation';
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MotionExportHistory } from './motionExportCardPresentation';
 import { Button } from 'open-design-ui/button';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
+import type { V2WorkType } from '../../../tracking/v2/enums';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { useV2RouteContext } from '../router/V2RouteContext';
+import { DeliverableExportUpsell } from './DeliverableExportUpsell';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import {
   ArtifactDeliverableCard,
@@ -18,11 +26,34 @@ import {
 import { resolveArtifactMediaUrl } from './MediaPreviewLightbox';
 import { SupportingAssetsSection } from './SupportingAssetsSection';
 import './deliverableKitBundle.css';
+import { RiArrowRightUpLine, RiDownload2Line, RiPlayFill } from 'open-design-ui/icons';
 
 function isZipBundleArtifact(artifact: SuperAgentArtifact): boolean {
   if (artifact.kind !== 'workspace-file' || !artifact.downloadUrl) return false;
   const lower = (artifact.filePath ?? artifact.title).toLowerCase();
   return lower.endsWith('.zip');
+}
+
+function isScenarioBundleUrl(url: string): boolean {
+  return /\/scenarios\/bundles\//.test(url);
+}
+
+function resolveArtifactWorkType(artifact: SuperAgentArtifact | undefined): V2WorkType {
+  switch (artifact?.kind) {
+    case 'design-project':
+    case 'asset-image':
+      return 'design';
+    case 'web':
+      return 'website';
+    case 'motion-project':
+    case 'motion-export':
+    case 'asset-video':
+      return 'motion';
+    case 'game-project':
+      return 'game';
+    default:
+      return 'other';
+  }
 }
 
 const STANDALONE_MEDIA_KIT_KINDS = new Set<SuperAgentArtifact['kind']>([
@@ -71,20 +102,25 @@ export function shouldRenderDeliverableKitBundle(
 
 export type DeliverablesTurnGroupProps = Omit<
   ArtifactDeliverableCardProps,
-  'artifact' | 'previewGallery' | 'layout' | 'isActiveInViewer'
+  'artifact' | 'previewGallery' | 'layout' | 'isActiveInViewer' | 'motionExportMeta'
 > & {
   deliverableArtifacts: SuperAgentArtifact[];
   heroDeliverables: SuperAgentArtifact[];
   supportingAssets: SuperAgentArtifact[];
   heroPreviewGallery: SuperAgentArtifact[];
   useHeroSingleLayout: boolean;
+  motionExportMetaById?: ReadonlyMap<string, MotionExportVersionMeta>;
   preserveIndividualCards?: boolean;
   chatTitle?: string;
   activeViewerArtifactId?: string | null;
+  onExpandToFullKit?: (heroArtifact: SuperAgentArtifact) => void;
+  expandDisabled?: boolean;
 };
 
 function DeliverableKitBundleCard({
   heroDeliverables,
+  cards,
+  renderHistory,
   supportingAssets,
   chatTitle,
   activeViewerArtifactId,
@@ -94,6 +130,8 @@ function DeliverableKitBundleCard({
   onOpenInMotionStudio,
 }: {
   heroDeliverables: SuperAgentArtifact[];
+  cards: SuperAgentArtifact[];
+  renderHistory: (id: string) => ReactNode;
   supportingAssets: SuperAgentArtifact[];
   chatTitle?: string;
   activeViewerArtifactId?: string | null;
@@ -106,6 +144,7 @@ function DeliverableKitBundleCard({
   const cloud = useCloudDisklessMode();
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [downloadingItemId, setDownloadingItemId] = useState<string | null>(null);
+  const [exported, setExported] = useState(false);
 
   const zipArtifact = useMemo(
     () => heroDeliverables.find(isZipBundleArtifact) ?? null,
@@ -162,6 +201,17 @@ function DeliverableKitBundleCard({
 
   const handleDownloadZip = useCallback(async () => {
     if (!hasZip || downloadingZip) return;
+    const primaryWorkId = sanitizeV2EntityId(primaryProject?.projectId);
+    trackV2ElementClicked(
+      {
+        page: 'chat',
+        area: 'chat_action_card',
+        element: 'download_package',
+        option_value: 'kit_zip',
+        ...(primaryWorkId ? { work_id: primaryWorkId } : {}),
+      },
+      { studio: 'super_agent', workType: resolveArtifactWorkType(primaryProject) },
+    );
     setDownloadingZip(true);
     try {
       if (zipArtifact?.downloadUrl) {
@@ -170,6 +220,7 @@ function DeliverableKitBundleCard({
           : `${safeFilenameSlug(kitTitle, zipArtifact.id)}.zip`;
         const filename = await triggerFetchDownload(zipArtifact.downloadUrl, fallback);
         onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
+        setExported(true);
       } else {
         const result = await downloadDeliverableKitZip(packableArtifacts, { kitTitle, cloud });
         if (result.failedCount > 0) {
@@ -181,16 +232,23 @@ function DeliverableKitBundleCard({
             }),
             'error',
           );
+          if (result.includedCount > 0) setExported(true);
         } else {
           onNotify?.(t('Downloaded {name}', { name: result.filename }), 'info');
+          setExported(true);
         }
       }
     } catch (error) {
-      onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
+      const gateContext = zipArtifact?.downloadUrl && isScenarioBundleUrl(zipArtifact.downloadUrl)
+        ? { pageName: 'creative_studio' as const, studioId: 'ads', modality: 'all' as const }
+        : { pageName: 'creative_studio' as const, modality: 'all' as const };
+      if (!handleMonetizationGateError(error, gateContext)) {
+        onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
+      }
     } finally {
       setDownloadingZip(false);
     }
-  }, [cloud, downloadingZip, hasZip, kitTitle, onNotify, packableArtifacts, t, zipArtifact]);
+  }, [cloud, downloadingZip, hasZip, kitTitle, onNotify, packableArtifacts, primaryProject, t, zipArtifact]);
 
   const handleDownloadSingleItem = useCallback(async (artifact: SuperAgentArtifact) => {
     if (downloadingItemId) return;
@@ -201,6 +259,7 @@ function DeliverableKitBundleCard({
       const fallback = `${safeFilenameSlug(artifact.title, artifact.id)}.${spec.defaultExtension}`;
       const filename = await triggerFetchDownload(spec.url, fallback);
       onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
+      setExported(true);
     } catch (error) {
       onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
     } finally {
@@ -209,6 +268,18 @@ function DeliverableKitBundleCard({
   }, [cloud, downloadingItemId, onNotify, t]);
 
   const handleOpenEditor = useCallback((artifact: SuperAgentArtifact) => {
+    const workId = sanitizeV2EntityId(artifact.projectId);
+    const optionValue = sanitizeSnakeEnum(artifact.kind);
+    trackV2ElementClicked(
+      {
+        page: 'chat',
+        area: 'chat_action_card',
+        element: 'open_in_editor',
+        ...(optionValue ? { option_value: optionValue } : {}),
+        ...(workId ? { work_id: workId } : {}),
+      },
+      { studio: 'super_agent', workType: resolveArtifactWorkType(artifact) },
+    );
     if (!artifact.projectId) {
       onOpenArtifactId(artifact.id);
       return;
@@ -250,7 +321,7 @@ function DeliverableKitBundleCard({
               disabled={downloadingZip}
               onClick={() => void handleDownloadZip()}
             >
-              <RemixIcon name="download-2-line" size={13} aria-hidden="true" />
+              <RiDownload2Line size={13} aria-hidden="true" />
               <span className="om-sa-kit-bundle-cta-full">
                 {downloadingZip ? t('Downloading…') : t('Download ZIP')}
               </span>
@@ -268,7 +339,7 @@ function DeliverableKitBundleCard({
             >
               <span className="om-sa-kit-bundle-cta-full">{t('Open editor')}</span>
               <span className="om-sa-kit-bundle-cta-short">{t('Edit')}</span>
-              <RemixIcon name="arrow-right-up-line" size={13} aria-hidden="true" />
+              <RiArrowRightUpLine size={13} aria-hidden="true" />
             </Button>
           ) : null}
         </header>
@@ -284,7 +355,22 @@ function DeliverableKitBundleCard({
                   variant="plain"
                   className="om-sa-kit-bundle-thumb"
                   aria-label={entry.artifact.title}
-                  onClick={() => onOpenArtifactId(entry.artifact.id)}
+                  onClick={() => {
+                    const workId = sanitizeV2EntityId(entry.artifact.projectId);
+                    const optionValue = sanitizeSnakeEnum(entry.artifact.kind);
+                    trackV2ElementClicked(
+                      {
+                        page: 'chat',
+                        area: 'chat_action_card',
+                        element: 'open_detail',
+                        position: index + 1,
+                        ...(optionValue ? { option_value: optionValue } : {}),
+                        ...(workId ? { work_id: workId } : {}),
+                      },
+                      { studio: 'super_agent', workType: resolveArtifactWorkType(entry.artifact) },
+                    );
+                    onOpenArtifactId(entry.artifact.id);
+                  }}
                 >
                   {entry.isVideo ? (
                     <video src={entry.url} muted playsInline preload="metadata" />
@@ -293,7 +379,7 @@ function DeliverableKitBundleCard({
                   )}
                   {entry.isVideo && !extraCount && (
                     <span className="om-sa-kit-bundle-thumb-play" aria-hidden="true">
-                      <RemixIcon name="play-fill" size={10} />
+                      <RiPlayFill size={10} />
                     </span>
                   )}
                   {extraCount > 0 && (
@@ -306,7 +392,8 @@ function DeliverableKitBundleCard({
         )}
 
         <div className="om-sa-kit-bundle-list" role="list">
-          {listedDeliverables.map(artifact => {
+          {/* Group only the visible rows. The ZIP still includes all delivered files. */}
+          {cards.filter(artifact => artifact.id !== zipArtifact?.id).map((artifact, index) => {
             const meta = artifactDeliverableMeta(artifact);
             const isActive = Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id);
             const isEditable =
@@ -328,7 +415,22 @@ function DeliverableKitBundleCard({
                   type="button"
                   variant="plain"
                   className="om-sa-kit-bundle-row-main"
-                  onClick={() => onOpenArtifactId(artifact.id)}
+                  onClick={() => {
+                    const workId = sanitizeV2EntityId(artifact.projectId);
+                    const optionValue = sanitizeSnakeEnum(artifact.kind);
+                    trackV2ElementClicked(
+                      {
+                        page: 'chat',
+                        area: 'chat_action_card',
+                        element: 'open_detail',
+                        position: index + 1,
+                        ...(optionValue ? { option_value: optionValue } : {}),
+                        ...(workId ? { work_id: workId } : {}),
+                      },
+                      { studio: 'super_agent', workType: resolveArtifactWorkType(artifact) },
+                    );
+                    onOpenArtifactId(artifact.id);
+                  }}
                 >
                   <span className="om-sa-kit-bundle-row-icon" aria-hidden="true">
                     <RemixIcon name={meta.icon} size={15} />
@@ -348,7 +450,7 @@ function DeliverableKitBundleCard({
                     aria-label={`${t('Open editor')}: ${artifact.title}`}
                     onClick={() => handleOpenEditor(artifact)}
                   >
-                    <RemixIcon name="arrow-right-up-line" size={13} aria-hidden="true" />
+                    <RiArrowRightUpLine size={13} aria-hidden="true" />
                   </Button>
                 ) : canRowDownload ? (
                   <Button
@@ -363,11 +465,13 @@ function DeliverableKitBundleCard({
                     <RemixIcon name="download-2-line" size={13} aria-hidden="true" />
                   </Button>
                 ) : null}
+                {renderHistory(artifact.id)}
               </div>
             );
           })}
         </div>
       </section>
+      {exported && <DeliverableExportUpsell artifacts={listedDeliverables} />}
     </div>
   );
 }
@@ -378,6 +482,8 @@ export function DeliverablesTurnGroup({
   supportingAssets,
   heroPreviewGallery,
   useHeroSingleLayout,
+  motionExportMetaById,
+  generating,
   preserveIndividualCards = false,
   chatId,
   chatTitle,
@@ -390,20 +496,63 @@ export function DeliverablesTurnGroup({
   onOpenInMotionStudio,
   onOpenInAssets,
   onOpenInBrandKit,
+  onExpandToFullKit,
+  expandDisabled = false,
 }: DeliverablesTurnGroupProps) {
-  if (deliverableArtifacts.length === 0) return null;
-  const useKitBundle = shouldRenderDeliverableKitBundle(heroDeliverables, supportingAssets, {
+  const routeCtx = useV2RouteContext({ page: 'chat', studio: 'motion' });
+  const useKitBundle = deliverableArtifacts.length > 0 && shouldRenderDeliverableKitBundle(heroDeliverables, supportingAssets, {
     preserveIndividualCards,
   });
+  const { visible: cards, history } = groupTurnMotionExports(heroDeliverables);
+  const versions = motionExportMetaById ?? computeMotionExportVersionMeta(heroDeliverables);
+  const renderHistory = (id: string) => {
+    const clips = history.get(id);
+    return clips && <MotionExportHistory clips={clips} versions={versions} onOpen={onOpenArtifactId} />;
+  };
+  const paired = new Set(cards.filter(card => card.kind === 'motion-export' && card.projectId).map(card => card.projectId!));
+  const motionPair = history.size > 0 || cards.some(card => card.kind === 'motion-project' && card.projectId && paired.has(card.projectId));
+  const layoutFor = (card: SuperAgentArtifact) => {
+    if (card.projectId && paired.has(card.projectId)) {
+      if (card.kind === 'motion-project') return 'compact-motion-project';
+      if (card.kind === 'motion-export' && (motionPair || history.has(card.id))) return 'hero';
+    }
+    return useHeroSingleLayout ? 'hero' : 'default';
+  };
+  const singleHeroForExpand = deliverableArtifacts.length > 0 && !useKitBundle && heroDeliverables.length === 1 && onExpandToFullKit
+    ? heroDeliverables[0]
+    : null;
+  const expandWorkId = singleHeroForExpand
+    ? sanitizeV2EntityId(singleHeroForExpand.projectId ?? singleHeroForExpand.assetId ?? singleHeroForExpand.id)
+    : undefined;
+  const viewedExpandIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!singleHeroForExpand || routeCtx.suppressed || viewedExpandIdRef.current === singleHeroForExpand.id) return;
+    viewedExpandIdRef.current = singleHeroForExpand.id;
+    trackV2ElementViewed(
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'chat_action_card',
+        element: 'cta_primary',
+        ...(expandWorkId ? { work_id: expandWorkId } : {}),
+      },
+      { studio: 'motion', viewKey: `marketing_kit_expand:${singleHeroForExpand.id}` },
+    );
+  }, [singleHeroForExpand, expandWorkId, routeCtx.page, routeCtx.scene, routeCtx.suppressed]);
+
+  if (deliverableArtifacts.length === 0) return null;
 
   return (
     <div
       className="om-sa-deliverables-group"
-      data-layout={useHeroSingleLayout ? 'hero' : useKitBundle ? 'kit-bundle' : undefined}
+      data-layout={useHeroSingleLayout || motionPair ? 'hero' : useKitBundle ? 'kit-bundle' : undefined}
     >
       {useKitBundle ? (
         <DeliverableKitBundleCard
           heroDeliverables={heroDeliverables}
+          cards={cards}
+          renderHistory={renderHistory}
           supportingAssets={supportingAssets}
           chatTitle={chatTitle}
           activeViewerArtifactId={activeViewerArtifactId}
@@ -416,28 +565,40 @@ export function DeliverablesTurnGroup({
         <div
           className="om-sa-deliverables"
           data-count={heroDeliverables.length === 1 ? 'single' : 'multi'}
-          data-layout={useHeroSingleLayout ? 'hero' : undefined}
+          data-layout={useHeroSingleLayout || motionPair ? 'hero' : undefined}
         >
-          {heroDeliverables.map(artifact => (
-            <ArtifactDeliverableCard
-              key={artifact.id}
-              artifact={artifact}
-              previewGallery={heroPreviewGallery}
-              chatId={chatId}
-              layout={useHeroSingleLayout ? 'hero' : 'default'}
-              isActiveInViewer={Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id)}
-              onOpenArtifactId={onOpenArtifactId}
-              onCopyText={onCopyText}
-              onNotify={onNotify}
-              onOpenAccountSettings={onOpenAccountSettings}
-              onOpenInDesignStudio={onOpenInDesignStudio}
-              onOpenInMotionStudio={onOpenInMotionStudio}
-              onOpenInAssets={onOpenInAssets}
-              onOpenInBrandKit={onOpenInBrandKit}
-            />
+          {cards.map(artifact => (
+            <Fragment key={artifact.id}>
+              <ArtifactDeliverableCard
+                artifact={artifact}
+                previewGallery={heroPreviewGallery}
+                chatId={chatId}
+                motionExportMeta={versions.get(artifact.id)}
+                layout={layoutFor(artifact)}
+                generating={generating}
+                isActiveInViewer={Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id)}
+                onOpenArtifactId={onOpenArtifactId}
+                onCopyText={onCopyText}
+                onNotify={onNotify}
+                onOpenAccountSettings={onOpenAccountSettings}
+                onOpenInDesignStudio={onOpenInDesignStudio}
+                onOpenInMotionStudio={onOpenInMotionStudio}
+                onOpenInAssets={onOpenInAssets}
+                onOpenInBrandKit={onOpenInBrandKit}
+              />
+              {renderHistory(artifact.id)}
+            </Fragment>
           ))}
         </div>
       ) : null}
+
+      {singleHeroForExpand && onExpandToFullKit && (
+        <MarketingKitExpandCard
+          heroArtifact={singleHeroForExpand}
+          disabled={expandDisabled}
+          onExpand={() => onExpandToFullKit(singleHeroForExpand)}
+        />
+      )}
 
       {supportingAssets.length > 0 && (
         <SupportingAssetsSection
@@ -448,5 +609,64 @@ export function DeliverablesTurnGroup({
         />
       )}
     </div>
+  );
+}
+
+function MarketingKitExpandCard({
+  heroArtifact,
+  disabled,
+  onExpand,
+}: {
+  heroArtifact: SuperAgentArtifact;
+  disabled: boolean;
+  onExpand: () => void;
+}) {
+  const { t } = useI18n();
+  const routeCtx = useV2RouteContext({ page: 'chat', studio: 'motion' });
+  const workId = sanitizeV2EntityId(heroArtifact.projectId ?? heroArtifact.assetId ?? heroArtifact.id);
+  return (
+    <section
+      className="om-sa-kit-expand"
+      data-kit-expand-card=""
+      aria-label={t('Expand to full 6-piece marketing kit')}
+    >
+      <div className="om-sa-kit-expand-copy">
+        <div className="om-sa-kit-expand-title">
+          <RemixIcon name="sparkling-line" size={14} aria-hidden="true" />
+          <span>{t('Like this look? Expand into a full 6-piece channel kit')}</span>
+        </div>
+        <div className="om-sa-kit-expand-pills">
+          <span>{t('9:16 TikTok Reel')}</span>
+          <span>{t('Storefront PDP')}</span>
+          <span>{t('Social Carousel')}</span>
+          <span>{t('ZIP Pack')}</span>
+        </div>
+      </div>
+      <Button
+        type="button"
+        variant="plain"
+        size="sm"
+        disabled={disabled}
+        className="om-sa-kit-bundle-cta"
+        aria-label={`${t('Expand to 6-piece kit')}: ${heroArtifact.title}`}
+        onClick={() => {
+          trackV2ElementClicked(
+            {
+              page: routeCtx.page,
+              ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+              area: 'chat_action_card',
+              element: 'cta_primary',
+              option_value: 'expand_marketing_kit',
+              ...(workId ? { work_id: workId } : {}),
+            },
+            { studio: 'motion' },
+          );
+          onExpand();
+        }}
+      >
+        <span>{t('Expand to 6-piece kit')}</span>
+        <RemixIcon name="arrow-right-line" size={13} aria-hidden="true" />
+      </Button>
+    </section>
   );
 }

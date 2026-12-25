@@ -1,10 +1,8 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WebPublishStatusResponse } from '../../../shared/web-publish';
 import { sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { publishAccountAttribution } from '../motion/pageTracking';
 import { newTrackingId, send } from '../motion/reporting';
 import { trackV2ElementClicked } from '../motion/trackingV2';
@@ -13,6 +11,7 @@ import { formatPlayDuration } from './WebPublishStatsStrip';
 import { webPublishClient } from './webPublishClient';
 import { normalizeWebPublishStats } from './webPublishStats';
 import './webPublishPopover.css';
+import { RiBarChartBoxLine, RiCheckLine, RiErrorWarningLine, RiExternalLinkLine, RiFileCopyLine, RiGroupLine, RiPlayCircleLine, RiRefreshLine, RiShareForwardLine, RiSmartphoneLine, RiTimeLine } from 'open-design-ui/icons';
 
 export interface GameShareStatsCardProps {
   gameId: string;
@@ -156,7 +155,7 @@ export function GameShareStatsCard({
       >
         <div className="om-game-share-card-head">
           <span className="om-game-share-card-title">
-            <RemixIcon name="bar-chart-box-line" size={14} />
+            <RiBarChartBoxLine size={14} />
             <strong>{t('Live play data')}</strong>
           </span>
           {isStopped && (
@@ -173,7 +172,7 @@ export function GameShareStatsCard({
             trackStatsClick('share', isStopped ? 'resume' : 'publish');
             onOpenShare();
           }}>
-            <RemixIcon name={isStopped ? 'play-circle-line' : 'share-forward-line'} size={14} />
+            {isStopped ? <RiPlayCircleLine size={14} /> : <RiShareForwardLine size={14} />}
             <span>{t(isStopped ? 'Resume existing link' : 'Publish & track')}</span>
           </Button>
         </div>
@@ -196,7 +195,7 @@ export function GameShareStatsCard({
           </span>
           <span className="om-game-share-card-head-tools">
             <span className="om-game-share-card-pill">{t('Live · Ready to share')}</span>
-            <IconButton
+            <Button
               variant="plain"
               className="om-game-share-card-icon-btn"
               aria-label={t('Refresh status')}
@@ -206,8 +205,9 @@ export function GameShareStatsCard({
                 trackStatsClick('refresh_status');
                 void loadStatus(true, false);
               }}
-              icon={<RemixIcon name="refresh-line" size={14} className={refreshing ? 'om-web-publish-spin' : undefined} />}
-            />
+            >
+              <RiRefreshLine size={14} className={refreshing ? 'om-web-publish-spin' : undefined} />
+            </Button>
           </span>
         </div>
         <p className="om-game-share-card-copy">
@@ -229,7 +229,7 @@ export function GameShareStatsCard({
         </div>
         <div className="om-game-share-card-actions">
           <Button variant="plain" type="button" className="om-game-share-card-cta" data-primary="true" onClick={() => void handleCopy()}>
-            <RemixIcon name={copied ? 'check-line' : 'file-copy-line'} size={14} />
+            {copied ? <RiCheckLine size={14} /> : <RiFileCopyLine size={14} />}
             <span>{t(copied ? 'Share link copied' : 'Copy share link')}</span>
           </Button>
           <a
@@ -239,7 +239,7 @@ export function GameShareStatsCard({
             rel="noopener noreferrer"
             onClick={() => trackStatsClick('share_social', 'x')}
           >
-            <RemixIcon name="share-forward-line" size={14} />
+            <RiShareForwardLine size={14} />
             <span>{t('Share on X')}</span>
           </a>
         </div>
@@ -259,14 +259,15 @@ export function GameShareStatsCard({
           <strong>{t('Live play data')}</strong>
         </span>
         <span className="om-game-share-card-head-tools">
-          <IconButton
+          <Button
             variant="plain"
             className="om-game-share-card-icon-btn"
             aria-label={t(copied ? 'Share link copied' : 'Copy share link')}
             title={t(copied ? 'Share link copied' : 'Copy share link')}
             onClick={() => void handleCopy()}
-            icon={<RemixIcon name={copied ? 'check-line' : 'file-copy-line'} size={14} />}
-          />
+          >
+            {copied ? <RiCheckLine size={14} /> : <RiFileCopyLine size={14} />}
+          </Button>
           <a
             className="om-game-share-card-icon-btn"
             href={pub.url}
@@ -276,9 +277,9 @@ export function GameShareStatsCard({
             title={t('Open in new window')}
             onClick={() => trackStatsClick('open_external_preview')}
           >
-            <RemixIcon name="external-link-line" size={14} />
+            <RiExternalLinkLine size={14} />
           </a>
-          <IconButton
+          <Button
             variant="plain"
             className="om-game-share-card-icon-btn"
             aria-label={t('Refresh status')}
@@ -288,15 +289,16 @@ export function GameShareStatsCard({
               trackStatsClick('refresh_status');
               void loadStatus(true, false);
             }}
-            icon={<RemixIcon name="refresh-line" size={14} className={refreshing ? 'om-web-publish-spin' : undefined} />}
-          />
+          >
+            <RiRefreshLine size={14} className={refreshing ? 'om-web-publish-spin' : undefined} />
+          </Button>
         </span>
       </div>
 
       <div className="om-game-share-card-grid">
         <div className="om-game-share-card-kpi" data-testid="game-share-kpi-players">
           <span className="om-game-share-card-kpi-label">
-            <RemixIcon name="group-line" size={12} />
+            <RiGroupLine size={12} />
             <span>{t('Players')}</span>
           </span>
           <strong className="om-game-share-card-kpi-value">{stats.uniquePlayers.toLocaleString(locale)}</strong>
@@ -307,7 +309,7 @@ export function GameShareStatsCard({
 
         <div className="om-game-share-card-kpi" data-testid="game-share-kpi-plays">
           <span className="om-game-share-card-kpi-label">
-            <RemixIcon name="play-circle-line" size={12} />
+            <RiPlayCircleLine size={12} />
             <span>{t('Plays')}</span>
           </span>
           <strong className="om-game-share-card-kpi-value">{stats.plays.toLocaleString(locale)}</strong>
@@ -318,7 +320,7 @@ export function GameShareStatsCard({
 
         <div className="om-game-share-card-kpi" data-testid="game-share-kpi-duration">
           <span className="om-game-share-card-kpi-label">
-            <RemixIcon name="time-line" size={12} />
+            <RiTimeLine size={12} />
             <span>{t('Avg time')}</span>
           </span>
           <strong className="om-game-share-card-kpi-value">{avgDuration}</strong>
@@ -327,7 +329,7 @@ export function GameShareStatsCard({
 
         <div className="om-game-share-card-kpi" data-testid="game-share-kpi-mobile">
           <span className="om-game-share-card-kpi-label">
-            <RemixIcon name="smartphone-line" size={12} />
+            <RiSmartphoneLine size={12} />
             <span>{t('Mobile')}</span>
           </span>
           <strong className="om-game-share-card-kpi-value">
@@ -345,7 +347,7 @@ export function GameShareStatsCard({
 
       {stats.errorCount > 0 && (
         <div className="om-game-share-card-alert" data-testid="game-share-card-errors" role="status">
-          <RemixIcon name="error-warning-line" size={13} />
+          <RiErrorWarningLine size={13} />
           <span>{t('{count} load errors detected', { count: stats.errorCount.toLocaleString(locale) })}</span>
         </div>
       )}

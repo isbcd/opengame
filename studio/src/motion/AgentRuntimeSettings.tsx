@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { useState } from 'react';
 import {
   AGENT_RUNTIMES_API,
@@ -26,6 +27,7 @@ import {
   testAgentService,
   updateAgentService,
 } from './useAgentRuntimes';
+import { RiAddLine, RiCheckLine, RiCloseLine, RiCodeSSlashLine, RiComputerLine, RiDeleteBinLine, RiExternalLinkLine, RiRefreshLine, RiTerminalBoxLine } from 'open-design-ui/icons';
 
 type ScriptTab = 'curl' | 'powershell' | 'node' | 'local';
 
@@ -274,7 +276,7 @@ export function AgentRuntimeSettings({
       <header className="om-runtime-head">
         <div className="om-provider-heading om-runtime-head-copy">
           <span className="om-creation-icon" data-tone="agent" aria-hidden="true">
-            <RemixIcon name="computer-line" size={18} />
+            <RiComputerLine size={18} />
           </span>
           <div className="om-runtime-head-text">
             <h1 className="om-title">{t('Connected Computers')}</h1>
@@ -284,8 +286,8 @@ export function AgentRuntimeSettings({
           <span className="om-badge" data-active={onlineCount > 0 || undefined}>
             {t(modeBadgeLabel)}
           </span>
-          <Button variant="ghost" className="om-button" onClick={onRefresh}>
-            <RemixIcon name="refresh-line" size={14} />
+          <Button size="sm" variant="ghost" className="om-button" onClick={onRefresh}>
+            <RiRefreshLine size={14} />
             {t('Refresh')}
           </Button>
         </div>
@@ -296,7 +298,7 @@ export function AgentRuntimeSettings({
         <div className="om-runtime-card-head">
           <h2 className="om-subtitle">{t('Devices')}</h2>
           {directory.defaultRuntimeId && (
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button"
               disabled={busyId === 'clear-default'}
@@ -351,7 +353,7 @@ export function AgentRuntimeSettings({
                   </div>
                   <div className="om-runtime-row-actions">
                     {isOnline && !isDefault && runtime.enabled !== false && (
-                      <Button
+                      <Button size="sm"
                         variant="ghost"
                         className="om-button"
                         disabled={busyId === runtime.id}
@@ -361,39 +363,39 @@ export function AgentRuntimeSettings({
                       </Button>
                     )}
                     {runtime.kind === 'local-bridge' && isOnline && (
-                      <Button
+                      <Button size="sm"
                         variant="ghost"
                         className="om-button"
                         disabled={busyId === runtime.id}
                         onClick={() => void handleRescanBridge(runtime)}
                       >
-                        <RemixIcon name="refresh-line" size={14} />
+                        <RiRefreshLine size={14} />
                         {t('Refresh')}
                       </Button>
                     )}
                     {runtime.kind === 'local-bridge' && runtime.tokenId && (
-                      <Button
+                      <Button size="sm"
                         variant="ghost"
                         className="om-button"
                         disabled={busyId === runtime.tokenId}
                         onClick={() => void handleRevokeToken(runtime.tokenId!)}
                       >
-                        <RemixIcon name="delete-bin-line" size={14} />
+                        <RiDeleteBinLine size={14} />
                         {t('Disconnect')}
                       </Button>
                     )}
                     {runtime.kind === 'remote-service' && (
                       <>
-                        <Button
+                        <Button size="sm"
                           variant="ghost"
                           className="om-button"
                           disabled={busyId === runtime.id}
                           onClick={() => void handleTestSavedService(runtime)}
                         >
-                          <RemixIcon name="refresh-line" size={14} />
+                          <RiRefreshLine size={14} />
                           {t('Test')}
                         </Button>
-                        <Button
+                        <Button size="sm"
                           variant="ghost"
                           className="om-button"
                           disabled={busyId === runtime.id}
@@ -401,13 +403,13 @@ export function AgentRuntimeSettings({
                         >
                           {t(runtime.enabled === false ? 'Enable' : 'Pause')}
                         </Button>
-                        <Button
+                        <Button size="sm"
                           variant="ghost"
                           className="om-button"
                           disabled={busyId === runtime.id}
                           onClick={() => void handleRemoveService(runtime)}
                         >
-                          <RemixIcon name="delete-bin-line" size={14} />
+                          <RiDeleteBinLine size={14} />
                           {t('Remove')}
                         </Button>
                       </>
@@ -427,25 +429,24 @@ export function AgentRuntimeSettings({
         </div>
 
         <div className="om-control-row om-runtime-generate-row">
-          <label className="om-field om-runtime-label-input">
-            <RemixIcon name="computer-line" size={15} />
-            <input
-              type="text"
-              maxLength={80}
-              value={machineLabel}
-              onChange={event => setMachineLabel(event.target.value)}
-              placeholder={t('Computer name (optional)')}
-              aria-label={t('Computer name')}
-            />
-          </label>
-          <Button
+          <Input
+            className="om-runtime-label-input"
+            prefix={<RiComputerLine size={15} className="text-text-muted" />}
+            type="text"
+            maxLength={80}
+            value={machineLabel}
+            onChange={event => setMachineLabel(event.target.value)}
+            placeholder={t('Computer name (optional)')}
+            aria-label={t('Computer name')}
+          />
+          <Button size="sm"
             variant="ghost"
             className="om-button"
             data-primary
             disabled={generating}
             onClick={() => void handleGenerateBundle()}
           >
-            <RemixIcon name="terminal-box-line" size={15} />
+            <RiTerminalBoxLine size={15} />
             {t(generating ? 'Creating…' : 'Get connect command')}
           </Button>
         </div>
@@ -474,7 +475,7 @@ export function AgentRuntimeSettings({
                 ))}
               </div>
               <div className="om-runtime-row-actions">
-                <Button
+                <Button size="sm"
                   variant="ghost"
                   className="om-button"
                   data-primary
@@ -488,7 +489,7 @@ export function AgentRuntimeSettings({
                   href={bundle.scriptUrl}
                   download="openmotion-agent-bridge.mjs"
                 >
-                  <RemixIcon name="external-link-line" size={14} />
+                  <RiExternalLinkLine size={14} />
                   {t('Download .mjs')}
                 </a>
               </div>
@@ -504,7 +505,7 @@ export function AgentRuntimeSettings({
               <div key={token.id} className="om-runtime-row">
                 <div className="om-runtime-row-lead">
                   <span className="om-runtime-row-icon" aria-hidden="true">
-                    <RemixIcon name="terminal-box-line" size={15} />
+                    <RiTerminalBoxLine size={15} />
                   </span>
                   <div className="om-runtime-row-main">
                     <div className="om-runtime-row-title">
@@ -515,13 +516,13 @@ export function AgentRuntimeSettings({
                   </div>
                 </div>
                 <div className="om-runtime-row-actions">
-                  <Button
+                  <Button size="sm"
                     variant="ghost"
                     className="om-button"
                     disabled={busyId === token.id}
                     onClick={() => void handleRevokeToken(token.id)}
                   >
-                    <RemixIcon name="delete-bin-line" size={14} />
+                    <RiDeleteBinLine size={14} />
                     {t('Cancel')}
                   </Button>
                 </div>
@@ -547,7 +548,7 @@ export function AgentRuntimeSettings({
             <h2 className="om-subtitle">{t('Custom Agent Server')}</h2>
             <span className="om-badge">{t('Optional')}</span>
           </div>
-          <Button
+          <Button size="sm"
             variant="ghost"
             className="om-button"
             onClick={() => {
@@ -555,7 +556,7 @@ export function AgentRuntimeSettings({
               setProbePreview(null);
             }}
           >
-            <RemixIcon name={addingService ? 'close-line' : 'add-line'} size={14} />
+            {addingService ? <RiCloseLine size={14} /> : <RiAddLine size={14} />}
             {t(addingService ? 'Cancel' : 'Connect server')}
           </Button>
         </div>
@@ -571,30 +572,26 @@ export function AgentRuntimeSettings({
             <div className="om-runtime-form-grid">
               <label className="om-label">
                 <span>{t('Server name')}</span>
-                <span className="om-field">
-                  <input
-                    type="text"
-                    required
-                    maxLength={80}
-                    value={svcName}
-                    onChange={event => setSvcName(event.target.value)}
-                    placeholder={t('e.g. Team Cloud Runner')}
-                    aria-label={t('Server name')}
-                  />
-                </span>
+                <Input
+                  type="text"
+                  required
+                  maxLength={80}
+                  value={svcName}
+                  onChange={event => setSvcName(event.target.value)}
+                  placeholder={t('e.g. Team Cloud Runner')}
+                  aria-label={t('Server name')}
+                />
               </label>
               <label className="om-label">
                 <span>{t('Server URL')}</span>
-                <span className="om-field">
-                  <input
-                    type="url"
-                    required
-                    value={svcEndpoint}
-                    onChange={event => setSvcEndpoint(event.target.value)}
-                    placeholder="https://agent.example.com"
-                    aria-label={t('Server URL')}
-                  />
-                </span>
+                <Input
+                  type="url"
+                  required
+                  value={svcEndpoint}
+                  onChange={event => setSvcEndpoint(event.target.value)}
+                  placeholder="https://agent.example.com"
+                  aria-label={t('Server URL')}
+                />
               </label>
               <div className="om-label">
                 <span>{t('Authentication')}</span>
@@ -612,36 +609,32 @@ export function AgentRuntimeSettings({
               {svcAuthType !== 'none' && (
                 <label className="om-label">
                   <span>{t('API key / Token')}</span>
-                  <span className="om-field">
-                    <input
-                      type="password"
-                      value={svcSecret}
-                      onChange={event => setSvcSecret(event.target.value)}
-                      placeholder={t('Stored privately on the server')}
-                      aria-label={t('API key / Token')}
-                    />
-                  </span>
+                  <Input
+                    type="password"
+                    value={svcSecret}
+                    onChange={event => setSvcSecret(event.target.value)}
+                    placeholder={t('Stored privately on the server')}
+                    aria-label={t('API key / Token')}
+                  />
                 </label>
               )}
               {svcAuthType === 'api-key' && (
                 <label className="om-label">
                   <span>{t('Header name')}</span>
-                  <span className="om-field">
-                    <input
-                      type="text"
-                      value={svcHeaderName}
-                      onChange={event => setSvcHeaderName(event.target.value)}
-                      placeholder="X-API-Key"
-                      aria-label={t('Header name')}
-                    />
-                  </span>
+                  <Input
+                    type="text"
+                    value={svcHeaderName}
+                    onChange={event => setSvcHeaderName(event.target.value)}
+                    placeholder="X-API-Key"
+                    aria-label={t('Header name')}
+                  />
                 </label>
               )}
             </div>
 
             {probePreview && (
               <div className="om-runtime-probe-result" data-ok={probePreview.ok || undefined}>
-                <RemixIcon name={probePreview.ok ? 'check-line' : 'close-line'} size={15} />
+                {probePreview.ok ? <RiCheckLine size={15} /> : <RiCloseLine size={15} />}
                 <span>
                   {probePreview.ok
                     ? t('Connected · {count} Agent(s) available', {
@@ -653,24 +646,24 @@ export function AgentRuntimeSettings({
             )}
 
             <div className="om-runtime-form-footer">
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 type="button"
                 className="om-button"
                 disabled={testingDraft || !svcEndpoint.trim()}
                 onClick={() => void handleTestDraft()}
               >
-                <RemixIcon name="refresh-line" size={14} />
+                <RiRefreshLine size={14} />
                 {t(testingDraft ? 'Testing…' : 'Test connection')}
               </Button>
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 type="submit"
                 className="om-button"
                 data-primary
                 disabled={savingService || !svcEndpoint.trim()}
               >
-                <RemixIcon name="check-line" size={14} />
+                <RiCheckLine size={14} />
                 {t(savingService ? 'Saving…' : 'Save server')}
               </Button>
             </div>
@@ -679,7 +672,7 @@ export function AgentRuntimeSettings({
 
         <details className="om-runtime-protocol-doc">
           <summary className="om-muted">
-            <RemixIcon name="code-s-slash-line" size={14} />{' '}
+            <RiCodeSSlashLine size={14} />{' '}
             {t('API protocol ({protocol})', { protocol: AGENT_SERVICE_PROTOCOL })}
           </summary>
           <pre className="om-code-block">{`GET  /health                     -> { ok: true, protocol: "${AGENT_SERVICE_PROTOCOL}", version }

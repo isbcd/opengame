@@ -13,6 +13,8 @@ import {
   type SocialPlatformId,
 } from '../../../shared/scenarios.ts';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent.ts';
+import type { WorkflowChannelPack } from '../../../shared/workflow-channel.ts';
+import { buildCompactEcommerceRule, buildEcommerceKitGuidance } from './workflow-ecommerce.ts';
 import { extractLastWorkflowSummaryBody, WORKFLOW_SUMMARY_FENCE } from '../../../shared/workflow-summary.ts';
 
 export const WORKFLOW_CONTEXT_TAG = 'opendesign_workflow_context';
@@ -156,11 +158,20 @@ export type PilotWorkflowContextInput = {
   run: ScenarioRun;
   designStudioEnabled: boolean;
   locale?: string;
+  /** Validated channel pack scope passed via the workflow attachment (e.g. 'quick-hero' single-poster mode). */
+  workflowChannel?: WorkflowChannelPack;
   /** Maps `${assetId}:${versionId}` to the mounted read-only path inside the Pilot sandbox. */
   poolAssetPaths?: ReadonlyMap<string, string>;
   /** Optional explicit composer tags (e.g. Marketing Studio channel pack and style presets). */
   contextTags?: readonly SuperAgentContextTag[];
 };
+
+function isQuickHeroWorkflow(
+  scenario: ScenarioDefinition,
+  workflowChannel?: WorkflowChannelPack,
+): boolean {
+  return scenario.id === 'black-friday' && workflowChannel === 'quick-hero';
+}
 
 function extractWorkflowOptionHints(tags: readonly SuperAgentContextTag[] | undefined): string[] {
   if (!tags?.length) return [];
@@ -183,12 +194,14 @@ function mapScenarioDeliverables(
   scenario: ScenarioDefinition,
   designStudioEnabled: boolean,
   run?: ScenarioRun,
+  workflowChannel?: WorkflowChannelPack,
 ): {
   selectedDeliverables: WorkflowDeliverableDescriptor[];
   skippedSteps: string[];
   unavailableSteps: string[];
 } {
   const isEcommerceMediaKit = scenario.id === 'black-friday';
+  const singlePoster = isQuickHeroWorkflow(scenario, workflowChannel);
   const deliverableSteps = scenario.steps.filter(step => step.type !== 'brief');
   const skippedSteps: string[] = [];
   const unavailableSteps: string[] = [];
@@ -196,18 +209,27 @@ function mapScenarioDeliverables(
 
   for (const step of deliverableSteps) {
     const state = run?.steps[step.id];
-    if (state?.status === 'skipped') {
+    if (state?.status === 'skipped' || (singlePoster && step.id !== 'product-images')) {
       skippedSteps.push(step.id);
       continue;
     }
     if (isEcommerceMediaKit) {
       if (step.id === 'product-images') {
-        selectedDeliverables.push({
-          id: step.id,
-          title: 'E-commerce campaign posters & product visuals',
-          type: 'image',
-          format: 'aigc-image-set',
-        });
+        selectedDeliverables.push(
+          singlePoster
+            ? {
+                id: step.id,
+                title: 'Single hero visual poster (1 image)',
+                type: 'image',
+                format: 'aigc-hero-poster',
+              }
+            : {
+                id: step.id,
+                title: 'E-commerce campaign posters & product visuals',
+                type: 'image',
+                format: 'aigc-image-set',
+              },
+        );
         continue;
       }
       if (step.id === 'detail-page') {
@@ -247,81 +269,6 @@ function mapScenarioDeliverables(
   return { selectedDeliverables, skippedSteps, unavailableSteps };
 }
 
-const PRODUCT_ART_DIRECTION = 'Art direction: Within the brief and brand, stage one verified product difference.';
-
-function buildEcommerceKitGuidance(options: {
-  hasActiveProductImages: boolean;
-  hasActiveDetailPoster: boolean;
-  hasActiveVideoStep: boolean;
-  hasActiveSocialStep: boolean;
-  aspect?: string;
-  boundRun: boolean;
-}): string {
-  const hasMediaDeliverable = options.hasActiveProductImages || options.hasActiveDetailPoster || options.hasActiveVideoStep;
-  const parts: string[] = [];
-  if (options.hasActiveProductImages) {
-    parts.push(PRODUCT_ART_DIRECTION, 'Carry it across formats. If a similar product fits too, refine the setting or action.');
-  }
-  if (hasMediaDeliverable) {
-    parts.push(`Save standalone files in /workspace/projects/_outputs/assets/ (ASCII names, output_role="deliverable"). Auto-shown in chat and synced to Assets${options.boundRun ? ' & board' : ''}.`);
-  }
-  const aspectHint = options.aspect ? ` (${options.aspect})` : '';
-  if (options.hasActiveProductImages) {
-    if (options.hasActiveDetailPoster) {
-      parts.push(
-        `Posters/visuals: cohesive raster PNG/JPG set${aspectHint} (hero poster/main shot, selling-point callout poster, lifestyle visual, plus wide storefront PDP banner e.g. assets/pdp-banner.png) with legible fact-grounded copy.`,
-      );
-    } else if (options.hasActiveVideoStep && !options.hasActiveSocialStep) {
-      parts.push(
-        `Cover/anchor frame: 1 high-impact raster PNG/JPG key cover${aspectHint} anchored on the real product to pair with the promo video.`,
-      );
-    } else if (options.hasActiveSocialStep && !options.hasActiveVideoStep) {
-      parts.push(
-        `Social visual set: cohesive raster PNG/JPG carousel/poster set${aspectHint} with legible fact-grounded copy tailored for social feeds.`,
-      );
-    } else {
-      parts.push(
-        `Posters/visuals: cohesive raster PNG/JPG set${aspectHint} (hero poster/main shot, selling-point callout poster, lifestyle visual) with legible fact-grounded copy.`,
-      );
-    }
-  } else if (options.hasActiveDetailPoster) {
-    parts.push(
-      `Storefront PDP banner: raster PNG/JPG hero banner & selling-point poster${aspectHint} (e.g. assets/pdp-banner.png) with legible fact-grounded copy.`,
-    );
-  }
-  if (options.hasActiveVideoStep) {
-    parts.push(
-      `Promo video: standalone AIGC MP4 clip(s)${aspectHint} via multimodal video generation (image-to-video / text-to-video / native-audio) anchored on the real product photo or hero frame.`,
-    );
-  }
-  parts.push('Interactive HTML (studio="design") or editable Motion (studio="motion") only on explicit request.');
-  return `E-commerce AIGC kit: ${parts.join(' ')}`;
-}
-
-function buildCompactEcommerceRule(options: {
-  hasActiveProductImages: boolean;
-  hasActiveDetailPoster: boolean;
-  hasActiveVideoStep: boolean;
-  hasActiveSocialStep: boolean;
-  aspect?: string;
-}): string | null {
-  const deliverables: string[] = [];
-  if (options.hasActiveProductImages && options.hasActiveDetailPoster) {
-    deliverables.push('PNG/JPG posters + wide PDP banner');
-  } else if (options.hasActiveProductImages) {
-    deliverables.push(options.hasActiveVideoStep && !options.hasActiveSocialStep ? '1 PNG/JPG cover' : 'PNG/JPG posters');
-  } else if (options.hasActiveDetailPoster) {
-    deliverables.push('a raster PNG/JPG storefront PDP banner');
-  }
-  if (options.hasActiveVideoStep) {
-    deliverables.push('AIGC MP4 promo');
-  }
-  if (!deliverables.length) return null;
-  const aspectHint = options.aspect ? ` (${options.aspect})` : '';
-  const direction = options.hasActiveProductImages ? `${PRODUCT_ART_DIRECTION} ` : '';
-  return `${direction}Only ${deliverables.join(' + ')}${aspectHint} in /workspace/projects/_outputs/assets/ (output_role="deliverable"). HTML/Motion on explicit request.`;
-}
-
 /**
  * Builds a compact L4 `<opendesign_workflow_context>` block for an unbound (template-only) workflow
  * attachment when no saved ScenarioRun `runId` exists (e.g. cloud guest or fail-open quick launch).
@@ -329,11 +276,18 @@ function buildCompactEcommerceRule(options: {
 export function buildPilotWorkflowTemplateContext(input: {
   scenario: ScenarioDefinition;
   designStudioEnabled: boolean;
+  workflowChannel?: WorkflowChannelPack;
   contextTags?: readonly SuperAgentContextTag[];
 }): string {
-  const { scenario, designStudioEnabled, contextTags } = input;
+  const { scenario, designStudioEnabled, workflowChannel, contextTags } = input;
   const isEcommerceMediaKit = scenario.id === 'black-friday';
-  const { selectedDeliverables, unavailableSteps } = mapScenarioDeliverables(scenario, designStudioEnabled);
+  const singlePoster = isQuickHeroWorkflow(scenario, workflowChannel);
+  const { selectedDeliverables, skippedSteps, unavailableSteps } = mapScenarioDeliverables(
+    scenario,
+    designStudioEnabled,
+    undefined,
+    workflowChannel,
+  );
   const selectedOptions = extractWorkflowOptionHints(contextTags);
   const hasActiveProductImages = isEcommerceMediaKit && selectedDeliverables.some(item => item.id === 'product-images');
   const hasActiveDetailPoster = isEcommerceMediaKit && selectedDeliverables.some(item => item.id === 'detail-page');
@@ -351,9 +305,13 @@ export function buildPilotWorkflowTemplateContext(input: {
             hasActiveDetailPoster,
             hasActiveVideoStep,
             hasActiveSocialStep,
+            singlePoster,
             boundRun: false,
           }),
         ]
+      : []),
+    ...(skippedSteps.length > 0
+      ? ['Deliverable scope: Produce only the steps listed in deliverables and skip everything in skipped.']
       : []),
     ...(unavailableSteps.length > 0
       ? ['Deliverable scope: Note honestly that steps in unavailableDeliverables are unavailable in this environment.']
@@ -364,15 +322,40 @@ export function buildPilotWorkflowTemplateContext(input: {
     workflow: scenario.id,
     title: scenario.title,
     designStudioAvailable: designStudioEnabled,
+    ...(workflowChannel ? { channelPack: workflowChannel } : {}),
     ...(selectedOptions.length ? { selectedOptions } : {}),
     deliverables: selectedDeliverables,
+    ...(skippedSteps.length ? { skipped: skippedSteps } : {}),
     ...(unavailableSteps.length ? { unavailableDeliverables: unavailableSteps } : {}),
     guidance,
   };
   let wrapped = wrapContext(payload, true);
   if (fitsBudget(wrapped)) return wrapped;
   wrapped = wrapContext(payload, false);
-  return wrapped;
+  if (fitsBudget(wrapped)) return wrapped;
+
+  const compactEcommerceRule = isEcommerceMediaKit
+    ? buildCompactEcommerceRule({
+        hasActiveProductImages,
+        hasActiveDetailPoster,
+        hasActiveVideoStep,
+        hasActiveSocialStep,
+        singlePoster,
+      })
+    : null;
+  const compactPayload: Record<string, unknown> = {
+    workflow: scenario.id,
+    title: scenario.title,
+    designStudioAvailable: designStudioEnabled,
+    ...(workflowChannel ? { channelPack: workflowChannel } : {}),
+    deliverables: selectedDeliverables,
+    ...(skippedSteps.length ? { skipped: skippedSteps } : {}),
+    guidance: [
+      "Match the user's language across all replies, ad copy, poster text, scripts, and captions.",
+      ...(compactEcommerceRule ? [compactEcommerceRule] : []),
+    ],
+  };
+  return wrapContext(compactPayload, false);
 }
 
 /**
@@ -381,9 +364,10 @@ export function buildPilotWorkflowTemplateContext(input: {
  * mounted pool photo paths, and flexible product-URL inspection guidance.
  */
 export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): string {
-  const { scenario, run, designStudioEnabled, poolAssetPaths, contextTags } = input;
+  const { scenario, run, designStudioEnabled, workflowChannel, poolAssetPaths, contextTags } = input;
   const effectiveLocale = (input.locale || run.locale || 'en').trim();
   const isEcommerceMediaKit = scenario.id === 'black-friday';
+  const singlePoster = isQuickHeroWorkflow(scenario, workflowChannel);
 
   const brief: Record<string, string | string[]> = {};
   for (const [key, value] of Object.entries(run.brief ?? {})) {
@@ -399,6 +383,7 @@ export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): str
     scenario,
     designStudioEnabled,
     run,
+    workflowChannel,
   );
 
   let selectedOptions = extractWorkflowOptionHints(contextTags);
@@ -441,6 +426,7 @@ export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): str
           hasActiveDetailPoster,
           hasActiveVideoStep,
           hasActiveSocialStep,
+          singlePoster,
           aspect: typeof brief.aspect === 'string' ? brief.aspect : undefined,
           boundRun: true,
         }),
@@ -473,6 +459,7 @@ export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): str
     runId: run.id,
     locale: effectiveLocale,
     designStudioAvailable: designStudioEnabled,
+    ...(workflowChannel ? { channelPack: workflowChannel } : {}),
     ...(selectedOptions.length ? { selectedOptions } : {}),
     brief,
     deliverables: selectedDeliverables,
@@ -517,6 +504,7 @@ export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): str
         hasActiveDetailPoster,
         hasActiveVideoStep,
         hasActiveSocialStep,
+        singlePoster,
         aspect: typeof brief.aspect === 'string' ? brief.aspect : undefined,
       })
     : null;
@@ -571,6 +559,7 @@ export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): str
     runId: run.id,
     locale: effectiveLocale,
     designStudioAvailable: designStudioEnabled,
+    ...(workflowChannel ? { channelPack: workflowChannel } : {}),
     ...(Object.keys(minimalBrief).length ? { brief: minimalBrief } : {}),
     deliverables: selectedDeliverables.map(({ id, type, format }) => ({ id, type, ...(format ? { format } : {}) })),
     guidance: [localeRule, ...(compactEcommerceRule ? [compactEcommerceRule] : []), redlineRule],

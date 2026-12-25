@@ -1,20 +1,13 @@
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
+import { Slider } from "open-design-ui/slider";
 import { TimelineBehaviorToggles } from "./TimelineBehaviorToggles";
 import { TimelineTrimButtons } from "./TimelineTrimButtons";
 import type { TimelineEditCallbacks } from "../player/components/timelineCallbacks";
-import { RemixIcon } from "../icons/RemixIcons";
 import { MotionIcon } from "../motion/icons";
 import { trackStudioClick } from "../motion/editorTracking";
 import { useMvpEditor } from "../motion/StudioHost";
 import { useI18n } from "../i18n/I18n";
 import { memo, useEffect, useRef, type ReactNode } from "react";
-import {
-  ArrowsOutLineHorizontal,
-  ZoomSelection,
-  Image,
-  MagnifyingGlassMinus,
-  MagnifyingGlassPlus,
-} from "../icons/RemixIcons";
 import {
   useEnableKeyframes,
   isPlayheadWithinTween,
@@ -56,6 +49,7 @@ import { canAddBeatAt, addBeatAtCompositionTime } from "../utils/beatEditActions
 import { isTypingTarget } from "../utils/typingTarget";
 import { keyHint, matchesKey, useStudioKeys } from "../player/components/studioShortcuts";
 import type { TimelineProps } from "../player/components/TimelineTypes";
+import { RiExpandHorizontalLine, RiFocus3Line, RiImageLine, RiZoomInLine, RiZoomOutLine } from "open-design-ui/icons";
 
 interface DomEditSessionSlice extends EnableKeyframesSession {
   domEditSelection: DomEditSelection | null;
@@ -283,7 +277,7 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                 : t("Split ({value0})", { value0: splitShortcut ?? keyHint("split", keys) });
               return (
                 <Tooltip label={splitTooltip}>
-                  <IconButton variant="plain"
+                  <Button variant="plain"
                     type="button"
                     disabled={!canSplit}
                     aria-label={t("Split")}
@@ -293,8 +287,9 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                       else if (el) onSplitElement?.(el, currentTime);
                     }}
                     className={canSplit ? flatIdle : flatDisabled}
-                    icon={<MotionIcon name="timeline-split" size={16} />}
-                  />
+                  >
+                    <MotionIcon name="timeline-split" size={16} />
+                  </Button>
                 </Tooltip>
               );
             })()}
@@ -303,14 +298,15 @@ export const TimelineToolbar = memo(function TimelineToolbar({
           {!mvp && <LinkedSelectionToggle />}
           {!mvp && projectHasAudio && (
             <Tooltip label={audioMetersVisible ? t("Hide audio meters") : t("Show audio meters")}>
-              <IconButton variant="plain"
+              <Button variant="plain"
                 type="button"
                 onClick={() => setAudioMetersVisible(!audioMetersVisible)}
                 aria-label={t("Toggle audio meters")}
                 aria-pressed={audioMetersVisible}
                 className={audioMetersVisible ? flatActive : flatIdle}
-                icon={<AudioMetersIcon size={16} />}
-              />
+              >
+                <AudioMetersIcon size={16} />
+              </Button>
             </Tooltip>
           )}
           {showKeyframes && (
@@ -338,7 +334,7 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                             : t("Add keyframe ({kf})", { kf: kf })
                 }
               >
-                <IconButton variant="plain"
+                <Button variant="plain"
                   type="button"
                   disabled={!onToggleKeyframe}
                   onClick={onToggleKeyframe}
@@ -366,7 +362,8 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                               : "text-neutral-600 hover:text-neutral-400"
                         }`
                   }
-                  icon={<svg width="16" height="16" viewBox="0 0 10 10" fill="currentColor">
+                >
+                  <svg width="16" height="16" viewBox="0 0 10 10" fill="currentColor">
                     {keyframeState === "active" ? (
                       <path d="M5 0.5L9.5 5L5 9.5L0.5 5Z" />
                     ) : (
@@ -377,8 +374,8 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                         strokeWidth="1.2"
                       />
                     )}
-                  </svg>}
-                />
+                  </svg>
+                </Button>
               </Tooltip>
               <Tooltip
                 label={
@@ -387,7 +384,7 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                     : t("Manual edits will not be recorded as keyframes (click to turn on)")
                 }
               >
-                <IconButton variant="plain"
+                <Button variant="plain"
                   type="button"
                   onClick={() => setAutoKeyframeEnabled(!autoKeyframeEnabled)}
                   aria-label={t("Auto-record manual edits as keyframes")}
@@ -397,7 +394,8 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                       ? "text-danger-ink"
                       : "text-neutral-600 hover:text-neutral-400"
                   }`}
-                  icon={<svg width="16" height="16" viewBox="0 0 10 10" fill="none">
+                >
+                  <svg width="16" height="16" viewBox="0 0 10 10" fill="none">
                     {/* Same diamond outline as the Add-keyframe icon, with a
                       record-style dot inside: filled = auto-recording,
                       hollow = manual edits won't be keyframed. */}
@@ -410,8 +408,8 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                       stroke="currentColor"
                       strokeWidth="1"
                     />
-                  </svg>}
-                />
+                  </svg>
+                </Button>
               </Tooltip>
             </>
           )}
@@ -431,7 +429,7 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                       : t("A beat already exists at the playhead")
                 }
               >
-                <IconButton variant="plain"
+                <Button variant="plain"
                   type="button"
                   disabled={!canAdd}
                   aria-label={t("Add beat at playhead")}
@@ -443,7 +441,8 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                       ? `${flatBtn} text-text-2 hover:bg-hover hover:text-accent-ink active:scale-[0.98]`
                       : flatDisabled
                   }
-                  icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
                     <path
                       d="M21 10C21 12.2091 16.9706 14 12 14M21 10C21 7.79086 16.9706 6 12 6C7.02944 6 3 7.79086 3 10M21 10V16C21 18.2091 16.9706 20 12 20M12 14C7.02944 14 3 12.2091 3 10M12 14V20M3 10V16C3 18.2091 7.02944 20 12 20M7 19.3264V13.3264M17 19.3264V13.3264M12 10L20 4"
                       stroke="currentColor"
@@ -451,8 +450,8 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                       strokeLinecap="round"
                       strokeLinejoin="round"
                     />
-                  </svg>}
-                />
+                  </svg>
+                </Button>
               </Tooltip>
             );
           })()}
@@ -467,7 +466,7 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                 : t("Show thumbnails: posters stay visible; richer previews appear on interaction")
             }
           >
-            <IconButton variant="plain"
+            <Button variant="plain"
               type="button"
               aria-label={
                 thumbnailsVisible
@@ -481,8 +480,9 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                   ? "bg-studio-accent/10 text-accent-ink"
                   : "text-neutral-400 hover:bg-hover hover:text-neutral-200"
               }`}
-              icon={<Image size={16} aria-hidden="true" />}
-            />
+            >
+              <RiImageLine size={16} aria-hidden="true" />
+            </Button>
           </Tooltip> </>}
           <Tooltip
             label={t("Zoom to selected clips ({value0})", { value0: keyHint("zoomSelection", keys) })}
@@ -492,7 +492,7 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                 : t("First select one or more clips in the timeline, then use this to fit them into view.")
             }
           >
-            <IconButton variant="plain"
+            <Button variant="plain"
               type="button"
               disabled={!canZoomSelection}
               aria-label={
@@ -503,14 +503,15 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                 zoomTimelineToSelectedClips();
               }}
               className={canZoomSelection ? flatIdle : flatDisabled}
-              icon={<ZoomSelection size={16} aria-hidden="true" />}
-            />
+            >
+              <RiFocus3Line size={16} aria-hidden="true" />
+            </Button>
           </Tooltip>
           <Tooltip
             label={t("Fit timeline to width")}
             description={t("Show the full timeline in the available width. This only changes the view, not the video duration.")}
           >
-            <IconButton variant="plain"
+            <Button variant="plain"
               type="button"
               disabled={zoomDisabled}
               onClick={() => {
@@ -520,8 +521,9 @@ export const TimelineToolbar = memo(function TimelineToolbar({
               }}
               aria-label={t("Fit timeline to width")}
               className={zoomDisabled ? flatDisabled : flatIdle}
-              icon={<ArrowsOutLineHorizontal size={16} aria-hidden="true" />}
-            />
+            >
+              <RiExpandHorizontalLine size={16} aria-hidden="true" />
+            </Button>
           </Tooltip>
           <div
             role="group"
@@ -529,7 +531,7 @@ export const TimelineToolbar = memo(function TimelineToolbar({
             className={mvp ? "motion-timeline-zoom mx-3 flex shrink-0 items-center gap-0" : "contents"}
           >
           <Tooltip label={t("Zoom out")}>
-            <IconButton variant="plain"
+            <Button variant="plain"
               type="button"
               aria-label={t("Zoom out")}
               disabled={zoomDisabled}
@@ -539,28 +541,35 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                 zoomTimelineStep("out");
               }}
               className={zoomDisabled ? flatDisabled : flatIdle}
-              icon={<MagnifyingGlassMinus size={16} aria-hidden="true" />}
-            />
+            >
+              <RiZoomOutLine size={16} aria-hidden="true" />
+            </Button>
           </Tooltip>
-          <Tooltip label={timelineZoomLabel} wrap><input
-            type="range"
-            disabled={zoomDisabled}
-            min="0"
-            max="100"
-            value={timelineZoomPercentToSlider(displayedTimelineZoomPercent, timelineFitPps)}
-            data-studio-control="timeline-zoom"
-        aria-label={t("Timeline zoom")}
-            onChange={(e) =>
-              !zoomDisabled && setManualZoomPercent(
-                timelineSliderToZoomPercent(Number(e.target.value), timelineFitPps),
-              )
-            }
-            // h-6 on the input is the 24x24 WCAG 2.2 (2.5.8) target: the visible
-            // track stays 2px and the thumb 10px, only the pointer box grows.
-            className="mx-1 h-6 w-[96px] cursor-pointer appearance-none bg-transparent [&::-webkit-slider-runnable-track]:h-[2px] [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-neutral-700 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-[10px] [&::-webkit-slider-thumb]:h-[10px] [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-text-0 [&::-webkit-slider-thumb]:-mt-1 [&::-webkit-slider-thumb]:shadow-[0_0_0_2px_#0a0a0a,0_1px_3px_rgba(0,0,0,0.5)] [&::-webkit-slider-thumb]:cursor-grab [&::-webkit-slider-thumb:active]:cursor-grabbing"
-          /></Tooltip>
+          <Tooltip label={timelineZoomLabel} wrap>
+            <span data-studio-control="timeline-zoom" className="mx-1 inline-flex w-24 items-center">
+              <Slider
+                label={t("Timeline zoom")}
+                disabled={zoomDisabled}
+                min={0}
+                max={100}
+                step={1}
+                value={timelineZoomPercentToSlider(displayedTimelineZoomPercent, timelineFitPps)}
+                onPreview={(next) => {
+                  if (!zoomDisabled) {
+                    setManualZoomPercent(timelineSliderToZoomPercent(next, timelineFitPps));
+                  }
+                }}
+                onCommit={(next) => {
+                  if (!zoomDisabled) {
+                    setManualZoomPercent(timelineSliderToZoomPercent(next, timelineFitPps));
+                  }
+                }}
+                className="w-full data-disabled:cursor-not-allowed data-disabled:opacity-50"
+              />
+            </span>
+          </Tooltip>
           <Tooltip label={t("Zoom in")}>
-            <IconButton variant="plain"
+            <Button variant="plain"
               type="button"
               aria-label={t("Zoom in")}
               disabled={zoomDisabled}
@@ -570,8 +579,9 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                 zoomTimelineStep("in");
               }}
               className={zoomDisabled ? flatDisabled : flatIdle}
-              icon={<MagnifyingGlassPlus size={16} aria-hidden="true" />}
-            />
+            >
+              <RiZoomInLine size={16} aria-hidden="true" />
+            </Button>
           </Tooltip>
           </div>
           {/* The compact MVP keeps zoom controls without a numeric readout. */}

@@ -1,12 +1,11 @@
 import { useTrialPlayIntent } from './useTrialPlayIntent';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GameCard } from '../../../../shared/game-contract';
 import { sanitizeSnakeEnum } from '../../../../tracking/v2/contract.ts';
 import { Popover } from '../../components/ui/Popover';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import { newTrackingId } from '../reporting';
 import { trackV2ElementClicked, trackV2SearchFinished } from '../trackingV2';
 import { useCardImpressions } from '../useTemplateImpressions';
@@ -42,6 +41,7 @@ import {
 } from './gameTrendBoard';
 import type { OpportunitySelection } from './GameLeaderboards';
 import './marketTrendBoard.css';
+import { RiArrowDownSLine, RiArrowLeftSLine, RiArrowRightSLine, RiCloseLine, RiFilter3Line, RiFireLine, RiPlayFill, RiSearchLine } from 'open-design-ui/icons';
 
 interface MarketTrendBoardSectionProps {
   catalog: ProductTrendBoardCatalog;
@@ -243,7 +243,7 @@ export function MarketTrendBoardSection({
         <div className="om-trend-board-head">
           <div className="om-trend-board-title-group">
             <h3 className="om-trend-board-title">
-              <RemixIcon name="fire-line" size={16} />
+              <RiFireLine size={16} />
               <span>{t('Market pulse')}</span>
             </h3>
           </div>
@@ -288,34 +288,35 @@ export function MarketTrendBoardSection({
         <div className="om-trend-board-title-group">
           <div className="om-trend-board-title-row">
             <h3 className="om-trend-board-title">
-              <RemixIcon name="fire-line" size={16} />
+              <RiFireLine size={16} />
               <span>{t('Market pulse')}</span>
             </h3>
           </div>
         </div>
 
         <div className="om-trend-board-actions">
-          <label className="om-trend-board-search">
-            <RemixIcon name="search-line" size={14} />
-            <input
-              type="search"
-              data-panel-search-input
-              value={query}
-              placeholder={t('Search games, platforms, or genres')}
-              aria-label={t('Search trend board')}
-              onChange={event => setQuery(event.target.value)}
-            />
-            {query && (
-              <IconButton
+          <Input
+            size="default"
+            type="search"
+            data-panel-search-input
+            className="om-trend-board-search"
+            prefix={<RiSearchLine size={14} className="text-text-muted" />}
+            suffix={query ? (
+              <Button
                 variant="plain"
                 type="button"
                 className="om-trend-board-search-clear"
                 aria-label={t('Clear')}
                 onClick={() => setQuery('')}
-                icon={<RemixIcon name="close-line" size={12} />}
-              />
-            )}
-          </label>
+              >
+                <RiCloseLine size={12} />
+              </Button>
+            ) : undefined}
+            value={query}
+            placeholder={t('Search games, platforms, or genres')}
+            aria-label={t('Search trend board')}
+            onChange={event => setQuery(event.target.value)}
+          />
 
           <Popover
             open={filterOpen}
@@ -333,7 +334,7 @@ export function MarketTrendBoardSection({
                 data-active={activeAdvancedFilterCount > 0 || filterOpen || undefined}
                 aria-label={t('Filters')}
               >
-                <RemixIcon name="filter-3-line" size={14} />
+                <RiFilter3Line size={14} />
                 <span>{t('Filters')}</span>
                 {activeAdvancedFilterCount > 0 && (
                   <span className="om-trend-board-filter-badge">{activeAdvancedFilterCount}</span>
@@ -491,7 +492,7 @@ export function MarketTrendBoardSection({
                 }}
               >
                 <span>{complexityLabel(complexity)}</span>
-                <RemixIcon name="close-line" size={11} />
+                <RiCloseLine size={11} />
               </Button>
             )}
             {monetization !== 'all' && (
@@ -508,7 +509,7 @@ export function MarketTrendBoardSection({
                 }}
               >
                 <span>{t(TREND_BOARD_MONETIZATION_LABELS[monetization])}</span>
-                <RemixIcon name="close-line" size={11} />
+                <RiCloseLine size={11} />
               </Button>
             )}
           </div>
@@ -591,7 +592,7 @@ export function MarketTrendBoardSection({
               disabled={pageData.page <= 1}
               onClick={() => goToPage(pageData.page - 1)}
             >
-              <RemixIcon name="arrow-left-s-line" size={14} />
+              <RiArrowLeftSLine size={14} />
               <span>{t('Previous', {}, 'trend-board')}</span>
             </Button>
             <span className="om-trend-board-page-label">
@@ -606,7 +607,7 @@ export function MarketTrendBoardSection({
               onClick={() => goToPage(pageData.page + 1)}
             >
               <span>{t('Next', {}, 'trend-board')}</span>
-              <RemixIcon name="arrow-right-s-line" size={14} />
+              <RiArrowRightSLine size={14} />
             </Button>
           </nav>
         </footer>
@@ -721,11 +722,7 @@ function TrendBoardRow({
               <strong className="om-trend-board-name" title={item.title}>
                 {item.title}
               </strong>
-              <RemixIcon
-                name="arrow-down-s-line"
-                size={14}
-                className="om-trend-board-chevron"
-              />
+              <RiArrowDownSLine size={14} className="om-trend-board-chevron" />
             </span>
             <span className="om-trend-board-meta">
               <span className="om-trend-board-pill">{genreLabel}</span>
@@ -753,7 +750,7 @@ function TrendBoardRow({
               {...intent.bind(matchedExternal)}
               onClick={onPlayExternal}
             >
-              <RemixIcon name="play-fill" size={12} />
+              <RiPlayFill size={12} />
               <span>{t('Play', {}, 'game')}</span>
             </Button>
           )}

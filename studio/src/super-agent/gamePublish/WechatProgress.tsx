@@ -1,6 +1,7 @@
 import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { WECHAT_STEPS, openpaasAdUnitsProblem } from './platforms';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import qrcode from 'qrcode-generator';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AccountSummary } from '../../../../shared/provider-directory';
@@ -11,6 +12,7 @@ import { copyGamePublishLink, diagnoseWechatPortFailure, gamePublishActions, wec
 import { OpenDesignLinkStrip } from './PlatformStepControls';
 import { wechatClient, APPID_PATTERN, type WechatAdUnitsInput, type WechatConfirmStepKey, type WechatPublishStatus, type WechatStepKey } from './wechatClient';
 import './gamePublish.css';
+import { RiAlertFill, RiArrowDownSLine, RiArrowRightSLine, RiBox3Line, RiCheckLine, RiCheckboxCircleFill, RiExternalLinkLine, RiLoader4Line, RiRefreshLine, RiSparklingLine, RiUpload2Line } from 'open-design-ui/icons';
 
 type Notify = (message: string, tone?: 'info' | 'error') => void;
 
@@ -63,7 +65,7 @@ function DesktopWechatProgress({ session, accountState, onNotify }: {
             <div className="om-gp-pkg-body">
               <div className="om-gp-error-card" role="alert">
                 <div className="om-gp-error-card-head">
-                  <RemixIcon name="alert-fill" size={15} />
+                  <RiAlertFill size={15} />
                   <strong>{t('Could not read WeChat status')}</strong>
                 </div>
                 <p className="om-gp-error-card-detail">
@@ -76,13 +78,13 @@ function DesktopWechatProgress({ session, accountState, onNotify }: {
                 className="om-gp-secondary om-gp-btn-full"
                 onClick={() => void gamePublishActions.refreshWechat(session.artifactId)}
               >
-                <RemixIcon name="refresh-line" size={14} />
+                <RiRefreshLine size={14} />
                 <span>{t('Try again')}</span>
               </Button>
             </div>
           ) : (
             <div className="om-gp-pkg-building" role="status">
-              <RemixIcon name="loader-4-line" size={16} className="om-gp-spin" />
+              <RiLoader4Line size={16} className="om-gp-spin" />
               <span>{t('Reading the progress')}</span>
             </div>
           )}
@@ -157,14 +159,14 @@ function DesktopWechatProgress({ session, accountState, onNotify }: {
                   onClick={() => gamePublishActions.setWechatStep(session.artifactId, index)}
                 >
                   <span className="om-gp-stepper-node" aria-hidden="true">
-                    {isDone ? <RemixIcon name="check-line" size={13} /> : index + 1}
+                    {isDone ? <RiCheckLine size={13} /> : index + 1}
                   </span>
                   <span className="om-gp-stepper-label">{t(step.short)}</span>
                 </Button>
               ) : (
                 <div className="om-gp-stepper-static">
                   <span className="om-gp-stepper-node" aria-hidden="true">
-                    {isDone && !isCurrent ? <RemixIcon name="check-line" size={13} /> : index + 1}
+                    {isDone && !isCurrent ? <RiCheckLine size={13} /> : index + 1}
                   </span>
                   <span className="om-gp-stepper-label">{t(step.short)}</span>
                 </div>
@@ -276,20 +278,23 @@ function WechatSetupCard({ session, status, onNotify }: {
           rel="noopener noreferrer"
         >
           <span>{t('Open WeChat console')}</span>
-          <RemixIcon name="external-link-line" size={14} />
+          <RiExternalLinkLine size={14} />
         </a>
         {!status.appid && (
           <a className="om-gp-doc-link" href={WECHAT_REGISTER_HREF} target="_blank" rel="noopener noreferrer">
             <span>{t('No account yet? Register a Mini Game')}</span>
-            <RemixIcon name="external-link-line" size={12} />
+            <RiExternalLinkLine size={12} />
           </a>
         )}
       </div>
 
       <div className="om-gp-field">
         <span className="om-gp-field-label">{t('AppID')}</span>
-        <input
-          className="om-gp-input"
+        <Input
+          size="default"
+          className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+          inputClassName="om-gp-input px-0"
+          aria-label={t('AppID')}
           value={appidInput}
           maxLength={24}
           placeholder={t('Starts with wx, 18 characters')}
@@ -353,8 +358,8 @@ function WechatSetupCard({ session, status, onNotify }: {
         {wechat?.keySaving || keySelected ? (
           <div className="om-gp-surface-row" data-state={keySelected ? 'done' : undefined}>
             {wechat?.keySaving
-              ? <RemixIcon name="loader-4-line" size={14} className="om-gp-file-icon om-gp-spin" />
-              : <RemixIcon name="checkbox-circle-fill" size={14} className="om-gp-file-ok" />}
+              ? <RiLoader4Line size={14} className="om-gp-file-icon om-gp-spin" />
+              : <RiCheckboxCircleFill size={14} className="om-gp-file-ok" />}
             <span className="om-gp-surface-row-label">
               {wechat?.keySaving
                 ? t('Saving…')
@@ -381,7 +386,7 @@ function WechatSetupCard({ session, status, onNotify }: {
               disabled={busy}
               onClick={() => fileRef.current?.click()}
             >
-              <RemixIcon name="upload-2-line" size={14} />
+              <RiUpload2Line size={14} />
               <span>{t('Choose the .key file')}</span>
             </Button>
           </div>
@@ -394,7 +399,7 @@ function WechatSetupCard({ session, status, onNotify }: {
       {status.keyRejected && !pendingKey && (
         <div className="om-gp-error-card" role="alert">
           <div className="om-gp-error-card-head">
-            <RemixIcon name="alert-fill" size={15} />
+            <RiAlertFill size={15} />
             <strong>{t('Upload key rejected')}</strong>
           </div>
           <p className="om-gp-error-card-fix">
@@ -405,7 +410,7 @@ function WechatSetupCard({ session, status, onNotify }: {
 
       {ipPassed && (
         <div className="om-gp-surface-row" data-state="done">
-          <RemixIcon name="checkbox-circle-fill" size={14} className="om-gp-file-ok" />
+          <RiCheckboxCircleFill size={14} className="om-gp-file-ok" />
           <span className="om-gp-surface-row-label">{t('IP allowlist passed')}</span>
         </div>
       )}
@@ -413,7 +418,7 @@ function WechatSetupCard({ session, status, onNotify }: {
       {ipBlocked && (
         <div className="om-gp-error-card" role="alert">
           <div className="om-gp-error-card-head">
-            <RemixIcon name="alert-fill" size={15} />
+            <RiAlertFill size={15} />
             <strong>{t('Add this IP to WeChat allowlist')}</strong>
           </div>
           {status.ipCheck?.ip && (
@@ -454,7 +459,7 @@ function WechatSetupCard({ session, status, onNotify }: {
             disabled={busy}
             onClick={() => void handleContinue()}
           >
-            {wechat?.busyAction === 'ip' && <RemixIcon name="loader-4-line" size={14} className="om-gp-spin" />}
+            {wechat?.busyAction === 'ip' && <RiLoader4Line size={14} className="om-gp-spin" />}
             <span>
               {wechat?.busyAction === 'ip'
                 ? t('Checking IP allowlist…')
@@ -469,7 +474,7 @@ function WechatSetupCard({ session, status, onNotify }: {
             disabled={!canContinue || busy}
             onClick={() => void handleContinue()}
           >
-            {busy && <RemixIcon name="loader-4-line" size={14} className="om-gp-spin" />}
+            {busy && <RiLoader4Line size={14} className="om-gp-spin" />}
             <span>
               {wechat?.busyAction === 'ip'
                 ? t('Checking IP allowlist…')
@@ -507,7 +512,7 @@ function WechatPortCard({ session, status, portDone }: {
       {porting ? (
         <div className="om-gp-pkg-adapting" role="status">
           <div className="om-gp-pkg-adapting-head">
-            <RemixIcon name="loader-4-line" size={16} className="om-gp-spin" />
+            <RiLoader4Line size={16} className="om-gp-spin" />
             <strong>{t('The Agent is porting the game')}</strong>
             <span className="om-gp-step-eta">{t('Est. 1–5 min')}</span>
             <Button
@@ -528,12 +533,12 @@ function WechatPortCard({ session, status, portDone }: {
       ) : portDone ? (
         <div className="om-gp-pkg-body">
           <div className="om-gp-file-card">
-            <RemixIcon name="box-3-line" size={16} className="om-gp-file-icon" />
+            <RiBox3Line size={16} className="om-gp-file-icon" />
             <span className="om-gp-file-name">wechat-minigame/</span>
             {status.project && (
               <span className="om-gp-file-size">{formatBytes(status.project.totalBytes)}</span>
             )}
-            <RemixIcon name="checkbox-circle-fill" size={14} className="om-gp-file-ok" />
+            <RiCheckboxCircleFill size={14} className="om-gp-file-ok" />
           </div>
           <div className="om-gp-step-actions">
             <Button
@@ -550,7 +555,7 @@ function WechatPortCard({ session, status, portDone }: {
               className="om-gp-help-btn"
               onClick={() => void gamePublishActions.portWechatGame(session.artifactId)}
             >
-              <RemixIcon name="refresh-line" size={13} />
+              <RiRefreshLine size={13} />
               <span>{t('Port again')}</span>
             </Button>
           </div>
@@ -563,7 +568,7 @@ function WechatPortCard({ session, status, portDone }: {
           {hasFailure && (
             <div className="om-gp-error-card" role="alert">
               <div className="om-gp-error-card-head">
-                <RemixIcon name="alert-fill" size={15} />
+                <RiAlertFill size={15} />
                 <strong>{t('Porting failed')}</strong>
               </div>
               <p className="om-gp-error-card-detail">
@@ -586,7 +591,7 @@ function WechatPortCard({ session, status, portDone }: {
                 className="om-gp-primary om-gp-btn-full"
                 onClick={() => gamePublishActions.askWechatPortHelp(session.artifactId)}
               >
-                <RemixIcon name="sparkling-line" size={14} />
+                <RiSparklingLine size={14} />
                 <span>{t('Ask Agent to help fix')}</span>
               </Button>
             ) : null}
@@ -607,7 +612,7 @@ function WechatPortCard({ session, status, portDone }: {
                 className="om-gp-primary om-gp-btn-full"
                 onClick={() => void gamePublishActions.portWechatGame(session.artifactId)}
               >
-                {hasFailure && <RemixIcon name="refresh-line" size={14} />}
+                {hasFailure && <RiRefreshLine size={14} />}
                 <span>{hasFailure ? t('Try again') : t('Port to Mini Game')}</span>
               </Button>
             )}
@@ -752,7 +757,7 @@ function WechatUploadCard({ session, status, byKey }: {
           <div className="om-gp-step-actions-row">
             <a className="om-gp-primary om-gp-btn-full" href={WECHAT_CONSOLE_HREF} target="_blank" rel="noopener noreferrer">
               <span>{t('Open WeChat console')}</span>
-              <RemixIcon name="external-link-line" size={14} />
+              <RiExternalLinkLine size={14} />
             </a>
             <Button
               variant="plain"
@@ -791,8 +796,10 @@ function WechatUploadCard({ session, status, byKey }: {
           </p>
           <label className="om-gp-field">
             <span className="om-gp-field-label">{t('Version')}</span>
-            <input
-              className="om-gp-input"
+            <Input
+              size="default"
+              className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+              inputClassName="om-gp-input px-0"
               value={version}
               placeholder="1.0.0"
               onChange={event => {
@@ -803,8 +810,10 @@ function WechatUploadCard({ session, status, byKey }: {
           </label>
           <label className="om-gp-field">
             <span className="om-gp-field-label">{t('Description')}</span>
-            <input
-              className="om-gp-input"
+            <Input
+              size="default"
+              className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+              inputClassName="om-gp-input px-0"
               value={desc}
               maxLength={200}
               onChange={event => setDesc(event.target.value)}
@@ -817,7 +826,7 @@ function WechatUploadCard({ session, status, byKey }: {
           >
             <summary className="om-gp-wx-ads-summary">
               <span className="om-gp-wx-ads-title">
-                <RemixIcon name={adsOpen ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={14} />
+                {adsOpen ? <RiArrowDownSLine size={14} /> : <RiArrowRightSLine size={14} />}
                 <span>{t('Ad unit IDs (optional)')}</span>
               </span>
               <span className="om-gp-wx-ads-badge" data-active={filledAdCount > 0 || undefined}>
@@ -834,8 +843,10 @@ function WechatUploadCard({ session, status, byKey }: {
                     <span className="om-gp-wx-ads-bind">{rewardedPlacementIds.slice(0, 2).join(', ')}</span>
                   )}
                 </span>
-                <input
-                  className="om-gp-input"
+                <Input
+                  size="default"
+                  className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                  inputClassName="om-gp-input px-0"
                   value={rewardedUnitId}
                   maxLength={128}
                   placeholder={t('Leave blank to skip ads during gameplay testing')}
@@ -853,8 +864,10 @@ function WechatUploadCard({ session, status, byKey }: {
                     <span className="om-gp-wx-ads-bind">{interstitialPlacementIds.slice(0, 2).join(', ')}</span>
                   )}
                 </span>
-                <input
-                  className="om-gp-input"
+                <Input
+                  size="default"
+                  className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                  inputClassName="om-gp-input px-0"
                   value={interstitialUnitId}
                   maxLength={128}
                   placeholder={t('Optional')}
@@ -872,8 +885,10 @@ function WechatUploadCard({ session, status, byKey }: {
                     <span className="om-gp-wx-ads-bind">{bannerPlacementIds.slice(0, 2).join(', ')}</span>
                   )}
                 </span>
-                <input
-                  className="om-gp-input"
+                <Input
+                  size="default"
+                  className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                  inputClassName="om-gp-input px-0"
                   value={bannerUnitId}
                   maxLength={128}
                   placeholder={t('Optional')}
@@ -891,7 +906,7 @@ function WechatUploadCard({ session, status, byKey }: {
           </details>
           {creatingPreview ? (
             <div className="om-gp-pkg-building" role="status">
-              <RemixIcon name="loader-4-line" size={16} className="om-gp-spin" />
+              <RiLoader4Line size={16} className="om-gp-spin" />
               <span>{t('WeChat is creating the preview code')}</span>
             </div>
           ) : status.preview ? (
@@ -921,7 +936,7 @@ function WechatUploadCard({ session, status, byKey }: {
                 disabled={busy}
                 onClick={() => void handlePreview()}
               >
-                {creatingPreview && <RemixIcon name="loader-4-line" size={14} className="om-gp-spin" />}
+                {creatingPreview && <RiLoader4Line size={14} className="om-gp-spin" />}
                 <span>
                   {creatingPreview
                     ? t('WeChat is creating the preview code')
@@ -937,7 +952,7 @@ function WechatUploadCard({ session, status, byKey }: {
                 disabled={busy}
                 onClick={() => void handleUpload()}
               >
-                {uploading && <RemixIcon name="loader-4-line" size={14} className="om-gp-spin" />}
+                {uploading && <RiLoader4Line size={14} className="om-gp-spin" />}
                 <span>{uploading ? t('Uploading to WeChat') : t('Upload version {version}', { version: version.trim() || '1.0.0' })}</span>
               </Button>
             </div>
@@ -951,7 +966,7 @@ function WechatUploadCard({ session, status, byKey }: {
       ) : (
         <div className="om-gp-pkg-body">
           <div className="om-gp-surface-row" data-state="done">
-            <RemixIcon name="checkbox-circle-fill" size={14} className="om-gp-file-ok" />
+            <RiCheckboxCircleFill size={14} className="om-gp-file-ok" />
             <span className="om-gp-surface-row-label">
               {t('WeChat accepted version {version}', { version: status.uploadedVersion ?? status.upload?.version ?? '1.0.0' })}
             </span>
@@ -967,7 +982,7 @@ function WechatUploadCard({ session, status, byKey }: {
               <div className="om-gp-step-actions-row">
                 <a className="om-gp-primary om-gp-btn-full" href={WECHAT_CONSOLE_HREF} target="_blank" rel="noopener noreferrer">
                   <span>{t('Open WeChat console')}</span>
-                  <RemixIcon name="external-link-line" size={14} />
+                  <RiExternalLinkLine size={14} />
                 </a>
                 <Button
                   variant="plain"
@@ -983,10 +998,10 @@ function WechatUploadCard({ session, status, byKey }: {
               <>
                 <a className="om-gp-primary om-gp-btn-full" href={WECHAT_CONSOLE_HREF} target="_blank" rel="noopener noreferrer">
                   <span>{t('Open WeChat console')}</span>
-                  <RemixIcon name="external-link-line" size={14} />
+                  <RiExternalLinkLine size={14} />
                 </a>
                 <div className="om-gp-surface-row" data-state="done">
-                  <RemixIcon name="checkbox-circle-fill" size={14} className="om-gp-file-ok" />
+                  <RiCheckboxCircleFill size={14} className="om-gp-file-ok" />
                   <span className="om-gp-surface-row-label">{t('Main steps done. Testers can play it now')}</span>
                 </div>
               </>
@@ -1011,7 +1026,7 @@ function WechatUploadCard({ session, status, byKey }: {
                       <span>{t(item.hint)}</span>
                     </div>
                     {itemDone ? (
-                      <RemixIcon name="checkbox-circle-fill" size={15} className="om-gp-file-ok" />
+                      <RiCheckboxCircleFill size={15} className="om-gp-file-ok" />
                     ) : (
                       <Button
                         variant="plain"
@@ -1099,7 +1114,7 @@ function HostedWechatProgress({ session, onNotify }: {
         <p className="om-gp-overview-now" role="status">
           {wechat?.error
             ? <span className="om-gp-error">{wechat.error}</span>
-            : <span className="om-gp-muted"><RemixIcon name="loader-4-line" size={13} className="om-gp-spin" /> {t('Reading the progress')}</span>}
+            : <span className="om-gp-muted"><RiLoader4Line size={13} className="om-gp-spin" /> {t('Reading the progress')}</span>}
         </p>
       </div>
     );
@@ -1176,7 +1191,15 @@ function CloudWechatStep({ session, status, onNotify }: {
   switch (current) {
     case 'appid':
       controls = <>
-        <input className="om-gp-input" aria-label="AppID" placeholder="wx…" value={appid} onChange={event => setAppid(event.target.value.trim())} />
+        <Input
+          size="default"
+          className="h-auto min-w-0 flex-1 overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+          inputClassName="om-gp-input px-0"
+          aria-label="AppID"
+          placeholder="wx…"
+          value={appid}
+          onChange={event => setAppid(event.target.value.trim())}
+        />
         {action(t('Save'), { action: 'appid', appid }, !APPID_PATTERN.test(appid))}
       </>;
       break;
@@ -1280,7 +1303,7 @@ export function WechatInlineControls({ session }: { session: GamePublishSession 
           />
           {canReplaceKey && !showKey && <span className="om-gp-error">{t('WeChat did not accept the saved key. Choose the .key file for this AppID again.')}</span>}
           <Button variant="plain" type="button" className="om-gp-secondary" disabled={wechat?.keySaving} onClick={() => fileRef.current?.click()}>
-            <RemixIcon name="upload-2-line" size={14} />
+            <RiUpload2Line size={14} />
             <span>{wechat?.keySaving ? t('Saving…') : showKey ? t('Choose the .key file') : t('Use a different .key file')}</span>
           </Button>
           {showKey && <span className="om-gp-muted">{getCachedCloudDisklessMode() ? t('Your workspace stores the key encrypted.') : t('Saved only on this computer, never in the conversation.')}</span>}

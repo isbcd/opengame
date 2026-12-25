@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { isDesktopApp } from '../utils/platformHost';
 import { gatewayRequest } from './gatewayClient';
+import { RiArrowUpLine, RiCheckLine, RiCloseLine, RiFileCopyLine, RiLoader4Line } from 'open-design-ui/icons';
 
 export const SOURCE_UPDATE_COMMAND = 'npm run update';
 const DISMISSED_COMMIT_SESSION_KEY = 'om.source-update.dismissed.v1';
@@ -341,11 +340,7 @@ export function SourceUpdateNotice({
   const labelNode = (
     <Tooltip label={versionDetail ? `${statusText} (${versionDetail})` : statusText} side="bottom">
       <span className="om-header-update-label">
-        <RemixIcon
-          name={phase === 'applied' ? 'check-line' : 'arrow-up-line'}
-          size={14}
-          className="om-header-update-icon"
-        />
+        {phase === 'applied' ? <RiCheckLine size={14} className="om-header-update-icon" /> : <RiArrowUpLine size={14} className="om-header-update-icon" />}
         <span className="om-header-update-text">{statusText}</span>
       </span>
     </Tooltip>
@@ -360,26 +355,27 @@ export function SourceUpdateNotice({
       disabled={phase === 'applying'}
       onClick={() => void handleApply()}
     >
-      {phase === 'applying' && <RemixIcon name="loader-4-line" size={12} className="om-header-update-spin" />}
+      {phase === 'applying' && <RiLoader4Line size={12} className="om-header-update-spin" />}
       <span>{phase === 'applying' ? t('Updating…') : t('Update')}</span>
     </Button>
   ) : null;
 
   const copyButton = (
     <Tooltip label={`${t('Copy update command')} (${SOURCE_UPDATE_COMMAND})`} side="bottom">
-      <IconButton
+      <Button
         variant="plain"
         type="button"
         className="om-header-update-icon-btn"
         aria-label={t('Copy update command')}
         onClick={() => void handleCopyCommand()}
-        icon={<RemixIcon name={copied ? 'check-line' : 'file-copy-line'} size={13} />}
-      />
+      >
+        {copied ? <RiCheckLine size={13} /> : <RiFileCopyLine size={13} />}
+      </Button>
     </Tooltip>
   );
 
   const dismissButton = (
-    <IconButton
+    <Button
       variant="plain"
       type="button"
       className="om-header-update-icon-btn"
@@ -389,8 +385,9 @@ export function SourceUpdateNotice({
         setDismissedToken(updateToken);
         if (phase === 'applied') setStatus(null);
       }}
-      icon={<RemixIcon name="close-line" size={13} />}
-    />
+    >
+      <RiCloseLine size={13} />
+    </Button>
   );
 
   const notice = (

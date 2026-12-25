@@ -1,8 +1,6 @@
-import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
 import { PropertyLabel } from "./PropertyLabel";
 import { Tooltip } from "../ui/Tooltip";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTrackDesignInput } from "../../contexts/DesignPanelInputContext";
@@ -15,6 +13,7 @@ import {
   VALUE_TIER_VALUE_CLASS,
   type PropertyValueTier,
 } from "./propertyPanelValueTier";
+import { RiArrowDownSLine, RiArrowRightSLine } from "open-design-ui/icons";
 
 export const FLAT_PREVIEW_GRID = "grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-1";
 
@@ -84,7 +83,7 @@ export function FlatRow({
         </span>
         {suffix}
         {tier === "explicitCustom" && onReset && (
-          <Tooltip label={t("Remove and fall back to default")} wrap><IconButton variant="plain" aria-label={t("Remove and fall back to default")}
+          <Tooltip label={t("Remove and fall back to default")} wrap><Button variant="plain" aria-label={t("Remove and fall back to default")}
             type="button"
             data-flat-row-reset="true"
             onClick={() => {
@@ -92,11 +91,12 @@ export function FlatRow({
               onReset();
             }}
             className="shrink-0 text-panel-text-3 opacity-0 transition-opacity hover:text-panel-text-1 group-hover:opacity-100"
-            icon={<RotateCcw size={11} />}
-          /></Tooltip>
+          >
+            <RotateCcw size={11} />
+          </Button></Tooltip>
         )}
         {dropdown && (
-          <RemixIcon name="arrow-down-s-line" size={14} className="shrink-0 text-panel-text-5" />
+          <RiArrowDownSLine size={14} className="shrink-0 text-panel-text-5" />
         )}
       </span>
     </div></Tooltip>
@@ -222,7 +222,7 @@ export function FlatGroupHeader({
             </span>
           )}
         </span>
-        <RemixIcon name="arrow-right-s-line" size={14} className="shrink-0 text-panel-text-5" />
+        <RiArrowRightSLine size={14} className="shrink-0 text-panel-text-5" />
       </Button>
     );
   }
@@ -234,7 +234,7 @@ export function FlatGroupHeader({
       <span className="text-[12px] font-semibold text-panel-text-0">{t(title)}</span>
       <span className="flex items-center gap-2.5 text-panel-text-5">
         {accessory}
-        <Tooltip label={t("Collapse")} wrap><IconButton variant="plain" aria-label={t("Collapse")} type="button" onClick={onToggleOpen} className="text-panel-text-3" icon={<RemixIcon name="arrow-down-s-line" size={14} />} /></Tooltip>
+        <Tooltip label={t("Collapse")} wrap><Button variant="plain" aria-label={t("Collapse")} type="button" onClick={onToggleOpen} className="text-panel-text-3"><RiArrowDownSLine size={14} /></Button></Tooltip>
       </span>
     </div>
   );
@@ -583,7 +583,7 @@ export function FlatSlider({
       {(centerTick || onReset) && (
         <span data-flat-slider-reset-slot="true" className="w-3.5 shrink-0">
           {tier === "explicitCustom" && onReset && (
-            <Tooltip label={t("Remove and fall back to default")} wrap><IconButton variant="plain" aria-label={t("Remove and fall back to default")}
+            <Tooltip label={t("Remove and fall back to default")} wrap><Button variant="plain" aria-label={t("Remove and fall back to default")}
               type="button"
               data-flat-slider-reset="true"
               disabled={disabled}
@@ -592,8 +592,9 @@ export function FlatSlider({
                 onReset();
               }}
               className="text-panel-text-3 hover:text-panel-text-1 disabled:cursor-not-allowed disabled:opacity-40"
-              icon={<RotateCcw size={11} />}
-            /></Tooltip>
+            >
+              <RotateCcw size={11} />
+            </Button></Tooltip>
           )}
         </span>
       )}

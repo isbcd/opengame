@@ -735,7 +735,7 @@ describe('cloud modelProviders gate on upgrade cards (OPEND-6553)', () => {
           </I18nProvider>,
         );
       });
-      await click('Sign in & continue');
+      await click('Sign in & resume');
       expect(modalRequests).toHaveLength(1);
       expect(modalRequests[0]).toEqual(expect.objectContaining({
         mode: 'guest',

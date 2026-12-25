@@ -1,8 +1,8 @@
-import { IconButton } from "open-design-ui/icon-button";
-import { RemixIcon } from "../../icons/RemixIcons";
+import { Button } from "open-design-ui/button";
 import { useI18n } from "../../i18n/I18n";
 import { useEffect, useRef, useState } from "react";
 import { projectAxes, projectCubeFaces, wrapDeg } from "./transform3dProjection";
+import { RiFocus3Line, RiPokerDiamondsFill, RiPokerDiamondsLine } from "open-design-ui/icons";
 
 export interface CubePose {
   rotationX: number;
@@ -293,17 +293,18 @@ export function Transform3DCube({
           ))}
       </svg>
       {onRecenter && (
-        <IconButton variant="plain"
+        <Button variant="plain"
           type="button"
           onClick={onRecenter}
           title={t("Reset 3D orientation")}
           aria-label={t("Reset 3D orientation")}
           className="absolute right-1.5 top-1.5 rounded-sm p-0.5 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
-          icon={<RemixIcon name="focus-3-line" size={13} />}
-        />
+        >
+          <RiFocus3Line size={13} />
+        </Button>
       )}
       {onKeyframe && (
-        <IconButton variant="plain"
+        <Button variant="plain"
           type="button"
           onClick={onKeyframe}
           title={
@@ -316,8 +317,9 @@ export function Transform3DCube({
           className={`absolute left-1.5 top-1.5 rounded p-0.5 hover:bg-neutral-800 ${
             keyframed ? "text-accent-ink" : "text-neutral-500 hover:text-neutral-200"
           }`}
-          icon={<RemixIcon name={keyframed ? "poker-diamonds-fill" : "poker-diamonds-line"} size={12} />}
-        />
+        >
+          {keyframed ? <RiPokerDiamondsFill size={12} /> : <RiPokerDiamondsLine size={12} />}
+        </Button>
       )}
     </div>
   );

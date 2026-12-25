@@ -2,6 +2,7 @@
 // make it mine, then hand the copy to the Agent. See motion/game/gameSkins.ts for what the service does not store yet.
 import { useMemo, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { Slider } from 'open-design-ui/slider';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
@@ -17,6 +18,7 @@ import { GameReplayGuard, useGameReplayGuard } from './GameReplayGuard';
 import { GameHeroPicker } from './GameHeroPicker';
 import { GameThemeAiPicker } from './GameThemeAiPicker';
 import './gameRemixPanel.css';
+import { RiArrowRightUpLine, RiCheckLine, RiCheckboxCircleFill, RiLoader4Line, RiLoginBoxLine, RiRefreshLine, RiShareForwardLine, RiSparklingFill } from 'open-design-ui/icons';
 
 /** Typical length of one Agent edit turn on a copy: median 403 s over 277 turns (PostHog, 2026-12-01 to 12-02). */
 export const AGENT_EDIT_MINUTES = 7;
@@ -153,7 +155,7 @@ function LightEdits({ gameId, template, selection, onChange, onPreview, game, ac
                 }}
               >
                 <span className="om-remix-skin-thumb">
-                  {theme.thumb ? <img src={theme.thumb} alt="" decoding="async" /> : <RemixIcon name="sparkling-fill" size={18} />}
+                  {theme.thumb ? <img src={theme.thumb} alt="" decoding="async" /> : <RiSparklingFill size={18} />}
                 </span>
                 <span className="om-remix-skin-name">{theme.name}</span>
                 <small>{t('Drawn with AI')}</small>
@@ -239,7 +241,7 @@ function LightEdits({ gameId, template, selection, onChange, onPreview, game, ac
                 onChange({ ...selection, params: {} });
               }}
             >
-              <RemixIcon name="refresh-line" size={13} />
+              <RiRefreshLine size={13} />
               <span>{t('Back to default numbers')}</span>
             </Button>
           )}
@@ -335,15 +337,15 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
   );
   const clearedCard = cleared ? (
     <div className="om-remix-cleared" data-testid="remix-cleared" role="status">
-      <strong><RemixIcon name="sparkling-fill" size={16} />{t('Level {level} cleared!', { level: cleared.level ?? 1 })}</strong>
+      <strong><RiSparklingFill size={16} />{t('Level {level} cleared!', { level: cleared.level ?? 1 })}</strong>
       {hasScoreGoal && (
         <p>{t('You made {score} against a goal of {goal}.', { score: `$${cleared.score}`, goal: `$${cleared.goal}` })}</p>
       )}
       {mode === 'copy' && (
         <>
           {guardHint}
-          <Button variant="ghost" className="om-button h-auto" data-primary disabled={guard.blocked} onClick={() => { reportGameRemixClick('share_copy', game ?? gameId, 'cleared'); props.onShare?.(); }}>
-            <RemixIcon name="share-forward-line" size={14} /><span>{t('Send to a friend')}</span>
+          <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={guard.blocked} onClick={() => { reportGameRemixClick('share_copy', game ?? gameId, 'cleared'); props.onShare?.(); }}>
+            <RiShareForwardLine size={14} /><span>{t('Send to a friend')}</span>
           </Button>
         </>
       )}
@@ -362,7 +364,7 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
         {clearedCard}
         {props.resumedAfterSignIn && (
           <p className="om-remix-notice" data-tone="success" data-testid="remix-resumed">
-            <RemixIcon name="check-line" size={14} />
+            <RiCheckLine size={14} />
             <span>{t('Signed in. Your pick is still here: {summary}', { summary: summary || t('Original version') })}</span>
           </p>
         )}
@@ -373,15 +375,15 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
             <div className="om-remix-gate" data-testid="remix-sign-in-gate" role="group" aria-label={t('Sign in to keep this game')}>
               <strong>{t('Sign in to keep this game')}</strong>
               <p>{t('Your pick is saved: {summary}', { summary: summary || t('Original version') })}</p>
-              <Button variant="ghost" className="om-button h-auto om-remix-primary" data-primary onClick={props.account?.onSignIn}>
-                <RemixIcon name="login-box-line" size={15} />
+              <Button size="sm" variant="ghost" className="om-button h-auto om-remix-primary" data-primary onClick={props.account?.onSignIn}>
+                <RiLoginBoxLine size={15} />
                 <span>{t('Sign in')}</span>
               </Button>
             </div>
           ) : (
             <>
               {guardHint}
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button h-auto om-remix-primary"
                 data-primary
@@ -390,7 +392,7 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
                 disabled={state === 'busy' || guard.blocked}
                 onClick={() => props.onMakeMine?.()}
               >
-                <RemixIcon name={state === 'busy' ? 'loader-4-line' : 'sparkling-fill'} size={15} />
+                {state === 'busy' ? <RiLoader4Line size={15} /> : <RiSparklingFill size={15} />}
                 <span>{state === 'busy' ? t('Making your copy…') : t('Make this my game')}</span>
               </Button>
               {state === 'error'
@@ -408,7 +410,7 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
   return (
     <aside className="om-remix-panel" data-mode="copy" data-testid="game-remix-panel" aria-label={t('This one is yours')}>
       <div className="om-remix-head" data-tone="success">
-        <strong><RemixIcon name="checkbox-circle-fill" size={16} />{t('This one is yours')}</strong>
+        <strong><RiCheckboxCircleFill size={16} />{t('This one is yours')}</strong>
         <p>{[title, summary].filter(Boolean).join(' · ')}</p>
         {props.canCompare && (
           <div className="om-remix-compare" role="radiogroup" aria-label={t('Compare with the original')}>
@@ -461,20 +463,22 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
               }}
             >
               <span>{t(item)}</span>
-              <RemixIcon name="arrow-right-up-line" size={14} />
+              <RiArrowRightUpLine size={14} />
             </Button>
           ))}
         </div>
         <div className="om-remix-swap">
-          <input
+          <Input
             type="text"
+            className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+            inputClassName="px-0"
             value={subject}
             maxLength={80}
             placeholder={t('Or redraw the hero, e.g. my orange cat')}
             aria-label={t('Who should the hero be?')}
             onChange={event => setSubject(event.target.value)}
           />
-          <Button
+          <Button size="sm"
             variant="ghost"
             className="om-button h-auto"
             data-testid="remix-swap-send"
@@ -484,13 +488,13 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
               send(t('Replace the main character with {subject}. Keep the art style and the gameplay the same.', { subject: subject.trim() }), 'swap');
             }}
           >
-            <RemixIcon name="sparkling-fill" size={14} /><span>{t('Hand to the Agent')}</span>
+            <RiSparklingFill size={14} /><span>{t('Hand to the Agent')}</span>
           </Button>
         </div>
       </Section>
       {guardHint}
-      <Button variant="ghost" className="om-button h-auto om-remix-share" data-testid="remix-share" disabled={guard.blocked} onClick={() => { reportGameRemixClick('share_copy', game ?? gameId, 'panel'); props.onShare?.(); }}>
-        <RemixIcon name="share-forward-line" size={15} /><span>{t('Send to a friend')}</span>
+      <Button size="sm" variant="ghost" className="om-button h-auto om-remix-share" data-testid="remix-share" disabled={guard.blocked} onClick={() => { reportGameRemixClick('share_copy', game ?? gameId, 'panel'); props.onShare?.(); }}>
+        <RiShareForwardLine size={15} /><span>{t('Send to a friend')}</span>
       </Button>
     </aside>
   );

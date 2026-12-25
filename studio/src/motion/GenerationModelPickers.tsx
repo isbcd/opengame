@@ -1,7 +1,7 @@
 import { signupGrantImageModel, type SignupGrantOffer, NB3_FLAGSHIP_MODEL } from '../../../shared/signup-grant';
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
-import { isModelRunnableOnProvider, type Model, type ProviderState } from '../../../shared/gateway';
+import { hasFreeWalletMediaAccess, isModelRunnableOnProvider, type Model, type ProviderState } from '../../../shared/gateway';
 import { isUnifiedCloudGateway } from '../../../shared/monetization-gate';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
@@ -11,8 +11,8 @@ import { MenuPanel } from '../components/ui/MenuPanel';
 import { Popover } from '../components/ui/Popover';
 import { Select } from '../components/ui/Select';
 import { MediaModelPopover, type ImageDockSettings } from './MediaModelPopover';
+import { ModelPickerRow, ModelPickerSearch, ModelPickerTierTag, ModelPickerYearEndBar } from './ModelPickerMenu';
 import { SelectArrow } from '../components/ui/SelectArrow';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { useAccountSummary } from './AccountSettings';
 import { AccountOfferBadge } from './AccountOfferBadge';
@@ -32,6 +32,7 @@ import videoVfxLiquidClip from './scene-art/video-vfx-liquid.mp4?url';
 import videoVfxFpv from './scene-art/video-vfx-fpv.webp';
 import videoVfxFpvClip from './scene-art/video-vfx-fpv.mp4?url';
 import { publicUrl } from '../utils/publicBase';
+import { RiArrowDownSLine, RiArrowRightSLine, RiCheckLine, RiFlashlightFill, RiLockLine, RiSearchLine, RiSettings3Line } from 'open-design-ui/icons';
 
 interface HeroVisualSpec {
   poster: string;
@@ -123,17 +124,85 @@ function GrantBadge() {
   return <span className="om-image-menu-badge" data-tone="free" data-testid="picker-free-badge">{t('Free', undefined, 'signup grant')}</span>;
 }
 
-/** Library creation outside a Studio: one model list across ready providers. */
-export function GenerationModelPickers({ models, preferred, modelHeading, disabled, onChoose, signupOffer }: {
-  models: Model[]; preferred?: Model; modelHeading: ReactNode; disabled: boolean; onChoose: (id: string) => void; signupOffer?: SignupGrantOffer;
+/** Library creation outside a Studio: one model list across ready providers (unified with MediaModelPopover). */
+export function GenerationModelPickers({ models, providers = [], preferred, modelHeading, disabled, onChoose, signupOffer, guestLocked = false, onLockedModelClick }: {
+  models: Model[]; providers?: ProviderState[]; preferred?: Model; modelHeading: ReactNode; disabled: boolean; onChoose: (id: string) => void; signupOffer?: SignupGrantOffer; guestLocked?: boolean; onLockedModelClick?: (model: Model) => void;
 }) {
   const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const modality = preferred?.modality ?? models[0]?.modality ?? 'image';
+  const resolveTier = (model: Model) => {
+    if (grantBadgeLabel(model, signupOffer)) {
+      return { locked: false, badge: <GrantBadge /> };
+    }
+    if (guestLocked && isOpenDesignProvider(model.provider)) {
+      const tier = openDesignImageModelTier(model);
+      if (tier === 'pro') {
+        return {
+          locked: true,
+          badge: <ModelPickerTierTag tone="locked" tier="pro" label="Pro / Max" className="om-picker-lock-badge" testId="picker-option-lock-pro" />,
+        };
+      }
+      return {
+        locked: true,
+        badge: <ModelPickerTierTag tone="locked" tier="plus" label="Plus" className="om-picker-lock-badge" testId="picker-option-lock-plus" />,
+      };
+    }
+    return { locked: false, badge: null };
+  };
+  const trigger = (
+    <Button
+      variant="plain"
+      type="button"
+      className="om-picker-trigger om-generation-picker-trigger"
+      disabled={disabled}
+      aria-label={t('Generation model')}
+      data-open={open || undefined}
+    >
+      {preferred ? (
+        <>
+          <span className="om-sa-model-avatar" aria-hidden="true">
+            <ModelAvatar name={preferred.label} modelId={preferred.modelId} provider={{ id: preferred.provider, custom: preferred.source === 'custom' }} preferMark />
+          </span>
+          <span className="om-picker-trigger-label">{preferred.label}</span>
+          {grantBadgeLabel(preferred, signupOffer) && <GrantBadge />}
+        </>
+      ) : (
+        <span className="om-picker-trigger-label" data-placeholder>{t('Choose model')}</span>
+      )}
+      <RiArrowDownSLine size={14} className="om-sa-pill-chevron" />
+    </Button>
+  );
   return <div className="om-generation-pickers">
     <div className="om-generation-picker">
       {modelHeading}
-      <Select label={t('Generation model')} disabled={disabled} value={preferred?.id ?? ''} onCommit={onChoose}
-        options={models.map(model => ({ value: model.id, label: grantBadgeLabel(model, signupOffer) ? `${model.label} · ${t('Free', undefined, 'signup grant')}` : model.label, description: model.provider + ' · ' + model.mode,
-          icon: <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} /> }))} />
+      <MediaModelPopover
+        open={open}
+        onOpenChange={setOpen}
+        title={t('Generation model')}
+        modality={modality}
+        list={models}
+        providers={providers}
+        selectedModel={preferred}
+        showAuto={false}
+        disabled={disabled}
+        side="bottom"
+        trigger={trigger}
+        dock={{
+          label: model => model.label,
+          total: models.length,
+          filtering: false,
+          tier: resolveTier,
+        }}
+        onSelect={(id, model) => {
+          if (model && resolveTier(model).locked && onLockedModelClick) {
+            setOpen(false);
+            onLockedModelClick(model);
+            return;
+          }
+          if (id !== preferred?.id) onChoose(id);
+        }}
+      />
     </div>
   </div>;
 }
@@ -198,7 +267,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
     if (!isModelRunnableOnProvider(model, providers)) return false;
     const provider = providers.find(item => item.id === model.provider);
     if (!provider) return false;
-    if (provider.mediaEntitlement === 'included') return true;
+    if (provider.mediaEntitlement === 'included' || hasFreeWalletMediaAccess(provider)) return true;
     return Boolean(provider.entitledModelIds?.includes(model.id));
   };
 
@@ -220,7 +289,8 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
       }
       if (isFreePlanUser) {
         const freeEntitled = isModelFreeEntitled(model);
-        if (imageTier === 'free' && freeTrialActive && freeEntitled) return { kind: 'free', label: 'Free', locked: false };
+        const walletUnlocked = providers.some(provider => provider.id === model.provider && hasFreeWalletMediaAccess(provider));
+        if (imageTier === 'free' && freeTrialActive && freeEntitled && !walletUnlocked) return { kind: 'free', label: 'Free', locked: false };
         if (freeEntitled) return { kind: 'none', locked: false };
         if (imageTier === 'pro') return { kind: 'pro', label: 'Pro / Max', locked: true };
         return { kind: 'plus', label: 'Plus', locked: true };
@@ -231,7 +301,8 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
       return { kind: 'plus', label: 'Plus', locked: true };
     }
     if (model.provider === 'opendesign' && model.modelId === NB3_FLAGSHIP_MODEL
-      && providers.some(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment' && provider.mediaEntitlement === 'not-included')) {
+      && providers.some(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment'
+        && provider.mediaEntitlement === 'not-included' && !hasFreeWalletMediaAccess(provider))) {
       return { kind: 'legacy-locked', label: t('Requires upgrade to Plus'), locked: true };
     }
     if (accountPrompt && accountBilled && !isModelRunnableOnProvider(model, providers) && lockedLabel) {
@@ -247,7 +318,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
     if (state.kind === 'plus' || state.kind === 'pro') {
       return (
         <span className="om-picker-lock-badge" data-tier={state.kind} data-testid={`${testIdPrefix}-lock-${state.kind}`}>
-          <RemixIcon name="lock-line" size={11} />
+          <RiLockLine size={11} />
           <span>{state.label}</span>
         </span>
       );
@@ -277,14 +348,14 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
   };
   const providerName = (id: string) => providerDisplayName(id, providers);
   const search = (placeholder: string, label: string) => <label className="om-field om-picker-search">
-    <RemixIcon name="search-line" size={14} />
+    <RiSearchLine size={14} />
     <SearchInput {...(boxed ? { appearance: 'embedded' as const } : {})} type="search" value={query}
       onChange={event => setQuery(event.target.value)} placeholder={placeholder} aria-label={label} />
   </label>;
   const unifiedCloudOnly = isUnifiedCloudGateway(providers);
   const footer = onManageProviders && <footer className="om-picker-footer">
     <Button variant="plain" className="om-nav-item" onClick={() => { close(); onManageProviders(); }}>
-      <RemixIcon name="settings-3-line" size={15} /><span>{t(unifiedCloudOnly ? 'Model settings' : 'Manage providers & API keys')}</span>
+      <RiSettings3Line size={15} /><span>{t(unifiedCloudOnly ? 'Model settings' : 'Manage providers & API keys')}</span>
     </Button>
   </footer>;
   const trigger = (label: string, content: ReactNode, description?: string, kind: 'model' | 'provider' = 'model') => {
@@ -302,11 +373,11 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
     if (isVideoHero || isDock) {
       return <Button variant="plain" {...props}>
         {content}
-        <RemixIcon name={kind === 'model' ? 'arrow-right-s-line' : 'arrow-down-s-line'} size={14} />
+        {kind === 'model' ? <RiArrowRightSLine size={14} /> : <RiArrowDownSLine size={14} />}
       </Button>;
     }
     return boxed ? <FieldTrigger {...props}>{content}<SelectArrow /></FieldTrigger>
-      : <Button variant="plain" {...props}>{content}<RemixIcon name="arrow-down-s-line" size={15} /></Button>;
+      : <Button variant="plain" {...props}>{content}<RiArrowDownSLine size={15} /></Button>;
   };
 
   /** Switching provider keeps the same model when the new provider serves it. */
@@ -349,7 +420,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
               <strong>{providerName(id)}</strong>
               {!ready && <small>{t(unavailableReason)}</small>}
             </span>
-            {chosen && <RemixIcon name="check-line" size={15} />}
+            {chosen && <RiCheckLine size={15} />}
           </Button>
           {!ready && onConfigureProvider && <Button variant="plain" className="om-picker-setup" onClick={() => { close(); onConfigureProvider(id); }}>
             {t(id === 'account' ? 'Sign in' : providerState?.credentialSource === 'environment' ? 'Model settings' : 'Setup')}
@@ -420,7 +491,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
         onClick={openYearEndPricing}
         onAuxClick={event => { if (event.button === 1) openYearEndPricing(event); }}
       >
-        <RemixIcon name="flashlight-fill" size={11} />
+        <RiFlashlightFill size={11} />
         <span className="om-picker-yearend-copy">{t('Year-End: 10 flagships up to 365d unlimited · Up to 60% off')}</span>
         <span className="om-picker-yearend-cta">{t('Upgrade')}</span>
       </a>
@@ -431,62 +502,80 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
     : providerModels;
 
   const renderModelListBody = () => (
-    <>
-      <div className="om-picker-list" role="listbox" aria-label={t('Generation model')}>
-        {visibleModels.length === 0 && <p className="om-muted om-picker-empty">{t('No matching models')}</p>}
-        {visibleModels.map(model => {
-          const chosen = model.id === selected?.id;
-          const badge = openDesignImageModelTier(model) && signedInAccount ? undefined : imageModelBadge(model);
-          const tierState = modelTierState(model);
-          const rowBadge = renderTierBadge(tierState, 'picker-option');
-          return <Button key={model.id} variant="plain" role="option" aria-selected={chosen} className="om-nav-item om-picker-option" data-ready={currentReady || undefined} data-locked={tierState.locked || undefined}
-            onClick={() => {
-              close();
-              if (tierState.locked && onLockedModelClick) {
-                onLockedModelClick(model);
-                return;
-              }
-              if (tierState.locked && (tierState.kind === 'plus' || tierState.kind === 'pro')) {
-                const entryId = tierEntryId;
-                if (cloudWeb) markExternalCheckoutPending('studio_generate', entryId, pickerAttribution);
-                else markTierCheckoutReturn(entryId);
-                window.setTimeout(() => setTierEntryId(newCampaignEntryId()), 0);
-                const targetTier = tierState.kind;
-                reportYearEndClickV2('media_picker_locked', 'studio', entryId);
-                // Reported once the destination is known, like the other upgrade clicks.
-                const reportTierClick = (destination: 'amr_plans' | 'landing_pricing') => reportYearEndClick('creative_studio', 'model_picker', 'open_upgrade', {
-                  ...yearEnd, plan_tier_target: targetTier, hook_id: 'studio_generate', entry_id: entryId, destination,
-                  ...(model.modality === 'image' || model.modality === 'video' || model.modality === 'audio' ? { modality: model.modality } : {}),
-                });
-                const fallbackUrl = campaignPricingUrl(locale, 'opengame_studio_free_gate', entryId, { studioId: 'model_picker', modality: model.modality });
-                void openPlansDialogWith({ hookId: 'studio_generate', entryId, studioId: 'model_picker', modality: model.modality }).then(() => reportTierClick('amr_plans'), () => {
-                  reportTierClick('landing_pricing');
-                  if (pricingLinkTargetProps().target) {
-                    void openExternalUrl(fallbackUrl);
-                  } else {
-                    window.location.assign(publicUrl(fallbackUrl));
+    <div>
+      <div className="om-sa-model-col">
+        {providerModels.length > 0 && <ModelPickerSearch value={query} onChange={setQuery} />}
+        <div className="om-sa-model-list om-picker-list" role="listbox" aria-label={t('Generation model')}>
+          {visibleModels.length === 0 && <p className="om-muted om-picker-empty">{t('No matching models')}</p>}
+          {visibleModels.map(model => {
+            const chosen = model.id === selected?.id;
+            const badge = openDesignImageModelTier(model) && signedInAccount ? undefined : imageModelBadge(model);
+            const tierState = modelTierState(model);
+            const rowBadge = tierState.kind === 'free'
+              ? <ModelPickerTierTag tone="free" label={tierState.label} testId="picker-option-free-badge" className="om-picker-free-badge" />
+              : tierState.locked
+                ? <ModelPickerTierTag tone="locked" tier={tierState.kind === 'pro' ? 'pro' : 'plus'} label={tierState.label} testId={tierState.kind === 'pro' ? 'picker-option-lock-pro' : 'picker-option-lock-plus'} className="om-picker-lock-badge" />
+                : null;
+            return (
+              <ModelPickerRow
+                key={model.id}
+                avatar={<ModelAvatar name={label(model)} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} preferMark />}
+                label={label(model)}
+                active={chosen && !tierState.locked}
+                locked={tierState.locked}
+                mainClassName="om-picker-option"
+                trailing={grantBadgeLabel(model, signupOffer) ? <GrantBadge /> : rowBadge || (badge ? <span className="om-image-menu-badge" data-tone={badge === 'New' ? 'new' : 'top'}>{t(badge)}</span> : undefined)}
+                onSelect={() => {
+                  close();
+                  if (tierState.locked && onLockedModelClick) {
+                    onLockedModelClick(model);
+                    return;
                   }
-                });
-                return;
-              }
-              if (!chosen) onChoose(model.id);
-            }}>
-            <ModelAvatar name={label(model)} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
-            <span className="om-picker-option-copy">
-              <strong>{label(model)}</strong>
-            </span>
-            {grantBadgeLabel(model, signupOffer) ? <GrantBadge /> : rowBadge || (badge && <span className="om-image-menu-badge" data-tone={badge === 'New' ? 'new' : 'top'}>{t(badge)}</span>)}
-            {chosen && <RemixIcon name="check-line" size={15} />}
-          </Button>;
-        })}
+                  if (tierState.locked && (tierState.kind === 'plus' || tierState.kind === 'pro')) {
+                    const entryId = tierEntryId;
+                    if (cloudWeb) markExternalCheckoutPending('studio_generate', entryId, pickerAttribution);
+                    else markTierCheckoutReturn(entryId);
+                    window.setTimeout(() => setTierEntryId(newCampaignEntryId()), 0);
+                    const targetTier = tierState.kind;
+                    reportYearEndClickV2('media_picker_locked', 'studio', entryId);
+                    const reportTierClick = (destination: 'amr_plans' | 'landing_pricing') => reportYearEndClick('creative_studio', 'model_picker', 'open_upgrade', {
+                      ...yearEnd, plan_tier_target: targetTier, hook_id: 'studio_generate', entry_id: entryId, destination,
+                      ...(model.modality === 'image' || model.modality === 'video' || model.modality === 'audio' ? { modality: model.modality } : {}),
+                    });
+                    const fallbackUrl = campaignPricingUrl(locale, 'opengame_studio_free_gate', entryId, { studioId: 'model_picker', modality: model.modality });
+                    void openPlansDialogWith({ hookId: 'studio_generate', entryId, studioId: 'model_picker', modality: model.modality }).then(() => reportTierClick('amr_plans'), () => {
+                      reportTierClick('landing_pricing');
+                      if (pricingLinkTargetProps().target) {
+                        void openExternalUrl(fallbackUrl);
+                      } else {
+                        window.location.assign(publicUrl(fallbackUrl));
+                      }
+                    });
+                    return;
+                  }
+                  if (!chosen) onChoose(model.id);
+                }}
+              />
+            );
+          })}
+        </div>
       </div>
       {/* Only rows this picker routes itself; a parent's onLockedModelClick opens its own gate with its own entry. */}
       {modelMenuOpen && !onLockedModelClick && visibleModels.some(model => modelTierState(model).locked) && <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `tier_badge|${tierEntryId}`)} report={() => {
         reportYearEndView('creative_studio', 'model_picker', 'tier_badge', { ...yearEnd, hook_id: 'studio_generate', entry_id: tierEntryId, modality: pickerModality });
         reportYearEndViewV2('media_picker_locked', 'studio', tierEntryId);
       }} />}
-      {yearEndFooter}
-    </>
+      {campaign && !isUltraPlanUser && (
+        <ModelPickerYearEndBar
+          open={modelMenuOpen}
+          surface="media"
+          modality={pickerModality}
+          account={account}
+          fallbackPlan={accountProviderPlan}
+          onClose={close}
+        />
+      )}
+    </div>
   );
 
   const modelPicker = <Popover side={popoverSide} align="start" open={open === 'model'} onOpenChange={openChange('model')}
@@ -515,7 +604,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
           </span>
         </span>
       </> : <span className="om-picker-trigger-label" data-placeholder>{t('Choose model')}</span>}
-      <RemixIcon name="arrow-right-s-line" size={15} />
+      <RiArrowRightSLine size={15} />
     </Button>;
 
     const heroProviderTrigger = currentProvider && <Button variant="plain" className="om-picker-trigger om-hero-provider-trigger" disabled={disabled}
@@ -530,7 +619,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
           {signInStatus && <span className="om-badge">{signInStatus}</span>}
         </span>
       </span>
-      <RemixIcon name="arrow-right-s-line" size={14} />
+      <RiArrowRightSLine size={14} />
     </Button>;
 
     const heroVisual = videoHeroVisual(selected);
@@ -541,7 +630,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
           <div className="om-hero-model-scrim" />
           <div className="om-hero-model-caption">
             <div className="om-hero-model-headline">
-              {runnableModels && selectedTierState.locked ? <RemixIcon name="lock-line" size={13} /> : <span className="om-hero-model-dot" />}
+              {runnableModels && selectedTierState.locked ? <RiLockLine size={13} /> : <span className="om-hero-model-dot" />}
               <span className="om-hero-model-title">{selected ? label(selected) : t('Choose model')}</span>
             </div>
           </div>
@@ -578,7 +667,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
                           <strong>{providerName(id)}</strong>
                           {!ready && <small>{t(unavailableReason)}</small>}
                         </span>
-                        {chosen && <RemixIcon name="check-line" size={15} />}
+                        {chosen && <RiCheckLine size={15} />}
                       </Button>
                       {!ready && onConfigureProvider && <Button variant="plain" className="om-picker-setup" onClick={() => { close(); onConfigureProvider(id); }}>
                         {t(id === 'account' ? 'Sign in' : providerState?.credentialSource === 'environment' ? 'Model settings' : 'Setup')}

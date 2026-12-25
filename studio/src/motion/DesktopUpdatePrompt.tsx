@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Modal } from 'open-design-ui/modal';
 import { DEFAULT_DESKTOP_DOWNLOAD_URL } from '../../../shared/desktop-builtin-rules';
 import type { DesktopUpdateState } from '../../../shared/platform-host';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { isDesktopApp, openExternalUrl, useDesktopUpdateState } from '../utils/platformHost';
+import { RiAlertLine, RiArrowRightLine, RiCloseLine, RiDownload2Fill, RiExternalLinkLine, RiFileTextLine, RiRefreshFill, RiSparklingLine } from 'open-design-ui/icons';
 
 export type ReleaseNotesBlock =
   | { kind: 'heading'; text: string }
@@ -130,74 +130,71 @@ export function DesktopReleaseNotesDialog({
     : t('Release notes');
 
   return (
-    <Dialog.Root open onOpenChange={nextOpen => { if (!nextOpen) onClose(); }}>
-      <Dialog.Portal>
-        <Dialog.Backdrop forceRender className="hf-overlay-backdrop om-settings-backdrop" />
-        <Dialog.Popup
-          data-feedback-modal
-          className="om-dialog om-settings-dialog om-desktop-update-dialog"
-          onKeyDown={event => event.stopPropagation()}
-        >
-          <header className="om-settings-row">
-            <Dialog.Title className="om-subtitle">{title}</Dialog.Title>
-            <Dialog.Close className="motion-icon-button" aria-label={t('Close')}>
-              <RemixIcon name="close-line" size={20} />
-            </Dialog.Close>
-          </header>
-
-          {(currentVersion || targetVersion) && (
-            <div className="om-desktop-update-meta">
-              {currentVersion && <span className="om-badge">{currentVersion}</span>}
-              {currentVersion && targetVersion && (
-                <RemixIcon name="arrow-right-line" size={14} aria-hidden="true" />
-              )}
-              {targetVersion && <span className="om-badge">{targetVersion}</span>}
-            </div>
-          )}
-
-          <ReleaseNotesBody
-            notes={state.releaseNotes}
-            hasExternalUrl={Boolean(state.releaseNotesUrl)}
-          />
-
-          <footer className="om-dialog-actions">
-            {state.releaseNotesUrl && (
-              <Button
-                variant="ghost"
-                className="om-button h-auto"
-                onClick={() => void openExternalUrl(state.releaseNotesUrl!)}
-              >
-                <RemixIcon name="external-link-line" size={14} />
-                {t('View full release notes')}
-              </Button>
-            )}
-            <Button variant="ghost" className="om-button h-auto" onClick={onClose}>
-              {t('Close')}
+    <Modal
+      open
+      size="lg"
+      className="translate-none om-dialog om-settings-dialog om-desktop-update-dialog"
+      title={title}
+      labels={{ close: t('Close') }}
+      onOpenChange={nextOpen => { if (!nextOpen) onClose(); }}
+      footer={
+        <>
+          {state.releaseNotesUrl && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="om-button h-auto"
+              onClick={() => void openExternalUrl(state.releaseNotesUrl!)}
+            >
+              <RiExternalLinkLine size={14} />
+              {t('View full release notes')}
             </Button>
-            {state.status === 'downloaded' && onInstall && (
-              <Button
-                variant="primary"
-                className="om-button h-auto"
-                disabled={busy}
-                onClick={onInstall}
-              >
-                {t('Restart and install update')}
-              </Button>
+          )}
+          <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onClose}>
+            {t('Close')}
+          </Button>
+          {state.status === 'downloaded' && onInstall && (
+            <Button
+              size="sm"
+              variant="primary"
+              className="om-button h-auto"
+              disabled={busy}
+              onClick={onInstall}
+            >
+              {t('Restart and install update')}
+            </Button>
+          )}
+          {state.status === 'available' && onDownload && (
+            <Button
+              size="sm"
+              variant="primary"
+              className="om-button h-auto"
+              disabled={busy}
+              onClick={onDownload}
+            >
+              {t('Download update')}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <div className="contents" onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
+        {(currentVersion || targetVersion) && (
+          <div className="om-desktop-update-meta">
+            {currentVersion && <span className="om-badge">{currentVersion}</span>}
+            {currentVersion && targetVersion && (
+              <RiArrowRightLine size={14} aria-hidden="true" />
             )}
-            {state.status === 'available' && onDownload && (
-              <Button
-                variant="primary"
-                className="om-button h-auto"
-                disabled={busy}
-                onClick={onDownload}
-              >
-                {t('Download update')}
-              </Button>
-            )}
-          </footer>
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
+            {targetVersion && <span className="om-badge">{targetVersion}</span>}
+          </div>
+        )}
+
+        <ReleaseNotesBody
+          notes={state.releaseNotes}
+          hasExternalUrl={Boolean(state.releaseNotesUrl)}
+        />
+      </div>
+    </Modal>
   );
 }
 
@@ -253,7 +250,7 @@ function DesktopMandatoryUpdateGate({
           }}
         >
           <div className="om-desktop-mandatory-badge">
-            <RemixIcon name="alert-line" size={14} aria-hidden="true" />
+            <RiAlertLine size={14} aria-hidden="true" />
             <span>{t('Update required')}</span>
           </div>
 
@@ -299,7 +296,7 @@ function DesktopMandatoryUpdateGate({
                 className="om-button h-auto"
                 onClick={() => setShowNotes(prev => !prev)}
               >
-                <RemixIcon name="file-text-line" size={14} />
+                <RiFileTextLine size={14} />
                 {showNotes ? t('Hide release notes') : t('View release notes')}
               </Button>
               {showNotes && (
@@ -312,17 +309,17 @@ function DesktopMandatoryUpdateGate({
           )}
 
           <footer className="om-dialog-actions">
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button h-auto"
               onClick={() => void openExternalUrl(manualDownloadUrl)}
             >
-              <RemixIcon name="external-link-line" size={14} />
+              <RiExternalLinkLine size={14} />
               {t('Download manually')}
             </Button>
 
             {state.status === 'downloaded' ? (
-              <Button
+              <Button size="sm"
                 variant="primary"
                 className="om-button h-auto"
                 disabled={busy}
@@ -331,7 +328,7 @@ function DesktopMandatoryUpdateGate({
                 {t('Restart and install update')}
               </Button>
             ) : state.status === 'available' ? (
-              <Button
+              <Button size="sm"
                 variant="primary"
                 className="om-button h-auto"
                 disabled={busy}
@@ -340,19 +337,19 @@ function DesktopMandatoryUpdateGate({
                 {t('Download update')}
               </Button>
             ) : state.status === 'downloading' || state.status === 'checking' ? (
-              <Button variant="primary" className="om-button h-auto" disabled>
+              <Button size="sm" variant="primary" className="om-button h-auto" disabled>
                 {state.status === 'downloading'
                   ? t('Downloading update… {progress}%', { progress: String(progress) })
                   : t('Checking for updates…')}
               </Button>
             ) : (
-              <Button
+              <Button size="sm"
                 variant="primary"
                 className="om-button h-auto"
                 disabled={busy}
                 onClick={onCheck}
               >
-                <RemixIcon name="refresh-fill" size={14} />
+                <RiRefreshFill size={14} />
                 {t('Check for updates')}
               </Button>
             )}
@@ -419,10 +416,7 @@ export function DesktopUpdatePrompt() {
         >
           <div className="om-desktop-update-banner-head">
             <span className="om-desktop-update-banner-icon" aria-hidden="true">
-              <RemixIcon
-                name={state.status === 'downloaded' ? 'sparkling-line' : 'download-2-fill'}
-                size={16}
-              />
+              {state.status === 'downloaded' ? <RiSparklingLine size={16} /> : <RiDownload2Fill size={16} />}
             </span>
             <div className="om-desktop-update-banner-copy">
               <strong className="om-desktop-update-banner-title">
@@ -444,14 +438,15 @@ export function DesktopUpdatePrompt() {
                     : t('A newer desktop version is ready to download.')}
               </span>
             </div>
-            <IconButton
+            <Button
               variant="plain"
               type="button"
               className="motion-icon-button"
               aria-label={t('Later')}
               onClick={() => setDismissedKey(currentDismissKey)}
-              icon={<RemixIcon name="close-line" size={16} />}
-            />
+            >
+              <RiCloseLine size={16} />
+            </Button>
           </div>
 
           {state.status === 'downloading' && (
@@ -472,7 +467,7 @@ export function DesktopUpdatePrompt() {
           {state.status !== 'downloading' && (
             <div className="om-desktop-update-banner-actions">
               {state.status === 'downloaded' ? (
-                <Button
+                <Button size="sm"
                   variant="primary"
                   className="om-button h-auto"
                   disabled={updater.busy}
@@ -481,7 +476,7 @@ export function DesktopUpdatePrompt() {
                   {t('Restart and install update')}
                 </Button>
               ) : (
-                <Button
+                <Button size="sm"
                   variant="primary"
                   className="om-button h-auto"
                   disabled={updater.busy}
@@ -491,7 +486,7 @@ export function DesktopUpdatePrompt() {
                 </Button>
               )}
               {hasNotes && (
-                <Button
+                <Button size="sm"
                   variant="ghost"
                   className="om-button h-auto"
                   onClick={() => setNotesOpen(true)}

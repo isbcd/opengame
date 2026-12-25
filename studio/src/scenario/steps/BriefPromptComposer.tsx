@@ -1,10 +1,10 @@
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { useMemo } from 'react';
 import type { ScenarioBriefField, ScenarioDefinition } from '../../../../shared/scenarios';
 import { Select } from '../../components/ui';
 import { FilterChip } from '../../components/ui/FilterChip';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import {
   BRIEF_SENTENCE_TEMPLATES,
   briefPresetsFor,
@@ -12,6 +12,7 @@ import {
   type BriefPreset,
 } from './briefPresets';
 import { SocialPlatformGlyph } from './SocialPlatformGlyph';
+import { RiEqualizerLine, RiSaveLine, RiSparklingLine } from 'open-design-ui/icons';
 
 const OFFER_HIGHLIGHT_FIELDS = new Set(['originalPrice', 'salePrice', 'discountPercent', 'promoCode']);
 
@@ -76,7 +77,7 @@ export function BriefPromptComposer({
       <div className="om-brief-composer-head">
         <div className="om-brief-composer-lead">
           <span className="om-brief-composer-icon" data-tone="brief" aria-hidden="true">
-            <RemixIcon name="sparkling-line" size={16} />
+            <RiSparklingLine size={16} />
           </span>
           <p className="om-step-muted">
             {t('Fill in the highlighted blanks, or pick an example.')}
@@ -91,18 +92,18 @@ export function BriefPromptComposer({
           <div className="om-step-segmented" role="group" aria-label={t('Brief editor mode')}>
             <Button
               variant="secondary"
-              size="sm"
+              size="xs"
               aria-pressed={true}
-              icon={<RemixIcon name="sparkling-line" size={13} />}
+              icon={<RiSparklingLine size={13} />}
               onClick={() => {}}
             >
               {t('Fill in the blanks')}
             </Button>
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               aria-pressed={false}
-              icon={<RemixIcon name="equalizer-line" size={13} />}
+              icon={<RiEqualizerLine size={13} />}
               onClick={onSwitchToForm}
             >
               {t('All fields')}
@@ -153,11 +154,11 @@ export function BriefPromptComposer({
               title={t(field.label)}
             >
               <span className="om-blank-sizer" aria-hidden="true">{sizerText}</span>
-              <input
+              <Input
                 id={`brief-${scenario.id}-${field.id}`}
                 type={field.kind === 'url' ? 'url' : 'text'}
-                size={1}
-                className="om-blank-input"
+                className="contents"
+                inputClassName="om-blank-input h-auto flex-initial px-0"
                 value={strVal}
                 maxLength={field.maxLength}
                 placeholder={hint}
@@ -210,7 +211,7 @@ export function BriefPromptComposer({
               <Button
                 key={preset.id}
                 variant="ghost"
-                size="sm"
+                size="xs"
                 className="om-brief-preset-chip"
                 onClick={() => onApplyPreset(preset)}
               >
@@ -218,7 +219,7 @@ export function BriefPromptComposer({
               </Button>
             ))}
             {hasAnyText && (
-              <Button variant="ghost" size="sm" onClick={onClearAll}>
+              <Button variant="ghost" size="xs" onClick={onClearAll}>
                 {t('Clear')}
               </Button>
             )}
@@ -229,8 +230,8 @@ export function BriefPromptComposer({
           {autosaving && <span className="om-step-muted">{t('Saving…')}</span>}
           <Button
             variant="ghost"
-            size="sm"
-            icon={<RemixIcon name="save-line" size={14} />}
+            size="xs"
+            icon={<RiSaveLine size={14} />}
             loading={savingRevision}
             onClick={onSaveRevision}
           >

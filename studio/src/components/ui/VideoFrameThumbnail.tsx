@@ -30,10 +30,13 @@ function initialStateFor(src: string): ThumbnailState {
 export function VideoFrameThumbnail({
   src,
   fallbackLabel,
+  fallback,
 }: {
   src: string;
   /** Shown instead of an endless shimmer when the video can't be decoded. */
   fallbackLabel?: string;
+  /** Native playback may still work when a remote media host disallows canvas reads. */
+  fallback?: React.ReactElement;
 }) {
   const { t } = useI18n();
   const [host, setHost] = useState<HTMLDivElement | null>(null);
@@ -46,8 +49,11 @@ export function VideoFrameThumbnail({
 
   // Derive synchronously for the current `src` so switching versions clears any stale frame immediately.
   const current = state.src === src ? state : initialStateFor(src);
-  const failed = current.failedAttempt !== null;
   const awaitingRecovery = !current.frame && current.failedAttempt === current.attempt;
+  // Wait until bounded automatic backoff retries are exhausted before flashing "Preview unavailable"
+  // so transient concurrent extraction aborts/timeouts stay on the loading placeholder (OPEND-8714).
+  const retriesExhausted =
+    awaitingRecovery && current.autoRetriesUsed >= RETRY_DELAYS_MS.length;
 
   useEffect(() => {
     setState((prev) => (prev.src === src ? prev : initialStateFor(src)));
@@ -155,7 +161,8 @@ export function VideoFrameThumbnail({
     };
   }, [awaitingRecovery, current.autoRetriesUsed, nearViewport, src]);
 
-  if (failed && !current.frame) {
+  if (retriesExhausted && !current.frame) {
+    if (fallback) return fallback;
     return (
       <div ref={setHost} className="w-full h-full bg-neutral-800 flex items-center justify-center">
         <span className="text-[9px] font-medium text-neutral-600">{fallbackLabel ?? t("Video")}</span>

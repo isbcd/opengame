@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
-import { validateExportExpectation, type ExportExpectation } from '../../shared/export-spec.ts';
+import { extractExportVerificationDurationSec, validateExportExpectation, type ExportExpectation } from '../../shared/export-spec.ts';
 import {
   STUDIO_MANIFESTS,
   isSha256Hex,
@@ -27,20 +27,36 @@ import { projects } from '../db/schema/projects.ts';
 import type { QueueService } from '../infra/queues.ts';
 import { loadExportArchives, requestExportArchive, type ExportArchiveStatus } from './export-archive.ts';
 import { cancelChannel, jobChannel, projectChannel, type RedisEventBus } from '../infra/redis.ts';
-import { assertTenantScopedKey } from '../infra/storage.ts';
-import { assertAgentProjectAccess, loadProjectOrThrow } from './project-files-service.ts'; import { gatewayCallContextFromAuth } from './model-gateway.ts'; import type { LibraryQuotaGuard } from './library-quota-ledger.ts';
+import { requireExportFile } from './motion-deliverables.ts';
+import {
+  isJobInputSynthetic,
+  mergeCancelReasonIntoResultJson,
+  motionExportCancelOutcome,
+  normalizeMotionExportCancelReason,
+  normalizeStabilitySurface,
+  recordMotionExportOutcome,
+  resolvePersistedCancelReason,
+  type MotionExportCancelReason,
+  type StabilitySurface,
+} from '../observability/metrics.ts';
+import { assertAgentProjectAccess, loadProjectOrThrow } from './project-files-service.ts';
+import { gatewayCallContextFromAuth } from './model-gateway.ts';
+import type { LibraryQuotaGuard } from './library-quota-ledger.ts';
 export type ExportFormat = 'mp4' | 'mov' | 'webm' | 'gif';
 const EXPORT_FORMATS: ReadonlySet<string> = new Set(['mp4', 'mov', 'webm', 'gif']);
 const TERMINAL_JOB_STATES: ReadonlySet<JobState> = new Set(['completed', 'failed', 'cancelled']);
 const DEFAULT_EXPORT_PRESIGN_TTL_SEC = 300;
 const EXPORT_DEADLINE_MS = 30 * 60_000;
+const RENDER_WORKER_HEALTH_WINDOW_MS = 60_000;
 export interface ExportServiceDeps {
   readonly db: Database;
   readonly storage: StoragePort;
   readonly queues: Pick<QueueService, 'enqueueRenderExport' | 'renderExport' | 'enqueueMediaIngest'>;
-  readonly eventBus: Pick<RedisEventBus, 'publish' | 'subscribe'>;
+  readonly eventBus: Pick<RedisEventBus, 'publish' | 'subscribe'> &
+    Partial<Pick<RedisEventBus, 'getRenderWorkersHealth'>>;
   readonly presignGetTtlSec?: number;
   readonly cloudTracking?: CloudTrackingHandle;
+  readonly surface?: StabilitySurface;
   readonly libraryQuota?: LibraryQuotaGuard;
 }
 export interface StartExportOptions {
@@ -58,6 +74,13 @@ export interface StartExportOptions {
   exportRoute?: 'mcp' | 'studio';
   /** Internal server-only flag to skip automatic saving to the asset library (e.g., game trailers). */
   skipArchive?: boolean;
+  /** True for trusted synthetic patrol requests so Prometheus business counters stay unpolluted. */
+  synthetic?: boolean;
+}
+
+export interface CancelExportOptions {
+  cancelReason?: MotionExportCancelReason;
+  synthetic?: boolean;
 }
 
 export interface ExportJobRecord {
@@ -81,6 +104,7 @@ export interface ExportJobRecord {
   s3Key?: string;
   logS3Key?: string;
   durationMs?: number;
+  mediaDurationSec?: number;
   audioLoweredDb?: number;
   verification?: Record<string, unknown>;
   /** Whether the finished video was saved to the asset library (OPEND-6767); absent until a save is requested. */
@@ -146,6 +170,7 @@ function isPgUniqueViolation(error: unknown): { isUnique: boolean; constraint?: 
 function toExportJobRecord(row: typeof jobs.$inferSelect): ExportJobRecord {
   const input = (row.inputPayload ?? {}) as Record<string, unknown>;
   const result = (row.resultJson ?? {}) as Record<string, unknown>;
+  const mediaDurationSec = extractExportVerificationDurationSec(result.verification);
   const formatCandidate = typeof input.format === 'string' && EXPORT_FORMATS.has(input.format)
     ? (input.format as ExportFormat)
     : 'mp4';
@@ -178,6 +203,7 @@ function toExportJobRecord(row: typeof jobs.$inferSelect): ExportJobRecord {
     ...(typeof result.mimeType === 'string' ? { mimeType: result.mimeType } : {}),
     ...(s3Key !== undefined ? { s3Key } : {}),
     ...(logS3Key !== undefined ? { logS3Key } : {}),
+    ...(mediaDurationSec ? { mediaDurationSec } : {}),
     ...(typeof result.durationMs === 'number' ? { durationMs: result.durationMs } : {}),
     ...(typeof result.audioLoweredDb === 'number' ? { audioLoweredDb: result.audioLoweredDb } : {}),
     ...(result.verification && typeof result.verification === 'object'
@@ -196,9 +222,11 @@ export class ExportService {
   private readonly db: Database;
   private readonly storage: StoragePort;
   private readonly queues: Pick<QueueService, 'enqueueRenderExport' | 'renderExport' | 'enqueueMediaIngest'>;
-  private readonly eventBus: Pick<RedisEventBus, 'publish' | 'subscribe'>;
+  private readonly eventBus: Pick<RedisEventBus, 'publish' | 'subscribe'> &
+    Partial<Pick<RedisEventBus, 'getRenderWorkersHealth'>>;
   private readonly presignGetTtlSec: number;
   private readonly cloudTracking?: CloudTrackingHandle;
+  private readonly surface: StabilitySurface;
   private readonly libraryQuota?: LibraryQuotaGuard;
 
   constructor(deps: ExportServiceDeps) {
@@ -207,7 +235,9 @@ export class ExportService {
     this.queues = deps.queues;
     this.eventBus = deps.eventBus;
     this.presignGetTtlSec = deps.presignGetTtlSec ?? DEFAULT_EXPORT_PRESIGN_TTL_SEC;
-    this.cloudTracking = deps.cloudTracking; this.libraryQuota = deps.libraryQuota;
+    this.cloudTracking = deps.cloudTracking;
+    this.surface = normalizeStabilitySurface(deps.surface);
+    this.libraryQuota = deps.libraryQuota;
   }
 
   /**
@@ -520,6 +550,7 @@ export class ExportService {
                 traceId,
                 exportRoute,
                 ...(opts.skipArchive ? { skipArchive: true } : {}),
+                ...(opts.synthetic ? { isSynthetic: true } : {}),
                 ...(opts.settings ? { settings: opts.settings } : {}),
                 ...(validatedExpected ? { expected: validatedExpected } : {}),
                 studioManifests: includedStudioManifests,
@@ -609,6 +640,7 @@ export class ExportService {
             ...(opts.workId ? { workId: opts.workId } : {}),
             exportRoute,
             ...(opts.skipArchive ? { skipArchive: true } : {}),
+            ...(opts.synthetic ? { isSynthetic: true } : {}),
             ...(opts.settings ? { settings: opts.settings } : {}),
             ...(validatedExpected ? { expected: validatedExpected } : {}),
           },
@@ -616,7 +648,7 @@ export class ExportService {
         );
       } catch (error) {
         // Release the single-active-export lock if Redis enqueue fails so the project is not stuck.
-        await this.db
+        const failedRows = await this.db
           .update(jobs)
           .set(
             asUpdate(jobs, {
@@ -629,7 +661,15 @@ export class ExportService {
               updatedAt: new Date(),
             }),
           )
-          .where(and(eq(jobs.id, txOutcome.row.id), eq(jobs.workspaceId, ctx.workspaceId)));
+          .where(and(eq(jobs.id, txOutcome.row.id), eq(jobs.workspaceId, ctx.workspaceId), eq(jobs.state, 'queued')))
+          .returning({ id: jobs.id });
+        if (!Array.isArray(failedRows) || failedRows.length > 0) {
+          recordMotionExportOutcome({
+            outcome: 'failed',
+            surface: this.surface,
+            synthetic: opts.synthetic === true,
+          });
+        }
         const v2Format: V2ExportFormat = format === 'webm' || format === 'gif' ? format : 'mp4';
         this.cloudTracking?.trackExportFinished(
           {
@@ -695,9 +735,12 @@ export class ExportService {
     };
   }
 
-  /** The export job scoped strictly to `ctx.workspaceId`, with its asset library save status. */
-  async getExport(ctx: AuthContext, jobId: string): Promise<ExportJobRecord> {
-    return (await this.withArchives(ctx.workspaceId, [await this.loadExport(ctx, jobId)]))[0];
+  async getExport(ctx: AuthContext, jobId: string, options: { projectId?: string } = {}): Promise<ExportJobRecord> {
+    const job = await this.loadExport(ctx, jobId);
+    if (options.projectId && job.projectId !== options.projectId) {
+      throw new CloudError('EXPORT_NOT_FOUND', 'Export job not found in this project', { status: 404 });
+    }
+    return (await this.withArchives(ctx.workspaceId, [job]))[0];
   }
 
   /** The export record alone, for operations on the export itself (download, delete). */
@@ -734,10 +777,12 @@ export class ExportService {
   private async withArchives(workspaceId: string, records: ExportJobRecord[]): Promise<ExportJobRecord[]> {
     const completed = records.filter((record) => record.state === 'completed').map((record) => record.id);
     if (completed.length === 0) return records;
-    const archives = await loadExportArchives(this.db, workspaceId, completed);
+    const durations = new Map<string, number>();
+    const archives = await loadExportArchives(this.db, workspaceId, completed, durations);
     return records.map((record) => {
       const archive = archives.get(record.id);
-      return archive ? { ...record, archive } : record;
+      const mediaDurationSec = archive?.versionId && durations.get(archive.versionId);
+      return archive ? { ...record, archive, ...(mediaDurationSec ? { mediaDurationSec } : {}) } : record;
     });
   }
 
@@ -746,10 +791,7 @@ export class ExportService {
    * failed save and saves exports that finished before saving existed; the video is never rendered again.
    */
   async archiveExport(ctx: AuthContext, jobId: string, options: { projectId?: string } = {}): Promise<ExportJobRecord> {
-    const job = await this.getExport(ctx, jobId);
-    if (options.projectId && job.projectId !== options.projectId) {
-      throw new CloudError('EXPORT_NOT_FOUND', 'Export job not found in this project', { status: 404 });
-    }
+    const job = await this.getExport(ctx, jobId, options);
     if (job.state !== 'completed' || !job.s3Key) {
       throw new CloudError('INVALID_ARGUMENT', 'Only a completed export can be saved to the library', { status: 409 });
     }
@@ -799,10 +841,11 @@ export class ExportService {
    * - `running` / `cancelling`: sets `state = 'cancelling'` in PG and publishes `om:cancel:{jobId}`
    *   so `worker-render` aborts the subprocess tree cleanly.
    */
-  async cancelExport(ctx: AuthContext, jobId: string): Promise<ExportJobRecord> {
+  async cancelExport(ctx: AuthContext, jobId: string, opts: CancelExportOptions = {}): Promise<ExportJobRecord> {
     if (!isUuid(jobId)) {
       throw new CloudError('EXPORT_NOT_FOUND', 'Export job not found', { status: 404 });
     }
+    const cancelReason = normalizeMotionExportCancelReason(opts.cancelReason);
 
     const outcome = await this.db.transaction(async (tx) => {
       const existing = await tx
@@ -830,7 +873,7 @@ export class ExportService {
         });
       }
       if (TERMINAL_JOB_STATES.has(current.state)) {
-        return { row: current, shouldPublishCancel: false, wasQueued: false };
+        return { row: current, shouldPublishCancel: false, finalizedCancelled: false, wasQueued: false };
       }
 
       const now = new Date();
@@ -841,28 +884,76 @@ export class ExportService {
             asUpdate(jobs, {
               state: 'cancelled',
               stage: 'cancelled',
+              resultJson: mergeCancelReasonIntoResultJson(current.resultJson, cancelReason),
               terminalAt: now,
               updatedAt: now,
             }),
           )
           .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, ctx.workspaceId)))
           .returning();
-        return { row: updated[0], shouldPublishCancel: true, wasQueued: true };
+        return { row: updated[0], shouldPublishCancel: true, finalizedCancelled: true, wasQueued: true };
       }
 
+      let workerDead = false;
+      if (typeof this.eventBus.getRenderWorkersHealth === 'function') {
+        const aliveWorkers = await this.eventBus
+          .getRenderWorkersHealth(RENDER_WORKER_HEALTH_WINDOW_MS)
+          .catch(() => {
+            // fail-open: Redis worker health lookup error falls back to cooperative cancelling
+            return null;
+          });
+        if (aliveWorkers !== null) {
+          workerDead = current.workerId
+            ? !aliveWorkers.some((worker) => worker.workerId === current.workerId)
+            : aliveWorkers.length === 0;
+        }
+      }
+
+      if (workerDead) {
+        const resolvedReason = resolvePersistedCancelReason(current.resultJson, cancelReason);
+        const updated = await tx
+          .update(jobs)
+          .set(
+            asUpdate(jobs, {
+              state: 'cancelled',
+              stage: 'cancelled',
+              resultJson: mergeCancelReasonIntoResultJson(current.resultJson, resolvedReason),
+              terminalAt: now,
+              updatedAt: now,
+            }),
+          )
+          .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, ctx.workspaceId)))
+          .returning();
+        return { row: updated[0], shouldPublishCancel: true, finalizedCancelled: true, wasQueued: false };
+      }
+
+      const persistedReason =
+        current.state === 'cancelling'
+          ? resolvePersistedCancelReason(current.resultJson, cancelReason)
+          : cancelReason;
       const updated = await tx
         .update(jobs)
         .set(
           asUpdate(jobs, {
             state: 'cancelling',
             stage: 'cancelling',
+            resultJson: mergeCancelReasonIntoResultJson(current.resultJson, persistedReason),
             updatedAt: now,
           }),
         )
         .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, ctx.workspaceId)))
         .returning();
-      return { row: updated[0], shouldPublishCancel: true, wasQueued: false };
+      return { row: updated[0], shouldPublishCancel: true, finalizedCancelled: false, wasQueued: false };
     });
+
+    if (outcome.finalizedCancelled) {
+      const effectiveReason = resolvePersistedCancelReason(outcome.row.resultJson, cancelReason);
+      recordMotionExportOutcome({
+        outcome: motionExportCancelOutcome(effectiveReason),
+        surface: this.surface,
+        synthetic: opts.synthetic === true || isJobInputSynthetic(outcome.row.inputPayload),
+      });
+    }
 
     if (outcome.wasQueued) {
       await this.queues.renderExport
@@ -924,6 +1015,7 @@ export class ExportService {
         jobId,
         workspaceId: ctx.workspaceId,
         requestedAt: Date.now(),
+        cancelReason,
       };
       const progressEvent: JobProgressEvent = {
         jobId,
@@ -980,19 +1072,14 @@ export class ExportService {
    */
   async getExportFileMetadata(ctx: AuthContext, jobId: string): Promise<ExportFileMetadata> {
     const job = await this.loadExport(ctx, jobId);
-    if (job.state !== 'completed' || !job.s3Key || !job.sizeBytes || !job.sha256) {
-      throw new CloudError('EXPORT_NOT_FOUND', 'Export output artifact is not available yet', { status: 404 });
-    }
-    assertTenantScopedKey(ctx.workspaceId, job.s3Key);
+    const file = requireExportFile(ctx.workspaceId, job.state, job.s3Key, job.sizeBytes, job.sha256);
     return {
       jobId: job.id,
       projectId: job.projectId,
       filename: job.outputName,
       mimeType: job.mimeType ?? mimeTypeForExportFormat(job.format),
-      sizeBytes: job.sizeBytes,
-      sha256: job.sha256,
-      etag: `"sha256:${job.sha256}"`,
-      s3Key: job.s3Key,
+      ...file,
+      etag: `"sha256:${file.sha256}"`,
     };
   }
 

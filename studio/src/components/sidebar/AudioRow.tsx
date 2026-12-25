@@ -1,8 +1,6 @@
 import "../../../../packages/design-system/studio/audio-assets.css";
-import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
 import { AssetQuickAdd } from "./AssetQuickAdd";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { OverflowText } from "../ui/OverflowText";
 import { Tooltip } from "../ui/Tooltip";
 import { ItemLoadErrorBadge } from "../ui/ItemLoadErrorBadge";
@@ -28,6 +26,7 @@ import { useNearViewport } from "../../hooks/useNearViewport";
 import { thumbnailRevisionOf } from "../../player/store/thumbnailSlice";
 import { useToast } from "../../hooks/useToast";
 import { StudioToastViewport } from "../StudioToastViewport";
+import { RiMoreLine, RiPauseFill, RiPlayFill } from "open-design-ui/icons";
 
 export function AudioRow({
   projectId,
@@ -184,7 +183,7 @@ export function AudioRow({
         className="motion-audio-row om-asset-action-row"
         data-used={used || undefined}
       >
-        <IconButton variant="plain"
+        <Button variant="plain"
           type="button"
           aria-label={playing || pending ? t("Pause preview of {name}", { name }) : t("Play preview of {name}", { name })}
           aria-pressed={playing || pending}
@@ -194,14 +193,15 @@ export function AudioRow({
           onPointerDown={e => e.stopPropagation()}
           onPointerUp={e => e.stopPropagation()}
           onClick={e => { e.stopPropagation(); void toggle(); }}
-          icon={<RemixIcon name={playing || pending ? "pause-fill" : "play-fill"} size={16} />}
-        />
+        >
+          {playing || pending ? <RiPauseFill size={16} /> : <RiPlayFill size={16} />}
+        </Button>
         <div className="motion-audio-content">
           <div className="motion-audio-heading">
             {renaming && onRename ? <InlineAssetRename displayName={displayName} asset={asset} onRename={onRename} onDone={() => setRenaming(false)} /> :
               <OverflowText text={name} className="motion-audio-name" />}
             {onAddAssetToTimeline && <AssetQuickAdd compact asset={asset} onAdd={onAddAssetToTimeline} />}
-            <IconButton variant="plain" type="button" className="motion-audio-menu-button" aria-label={t("Actions for {value0}", { value0: name })} title={t("Actions for {value0}", { value0: name })} aria-haspopup="menu" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); const rect = e.currentTarget.getBoundingClientRect(); setContextMenu({ x: rect.left, y: rect.bottom }); }} icon={<RemixIcon name="more-line" size={16} />} />
+            <Button variant="plain" type="button" className="motion-audio-menu-button" aria-label={t("Actions for {value0}", { value0: name })} title={t("Actions for {value0}", { value0: name })} aria-haspopup="menu" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); const rect = e.currentTarget.getBoundingClientRect(); setContextMenu({ x: rect.left, y: rect.bottom }); }}><RiMoreLine size={16} /></Button>
           </div>
           <div className="motion-audio-detail">
             <div className="motion-audio-usages">

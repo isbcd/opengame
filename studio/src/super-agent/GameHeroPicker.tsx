@@ -4,17 +4,19 @@
 // or an upgrade stands in the way it shows the Super Agent's own card, then draws once that card resumes.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Popover } from '../components/ui/Popover';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { addHeroToLibrary, heroDataUrl, heroPreviewUrl, lookFor, useRemixState, type GameSkinSelection, type GameSkinTemplate } from '../motion/game/gameSkins';
 import { drawHero, heroPrompt, HeroDrawError } from '../motion/game/heroDrawing';
 import { reportGameRemixClick, reportGameRemixResult } from '../motion/game/gameTracking';
 import { detectMonetizationGateFromError } from '../motion/monetization/monetizationGateBus';
+import { newCampaignEntryId } from '../motion/campaignAttribution';
+import { openEntitlementModal, useCloudWebMode } from '../motion/entitlementModalBus';
 import type { GameCard } from '../../../shared/game-contract';
 import type { SuperAgentActionCard } from '../../../shared/super-agent';
 import { RemixGateCard, remixDrawGate, type RemixGate } from './GameRemixGate';
+import { RiCheckLine, RiCloseLine, RiErrorWarningLine, RiInformationLine, RiLoader4Line, RiSparklingFill, RiUpload2Line, RiUser3Line } from 'open-design-ui/icons';
 
 /** Shown to the player as the usual wait for one drawing (gpt-image-2.6-flare, low quality). */
 export const HERO_AI_SECONDS = 40;
@@ -39,6 +41,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
   onAskAgent?: (description: string) => void;
 }) {
   const { t } = useI18n();
+  const cloudWeb = useCloudWebMode();
   const remix = useRemixState();
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploadFailed, setUploadFailed] = useState(false);
@@ -144,7 +147,21 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
     let setup: Awaited<ReturnType<typeof remixDrawGate>>;
     try { setup = await remixDrawGate(); } catch { if (!stale()) showFailure('failed'); return; }
     if (stale()) return;
-    if (setup.gate) { showGate(setup.gate); return; }
+    if (setup.gate) {
+      if (setup.gate === 'sign_in' && cloudWeb) {
+        setDrawing('idle');
+        openEntitlementModal({
+          mode: 'guest',
+          hookId: 'studio_generate',
+          entryId: newCampaignEntryId(),
+          preferPopup: true,
+          attribution: { studioId: 'game', modality: 'image' },
+        });
+        return;
+      }
+      showGate(setup.gate);
+      return;
+    }
     if (!setup.model) { showFailure('no_model'); return; }
     const model = setup.model;
     const controller = new AbortController();
@@ -200,7 +217,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
   return (
     <section className="om-remix-section" data-testid="remix-hero">
       <header>
-        <RemixIcon name="user-3-line" size={15} />
+        <RiUser3Line size={15} />
         <strong>{sectionTitle}</strong>
       </header>
       <p className="om-remix-hint">{template.heroNoun
@@ -249,12 +266,12 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
                 setHero(option.hero);
               }}
             >
-              {src ? <img src={src} alt="" decoding="async" /> : <RemixIcon name="user-3-line" size={18} />}
+              {src ? <img src={src} alt="" decoding="async" /> : <RiUser3Line size={18} />}
             </Button>
           );
         })}
         <Button variant="plain" type="button" className="om-remix-hero" data-action="upload" data-testid="remix-hero-upload" aria-label={t('Upload a picture')} title={t('Upload a picture')} onClick={() => fileRef.current?.click()}>
-          <RemixIcon name="upload-2-line" size={18} />
+          <RiUpload2Line size={18} />
           <small>{t('Upload')}</small>
         </Button>
         {ai && (
@@ -280,7 +297,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
               aria-label={t('Draw with AI')}
               title={t('Draw with AI')}
             >
-              <RemixIcon name="sparkling-fill" size={18} />
+              <RiSparklingFill size={18} />
               <small>{t('Draw with AI')}</small>
             </Button>
             )}
@@ -288,7 +305,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
             <div className="om-remix-hero-ai" data-testid="remix-hero-ai-panel">
               <div className="om-remix-hero-ai-head">
                 <strong>{t('Draw with AI')}</strong>
-                <IconButton variant="plain" className="om-nav-item" aria-label={t('Close')} data-testid="remix-hero-ai-close" onClick={() => changeOpen(false)} icon={<RemixIcon name="close-line" size={16} />} />
+                <Button variant="plain" className="om-nav-item" aria-label={t('Close')} data-testid="remix-hero-ai-close" onClick={() => changeOpen(false)}><RiCloseLine size={16} /></Button>
               </div>
               {gate ? (
                 <div className="om-remix-hero-gate" data-testid="remix-hero-gate" data-gate={gate}>
@@ -318,7 +335,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
               ) : drawing === 'busy' ? (
                 <div className="om-remix-hero-progress" data-testid="remix-hero-drawing" role="status">
                   <p className="om-remix-notice">
-                    <RemixIcon name="loader-4-line" size={14} />
+                    <RiLoader4Line size={14} />
                     <span>{t('Drawing your hero. About {seconds} seconds; keep playing meanwhile.', { seconds: HERO_AI_SECONDS })}</span>
                   </p>
                   <p className="om-remix-hint">{t('Waited {seconds} s', { seconds: Math.max(0, Math.round((now - startedAtRef.current) / 1000)) })}</p>
@@ -328,8 +345,10 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
                 </div>
               ) : (
                 <>
-                  <input
+                  <Input
                     type="text"
+                    className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                    inputClassName="px-0"
                     value={prompt}
                     maxLength={120}
                     placeholder={t('Describe your hero')}
@@ -344,7 +363,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
                       </Button>
                     ))}
                   </div>
-                  <Button
+                  <Button size="sm"
                     variant="ghost"
                     className="om-button h-auto om-remix-primary"
                     data-primary
@@ -361,7 +380,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
                       void start(prompt.trim());
                     }}
                   >
-                    <RemixIcon name="sparkling-fill" size={15} /><span>{t('Draw my hero')}</span>
+                    <RiSparklingFill size={15} /><span>{t('Draw my hero')}</span>
                   </Button>
                   <p className="om-remix-hint">{onAskAgent
                     ? t('The Agent draws it in this game\'s conversation with your account\'s AI credits.')
@@ -381,19 +400,19 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
 
       {drawing === 'busy' && !aiOpen && (
         <p className="om-remix-notice" data-testid="remix-hero-drawing-inline" role="status">
-          <RemixIcon name="loader-4-line" size={14} />
+          <RiLoader4Line size={14} />
           <span>{t('Drawing your hero. About {seconds} seconds; keep playing meanwhile.', { seconds: HERO_AI_SECONDS })}</span>
         </p>
       )}
       {missed && !aiOpen && (gate || failure) && (
         <p className="om-remix-notice" data-tone={failure ? 'error' : undefined} role="alert" data-testid="remix-hero-missed">
-          <RemixIcon name={failure ? 'error-warning-line' : 'information-line'} size={14} />
+          {failure ? <RiErrorWarningLine size={14} /> : <RiInformationLine size={14} />}
           <span>{failure ? failureText : t('One more step before your hero is drawn. Open Draw with AI to continue.')}</span>
         </p>
       )}
       {justDrawn && (
         <p className="om-remix-notice" data-tone="success" data-testid="remix-hero-drawn">
-          <RemixIcon name="check-line" size={14} />
+          <RiCheckLine size={14} />
           <span>{t('Your new hero is in the game and stays among your heroes.')}</span>
         </p>
       )}

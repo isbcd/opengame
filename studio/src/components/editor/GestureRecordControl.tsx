@@ -1,9 +1,8 @@
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 import { useTrackDesignInput } from "../../contexts/DesignPanelInputContext";
 import { keyHint, useStudioKeys } from "../../player/components/studioShortcuts";
+import { RiCheckboxBlankCircleFill, RiStopFill } from "open-design-ui/icons";
 
 export type GestureRecordingState = "idle" | "recording" | "preview";
 
@@ -13,7 +12,7 @@ interface GestureRecordIconProps {
 
 function GestureRecordIcon({ recording }: GestureRecordIconProps) {
   return (
-    <RemixIcon name={recording ? "stop-fill" : "checkbox-blank-circle-fill"} size={10} />
+    (recording ? <RiStopFill size={10} /> : <RiCheckboxBlankCircleFill size={10} />)
   );
 }
 
@@ -76,7 +75,7 @@ export function GestureRecordBadge({
     : t("Record gesture ({recordKey})", { recordKey: recordKey });
 
   return (
-    <IconButton variant="plain"
+    <Button variant="plain"
       type="button"
       aria-label={label}
       title={label}
@@ -102,7 +101,8 @@ export function GestureRecordBadge({
         event.stopPropagation();
         onToggleRecording();
       }}
-      icon={<GestureRecordIcon recording={recording} />}
-    />
+    >
+      <GestureRecordIcon recording={recording} />
+    </Button>
   );
 }

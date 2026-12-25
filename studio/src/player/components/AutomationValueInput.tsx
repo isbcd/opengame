@@ -1,3 +1,4 @@
+import { Input } from "open-design-ui/input";
 import { useI18n } from "../../i18n/I18n";
 /**
  * Typing an exact value into a breakpoint.
@@ -29,11 +30,13 @@ export function AutomationValueInput({
 }: AutomationValueInputProps) {
   const { t } = useI18n();
   return (
-    <input
+    <Input
+      size="mini"
       // pointer-events-auto: the lane band around it takes none, so that clips
       // sharing the row do not cover each other's envelopes (see the lane).
-      className="hf-automation-value pointer-events-auto absolute rounded-[3px] border border-panel-border-input bg-panel-bg-2 px-1 font-mono text-[9px] text-panel-text-1"
-      style={{ left: leftPx, top: 1, width: 44, zIndex: 4 }}
+      className="pointer-events-auto absolute top-px z-4 h-auto w-11 rounded-xs border-panel-border-input bg-panel-bg-2 ring-0 focus-within:ring-0"
+      inputClassName="hf-automation-value px-1 font-mono text-step-9 text-panel-text-1"
+      style={{ left: leftPx }}
       // The lane is a pointer surface, and the timeline above it owns single-key
       // shortcuts. Without stopping both, a press lands on the lane instead of
       // the field and a typed "5" scrubs the transport.

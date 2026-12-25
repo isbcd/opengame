@@ -1,7 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { GalleryIntro } from './GalleryIntro';
 import { brandKitContributionUrl } from './templateContribution';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -12,6 +11,7 @@ import { brandKitShowcase, brandRequest } from './brandKitClient';
 import { TemplateGalleryCard } from './TemplateGalleryCard';
 import { useTemplatePlayback } from './useTemplatePlayback';
 import { GalleryFilterPopover, GallerySortMenu, matchesGalleryFilters, toggleGalleryFilter, type GalleryFilters } from './GalleryFilters';
+import { RiCloseLine } from 'open-design-ui/icons';
 
 const sortOptions = [['catalog', 'Collection order'], ['name', 'Name A–Z'], ['reverse', 'Name Z–A']] as const;
 const PAGE_SIZE = 48;
@@ -21,7 +21,7 @@ const card = (entry: BrandCatalogEntry): GalleryTemplate => {
   return { id: entry.id, title: entry.name, author: entry.name, brand: entry.name, sourceUrl: entry.websiteUrl || entry.sourceUrl, brandLogoUrl: brandCatalogFile(entry.id, 'favicon'), posterUrl: brandCatalogFile(entry.id, 'style-cover.svg'), width, height, duration, subtitle: entry.category, description: entry.description, collection: "reference", kind: "reference", tags: entry.tags };
 };
 
-export const BrandCatalogGallery = memo(function BrandCatalogGallery({ onImport, onCreate, busy, previewsEnabled, scrollRoot, query, onQueryChange }: { onImport: (id: string, visible: string[], trigger?: HTMLElement) => Promise<void>; onCreate: () => void; busy: boolean; previewsEnabled: boolean; scrollRoot: RefObject<HTMLElement | null>; query: string; onQueryChange: (value: string) => void }) {
+export const BrandCatalogGallery = memo(function BrandCatalogGallery({ onImport, onCreate, onEntriesLoaded, busy, previewsEnabled, scrollRoot, query, onQueryChange }: { onImport: (id: string, visible: string[], trigger?: HTMLElement, entry?: BrandCatalogEntry) => Promise<void>; onCreate: () => void; onEntriesLoaded?: (entries: BrandCatalogEntry[]) => void; busy: boolean; previewsEnabled: boolean; scrollRoot: RefObject<HTMLElement | null>; query: string; onQueryChange: (value: string) => void }) {
   const { t } = useI18n();
   const [catalog, setCatalog] = useState<BrandCatalog>(), [error, setError] = useState(false), [revision, setRevision] = useState(0);
   const [filters, setFilters] = useState<GalleryFilters>({}), [draft, setDraft] = useState<GalleryFilters>({});
@@ -32,9 +32,14 @@ export const BrandCatalogGallery = memo(function BrandCatalogGallery({ onImport,
   useEffect(() => {
     let disposed = false;
     setError(false);
-    void brandRequest<BrandCatalog>('/catalog').then(result => { if (!disposed) setCatalog(result); }, () => { if (!disposed) setError(true); });
+    void brandRequest<BrandCatalog>('/catalog').then(result => {
+      if (!disposed) {
+        setCatalog(result);
+        if (Array.isArray(result?.entries)) onEntriesLoaded?.(result.entries);
+      }
+    }, () => { if (!disposed) setError(true); });
     return () => { disposed = true; };
-  }, [revision]);
+  }, [revision, onEntriesLoaded]);
   const entries = catalog?.entries || [];
   const cards = useMemo(() => new Map(entries.map(entry => [entry.id, card(entry)])), [entries]);
   const groups = useMemo(() => [
@@ -74,8 +79,9 @@ export const BrandCatalogGallery = memo(function BrandCatalogGallery({ onImport,
     observer.observe(node);
     return () => observer.disconnect();
   }, [renderLimit, visible.length, scrollRoot]);
+  const entryById = useMemo(() => new Map(entries.map(entry => [entry.id, entry])), [entries]);
   const lastRandom = useRef<string | null>(null);
-  const openEntry = useCallback((id: string, trigger?: HTMLElement) => { if (!busy) void onImport(id, visibleIds, trigger).catch(() => {}); }, [busy, onImport, visibleIds]);
+  const openEntry = useCallback((id: string, trigger?: HTMLElement) => { if (!busy) void onImport(id, visibleIds, trigger, entryById.get(id)).catch(() => {}); }, [busy, onImport, visibleIds, entryById]);
   const selectCard = useCallback((template: GalleryTemplate, trigger: HTMLButtonElement) => openEntry(template.id, trigger), [openEntry]);
   const setCardPriority = useCallback((id: string | null) => setPriority(id), []);
   const surprise = () => {
@@ -89,7 +95,7 @@ export const BrandCatalogGallery = memo(function BrandCatalogGallery({ onImport,
       <div className="om-gallery-categories" role="group" aria-label={t('Categories')}><Button variant="plain" aria-pressed={!filters.category?.length} onClick={() => setFilters(previous => ({ ...previous, category: [] }))}>{t('All')}</Button>{groups[0].values.map(category => <Button variant="plain" key={category} aria-pressed={filters.category?.includes(category) || false} onClick={() => setFilters(previous => ({ ...previous, category: [category] }))}>{t(category)}</Button>)}</div>
       <div className="om-gallery-controls"><GalleryFilterPopover groups={groups} open={open} onOpenChange={next => { if (next) { setDraft(filters); setFacetQuery(''); } setOpen(next); }} draft={draft} onChange={setDraft} tab={tab} onTabChange={setTab} query={facetQuery} onQueryChange={setFacetQuery} active={hasFilters} countLabel={t('{count} brand kits', { count: draftCount })} hasDraft={hasDraft} onClear={() => setDraft({})} onApply={() => { setFilters(draft); setOpen(false); }} /><GallerySortMenu value={sort} options={sortOptions} onChange={setSort} /></div>
     </div>
-    {(hasFilters || query) && <div className="om-gallery-chips">{query && <Button variant="plain" onClick={() => onQueryChange('')} aria-label={t('Remove filter {value}', { value: query })}>{query}<RemixIcon name="close-line" size={14} /></Button>}{Object.entries(filters).flatMap(([key, values]) => values?.map(value => <Button variant="plain" key={key + value} onClick={() => setFilters(previous => toggleGalleryFilter(previous, key, value))} aria-label={t('Remove filter {value}', { value: t(value) })}>{t(value)}<RemixIcon name="close-line" size={14} /></Button>))}<Button variant="plain" onClick={reset}>{t('Clear filters')}</Button></div>}
+    {(hasFilters || query) && <div className="om-gallery-chips">{query && <Button variant="plain" onClick={() => onQueryChange('')} aria-label={t('Remove filter {value}', { value: query })}>{query}<RiCloseLine size={14} /></Button>}{Object.entries(filters).flatMap(([key, values]) => values?.map(value => <Button variant="plain" key={key + value} onClick={() => setFilters(previous => toggleGalleryFilter(previous, key, value))} aria-label={t('Remove filter {value}', { value: t(value) })}>{t(value)}<RiCloseLine size={14} /></Button>))}<Button variant="plain" onClick={reset}>{t('Clear filters')}</Button></div>}
     <div className="om-gallery-results">
       <div className="om-gallery-masonry" aria-busy={busy || (!catalog && !error)} aria-label={!catalog && !error ? t('Loading Brand Kits') : undefined}>
         <GalleryIntro eyebrow={t('Official collection')} title={t('Find your next brand.')} count={t('{count} brand kits', { count: visible.length })} disabled={busy || !visible.length} onSurprise={surprise} submitLabel={t('Submit Brand Kit')} submitUrl={brandKitContributionUrl} createAction={{ label: t('New Brand Kit'), onClick: onCreate }} />
@@ -97,8 +103,8 @@ export const BrandCatalogGallery = memo(function BrandCatalogGallery({ onImport,
         {catalog && rendered.map(entry => <TemplateGalleryCard key={entry.id} template={cards.get(entry.id)!} resourceKind="brand-kit" coverUrl={brandCatalogFile(entry.id, 'cover')} animatedPreview={brandCatalogFile(entry.id, 'showcase')} active={priority === entry.id && playback.has(entry.id)} onPriority={setCardPriority} onSelect={selectCard} />)}
       </div>
       {catalog && rendered.length < visible.length && <div ref={loadMore} className="om-gallery-load-more" aria-hidden="true" />}
-      {error && <div className="om-empty" role="alert"><h2 className="om-subtitle">{t('Could not load the official collection')}</h2><Button variant="ghost" className="om-button h-auto" onClick={() => setRevision(value => value + 1)}>{t('Retry')}</Button></div>}
-      {catalog && !error && !visible.length && <div className="om-empty"><p className="om-muted">{t('No matching brand kits')}</p><Button variant="ghost" className="om-button h-auto" onClick={reset}>{t('Clear filters')}</Button></div>}
+      {error && <div className="om-empty" role="alert"><h2 className="om-subtitle">{t('Could not load the official collection')}</h2><Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => setRevision(value => value + 1)}>{t('Retry')}</Button></div>}
+      {catalog && !error && !visible.length && <div className="om-empty"><p className="om-muted">{t('No matching brand kits')}</p><Button size="sm" variant="ghost" className="om-button h-auto" onClick={reset}>{t('Clear filters')}</Button></div>}
     </div>
   </>;
 });

@@ -1,5 +1,4 @@
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
 import { NativeSelect } from "../ui/FormField";
 import { RemixIcon } from "../../icons/RemixIcons";
 import { useMvpEditor } from "../../motion/StudioHost";
@@ -28,6 +27,7 @@ import {
   TextAreaField,
   WEIGHT_LABELS,
 } from "./propertyPanelSections";
+import { RiArrowDownSLine } from "open-design-ui/icons";
 
 /* ------------------------------------------------------------------ */
 /*  Flat text section (design_handoff_studio_inspector, #10a)          */
@@ -145,7 +145,7 @@ function FlatTextFieldEditor({
               ),
             )}
           </NativeSelect>
-          <RemixIcon name="arrow-down-s-line" size={14} className="shrink-0 text-panel-text-5" />
+          <RiArrowDownSLine size={14} className="shrink-0 text-panel-text-5" />
         </label>
       </div>
       <FlatRow
@@ -414,7 +414,7 @@ export function FlatTextLayerList({
                 {field.tagName}
               </span>
               {fields.length > 1 && (
-                <IconButton variant="plain"
+                <Button variant="plain"
                   type="button"
                   data-flat-text-layer-remove="true"
                   aria-label={t("Remove text field")}
@@ -424,8 +424,9 @@ export function FlatTextLayerList({
                     onRemove(field.key);
                   }}
                   className="shrink-0 text-panel-text-4 hover:text-panel-text-1"
-                  icon={<X size={10} />}
-                />
+                >
+                  <X size={10} />
+                </Button>
               )}
             </div>
           );

@@ -327,6 +327,26 @@ describe('per-locale lazy i18n loading', () => {
     }
   });
 
+  it('loads Motion delivery and read-only project publication copy in all Agent locales', async () => {
+    const keys = [
+      'Publish project preview', 'Edit latest project', 'Read-only video. Edits apply to the latest project.', 'Publish project preview & copy link',
+      'Publishes a read-only browser preview of your current saved project. Viewers cannot edit it.',
+      'Sign in to OpenDesign to publish a read-only browser preview of your current saved project.',
+      'Read-only preview of the published project snapshot. Viewers cannot edit. Updating keeps this link.',
+      'Updates this link with your current saved project.', 'Update preview link', 'Reopen previous snapshot',
+      'Link disabled. Reopening restores the previously published snapshot on the same link. Publishing a new link uses your current saved project with a new address.',
+      'Project preview link disabled', 'Project preview published and link copied', 'Project preview published. Copy the link below.',
+      'Previous snapshot restored on the same link', 'Project preview updated on the same link', 'Publish new link',
+    ];
+    for (const locale of NON_ENGLISH_LOCALES) {
+      await ensureLocaleNamespaces(locale, ['core', 'super-agent']);
+      for (const key of keys) expect(translate(locale, key), locale).not.toBe(key);
+      expect(translate(locale, 'Latest', {}, 'Motion export'), locale).not.toBe('Latest');
+    }
+    expect(translate('zh-CN', 'Latest', {}, 'Motion export')).toBe('最新版');
+    expect(translate('zh-CN', 'Publish project preview')).toBe('发布工程预览');
+  });
+
   it('localizes creation controls and modes with only Agent route namespaces loaded', async () => {
     const agentNamespaces = LAZY_PAGE_I18N_MANIFEST['super-agent/SuperAgentWorkspace.tsx'];
     for (const locale of NON_ENGLISH_LOCALES) {
@@ -340,8 +360,8 @@ describe('per-locale lazy i18n loading', () => {
     expect(translate('zh-CN', 'Prototype')).toBe('交互原型');
     expect(translate('zh-CN', 'Mobile App')).toBe('移动应用');
     expect(translate('zh-CN', 'Website clone')).toBe('网页复刻');
-    expect(translate('zh-CN', 'Live artifact')).toBe('动态数据看板');
-    expect(translate('zh-CN', 'WebGL')).toBe('WebGL 交互');
+    expect(translate('zh-CN', 'Live artifact')).toBe('数据看板');
+    expect(translate('zh-CN', 'WebGL')).toBe('WebGL');
   });
 
   it('localizes poster scenario copy in Design and Super Agent routes across all non-English locales', async () => {

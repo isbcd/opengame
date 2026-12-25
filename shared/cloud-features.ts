@@ -13,6 +13,8 @@ export const CLOUD_P1_FEATURES = {
   workflows: true,
   openAds: true,
   designStudio: false,
+  opendesignCloud: false,
+  opentvCloud: false,
   asr: false,
   brandKit: false,
   reviewComments: false,

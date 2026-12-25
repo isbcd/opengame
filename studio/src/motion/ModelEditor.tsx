@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { compatibleImageResolutions, type GenerationOption } from '../../../shared/generation-options';
 import { modelKinds, type DirectoryModel, type ModelKind, type ProviderConnection } from '../../../shared/provider-directory';
@@ -9,6 +10,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { resolveModelOptions, toGatewayModel } from './modelMediaCapabilities';
 import { SettingsDialog } from './settingsPrimitives';
 import { defaultParameters, modelIdError } from './settingsValidation';
+import { RiArrowDownSLine, RiArrowUpLine } from 'open-design-ui/icons';
 
 export const kindLabels: Record<ModelKind, string> = { text: 'Text', image: 'Image', video: 'Video', audio: 'Audio', transcription: 'Transcription', embedding: 'Embedding', reranker: 'Reranker' };
 /** Model modality label: distinguishes Chinese "文本" (text modality) from editor "文字" (text layers). */
@@ -113,7 +115,7 @@ export function ModelEditor({ provider, model, onClose, save }: { provider: Prov
   const field = (key: 'id' | 'label' | 'group', title: string, value: string, change: (value: string) => void, required = false, disabled = false) => {
     const error = validated ? basicErrors[key] : undefined;
     const errorId = `${defaultsId}-${key}-error`;
-    return <label className="om-label">{t(title)}<span className="om-field"><input ref={input => { inputRefs.current[key] = input; }} aria-label={t(title)} aria-invalid={Boolean(error) || undefined} aria-describedby={error ? errorId : undefined} value={value} onChange={e => change(e.target.value)} required={required} disabled={disabled} autoComplete="off" spellCheck={false} /></span><small id={errorId} className="om-field-error" role={error ? 'alert' : undefined}>{error ? t(error) : null}</small></label>;
+    return <label className="om-label">{t(title)}<Input ref={input => { inputRefs.current[key] = input; }} aria-label={t(title)} aria-invalid={Boolean(error) || undefined} aria-describedby={error ? errorId : undefined} value={value} onChange={e => change(e.target.value)} required={required} disabled={disabled} autoComplete="off" spellCheck={false} /><small id={errorId} className="om-field-error" role={error ? 'alert' : undefined}>{error ? t(error) : null}</small></label>;
   };
 
   const renderStructuredField = (option: GenerationOption) => {
@@ -192,36 +194,34 @@ export function ModelEditor({ provider, model, onClose, save }: { provider: Prov
       const errorId = `${defaultsId}-param-${option.key}-error`;
       return <label className="om-label" key={option.key}>
         {t(option.label)}
-        <span className="om-field">
-          <input
-            ref={input => { inputRefs.current[`param:${option.key}`] = input; }}
-            aria-label={t(option.label)}
-            type="text"
-            inputMode="decimal"
-            placeholder={t('Model default')}
-            aria-invalid={Boolean(error) || undefined}
-            aria-describedby={error ? errorId : undefined}
-            value={draft}
-            onChange={event => {
-              const raw = event.target.value;
-              const err = numberFieldError(option, raw);
-              if (!raw.trim()) {
-                setNumberDrafts(current => { const next = { ...current }; delete next[option.key]; return next; });
-                updateDefaultsObject(next => { delete next[option.key]; });
-              } else {
-                setNumberDrafts(current => ({ ...current, [option.key]: raw }));
-                if (!err) updateDefaultsObject(next => { next[option.key] = Number(raw.trim()); });
-              }
-            }}
-            onBlur={() => {
-              if (!(option.key in numberDrafts)) return;
-              const raw = numberDrafts[option.key];
-              if (!raw.trim() || !numberFieldError(option, raw)) {
-                setNumberDrafts(current => { const next = { ...current }; delete next[option.key]; return next; });
-              }
-            }}
-          />
-        </span>
+        <Input
+          ref={input => { inputRefs.current[`param:${option.key}`] = input; }}
+          aria-label={t(option.label)}
+          type="text"
+          inputMode="decimal"
+          placeholder={t('Model default')}
+          aria-invalid={Boolean(error) || undefined}
+          aria-describedby={error ? errorId : undefined}
+          value={draft}
+          onChange={event => {
+            const raw = event.target.value;
+            const err = numberFieldError(option, raw);
+            if (!raw.trim()) {
+              setNumberDrafts(current => { const next = { ...current }; delete next[option.key]; return next; });
+              updateDefaultsObject(next => { delete next[option.key]; });
+            } else {
+              setNumberDrafts(current => ({ ...current, [option.key]: raw }));
+              if (!err) updateDefaultsObject(next => { next[option.key] = Number(raw.trim()); });
+            }
+          }}
+          onBlur={() => {
+            if (!(option.key in numberDrafts)) return;
+            const raw = numberDrafts[option.key];
+            if (!raw.trim() || !numberFieldError(option, raw)) {
+              setNumberDrafts(current => { const next = { ...current }; delete next[option.key]; return next; });
+            }
+          }}
+        />
         <small id={errorId} className="om-field-error" role={error ? 'alert' : undefined}>{error ? t(error) : null}</small>
       </label>;
     }
@@ -231,31 +231,29 @@ export function ModelEditor({ provider, model, onClose, save }: { provider: Prov
       : typeof savedValue === 'string' ? savedValue : '';
     return <label className="om-label" key={option.key}>
       {t(option.label)}
-      <span className="om-field">
-        <input
-          aria-label={t(option.label)}
-          type="text"
-          placeholder={t('Model default')}
-          value={textValue}
-          onChange={event => {
-            const raw = event.target.value;
-            if (raw === '') {
-              setTextDrafts(current => { const next = { ...current }; delete next[option.key]; return next; });
-              updateDefaultsObject(next => { delete next[option.key]; });
-            } else {
-              setTextDrafts(current => ({ ...current, [option.key]: raw }));
-              updateDefaultsObject(next => {
-                if (!raw.trim()) delete next[option.key];
-                else next[option.key] = raw;
-              });
-            }
-          }}
-          onBlur={() => {
-            if (!(option.key in textDrafts)) return;
+      <Input
+        aria-label={t(option.label)}
+        type="text"
+        placeholder={t('Model default')}
+        value={textValue}
+        onChange={event => {
+          const raw = event.target.value;
+          if (raw === '') {
             setTextDrafts(current => { const next = { ...current }; delete next[option.key]; return next; });
-          }}
-        />
-      </span>
+            updateDefaultsObject(next => { delete next[option.key]; });
+          } else {
+            setTextDrafts(current => ({ ...current, [option.key]: raw }));
+            updateDefaultsObject(next => {
+              if (!raw.trim()) delete next[option.key];
+              else next[option.key] = raw;
+            });
+          }
+        }}
+        onBlur={() => {
+          if (!(option.key in textDrafts)) return;
+          setTextDrafts(current => { const next = { ...current }; delete next[option.key]; return next; });
+        }}
+      />
     </label>;
   };
 
@@ -282,7 +280,7 @@ export function ModelEditor({ provider, model, onClose, save }: { provider: Prov
       {t('Model type')}
       <div className="om-settings-tags">
         {availableKinds.map(value => (
-          <Button variant="ghost" type="button" className="om-button h-auto" key={value} aria-pressed={kind === value} onClick={() => setKind(value)}>
+          <Button size="sm" variant="ghost" type="button" className="om-button h-auto" key={value} aria-pressed={kind === value} onClick={() => setKind(value)}>
             <RemixIcon name={typeIcons[value]} size={14} />{modelKindLabel(value, t, locale)}
           </Button>
         ))}
@@ -302,7 +300,7 @@ export function ModelEditor({ provider, model, onClose, save }: { provider: Prov
       <div className="om-default-param-grid">{structuredFields.map(renderStructuredField)}</div>
       <p className="om-muted">{t('Per-request choices in creation panels override these defaults.')}</p>
     </div>}
-    <Button variant="plain" className="om-button om-disclosure" type="button" aria-expanded={advanced} onClick={() => setAdvanced(value => !value)}>{t('More settings')}<RemixIcon name={advanced ? 'arrow-up-line' : 'arrow-down-s-line'} size={15} /></Button>
+    <Button variant="plain" className="om-button om-disclosure" type="button" aria-expanded={advanced} onClick={() => setAdvanced(value => !value)}>{t('More settings')}{advanced ? <RiArrowUpLine size={15} /> : <RiArrowDownSLine size={15} />}</Button>
     {advanced && <div className="om-card-stack">
       <label className="om-label">{t('Default request parameters (JSON)')}<span className="om-field om-code-field"><textarea ref={defaultsRef} aria-label={t('Default request parameters (JSON)')} aria-invalid={defaultsInvalid || undefined} aria-describedby={`${defaultsId}-help${defaultsInvalid ? ` ${defaultsId}-error` : ''}`} rows={5} spellCheck={false} value={defaults} onChange={event => {
         setNumberDrafts({});
@@ -310,6 +308,6 @@ export function ModelEditor({ provider, model, onClose, save }: { provider: Prov
         setDefaults(event.target.value);
       }} /></span><small id={`${defaultsId}-error`} className="om-field-error" role={defaultsInvalid ? 'alert' : undefined}>{defaultsInvalid ? t(parsedDefaults.error!, { field: parsedDefaults.field ?? '' }) : null}</small><small id={`${defaultsId}-help`} className="om-muted">{t('Use the provider’s parameter names. Per-request values override these defaults. Language model settings are saved for integrations; local Agents manage their own parameters.')}</small></label>
     </div>}
-    <div className="om-dialog-actions"><Button variant="ghost" className="om-button h-auto" type="button" disabled={busy} onClick={onClose}>{t('Cancel')}</Button><Button variant="ghost" className="om-button h-auto" data-primary disabled={busy}>{t(busy ? 'Saving…' : model ? 'Save model' : 'Add model')}</Button></div>
+    <div className="om-dialog-actions"><Button size="sm" variant="ghost" className="om-button h-auto" type="button" disabled={busy} onClick={onClose}>{t('Cancel')}</Button><Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={busy}>{t(busy ? 'Saving…' : model ? 'Save model' : 'Add model')}</Button></div>
   </form></SettingsDialog>;
 }

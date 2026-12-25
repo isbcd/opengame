@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
+import type { TvSuperAgentLaunch, TvSuperAgentLaunchResult } from '../motion/TvStudioPage';
 import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { RouterProvider, createMemoryRouter } from 'react-router';
@@ -10,6 +13,18 @@ import { readWorkspacePage } from '../motion/workspacePageRouting';
 vi.mock('../motion/diagnostics', () => ({ recordBrowserDiagnostic: vi.fn(), browserDiagnostics: () => [], nextDiagnosticRequest: () => 'fixture-request', diagnosticsActive: () => false }));
 vi.mock('../super-agent/GameBuildReadyNotice', () => ({ GameBuildReadyNotice: () => null }));
 
+const tv = vi.hoisted(() => ({
+  workspace: 'first', upload: vi.fn(), queue: vi.fn(),
+  launch: undefined as undefined | ((launch: TvSuperAgentLaunch) => Promise<TvSuperAgentLaunchResult>),
+}));
+vi.mock('../motion/AccountSettings', () => ({
+  useAccountSummary: () => ({ account: { activeWorkspace: { id: tv.workspace } } }),
+}));
+vi.mock('../motion/superAgentHandoff', () => ({ queueSuperAgentHandoff: tv.queue }));
+vi.mock('../super-agent/superAgentClient', async importOriginal => ({
+  ...(await importOriginal<typeof import('../super-agent/superAgentClient')>()), uploadSuperAgentFile: tv.upload,
+}));
+
 const failing = vi.hoisted(() => ({ page: true }));
 vi.mock('./lazyPages', async importOriginal => {
   const Page = ({ label }: { label: string }) => {
@@ -18,6 +33,10 @@ vi.mock('./lazyPages', async importOriginal => {
   };
   return {
     ...(await importOriginal<typeof import('./lazyPages')>()),
+    LazyTvStudioPage: ({ onOpenSuperAgent }: { onOpenSuperAgent: typeof tv.launch }) => {
+      tv.launch = onOpenSuperAgent;
+      return null;
+    },
     LazySuperAgentWorkspace: () => <Page label="Game page" />,
     LazySettingsCenter: () => <Page label="Settings page" />,
   };
@@ -35,6 +54,8 @@ let consoleError: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   failing.page = true;
+  tv.workspace = 'first';
+  tv.launch = undefined;
   vi.clearAllMocks();
   container = document.createElement('div');
   document.body.append(container);
@@ -47,6 +68,8 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   consoleError.mockRestore();
+  setCachedCloudDisklessMode(null);
+  setCloudFeatureOverridesForTest(null);
 });
 
 async function renderRoute(pathname: string, overrides: Partial<Props> = {}, locale?: Locale) {
@@ -83,6 +106,26 @@ async function renderRoute(pathname: string, overrides: Partial<Props> = {}, loc
   if (locale) await ensureLocaleLoaded(locale);
   await act(async () => root.render(locale ? <I18nProvider initialLocale={locale}><RouterProvider router={router} /></I18nProvider> : <RouterProvider router={router} />));
 }
+
+it.each(['/studios/tv', '/studios/tv/projects/p/canvas/c', '/studios/tv/interactive', '/studios/tv/text-to-video'])(
+  'renders only the legacy preview for %s without cloud TV', async path => {
+    setCachedCloudDisklessMode(true);
+    await renderRoute(path);
+    expect(tv.launch).toBeUndefined();
+    expect(container.querySelector('iframe')?.getAttribute('src')).toContain('/short-drama-preview/');
+    expect(container.querySelector('.om-super-agent-host, .om-tv-studio-host, [src*="opentv-app"]')).toBeNull();
+    expect(readWorkspacePage('?mode=tv', '', '/agent').superAgentMode).toBeFalsy();
+  },
+);
+
+it('mounts OpenTV and allows TV mode in configured cloud shells', async () => {
+  setCachedCloudDisklessMode(true);
+  setCloudFeatureOverridesForTest({ opentvCloud: true });
+  await renderRoute('/studios/tv');
+  expect(tv.launch).toBeTypeOf('function');
+  expect(container.querySelector('.om-short-drama-preview')).toBeNull();
+  expect(readWorkspacePage('?mode=tv', '', '/agent').superAgentMode).toBe('tv');
+});
 
 it('shows the generic page error, not the settings error, when a game page fails to render', async () => {
   await renderRoute('/studios/game');
@@ -136,4 +179,38 @@ it('keeps the settings error for a failing settings route', async () => {
   expect(container.querySelector('[data-route-error-community]')).toBeNull();
   expect(recordBrowserDiagnostic).toHaveBeenCalledWith('settings_error', 'Settings render failed', 'unknown', 'settings_error:unknown');
   expect(JSON.stringify(vi.mocked(recordBrowserDiagnostic).mock.calls)).not.toContain('Settings page exploded');
+});
+
+it.each([false, true])('aborts a TV handoff when the workspace changes during upload (switch back %s)', async switchBack => {
+  const navigatePage = vi.fn();
+  const first = Promise.withResolvers<{ id: string }>();
+  tv.upload.mockReturnValueOnce(first.promise).mockResolvedValue({ id: 'second-upload' });
+  await renderRoute('/studios/tv', { navigatePage });
+  const files = ['opening.txt', 'ending.txt'].map(name => new File(['scene'], name, { type: 'text/plain' }));
+  const pending = tv.launch!({ prompt: 'draft', intent: 'interactive_drama', files });
+  expect(tv.upload).toHaveBeenCalledTimes(1);
+  tv.workspace = 'second';
+  await renderRoute('/studios/tv', { navigatePage });
+  if (switchBack) {
+    tv.workspace = 'first';
+    await renderRoute('/studios/tv', { navigatePage });
+  }
+  first.resolve({ id: 'first-upload' });
+  const ack = await pending;
+  expect.soft(tv.upload).toHaveBeenCalledTimes(1);
+  expect.soft(tv.queue).not.toHaveBeenCalled();
+  expect.soft(navigatePage).not.toHaveBeenCalled();
+  expect(ack).toMatchObject({ ok: false, error: expect.any(String) });
+});
+
+it.each([
+  [undefined, 'direct', false],
+  ['interactive_drama', 'creative-align', true],
+  ['adapt_drama', 'direct', false],
+] as const)('queues the intended TV launch policy for %s in a stable workspace', async (intent, interactionTrack, supportsChoiceCard) => {
+  const navigatePage = vi.fn();
+  await renderRoute('/studios/tv', { navigatePage });
+  expect(await tv.launch!({ prompt: 'Mystery', intent })).toEqual({ ok: true });
+  expect(tv.queue).toHaveBeenCalledWith(expect.objectContaining({ interactionTrack, supportsChoiceCard, mode: 'tv' }));
+  expect(navigatePage).toHaveBeenCalledTimes(1);
 });

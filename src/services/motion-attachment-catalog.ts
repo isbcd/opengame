@@ -104,9 +104,14 @@ export async function listAttachableMotionProjects(
  * A Motion project a cloud turn can attach (OPEND-6673): its title when the workspace has it outside the trash, else
  * null. Any other failure is the database's and is thrown.
  */
-export async function findAttachableMotionProject(db: DbExecutor, workspaceId: string, projectId: string): Promise<{ title: string } | null> {
+export async function findAttachableMotionProject(
+  db: DbExecutor, workspaceId: string, projectId: string, visibility?: AttachableMotionProjectVisibility,
+): Promise<{ title: string } | null> {
   try {
-    return { title: (await loadProjectOrThrow(db, workspaceId, projectId)).title };
+    const project = await loadProjectOrThrow(db, workspaceId, projectId);
+    const owner = visibility?.restrictToOwnerUserId;
+    if (owner !== undefined && project.ownerUserId && project.ownerUserId !== owner) return null;
+    return { title: project.title };
   } catch (error) {
     if (error instanceof CloudError && (error.code === 'PROJECT_NOT_FOUND' || error.code === 'PROJECT_TRASHED' || error.code === 'INVALID_ARGUMENT')) return null;
     throw error;

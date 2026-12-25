@@ -1,4 +1,5 @@
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
+import { Slider } from "open-design-ui/slider";
 import { OverflowText } from "../ui/OverflowText";
 import { useI18n } from "../../i18n/I18n";
 import { useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
@@ -124,6 +125,7 @@ function TonalWheel({
 }) {
   const { t } = useI18n();
   const pointerIdRef = useRef<number | null>(null);
+  const levelDirtyRef = useRef(false);
   const hueRadians = (wheel.hue * Math.PI) / 180;
   const thumbLeft = 50 + Math.cos(hueRadians) * wheel.amount * 46;
   const thumbTop = 50 - Math.sin(hueRadians) * wheel.amount * 46;
@@ -149,15 +151,16 @@ function TonalWheel({
     <div data-color-wheel={label.toLowerCase()} className="min-w-[88px] flex-1 space-y-1.5">
       <div className="flex items-center justify-between gap-1">
         <OverflowText text={t(label)} className="min-w-0 truncate text-[10px] font-medium text-panel-text-2" />
-        <IconButton variant="plain"
+        <Button variant="plain"
           type="button"
           aria-label={t("Reset {label}", { label: t(label) })}
           title={t("Reset {label}", { label: t(label) })}
           disabled={disabled}
           onClick={onReset}
           className="text-panel-text-4 hover:text-panel-text-1 disabled:opacity-40"
-          icon={<RotateCcw size={10} />}
-        />
+        >
+          <RotateCcw size={10} />
+        </Button>
       </div>
       <div
         role="slider"
@@ -219,30 +222,48 @@ function TonalWheel({
           style={{ left: `${thumbLeft}%`, top: `${thumbTop}%` }}
         />
       </div>
-      <input
-        type="range"
-        aria-label={t("{label} level", { label: t(label) })}
-        min={WHEEL_CONTROLS.level.min}
-        max={WHEEL_CONTROLS.level.max}
-        step={0.01}
-        value={wheel.level}
-        disabled={disabled}
-        onPointerDown={onBegin}
-        onChange={(event) => onPreview({ ...wheel, level: Number(event.target.value) })}
-        onPointerUp={onSettle}
-        onPointerCancel={onCancel}
+      <div
+        className="w-full"
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
+            levelDirtyRef.current = false;
             onCancel();
-          } else {
-            onBegin();
           }
         }}
-        onKeyUp={onSettle}
-        onBlur={onSettle}
-        className="h-3 w-full accent-panel-accent"
-      />
+        onContextMenu={() => {
+          if (levelDirtyRef.current) {
+            levelDirtyRef.current = false;
+            onCancel();
+          }
+        }}
+      >
+        <Slider
+          label={t("{label} level", { label: t(label) })}
+          min={WHEEL_CONTROLS.level.min}
+          max={WHEEL_CONTROLS.level.max}
+          step={0.01}
+          value={wheel.level}
+          disabled={disabled}
+          onPreview={(level) => {
+            levelDirtyRef.current = true;
+            onBegin();
+            onPreview({ ...wheel, level });
+          }}
+          onCommit={(level) => {
+            levelDirtyRef.current = false;
+            onPreview({ ...wheel, level });
+            onSettle();
+          }}
+          onTrack={() => {
+            if (levelDirtyRef.current) {
+              levelDirtyRef.current = false;
+              onCancel();
+            }
+          }}
+          className="w-full data-disabled:cursor-not-allowed data-disabled:opacity-40"
+        />
+      </div>
       <div className="grid grid-cols-3 gap-1">
         <GradingNumberField
           label={t("Hue")}

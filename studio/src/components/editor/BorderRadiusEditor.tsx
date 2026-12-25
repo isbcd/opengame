@@ -1,9 +1,9 @@
-import { IconButton } from "open-design-ui/icon-button";
-import { RemixIcon } from "../../icons/RemixIcons";
+import { Button } from "open-design-ui/button";
 import { useI18n } from "../../i18n/I18n";
 import { useCallback, useState } from "react";
 import { MetricField } from "./propertyPanelPrimitives";
 import { formatNumericValue, parseNumericValue, RESPONSIVE_GRID } from "./propertyPanelHelpers";
+import { RiLink, RiLinkUnlink } from "open-design-ui/icons";
 
 type Corner = "tl" | "tr" | "br" | "bl";
 
@@ -87,14 +87,15 @@ export function BorderRadiusEditor({
           <circle cx={sBL} cy={PREVIEW_H - sBL} r={3} className={dotFill} />
         </svg>
 
-        <IconButton variant="plain" aria-label={linked ? t("Unlink corners") : t("Link all corners")}
+        <Button variant="plain" aria-label={linked ? t("Unlink corners") : t("Link all corners")}
           type="button"
           className="flex h-7 w-7 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-300"
           onClick={handleToggleLinked}
           disabled={disabled}
           title={linked ? t("Unlink corners") : t("Link all corners")}
-          icon={<RemixIcon name={linked ? "link" : "link-unlink"} size={14} />}
-        />
+        >
+          {linked ? <RiLink size={14} /> : <RiLinkUnlink size={14} />}
+        </Button>
       </div>
 
       {linked ? (

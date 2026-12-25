@@ -8,7 +8,6 @@ import { ensureLocaleNamespaces, useI18n } from '../i18n/I18n';
 import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
-import { RemixIcon } from '../icons/RemixIcons';
 import { AssetHoverVideo } from './AssetHoverVideo';
 import { ExploreShelf } from './ExploreShelf';
 import {
@@ -23,6 +22,7 @@ import {
   styleLabels,
 } from './game/gameCatalogRuntime';
 import { buildGameLeaderboards, LEADERBOARD_IP_EXCLUDED } from './game/gameLeaderboardData';
+import type { ExploreGameLeaderboardConfig } from './explorePageClient';
 import { clearCommunityTabRequest } from './game/gameCommunityNavigation';
 import leaderboardTrophy from './game/art/leaderboard-trophy.webp';
 import { bundledMarketTrendsSnapshot, detectDefaultTrendRegion, type MarketTrendRegion } from './game/gameMarketTrends';
@@ -32,6 +32,7 @@ import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import { send, slugField } from './reporting';
 import './homeLanding.css';
+import { RiArrowRightLine, RiArrowRightSLine, RiGamepadLine } from 'open-design-ui/icons';
 
 /** One screen on home: three rows of the four-column 4:3 card grid (with left-side 2x2 leaderboard on All). */
 const PAGE = 8;
@@ -253,14 +254,38 @@ function markPortraitCover(img: HTMLImageElement | null) {
   else img.removeAttribute('data-portrait');
 }
 
+function applyPinnedOrder(games: readonly GameCard[], pinnedIds: readonly string[] | undefined, catalogById: ReadonlyMap<string, GameCard>, excluded: ReadonlySet<string>): GameCard[] {
+  if (!pinnedIds?.length) return games.slice(0, LEADERBOARD_LIMIT);
+  const ordered: GameCard[] = [];
+  const seen = new Set<string>();
+  for (const id of pinnedIds) {
+    if (excluded.has(id) || seen.has(id)) continue;
+    const game = catalogById.get(id);
+    if (game) {
+      ordered.push(game);
+      seen.add(id);
+    }
+  }
+  for (const game of games) {
+    if (!seen.has(game.id) && !excluded.has(game.id)) {
+      ordered.push(game);
+      seen.add(game.id);
+    }
+    if (ordered.length >= LEADERBOARD_LIMIT) break;
+  }
+  return ordered.slice(0, LEADERBOARD_LIMIT);
+}
+
 function HomeGameLeaderboardCard({
   active = true,
   catalog,
+  leaderboardConfig,
   onOpenGame,
   onOpenAll,
 }: {
   active?: boolean;
   catalog: GameCard[] | null;
+  leaderboardConfig?: ExploreGameLeaderboardConfig;
   onOpenGame: (id: string) => void;
   onOpenAll: () => void;
 }) {
@@ -279,14 +304,22 @@ function HomeGameLeaderboardCard({
 
   const gamesByTab = useMemo(() => {
     if (!catalog) return null;
-    const boards = buildGameLeaderboards(catalog);
+    const excluded = new Set<string>(LEADERBOARD_IP_EXCLUDED);
+    for (const id of leaderboardConfig?.excludedGameIds ?? []) excluded.add(id);
+    const filteredCatalog = catalog.filter(game => !excluded.has(game.id));
+    const catalogById = new Map(filteredCatalog.map(game => [game.id, game]));
+    const boards = buildGameLeaderboards(filteredCatalog);
     const gamesOn = (id: 'monetize' | 'social') =>
-      (boards.find(board => board.id === id)?.entries ?? []).slice(0, LEADERBOARD_LIMIT).map(entry => entry.game);
-    const templates = catalog
-      .filter(game => game.source === 'template' && isMarketGame(game) && !LEADERBOARD_IP_EXCLUDED.has(game.id))
+      (boards.find(board => board.id === id)?.entries ?? []).map(entry => entry.game);
+    const templates = filteredCatalog
+      .filter(game => game.source === 'template' && isMarketGame(game))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    return { money: gamesOn('monetize'), play: gamesOn('social'), make: templates.slice(0, LEADERBOARD_LIMIT) };
-  }, [catalog]);
+    return {
+      money: applyPinnedOrder(gamesOn('monetize'), leaderboardConfig?.pinnedByTab?.money, catalogById, excluded),
+      play: applyPinnedOrder(gamesOn('social'), leaderboardConfig?.pinnedByTab?.play, catalogById, excluded),
+      make: applyPinnedOrder(templates, leaderboardConfig?.pinnedByTab?.make, catalogById, excluded),
+    };
+  }, [catalog, leaderboardConfig]);
 
   const playLabel = t('Play', undefined, 'game');
   const viewAll = t('View all');
@@ -452,7 +485,7 @@ function HomeGameLeaderboardCard({
                     }}
                   >
                     <span>{viewAll}</span>
-                    <RemixIcon name="arrow-right-s-line" size={16} aria-hidden="true" />
+                    <RiArrowRightSLine size={16} aria-hidden="true" />
                   </Button>
                 </div>
               </div>
@@ -560,7 +593,7 @@ export function HomeGameCard({
         </Button>
       </div>
       <span className="om-home-game-play-cue" ref={playCue} aria-hidden="true">
-        <RemixIcon name="gamepad-line" size={15} />
+        <RiGamepadLine size={15} />
         {t('Play now', undefined, 'Explore game')}
       </span>
     </article>
@@ -571,7 +604,13 @@ export function HomeGameCard({
  * Game templates on home, in the same shelf as Motion templates: title + "All templates",
  * fine-grained genre chips, and a four-column 4:3 grid with the embedded left-side 2x2 game leaderboard.
  */
-export function HomeGameShelf({ active = true, onOpenGame, onOpenAll }: { active?: boolean; onOpenGame: (id: string) => void; onOpenAll: () => void }) {
+export function HomeGameShelf({ active = true, leaderboardConfig, onOpenGame, onOpenAll }: {
+  active?: boolean;
+  /** `undefined` = Prism not loaded (keep default); `null` or `enabled === false` = hide leaderboard card. */
+  leaderboardConfig?: ExploreGameLeaderboardConfig | null;
+  onOpenGame: (id: string) => void;
+  onOpenAll: () => void;
+}) {
   const { t, locale, formatNumber } = useI18n();
   const [catalog, setCatalog] = useState<GameCard[] | null>(null);
   const [category, setCategory] = useState<HomeGameCategoryId>('all');
@@ -620,7 +659,10 @@ export function HomeGameShelf({ active = true, onOpenGame, onOpenAll }: { active
     if (category === 'all') return games;
     return games.filter(game => resolveGameGenreId(game) === category);
   }, [games, category]);
-  const showLeaderboard = category === 'all';
+  const leaderboardEnabled = leaderboardConfig === undefined
+    ? true
+    : Boolean(leaderboardConfig && leaderboardConfig.enabled !== false);
+  const showLeaderboard = category === 'all' && leaderboardEnabled;
   useEffect(() => {
     if (!active || !catalog || games.length === 0) return;
     trackV2ElementViewed(
@@ -654,7 +696,7 @@ export function HomeGameShelf({ active = true, onOpenGame, onOpenAll }: { active
     {catalog && <span className="sr-only" role="status">{t('{count} games', { count: matches.length })}</span>}
     <div className="om-studio-template-grid om-home-game-grid" data-with-leaderboard={showLeaderboard ? 'true' : undefined}>
       {showLeaderboard && (
-        <HomeGameLeaderboardCard active={active} catalog={catalog} onOpenGame={onOpenGame} onOpenAll={onOpenAll} />
+        <HomeGameLeaderboardCard active={active} catalog={catalog} leaderboardConfig={leaderboardConfig ?? undefined} onOpenGame={onOpenGame} onOpenAll={onOpenAll} />
       )}
       {!catalog && Array.from({ length: 8 }, (_, index) => <Skeleton key={index} />)}
       {matches.slice(0, limit).map((game, index) => (
@@ -683,10 +725,10 @@ export function HomeGameShelf({ active = true, onOpenGame, onOpenAll }: { active
         />
       ))}
     </div>
-    {catalog && matches.length > PAGE && <Button variant="ghost" className="om-button h-auto om-home-more" onClick={() => {
+    {catalog && matches.length > PAGE && <Button size="sm" variant="ghost" className="om-button h-auto om-home-more" onClick={() => {
       send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', studio_id: 'game' });
       trackV2ElementClicked({ page: 'explore', area: 'game_gallery', element: 'cta_secondary', option_value: 'view_all' }, { studio: 'game' });
       onOpenAll();
-    }}>{t('View all')}<RemixIcon name="arrow-right-line" size={16} /></Button>}
+    }}>{t('View all')}<RiArrowRightLine size={16} /></Button>}
   </ExploreShelf>;
 }

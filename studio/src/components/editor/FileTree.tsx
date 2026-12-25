@@ -1,7 +1,6 @@
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
 import { useI18n } from "../../i18n/I18n";
 import { memo, useState, useCallback, useMemo, useRef } from "react";
-import { Plus, FolderSimplePlus } from "../../icons/RemixIcons";
 import {
   buildTree,
   sortChildren,
@@ -14,6 +13,7 @@ import {
   type ContextMenuState,
   type InlineInputState,
 } from "./FileTreeNodes";
+import { RiAddLine, RiFolderAddLine } from "open-design-ui/icons";
 
 // ── Types ──
 
@@ -242,20 +242,22 @@ export const FileTree = memo(function FileTree({
           <span className="text-[10px] font-semibold tracking-wider text-neutral-600 uppercase">
             {t("Files")}</span>
           <div className="flex items-center gap-0.5">
-            <IconButton variant="plain"
+            <Button variant="plain"
               onClick={() => handleNewFile("")}
               className="p-1.5 rounded-sm hover:bg-neutral-800 text-neutral-600 hover:text-neutral-400 active:scale-[0.97] transition-colors"
               title={t("New File")}
               aria-label={t("New File")}
-              icon={<Plus size={12} weight="bold" />}
-            />
-            <IconButton variant="plain"
+            >
+              <RiAddLine size={12} />
+            </Button>
+            <Button variant="plain"
               onClick={() => handleNewFolder("")}
               className="p-1.5 rounded-sm hover:bg-neutral-800 text-neutral-600 hover:text-neutral-400 active:scale-[0.97] transition-colors"
               title={t("New Folder")}
               aria-label={t("New Folder")}
-              icon={<FolderSimplePlus size={12} weight="duotone" />}
-            />
+            >
+              <RiFolderAddLine size={12} />
+            </Button>
           </div>
         </div>
       )}

@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   BrowserInspectResult,
@@ -9,7 +9,6 @@ import type {
 import type { SuperAgentArtifactKind } from '../../../shared/super-agent';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import {
   sanitizeGamePickedElement,
   sanitizeGamePreviewPageUrl,
@@ -19,6 +18,7 @@ import {
   loadImageElement,
   renderBoundedAnnotationPng,
 } from './annotationImageCompression';
+import { RiCloseLine, RiCursorFill, RiDeleteBinLine, RiLayout2Line, RiPenNibLine, RiSparklingLine } from 'open-design-ui/icons';
 
 export type AnnotationOverlayTool = 'select' | 'region' | 'draw' | 'erase';
 
@@ -700,7 +700,7 @@ export function BrowserAnnotationOverlay({
             data-active={tool === 'select' || undefined}
             onClick={() => setTool('select')}
           >
-            <RemixIcon name="cursor-fill" size={14} />
+            <RiCursorFill size={14} />
             <span>{t('Select')}</span>
           </Button>
         )}
@@ -713,7 +713,7 @@ export function BrowserAnnotationOverlay({
           data-active={tool === 'region' || undefined}
           onClick={() => setTool('region')}
         >
-          <RemixIcon name="layout-2-line" size={14} />
+          <RiLayout2Line size={14} />
           <span>{t('Region')}</span>
         </Button>
         <Button
@@ -725,7 +725,7 @@ export function BrowserAnnotationOverlay({
           data-active={tool === 'draw' || undefined}
           onClick={() => setTool('draw')}
         >
-          <RemixIcon name="pen-nib-line" size={14} />
+          <RiPenNibLine size={14} />
           <span>{t('Draw')}</span>
         </Button>
         <Button
@@ -737,7 +737,7 @@ export function BrowserAnnotationOverlay({
           data-active={tool === 'erase' || undefined}
           onClick={() => setTool('erase')}
         >
-          <RemixIcon name="delete-bin-line" size={14} />
+          <RiDeleteBinLine size={14} />
           <span>{t('Erase')}</span>
         </Button>
         {hasDraft && (
@@ -754,13 +754,14 @@ export function BrowserAnnotationOverlay({
         )}
         {screenshotAction}
         {showCloseButton && (
-          <IconButton
+          <Button
             variant="plain"
             className="om-sa-annot-close-btn"
             aria-label={t('Close annotation mode')}
             onClick={onClose}
-            icon={<RemixIcon name="close-line" size={14} />}
-          />
+          >
+            <RiCloseLine size={14} />
+          </Button>
         )}
       </div>
 
@@ -769,11 +770,12 @@ export function BrowserAnnotationOverlay({
           className="om-sa-annot-bubble"
           style={{ left: bubblePosition.left, top: bubblePosition.top, width: bubblePosition.width }}
         >
-          <RemixIcon name="sparkling-line" size={14} />
-          <input
+          <RiSparklingLine size={14} />
+          <Input
             ref={commentInputRef}
             type="text"
-            className="om-sa-annot-input"
+            className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+            inputClassName="om-sa-annot-input px-0"
             value={comment}
             disabled={submitting}
             placeholder={t('Describe what to change…')}
@@ -791,7 +793,7 @@ export function BrowserAnnotationOverlay({
             }}
           />
           <Tooltip label={t('Attach annotation and screenshot (Enter). Send with Cmd/Ctrl+Enter.')}>
-            <Button
+            <Button size="sm"
               variant="primary"
               type="button"
               className="om-sa-annot-attach-btn"

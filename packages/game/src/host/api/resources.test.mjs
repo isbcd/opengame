@@ -18,12 +18,13 @@ const standIns = new Map([
   ['open-design-ui/icon-button', 'export const IconButton = () => null'],
   ['open-design-ui/slider', 'export const Slider = () => null'],
   ['@base-ui/react/dialog', 'export const Dialog = { Root: () => null }'],
-  ['../components/ui/Popover', 'export const Popover = () => null'],
+  ['../components/ui/Menu', 'export const Menu = () => null, MenuItem = () => null'],
+  ['../components/ui/VideoFrameThumbnail', 'export const VideoFrameThumbnail = () => null'],
   ['../components/WebPublishPopover', 'export const WebPublishPopover = () => null'],
   ['../motion/game/gameSkins', 'export const resolveRemixOutputRevision = () => null'],
   ['./gameCatalog', 'export const bundledGames = [], gameApi = {}'],
   ['../design/designClient', 'export const designClient = {}'],
-  ['../i18n/I18n', 'export const useI18n = () => ({ t: key => key })'],
+  ['../i18n/I18n', 'export const useI18n = () => ({ t: key => key, locale: "en" })'],
   ['../icons/RemixIcons', 'export const RemixIcon = () => null'],
   ['../motion/generationLabels', 'export const modelDisplayLabel = key => key'],
   ['./gamePublish/gamePublishEntry', `
@@ -32,7 +33,7 @@ const standIns = new Map([
     export const resolvePublishableGameId = () => null;
   `],
   ['./gamePublish/gamePublishStore', 'export const gamePublishActions = {}, useGamePublishSession = () => null'],
-  ['../utils/cloudRuntime', 'export const useCloudDisklessMode = () => true'],
+  ['../utils/cloudRuntime', 'export const isKnownCloudGuest = () => false, useCloudDisklessMode = () => true'],
   ['../utils/platformHost', 'export const getDesktopBridge = () => null'],
   ['../utils/workspaceLink', 'export const openWorkspaceLink = () => null, resolveWorkspaceLink = () => null'],
 ]);

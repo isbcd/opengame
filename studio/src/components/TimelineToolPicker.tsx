@@ -1,20 +1,19 @@
-import { IconButton } from "open-design-ui/icon-button";
-import { RemixIcon } from "../icons/RemixIcons";
+import { Button } from "open-design-ui/button";
 import { trackStudioClick } from "../motion/editorTracking";
 import { useI18n } from "../i18n/I18n";
 import { useMvpEditor } from "../motion/StudioHost";
 import { useEffect, type ReactNode } from "react";
-import { ArrowLineLeft, ArrowLineRight, CaretDown } from "../icons/RemixIcons";
 import { usePlayerStore } from "../player";
 import { Scissors } from "../icons/SystemIcons";
 import { Menu, MenuItem, Tooltip } from "./ui";
 import { cn } from "./ui/cn";
 import { flatActive, flatIdle } from "./timelineToolbarStyles";
 import { keyHint, useStudioKeys } from "../player/components/studioShortcuts";
+import { RiArrowDownSLine, RiCursorLine, RiSkipLeftLine, RiSkipRightLine } from "open-design-ui/icons";
 
 function SelectIcon() {
   return (
-    <RemixIcon name="cursor-line" size={16} />
+    <RiCursorLine size={16} />
   );
 }
 
@@ -60,8 +59,8 @@ export function TimelineToolPicker({ showSelectAroundPlayhead = true, splitShort
   ];
   if (mvp) {
     return <Tooltip label={`${t("Select")} (${keyHint("selectTool", keys)})`}>
-      <IconButton variant="plain" type="button" aria-label={t("Select")} aria-pressed={true} className={flatActive}
-        onClick={() => store().setActiveTool("select")} icon={<SelectIcon />} />
+      <Button variant="plain" type="button" aria-label={t("Select")} aria-pressed={true} className={flatActive}
+        onClick={() => store().setActiveTool("select")}><SelectIcon /></Button>
     </Tooltip>;
   }
   if (showSelectAroundPlayhead && !mvp) {
@@ -69,14 +68,14 @@ export function TimelineToolPicker({ showSelectAroundPlayhead = true, splitShort
       {
         label: "Select leftward",
         shortcut: keyHint("selectLeftward", keys),
-        icon: <ArrowLineLeft size={16} aria-hidden="true" />,
+        icon: <RiSkipLeftLine size={16} aria-hidden="true" />,
         active: false,
         run: () => store().selectLeftward(),
       },
       {
         label: "Select rightward",
         shortcut: keyHint("selectRightward", keys),
-        icon: <ArrowLineRight size={16} aria-hidden="true" />,
+        icon: <RiSkipRightLine size={16} aria-hidden="true" />,
         active: false,
         run: () => store().selectRightward(),
       },
@@ -91,13 +90,14 @@ export function TimelineToolPicker({ showSelectAroundPlayhead = true, splitShort
     <Menu
       aria-label={t("Timeline tools")}
       trigger={
-        <IconButton variant="plain"
+        <Button variant="plain"
           type="button"
           aria-label={t("Timeline tool: {value0}", { value0: t(current.label) })}
           className={cn(flatIdle, "motion-timeline-tool-picker gap-0.5")}
-          icon={<>{current.icon}
-          <CaretDown size={10} weight="bold" aria-hidden="true" /></>}
-        />
+        >
+          {current.icon}
+          <RiArrowDownSLine size={10} aria-hidden="true" />
+        </Button>
       }
     >
       {rows.map((row) => (

@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import type { StudioDestination } from './creativeStudios';
 import { reportCreativeClick } from './exploreTracking';
 import { postGameAudioState } from './game/gameAudioPref';
 import { coverUrl, genreCovers, prefetchGameFrameUrl, resolveGameFrameUrl } from './game/gameCatalogRuntime';
 import type { GameGenre } from '../../../shared/game-contract';
+import { RiArrowLeftSLine, RiArrowRightSLine, RiPlayFill, RiSparklingFill } from 'open-design-ui/icons';
+import { safePrismMediaUrl, type ExploreEditorialSegment } from './explorePageClient';
 
 const HOVER_PREVIEW_MUTED_AUDIO = { muted: true, volume: 0 } as const;
 
@@ -22,6 +23,13 @@ interface EditorialPick {
   genre: GameGenre;
   cover: string;
   badge?: string;
+  prelocalized?: boolean;
+}
+
+function resolveEditorialCover(pick: EditorialPick): string {
+  const remote = safePrismMediaUrl(pick.cover);
+  if (remote) return remote;
+  return coverUrl({ id: pick.id, cover: pick.cover }) ?? genreCovers[pick.genre] ?? '';
 }
 
 interface BentoSegment {
@@ -136,7 +144,7 @@ function FloatingGameHoverPreview({
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const startupFailedRef = useRef(false);
   const loadConfirmTimerRef = useRef<number | null>(null);
-  const poster = coverUrl({ id: preview.pick.id, cover: preview.pick.cover }) ?? genreCovers[preview.pick.genre] ?? '';
+  const poster = resolveEditorialCover(preview.pick);
   const fallbackPoster = genreCovers[preview.pick.genre] ?? '';
   const frameReady = Boolean(liveUrl) && frameLoaded && startupState !== 'loading' && startupState !== 'failed';
 
@@ -285,12 +293,12 @@ function FloatingGameHoverPreview({
         <div className="om-editorial-hover-copy">
           <h4 className="om-editorial-hover-title">{preview.pick.title}</h4>
           <div className="om-editorial-hover-meta">
-            <span className="om-editorial-hover-chip">{t(preview.pick.genreLabel)}</span>
+            <span className="om-editorial-hover-chip">{preview.pick.prelocalized ? preview.pick.genreLabel : t(preview.pick.genreLabel)}</span>
             <span>{t('1-Click Remix')}</span>
           </div>
         </div>
         <span className="om-editorial-hover-cta">
-          <RemixIcon name="play-fill" size={11} />
+          <RiPlayFill size={11} />
           <span>{t('Play / Remix')}</span>
         </span>
       </div>
@@ -300,9 +308,13 @@ function FloatingGameHoverPreview({
 }
 
 export function ExploreBlackFridaySpotlight({
+  segments: prismSegments,
+  sectionLabel,
   onOpenGame,
 }: {
   active: boolean;
+  segments?: readonly ExploreEditorialSegment[];
+  sectionLabel?: string;
   onNavigate?: (target: StudioDestination, prompt: string) => void;
   onOpenMotionEditor?: () => void;
   motionEditorDisabled?: boolean;
@@ -311,6 +323,18 @@ export function ExploreBlackFridaySpotlight({
   onOpenGame?: (id?: string, view?: 'templates') => void;
 }) {
   const { t } = useI18n();
+  const segments: readonly BentoSegment[] = prismSegments?.length
+    ? prismSegments.map(seg => ({
+      key: seg.key,
+      featured: { ...seg.featured, cover: seg.featured.cover || 'cover.webp', prelocalized: true },
+      quad: [
+        { ...seg.quad[0], cover: seg.quad[0].cover || 'cover.webp', prelocalized: true },
+        { ...seg.quad[1], cover: seg.quad[1].cover || 'cover.webp', prelocalized: true },
+        { ...seg.quad[2], cover: seg.quad[2].cover || 'cover.webp', prelocalized: true },
+        { ...seg.quad[3], cover: seg.quad[3].cover || 'cover.webp', prelocalized: true },
+      ] as const,
+    }))
+    : BENTO_SEGMENTS;
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const trackHalfRef = useRef<HTMLDivElement | null>(null);
   const lastScrollLeftRef = useRef(0);
@@ -434,10 +458,13 @@ export function ExploreBlackFridaySpotlight({
     scroller.scrollBy({ left: direction * step, behavior: 'smooth' });
   }, [clearHoverTimers]);
 
-  const renderCard = (pick: EditorialPick, slot: 'featured' | 'compact', position: number, keyPrefix: string) => {
-    const poster = coverUrl({ id: pick.id, cover: pick.cover }) ?? genreCovers[pick.genre] ?? '';
+  const renderCard = (pick: EditorialPick, slot: 'featured' | 'compact', position: number, keyPrefix: string, quadIdx?: number) => {
+    const poster = resolveEditorialCover(pick);
     const fallback = genreCovers[pick.genre] ?? '';
     const isFeatured = slot === 'featured';
+    const fieldPrefix = keyPrefix === 'a'
+      ? (isFeatured ? 'featured' : (quadIdx !== undefined ? `quad.${quadIdx}` : undefined))
+      : undefined;
     return (
       <Button
         key={`${keyPrefix}-${pick.id}`}
@@ -475,18 +502,18 @@ export function ExploreBlackFridaySpotlight({
         />
         {pick.badge && (
           <span className="om-editorial-pick-badge" aria-hidden="true">
-            <RemixIcon name="sparkling-fill" size={11} />
-            <span>{t(pick.badge)}</span>
+            <RiSparklingFill size={11} />
+            <span data-prism-field={fieldPrefix ? `${fieldPrefix}.badge` : undefined}>{pick.prelocalized ? pick.badge : t(pick.badge)}</span>
           </span>
         )}
         <div className="om-editorial-pick-scrim" aria-hidden="true" />
         <div className="om-editorial-pick-footer">
           <div className="om-editorial-pick-copy">
-            {isFeatured && <span className="om-editorial-pick-meta">{t(pick.meta)}</span>}
-            <h3 className="om-editorial-pick-title">{pick.title}</h3>
+            {isFeatured && <span className="om-editorial-pick-meta" data-prism-field={fieldPrefix ? `${fieldPrefix}.meta` : undefined}>{pick.prelocalized ? pick.meta : t(pick.meta)}</span>}
+            <h3 className="om-editorial-pick-title" data-prism-field={fieldPrefix ? `${fieldPrefix}.title` : undefined}>{pick.title}</h3>
           </div>
           <span className="om-editorial-pick-cta">
-            <RemixIcon name="play-fill" size={10} />
+            <RiPlayFill size={10} />
             <span>{t('Play / Remix')}</span>
           </span>
         </div>
@@ -496,11 +523,15 @@ export function ExploreBlackFridaySpotlight({
 
   const renderHalf = (prefix: 'a' | 'b', ref?: React.RefObject<HTMLDivElement | null>) => (
     <div className="om-editorial-bento-half" ref={ref} aria-hidden={prefix === 'b' ? true : undefined}>
-      {BENTO_SEGMENTS.map((segment, segIdx) => (
-        <div key={`${prefix}-${segment.key}`} className="om-editorial-bento-segment">
+      {segments.map((segment, segIdx) => (
+        <div
+          key={`${prefix}-${segment.key}`}
+          className="om-editorial-bento-segment"
+          data-prism-segment-idx={prefix === 'a' ? segIdx : undefined}
+        >
           {renderCard(segment.featured, 'featured', segIdx * 5, prefix)}
           <div className="om-editorial-bento-quad">
-            {segment.quad.map((item, qIdx) => renderCard(item, 'compact', segIdx * 5 + 1 + qIdx, prefix))}
+            {segment.quad.map((item, qIdx) => renderCard(item, 'compact', segIdx * 5 + 1 + qIdx, prefix, qIdx))}
           </div>
         </div>
       ))}
@@ -511,7 +542,7 @@ export function ExploreBlackFridaySpotlight({
     <section
       className="om-editorial-picks"
       data-bf-spotlight="true"
-      aria-label={t('Play Hot Games, Remix in 1 Click')}
+      aria-label={sectionLabel || t('Play Hot Games, Remix in 1 Click')}
     >
       <div className="om-editorial-rail-wrap">
         {hasScrolled && (
@@ -522,7 +553,7 @@ export function ExploreBlackFridaySpotlight({
             aria-label={t('Previous')}
             onClick={() => scrollByStep(-1)}
           >
-            <RemixIcon name="arrow-left-s-line" size={20} />
+            <RiArrowLeftSLine size={20} />
           </Button>
         )}
         <div className="om-editorial-rail-scroller" ref={scrollerRef} data-layout="bento-infinite">
@@ -538,7 +569,7 @@ export function ExploreBlackFridaySpotlight({
           aria-label={t('Next')}
           onClick={() => scrollByStep(1)}
         >
-          <RemixIcon name="arrow-right-s-line" size={20} />
+          <RiArrowRightSLine size={20} />
         </Button>
       </div>
       {hoverPreview && (

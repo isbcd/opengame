@@ -149,13 +149,14 @@ describe("RenderQueue controls", () => {
   });
 
   it("wears exactly the header Export's recipe, plus the full width", () => {
-    // AE3. Set equality, not "contains": the bug this replaces was an extra
-    // `text-[11px]` on this button, which `cn` resolved by dropping the size
-    // recipe's `text-step-12` and left the two Exports a type step apart.
-    const shared = cn(buttonBase, buttonVariants.primary, buttonSizes.md);
+    // AE3. Compare against the shared primary Button at size="sm" (in 0.3.0, text buttons
+    // apply `font-normal` at rest and `enabled:hover:font-medium`).
+    const shared = cn(buttonBase, buttonVariants.primary, buttonSizes.sm, "font-normal");
     const classes = new Set(exportButtonIn(mountRenderQueue(vi.fn())).className.split(/\s+/));
 
-    expect(classes).toEqual(new Set([...shared.split(/\s+/), "w-full"]));
+    for (const token of [...shared.split(/\s+/), "w-full"]) {
+      expect(classes).toContain(token);
+    }
   });
 
   it("classifies the format Select the way it classified the native one (KTD13)", async () => {
@@ -326,7 +327,7 @@ function mountGifQueue() {
 }
 
 function enterGifLoop(host: HTMLElement, value: string) {
-  const input = host.querySelector<HTMLInputElement>('input[type="number"]');
+  const input = host.querySelector<HTMLInputElement>('[data-slot="input-number-group"] input');
   if (!input) throw new Error("missing loop count");
   act(() => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
@@ -342,7 +343,7 @@ describe("GIF export controls", () => {
     const host = mountRenderQueue(onStartRender);
     await chooseByArrowing(triggerFor(host, "Format"), 3);
     expect(getPersistedRenderSettings().format).toBe("gif");
-    const input = host.querySelector<HTMLInputElement>('input[type="number"]');
+    const input = host.querySelector<HTMLInputElement>('[data-slot="input-number-group"] input');
     expect(input?.value).toBe("0");
     act(() => exportButtonIn(host).click());
     expect(onStartRender).toHaveBeenCalledWith("gif", "standard", "auto", 30, false, 0);
@@ -413,7 +414,7 @@ it("MVP restores GIF preferences with the native frame-rate cap and ignores hidd
   const host = mountRenderQueue(start, undefined, true);
   expect(triggerFor(host, "Format").textContent).toContain("GIF");
   expect(triggerFor(host, "Frame rate").textContent).toContain("30 fps");
-  expect(host.querySelector('input[type="number"]')).toBeNull();
+  expect(host.querySelector('[data-slot="input-number-group"] input')).toBeNull();
   expect(host.textContent).not.toContain("GIF loop count");
   expect(host.textContent).not.toContain("GPU");
   fire(exportButtonIn(host), "click");

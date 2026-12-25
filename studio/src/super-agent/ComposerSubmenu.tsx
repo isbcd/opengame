@@ -1,11 +1,10 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { useEffect, useId, useMemo, useRef, useState, type ReactElement, type RefObject } from 'react';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { Popover } from '../components/ui/Popover';
 import { Skeleton } from '../components/ui/Skeleton';
 import { ensureLocaleLoaded, translate, useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import {
   ResourceThumbnail,
   resourceDisplaySubtitle,
@@ -14,6 +13,7 @@ import {
   resourceKindLabel,
 } from './ResourcePickerDialog';
 import { useComposerResources, type ComposerSubmenuKind } from './useComposerResources';
+import { RiCloseLine, RiFolderLine, RiSearchLine } from 'open-design-ui/icons';
 
 export function ComposerSubmenu({
   trigger, kind, label, open, onOpenChange, parentList, selectedKeys, onSelect,
@@ -139,12 +139,14 @@ export function ComposerSubmenu({
     >
       <div className="om-sa-mention-menu-head">
         <div className="om-sa-mention-search">
-          <RemixIcon name="search-line" size={14} />
-          <input
+          <RiSearchLine size={14} />
+          <Input
             ref={search}
             type="text"
             role="searchbox"
             data-panel-search-input
+            className="h-full min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+            inputClassName="px-0"
             value={query}
             placeholder={placeholder}
             aria-label={isProject ? t('Search projects') : placeholder}
@@ -153,16 +155,17 @@ export function ComposerSubmenu({
             onChange={event => { setQuery(event.target.value); setCursor(0); }}
           />
           {query && (
-            <IconButton variant="plain" className="om-sa-mention-search-clear" aria-label={t('Clear search')}
-              onClick={() => { setQuery(''); setCursor(0); search.current?.focus(); }}
-              icon={<RemixIcon name="close-line" size={13} />} />
+            <Button variant="plain" className="om-sa-mention-search-clear" aria-label={t('Clear search')}
+              onClick={() => { setQuery(''); setCursor(0); search.current?.focus(); }}>
+              <RiCloseLine size={13} />
+            </Button>
           )}
         </div>
       </div>
       {result?.failed && (
         <div className="flex items-center justify-between gap-2 px-3 py-1 text-xs" role="status">
           {isProject ? t('Some projects could not be loaded.') : t('Could not load workspace resources')}
-          <Button type="button" variant="ghost" onClick={retry}>{t('Retry')}</Button>
+          <Button size="sm" type="button" variant="ghost" onClick={retry}>{t('Retry')}</Button>
         </div>
       )}
       <div className="om-sa-mention-list" id={listId} role="listbox" data-menu-panel aria-label={label}
@@ -197,7 +200,7 @@ export function ComposerSubmenu({
               onClick={() => choose(index)}
             >
               <span className="om-sa-mention-row-thumb" data-kind={item.kind} aria-hidden="true">
-                {isProject ? <RemixIcon name="folder-line" size={16} /> : (
+                {isProject ? <RiFolderLine size={16} /> : (
                   <ResourceThumbnail item={item} iconSize={16} />
                 )}
               </span>
@@ -213,8 +216,8 @@ export function ComposerSubmenu({
       </div>
       {isProject && (
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-3 py-2">
-          <Button type="button" variant="ghost" onClick={dismiss}>{t('Cancel')}</Button>
-          <Button type="button" variant="primary" disabled={!pending} onClick={() => {
+          <Button size="sm" type="button" variant="ghost" onClick={dismiss}>{t('Cancel')}</Button>
+          <Button size="sm" type="button" variant="primary" disabled={!pending} onClick={() => {
             if (!pending) return;
             onOpenChange(false);
             onSelect(pending);

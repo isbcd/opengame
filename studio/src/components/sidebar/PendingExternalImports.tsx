@@ -1,8 +1,8 @@
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
 import type { ManualImportBatch } from "../../hooks/manualImportResults";
 import type { PendingExternalImport } from "../../hooks/useFileTree";
 import { useI18n } from "../../i18n/I18n";
-import { RemixIcon } from "../../icons/RemixIcons";
+import { RiCloseLine, RiErrorWarningLine } from "open-design-ui/icons";
 
 const STALE_PROCESSING_DISMISS_MS = 5 * 60_000;
 
@@ -84,7 +84,7 @@ export function PendingExternalImports({
           >
             <div className="flex items-center gap-2 min-w-0">
               {isFailed ? (
-                <RemixIcon name="error-warning-line" size={14} className="shrink-0 text-text-2" />
+                <RiErrorWarningLine size={14} className="shrink-0 text-text-2" />
               ) : (
                 <span
                   aria-hidden="true"
@@ -100,13 +100,14 @@ export function PendingExternalImports({
                 </span>
               )}
               {canDismiss && onDismiss && (
-                <IconButton
+                <Button
                   variant="plain"
                   size="sm"
                   aria-label={t("Dismiss")}
                   onClick={() => onDismiss(item.id)}
-                  icon={<RemixIcon name="close-line" size={14} />}
-                />
+                >
+                  <RiCloseLine size={14} />
+                </Button>
               )}
             </div>
             <div className="mt-1 flex items-center justify-between gap-2 text-step-10 text-text-2">

@@ -128,6 +128,8 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
  * `studio/src/i18n/lazyLocaleLoading.test.tsx`.
  */
 export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
+  // The chat viewer and the editor both offer recovery of unsaved changes.
+  'Unsaved changes', 'Discard changes',
   // The top-bar feedback dialog shares these labels with lazy feature modules.
   'Bilibili', 'Other', 'Sending…',
   // Shared by the Design Studio and image creation pickers.
@@ -408,6 +410,7 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   'Sign in with OpenDesign to sync your models, subscription and usage.',
   'Sign out',
   'Sign-in link copied',
+  'Sign-in timed out.',
   'Signed in to OpenDesign',
   'Signed in; multimodal generation requires OpenDesign Plus or above',
   'Signing in…',
@@ -509,6 +512,17 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   '{title} is building · {time}',
   '{title} is ready',
   '{title} stopped building',
+  'Could not load design projects',
+  'Dashboard',
+  'Design project',
+  'Design projects',
+  'Design system',
+  'Motion project',
+  'Rename asset',
+  'Restore',
+  'Select all',
+  'Invite',
+  'Invite teammates',
 ];
 
 /**

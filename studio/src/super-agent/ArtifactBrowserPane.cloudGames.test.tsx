@@ -287,11 +287,11 @@ it('opens cloud sharing from the Motion project viewer', async () => {
   const pane = renderNewTabPane({ artifacts: [artifact], activeTabId: artifact.id });
   try {
     await pane.render();
-    const share = pane.container.querySelector<HTMLButtonElement>('button[aria-label="Share"]');
+    const share = pane.container.querySelector<HTMLButtonElement>('button[aria-label="Publish project preview"]');
     expect(share).toBeTruthy();
     await act(async () => share!.click());
     expect(fetch.mock.calls.some(([url]) => String(url).startsWith('/motion-api/web-publish/motion/project-id'))).toBe(true);
-    expect(document.body.textContent).toContain('Publish preview & copy link');
+    expect(document.body.textContent).toContain('Publish project preview & copy link');
   } finally {
     await act(async () => pane.root.unmount());
   }
@@ -925,6 +925,64 @@ describe('cloud game preview error fallback and narrow mobile viewport scaling (
       setCachedCloudDisklessMode(null);
       resetTrackingV2ForTests();
       sessionStorage.clear();
+    }
+  });
+
+  it('hides cloud share and publish controls for non-owner team members on a teammate game (OPEND-8965)', async () => {
+    const teammateGame: GameCard = {
+      id: 'teammate-drift',
+      title: '巅峰漂移',
+      description: 'Team game owned by Owner A',
+      genre: 'racing',
+      style: '3d',
+      status: 'ready',
+      cover: null,
+      source: 'mine',
+      visibility: 'team',
+      isOwner: false,
+      updatedAt: '2026-12-24T10:00:00.000Z',
+    };
+    const artifact: SuperAgentArtifact = {
+      id: `game:${teammateGame.id}`,
+      kind: 'game-project',
+      projectId: teammateGame.id,
+      title: teammateGame.title,
+      url: `/motion-api/games/${teammateGame.id}/play/index.html`,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes(`/motion-api/games/${teammateGame.id}/play/index.html`)) {
+        return new Response('<html><body>ok</body></html>', { status: 200 });
+      }
+      if (url.includes(`/motion-api/games/${teammateGame.id}`)) {
+        return Response.json(teammateGame);
+      }
+      return Response.json({});
+    });
+    vi.spyOn(gameApi, 'cloudCard').mockResolvedValue(teammateGame);
+
+    const pane = renderNewTabPane({
+      artifacts: [artifact],
+      activeTabId: artifact.id,
+      openedGame: teammateGame,
+      studioMode: 'game',
+    });
+    try {
+      await pane.render();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const shareBtn = pane.container.querySelector<HTMLButtonElement>('button.om-sa-share-trigger:not(.om-sa-publish-trigger)');
+      const publishBtn = pane.container.querySelector<HTMLButtonElement>('button.om-sa-publish-trigger');
+      expect(shareBtn).toBeNull();
+      expect(publishBtn).toBeNull();
+      // Must not fire any web-publish request for a non-owner team member's game.
+      expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/web-publish/game/'))).toBe(false);
+    } finally {
+      await act(async () => pane.root.unmount());
     }
   });
 });

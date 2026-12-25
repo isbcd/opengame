@@ -1,5 +1,6 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
+import { InputNumber } from 'open-design-ui/input-number';
 import { Slider } from 'open-design-ui/slider';
 import { useId, useState } from 'react';
 import type { Model } from '../../../shared/gateway';
@@ -13,6 +14,7 @@ import { durationUnitsPerSecond, requestParameters, type ParameterDraft } from '
 import { DURATION_PRESETS, SFX_DURATION_PRESETS, SPEED_PRESETS, parseVoiceChoice, voiceCharacterDetail } from './soundPresets';
 import type { SoundLiveTabId } from './soundTabs';
 import { voicePreviewTrackId, type VoicePreviewController } from './voicePreviews';
+import { RiAddLine, RiArrowDownSLine, RiCloseLine, RiEqualizerLine } from 'open-design-ui/icons';
 
 const PRIMARY_AUDIO_KEYS = new Set(['voice', 'speed', 'duration', 'duration_seconds', 'music_length_ms', 'instrumental', 'vocal_gender', 'loop']);
 
@@ -97,16 +99,14 @@ export function SoundParameters({
               {t(field.label)}{field.required ? ' *' : ''}
             </label>
           </div>
-          <label className="om-field">
-            <input
-              id={`${idPrefix}-${field.key}`}
-              aria-label={t(field.label)}
-              disabled={disabled}
-              placeholder={t('Enter voice ID')}
-              value={currentStr}
-              onChange={event => setField(field, event.target.value || undefined)}
-            />
-          </label>
+          <Input
+            id={`${idPrefix}-${field.key}`}
+            aria-label={t(field.label)}
+            disabled={disabled}
+            placeholder={t('Enter voice ID')}
+            value={currentStr}
+            onChange={event => setField(field, event.target.value || undefined)}
+          />
         </div>
       );
     }
@@ -182,7 +182,7 @@ export function SoundParameters({
                 </Button>
                 {previewSource && (
                   <Tooltip label={previewLabel}>
-                    <IconButton
+                    <Button
                       type="button"
                       variant="plain"
                       className="om-sound-voice-preview"
@@ -192,14 +192,13 @@ export function SoundParameters({
                       aria-pressed={isPlaying}
                       disabled={disabled}
                       onClick={() => voicePreview?.toggle(model, voice)}
-                      icon={
-                        <RemixIcon
+                    >
+                      <RemixIcon
                           name={isLoading ? 'loader-4-line' : isPlaying ? 'pause-fill' : 'play-fill'}
                           size={13}
                           className={isLoading ? 'animate-spin motion-reduce:animate-none' : !isPlaying ? 'om-sound-play-glyph' : undefined}
                         />
-                      }
-                    />
+                    </Button>
                   </Tooltip>
                 )}
               </div>
@@ -236,7 +235,7 @@ export function SoundParameters({
                 <label className="om-sound-field-label" htmlFor={`${idPrefix}-custom-voice`}>
                   {t('Custom voice ID')}
                 </label>
-                <IconButton
+                <Button
                   type="button"
                   variant="plain"
                   className="om-nav-item om-sound-reset-icon"
@@ -247,25 +246,24 @@ export function SoundParameters({
                     setCustomVoiceInput('');
                     if (isCustomVoice) setField(field, undefined);
                   }}
-                  icon={<RemixIcon name="close-line" size={13} />}
-                />
+                >
+                  <RiCloseLine size={13} />
+                </Button>
               </div>
-              <label className="om-field">
-                <input
-                  id={`${idPrefix}-custom-voice`}
-                  aria-label={t('Custom voice ID')}
-                  disabled={disabled}
-                  placeholder={t('Optional provider voice ID')}
-                  value={customVoiceOpen ? customVoiceInput : (isCustomVoice ? currentStr : '')}
-                  onChange={event => {
-                    const raw = event.target.value;
-                    setCustomVoiceInput(raw);
-                    if (!customVoiceOpen) setCustomVoiceOpen(true);
-                    const next = raw.trim();
-                    setField(field, next || undefined);
-                  }}
-                />
-              </label>
+              <Input
+                id={`${idPrefix}-custom-voice`}
+                aria-label={t('Custom voice ID')}
+                disabled={disabled}
+                placeholder={t('Optional provider voice ID')}
+                value={customVoiceOpen ? customVoiceInput : (isCustomVoice ? currentStr : '')}
+                onChange={event => {
+                  const raw = event.target.value;
+                  setCustomVoiceInput(raw);
+                  if (!customVoiceOpen) setCustomVoiceOpen(true);
+                  const next = raw.trim();
+                  setField(field, next || undefined);
+                }}
+              />
             </div>
           ) : (
             <Button
@@ -278,7 +276,7 @@ export function SoundParameters({
                 setCustomVoiceOpen(true);
               }}
             >
-              <RemixIcon name="add-line" size={13} />
+              <RiAddLine size={13} />
               <span>{t('Custom voice ID')}</span>
             </Button>
           )
@@ -326,26 +324,25 @@ export function SoundParameters({
               </Button>
             ))}
           </div>
-          <label className="om-field om-sound-duration-input">
-            <input
-              id={`${idPrefix}-${field.key}`}
-              aria-label={t('Custom duration (seconds)')}
-              type="number"
-              min={(field.min ?? unit) / unit}
-              max={field.max === undefined ? undefined : field.max / unit}
-              step={(field.step ?? unit) / unit}
-              disabled={disabled}
-              placeholder="--"
-              value={currentNum ?? ''}
-              onChange={event => setField(field, event.target.value === '' ? undefined : Number(event.target.value) * unit)}
-              onBlur={() => {
-                if (typeof current !== 'number') return;
-                const bounded = Math.min(field.max ?? Infinity, Math.max(field.min ?? unit, current));
-                if (bounded !== current) setField(field, bounded);
-              }}
-            />
-            <span className="om-eyebrow" aria-hidden="true">s</span>
-          </label>
+          <InputNumber
+            size="small"
+            controls={false}
+            className="om-sound-duration-input"
+            id={`${idPrefix}-${field.key}`}
+            aria-label={t('Custom duration (seconds)')}
+            // Keep out-of-range values until blur/submit like the native number input; InputNumber's min/max clamp immediately while typing.
+            step={(field.step ?? unit) / unit}
+            disabled={disabled}
+            placeholder="--"
+            suffix={<span className="om-eyebrow" aria-hidden="true">s</span>}
+            value={currentNum !== undefined && Number.isFinite(currentNum) ? currentNum : null}
+            onValueChange={next => setField(field, next === null ? undefined : next * unit)}
+            onBlur={() => {
+              if (typeof current !== 'number') return;
+              const bounded = Math.min(field.max ?? Infinity, Math.max(field.min ?? unit, current));
+              if (bounded !== current) setField(field, bounded);
+            }}
+          />
         </div>
       </div>
     );
@@ -523,10 +520,10 @@ export function SoundAdvancedParameters({
   return (
     <details className="om-sound-block om-sound-advanced om-creation-options">
       <summary className="om-nav-item om-sound-advanced-summary">
-        <RemixIcon name="equalizer-line" size={14} />
+        <RiEqualizerLine size={14} />
         <span>{t('Advanced')}</span>
         {hasOverrides && <span className="om-sound-override-dot" aria-label={t('Customized')} />}
-        <RemixIcon name="arrow-down-s-line" size={14} />
+        <RiArrowDownSLine size={14} />
       </summary>
       <div className="om-sound-advanced-body">
         {hasOverrides && (
@@ -588,20 +585,20 @@ export function SoundAdvancedParameters({
               <div className="om-sound-param-field" key={field.key}>
                 <label className="om-sound-field-label" htmlFor={`${idPrefix}-${field.key}`}>{t(field.label)}</label>
                 <div className="om-generation-number">
-                  <label className="om-field">
-                    <input
-                      id={`${idPrefix}-${field.key}`}
-                      aria-label={t(field.label)}
-                      type="number"
-                      min={field.min}
-                      max={field.max}
-                      step={field.step}
-                      disabled={disabled}
-                      placeholder={t('Auto')}
-                      value={typeof current === 'number' ? current : ''}
-                      onChange={event => setField(field, event.target.value === '' ? undefined : Number(event.target.value))}
-                    />
-                  </label>
+                  <InputNumber
+                    size="default"
+                    controls={false}
+                    id={`${idPrefix}-${field.key}`}
+                    aria-label={t(field.label)}
+                    min={field.min}
+                    max={field.max}
+                    step={field.step}
+                    precision={field.step === undefined ? 4 : undefined}
+                    disabled={disabled}
+                    placeholder={t('Auto')}
+                    value={typeof current === 'number' && Number.isFinite(current) ? current : null}
+                    onValueChange={next => setField(field, next === null ? undefined : next)}
+                  />
                   {field.min !== undefined && field.max !== undefined && (
                     <Slider
                       label={t(field.label)}
@@ -622,15 +619,13 @@ export function SoundAdvancedParameters({
               <label className="om-sound-field-label" htmlFor={`${idPrefix}-${field.key}`}>
                 {t(field.label)}{field.required ? ' *' : ''}
               </label>
-              <label className="om-field">
-                <input
-                  id={`${idPrefix}-${field.key}`}
-                  aria-label={t(field.label)}
-                  disabled={disabled}
-                  value={String(current ?? '')}
-                  onChange={event => setField(field, event.target.value || undefined)}
-                />
-              </label>
+              <Input
+                id={`${idPrefix}-${field.key}`}
+                aria-label={t(field.label)}
+                disabled={disabled}
+                value={String(current ?? '')}
+                onChange={event => setField(field, event.target.value || undefined)}
+              />
             </div>
           );
         })}

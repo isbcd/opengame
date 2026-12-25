@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import type { DesignViewportId } from '../../../shared/design-project';
@@ -46,6 +45,7 @@ import motionSocialArt from './stage-art/motion-social.webp';
 import motionSoundtrackArt from './stage-art/motion-soundtrack.webp';
 import motionStoryboardArt from './stage-art/motion-storyboard.webp';
 import { poolKindIcon } from './steps/stepUtils';
+import { RiAddLine, RiArrowLeftSLine, RiArrowRightSLine, RiExternalLinkLine, RiFilmLine, RiLayoutLine, RiLoader4Line, RiMusic2Line, RiPauseFill, RiPlayFill, RiVolumeMuteLine, RiVolumeUpLine } from 'open-design-ui/icons';
 
 export type ScenarioStageProps = {
   scenario: ScenarioDefinition;
@@ -246,26 +246,28 @@ function StageVideoPlayer({
         onError={() => onFallback?.()}
       />
       <div className="om-scenario-stage-media-controls">
-        <IconButton
+        <Button
           variant="plain"
           size="sm"
           type="button"
           className="om-scenario-stage-media-btn"
           aria-label={playing ? t('Pause preview') : t('Play preview')}
           title={playing ? t('Pause preview') : t('Play preview')}
-          icon={<RemixIcon name={playing ? 'pause-fill' : 'play-fill'} size={15} />}
           onClick={togglePlay}
-        />
-        <IconButton
+        >
+          {playing ? <RiPauseFill size={15} /> : <RiPlayFill size={15} />}
+        </Button>
+        <Button
           variant="plain"
           size="sm"
           type="button"
           className="om-scenario-stage-media-btn"
           aria-label={muted ? t('Unmute preview') : t('Mute preview')}
           title={muted ? t('Unmute preview') : t('Mute preview')}
-          icon={<RemixIcon name={muted ? 'volume-mute-line' : 'volume-up-line'} size={15} />}
           onClick={toggleMute}
-        />
+        >
+          {muted ? <RiVolumeMuteLine size={15} /> : <RiVolumeUpLine size={15} />}
+        </Button>
       </div>
     </div>
   );
@@ -566,10 +568,10 @@ export function ScenarioStage({
           {canUseInStep && (
             <Button
               variant="secondary"
-              size="sm"
+              size="xs"
               type="button"
               className="om-scenario-stage-action-pill"
-              icon={<RemixIcon name="add-line" size={13} />}
+              icon={<RiAddLine size={13} />}
               onClick={() => void onUseInStep(item)}
             >
               {t('Use in current step')}
@@ -578,10 +580,10 @@ export function ScenarioStage({
           {item.ref.type === 'design' && (
             <Button
               variant="secondary"
-              size="sm"
+              size="xs"
               type="button"
               className="om-scenario-stage-action-pill"
-              icon={<RemixIcon name="external-link-line" size={13} />}
+              icon={<RiExternalLinkLine size={13} />}
               onClick={() => {
                 if (item.ref.type === 'design') onOpenDesignProject(item.ref.projectId);
               }}
@@ -592,10 +594,10 @@ export function ScenarioStage({
           {item.ref.type === 'motion' && (
             <Button
               variant="secondary"
-              size="sm"
+              size="xs"
               type="button"
               className="om-scenario-stage-action-pill"
-              icon={<RemixIcon name="external-link-line" size={13} />}
+              icon={<RiExternalLinkLine size={13} />}
               onClick={() => {
                 if (item.ref.type === 'motion') void onOpenMotionProject(item.ref.projectId);
               }}
@@ -639,7 +641,7 @@ export function ScenarioStage({
           <div className="om-scenario-stage-audio-art">
             <img src={ambientPiano} alt="" draggable={false} />
             <span className="om-scenario-stage-audio-badge" aria-hidden="true">
-              <RemixIcon name="music-2-line" size={24} />
+              <RiMusic2Line size={24} />
             </span>
           </div>
           <div className="om-scenario-stage-audio-player">
@@ -647,7 +649,7 @@ export function ScenarioStage({
             {audioFailed ? (
               <div className="om-scenario-preview-error">
                 <span>{t('Audio preview unavailable.')}</span>
-                <Button variant="ghost" size="sm" type="button" onClick={() => setAudioFailedId(null)}>
+                <Button variant="ghost" size="xs" type="button" onClick={() => setAudioFailedId(null)}>
                   {t('Retry')}
                 </Button>
               </div>
@@ -665,7 +667,7 @@ export function ScenarioStage({
         <div className="om-scenario-stage-page-card">
           <div className="om-scenario-stage-page-bar">
             <span className="om-scenario-stage-pill" data-pool-kind="page">
-              <RemixIcon name="layout-line" size={13} />
+              <RiLayoutLine size={13} />
               <span className="om-scenario-stage-pill-title">{item.label}</span>
             </span>
             <div className="om-scenario-stage-page-tools">
@@ -677,10 +679,10 @@ export function ScenarioStage({
                     { id: 'mobile', icon: 'smartphone-line', label: 'Mobile' },
                   ] as const
                 ).map(vp => (
-                  <IconButton
+                  <Button
                     key={vp.id}
                     variant={designViewport === vp.id ? 'secondary' : 'ghost'}
-                    size="sm"
+                    size="xs" className="size-ctl-sm"
                     type="button"
                     aria-pressed={designViewport === vp.id}
                     aria-label={t(vp.label)}
@@ -692,9 +694,9 @@ export function ScenarioStage({
               </div>
               <Button
                 variant="secondary"
-                size="sm"
+                size="xs"
                 type="button"
-                icon={<RemixIcon name="external-link-line" size={13} />}
+                icon={<RiExternalLinkLine size={13} />}
                 onClick={() => {
                   if (item.ref.type === 'design') onOpenDesignProject(item.ref.projectId);
                 }}
@@ -727,14 +729,14 @@ export function ScenarioStage({
           {topBar}
           <div className="om-scenario-stage-motion-footer">
             <div className="om-scenario-stage-motion-meta">
-              <RemixIcon name="film-line" size={18} />
+              <RiFilmLine size={18} />
               <strong>{item.label}</strong>
             </div>
             <Button
               variant="primary"
-              size="sm"
+              size="xs"
               type="button"
-              icon={<RemixIcon name="external-link-line" size={14} />}
+              icon={<RiExternalLinkLine size={14} />}
               onClick={() => void onOpenMotionProject(projectId)}
             >
               {t('Open in Motion')}
@@ -770,7 +772,7 @@ export function ScenarioStage({
             </span>
             {activeStepGenerating && (
               <span className="om-scenario-stage-pill om-scenario-stage-pill--live" role="status">
-                <RemixIcon name="loader-4-line" size={13} className="om-scenario-spin" />
+                <RiLoader4Line size={13} className="om-scenario-spin" />
                 <span>{t('Generating…')}</span>
               </span>
             )}
@@ -783,16 +785,17 @@ export function ScenarioStage({
           data-slide-kind={currentSlide?.kind ?? 'showcase'}
         >
           {canNavigate && (
-            <IconButton
+            <Button
               variant="plain"
               size="sm"
               type="button"
               className="om-scenario-stage-nav om-scenario-stage-nav--prev"
               aria-label={t('Previous preview')}
               title={t('Previous preview')}
-              icon={<RemixIcon name="arrow-left-s-line" size={18} />}
               onClick={handlePrev}
-            />
+            >
+              <RiArrowLeftSLine size={18} />
+            </Button>
           )}
 
           <div key={currentSlide?.id ?? 'empty'} className="om-scenario-stage-slide">
@@ -800,16 +803,17 @@ export function ScenarioStage({
           </div>
 
           {canNavigate && (
-            <IconButton
+            <Button
               variant="plain"
               size="sm"
               type="button"
               className="om-scenario-stage-nav om-scenario-stage-nav--next"
               aria-label={t('Next preview')}
               title={t('Next preview')}
-              icon={<RemixIcon name="arrow-right-s-line" size={18} />}
               onClick={handleNext}
-            />
+            >
+              <RiArrowRightSLine size={18} />
+            </Button>
           )}
         </div>
       </div>
@@ -839,16 +843,17 @@ export function ScenarioStage({
               />
             );
           })}
-          <IconButton
+          <Button
             variant="plain"
             size="md"
             type="button"
             className="om-scenario-filmstrip-add"
             aria-label={t('Open assets')}
             title={t('Assets ({count})', { count: poolItems.length })}
-            icon={<RemixIcon name="add-line" size={18} />}
             onClick={onOpenAssets}
-          />
+          >
+            <RiAddLine size={18} />
+          </Button>
         </div>
       </div>
     </section>

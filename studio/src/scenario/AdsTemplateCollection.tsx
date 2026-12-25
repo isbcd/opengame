@@ -1,9 +1,8 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { ScenarioId } from '../../../shared/scenarios';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import type { AssetDraft } from '../motion/AssetComposer';
 import { cinemaTemplates, type CinemaTemplate } from '../motion/cinemaTemplates';
 import { mediaEditorDestination, type StudioDestination } from '../motion/creativeStudios';
@@ -24,6 +23,7 @@ import {
   CURATED_SQUARE_IDS,
   interleaveMixedFormats,
   PRODUCT_CINEMA_IDS,
+  resolveCuratedTemplateTrackingModality,
   resolveItemFormat,
   sTierCuratedPool,
   type AdsCollectionTabId,
@@ -32,7 +32,7 @@ import {
   type UnifiedCollectionItem,
 } from './adsTemplateLayout';
 import { AdsTemplateRecreateDialog, type AdsTemplateDraft, type RecreateSinglePayload } from './AdsTemplateRecreateDialog';
-import { reportAdsClick } from './adsTracking';
+import { reportAdsClick, reportAdsTemplateFilterClear, reportAdsTemplateSearch } from './adsTracking';
 import type { CuratedAdTemplate } from './curatedAdTemplates';
 import {
   MARKETPLACE_INDUSTRY_BY_ID,
@@ -44,6 +44,7 @@ import {
   TIKTOK_UGC_INDUSTRY_BY_ID,
   tiktokUgcVideoTemplates,
 } from './tiktokUgcVideoTemplates';
+import { RiArrowDownSLine, RiCheckLine } from 'open-design-ui/icons';
 
 export type AdsVerticalTrack = 'game' | 'commerce';
 
@@ -63,7 +64,12 @@ export function AdsTemplateCollection({
   activeSkillId?: string | null;
   onSelectSkill: (skillId: string) => void;
   onOpenScenario?: (id: ScenarioId) => void;
-  onApplyStyleTemplate?: (template: CuratedAdTemplate, scenarioId: ScenarioId) => void;
+  onApplyStyleTemplate?: (
+    template: CuratedAdTemplate,
+    scenarioId: ScenarioId,
+    uploadedReference?: RecreateSinglePayload['uploadedReference'],
+    customProductPreview?: string | null,
+  ) => void;
   onCreate?: (destination: StudioDestination, draft?: AssetDraft) => void;
 }) {
   const { locale, t } = useI18n();
@@ -130,6 +136,12 @@ export function AdsTemplateCollection({
 
   const [industry, setIndustry] = useState<KitIndustryCategoryId>('all');
   const [query, setQuery] = useState('');
+  const searchStartedAtRef = useRef<number>(Date.now());
+  const lastTrackedSearchRef = useRef<string>('');
+  const handleQueryChange = useCallback((next: string) => {
+    searchStartedAtRef.current = Date.now();
+    setQuery(next);
+  }, []);
   const [recreateTarget, setRecreateTarget] = useState<{
     template: CuratedAdTemplate;
     aspect: string;
@@ -210,8 +222,6 @@ export function AdsTemplateCollection({
       ...mpProductItems,
       ...mpPromoItems,
       ...mpLandingItems,
-      ...ugcVideoItems,
-      ...tiktokVideoItems,
       ...sTierCuratedPool.map(toCuratedItem),
     ];
     const featuredMix = mixStage(
@@ -221,7 +231,7 @@ export function AdsTemplateCollection({
     );
 
     return {
-      all: featuredMix,
+      all: [...ugcVideoItems, ...tiktokVideoItems, ...featuredMix],
       product: productItems,
       landing: landingItems,
       ugc: ugcItems,
@@ -242,7 +252,7 @@ export function AdsTemplateCollection({
             MARKETPLACE_INDUSTRY_BY_ID[item.curated.id] ??
             classifyTemplateIndustry(item.curated);
           if (itemIndustry !== industry) return false;
-        } else if (industry !== 'beauty' && industry !== 'wellness') {
+        } else if (industry !== 'beauty') {
           return false;
         }
       }
@@ -263,6 +273,30 @@ export function AdsTemplateCollection({
 
   const activeIndustryOption =
     KIT_INDUSTRY_OPTIONS.find(opt => opt.id === industry) ?? KIT_INDUSTRY_OPTIONS[0];
+
+  const latestQueryRef = useRef(query);
+  latestQueryRef.current = query;
+  const latestResultCountRef = useRef(currentItems.length);
+  latestResultCountRef.current = currentItems.length;
+
+  useEffect(() => {
+    if (!normalizedQuery) {
+      lastTrackedSearchRef.current = '';
+      return;
+    }
+    if (!active) return;
+    if (lastTrackedSearchRef.current === normalizedQuery) return;
+    const startedAt = searchStartedAtRef.current;
+    const timer = window.setTimeout(() => {
+      lastTrackedSearchRef.current = normalizedQuery;
+      reportAdsTemplateSearch(
+        latestQueryRef.current.trim(),
+        latestResultCountRef.current,
+        Math.max(0, Date.now() - startedAt),
+      );
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [active, normalizedQuery]);
 
   const justifiedRows = useMemo(() => {
     const formatted: FormattedItem[] = currentItems.map(item => ({
@@ -300,10 +334,12 @@ export function AdsTemplateCollection({
   );
 
   const handleOpenCurated = (item: CuratedAdTemplate, format: TemplateFormatSpec, position: number) => {
+    const trackingModality = resolveCuratedTemplateTrackingModality(item);
     reportAdsClick('ads_templates', 'open_template', {
       templateId: item.id,
       position,
-      modality: item.createModality === 'video' ? 'video' : 'image',
+      modality: trackingModality === 'video' ? 'video' : 'image',
+      workTypeHint: trackingModality,
     });
     setRecreateTarget({ template: item, aspect: format.ratio });
   };
@@ -342,7 +378,12 @@ export function AdsTemplateCollection({
   const handleUpgradeToKitFromModal = (scenarioId: ScenarioId, payload: RecreateSinglePayload) => {
     setRecreateTarget(null);
     if (onApplyStyleTemplate) {
-      onApplyStyleTemplate(payload.template, scenarioId);
+      onApplyStyleTemplate(
+        payload.template,
+        scenarioId,
+        payload.uploadedReference ?? null,
+        payload.customProductPreview ?? null,
+      );
       return;
     }
     seedAdsStudioFromTemplate(scenarioId, payload, locale === 'zh-CN');
@@ -421,7 +462,7 @@ export function AdsTemplateCollection({
                   aria-label={t('Filter by category')}
                 >
                   <span>{t(activeIndustryOption.labelKey)}</span>
-                  <RemixIcon name="arrow-down-s-line" size={13} className="om-sume-select-caret" aria-hidden="true" />
+                  <RiArrowDownSLine size={13} className="om-sume-select-caret" aria-hidden="true" />
                 </Button>
               }
             >
@@ -430,11 +471,16 @@ export function AdsTemplateCollection({
                   key={opt.id}
                   className="om-sume-select-item"
                   data-selected={opt.id === industry ? 'true' : undefined}
-                  onClick={() => setIndustry(opt.id)}
+                  onClick={() => {
+                    if (opt.id !== industry) {
+                      reportAdsClick('ads_templates', 'filter_option', { filterValue: opt.id });
+                    }
+                    setIndustry(opt.id);
+                  }}
                 >
                   <span className="om-sume-select-item-row">
                     <span>{t(opt.labelKey)}</span>
-                    {opt.id === industry ? <RemixIcon name="check-line" size={13} aria-hidden="true" /> : null}
+                    {opt.id === industry ? <RiCheckLine size={13} aria-hidden="true" /> : null}
                   </span>
                 </MenuItem>
               ))}
@@ -443,7 +489,7 @@ export function AdsTemplateCollection({
               className="om-ads-template-search"
               label={t('Search templates or category…')}
               value={query}
-              onChange={setQuery}
+              onChange={handleQueryChange}
             />
           </div>
         </div>
@@ -454,9 +500,10 @@ export function AdsTemplateCollection({
           <span>{t('No matching templates.')}</span>
           <Button
             type="button"
-            size="sm"
+            size="xs"
             variant="secondary"
             onClick={() => {
+              reportAdsTemplateFilterClear();
               setQuery('');
               setIndustry('all');
             }}

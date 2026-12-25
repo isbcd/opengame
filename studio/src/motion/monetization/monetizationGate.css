@@ -25,6 +25,13 @@
   box-shadow: var(--motion-shadow-lg);
   color: var(--motion-text);
   overflow: hidden;
+  outline: none;
+}
+
+.om-mg-popup:focus,
+.om-mg-popup:focus-visible {
+  outline: none !important;
+  box-shadow: var(--motion-shadow-lg);
 }
 
 :where([data-theme="paper"]) .om-mg-popup {
@@ -105,18 +112,14 @@
 }
 
 .om-mg-tag[data-tone="yearend"] {
-  background: color-mix(in srgb, var(--motion-yearend-arcade-orchid) 16%, transparent);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 20%, transparent);
   color: var(--motion-yearend-arcade-badge-fg);
   font-weight: var(--motion-weight-semibold);
 }
 
 :where([data-theme="paper"]) .om-mg-tag[data-tone="yearend"] {
-  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 12%, transparent);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 14%, transparent);
   color: var(--motion-yearend-arcade-extrude-1);
-}
-
-.om-mg-popup:focus {
-  outline: none;
 }
 
 .om-mg-close {
@@ -249,10 +252,10 @@
   border-radius: var(--motion-radius-md);
   background: linear-gradient(
     108deg,
-    color-mix(in srgb, var(--motion-yearend-arcade-violet) 34%, var(--motion-panel)) 0%,
-    color-mix(in srgb, var(--motion-yearend-arcade-neon) 34%, var(--motion-panel)) 100%
+    color-mix(in srgb, var(--motion-panel) 20%, var(--motion-yearend-arcade-violet)) 0%,
+    color-mix(in srgb, var(--motion-panel) 20%, var(--motion-yearend-arcade-neon)) 100%
   );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--motion-yearend-arcade-white) 10%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--motion-yearend-arcade-white) 14%, transparent);
   color: var(--motion-yearend-arcade-white);
 }
 
@@ -297,10 +300,11 @@
 :where([data-theme="paper"]) .om-mg-promo {
   background: linear-gradient(
     108deg,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 12%, var(--motion-inset)) 0%,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 20%, var(--motion-inset)) 100%
+    color-mix(in srgb, var(--motion-yearend-arcade-violet) 12%, var(--motion-panel)) 0%,
+    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 20%, var(--motion-panel)) 100%
   );
-  color: var(--motion-strong);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--motion-yearend-arcade-violet) 20%, transparent);
+  color: var(--motion-yearend-arcade-extrude-1);
 }
 
 :where([data-theme="paper"]) .om-mg-promo-icon {
@@ -308,19 +312,38 @@
 }
 
 :where([data-theme="paper"]) .om-mg-promo-badge {
-  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 12%, transparent);
-  color: var(--motion-yearend-arcade-extrude-1);
+  background: var(--motion-yearend-arcade-violet);
+  color: var(--motion-yearend-arcade-white);
 }
 
 .om-mg-status {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: flex-start;
   gap: var(--motion-space-8);
   padding: var(--motion-space-8) var(--motion-space-10);
   border-radius: var(--motion-radius-md);
   font-size: var(--motion-text-xs);
+  line-height: 1.45;
   color: var(--motion-text);
   background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+}
+
+.om-mg-status svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.om-mg-status > span {
+  flex: 1 1 180px;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.om-mg-status[data-tone="warn"] {
+  background: color-mix(in srgb, var(--motion-warning) 14%, transparent);
+  color: var(--motion-warning);
 }
 
 .om-mg-status[data-tone="success"] {
