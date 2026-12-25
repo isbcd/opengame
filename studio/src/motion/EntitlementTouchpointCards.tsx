@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { Button } from 'open-design-ui/button';
-import { RemixIcon } from '../icons/RemixIcons';
+import { Button } from 'open-design-ui-studio/button';
+import { RiFolderOpenLine, RiLoginBoxLine } from 'open-design-ui-studio/icons';
 import { useI18n } from '../i18n/I18n';
 import { newCampaignEntryId } from './campaignAttribution';
 import {
@@ -53,14 +53,12 @@ export function AssetsGuestEmptyState({ suppressViewTracking = false }: { suppre
   return (
     <section className="om-assets-guest-empty" aria-label={t('Sign in to access your asset library')}>
       <div className="om-assets-guest-icon" aria-hidden="true">
-        <RemixIcon name="folder-open-line" size={28} />
+        <RiFolderOpenLine size={28} />
       </div>
-      <h2 className="om-title">{t('Sign in to access your asset library')}</h2>
-      <p className="om-muted">{t('Your generated images, videos, audio clips, and reusable media stay synced across devices once you sign in.')}</p>
+      <h2 className="text-[length:var(--od-text-title)] font-semibold text-(--od-strong)">{t('Sign in to access your asset library')}</h2>
+      <p className="text-(--od-muted)">{t('Your generated images, videos, audio clips, and reusable media stay synced across devices once you sign in.')}</p>
       <Button
-        variant="plain"
-        className="om-button h-auto"
-        data-primary
+        variant="primary"
         onClick={() => {
           const clickedEntryId = entryIdRef.current;
           if (!isTrackingV2Protocol()) {
@@ -75,10 +73,10 @@ export function AssetsGuestEmptyState({ suppressViewTracking = false }: { suppre
             hook_id: 'onboarding_signin',
             entry_id: clickedEntryId,
           });
-          openEntitlementModal({ mode: 'guest', hookId: 'assets_empty', entryId: clickedEntryId });
+          openEntitlementModal({ mode: 'guest', hookId: 'assets_empty', entryId: clickedEntryId, signInClickTracked: true });
         }}
       >
-        <RemixIcon name="login-box-line" size={16} />
+        <RiLoginBoxLine size={16} />
         {t('Sign in with OpenDesign')}
       </Button>
     </section>

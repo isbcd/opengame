@@ -162,7 +162,22 @@ export function MonetizationGateModal() {
   const gate = useMonetizationGate();
   const openSubscriptionSettings = useOptionalWorkspaceChrome()?.openSubscriptionSettings;
   const { account, refresh } = useAccountSummary({ eager: false });
+  const storedHostedAccount = getHostedSubscriptionAccount();
+  const rawCloudAccount = account as CloudAccountSummary | null;
+  const hostedAccount = rawCloudAccount
+    ? {
+        ...storedHostedAccount,
+        ...rawCloudAccount,
+        appUserId: rawCloudAccount.appUserId ?? storedHostedAccount?.appUserId,
+        activeWorkspace: rawCloudAccount.activeWorkspace ?? storedHostedAccount?.activeWorkspace,
+        workspaces: rawCloudAccount.workspaces ?? storedHostedAccount?.workspaces,
+        authMode: rawCloudAccount.authMode ?? storedHostedAccount?.authMode,
+      }
+    : storedHostedAccount;
+  const billingNotice = resolveWorkspaceBillingNotice(hostedAccount);
+  const isTeamNonOwner = billingNotice.isTeamNonOwner;
   const campaign = useBlackFridayActive();
+  const effectiveCampaign = campaign && !isTeamNonOwner;
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(gate?.pageName ?? 'creative_studio') });
   const routeCtxRef = useRef(routeCtx);
   routeCtxRef.current = routeCtx;
@@ -254,7 +269,7 @@ export function MonetizationGateModal() {
       ...(gate.modality ? { modality: gate.modality } : {}),
       ...gateTemplateTrackingIds(resolveTemplateAttribution(gate)),
       entry_id: effectiveEntryId,
-      ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
+      ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign: effectiveCampaign }),
     });
 
     void refresh(true).then(summary => {
@@ -265,7 +280,7 @@ export function MonetizationGateModal() {
         quota: quotaShare(summary?.quota),
       };
     });
-  }, [gate, campaign, initialEntryId, refresh]);
+  }, [gate, effectiveCampaign, initialEntryId, refresh]);
 
   const runOnRecovered = useCallback(async (target: MonetizationGateRequest) => {
     const scheduleClose = () => {
@@ -395,20 +410,6 @@ export function MonetizationGateModal() {
   const hookId = gate.hookId ?? (isPlanNotIncluded ? 'studio_free_gate' : defaultGateHookId(gate.kind));
   const source = gateEntrySource(gate);
   const pageName = gate.pageName ?? 'creative_studio';
-  const storedHostedAccount = getHostedSubscriptionAccount();
-  const rawCloudAccount = account as CloudAccountSummary | null;
-  const hostedAccount = rawCloudAccount
-    ? {
-        ...storedHostedAccount,
-        ...rawCloudAccount,
-        appUserId: rawCloudAccount.appUserId ?? storedHostedAccount?.appUserId,
-        activeWorkspace: rawCloudAccount.activeWorkspace ?? storedHostedAccount?.activeWorkspace,
-        workspaces: rawCloudAccount.workspaces ?? storedHostedAccount?.workspaces,
-        authMode: rawCloudAccount.authMode ?? storedHostedAccount?.authMode,
-      }
-    : storedHostedAccount;
-  const billingNotice = resolveWorkspaceBillingNotice(hostedAccount);
-  const isTeamNonOwner = billingNotice.isTeamNonOwner;
   const accountPlanRaw = account?.state === 'signed-in' ? account.plan : undefined;
   const isPaidAccount = classifyBalanceGateAudience(accountPlanRaw) === 'paid';
   const isUltra = isUltraPlanTier(accountPlanRaw);
@@ -476,7 +477,7 @@ export function MonetizationGateModal() {
       ...(gate?.modality ? { modality: gate.modality } : {}),
       ...gateTemplateTrackingIds(resolveTemplateAttribution(gate)),
       entry_id: activeEntryId,
-      ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
+      ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign: effectiveCampaign }),
     });
     trackV2ElementClicked(
       {
@@ -548,7 +549,7 @@ export function MonetizationGateModal() {
         ...clickTrackingIds,
         entry_id: activeEntryId,
         destination: 'amr_plans',
-        ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
+        ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign: effectiveCampaign }),
       });
       setPollTimedOut(false);
       setPolling(true);
@@ -578,7 +579,7 @@ export function MonetizationGateModal() {
         ...clickTrackingIds,
         entry_id: activeEntryId,
         destination,
-        ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
+        ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign: effectiveCampaign }),
       }),
     });
     setPollTimedOut(false);
@@ -590,7 +591,7 @@ export function MonetizationGateModal() {
       ...(gate?.studioId ? { studio_id: gate.studioId } : {}),
       ...(gate?.modality ? { modality: gate.modality } : {}),
       entry_id: resolvedEntryIdRef.current,
-      ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
+      ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign: effectiveCampaign }),
     });
     setPollTimedOut(false);
     void checkEntitlementNow(false);
