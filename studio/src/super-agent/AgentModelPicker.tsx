@@ -18,7 +18,7 @@ import './chatModelPreviews.css';
 import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
-import { observeCloudPickerReturns } from '../motion/useAgentRuntimes';
+import { useCloudPickerReturns } from '../motion/useAgentRuntimes';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from '../motion/campaignAttribution';
 import { markExternalCheckoutPending, useCloudWebMode } from '../motion/entitlementModalBus';
@@ -154,9 +154,7 @@ export function AgentModelPicker({
   side?: 'top' | 'bottom';
 }) {
   const { locale, t } = useI18n();
-  useEffect(() => {
-    if (open && activeRuntime?.id === PILOT_RUNTIME_ID) return observeCloudPickerReturns();
-  }, [open, activeRuntime?.id]);
+  useCloudPickerReturns(open && activeRuntime?.id === PILOT_RUNTIME_ID);
   const campaign = useBlackFridayActive();
   const { account, error: accountError } = useAccountSummary({ eager: open });
   const trial = activeRuntime?.id === PILOT_RUNTIME_ID && !onGuestPick && !accountError

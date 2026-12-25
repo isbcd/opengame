@@ -11,7 +11,7 @@ import { EntitlementModalHost } from '../motion/EntitlementModalHost';
 import { markExternalCheckoutPending } from '../motion/entitlementModalBus';
 import { AgentSettings } from '../motion/AgentSettings';
 import { setPrivateSwrIdentity } from '../motion/swrCache';
-import { resetAgentRuntimesCacheForTest, useAgentRuntimes } from '../motion/useAgentRuntimes';
+import { notifyRuntimesChanged, resetAgentRuntimesCacheForTest, useAgentRuntimes } from '../motion/useAgentRuntimes';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { clearSuperAgentCache } from './superAgentClient';
 import { SuperAgentWorkspace } from './SuperAgentWorkspace';
@@ -549,7 +549,7 @@ it('keeps loaded models visible without a loading state during background refres
   expect(previous).toBeTruthy();
   const request = Promise.withResolvers<Response>();
   globalThis.fetch = () => request.promise;
-  await act(async () => { window.dispatchEvent(new Event('motion:account-changed')); });
+  await act(async () => notifyRuntimesChanged());
   expect(latest.data).toBe(previous);
   expect(latest.loading).toBe(false);
   await act(async () => request.resolve(Response.json(makeRuntimesPayload(true))));

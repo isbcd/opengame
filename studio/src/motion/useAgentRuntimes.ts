@@ -96,7 +96,13 @@ function refreshOnCloudReturn() {
   notifyRuntimesChanged();
 }
 
-export function observeCloudPickerReturns() {
+export function useCloudPickerReturns(open: boolean) {
+  useEffect(() => {
+    if (open) return observeCloudPickerReturns();
+  }, [open]);
+}
+
+function observeCloudPickerReturns() {
   if (++cloudSubscribers === 1) {
     window.addEventListener('focus', refreshOnCloudReturn);
     document.addEventListener('visibilitychange', refreshOnCloudReturn);

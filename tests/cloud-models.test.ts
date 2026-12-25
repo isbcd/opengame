@@ -17,6 +17,7 @@ import {
   splitModelValue,
   type CloudModel,
 } from '../gateway/cloud/pilot/models.ts';
+import { runtimeEnv } from '../shared/runtime-env.ts';
 import { pilotPreviewModels } from '../gateway/cloud/pilot/preview-models.ts';
 import { AgentRuntimeRegistry, cloudRuntimeDirectory } from '../gateway/agent-runtimes.ts';
 import type { PilotAccess } from '../gateway/cloud/pilot/authorization.ts';
@@ -214,13 +215,14 @@ describe('cloud model image input', () => {
 
 describe('public cloud model catalog and fallback', () => {
   it('shares only the public picker catalog for 60 seconds and retains it on timeout', async t => {
-    const saved = process.env.PILOT_URLS;
-    process.env.PILOT_URLS = 'https://pilot.example.test';
+    const env = runtimeEnv.source;
+    const saved = env.PILOT_URLS;
+    env.PILOT_URLS = 'https://pilot.example.test';
     resetCloudModelCacheForTest();
     t.after(() => {
       resetCloudModelCacheForTest();
-      if (saved === undefined) delete process.env.PILOT_URLS;
-      else process.env.PILOT_URLS = saved;
+      if (saved === undefined) delete env.PILOT_URLS;
+      else env.PILOT_URLS = saved;
     });
     let now = Date.now();
     t.mock.method(Date, 'now', () => now);
@@ -254,7 +256,7 @@ describe('public cloud model catalog and fallback', () => {
     now += 60_000;
     assert.equal((await quiet(read)).previewModels?.[0].label, 'Revision 3');
     assert.equal(reads, 4);
-    process.env.PILOT_URLS = 'https://other.example.test';
+    env.PILOT_URLS = 'https://other.example.test';
     assert.equal((await quiet(read)).previewModels, undefined);
     assert.equal(reads, 5);
   });
