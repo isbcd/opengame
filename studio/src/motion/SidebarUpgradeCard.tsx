@@ -7,8 +7,10 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { isDesktopApp } from '../utils/platformHost';
 import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
+import { useIsActiveSignupGrantCardVisible } from './SidebarLoginBonusCard';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
-import { useAccountSummary } from './AccountSettings';
+import { useAccountSummary, type CloudAccountSummary } from './AccountSettings';
+import { resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import {
   campaignPricingHref,
   campaignPricingUrl,
@@ -105,8 +107,10 @@ export function SidebarUpgradeCard({
   const isGoOrPlusPlan = isGoOrPlusPlanTier(rawPlan);
   const isPaidPlan = isGoOrPlusPlan || isProPlan || isMaxPlan || isUltraPlan;
 
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null).isTeamNonOwner;
   const guestOffer = useSignupGrantOffer(cloudWeb && account?.state === 'signed-out');
-  const hidden = Boolean(defaultSignupGrantImageModel(guestOffer)) || (isUltraPlan && billingInterval !== 'month');
+  const activeGrantCardVisible = useIsActiveSignupGrantCardVisible(account, !cloudWeb);
+  const hidden = isTeamNonOwner || Boolean(defaultSignupGrantImageModel(guestOffer)) || activeGrantCardVisible || (isUltraPlan && billingInterval !== 'month');
   const ready = readiness === 'ready' && (!isPaidPlan || Boolean(billingInterval));
   const isYearEndActive = campaign && ready;
 
@@ -141,7 +145,7 @@ export function SidebarUpgradeCard({
   if (readiness === 'pending') {
     const pendingClassName = collapsed ? `${styles.card} ${styles.cardCollapsed}` : styles.card;
     return (
-      <section className={pendingClassName}
+      <div className={pendingClassName}
         data-upgrade-state="pending" aria-hidden="true" inert style={{ visibility: 'hidden' }}>
         {!collapsed && <>
           <span className={styles.title}><br /></span>
@@ -153,7 +157,7 @@ export function SidebarUpgradeCard({
           </div>
           <span className={styles.cta} />
         </>}
-      </section>
+      </div>
     );
   }
   if (!ready) {
@@ -208,7 +212,7 @@ export function SidebarUpgradeCard({
           : [
               t('**Nano Banana 3 2K & HappyWan** unlimited'),
               t('**High-speed queue** & larger monthly pool'),
-              t('**Higher concurrency** for batch game builds'),
+              t('**Higher concurrency** for parallel cloud builds'),
             ];
       case 'annual-low':
         return isYearEndActive
@@ -233,7 +237,7 @@ export function SidebarUpgradeCard({
         return isYearEndActive
           ? [
               t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
-              t('**10 flagships unlimited** for art, video & 3D'),
+              t('**10 flagships unlimited** across all studios'),
               t('**Go from $7/mo** · instant cloud access'),
             ]
           : [
@@ -271,6 +275,10 @@ export function SidebarUpgradeCard({
   const ariaLabel = `${heading} · ${ctaLabel}`;
 
   function open(event: MouseEvent<HTMLAnchorElement>) {
+    if (isTeamNonOwner) {
+      event.preventDefault();
+      return;
+    }
     const clickedEntryId = entryId;
     (onCheckout ?? markCheckoutReturn)(clickedEntryId);
     const method = interactionMethod(event);

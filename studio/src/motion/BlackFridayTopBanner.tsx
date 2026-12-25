@@ -5,7 +5,8 @@ import { Button } from 'open-design-ui/button';
 import { isDesktopApp, openBillingAndRefreshOnFocus } from '../utils/platformHost';
 import { useI18n } from '../i18n/I18n';
 import styles from './BlackFridayTopBanner.module.css';
-import { useAccountSummary } from './AccountSettings';
+import { useAccountSummary, type CloudAccountSummary } from './AccountSettings';
+import { resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import { COUNTDOWN_CYCLE_SECONDS, blackFridayActive, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, readBlackFridayCountdown } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { CreativePage } from './exploreTracking';
@@ -52,6 +53,8 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
   const { locale, t } = useI18n();
   const { account, error } = useAccountSummary();
   const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null).isTeamNonOwner;
+  const hiddenByBillingScope = isUltra || isTeamNonOwner;
   const [time, setTime] = useState(() => readBlackFridayCountdown());
   const bannerRef = useRef<HTMLElement>(null);
   const { content: placements, status: cmsStatus } = useGlobalPlacementsState(locale);
@@ -64,8 +67,8 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
   // fall back to native campaign rendering if Prism is unreachable (`error`).
   const cmsEmpty = cmsStatus === 'ready' && cmsNotices.length === 0;
   const reserve = !cmsEmpty && (waitingForAccount || (cmsPending && readiness === 'ready' && !startedColdRef.current));
-  const hidden = isUltra || cmsPending || cmsEmpty || readiness !== 'ready';
-  const mounted = !hidden || (reserve && !isUltra);
+  const hidden = hiddenByBillingScope || cmsPending || cmsEmpty || readiness !== 'ready';
+  const mounted = !hidden || (reserve && !hiddenByBillingScope);
   const [slideIndex, setSlideIndex] = useState(0);
   const [rotationPaused, setRotationPaused] = useState(false);
   const activeCmsNotice = cmsNotices.length > 0 ? cmsNotices[slideIndex % cmsNotices.length] : null;
