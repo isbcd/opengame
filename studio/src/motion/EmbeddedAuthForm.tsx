@@ -181,9 +181,10 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
     </>}
     {emailEnabled && <form onSubmit={onSubmit}>
       {initial ? <>
-        <div className="om-auth-offer">{english
-          ? <>Sign up with your work email for <strong>2× free credits.</strong></>
-          : t('Sign up with your work email for 2× free credits.')}</div>
+        <div className="om-auth-offer">
+          {t('Sign up with your work email for **2× free credits.**').split('**').map((part, index) =>
+            index % 2 ? <strong key={index}>{part}</strong> : part)}
+        </div>
         <input className="om-field om-auth-control" type="email" name="email"
           aria-invalid={errorCode === 'EMAIL_DOMAIN_BLOCKED'} autoComplete="email" required maxLength={254}
           aria-label={t(english ? 'Email address' : 'Email')} placeholder={t(props.compact ? 'Enter your email address' : 'Enter your email address (work email recommended)')}

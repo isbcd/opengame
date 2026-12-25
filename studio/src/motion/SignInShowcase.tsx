@@ -22,23 +22,20 @@ function useMotionAllowed() {
 
 function Artwork({ card, motion }: { card: ShowcaseCard; motion: boolean }) {
   const { t } = useI18n();
-  const [remote, setRemote] = useState(() => Boolean(card.poster && canLoadShowcase()));
-  const [ready, setReady] = useState(false);
+  const [status, setStatus] = useState(() => card.poster && canLoadShowcase() ? 'loading' : 'fallback');
+  const ready = status === 'ready';
   const poster = useRef<HTMLImageElement>(null);
   useEffect(() => {
-    if (!remote || !poster.current) return;
-    let disposed = false;
-    const fallback = () => { if (!disposed) setRemote(false); };
-    const timer = window.setTimeout(fallback, showcaseTimeout);
-    void poster.current.decode().then(() => {
-      if (!disposed) setReady(true);
-    }, fallback).finally(() => clearTimeout(timer));
-    return () => { disposed = true; clearTimeout(timer); };
-  }, [remote]);
+    if (status !== 'loading' || !poster.current) return;
+    const finish = (next: 'ready' | 'fallback') => setStatus(current => current === 'loading' ? next : current);
+    const timer = window.setTimeout(() => finish('fallback'), showcaseTimeout);
+    void poster.current.decode().then(() => finish('ready'), () => finish('fallback'));
+    return () => clearTimeout(timer);
+  }, [status]);
 
   return <div className="om-auth-tile" data-art={card.slot}>
     {!ready && <img src={card.fallback} alt="" />}
-    {remote && <img ref={poster} src={card.poster?.url} alt="" hidden={!ready} decoding="async" />}
+    {status !== 'fallback' && <img ref={poster} src={card.poster?.url} alt="" hidden={!ready} decoding="async" />}
     {motion && ready && card.clip && <video src={card.clip.url} autoPlay muted playsInline loop
       onPlaying={event => { event.currentTarget.dataset.playing = 'true'; }}
       onError={event => { delete event.currentTarget.dataset.playing; }} />}

@@ -276,14 +276,14 @@
   box-shadow: var(--motion-auth-collage-shadow);
   color: var(--motion-auth-collage-ink);
 }
-.om-auth-tile[data-art="viral"] { left: 19.4%; top: 0; width: 29%; height: 22%; }
-.om-auth-tile[data-art="ad"] { left: 5.8%; top: 14%; width: 17.7%; height: 13.6%; }
-.om-auth-tile[data-art="worlds"] { right: 0; top: 14%; width: 31.7%; height: 17.8%; }
-.om-auth-tile[data-art="games"] { right: 21.7%; top: 4.9%; width: 16.5%; height: 12.7%; }
-.om-auth-tile[data-art="systems"] { left: 0; bottom: 22.5%; width: 25.4%; height: 14.6%; }
-.om-auth-tile[data-art="prototype"] { left: 14.2%; bottom: 10.8%; width: 34.4%; height: 15.9%; }
-.om-auth-tile[data-art="image"] { right: 8.6%; bottom: 0; width: 36.8%; height: 18.2%; }
-.om-auth-tile[data-art="brand"] { right: 4.4%; bottom: 14.7%; width: 13.8%; height: 10.6%; }
+.om-auth-tile[data-art="viral"] { left: 19.4%; top: 0; width: 29%; height: min(22%, 28.6cqw); }
+.om-auth-tile[data-art="ad"] { left: 5.8%; top: min(14%, 18.2cqw); width: 17.7%; height: min(13.6%, 17.7cqw); }
+.om-auth-tile[data-art="worlds"] { right: 0; top: min(14%, 18.2cqw); width: 31.7%; height: min(17.8%, 23.1cqw); }
+.om-auth-tile[data-art="games"] { right: 21.7%; top: min(4.9%, 6.4cqw); width: 16.5%; height: min(12.7%, 16.5cqw); }
+.om-auth-tile[data-art="systems"] { left: 0; bottom: min(22.5%, 29.2cqw); width: 25.4%; height: min(14.6%, 19.0cqw); }
+.om-auth-tile[data-art="prototype"] { left: 14.2%; bottom: min(10.8%, 14.0cqw); width: 34.4%; height: min(15.9%, 20.7cqw); }
+.om-auth-tile[data-art="image"] { right: 8.6%; bottom: 0; width: 36.8%; height: min(18.2%, 23.7cqw); }
+.om-auth-tile[data-art="brand"] { right: 4.4%; bottom: min(14.7%, 19.1cqw); width: 13.8%; height: min(10.6%, 13.8cqw); }
 .om-auth-tile[data-art="brand"]::after {
   content: "";
   position: absolute;
@@ -304,7 +304,7 @@
   display: flex;
   align-items: end;
   min-height: 44%;
-  padding: var(--motion-space-10) 7%;
+  padding: min(var(--motion-space-10), 8%) 7%;
   overflow-wrap: anywhere;
   background: var(--motion-auth-caption);
   font-size: var(--motion-text-step-10);
