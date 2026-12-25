@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, it } from 'node:test';
+import { describe, it, type TestContext } from 'node:test';
 import {
   CloudTurnError,
   cloudModelAcceptsImages,
@@ -214,7 +214,7 @@ describe('cloud model image input', () => {
 });
 
 describe('public cloud model catalog and fallback', () => {
-  it('shares only the public picker catalog for 60 seconds and retains it on timeout', async t => {
+  function setupPickerCatalog(t: TestContext) {
     const env = runtimeEnv.source;
     const saved = env.PILOT_URLS;
     env.PILOT_URLS = 'https://pilot.example.test';
@@ -224,6 +224,11 @@ describe('public cloud model catalog and fallback', () => {
       if (saved === undefined) delete env.PILOT_URLS;
       else env.PILOT_URLS = saved;
     });
+    return env;
+  }
+
+  it('shares only the public picker catalog for 60 seconds and retains it on timeout', async t => {
+    const env = setupPickerCatalog(t);
     let now = Date.now();
     t.mock.method(Date, 'now', () => now);
     let down = true;
@@ -242,6 +247,10 @@ describe('public cloud model catalog and fallback', () => {
     assert.equal(cold.previewModels, undefined);
     assert.equal(cold.models[0].id, first.provider + '/' + first.id);
     assert.equal(reads, 1);
+    now += 4_999;
+    assert.deepEqual(await quiet(read), cold);
+    assert.equal(reads, 1, 'a cold failure also starts the retry cooldown');
+    now++;
     down = false;
     const [a, b] = await Promise.all([read(), read(second)]);
     assert.equal(reads, 2);
@@ -258,6 +267,47 @@ describe('public cloud model catalog and fallback', () => {
     assert.equal(reads, 4);
     env.PILOT_URLS = 'https://other.example.test';
     assert.equal((await quiet(read)).previewModels, undefined);
+    assert.equal(reads, 5);
+  });
+
+  it('bounds picker fallback by the last success across grants, cooldowns and recovery', async t => {
+    setupPickerCatalog(t);
+    let now = 0;
+    let reads = 0;
+    let down = false;
+    t.mock.method(Date, 'now', () => now);
+    const grants = pilotPreviewModels.slice(0, 2);
+    t.mock.method(globalThis, 'fetch', async () => {
+      reads++;
+      if (down) throw new DOMException('Timed out', 'TimeoutError');
+      return Response.json({ models: grants.map(model => ({ ...model, label: 'Version ' + reads })) });
+    });
+    const both = () => Promise.all(grants.map(async grant => {
+      const dir = await pilotPickerDirectory(normalizeModelList([grant]), '', 'signed-in');
+      assert.equal(dir.runtimes[0].status, 'online');
+      const agent = dir.runtimes[0].agents[0];
+      assert.deepEqual(agent.models.map(model => model.id), [grant.provider + '/' + grant.id]);
+      return agent.previewModels;
+    }));
+    const initial = await both();
+    assert.deepEqual(initial.map(rows => rows?.[0].id), [grants[1].id, grants[0].id]);
+    down = true;
+    now = 29 * 60_000;
+    assert.deepEqual(await quiet(both), initial);
+    assert.equal(reads, 2);
+    now = 30 * 60_000 - 1;
+    assert.deepEqual(await quiet(both), initial);
+    now += 2;
+    assert.deepEqual(await quiet(both), [undefined, undefined]);
+    assert.equal(reads, 3, 'the cooldown must not extend stale previews');
+    now += 5_000;
+    assert.deepEqual(await quiet(both), [undefined, undefined]);
+    assert.equal(reads, 4);
+    down = false;
+    now += 5_000;
+    const restored = await both();
+    assert.deepEqual(restored.map(rows => rows?.[0].id), [grants[1].id, grants[0].id]);
+    assert.deepEqual(restored.map(rows => rows?.[0].label), ['Version 5', 'Version 5']);
     assert.equal(reads, 5);
   });
 

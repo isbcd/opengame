@@ -48,6 +48,9 @@ class PublicModelFetchError extends Error {
 }
 
 const PICKER_CATALOG_TTL_MS = 60_000;
+const PICKER_CATALOG_MAX_AGE_MS = 30 * 60_000;
+const PICKER_RETRY_DELAY_MS = 5_000;
+let pickerRetry: { key: string; at: number } | null = null;
 let pendingPickerCatalog: { key: string; promise: Promise<CloudModel[] | null> } | null = null;
 let cachedPublicCatalog: { key: string; models: CloudModel[]; fetchedAt: number } | null = null;
 
@@ -65,6 +68,7 @@ function getCachedCloudModels(env: NodeJS.ProcessEnv = process.env): CloudModel[
 /** Clears the process-wide public cloud model cache (for tests). */
 export function resetCloudModelCacheForTest(): void {
   cachedPublicCatalog = null;
+  pickerRetry = null;
   pendingPickerCatalog = null;
 }
 
@@ -76,16 +80,29 @@ export async function guestPilotDirectory(origin: string, allowStaticFallback = 
   return cloudRuntimeDirectory(fallback, origin);
 }
 
+function cachedPickerCatalog(key: string, maxAgeMs: number): CloudModel[] | null {
+  if (cachedPublicCatalog?.key !== key || Date.now() - cachedPublicCatalog.fetchedAt >= maxAgeMs) return null;
+  return cachedPublicCatalog.models;
+}
+
 // Only the unauthenticated catalog is reusable. Each picker still filters it against its own grants.
-function pickerCatalog(): Promise<CloudModel[] | null> {
+async function pickerCatalog(): Promise<CloudModel[] | null> {
   const key = catalogCacheKey();
-  if (cachedPublicCatalog?.key === key && Date.now() - cachedPublicCatalog.fetchedAt < PICKER_CATALOG_TTL_MS) {
-    return Promise.resolve(cachedPublicCatalog.models);
+  const fresh = cachedPickerCatalog(key, PICKER_CATALOG_TTL_MS);
+  if (fresh) return fresh;
+  if (pickerRetry?.key === key && Date.now() < pickerRetry.at) {
+    return cachedPickerCatalog(key, PICKER_CATALOG_MAX_AGE_MS);
   }
   if (pendingPickerCatalog?.key === key) return pendingPickerCatalog.promise;
-  const promise = listPublicCloudModels({ retryOnColdStart: false, timeoutMs: 1000 }).finally(() => {
-    if (pendingPickerCatalog?.promise === promise) pendingPickerCatalog = null;
-  });
+  const promise = listPublicCloudModels({ freshOnly: true, retryOnColdStart: false, timeoutMs: 1000 })
+    .then(models => {
+      pickerRetry = models ? null : { key, at: Date.now() + PICKER_RETRY_DELAY_MS };
+      // Check age after the request too: the timeout may have crossed the fallback deadline.
+      return models ?? cachedPickerCatalog(key, PICKER_CATALOG_MAX_AGE_MS);
+    })
+    .finally(() => {
+      if (pendingPickerCatalog?.promise === promise) pendingPickerCatalog = null;
+    });
   pendingPickerCatalog = { key, promise };
   return promise;
 }
