@@ -133,11 +133,10 @@ const UPGRADE_ATTRIBUTION_QUERY_KEYS = [
   'od_ref_work',
   'ref',
   'test_run_id',
-  'od_placement_id',
+  'od_placement_id', 'od_campaign_id',
   'game_id',
-  'template_id',
-  // The plan a Studio gate recommends on Pricing; only known plan tiers pass sanitizeUpgradeAttributionValue.
-  'plan',
+  'template_id', 'hub_id',
+  'plan', 'plan_id', 'billing_cycle', 'interval', 'billing_interval', 'checkout',
   ...LANDING_ATTRIBUTION_KEYS,
 ] as const;
 
@@ -164,10 +163,11 @@ function resolveGuestPricingRedirectUrl(targetPath: string, config: AppConfig): 
   }
 }
 
-const RECOMMENDED_PLAN_VALUES = new Set(['plus', 'pro', 'max']);
-
+const RECOMMENDED_PLAN_VALUES = new Set(['go', 'plus', 'pro', 'max', 'ultra']), BILLING_CYCLE_VALUES = new Set(['monthly', 'yearly']);
 function sanitizeUpgradeAttributionValue(key: string, value: string | null): string | undefined {
-  if (key === 'plan') return value && RECOMMENDED_PLAN_VALUES.has(value.trim()) ? value.trim() : undefined;
+  if (key === 'plan' || key === 'plan_id') return value && RECOMMENDED_PLAN_VALUES.has(value.trim()) ? value.trim() : undefined;
+  if (key === 'billing_cycle' || key === 'interval' || key === 'billing_interval') return value && BILLING_CYCLE_VALUES.has(value.trim()) ? value.trim() : undefined;
+  if (key === 'checkout') return value?.trim() === 'auto' ? 'auto' : undefined;
   const landingKey = LANDING_ATTRIBUTION_KEYS.find(candidate => candidate === key);
   return landingKey ? sanitizeLandingAttributionValue(landingKey, value) : sanitizeOptionalShortString(value, 256);
 }
@@ -1280,10 +1280,15 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       sanitizeChallengeId: (raw) => sanitizeOptionalShortString(raw, 256),
     });
     const explicitChallengeKey = oneTapExplicitChallengeKey;
-    const oneTapRateLimit = createOneTapRateLimiter(
-      deps.authRateLimiter,
-      deps.config.TRUST_PROXY_HOPS,
-    );
+    const oneTapRateLimit = createOneTapRateLimiter(deps.authRateLimiter, deps.config.TRUST_PROXY_HOPS);
+    const invalidBody = { code: 'INVALID_ARGUMENT', error: 'Invalid JSON body', message: 'Invalid JSON body' };
+    // An unavailable session store must not be interpreted as a signed-out browser.
+    const hasBrowserSession = async (cookies: ReturnType<typeof parseCookies>) => {
+      const token = readBrowserSessionToken(cookies);
+      return Boolean(token && await resolveBrowserSession(deps.store, token, {
+        authMode: deps.config.AUTH_MODE, cache: deps.cache,
+      }));
+    };
 
     app.post('/auth/one-tap/challenge', async (c) => {
       c.header('Cache-Control', 'no-store');
@@ -1308,17 +1313,11 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         try {
           const parsed = await c.req.json();
           if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            return c.json(
-              { code: 'INVALID_ARGUMENT', error: 'Invalid JSON body', message: 'Invalid JSON body' },
-              400,
-            );
+            return c.json(invalidBody, 400);
           }
           rawBody = parsed as Record<string, unknown>;
         } catch {
-          return c.json(
-            { code: 'INVALID_ARGUMENT', error: 'Invalid JSON body', message: 'Invalid JSON body' },
-            400,
-          );
+          return c.json(invalidBody, 400);
         }
       }
 
@@ -1341,7 +1340,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       }
 
       const explicit = rawBody.explicit === true && embeddedAuthConfigured(deps.config) && Boolean(deps.cache);
-      const embeddedCookie = parseCookies(c.req.header('cookie'))[EMBEDDED_AUTH_COOKIE];
+      const cookies = parseCookies(c.req.header('cookie'));
+      if (!explicit && await hasBrowserSession(cookies)) return c.json({ code: 'SESSION_ACTIVE' }, 409);
+      const embeddedCookie = cookies[EMBEDDED_AUTH_COOKIE];
       if (embeddedAuthConfigured(deps.config) && embeddedCookie && !explicit) {
         return c.json({ code: 'CHALLENGE_INVALID', message: 'An explicit sign-in is already in progress.' }, 409);
       }
@@ -1429,17 +1430,11 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       try {
         const parsed = await c.req.json();
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          return c.json(
-            { code: 'INVALID_ARGUMENT', error: 'Invalid JSON body', message: 'Invalid JSON body' },
-            400,
-          );
+          return c.json(invalidBody, 400);
         }
         rawBody = parsed as Record<string, unknown>;
       } catch {
-        return c.json(
-          { code: 'INVALID_ARGUMENT', error: 'Invalid JSON body', message: 'Invalid JSON body' },
-          400,
-        );
+        return c.json(invalidBody, 400);
       }
 
       const challengeId = sanitizeOptionalShortString(rawBody.challengeId, 256);
@@ -1482,6 +1477,10 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         );
       }
       const explicit = Boolean(await deps.cache?.get(explicitChallengeKey(browserBindingHash)));
+      if (!explicit && await hasBrowserSession(cookies)) {
+        c.header('Set-Cookie', clearCookie(matchedCookieName, secureCookie, matchedCookiePath));
+        return c.json({ code: 'SESSION_ACTIVE' }, 409);
+      }
       if (embeddedAuthConfigured(deps.config) && cookies[EMBEDDED_AUTH_COOKIE] && !explicit) {
         c.header('Set-Cookie', clearCookie(matchedCookieName, secureCookie, matchedCookiePath));
         return c.json({ code: 'CHALLENGE_INVALID', message: 'An explicit sign-in is already in progress.' }, 409);

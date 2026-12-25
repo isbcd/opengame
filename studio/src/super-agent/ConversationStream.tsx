@@ -1,8 +1,10 @@
 import { SuspenseMountSignal } from './SuspenseMountSignal';
 import { SessionActions } from '../contexts/SessionActions';
+import { buildResendTurnOptions, resolveFallbackCloudModel, type TurnRecoveryMode } from './pilotFallbackModel';
 import { ComposerAttachmentChip } from './ComposerAttachmentChip';
 import { selectPrimaryDeliverableArtifact, resolveCreationModeEntry, keepLatestDesignTemplate, gameStarterOptions, canPreScaffoldForEngine } from './composerCreation';
 export { selectPrimaryDeliverableArtifact, resolveCreationModeEntry, canPreScaffoldForEngine } from './composerCreation';
+import { buildMarketingKitExpandPrompt, DIRECT_KEEP_ATTACHMENTS_OPTS } from './marketingKitExpand';
 import { mergeSeededOptionTags } from './mergeSeededOptionTags';
 import { ComposerHandoff, useComposerHandoff } from './ComposerHandoff';
 import { gameOptionsDifferFrom } from './gameRemixOptions';
@@ -425,6 +427,7 @@ export function ConversationStream({
       requestId?: string;
       keepDraftAttachments?: boolean;
       engine?: SuperAgentEngine;
+      model?: string;
       interactionTrack?: SuperAgentInteractionTrack;
       supportsChoiceCard?: boolean;
       choiceCardResponse?: SuperAgentChoiceCardResponse;
@@ -993,22 +996,16 @@ export function ConversationStream({
     : undefined;
   const [signInAgentId, setSignInAgentId] = useState<string | null>(null);
   const signInDialogAgent = signInAgentId ? effectiveAgents.find(item => item.id === signInAgentId) as LocalAgent | undefined : undefined;
-  /** Re-run the failed request (same text and attachments), optionally on another Agent. */
-  const resendFailedTurn = useCallback(async (engine?: SuperAgentEngine) => {
+  const resendFailedTurn = useCallback(async (engine?: SuperAgentEngine, model?: string) => {
     const lastUser = chat ? [...chat.messages].reverse().find(message => message.role === 'user') : undefined;
-    if (!lastUser?.text.trim()) return false;
-    return onSend(lastUser.text, {
-      ...(lastUser.segments?.length ? { segments: lastUser.segments } : {}),
-      ...(lastUser.contextTags?.length ? { contextTags: lastUser.contextTags } : {}),
-      ...(lastUser.hiddenInstructions?.trim() ? { hiddenInstructions: lastUser.hiddenInstructions } : {}),
-      ...(lastUser.mode ? { mode: lastUser.mode } : {}),
-      overrideAttachments: lastUser.attachments ?? [],
-      keepDraftAttachments: true,
-      ...(lastUser.interactionTrack ? { interactionTrack: lastUser.interactionTrack } : {}),
-      ...(lastUser.supportsChoiceCard !== undefined ? { supportsChoiceCard: lastUser.supportsChoiceCard } : {}),
-      ...(engine ? { engine } : {}),
-    });
+    return lastUser?.text.trim() ? onSend(lastUser.text, buildResendTurnOptions(lastUser, engine, model)) : false;
   }, [chat, onSend]);
+  const fallbackCloudModel = useMemo(() => resolveFallbackCloudModel({ runtimeId: activeRuntime?.id, chatState: chat?.state, chatModel: chat?.model, selectedModel: selection.model, models: activeAgent?.models }), [activeAgent?.models, activeRuntime?.id, chat?.model, chat?.state, selection.model]);
+  const recoverTurn = useCallback((mode: TurnRecoveryMode, model = chat?.model) => {
+    void (mode === 'continue'
+      ? onSend(t('Continue from where you stopped and finish the task.'), { interactionTrack: 'direct', supportsChoiceCard: false, overrideAttachments: [], keepDraftAttachments: true, model })
+      : resendFailedTurn(undefined, model));
+  }, [chat?.model, onSend, resendFailedTurn, t]);
   const [queueCollapsed, setQueueCollapsed] = useState(false);
   const [editingQueuedId, setEditingQueuedId] = useState<string | null>(null);
   const pendingApprovals = chat?.approvals ?? [];
@@ -3501,7 +3498,7 @@ export function ConversationStream({
               busy={busy || Boolean(effectivePendingSubmission)}
               sending={sending || scaffoldingGame || Boolean(effectivePendingSubmission)}
               hideApprovals
-              continueDisabled={sending || scaffoldingGame || busy || hasPendingApproval || runnableEngines.length === 0}
+              continueDisabled={sending || modelSwitching || scaffoldingGame || busy || hasPendingApproval || runnableEngines.length === 0}
               engineLabel={agentLabelFor(displayChat.engine, displayChat.model)}
               activeViewerArtifactId={activeViewerArtifactId}
               onOpenArtifactId={onOpenArtifactId}
@@ -3522,11 +3519,10 @@ export function ConversationStream({
               onOpenInBrandKit={onOpenInBrandKit}
               onApprove={onApprove}
               onChooseModel={() => setModelMenuOpen(true)}
-              onContinue={() => void onSend(t('Continue from where you stopped and finish the task.'), {
-                interactionTrack: 'direct',
-                supportsChoiceCard: false,
-                keepDraftAttachments: true,
-              })}
+              fallbackCloudModel={fallbackCloudModel}
+              onRecoverTurn={recoverTurn}
+              onContinue={() => void onSend(t('Continue from where you stopped and finish the task.'), DIRECT_KEEP_ATTACHMENTS_OPTS)}
+              onExpandMarketingKit={heroArtifact => void onSend(buildMarketingKitExpandPrompt(heroArtifact.title, t), DIRECT_KEEP_ATTACHMENTS_OPTS)}
               onSubmitChoiceCard={async submission => {
                 const prevDraft = activeChoiceCardDraftRef.current;
                 activeChoiceCardDraftRef.current = null;
