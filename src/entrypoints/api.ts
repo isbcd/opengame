@@ -4,6 +4,7 @@ import {
   admitWorkspaceMediaGeneration,
   cancelWorkspaceMediaJob,
   findWorkspaceMediaRequest,
+  requireMediaRequestId,
   resumeWorkspaceMediaJob,
   retrySaveWorkspaceMediaJob,
 } from './media-job-lifecycle.ts';
@@ -125,7 +126,7 @@ import { modelCapabilities } from '../../shared/model-capabilities.ts';
 import type { Model } from '../../shared/gateway.ts';
 import { buildCapabilityParameters, checkCapabilityGenerateInput, findCapability } from '../../shared/capability-registry.ts';
 import { cloudProjectArchiveDownloadInstructions } from '../../shared/project-archive.ts';
-import { isUuid, validateStableRequestId } from '../../shared/project-validation.ts';
+import { isUuid } from '../../shared/project-validation.ts';
 import { loadCaptionSourceOperations } from '../../shared/transcript-captions.ts';
 import { buildCloudBalanceLowGuidance, clearMediaBalanceCircuit, isMediaBalanceCircuitOpen, setMediaBalanceCircuitRedis, type MediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
 import { runMediaGenerationPreflight, splitCloudModelIdentity } from '../services/media-preflight-guidance.ts';
@@ -1105,16 +1106,7 @@ function createCloudMediaJobsPort(deps: {
       });
     }
     const hasRequestId = input.requestId !== undefined;
-    let requestId: string;
-    if (hasRequestId) {
-      try {
-        requestId = validateStableRequestId(input.requestId);
-      } catch {
-        throw new CloudError('INVALID_ARGUMENT', 'Stable requestId required', { status: 400, applied: false });
-      }
-    } else {
-      requestId = randomUUID();
-    }
+    const requestId = hasRequestId ? requireMediaRequestId(input.requestId) : randomUUID();
     const findExisting = () => findWorkspaceMediaRequest(deps.db, auth.workspaceId, requestId);
     // A cooldown blocks new submissions, not a lookup of an accepted request.
     // Keep payload validation below so a reused ID cannot mask a conflict.

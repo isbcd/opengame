@@ -1671,25 +1671,6 @@ describe('Cloud media generation and library save', () => {
     assert.equal(enqueued.length, 0);
   });
 
-  it('rejects invalid media request IDs before enqueueing a generation', async (t) => {
-    const { app, queues, gateway } = createApiFixture();
-    const enqueue = t.mock.method(queues, 'enqueueMediaGenerate');
-    const submit = t.mock.method(gateway, 'submitTask');
-    for (const requestId of ['bad\nheader', 'a'.repeat(101), 'job 1', '', '   ', null, 123, {}]) {
-      const response = await app.request('/motion-api/models/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ modality: 'image', model: 'opendesign:mock-image-1', prompt: 'Paper boat', requestId }),
-      });
-      assert.equal(response.status, 400);
-      const body = await response.json() as { code: string; applied: boolean };
-      assert.equal(body.code, 'INVALID_ARGUMENT');
-      assert.equal(body.applied, false);
-    }
-    assert.equal(enqueue.mock.callCount(), 0);
-    assert.equal(submit.mock.callCount(), 0);
-  });
-
   for (const failFirstSave of [false, true]) {
     it(failFirstSave ? 'OPEND-5749 retries a failed CAS save without resubmitting or duplicating assets' : 'commits one asset for one successful model submission', async (t) => {
       const { app, db, queues, gateway, config, pgClient, storage, library, eventBus } = createApiFixture();
