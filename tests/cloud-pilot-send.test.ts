@@ -1861,8 +1861,8 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.doesNotMatch(followUp, /沙箱工作区正忙|strict FIFO order/);
   assert.match(followUp, /strictly mutually exclusive/);
   assert.match(followUp, /published `\{ aspect_ratio, resolution \}` combination/);
-  assert.match(followUp, /avoid redundant back-to-back cloud MP4 re-exports/);
-  assert.match(followUp, /omit `requestId`/);
+  assert.doesNotMatch(followUp, /avoid redundant back-to-back cloud MP4 re-exports/);
+  assert.doesNotMatch(followUp, /omit `requestId`/);
   assert.doesNotMatch(followUp, /gpt-image-2|seedream|doubao-seedance|at most 3–4 hero|≤ 3 assets/);
 
   const deckWithTpl = pilotDesignRuntimeGuidance({

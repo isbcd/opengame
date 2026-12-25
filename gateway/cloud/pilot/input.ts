@@ -61,6 +61,7 @@ export {
 export const HISTORY_TAG = 'opendesign_compacted_history';
 export const PUBLISH_CONTEXT_TAG = 'opendesign_publish_context';
 export const DESIGN_RUNTIME_GUIDANCE_TAG = 'opendesign_design_runtime_guidance';
+export const TV_ADAPTATION_TAG = 'opendesign_tv_adaptation';
 
 export type PilotGame = Pick<
   GameCard,
@@ -603,11 +604,11 @@ const SANDBOX_HYGIENE_ENTRY_MODES = new Set<EntryMode>(['image', 'audio', 'motio
 const QUERY_OVER_MANUAL_MODE_AND_IMAGE_ROUTE_RULE =
   '- **Query Discovery > manual composer selection & `image` dual-route boundary (OPEND-8685)**: Pre-selected GUI mode/scenario chips (`<entry_mode>`, `<option key="mode">`, `<option key="designScenario">`) are default priors only—an explicit deliverable category in the user\'s prompt ALWAYS overrides them (never lock or overwrite the prompt\'s deliverable type with a pre-selected `design` / `prototype` chip). Respect the strict **`image` dual-route boundary**: when the user asks for a standalone poster, cover, key visual, illustration, or image (e.g. magazine promo poster, product visual, store cover) WITHOUT explicitly requesting editable HTML/SVG source or a web page, follow the **media image route**—call `opendesign_capability_run(capabilityId="text-to-image")` directly into `/workspace/projects/_outputs/assets/<ascii-name>`, index via `opendesign_asset_write(action="import", params={ source: "conversation_outputs", path: "assets/<ascii-name>" })`, and present via `opendesign_present(target="artifact", assetId=...)` (NEVER create a `studio="design"` HTML project / `index.html` or wrap the generated image in an HTML frame). Only create an editable HTML/SVG poster project (`scenario="poster"`) when the user explicitly requests editable HTML/SVG source code or interactive web layout.';
 
-const CAPABILITY_RUN_SCHEMA_RULE =
-  'For `opendesign_capability_run`, inspect `opendesign_discover(target="models", action="describe")` first and pass ONLY exact model IDs, parameter keys, and enum values returned verbatim by `opendesign_discover` (never guess unverified aliases, unlisted `aspect_ratio` values, or guessed pixel strings; when passing `parameters.output`, use ONLY an exact published `{ aspect_ratio, resolution }` combination listed by `opendesign_discover`); the ONLY valid top-level fields are `requestId`, `capabilityId`, `model`, `modality`, `mode`, `prompt`, `parameters`, `options`, `sourcePath`, `references`, `filename`, `dryRun` — put ALL model-specific options (`aspect_ratio`, `size`, `output`, `resolution`, `duration`, `format`, etc.) INSIDE `parameters: { ... }` (NEVER as top-level fields, and never pass `params`, `note`, `output_name`, `output_format`, or `projectId` at top-level; if ≥ 2 writable projects are mounted, qualify `filename` as `"projects/<projectId>/assets/<name>"`), keep `model` at top-level (NOT inside `parameters`), and inside `parameters` treat `size`, `output`, and `aspect_ratio`+`resolution` as strictly mutually exclusive (choose ONLY ONE sizing form). Use paid raster generation for key visuals and artwork requested by the brief; prefer crisp inline SVG/CSS for UI icons, badges, and decorative chrome rather than generating unnecessary raster jobs.';
+export const CAPABILITY_RUN_SCHEMA_RULE =
+  'For `opendesign_capability_run`, inspect `opendesign_discover(target="models", action="describe", model=<modelId>)` first and pass ONLY exact model IDs, parameter keys, and enum values returned verbatim by `opendesign_discover` (never guess unverified aliases, unlisted `aspect_ratio` values, or guessed pixel strings; when passing `parameters.output`, use ONLY an exact published `{ aspect_ratio, resolution }` combination listed by `opendesign_discover`); put ALL model-specific options (`aspect_ratio`, `size`, `output`, `resolution`, `duration`, `format`, etc.) INSIDE `parameters: { ... }` (NEVER as top-level fields, and never pass `params`, `note`, `output_name`, `output_format`, or `projectId` at top-level; if ≥ 2 writable projects are mounted, qualify `filename` as `"projects/<projectId>/assets/<name>"`), keep `model` at top-level (NOT inside `parameters`), and inside `parameters` treat `size`, `output`, and `aspect_ratio`+`resolution` as strictly mutually exclusive (choose ONLY ONE sizing form). Use paid raster generation for key visuals and artwork requested by the brief; prefer crisp inline SVG/CSS for UI icons, badges, and decorative chrome rather than generating unnecessary raster jobs.';
 
-const MOTION_MCP_SCHEMA_RULE =
-  'For `studio="motion"`, `opendesign_project_write(action="create")` requires `requestId`, `title`, and `requirements` and forbids `projectId`; `opendesign_file_write(action="write", studio="motion", projectId=...)` ALWAYS requires `action`, `projectId` (put `projectId` right next to `action`; cloud defaults `studio="motion"`), `expectedRevision`, and `expectedVersionId` — **omit `requestId`** on both `opendesign_file_write` and `opendesign_studio_action(action="export")` (cloud synthesizes a payload-scoped key automatically; never reuse manual labels across edits or exports); `opendesign_project_read` always requires `action` (`"list"|"get"|"versions"`); cloud Motion projects are NOT mounted on `/workspace/` disk (never call `edit` on Motion files); `opendesign_asset_write` paths MUST start with `assets/` (e.g. `assets/clip.mp4`); `opendesign_catalog(kind="craft")` belongs only to `studio="design"`; run `lint` before calling `opendesign_studio_action(studio="motion", action="export")` and avoid redundant back-to-back cloud MP4 re-exports; poll `opendesign_project_read(studio="motion", action="get", projectId=..., exportJobId=...)` concisely without long `bash sleep` + `ffmpeg` frame-extract loops, and call `opendesign_present(target="artifact", studio="motion", projectId=...)` once export completes cleanly.';
+export const MOTION_MCP_SCHEMA_RULE =
+  'For `studio="motion"`, `opendesign_project_write(action="create")` requires `requestId`, `title`, and `requirements` and forbids `projectId`; `opendesign_file_write(action="write", studio="motion", projectId=...)` ALWAYS requires `action`, `projectId` (cloud defaults `studio="motion"`), `expectedRevision`, and `expectedVersionId` for optimistic locking; `requestId` is auto-synthesized when omitted on `opendesign_file_write` and `opendesign_studio_action(action="export")` `request` calls, preserved when explicitly passed (never reuse manual labels across distinct edits or exports), and required for `export` `cancel`; `opendesign_project_read` always requires `action` (`"list"|"get"|"versions"`); cloud Motion projects are NOT mounted on `/workspace/` disk (never call `edit` on Motion files); `opendesign_asset_write` paths MUST start with `assets/` (e.g. `assets/clip.mp4`); `opendesign_catalog(kind="craft")` belongs only to `studio="design"`; run `lint` before calling `opendesign_studio_action(studio="motion", action="export")` and avoid redundant back-to-back cloud MP4 re-exports; poll `opendesign_project_read(studio="motion", action="get", projectId=..., exportJobId=...)` concisely without long `bash sleep` + `ffmpeg` frame-extract loops, and call `opendesign_present(target="artifact", studio="motion", projectId=...)` once export completes cleanly.';
 
 const EXTERNAL_URL_FETCH_RULE =
   'For external URLs or web-clone briefs, run at most ONE quick `bash` probe (≤ 8s) — if the target host is unreachable, timed out, or blocked (403/521/522/timeout), STOP network probing immediately (never loop retries through `allorigins`, `codetabs`, `corsproxy`, or `dns.google`) and design a complete high-craft original page inspired by the brand/brief.';
@@ -680,6 +681,7 @@ export function pilotDesignRuntimeGuidance(params: {
   designScenario?: DesignScenarioId;
   hasWritableDesignProject: boolean;
   hasReadOnlyDesignProject: boolean;
+  hasMotionProject?: boolean;
   hasGameProject?: boolean;
   hasPublishInstructions?: boolean;
   activeDesignAccess?: 'rw' | 'ro';
@@ -691,6 +693,11 @@ export function pilotDesignRuntimeGuidance(params: {
   attachedDesignSystemIds?: readonly string[];
 }): string | undefined {
   const attachedDesignSystemIds = params.attachedDesignSystemIds ?? [];
+  const includeMotionRule =
+    params.entryMode === 'motion'
+    || params.entryMode === 'super-agent'
+    || params.hasMotionProject === true;
+  const motionRuleSuffix = includeMotionRule ? ` ${MOTION_MCP_SCHEMA_RULE}` : '';
   const isDesignTurn =
     DESIGN_ENTRY_MODES.has(params.entryMode)
     || Boolean(params.designScenario)
@@ -700,7 +707,7 @@ export function pilotDesignRuntimeGuidance(params: {
     || attachedDesignSystemIds.length > 0;
   if (!isDesignTurn && SANDBOX_HYGIENE_ENTRY_MODES.has(params.entryMode)) {
     return [
-      `- **Cloud sandbox path & tools rule**: Never call \`write\` or \`read\` on \`/tmp/*\` (the harness rejects paths outside \`/workspace/...\` with \`路径超出工程目录\`) and NEVER run \`mkdir\` on \`/workspace/projects/_outputs\` itself (the parent \`/workspace/projects/\` mount is read-only; \`_outputs\` only exists when listed in \`<outputs>\` — when mounted writable, save standalone media that will be indexed via \`opendesign_asset_write\` under \`/workspace/projects/_outputs/assets/<ascii-name>\` using pure-ASCII filenames, and index with \`params={ source: "conversation_outputs", path: "assets/<ascii-name>" }\` WITHOUT \`projectId\`). Whenever \`bash\` (\`ffmpeg\`, \`node -e\`, etc.) creates a temporary resized preview or extracted frame that you plan to inspect with \`read\`, save it directly inside \`/workspace/projects/_outputs/\` (or \`<mounted-project>/assets/\`), inspect it there with \`read\`, and delete the temp copy before finishing; read uploaded user reference files directly inside \`/workspace/refs/_attachments/\`. ${SANDBOX_PARALLEL_BATCH_RULE} Python in this sandbox does not have \`PIL\` or \`numpy\`; use \`node -e\` or \`ffmpeg\`. ${CAPABILITY_RUN_SCHEMA_RULE} ${MOTION_MCP_SCHEMA_RULE}`,
+      `- **Cloud sandbox path & tools rule**: Never call \`write\` or \`read\` on \`/tmp/*\` (the harness rejects paths outside \`/workspace/...\` with \`路径超出工程目录\`) and NEVER run \`mkdir\` on \`/workspace/projects/_outputs\` itself (the parent \`/workspace/projects/\` mount is read-only; \`_outputs\` only exists when listed in \`<outputs>\` — when mounted writable, save standalone media that will be indexed via \`opendesign_asset_write\` under \`/workspace/projects/_outputs/assets/<ascii-name>\` using pure-ASCII filenames, and index with \`params={ source: "conversation_outputs", path: "assets/<ascii-name>" }\` WITHOUT \`projectId\`). Whenever \`bash\` (\`ffmpeg\`, \`node -e\`, etc.) creates a temporary resized preview or extracted frame that you plan to inspect with \`read\`, save it directly inside \`/workspace/projects/_outputs/\` (or \`<mounted-project>/assets/\`), inspect it there with \`read\`, and delete the temp copy before finishing; read uploaded user reference files directly inside \`/workspace/refs/_attachments/\`. ${SANDBOX_PARALLEL_BATCH_RULE} Python in this sandbox does not have \`PIL\` or \`numpy\`; use \`node -e\` or \`ffmpeg\`. ${CAPABILITY_RUN_SCHEMA_RULE}${motionRuleSuffix}`,
     ].join('\n');
   }
   if (!isDesignTurn && params.entryMode === 'super-agent' && !params.hasGameProject && !params.hasPublishInstructions) {
@@ -709,7 +716,12 @@ export function pilotDesignRuntimeGuidance(params: {
       QUERY_OVER_MANUAL_MODE_AND_IMAGE_ROUTE_RULE,
       '- **Runtime precedence (cloud sandbox hard rule)**: This runtime guidance OVERRIDES Skill / Task Profile browser-screenshot verification loops. In this cloud sandbox, `prototype_verify` and headless `/usr/bin/chromium` routinely time out (`browserType.launch: Timeout 12000ms exceeded`) and waste 5–10 minutes. Never call `prototype_verify` or launch `/usr/bin/chromium` / Playwright / `fc-list` loops.',
       '- **When building HTML/CSS/JS deliverables (prototype, website, dashboard, slide deck, document, HTML poster, or WebGL)**: Your VERY FIRST creation call MUST be `opendesign_project_write(action="create", studio="design", requestId=<unique>, title=<concise title>, scenario=<matching scenario>)`, then write all deliverable files inside the returned `/workspace/projects/<projectId>/` mount directory and present with `opendesign_present(target="artifact", studio="design", projectId=...)`. NEVER write `index.html`, `style.css`, `app.js`, or web project files into `/workspace/projects/_outputs/`, never stop on the starter placeholder, and never frame the main deliverable via `<iframe src="./...">`. Split CSS/JS cleanly into modular `./assets/` files (avoiding bloated monolithic dumps in one tool call), make targeted `edit` fixes when needed without entering unbounded polish loops, and run **at most ONE** fast `node -e` static check (<3s) before calling `opendesign_present`. In-app Cloud Preview runs offline (strict CSP: no external CDN scripts/stylesheets/images and no `eval()`/`new Function()` — use system font stacks, inline SVG, local `./assets/...`, and vanilla JS/DOM). Keep above-the-fold elements visible (`opacity: 1`), add `[hidden] { display: none !important; }`, and for fixed-pixel 16:9 slide decks or posters never wrap `#stage` in `display: grid; place-items: center` with `transform: scale(...)` (use fluid `aspect-ratio` or `position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(...)`). For Design projects, `opendesign_project_write` ONLY supports `action="create"`.',
-      `- **Cloud sandbox path & tools rule**: Never call \`write\` or \`read\` on \`/tmp/*\` (the harness rejects paths outside \`/workspace/...\` with \`路径超出工程目录\`) and NEVER run \`mkdir\` on \`/workspace/projects/_outputs\` itself (when \`_outputs\` is mounted writable in \`<outputs>\`, save indexable standalone media under \`/workspace/projects/_outputs/assets/<ascii-name>\` using pure-ASCII filenames and index with \`params={ source: "conversation_outputs", path: "assets/<ascii-name>" }\` WITHOUT \`projectId\`; save temporary \`bash\`/\`ffmpeg\` inspection previews inside \`/workspace/projects/_outputs/\` or \`<mounted-project>/assets/\`, inspect with \`read\`, and delete before finishing; read uploaded files inside \`/workspace/refs/_attachments/\`). Shell is POSIX \`/bin/sh\` (no \`curl\`, no \`file\`, no \`time\`); Python has no \`PIL\` or \`numpy\` (use \`node -e\` or \`ffmpeg\`). ${EXTERNAL_URL_FETCH_RULE} ${SANDBOX_PARALLEL_BATCH_RULE} ${CAPABILITY_RUN_SCHEMA_RULE} ${MOTION_MCP_SCHEMA_RULE} Never print raw \`/workspace/...\` sandbox paths in user-facing replies.`,
+      `- **Cloud sandbox path & tools rule**: Never call \`write\` or \`read\` on \`/tmp/*\` (the harness rejects paths outside \`/workspace/...\` with \`路径超出工程目录\`) and NEVER run \`mkdir\` on \`/workspace/projects/_outputs\` itself (when \`_outputs\` is mounted writable in \`<outputs>\`, save indexable standalone media under \`/workspace/projects/_outputs/assets/<ascii-name>\` using pure-ASCII filenames and index with \`params={ source: "conversation_outputs", path: "assets/<ascii-name>" }\` WITHOUT \`projectId\`; save temporary \`bash\`/\`ffmpeg\` inspection previews inside \`/workspace/projects/_outputs/\` or \`<mounted-project>/assets/\`, inspect with \`read\`, and delete before finishing; read uploaded files inside \`/workspace/refs/_attachments/\`). Shell is POSIX \`/bin/sh\` (no \`curl\`, no \`file\`, no \`time\`); Python has no \`PIL\` or \`numpy\` (use \`node -e\` or \`ffmpeg\`). ${EXTERNAL_URL_FETCH_RULE} ${SANDBOX_PARALLEL_BATCH_RULE} ${CAPABILITY_RUN_SCHEMA_RULE}${motionRuleSuffix} Never print raw \`/workspace/...\` sandbox paths in user-facing replies.`,
+    ].join('\n');
+  }
+  if (!isDesignTurn && params.hasMotionProject === true && !params.hasPublishInstructions) {
+    return [
+      `- **Motion project runtime rule**: ${MOTION_MCP_SCHEMA_RULE}`,
     ].join('\n');
   }
   if (!isDesignTurn) return undefined;
@@ -767,11 +779,11 @@ export function pilotDesignRuntimeGuidance(params: {
   }
   if (params.isFollowUpTurn && params.hasWritableDesignProject) {
     lines.push(
-      `- **Fast follow-up edits**: For targeted edits (copy, badge, button label, color, typography, or single-section adjustments), edit mounted project files in place (batch related edits instead of 10+ tiny patch loops), never call \`write\`/\`read\`/\`edit\` on \`/tmp/*\` (once a writable project is mounted, \`/workspace/projects/_outputs/\` is read-only/moved to \`/workspace/refs/_outputs/\`, so keep any temp inspection files directly inside \`<mounted-project>/assets/\` instead of \`/workspace/projects/_outputs/\` and remove them before finishing). ${SANDBOX_PARALLEL_BATCH_RULE} Shell is POSIX \`/bin/sh\` (no \`time\` builtin, no \`curl\`, no \`file\`); Python has no \`PIL\` or \`numpy\` (use \`node -e\` or \`ffmpeg\`), run **at most ONE** quick static check (\`node -e\`, <2s — never 5–30 sequential \`bash\` loops), call \`opendesign_present\`, and finish immediately — do NOT call \`prototype_verify\` or launch headless Chromium. ${CAPABILITY_RUN_SCHEMA_RULE} ${MOTION_MCP_SCHEMA_RULE}`,
+      `- **Fast follow-up edits**: For targeted edits (copy, badge, button label, color, typography, or single-section adjustments), edit mounted project files in place (batch related edits instead of 10+ tiny patch loops), never call \`write\`/\`read\`/\`edit\` on \`/tmp/*\` (once a writable project is mounted, \`/workspace/projects/_outputs/\` is read-only/moved to \`/workspace/refs/_outputs/\`, so keep any temp inspection files directly inside \`<mounted-project>/assets/\` instead of \`/workspace/projects/_outputs/\` and remove them before finishing). ${SANDBOX_PARALLEL_BATCH_RULE} Shell is POSIX \`/bin/sh\` (no \`time\` builtin, no \`curl\`, no \`file\`); Python has no \`PIL\` or \`numpy\` (use \`node -e\` or \`ffmpeg\`), run **at most ONE** quick static check (\`node -e\`, <2s — never 5–30 sequential \`bash\` loops), call \`opendesign_present\`, and finish immediately — do NOT call \`prototype_verify\` or launch headless Chromium. ${CAPABILITY_RUN_SCHEMA_RULE}${motionRuleSuffix}`,
     );
   } else {
     lines.push(
-      `- **Fast static verification & sandbox hygiene (no Chromium / jsdom / bash harness loops)**: Never call \`write\` or \`read\` on \`/tmp/*\` (the harness rejects any path outside \`/workspace/...\` with \`路径超出工程目录\`) and NEVER run \`mkdir\` on \`/workspace/projects/_outputs\` itself (the root \`/workspace/projects/\` mount is read-only for \`mkdir\`; \`_outputs\` only exists when mounted writable in \`<outputs>\`, where indexable standalone media MUST use pure-ASCII filenames under \`/workspace/projects/_outputs/assets/<ascii-name>\`; read uploaded/library files inside \`/workspace/refs/_attachments/\`, read-only projects inside \`/workspace/refs/<projectId>/\`, and writable project files inside \`/workspace/projects/<projectId>/\`; whenever \`bash\`/\`ffmpeg\` creates a temporary preview or extracted frame to inspect with \`read\`, save it directly inside \`/workspace/projects/_outputs/\` or \`<mounted-project>/assets/\` instead of \`/tmp/\`, inspect it there, and remove the temp copy before finishing). ${SANDBOX_PARALLEL_BATCH_RULE} Shell is POSIX \`/bin/sh\` (no bash arrays/process substitution, no \`curl\`, no \`file\`, no \`time\`); Python has no \`PIL\` or \`numpy\` (use \`node -e\` or \`ffmpeg\`, noting sandbox \`ffmpeg\` cannot decode \`.svg\` files). ${EXTERNAL_URL_FETCH_RULE} ${CAPABILITY_RUN_SCHEMA_RULE} ${MOTION_MCP_SCHEMA_RULE} For \`studio="game"\` projects in cloud sandbox, save \`assets/cover.png\` inside the mounted project BEFORE calling \`opendesign_studio_action(studio="game", action="capture_cover")\`. Avoid submitting multiple concurrent \`image-edit\` calls referencing the same newly-generated Design project image, and avoid looping \`opendesign_job_read(action="wait_all")\` indefinitely when a media job stalls without progress — cancel stalled jobs via \`opendesign_job_write(action="cancel")\` and switch to another available model returned by \`opendesign_discover\` or clean inline SVG/CSS artwork. For standalone raster posters/covers, use \`opendesign_capability_run(capabilityId="text-to-image")\` and present the indexed raster image via \`opendesign_present(target="artifact", assetId=...)\` — NEVER wrap a standalone requested poster/image inside an HTML Design project (only deliver editable HTML posters via \`opendesign_present(target="artifact", studio="design", projectId=...)\` when the user explicitly asks for editable HTML/SVG source), NEVER launch \`/usr/bin/chromium\` or \`chromium\` to render/screenshot PNGs or run multi-pass \`_review/*.jpg\` loops, and NEVER claim PNG/PDF/PPTX files were delivered unless you indexed them via \`opendesign_asset_write(action="import", ...)\` (for a mounted project pass \`params={ projectId, path: "assets/<ascii-name>" }\`; for standalone \`_outputs\` pass \`params={ source: "conversation_outputs", path: "assets/<ascii-name>" }\` with NO \`projectId\` — pure-ASCII filenames under \`assets/\` only) AND presented them with \`opendesign_present(target="artifact", assetId=...)\`. Do NOT probe \`jsdom\`/\`playwright\`, do NOT download fonts over the network via \`bash\`, do NOT write \`/tmp/harness.js\` or fake-DOM click simulators, and do NOT run 5–20 sequential \`bash\` contrast/audit/sed loops — verify with **at most ONE** fast \`node -e\` static integrity check (<3s: every local \`<script src>\` / \`<link href>\` / \`<img src>\` exists on disk, balanced HTML/CSS braces, JS parses cleanly), call \`opendesign_present\`, and **finish immediately**. Do NOT call \`prototype_verify\` or launch \`/usr/bin/chromium\` / Playwright / \`fc-list\` loops.`,
+      `- **Fast static verification & sandbox hygiene (no Chromium / jsdom / bash harness loops)**: Never call \`write\` or \`read\` on \`/tmp/*\` (the harness rejects any path outside \`/workspace/...\` with \`路径超出工程目录\`) and NEVER run \`mkdir\` on \`/workspace/projects/_outputs\` itself (the root \`/workspace/projects/\` mount is read-only for \`mkdir\`; \`_outputs\` only exists when mounted writable in \`<outputs>\`, where indexable standalone media MUST use pure-ASCII filenames under \`/workspace/projects/_outputs/assets/<ascii-name>\`; read uploaded/library files inside \`/workspace/refs/_attachments/\`, read-only projects inside \`/workspace/refs/<projectId>/\`, and writable project files inside \`/workspace/projects/<projectId>/\`; whenever \`bash\`/\`ffmpeg\` creates a temporary preview or extracted frame to inspect with \`read\`, save it directly inside \`/workspace/projects/_outputs/\` or \`<mounted-project>/assets/\` instead of \`/tmp/\`, inspect it there, and remove the temp copy before finishing). ${SANDBOX_PARALLEL_BATCH_RULE} Shell is POSIX \`/bin/sh\` (no bash arrays/process substitution, no \`curl\`, no \`file\`, no \`time\`); Python has no \`PIL\` or \`numpy\` (use \`node -e\` or \`ffmpeg\`, noting sandbox \`ffmpeg\` cannot decode \`.svg\` files). ${EXTERNAL_URL_FETCH_RULE} ${CAPABILITY_RUN_SCHEMA_RULE}${motionRuleSuffix} For \`studio="game"\` projects in cloud sandbox, save \`assets/cover.png\` inside the mounted project BEFORE calling \`opendesign_studio_action(studio="game", action="capture_cover")\`. Avoid submitting multiple concurrent \`image-edit\` calls referencing the same newly-generated Design project image, and avoid looping \`opendesign_job_read(action="wait_all")\` indefinitely when a media job stalls without progress — cancel stalled jobs via \`opendesign_job_write(action="cancel")\` and switch to another available model returned by \`opendesign_discover\` or clean inline SVG/CSS artwork. For standalone raster posters/covers, use \`opendesign_capability_run(capabilityId="text-to-image")\` and present the indexed raster image via \`opendesign_present(target="artifact", assetId=...)\` — NEVER wrap a standalone requested poster/image inside an HTML Design project (only deliver editable HTML posters via \`opendesign_present(target="artifact", studio="design", projectId=...)\` when the user explicitly asks for editable HTML/SVG source), NEVER launch \`/usr/bin/chromium\` or \`chromium\` to render/screenshot PNGs or run multi-pass \`_review/*.jpg\` loops, and NEVER claim PNG/PDF/PPTX files were delivered unless you indexed them via \`opendesign_asset_write(action="import", ...)\` (for a mounted project pass \`params={ projectId, path: "assets/<ascii-name>" }\`; for standalone \`_outputs\` pass \`params={ source: "conversation_outputs", path: "assets/<ascii-name>" }\` with NO \`projectId\` — pure-ASCII filenames under \`assets/\` only) AND presented them with \`opendesign_present(target="artifact", assetId=...)\`. Do NOT probe \`jsdom\`/\`playwright\`, do NOT download fonts over the network via \`bash\`, do NOT write \`/tmp/harness.js\` or fake-DOM click simulators, and do NOT run 5–20 sequential \`bash\` contrast/audit/sed loops — verify with **at most ONE** fast \`node -e\` static integrity check (<3s: every local \`<script src>\` / \`<link href>\` / \`<img src>\` exists on disk, balanced HTML/CSS braces, JS parses cleanly), call \`opendesign_present\`, and **finish immediately**. Do NOT call \`prototype_verify\` or launch \`/usr/bin/chromium\` / Playwright / \`fc-list\` loops.`,
     );
   }
   if (params.isSlidesDeck || params.entryMode === 'slides') {
@@ -804,25 +816,138 @@ export type PilotInputParts = {
   summary?: string;
 };
 
-/** The text sent as one Pilot input. */
-export function buildPilotInput({ text, attachments, turnContext, tvCanvas, tvAdaptation, publishInstructions, designGuidance, summary }: PilotInputParts): string {
-  const blocks = [stripNul(text)];
-  if (attachments) blocks.push(stripNul(attachments));
-  if (turnContext) blocks.push(stripNul(turnContext));
+const utf8Encoder = new TextEncoder();
+
+function utf8Bytes(text: string): number {
+  return utf8Encoder.encode(text).byteLength;
+}
+
+export type PilotInputBlockKey =
+  | 'text'
+  | 'attachments'
+  | 'turnContext'
+  | 'tvCanvas'
+  | 'tvAdaptation'
+  | 'publishInstructions'
+  | 'designGuidance'
+  | 'summary';
+
+export type PilotInputBlockMetrics = {
+  /** Logical block key matching `PilotInputParts`. */
+  key: PilotInputBlockKey;
+  /** Exact UTF-8 byte length of the rendered block (including XML wrapper tags when present). */
+  bytes: number;
+};
+
+export type PilotInputMetrics = {
+  /** Exact UTF-8 byte length of the complete assembled payload (`blocks.join('\n\n')`). */
+  totalBytes: number;
+  /** Sum of UTF-8 bytes of all appended L4/context blocks excluding the user's `text` block and separators. */
+  appendedBytes: number;
+  /** UTF-8 bytes contributed by `\n\n` separators between assembled blocks. */
+  separatorBytes: number;
+  /** Per-block UTF-8 byte lengths keyed by `PilotInputBlockKey` (0 when omitted). */
+  blocks: Record<PilotInputBlockKey, number>;
+  /** Present blocks in exact assembly order with their rendered UTF-8 byte lengths. */
+  presentBlocks: PilotInputBlockMetrics[];
+};
+
+export type BuiltPilotInput = {
+  /** Complete assembled Pilot input string (identical to `buildPilotInput(parts)`). */
+  input: string;
+  /** Per-block and total UTF-8 byte telemetry for the assembled payload. */
+  metrics: PilotInputMetrics;
+};
+
+/**
+ * Assembles one Pilot turn input together with exact per-block and total UTF-8 byte telemetry
+ * across all appended XML blocks (beyond `turnContext`'s own 6144 B cap).
+ */
+export function buildPilotInputWithMetrics({
+  text,
+  attachments,
+  turnContext,
+  tvCanvas,
+  tvAdaptation,
+  publishInstructions,
+  designGuidance,
+  summary,
+}: PilotInputParts): BuiltPilotInput {
+  const entries: Array<{ key: PilotInputBlockKey; content: string }> = [
+    { key: 'text', content: stripNul(text) },
+  ];
+  const cleanAttachments = attachments ? stripNul(attachments) : '';
+  if (cleanAttachments) entries.push({ key: 'attachments', content: cleanAttachments });
+  const cleanTurnContext = turnContext ? stripNul(turnContext) : '';
+  if (cleanTurnContext) entries.push({ key: 'turnContext', content: cleanTurnContext });
   const tvBlock = formatTvCanvasTurnContext(tvCanvas);
-  if (tvBlock) blocks.push(tvBlock);
-  if (tvAdaptation) blocks.push(wrap('opendesign_tv_adaptation', tvAdaptation));
+  if (tvBlock) entries.push({ key: 'tvCanvas', content: tvBlock });
+  const cleanTvAdaptation = tvAdaptation ? stripNul(tvAdaptation) : '';
+  if (cleanTvAdaptation) entries.push({ key: 'tvAdaptation', content: wrap(TV_ADAPTATION_TAG, cleanTvAdaptation) });
   const publish = stripNul(publishInstructions ?? '').trim();
   if (publish) {
-    blocks.push(publish.startsWith(`<${PUBLISH_CONTEXT_TAG}>`) ? publish : wrap(PUBLISH_CONTEXT_TAG, publish));
+    entries.push({
+      key: 'publishInstructions',
+      content: publish.startsWith(`<${PUBLISH_CONTEXT_TAG}>`) ? publish : wrap(PUBLISH_CONTEXT_TAG, publish),
+    });
   }
   const design = stripNul(designGuidance ?? '').trim();
   if (design) {
-    blocks.push(design.startsWith(`<${DESIGN_RUNTIME_GUIDANCE_TAG}>`) ? design : wrap(DESIGN_RUNTIME_GUIDANCE_TAG, design));
+    entries.push({
+      key: 'designGuidance',
+      content: design.startsWith(`<${DESIGN_RUNTIME_GUIDANCE_TAG}>`) ? design : wrap(DESIGN_RUNTIME_GUIDANCE_TAG, design),
+    });
   }
   const history = stripNul(summary ?? '').trim();
   if (history) {
-    blocks.push(wrap(HISTORY_TAG, `Earlier messages in this conversation were compacted into this summary:\n${history}`));
+    entries.push({
+      key: 'summary',
+      content: wrap(HISTORY_TAG, `Earlier messages in this conversation were compacted into this summary:\n${history}`),
+    });
   }
-  return blocks.join('\n\n');
+
+  const blocks: Record<PilotInputBlockKey, number> = {
+    text: 0,
+    attachments: 0,
+    turnContext: 0,
+    tvCanvas: 0,
+    tvAdaptation: 0,
+    publishInstructions: 0,
+    designGuidance: 0,
+    summary: 0,
+  };
+  const presentBlocks: PilotInputBlockMetrics[] = [];
+  let appendedBytes = 0;
+
+  for (const entry of entries) {
+    const bytes = utf8Bytes(entry.content);
+    blocks[entry.key] = bytes;
+    presentBlocks.push({ key: entry.key, bytes });
+    if (entry.key !== 'text') appendedBytes += bytes;
+  }
+
+  const input = entries.map(entry => entry.content).join('\n\n');
+  const separatorBytes = entries.length > 1 ? (entries.length - 1) * 2 : 0;
+  const totalBytes = utf8Bytes(input);
+
+  return {
+    input,
+    metrics: {
+      totalBytes,
+      appendedBytes,
+      separatorBytes,
+      blocks,
+      presentBlocks,
+    },
+  };
+}
+
+/** Measures exact per-block and total UTF-8 byte budgets for an assembled Pilot turn input. */
+export function measurePilotInputBytes(parts: PilotInputParts): PilotInputMetrics {
+  return buildPilotInputWithMetrics(parts).metrics;
+}
+
+/** The text sent as one Pilot input. */
+export function buildPilotInput(parts: PilotInputParts): string {
+  return buildPilotInputWithMetrics(parts).input;
 }

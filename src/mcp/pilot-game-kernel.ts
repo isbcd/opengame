@@ -24,6 +24,14 @@ export function isPilotGameTool(name: string, studio: unknown): boolean {
   return (studio ?? 'game') === 'game';
 }
 
+/** Merges tool-level MCP `_meta` fields while preserving any existing metadata entries. */
+export function mergeToolMeta(
+  existing: Record<string, unknown> | undefined,
+  patch: Record<string, unknown>,
+): Record<string, unknown> {
+  return { ...existing, ...patch };
+}
+
 function buildScopedKernelTool(
   name: string,
   description: string,
@@ -37,6 +45,7 @@ function buildScopedKernelTool(
     paramsProperties?: Args;
     extraProperties?: Args;
     requiredExtra?: readonly string[];
+    meta?: Record<string, unknown>;
   } = {},
 ): KernelToolDefinition {
   const tool = getKernelTool(name)!;
@@ -79,6 +88,7 @@ function buildScopedKernelTool(
     ...Object.keys(selectors),
     ...(options.requiredExtra?.filter(key => key !== 'studio_optional') ?? []),
   ];
+  const mergedMeta = options.meta ? mergeToolMeta(tool._meta, options.meta) : tool._meta;
   return {
     ...tool,
     description,
@@ -88,6 +98,7 @@ function buildScopedKernelTool(
       required,
       additionalProperties: false,
     },
+    ...(mergedMeta ? { _meta: mergedMeta } : {}),
   };
 }
 
@@ -234,6 +245,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
       studios: ['game', 'design', 'motion', 'tv'],
       includeProjectId: false,
       requiredExtra: ['studio_optional'],
+      meta: { 'opendesign/shelfCommit': false },
     },
   ),
   buildScopedKernelTool(
@@ -248,7 +260,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
     'Read UTF-8 source files or list file inventory inside a workspace Motion project (studio defaults to "motion"; pass projectId). Omit path to list files, or pass relative path with optional offset/length. Game and HTML files live directly under /workspace/projects/ instead.',
     ['path', 'offset', 'length'],
     {},
-    { studios: ['motion'], projectIdRequired: true, requiredExtra: ['studio_optional'] },
+    { studios: ['motion'], projectIdRequired: true, requiredExtra: ['studio_optional'], meta: { 'opendesign/shelfCommit': false } },
   ),
   buildScopedKernelTool(
     'opendesign_asset_read',
@@ -301,7 +313,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_file_write',
-    'Write UTF-8 source files into a workspace Motion project (studio defaults to "motion"). Always pass projectId, expectedRevision, and expectedVersionId; omit requestId (auto-generated per payload) so follow-up edits never collide. Keep each write concise (<=12 KB); parallel writes to distinct files auto-coordinate. Edit Game and HTML files directly under /workspace/projects/ instead.',
+    'Write UTF-8 source files into a workspace Motion project (studio defaults to "motion"). Always pass projectId, expectedRevision, and expectedVersionId; requestId is optional (auto-generated per payload when omitted, preserved when explicit; use unique IDs per edit). Keep each write concise (<=12 KB); parallel writes to distinct files auto-coordinate. Edit Game and HTML files directly under /workspace/projects/ instead.',
     ['requestId', 'expectedRevision', 'expectedVersionId', 'files', 'summary', 'params'],
     { action: ['write'] },
     {
@@ -319,7 +331,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_studio_action',
-    'Game: capture_cover; tune (get|apply_draft|propose_presets|commit|reset); customize (get|save under assets/remix/); search_game_props; import_game_prop; trailer (start|status). Motion: export (request|record_review|cancel; omit requestId), canvas (ratio/fit), work_round. TV: canvas_author (params.{expectedRevision?,graph|operations}; text|script|image|video|audio|director|editor|stage3d; priced: data.model), bind_node_asset (nodeId+assetId|uploadId|blobSha256), stage_produce (projectId required; dryRun|quoteId|free subAction=stitch; nodeId/nodeIds), adapt_drama, sculta_3d, interactive_story (params.subAction+story).',
+    'Game: capture_cover; tune(get|apply_draft|propose_presets|commit|reset); customize(get|save assets/remix/); search_game_props; import_game_prop; trailer(start|status). Motion: export(request|record_review|cancel; requestId optional/auto on request, required for cancel), canvas(ratio/fit), work_round. TV: canvas_author(params.{expectedRevision?,graph|operations}; text|script|image|video|audio|director|editor|stage3d; priced:data.model), bind_node_asset(nodeId+assetId|uploadId|blobSha256), stage_produce(projectId required; dryRun|quoteId|free subAction=stitch; nodeId/nodeIds), adapt_drama, sculta_3d, interactive_story(params.subAction+story).',
     ['canvasId', 'requestId', 'params'],
     {
       action: Object.keys(PILOT_STUDIO_ACTION_OWNER),
