@@ -8,6 +8,7 @@ import {
   type SuperAgentInteractionTrack,
   type SuperAgentResourceAttachment,
 } from './super-agent.ts';
+import type { WorkflowChannelPack } from './workflow-channel.ts';
 
 export type CapabilityDomainId =
   | 'motion'
@@ -220,6 +221,7 @@ export type CapabilityResourceRef =
       category?: string;
       runId?: string;
       stepId?: string;
+      workflowChannel?: WorkflowChannelPack;
       attachments?: SuperAgentResourceAttachment[];
     }
   | {
@@ -255,6 +257,8 @@ export type SuperAgentHandoffPayload = {
   contextTags?: SuperAgentContextTag[];
   initialArtifact?: Partial<SuperAgentArtifact>;
   mode?: 'game' | 'design' | 'website' | 'motion' | 'deck' | 'image' | 'media' | 'audio';
+  /** Originating studio surface for monetization gate copy and attribution when `mode` delegates to another runtime domain (e.g. Marketing Studio launching `design-full-chain`). */
+  sourceStudio?: 'ads' | 'game' | 'motion' | 'design';
   designModule?: SuperAgentDesignModuleId;
   motionOptions?: SuperAgentMotionHandoffOptions;
   title?: string;
@@ -350,6 +354,7 @@ export function capabilityRefToAttachment(ref: CapabilityResourceRef): SuperAgen
         id: ref.id,
         kind: 'workflow',
         ...(ref.runId ? { runId: ref.runId } : {}),
+        ...(ref.workflowChannel ? { workflowChannel: ref.workflowChannel } : {}),
         title: ref.title,
         subtitle: ref.subtitle || ref.category || 'Workflow',
       };
