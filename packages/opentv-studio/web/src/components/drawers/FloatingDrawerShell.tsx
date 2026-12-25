@@ -6,7 +6,7 @@ import RiLayoutLeftLine from 'open-design-ui/icons/layout-left-line';
 import RiUnpinLine from 'open-design-ui/icons/unpin-line';
 import { Badge } from 'open-design-ui/badge';
 import { cn } from 'open-design-ui/cn';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import { useAppStore } from '@/store/useAppStore';
 import { LazyStyle } from '../common/LazyStyle';
 import floatingDrawersCss from './floating-drawers.css?inline';
@@ -48,6 +48,8 @@ export const FloatingDrawerShell: React.FC<FloatingDrawerShellProps> = ({
         target.closest('.otv-rail') ||
         target.closest('.otv-od-positioner') ||
         target.closest('.otv-modal-backdrop') ||
+        target.closest('[data-slot="modal-backdrop"]') ||
+        target.closest('[data-slot="modal-panel"][data-odui-component="modal"]') ||
         target.closest('.otv-lightbox-backdrop')
       ) {
         return;
@@ -61,7 +63,7 @@ export const FloatingDrawerShell: React.FC<FloatingDrawerShellProps> = ({
       if (e.defaultPrevented) return;
       if (
         useAppStore.getState().modal !== null ||
-        Boolean(document.querySelector('.otv-modal-backdrop, .otv-lightbox-backdrop, .otv-od-positioner'))
+        Boolean(document.querySelector('.otv-modal-backdrop, [data-slot="modal-backdrop"], [data-slot="modal-panel"][data-odui-component="modal"], .otv-lightbox-backdrop, .otv-od-positioner'))
       ) {
         return;
       }
@@ -115,7 +117,7 @@ export const FloatingDrawerShell: React.FC<FloatingDrawerShellProps> = ({
         <div className="otv-drawer-header-actions">
           {headerActions}
           {expandable && (
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="xs"
@@ -134,7 +136,7 @@ export const FloatingDrawerShell: React.FC<FloatingDrawerShellProps> = ({
               onClick={toggleDrawerExpanded}
             />
           )}
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"
@@ -152,7 +154,7 @@ export const FloatingDrawerShell: React.FC<FloatingDrawerShellProps> = ({
             }
             onClick={toggleDrawerPinned}
           />
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"

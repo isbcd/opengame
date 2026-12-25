@@ -97,11 +97,6 @@
   display: block;
   width: 15px;
   height: 15px;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: butt;
-  stroke-linejoin: miter;
-  stroke-width: 2;
 }
 .send:disabled {
   opacity: 0.45;
@@ -113,10 +108,6 @@
   opacity: 1;
   background: #f0f2ee;
   color: #788d6e;
-}
-.send[data-pending="true"] svg {
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 .send:focus-visible {
   outline: 2px solid #777777;

@@ -17,8 +17,8 @@ import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
 import { ModelAssetIcon } from '@/components/common/ToolIcons';
 import { openMediaLightbox } from '@/utils/nodeVisuals';
 import { useI18n } from '@/store/useI18n';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { cn } from 'open-design-ui/cn';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import {
@@ -496,27 +496,25 @@ export const AssetLibraryDrawer: React.FC = () => {
         </Button>
       </div>
 
-      <div className="otv-search-wrap">
-        <RiSearchLine size={14} className="otv-subtle" aria-hidden="true" />
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={
-            scope === 'workspace'
+      <Input
+        type="text"
+        prefix={<RiSearchLine size={14} className="otv-subtle" aria-hidden="true" />}
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder={
+          scope === 'workspace'
+            ? isZh
+              ? '搜索设计 / 游戏 / Motion 云端资产...'
+              : 'Search Design, Game & Motion assets...'
+            : cloudMode
               ? isZh
-                ? '搜索设计 / 游戏 / Motion 云端资产...'
-                : 'Search Design, Game & Motion assets...'
-              : cloudMode
-                ? isZh
-                  ? '搜索图片、视频或音频...'
-                  : 'Filter assets...'
-                : isZh
-                  ? '搜索本地图片、视频或音频...'
-                  : 'Filter local assets...'
-          }
-        />
-      </div>
+                ? '搜索图片、视频或音频...'
+                : 'Filter assets...'
+              : isZh
+                ? '搜索本地图片、视频或音频...'
+                : 'Filter local assets...'
+        }
+      />
 
       <div className="otv-chip-rail">
         {(
@@ -751,7 +749,7 @@ export const AssetLibraryDrawer: React.FC = () => {
                     <span className="otv-asset-name" title={asset.name}>{asset.name}</span>
                     <div className="otv-asset-actions">
                       {canExportToWorkspace && (
-                        <IconButton
+                        <Button
                           type="button"
                           variant="ghost"
                           size="xs"
@@ -779,7 +777,7 @@ export const AssetLibraryDrawer: React.FC = () => {
                           }
                         />
                       )}
-                      <IconButton
+                      <Button
                         type="button"
                         variant="secondary"
                         size="xs"

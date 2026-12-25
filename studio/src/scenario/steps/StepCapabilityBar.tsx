@@ -1,16 +1,15 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { assetMediaUrl } from '../../../../shared/asset-library';
 import type { PoolItem, ScenarioRun, ScenarioStepState, StepIteration } from '../../../../shared/scenario-runs';
 import type { ScenarioDefinition, ScenarioStepDefinition } from '../../../../shared/scenarios';
-import { Select } from '../../components/ui';
 import { FilterChip } from '../../components/ui/FilterChip';
 import { FieldTextarea } from '../../components/ui/FormField';
 import { Skeleton } from '../../components/ui/Skeleton';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
-import { providerDisplayName } from '../../motion/imageMenuModels';
+import { MediaModelPopover } from '../../motion/MediaModelPopover';
+import { useMediaModelTierGate } from '../../motion/ModelPickerMenu';
 import { useIntegrationInfo } from '../../motion/useIntegrationInfo';
 import { useMediaCatalog } from '../../motion/useMediaCatalog';
 import { ScenarioApiError } from '../scenarioClient';
@@ -176,6 +175,13 @@ export function StepCapabilityBar({
   );
 
   const [selectedModelId, setSelectedModelId] = useState(defaultModelId);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const tierGate = useMediaModelTierGate({
+    providers: catalog?.status.providers ?? [],
+    studioId: 'ads',
+    modality,
+    open: modelMenuOpen,
+  });
   useEffect(() => {
     if (!userSelectedModelRef.current || !availableModels.some(m => m.id === selectedModelId)) {
       setSelectedModelId(defaultModelId);
@@ -459,7 +465,7 @@ export function StepCapabilityBar({
                     </span>
                   )}
                   <span className="om-step-bound-chip-label">{item.label}</span>
-                  <IconButton
+                  <Button
                     size="xs" className="size-ctl-sm"
                     variant="ghost"
                     type="button"
@@ -533,17 +539,35 @@ export function StepCapabilityBar({
           ) : (
             <div className="om-step-quick-gen-controls">
               <div className="om-step-quick-gen-select">
-                <Select
-                  label={t('Model')}
-                  value={selectedModel?.id ?? ''}
-                  options={availableModels.map(m => ({
-                    value: m.id,
-                    label: m.label,
-                    description: providerDisplayName(m.provider, catalog?.status.providers ?? []),
-                  }))}
-                  onCommit={next => {
-                    userSelectedModelRef.current = true;
-                    setSelectedModelId(next);
+                <MediaModelPopover
+                  open={modelMenuOpen}
+                  onOpenChange={setModelMenuOpen}
+                  title={t('Model')}
+                  modality={modality}
+                  list={availableModels}
+                  providers={catalog?.status.providers ?? []}
+                  selectedModel={selectedModel}
+                  showAuto={false}
+                  fallbackLabel={t('Choose model')}
+                  side="bottom"
+                  studioId="ads"
+                  dock={{
+                    label: model => model.label,
+                    total: availableModels.length,
+                    filtering: false,
+                    tier: model => tierGate.resolveTier(model),
+                  }}
+                  onSelect={(next, model) => {
+                    tierGate.handleSelectModel(
+                      next,
+                      model,
+                      availableModels,
+                      id => {
+                        userSelectedModelRef.current = true;
+                        setSelectedModelId(id);
+                      },
+                      () => setModelMenuOpen(false),
+                    );
                   }}
                 />
               </div>

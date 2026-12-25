@@ -1,24 +1,22 @@
-.otv-tpl-dialog {
+[data-slot='modal-panel'][data-odui-component='modal'].otv-tpl-dialog {
   width: min(1180px, 94vw);
   max-width: 94vw;
   max-height: 90vh;
-  padding: 0;
-  margin: auto;
-  overflow: hidden;
-  background: var(--otv-surface-1);
-  color: var(--otv-text-1);
-  border: 1px solid var(--od-border-subtle);
-  border-radius: var(--otv-radius-lg);
-  box-shadow: var(--otv-shadow-lg);
 }
 
-.otv-tpl-dialog[open] {
+[data-slot='modal-panel'][data-odui-component='modal'].otv-tpl-dialog > h2 {
+  border-bottom: 0;
+  padding: var(--od-space-12) var(--od-space-48) var(--od-space-12) var(--od-space-20);
+  font-size: var(--od-text-sm);
+  font-weight: 500;
+}
+
+.otv-tpl-dialog-shell {
   display: flex;
   flex-direction: column;
-}
-
-.otv-tpl-dialog::backdrop {
-  background: var(--otv-overlay);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .otv-tpl-dialog-header {
@@ -820,7 +818,7 @@
 }
 
 @media (max-width: 600px) {
-  .otv-tpl-dialog {
+  [data-slot='modal-panel'][data-odui-component='modal'].otv-tpl-dialog {
     width: 96vw;
     max-width: 96vw;
     max-height: 92vh;

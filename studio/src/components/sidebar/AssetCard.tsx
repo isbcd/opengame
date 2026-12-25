@@ -1,4 +1,4 @@
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
 import { MediaDurationBadge } from "./MediaDurationBadge";
 import { AssetQuickAdd } from "./AssetQuickAdd";
 import { useMvpEditor } from "../../motion/StudioHost";
@@ -469,7 +469,7 @@ export function AssetCard({
             </span>
           </Tooltip>}
           <CopyChip feedback={copyFeedback} asset={asset} />
-          <Tooltip label={t("Actions for {value0}", { value0: fullName })} wrap><IconButton variant="plain" type="button" className="motion-asset-menu-button" aria-label={t("Actions for {value0}", { value0: fullName })} aria-haspopup="menu" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); const rect = e.currentTarget.getBoundingClientRect(); setContextMenu({ x: rect.left, y: rect.bottom }); }} icon={<RiMoreLine size={16} />} /></Tooltip>
+          <Tooltip label={t("Actions for {value0}", { value0: fullName })} wrap><Button variant="plain" type="button" className="motion-asset-menu-button" aria-label={t("Actions for {value0}", { value0: fullName })} aria-haspopup="menu" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); const rect = e.currentTarget.getBoundingClientRect(); setContextMenu({ x: rect.left, y: rect.bottom }); }}><RiMoreLine size={16} /></Button></Tooltip>
         </div>
       </div>
 

@@ -15,9 +15,7 @@ import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { parseProjectIdFromHash } from '../utils/projectRouting';
 import type { WorkspaceRoute } from './workspaceRouting';
 import isMobile from 'ismobilejs';
-import { IconButton } from 'open-design-ui/icon-button';
-import { MotionIcon } from './icons';
-import { RemixIcon } from '../icons/RemixIcons';
+import { Button } from 'open-design-ui/button';
 import type { SkillCategory } from './skillCategories';
 import { useProjectArchives } from './ProjectArchives';
 import type { GalleryTemplate } from '../../../shared/catalog';
@@ -151,6 +149,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const localAgentsEnabled = useCloudFeatureEnabled('localAgents');
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const gameStudioEnabled = useCloudFeatureEnabled('gameStudio');
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
   const openAdsEnabled = useCloudFeatureEnabled('openAds');
   const designStudioEnabled = useCloudFeatureEnabled('designStudio');
@@ -522,15 +521,15 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       // Returning from the login page must not start a billable generation.
       if (!draftOnly) persistDraft();
       openEntitlementModal({
-        mode: 'guest',
-        hookId,
-        returnTo,
+        mode: 'guest', hookId, returnTo,
+        ...(intent.entryId ? { entryId: intent.entryId } : {}),
+        ...(intent.signInClickTracked ? { signInClickTracked: true } : {}),
         ...(draftOnly ? { onBeforeAuthRedirect: persistDraft } : {}),
       });
       return;
     }
     persistDraft();
-    const loginUrl = buildLoginUrl(returnTo, reportSignInClick(hookId, 'entitlement_gate'));
+    const loginUrl = buildLoginUrl(returnTo, intent.signInClickTracked && intent.entryId ? { hookId, entryId: intent.entryId } : reportSignInClick(hookId, 'entitlement_gate'));
     void navigateToHostedLogin(loginUrl, { returnTo, hookId, action: intent.action });
   }, [cloudWeb]);
   const resumePendingDraft = useCallback(async (draft: AuthPendingDraft): Promise<boolean> => {
@@ -856,13 +855,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     chromeSettingsOpen,
   ]);
   const openSkill = (skill: string, mode?: 'sidebar-search') => {
-    const specialty = creativeStudios.find((entry): entry is TechniqueStudio => entry.surface === 'techniques' && (openAdsEnabled || entry.id !== 'ads') && (gameStudioEnabled || entry.id !== 'game') && entry.techniques.some(id => id === skill));
+    const specialty = creativeStudios.find((entry): entry is TechniqueStudio => entry.surface === 'techniques' && (openAdsEnabled || entry.id !== 'ads') && (gameStudioEnabled || entry.id !== 'game') && (opentvCloudEnabled || entry.id !== 'tv') && entry.techniques.some(id => id === skill));
     navigatePage({ ...(specialty ? { specialty } : { skills: true }), skill, templates: false, ...lastExplore.current }, false, mode);
   };
   const selectAssetRoute = useCallback((assetId: string | null, assetVersion: string | null) => {
     if (readWorkspacePage(location.search, location.hash, location.pathname).assets) navigatePage({ assetId, assetVersion });
   }, [navigatePage]);
   const openStudio = (studio: StudioDestination | null, seed?: string | AssetDraft, mode?: 'from-page' | 'sidebar-search') => {
+    if (studio?.studio.id === 'tv' && !opentvCloudEnabled) return;
     // A brief started from a technique studio keeps its Skill so its draft stays separate from other studios' briefs.
     const skill = typeof seed === 'object' && (studio?.studio.surface === 'techniques' || (studio?.landing && page.specialty)) ? page.skill : null;
     if (studio && seed) {
@@ -881,7 +881,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   };
   const openStudioFromPage = (studio: StudioDestination, seed?: string | AssetDraft) => openStudio(studio, seed, 'from-page');
   const chooseStudio = (entry: CreativeStudio, kind?: Modality, mode?: 'from-page' | 'sidebar-search') => {
-    if ((entry.id === 'ads' && !openAdsEnabled) || (entry.id === 'game' && !gameStudioEnabled)) return;
+    if ((entry.id === 'tv' && !opentvCloudEnabled) || (entry.id === 'ads' && !openAdsEnabled) || (entry.id === 'game' && !gameStudioEnabled)) return;
     if (entry.surface === 'techniques') navigatePage({ specialty: entry, skill: null, templates: false, ...lastExplore.current, ...(entry.id === 'game' ? { selectedAgentMode: 'game' } : {}) }, false, mode);
     // Motion Studio opens Super Agent in its motion mode directly (scenes + composer on top, templates below).
     else if (entry.surface === 'editor') navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'motion', selectedAgentMode: 'motion', settings: null, templates: false }, false, mode);
@@ -1211,6 +1211,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     && !navPage.superAgent
     && !navPage.specialty
     && !navPage.designScene
+    && !navPage.shortDrama
     && !navPage.cinemaLanding
     && !navPage.scenario
     && !navPage.scenarioHub
@@ -1309,6 +1310,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     specialty: navPage.specialty,
     motionActive: !navTemplatesPage && (navPage.motion || navEditorActive || (navSuperAgentActive && !navPage.superAgentChat && navPage.superAgentMode === 'motion')),
     designActive: !navTemplatesPage && (Boolean(navPage.designScene) || navDesignWorkflow || (navSuperAgentActive && !navPage.superAgentChat && navPage.superAgentMode === 'design')),
+    shortDramaActive: !navTemplatesPage && navPage.shortDrama,
+    onOpenShortDrama: () => navigatePage({ shortDrama: true, templates: false }),
     cinemaActive: !navTemplatesPage && navPage.cinemaLanding,
     scenarioActive: !navTemplatesPage && !navSettings && !navDesignWorkflow
       ? (navPage.scenario ?? (navPage.scenarioHub ? 'hub' : null))
@@ -1368,7 +1371,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     <StudioConnectionToast reconnecting={reconnecting} />
     {isDesktopApp() && <Suspense fallback={null}><LazyDesktopUpdatePrompt /></Suspense>}
     {archives.manager}
-    <Dialog.Root open={showProjectNavigation && sidebarOpen && narrow && editorActive && !mobileEditorGate} onOpenChange={setSidebarOpen}>
     <div ref={applicationRef} className="om-application" data-embedded={presentation.embedded} data-host-chrome={hostChrome} data-has-bf-banner={bfBannerVisible || undefined} data-navigation-collapsed={navigationCollapsed}>
       <div
         className="om-app-shell"
@@ -1450,12 +1452,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                   <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} />
                 </div>}
       {isRoutePending && <div className="motion-route-progress" role="progressbar" aria-hidden="true" />}
-      <Dialog.Portal>
-        <Dialog.Backdrop className="hf-overlay-backdrop motion-sidebar-backdrop" />
-        <Dialog.Popup id="om-project-navigation" className="motion-sidebar-drawer" aria-label={t('Project list')} onKeyDown={event => event.stopPropagation()}>
-          <WorkspaceSidebar archives={archives} currentId={projectId} close={() => setSidebarOpen(false)} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
-        </Dialog.Popup>
-      </Dialog.Portal>
+      <Dialog.Root open={showProjectNavigation && sidebarOpen && narrow && editorActive && !mobileEditorGate} onOpenChange={setSidebarOpen}>
+        <Dialog.Portal>
+          <Dialog.Backdrop className="hf-overlay-backdrop motion-sidebar-backdrop" />
+          <Dialog.Popup id="om-project-navigation" className="motion-sidebar-drawer" aria-label={t('Project list')} onKeyDown={event => event.stopPropagation()}>
+            <WorkspaceSidebar archives={archives} currentId={projectId} close={() => setSidebarOpen(false)} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>
       {showProjectNavigation && !narrow && editorRoute && <div id="om-project-navigation" className="om-project-navigation om-collapsible" data-collapsed={!sidebarOpen || navigationCollapsed} aria-hidden={!sidebarOpen || navigationCollapsed} inert={!sidebarOpen || navigationCollapsed}>
         <WorkspaceSidebar archives={archives} currentId={projectId} close={() => setSidebarOpen(false)} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
       </div>}
@@ -1463,11 +1467,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         {visibleNotice && (agentLockNotice ? (
           <div key={noticeKey} className="motion-agent-lock-notice">
             <div className="motion-agent-lock-status" role="status">
-              <RemixIcon name="information-line" size={16} />
+              <RiInformationLine size={16} />
               <span title={t(notice)}>{t(notice)}</span>
             </div>
-            <IconButton type="button" variant="ghost" size="sm" aria-label={t('Dismiss notice')}
-              onClick={dismissNotice} icon={<RemixIcon name="close-line" size={14} />} />
+            <Button type="button" variant="ghost" size="xs" className="size-ctl-sm" aria-label={t('Dismiss notice')}
+              onClick={dismissNotice} icon={<RiCloseLine size={14} />} />
           </div>
         ) : <ErrorNotice key={noticeKey} message={notice} onDismiss={dismissNotice} />)}
         <ArtifactViewActive.Provider value={desktopEditorVisible}>
@@ -1552,7 +1556,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         </div>
       </div>
     </div>
-    </Dialog.Root>
     <OverlayLayer {...overlaySharedProps} placement="portal" />
     {!editorRoute && !hostChrome && !helpInSidebar && !(Boolean(navPage.odi) && !navSettings && !navTemplatesPage) && <HelpMenu />}
     {cloudWeb && <EntitlementModalHost />}
@@ -1575,5 +1578,5 @@ export function WorkspaceMenuButton() {
   const visible = sidebarOpen && !navigationCollapsed;
   // Collapsing the docked navigation is a toggle, not a dismiss, so the icon-only
   // control keeps its tooltip in both states like the app-sidebar toggle.
-  return <Tooltip label={t(visible ? 'Collapse project list' : 'Open project list')} wrap><IconButton variant="plain" className="motion-icon-button motion-workspace-menu" onClick={event => { if (!visible) trackStudioClick('header', 'open_project_drawer', workspace.status?.projectId, clickMethod(event)); toggleSidebar(); }} aria-expanded={visible} aria-label={t(visible ? 'Collapse project list' : 'Open project list')} icon={<MotionIcon name="sidebar" size={16} />} /></Tooltip>;
+  return <Tooltip label={t(visible ? 'Collapse project list' : 'Open project list')} wrap><Button variant="plain" className="motion-icon-button motion-workspace-menu" onClick={event => { if (!visible) trackStudioClick('header', 'open_project_drawer', workspace.status?.projectId, clickMethod(event)); toggleSidebar(); }} aria-expanded={visible} aria-label={t(visible ? 'Collapse project list' : 'Open project list')}><RiSideBarLine size={16} className="motion-icon" /></Button></Tooltip>;
 }

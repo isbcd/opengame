@@ -1,4 +1,4 @@
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { useI18n } from "../../i18n/I18n";
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
@@ -227,7 +227,7 @@ function ToolbarToggle({
   underline?: boolean;
 }) {
   return (
-    <IconButton variant="plain"
+    <Button variant="plain"
       type="button"
       title={label}
       aria-label={label}
@@ -241,8 +241,9 @@ function ToolbarToggle({
         textDecoration: underline ? "underline" : "none",
       }}
       onClick={() => onToggle(!on)}
-      icon={glyph}
-    />
+    >
+      {glyph}
+    </Button>
   );
 }
 

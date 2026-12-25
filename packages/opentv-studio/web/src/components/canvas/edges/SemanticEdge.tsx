@@ -10,7 +10,7 @@ import {
 import RiAlertLine from 'open-design-ui/icons/alert-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import { cn } from 'open-design-ui/cn';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import type { PortChannel } from '@shared/canvas-ports';
 
 export interface SemanticEdgeData extends Record<string, unknown> {
@@ -318,7 +318,7 @@ export const SemanticEdge: React.FC<EdgeProps> = ({
               <span>{semanticLabel}</span>
             </span>
           )}
-          <IconButton
+          <Button
             type="button"
             size="sm"
             variant="ghost"

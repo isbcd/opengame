@@ -1,7 +1,7 @@
 import { usePlayheadPosition } from './playhead';
 import { useStore, type StoreApi } from 'zustand';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import RiAnchorLine from 'open-design-ui/icons/anchor-line';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiAlignItemLeftLine from 'open-design-ui/icons/align-item-left-line';
@@ -23,11 +23,11 @@ import RiZoomInLine from 'open-design-ui/icons/zoom-in-line';
 import RiZoomOutLine from 'open-design-ui/icons/zoom-out-line';
 import { DuplicateIcon } from '@/components/common/ToolIcons';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Slider } from 'open-design-ui/slider';
 import { cn } from 'open-design-ui/cn';
 import { timelineThumbnailUrl } from '@shared/asset-urls';
 import { api } from '@/api/client';
+import { getSignedCacheVersion, subscribeSignedAssets } from '@/api/cloudAssetCache';
 import { useAppStore } from '@/store/useAppStore';
 import type {
   EditorSubtitleItem,
@@ -120,6 +120,8 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
   const subtitleTrackHidden = timeline.burnSubtitles === false;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
+  // Re-render timeline clip thumbnails immediately once cloud signing or renewal populates cache.
+  useSyncExternalStore(subscribeSignedAssets, getSignedCacheVersion, getSignedCacheVersion);
   useEffect(() => {
     if (selection?.kind === 'clip' && missingClipIds.has(selection.id)) {
       scrollContainerRef.current?.querySelector('.otv-ve-clip.is-selected.is-missing')
@@ -826,7 +828,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
             <span className="otv-ve-tool-label">{isZh ? '+ 字幕' : '+ Subtitle'}</span>
           </Button>
           <span className="otv-ve-tl-divider" aria-hidden="true" />
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"
@@ -836,7 +838,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
             icon={<RiArrowGoBackLine size={13} aria-hidden="true" />}
             onClick={onUndo}
           />
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"
@@ -864,7 +866,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
           <span className="otv-ve-tl-divider" aria-hidden="true" />
           <div className="otv-ve-zoom-box">
             <span className="otv-ve-zoom-label">{isZh ? '缩放' : 'Zoom'}</span>
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="xs"
@@ -885,7 +887,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
                 onCommit={(next) => zoomTo(zoomSliderToPxPerSec(next))}
               />
             </div>
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="xs"
@@ -972,7 +974,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
                 <span>{isZh ? 'V1 视频轨' : 'V1 Video'}</span>
               </div>
               <div className="otv-ve-track-actions">
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   className="otv-editor-toggle"
@@ -989,7 +991,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
                   }
                   onClick={() => toggleTrackMute(['video'])}
                 />
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   size="xs"
@@ -1116,7 +1118,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
                 <span>{isZh ? 'T1 字幕轨' : 'T1 Subtitles'}</span>
               </div>
               <div className="otv-ve-track-actions">
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   className="otv-editor-toggle"
@@ -1135,7 +1137,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
                     onChangeTimeline({ ...timeline, burnSubtitles: subtitleTrackHidden }, true);
                   }}
                 />
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   size="xs"
@@ -1212,7 +1214,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
                 <span>{isZh ? 'A1 配音轨' : 'A1 Voiceover'}</span>
               </div>
               <div className="otv-ve-track-actions">
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   className="otv-editor-toggle"
@@ -1229,7 +1231,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
                   }
                   onClick={() => toggleTrackMute(['audio-vo'])}
                 />
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   size="xs"
@@ -1258,7 +1260,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
                 <span>{isZh ? 'A2 配乐/音效轨' : 'A2 BGM / SFX'}</span>
               </div>
               <div className="otv-ve-track-actions">
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   className="otv-editor-toggle"
@@ -1275,7 +1277,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
                   }
                   onClick={() => toggleTrackMute(['audio-bgm', 'audio-sfx'])}
                 />
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   size="xs"

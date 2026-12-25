@@ -314,29 +314,12 @@
 }
 
 .otv-session-search-wrap {
-  display: flex;
-  align-items: center;
-  gap: var(--od-space-6);
-  height: 30px;
-  padding: 0 var(--od-space-8);
-  border-radius: var(--otv-radius-sm);
-  background: var(--otv-composer-bg);
-  border: 1px solid var(--otv-border);
+  flex-shrink: 0;
+}
+
+.otv-session-search-wrap [data-slot='input-prefix'] {
+  padding-left: var(--od-space-8);
   color: var(--otv-text-3);
-}
-
-.otv-session-search-wrap:focus-within {
-  border-color: var(--otv-focus);
-}
-
-.otv-session-search-wrap input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--otv-text-1);
-  font-size: var(--od-text-sm);
 }
 
 .otv-session-list {
@@ -443,14 +426,23 @@
 .otv-session-rename-input {
   flex: 1;
   min-width: 0;
+  width: auto;
   height: 26px;
-  padding: 0 var(--od-space-6);
   border: 0;
   border-bottom: 1px solid var(--otv-focus);
+  border-radius: 0;
   background: transparent;
+  box-shadow: none;
+}
+
+.otv-session-rename-input:focus-within {
+  box-shadow: none;
+}
+
+.otv-session-rename-field {
+  padding: 0 var(--od-space-6);
   color: var(--otv-text-1);
   font-size: var(--od-text-sm);
-  outline: none;
 }
 
 /* ==================== SHARED SMALL ICON BUTTON ==================== */
@@ -737,34 +729,26 @@
 }
 
 .otv-picker-search-wrap {
-  display: flex;
-  align-items: center;
-  gap: var(--od-space-6);
-  height: 28px;
-  padding: 0 var(--od-space-8);
-  border-radius: var(--otv-radius-sm);
-  background: var(--otv-composer-bg);
-  border: 1px solid var(--otv-border);
-  color: var(--otv-text-3);
   flex-shrink: 0;
 }
 
-.otv-picker-search-wrap:focus-within {
-  border-color: var(--otv-focus);
+.otv-picker-search-wrap [data-slot='input-prefix'] {
+  padding-left: var(--od-space-8);
+  color: var(--otv-text-3);
+}
+
+.otv-picker-search-wrap [data-slot='input-suffix'] {
+  padding-right: var(--od-space-4);
 }
 
 .otv-picker-search-icon {
   flex-shrink: 0;
 }
 
-.otv-picker-search-wrap input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--otv-text-1);
-  font-size: var(--od-text-sm);
+.otv-picker-search-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--od-space-4);
 }
 
 .otv-picker-search-action {
@@ -842,6 +826,13 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.otv-picker-section-label {
+  padding: var(--od-space-6) var(--od-space-8) var(--od-space-2);
+  color: var(--otv-text-3);
+  font-size: var(--od-text-xs);
+  font-weight: 600;
 }
 
 .otv-picker-cap-note {
@@ -3071,18 +3062,7 @@
 .otv-feedback-note-input {
   flex: 1 1 auto;
   min-width: 0;
-  height: 28px;
-  padding: 0 var(--od-space-8);
-  border: 1px solid var(--otv-border);
-  border-radius: var(--otv-radius-sm);
-  background: var(--otv-composer-bg);
-  color: var(--otv-text-1);
-  font-size: var(--od-text-xs);
-  outline: none;
-}
-
-.otv-feedback-note-input:focus {
-  border-color: var(--otv-focus);
+  width: auto;
 }
 
 .otv-feedback-submit-btn {

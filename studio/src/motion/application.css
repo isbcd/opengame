@@ -293,7 +293,7 @@
 .om-provider-list-state { display: none; }
 .om-settings-backdrop { position: fixed; inset: 0; z-index: 150; }
 .om-settings-dialog { position: fixed; top: calc(50% + var(--om-desktop-safe-top, 0px) / 2); left: 50%; transform: translate(-50%, -50%); z-index: 151; width: min(540px, calc(100vw - 32px)); max-height: calc(100dvh - var(--om-desktop-safe-top, 0px) - 32px); overflow: auto; }
-.om-settings-dialog > header { margin-bottom: var(--motion-space-24); }
+.om-settings-dialog .om-settings-dialog-header { margin-bottom: var(--motion-space-24); }
 .om-provider-avatar-preview { display: flex; justify-content: center; }
 .om-provider-avatar-preview .om-avatar { width: 64px; height: 64px; font-size: var(--motion-text-title); border-radius: var(--motion-radius-full); }
 .om-endpoint-preview { overflow-wrap: anywhere; margin: 0; }
@@ -438,7 +438,7 @@
 .om-model-group > span { flex: 1; }
 .om-default-param-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--motion-space-12); width: 100%; }
 .om-default-param-grid > .om-label { min-width: 0; }
-.om-settings-dialog > header { margin-bottom: var(--motion-space-16); }
+.om-settings-dialog .om-settings-dialog-header { margin-bottom: var(--motion-space-16); }
 .om-settings-dialog .om-provider-form { gap: var(--motion-space-16); }
 .om-settings-dialog .om-field-error:empty { display: none; }
 
@@ -460,7 +460,7 @@
 .om-project-manager-row { gap: var(--motion-space-4); padding-inline-start: var(--motion-space-4); }
 .om-project-trashed-label { padding-inline: var(--motion-space-10); font-size: var(--motion-text-md); }
 .om-settings-dialog.om-project-manager-dialog { display: flex; flex-direction: column; width: min(620px, calc(100vw - var(--motion-space-24))); max-height: min(72dvh, 560px, calc(100dvh - var(--om-desktop-safe-top, 0px) - var(--motion-space-24))); padding: var(--motion-space-16); overflow: clip; }
-.om-settings-dialog.om-project-manager-dialog > header { flex: none; margin-bottom: var(--motion-space-12); }
+.om-settings-dialog.om-project-manager-dialog .om-settings-dialog-header { flex: none; margin-bottom: var(--motion-space-12); }
 .om-project-manager, .om-project-manager-panel { min-height: 0; display: flex; flex-direction: column; gap: var(--motion-space-8); }
 .om-project-manager-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--motion-space-8); }
 .om-project-manager-panel > :not(.om-project-manager-list) { flex: none; }

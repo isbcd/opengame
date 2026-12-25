@@ -1,4 +1,4 @@
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
 import { Slider } from "open-design-ui/slider";
 import { OverflowText } from "../ui/OverflowText";
 import { FieldInput } from "../ui/FormField";
@@ -155,7 +155,7 @@ export function ColorGradingSliderControl({
       <div className="flex min-w-0 items-center gap-1">
         <OverflowText text={t(label)} className={`${LABEL} min-w-0 flex-1 truncate`} />
         {settings && (
-          <IconButton variant="plain"
+          <Button variant="plain"
             type="button"
             disabled={disabled}
             aria-label={settings.label}
@@ -167,14 +167,15 @@ export function ColorGradingSliderControl({
               settings.active ? "text-accent-ink" : "text-panel-text-5"
             }`}
             title={settings.label}
-            icon={<><Settings size={11} />
+          >
+            <Settings size={11} />
             {settings.active && (
               <span className="absolute right-0.5 top-0.5 h-1 w-1 rounded-full bg-studio-accent" />
-            )}</>}
-          />
+            )}
+          </Button>
         )}
         {onReset && (
-          <IconButton variant="plain"
+          <Button variant="plain"
             type="button"
             disabled={disabled}
             aria-label={t("Reset {label}", { label: t(label) })}
@@ -185,8 +186,9 @@ export function ColorGradingSliderControl({
             }}
             className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-panel-text-5 transition-colors hover:bg-panel-hover hover:text-panel-text-1 disabled:cursor-not-allowed disabled:opacity-40"
             title={t("Reset {label}", { label: t(label) })}
-            icon={<RotateCcw size={11} />}
-          />
+          >
+            <RotateCcw size={11} />
+          </Button>
         )}
       </div>
 
@@ -271,24 +273,26 @@ export function ColorGradingSliderControl({
           {suffix && <span className="ml-0.5 text-[10px] text-panel-text-5">{suffix}</span>}
         </div>
         <div className="flex shrink-0 overflow-hidden rounded-md bg-panel-input">
-          <IconButton variant="plain"
+          <Button variant="plain"
             type="button"
             disabled={disabled}
             aria-label={t("Decrease {label}", { label: t(label) })}
             onClick={() => nudge(-1)}
             className="flex h-5 w-5 items-center justify-center text-panel-text-4 transition-colors hover:bg-panel-hover hover:text-panel-text-1 disabled:cursor-not-allowed disabled:opacity-40"
             title={t("Decrease {label}", { label: t(label) })}
-            icon={<Minus size={11} />}
-          />
-          <IconButton variant="plain"
+          >
+            <Minus size={11} />
+          </Button>
+          <Button variant="plain"
             type="button"
             disabled={disabled}
             aria-label={t("Increase {label}", { label: t(label) })}
             onClick={() => nudge(1)}
             className="flex h-5 w-5 items-center justify-center border-l border-panel-border text-panel-text-4 transition-colors hover:bg-panel-hover hover:text-panel-text-1 disabled:cursor-not-allowed disabled:opacity-40"
             title={t("Increase {label}", { label: t(label) })}
-            icon={<Plus size={11} />}
-          />
+          >
+            <Plus size={11} />
+          </Button>
         </div>
       </div>
     </div>

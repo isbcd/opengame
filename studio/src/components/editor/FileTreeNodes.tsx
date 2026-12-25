@@ -1,5 +1,7 @@
 import { Button } from "open-design-ui/button";
 import { ContextMenuItem, ContextMenuSeparator } from "open-design-ui/context-menu";
+import { Input } from "open-design-ui/input";
+import { cn } from "../ui/cn";
 import { useI18n } from "../../i18n/I18n";
 import { memo, useState, useCallback, useMemo, useRef, useEffect } from "react";
 import { ChevronDown, ChevronRight } from "../../icons/SystemIcons";
@@ -224,8 +226,10 @@ export function InlineInput({
         <FileIcon path={value} />
       )}
       <div className="flex-1 min-w-0">
-        <input
+        <Input
           ref={inputRef}
+          size="mini"
+          status={error ? "error" : "default"}
           value={value}
           onChange={(e) => {
             setValue(e.target.value);
@@ -234,9 +238,11 @@ export function InlineInput({
           onKeyDown={handleKeyDown}
           onBlur={handleBlur}
           aria-invalid={error ? true : undefined}
-          className={`w-full min-w-0 bg-neutral-800 text-neutral-200 text-xs px-1.5 py-0.5 rounded border outline-hidden ${
-            error ? "border-danger-ink" : "border-neutral-600 focus:border-accent-ink"
-          }`}
+          className={cn(
+            "h-auto w-full min-w-0 rounded-sm border bg-neutral-800 ring-0 focus-within:ring-0",
+            error ? "border-danger-ink" : "border-neutral-600 focus-within:border-accent-ink",
+          )}
+          inputClassName="px-1.5 py-0.5 text-xs text-neutral-200"
           spellCheck={false}
         />
         {error && (

@@ -1,6 +1,5 @@
 import { appendScenarioCreativeContext } from '../../../../shared/scenario-prompts';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   designBriefPrompt,
@@ -858,7 +857,7 @@ export function WebPageStep({
               </Button>
             ))}
           </div>
-          <IconButton
+          <Button
             size="xs" className="size-ctl-sm"
             variant="ghost"
             aria-label={t('Reload preview')}

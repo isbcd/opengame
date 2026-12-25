@@ -1,5 +1,4 @@
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { getSuperAgentMotionEmbedConfig } from "../../motion/superAgentMotionBridge";
 import { useI18n } from "../../i18n/I18n";
@@ -55,7 +54,7 @@ export function PropertyPanelFlatFooter({
         <RiSparklingLine size={14} className="text-accent-ink" />
         {t("Ask agent about this element")}</Button>
       {!mvp && onToggleRecording && (
-        <IconButton variant="plain"
+        <Button variant="plain"
           type="button"
           data-flat-footer-record="true"
           aria-label={recordTitle}
@@ -66,8 +65,9 @@ export function PropertyPanelFlatFooter({
             onToggleRecording();
           }}
           className={recording ? "text-danger-ink animate-pulse" : "text-danger-ink"}
-          icon={(recording ? <RiStopFill size={14} /> : <RiCheckboxBlankCircleFill size={14} />)}
-        />
+        >
+          {recording ? <RiStopFill size={14} /> : <RiCheckboxBlankCircleFill size={14} />}
+        </Button>
       )}
     </div>
   );

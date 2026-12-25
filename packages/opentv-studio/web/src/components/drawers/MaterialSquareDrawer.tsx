@@ -3,7 +3,7 @@ import RiAddLine from 'open-design-ui/icons/add-line';
 import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
 import RiUserAddLine from 'open-design-ui/icons/user-add-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import {
   getMaterialPresetAllSnippets,
@@ -217,8 +217,7 @@ export const MaterialSquareDrawer: React.FC = () => {
                 ? '新建自定义预设'
                 : 'Create Custom Preset'}
           </div>
-          <input
-            className="otv-input"
+          <Input
             placeholder={isZh ? '名称（如：沈清 · 赛博剑客）' : 'Preset name'}
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
@@ -226,20 +225,17 @@ export const MaterialSquareDrawer: React.FC = () => {
           />
           {category === 'character' && (
             <>
-              <input
-                className="otv-input"
+              <Input
                 placeholder={isZh ? '外貌特征（英文/中文提示词）' : 'Appearance prompt'}
                 value={newAppearance}
                 onChange={(e) => setNewAppearance(e.target.value)}
               />
-              <input
-                className="otv-input"
+              <Input
                 placeholder={isZh ? '服装道具（如：玄黑金纹风衣）' : 'Wardrobe details'}
                 value={newWardrobe}
                 onChange={(e) => setNewWardrobe(e.target.value)}
               />
-              <input
-                className="otv-input"
+              <Input
                 placeholder={isZh ? '音色风格（可选）' : 'Voice style (optional)'}
                 value={newVoice}
                 onChange={(e) => setNewVoice(e.target.value)}
@@ -299,7 +295,7 @@ export const MaterialSquareDrawer: React.FC = () => {
                 <MaterialVisualPreview preset={preset} category={category} variant="card" />
                 {preset.source === 'user' && (
                   <div className="otv-material-card-actions">
-                    <IconButton
+                    <Button
                       type="button"
                       variant="secondary"
                       size="xs"

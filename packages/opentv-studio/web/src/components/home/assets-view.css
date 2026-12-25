@@ -35,17 +35,21 @@
   position: relative;
 }
 
-.otv-asset-dialog .otv-modal-title {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+[data-slot='modal-panel'][data-odui-component='modal'].otv-asset-dialog {
+  width: min(920px, calc(100vw - var(--od-space-32)));
+  max-width: 920px;
+  max-height: 88vh;
 }
 
-.otv-asset-dialog > img,
-.otv-asset-dialog > video {
+.otv-asset-dialog img,
+.otv-asset-dialog video {
   width: 100%;
   min-height: 0;
   object-fit: contain;
   background: var(--otv-inset);
+}
+
+.otv-assets-search {
+  width: min(240px, 100%);
+  max-width: 100%;
 }

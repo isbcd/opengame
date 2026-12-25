@@ -6,7 +6,6 @@ import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiSearchLine from 'open-design-ui/icons/search-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { PortalContainer } from '../../productRoot';
 import { useI18n } from '../../store/useI18n';
 import type { SelectDropdownOption, SelectDropdownProps } from './SelectDropdown';
@@ -129,7 +128,7 @@ export function ModelPicker({
               <RiSearchLine size={15} aria-hidden="true" />
               <Combobox.Input ref={input} placeholder={t.searchModels} aria-label={t.searchModels} />
               <Combobox.Clear render={
-                <IconButton type="button" variant="ghost" size="xs"
+                <Button type="button" variant="ghost" size="xs"
                   aria-label={t.clearSearch} icon={<RiCloseLine size={14} aria-hidden="true" />} />
               } />
             </div>

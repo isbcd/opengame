@@ -158,12 +158,6 @@ describe('Studio UI layout regressions', () => {
     expect(css).toMatch(/\.om-mcp-page\s*>\s*\*\s*\{[^}]*flex-shrink:\s*0;/);
   });
 
-  it('prevents label collision and resource card clipping in EntitlementPromoModal (OPEND-8958)', () => {
-    const css = readStudioCss('./EntitlementPromoModal.css');
-    expect(css).toMatch(/\.om-epm-mrow\s*\{[^}]*grid-template-columns:\s*minmax\(76px,\s*auto\)\s+minmax\(0,\s*1fr\)\s+auto;/);
-    expect(css).toMatch(/\.om-epm-card\.is-res\s+p\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/);
-  });
-
   it('balances headline wrapping in Magi2LaunchModal and narrow campaign banner (OPEND-8959, OPEND-8960)', () => {
     const modalCss = readStudioCss('./Magi2LaunchModal.module.css');
     expect(modalCss).toMatch(/\.headline\s*\{[^}]*text-wrap:\s*balance;/);
@@ -183,5 +177,31 @@ describe('Studio UI layout regressions', () => {
       /\.om-app-stage-body \.om-creative-workspace:has\(> \.om-studio-bar:is\(\[data-video-bar\], \[data-image-dock-bar\]\):not\(\[data-empty\]\)\) \.om-assets-page:is\(\[data-create-video-layout\], \[data-image-dock="true"\]\) \.om-assets-library\s*\{([^}]*)\}/,
     );
     expect(innerResetRule?.[1]).toContain('padding-block-start: 0;');
+  });
+
+  it('reserves global topbar clearance for /odi and keeps Odi header in-flow above the clipped stream (OPEND-9154)', () => {
+    const sidebarCss = readStudioCss('./appSidebar.css');
+    const stageInsetRule = sidebarCss.match(
+      /\.om-app-stage-body \.om-channels-standalone-main,[\s\S]*?\{([^}]*)\}/,
+    );
+    expect(stageInsetRule?.[1]).toContain('box-sizing: border-box;');
+    expect(stageInsetRule?.[1]).toContain('padding-block-start: var(--stage-inset, 0px);');
+
+    const odiCss = readStudioCss('./personal-agent/personalAgentCore.css');
+    const topbarRule = odiCss.match(/^\.om-pa-topbar\s*\{([^}]*)\}/m)?.[1] ?? '';
+    expect(topbarRule).toContain('position: relative;');
+    expect(topbarRule).toContain('flex-shrink: 0;');
+    expect(topbarRule).toContain('var(--motion-workspace)');
+    expect(topbarRule).not.toContain('position: absolute;');
+    expect(topbarRule).not.toContain('background: transparent;');
+
+    const compactRule = odiCss.match(/^\.om-pa-topbar\[data-compact='true'\]\s*\{([^}]*)\}/m)?.[1] ?? '';
+    expect(compactRule).toContain('justify-content: flex-end;');
+
+    const streamRule = odiCss.match(/^\.om-pa-stream-scroll\s*\{([^}]*)\}/m)?.[1] ?? '';
+    expect(streamRule).toContain('overflow-y: auto;');
+    expect(streamRule).not.toContain('padding: 112px');
+    expect(streamRule).not.toContain('transparent 0');
+    expect(odiCss).not.toMatch(/\.om-pa-topbar\s*\+\s*\.om-pa-error-bar\s*\{[^}]*margin-top:\s*112px/);
   });
 });

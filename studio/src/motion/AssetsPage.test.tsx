@@ -1239,7 +1239,8 @@ it('renders justified equal-height Generations flows for both Image and Video wi
   await act(async () => generationsTab.click()); await flush();
   const history = container.querySelector<HTMLElement>('.om-gen-history')!;
   const search = history.querySelector<HTMLButtonElement>('button[aria-label="Search assets"]')!;
-  expect(search.getAttribute('data-odui-component')).toBe('icon-button');
+  expect(search.getAttribute('data-odui-component')).toBe('button');
+  expect(search.getAttribute('data-icon-only')).toBe('true');
   expect(search.classList.contains('om-nav-item')).toBe(false);
   const imageSizeButtons = [...history.querySelectorAll<HTMLButtonElement>('.om-gen-view-scale button')];
   expect(imageSizeButtons.map(btn => btn.getAttribute('aria-label'))).toEqual(['Compact grid', 'Large preview']);
@@ -3043,4 +3044,52 @@ it('keeps hub: preferredModel out of AssetDraft.model when same-scene Community 
   expect(remixed?.model).toBeUndefined();
   expect(remixed?.preferredModel).toBe('hub:nano-banana-3');
   expect(chooseModel).not.toHaveBeenCalled();
+});
+
+it('defaults cloud guests on Video non-landing sub-scenes to the guide instead of a login lock screen', async () => {
+  setCachedCloudDisklessMode(true);
+  accountState = 'signed-out';
+  records.clear();
+  try {
+    const { mediaEditorDestination } = await import('./creativeStudios');
+    const videoSubScene = { ...mediaEditorDestination('image-to-video'), landing: false };
+    await act(async () => root.render(<AssetsPage key="video-subscene-guest" active studio={{
+      destination: videoSubScene,
+      guestPreview: true,
+      catalog: { catalog: undefined, failed: false, retry: vi.fn() },
+      remember: vi.fn(),
+      chooseModel: vi.fn(),
+    }} />));
+    await flush();
+
+    const pageEl = container.querySelector<HTMLElement>('.om-assets-page')!;
+    expect(pageEl.dataset.studioTab).toBe('guide');
+    expect(container.querySelector('[data-guest-auth-guide="true"]')).toBeNull();
+    expect(container.textContent).not.toContain('Sign in to view your assets');
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('offers a secondary Explore inspiration CTA in the cloud Library guest empty state', async () => {
+  setCachedCloudDisklessMode(true);
+  accountState = 'signed-out';
+  records.clear();
+  const { WorkspaceChromeContext } = await import('./WorkspaceChromeContext');
+  const openHome = vi.fn();
+  try {
+    await act(async () => root.render(
+      <WorkspaceChromeContext.Provider value={{ openHome } as never}>
+        <AssetsPage active />
+      </WorkspaceChromeContext.Provider>,
+    ));
+    await flush();
+
+    const buttons = [...container.querySelectorAll<HTMLButtonElement>('.om-assets-guest-empty button')];
+    expect(buttons.map(b => b.textContent)).toEqual(['Sign in with OpenDesign', 'Explore inspiration']);
+    await act(async () => buttons[1].click());
+    expect(openHome).toHaveBeenCalledOnce();
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
 });

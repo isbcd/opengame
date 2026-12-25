@@ -15,6 +15,35 @@ import type {
 
 const SLACK_API = 'https://slack.com/api';
 
+const SLACK_AUTH_ERROR_CODES = new Set([
+  'invalid_auth',
+  'not_authed',
+  'token_revoked',
+  'token_expired',
+  'account_inactive',
+  'invalid_app_token',
+  'missing_scope',
+  'not_allowed_token_type',
+]);
+
+function formatSlackEndpointError(
+  endpoint: 'auth.test' | 'apps.connections.open',
+  tokenKind: 'Bot Token' | 'App Token',
+  errorCode: string | undefined,
+  status: number,
+): string {
+  const trimmed = errorCode?.trim();
+  if (trimmed && SLACK_AUTH_ERROR_CODES.has(trimmed.toLowerCase())) {
+    return `Slack ${tokenKind} error (${endpoint}): ${trimmed}`;
+  }
+  if (status === 401 || status === 403) {
+    return trimmed
+      ? `Slack ${tokenKind} error (${endpoint}): ${trimmed}`
+      : `Slack ${tokenKind} unauthorized (${status})`;
+  }
+  return trimmed || `Slack API failed (${status})`;
+}
+
 function stripSlackMentions(text: string): string {
   return text.replace(/<@[A-Z0-9]+>/g, '').replace(/\s{2,}/g, ' ').trim();
 }
@@ -188,7 +217,10 @@ export const slackAdapter: ChannelAdapter = {
         team?: string;
       };
       if (!authRes.ok || !authData.ok) {
-        return { ok: false, error: authData.error || `Slack auth failed (${authRes.status})` };
+        return {
+          ok: false,
+          error: formatSlackEndpointError('auth.test', 'Bot Token', authData.error, authRes.status),
+        };
       }
 
       {
@@ -202,7 +234,10 @@ export const slackAdapter: ChannelAdapter = {
         });
         const openData = (await openRes.json().catch(() => /* fail-open: fallback to status code on non-JSON response */ ({}))) as { ok?: boolean; error?: string };
         if (!openRes.ok || !openData.ok) {
-          return { ok: false, error: openData.error || `Slack Socket Mode open failed (${openRes.status})` };
+          return {
+            ok: false,
+            error: formatSlackEndpointError('apps.connections.open', 'App Token', openData.error, openRes.status),
+          };
         }
       }
 
@@ -298,7 +333,9 @@ export const slackAdapter: ChannelAdapter = {
           error?: string;
         };
         if (!openRes.ok || !openData.ok || !openData.url) {
-          throw new Error(openData.error || `Slack apps.connections.open failed (${openRes.status})`);
+          throw new Error(
+            formatSlackEndpointError('apps.connections.open', 'App Token', openData.error, openRes.status),
+          );
         }
         if (stopped || options?.signal?.aborted) return;
 
@@ -475,7 +512,11 @@ export const slackAdapter: ChannelAdapter = {
       });
       const data = (await res.json().catch(() => /* fail-open: fallback to status code on non-JSON response */ ({}))) as { ok?: boolean; error?: string; ts?: string };
       if (!res.ok || !data.ok) {
-        throw new Error(data.error || `Slack chat.postMessage failed (${res.status})`);
+        throw new Error(
+          data.error
+            ? `Slack chat.postMessage error: ${data.error}`
+            : `Slack chat.postMessage failed (${res.status})`,
+        );
       }
       lastTs = data.ts;
     }
@@ -511,7 +552,11 @@ export const slackAdapter: ChannelAdapter = {
     });
     const data = (await res.json().catch(() => /* fail-open: fallback to status code on non-JSON response */ ({}))) as { ok?: boolean; error?: string };
     if (!res.ok || !data.ok) {
-      throw new Error(data.error || `Slack chat.update failed (${res.status})`);
+      throw new Error(
+        data.error
+          ? `Slack chat.update error: ${data.error}`
+          : `Slack chat.update failed (${res.status})`,
+      );
     }
   },
 

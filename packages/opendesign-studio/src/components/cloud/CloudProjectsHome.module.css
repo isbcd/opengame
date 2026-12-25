@@ -212,7 +212,7 @@
 .migration .portLabel { max-inline-size: 100%; }
 .migration .portLabel > span { flex: none; white-space: nowrap; }
 .migration .portLabel input { inline-size: 10ch; }
-.migration input:is([type="radio"], [type="checkbox"]) { width: auto; margin: 0; flex: none; accent-color: var(--accent); }
+.migration input[type="radio"] { width: auto; margin: 0; flex: none; accent-color: var(--accent); }
 .migration fieldset, .migration legend, .migration label { min-width: 0; max-width: 100%; }
 .migration fieldset { margin: 6px 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
 .migration progress { max-width: 100%; }
@@ -221,7 +221,8 @@
 .migration .row:last-child { justify-content: flex-end; }
 .migration button[data-odui-component="button"].remove { color: var(--danger, #b23b36); }
 .migration .item { padding-block: 10px; border-bottom: 1px solid var(--border); }
-.migration button[data-odui-component="button"]:not([data-icon-only="true"]), .dialog button[data-odui-component="button"] {
+.migration > div button[data-odui-component="button"]:not([data-icon-only="true"]),
+.dialog > div button[data-odui-component="button"] {
   white-space: normal;
   height: auto;
   min-height: 36px;

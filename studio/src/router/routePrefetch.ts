@@ -1,10 +1,11 @@
+import { toPublic } from '../../../shared/public-base';
 import { prefetchDesignScene } from '../design/designClient';
 import { prefetchAssetHistory, prefetchAssetList } from '../motion/assetClient';
 import { prefetchGateway } from '../motion/gatewayClient';
 import { prefetchIntegrationInfo } from '../motion/useIntegrationInfo';
 import { prefetchSuperAgentWorkspace } from '../super-agent/superAgentClient';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
-import { externalAgentSetupAvailable } from '../utils/cloudFeatures';
+import { externalAgentSetupAvailable, isCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { isKnownCloudGuest } from '../utils/cloudRuntime';
 import { preloadStudioRoute } from './lazyPages';
 
@@ -19,8 +20,24 @@ function shouldSkipIdleWarmup(): boolean {
   return connection?.effectiveType === 'slow-2g' || connection?.effectiveType === '2g' || connection?.effectiveType === '3g';
 }
 
+const prefetchedDocuments = new Set<string>();
+function prefetchDocumentLink(href: string): void {
+  if (typeof document === 'undefined' || prefetchedDocuments.has(href)) return;
+  prefetchedDocuments.add(href);
+  const link = document.createElement('link');
+  link.rel = 'prefetch';
+  link.as = 'document';
+  link.href = href;
+  document.head?.appendChild(link);
+}
+
+function prefetchTvStudioResources(): void {
+  prefetchDocumentLink(toPublic('/opentv-app/'));
+}
+
 /** Preloads both the route JS chunk and initial data required for a top-bar studio/surface. */
 export function prefetchStudioTarget(target: string): void {
+  if (target === 'tv' && !isCloudFeatureEnabled('opentvCloud')) return;
   preloadStudioRoute(target);
   if (!isClientCacheEnabled() || shouldSkipPrefetch()) return;
 
@@ -68,6 +85,10 @@ export function prefetchStudioTarget(target: string): void {
   if (target === 'assets') {
     prefetchAssetList({ sort: 'newest', offset: 0, limit: 40 });
     prefetchAssetHistory();
+    return;
+  }
+  if (target === 'tv') {
+    prefetchTvStudioResources();
   }
 }
 
@@ -94,6 +115,11 @@ export function scheduleIdleRouteWarmup(): () => void {
     () => {
       if (!isKnownCloudGuest() && externalAgentSetupAvailable()) {
         prefetchIntegrationInfo();
+      }
+    },
+    () => {
+      if (!isKnownCloudGuest()) {
+        prefetchTvStudioResources();
       }
     },
   ];

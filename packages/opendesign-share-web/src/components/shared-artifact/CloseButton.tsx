@@ -1,4 +1,6 @@
 import type * as React from "react";
+import { Button } from "open-design-ui/button";
+import RiCloseLine from "open-design-ui/icons/close-line";
 import styles from "./CloseButton.module.css";
 
 /**
@@ -10,22 +12,19 @@ type CloseButtonStyle = React.CSSProperties &
   Partial<Record<"--close-outline-color" | "--close-outline-offset", string>>;
 
 /**
- * Single owning component for the viewer's "✕" dismiss control (V3). Every
- * call site previously drew its own plain `<button>` with its own size,
- * color and font-size; this component keeps those exact per-site values as
- * props instead of picking one shared look, so no call site's screenshot
- * changes. Positioning (absolute placement inside a card, flex layout
- * inside a pill, …) stays owned by the caller's own CSS module.
+ * Single owning component for the viewer's dismiss control (V3), backed by
+ * `open-design-ui/button` (`variant="plain"`) and `RiCloseLine` from
+ * `open-design-ui/icons`. Positioning stays owned by each caller's CSS module.
  */
 export interface CloseButtonProps {
   onClick: () => void;
   ariaLabel: string;
-  /** Omit for a non-square button that sizes to its glyph (CopyCurrentLink). */
+  /** Omit for a non-square button that sizes to its glyph. */
   width?: number;
   height?: number;
   radius?: "circle" | "none";
   color?: string;
-  /** Omit to keep `font: inherit` (CopyCurrentLink's close glyph). */
+  /** Omit to keep the default 14px close glyph size. */
   fontSize?: number;
   focusOutlineColor?: string;
   focusOutlineOffset?: string;
@@ -45,8 +44,9 @@ export function CloseButton({
   className,
 }: CloseButtonProps) {
   return (
-    <button
+    <Button
       type="button"
+      variant="plain"
       className={className ? `${styles.close} ${className}` : styles.close}
       style={
         {
@@ -62,7 +62,7 @@ export function CloseButton({
       onClick={onClick}
       aria-label={ariaLabel}
     >
-      <span aria-hidden="true">✕</span>
-    </button>
+      <RiCloseLine size={fontSize ?? 14} aria-hidden="true" />
+    </Button>
   );
 }

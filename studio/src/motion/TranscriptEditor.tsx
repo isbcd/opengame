@@ -8,6 +8,8 @@ import { useFileManagerContext } from '../contexts/FileManagerContext';
 import { usePlayerStore } from '../player/store/playerStore';
 import { useI18n } from '../i18n/I18n';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
+import { InputNumber } from 'open-design-ui/input-number';
 import { Checkbox } from '../components/ui/Checkbox';
 import { Select } from '../components/ui/Select';
 import { Menu, MenuItem } from '../components/ui/Menu';
@@ -89,7 +91,7 @@ export function TranscriptEditor({ document: doc, busy, setDocument, onDirty, on
   }
   function openStyles() { useCaptionWorkspace.getState().select(doc.source.projectId, doc.source.path, doc.id); useDockLayoutStore.getState().activatePanel('captions'); }
   function locate(seconds: number) { seek(seconds); usePlayerStore.getState().requestSeek(Math.max(0, timelineStart + (seconds - sourceStart) / rate)); }
-  const numeric = (label: string, value: number, set: (v: number) => void, min = 0, max = 86400) => <label className="flex min-w-0 flex-col gap-1 text-step-11 text-text-3">{t(label)}<span className="om-field"><input aria-label={t(label)} type="number" min={min} max={max} step="0.01" value={Number.isFinite(value) ? value : ''} disabled={disabled} onChange={event => set(event.target.value === '' ? NaN : Number(event.target.value))} /></span></label>;
+  const numeric = (label: string, value: number, set: (v: number) => void, min = 0, max = 86400) => <label className="flex min-w-0 flex-col gap-1 text-step-11 text-text-3">{t(label)}<InputNumber size="small" controls={false} aria-label={t(label)} min={min} max={max} step={0.01} precision={2} value={Number.isFinite(value) ? value : null} disabled={disabled} onValueChange={next => set(next ?? NaN)} /></label>;
   const gaps = new Map<string, { start: number; duration: number }>();
   segments.forEach((segment, index) => {
     const previous = segments[index - 1];
@@ -106,7 +108,7 @@ export function TranscriptEditor({ document: doc, busy, setDocument, onDirty, on
     <div className="@container shrink-0 border-b border-border">
       <div className="flex min-w-0 items-center gap-1 p-2">
         <Button variant="ghost" size="xs" disabled={mediaFailed} aria-label={t(playing ? 'Pause source' : 'Play source')} title={t(mediaFailed ? 'Source playback is unavailable. Check the imported media.' : playing ? 'Pause source' : 'Play source')} onClick={() => { if (!media.current) return; if (playing) media.current.pause(); else void media.current.play().catch(() => shell.showToast(t('Could not play the source audio'), 'error')); }}>{playing ? <RiPauseFill size={14} /> : <RiPlayFill size={14} />}</Button>
-        <label className="om-field min-w-0 flex-1"><RiSearchLine size={14} /><input aria-label={t('Search transcript')} placeholder={t('Search transcript')} value={query} onChange={e => setQuery(e.target.value)} /></label>
+        <Input size="small" className="min-w-0 flex-1" prefix={<RiSearchLine size={14} className="text-text-muted" />} aria-label={t('Search transcript')} placeholder={t('Search transcript')} value={query} onChange={e => setQuery(e.target.value)} />
         <Button size="xs" variant={dirty ? 'primary' : 'ghost'} aria-label={t('Save transcript')} title={t(dirty ? 'Save transcript' : 'All changes saved')} disabled={disabled || !dirty} onClick={() => void act(save)}><RiCheckLine size={14} /><span className="hidden @min-[520px]:inline">{t('Save transcript')}</span></Button>
         <Menu aria-label={t('Transcript actions')} trigger={<Button size="xs" variant="ghost" aria-label={t('More transcript actions')}><RiMoreLine size={16} /></Button>}>
           <MenuItem disabled={disabled || !dirty} onClick={() => { baseRevision.current = doc.revision; setSegments(doc.segments); }}>{t('Discard changes')}</MenuItem>
@@ -123,7 +125,7 @@ export function TranscriptEditor({ document: doc, busy, setDocument, onDirty, on
     {view === 'paragraph' && !editing ? <div className="leading-relaxed">{matches.map(segment => <Fragment key={segment.id}>{pauseMarker(segment.id)}<Button size="sm" type="button" variant="ghost" className={`${speechTextClass} mr-1 px-0 align-baseline text-[length:inherit] leading-[inherit] text-text-1`} disabled={!timedSegment(segment)} onClick={() => locate(segment.start!)} aria-label={`${t('Go to speech')} ${timedSegment(segment) ? transcriptTimestamp(segment.start, '.') : ''}`}>{segment.text}</Button></Fragment>)}</div> : shown.map(segment => <Fragment key={segment.id}>{pauseMarker(segment.id)}<article className="flex flex-col gap-2 border-b border-border pb-3" aria-label={segment.id}>
       <div className="flex flex-wrap items-center gap-2"><Button variant="ghost" size="xs" disabled={!timedSegment(segment)} aria-current={timedSegment(segment) && time >= segment.start && time < segment.end ? 'true' : undefined} onClick={() => locate(segment.start!)}>{timedSegment(segment) ? transcriptTimestamp(segment.start, '.') : t('No timing')}</Button><span className="text-step-11 text-text-3">{segment.speaker || (segment.words?.length ? t('{count} timed words', { count: segment.words.length }) : '')}</span></div>
       {editing ? <textarea className="om-field w-full resize-y text-step-12" rows={2} aria-label={t('Segment text')} disabled={disabled} value={segment.text} onChange={e => replace(segment.id, { text: e.target.value })} /> : <Button size="sm" type="button" variant="ghost" className={`${speechTextClass} px-2 py-1 text-step-12/relaxed text-inherit`} disabled={!timedSegment(segment)} onClick={() => locate(segment.start!)}>{segment.text}</Button>}
-      {editing && <details><summary className="cursor-pointer text-step-11 text-text-3">{t('Timing and speaker')}</summary><div className="mt-2 flex flex-col gap-2"><label className="om-field"><input aria-label={t('Speaker')} placeholder={t('Speaker (optional)')} disabled={disabled} maxLength={100} value={segment.speaker ?? ''} onChange={e => replace(segment.id, { speaker: e.target.value })} /></label>
+      {editing && <details><summary className="cursor-pointer text-step-11 text-text-3">{t('Timing and speaker')}</summary><div className="mt-2 flex flex-col gap-2"><Input size="small" aria-label={t('Speaker')} placeholder={t('Speaker (optional)')} disabled={disabled} maxLength={100} value={segment.speaker ?? ''} onChange={e => replace(segment.id, { speaker: e.target.value })} />
       <div className="grid grid-cols-2 gap-2">{numeric('Start (seconds)', segment.start ?? NaN, start => replace(segment.id, { start }), 0, doc.source.duration)}{numeric('End (seconds)', segment.end ?? NaN, end => replace(segment.id, { end }), 0, doc.source.duration)}</div>
       <Button size="xs" disabled={disabled} onClick={() => setSegments(rows => rows.filter(s => s.id !== segment.id))}>{t('Remove caption segment')}</Button></div></details>}
     </article></Fragment>)}

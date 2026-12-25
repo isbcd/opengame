@@ -1,4 +1,4 @@
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
 import { useI18n } from "../../i18n/I18n";
 import { memo, useState, useCallback, useMemo, useRef } from "react";
 import {
@@ -242,20 +242,22 @@ export const FileTree = memo(function FileTree({
           <span className="text-[10px] font-semibold tracking-wider text-neutral-600 uppercase">
             {t("Files")}</span>
           <div className="flex items-center gap-0.5">
-            <IconButton variant="plain"
+            <Button variant="plain"
               onClick={() => handleNewFile("")}
               className="p-1.5 rounded-sm hover:bg-neutral-800 text-neutral-600 hover:text-neutral-400 active:scale-[0.97] transition-colors"
               title={t("New File")}
               aria-label={t("New File")}
-              icon={<RiAddLine size={12} />}
-            />
-            <IconButton variant="plain"
+            >
+              <RiAddLine size={12} />
+            </Button>
+            <Button variant="plain"
               onClick={() => handleNewFolder("")}
               className="p-1.5 rounded-sm hover:bg-neutral-800 text-neutral-600 hover:text-neutral-400 active:scale-[0.97] transition-colors"
               title={t("New Folder")}
               aria-label={t("New Folder")}
-              icon={<RiFolderAddLine size={12} />}
-            />
+            >
+              <RiFolderAddLine size={12} />
+            </Button>
           </div>
         </div>
       )}

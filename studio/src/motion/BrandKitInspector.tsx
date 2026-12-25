@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useRef, useState, type CSSProperties } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { useToast } from '../hooks/useToast';
@@ -14,7 +13,7 @@ function appearance(values: CSSProperties): CSSProperties {
 }
 const sections = ['Context', 'Logos', 'Colors', 'Text styles', 'Backgrounds', 'Shapes and spacing', 'Components', 'Rules and sources'] as const;
 type SaveContext = (body: unknown, expectedUpdatedAt?: string) => Promise<BrandKit | undefined>;
-export function BrandKitInspector({ kit, busy, save }: { kit: BrandKit; busy: boolean; save: SaveContext }) {
+export function BrandKitInspector({ kit, busy, readOnly = false, save }: { kit: BrandKit; busy: boolean; readOnly?: boolean; save: SaveContext }) {
   const { t } = useI18n(), sample = kit.sample!;
   const [section, setSection] = useState<string>('Context');
   const context = kit.context || { rules: [], files: [] };
@@ -33,7 +32,7 @@ export function BrandKitInspector({ kit, busy, save }: { kit: BrandKit; busy: bo
     </div>
     <section className="om-card om-card-stack om-brand-detail-panel" role="tabpanel" id="brand-detail-panel" aria-labelledby={`brand-tab-${sections.indexOf(section as typeof sections[number])}`}>
       <h2 className="om-subtitle">{t(section)}</h2>
-      {section === 'Context' && <BrandContextEditor key={kit.id} kit={kit} busy={busy} save={save} />}
+      {section === 'Context' && (readOnly ? <BrandContextReadOnly kit={kit} /> : <BrandContextEditor key={kit.id} kit={kit} busy={busy} save={save} />)}
       {section === 'Logos' && <div className="om-brand-material-grid">{logos.length ? logos.map(logo => <figure className="om-card om-card-stack" key={logo.path}><div className="om-brand-logo" style={appearance({ background: sample.style.background })}><img src={brandFile(kit, logo.path)} alt={logo.label} /></div><figcaption className="om-muted">{logo.label}</figcaption></figure>) : <span className="om-muted">{t('None detected')}</span>}</div>}
       {section === 'Colors' && <div className="om-brand-swatches">{[...new Set([sample.style.primary, sample.style.background, sample.style.foreground, sample.style.onPrimary, sample.style.surface, ...sample.colors])].map(color => <div key={color}><span className="om-brand-swatch" style={appearance({ backgroundColor: color })} /><code>{color}</code></div>)}</div>}
       {section === 'Text styles' && <div className="om-brand-material-grid">{sample.typography.length ? sample.typography.map((text, index) => <div className="om-card om-card-stack" key={index}><strong>{t(text.role)}</strong><span className="om-artwork-type" style={appearance({ fontFamily: text.fontFamily, fontWeight: text.fontWeight, letterSpacing: text.letterSpacing })}>Aa Bb 0123</span><span className="om-muted">{text.fontFamily}</span><code>{text.fontSize} / {text.fontWeight} / {text.lineHeight} / {text.letterSpacing}</code></div>) : <span>{sample.style.headingFont} · {sample.style.bodyFont}</span>}</div>}
@@ -56,6 +55,17 @@ function BrandComponents({ sample }: { sample: BrandSample }) {
   return <div className="om-brand-material-grid">{sample.components.map((component, index) => <div className="om-card om-card-stack" key={index}><strong>{t(component.role)}</strong><div className="om-brand-material-preview" style={appearance({ background: sample.style.background, color: sample.style.foreground })}><div style={appearance({ backgroundColor: component.background, backgroundImage: component.backgroundImage, color: component.color, borderRadius: component.borderRadius, border: component.border, boxShadow: component.boxShadow, backdropFilter: component.backdropFilter, fontWeight: component.fontWeight })}>{component.label || t(component.role)}</div></div><code>{component.background} · {component.borderRadius}</code><code>{t('Padding')}: {component.padding}</code><code>{t('Border')}: {component.border}</code>{component.boxShadow !== 'none' && <code>{t('Shadow')}: {component.boxShadow}</code>}</div>)}
     {sample.design?.statCells?.map((stat, index) => <div className="om-card om-card-stack" key={`stat-${index}`}><strong>{t('Metric')}</strong><div className="om-brand-material-preview" style={appearance({ backgroundColor: sample.style.background, color: sample.style.foreground })}><div style={appearance({ backgroundColor: stat.background, color: stat.numberColor, borderRadius: stat.borderRadius, border: stat.border, boxShadow: stat.boxShadow })}>128</div></div><code>{stat.numberFontSize} / {stat.numberFontWeight}</code></div>)}
     {!sample.components.length && !sample.design?.statCells?.length && <span className="om-muted">{t('None detected')}</span>}
+  </div>;
+}
+function BrandContextReadOnly({ kit }: { kit: BrandKit }) {
+  const { t } = useI18n();
+  const context = kit.context || { files: [], rules: [] };
+  if (!context.files.length && !context.rules.length) {
+    return <span className="om-muted">{t('None detected')}</span>;
+  }
+  return <div className="om-card-stack">
+    {context.files.map(file => <div className="om-brand-context-row" key={file.id}><span>{file.name}</span><span className="om-muted">{Math.ceil(file.size / 1024)} KB</span></div>)}
+    {context.rules.map((value, index) => <div className="om-brand-context-row" key={index}><span>{value}</span></div>)}
   </div>;
 }
 function BrandContextEditor({ kit, busy, save }: { kit: BrandKit; busy: boolean; save: SaveContext }) {
@@ -87,8 +97,8 @@ function BrandContextEditor({ kit, busy, save }: { kit: BrandKit; busy: boolean;
     </div>
     <input ref={filesInput} type="file" hidden multiple onChange={event => { void upload([...event.target.files || []]); event.target.value = ''; }} />
     <input ref={folderInput} type="file" hidden multiple {...{ webkitdirectory: '' }} onChange={event => { void upload([...event.target.files || []]); event.target.value = ''; }} />
-    {context.files.map(file => <div className="om-brand-context-row" key={file.id}><a className="om-text-link" href={brandFile(kit, file.path)} download>{file.name}</a><span className="om-muted">{Math.ceil(file.size / 1024)} KB</span><IconButton size="xs" variant="ghost" className="om-button om-icon-button" disabled={disabled} aria-label={`${t('Remove file')}: ${file.name}`} onClick={() => void save({ remove: file.id }).catch(() => {})} icon={<RiCloseLine size={16} />} /></div>)}
-    {context.rules.map((value, index) => <div className="om-brand-context-row" key={index}><span>{value}</span><IconButton size="xs" variant="ghost" className="om-button om-icon-button" disabled={disabled} aria-label={`${t('Edit rule')}: ${index + 1}`} onClick={() => { setWriting(true); setEditingRule(index); setRule(value); }} icon={<RiEditLine size={16} />} /><IconButton size="xs" variant="ghost" className="om-button om-icon-button" disabled={disabled} aria-label={`${t('Remove rule')}: ${index + 1}`} onClick={() => void save({ rules: context.rules.filter((_, i) => i !== index) }).catch(() => {})} icon={<RiCloseLine size={16} />} /></div>)}
+    {context.files.map(file => <div className="om-brand-context-row" key={file.id}><a className="om-text-link" href={brandFile(kit, file.path)} download>{file.name}</a><span className="om-muted">{Math.ceil(file.size / 1024)} KB</span><Button size="xs" variant="ghost" className="om-button om-icon-button" disabled={disabled} aria-label={`${t('Remove file')}: ${file.name}`} onClick={() => void save({ remove: file.id }).catch(() => {})} icon={<RiCloseLine size={16} />} /></div>)}
+    {context.rules.map((value, index) => <div className="om-brand-context-row" key={index}><span>{value}</span><Button size="xs" variant="ghost" className="om-button om-icon-button" disabled={disabled} aria-label={`${t('Edit rule')}: ${index + 1}`} onClick={() => { setWriting(true); setEditingRule(index); setRule(value); }} icon={<RiEditLine size={16} />} /><Button size="xs" variant="ghost" className="om-button om-icon-button" disabled={disabled} aria-label={`${t('Remove rule')}: ${index + 1}`} onClick={() => void save({ rules: context.rules.filter((_, i) => i !== index) }).catch(() => {})} icon={<RiCloseLine size={16} />} /></div>)}
     {writing && <form className="om-card-stack" onSubmit={event => { event.preventDefault(); const rules = [...context.rules]; if (editingRule === null) rules.push(rule); else rules[editingRule] = rule; void save({ rules }).then(() => { setWriting(false); setRule(''); }).catch(() => {}); }}><label className="om-field"><textarea aria-label={t('Brand rule')} rows={3} maxLength={2000} required value={rule} onChange={event => setRule(event.target.value)} /></label><div className="om-brand-actions"><Button size="sm" variant="ghost" className="om-button h-auto" type="button" onClick={() => setWriting(false)}>{t('Cancel')}</Button><Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={disabled || !rule.trim()}>{t('Save rule')}</Button></div></form>}
   </div>;
 }

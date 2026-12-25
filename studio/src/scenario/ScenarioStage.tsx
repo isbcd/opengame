@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import type { DesignViewportId } from '../../../shared/design-project';
@@ -247,26 +246,28 @@ function StageVideoPlayer({
         onError={() => onFallback?.()}
       />
       <div className="om-scenario-stage-media-controls">
-        <IconButton
+        <Button
           variant="plain"
           size="sm"
           type="button"
           className="om-scenario-stage-media-btn"
           aria-label={playing ? t('Pause preview') : t('Play preview')}
           title={playing ? t('Pause preview') : t('Play preview')}
-          icon={(playing ? <RiPauseFill size={15} /> : <RiPlayFill size={15} />)}
           onClick={togglePlay}
-        />
-        <IconButton
+        >
+          {playing ? <RiPauseFill size={15} /> : <RiPlayFill size={15} />}
+        </Button>
+        <Button
           variant="plain"
           size="sm"
           type="button"
           className="om-scenario-stage-media-btn"
           aria-label={muted ? t('Unmute preview') : t('Mute preview')}
           title={muted ? t('Unmute preview') : t('Mute preview')}
-          icon={(muted ? <RiVolumeMuteLine size={15} /> : <RiVolumeUpLine size={15} />)}
           onClick={toggleMute}
-        />
+        >
+          {muted ? <RiVolumeMuteLine size={15} /> : <RiVolumeUpLine size={15} />}
+        </Button>
       </div>
     </div>
   );
@@ -678,7 +679,7 @@ export function ScenarioStage({
                     { id: 'mobile', icon: 'smartphone-line', label: 'Mobile' },
                   ] as const
                 ).map(vp => (
-                  <IconButton
+                  <Button
                     key={vp.id}
                     variant={designViewport === vp.id ? 'secondary' : 'ghost'}
                     size="xs" className="size-ctl-sm"
@@ -784,16 +785,17 @@ export function ScenarioStage({
           data-slide-kind={currentSlide?.kind ?? 'showcase'}
         >
           {canNavigate && (
-            <IconButton
+            <Button
               variant="plain"
               size="sm"
               type="button"
               className="om-scenario-stage-nav om-scenario-stage-nav--prev"
               aria-label={t('Previous preview')}
               title={t('Previous preview')}
-              icon={<RiArrowLeftSLine size={18} />}
               onClick={handlePrev}
-            />
+            >
+              <RiArrowLeftSLine size={18} />
+            </Button>
           )}
 
           <div key={currentSlide?.id ?? 'empty'} className="om-scenario-stage-slide">
@@ -801,16 +803,17 @@ export function ScenarioStage({
           </div>
 
           {canNavigate && (
-            <IconButton
+            <Button
               variant="plain"
               size="sm"
               type="button"
               className="om-scenario-stage-nav om-scenario-stage-nav--next"
               aria-label={t('Next preview')}
               title={t('Next preview')}
-              icon={<RiArrowRightSLine size={18} />}
               onClick={handleNext}
-            />
+            >
+              <RiArrowRightSLine size={18} />
+            </Button>
           )}
         </div>
       </div>
@@ -840,16 +843,17 @@ export function ScenarioStage({
               />
             );
           })}
-          <IconButton
+          <Button
             variant="plain"
             size="md"
             type="button"
             className="om-scenario-filmstrip-add"
             aria-label={t('Open assets')}
             title={t('Assets ({count})', { count: poolItems.length })}
-            icon={<RiAddLine size={18} />}
             onClick={onOpenAssets}
-          />
+          >
+            <RiAddLine size={18} />
+          </Button>
         </div>
       </div>
     </section>

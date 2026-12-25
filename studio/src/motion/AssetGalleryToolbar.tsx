@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Menu, MenuGroup, MenuGroupLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
@@ -277,7 +276,7 @@ export function AssetGalleryToolbar({
           aria-label={t('Sort')}
           className="om-selection-panel om-menu-panel"
           trigger={
-            <IconButton
+            <Button
               size="xs"
               variant="ghost"
               aria-label={t('Sort')}

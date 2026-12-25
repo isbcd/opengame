@@ -1,4 +1,4 @@
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
 import { useI18n } from "../../i18n/I18n";
 import { TRACK_H } from "./timelineLayout";
 import { TrackClipCount } from "./TrackClipCount";
@@ -30,7 +30,7 @@ export function LaneToggleButton({
 }) {
   const { t } = useI18n();
   return (
-    <IconButton variant="plain"
+    <Button variant="plain"
       type="button"
       // ponytail: No focus id here; keyboard routing belongs to the enclosing logical row.
       tabIndex={-1}
@@ -50,8 +50,9 @@ export function LaneToggleButton({
         event.stopPropagation();
         onToggle();
       }}
-      icon={<span aria-hidden="true">∿</span>}
-    />
+    >
+      <span aria-hidden="true">∿</span>
+    </Button>
   );
 }
 

@@ -2,6 +2,7 @@
 import * as campaign from '../motion/campaignAttribution';
 import * as tracking from '../motion/trackingV2';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
+import * as upgradeRouting from '../motion/upgradeRouting';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -233,6 +234,7 @@ it('shows the Year-End upgrade bar during the campaign and hides it for Ultra su
 it.each(['super_agent', 'game', 'motion', 'design'] as const)('routes locked rows in %s without changing selection', async studioId => {
   const track = vi.spyOn(tracking, 'trackV2ElementClicked').mockImplementation(() => undefined);
   const promo = vi.spyOn(campaign, 'useBlackFridayActive');
+  const openPlansSpy = vi.spyOn(upgradeRouting, 'openPlansDialogWith').mockResolvedValue(undefined);
   const onChangeSelection = vi.fn();
   const alpha = { id: 'p/a', label: 'Alpha' };
   const beta = { id: 'p/b', label: 'Beta' };
@@ -240,6 +242,7 @@ it.each(['super_agent', 'game', 'motion', 'design'] as const)('routes locked row
     promo.mockReturnValue(active);
     for (const tier of ['guest', 'free', 'go', 'plus'] as const) {
       closeMonetizationGate();
+      openPlansSpy.mockClear();
       const onGuestPick = tier === 'guest' ? vi.fn() : undefined;
       const locked = tier === 'plus' ? 'pro' : tier === 'go' ? 'plus' : 'go';
       await mount({ studioId, onChangeSelection, onGuestPick, locked, models: onGuestPick ? [beta, alpha] : [alpha] }, Boolean(document.querySelector('.om-sa-model-trigger')));
@@ -247,7 +250,7 @@ it.each(['super_agent', 'game', 'motion', 'design'] as const)('routes locked row
       expect(rows).toHaveLength(2);
       expect(rows[0].textContent).toContain('Alpha');
       expect(rows[1].textContent?.toLowerCase()).toContain(locked);
-      expect(document.querySelector('.om-sa-model-yearend-bar')?.textContent?.includes('Year-End')).toBe(active);
+      expect(Boolean(document.querySelector('.om-sa-model-yearend-bar')?.textContent?.includes('60% off'))).toBe(active);
       await act(async () => rows[1].click());
       expect(track).toHaveBeenCalledWith(expect.objectContaining({
         area: 'entitlement_gate', hook_id: 'model_switcher_gate', element: onGuestPick ? 'sign_in' : 'upgrade',
@@ -256,8 +259,10 @@ it.each(['super_agent', 'game', 'motion', 'design'] as const)('routes locked row
         await act(async () => rows[0].click());
         expect(onGuestPick).toHaveBeenCalledTimes(2);
         expect(getMonetizationGateSnapshot()).toBeNull();
+        expect(openPlansSpy).not.toHaveBeenCalled();
       } else {
-        expect(getMonetizationGateSnapshot()).toMatchObject({ requiredPlan: locked, studioId, hookId: 'model_picker_upgrade' });
+        expect(getMonetizationGateSnapshot()).toBeNull();
+        expect(openPlansSpy).toHaveBeenCalledWith(expect.objectContaining({ studioId, hookId: 'model_picker_upgrade' }));
       }
       expect(onChangeSelection).not.toHaveBeenCalled();
     }

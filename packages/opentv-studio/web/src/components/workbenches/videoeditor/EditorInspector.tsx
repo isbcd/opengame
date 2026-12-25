@@ -15,7 +15,9 @@ import RiScissorsCutLine from 'open-design-ui/icons/scissors-cut-line';
 import RiVolumeMuteLine from 'open-design-ui/icons/volume-mute-line';
 import RiVolumeUpLine from 'open-design-ui/icons/volume-up-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Checkbox } from 'open-design-ui/checkbox';
+import { Input } from 'open-design-ui/input';
+import { InputNumber } from 'open-design-ui/input-number';
 import { Slider } from 'open-design-ui/slider';
 import { cn } from 'open-design-ui/cn';
 import type {
@@ -172,7 +174,7 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
       {editorPackaging.settings}
     </Button>
   ) : (
-    <IconButton
+    <Button
       type="button"
       variant="ghost"
       size="xs"
@@ -266,15 +268,17 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
                   <label className="otv-ve-label" htmlFor="ve-sub-start">
                     {isZh ? '开始 (s)' : 'Start (s)'}
                   </label>
-                  <input
+                  <InputNumber
                     id="ve-sub-start"
-                    type="number"
+                    size="small"
+                    controls={false}
                     step={0.1}
+                    precision={2}
                     min={0}
-                    className="otv-ve-input"
-                    value={selectedSubtitle.startSec}
-                    onChange={(e) => {
-                      const val = Math.max(0, Number(e.target.value) || 0);
+                    value={Number.isFinite(selectedSubtitle.startSec) ? selectedSubtitle.startSec : 0}
+                    onValueChange={(next) => {
+                      if (next === null || !Number.isFinite(next)) return;
+                      const val = Math.max(0, next);
                       updateSubtitle(
                         selectedSubtitle.id,
                         {
@@ -291,18 +295,17 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
                   <label className="otv-ve-label" htmlFor="ve-sub-end">
                     {isZh ? '结束 (s)' : 'End (s)'}
                   </label>
-                  <input
+                  <InputNumber
                     id="ve-sub-end"
-                    type="number"
+                    size="small"
+                    controls={false}
                     step={0.1}
+                    precision={2}
                     min={0.3}
-                    className="otv-ve-input"
-                    value={selectedSubtitle.endSec}
-                    onChange={(e) => {
-                      const val = Math.max(
-                        selectedSubtitle.startSec + 0.3,
-                        Number(e.target.value) || selectedSubtitle.startSec + 0.5,
-                      );
+                    value={Number.isFinite(selectedSubtitle.endSec) ? selectedSubtitle.endSec : 0.3}
+                    onValueChange={(next) => {
+                      if (next === null || !Number.isFinite(next)) return;
+                      const val = Math.max(selectedSubtitle.startSec + 0.3, next);
                       updateSubtitle(selectedSubtitle.id, { endSec: roundSec(val) }, true);
                     }}
                   />
@@ -412,7 +415,7 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
                   }
                 />
               </div>
-              <IconButton
+              <Button
                 type="button"
                 size="xs"
                 variant="ghost"
@@ -445,10 +448,10 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
                 <label className="otv-ve-label" htmlFor="ve-audio-name">
                   {isZh ? '片段名称' : 'Clip Name'}
                 </label>
-                <input
+                <Input
                   id="ve-audio-name"
                   type="text"
-                  className="otv-ve-input"
+                  size="small"
                   value={selectedClip.label}
                   onChange={(e) => updateClip(selectedClip.id, { label: e.target.value }, true)}
                 />
@@ -459,20 +462,22 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
                   <label className="otv-ve-label" htmlFor="ve-audio-start">
                     {isZh ? '起始 (s)' : 'Start (s)'}
                   </label>
-                  <input
+                  <InputNumber
                     id="ve-audio-start"
-                    type="number"
+                    size="small"
+                    controls={false}
                     step={0.1}
+                    precision={2}
                     min={0}
-                    className="otv-ve-input"
-                    value={selectedClip.startSec}
-                    onChange={(e) =>
+                    value={Number.isFinite(selectedClip.startSec) ? selectedClip.startSec : 0}
+                    onValueChange={(next) => {
+                      if (next === null || !Number.isFinite(next)) return;
                       updateClip(
                         selectedClip.id,
-                        { startSec: roundSec(Math.max(0, Number(e.target.value) || 0)) },
+                        { startSec: roundSec(Math.max(0, next)) },
                         true,
-                      )
-                    }
+                      );
+                    }}
                   />
                 </div>
 
@@ -480,21 +485,18 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
                   <label className="otv-ve-label" htmlFor="ve-audio-dur">
                     {isZh ? '时长 (s)' : 'Duration (s)'}
                   </label>
-                  <input
+                  <InputNumber
                     id="ve-audio-dur"
-                    type="number"
+                    size="small"
+                    controls={false}
                     step={0.1}
+                    precision={2}
                     min={MIN_CLIP_DURATION_SEC}
                     max={maxAudioDur}
-                    className="otv-ve-input"
-                    value={selectedClip.durationSec}
-                    onChange={(e) => {
-                      const parsed = Number(e.target.value);
-                      const nextDur = clampNum(
-                        Number.isFinite(parsed) ? parsed : MIN_CLIP_DURATION_SEC,
-                        MIN_CLIP_DURATION_SEC,
-                        maxAudioDur,
-                      );
+                    value={Number.isFinite(selectedClip.durationSec) ? selectedClip.durationSec : MIN_CLIP_DURATION_SEC}
+                    onValueChange={(next) => {
+                      if (next === null || !Number.isFinite(next)) return;
+                      const nextDur = clampNum(next, MIN_CLIP_DURATION_SEC, maxAudioDur);
                       updateClip(
                         selectedClip.id,
                         {
@@ -513,17 +515,19 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
                   <label className="otv-ve-label" htmlFor="ve-audio-trim-in">
                     {isZh ? '入点 (s)' : 'Trim In (s)'}
                   </label>
-                  <input
+                  <InputNumber
                     id="ve-audio-trim-in"
-                    type="number"
+                    size="small"
+                    controls={false}
                     step={0.1}
+                    precision={2}
                     min={0}
                     max={Math.max(0, roundSec(trimEnd - MIN_CLIP_DURATION_SEC))}
-                    className="otv-ve-input"
-                    value={trimStart}
-                    onChange={(e) => {
+                    value={Number.isFinite(trimStart) ? trimStart : 0}
+                    onValueChange={(next) => {
+                      if (next === null || !Number.isFinite(next)) return;
                       const nextIn = clampNum(
-                        Number(e.target.value) || 0,
+                        next,
                         0,
                         Math.max(0, trimEnd - MIN_CLIP_DURATION_SEC),
                       );
@@ -540,18 +544,19 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
                   <label className="otv-ve-label" htmlFor="ve-audio-trim-out">
                     {isZh ? '出点 (s)' : 'Trim Out (s)'}
                   </label>
-                  <input
+                  <InputNumber
                     id="ve-audio-trim-out"
-                    type="number"
+                    size="small"
+                    controls={false}
                     step={0.1}
+                    precision={2}
                     min={roundSec(trimStart + MIN_CLIP_DURATION_SEC)}
                     max={Math.max(roundSec(trimStart + MIN_CLIP_DURATION_SEC), roundSec(maxSource))}
-                    className="otv-ve-input"
-                    value={trimEnd}
-                    onChange={(e) => {
-                      const parsed = Number(e.target.value);
+                    value={Number.isFinite(trimEnd) ? trimEnd : roundSec(trimStart + MIN_CLIP_DURATION_SEC)}
+                    onValueChange={(next) => {
+                      if (next === null || !Number.isFinite(next)) return;
                       const nextOut = clampNum(
-                        Number.isFinite(parsed) ? parsed : trimStart + MIN_CLIP_DURATION_SEC,
+                        next,
                         trimStart + MIN_CLIP_DURATION_SEC,
                         Math.max(trimStart + MIN_CLIP_DURATION_SEC, maxSource),
                       );
@@ -791,7 +796,7 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
                     }
                   />
                 </div>
-                <IconButton
+                <Button
                   type="button"
                   size="xs"
                   variant="ghost"
@@ -1004,10 +1009,10 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
                 <label className="otv-ve-label" htmlFor="ve-clip-name">
                   {isZh ? '片段名称' : 'Clip Name'}
                 </label>
-                <input
+                <Input
                   id="ve-clip-name"
                   type="text"
-                  className="otv-ve-input"
+                  size="small"
                   value={selectedClip.label}
                   onChange={(e) => updateClip(selectedClip.id, { label: e.target.value }, true)}
                 />
@@ -1018,20 +1023,22 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
                   <label className="otv-ve-label" htmlFor="ve-clip-start">
                     {isZh ? '起始 (s)' : 'Start (s)'}
                   </label>
-                  <input
+                  <InputNumber
                     id="ve-clip-start"
-                    type="number"
+                    size="small"
+                    controls={false}
                     step={0.1}
+                    precision={2}
                     min={0}
-                    className="otv-ve-input"
-                    value={selectedClip.startSec}
-                    onChange={(e) =>
+                    value={Number.isFinite(selectedClip.startSec) ? selectedClip.startSec : 0}
+                    onValueChange={(next) => {
+                      if (next === null || !Number.isFinite(next)) return;
                       updateClip(
                         selectedClip.id,
-                        { startSec: roundSec(Math.max(0, Number(e.target.value) || 0)) },
+                        { startSec: roundSec(Math.max(0, next)) },
                         true,
-                      )
-                    }
+                      );
+                    }}
                   />
                 </div>
 
@@ -1039,21 +1046,18 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
                   <label className="otv-ve-label" htmlFor="ve-clip-dur">
                     {isZh ? '时长 (s)' : 'Duration (s)'}
                   </label>
-                  <input
+                  <InputNumber
                     id="ve-clip-dur"
-                    type="number"
+                    size="small"
+                    controls={false}
                     step={0.1}
+                    precision={2}
                     min={MIN_CLIP_DURATION_SEC}
                     max={maxClipDur}
-                    className="otv-ve-input"
-                    value={selectedClip.durationSec}
-                    onChange={(e) => {
-                      const parsed = Number(e.target.value);
-                      const nextDur = clampNum(
-                        Number.isFinite(parsed) ? parsed : MIN_CLIP_DURATION_SEC,
-                        MIN_CLIP_DURATION_SEC,
-                        maxClipDur,
-                      );
+                    value={Number.isFinite(selectedClip.durationSec) ? selectedClip.durationSec : MIN_CLIP_DURATION_SEC}
+                    onValueChange={(next) => {
+                      if (next === null || !Number.isFinite(next)) return;
+                      const nextDur = clampNum(next, MIN_CLIP_DURATION_SEC, maxClipDur);
                       updateClip(
                         selectedClip.id,
                         {
@@ -1072,17 +1076,19 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
                   <label className="otv-ve-label" htmlFor="ve-clip-trim-in">
                     {isZh ? '入点 (s)' : 'Trim In (s)'}
                   </label>
-                  <input
+                  <InputNumber
                     id="ve-clip-trim-in"
-                    type="number"
+                    size="small"
+                    controls={false}
                     step={0.1}
+                    precision={2}
                     min={0}
                     max={Math.max(0, roundSec(trimEnd - MIN_CLIP_DURATION_SEC))}
-                    className="otv-ve-input"
-                    value={trimStart}
-                    onChange={(e) => {
+                    value={Number.isFinite(trimStart) ? trimStart : 0}
+                    onValueChange={(next) => {
+                      if (next === null || !Number.isFinite(next)) return;
                       const nextIn = clampNum(
-                        Number(e.target.value) || 0,
+                        next,
                         0,
                         Math.max(0, trimEnd - MIN_CLIP_DURATION_SEC),
                       );
@@ -1100,18 +1106,19 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
                   <label className="otv-ve-label" htmlFor="ve-clip-trim-out">
                     {isZh ? '出点 (s)' : 'Trim Out (s)'}
                   </label>
-                  <input
+                  <InputNumber
                     id="ve-clip-trim-out"
-                    type="number"
+                    size="small"
+                    controls={false}
                     step={0.1}
+                    precision={2}
                     min={roundSec(trimStart + MIN_CLIP_DURATION_SEC)}
                     max={Math.max(roundSec(trimStart + MIN_CLIP_DURATION_SEC), roundSec(maxSource))}
-                    className="otv-ve-input"
-                    value={trimEnd}
-                    onChange={(e) => {
-                      const parsed = Number(e.target.value);
+                    value={Number.isFinite(trimEnd) ? trimEnd : roundSec(trimStart + MIN_CLIP_DURATION_SEC)}
+                    onValueChange={(next) => {
+                      if (next === null || !Number.isFinite(next)) return;
                       const nextOut = clampNum(
-                        Number.isFinite(parsed) ? parsed : trimStart + MIN_CLIP_DURATION_SEC,
+                        next,
                         trimStart + MIN_CLIP_DURATION_SEC,
                         Math.max(trimStart + MIN_CLIP_DURATION_SEC, maxSource),
                       );
@@ -1197,46 +1204,36 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
         {isCloud() && <PackagingControls timeline={timeline} change={onChangeTimeline} title={title} onSeek={onSeek} />}
 
         <div className="otv-ve-toggle-list">
-          <label
+          <Checkbox
             className="otv-ve-toggle-row"
             title={
               isZh
                 ? '关闭后导出成片将静音原始视频音轨，仅保留配音/配乐'
                 : 'Mute source video audio and keep only voiceover/BGM'
             }
+            checked={timeline.keepClipAudio !== false}
+            onChange={(e) =>
+              onChangeTimeline({ ...timeline, keepClipAudio: e.target.checked }, true)
+            }
           >
-            <span className="otv-ve-toggle-label-group">
-              <input
-                type="checkbox"
-                checked={timeline.keepClipAudio !== false}
-                onChange={(e) =>
-                  onChangeTimeline({ ...timeline, keepClipAudio: e.target.checked }, true)
-                }
-              />
-              <span>{isZh ? '保留原片声音' : 'Keep Clip Audio'}</span>
-            </span>
-          </label>
+            <span className="otv-ve-toggle-label">{isZh ? '保留原片声音' : 'Keep Clip Audio'}</span>
+          </Checkbox>
 
-          <label
+          <Checkbox
             className="otv-ve-toggle-row"
             title={editorCaptions.burnHint}
+            checked={timeline.burnSubtitles !== false}
+            onChange={(e) =>
+              onChangeTimeline({ ...timeline, burnSubtitles: e.target.checked }, true)
+            }
           >
-            <span className="otv-ve-toggle-label-group">
-              <input
-                type="checkbox"
-                checked={timeline.burnSubtitles !== false}
-                onChange={(e) =>
-                  onChangeTimeline({ ...timeline, burnSubtitles: e.target.checked }, true)
-                }
-              />
-              <span>{isZh ? '导出字幕' : 'Export Subtitles'}</span>
-            </span>
+            <span className="otv-ve-toggle-label">{isZh ? '导出字幕' : 'Export Subtitles'}</span>
             {subCount > 0 && (
-              <span className="otv-ve-pill-badge is-neutral">
+              <span className="otv-ve-pill-badge is-neutral otv-ve-toggle-badge">
                 {isZh ? `${subCount} 条` : subCount}
               </span>
             )}
-          </label>
+          </Checkbox>
         </div>
 
         {timeline.burnSubtitles !== false && (

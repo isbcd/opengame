@@ -1,22 +1,19 @@
-import { tvRoute } from '../../../../../shared/tv-route.ts';
-import { fromPublic } from '../../../../../shared/public-base.ts';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { api, ApiError } from '../api/client';
-import { cloudScope, loginPath, subscribeWorkspace } from '../api/cloud';
+import { cloudScope, isCloudGuest, loginPath, requestHostAuth, subscribeWorkspace } from '../api/cloud';
+import { fromPublic } from '../../../../../shared/public-base.ts';
 import { isApiMounted } from '../api/transport';
 import { tabStorage } from '../store/preferences';
 import { useI18n } from '../store/useI18n';
 import { isStudioEmbed } from '../utils/studioEmbed';
 
-function requestHostAuth() {
-  if (typeof window === 'undefined' || window.self === window.top) return false;
+function isPrivateGuestRoute(): boolean {
+  if (typeof window === 'undefined') return false;
   const rawPath = fromPublic(window.location.pathname);
-  const returnPath = rawPath.startsWith('/opentv-app')
-    ? rawPath.slice('/opentv-app'.length) || '/'
-    : rawPath || '/';
-  window.parent.postMessage({ type: 'opentv:auth-required', returnPath: tvRoute(returnPath + window.location.search).path }, window.location.origin);
-  return true;
+  const rel = rawPath.startsWith('/opentv-app') ? rawPath.slice('/opentv-app'.length) || '/' : rawPath || '/';
+  return rel === '/projects' || rel.startsWith('/projects/') || rel === '/assets' || rel === '/remake';
 }
 
 export function CloudGate({ children }: { children: ReactNode }) {
@@ -43,10 +40,19 @@ export function CloudGate({ children }: { children: ReactNode }) {
     const key = 'opentv.login.attempt';
     setError(false);
     setAuthNeeded(false);
-    void api.cloudFeatures().then(features => {
+    void api.cloudFeatures({ fresh: attempt > 0 }).then(features => {
       if (!current || scope !== cloudScope()) return;
       if (!features.SingleMainShell) throw new Error('Cloud unavailable');
       scope.features = features;
+      if (isCloudGuest() && studioEmbed && isPrivateGuestRoute()) {
+        if (tabStorage().getItem(key) !== 'studio-embed') {
+          tabStorage().setItem(key, 'studio-embed');
+          requestHostAuth(undefined, 'studio_entry');
+        }
+        setAuthNeeded(true);
+        setError(true);
+        return;
+      }
       if (!mounted) tabStorage().removeItem(key);
       setReady(true);
     }).catch(reason => {
@@ -95,7 +101,7 @@ export function CloudGate({ children }: { children: ReactNode }) {
           tabStorage().setItem('opentv.login.attempt', workspace);
           window.location.assign(loginPath(url, workspace));
         }}>
-          <input required pattern="[a-zA-Z0-9_-]+" aria-label={t.cloud.workspace}
+          <Input required pattern="[a-zA-Z0-9_-]+" aria-label={t.cloud.workspace}
             value={workspace} onChange={event => setWorkspace(event.target.value)} />
           <Button type="submit">{t.app.signIn}</Button>
         </form>

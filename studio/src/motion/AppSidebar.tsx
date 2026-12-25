@@ -1,7 +1,7 @@
 import { workspaceSearchTargets } from './workspaceSearchTargets';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Component, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useEffectiveStudioContext } from './useEffectiveStudioContext';
 import { createPortal } from 'react-dom';
@@ -306,13 +306,14 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
             aria-label={t('External game actions')}
             className="om-selection-panel om-menu-panel"
             trigger={
-              <IconButton
+              <Button
                 variant="plain"
                 size="sm"
                 className="om-sa-chat-more"
                 aria-label={t('External game actions')}
-                icon={<RiMore2Line size={14} />}
-              />
+              >
+                <RiMore2Line size={14} />
+              </Button>
             }
           >
             <MenuItem onClick={() => onSelectExternalGame?.(item.projectId)}>
@@ -348,7 +349,9 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
             void commitRename(item.id);
           }}
         >
-          <input
+          <Input
+            className="h-auto rounded-none border-0 bg-transparent shadow-none ring-0 focus-within:ring-0"
+            inputClassName="px-0"
             autoFocus
             maxLength={100}
             value={draftTitle}
@@ -412,13 +415,14 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
           aria-label={t('Conversation actions')}
           className="om-selection-panel om-menu-panel"
           trigger={
-            <IconButton
+            <Button
               variant="plain"
               size="sm"
               className="om-sa-chat-more"
               aria-label={t('Conversation actions')}
-              icon={<RiMore2Line size={14} />}
-            />
+            >
+              <RiMore2Line size={14} />
+            </Button>
           }
         >
           <MenuItem onClick={() => void handleTogglePin(item.id, !item.pinned)}>
@@ -566,30 +570,33 @@ export function DesktopWindowControls({ floating = false }: { floating?: boolean
 
   const controls = showCustomControls && desktopBridge ? (
     <div className="om-desktop-window-controls" role="group" aria-label={t('Window controls')}>
-      <IconButton
+      <Button
         variant="plain"
         type="button"
         className="om-nav-item"
         aria-label={t('Minimize window')}
         onClick={() => void desktopBridge.windowMinimize()}
-        icon={<RiSubtractLine size={14} />}
-      />
-      <IconButton
+      >
+        <RiSubtractLine size={14} />
+      </Button>
+      <Button
         variant="plain"
         type="button"
         className="om-nav-item"
         aria-label={t(desktopChrome!.maximized ? 'Restore window' : 'Maximize window')}
         onClick={() => void desktopBridge.windowToggleMaximize()}
-        icon={<RiCheckboxBlankLine size={12} />}
-      />
-      <IconButton
+      >
+        <RiCheckboxBlankLine size={12} />
+      </Button>
+      <Button
         variant="plain"
         type="button"
         className="om-nav-item om-desktop-window-close"
         aria-label={t('Close window')}
         onClick={() => void desktopBridge.windowClose()}
-        icon={<RiCloseLine size={14} />}
-      />
+      >
+        <RiCloseLine size={14} />
+      </Button>
     </div>
   ) : null;
 
@@ -671,6 +678,7 @@ export function AppSidebar({
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const openAdsEnabled = useCloudFeatureEnabled('openAds');
   const designEnabled = useCloudFeatureEnabled('designStudio');
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
   const { openAssets, assetsOpen } = useWorkspaceChrome();
   const agentTasks = useOptionalAgentTasks();
 
@@ -909,7 +917,7 @@ export function AppSidebar({
   const mediaStudios = creativeStudios.filter((studio): studio is MediaStudio => studio.surface === 'media');
   const threeDStudio = creativeStudios.find(studio => studio.id === '3d');
   const orderedStudios = SIDEBAR_STUDIO_ORDER
-    .filter(id => (gamesEnabled || id !== 'game') && (openAdsEnabled || id !== 'ads') && (designEnabled || id !== 'design'))
+    .filter(id => (gamesEnabled || id !== 'game') && (openAdsEnabled || id !== 'ads') && (designEnabled || id !== 'design') && (opentvCloudEnabled || id !== 'tv'))
     .map(id => creativeStudios.find(studio => studio.id === id))
     .filter((studio): studio is CreativeStudio => Boolean(studio));
 
@@ -952,7 +960,7 @@ export function AppSidebar({
   };
 
   const workspacePrimaryStudios = (['ads', 'motion', 'design', 'tv', 'game'] as const)
-    .filter(id => (gamesEnabled || id !== 'game') && (openAdsEnabled || id !== 'ads') && (designEnabled || id !== 'design'))
+    .filter(id => (gamesEnabled || id !== 'game') && (openAdsEnabled || id !== 'ads') && (designEnabled || id !== 'design') && (opentvCloudEnabled || id !== 'tv'))
     .map(id => creativeStudios.find(studio => studio.id === id))
     .filter((studio): studio is CreativeStudio => Boolean(studio));
 
@@ -1266,7 +1274,7 @@ export function AppSidebar({
             {...searchNavigation}
           />
           <Tooltip label={t('Collapse sidebar')} side="bottom">
-            <IconButton
+            <Button
               variant="ghost"
               type="button"
               className="motion-icon-button"
@@ -1877,7 +1885,7 @@ export function AppCollapsedTopBar({
 
   const expandButton = (
     <Tooltip label={t('Open sidebar')} side="bottom">
-      <IconButton size="xs"
+      <Button size="xs"
         variant="ghost"
         type="button"
         className="motion-icon-button"

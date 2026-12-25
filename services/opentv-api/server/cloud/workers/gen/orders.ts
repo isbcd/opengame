@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
+import { SETTLED_MEDIA_PERSIST_FAILED } from '../../../../../../packages/opentv-shared/generation-outcome.ts';
 import { sanitizeSafeText } from '../../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { parseUpstreamErrorBody } from '../../pilot/media.ts';
 import {
@@ -14,7 +15,7 @@ import { buildResolvedStitchPlan } from '../../routes/projects/stitch-plan.ts';
 import { resolveNodeOutputAssetId, writeNodeFailure, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
 import { orderKey, transaction, type Step, type StepModality } from './plan.ts';
 import { confirmedSpecFailure } from './confirmed-spec.ts';
-import { advance, channel, type StoredPlan, type Ticket, type Transport } from './queue.ts';
+import { advance, channel, publishJobSnapshots, type StoredPlan, type Ticket, type Transport } from './queue.ts';
 
 interface Order extends Attribution {
   quote_id: string | null;
@@ -67,6 +68,32 @@ interface FinishArtifact {
   bytes?: Uint8Array;
   contentType?: string;
   outputText?: string;
+  settled?: boolean;
+}
+
+const SETTLED_BILLING_STATUSES = new Set(['settled', 'charged', 'paid', 'captured']);
+
+function isUpstreamSettledPayload(payload: Record<string, unknown>): boolean {
+  if (payload.settled === true || payload.charged === true) return true;
+  for (const key of ['billing_status', 'billingStatus', 'settlement_status', 'settlementStatus'] as const) {
+    const raw = payload[key];
+    if (typeof raw === 'string' && SETTLED_BILLING_STATUSES.has(raw.trim().toLowerCase())) return true;
+  }
+  for (const key of ['actual_cost_usd', 'actualCostUsd', 'credits_charged', 'creditsCharged', 'settled_credits', 'settledCredits'] as const) {
+    const raw = payload[key];
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return true;
+  }
+  return false;
+}
+
+class MediaTransferPersistError extends Error {
+  readonly code: string;
+  constructor(code: string, cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.name = 'MediaTransferPersistError';
+    this.code = code;
+    this.cause = cause;
+  }
 }
 
 const PRE_BILLING_429_CODES = new Set([
@@ -299,11 +326,24 @@ async function resolveOrderContext(
   return { modality: step?.modality ?? 'video', plan };
 }
 
+interface LoadedCanvasNodeMeta {
+  id: string;
+  type?: string;
+  position?: { x?: number; y?: number };
+  data: Record<string, unknown>;
+}
+
 async function loadCanvasGraph(
   db: Pool,
   ws: string,
   order: Order,
-): Promise<{ projectId: string; canvasId: string; nodes: Map<string, Record<string, unknown>> } | null> {
+): Promise<{
+  projectId: string;
+  canvasId: string;
+  nodes: Map<string, Record<string, unknown>>;
+  nodeMeta: Map<string, LoadedCanvasNodeMeta>;
+  nodePositions?: Record<string, { x?: number; y?: number }>;
+} | null> {
   let projectId = order.project_id;
   let canvasId = order.canvas_id;
   if (!projectId || !canvasId) {
@@ -315,19 +355,49 @@ async function loadCanvasGraph(
     canvasId = canvasId ?? rows[0]?.canvas_id;
   }
   if (!projectId || !canvasId) return null;
-  const { rows } = await db.query<{ graph: { nodes?: Array<{ id?: string; data?: Record<string, unknown> }> } }>(
-    'SELECT graph FROM tv_canvases WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 LIMIT 1',
+  const { rows } = await db.query<{
+    graph: {
+      nodes?: Array<{
+        id?: string;
+        type?: string;
+        position?: { x?: number; y?: number };
+        data?: Record<string, unknown>;
+      }>;
+    };
+    node_positions?: Record<string, { x?: number; y?: number }> | null;
+  }>(
+    'SELECT graph, node_positions FROM tv_canvases WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 LIMIT 1',
     [ws, projectId, canvasId],
   );
   const rawNodes = rows[0]?.graph?.nodes;
   if (!Array.isArray(rawNodes)) return null;
   const nodes = new Map<string, Record<string, unknown>>();
+  const nodeMeta = new Map<string, LoadedCanvasNodeMeta>();
   for (const n of rawNodes) {
     if (typeof n?.id === 'string' && n.data && typeof n.data === 'object') {
       nodes.set(n.id, n.data);
+      const resolvedType = typeof n.type === 'string' && n.type.trim()
+        ? n.type.trim()
+        : typeof n.data.nodeType === 'string' && n.data.nodeType.trim()
+          ? n.data.nodeType.trim()
+          : undefined;
+      const pos = n.position && typeof n.position === 'object'
+        ? {
+            ...(typeof n.position.x === 'number' && Number.isFinite(n.position.x) ? { x: n.position.x } : {}),
+            ...(typeof n.position.y === 'number' && Number.isFinite(n.position.y) ? { y: n.position.y } : {}),
+          }
+        : undefined;
+      nodeMeta.set(n.id, {
+        id: n.id,
+        ...(resolvedType ? { type: resolvedType } : {}),
+        ...(pos && (pos.x !== undefined || pos.y !== undefined) ? { position: pos } : {}),
+        data: n.data,
+      });
     }
   }
-  return { projectId, canvasId, nodes };
+  const rawPositions = rows[0]?.node_positions;
+  const nodePositions = rawPositions && typeof rawPositions === 'object' ? rawPositions : undefined;
+  return { projectId, canvasId, nodes, nodeMeta, ...(nodePositions ? { nodePositions } : {}) };
 }
 
 const MAX_TEXT_MULTIMODAL_ATTACHMENTS = 4;
@@ -788,12 +858,39 @@ async function finish(
       : modality === 'audio'
         ? 'audio/mpeg'
         : 'image/png';
-    if (artifact?.bytes && services.media.saveBytes) {
-      blob = await services.media.saveBytes(order, artifact.bytes, artifact.contentType ?? defaultContentType);
-    } else if (artifact?.url && services.media.saveUrl) {
-      blob = await services.media.saveUrl(order, artifact.url, artifact.contentType ?? defaultContentType);
-    } else if (task && modality === 'video') {
-      blob = await services.media.save(order, task);
+    try {
+      if (artifact?.bytes && services.media.saveBytes) {
+        blob = await services.media.saveBytes(order, artifact.bytes, artifact.contentType ?? defaultContentType);
+      } else if (artifact?.url && services.media.saveUrl) {
+        blob = await services.media.saveUrl(order, artifact.url, artifact.contentType ?? defaultContentType);
+      } else if (task && modality === 'video') {
+        blob = await services.media.save(order, task);
+      }
+    } catch (transferError) {
+      const isSettledTransfer = Boolean(artifact?.settled || (modality === 'video' && task && !task.startsWith('sync-')));
+      const code = isSettledTransfer ? SETTLED_MEDIA_PERSIST_FAILED : 'GENERATION_PERSIST_FAILED';
+      const message = isSettledTransfer
+        ? 'Video generated and settled upstream, but saving to workspace failed. Retry recovery to fetch the original video without re-billing.'
+        : 'Could not read or save the generation result.';
+      order.pendingReconciliation = true;
+      await transaction(db, async cx => {
+        await cx.query(
+          `UPDATE tv_jobs SET error_code=$3, error_message=$4
+           WHERE workspace_id=$1 AND job_id=$2 AND status IN ('submitting','running','cancelling')`,
+          [ws, job, code, message],
+        );
+        await cx.query(
+          `UPDATE tv_video_orders
+           SET task_id=COALESCE(task_id,$2), uncertain_since=COALESCE(uncertain_since,now()), inspect_at=now()+interval '30 seconds'
+           WHERE idempotency_key=$1 AND status IN ('submitting','queued','running','cancelling')`,
+          [order.idempotency_key, task],
+        );
+      });
+      await services.bus.release(ws, job);
+      if (services.bus?.client && typeof services.bus.client.publish === 'function') {
+        await publishJobSnapshots(db, services.bus.client, ws, [job]).catch(() => {});
+      }
+      throw new MediaTransferPersistError(code, transferError);
     }
   }
   const { code: errCode, message: errMsg } = state === 'failed'
@@ -1063,6 +1160,9 @@ async function persist(
       ...(typeof firstAsset?.url === 'string' ? { url: firstAsset.url } : {}),
       ...(typeof firstAsset?.b64_json === 'string' ? { bytes: Uint8Array.from(Buffer.from(firstAsset.b64_json, 'base64')) } : {}),
       ...(typeof firstAsset?.content_type === 'string' ? { contentType: firstAsset.content_type } : {}),
+      ...(state === 'succeeded' && (isUpstreamSettledPayload(payload) || (modality === 'video' && !id.startsWith('sync-')))
+        ? { settled: true }
+        : {}),
     };
     const failure = state === 'failed' ? extractPayloadFailure(payload, status ?? state) : undefined;
     if (state === 'failed' && services && isTransientProviderFailure(failure) && await requeueTransientOrder(db, order, id, services)) {
@@ -1138,6 +1238,7 @@ async function persistResponse(
   } catch (error) {
     // A post-commit notification error must never change an already committed result.
     if (['succeeded', 'failed', 'cancelled'].includes(order.status)) throw error;
+    if (error instanceof MediaTransferPersistError) throw error;
     await recordUncertainOutcome(db, order, services, modality, {
       code: 'GENERATION_PERSIST_FAILED', message: 'Could not read or save the generation result.',
     });
@@ -1256,11 +1357,13 @@ async function send(
         await finish(db, order, 'failed', null, services, { modality }, failure);
         return undefined;
       }
-      const parsedHeaderSeconds = Number(retry) || (Date.parse(retry ?? '') - Date.now()) / 1000;
-      const baseMs = Number.isFinite(parsedHeaderSeconds) && parsedHeaderSeconds > 0
-        ? Math.min(30_000, Math.max(1500, Math.ceil(parsedHeaderSeconds * 1000)))
-        : computeTransientRetryDelayMs(attempts);
-      const delay = Math.min(35_000, Math.max(1500, baseMs));
+      const trimmedRetry = retry?.trim() ?? '';
+      const parsedHeaderSeconds = trimmedRetry
+        ? (Number(trimmedRetry) || (Date.parse(trimmedRetry) - Date.now()) / 1000)
+        : Number.NaN;
+      const delay = Number.isFinite(parsedHeaderSeconds) && parsedHeaderSeconds > 0
+        ? Math.min(MAX_PRE_BILLING_429_WINDOW_MS, Math.max(1500, Math.ceil(parsedHeaderSeconds * 1000)))
+        : Math.min(35_000, Math.max(1500, computeTransientRetryDelayMs(attempts)));
       const { workspaceId: ws, job_id: job } = order;
       const next = await transaction(db, async cx => {
         const { rows: [row] } = await cx.query(`UPDATE tv_jobs SET status=CASE WHEN status='cancelling'
@@ -1400,40 +1503,43 @@ async function dispatchEditorStitch(
       ? (editorNodeData.editorTimeline as Record<string, unknown>)
       : undefined;
   const hasExplicitTimelineClips = Array.isArray(editorTimeline?.clips) && editorTimeline.clips.length > 0;
-  const allCanvasNodes = [...canvas.nodes.entries()].map(([id, data]) => ({
-    id,
-    type: typeof data.nodeType === 'string' ? data.nodeType : undefined,
-    data,
-  }));
+  const allCanvasNodes = [...canvas.nodeMeta.values()];
   const resolvedPlan = buildResolvedStitchPlan({
     nodes: allCanvasNodes,
     edges: [
       ...editorInputs.videoNodeIds.map(source => ({ source, target: editorNodeId })),
       ...editorInputs.audioNodeIds.map(source => ({ source, target: editorNodeId })),
     ],
+    ...(canvas.nodePositions ? { nodePositions: canvas.nodePositions } : {}),
     nodeId: editorNodeId,
     ...(hasExplicitTimelineClips ? { timeline: editorTimeline } : {}),
     ...(editorInputs.subtitles?.length ? { subtitles: editorInputs.subtitles } : {}),
   });
 
-  const clips: string[] = hasExplicitTimelineClips ? [...resolvedPlan.clips] : [];
+  const fallbackClips: string[] = [];
   const missingVideoIds: string[] = [];
   if (!hasExplicitTimelineClips) {
     for (const vidNodeId of editorInputs.videoNodeIds) {
       const resolved = resolveNodeOutputAssetId(canvas.nodes.get(vidNodeId));
-      if (resolved) clips.push(resolved.assetId);
+      if (resolved) fallbackClips.push(resolved.assetId);
       else missingVideoIds.push(vidNodeId);
     }
   }
-  const audio: string[] = hasExplicitTimelineClips ? [...resolvedPlan.audio] : [];
+  const fallbackAudio: string[] = [];
   const missingAudioIds: string[] = [];
   if (!hasExplicitTimelineClips) {
     for (const audNodeId of editorInputs.audioNodeIds) {
       const resolved = resolveNodeOutputAssetId(canvas.nodes.get(audNodeId));
-      if (resolved) audio.push(resolved.assetId);
+      if (resolved) fallbackAudio.push(resolved.assetId);
       else missingAudioIds.push(audNodeId);
     }
   }
+  const clips: string[] = hasExplicitTimelineClips
+    ? [...resolvedPlan.clips]
+    : (resolvedPlan.clips.length > 0 ? [...resolvedPlan.clips] : fallbackClips);
+  const audio: string[] = hasExplicitTimelineClips
+    ? [...resolvedPlan.audio]
+    : (resolvedPlan.audio.length > 0 ? [...resolvedPlan.audio] : fallbackAudio);
   if (missingVideoIds.length > 0 || missingAudioIds.length > 0) {
     const missing = [...missingVideoIds, ...missingAudioIds];
     await finish(db, order, 'failed', null, services, { modality: 'editor' }, {

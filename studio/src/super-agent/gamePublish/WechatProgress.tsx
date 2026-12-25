@@ -1,6 +1,7 @@
 import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { WECHAT_STEPS, openpaasAdUnitsProblem } from './platforms';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import qrcode from 'qrcode-generator';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AccountSummary } from '../../../../shared/provider-directory';
@@ -289,8 +290,11 @@ function WechatSetupCard({ session, status, onNotify }: {
 
       <div className="om-gp-field">
         <span className="om-gp-field-label">{t('AppID')}</span>
-        <input
-          className="om-gp-input"
+        <Input
+          size="default"
+          className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+          inputClassName="om-gp-input px-0"
+          aria-label={t('AppID')}
           value={appidInput}
           maxLength={24}
           placeholder={t('Starts with wx, 18 characters')}
@@ -792,8 +796,10 @@ function WechatUploadCard({ session, status, byKey }: {
           </p>
           <label className="om-gp-field">
             <span className="om-gp-field-label">{t('Version')}</span>
-            <input
-              className="om-gp-input"
+            <Input
+              size="default"
+              className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+              inputClassName="om-gp-input px-0"
               value={version}
               placeholder="1.0.0"
               onChange={event => {
@@ -804,8 +810,10 @@ function WechatUploadCard({ session, status, byKey }: {
           </label>
           <label className="om-gp-field">
             <span className="om-gp-field-label">{t('Description')}</span>
-            <input
-              className="om-gp-input"
+            <Input
+              size="default"
+              className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+              inputClassName="om-gp-input px-0"
               value={desc}
               maxLength={200}
               onChange={event => setDesc(event.target.value)}
@@ -835,8 +843,10 @@ function WechatUploadCard({ session, status, byKey }: {
                     <span className="om-gp-wx-ads-bind">{rewardedPlacementIds.slice(0, 2).join(', ')}</span>
                   )}
                 </span>
-                <input
-                  className="om-gp-input"
+                <Input
+                  size="default"
+                  className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                  inputClassName="om-gp-input px-0"
                   value={rewardedUnitId}
                   maxLength={128}
                   placeholder={t('Leave blank to skip ads during gameplay testing')}
@@ -854,8 +864,10 @@ function WechatUploadCard({ session, status, byKey }: {
                     <span className="om-gp-wx-ads-bind">{interstitialPlacementIds.slice(0, 2).join(', ')}</span>
                   )}
                 </span>
-                <input
-                  className="om-gp-input"
+                <Input
+                  size="default"
+                  className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                  inputClassName="om-gp-input px-0"
                   value={interstitialUnitId}
                   maxLength={128}
                   placeholder={t('Optional')}
@@ -873,8 +885,10 @@ function WechatUploadCard({ session, status, byKey }: {
                     <span className="om-gp-wx-ads-bind">{bannerPlacementIds.slice(0, 2).join(', ')}</span>
                   )}
                 </span>
-                <input
-                  className="om-gp-input"
+                <Input
+                  size="default"
+                  className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                  inputClassName="om-gp-input px-0"
                   value={bannerUnitId}
                   maxLength={128}
                   placeholder={t('Optional')}
@@ -1177,7 +1191,15 @@ function CloudWechatStep({ session, status, onNotify }: {
   switch (current) {
     case 'appid':
       controls = <>
-        <input className="om-gp-input" aria-label="AppID" placeholder="wx…" value={appid} onChange={event => setAppid(event.target.value.trim())} />
+        <Input
+          size="default"
+          className="h-auto min-w-0 flex-1 overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+          inputClassName="om-gp-input px-0"
+          aria-label="AppID"
+          placeholder="wx…"
+          value={appid}
+          onChange={event => setAppid(event.target.value.trim())}
+        />
         {action(t('Save'), { action: 'appid', appid }, !APPID_PATTERN.test(appid))}
       </>;
       break;

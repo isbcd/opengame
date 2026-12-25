@@ -5,17 +5,15 @@ import { useRemakeCapabilities } from '../remake/useRemakeCapabilities';
 import { useLinkPreview } from '../remake/useLinkPreview';
 import { isApiMounted } from '../../api/transport';
 import { remakeApi, remakeErrorMessage } from '../../api/remake';
-import { cloudEnabled, isCloud } from '@/api/cloud';
+import { cloudEnabled, isCloud, isCloudGuest, requestHostAuth } from '@/api/cloud';
 import agentPanelCss from '../agent/agent-panel.css?inline';
-import { launchCloudPrompt } from './cloudLaunch';
+import { appendCloudMentionContext, launchCloudPrompt, stripTrailingMentionTrigger } from './cloudLaunch';
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
-import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
 import RiArrowUpLine from 'open-design-ui/icons/arrow-up-line';
 import RiAtLine from 'open-design-ui/icons/at-line';
 import RiAttachment2 from 'open-design-ui/icons/attachment-2';
 import RiBrainLine from 'open-design-ui/icons/brain-line';
-import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiCompass3Line from 'open-design-ui/icons/compass-3-line';
 import RiEqualizerLine from 'open-design-ui/icons/equalizer-line';
@@ -32,7 +30,6 @@ import RiStackLine from 'open-design-ui/icons/stack-line';
 import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
 import { Button } from 'open-design-ui/button';
 import { PortalContainer } from '../../productRoot';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui/dropdown';
 import { useLocation, useNavigate } from 'react-router';
 import type { AgentPermissionMode } from '@shared/agent-types';
@@ -145,14 +142,14 @@ export function HomeView() {
       ?? cloudAgentModels[0]
     );
   }, [cloudAgentModels, cloudSelectedModelId, cloudDefaultAgentModelId]);
-  const handleSelectCloudModel = useCallback((modelId: string) => {
-    setCloudSelectedModelId(modelId);
+  const handleSelectCloudModel = useCallback((next: { agentId: string; modelId: string; reasoning?: string }) => {
+    setCloudSelectedModelId(next.modelId);
     try {
-      drafts.set('opentv.cloud.agentModelId', modelId);
+      drafts.set('opentv.cloud.agentModelId', next.modelId);
     } catch {
       // ignore storage quota errors
     }
-    trackUiClick('home_composer', 'open_agent_picker', { model_id: modelId });
+    trackUiClick('home_composer', 'open_agent_picker', { model_id: next.modelId });
   }, [drafts]);
   const location = useLocation();
   const accountScope = agentDraftScope(accountStatus);
@@ -471,10 +468,7 @@ export function HomeView() {
     if (!mentions.some((m) => m.kind === item.kind && m.id === item.id)) {
       setMentions((prev) => [...prev, item]);
     }
-    const token = `${item.value} `;
-    setPrompt((prev) =>
-      prev.endsWith('@') ? `${prev.slice(0, -1)}${token}` : `${prev}${prev ? ' ' : ''}${token}`,
-    );
+    setPrompt(stripTrailingMentionTrigger);
     setActivePopover((cur) => setComposerPopoverOpen(cur, 'mention', false));
     requestAnimationFrame(() => composerInputRef.current?.focus());
   };
@@ -691,6 +685,10 @@ export function HomeView() {
     const trimmedPrompt = prompt.trim();
     const filesToUpload = stagedFiles.map((s) => s.file);
     if (writeDisabled || (reference.url && capabilities.loading) || (!target && !trimmedPrompt && filesToUpload.length === 0)) return;
+    if (isCloudGuest()) {
+      requestHostAuth('/', 'studio_generate');
+      return;
+    }
     if (cloud && adapting && /https?:\/\//i.test(trimmedPrompt)) {
       pushToast(t.home.cloudUploadRequired, 'warning');
       return;
@@ -726,8 +724,11 @@ export function HomeView() {
           option_value: filesToUpload.some(file => !validateVideo(file)) ? 'upload' : 'story',
         });
       }
+      const baseCloudPrompt = chatAdaptation ? trimmedPrompt : effectivePrompt;
+      const cloudPrompt = appendCloudMentionContext(baseCloudPrompt, mentions, t.home.preferredModelsLabel);
       await launchCloudPrompt({
-        prompt: chatAdaptation ? trimmedPrompt : effectivePrompt,
+        prompt: cloudPrompt,
+        projectTitle: baseCloudPrompt,
         adaptation: chatAdaptation ? {
           target,
           list: listingHistory,
@@ -749,6 +750,7 @@ export function HomeView() {
         fallbackError: t.cloud.failed,
         onSuccess: () => {
           setPrompt('');
+          setMentions([]);
           clearStagedFiles();
           setAdaptChoice(fromBookmark ? { key: choiceKey, active: false } : undefined);
           draftTracking.reset(scope);
@@ -851,6 +853,10 @@ export function HomeView() {
 
   const handleZipChange = async (file: File | undefined) => {
     if (!file || busy) return;
+    if (isCloudGuest()) {
+      requestHostAuth('/', 'studio_generate');
+      return;
+    }
     setCreating(true);
     try {
       const imported = await importProjectZip(file);
@@ -869,6 +875,10 @@ export function HomeView() {
   const handleImportFiles = async (fileList: FileList | File[] | null) => {
     const files = fileList ? Array.from(fileList) : [];
     if (busy || files.length === 0) return;
+    if (isCloudGuest()) {
+      requestHostAuth('/', 'studio_generate');
+      return;
+    }
 
     const { zipFile, validEntries, unsupportedNames } = partitionHomeImportFiles(files);
     if (zipFile) {
@@ -1142,7 +1152,7 @@ export function HomeView() {
                 >
                   <DropdownTrigger
                     render={
-                      <IconButton
+                      <Button
                         type="button"
                         variant="ghost"
                         size="sm"
@@ -1247,7 +1257,7 @@ export function HomeView() {
                     e.currentTarget.value = '';
                   }}
                 />
-                <IconButton
+                <Button
                   type="button"
                   variant="plain"
                   className="otv-icon-action otv-editor-toggle"
@@ -1272,9 +1282,10 @@ export function HomeView() {
                       : 'Reference a generation model or attach a file'
                   }
                   data-testid="home-mention-btn"
-                  icon={<RiAtLine size={14} />}
-                />
-                <IconButton
+                >
+                  <RiAtLine size={14} />
+                </Button>
+                <Button
                   type="button"
                   variant="plain"
                   className="otv-icon-action otv-editor-toggle"
@@ -1288,8 +1299,9 @@ export function HomeView() {
                   title={isZh ? '快捷指令' : 'Quick commands'}
                   aria-label={isZh ? '快捷指令' : 'Quick commands'}
                   data-testid="home-slash-btn"
-                  icon={<RiSlashCommands2 size={14} />}
-                />
+                >
+                  <RiSlashCommands2 size={14} />
+                </Button>
                 {!isCloud() && <AgentModelPicker
                   agentId={selectedAgentId} modelId={selectedModelId || 'default'} reasoning={selectedReasoning}
                   side="bottom" align="start" disabled={busy} isZh={isZh} testId="home-agent-picker"
@@ -1299,47 +1311,19 @@ export function HomeView() {
                   }} onSelect={handlePickerSelect}
                 />}
                 {isCloud() && effectiveCloudModel && (
-                  <Dropdown>
-                    <DropdownTrigger
-                      render={
-                        <Button
-                          variant="plain"
-                          type="button"
-                          className="otv-mode-status-chip"
-                          disabled={busy}
-                          data-testid="home-cloud-model-picker"
-                          title={isZh ? `选择 Agent 模型（当前：${effectiveCloudModel.label}）` : `Select Agent model (${effectiveCloudModel.label})`}
-                          aria-label={isZh ? `选择 Agent 模型（当前：${effectiveCloudModel.label}）` : `Select Agent model (${effectiveCloudModel.label})`}
-                          style={{ maxWidth: 180 }}
-                        >
-                          <RiBrainLine size={12} aria-hidden="true" />
-                          <span className="otv-truncate">{effectiveCloudModel.label}</span>
-                          <RiArrowDownSLine size={12} aria-hidden="true" />
-                        </Button>
-                      }
-                    />
-                    <DropdownContent
-                      container={portalContainer}
-                      placement="bottom-start"
-                      positionerClassName="otv-od-positioner"
-                      style={{ maxHeight: 280, overflowY: 'auto', minWidth: 200 }}
-                    >
-                      {cloudAgentModels.map((model) => {
-                        const isSelected = model.id === effectiveCloudModel.id;
-                        return (
-                          <DropdownItem
-                            key={model.id}
-                            onClick={() => handleSelectCloudModel(model.id)}
-                            data-selected={isSelected || undefined}
-                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
-                          >
-                            <span className="otv-truncate">{model.label}</span>
-                            {isSelected && <RiCheckLine size={13} aria-hidden="true" />}
-                          </DropdownItem>
-                        );
-                      })}
-                    </DropdownContent>
-                  </Dropdown>
+                  <AgentModelPicker
+                    cloudMode
+                    agentId="cloud"
+                    modelId={effectiveCloudModel.id}
+                    side="bottom"
+                    align="start"
+                    disabled={busy}
+                    isZh={isZh}
+                    testId="home-cloud-model-picker"
+                    trackingArea="home_composer"
+                    onOpen={closePopovers}
+                    onSelect={handleSelectCloudModel}
+                  />
                 )}
               </div>
 
@@ -1374,7 +1358,7 @@ export function HomeView() {
                   <RiShieldCheckLine size={11} />
                   <span>{permissionMode === 'on-request' ? t.agentStatus.step : t.agentStatus.auto}</span>
                 </Button>
-                <IconButton
+                <Button
                   type="button"
                   variant="primary"
                   size="sm"
@@ -1617,7 +1601,7 @@ export function HomeView() {
         </div>
       </section>
 
-      <section className="otv-home-hero-grid" data-projects={projects.length} aria-label={t.app.home}>
+      {!isCloudGuest() && <section className="otv-home-hero-grid" data-projects={projects.length} aria-label={t.app.home}>
         {isStudioEmbed() && (
           <div className="otv-projects-heading">
             <strong>{t.home.recentProjects}</strong>
@@ -1715,7 +1699,7 @@ export function HomeView() {
           />
         </div>
         {projects.length > 0 && <RecentProjects projects={projects} />}
-      </section>
+      </section>}
 
       <HomeSeedanceBanner busy={busy} openingCaseId={openingCaseId} onOpeningChange={setOpeningCaseId} />
       <FeaturedTemplateWall busy={busy} openingCaseId={openingCaseId} onOpeningChange={setOpeningCaseId} />

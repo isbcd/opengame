@@ -1,4 +1,5 @@
 import { Button } from "open-design-ui/button";
+import { Checkbox } from "open-design-ui/checkbox";
 import { OverflowText } from "../ui/OverflowText";
 import { useI18n, type Translate } from "../../i18n/I18n";
 import { useTrackDesignInput } from "../../contexts/DesignPanelInputContext";
@@ -368,29 +369,25 @@ function CarveSourceRow({
            makes this a set of things to include, not a choice between them. */
         <div className="hf-fx-carve-sources flex min-w-0 flex-1 flex-wrap gap-x-2.5 gap-y-0.5">
           {sourceOptions.map((o) => (
-            <label
+            <Checkbox
               key={o.id}
-              className="flex min-w-0 items-center gap-1 font-mono text-[9px] text-panel-text-1"
+              className="hf-fx-carve-source min-w-0 gap-1 font-mono text-step-9 text-panel-text-1 [&>span]:size-3"
               title={t("Make room for {value0}", { value0: o.label })}
+              data-carve-source={o.id}
+              checked={carve.sources.includes(o.id)}
+              disabled={disabled}
+              onChange={(e) => {
+                onCarveChange({
+                  ...carve,
+                  sources: e.target.checked
+                    ? [...carve.sources, o.id]
+                    : carve.sources.filter((id) => id !== o.id),
+                });
+                trackInput("toggle", "carve-source");
+              }}
             >
-              <input
-                type="checkbox"
-                className="hf-fx-carve-source h-2.5 w-2.5 accent-panel-accent"
-                data-carve-source={o.id}
-                checked={carve.sources.includes(o.id)}
-                disabled={disabled}
-                onChange={(e) => {
-                  onCarveChange({
-                    ...carve,
-                    sources: e.target.checked
-                      ? [...carve.sources, o.id]
-                      : carve.sources.filter((id) => id !== o.id),
-                  });
-                  trackInput("toggle", "carve-source");
-                }}
-              />
               <span className="truncate">{o.label}</span>
-            </label>
+            </Checkbox>
           ))}
         </div>
       )}

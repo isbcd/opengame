@@ -12,7 +12,6 @@ import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
 import { DuplicateIcon } from '@/components/common/ToolIcons';
 import { Button } from 'open-design-ui/button';
 import { Divider } from 'open-design-ui/divider';
-import { IconButton } from 'open-design-ui/icon-button';
 import type { AlignMode } from '@shared/canvas-graph';
 
 export interface MultiSelectBarProps {
@@ -63,7 +62,7 @@ export const MultiSelectBar: React.FC<MultiSelectBarProps> = ({
         style={{ margin: '0 var(--od-space-2)' }}
       />
 
-      <IconButton
+      <Button
         type="button"
         variant="ghost"
         size="xs"
@@ -72,7 +71,7 @@ export const MultiSelectBar: React.FC<MultiSelectBarProps> = ({
         icon={<RiAlignItemLeftLine size={14} aria-hidden="true" />}
         onClick={() => onAlign('left')}
       />
-      <IconButton
+      <Button
         type="button"
         variant="ghost"
         size="xs"
@@ -81,7 +80,7 @@ export const MultiSelectBar: React.FC<MultiSelectBarProps> = ({
         icon={<RiAlignItemTopLine size={14} aria-hidden="true" />}
         onClick={() => onAlign('top')}
       />
-      <IconButton
+      <Button
         type="button"
         variant="ghost"
         size="xs"
@@ -90,7 +89,7 @@ export const MultiSelectBar: React.FC<MultiSelectBarProps> = ({
         icon={<RiAlignItemVerticalCenterLine size={14} aria-hidden="true" />}
         onClick={() => onAlign('center-y')}
       />
-      <IconButton
+      <Button
         type="button"
         variant="ghost"
         size="xs"
@@ -161,7 +160,7 @@ export const MultiSelectBar: React.FC<MultiSelectBarProps> = ({
         </Button>
       )}
 
-      <IconButton
+      <Button
         type="button"
         variant="ghost"
         size="xs"
@@ -171,7 +170,7 @@ export const MultiSelectBar: React.FC<MultiSelectBarProps> = ({
         onClick={onDuplicateSelected}
       />
 
-      <IconButton
+      <Button
         type="button"
         variant="ghost"
         size="xs"
@@ -189,7 +188,7 @@ export const MultiSelectBar: React.FC<MultiSelectBarProps> = ({
         style={{ margin: '0 var(--od-space-2)' }}
       />
 
-      <IconButton
+      <Button
         type="button"
         variant="ghost"
         size="xs"

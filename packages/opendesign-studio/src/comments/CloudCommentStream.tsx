@@ -1,5 +1,6 @@
 import { Textarea } from '../shims/components';
 import { Button } from 'open-design-ui/button';
+import { Checkbox } from 'open-design-ui/checkbox';
 import { CloudToolbarButton, CloudToolbarMenu, useCloudToolbar } from '../components/cloud/CloudToolbarButton';
 import { RiArrowLeftDoubleLine, RiArrowRightDoubleLine, RiMessage3Line, RiArrowGoBackLine, RiCheckboxCircleLine, RiCloseLine, RiDeleteBinLine, RiPencilLine, RiMoreLine, RiSendPlaneLine } from 'open-design-ui/icons';
 import { Tabs, TabsList, TabsTrigger } from 'open-design-ui/tabs';
@@ -439,18 +440,15 @@ export function CloudCommentStream({
 
       {canWrite && selectableOpenRows.length > 0 && filter !== 'resolved' && (
         <div className={editorStyles.commentBatchHeader}>
-          <label className={editorStyles.commentCheckLabel}>
-            <input
-              type="checkbox"
-              ref={input => {
-                if (input) input.indeterminate = selectedIds.size > 0 && !allOpenSelected;
-              }}
-              checked={allOpenSelected}
-              disabled={agentBusy || comments.pending}
-              onChange={toggleSelectAllOpen}
-            />
+          <Checkbox
+            className={editorStyles.commentCheckLabel}
+            indeterminate={selectedIds.size > 0 && !allOpenSelected}
+            checked={allOpenSelected}
+            disabled={agentBusy || comments.pending}
+            onChange={toggleSelectAllOpen}
+          >
             <span>{copy.selectAllOpen}</span>
-          </label>
+          </Checkbox>
         </div>
       )}
 
@@ -489,8 +487,7 @@ export function CloudCommentStream({
                 <span className={editorStyles.commentIdentity}>
                   <CommentAvatar author={row} />
                   {canWrite && row.status !== 'resolved' && (
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       aria-label={`${copy.sendToAi(1)}: ${row.body.slice(0, 32)}`}
                       checked={isChecked}
                       disabled={agentBusy || comments.pending || atCap}

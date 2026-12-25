@@ -35,8 +35,8 @@
   gap: var(--motion-space-2); white-space: nowrap;
 }
 .om-inspector-options { max-width: 100%; }
-.om-inspector-footer [data-odui-component='button'], .om-inspector-footer [data-odui-component='icon-button'] { height: var(--motion-control); }
-.om-inspector-footer [data-odui-component='icon-button'] { width: var(--motion-control); flex: none; }
+.om-inspector-footer [data-odui-component='button'] { height: var(--motion-control); }
+.om-inspector-footer [data-odui-component='button'][data-icon-only='true'] { width: var(--motion-control); flex: none; }
 .om-inspector-transport { flex: 1 1 12rem; }
 .om-inspector-transport [data-odui-component='slider'] { margin-inline: var(--motion-space-8); }
 .om-inspector-counter { font-family: var(--motion-font-mono); font-variant-numeric: tabular-nums; color: var(--motion-muted); }

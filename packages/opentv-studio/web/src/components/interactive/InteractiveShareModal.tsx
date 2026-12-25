@@ -1,11 +1,11 @@
-import { use, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Dialog } from '@base-ui/react/dialog';
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Badge } from 'open-design-ui/badge';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Checkbox } from 'open-design-ui/checkbox';
+import { Input } from 'open-design-ui/input';
+import { Modal } from 'open-design-ui/modal';
 import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiCheckboxCircleLine from 'open-design-ui/icons/checkbox-circle-line';
-import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiExternalLinkLine from 'open-design-ui/icons/external-link-line';
 import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
 import RiFilmLine from 'open-design-ui/icons/film-line';
@@ -25,7 +25,6 @@ import { interactiveApi, InteractiveExportBlockedError, storyMediaUrl } from '@/
 import { getInteractiveShareCopy } from '@/i18n/interactive-share';
 import { getInteractiveStudioCopy } from '@/i18n/interactive-studio';
 import type { Locale } from '@/i18n/locale';
-import { PortalContainer } from '@/productRoot';
 import { showAccountAction, useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
 import { LazyStyle } from '../common/LazyStyle';
@@ -74,7 +73,6 @@ export function InteractiveShareModal({
   onStatusChange,
   onClose,
 }: InteractiveShareModalProps) {
-  const portalContainer = use(PortalContainer);
   const copy = getInteractiveShareCopy(locale);
   const studio = getInteractiveStudioCopy(locale).studio;
   const pushToast = useAppStore(s => s.pushToast);
@@ -331,36 +329,25 @@ export function InteractiveShareModal({
   );
 
   return (
-    <Dialog.Root
-      open={true}
-      modal={true}
-      disablePointerDismissal={busy}
-      onOpenChange={nextOpen => {
-        if (!nextOpen && !busy) onClose();
-      }}
-    >
-      <Dialog.Portal container={portalContainer}>
-        <LazyStyle id="interactive-share" css={interactiveShareCss} />
-        <Dialog.Backdrop className="otv-ig-share-backdrop" />
-        <Dialog.Viewport className="otv-ig-share-viewport">
-          <Dialog.Popup
-            className="otv-ig-share-modal"
-            data-testid="interactive-share-modal"
-            onKeyDown={handlePopupKeyDown}
-          >
-            <div className="otv-ig-share-header">
-              <Dialog.Title className="otv-ig-share-title">{copy.title}</Dialog.Title>
-              <IconButton
-                size="sm"
-                variant="ghost"
-                icon={<RiCloseLine size={16} />}
-                aria-label={copy.close}
-                disabled={busy}
-                onClick={onClose}
-              />
-            </div>
-
-            <div className="otv-ig-share-body">
+    <>
+      <LazyStyle id="interactive-share" css={interactiveShareCss} />
+      <Modal
+        open
+        size="md"
+        title={copy.title}
+        confirmLoading={busy}
+        labels={{ close: copy.close }}
+        footer={null}
+        className="otv-ig-share-modal"
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && !busy) onClose();
+        }}
+      >
+        <div
+          className="otv-ig-share-body"
+          data-testid="interactive-share-modal"
+          onKeyDown={handlePopupKeyDown}
+        >
               {loading ? (
                 <p className="otv-ig-share-hint">{copy.loading}</p>
               ) : !signedIn ? (
@@ -404,7 +391,7 @@ export function InteractiveShareModal({
                         </span>
                       )}
                       {active && (
-                        <IconButton
+                        <Button
                           size="xs"
                           variant="ghost"
                           icon={<RiRefreshLine size={14} />}
@@ -434,7 +421,8 @@ export function InteractiveShareModal({
                   ) : isPublished && active.url ? (
                     <div className="otv-ig-share-panel" data-testid="interactive-share-live-panel">
                       <div className="otv-ig-share-url-row">
-                        <input
+                        <Input
+                          size="default"
                           className="otv-ig-share-url-input"
                           readOnly
                           value={active.url}
@@ -451,7 +439,7 @@ export function InteractiveShareModal({
                         >
                           {copied ? copy.copiedBtn : copy.copyLink}
                         </Button>
-                        <IconButton
+                        <Button
                           size="sm"
                           variant="secondary"
                           icon={<RiExternalLinkLine size={14} />}
@@ -604,11 +592,9 @@ export function InteractiveShareModal({
                   {errorMsg}
                 </p>
               )}
-            </div>
-          </Dialog.Popup>
-        </Dialog.Viewport>
-      </Dialog.Portal>
-    </Dialog.Root>
+        </div>
+      </Modal>
+    </>
   );
 }
 
@@ -623,23 +609,24 @@ export function ExportIssuesDialog({ report, zh, onFocus, onRetry, onClose }: {
   onClose: () => void;
 }) {
   const { studio } = getInteractiveStudioCopy(zh);
-  const dialog = useRef<HTMLDialogElement>(null);
   const [allow, setAllow] = useState(false);
   const errors = report.issues.filter(issue => issue.severity === 'error');
   const hasPlaceholderIssue = errors.some(issue => issue.code === 'unconfirmed_placeholder');
   const canAllowPlaceholders = !report.budgetExceeded && hasPlaceholderIssue
     && errors.every(issue => issue.code === 'unconfirmed_placeholder');
-  useEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    return () => element.close();
-  }, []);
   return (
-    <dialog ref={dialog} className="otv-ig-export-dialog" data-testid="interactive-export-blocked" onCancel={onClose}
-      style={{ background: 'var(--otv-surface-1)', color: 'var(--otv-text-1)', width: 'min(560px, 90vw)',
-        maxHeight: '80dvh', overflow: 'auto', border: '1px solid var(--otv-border)', borderRadius: 'var(--otv-radius-lg)' }}>
-      <div style={dialogStack}>
-        <h2>{studio.resolveIssues}</h2>
+    <Modal
+      open
+      size="lg"
+      title={studio.resolveIssues}
+      labels={{ close: studio.cancel }}
+      footer={null}
+      className="otv-ig-export-dialog"
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
+      }}
+    >
+      <div data-testid="interactive-export-blocked" style={dialogStack}>
         {report.budgetExceeded && <p>{studio.budgetExceeded}</p>}
         {report.issues.map(issue => (
           <div key={issue.id}>
@@ -649,14 +636,20 @@ export function ExportIssuesDialog({ report, zh, onFocus, onRetry, onClose }: {
           </div>
         ))}
         {canAllowPlaceholders && (
-          <label><input type="checkbox" data-testid="interactive-allow-placeholders" checked={allow}
-            onChange={event => setAllow(event.target.checked)} /> {studio.allowPlaceholders}</label>
+          <Checkbox
+            className="otv-ig-checkbox"
+            data-testid="interactive-allow-placeholders"
+            checked={allow}
+            onChange={event => setAllow(event.target.checked)}
+          >
+            {studio.allowPlaceholders}
+          </Checkbox>
         )}
         <div style={dialogRow}>
           {canAllowPlaceholders && <Button disabled={!allow} onClick={onRetry}>{studio.exportAgain}</Button>}
           <Button variant="secondary" onClick={onClose}>{studio.cancel}</Button>
         </div>
       </div>
-    </dialog>
+    </Modal>
   );
 }

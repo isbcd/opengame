@@ -20,6 +20,7 @@ import {
   setConversationStores,
   setPilotTurnStore,
 } from '../gateway/super-agent.ts';
+import { assetMediaUrl } from '../shared/asset-library.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import { buildScenarioRunProgress, scenarioDeliveryIssues } from '../shared/scenario-delivery.ts';
 import { findScenario } from '../shared/scenarios.ts';
@@ -957,7 +958,7 @@ test('reconcilePilotOutputArtifacts attaches confirmed library downloadUrl and r
   assert.equal(chat.artifacts[0].rootKey, 'workspace:chat-receipt-1');
   assert.equal(
     chat.artifacts[0].downloadUrl,
-    '/cloud-api/assets/asset-uuid-1/versions/ver-uuid-1/file?download=1',
+    `${assetMediaUrl('asset-uuid-1', 'ver-uuid-1')}?download=1`,
   );
 
   // Overwriting the same _outputs file with pending re-index must clear stale prior-version downloadUrl

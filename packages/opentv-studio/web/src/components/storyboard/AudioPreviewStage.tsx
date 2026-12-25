@@ -4,7 +4,7 @@ import RiPauseLine from 'open-design-ui/icons/pause-line';
 import RiPlayLine from 'open-design-ui/icons/play-line';
 import RiTimeLine from 'open-design-ui/icons/time-line';
 import RiVolumeUpLine from 'open-design-ui/icons/volume-up-line';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import { Slider } from 'open-design-ui/slider';
 import type { NodeStatus } from '@shared/types';
 import { getQueueCopy } from '@/i18n/video-orders';
@@ -147,7 +147,7 @@ export const AudioPreviewStage: React.FC<AudioPreviewStageProps> = ({
         <span className="otv-sb-audio-time">
           {formatAudioClock(currentTime)} / {formatAudioClock(effectiveDuration > 0 ? effectiveDuration : undefined)}
         </span>
-        <IconButton
+        <Button
           type="button"
           variant="ghost"
           size="md"

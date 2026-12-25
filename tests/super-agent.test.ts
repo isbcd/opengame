@@ -1,17 +1,12 @@
 import { TurnTiming } from '../gateway/super-agent-timing.ts';
+import './super-agent-motion-deliverables.ts';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { designHttp, designProjectsFor } from '../design-projects.ts';
 import { GameProjects, gameHttp, gameProjectsFor } from '../game-projects.ts';
-import {
-  injectPreviewBridgeHtml,
-  isValidPreviewBridgeToken,
-  sanitizePreviewBridgeText,
-  sanitizePreviewPageUrl,
-  sanitizeResourceAttachment,
-} from '../shared/preview-bridge.ts';
+import { injectPreviewBridgeHtml, isValidPreviewBridgeToken, sanitizePreviewBridgeText, sanitizePreviewPageUrl, sanitizeResourceAttachment } from '../shared/preview-bridge.ts';
 import { Phase1Service } from '../phase1.ts';
 import { AssetLibrary } from '../gateway/asset-library.ts';
 import { pluginRoot } from '../hyperframes.ts';

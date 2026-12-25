@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import {
   cleanLegacyScenarioTitle,
   type ScenarioDefinition,
@@ -422,7 +421,7 @@ export function ScenarioHeader({
             align="end"
             aria-label={t('Workflow actions')}
             trigger={
-              <IconButton
+              <Button
                 variant="secondary"
                 size="xs" className="size-ctl-sm"
                 type="button"

@@ -25,22 +25,31 @@
   overflow: hidden;
 }
 
-/* Centered Dot-style floating identity header + quiet top-right utilities with transparent click-through flanks */
+/* In-flow Odi header above the clipped stream so scrolled cards never bleed behind it */
 .om-pa-topbar {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
+  position: relative;
+  flex-shrink: 0;
   width: 100%;
+  min-height: 48px;
   box-sizing: border-box;
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 16px 20px 8px;
+  padding: 12px 20px 10px;
   border-bottom: 0;
-  background: transparent;
-  pointer-events: none;
+  background: var(--motion-workspace);
   z-index: 12;
+}
+
+.om-pa-topbar[data-compact='true'] {
+  align-items: center;
+  justify-content: flex-end;
+  min-height: 44px;
+  padding: 6px 16px;
+}
+
+.om-pa-topbar[data-compact='true'] .om-pa-topbar-actions {
+  position: static;
 }
 
 :root[data-motion-ui][data-motion-studio] .om-pa-topbar .om-pa-dot-orb {
@@ -133,14 +142,14 @@
 
 .om-pa-topbar-actions {
   position: absolute;
-  top: 12px;
+  top: 8px;
   right: 16px;
   display: flex;
   align-items: center;
   gap: 4px;
   padding: 3px 4px 3px 6px;
   border-radius: var(--motion-radius-pill);
-  background: color-mix(in srgb, var(--motion-bg) 80%, transparent);
+  background: color-mix(in srgb, var(--motion-workspace) 88%, transparent);
   pointer-events: auto;
   flex-wrap: nowrap;
   flex-shrink: 0;
@@ -211,23 +220,13 @@
   }
 }
 
-@container (max-width: 360px) {
-  .om-pa-topbar {
+@container (max-width: 480px) {
+  .om-pa-topbar:not([data-compact='true']) {
     padding-top: calc(var(--motion-control) + var(--motion-space-12));
   }
 
   .om-pa-identity-stack {
     max-width: calc(100% - 24px);
-  }
-
-  .om-pa-stream-scroll {
-    padding-top: 142px;
-    scroll-padding-top: 142px;
-  }
-
-  .om-pa-topbar + .om-pa-subview-bar,
-  .om-pa-topbar + .om-pa-error-bar {
-    margin-top: 140px;
   }
 }
 
@@ -288,21 +287,13 @@
   flex-shrink: 0;
 }
 
-.om-pa-topbar + .om-pa-error-bar {
-  margin-top: 112px;
-}
-
-.om-pa-topbar[data-compact='true'] + .om-pa-error-bar {
-  margin-top: 52px;
-}
-
 .om-pa-error-bar + .om-pa-error-bar {
   margin-top: 0;
 }
 
 .om-pa-error-bar + .om-pa-stream-scroll {
-  padding-top: 12px;
-  scroll-padding-top: 16px;
+  padding-top: 8px;
+  scroll-padding-top: 12px;
 }
 
 .om-pa-error-copy {
@@ -316,36 +307,33 @@
   flex-shrink: 0;
 }
 
-/* Full-bleed centered single-column reading stream gliding behind floating header & dock */
+/* Clipped centered single-column reading stream strictly below the in-flow header */
 .om-pa-stream-scroll {
-  flex: 1 1 auto;
-  height: 100%;
+  flex: 1 1 0%;
   min-height: 0;
   overflow-y: auto;
-  padding: 112px 20px 124px;
-  scroll-padding-top: 112px;
+  padding: 16px 20px 124px;
+  scroll-padding-top: 16px;
   scroll-padding-bottom: 124px;
   scrollbar-width: none;
   box-sizing: border-box;
   mask-image: linear-gradient(
     to bottom,
-    transparent 0,
-    currentColor 22px,
+    currentColor 0,
     currentColor calc(100% - 22px),
     transparent 100%
   );
   -webkit-mask-image: linear-gradient(
     to bottom,
-    transparent 0,
-    currentColor 22px,
+    currentColor 0,
     currentColor calc(100% - 22px),
     transparent 100%
   );
 }
 
 .om-pa-stream-scroll[data-empty='true'] {
-  padding-top: 52px;
-  scroll-padding-top: 52px;
+  padding-top: 12px;
+  scroll-padding-top: 12px;
 }
 
 .om-pa-stream-scroll::-webkit-scrollbar {

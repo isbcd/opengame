@@ -2,8 +2,9 @@ import { copyTextToClipboard } from '../utils/clipboard';
 import { withTemplateAttribution } from '../../../shared/template-prompts';
 import { slugField } from './reporting';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
-import { useEffect, useRef, useState } from 'react';
+import { Input } from 'open-design-ui/input';
+import { Modal } from 'open-design-ui/modal';
+import { useEffect, useState } from 'react';
 import { isEditableTemplate, formatTemplateViews, type GalleryTemplate, type TemplatePage } from '../../../shared/catalog';
 import { externalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { isKnownCloudGuest } from '../utils/cloudRuntime';
@@ -13,7 +14,7 @@ import { MotionIcon } from './icons';
 import { motionApi } from './useWorkspace';
 import { useWorkspaceChrome } from './WorkspaceFrame';
 import { trackMotion } from './tracking';
-import { RiApps2Line, RiArrowRightLine, RiArrowRightUpLine, RiCloseLine, RiEyeLine, RiScissorsLine, RiSearchLine } from 'open-design-ui/icons';
+import { RiApps2Line, RiArrowRightLine, RiArrowRightUpLine, RiEyeLine, RiScissorsLine, RiSearchLine } from 'open-design-ui/icons';
 
 const categories = [
   ['builtin', 'Ready to edit'], ['featured', 'Featured references'], ['ads', 'Product promos'],
@@ -115,7 +116,7 @@ export function HomeTemplates({ onSelect }: { onSelect?: (template: GalleryTempl
       <div className="motion-template-filters" role="group" aria-label={t('Template categories')}>
         {categories.map(([id, label]) => <Button variant="plain" key={id} aria-pressed={category === id} onClick={() => filter(id)}>{id === 'builtin' && <RiScissorsLine size={14} className="motion-icon" />}{t(label)}</Button>)}
       </div>
-      <label className="motion-template-search"><RiSearchLine className="motion-icon" /><input type="search" maxLength={200} value={query} placeholder={t('Search templates…')} aria-label={t('Search templates')} onChange={event => filter(category, event.target.value)} /></label>
+      <Input size="default" type="search" className="motion-template-search" prefix={<RiSearchLine size={15} className="motion-icon text-text-muted" />} maxLength={200} value={query} placeholder={t('Search templates…')} aria-label={t('Search templates')} onChange={event => filter(category, event.target.value)} />
     </div>
     {category !== 'builtin' && !onSelect && <label className="motion-template-agent">{t('Copy instruction for')}<select aria-label={t('Agent for template instructions')} value={host} onChange={event => setHost(event.target.value as IntegrationHost)}>{(['codex', 'claude', 'deepseek', 'mcp'] as const).map(id => <option key={id} value={id}>{hostNames[id]}</option>)}</select></label>}
     {feedback && <p className="motion-template-feedback" role="status">{feedback}</p>}
@@ -146,21 +147,29 @@ export function HomeTemplates({ onSelect }: { onSelect?: (template: GalleryTempl
 
 function TemplatePreview({ template, selecting, busy, onClose, onAction, feedback, manualCopy }: { template: GalleryTemplate; selecting: boolean; busy: boolean; onClose: () => void; onAction: (template: GalleryTemplate) => void; feedback: string; manualCopy: string }) {
   const { t } = useI18n();
-  const dialog = useRef<HTMLDialogElement>(null);
   const [selected, setSelected] = useState(template);
   const [failed, setFailed] = useState(false);
-  useEffect(() => { dialog.current?.showModal(); return () => dialog.current?.close(); }, []);
-  return <dialog className="motion-template-dialog" ref={dialog} aria-labelledby="home-preview-title" onCancel={event => { event.preventDefault(); onClose(); }} onKeyDown={event => event.stopPropagation()}>
-    <header><h2 id="home-preview-title">{selected.title}</h2><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Close preview')} onClick={onClose} icon={<RiCloseLine className="motion-icon" />} /></header>
-    <div className="motion-template-preview-stage">
-      {selected.previewUrl ? <video key={selected.id} controls playsInline preload="metadata" poster={selected.posterUrl} src={selected.previewUrl} onError={() => setFailed(true)} aria-label={selected.title} /> : <img src={selected.posterUrl} alt={selected.title} />}
-    </div>
-    <div className="motion-template-preview-details">
-      {failed && <p role="status">{t('Preview unavailable. You can still use the template instruction.')}</p>}
-      {template.variants && <label>{t('Versions')}<select aria-label={t('Template version')} value={selected.id} onChange={event => { setSelected(template.variants!.find(item => item.id === event.target.value)!); setFailed(false); }}>{template.variants.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>}
-      <p>{selected.description || selected.subtitle}</p>
-      <div className="motion-template-footer"><a href={selected.sourceUrl} target="_blank" rel="noreferrer">{selected.authorName || selected.author}<RiArrowRightUpLine size={13} className="motion-icon" /></a><Button variant="plain" className="motion-button motion-button-primary" disabled={(selecting || isEditableTemplate(selected)) && busy} onClick={() => onAction(selected)}>{t(selecting ? 'Use template' : isEditableTemplate(selected) ? 'Open and edit' : 'Copy to recreate')}</Button></div>
-      {feedback && <p role="status">{feedback}</p>}{manualCopy && <textarea className="motion-manual-copy" aria-label={t('Template instruction')} readOnly value={manualCopy} onFocus={event => event.target.select()} />}
-    </div>
-  </dialog>;
+  return (
+    <Modal
+      open
+      size="lg"
+      title={selected.title}
+      labels={{ close: t('Close preview') }}
+      footer={null}
+      onOpenChange={open => { if (!open) onClose(); }}
+    >
+      <div className="contents" onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
+        <div className="motion-template-preview-stage">
+          {selected.previewUrl ? <video key={selected.id} controls playsInline preload="metadata" poster={selected.posterUrl} src={selected.previewUrl} onError={() => setFailed(true)} aria-label={selected.title} /> : <img src={selected.posterUrl} alt={selected.title} />}
+        </div>
+        <div className="motion-template-preview-details">
+          {failed && <p role="status">{t('Preview unavailable. You can still use the template instruction.')}</p>}
+          {template.variants && <label>{t('Versions')}<select aria-label={t('Template version')} value={selected.id} onChange={event => { setSelected(template.variants!.find(item => item.id === event.target.value)!); setFailed(false); }}>{template.variants.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>}
+          <p>{selected.description || selected.subtitle}</p>
+          <div className="motion-template-footer"><a href={selected.sourceUrl} target="_blank" rel="noreferrer">{selected.authorName || selected.author}<RiArrowRightUpLine size={13} className="motion-icon" /></a><Button variant="plain" className="motion-button motion-button-primary" disabled={(selecting || isEditableTemplate(selected)) && busy} onClick={() => onAction(selected)}>{t(selecting ? 'Use template' : isEditableTemplate(selected) ? 'Open and edit' : 'Copy to recreate')}</Button></div>
+          {feedback && <p role="status">{feedback}</p>}{manualCopy && <textarea className="motion-manual-copy" aria-label={t('Template instruction')} readOnly value={manualCopy} onFocus={event => event.target.select()} />}
+        </div>
+      </div>
+    </Modal>
+  );
 }

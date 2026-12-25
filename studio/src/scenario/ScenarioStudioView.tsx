@@ -1,6 +1,7 @@
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import type { ScenarioDefinition, ScenarioStepDefinition } from '../../../shared/scenarios';
 import type { PoolItem, PoolRef, ScenarioBundleReceipt, ScenarioRun, ScenarioRunSummary, StepIteration } from '../../../shared/scenario-runs';
 import { buildScenarioRunProgress, type ScenarioLifecycleStatus, type ScenarioStepExecutionState } from '../../../shared/scenario-delivery';
@@ -33,23 +34,10 @@ import { SocialPlatformGlyph } from './steps/SocialPlatformGlyph';
 import { productBrief, studioUsesProduct, type StudioProduct } from './productLibrary';
 import { findStudioProduct, useLibraryProduct } from './productStore';
 import { StudioProductPicker } from './StudioProductPicker';
-import {
-  consumeAdsStudioSeed,
-  peekAdsStudioSeed,
-  readRunVisualSeed,
-  readSavedOutputsPanelPref,
-  saveRunVisualSeed,
-  writeSavedOutputsPanelPref,
-  type PersistedVisualSeed,
-} from './adsStudioSeed';
-import {
-  reportAdsClick,
-  reportAdsReferenceUpload,
-} from './adsTracking';
-
-import {
-  parsePastedStoreData,
-} from './scenarioClient';
+import { consumeAdsStudioSeed, peekAdsStudioSeed, readRunVisualSeed, readSavedOutputsPanelPref, saveRunVisualSeed, writeSavedOutputsPanelPref, type PersistedVisualSeed } from './adsStudioSeed';
+import { reportAdsClick, reportAdsReferenceUpload } from './adsTracking';
+import { handleAdsMonetizationError, resolveScenarioMonetizationStudioId } from './adsMonetization';
+import { parsePastedStoreData } from './scenarioClient';
 import { restoredStudioStyle, needsProductDraft } from './studioBriefState';
 import { hasPendingVideoDeliverable, hasScenarioLaunchInput, resolvePendingUrlBeforeLaunch } from './scenarioLaunch';
 import { isAgentTaskActive, readAgentTask, useScenarioAgentTask, type AgentTask } from './useScenarioAgentTask';
@@ -123,6 +111,7 @@ const KIND_LABELS: Record<CampaignCreativeKind, { en: string; zh: string; icon: 
 
 export function ScenarioStudioView({
   scenario,
+  designEntry = false,
   run,
   api,
   toast,
@@ -946,8 +935,10 @@ export function ScenarioStudioView({
             source: 'upload',
           });
         } catch (error) {
-          recordAssetUploadFailure(uploadSummary, ready, error);
-          failedNames.push(file.name);
+          if (!handleAdsMonetizationError(error, { sceneId: scenario.id, studioId: resolveScenarioMonetizationStudioId(scenario.id, designEntry), modality: 'image' })) {
+            recordAssetUploadFailure(uploadSummary, ready, error);
+            failedNames.push(file.name);
+          }
         }
       }
       if (failedNames.length > 0) {
@@ -2213,6 +2204,7 @@ export function ScenarioStudioView({
 
           {!hasRealOutputs && !showReferenceBoard && outputsPanelOpen && (
             <AdsEditorialBlueprint
+              scenarioId={scenario.id}
               outputFilterTab={outputFilterTab}
               onSelectFilterTab={setOutputFilterTab}
               productPreviewThumb={productPreviewThumb}
@@ -2636,8 +2628,10 @@ export function ScenarioStudioView({
                     ) : (
                       <div className="om-ads-compact-url">
                         <RiLink size={13} />
-                        <input
+                        <Input
                           type="text"
+                          className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                          inputClassName="px-0"
                           value={quickUrl}
                           placeholder={t('Paste product or store URL…')}
                           aria-label={t('Product URL')}
@@ -3140,6 +3134,7 @@ export function ScenarioStudioView({
 
       <AdsCinemaLightbox
         state={lightboxMedia}
+        scenarioId={scenario.id}
         productLabel={values.productName?.trim() || run?.title || t(studio.title)}
         onChange={setLightboxMedia}
         onOpenStudioScene={onOpenStudioScene}

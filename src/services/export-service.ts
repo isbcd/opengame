@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
-import { validateExportExpectation, type ExportExpectation } from '../../shared/export-spec.ts';
+import { extractExportVerificationDurationSec, validateExportExpectation, type ExportExpectation } from '../../shared/export-spec.ts';
 import {
   STUDIO_MANIFESTS,
   isSha256Hex,
@@ -27,7 +27,7 @@ import { projects } from '../db/schema/projects.ts';
 import type { QueueService } from '../infra/queues.ts';
 import { loadExportArchives, requestExportArchive, type ExportArchiveStatus } from './export-archive.ts';
 import { cancelChannel, jobChannel, projectChannel, type RedisEventBus } from '../infra/redis.ts';
-import { assertTenantScopedKey } from '../infra/storage.ts';
+import { requireExportFile } from './motion-deliverables.ts';
 import {
   isJobInputSynthetic,
   mergeCancelReasonIntoResultJson,
@@ -104,6 +104,7 @@ export interface ExportJobRecord {
   s3Key?: string;
   logS3Key?: string;
   durationMs?: number;
+  mediaDurationSec?: number;
   audioLoweredDb?: number;
   verification?: Record<string, unknown>;
   /** Whether the finished video was saved to the asset library (OPEND-6767); absent until a save is requested. */
@@ -169,6 +170,7 @@ function isPgUniqueViolation(error: unknown): { isUnique: boolean; constraint?: 
 function toExportJobRecord(row: typeof jobs.$inferSelect): ExportJobRecord {
   const input = (row.inputPayload ?? {}) as Record<string, unknown>;
   const result = (row.resultJson ?? {}) as Record<string, unknown>;
+  const mediaDurationSec = extractExportVerificationDurationSec(result.verification);
   const formatCandidate = typeof input.format === 'string' && EXPORT_FORMATS.has(input.format)
     ? (input.format as ExportFormat)
     : 'mp4';
@@ -201,6 +203,7 @@ function toExportJobRecord(row: typeof jobs.$inferSelect): ExportJobRecord {
     ...(typeof result.mimeType === 'string' ? { mimeType: result.mimeType } : {}),
     ...(s3Key !== undefined ? { s3Key } : {}),
     ...(logS3Key !== undefined ? { logS3Key } : {}),
+    ...(mediaDurationSec ? { mediaDurationSec } : {}),
     ...(typeof result.durationMs === 'number' ? { durationMs: result.durationMs } : {}),
     ...(typeof result.audioLoweredDb === 'number' ? { audioLoweredDb: result.audioLoweredDb } : {}),
     ...(result.verification && typeof result.verification === 'object'
@@ -732,9 +735,12 @@ export class ExportService {
     };
   }
 
-  /** The export job scoped strictly to `ctx.workspaceId`, with its asset library save status. */
-  async getExport(ctx: AuthContext, jobId: string): Promise<ExportJobRecord> {
-    return (await this.withArchives(ctx.workspaceId, [await this.loadExport(ctx, jobId)]))[0];
+  async getExport(ctx: AuthContext, jobId: string, options: { projectId?: string } = {}): Promise<ExportJobRecord> {
+    const job = await this.loadExport(ctx, jobId);
+    if (options.projectId && job.projectId !== options.projectId) {
+      throw new CloudError('EXPORT_NOT_FOUND', 'Export job not found in this project', { status: 404 });
+    }
+    return (await this.withArchives(ctx.workspaceId, [job]))[0];
   }
 
   /** The export record alone, for operations on the export itself (download, delete). */
@@ -771,10 +777,12 @@ export class ExportService {
   private async withArchives(workspaceId: string, records: ExportJobRecord[]): Promise<ExportJobRecord[]> {
     const completed = records.filter((record) => record.state === 'completed').map((record) => record.id);
     if (completed.length === 0) return records;
-    const archives = await loadExportArchives(this.db, workspaceId, completed);
+    const durations = new Map<string, number>();
+    const archives = await loadExportArchives(this.db, workspaceId, completed, durations);
     return records.map((record) => {
       const archive = archives.get(record.id);
-      return archive ? { ...record, archive } : record;
+      const mediaDurationSec = archive?.versionId && durations.get(archive.versionId);
+      return archive ? { ...record, archive, ...(mediaDurationSec ? { mediaDurationSec } : {}) } : record;
     });
   }
 
@@ -783,10 +791,7 @@ export class ExportService {
    * failed save and saves exports that finished before saving existed; the video is never rendered again.
    */
   async archiveExport(ctx: AuthContext, jobId: string, options: { projectId?: string } = {}): Promise<ExportJobRecord> {
-    const job = await this.getExport(ctx, jobId);
-    if (options.projectId && job.projectId !== options.projectId) {
-      throw new CloudError('EXPORT_NOT_FOUND', 'Export job not found in this project', { status: 404 });
-    }
+    const job = await this.getExport(ctx, jobId, options);
     if (job.state !== 'completed' || !job.s3Key) {
       throw new CloudError('INVALID_ARGUMENT', 'Only a completed export can be saved to the library', { status: 409 });
     }
@@ -1067,19 +1072,14 @@ export class ExportService {
    */
   async getExportFileMetadata(ctx: AuthContext, jobId: string): Promise<ExportFileMetadata> {
     const job = await this.loadExport(ctx, jobId);
-    if (job.state !== 'completed' || !job.s3Key || !job.sizeBytes || !job.sha256) {
-      throw new CloudError('EXPORT_NOT_FOUND', 'Export output artifact is not available yet', { status: 404 });
-    }
-    assertTenantScopedKey(ctx.workspaceId, job.s3Key);
+    const file = requireExportFile(ctx.workspaceId, job.state, job.s3Key, job.sizeBytes, job.sha256);
     return {
       jobId: job.id,
       projectId: job.projectId,
       filename: job.outputName,
       mimeType: job.mimeType ?? mimeTypeForExportFormat(job.format),
-      sizeBytes: job.sizeBytes,
-      sha256: job.sha256,
-      etag: `"sha256:${job.sha256}"`,
-      s3Key: job.s3Key,
+      ...file,
+      etag: `"sha256:${file.sha256}"`,
     };
   }
 

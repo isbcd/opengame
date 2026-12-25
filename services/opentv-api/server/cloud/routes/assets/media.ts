@@ -126,6 +126,21 @@ export function normalizeGeneratedAssetId(assetId: string) {
   return assetId.replace(generatedAssetExtRe, '$1');
 }
 
+/**
+ * Returns ordered candidate `tv_project_assets.asset_id` keys for a canvas/timeline asset path
+ * (handling bare UUIDs, `<uuid>.<ext>`, and directory-prefixed paths like `assets/<id>` or
+ * `remote/<id>` consistently across `/assets/sign`, `/assets/file`, `/assets/download-url`,
+ * and `/stitch`).
+ */
+export function resolveAssetLookupCandidates(rawId: string): string[] {
+  const trimmed = rawId.trim().replace(/^\/+/, '');
+  if (!trimmed) return [];
+  const normalized = normalizeGeneratedAssetId(trimmed);
+  const leaf = trimmed.split('/').pop() ?? trimmed;
+  const leafNormalized = normalizeGeneratedAssetId(leaf);
+  return [...new Set([trimmed, normalized, leaf, leafNormalized].filter(Boolean))];
+}
+
 export async function assetDownloadUrl(
   c: Context<CloudEnv>,
   db: Pool,
@@ -138,17 +153,18 @@ export async function assetDownloadUrl(
   if (!store) throw new Error('Missing application storage');
   const actor = c.get('actor');
   const workspace = actor.workspaceId;
-  const normalized = normalizeGeneratedAssetId(asset);
+  const candidates = resolveAssetLookupCandidates(asset);
+  if (!candidates.length) return c.body(null, 404);
   const { rows } = await db.query<Media & { exact?: boolean }>(
     `SELECT a.blob_sha256, a.remote_cdn_url, b.size_bytes::text,
       (a.asset_id = $3) AS exact
     FROM tv_project_assets a
     JOIN tv_projects p ON p.workspace_id = a.workspace_id AND p.project_id = a.project_id
     LEFT JOIN tv_workspace_blobs b ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
-    WHERE a.workspace_id = $1 AND a.project_id = $2 AND (a.asset_id = $3 OR a.asset_id = $4)
+    WHERE a.workspace_id = $1 AND a.project_id = $2 AND (a.asset_id = $3 OR a.asset_id = ANY($4::text[]))
       AND ${tvProjectReadableSql('p.', '$5', '$6')}
     ORDER BY exact DESC LIMIT 1`,
-    [workspace, project, asset, normalized, actor.workspaceType ?? 'personal', actor.memberId],
+    [workspace, project, asset, candidates, actor.workspaceType ?? 'personal', actor.memberId],
   );
   if (!rows.length) return c.body(null, 404);
   const filename = requestedFilename?.trim() || asset;
@@ -165,17 +181,18 @@ export async function assetDownloadUrl(
 export async function assetFile(c: Context<CloudEnv>, db: Pool, project: string, asset?: string) {
   if (!asset || project === internalProjectId) return c.body(null, 404);
   const actor = c.get('actor');
-  const normalized = normalizeGeneratedAssetId(asset);
+  const candidates = resolveAssetLookupCandidates(asset);
+  if (!candidates.length) return c.body(null, 404);
   const { rows } = await db.query<Media & { exact?: boolean }>(
     `SELECT a.blob_sha256, a.remote_cdn_url, b.size_bytes::text,
       (a.asset_id = $3) AS exact
     FROM tv_project_assets a
     JOIN tv_projects p ON p.workspace_id = a.workspace_id AND p.project_id = a.project_id
     LEFT JOIN tv_workspace_blobs b ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
-    WHERE a.workspace_id = $1 AND a.project_id = $2 AND (a.asset_id = $3 OR a.asset_id = $4)
+    WHERE a.workspace_id = $1 AND a.project_id = $2 AND (a.asset_id = $3 OR a.asset_id = ANY($4::text[]))
       AND ${tvProjectReadableSql('p.', '$5', '$6')}
     ORDER BY exact DESC LIMIT 1`,
-    [actor.workspaceId, project, asset, normalized, actor.workspaceType ?? 'personal', actor.memberId],
+    [actor.workspaceId, project, asset, candidates, actor.workspaceType ?? 'personal', actor.memberId],
   );
   return file(c, db, rows[0], asset);
 }
@@ -333,16 +350,31 @@ export function extractCanvasAssetMetadata(
   return index;
 }
 
+export interface ListAssetsOptions {
+  kind?: CloudAssetMetadata['kind'];
+  projectIds?: readonly string[];
+  coversOnly?: boolean;
+}
+
 export async function listAssets(
   db: Pool,
   actorOrWorkspace: Pick<WorkspaceActor, 'workspaceId' | 'memberId' | 'workspaceType'> | string,
   project?: string,
   prefix = '',
+  options?: ListAssetsOptions,
 ) {
   if (project === internalProjectId) return [];
   const workspace = typeof actorOrWorkspace === 'string' ? actorOrWorkspace : actorOrWorkspace.workspaceId;
   const wsType = typeof actorOrWorkspace === 'string' ? 'personal' : (actorOrWorkspace.workspaceType ?? 'personal');
   const memberId = typeof actorOrWorkspace === 'string' ? '' : actorOrWorkspace.memberId;
+
+  const projectIdFilter = project
+    ? null
+    : options?.projectIds
+      ? [...new Set(options.projectIds.map(id => id.trim()).filter(id => id && id !== internalProjectId))].slice(0, 100)
+      : null;
+  if (projectIdFilter && projectIdFilter.length === 0) return [];
+
   const { rows } = await db.query<{
     projectId: string;
     projectName: string;
@@ -357,10 +389,12 @@ export async function listAssets(
     FROM tv_project_assets a
     JOIN tv_projects p ON p.workspace_id = a.workspace_id AND p.project_id = a.project_id
     LEFT JOIN tv_workspace_blobs b ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
-    WHERE a.workspace_id = $1 AND a.project_id <> $3 AND ($2::text IS NULL OR a.project_id = $2)
+    WHERE a.workspace_id = $1 AND a.project_id <> $3
+      AND ($2::text IS NULL OR a.project_id = $2)
+      AND ($6::text[] IS NULL OR a.project_id = ANY($6::text[]))
       AND ${tvProjectReadableSql('p.', '$4', '$5')}
     ORDER BY p.created_at DESC, a.project_id, a.asset_id`,
-    [workspace, project ?? null, internalProjectId, wsType, memberId]);
+    [workspace, project ?? null, internalProjectId, wsType, memberId, projectIdFilter]);
 
   if (!rows.length) return [];
 
@@ -374,20 +408,54 @@ export async function listAssets(
   const metadataByKey = extractCanvasAssetMetadata(canvasRes.rows);
   const store = stores.get(db);
 
+  // Resolve metadata and apply kind/coversOnly filters BEFORE S3 presigning so
+  // Home cover lookups never sign hundreds of unused workspace assets.
+  const enriched = rows.map(row => {
+    const normalized = normalizeGeneratedAssetId(row.assetId);
+    const fromCanvas =
+      metadataByKey.get(`${row.projectId}:${row.assetId}`)
+      ?? metadataByKey.get(`${row.projectId}:${normalized}`);
+    const fromExt = inferFromPath(row.assetId) ?? inferFromPath(row.remoteCdnUrl);
+    const kind = fromCanvas?.kind ?? fromExt?.kind ?? 'other';
+    const mimeType = fromCanvas?.mimeType ?? fromExt?.mimeType ?? DEFAULT_MIME_BY_KIND[kind];
+    const ext = DEFAULT_EXT_BY_KIND[kind];
+    const displayName =
+      fromCanvas?.name
+      ?? (ext && !row.assetId.includes('.') ? `${row.assetId}${ext}` : row.assetId);
+    const relativePath = fromCanvas?.relativePath ?? displayName;
+    const source: 'generated' | 'uploaded' = fromCanvas?.source ?? (fromCanvas ? 'generated' : 'uploaded');
+    return {
+      row,
+      fromCanvas,
+      kind,
+      mimeType,
+      displayName,
+      relativePath,
+      source,
+    };
+  });
+
+  let selected = options?.kind
+    ? enriched.filter(item => item.kind === options.kind)
+    : enriched;
+
+  if (options?.coversOnly) {
+    // Preserve CardCover's exact per-project cover precedence (first generated + first other).
+    const picked: typeof selected = [];
+    const seenSlots = new Map<string, { generated?: boolean; other?: boolean }>();
+    for (const item of selected) {
+      const slot = seenSlots.get(item.row.projectId) ?? {};
+      const key = item.source === 'generated' ? 'generated' : 'other';
+      if (slot[key]) continue;
+      slot[key] = true;
+      seenSlots.set(item.row.projectId, slot);
+      picked.push(item);
+    }
+    selected = picked;
+  }
+
   return Promise.all(
-    rows.map(async row => {
-      const normalized = normalizeGeneratedAssetId(row.assetId);
-      const fromCanvas =
-        metadataByKey.get(`${row.projectId}:${row.assetId}`)
-        ?? metadataByKey.get(`${row.projectId}:${normalized}`);
-      const fromExt = inferFromPath(row.assetId) ?? inferFromPath(row.remoteCdnUrl);
-      const kind = fromCanvas?.kind ?? fromExt?.kind ?? 'other';
-      const mimeType = fromCanvas?.mimeType ?? fromExt?.mimeType ?? DEFAULT_MIME_BY_KIND[kind];
-      const ext = DEFAULT_EXT_BY_KIND[kind];
-      const displayName =
-        fromCanvas?.name
-        ?? (ext && !row.assetId.includes('.') ? `${row.assetId}${ext}` : row.assetId);
-      const relativePath = fromCanvas?.relativePath ?? displayName;
+    selected.map(async ({ row, fromCanvas, kind, mimeType, displayName, relativePath, source }) => {
       let previewUrl = row.remoteCdnUrl ?? `${prefix}/api/opentv/assets/${encodeURIComponent(row.projectId)}/${encodeURIComponent(row.assetId)}/file`;
       if (store && (row.blobSha256 || row.remoteCdnUrl)) {
         const signedEntry = await signed(store, workspace, {
@@ -402,7 +470,7 @@ export async function listAssets(
         ...(mimeType ? { mimeType } : {}),
         name: displayName,
         relativePath,
-        source: fromCanvas?.source ?? (fromCanvas ? 'generated' : 'uploaded'),
+        source,
         ...(fromCanvas?.category ? { category: fromCanvas.category } : {}),
         ...(fromCanvas?.prompt ? { prompt: fromCanvas.prompt } : {}),
         ...(fromCanvas?.canvasId ? { canvasId: fromCanvas.canvasId } : {}),

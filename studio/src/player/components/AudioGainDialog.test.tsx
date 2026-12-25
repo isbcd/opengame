@@ -58,7 +58,7 @@ const row = (text: string) =>
 const choose = (text: string) =>
   act(() => row(text)?.querySelector<HTMLInputElement>("input[type=radio]")?.click());
 function typeDb(text: string, value: string) {
-  const input = row(text)?.querySelector<HTMLInputElement>("input[type=number]");
+  const input = row(text)?.querySelector<HTMLInputElement>('[data-slot="input-number-group"] input');
   if (!input) throw new Error(`no field for ${text}`);
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
   act(() => {
@@ -88,7 +88,7 @@ describe("AudioGainDialog", () => {
     document.body.appendChild(host);
     const root = harness.mount(host);
     const update = (volume: number) => act(() => root.render(<AudioGainDialog elements={[clip("remote", { volume })]} onClose={() => {}} />));
-    const value = () => row("Set Gain to")?.querySelector<HTMLInputElement>("input[type=number]")?.value;
+    const value = () => row("Set Gain to")?.querySelector<HTMLInputElement>('[data-slot="input-number-group"] input')?.value;
     update(1);
     update(0.5);
     expect(value()).toBe("-6");

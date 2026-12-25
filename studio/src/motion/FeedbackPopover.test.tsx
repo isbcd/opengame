@@ -177,7 +177,7 @@ describe('FeedbackPopover modal', () => {
     expect(body(0)).not.toHaveProperty('user');
     expect(body(0).context.pagePath).toBe('/explore');
     expect(body(0).context).not.toHaveProperty('url');
-    expect(dialog.hasAttribute('data-feedback-modal')).toBe(true);
+    expect(dialog.getAttribute('data-odui-component')).toBe('modal');
     expect(dialog.querySelector('form [role="alert"]')).toBeNull();
     expect(dialog.querySelector('.hf-toast-viewport [role="alert"]')).not.toBeNull();
     expect(document.querySelector('.hf-toast-viewport [role="alert"]')?.textContent).toContain(getFeedbackCopy('zh-CN').errorFallback);

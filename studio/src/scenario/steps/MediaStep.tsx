@@ -2,14 +2,15 @@ import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { assetDownloadUrl, assetMediaUrl, assetUploadAccept, type AssetReference, type LibraryAsset } from '../../../../shared/asset-library';
 import { modelReferenceLimit } from '../../../../shared/gateway';
-import { usesInputImageRatio, type GenerationOption } from '../../../../shared/generation-options';
-import { durationKeys, pickMinimalFields, workflowMusicDurationField } from './mediaStepParams';
+import { formatResolutionLabel, usesInputImageRatio, type GenerationOption } from '../../../../shared/generation-options';
+import { durationKeys, findUpstreamScript, pickMinimalFields, secondsDurationField, workflowMusicDurationField } from './mediaStepParams';
 import type { PoolItem, ScenarioRun, StepIteration } from '../../../../shared/scenario-runs';
 import { prepareScenarioMediaParameters } from '../../../../shared/scenario-media-parameters';
 import { resolveScenarioStepPrompt } from '../../../../shared/scenario-prompts';
 import { MenuItem, Select, Tab, TabPanel, Tabs, TabsList } from '../../components/ui';
 import { FilterChip } from '../../components/ui/FilterChip';
 import { FieldTextarea } from '../../components/ui/FormField';
+import { Popover } from '../../components/ui/Popover';
 import { Skeleton } from '../../components/ui/Skeleton';
 import { assetUploadFormatsHint, assetUploadMessage, recordAssetUploadFailure, type AssetUploadSummary } from '../../i18n/assetUploadMessages';
 import { useI18n } from '../../i18n/I18n';
@@ -19,8 +20,19 @@ import { AssetPicker } from '../../motion/AssetBrowser';
 import { uploadLibraryAsset } from '../../motion/assetClient';
 import { needsImage, sceneDestination, studioScenes } from '../../motion/creativeStudios';
 import { DurationControl } from '../../motion/GenerationParameters';
-import { providerDisplayName } from '../../motion/imageMenuModels';
+import { MediaModelPopover } from '../../motion/MediaModelPopover';
+import {
+  isResolutionParameterField,
+  ModelPickerRow,
+  ModelPickerTierTag,
+  ModelPickerUpgradeBar,
+  resolutionLockedTier,
+  resolveLockedResolutionUpgradeTarget,
+  useMediaModelTierGate,
+} from '../../motion/ModelPickerMenu';
+import { useBlackFridayActive } from '../../motion/campaignAttribution';
 import { ConcurrencyQueueUpgradeBar } from '../../motion/monetization/ConcurrencyQueueUpgradeBar';
+import { handleMediaStepGateError, MediaStepExportUpsell, MediaStepFailureGateButton } from './MediaStepMonetization';
 import { useMediaCatalog } from '../../motion/useMediaCatalog';
 import { ScenarioApiError } from '../scenarioClient';
 import type { StepProps } from '../stepContract';
@@ -37,7 +49,7 @@ import {
   selectScenarioModels,
   triggerUrlDownload,
 } from './stepUtils';
-import { RiDownload2Line, RiErrorWarningLine, RiExternalLinkLine, RiFolderOpenLine, RiLoader4Line, RiMovieLine, RiPlugLine, RiSparklingLine, RiStopFill, RiUpload2Line } from 'open-design-ui/icons';
+import { RiArrowDownSLine, RiDownload2Line, RiErrorWarningLine, RiExternalLinkLine, RiFolderOpenLine, RiLoader4Line, RiMovieLine, RiPlugLine, RiSparklingLine, RiStopFill, RiUpload2Line } from 'open-design-ui/icons';
 
 function AudioPreviewCard({ src }: { src: string }) {
   const { t } = useI18n();
@@ -51,28 +63,6 @@ function AudioPreviewCard({ src }: { src: string }) {
     );
   }
   return <AssetAudioPreview src={src} onError={() => setFailed(true)} />;
-}
-
-function findUpstreamScript(run: ScenarioRun | null): string {
-  if (!run) return '';
-  for (const stepState of Object.values(run.steps)) {
-    const active = stepState.iterations.find(iter => iter.id === stepState.activeIterationId);
-    const activeScript = active?.outputs.find((out): out is { type: 'script'; text: string } => out.type === 'script');
-    if (activeScript?.text.trim()) return activeScript.text;
-    for (let i = stepState.iterations.length - 1; i >= 0; i -= 1) {
-      const out = stepState.iterations[i].outputs.find((item): item is { type: 'script'; text: string } => item.type === 'script');
-      if (out?.text.trim()) return out.text;
-    }
-  }
-  return '';
-}
-
-function secondsDurationField(field: GenerationOption): GenerationOption | undefined {
-  if (!durationKeys.has(field.key)) return;
-  if (field.kind === 'choice' && field.choices?.every(choice => typeof choice.value === 'number')) return field;
-  if (field.kind !== 'number' || field.min === undefined || field.max === undefined || field.max <= field.min) return;
-  if (field.key !== 'music_length_ms') return field;
-  return { ...field, min: field.min / 1000, max: field.max / 1000, step: (field.step ?? 1000) / 1000 };
 }
 
 export function MediaStep(props: StepProps) {
@@ -94,6 +84,7 @@ export function MediaStep(props: StepProps) {
   } = props;
 
   const { t, locale } = useI18n();
+  const [downloadedOutput, setDownloadedOutput] = useState(false);
   const modality: 'image' | 'video' | 'audio' =
     step.type === 'video' ? 'video' : step.type === 'audio' ? 'audio' : 'image';
   const uploadHintId = useId();
@@ -161,6 +152,15 @@ export function MediaStep(props: StepProps) {
   );
 
   const [selectedModelId, setSelectedModelId] = useState(defaultModelId);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [resolutionMenuOpen, setResolutionMenuOpen] = useState(false);
+  const campaign = useBlackFridayActive();
+  const tierGate = useMediaModelTierGate({
+    providers: catalog?.status.providers ?? [],
+    studioId: 'ads',
+    modality,
+    open: modelMenuOpen || resolutionMenuOpen,
+  });
   useEffect(() => {
     if (!userSelectedModelRef.current || !availableModels.some(m => m.id === selectedModelId)) {
       setSelectedModelId(defaultModelId);
@@ -293,8 +293,8 @@ export function MediaStep(props: StepProps) {
     );
 
     setGenerating(true);
+    const model = availableModels.find(item => item.id === targetModel);
     try {
-      const model = availableModels.find(model => model.id === targetModel);
       if (!model) throw new Error('Selected model is not available.');
       const validatedParams = prepareScenarioMediaParameters(model, chosenParams, targetRefs.some(id => pool.byId.get(id)?.kind === 'image'));
       await api.mutate(`generate:${step.id}`, 'generate', {
@@ -310,6 +310,7 @@ export function MediaStep(props: StepProps) {
       });
       toast.showToast(t('Generation started'), 'info', 'feedback');
     } catch (error) {
+      if (handleMediaStepGateError(error, modality, model?.provider, scenario)) return;
       if (error instanceof ScenarioApiError && error.code === 'PROVIDER_UNAVAILABLE') {
         setProviderUnavailable(true);
         toast.showToast(t('No configured model provider is available for this step.'), 'error', 'feedback');
@@ -744,18 +745,37 @@ export function MediaStep(props: StepProps) {
             <div className="om-step-gen-selects">
               <div className="om-step-param-field">
                 <span className="om-step-field-label">{t('Model')}</span>
-                <Select
-                  appearance="boxed"
-                  label={t('Model')}
-                  value={selectedModel?.id ?? ''}
-                  options={availableModels.map(m => ({
-                    value: m.id,
-                    label: m.label,
-                    description: providerDisplayName(m.provider, catalog?.status.providers ?? []),
-                  }))}
-                  onCommit={next => {
-                    userSelectedModelRef.current = true;
-                    setSelectedModelId(next);
+                <MediaModelPopover
+                  open={modelMenuOpen}
+                  onOpenChange={setModelMenuOpen}
+                  title={t('Model')}
+                  modality={modality}
+                  list={availableModels}
+                  providers={catalog?.status.providers ?? []}
+                  selectedModel={selectedModel}
+                  showAuto={false}
+                  fallbackLabel={t('Choose model')}
+                  side="bottom"
+                  triggerRole="combobox"
+                  triggerAriaLabel={t('Model')}
+                  studioId="ads"
+                  dock={{
+                    label: model => model.label,
+                    total: availableModels.length,
+                    filtering: false,
+                    tier: model => tierGate.resolveTier(model),
+                  }}
+                  onSelect={(next, model) => {
+                    tierGate.handleSelectModel(
+                      next,
+                      model,
+                      availableModels,
+                      id => {
+                        userSelectedModelRef.current = true;
+                        setSelectedModelId(id);
+                      },
+                      () => setModelMenuOpen(false),
+                    );
                   }}
                 />
               </div>
@@ -781,6 +801,82 @@ export function MediaStep(props: StepProps) {
                 }
                 if (field.kind === 'choice' && field.choices) {
                   const val = String(params[field.key] ?? field.default ?? field.choices[0]?.value ?? '');
+                  const isResolutionField = isResolutionParameterField(field);
+                  const lockedResChoices = isResolutionField
+                    ? field.choices.filter(ch => tierGate.isLockedResolution(selectedModel, String(ch.value)))
+                    : [];
+                  if (isResolutionField && lockedResChoices.length > 0) {
+                    const activeChoice = field.choices.find(ch => String(ch.value) === val);
+                    const triggerLabel = formatResolutionLabel(activeChoice?.label ?? val);
+                    const upgradeTarget = resolveLockedResolutionUpgradeTarget(
+                      lockedResChoices.map(ch => ({ value: String(ch.value), label: formatResolutionLabel(ch.label) })),
+                    )!;
+                    return (
+                      <div key={field.key} className="om-step-param-field">
+                        <span className="om-step-field-label">{t(field.label)}</span>
+                        <Popover
+                          open={resolutionMenuOpen}
+                          onOpenChange={setResolutionMenuOpen}
+                          side="bottom"
+                          align="start"
+                          aria-label={t(field.label)}
+                          className="om-sa-mode-popover om-parameter-popover"
+                          trigger={
+                            <Button
+                              variant="plain"
+                              type="button"
+                              className="om-sa-composer-top-pill"
+                              data-open={resolutionMenuOpen || undefined}
+                              aria-label={t(field.label)}
+                            >
+                              <span className="om-sa-composer-top-pill-label">{triggerLabel}</span>
+                              <RiArrowDownSLine size={14} className="om-sa-pill-chevron" />
+                            </Button>
+                          }
+                        >
+                          <div className="om-sa-mode-menu">
+                            <div className="om-sa-model-list om-sa-resolution-list" role="listbox" aria-label={t(field.label)}>
+                              {field.choices.map(ch => {
+                                const rawVal = String(ch.value);
+                                const locked = tierGate.isLockedResolution(selectedModel, rawVal);
+                                const activeOption = !locked && val === rawVal;
+                                const displayLabel = formatResolutionLabel(ch.label);
+                                const lockedTier = locked ? resolutionLockedTier(rawVal) : null;
+                                return (
+                                  <ModelPickerRow
+                                    key={rawVal}
+                                    label={displayLabel}
+                                    active={activeOption}
+                                    locked={locked}
+                                    trailing={lockedTier ? <ModelPickerTierTag tone="locked" tier={lockedTier.tier} label={lockedTier.label} className="om-picker-lock-badge" /> : undefined}
+                                    onSelect={() => {
+                                      setResolutionMenuOpen(false);
+                                      if (locked) {
+                                        tierGate.handleLockedResolutionClick(rawVal, displayLabel);
+                                        return;
+                                      }
+                                      setParamOverrides(prev => ({ ...prev, [field.key]: ch.value }));
+                                    }}
+                                  />
+                                );
+                              })}
+                            </div>
+                            <div className="om-sa-resolution-yearend-wrap">
+                              <ModelPickerUpgradeBar
+                                copy={campaign
+                                  ? t('Year-End 60% off · Unlock {res}', { res: upgradeTarget.unlockLabel })
+                                  : t('Upgrade to {plan} to unlock {res}', { plan: upgradeTarget.planLabel, res: upgradeTarget.unlockLabel })}
+                                onClick={() => {
+                                  setResolutionMenuOpen(false);
+                                  tierGate.handleLockedResolutionClick(upgradeTarget.primaryValue, upgradeTarget.unlockLabel);
+                                }}
+                              />
+                            </div>
+                          </div>
+                        </Popover>
+                      </div>
+                    );
+                  }
                   return (
                     <div key={field.key} className="om-step-param-field">
                       <span className="om-step-field-label">{t(field.label)}</span>
@@ -970,6 +1066,13 @@ export function MediaStep(props: StepProps) {
                 )}
                 {activeIteration.job.state === 'failed' && (
                   <>
+                    <MediaStepFailureGateButton
+                      iteration={activeIteration}
+                      availableModels={availableModels}
+                      modelLabel={activeJobModelLabel}
+                      fallbackModality={modality}
+                      scenario={scenario}
+                    />
                     <Button
                       variant={showLimitHint && !switchedModel ? 'secondary' : 'ghost'}
                       size="xs"
@@ -1001,7 +1104,7 @@ export function MediaStep(props: StepProps) {
                       <img src={src} alt={item.label} loading="lazy" />
                       <figcaption className="om-step-media-caption">
                         <span>{item.label}</span>
-                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })}>
+                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })} onClick={() => setDownloadedOutput(true)}>
                           <RiDownload2Line size={14} />
                         </a>
                       </figcaption>
@@ -1015,7 +1118,7 @@ export function MediaStep(props: StepProps) {
                       <StepVideoPreview key={src} src={src} active={active} label={item.label} />
                       <figcaption className="om-step-media-caption">
                         <span>{item.label}</span>
-                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })}>
+                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })} onClick={() => setDownloadedOutput(true)}>
                           <RiDownload2Line size={14} />
                         </a>
                       </figcaption>
@@ -1029,7 +1132,7 @@ export function MediaStep(props: StepProps) {
                       <AudioPreviewCard src={src} />
                       <div className="om-step-media-caption">
                         <span>{item.label}</span>
-                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })}>
+                        <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })} onClick={() => setDownloadedOutput(true)}>
                           <RiDownload2Line size={14} />
                         </a>
                       </div>
@@ -1054,6 +1157,7 @@ export function MediaStep(props: StepProps) {
           ) : (
             <p className="om-step-muted">{t('No media outputs attached to this version yet.')}</p>
           )}
+          {downloadedOutput && <MediaStepExportUpsell scenario={scenario} />}
         </section>
         );
         return renderOutputPanel

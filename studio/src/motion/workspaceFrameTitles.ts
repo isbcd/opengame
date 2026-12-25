@@ -19,7 +19,7 @@ export function resolveWorkspaceActivePage(
   if (page.modelOverview) return 'model_overview';
   if (page.modelHub) return 'model_hub';
   if (page.designScene) return 'design_scene';
-  if (page.studio) return 'creative_studio';
+  if (page.studio || page.shortDrama) return 'creative_studio';
   return 'editor';
 }
 
@@ -47,6 +47,7 @@ export function resolveCollapsedPageTitle(params: {
   if (navPage.specialty) return t(navPage.specialty.title);
   if (navPage.motion || navEditorActive) return t('Motion Studio');
   if (navPage.designScene) return t('Design Studio');
+  if (navPage.shortDrama) return t('Short Drama Studio');
   if (navPage.cinemaLanding) return t('Cinema Studio');
   if (navPage.studio) {
     const modality = navPage.studio.scene.modality;

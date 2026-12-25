@@ -1,5 +1,6 @@
 import { Button } from "open-design-ui/button";
 import { ContextMenuItem } from "open-design-ui/context-menu";
+import { Input } from "open-design-ui/input";
 import { ASSET_NAME_ERROR } from "../../../../shared/asset-names";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { useI18n } from "../../i18n/I18n";
@@ -209,8 +210,9 @@ export function ContextMenu({
             if (e.key !== "Escape") e.stopPropagation();
           }}
         >
-          <input
+          <Input
             autoFocus
+            size="mini"
             value={renameDraft}
             onChange={(e) => {
               setRenameDraft(e.target.value);
@@ -225,7 +227,8 @@ export function ContextMenu({
               }
             }}
             aria-label={t("Rename {value0}", { value0: name })}
-            className="w-full rounded-sm border border-outline-border bg-surface px-1.5 py-1 text-step-11 text-text-0 focus:border-studio-accent/60 focus:outline-hidden"
+            className="h-auto w-full rounded-sm border-outline-border bg-surface ring-0 focus-within:border-studio-accent/60 focus-within:ring-0"
+            inputClassName="px-1.5 py-1 text-step-11 text-text-0"
           />
           {renameError && <span className="text-step-10 text-danger-ink">{renameError}</span>}
           <div className="flex items-center justify-end gap-1">

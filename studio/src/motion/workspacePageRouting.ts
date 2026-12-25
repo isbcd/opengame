@@ -1,3 +1,4 @@
+import { isCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { tvRoute } from '../../../shared/tv-route';
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import { findTemplateCollection, type TemplateCollection } from './templateCollectionRoutes';
@@ -80,7 +81,7 @@ export function supportsStudioCommunity(studio: StudioDestination | null | undef
 export type WorkspacePage = ExploreFilters & { notFound: boolean; odi?: boolean; templateIndustry?: string; motion: boolean; superAgent: boolean; superAgentChat: string | null; superAgentMode?: SuperAgentRouteMode | null; superAgentDesignModule?: SuperAgentDesignModuleId | null; shortDrama?: true; cinemaLanding?: true; cinemaTemplate?: string | null; designScene?: DesignSceneTarget | null; designProject?: string | null; soundTab?: SoundTabId | null; studioTab?: StudioRouteTab | null; communityHub?: MediaShowcaseHubId | null; specialty: TechniqueStudio | null; tvPath?: string | null; gameId?: string | null; gamePublicationId?: string; gameTemplates?: boolean; gameNews?: boolean; assetId: string | null; assetVersion: string | null; explore: boolean; workspaceRail?: boolean; scenarioHub: boolean; scenarioCategory: ScenarioCategory | null; scenario: ScenarioId | null; scenarioEntry?: 'design'; scenarioRun: string | null; scenarioStep: string | null; scenarioMode: ScenarioWorkspaceMode | null; workflowApps?: boolean; workflowAppSlug?: string | null; studio: StudioDestination | null; settings: SettingsSection | null; assets: boolean; skills: boolean; plugins: boolean; skillCategory: SkillCategory | null; skill: string | null; templates: boolean; templateCollection: TemplateCollection | null; modelOverview: string | null; modelHub: string | null; creators: boolean; creator: string | null; mcpInSettings: boolean; mcpExample?: string | null; client: McpClient; setup: 'agent' | 'manual'; provider: string | null; template: string | null; brandKit: string | null };
 
 export function changesWorkspaceDestination(patch: Partial<WorkspacePage>): boolean {
-  return ['notFound', 'superAgent', 'explore', 'motion', 'shortDrama', 'cinemaLanding', 'designScene', 'scenario', 'scenarioHub', 'workflowApps', 'studio', 'modelOverview', 'modelHub', 'specialty', 'assets', 'skills', 'plugins', 'settings'].some(key => key in patch);
+  return ['notFound', 'odi', 'superAgent', 'explore', 'motion', 'shortDrama', 'cinemaLanding', 'designScene', 'scenario', 'scenarioHub', 'workflowApps', 'studio', 'modelOverview', 'modelHub', 'specialty', 'assets', 'skills', 'plugins', 'settings'].some(key => key in patch);
 }
 
 export function unresolvedCreateSceneId(search: string, hash = '', pathname = ''): string | null {
@@ -147,12 +148,16 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
     ? search
     : (pathname && pathname !== '/' ? spaPathnameToSearch(pathname, search) : search);
   const query = new URLSearchParams(effectiveSearch);
-  const rawQueryPage = query.get('page');
-  const page = directRoute ?? (rawQueryPage === 'odi' || rawQueryPage === 'channels' ? rawQueryPage : workspacePageName(query, hash));
   const section = query.get('section');
+  const normalizedSection = section === 'billing' ? 'subscription' : section;
+  const rawQueryPage = query.get('page');
+  const requestedPage = directRoute ?? (rawQueryPage === 'odi' || rawQueryPage === 'channels' ? rawQueryPage : workspacePageName(query, hash));
+  // Map deep links before choosing a lazy page, including TV scene and canvas paths.
+  const disabledTvRoute = requestedPage === 'tv' && !isCloudFeatureEnabled('opentvCloud');
+  const page = disabledTvRoute ? 'short-drama' : requestedPage;
   const odi = page === 'odi';
   const settings = page === 'channels' ? 'channels' : page === 'brand-kit' ? 'brand-kit' : page === 'mcp' ? 'mcp' : page === 'settings'
-    ? settingsSections.find(value => value === section) ?? 'general' : null;
+    ? settingsSections.find(value => value === normalizedSection) ?? 'general' : null;
   const sceneId = query.get('scene'), model = query.get('model') || null;
   const normalizedDesignScene = normalizeDesignScenario(sceneId);
   const rawDesignProject = page === 'design' ? query.get('designProject') || null : null;
@@ -211,7 +216,8 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
     ? (query.get('mode') ?? (isLegacyApiLink ? 'game' : null))
     : null;
   const superAgentMode: SuperAgentRouteMode | null =
-    superAgentModes.find(value => value === rawSuperAgentMode) ?? null;
+    rawSuperAgentMode === 'tv' && !isCloudFeatureEnabled('opentvCloud') ? null
+      : superAgentModes.find(value => value === rawSuperAgentMode) ?? null;
   const rawSuperAgentDesignModule = page === 'agent' && superAgentMode === 'design' ? query.get('scene') : null;
   const superAgentDesignModule: SuperAgentDesignModuleId | null =
     isSuperAgentDesignModule(rawSuperAgentDesignModule) ? rawSuperAgentDesignModule : null;
@@ -247,7 +253,7 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
     client: mcpClients.find(value => value.id === query.get('host'))?.id ?? 'codex',
     setup: query.get('setup') === 'manual' ? 'manual' : 'agent',
     provider: settings === 'providers' ? query.get('provider') || null : null,
-    template: specialty?.id === 'tv' && !templates ? null : query.get('template') || null };
+    template: (disabledTvRoute || specialty?.id === 'tv') && !templates ? null : query.get('template') || null };
 }
 
 export type WorkspacePagePatch = Partial<WorkspacePage> & {
@@ -312,6 +318,7 @@ export function workspacePageHref(
     page.superAgentDesignModule = page.superAgent && page.superAgentMode === 'design'
       ? (patch.superAgentDesignModule ?? null)
       : null;
+    page.shortDrama = patch.shortDrama;
     page.cinemaLanding = patch.cinemaLanding;
     page.cinemaTemplate = patch.cinemaTemplate ?? null;
     page.designScene = patch.designScene ?? null;
@@ -444,6 +451,8 @@ export function workspacePageHref(
       else if (page.gameNews) url.searchParams.set('view', 'news');
       else if (page.gameTemplates) url.searchParams.set('view', 'templates');
     }
+  } else if (page.shortDrama) {
+    url.pathname = '/short-drama';
   } else if (page.cinemaLanding) {
     url.pathname = '/cinema';
   } else if (page.designScene) {

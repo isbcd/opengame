@@ -1,4 +1,6 @@
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
+import { InputNumber } from 'open-design-ui/input-number';
 import { Slider } from 'open-design-ui/slider';
 import { useEffect, useState } from 'react';
 import type { Modality, Model } from '../../../shared/gateway';
@@ -7,6 +9,15 @@ import { cn } from '../components/ui/cn';
 import { Popover } from '../components/ui/Popover';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import {
+  isResolutionParameterField,
+  ModelPickerRow,
+  ModelPickerTierTag,
+  ModelPickerUpgradeBar,
+  resolutionLockedTier,
+  resolveLockedResolutionUpgradeTarget,
+} from '../motion/ModelPickerMenu';
+import { useBlackFridayActive } from '../motion/campaignAttribution';
 import {
   applyModelParamChange,
   effectiveFieldValue,
@@ -40,6 +51,9 @@ export function ModelParameterPills({
   popoverClassName = 'om-sa-ssot-popover',
   openMenu,
   disabled,
+  isLockedResolution,
+  onLockedResolutionClick,
+  onLockedResolutionViewed,
   onOpenMenuChange,
   onChange,
 }: {
@@ -52,10 +66,14 @@ export function ModelParameterPills({
   popoverClassName?: string;
   openMenu: string | null;
   disabled?: boolean;
+  isLockedResolution?: (value: string) => boolean;
+  onLockedResolutionClick?: (value: string, label: string, entryId?: string) => void;
+  onLockedResolutionViewed?: () => void;
   onOpenMenuChange: (menu: ModelParamMenuKey | null) => void;
   onChange: (nextValues: Record<string, unknown>, chosenField?: string) => void;
 }) {
   const { t } = useI18n();
+  const campaign = useBlackFridayActive();
   const inline = Boolean(inlineParameters);
 
   const {
@@ -87,6 +105,20 @@ export function ModelParameterPills({
   useEffect(() => {
     setAdvancedOpen(defaultAdvancedOpen);
   }, [model?.id, modality, defaultAdvancedOpen]);
+
+  const hasVisibleLockedResolution = Boolean(
+    isLockedResolution
+      && (inline || openMenu === 'param-all')
+      && schema.fields.some(field =>
+        field.kind === 'choice'
+        && (field.key === 'resolution' || field.standardKey === 'resolution')
+        && (field.choices ?? []).some(option => typeof option.value === 'string' && isLockedResolution(option.value)),
+      ),
+  );
+
+  useEffect(() => {
+    if (hasVisibleLockedResolution) onLockedResolutionViewed?.();
+  }, [hasVisibleLockedResolution, onLockedResolutionViewed]);
 
   // Track active sibling requirements across current effective values
   const activeConstraints: Record<string, string | number> = {};
@@ -147,6 +179,65 @@ export function ModelParameterPills({
         ? [{ value: undefined, label: t('Smart') }, ...visibleChoices.filter(choice => choice !== defaultChoice)]
         : visibleChoices;
       const selectedValue = currentVal === defaultChoice?.value ? undefined : currentVal;
+      const isResolutionField = isResolutionParameterField(field);
+      const lockedResChoices = isResolutionField && isLockedResolution
+        ? choices.filter(o => o.value !== undefined && isLockedResolution(String(o.value)))
+        : [];
+      if (isResolutionField && lockedResChoices.length > 0) {
+        const upgradeTarget = resolveLockedResolutionUpgradeTarget(
+          lockedResChoices.map(o => ({
+            value: String(o.value),
+            label: formatResolutionLabel(formatParamDisplayValue(field, o.value, t)),
+          })),
+        )!;
+        return (
+          <div key={field.key} className="om-sa-mode-field">
+            {renderHeader}
+            <div
+              className="om-sa-model-list om-sa-resolution-list"
+              role="listbox"
+              aria-label={t(field.label)}
+            >
+              {choices.map(option => {
+                const isSmart = option.value === undefined;
+                const activeOption = selectedValue === option.value;
+                const rawVal = option.value !== undefined ? String(option.value) : '';
+                const isLocked = Boolean(rawVal && isLockedResolution?.(rawVal));
+                const displayLabel = isSmart ? option.label
+                  : option.value === -1 ? t('Auto') : formatResolutionLabel(formatParamDisplayValue(field, option.value, t));
+                const lockedTier = isLocked ? resolutionLockedTier(rawVal) : null;
+                return (
+                  <ModelPickerRow
+                    key={String(option.value)}
+                    label={displayLabel}
+                    active={activeOption && !isLocked}
+                    locked={isLocked}
+                    trailing={lockedTier ? <ModelPickerTierTag tone="locked" tier={lockedTier.tier} label={lockedTier.label} /> : undefined}
+                    onSelect={() => {
+                      if (isLocked) {
+                        onLockedResolutionClick?.(rawVal, displayLabel);
+                        return;
+                      }
+                      updateField(field, option.value);
+                      if (options?.autoClose) onOpenMenuChange(null);
+                    }}
+                  />
+                );
+              })}
+            </div>
+            {onLockedResolutionClick && (
+              <div className="om-sa-resolution-yearend-wrap">
+                <ModelPickerUpgradeBar
+                  copy={campaign
+                    ? t('Year-End 60% off · Unlock {res}', { res: upgradeTarget.unlockLabel })
+                    : t('Upgrade to {plan} to unlock {res}', { plan: upgradeTarget.planLabel, res: upgradeTarget.unlockLabel })}
+                  onClick={() => onLockedResolutionClick(upgradeTarget.primaryValue, upgradeTarget.unlockLabel)}
+                />
+              </div>
+            )}
+          </div>
+        );
+      }
 
       return (
         <div key={field.key} className="om-sa-mode-field">
@@ -158,11 +249,15 @@ export function ModelParameterPills({
           >
             {choices.map(option => {
               const isSmart = option.value === undefined;
-              const activeOption = selectedValue === option.value;
+              const locked = Boolean(
+                !isSmart && isResolutionField && typeof option.value === 'string' && isLockedResolution?.(option.value),
+              );
+              const activeOption = !locked && selectedValue === option.value;
               const blockedByReq = activeConstraints[field.key] !== undefined && activeConstraints[field.key] !== option.value;
               const rawLabel = option.label ?? String(option.value);
               const displayLabel = isSmart ? option.label
                 : option.value === -1 ? t('Auto') : formatParamDisplayValue(field, option.value, t);
+              const formattedLabel = isResolutionField ? formatResolutionLabel(displayLabel) : displayLabel;
               const box = isRatioTiles ? ratioPreviewBox(rawLabel) : null;
               return (
                 <Button
@@ -172,8 +267,14 @@ export function ModelParameterPills({
                   className="om-sa-popover-pill"
                   aria-pressed={activeOption}
                   data-active={activeOption || undefined}
+                  data-locked={locked || undefined}
                   disabled={blockedByReq}
                   onClick={() => {
+                    if (locked && typeof option.value === 'string') {
+                      onOpenMenuChange(null);
+                      onLockedResolutionClick?.(option.value, formattedLabel);
+                      return;
+                    }
                     updateField(field, option.value);
                     if (options?.autoClose) onOpenMenuChange(null);
                   }}
@@ -188,16 +289,18 @@ export function ModelParameterPills({
                     (isSmart ? <RiFullscreenLine size={16} /> : <RiLayoutLine size={16} />)
                   ) : null}
                   <span>
-                    {inline && field.standardKey === 'resolution' ? formatResolutionLabel(displayLabel) : displayLabel}
+                    {inline && field.standardKey === 'resolution' ? formattedLabel : displayLabel}
                   </span>
+                  {locked && <RemixIcon name="lock-line" size={11} aria-hidden="true" />}
                 </Button>
               );
             })}
           </div>
           {field.allowCustom && (
-            <input
+            <Input
               type="text"
-              className="om-sa-mode-url-input"
+              className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+              inputClassName="om-sa-mode-url-input px-0"
               aria-label={`${t(field.label)} (${t('Custom value')})`}
               value={typeof rawOverride === 'string' && !visibleChoices.some(c => c.value === rawOverride) ? rawOverride : ''}
               placeholder={t('Custom value')}
@@ -255,24 +358,28 @@ export function ModelParameterPills({
                 />
               </div>
             )}
-            <input
-              type="number"
-              className={hasBounds ? 'om-sa-mode-url-input om-sa-param-number-input' : 'om-sa-mode-url-input'}
+            <InputNumber
+              controls={false}
+              size="small"
+              className={cn(
+                hasBounds ? 'om-sa-param-number-input' : 'min-w-0 flex-1',
+                '*:data-[slot=input-number-group]:h-auto *:data-[slot=input-number-group]:overflow-visible *:data-[slot=input-number-group]:rounded-none *:data-[slot=input-number-group]:border-0 *:data-[slot=input-number-group]:bg-transparent *:data-[slot=input-number-group]:px-0 *:data-[slot=input-number-group]:ring-0',
+              )}
+              inputClassName={hasBounds ? 'om-sa-mode-url-input om-sa-param-number-input' : 'om-sa-mode-url-input'}
               aria-label={t(field.label)}
               min={field.min}
               max={field.max}
               step={field.step ?? 1}
+              precision={field.step !== undefined && Number.isInteger(field.step) ? 0 : 4}
               placeholder={field.default !== undefined ? String(field.default) : t('Auto')}
-              value={typeof rawOverride === 'number' ? rawOverride : ''}
-              onChange={event => {
-                const raw = event.target.value;
-                if (raw === '') {
+              value={typeof rawOverride === 'number' ? rawOverride : null}
+              onValueChange={next => {
+                if (next === null) {
                   updateField(field, undefined);
                   return;
                 }
-                const parsed = Number(raw);
-                if (Number.isFinite(parsed)) {
-                  updateField(field, parsed);
+                if (Number.isFinite(next)) {
+                  updateField(field, next);
                 }
               }}
               onBlur={() => {
@@ -292,9 +399,10 @@ export function ModelParameterPills({
     return (
       <div key={field.key} className="om-sa-mode-field">
         {renderHeader}
-        <input
+        <Input
           type="text"
-          className="om-sa-mode-url-input"
+          className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+          inputClassName="om-sa-mode-url-input px-0"
           aria-label={t(field.label)}
           placeholder={field.description ? t(field.description) : t(field.label)}
           value={typeof rawOverride === 'string' ? rawOverride : ''}

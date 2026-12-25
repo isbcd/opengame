@@ -1,4 +1,4 @@
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import { Input as OduiInput } from 'open-design-ui/input';
 import { useRef } from 'react';
 import { useI18n } from '../../i18n/I18n';
@@ -20,15 +20,16 @@ export function GallerySearchField({ label, value, onChange, className = '' }: {
       onValueChange={onChange}
       prefix={<RiSearchLine size={16} className="text-text-muted" />}
       suffix={value ? (
-        <IconButton
+        <Button
           variant="plain"
           type="button"
           className="om-nav-item om-search-clear"
           aria-label={t('Clear search')}
           title={t('Clear search')}
           onClick={() => { onChange(''); input.current?.focus(); }}
-          icon={<RiCloseLine size={14} />}
-        />
+        >
+          <RiCloseLine size={14} />
+        </Button>
       ) : undefined}
       className={cn('om-search-field gap-2', !value && 'pr-3', className)}
     />

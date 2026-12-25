@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { apiUrl } from '../../../shared/api-paths';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import {
   collapseSupersededProjectArtifacts,
+  computeMotionExportVersionMeta, filterDuplicateTurnExportAssets,
   dedupeTurnProjectArtifacts,
   presentChatArtifacts,
 } from './assetPresentation';
@@ -216,4 +218,52 @@ describe('project artifact deduplication', () => {
     expect(presented.artifacts[0].assetId).toBe('vid-1');
     expect(presented.replaced.get(pilotVideo.id)).toBe(archivedVideo.id);
   });
+});
+
+describe('Motion export history', () => {
+  const card = gameArtifact('export:one', {
+    kind: 'motion-export', jobId: 'one', url: undefined, downloadUrl: apiUrl('exports/one/file'),
+    archiveAssetId: 'asset', archiveVersionId: 'v', exportRequestedAt: '2026-01-01T00:00:00Z',
+  });
+  const asset = gameArtifact('video', { kind: 'asset-video', assetId: 'asset', versionId: 'v', sourceExportJobId: 'one' });
+  it('retains exports and orders ISO and numeric requests independently of completion', () => {
+    const next = { ...card, id: 'export:two', exportRequestedAt: Date.parse('2026-01-02'), createdAt: 10 };
+    const other = { ...card, id: 'other', projectId: 'p2' };
+    const all = [next, card, other];
+    expect(presentChatArtifacts(all).artifacts).toEqual(all);
+    const meta = computeMotionExportVersionMeta(all);
+    expect(meta.get(card.id)).toEqual({ versionNumber: 1, totalVersions: 2, isLatest: false });
+    expect(meta.get(next.id)?.isLatest).toBe(true);
+    expect(meta.get(other.id)?.totalVersions).toBe(1);
+  });
+  it('requires exact consistent evidence and an available export in this turn', () => {
+    const filter = (a: Partial<SuperAgentArtifact>, e: Partial<SuperAgentArtifact> = {}) =>
+      filterDuplicateTurnExportAssets([{ ...card, ...e }], [{ ...asset, ...a }], new Set());
+    expect(filter({})).toEqual([]);
+    expect(filter({ sourceExportJobId: undefined })).toEqual([]);
+    expect(filter({ versionId: undefined })).toEqual([]);
+    expect(filter({ versionId: 'other' })).toHaveLength(1);
+    expect(filter({ sourceExportJobId: 'other' })).toHaveLength(1);
+    expect(filter({ sourceExportJobId: undefined, versionId: undefined })).toHaveLength(1);
+    expect(filter({ sourceExportJobId: 'other', assetId: 'other' })).toHaveLength(1);
+    expect(filter({ kind: 'asset-audio' })).toHaveLength(1);
+    expect(filter({}, { exportAvailable: false })).toHaveLength(1);
+    expect(filter({}, { downloadUrl: undefined, jobId: undefined })).toHaveLength(1);
+    expect(filterDuplicateTurnExportAssets([card], [asset], new Set([card.id]))).toEqual([asset]);
+    expect(filterDuplicateTurnExportAssets([], [asset], new Set())).toEqual([asset]);
+  });
+});
+
+it('hides only confirmed archived Motion projects and makes restored projects visible', () => {
+  const project = gameArtifact('main', { kind: 'motion-project', projectId: 'main' });
+  const reference = { ...project, id: 'ref', projectId: 'ref', title: 'Working copy' };
+  const cards = [project, reference];
+  const change = (trashed: boolean, status: 'failed' | 'completed' = 'completed') => ({
+    id: String(trashed), role: 'tool' as const, text: '', createdAt: 5,
+    toolEvent: { callId: 'call', tool: 'opendesign_project_write', label: 'Change', status,
+      outputPreview: JSON.stringify({ studio: 'motion', projectId: 'ref', trashed }) },
+  });
+  expect(presentChatArtifacts(cards, [change(true)]).artifacts).toEqual([project]);
+  expect(presentChatArtifacts(cards, [change(true), change(false)]).artifacts).toEqual(cards);
+  expect(presentChatArtifacts(cards, [change(true, 'failed')]).artifacts).toEqual(cards);
 });

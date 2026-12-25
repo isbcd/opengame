@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { briefMarkdown, scriptOutline } from '../../../../shared/scenario-content';
 import { scenarioStepPrompt } from '../../../../shared/scenario-prompts';
@@ -451,7 +450,7 @@ export function BriefStep({
                   }}
                 />
                 {arrayVal.length > 1 && (
-                  <IconButton
+                  <Button
                     size="xs" className="size-ctl-sm"
                     variant="ghost"
                     aria-label={t('Remove item')}

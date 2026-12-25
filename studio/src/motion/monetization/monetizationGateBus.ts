@@ -7,6 +7,7 @@
  * plan or balance refusal reveals stale client state.
  */
 import { useSyncExternalStore } from 'react';
+import { requiredPlanForResolution } from '../../../../shared/image-resolution-cap';
 import {
   classifyMonetizationGateError,
   type MonetizationGateClassification,
@@ -141,8 +142,17 @@ export function openConcurrencyGate(options: Omit<MonetizationGateRequest, 'kind
   openMonetizationGate({ kind: 'concurrency', pageName: 'creative_studio', studioId: resolveDefaultGateStudioId(), ...options });
 }
 
+export { requiredPlanForResolution };
+
 export function openResolutionGate(options: Omit<MonetizationGateRequest, 'kind'> = {}) {
-  openMonetizationGate({ kind: 'resolution', reason: 'high_resolution', pageName: 'creative_studio', ...options });
+  const requiredPlan = options.requiredPlan ?? requiredPlanForResolution(options.resolutionLabel);
+  openMonetizationGate({
+    kind: 'resolution',
+    reason: 'high_resolution',
+    pageName: 'creative_studio',
+    requiredPlan,
+    ...options,
+  });
 }
 
 export function closeMonetizationGate() {

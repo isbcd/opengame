@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { isDesktopApp } from '../utils/platformHost';
@@ -363,19 +362,20 @@ export function SourceUpdateNotice({
 
   const copyButton = (
     <Tooltip label={`${t('Copy update command')} (${SOURCE_UPDATE_COMMAND})`} side="bottom">
-      <IconButton
+      <Button
         variant="plain"
         type="button"
         className="om-header-update-icon-btn"
         aria-label={t('Copy update command')}
         onClick={() => void handleCopyCommand()}
-        icon={(copied ? <RiCheckLine size={13} /> : <RiFileCopyLine size={13} />)}
-      />
+      >
+        {copied ? <RiCheckLine size={13} /> : <RiFileCopyLine size={13} />}
+      </Button>
     </Tooltip>
   );
 
   const dismissButton = (
-    <IconButton
+    <Button
       variant="plain"
       type="button"
       className="om-header-update-icon-btn"
@@ -385,8 +385,9 @@ export function SourceUpdateNotice({
         setDismissedToken(updateToken);
         if (phase === 'applied') setStatus(null);
       }}
-      icon={<RiCloseLine size={13} />}
-    />
+    >
+      <RiCloseLine size={13} />
+    </Button>
   );
 
   const notice = (

@@ -7,10 +7,28 @@ import { cloudStitchBody, type StitchOptions } from './stitch-options';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
 import type { RunConfirmation, RunReview } from '@shared/run-review';
 import { normalizeCloudStitchJob, pollCloudStitch, previewQuote, quoteBatch, workflowJob, type JobRow } from './cloudJobs';
-import { cloudEnabled, cloudSignal, isCloud } from './cloud';
+import { cloudEnabled, cloudScope, cloudSignal, isCloud, isCloudGuest, subscribeWorkspace } from './cloud';
+
+const CLOUD_STITCH_META_LIMIT = 64;
+const cloudStitchMetaCache = new Map<string, { exportOptions?: StitchOptions; downloadName?: string }>();
+subscribeWorkspace(() => {
+  cloudStitchMetaCache.clear();
+});
+
+function rememberCloudStitchMeta(jobId: string, opts?: StitchOptions) {
+  if (!jobId || !opts) return;
+  if (cloudStitchMetaCache.size >= CLOUD_STITCH_META_LIMIT) {
+    const oldest = cloudStitchMetaCache.keys().next().value;
+    if (oldest) cloudStitchMetaCache.delete(oldest);
+  }
+  cloudStitchMetaCache.set(jobId, {
+    exportOptions: opts,
+    ...(opts.downloadName || opts.outputName ? { downloadName: opts.downloadName || opts.outputName } : {}),
+  });
+}
 import { canvasBase } from '../store/canvasBase';
 import { canvasDocument, createdProject, projectDocument, writeCloudCanvas, type CanvasRow } from './cloudCanvas';
-import { assetItem, cloudAssetId, seedSignedAssetUrls, signAssets, signedUrl, signCanvases, upload, type AssetRow } from './cloudAssets';
+import { assetItem, cloudAssetId, refreshExpiringTimelineAssets, seedSignedAssetUrls, signAssets, signedUrl, signCanvases, signTimelineAssets, upload, type AssetRow } from './cloudAssets';
 import {
   exportTvAssetToWorkspaceLibrary,
   importWorkspaceAssetToProject,
@@ -22,7 +40,7 @@ import { apiFetch, apiUrl } from './transport';
 import { extractApiErrorCode, extractApiErrorMessage } from './apiError';
 import { ApiError, JobCancelledError, pollJob } from './job-poll';
 export { ApiError, JobCancelledError };
-import { buildAssetUrl } from '@shared/asset-urls';
+import { buildAssetUrl, isExpiredSignedAssetUrl } from '@shared/asset-urls';
 import { canUsePersonalSummary } from '@shared/workspace-billing';
 import type { ExpectedVideoSpecs, WorkflowScope } from '@shared/workflow-scope';
 import type {
@@ -225,6 +243,9 @@ function credentialsPath(project: string) {
   return '/projects/' + encodeURIComponent(project) + '/mcp-tokens';
 }
 
+type CloudFeaturesPayload = typeof import('@shared/cloud-features').cloudFeatures;
+let cachedCloudFeatures: { generation: number; promise: Promise<CloudFeaturesPayload> } | undefined;
+
 export const api = {
   listCredentials: (project: string) => request<{ credentials: CloudCredential[] }>(credentialsPath(project)),
   createCredential: (project: string, canWrite: boolean) => request<CloudCredential & { token: string }>(
@@ -233,8 +254,34 @@ export const api = {
     credentialsPath(project) + '/' + encodeURIComponent(id), { method: 'DELETE' }),
   previewQuote: previewQuote.bind(null, request),
   quoteBatch: quoteBatch.bind(null, request),
-  cloudFeatures: () => request<typeof import('@shared/cloud-features').cloudFeatures>('/features'),
+  cloudFeatures: (opts?: { fresh?: boolean }): Promise<CloudFeaturesPayload> => {
+    const scope = cloudScope();
+    const path = isCloudGuest() ? '/public/features' : '/features';
+    if (!scope) return request<CloudFeaturesPayload>(path);
+    if (!opts?.fresh && cachedCloudFeatures && cachedCloudFeatures.generation === scope.generation) {
+      return cachedCloudFeatures.promise;
+    }
+    const generation = scope.generation;
+    const promise = request<CloudFeaturesPayload>(path).catch((err) => {
+      if (cachedCloudFeatures?.generation === generation && cachedCloudFeatures.promise === promise) {
+        cachedCloudFeatures = undefined;
+      }
+      throw err;
+    });
+    cachedCloudFeatures = { generation, promise };
+    return promise;
+  },
   renewMedia: (projectId: string, id: string) => signAssets(request, projectId, [id], true),
+  signTimelineAssets: (
+    projectId: string,
+    clips: ReadonlyArray<Pick<import('@shared/types').EditorTimelineClip, 'assetPath' | 'sourceProjectId'>>,
+    refresh = false,
+  ) => (isCloud() ? signTimelineAssets(request, projectId, clips, refresh) : Promise.resolve()),
+  refreshExpiringTimelineAssets: (
+    projectId: string,
+    clips: ReadonlyArray<Pick<import('@shared/types').EditorTimelineClip, 'assetPath' | 'sourceProjectId'>>,
+    options?: { leadTimeMs?: number; failedKeys?: Set<string> },
+  ) => (isCloud() ? refreshExpiringTimelineAssets(request, projectId, clips, options) : Promise.resolve()),
   async getHealth(): Promise<HealthResponse> {
     return request<HealthResponse>('/health');
   },
@@ -526,9 +573,25 @@ export const api = {
     });
   },
 
-  async listAssets(projectId?: string, kind?: AssetItem['kind']): Promise<AssetItem[]> {
-    const url = projectId ? `/projects/${encodeURIComponent(projectId)}/assets` : '/assets';
-    const data = await request<unknown>(kind ? `${url}?kind=${kind}` : url);
+  async listAssets(
+    projectId?: string,
+    kind?: AssetItem['kind'],
+    opts?: { projectIds?: readonly string[]; coversOnly?: boolean },
+  ): Promise<AssetItem[]> {
+    if (isCloud() && !projectId && opts?.projectIds && opts.projectIds.length === 0) {
+      return [];
+    }
+    const base = projectId ? `/projects/${encodeURIComponent(projectId)}/assets` : '/assets';
+    const params = new URLSearchParams();
+    if (kind) params.set('kind', kind);
+    if (isCloud() && !projectId && opts?.projectIds && opts.projectIds.length > 0) {
+      params.set('projectIds', opts.projectIds.join(','));
+    }
+    if (isCloud() && !projectId && opts?.coversOnly) {
+      params.set('coversOnly', '1');
+    }
+    const qs = params.toString();
+    const data = await request<unknown>(qs ? `${base}?${qs}` : base);
     if (isCloud()) {
       const rows = unwrap<AssetRow[]>(data, 'assets');
       const signal = cloudSignal();
@@ -650,7 +713,14 @@ export const api = {
       if (owner && ref.relativePath && !/^(https?:|data:|blob:)/.test(ref.relativePath)) {
         const resolved = signedUrl(owner, ref.relativePath);
         if (resolved) return resolved;
-        if ('url' in ref && typeof ref.url === 'string' && ref.url.startsWith('https://')) return ref.url;
+        if (
+          'url' in ref
+          && typeof ref.url === 'string'
+          && ref.url.startsWith('https://')
+          && !isExpiredSignedAssetUrl(ref.url)
+        ) {
+          return ref.url;
+        }
         return '';
       }
     }
@@ -761,6 +831,7 @@ export const api = {
         `/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/stitch`,
         { method: 'POST', headers, body: JSON.stringify(cloudStitchBody(opts)) },
       );
+      rememberCloudStitchMeta(submitted.jobId, opts);
       const startedAt = typeof submitted.startedAt === 'string' && submitted.startedAt.trim()
         ? submitted.startedAt
         : new Date().toISOString();
@@ -795,7 +866,40 @@ export const api = {
     }, onSubmitted);
   },
 
-  exportJobResult<T>(job: Pick<WorkflowJob, 'id' | 'projectId'>) {
+  async exportJobResult<T>(job: Pick<WorkflowJob, 'id' | 'projectId'> & Partial<Pick<WorkflowJob, 'canvasId' | 'kind' | 'nodeId'>>): Promise<{ result?: T }> {
+    if (isCloud()) {
+      if (job.kind === 'export') {
+        return { result: undefined };
+      }
+      const cached = cloudStitchMetaCache.get(job.id);
+      if (!job.canvasId) {
+        if (cached) return { result: { ...cached } as T };
+        if (job.nodeId) return { result: { exportOptions: { nodeId: job.nodeId } } as T };
+        return { result: undefined };
+      }
+      const statusPath = `/projects/${encodeURIComponent(job.projectId)}/canvases/${encodeURIComponent(job.canvasId)}/stitch/${encodeURIComponent(job.id)}`;
+      const res = await request<{
+        job?: { nodeId?: string };
+        asset?: AssetItem;
+        result?: { asset?: AssetItem; downloadName?: string; exportOptions?: StitchOptions };
+      }>(statusPath, { cache: 'no-store' });
+      const asset = res.result?.asset ?? res.asset;
+      const downloadName = res.result?.downloadName ?? cached?.downloadName;
+      const fallbackNodeId = res.job?.nodeId ?? job.nodeId;
+      const exportOptions = res.result?.exportOptions
+        ?? cached?.exportOptions
+        ?? (fallbackNodeId ? { nodeId: fallbackNodeId } : undefined);
+      if (!asset && !downloadName && !exportOptions) {
+        return { result: undefined };
+      }
+      return {
+        result: {
+          ...(asset ? { asset } : {}),
+          ...(downloadName ? { downloadName } : {}),
+          ...(exportOptions ? { exportOptions } : {}),
+        } as T,
+      };
+    }
     return request<{ result?: T }>(`/jobs/${encodeURIComponent(job.id)}?projectId=${encodeURIComponent(job.projectId)}`, { cache: 'no-store' });
   },
 
@@ -809,7 +913,7 @@ export const api = {
     return unwrap<WorkflowJob[]>(data, 'jobs');
   },
 
-  async recoverVideoOrder(projectId: string, orderId: string): Promise<{ status: string; waitTimedOut?: boolean | 'needs_reconciliation'; canvas?: CanvasDocument }> {
+  async recoverVideoOrder(projectId: string, orderId: string): Promise<{ status: string; waitTimedOut?: boolean | 'needs_reconciliation'; recovering?: boolean; settled?: boolean; canvas?: CanvasDocument }> {
     return request(`/projects/${encodeURIComponent(projectId)}/video-orders/${encodeURIComponent(orderId)}/recover`, {
       method: 'POST', body: '{}',
     });
@@ -901,13 +1005,16 @@ export const api = {
   async listTemplatesWithStatus(opts?: {
     locale?: string;
     refresh?: boolean;
+    full?: boolean;
   }): Promise<{ templates: WorkflowTemplate[]; syncError?: string }> {
     const params = new URLSearchParams();
     if (opts?.locale) params.set('locale', opts.locale);
     if (opts?.refresh) params.set('refresh', '1');
+    if (isCloud() && !opts?.full) params.set('view', 'summary');
     const qs = params.toString();
+    const prefix = isCloudGuest() ? '/public' : (isCloud() ? '/projects' : '');
     const data = await request<unknown>(
-      (isCloud() ? '/projects' : '') + (qs ? `/templates?${qs}` : '/templates'),
+      prefix + (qs ? `/templates?${qs}` : '/templates'),
       opts?.refresh ? { cache: 'no-store' } : undefined,
     );
     const templates = unwrap<WorkflowTemplate[]>(data, 'templates');
@@ -922,7 +1029,7 @@ export const api = {
     return { templates, syncError };
   },
 
-  async listTemplates(opts?: { locale?: string; refresh?: boolean }): Promise<WorkflowTemplate[]> {
+  async listTemplates(opts?: { locale?: string; refresh?: boolean; full?: boolean }): Promise<WorkflowTemplate[]> {
     const { templates } = await this.listTemplatesWithStatus(opts);
     return templates;
   },
@@ -933,8 +1040,9 @@ export const api = {
   ): Promise<TemplatePreviewResponse> {
     const query = opts?.locale ? `?locale=${encodeURIComponent(opts.locale)}` : '';
     try {
+      const prefix = isCloudGuest() ? '/public' : '/projects';
       return await request<TemplatePreviewResponse>(
-        `/projects/templates/${encodeURIComponent(templateId)}/preview${query}`,
+        `${prefix}/templates/${encodeURIComponent(templateId)}/preview${query}`,
         { signal: opts?.signal },
       );
     } catch (error) {

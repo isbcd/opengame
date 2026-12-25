@@ -1,4 +1,4 @@
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
 import { NativeSelect } from "../ui/FormField";
 import { Select } from "../ui/Select";
 import { PropertyLabel } from "./PropertyLabel";
@@ -102,7 +102,7 @@ export function FlatSelectRow({
           <SelectArrow />
         </label>}
         {tier === "explicitCustom" && onReset && (
-          <IconButton variant="plain" aria-label={t("Remove and fall back to default")}
+          <Button variant="plain" aria-label={t("Remove and fall back to default")}
             type="button"
             data-flat-select-reset="true"
             title={t("Remove and fall back to default")}
@@ -112,8 +112,9 @@ export function FlatSelectRow({
               onReset();
             }}
             className="shrink-0 text-panel-text-3 opacity-0 transition-opacity hover:text-panel-text-1 group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-40"
-            icon={<RotateCcw size={11} />}
-          />
+          >
+            <RotateCcw size={11} />
+          </Button>
         )}
       </span>
     </div>

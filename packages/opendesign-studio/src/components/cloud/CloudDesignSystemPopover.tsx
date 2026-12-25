@@ -1,5 +1,6 @@
 import { Brush, Check, ChevronDown, Search, X } from '../../shims/lucide-icons';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from 'open-design-ui/popover';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useI18n } from '../../i18n';
@@ -89,16 +90,12 @@ export function CloudDesignSystemPopover({
       </PopoverTrigger>
       <PopoverContent side="top" align="start" sideOffset={8} className={styles.popover}>
         <div className={styles.header}>
-          <label className={styles.search}>
-            <Search size={14} />
-            <input
-              type="search"
-              value={query}
-              placeholder={isZh ? '搜索设计体系…' : 'Search design systems…'}
-              aria-label={isZh ? '搜索设计体系' : 'Search design systems'}
-              onChange={event => setQuery(event.currentTarget.value)}
-            />
-            {query && (
+          <Input
+            type="search"
+            size="small"
+            className={styles.search}
+            prefix={<Search size={14} />}
+            suffix={query ? (
               <Button
                 type="button"
                 variant="plain"
@@ -109,8 +106,12 @@ export function CloudDesignSystemPopover({
               >
                 <X size={12} />
               </Button>
-            )}
-          </label>
+            ) : undefined}
+            value={query}
+            placeholder={isZh ? '搜索设计体系…' : 'Search design systems…'}
+            aria-label={isZh ? '搜索设计体系' : 'Search design systems'}
+            onChange={event => setQuery(event.currentTarget.value)}
+          />
           {selected && (
             <Button
               type="button"

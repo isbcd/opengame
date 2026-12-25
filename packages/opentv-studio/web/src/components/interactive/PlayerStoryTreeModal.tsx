@@ -1,10 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Controls, Position, ReactFlow } from '@xyflow/react';
 import reactFlowCss from '@xyflow/react/dist/style.css?inline';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Modal } from 'open-design-ui/modal';
 import RiArrowGoBackLine from 'open-design-ui/icons/arrow-go-back-line';
-import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiLockLine from 'open-design-ui/icons/lock-line';
 import { getInteractivePlayerCopy } from '@/i18n/interactive-player';
 import { getSpoilerSafeTree } from '@shared/interactive-engine';
@@ -26,20 +25,17 @@ export interface PlayerStoryTreeModalProps {
 export function PlayerStoryTreeModal({
   open, story, session, authorRevealAll, onRewind, onRewindLastChoice, onClose, locale,
 }: PlayerStoryTreeModalProps) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [ready, setReady] = useState(false);
   const [playerView, setPlayerView] = useState(false);
   const copy = getInteractivePlayerCopy(locale);
   const reveal = authorRevealAll && !playerView;
-  useLayoutEffect(() => {
-    const element = dialog.current;
-    if (!open || !element) {
+  useEffect(() => {
+    if (!open) {
       setReady(false);
       return;
     }
-    element.showModal();
-    setReady(true);
-    return () => element.close();
+    const frame = window.requestAnimationFrame(() => setReady(true));
+    return () => window.cancelAnimationFrame(frame);
   }, [open]);
   if (!open) return null;
 
@@ -75,30 +71,37 @@ export function PlayerStoryTreeModal({
     style: { stroke: 'var(--otv-text-2)', strokeDasharray: locked ? '5 5' : undefined },
   }));
   return (
-    <dialog ref={dialog} className="otv-ig-tree-modal" data-testid="player-tree-modal"
-      aria-label={copy.storyTree} onCancel={onClose}
-      style={{ width: 'min(1440px, 94vw)', margin: 'auto', padding: 'var(--od-space-16)', maxHeight: '85dvh', overflow: 'auto', background: 'var(--otv-surface-1)',
-        color: 'var(--otv-text-1)', border: '1px solid var(--otv-border)', borderRadius: 'var(--otv-radius-lg)' }}>
-      <header className="otv-ig-toolbar" style={{ display: 'flex', gap: 'var(--od-space-10)', flexWrap: 'wrap', alignItems: 'center' }}>
-        <strong style={{ marginInlineEnd: 'auto' }}>
-          {copy.progress(progress)}
-        </strong>
-        {authorRevealAll && <Button size="sm" variant="outline" data-testid="tree-toggle-view"
-          onClick={() => setPlayerView(!playerView)}>{reveal ? copy.playerView : copy.fullTree}</Button>}
-        <Button icon={<RiArrowGoBackLine />} disabled={!session.lastChoiceNodeId} data-testid="tree-rewind-last-choice"
-          onClick={() => { onRewindLastChoice(); onClose(); }}>{copy.lastChoice}</Button>
-        <IconButton variant="ghost" size="sm" icon={<RiCloseLine />} aria-label={copy.close} onClick={onClose} />
-      </header>
-      <progress style={{ marginBlock: 'var(--od-space-12)' }} max={100} value={progress.unlockPercent} />
-      <div className="otv-ig-tree-graph" style={{ height: 'min(58dvh, 560px)' }}>
-        <LazyStyle id="react-flow" css={reactFlowCss} />
-        {ready && <ReactFlow key={reveal ? 'author' : 'player'} nodes={nodes} edges={edges} fitView fitViewOptions={{ padding: 0.06, maxZoom: 1.1 }} minZoom={0.1}
-          proOptions={{ hideAttribution: true }}
-          nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} nodesFocusable={false}
-          edgesFocusable={false} deleteKeyCode={null}>
-          <Controls showInteractive={false} />
-        </ReactFlow>}
+    <Modal
+      open={open}
+      title={copy.storyTree}
+      labels={{ close: copy.close }}
+      footer={null}
+      className="otv-od-modal-flex otv-ig-tree-modal"
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
+      }}
+    >
+      <div className="otv-ig-tree-content" data-testid="player-tree-modal">
+        <header className="otv-ig-toolbar" style={{ display: 'flex', gap: 'var(--od-space-10)', flexWrap: 'wrap', alignItems: 'center' }}>
+          <strong style={{ marginInlineEnd: 'auto' }}>
+            {copy.progress(progress)}
+          </strong>
+          {authorRevealAll && <Button size="sm" variant="outline" data-testid="tree-toggle-view"
+            onClick={() => setPlayerView(!playerView)}>{reveal ? copy.playerView : copy.fullTree}</Button>}
+          <Button icon={<RiArrowGoBackLine />} disabled={!session.lastChoiceNodeId} data-testid="tree-rewind-last-choice"
+            onClick={() => { onRewindLastChoice(); onClose(); }}>{copy.lastChoice}</Button>
+        </header>
+        <progress style={{ marginBlock: 'var(--od-space-12)' }} max={100} value={progress.unlockPercent} />
+        <div className="otv-ig-tree-graph" style={{ height: 'min(58dvh, 560px)' }}>
+          <LazyStyle id="react-flow" css={reactFlowCss} />
+          {ready && <ReactFlow key={reveal ? 'author' : 'player'} nodes={nodes} edges={edges} fitView fitViewOptions={{ padding: 0.06, maxZoom: 1.1 }} minZoom={0.1}
+            proOptions={{ hideAttribution: true }}
+            nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} nodesFocusable={false}
+            edgesFocusable={false} deleteKeyCode={null}>
+            <Controls showInteractive={false} />
+          </ReactFlow>}
+        </div>
       </div>
-    </dialog>
+    </Modal>
   );
 }

@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Dialog } from '@base-ui/react/dialog';
 import { Popover } from '@base-ui/react/popover';
 import { Button } from 'open-design-ui/button';
 import { brandCatalogFile, type BrandCatalog, type BrandCatalogEntry } from '../../../shared/brand-catalog';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
+import { Modal } from 'open-design-ui/modal';
 import { useI18n } from '../i18n/I18n';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import { BrandKitLivePreview } from '../motion/BrandKitLivePreview';
 import { brandFile, brandRequest, loadBrandKits, type BrandKit } from '../motion/brandKitClient';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import './design.css';
-import { RiCloseLine, RiEyeLine, RiPaletteLine } from 'open-design-ui/icons';
+import { RiEyeLine, RiPaletteLine } from 'open-design-ui/icons';
 
 export type SelectedBrandKit = {
   id: string;
@@ -141,10 +141,13 @@ export function BrandKitPicker({
             <Popover.Popup className="om-design-popover om-design-bk-popover">
               <div className="om-design-bk-split">
                 <div className="om-design-bk-list-col">
-                  <input
+                  <Input
                     type="search"
+                    size="default"
                     className="om-design-input"
+                    inputClassName="px-0"
                     style={{ minWidth: 0, width: '100%' }}
+                    aria-label={t('Search Brand Kits…')}
                     placeholder={t('Search Brand Kits…')}
                     value={query}
                     onChange={e => setQuery(e.target.value)}
@@ -172,7 +175,7 @@ export function BrandKitPicker({
                           <span className="om-design-bk-row-name">{kit.name}</span>
                           <span className="om-design-muted" style={{ fontSize: 11 }}>{kit.category}</span>
                         </Button>
-                        <IconButton size="xs"
+                        <Button variant="ghost" size="xs"
                           aria-label={t('View Brand Kit details')}
                           icon={<RiEyeLine size={14} />}
                           onClick={() => { setDetailKit(kit); setOpen(false); }}
@@ -217,63 +220,63 @@ export function BrandKitPicker({
       </Popover.Root>
 
       {/* Full Brand Kit detail dialog with live animated preview */}
-      <Dialog.Root open={Boolean(detailKit)} onOpenChange={v => { if (!v) setDetailKit(null); }}>
-        <Dialog.Portal>
-          <Dialog.Backdrop className="om-design-dialog-backdrop" />
-          <Dialog.Popup className="om-design-dialog-popup" aria-label={detailKit?.name ?? t('Brand Kit')}>
-            {detailKit && (
-              <div className="om-design-bk-detail">
-                <div className="om-design-bk-detail-head">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>{detailKit.name}</h3>
-                    <span className="om-design-badge">{detailKit.category}</span>
-                    {detailKit.appearance && <span className="om-design-badge">{detailKit.appearance}</span>}
-                  </div>
-                  <IconButton size="xs" aria-label={t('Close')} icon={<RiCloseLine size={16} />} onClick={() => setDetailKit(null)} />
-                </div>
+      {detailKit && (
+        <Modal
+          open
+          size="lg"
+          className="translate-none om-design-dialog-popup"
+          title={
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <span>{detailKit.name}</span>
+              <span className="om-design-badge">{detailKit.category}</span>
+              {detailKit.appearance && <span className="om-design-badge">{detailKit.appearance}</span>}
+            </span>
+          }
+          labels={{ close: t('Close') }}
+          onOpenChange={v => { if (!v) setDetailKit(null); }}
+          footer={
+            <div className="flex w-full items-center justify-between gap-2">
+              {detailKit.websiteUrl ? (
+                <a href={detailKit.websiteUrl} target="_blank" rel="noopener noreferrer" className="om-design-muted underline">
+                  {detailKit.websiteUrl}
+                </a>
+              ) : <span />}
+              <div className="flex gap-2">
+                <Button type="button" size="xs" variant="ghost" onClick={() => setDetailKit(null)}>{t('Close')}</Button>
+                <Button type="button" size="xs" variant="primary" onClick={() => { onSelect(detailKit); setDetailKit(null); }}>
+                  {t('Use Brand Kit')}
+                </Button>
+              </div>
+            </div>
+          }
+        >
+          <div className="om-design-bk-detail">
+            <div className="om-design-bk-detail-stage">
+              {detailKit.catalogId ? (
+                <BrandKitLivePreview
+                  id={detailKit.catalogId}
+                  poster={brandCatalogFile(detailKit.catalogId, 'poster.svg')}
+                  enabled={true}
+                />
+              ) : detailKit.posterUrl ? (
+                <img src={detailKit.posterUrl} alt={detailKit.name} className="size-full object-cover" />
+              ) : null}
+            </div>
 
-                <div className="om-design-bk-detail-stage">
-                  {detailKit.catalogId ? (
-                    <BrandKitLivePreview
-                      id={detailKit.catalogId}
-                      poster={brandCatalogFile(detailKit.catalogId, 'poster.svg')}
-                      enabled={true}
-                    />
-                  ) : detailKit.posterUrl ? (
-                    <img src={detailKit.posterUrl} alt={detailKit.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                  ) : null}
-                </div>
+            {detailKit.description && (
+              <p className="m-0 text-step-13/relaxed text-text-muted">{detailKit.description}</p>
+            )}
 
-                {detailKit.description && (
-                  <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5, color: 'var(--motion-muted)' }}>{detailKit.description}</p>
-                )}
-
-                {detailKit.tags.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                    {detailKit.tags.slice(0, 8).map(tag => (
-                      <span key={tag} className="om-design-badge">{tag}</span>
-                    ))}
-                  </div>
-                )}
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                  {detailKit.websiteUrl ? (
-                    <a href={detailKit.websiteUrl} target="_blank" rel="noopener noreferrer" className="om-design-muted" style={{ textDecoration: 'underline' }}>
-                      {detailKit.websiteUrl}
-                    </a>
-                  ) : <span />}
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <Button type="button" size="xs" variant="ghost" onClick={() => setDetailKit(null)}>{t('Close')}</Button>
-                    <Button type="button" size="xs" variant="primary" onClick={() => { onSelect(detailKit); setDetailKit(null); }}>
-                      {t('Use Brand Kit')}
-                    </Button>
-                  </div>
-                </div>
+            {detailKit.tags.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {detailKit.tags.slice(0, 8).map(tag => (
+                  <span key={tag} className="om-design-badge">{tag}</span>
+                ))}
               </div>
             )}
-          </Dialog.Popup>
-        </Dialog.Portal>
-      </Dialog.Root>
+          </div>
+        </Modal>
+      )}
     </>
   );
 }

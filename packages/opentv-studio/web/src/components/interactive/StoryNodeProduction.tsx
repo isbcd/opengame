@@ -1,6 +1,9 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Button } from 'open-design-ui/button';
+import { Checkbox } from 'open-design-ui/checkbox';
 import { Divider } from 'open-design-ui/divider';
+import { Input } from 'open-design-ui/input';
+import { InputNumber } from 'open-design-ui/input-number';
 import RiArrowGoBackLine from 'open-design-ui/icons/arrow-go-back-line';
 import RiVideoAddLine from 'open-design-ui/icons/video-add-line';
 import { getIncomingParentNodeIds, getStoryNodeProductionStage, resolveBranchInteraction } from '@shared/interactive-engine';
@@ -24,7 +27,7 @@ export function StoryText({ label, value, change, multiline, testId }: {
 }) {
   return <label className="otv-ig-field">{label}
     {multiline ? <textarea data-testid={testId} rows={3} value={value ?? ''} onChange={event => change(event.target.value)} />
-      : <input data-testid={testId} value={value ?? ''} onChange={event => change(event.target.value)} />}
+      : <Input size="small" data-testid={testId} value={value ?? ''} onChange={event => change(event.target.value)} />}
   </label>;
 }
 
@@ -32,20 +35,31 @@ export function StoryNumber({ label, value, change, min, max, step = 'any', clea
   label: string; value?: number; change: (next: number) => void; min?: number; max?: number;
   step?: number | 'any'; clear?: () => void;
 }) {
-  const [draft, setDraft] = useState<string>();
-  return <label className="otv-ig-field">{label}
-    <input type="number" min={min} max={max} step={step} value={draft ?? value ?? ''}
-      onBlur={() => setDraft(undefined)} onChange={event => {
-        const input = event.currentTarget;
-        setDraft(!input.value || input.validity.rangeUnderflow ? input.value : undefined);
-        if (!input.value) {
+  const id = useId();
+  const numericStep = typeof step === 'number' ? step : undefined;
+  const precision = step === 'any' ? 4 : step === 1 ? 0 : undefined;
+  return <div className="otv-ig-field">
+    <label htmlFor={id}>{label}</label>
+    <InputNumber
+      id={id}
+      size="small"
+      controls={false}
+      min={min}
+      max={max}
+      step={numericStep}
+      precision={precision}
+      value={typeof value === 'number' && Number.isFinite(value) ? value : null}
+      onValueChange={next => {
+        if (next === null) {
           clear?.();
           return;
         }
-        const number = step === 1 ? Math.round(input.valueAsNumber) : input.valueAsNumber;
-        if (Number.isFinite(number)) change(Math.min(max ?? Infinity, Math.max(min ?? -Infinity, number)));
-      }} />
-  </label>;
+        if (!Number.isFinite(next)) return;
+        const number = step === 1 ? Math.round(next) : next;
+        change(Math.min(max ?? Infinity, Math.max(min ?? -Infinity, number)));
+      }}
+    />
+  </div>;
 }
 
 export function Select<Value extends string>({ label, value, options, change, testId }: {
@@ -154,9 +168,13 @@ export function BranchEditor({ story, node, copy, branch, change }: Fields & {
       {mode === 'prop_drag' && <StoryText label={copy.dropTarget} value={dropTarget.label}
         change={label => change({ dropTarget: { ...dropTarget, label } })} />}
       {extra && <div className="otv-ig-pair"><Coordinates copy={copy} point={extra} change={moveExtra} /></div>}
-      <label><input type="checkbox" checked={branch.allowButtonFallback !== false}
-        onChange={event => change({ allowButtonFallback: event.target.checked })} />
-        {copy.showChoiceButtons}</label>
+      <Checkbox
+        className="otv-ig-checkbox"
+        checked={branch.allowButtonFallback !== false}
+        onChange={event => change({ allowButtonFallback: event.target.checked })}
+      >
+        {copy.showChoiceButtons}
+      </Checkbox>
     </>}
   </section>;
 }
@@ -246,15 +264,27 @@ function Production({ editor, disabled, onGenerate }: {
     </div>
     {(parent && hasMedia(parent) || hasReferences) && <div className="otv-ig-continuity">
       {parent && hasMedia(parent) && <>
-        <label><input type="checkbox" checked={continuing}
-          onChange={event => setInherit(event.target.checked)} />{copy.continueScene}</label>
+        <Checkbox
+          className="otv-ig-checkbox"
+          checked={continuing}
+          onChange={event => setInherit(event.target.checked)}
+        >
+          {copy.continueScene}
+        </Checkbox>
         {parents.filter(hasMedia).length > 1 && <SelectDropdown variant="outline" ariaLabel={copy.previousScene}
           value={parent.id} onValueChange={setParentId} menuStyle={{ maxWidth: 300 }}
           options={parents.filter(hasMedia).map(item => ({ value: item.id, label: `${item.code} · ${item.title}` }))} />}
         {continuing && <span className="otv-ig-chip">{copy.from} {parent.code} · {parent.title}</span>}
       </>}
-      {hasReferences && <label><input type="checkbox" checked={useReferences}
-        onChange={event => setUseReferences(event.target.checked)} />{copy.usePortraits}</label>}
+      {hasReferences && (
+        <Checkbox
+          className="otv-ig-checkbox"
+          checked={useReferences}
+          onChange={event => setUseReferences(event.target.checked)}
+        >
+          {copy.usePortraits}
+        </Checkbox>
+      )}
     </div>}
     <div className="otv-ig-production-actions">
       <Button size="sm" variant="secondary" data-testid="inspector-gen-image" disabled={disabled}
@@ -373,11 +403,15 @@ export function Media({ editor, props }: { editor: Editor; props: StoryNodeInspe
     </div>
     {media.previousMedia && <Button size="xs" variant="outline" icon={<RiArrowGoBackLine />} disabled={pending}
       onClick={() => run(() => props.onRevertMedia(node.id))}>{copy.undoReplace}</Button>}
-    {(media.kind === 'placeholder' || media.kind === 'storyboard') && <label>
-      <input type="checkbox" checked={!!media.placeholderConfirmed}
-        onChange={input => update({ media: { ...media, placeholderConfirmed: input.target.checked } })} />
-      {copy.allowStoryboard}
-    </label>}
+    {(media.kind === 'placeholder' || media.kind === 'storyboard') && (
+      <Checkbox
+        className="otv-ig-checkbox"
+        checked={!!media.placeholderConfirmed}
+        onChange={input => update({ media: { ...media, placeholderConfirmed: input.target.checked } })}
+      >
+        {copy.allowStoryboard}
+      </Checkbox>
+    )}
     {(bounds.length > 0 || issues.length > 0) && <div className="otv-ig-block" role="alert" data-severity="error">
       <strong>{copy.timingOutOfBounds}</strong>
       {(bounds.length ? bounds : issues.map(issue => issue.message)).map((text, index) => <div key={index}>{text}</div>)}

@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WebPublishStatusResponse } from '../../../shared/web-publish';
 import { sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
@@ -196,7 +195,7 @@ export function GameShareStatsCard({
           </span>
           <span className="om-game-share-card-head-tools">
             <span className="om-game-share-card-pill">{t('Live · Ready to share')}</span>
-            <IconButton
+            <Button
               variant="plain"
               className="om-game-share-card-icon-btn"
               aria-label={t('Refresh status')}
@@ -206,8 +205,9 @@ export function GameShareStatsCard({
                 trackStatsClick('refresh_status');
                 void loadStatus(true, false);
               }}
-              icon={<RiRefreshLine size={14} className={refreshing ? 'om-web-publish-spin' : undefined} />}
-            />
+            >
+              <RiRefreshLine size={14} className={refreshing ? 'om-web-publish-spin' : undefined} />
+            </Button>
           </span>
         </div>
         <p className="om-game-share-card-copy">
@@ -259,14 +259,15 @@ export function GameShareStatsCard({
           <strong>{t('Live play data')}</strong>
         </span>
         <span className="om-game-share-card-head-tools">
-          <IconButton
+          <Button
             variant="plain"
             className="om-game-share-card-icon-btn"
             aria-label={t(copied ? 'Share link copied' : 'Copy share link')}
             title={t(copied ? 'Share link copied' : 'Copy share link')}
             onClick={() => void handleCopy()}
-            icon={(copied ? <RiCheckLine size={14} /> : <RiFileCopyLine size={14} />)}
-          />
+          >
+            {copied ? <RiCheckLine size={14} /> : <RiFileCopyLine size={14} />}
+          </Button>
           <a
             className="om-game-share-card-icon-btn"
             href={pub.url}
@@ -278,7 +279,7 @@ export function GameShareStatsCard({
           >
             <RiExternalLinkLine size={14} />
           </a>
-          <IconButton
+          <Button
             variant="plain"
             className="om-game-share-card-icon-btn"
             aria-label={t('Refresh status')}
@@ -288,8 +289,9 @@ export function GameShareStatsCard({
               trackStatsClick('refresh_status');
               void loadStatus(true, false);
             }}
-            icon={<RiRefreshLine size={14} className={refreshing ? 'om-web-publish-spin' : undefined} />}
-          />
+          >
+            <RiRefreshLine size={14} className={refreshing ? 'om-web-publish-spin' : undefined} />
+          </Button>
         </span>
       </div>
 

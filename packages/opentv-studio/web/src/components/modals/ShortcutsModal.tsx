@@ -1,7 +1,7 @@
 import { ModalDialog, ModalTitle } from './ModalDialog';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiKeyboardBoxLine from 'open-design-ui/icons/keyboard-box-line';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import { isCloud } from '../../api/cloud';
 import { useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
@@ -56,7 +56,7 @@ export function ShortcutsModal() {
             <RiKeyboardBoxLine size={16} />
             <ModalTitle className="otv-modal-title">{t.modals.shortcutsTitle}</ModalTitle>
           </div>
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="md"

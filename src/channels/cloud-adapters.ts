@@ -24,8 +24,95 @@ import type {
 } from './types.ts';
 
 const MAX_CHANNEL_ARTIFACT_BYTES = 15 * 1024 * 1024;
-const ASSET_PATH_RE = /\/(?:motion-api|cloud-api|api)\/assets\/([a-zA-Z0-9_-]+)\/versions\/([a-zA-Z0-9_-]+)\/(?:file|media)/;
-const FILE_CONTENT_PATH_RE = /\/(?:motion-api|cloud-api|api)\/super-agent\/file-content$/i;
+const MAX_CHANNEL_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;
+const RELATIVE_URL_PATH_RE = /^\/(?![/\\])/;
+const ASSET_PATH_RE = /^\/(?:motion-api|cloud-api|api)\/assets\/([a-zA-Z0-9_-]+)\/versions\/([a-zA-Z0-9_-]+)\/(?:file|media)$/i;
+const FILE_CONTENT_PATH_RE = /^\/(?:motion-api|cloud-api|api)\/super-agent\/file-content$/i;
+const INLINE_IMAGE_EXT_BY_MIME: Readonly<Record<string, string>> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'image/bmp': '.bmp',
+  'image/tiff': '.tiff',
+  'image/x-icon': '.ico',
+  'image/heic': '.heic',
+};
+
+async function collectBoundedChunks(
+  body: AsyncIterable<Uint8Array>,
+  maxBytes: number,
+): Promise<Buffer | null> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of body) {
+    const buf = Buffer.from(chunk);
+    total += buf.byteLength;
+    if (total > maxBytes) return null;
+    chunks.push(buf);
+  }
+  if (total === 0) return null;
+  return Buffer.concat(chunks, total);
+}
+
+async function disposeAsyncBody(body: AsyncIterable<Uint8Array>): Promise<void> {
+  try {
+    // Entering `for await` starts an `async function*` generator so `break` triggers its `finally` cleanup.
+    for await (const _chunk of body) {
+      break;
+    }
+  } catch {
+    // fail-open: best-effort stream cleanup before falling back
+  }
+}
+
+function withExtension(filename: string, ext: string): string {
+  const cleaned = filename.replace(/\.[^./\\]+$/, '').trim() || 'artifact';
+  return `${cleaned}${ext}`;
+}
+
+function parseOriginScopedUrl(rawUrl: string, expectedOrigin: string | null): URL | null {
+  const isRelative = RELATIVE_URL_PATH_RE.test(rawUrl);
+  const baseOrigin = expectedOrigin ?? 'http://localhost';
+  try {
+    const parsed = new URL(rawUrl, baseOrigin);
+    if (isRelative) {
+      return parsed.origin === baseOrigin ? parsed : null;
+    }
+    return expectedOrigin && parsed.origin === expectedOrigin ? parsed : null;
+  } catch {
+    // fail-open: ignore malformed URL candidates
+    return null;
+  }
+}
+
+function extractLibraryAssetRef(
+  artifact: ChannelArtifactSummary,
+  appOrigin: string,
+): { assetId: string; versionId: string } | null {
+  if (artifact.assetId && artifact.versionId) {
+    return { assetId: artifact.assetId, versionId: artifact.versionId };
+  }
+  let expectedOrigin: string | null = null;
+  try {
+    expectedOrigin = new URL(appOrigin).origin;
+  } catch {
+    expectedOrigin = null;
+  }
+  for (const candidateUrl of [artifact.downloadUrl, artifact.previewUrl, artifact.url]) {
+    if (!candidateUrl) continue;
+    const parsed = parseOriginScopedUrl(candidateUrl, expectedOrigin);
+    if (!parsed) continue;
+    const match = ASSET_PATH_RE.exec(parsed.pathname);
+    if (match) {
+      return {
+        assetId: artifact.assetId || match[1]!,
+        versionId: artifact.versionId || match[2]!,
+      };
+    }
+  }
+  return null;
+}
 
 const ARTIFACT_MIME_BY_EXT: Readonly<Record<string, string>> = {
   png: 'image/png',
@@ -71,27 +158,22 @@ function parseWorkspaceFileRef(
   }
   for (const rawUrl of [artifact.downloadUrl, artifact.previewUrl, artifact.url]) {
     if (!rawUrl) continue;
-    try {
-      const isRelative = rawUrl.startsWith('/');
-      const parsed = new URL(rawUrl, expectedOrigin ?? 'http://localhost');
-      if (!isRelative && (!expectedOrigin || parsed.origin !== expectedOrigin)) continue;
-      if (!FILE_CONTENT_PATH_RE.test(parsed.pathname)) continue;
-      // Never forward custom/registered rootId into bridge.readModelFile.
-      if (parsed.searchParams.get('rootId')?.trim()) continue;
-      const urlChatId = parsed.searchParams.get('chatId')?.trim();
-      if (urlChatId && urlChatId !== chatId) continue;
-      const relPath = parsed.searchParams.get('path')?.trim() ?? '';
-      if (!relPath) continue;
-      const rootKey = parsed.searchParams.get('rootKey')?.trim() || `workspace:${chatId}`;
-      if (!isAllowedWorkspaceRootKey(rootKey, chatId, artifact.projectId)) continue;
-      return {
-        chatId,
-        rootKey,
-        path: relPath,
-      };
-    } catch {
-      // fail-open: ignore malformed artifact URL candidates
-    }
+    const parsed = parseOriginScopedUrl(rawUrl, expectedOrigin);
+    if (!parsed) continue;
+    if (!FILE_CONTENT_PATH_RE.test(parsed.pathname)) continue;
+    // Never forward custom/registered rootId into bridge.readModelFile.
+    if (parsed.searchParams.get('rootId')?.trim()) continue;
+    const urlChatId = parsed.searchParams.get('chatId')?.trim();
+    if (urlChatId && urlChatId !== chatId) continue;
+    const relPath = parsed.searchParams.get('path')?.trim() ?? '';
+    if (!relPath) continue;
+    const rootKey = parsed.searchParams.get('rootKey')?.trim() || `workspace:${chatId}`;
+    if (!isAllowedWorkspaceRootKey(rootKey, chatId, artifact.projectId)) continue;
+    return {
+      chatId,
+      rootKey,
+      path: relPath,
+    };
   }
   const relPath = artifact.filePath?.trim();
   if (relPath) {
@@ -195,7 +277,8 @@ export function createCloudChannelAdapters(deps: {
   resolveTrackingActor: (owner: ChannelOwner) => Promise<CloudTrackingBridgeActor | undefined>;
   authStore: Pick<AuthStore, 'findMembership'>;
   authMode: AuthContext['authMode'];
-  assets: Pick<AssetLibraryService, 'openAssetVersionFile'>;
+  assets: Pick<AssetLibraryService, 'openAssetVersionFile'>
+    & Partial<Pick<AssetLibraryService, 'getAssetVersionMetadata' | 'openAssetThumbnail'>>;
   publishApprovals: CloudPublishApprovalPort;
   appOrigin: string;
   publication?: CloudPublicationPort;
@@ -257,43 +340,94 @@ export function createCloudChannelAdapters(deps: {
       });
       if (!membership) return null;
 
-      let assetId = artifact.assetId;
-      let versionId = artifact.versionId;
-      if (!assetId || !versionId) {
-        const candidateUrl = artifact.downloadUrl ?? artifact.previewUrl ?? artifact.url ?? '';
-        const match = ASSET_PATH_RE.exec(candidateUrl);
-        if (match) {
-          assetId = assetId || match[1];
-          versionId = versionId || match[2];
-        }
-      }
-      if (assetId && versionId) {
-        try {
-          const actor: AuthContext = {
-            workspaceId: owner.workspaceId,
-            userId: owner.ownerId,
-            role: membership.role,
-            scopes: ['projects:read', 'assets:read'],
-            authMode: deps.authMode,
-            authMethod: 'session_cookie',
-            entry: 'web',
-          };
-          const opened = await deps.assets.openAssetVersionFile(
-            actor,
-            { assetId, versionId },
-            { allowTrash: true, maxBytes: MAX_CHANNEL_ARTIFACT_BYTES },
-          );
-          const chunks: Buffer[] = [];
-          for await (const chunk of opened.body) {
-            chunks.push(Buffer.from(chunk));
+      const assetRef = extractLibraryAssetRef(artifact, deps.appOrigin);
+      if (assetRef) {
+        const { assetId, versionId } = assetRef;
+        const actor: AuthContext = {
+          workspaceId: owner.workspaceId,
+          userId: owner.ownerId,
+          role: membership.role,
+          scopes: ['projects:read', 'assets:read'],
+          authMode: deps.authMode,
+          authMethod: 'session_cookie',
+          entry: 'web',
+        };
+        const isImageArtifact = artifact.kind === 'asset-image' || /^image\/(?!svg\+xml)/i.test(artifact.mimeType ?? '');
+        const maxFileBytes = isImageArtifact ? MAX_CHANNEL_INLINE_IMAGE_BYTES : MAX_CHANNEL_ARTIFACT_BYTES;
+        let shouldTryThumbnail = false;
+        let openOriginalSkipped = false;
+
+        if (isImageArtifact && deps.assets.getAssetVersionMetadata && deps.assets.openAssetThumbnail) {
+          try {
+            const meta = await deps.assets.getAssetVersionMetadata(actor, { assetId, versionId }, { allowTrash: true });
+            const metaMime = (meta.mimeType || '').split(';')[0]?.trim().toLowerCase() ?? '';
+            if (meta.sizeBytes > MAX_CHANNEL_INLINE_IMAGE_BYTES || !INLINE_IMAGE_EXT_BY_MIME[metaMime]) {
+              shouldTryThumbnail = true;
+              openOriginalSkipped = true;
+            }
+          } catch {
+            // fail-open: proceed to openAssetVersionFile which handles missing/unavailable assets cleanly.
           }
-          return {
-            bytes: Buffer.concat(chunks),
-            mimeType: opened.metadata.mimeType || artifact.mimeType || 'application/octet-stream',
-            filename: opened.metadata.filename || artifact.title || `artifact-${assetId}`,
-          };
-        } catch {
-          // fail-open: fall back to workspace/Shelf file read below if library asset is unavailable.
+        }
+
+        if (!openOriginalSkipped) {
+          try {
+            const opened = await deps.assets.openAssetVersionFile(
+              actor,
+              { assetId, versionId },
+              { allowTrash: true, maxBytes: maxFileBytes },
+            );
+            const rawMime = opened.metadata.mimeType || artifact.mimeType || 'application/octet-stream';
+            const cleanMime = rawMime.split(';')[0]?.trim().toLowerCase() ?? '';
+            const isInlineFriendlyImage = Boolean(INLINE_IMAGE_EXT_BY_MIME[cleanMime]);
+            if (!isImageArtifact || isInlineFriendlyImage || !deps.assets.openAssetThumbnail) {
+              const bytes = await collectBoundedChunks(opened.body, maxFileBytes);
+              if (bytes) {
+                return {
+                  bytes,
+                  mimeType: rawMime,
+                  filename: opened.metadata.filename || artifact.title || `artifact-${assetId}`,
+                };
+              }
+              shouldTryThumbnail = isImageArtifact;
+            } else {
+              await disposeAsyncBody(opened.body);
+              shouldTryThumbnail = true;
+            }
+          } catch (err) {
+            // Oversize raster images (>10 MB) can fall back to an inline w960 JPEG thumbnail so Feishu/IM previews still render.
+            const isOversize = err instanceof CloudError && err.status === 413;
+            shouldTryThumbnail = isImageArtifact && isOversize;
+          }
+        }
+
+        if (shouldTryThumbnail && deps.assets.openAssetThumbnail) {
+          try {
+            const thumb = await deps.assets.openAssetThumbnail(
+              actor,
+              { assetId, versionId },
+              { spec: 'w960' },
+            );
+            if (thumb.body) {
+              const thumbMime = (thumb.contentType || '').split(';')[0]?.trim().toLowerCase() ?? '';
+              const thumbExt = INLINE_IMAGE_EXT_BY_MIME[thumbMime];
+              if (!thumbExt) {
+                // Reject uncached fallbacks returning unsupported raw formats (e.g. AVIF) instead of mislabeling them.
+                await disposeAsyncBody(thumb.body);
+              } else {
+                const thumbBytes = await collectBoundedChunks(thumb.body, MAX_CHANNEL_INLINE_IMAGE_BYTES);
+                if (thumbBytes) {
+                  return {
+                    bytes: thumbBytes,
+                    mimeType: thumbMime,
+                    filename: withExtension(artifact.title || `artifact-${assetId}`, thumbExt),
+                  };
+                }
+              }
+            }
+          } catch {
+            // fail-open: fall back to workspace/Shelf file read below if thumbnail generation fails.
+          }
         }
       }
 

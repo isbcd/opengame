@@ -1,7 +1,7 @@
 import { ModalDialog, ModalTitle } from './ModalDialog';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiQuestionLine from 'open-design-ui/icons/question-line';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import { CommunityChat } from '../common/CommunityChat';
 import { useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
@@ -18,7 +18,7 @@ export function HelpModal() {
             <RiQuestionLine size={16} />
             <ModalTitle className="otv-modal-title">{t.modals.helpTitle}</ModalTitle>
           </div>
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="md"

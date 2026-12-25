@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { useMemo } from 'react';
 import type { ScenarioBriefField, ScenarioDefinition } from '../../../../shared/scenarios';
 import { Select } from '../../components/ui';
@@ -153,11 +154,11 @@ export function BriefPromptComposer({
               title={t(field.label)}
             >
               <span className="om-blank-sizer" aria-hidden="true">{sizerText}</span>
-              <input
+              <Input
                 id={`brief-${scenario.id}-${field.id}`}
                 type={field.kind === 'url' ? 'url' : 'text'}
-                size={1}
-                className="om-blank-input"
+                className="contents"
+                inputClassName="om-blank-input h-auto flex-initial px-0"
                 value={strVal}
                 maxLength={field.maxLength}
                 placeholder={hint}

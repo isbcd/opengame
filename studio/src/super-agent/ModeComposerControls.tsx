@@ -1,5 +1,6 @@
 import { Button } from 'open-design-ui/button';
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { Input } from 'open-design-ui/input';
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { designScenarios, findDesignScenario, type DesignScenarioId } from '../../../shared/design-project';
 import {
   gameGenres,
@@ -11,7 +12,7 @@ import {
   type GameStyle,
 } from '../../../shared/game-contract';
 import { formatResolutionLabel } from '../../../shared/generation-options';
-import { type GatewayStatus, type Modality, type Model } from '../../../shared/gateway';
+import type { GatewayStatus, Modality, Model } from '../../../shared/gateway';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { cn } from '../components/ui/cn';
 import { Popover } from '../components/ui/Popover';
@@ -30,7 +31,10 @@ import {
   styleLabels,
   worldSettingLabels,
 } from '../motion/game/gameCatalogRuntime';
-import { providerRank, providerReady } from '../motion/imageMenuModels';
+import {
+  providerRank,
+  providerReady,
+} from '../motion/imageMenuModels';
 import { MediaModelPopover } from '../motion/MediaModelPopover';
 import { findPreferredTemplateModel } from '../motion/creationModels';
 import { useMediaCatalog } from '../motion/useMediaCatalog';
@@ -44,9 +48,11 @@ import {
   preferredImageModelFilters,
   preferredVideoModelFilter,
   resolveEffectiveMediaModel,
+  resolveImageWireParameters,
   resolveSubmittedMediaParameters,
   type ModelFilter,
 } from './modelParams';
+import { useComposerMonetizationGates } from './useComposerMonetizationGates';
 import { ModelParameterPills, ratioPreviewBox, type ModelParamMenuKey } from './ModelParameterPills';
 import type { SuperAgentCreationModeId, SuperAgentModeSpec } from './ModeResourceShowcase';
 import { DESIGN_DECK_ITEMS, DesignDeckArtwork } from './DesignModuleDeck';
@@ -573,22 +579,6 @@ export type MediaPromptExtra = {
   hasInputImage?: boolean;
   attachedImageReferences?: { assetId: string; versionId: string }[];
 };
-
-function resolveImageWireParameters(
-  imageScene: ImageDesignScene,
-  schemaFields: readonly { standardKey?: string; key: string }[],
-  submittedWire: Record<string, unknown>,
-): { hasNativeBackground: boolean; wireParameters: Record<string, unknown> } {
-  const hasNativeBackground = schemaFields.some(
-    field => field.standardKey === 'background' || field.key === 'background',
-  );
-  const wireParameters = imageScene === 'remove-background'
-    && hasNativeBackground
-    && submittedWire.background === undefined
-    ? { ...submittedWire, background: 'transparent' }
-    : submittedWire;
-  return { hasNativeBackground, wireParameters };
-}
 
 export function buildDesignHiddenDirective(
   options: ModeComposerOptions,
@@ -1320,6 +1310,8 @@ export function ModeComposerTopBar({
   }, [catalog, onCatalogModelsChange, onCatalogChange]);
 
   const providers = catalog?.status.providers ?? [];
+  const { modelTierFor, interceptModelSelect, resolutionGateProps } =
+    useComposerMonetizationGates({ modeId, providers, models: catalog?.models, openMenu, setOpenMenu });
 
   const getModelsFor = useMemo(() => {
     const all = catalog?.models ?? [];
@@ -1459,7 +1451,11 @@ export function ModeComposerTopBar({
         fallbackLabel={fallbackLabel}
         disabled={disabled}
         imageSettings={imageSettings && { ...imageSettings, advancedCount: imageParameters.activeAdvancedCount }}
-        onSelect={onSelect}
+        triggerAriaLabel={imageSettings
+          ? [t('Parameter settings'), (selectedModel ?? defaultRouteModel)?.label ?? fallbackLabel, imageSettings.summary].filter(Boolean).join(' · ')
+          : undefined}
+        modelTier={modelTierFor}
+        onSelect={interceptModelSelect(modality, list, onSelect)}
         onOpenModelSettings={modelProvidersEnabled ? onOpenModelSettings : undefined}
       />
     );
@@ -1487,10 +1483,11 @@ export function ModeComposerTopBar({
       <div className="om-sa-mode-field">
         <span className="om-sa-popover-label">{t('Reference website URL')}</span>
         <div className="om-sa-mode-url-row">
-          <input
+          <Input
             type="url"
             aria-label={t('Reference website URL')}
-            className="om-sa-mode-url-input"
+            className="h-auto min-w-0 flex-1 overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+            inputClassName="om-sa-mode-url-input px-0"
             aria-invalid={(isWebClone && hasUrl && !cloneHost) || undefined}
             value={isWebClone ? options.webReferenceUrl : urlDraft}
             placeholder="https://example.com"
@@ -2005,6 +2002,7 @@ export function ModeComposerTopBar({
                     hasInputImage={hasInputImage}
                     openMenu={openMenu}
                     disabled={disabled}
+                    {...resolutionGateProps('image', effectiveImageModel)}
                     onOpenMenuChange={next => setOpenMenu(next)}
                     onChange={(nextParams, field) => onChange({ imageParams: nextParams }, field ? [`imageParams.${field}`] : [])}
                   />
@@ -2412,6 +2410,7 @@ export function ModeComposerTopBar({
               hasInputImage={hasInputImage}
               openMenu={openMenu}
               disabled={disabled}
+              {...resolutionGateProps('image', effectiveImageModel)}
               onOpenMenuChange={next => setOpenMenu(next)}
               onChange={(nextParams, field) => onChange({ imageParams: nextParams }, field ? [`imageParams.${field}`] : [])}
             />
@@ -2940,6 +2939,7 @@ export function ModeComposerTopBar({
               hasInputImage={hasInputImage}
               openMenu={openMenu}
               disabled={disabled}
+              {...resolutionGateProps('video', effectiveVideoModel)}
               onOpenMenuChange={next => setOpenMenu(next)}
               onChange={(nextParams, field) => onChange({ videoParams: nextParams }, field ? [`videoParams.${field}`] : [])}
             />
@@ -3115,6 +3115,7 @@ export function ModeComposerTopBar({
           hasInputImage={hasInputImage}
           openMenu={openMenu}
           disabled={disabled}
+          {...resolutionGateProps('image', effectiveImageModel)}
           onOpenMenuChange={next => setOpenMenu(next)}
           onChange={(nextParams, field) => onChange({ imageParams: nextParams }, field ? [`imageParams.${field}`] : [])}
         />
@@ -3155,9 +3156,11 @@ export function ModeComposerTopBar({
             <div className="om-sa-mode-field">
               <span className="om-sa-popover-label">{t('Reference website URL')}</span>
               <div className="om-sa-mode-url-row">
-                <input
+                <Input
                   type="url"
-                  className="om-sa-mode-url-input"
+                  aria-label={t('Reference website URL')}
+                  className="h-auto min-w-0 flex-1 overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                  inputClassName="om-sa-mode-url-input px-0"
                   value={urlDraft}
                   placeholder="https://example.com"
                   onChange={event => setUrlDraft(event.target.value)}
@@ -3263,9 +3266,11 @@ export function ModeComposerTopBar({
             <div className="om-sa-mode-field">
               <span className="om-sa-popover-label">{t('Local project folder path')}</span>
               <div className="om-sa-mode-url-row">
-                <input
+                <Input
                   type="text"
-                  className="om-sa-mode-url-input"
+                  aria-label={t('Local project folder path')}
+                  className="h-auto min-w-0 flex-1 overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                  inputClassName="om-sa-mode-url-input px-0"
                   value={workdirDraft}
                   placeholder="/path/to/repo"
                   onChange={event => setWorkdirDraft(event.target.value)}

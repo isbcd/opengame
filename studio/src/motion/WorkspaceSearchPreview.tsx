@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useRef, useState } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { isEditableTemplate, type GalleryTemplate } from '../../../shared/catalog';
@@ -133,7 +132,7 @@ export function WorkspaceSearchPreview({
             />
           )}
           {template.previewUrl && !videoFailed && (
-            <IconButton
+            <Button
               type="button"
               variant="secondary"
               size="xs"

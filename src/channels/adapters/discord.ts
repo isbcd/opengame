@@ -26,6 +26,7 @@ export function computeDiscordGatewayIntents(config?: { groupRequireMention?: bo
 }
 
 const DISCORD_FATAL_CLOSE_CODES = new Set<number>([4004, 4010, 4011, 4012, 4013, 4014]);
+const DISCORD_NON_RESUMABLE_CLOSE_CODES = new Set<number>([4007, 4009]);
 
 export {
   buildDiscordMessagePayload,
@@ -113,10 +114,10 @@ export const discordAdapter: ChannelAdapter = {
       }
     };
 
-    const connect = async (useResume: boolean) => {
+    const connect = async (useResume: boolean, statusDetail: string | null = null) => {
       if (stopped || options?.signal?.aborted) return;
       try {
-        await callbacks.onStatus?.('connecting', null);
+        await callbacks.onStatus?.('connecting', statusDetail);
         let wsUrl = useResume && resumeUrl ? resumeUrl : '';
         if (!wsUrl) {
           const gwRes = await fetchImpl(`${DISCORD_API}/gateway/bot`, {
@@ -136,6 +137,7 @@ export const discordAdapter: ChannelAdapter = {
 
         const ws = new WebSocket(finalUrl);
         activeWs = ws;
+        let readyOrResumed = false;
 
         ws.addEventListener('message', (evt) => {
           if (stopped || activeWs !== ws) return;
@@ -184,6 +186,7 @@ export const discordAdapter: ChannelAdapter = {
             seq = null;
             try { ws.close(); } catch { /* fail-open: socket may already be closed */ }
           } else if (payload.op === 0 && payload.t === 'READY' && payload.d) {
+            readyOrResumed = true;
             backoffMs = 2000;
             const user = payload.d.user as { id?: string; username?: string; global_name?: string } | undefined;
             botUserId = user?.id;
@@ -194,6 +197,10 @@ export const discordAdapter: ChannelAdapter = {
               botUsername: user.username,
               botName: user.global_name || user.username,
             } : undefined);
+          } else if (payload.op === 0 && payload.t === 'RESUMED') {
+            readyOrResumed = true;
+            backoffMs = 2000;
+            void callbacks.onStatus?.('connected', null);
           } else if (payload.op === 0 && payload.t === 'INTERACTION_CREATE' && payload.d) {
             const interaction = payload.d;
             const interactionId = typeof interaction.id === 'string' ? interaction.id : '';
@@ -360,9 +367,17 @@ export const discordAdapter: ChannelAdapter = {
             ? `Discord Gateway closed (${code}${reason ? `: ${reason}` : ''}); reconnecting...`
             : 'Discord Gateway closed; reconnecting...';
           void callbacks.onStatus?.('connecting', detail);
+          if (
+            (code !== undefined && DISCORD_NON_RESUMABLE_CLOSE_CODES.has(code))
+            || (useResume && !readyOrResumed)
+          ) {
+            sessionId = null;
+            resumeUrl = null;
+            seq = null;
+          }
           const canResume = Boolean(sessionId && resumeUrl);
           reconnectTimer = setTimeout(() => {
-            void connect(canResume);
+            void connect(canResume, detail);
           }, backoffMs);
           backoffMs = Math.min(60_000, backoffMs * 2);
         });

@@ -4,7 +4,8 @@ import { useMvpEditor } from "../../motion/StudioHost";
 import { useI18n } from "../../i18n/I18n";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type MouseEvent } from "react";
 import type { IDockviewHeaderActionsProps } from "dockview-react";
-import { IconButton, Menu, MenuCheckboxItem, MenuItem, MenuSeparator, Tooltip } from "../ui";
+import { Button } from "open-design-ui/button";
+import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator, Tooltip } from "../ui";
 import { useDockLayoutStore } from "./dockLayoutStore";
 import { PANEL_DEFINITIONS, isPanelId, panelsInZone } from "./panelRegistry";
 import { clickMethod, trackStudioClick } from "../../motion/editorTracking";
@@ -91,7 +92,7 @@ export function DockStripActions({
       <Menu
         align="end"
         aria-label={t("Panel menu")}
-        trigger={<IconButton size="xs" className="size-ctl-sm" aria-label={t("Panel menu")} icon={<RiMoreLine size={16} />} />}
+        trigger={<Button variant="ghost" size="xs" className="size-ctl-sm" aria-label={t("Panel menu")} icon={<RiMoreLine size={16} />} />}
       >
         {menuPanels.map((id) => (
           <MenuCheckboxItem
@@ -106,7 +107,8 @@ export function DockStripActions({
         <MenuItem onClick={resetLayout}>{t("Reset layout")}</MenuItem>
       </Menu>
       <Tooltip label={maximized ? t("Restore panel") : t("Maximize panel")}>
-        <IconButton
+        <Button
+          variant="ghost"
           size="xs" className="size-ctl-sm"
           aria-label={maximized ? t("Restore panel") : t("Maximize panel")}
           icon={maximized ? <RiFullscreenExitLine size={16} /> : <RiFullscreenLine size={16} />}
@@ -114,7 +116,8 @@ export function DockStripActions({
         />
       </Tooltip>
       <Tooltip label={t("Close group")}>
-        <IconButton
+        <Button
+          variant="ghost"
           size="xs" className="size-ctl-sm"
           aria-label={t("Close group")}
           icon={<RiCloseLine size={16} />}

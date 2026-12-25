@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import type { PreparedTemplateProject } from './templateHandoff';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import { cloudInstallGuideUrl } from '../../../shared/integration';
@@ -54,7 +53,7 @@ export function TemplateCopiedHandoffCard({
   return <section className={`${styles.handoffSteps} ${styles.copiedHandoff}${className ? ` ${className}` : ''}`} role="status" aria-label={title}>
     <div className={styles.copiedHandoffHeader}>
       <strong><RiCheckLine size={14} className="motion-icon" />{title}</strong>
-      <IconButton variant="plain" className={styles.copiedHandoffClose} onClick={handleDismiss} aria-label={t('Dismiss')} icon={<RiCloseLine size={14} className="motion-icon" />} />
+      <Button variant="plain" className={styles.copiedHandoffClose} onClick={handleDismiss} aria-label={t('Dismiss')}><RiCloseLine size={14} className="motion-icon" /></Button>
     </div>
     <p>{body}</p>
     <div className={styles.copiedHandoffFooter}>

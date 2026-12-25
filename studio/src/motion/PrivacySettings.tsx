@@ -1,5 +1,5 @@
-import { IconButton } from 'open-design-ui/icon-button';
-import { useEffect, useRef, useState } from 'react';
+import { Modal } from 'open-design-ui/modal';
+import { useEffect, useState } from 'react';
 import { trackStudioClick } from './editorTracking';
 import { useI18n } from '../i18n/I18n';
 import { motionApi } from './useWorkspace';
@@ -13,12 +13,11 @@ import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 
 type Status = { enabled: boolean; preference: boolean; locked: boolean; reason?: 'test_build' | 'environment' | 'deployment' | null };
 export function PrivacySettings({ onClose, embedded = false }: { onClose: () => void; embedded?: boolean }) {
-  const { t } = useI18n(), dialog = useRef<HTMLDialogElement>(null);
+  const { t } = useI18n();
   const toast = useToast();
   const cloudGuest = useIsKnownCloudGuest();
   const showDiagnostics = useDiagnosticExportAvailable();
   const [status, setStatus] = useState<Status | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
-  useEffect(() => { if (!embedded) dialog.current?.showModal(); return () => dialog.current?.close(); }, [embedded]);
   useEffect(() => {
     if (cloudGuest) {
       setError('');
@@ -57,8 +56,17 @@ export function PrivacySettings({ onClose, embedded = false }: { onClose: () => 
     {showDiagnostics && <section className={embedded ? 'om-card om-card-stack' : undefined}><DiagnosticExport /></section>}
     <StudioToastViewport {...toast} /></>;
   if (embedded) return content;
-  return <dialog ref={dialog} className="motion-model-dialog motion-media-surface motion-privacy-dialog" aria-labelledby="privacy-settings-title" onCancel={event => { event.preventDefault(); onClose(); }}>
-    <header><h2 id="privacy-settings-title">{t('Privacy settings')}</h2><IconButton variant="plain" className="motion-media-close" aria-label={t('Close')} onClick={onClose} icon="×" /></header>
-    {content}
-  </dialog>;
+  return (
+    <Modal
+      open
+      size="lg"
+      className="motion-privacy-dialog"
+      title={t('Privacy settings')}
+      labels={{ close: t('Close') }}
+      footer={null}
+      onOpenChange={open => { if (!open) onClose(); }}
+    >
+      {content}
+    </Modal>
+  );
 }

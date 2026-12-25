@@ -63,7 +63,7 @@ import type { AgentMessage, AgentSession } from '@shared/types';
 import { BillingNotice } from '@/components/common/BillingNotice';
 import { useAppStore } from '@/store/useAppStore';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { ChangedFilesTree } from './ChangedFilesTree';
 import { ChoiceCard, type AgentChoiceCardDraft } from './ChoiceCard';
 import { SimpleMarkdown } from './SimpleMarkdown';
@@ -1191,15 +1191,16 @@ const UserMessageBubble = React.memo<{
             </time>
           )}
           {canCopy && (
-            <IconButton
+            <Button
               variant="plain"
               className="otv-icon-action otv-user-copy-btn"
               data-copied={copied ? 'true' : undefined}
               onClick={handleCopy}
               title={copied ? (isZh ? '已复制' : 'Copied') : isZh ? '复制问题' : 'Copy prompt'}
               aria-label={copied ? (isZh ? '已复制' : 'Copied') : isZh ? '复制问题' : 'Copy prompt'}
-              icon={copied ? <RiCheckLine size={12} /> : <RiFileCopyLine size={12} />}
-            />
+            >
+              {copied ? <RiCheckLine size={12} /> : <RiFileCopyLine size={12} />}
+            </Button>
           )}
         </div>
       )}
@@ -1498,32 +1499,35 @@ const TurnFooter = React.memo<{
       <div className="otv-turn-footer">
         <div className="otv-turn-footer-meta">{metaParts.join(' · ')}</div>
         <div className="otv-turn-footer-actions" role="group" aria-label={isZh ? '回复操作' : 'Response actions'}>
-          <IconButton
+          <Button
             variant="plain"
             className="otv-icon-action"
             onClick={handleCopy}
             title={isZh ? '复制回答' : 'Copy response'}
             aria-label={isZh ? '复制回答' : 'Copy response'}
-            icon={copied ? <RiCheckLine size={12} /> : <RiFileCopyLine size={12} />}
-          />
-          <IconButton
+          >
+            {copied ? <RiCheckLine size={12} /> : <RiFileCopyLine size={12} />}
+          </Button>
+          <Button
             variant="plain"
             className={`otv-icon-action ${existingFeedback?.rating === 'positive' ? 'is-positive' : ''}`}
             onClick={() => handleThumb('positive')}
             title={isZh ? '有帮助' : 'Helpful'}
             aria-label={isZh ? '有帮助' : 'Helpful'}
             aria-pressed={existingFeedback?.rating === 'positive'}
-            icon={<RiThumbUpLine size={12} />}
-          />
-          <IconButton
+          >
+            <RiThumbUpLine size={12} />
+          </Button>
+          <Button
             variant="plain"
             className={`otv-icon-action ${existingFeedback?.rating === 'negative' ? 'is-negative' : ''}`}
             onClick={() => handleThumb('negative')}
             title={isZh ? '需改进' : 'Needs improvement'}
             aria-label={isZh ? '需改进' : 'Needs improvement'}
             aria-pressed={existingFeedback?.rating === 'negative'}
-            icon={<RiThumbDownLine size={12} />}
-          />
+          >
+            <RiThumbDownLine size={12} />
+          </Button>
         </div>
       </div>
 
@@ -1548,13 +1552,14 @@ const TurnFooter = React.memo<{
                   ? '哪里可以做得更好？'
                   : 'What could be better?'}
             </span>
-            <IconButton
+            <Button
               variant="plain"
               className="otv-turn-feedback-close"
               aria-label={isZh ? '关闭' : 'Close'}
               onClick={() => setTrayRating(null)}
-              icon={<RiCloseLine size={13} />}
-            />
+            >
+              <RiCloseLine size={13} />
+            </Button>
           </div>
           <div className="otv-feedback-tags">
             {tags.map((tag) => {
@@ -1575,7 +1580,8 @@ const TurnFooter = React.memo<{
             })}
           </div>
           <div className="otv-feedback-input-row">
-            <input
+            <Input
+              size="small"
               type="text"
               className="otv-feedback-note-input"
               value={note}
@@ -1845,8 +1851,8 @@ function CodexLoginNotice({ isZh, onCopy }: { isZh: boolean; onCopy: (value: str
         {!ready && <>
           <div className="otv-recovery-command">
             <code>codex login</code>
-            <IconButton variant="plain" className="otv-icon-action" icon={<RiFileCopyLine size={12} />}
-              aria-label={isZh ? '复制登录命令' : 'Copy command'} onClick={() => onCopy('codex login')} />
+            <Button variant="plain" className="otv-icon-action"
+              aria-label={isZh ? '复制登录命令' : 'Copy command'} onClick={() => onCopy('codex login')}><RiFileCopyLine size={12} /></Button>
           </div>
           <div className="otv-recovery-actions">
             <Button type="button" variant="plain" className="otv-recovery-btn"
@@ -2063,14 +2069,15 @@ export const ExecutionTimeline = React.memo<ExecutionTimelineProps>(({
             {authRecovery?.loginCommand && (
               <div className="otv-recovery-command">
                 <code>{authRecovery.loginCommand}</code>
-                <IconButton
+                <Button
                   variant="plain"
                   className="otv-icon-action"
                   aria-label={isZh ? '复制登录命令' : 'Copy command'}
                   title={isZh ? '复制登录命令' : 'Copy command'}
                   onClick={() => copyWithFallback(authRecovery.loginCommand!)}
-                  icon={<RiFileCopyLine size={12} />}
-                />
+                >
+                  <RiFileCopyLine size={12} />
+                </Button>
               </div>
             )}
             <div className="otv-recovery-actions">

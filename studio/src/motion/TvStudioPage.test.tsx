@@ -95,9 +95,15 @@ it('keeps frame controls host-owned on load, history traversal, workspace switch
   }
 });
 
-it('renders a guest landing card without mounting the OpenTV iframe when signed out (OPEND-8957)', async () => {
+it('mounts the authentic OpenTV Home iframe in guest=1 mode when signed out and forwards auth-required actions', async () => {
   mockAccount = { state: 'signed-out' };
   const container = document.createElement('div');
+  const set = HTMLIFrameElement.prototype.setAttribute;
+  vi.spyOn(HTMLIFrameElement.prototype, 'setAttribute').mockImplementation(function (this: HTMLIFrameElement, key, value) {
+    set.call(this, key === 'src' ? 'data-src' : key, value);
+  });
+  const send = vi.fn();
+  vi.spyOn(HTMLIFrameElement.prototype, 'contentWindow', 'get').mockReturnValue({ postMessage: send } as unknown as Window);
   document.body.append(container);
   const root = createRoot(container);
   const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
@@ -105,15 +111,37 @@ it('renders a guest landing card without mounting the OpenTV iframe when signed 
     await act(async () => {
       root.render(<TvStudioPage active subPath="/featured" />);
     });
-    expect(container.querySelector('iframe')).toBeNull();
-    const guestMain = container.querySelector('main.om-tv-studio-guest');
-    expect(guestMain).not.toBeNull();
-    const signInBtn = guestMain!.querySelector('button')!;
-    expect(signInBtn.textContent).toContain('Sign in with OpenDesign');
-    await act(async () => signInBtn.click());
+    const frame = container.querySelector('iframe')!;
+    expect(frame).not.toBeNull();
+    const initial = new URL(frame.dataset.src!, window.location.origin);
+    expect(initial.pathname).toBe('/opentv-app/featured');
+    expect(initial.searchParams.get('guest')).toBe('1');
+    expect(initial.searchParams.get('embed')).toBe('studio');
+    expect(initial.searchParams.has('workspaceId')).toBe(false);
+
+    window.dispatchEvent(new MessageEvent('message', {
+      source: frame.contentWindow!,
+      origin: window.location.origin,
+      data: { type: 'opentv:host-ready' },
+    }));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'opentv:host-sync',
+      guest: true,
+    }), window.location.origin);
+
+    window.dispatchEvent(new MessageEvent('message', {
+      source: frame.contentWindow!,
+      origin: window.location.origin,
+      data: { type: 'opentv:auth-required', returnPath: '/featured?template=tpl-short-drama-9x16', hookId: 'template_use' },
+    }));
     expect(assign).toHaveBeenCalledTimes(1);
     const loginUrl = new URL(String(assign.mock.calls[0][0]), window.location.origin);
-    expect(loginUrl.searchParams.get('returnTo')).toBe('/studios/tv/featured');
+    expect(loginUrl.searchParams.get('returnTo')).toBe('/studios/tv/featured?template=tpl-short-drama-9x16');
+    expect(recordAuthReturnExpectation).toHaveBeenLastCalledWith({
+      returnTo: '/studios/tv/featured?template=tpl-short-drama-9x16',
+      entryType: 'tv',
+      hookId: 'template_use',
+    });
   } finally {
     mockAccount = { activeWorkspace: workspace };
     await act(async () => root.unmount());

@@ -6,7 +6,7 @@ import RiFocus3Line from 'open-design-ui/icons/focus-3-line';
 import RiStopFill from 'open-design-ui/icons/stop-fill';
 import RiTimeLine from 'open-design-ui/icons/time-line';
 import { cn } from 'open-design-ui/cn';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import type { NodeStatus, NodeType, WorkflowJob } from '@shared/types';
 import { formatQueuedReason, getQueueCopy } from '@/i18n/video-orders';
 import { classifyJobMediaType } from '@/store/taskQueueEngine';
@@ -270,7 +270,7 @@ export const NodeGenerationOverlay: React.FC<NodeGenerationOverlayProps> = ({
           <span className="otv-gen-elapsed">{formatElapsed(elapsedSec)}</span>
         )}
         {job && job.cancellable !== false && (
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"

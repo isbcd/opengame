@@ -362,12 +362,19 @@ export function createChannelService(deps: ChannelServiceDeps) {
 
 
       const nextName = typeof input.name === 'string' && input.name.trim() ? input.name.trim().slice(0, 80) : undefined;
+      const nextEnabled = typeof input.enabled === 'boolean' ? input.enabled : current.enabled;
+      const shouldResetRuntimeError = Boolean(mergedCreds)
+        || nextTransport !== current.transport
+        || nextEnabled !== current.enabled;
       const updated = await store.update(owner, id, {
         ...(nextName !== undefined ? { name: nextName } : {}),
         ...(typeof input.enabled === 'boolean' ? { enabled: input.enabled } : {}),
         transport: nextTransport,
         config: nextConfig,
         ...(mergedCreds ? { credentials: mergedCreds } : {}),
+        ...(shouldResetRuntimeError
+          ? { lastError: null, status: nextEnabled ? 'connecting' : 'disconnected' }
+          : {}),
       });
       if (!updated) throw new CloudError('NOT_FOUND', 'Channel not found.', { status: 404 });
 

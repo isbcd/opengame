@@ -6,7 +6,7 @@ import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateS
 // is kept among the player's themes and switched to.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Popover } from '../components/ui/Popover';
 import { useI18n } from '../i18n/I18n';
 import { captureStorageScope } from '../gameHostBoundary/storage';
@@ -18,6 +18,8 @@ import { HeroDrawError } from '../motion/game/heroDrawing';
 import { composeThemeThumb, drawTheme, THEME_AI_SECONDS, ThemeDrawError, themeName, type ThemeProgress } from '../motion/game/themeDrawing';
 import { reportGameRemixClick, reportGameRemixResult } from '../motion/game/gameTracking';
 import { detectMonetizationGateFromError } from '../motion/monetization/monetizationGateBus';
+import { newCampaignEntryId } from '../motion/campaignAttribution';
+import { openEntitlementModal, useCloudWebMode } from '../motion/entitlementModalBus';
 import { RemixGateCard, remixDrawGate, type RemixGate } from './GameRemixGate';
 import { RiCheckLine, RiCloseLine, RiErrorWarningLine, RiInformationLine, RiLoader4Line, RiRefreshLine, RiSparklingFill } from 'open-design-ui/icons';
 
@@ -39,6 +41,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
   onAskAgent?: (description: string) => void;
 }) {
   const { t } = useI18n();
+  const cloudWeb = useCloudWebMode();
   const parts = template.themeAi?.parts ?? [];
   const [open, setOpen] = useState(false);
   const [prompt, setPrompt] = useState('');
@@ -114,6 +117,16 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
     if (stale()) return;
     if (setup.gate) {
       setDrawing('idle');
+      if (setup.gate === 'sign_in' && cloudWeb) {
+        openEntitlementModal({
+          mode: 'guest',
+          hookId: 'studio_generate',
+          entryId: newCampaignEntryId(),
+          preferPopup: true,
+          attribution: { studioId: 'game', modality: 'image' },
+        });
+        return;
+      }
       setGateRound(`${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
       setGate(setup.gate);
       setOpen(true);
@@ -232,7 +245,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
         <div className="om-remix-hero-ai" data-testid="remix-theme-ai-panel">
           <div className="om-remix-hero-ai-head">
             <strong>{t('Draw a theme with AI')}</strong>
-            <IconButton variant="plain" className="om-nav-item" aria-label={t('Close')} data-testid="remix-theme-ai-close" onClick={() => setOpen(false)} icon={<RiCloseLine size={16} />} />
+            <Button variant="plain" className="om-nav-item" aria-label={t('Close')} data-testid="remix-theme-ai-close" onClick={() => setOpen(false)}><RiCloseLine size={16} /></Button>
           </div>
           {gate ? (
             <div className="om-remix-hero-gate" data-testid="remix-theme-gate" data-gate={gate}>
@@ -268,8 +281,10 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
             </div>
           ) : (
             <>
-              <input
+              <Input
                 type="text"
+                className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                inputClassName="px-0"
                 value={prompt}
                 maxLength={80}
                 placeholder={t('Describe a theme, e.g. cyberpunk night market')}

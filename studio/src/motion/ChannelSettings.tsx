@@ -27,14 +27,19 @@ import {
   CLOUD_PLATFORM_BY_ID,
   CLOUD_PLATFORM_SPECS,
   createEmptyForm,
+  extractChannelErrorMeta,
+  formatChannelErrorToastMessage,
   formatChannelTestSuccessMessage,
   formFromChannel,
   isChannelAuthRequiredError,
   isSupportedPlatform,
+  pruneRecoveredSavedTestErrors,
   startChannelSignIn,
+  type ChannelErrorMeta,
   type ChannelFormState,
   type ChannelsListResponse,
   type PairingsResponse,
+  type SavedTestErrorEntry,
 } from './channels/channelSettingsConfig';
 import './channelSettings.css';
 export type ChannelSettingsProps = {
@@ -42,23 +47,16 @@ export type ChannelSettingsProps = {
   onNavigateView?: (nextView: 'channels' | 'personal-agent') => void;
   onSignIn?: () => void;
 };
-type ErrorMeta = { code?: string; httpStatus?: number };
-function extractErrorMeta(err: unknown): ErrorMeta | null {
-  if (!err || typeof err !== 'object') return null;
-  const apiErr = err as CloudApiError;
-  const code = apiErr.errorCode ?? apiErr.code;
-  const httpStatus = typeof apiErr.status === 'number' ? apiErr.status : undefined;
-  if (!code && httpStatus === undefined) return null;
-  return { ...(code ? { code } : {}), ...(httpStatus !== undefined ? { httpStatus } : {}) };
-}
 export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettingsProps = {}) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const toast = useToast();
   const silentSignInPending = useOdSilentSignInPending();
   const initialGuest = isKnownCloudGuest() && !isOdSilentSignInPending();
   const [channelsModalOpen, setChannelsModalOpen] = useState(false);
   const [selectedPlatform, setSelectedPlatform] = useState<ChannelPlatform>('feishu');
   const channelsModalRef = useRef<HTMLDivElement | null>(null);
+  const editorContainerRef = useRef<HTMLDivElement | null>(null);
+  const [editorScrollSeq, setEditorScrollSeq] = useState(0);
   const [channels, setChannels] = useState<ChannelSummary[]>([]);
   const [loading, setLoading] = useState(!initialGuest);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -68,13 +66,11 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, boolean>>({});
   const [testingDraft, setTestingDraft] = useState(false);
   const [testResult, setTestResult] = useState<ChannelTestResult | null>(null);
-  const [testErrorMeta, setTestErrorMeta] = useState<ErrorMeta | null>(null);
+  const [testErrorMeta, setTestErrorMeta] = useState<ChannelErrorMeta | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [formErrorMeta, setFormErrorMeta] = useState<ErrorMeta | null>(null);
-  const [savedTestErrors, setSavedTestErrors] = useState<
-    Record<string, { message: string; code?: string; httpStatus?: number }>
-  >({});
+  const [formErrorMeta, setFormErrorMeta] = useState<ChannelErrorMeta | null>(null);
+  const [savedTestErrors, setSavedTestErrors] = useState<Record<string, SavedTestErrorEntry>>({});
   const [busyChannelId, setBusyChannelId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [pairingsChannelId, setPairingsChannelId] = useState<string | null>(null);
@@ -103,6 +99,38 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       abortInflightLoad();
     };
   }, [abortInflightLoad]);
+  const clearSavedTestError = useCallback((channelId: string) => {
+    setSavedTestErrors((prev) => {
+      if (!prev[channelId]) return prev;
+      const next = { ...prev };
+      delete next[channelId];
+      return next;
+    });
+  }, []);
+  const reportSavedTestFailure = useCallback(
+    (channel: ChannelSummary, message: string, meta?: ChannelErrorMeta | null) => {
+      setSavedTestErrors((prev) => ({
+        ...prev,
+        [channel.id]: { message, ...meta, channelStatus: channel.status, channelUpdatedAt: channel.updatedAt, channelLastConnectedAt: channel.lastConnectedAt },
+      }));
+      toast.showToast(
+        formatChannelErrorToastMessage({ platform: channel.platform, locale, rawMessage: message, code: meta?.code, httpStatus: meta?.httpStatus, fallback: t('Connection test failed.') }),
+        'error',
+        'feedback',
+      );
+    },
+    [locale, t, toast],
+  );
+  useEffect(() => {
+    if (!formOpen || editorScrollSeq === 0) return;
+    const scroll = () => editorContainerRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      const frame = window.requestAnimationFrame(scroll);
+      return () => window.cancelAnimationFrame(frame);
+    }
+    scroll();
+    return undefined;
+  }, [formOpen, editorScrollSeq]);
   const handleSignIn = useCallback(() => {
     startChannelSignIn(onSignIn);
   }, [onSignIn]);
@@ -155,6 +183,7 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
           ? data.channels.filter((item) => isSupportedPlatform(item.platform))
           : [];
         setChannels(list);
+        setSavedTestErrors((prev) => pruneRecoveredSavedTestErrors(prev, list));
         setAuthRequired(false);
         setLoadError(null);
       } catch (err) {
@@ -269,6 +298,7 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     setFormError(null);
     setFormErrorMeta(null);
     setFormOpen(true);
+    setEditorScrollSeq((prev) => prev + 1);
     return true;
   }, [authRequired, handleSignIn, silentSignInPending]);
   const openEditForm = useCallback((channel: ChannelSummary) => {
@@ -280,6 +310,7 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     setFormError(null);
     setFormErrorMeta(null);
     setFormOpen(true);
+    setEditorScrollSeq((prev) => prev + 1);
   }, []);
   const closeForm = useCallback(() => {
     setFormOpen(false);
@@ -339,7 +370,7 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
         handleAuthRequired();
         return;
       }
-      setTestErrorMeta(extractErrorMeta(err));
+      setTestErrorMeta(extractChannelErrorMeta(err));
       setTestResult({
         ok: false,
         error: err instanceof Error ? err.message : t('Connection test failed.'),
@@ -394,6 +425,9 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
         });
       }
       if (!mountedRef.current) return;
+      if (form.editingId) {
+        clearSavedTestError(form.editingId);
+      }
       toast.showToast(t('Channel saved'), 'info');
       setFormOpen(false);
       await loadChannels({ silent: true });
@@ -403,7 +437,7 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
         handleAuthRequired();
         return;
       }
-      setFormErrorMeta(extractErrorMeta(err));
+      setFormErrorMeta(extractChannelErrorMeta(err));
       setFormError(err instanceof Error ? err.message : t('Could not save channel.'));
     } finally {
       if (mountedRef.current) setSaving(false);
@@ -420,6 +454,9 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       );
       if (!mountedRef.current) return;
       const updated = 'channel' in res && res.channel ? res.channel : (res as ChannelSummary);
+      if (!enabled || !(updated && typeof updated.id === 'string' && updated.lastError)) {
+        clearSavedTestError(channel.id);
+      }
       if (updated && typeof updated.id === 'string') {
         setChannels((prev) => prev.map((item) => (item.id === channel.id ? updated : item)));
       } else {
@@ -448,27 +485,15 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       );
       if (!mountedRef.current) return;
       if (result.ok) {
-        setSavedTestErrors((prev) => {
-          if (!prev[channel.id]) return prev;
-          const next = { ...prev };
-          delete next[channel.id];
-          return next;
-        });
+        clearSavedTestError(channel.id);
+        toast.showToast(formatChannelTestSuccessMessage(result, t), 'info');
       } else {
-        setSavedTestErrors((prev) => ({
-          ...prev,
-          [channel.id]: {
-            message: result.error || result.message || t('Connection test failed.'),
-            ...(result.errorCode ? { code: result.errorCode } : {}),
-          },
-        }));
+        reportSavedTestFailure(
+          channel,
+          result.error || result.message || t('Connection test failed.'),
+          result.errorCode ? { code: result.errorCode } : null,
+        );
       }
-      toast.showToast(
-        result.ok
-          ? formatChannelTestSuccessMessage(result, t)
-          : (result.error || result.message || t('Connection test failed.')),
-        result.ok ? 'info' : 'error',
-      );
       await loadChannels({ silent: true });
     } catch (err) {
       if (!mountedRef.current) return;
@@ -477,13 +502,7 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
         toast.showToast(t('Sign in to configure messaging channels.'), 'error');
         return;
       }
-      const message = err instanceof Error ? err.message : t('Connection test failed.');
-      const meta = extractErrorMeta(err);
-      setSavedTestErrors((prev) => ({
-        ...prev,
-        [channel.id]: { message, ...meta },
-      }));
-      toast.showToast(message, 'error');
+      reportSavedTestFailure(channel, err instanceof Error ? err.message : t('Connection test failed.'), extractChannelErrorMeta(err));
     } finally {
       if (mountedRef.current) setBusyChannelId(null);
     }
@@ -496,6 +515,7 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
       });
       if (!mountedRef.current) return;
       setChannels((prev) => prev.filter((item) => item.id !== channel.id));
+      clearSavedTestError(channel.id);
       setConfirmDeleteId(null);
       if (pairingsChannelId === channel.id) {
         setPairingsChannelId(null);
@@ -714,30 +734,32 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
     />
   );
   const editorElement = formOpen && (
-    <ChannelEditorForm
-      form={form}
-      setForm={setForm}
-      activeSpec={activeSpec}
-      editingChannel={editingChannel}
-      revealedSecrets={revealedSecrets}
-      setRevealedSecrets={setRevealedSecrets}
-      testingDraft={testingDraft}
-      testResult={testResult}
-      setTestResult={setTestResult}
-      saving={saving}
-      formError={formError}
-      formErrorMeta={formErrorMeta}
-      testErrorMeta={testErrorMeta}
-      setFormError={setFormError}
-      authRequired={authRequired}
-      onSignIn={handleSignIn}
-      onAuthRequired={handleAuthRequired}
-      onClose={closeForm}
-      onSave={handleSave}
-      onTestDraft={handleTestDraft}
-      onCopyText={handleCopyText}
-      onFeishuQuickConnected={handleFeishuQuickConnected}
-    />
+    <div ref={editorContainerRef}>
+      <ChannelEditorForm
+        form={form}
+        setForm={setForm}
+        activeSpec={activeSpec}
+        editingChannel={editingChannel}
+        revealedSecrets={revealedSecrets}
+        setRevealedSecrets={setRevealedSecrets}
+        testingDraft={testingDraft}
+        testResult={testResult}
+        setTestResult={setTestResult}
+        saving={saving}
+        formError={formError}
+        formErrorMeta={formErrorMeta}
+        testErrorMeta={testErrorMeta}
+        setFormError={setFormError}
+        authRequired={authRequired}
+        onSignIn={handleSignIn}
+        onAuthRequired={handleAuthRequired}
+        onClose={closeForm}
+        onSave={handleSave}
+        onTestDraft={handleTestDraft}
+        onCopyText={handleCopyText}
+        onFeishuQuickConnected={handleFeishuQuickConnected}
+      />
+    </div>
   );
   return <ChannelSettingsLayout
     t={t}

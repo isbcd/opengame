@@ -1,6 +1,5 @@
 import './assets.css';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   assetImagePreviewUrl,
@@ -1016,7 +1015,7 @@ export function MediaGenerationHistory({
               />
             ) : (
               <Tooltip label={t('Search assets')} wrap>
-                <IconButton
+                <Button
                   variant="ghost"
                   size="sm"
                   aria-label={t('Search assets')}

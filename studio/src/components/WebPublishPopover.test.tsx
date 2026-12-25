@@ -232,40 +232,6 @@ it('signs in with OpenDesign in-place and automatically deploys and copies the l
   expect(publishReport?.properties).toMatchObject({ outcome: 'success', account_state: 'signed_in', is_guest: false });
 });
 
-it.each([true, false])('describes Motion sharing as a video preview (signed in: %s)', async signedIn => {
-  const accountState = signedIn ? 'signed-in' : 'signed-out';
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-    const url = String(input);
-    if (url.endsWith('/motion-api/settings/account')) {
-      return jsonResponse({ state: accountState, user: signedIn ? { id: 'u1' } : undefined });
-    }
-    if (url.includes('/motion-api/web-publish/motion/reel')) {
-      return jsonResponse({
-        targetKind: 'motion', targetId: 'reel', title: 'Product Reel',
-        accountSignedIn: signedIn, accountState, freshness: 'unknown',
-        fileCount: 3, totalBytes: 512, publications: [], deployments: [], active: null,
-      });
-    }
-    throw new Error(`Unexpected fetch: ${url}`);
-  }));
-
-  await act(async () => {
-    root!.render(
-      <I18nProvider initialLocale="en">
-        <WebPublishPopover targetKind="motion" targetId="reel" title="Product Reel" />
-      </I18nProvider>,
-    );
-  });
-  await act(async () => container!.querySelector<HTMLButtonElement>('.om-web-publish-trigger')!.click());
-  await flushUi();
-
-  const popover = document.querySelector('.om-web-publish-popover');
-  expect(popover?.textContent).toContain(signedIn
-    ? 'Anyone with the link can watch the video preview in a browser.'
-    : 'Sign in to OpenDesign to publish the video preview and get a share link.');
-  if (signedIn) expect(popover?.textContent).toContain('Publish preview & copy link');
-});
-
 it('renders Link access switch, Update live link when outdated, new_link rotation when stopped, and compact trigger', async () => {
   const shareUrl = 'https://open-design.app/artifact/des_2/22222222-2222-4222-8222-222222222222';
   const rotatedUrl = 'https://open-design.app/artifact/des_2/33333333-3333-4333-8333-333333333333';
@@ -609,6 +575,8 @@ it('publishes, copies, updates, closes and reopens a Motion preview with the bro
   const copy = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } });
   const actions: string[] = [];
+  const notify = vi.fn();
+  const rotatedUrl = url.replace('same-link', 'new-link');
   let publication: { status: string; url: string | null; slug: string } | null = null;
   let freshness = 'unknown';
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -619,13 +587,13 @@ it('publishes, copies, updates, closes and reopens a Motion preview with the bro
     }
     const action = init.method === 'DELETE' ? 'stop' : JSON.parse(String(init.body)).deployMode;
     actions.push(action);
-    publication = { status: action === 'stop' ? 'stopped' : 'published', url: action === 'stop' ? null : url, slug: 'same-link' };
+    publication = { status: action === 'stop' ? 'stopped' : 'published', url: action === 'stop' ? null : action === 'new_link' ? rotatedUrl : url, slug: action === 'new_link' ? 'new-link' : 'same-link' };
     freshness = 'current';
     return jsonResponse({ publication, deployment: publication, url: publication.url });
   });
   vi.stubGlobal('fetch', fetch);
   await act(async () => root!.render(
-    <I18nProvider initialLocale="en"><WebPublishPopover targetKind="motion" targetId="reel" autoOpen /></I18nProvider>,
+    <I18nProvider initialLocale="en"><WebPublishPopover targetKind="motion" targetId="reel" onNotify={notify} autoOpen /></I18nProvider>,
   ));
   await flushUi();
   async function click(selector: string, label?: string) {
@@ -634,19 +602,27 @@ it('publishes, copies, updates, closes and reopens a Motion preview with the bro
     await act(async () => button!.click());
     await flushUi();
   }
-  await click('button', 'Publish preview & copy link');
+  await click('button', 'Publish project preview & copy link');
   expect(copy).toHaveBeenCalledWith(expect.stringContaining(url));
   expect(document.querySelector('a[aria-label="Open in new window"]')?.getAttribute('href')).toBe(url);
   freshness = 'outdated';
   await click('button[aria-label="Refresh status"]');
   expect(document.body.textContent).toContain('Changes pending');
-  await click('button', 'Update live link');
+  expect(document.body.textContent).toContain('Read-only preview of the published project snapshot. Viewers cannot edit. Updating keeps this link.');
+  expect(document.body.textContent).toContain('Updates this link with your current saved project.');
+  await click('button', 'Update preview link');
   expect(document.body.textContent).toContain('Up to date');
   await click('button[role="switch"]');
-  expect(document.body.textContent).toContain('The link is disabled');
-  await click('button', 'Reopen share link');
+  expect(document.body.textContent).toContain('Reopening restores the previously published snapshot on the same link.');
+  expect(document.body.textContent).toContain('Publishing a new link uses your current saved project with a new address.');
+  await click('button', 'Reopen previous snapshot');
+  expect(notify).toHaveBeenCalledWith('Previous snapshot restored on the same link', 'info');
   expect(document.querySelector('a[aria-label="Open in new window"]')?.getAttribute('href')).toBe(url);
-  expect(actions).toEqual(['publish', 'publish', 'stop', 'resume']);
+  await click('button[role="switch"]');
+  await click('button', 'Publish new link');
+  expect(document.querySelector('a[aria-label="Open in new window"]')?.getAttribute('href')).toBe(rotatedUrl);
+  expect(actions).toEqual(['publish', 'publish', 'stop', 'resume', 'stop', 'new_link']);
+  expect(reportedEvents.filter(e => e.event === 'web_publish_result').map(e => e.properties.action)).toEqual(actions);
   expect(fetch.mock.calls.every(([url]) => String(url).startsWith('/motion-api/web-publish/motion/reel'))).toBe(true);
 });
 

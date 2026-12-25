@@ -30,10 +30,13 @@ function initialStateFor(src: string): ThumbnailState {
 export function VideoFrameThumbnail({
   src,
   fallbackLabel,
+  fallback,
 }: {
   src: string;
   /** Shown instead of an endless shimmer when the video can't be decoded. */
   fallbackLabel?: string;
+  /** Native playback may still work when a remote media host disallows canvas reads. */
+  fallback?: React.ReactElement;
 }) {
   const { t } = useI18n();
   const [host, setHost] = useState<HTMLDivElement | null>(null);
@@ -159,6 +162,7 @@ export function VideoFrameThumbnail({
   }, [awaitingRecovery, current.autoRetriesUsed, nearViewport, src]);
 
   if (retriesExhausted && !current.frame) {
+    if (fallback) return fallback;
     return (
       <div ref={setHost} className="w-full h-full bg-neutral-800 flex items-center justify-center">
         <span className="text-[9px] font-medium text-neutral-600">{fallbackLabel ?? t("Video")}</span>

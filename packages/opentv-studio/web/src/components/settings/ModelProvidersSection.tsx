@@ -12,7 +12,7 @@ import { SettingsSearch } from './SettingsSearch';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import { isModelAvailable } from '@shared/model-capabilities';
 import { formatLocalApiError, formatProviderTestFailureMessage } from '@shared/provider-errors';
@@ -458,7 +458,7 @@ export function ModelProvidersSection() {
               testId="settings-provider-search"
               disabled={mutating}
             />
-            <IconButton
+            <Button
               type="button"
               variant={onlyConfigured ? 'primary' : 'secondary'}
               size="sm"
@@ -557,8 +557,7 @@ export function ModelProvidersSection() {
                   <div className="otv-sc-form-grid">
                     <label className="otv-sc-field">
                       <span className="otv-sc-field-label">{isZh ? '名称' : 'Display name'}</span>
-                      <input
-                        className="otv-sc-input"
+                      <Input
                         value={newName}
                         disabled={creatingSubmitting}
                         onChange={(e) => setNewName(e.target.value)}
@@ -585,8 +584,7 @@ export function ModelProvidersSection() {
                     </div>
                     <label className="otv-sc-field">
                       <span className="otv-sc-field-label">Base URL</span>
-                      <input
-                        className="otv-sc-input"
+                      <Input
                         value={newBaseUrl}
                         disabled={creatingSubmitting}
                         onChange={(e) => setNewBaseUrl(e.target.value)}
@@ -595,9 +593,8 @@ export function ModelProvidersSection() {
                     </label>
                     <label className="otv-sc-field">
                       <span className="otv-sc-field-label">API Key</span>
-                      <input
+                      <Input
                         type="password"
-                        className="otv-sc-input"
                         value={newApiKey}
                         disabled={creatingSubmitting}
                         onChange={(e) => setNewApiKey(e.target.value)}
@@ -798,49 +795,50 @@ export function ModelProvidersSection() {
                             </span>
                           ) : null}
                         </span>
-                        <div className="otv-sc-input-wrap">
-                          <input
-                            type={revealedId === activeProvider.id ? 'text' : 'password'}
-                            value={getDraft(activeProvider).apiKey ?? ''}
-                            disabled={savingId === activeProvider.id}
-                            onChange={(event) => editDraft(activeProvider, { apiKey: event.target.value })}
-                            placeholder={
-                              activeProvider.hasApiKey
-                                ? isZh
-                                  ? '输入新 Key 以替换'
-                                  : 'Enter new key to replace'
-                                : 'sk-...'
-                            }
-                          />
-                          <IconButton
-                            type="button"
-                            variant="ghost"
-                            size="xs"
-                            aria-label={
-                              revealedId === activeProvider.id
-                                ? isZh
-                                  ? '隐藏密钥'
-                                  : 'Hide API key'
-                                : isZh
-                                  ? '显示密钥'
-                                  : 'Show API key'
-                            }
-                            icon={
-                              revealedId === activeProvider.id ? (
-                                <RiEyeOffLine size={13} aria-hidden="true" />
-                              ) : (
-                                <RiEyeLine size={13} aria-hidden="true" />
-                              )
-                            }
-                            onClick={() => setRevealedId(revealedId === activeProvider.id ? undefined : activeProvider.id)}
-                          />
-                        </div>
+                        <Input
+                          className="otv-sc-secret-input"
+                          inputClassName="otv-sc-secret-field"
+                          type={revealedId === activeProvider.id ? 'text' : 'password'}
+                          value={getDraft(activeProvider).apiKey ?? ''}
+                          disabled={savingId === activeProvider.id}
+                          onChange={(event) => editDraft(activeProvider, { apiKey: event.target.value })}
+                          placeholder={
+                            activeProvider.hasApiKey
+                              ? isZh
+                                ? '输入新 Key 以替换'
+                                : 'Enter new key to replace'
+                              : 'sk-...'
+                          }
+                          suffix={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              aria-label={
+                                revealedId === activeProvider.id
+                                  ? isZh
+                                    ? '隐藏密钥'
+                                    : 'Hide API key'
+                                  : isZh
+                                    ? '显示密钥'
+                                    : 'Show API key'
+                              }
+                              icon={
+                                revealedId === activeProvider.id ? (
+                                  <RiEyeOffLine size={13} aria-hidden="true" />
+                                ) : (
+                                  <RiEyeLine size={13} aria-hidden="true" />
+                                )
+                              }
+                              onClick={() => setRevealedId(revealedId === activeProvider.id ? undefined : activeProvider.id)}
+                            />
+                          }
+                        />
                       </label>
 
                       <label className="otv-sc-field">
                         <span className="otv-sc-field-label">Base URL</span>
-                        <input
-                          className="otv-sc-input"
+                        <Input
                           value={getDraft(activeProvider).baseUrl ?? activeProvider.baseUrl ?? ''}
                           disabled={savingId === activeProvider.id}
                           onChange={(event) => editDraft(activeProvider, { baseUrl: event.target.value })}
