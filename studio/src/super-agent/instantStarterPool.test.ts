@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { NON_ENGLISH_LOCALES } from '../i18n/manifest';
 import { translate } from '../i18n/messages';
 import { bundledGames } from '../motion/game/gameCatalog';
+import { findStarterBundledGame } from '../motion/game/starterBundledGames';
+import { designRoutes } from '../../../shared/design-project';
 import {
   V2_AREAS,
   V2_ELEMENTS,
@@ -118,7 +120,7 @@ describe('instantStarterPool', () => {
     const deckMatch = resolveInstantStarterMatch({ text: deckPrompt, studio: 'default', locale: 'zh-CN', translateFn: tr })!;
     const artifact = buildInstantStarterArtifact(deckMatch, true, 1000);
     expect(artifact?.kind).toBe('design-project');
-    expect(artifact?.url).toBe('/motion-api/design/catalog/templates/deck-swiss-international/preview/example.html');
+    expect(artifact?.url).toBe(designRoutes.catalogTemplatePreview('deck-swiss-international', 'example.html'));
 
     const chat = buildInstantStarterChatSnapshot({
       promptText: deckPrompt,
@@ -205,5 +207,62 @@ describe('instantStarterPool', () => {
     // Ensure unsafe raw user text never passes through formatInstantCustomizeOptionValue
     expect(formatInstantCustomizeOptionValue('home_x_pitch_deck', 'custom_followup')).toBe('home_x_pitch_deck_custom_followup');
     expect(formatInstantCustomizeOptionValue('home_x_pitch_deck', 'Replace with my coffee brand!')).toBe('home_x_pitch_deck_default');
+  });
+
+  it('preserves user locale in outbound handoff prompts for non-EN/ZH locales such as ja and fr', () => {
+    for (const [locale, expectedSnippet, expectedFocus] of [
+      ['ja', 'ピッチデッキテンプレート', 'ビジュアルスタイルと配色パレット'],
+      ['fr', 'pitch deck Demo Day', 'palette de couleurs'],
+    ] as const) {
+      const tr = (key: string) => translate(locale, key);
+      const homePrompts = getHomePlaceholderPrompts(locale, tr);
+      const match = resolveInstantStarterMatch({ text: homePrompts[0]!, studio: 'default', locale, translateFn: tr })!;
+      const handoff = resolveInstantStarterHandoff({
+        match,
+        isZh: false,
+        translateFn: tr,
+        choiceOptionId: 'customize_style',
+      });
+      expect(handoff.prompt).toContain(expectedSnippet);
+      expect(handoff.prompt).toContain(expectedFocus);
+      expect(handoff.prompt).not.toContain('Customize this Demo Day pitch deck template');
+    }
+  });
+
+  it('preserves selected Layer-A option with follow-up note and leaves unselected free-form notes uncommitted', () => {
+    const tr = (key: string) => translate('en', key);
+    const ideaPrompt = getStudioRandomInspirations('default', 'en', tr)[0]!;
+    const ideaMatch = resolveInstantStarterMatch({ text: ideaPrompt, studio: 'default', locale: 'en', translateFn: tr })!;
+
+    const withChosenGame = resolveInstantStarterHandoff({
+      match: ideaMatch,
+      isZh: false,
+      translateFn: tr,
+      choiceOptionId: 'idea_game',
+      customFollowUpText: 'Use cats',
+      variantIndex: 0,
+    });
+    expect(withChosenGame.modeId).toBe('game');
+    expect(withChosenGame.prompt).toContain('Use cats');
+    expect(withChosenGame.prompt).not.toContain('pitch deck');
+
+    const freeFormUnselected = resolveInstantStarterHandoff({
+      match: ideaMatch,
+      isZh: false,
+      translateFn: tr,
+      customFollowUpText: 'Build a coffee shop menu',
+      variantIndex: 0,
+    });
+    expect(freeFormUnselected.modeId).toBeUndefined();
+    expect(freeFormUnselected.prompt).toBe('Build a coffee shop menu');
+  });
+
+  it('resolves all 5 instant-preview bundled game templates via findStarterBundledGame', () => {
+    for (const id of ['gold-miner', 'archero-bow-legend', 'rogue-horde-vanguard', 'classic-hit-brick', 'kitty-fishing-bay']) {
+      const card = findStarterBundledGame(id);
+      expect(card, id).toBeDefined();
+      expect(card?.id).toBe(id);
+      expect(card?.multiplayer).toBeFalsy();
+    }
   });
 });

@@ -388,10 +388,7 @@ export const V2_ELEMENTS = [
   'section_select',
   'open_collection',
   'starter_prompt',
-  'random_inspiration',
-  'instant_starter_send',
-  'instant_starter_preview',
-  'instant_starter_customize',
+  'random_inspiration', 'instant_starter_send', 'instant_starter_preview', 'instant_starter_customize',
   'use_preset',
   'remix_style',
   // Workspace navigation

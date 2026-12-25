@@ -913,32 +913,18 @@ export function getStudioRandomInspirations(
   return isZh ? RANDOM_INSPIRATIONS[studio].zh : RANDOM_INSPIRATIONS[studio].en;
 }
 
-export function pickNextRandomInspiration(
-  pool: readonly string[],
-  currentText: string,
-  lastPrompt?: string | null,
-): string | null {
+export function pickNextRandomInspiration(pool: readonly string[], currentText: string, lastPrompt?: string | null): string | null {
   if (!pool.length) return null;
   const normalized = currentText.trim();
-  const candidates = pool.filter(
-    item => item.trim() !== normalized && item !== lastPrompt,
-  );
+  const candidates = pool.filter(item => item.trim() !== normalized && item !== lastPrompt);
   const available = candidates.length > 0 ? candidates : pool;
-  const index = Math.floor(Math.random() * available.length);
-  return available[index] ?? available[0] ?? null;
+  return available[Math.floor(Math.random() * available.length)] ?? available[0] ?? null;
 }
 
-export function pickNextRandomStarter(
-  starters: readonly StudioPromptStarter[],
-  currentText: string,
-  lastId?: string | null,
-): StudioPromptStarter | null {
+export function pickNextRandomStarter(starters: readonly StudioPromptStarter[], currentText: string, lastId?: string | null): StudioPromptStarter | null {
   if (!starters.length) return null;
   const normalized = currentText.trim();
-  const candidates = starters.filter(
-    item => item.id !== lastId && item.prompt.trim() !== normalized,
-  );
+  const candidates = starters.filter(item => item.id !== lastId && item.prompt.trim() !== normalized);
   const pool = candidates.length > 0 ? candidates : starters;
-  const index = Math.floor(Math.random() * pool.length);
-  return pool[index] ?? pool[0] ?? null;
+  return pool[Math.floor(Math.random() * pool.length)] ?? pool[0] ?? null;
 }

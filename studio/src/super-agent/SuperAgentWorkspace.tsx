@@ -15,7 +15,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { LOCAL_DIRECT_RUNTIME_ID, PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { hostAppLabel, pickDefaultAgent } from '../../../shared/host-default-agent';
-import { defaultEngineForRuntime, effectiveEngineForRuntime, preferredCloudModel } from './runtimeDefaultEngine';
+import { buildAvailableRuntimes, defaultEngineForRuntime, effectiveEngineForRuntime, preferredCloudModel, resolveRuntimeSelectionUpdate } from './runtimeDefaultEngine';
 import { applySendModelSelection, resetGuestPilotSelectionModel, resolveCreateModel } from './pilotFallbackModel';
 import type { LocalAgent } from '../../../shared/local-agents';
 import { assetMediaUrl, parseLibraryAssetRef, type LibraryAsset } from '../../../shared/asset-library';
@@ -93,19 +93,7 @@ import { openAgentRuntimesSettings, useAgentRuntimes } from '../motion/useAgentR
 import { notifyAgentsChanged, useLocalAgents } from '../motion/useLocalAgents';
 import { resolveFableAgentSelection, type FableAgentSelectionMatch } from '../motion/model-hubs/fableCollection';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
-import {
-  buildInstantStarterArtifact,
-  buildInstantStarterChatSnapshot,
-  buildInstantStarterTemplateAttachment,
-  resolveInstantStarterHandoff,
-  resolveInstantStarterTrackingMeta,
-  type InstantStarterHandoff,
-  type InstantStarterMatch,
-  type InstantStarterRunOrigin,
-} from './instantStarterPool';
-import { getV2ActivePageContext, trackV2ElementViewed } from '../motion/trackingV2';
-import { generateRandomUuid } from '../../../tracking/v2/contract.ts';
-import type { V2Page, V2PageScene } from '../../../tracking/v2/enums.ts';
+import { useInstantStarterPreview } from './useInstantStarterPreview';
 import { loadLastCloudModel, saveLastCloudModel, savedPermissionMode, savePermissionMode, useFollowUpBehavior } from '../utils/superAgentPreferences';
 import { useBackgroundTasksPolling, useOptionalAgentTasks } from './AgentTasksContext';
 import { upsertChatSummary } from './chatSummaryHelpers';
@@ -702,52 +690,15 @@ export function SuperAgentWorkspace({
   const launchHostAgent = useLaunchHostAgent();
   const agents = agentDir?.agents ?? [];
 
-  const availableRuntimes = useMemo<AgentRuntimeInfo[]>(() => {
-    if (runtimesDir?.runtimes) {
-      return runtimesDir.runtimes.map(rt =>
-        rt.kind === 'local-direct' && agents.length > 0
-          ? {
-              ...rt,
-              agents,
-              runnableAgentIds: agents.filter(a => a.installed && a.auth !== 'signed-out').map(a => a.id),
-            }
-          : rt,
-      );
-    }
-    if (isCloudOnly && agents.length === 0) {
-      return [
-        {
-          id: PILOT_RUNTIME_ID,
-          kind: 'remote-service',
-          name: 'Cloud',
-          status: 'offline',
-          agents: [
-            {
-              id: PILOT_AGENT_ID,
-              label: 'Cloud',
-              bin: PILOT_AGENT_ID,
-              icon: 'cloud',
-              website: '',
-              installed: true,
-              auth: 'signed-in',
-              models: [],
-            },
-          ],
-          runnableAgentIds: [],
-        },
-      ];
-    }
-    return [
-      {
-        id: LOCAL_DIRECT_RUNTIME_ID,
-        kind: 'local-direct',
-        name: 'This computer',
-        status: 'online',
-        agents,
-        runnableAgentIds: agents.filter(a => a.installed && a.auth !== 'signed-out').map(a => a.id),
-      },
-    ];
-  }, [runtimesDir, agents, isCloudOnly]);
+  const availableRuntimes = useMemo<AgentRuntimeInfo[]>(
+    () => buildAvailableRuntimes({
+      runtimes: runtimesDir?.runtimes,
+      agents,
+      isCloudOnly,
+      includeLocalDirectFallback: true,
+    }),
+    [runtimesDir, agents, isCloudOnly],
+  );
 
   const agentTasks = useOptionalAgentTasks();
   const usesGlobalSidebar = Boolean(agentTasks);
@@ -919,47 +870,19 @@ export function SuperAgentWorkspace({
     try { writeStorage('session', key, String(open)); } catch { /* The current workspace still remembers the choice. */ }
   };
   const previousHomeVisit = useRef(homeVisit);
-  const [instantPreview, setInstantPreview] = useState<{
-    match: InstantStarterMatch;
-    chat: SuperAgentChat;
-    variantIndex: number;
-    entryId: string;
-    originPage: V2Page;
-    originScene?: V2PageScene;
-  } | null>(null);
-  const instantPreviewRef = useRef(instantPreview);
-  instantPreviewRef.current = instantPreview;
-  const instantTimersRef = useRef<number[]>([]);
-  const instantVariantCounterRef = useRef(0);
-  const clearInstantPreviewTimers = useCallback(() => {
-    for (const id of instantTimersRef.current) window.clearTimeout(id);
-    instantTimersRef.current = [];
-  }, []);
-  const clearInstantPreview = useCallback(() => {
-    clearInstantPreviewTimers();
-    setInstantPreview(prev => {
-      if (prev) {
-        const artifactIds = new Set(prev.chat.artifacts.map(item => item.id));
-        if (artifactIds.size > 0) {
-          setOpenTabIds(tabs => tabs.filter(id => !artifactIds.has(id)));
-          setActiveTabId(cur => (artifactIds.has(cur) ? NEW_VIEWER_TAB_ID : cur));
-          setViewerOpen(false);
-          setViewerExpanded(false);
-        }
-      }
-      return null;
-    });
-  }, [clearInstantPreviewTimers]);
-  const prevRequestedModeRef = useRef(requestedMode);
-  useEffect(() => {
-    if (prevRequestedModeRef.current === requestedMode) return;
-    prevRequestedModeRef.current = requestedMode;
-    clearInstantPreview();
-  }, [requestedMode, clearInstantPreview]);
-  useEffect(() => () => clearInstantPreviewTimers(), [clearInstantPreviewTimers]);
-  useEffect(() => {
-    if (chatId || activeChat) clearInstantPreview();
-  }, [chatId, activeChat, clearInstantPreview]);
+  const [openTabIds, setOpenTabIds] = useState<string[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string>(NEW_VIEWER_TAB_ID);
+  const handleSendRef = useRef<typeof handleSend | null>(null);
+  const {
+    instantPreview,
+    clearInstantPreview,
+    handleRunInstantStarter,
+    handleResolveInstantHandoff,
+    handleHandoffInstantStarter,
+  } = useInstantStarterPreview({
+    locale, t, cloudGuest, requestedMode, chatId, activeChat,
+    handleSendRef, setOpenTabIds, setActiveTabId, newViewerTabId: NEW_VIEWER_TAB_ID, setViewerOpen, setViewerExpanded,
+  });
   useEffect(() => {
     if (previousHomeVisit.current === homeVisit) return;
     previousHomeVisit.current = homeVisit;
@@ -979,8 +902,7 @@ export function SuperAgentWorkspace({
   const viewerPaneId = useId();
   const [viewerWidth, setViewerWidth] = useState<number | null>(null);
   const [viewerHeight, setViewerHeight] = useState<number | null>(null);
-  const [openTabIds, setOpenTabIds] = useState<string[]>([]);
-  const [activeTabId, setActiveTabId] = useState<string>(NEW_VIEWER_TAB_ID);
+
   const [automaticallyOpenedMotionId, setAutomaticallyOpenedMotionId] = useState<string | null>(null);
   const activeTabIdRef = useRef(activeTabId);
   activeTabIdRef.current = activeTabId;
@@ -1354,47 +1276,32 @@ export function SuperAgentWorkspace({
 
   useEffect(() => {
     if (!runtimesDir) return;
-    // Use the merged view so the local machine's runnable Agents match the Agent directory.
-    const online = availableRuntimes.filter(item => item.status === 'online');
-    if (!online.length) return;
     const busy = activeChat?.state === 'running' || activeChat?.state === 'waiting';
     if (busy) return;
-
-    // A manual pick stays; otherwise the saved default, then the launching app's Agent.
-    const engineFor = (runtime: AgentRuntimeInfo) => effectiveEngineForRuntime(
-      runtime, selection.engine, agents, agentDir?.default ?? null, launchHostAgent ?? null, userPickedEngineRef.current,
-    );
-
-    const current = selection.runtimeId ? online.find(item => item.id === selection.runtimeId) : undefined;
-    if (current?.id === PILOT_RUNTIME_ID && !runtimesLoading && !activeChat?.threadId && !userPickedEngineRef.current && lastCloudModel !== undefined) {
-      // A draft shows the user's last pick, else follows the latest Pilot default until the user picks a model (OPEND-6233).
-      const draftModel = preferredCloudModel(current, selection.engine, lastCloudModel);
-      if (draftModel && selection.model !== draftModel) {
-        setSelection(previous => ({ ...previous, model: draftModel }));
-        return;
-      }
-    }
-    if (current) {
-      // A Bridge or hosted runtime chosen before the launching app was known still follows it for a new conversation.
-      if (current.kind === 'local-direct' || activeChat || launchHostAgent === undefined) return;
-      // The Agent-directory pick may be a local Agent this runtime cannot run; fall back to one it can.
-      const corrected = engineFor(current);
-      if (corrected && corrected !== selection.engine) {
-        setSelection({ runtimeId: current.id, engine: corrected, model: 'default', reasoning: 'default' });
-      }
+    const update = resolveRuntimeSelectionUpdate({
+      runtimesDir,
+      runtimesLoading,
+      availableRuntimes,
+      selection: { runtimeId: selection.runtimeId, engine: selection.engine, model: selection.model },
+      agents,
+      savedDefault: agentDir?.default ?? null,
+      hostAgent: launchHostAgent ?? null,
+      userPicked: userPickedEngineRef.current,
+      lastCloudModel,
+      allowCloudDraftSync: !activeChat?.threadId,
+      allowCurrentRuntimeCorrection: !activeChat && launchHostAgent !== undefined,
+    });
+    if (!update) return;
+    if (update.type === 'model') {
+      setSelection(previous => ({ ...previous, model: update.model }));
       return;
     }
-
-    const preferred =
-      (runtimesDir.defaultRuntimeId && online.find(item => item.id === runtimesDir.defaultRuntimeId))
-      ?? (!runtimesDir.localDirectAvailable ? online.find(item => item.runnableAgentIds.length > 0) ?? online[0] : undefined);
-    if (!preferred) return;
-
-    // Wait for the user's last pick (and any in-flight runtime refresh after sign-in) so the picker never stamps a stale guest default (OPEND-6233).
-    if (preferred.id === PILOT_RUNTIME_ID && (lastCloudModel === undefined || runtimesLoading)) return;
-    const firstEngine = engineFor(preferred) ?? selection.engine;
-    const cloudDefault = preferred.id === PILOT_RUNTIME_ID ? preferredCloudModel(preferred, firstEngine, lastCloudModel) : undefined;
-    setSelection({ runtimeId: preferred.id, engine: firstEngine, model: cloudDefault ?? 'default', reasoning: 'default' });
+    setSelection({
+      runtimeId: update.runtimeId,
+      engine: update.engine,
+      model: update.model,
+      reasoning: update.reasoning,
+    });
   }, [runtimesDir, runtimesLoading, availableRuntimes, activeChat, selection.runtimeId, selection.engine, selection.model, launchHostAgent, agentDir, agents, lastCloudModel]);
 
   useEffect(() => {
@@ -1858,15 +1765,19 @@ export function SuperAgentWorkspace({
     /** Creating again with the same ID returns the same conversation. */
     requestId?: string;
     turn?: SuperAgentTurnInput;
+    selectionOverride?: AgentSelection;
   }): Promise<SuperAgentChat> => {
     const routeAtRequest = routedChatIdRef.current;
     // The composer belongs to the conversation on screen and to its blank-draft generation, so a creation that
     // finishes after a task switch or a blank-task reset (`homeVisit` / New task) is not applied here.
     const scopeKeyAtRequest = composerScopeRef.current.key;
-    const createModel = resolveCreateModel(turnModel, init?.turn?.model);
+    const runtimeId = init?.selectionOverride ? init.selectionOverride.runtimeId : selection.runtimeId;
+    const engine = init?.selectionOverride ? init.selectionOverride.engine : selection.engine;
+    const baseCreateModel = init?.selectionOverride ? init.selectionOverride.model : turnModel;
+    const createModel = resolveCreateModel(baseCreateModel, init?.turn?.model);
     const { conversation } = await createSuperAgentChat({
-      ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
-      engine: selection.engine,
+      ...(runtimeId ? { runtimeId } : {}),
+      engine,
       model: createModel,
       permissionMode,
       ...(init?.intent ? { intent: init.intent } : {}),
@@ -1921,6 +1832,14 @@ export function SuperAgentWorkspace({
       }
       return next.slice(0, 30);
     })();
+
+    if (payload.agentSelection) {
+      userPickedEngineRef.current = true;
+      setSelection(payload.agentSelection);
+      if (payload.agentSelection.runtimeId === PILOT_RUNTIME_ID && payload.agentSelection.model !== 'default') {
+        setLastCloudModel(payload.agentSelection.model);
+      }
+    }
 
     if (payload.autoSend && !payload.gameBriefRequestId) {
       if (payload.newChat !== false || Boolean(payload.initialArtifact)) {
@@ -2173,101 +2092,6 @@ export function SuperAgentWorkspace({
     if (sendingCountRef.current === 0) setSending(false);
   }, []);
 
-  const handleRunInstantStarter = useCallback((promptText: string, match: InstantStarterMatch, origin?: InstantStarterRunOrigin) => {
-    clearInstantPreviewTimers();
-    const now = Date.now();
-    const isZh = locale.toLowerCase().startsWith('zh');
-    const variantIndex = instantVariantCounterRef.current;
-    instantVariantCounterRef.current += 1;
-    const activeCtx = getV2ActivePageContext();
-    const entryId = origin?.entryId ?? generateRandomUuid();
-    const originPage: V2Page = origin?.page ?? activeCtx?.page ?? 'chat';
-    const originScene: V2PageScene | undefined = origin?.scene ?? activeCtx?.scene;
-    const trackingMeta = resolveInstantStarterTrackingMeta(match);
-    const artifact = buildInstantStarterArtifact(match, isZh, now);
-
-    const loadingChat = buildInstantStarterChatSnapshot({
-      promptText,
-      match,
-      phase: 'loading',
-      locale,
-      isGuest: cloudGuest,
-      variantIndex,
-      now,
-      artifact: null,
-    });
-    setInstantPreview({ match, chat: loadingChat, variantIndex, entryId, originPage, originScene });
-
-    const readyTimer = window.setTimeout(() => {
-      const readyChat = buildInstantStarterChatSnapshot({
-        promptText,
-        match,
-        phase: 'ready',
-        locale,
-        isGuest: cloudGuest,
-        variantIndex,
-        now,
-        artifact,
-      });
-      setInstantPreview({ match, chat: readyChat, variantIndex, entryId, originPage, originScene });
-      trackV2ElementViewed(
-        {
-          page: originPage,
-          ...(originScene ? { scene: originScene } : {}),
-          area: 'chat_action_card',
-          element: 'instant_starter_preview',
-          ...(trackingMeta.templateId ? { template_id: trackingMeta.templateId } : {}),
-          ...(cloudGuest ? { hook_id: 'onboarding_signin' as const } : {}),
-          entry_id: entryId,
-        },
-        {
-          studio: trackingMeta.studio,
-          workType: trackingMeta.workType,
-          viewKey: `instant_starter_preview_${trackingMeta.starterId}_${entryId}`,
-        },
-      );
-      if (artifact) {
-        setOpenTabIds(prev => (prev.includes(artifact.id) ? prev : [...prev, artifact.id]));
-        setActiveTabId(artifact.id);
-        setViewerOpen(true);
-        setViewerExpanded(false);
-      }
-    }, match.layer === 'A' ? 360 : 520);
-    instantTimersRef.current.push(readyTimer);
-  }, [clearInstantPreviewTimers, cloudGuest, locale]);
-
-  const handleResolveInstantHandoff = useCallback((input: { choiceOptionId?: string; customFollowUpText?: string }) => {
-    const current = instantPreviewRef.current;
-    if (!current) return null;
-    const handoff = resolveInstantStarterHandoff({
-      match: current.match,
-      isZh: locale.toLowerCase().startsWith('zh'),
-      choiceOptionId: input.choiceOptionId,
-      customFollowUpText: input.customFollowUpText,
-      variantIndex: current.variantIndex,
-    });
-    return {
-      ...handoff,
-      tracking: {
-        ...resolveInstantStarterTrackingMeta(current.match),
-        entryId: current.entryId,
-        originPage: current.originPage,
-        ...(current.originScene ? { originScene: current.originScene } : {}),
-      },
-    };
-  }, [locale]);
-
-  const handleHandoffInstantStarter = useCallback(async (handoff: InstantStarterHandoff): Promise<boolean> => {
-    clearInstantPreview();
-    const templateAtt = buildInstantStarterTemplateAttachment(handoff);
-    return handleSend(handoff.prompt, {
-      ...(handoff.modeId ? { mode: handoff.modeId } : {}),
-      ...(templateAtt ? { overrideAttachments: [templateAtt] } : {}),
-      interactionTrack: 'direct',
-      supportsChoiceCard: false,
-    });
-  }, [clearInstantPreview]);
-
   const resumeRequestIds = useRef(new Map<string, string>());
   const handleSend = async (
     text: string,
@@ -2393,6 +2217,7 @@ export function SuperAgentWorkspace({
       endSending();
     }
   };
+  handleSendRef.current = handleSend;
 
   const handleStop = async () => {
     if (!activeChat) return;
@@ -3932,7 +3757,9 @@ export function SuperAgentWorkspace({
             ...(intent ? { intent } : {}), ...(payload.title ? { title: payload.title } : {}),
             ...(payload.initialArtifact ? { initialArtifact: payload.initialArtifact } : {}),
             interactionTrack: handoffTrack, supportsChoiceCard: handoffSupportsChoiceCard,
-            ...(payload.requestId ? { requestId } : {}), turn,
+            ...(payload.requestId ? { requestId } : {}),
+            ...(payload.agentSelection ? { selectionOverride: payload.agentSelection } : {}),
+            turn,
           });
           bindWorkflowRunAgentTask(handoffAttachments, conversation.id, conversation.state);
           if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);

@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { safeSessionStorage } from '../utils/safeStorage';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
 import { subscribeEntitlementModal, type EntitlementModalRequest } from '../motion/entitlementModalBus';
@@ -54,7 +55,7 @@ beforeEach(() => {
   startAccountLogin.mockClear();
   trackV2ElementClicked.mockClear();
   trackV2ElementViewed.mockClear();
-  sessionStorage.clear();
+  safeSessionStorage()?.clear();
   container = document.body.appendChild(document.createElement('div'));
   root = createRoot(container);
 });
