@@ -301,7 +301,7 @@ export function StudioCommunityShowcase({
     : t(modality === 'image' ? 'Image Community' : 'Video Community');
   const summary = selectedHub
     ? (nb3FreeView
-      ? t('Nano Banana 3 Lite generates 1K images. Upgrade for the flagship model and up to 8K resolution.')
+      ? t('Nano Banana 3 Lite generates 1K images. Upgrade for the flagship model and up to 4K resolution.')
       : t(selectedHub.summary))
     : t('Explore ready-to-remix works and prompts across {models}.', { models: modelNames });
   const nb3GrantText = !nb3FreeView || (signedIn && account.account?.plan === 'go') || account.error ? undefined

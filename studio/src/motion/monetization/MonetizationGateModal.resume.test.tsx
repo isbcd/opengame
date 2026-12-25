@@ -9,6 +9,8 @@ import { setHostedSubscriptionAccount } from '../accountOffer';
 import { gatewayRequest } from '../gatewayClient';
 import { closeMonetizationGate, openBalanceGate, openPlanGate, openResolutionGate } from './monetizationGateBus';
 import { MonetizationGateModal, resetResumedCheckoutsForTests } from './MonetizationGateModal';
+import { StudioFreeGateCard } from './StudioFreeGateCard';
+import { BlackFridayTopBanner, resetBlackFridayImpression } from '../BlackFridayTopBanner';
 
 vi.mock('../tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 vi.mock('../gatewayClient', () => ({
@@ -477,5 +479,37 @@ describe('OPEND-8240 MonetizationGateModal recharge recovery beyond 3 minutes', 
     expect(resPopup).not.toBeNull();
     expect(document.querySelector('[data-testid="monetization-gate-cta"]')).not.toBeNull();
     expect(resPopup.textContent).not.toMatch(/\b8K\b/i);
+  });
+
+  it('hides StudioFreeGateCard and BlackFridayTopBanner for team workspace non-owners (OPEND-9135)', async () => {
+    resetBlackFridayImpression();
+    setHostedSubscriptionAccount({
+      state: 'signed-in',
+      plan: 'free',
+      balance: '0.00',
+      activeWorkspace: {
+        id: 'ws_team_1',
+        slug: 'team-plus',
+        name: 'Team plus',
+        role: 'editor',
+        workspaceType: 'team',
+      },
+    });
+    const route = {
+      arrival: { arrivalKey: 'studio:design', page: 'studio' as const, scene: 'design' as const, studio: 'design' as const, workType: 'design' as const },
+      suppressed: false,
+    };
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <V2RouteContext.Provider value={route}>
+            <BlackFridayTopBanner trackingPage="explore" onClose={() => {}} />
+            <StudioFreeGateCard pageName="creative_studio" studioId="design" modality="image" />
+          </V2RouteContext.Provider>
+        </I18nProvider>,
+      );
+    });
+    expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
+    expect(container.querySelector('a')).toBeNull();
   });
 });
