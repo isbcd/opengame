@@ -9,6 +9,40 @@
   background-image: none;
 }
 
+@media (forced-colors: none) {
+  /* Shared soft, wide ambient skylight for Motion Studio and Design Studio landings. */
+  .om-sa-stream:is([data-mode='motion']:has([data-motion-layout='tabs']), [data-mode='design']:has([data-design-layout='tabs'])) {
+    --studio-overhead-light:
+      radial-gradient(
+        ellipse 66% 62% at 50% -10%,
+        color-mix(in srgb, var(--motion-creation-home-video-glow) 13%, transparent) 0%,
+        color-mix(in srgb, var(--motion-creation-home-video-glow) 5%, transparent) 42%,
+        transparent 78%
+      ),
+      radial-gradient(
+        ellipse 48% 46% at 38% 0%,
+        color-mix(in srgb, var(--motion-creative-video) 7%, transparent) 0%,
+        color-mix(in srgb, var(--motion-creative-video) 2.5%, transparent) 46%,
+        transparent 76%
+      );
+  }
+
+  :root:is([data-theme='paper'], [data-theme='light']) .om-sa-stream:is([data-mode='motion']:has([data-motion-layout='tabs']), [data-mode='design']:has([data-design-layout='tabs'])) {
+    --studio-overhead-light:
+      radial-gradient(
+        ellipse 66% 62% at 50% -10%,
+        color-mix(in srgb, var(--motion-creation-home-video-glow) 18%, transparent) 0%,
+        color-mix(in srgb, var(--motion-creation-home-video-glow) 6%, transparent) 44%,
+        transparent 78%
+      ),
+      radial-gradient(
+        ellipse 48% 46% at 38% 0%,
+        color-mix(in srgb, var(--motion-creative-video) 6%, transparent) 0%,
+        transparent 74%
+      );
+  }
+}
+
 .om-sa-stream[data-mode='design'] .om-sa-mode-hero,
 .om-sa-stream[data-mode='motion'] .om-sa-mode-hero {
   gap: var(--motion-space-6);
@@ -136,30 +170,18 @@
   border-radius: 0 0 var(--motion-radius-step-28) var(--motion-radius-step-28);
 }
 
-.om-sa-motion-tabs + .om-sa-dock-slot[data-position='inline'] .om-sa-motion-prompt {
-  &::before,
-  &::after {
-    content: '';
-    position: absolute;
-    z-index: -1;
-    pointer-events: none;
-  }
-
+.om-sa-motion-tabs + .om-sa-dock-slot[data-position='inline'] .om-sa-motion-prompt::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
   /* The tabs already paint behind the input's top corners. Continue the
      translucent rim only below that overlap so the two layers never add up. */
-  &::before {
-    inset: calc(-1px - var(--sa-frame-edge));
-    top: calc(var(--r6) - 1px);
-    border: var(--sa-frame-edge) solid var(--sa-frame-surface);
-    border-top: 0;
-    border-radius: 0 0 var(--motion-radius-step-28) var(--motion-radius-step-28);
-  }
-
-  &::after {
-    inset: -1px;
-    border-radius: inherit;
-    box-shadow: 0 -3px 10px light-dark(color-mix(in srgb, black 6%, transparent), color-mix(in srgb, black 28%, transparent));
-  }
+  inset: calc(-1px - var(--sa-frame-edge));
+  top: calc(var(--r6) - 1px);
+  border: var(--sa-frame-edge) solid var(--sa-frame-surface);
+  border-top: 0;
+  border-radius: 0 0 var(--motion-radius-step-28) var(--motion-radius-step-28);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -205,11 +227,11 @@
   background: transparent;
   box-shadow: none;
   border-radius: var(--motion-radius-sm);
-  color: color-mix(in srgb, var(--motion-text) 82%, transparent);
+  color: color-mix(in srgb, var(--motion-text) 62%, transparent);
   font-size: 13px;
   font-weight: var(--motion-weight-regular);
   white-space: nowrap;
-  transition: color var(--motion-duration-fast);
+  transition: color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 .om-sa-motion-tabs .om-sa-motion-tab:focus-visible,
@@ -218,47 +240,15 @@
   outline-offset: 1px;
 }
 
-.om-sa-motion-tabs .om-sa-motion-tab:is(:enabled:hover, :active, [aria-pressed='true']) {
-  --scene-icon-accent: var(--motion-brand);
-  color: var(--motion-strong);
-  background: transparent;
-  box-shadow: none;
-  font-weight: var(--motion-weight-semibold);
-
-  & .om-sa-motion-tab-icon {
-    transform: scale(1.38);
-  }
-
-  & .om-sa-motion-tab-icon::before {
-    content: '';
-    position: absolute;
-    inset: -30%;
-    z-index: -1;
-    background: radial-gradient(circle, color-mix(in srgb, var(--motion-brand) 22%, transparent), transparent 70%);
-    pointer-events: none;
-  }
-}
-
-/* Pure, shadow-free state polish for Design Studio tabs matching Motion Studio's exact 34px tab height. */
-.om-sa-design-module-strip.om-sa-design-deck .om-sa-design-deck-card {
-  height: 34px;
-  min-height: 34px;
-  padding-inline: 12px;
-  gap: var(--motion-space-6);
-  border: 0;
-  border-radius: var(--motion-radius-sm);
-  color: color-mix(in srgb, var(--motion-text) 62%, transparent);
-  background: transparent;
-  box-shadow: none;
-  transition: color var(--motion-duration-fast) var(--motion-ease-out);
-}
-
+/* Pure, shadow-free state polish shared across Motion Studio and Design Studio tabs. */
+.om-sa-motion-tabs .om-sa-motion-tab:is(:enabled:hover, :active):not([aria-pressed='true']),
 .om-sa-design-module-strip.om-sa-design-deck .om-sa-design-deck-card:is(:enabled:hover, :active):not([aria-pressed='true']) {
   color: var(--motion-strong);
   background: transparent;
   box-shadow: none;
 }
 
+.om-sa-motion-tabs .om-sa-motion-tab[aria-pressed='true'],
 .om-sa-design-module-strip.om-sa-design-deck .om-sa-design-deck-card[aria-pressed='true'] {
   --scene-icon-accent: var(--motion-brand);
   color: var(--motion-strong);
@@ -267,27 +257,10 @@
   box-shadow: none;
 }
 
+.om-sa-motion-tabs .om-sa-motion-tab[aria-pressed='true']:hover,
 .om-sa-design-module-strip.om-sa-design-deck .om-sa-design-deck-card[aria-pressed='true']:hover {
   background: transparent;
   box-shadow: none;
-}
-
-/* Enlarge the selected artwork without scaling the glow or shifting its label. */
-.om-sa-motion-tab[aria-pressed='true'] .om-sa-motion-tab-icon > svg {
-  transform: scale(1.12);
-}
-
-/* Carry the icon glow under the full label only for the selected Motion category. */
-.om-sa-motion-tabs .om-sa-motion-tab[aria-pressed='true']::before {
-  content: '';
-  position: absolute;
-  inset: -8px -12px;
-  z-index: -1;
-  pointer-events: none;
-  background: radial-gradient(ellipse 50% 50%,
-    color-mix(in srgb, var(--motion-brand) 13%, transparent),
-    color-mix(in srgb, var(--motion-brand) 8%, transparent) 48%,
-    transparent 100%);
 }
 
 .om-sa-motion-tab-icon,
@@ -297,16 +270,18 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 19px;
-  height: 19px;
+  width: 17px;
+  height: 17px;
   transform-origin: right center;
 }
 
-.om-sa-design-deck-art {
-  width: 17px;
-  height: 17px;
+/* Composite multi-stroke icons as a single opaque group before dimming so junctions never double-blend. */
+.om-sa-motion-tabs .om-sa-motion-tab:not(:enabled:hover):not(:active):not([aria-pressed='true']) .om-sa-motion-tab-icon {
+  color: var(--motion-text);
+  opacity: 0.62;
 }
 
+.om-sa-motion-tab-icon > svg,
 .om-sa-design-deck-art > svg {
   width: 100%;
   height: 100%;
