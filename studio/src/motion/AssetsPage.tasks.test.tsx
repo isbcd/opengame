@@ -536,3 +536,25 @@ it('groups new external audio failures in Sound Studio even when no running job 
   await tick();
   expect(cards()).toHaveLength(0);
 });
+
+it('reports the submitted execution and its fresh merged result without adopting workspace history', async () => {
+  const report = vi.fn().mockResolvedValue({ ok: true, data: null });
+  vi.stubGlobal('odJobsV1', { report });
+  try {
+    jobs = [job('other')];
+    await render();
+    expect(report).not.toHaveBeenCalled();
+    await click('Selected picture');
+    await click('Edit as new version');
+    await click('Submit fixture task');
+    expect(report).toHaveBeenCalledWith({ jobId: 'opengame/image/edit', state: 'RUNNING', seq: 0 });
+    jobs = [job('other', 50, 'failed'), job('edit', 10, 'failed')];
+    await tick();
+    expect(report).toHaveBeenCalledTimes(1);
+    jobs = [{ ...job('edit', 60, 'completed'), libraryAssets: [{ assetId: asset.id, versionId: 'v2' }] }];
+    await tick();
+    expect(report).toHaveBeenLastCalledWith({ jobId: 'opengame/image/edit', state: 'SUCCEEDED', seq: 1 });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

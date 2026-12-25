@@ -1,4 +1,5 @@
 import { useHubModelMatch } from './useHubModelMatch';
+import { acquireMediaJobReporter } from './mediaJobReporter';
 import { hasUnseenJobOutput } from './unseenJobOutput';
 import { communityDraftSource } from './seedanceTracking';
 import { CategoryStrip } from './CategoryStrip';
@@ -350,9 +351,21 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     });
     return () => { selectionRequest.current++; };
   }, [active, routeId, routeVersion, onAssetRoute, onError, clearPreview, selectVersion, missingVersion]);
+  const mediaReporter = useRef<ReturnType<typeof acquireMediaJobReporter>>(undefined);
+  const reportEpoch = getPrivateCacheEpoch();
+  useLayoutEffect(() => {
+    if (!active || hostedGuest) return;
+    const lease = acquireMediaJobReporter();
+    mediaReporter.current = lease;
+    return () => {
+      mediaReporter.current = undefined;
+      lease?.release();
+    };
+  }, [active, hostedGuest]);
   const knownConversations = useRef<AssetChatSummary[]>(initialHistory?.conversations ?? []);
   knownConversations.current = conversations;
   useEffect(() => subscribePrivateCacheInvalidation(() => {
+    mediaReporter.current?.reporter.reset();
     knownJobs.current = [];
     knownConversations.current = [];
     jobsHydrated.current = false;
@@ -369,6 +382,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   useVisibilityPolling(
     async signal => {
       const epoch = getPrivateCacheEpoch();
+      if (mediaReporter.current && !navigator.onLine) return;
+      const reportPoll = mediaReporter.current?.reporter.beginPoll();
       const isCurrent = () => !signal.aborted && epoch === getPrivateCacheEpoch();
       try {
         const [jobResult, chatResult] = await Promise.allSettled([assetRequest<{ jobs: ListedGenerationJob[] }>({ action: 'jobs' }), cloudWeb ? Promise.resolve({ conversations: [] as AssetChatSummary[] }) : gatewayRequest<{ conversations: AssetChatSummary[] }>('assets/conversations')]);
@@ -385,6 +400,9 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         const localHistoryFailed = !cloudWeb && (chatResult.status === 'rejected' || !Array.isArray(chatResult.value?.conversations));
         setHistoryError((jobResult.status === 'rejected' && jobResult.reason?.status !== 401) || localHistoryFailed ? 'Could not load task history' : undefined);
         if (jobResult.status === 'rejected' || !Array.isArray(jobResult.value?.jobs)) {
+          if (jobResult.status === 'rejected' && [401, 403].includes(jobResult.reason?.status)) {
+            mediaReporter.current?.reporter.reset();
+          }
           if (!jobsHydrated.current) firstJobsPollFailed.current = true;
           return;
         }
@@ -393,6 +411,10 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         jobsHydrated.current = true;
         firstJobsPollFailed.current = false;
         const next = mergeAssetJobs(knownJobs.current, jobResult.value.jobs);
+        if (reportPoll) {
+          const fresh = new Set(jobResult.value.jobs);
+          reportPoll(next.filter(job => fresh.has(job)));
+        }
         if (JSON.stringify(next) !== JSON.stringify(knownJobs.current)) {
           const outputsChanged = JSON.stringify(next.flatMap(job => job.libraryAssets ?? [])) !== JSON.stringify(knownJobs.current.flatMap(job => job.libraryAssets ?? []));
           if (wasHydrated) {
@@ -525,6 +547,10 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   };
   const registerGeneratedJob = (job: GenerationJob, { announce = true } = {}) => {
     knownJobs.current = mergeAssetJobs(knownJobs.current, [job]); setJobs(knownJobs.current); setTaskIds(current => ({ ...current, direct: job.id }));
+    if (mediaReporter.current && reportEpoch === getPrivateCacheEpoch()) {
+      const merged = knownJobs.current.find(item => item.id === job.id);
+      if (merged) mediaReporter.current.reporter.created(merged);
+    }
     setSessionJobIds(prev => prev.includes(job.id) ? prev : [...prev, job.id]);
     setDismissedJobIds(prev => { if (!prev.has(job.id)) return prev; const next = new Set(prev); next.delete(job.id); return next; });
     if (studio) {
