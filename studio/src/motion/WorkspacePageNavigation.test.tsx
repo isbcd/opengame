@@ -1494,11 +1494,11 @@ it('rotates the home Agent hint while keeping home content cards still', async (
   try {
   await mount(); await visitExplore();
   const home = container.querySelector<HTMLElement>('.om-explore-host:not([hidden]) .om-explore')!;
-  await waitForMount(() => home.querySelector('.om-explore-shelf[aria-label="Game templates"] .om-gallery-cover')
-    && home.querySelector('.om-explore-shelf[aria-label="Motion templates"] [data-template-id]'), 'home cards');
-  const input = home.querySelector<HTMLTextAreaElement>('textarea[aria-label="Create anything"]')!;
-  const cards = ['.om-home-model[data-hub="gpt-image-2-6"]', '.om-explore-shelf[aria-label="Game templates"] .om-gallery-cover', '.om-explore-shelf[aria-label="Motion templates"] [data-template-id]']
-    .map(selector => home.querySelector<HTMLElement>(selector)!);
+  const cardSelectors = ['.om-home-model[data-hub="gpt-image-2-6"]', '.om-explore-shelf[aria-label="Game templates"] .om-gallery-cover', '.om-explore-shelf[aria-label="Motion templates"] [data-template-id]'];
+  const homeInput = () => home.querySelector<HTMLTextAreaElement>('textarea[aria-label="Create anything"]');
+  await waitForMount(() => homeInput() && cardSelectors.every(selector => home.querySelector(selector)), 'home Agent input and cards');
+  const input = homeInput()!;
+  const cards = cardSelectors.map(selector => home.querySelector<HTMLElement>(selector)!);
     await act(async () => { cards.forEach(card => observed.get(card)?.(true)); });
     const first = input.placeholder;
     expect(first).toBe(HOME_PLACEHOLDER_PROMPTS[0]);
