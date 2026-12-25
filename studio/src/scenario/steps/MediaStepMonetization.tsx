@@ -10,7 +10,7 @@ import './mediaStepMonetization.css';
 
 type ScenarioStudioHint = Pick<ScenarioDefinition, 'id' | 'category'> | null | undefined;
 
-export function resolveScenarioMonetizationStudioId(scenario?: ScenarioStudioHint): MonetizationStudioId {
+function resolveScenarioMonetizationStudioId(scenario?: ScenarioStudioHint): MonetizationStudioId {
   return resolveMonetizationStudioId(null, {
     scenarioId: scenario?.id,
     scenarioCategory: scenario?.category,

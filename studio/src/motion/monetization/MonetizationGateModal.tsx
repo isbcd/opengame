@@ -39,6 +39,7 @@ import {
   type MonetizationGateKind,
   type MonetizationGateRequest,
 } from './monetizationGateBus';
+import { adsBalanceDescription, adsPlanDescription, gateBundlePerk, gateHighResPerk, gateYearEndPromoCopy, isMarketingStudioGate } from './monetizationGateCopy';
 import { describePlanGate, resolvePlanGateTier, type GatePresentation, type PlanGateTier } from './planGatePresentation';
 import './monetizationGate.css';
 
@@ -86,8 +87,12 @@ function describeGatePresentation(
   planTier?: PlanGateTier,
 ): GatePresentation {
   switch (gate.kind) {
-    case 'plan':
-      return describePlanGate(planTier, t);
+    case 'plan': {
+      const base = describePlanGate(planTier, t);
+      return isMarketingStudioGate(gate.studioId) && planTier === 'plus'
+        ? { ...base, description: adsPlanDescription(t) }
+        : base;
+    }
     case 'balance': {
       const isPastDue = gate.reason === 'billing_past_due';
       return {
@@ -95,9 +100,11 @@ function describeGatePresentation(
         icon: isPastDue ? 'lock-line' : 'flashlight-line',
         badge: t('OpenGame Credits'),
         title: isPastDue ? t('Billing needs attention') : t('Credits required to continue'),
-        description: isPastDue
-          ? t('Your OpenDesign billing needs attention before generating new 3D assets, SFX, or game builds.')
-          : t('Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating 3D models, game art, SFX, and builds.'),
+        description: isMarketingStudioGate(gate.studioId)
+          ? adsBalanceDescription(t, { isPastDue })
+          : isPastDue
+            ? t('Your OpenDesign billing needs attention before generating new 3D assets, SFX, or game builds.')
+            : t('Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating 3D models, game art, SFX, and builds.'),
         perksTitle: t('Included with OpenDesign Plus & above'),
         ctaLabel: t('Top up or upgrade'),
       };
@@ -453,7 +460,9 @@ export function MonetizationGateModal() {
   } else if (isMediaTopUp) {
     description = undefined;
   } else if (isUltraTopUpOnly) {
-    description = t('Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.');
+    description = isMarketingStudioGate(gate.studioId)
+      ? adsBalanceDescription(t, { topUpOnly: true })
+      : t('Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.');
   }
 
   function handleDismiss(method: 'close_button' | 'backdrop' | 'escape_key' = 'close_button') {
@@ -591,53 +600,30 @@ export function MonetizationGateModal() {
             t('10 flagships unlimited up to 365 days across studios'),
             t('Annual Pro, Max & Ultra up to 60% off'),
           ]
-        : [
-            t('Unlock 4K / 8K game art, 3D models & 1080p trailers'),
-            t('Higher weekly quota and parallel builds with zero API key setup'),
-          ]
+        : [gateHighResPerk(gate, t), t('Higher weekly quota and parallel builds with zero API key setup')]
       : isMax
         ? [
             t('8K output & up to 100 parallel builds on priority queue'),
             t('Up to $8,000/mo quota pool & 365-day unlimited game assets'),
-            campaign
-              ? t('Go Ultra 60% off · from $200/mo')
-              : t('Highest priority cloud builds with zero API key setup'),
+            campaign ? t('Go Ultra 60% off · from $200/mo') : t('Highest priority cloud builds with zero API key setup'),
           ]
         : isPro
           ? [
               t('8K output, higher monthly quota pool & more parallel builds'),
               t('10 flagships unlimited up to 365 days across studios'),
-              campaign
-                ? t('Annual Max & Ultra up to 60% off')
-                : t('Priority cloud queue with zero API key setup'),
+              campaign ? t('Annual Max & Ultra up to 60% off') : t('Priority cloud queue with zero API key setup'),
             ]
           : isGoOrPlus
             ? [
-                isBalance
-                  ? t('10 flagships 0-credit unlimited up to 365 days')
-                  : t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
-                t('Unlock 4K / 8K game art, 3D models & 1080p trailers'),
-                campaign
-                  ? t('Annual Pro, Max & Ultra up to 60% off')
-                  : t('Higher weekly quota and parallel builds with zero API key setup'),
+                isBalance ? t('10 flagships 0-credit unlimited up to 365 days') : t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
+                gateHighResPerk(gate, t),
+                campaign ? t('Annual Pro, Max & Ultra up to 60% off') : t('Higher weekly quota and parallel builds with zero API key setup'),
               ]
             : campaign
               ? isBalance
-                ? [
-                    t('10 flagships 0-credit unlimited up to 365 days'),
-                    t('3D models, game art, trailers & SFX in one plan'),
-                    t('Go from $7/mo · Pro, Max & Ultra up to 60% off'),
-                  ]
-                : [
-                    t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
-                    t('10 flagships unlimited up to 365 days across studios'),
-                    t('Annual Pro, Max & Ultra up to 60% off'),
-                  ]
-              : [
-                  t('3D models, game sprites, SFX, and music bundled in one plan'),
-                  t('Higher weekly quota and parallel builds with zero API key setup'),
-                  t('Unlisted game links and faster cloud publishing'),
-                ];
+                ? [t('10 flagships 0-credit unlimited up to 365 days'), gateBundlePerk(gate, true, t), t('Go from $7/mo · Pro, Max & Ultra up to 60% off')]
+                : [t('Higher parallel builds & priority queue (up to 100 on Ultra)'), t('10 flagships unlimited up to 365 days across studios'), t('Annual Pro, Max & Ultra up to 60% off')]
+              : [gateBundlePerk(gate, false, t), t('Higher weekly quota and parallel builds with zero API key setup'), t('Unlisted game links and faster cloud publishing')];
 
   const perksTitle = isResolution
     ? campaign
@@ -778,11 +764,7 @@ export function MonetizationGateModal() {
               <div className="om-mg-promo" data-testid="monetization-gate-promo">
                 <span className="om-mg-promo-copy">
                   <RemixIcon name="flashlight-fill" size={13} className="om-mg-promo-icon" />
-                  <span>
-                    {isMax
-                      ? t('Year-End 60% off · Ultra from $200/mo')
-                      : t('Year-End 60% off · Unlimited game assets up to 365 days')}
-                  </span>
+                  <span>{gateYearEndPromoCopy(gate, isMax, t)}</span>
                 </span>
                 <span className="om-mg-promo-badge" lang="en">-60%</span>
               </div>
