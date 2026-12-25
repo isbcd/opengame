@@ -8,7 +8,9 @@ import {
   InMemoryAuthStore, SESSION_COOKIE_NAME, type AuthEnv,
 } from '../../src/auth/index.ts';
 import { resolveBrowserSession } from '../../src/auth/session.ts';
+import { createPhase1CallHandler } from '../../src/entrypoints/api.ts';
 import { installMergedSite } from '../../src/entrypoints/merged-site-middleware.ts';
+import { mountCloudBridgeRoutes } from '../../src/routes/cloud-bridge.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { MERGED_SITE_ORIGIN_HEADER } from '../../src/infra/merged-site.ts';
 import { createMergedSiteTestApp, createMergedSiteTestRuntime, MERGED_ORIGIN, MERGED_SITE_BASE_ENV, PUBLIC_ORIGIN } from './merged-site-harness.ts';
@@ -38,14 +40,24 @@ async function fixture(mode: 'single' | 'split' | 'legacy') {
   installMergedSite(app, config);
   const calls: string[] = [];
   app.post('/mcp', createMcpBearerAuthMiddleware({ config, store }), c => c.json({ ok: true }));
-  app.use('*', createAuthMiddleware({ config, store }));
-  app.post('*', c => {
+  const auth = createAuthMiddleware({ config, store });
+  mountCloudBridgeRoutes(app, auth, async c => {
     calls.push('create task', 'charge');
-    return c.json({ user: c.get('auth').userId });
+    return c.json({ user: c.get('auth').userId, workspace: c.get('auth').workspaceId });
   });
-  const post = async (account: typeof a, path: string, headers: Record<string, string> = {}, router: Pick<typeof app, 'request'> = app) => {
+  app.post(apiUrl('phase1/call'), auth, createPhase1CallHandler({
+    getAuth: c => c.get('auth'),
+    resolveActiveProjectId: async () => '',
+    dispatch: async (_name, args, { auth }) => {
+      const { action, modality } = args as { action: string; modality: string };
+      calls.push(action + ' ' + modality, 'charge');
+      return { content: [], structuredContent: { user: auth.userId, workspace: auth.workspaceId } };
+    },
+  }));
+  const post = async (account: typeof a, path: string, headers: Record<string, string> = {},
+    router: Pick<typeof app, 'request'> = app, body: unknown = {}) => {
     const { token } = await session(account);
-    return router.request(mode === 'single' ? '/studio' + path : path, { method: 'POST', body: '{}', headers: {
+    return router.request(mode === 'single' ? '/studio' + path : path, { method: 'POST', body: JSON.stringify(body), headers: {
       host: mode === 'single' ? 'gateway.example.test' : new URL(PUBLIC_ORIGIN).host,
       cookie: SESSION_COOKIE_NAME + '=' + token, 'content-type': 'application/json',
       origin: merged ? MERGED_ORIGIN : PUBLIC_ORIGIN, ...(merged ? { [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN } : {}),
@@ -56,6 +68,39 @@ async function fixture(mode: 'single' | 'split' | 'legacy') {
 }
 
 for (const mode of ['single', 'split', 'legacy'] as const) {
+  for (const kind of ['chats', 'turn', 'image', 'audio'] as const) {
+    it(mode + ' checks ' + kind + ' ownership before dispatch and preserves untagged callers', async t => {
+      const { a, b, other, post, calls, store, env, app } = await fixture(mode);
+      const root = await createMergedSiteTestRuntime();
+      t.after(() => rm(root, { recursive: true, force: true }));
+      const api = createMergedSiteTestApp(root, { ...env, APP_DATA_DIR: root }, store);
+      const owner = {
+        'x-studio-draft-state': 'owned', 'x-studio-draft-user-id': a.user.id, 'x-studio-draft-workspace-id': a.workspace.id,
+      };
+      const media = kind === 'image' || kind === 'audio';
+      const path = apiUrl(media ? 'phase1/call' : kind === 'chats' ? 'super-agent/chats' : 'super-agent/chats/id/turn');
+      const turn = { text: 'Test message', requestId: 'test-turn' };
+      const body = media ? {
+        name: 'openmotion_assets_use', channel: 'gui',
+        arguments: { action: 'generate', modality: kind, prompt: 'Test prompt', requestId: 'test-' + kind },
+      } : kind === 'chats' ? { turn } : turn;
+      // Check the installed API routes as well as the same handlers with observable dispatchers.
+      for (const router of [api, app]) {
+        for (const current of [b, other]) {
+          const response = await post(current, path, owner, router, body);
+          assert.equal(response.status, 409);
+          assert.equal((await response.json()).code, current === b ? 'DRAFT_OWNER_MISMATCH' : 'DRAFT_WORKSPACE_MISMATCH');
+          assert.deepEqual(calls, []);
+        }
+      }
+      for (const current of [a, b, other]) {
+        const response = await post(current, path, current === a ? owner : {}, app, body);
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { user: current.user.id, workspace: current.workspace.id });
+        assert.deepEqual(calls.splice(0), [media ? 'generate ' + kind : 'create task', 'charge']);
+      }
+    });
+  }
   it(mode + ' rejects stale Studio writes before task creation or billing, including in a shared workspace', async t => {
     const { a, b, other, post, calls, store, env } = await fixture(mode);
     const root = await createMergedSiteTestRuntime();
