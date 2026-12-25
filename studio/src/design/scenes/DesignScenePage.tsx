@@ -41,6 +41,30 @@ const mentionTitlesZh = {
   skills: new Map(Object.entries(designMentionTitlesZh.skills)),
 };
 const mentionKindLabels = { template: 'Template', skill: 'Skill', prompt: 'Prompt' } as const;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasMentionToken(text: string, token: string): boolean {
+  return new RegExp(`(^|[ \\t\\r\\n])${escapeRegExp(token)}(?=[ \\t\\r\\n]|$)`).test(text);
+}
+
+function stripBriefMentionTokens(text: string, tokens: readonly string[]): string {
+  let next = text;
+  for (const token of tokens) {
+    if (!token) continue;
+    const escaped = escapeRegExp(token);
+    const lineOnly = new RegExp(`^[ \\t]*${escaped}[ \\t]*(?:\\r?\\n|$)`, 'gm');
+    next = next.replace(lineOnly, '');
+    const inline = new RegExp(`(^|[ \\t])${escaped}(?=[ \\t\\r\\n]|$)`, 'g');
+    next = next.replace(inline, (_match, leading: string) => leading);
+  }
+  return next
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/^[ \t]+|[ \t]+$/gm, '')
+    .replace(/^\n+|\n+$/g, '');
+}
 /** Matches the initial template catalog count (`limit: 24`) per scene so the Design brief below does not shift on cold loads. */
 const DESIGN_LOADING_PLACEHOLDER_COUNTS: Partial<Record<DesignTabId, number>> = {
   prototype: 24,
@@ -323,6 +347,22 @@ export function DesignScenePage({
     });
   };
 
+  const removeTemplate = (templateId: string) => {
+    setSelectedTemplates(prev => prev.filter(x => x.id !== templateId));
+    setBrief(prev => stripBriefMentionTokens(prev, [`@template:${templateId}`]));
+  };
+
+  const removeSkill = (skillId: string) => {
+    setSelectedSkills(prev => prev.filter(x => x.id !== skillId));
+    setBrief(prev => stripBriefMentionTokens(prev, [`@skill:${skillId}`]));
+  };
+
+  const clearSelectedSkills = () => {
+    const tokens = selectedSkills.map(sk => `@skill:${sk.id}`);
+    setSelectedSkills([]);
+    setBrief(prev => stripBriefMentionTokens(prev, tokens));
+  };
+
   const toggleSkill = (sk: DesignSkillSummary) => {
     trackV2ElementClicked(
       {
@@ -334,13 +374,14 @@ export function DesignScenePage({
       },
       { studio: 'design', workType: 'design' },
     );
-    setSelectedSkills(prev => {
-      const exists = prev.some(x => x.id === sk.id);
-      if (exists) return prev.filter(x => x.id !== sk.id);
-      const token = `@skill:${sk.id}`;
-      setBrief(b => b.includes(token) ? b : (b.trim() ? `${b.trim()} ${token}` : token));
-      return [...prev, sk];
-    });
+    const exists = selectedSkills.some(x => x.id === sk.id);
+    if (exists) {
+      removeSkill(sk.id);
+      return;
+    }
+    const token = `@skill:${sk.id}`;
+    setSelectedSkills(prev => prev.some(x => x.id === sk.id) ? prev : [...prev, sk]);
+    setBrief(b => hasMentionToken(b, token) ? b : (b.trim() ? `${b.trim()} ${token}` : token));
   };
 
   const appendExample = (example: string) => {
@@ -670,14 +711,14 @@ export function DesignScenePage({
                         <span key={tpl.id} className="om-design-badge">
                           <RiLayoutLine size={12} />
                           <span>@template:{tpl.id}</span>
-                          <Button variant="ghost" size="xs" aria-label={t('Clear template')} icon={<RiCloseLine size={12} />} onClick={() => setSelectedTemplates(prev => prev.filter(x => x.id !== tpl.id))} />
+                          <Button variant="ghost" size="xs" aria-label={t('Clear template')} icon={<RiCloseLine size={12} />} onClick={() => removeTemplate(tpl.id)} />
                         </span>
                       ))}
                       {selectedSkills.map(sk => (
                         <span key={sk.id} className="om-design-badge">
                           <RiBookOpenLine size={12} />
                           <span>@skill:{sk.id}</span>
-                          <Button variant="ghost" size="xs" aria-label={t('Clear design skill')} icon={<RiCloseLine size={12} />} onClick={() => setSelectedSkills(prev => prev.filter(x => x.id !== sk.id))} />
+                          <Button variant="ghost" size="xs" aria-label={t('Clear design skill')} icon={<RiCloseLine size={12} />} onClick={() => removeSkill(sk.id)} />
                         </span>
                       ))}
                     </div>
@@ -738,7 +779,7 @@ export function DesignScenePage({
                               />
                               <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
                                 {selectedSkills.length > 0 && (
-                                  <Button type="button" size="xs" variant="ghost" onClick={() => setSelectedSkills([])}>
+                                  <Button type="button" size="xs" variant="ghost" onClick={clearSelectedSkills}>
                                     {t('Clear design skill')}
                                   </Button>
                                 )}

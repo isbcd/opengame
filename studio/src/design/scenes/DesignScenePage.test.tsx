@@ -86,3 +86,63 @@ it('keeps the design brief mounted when the template preview crashes', async () 
   expect(host.textContent).toContain('Recovered');
   expect(host.querySelector('textarea')).toBe(draft);
 });
+
+it('removes @skill and @template tokens from the brief when deselecting, dismissing chips, or clearing design skills', async () => {
+  await mount({
+    items: [
+      { id: 'hero-kit', title: 'Hero Kit', description: '', tags: [], previewUrl: '/preview', scenario: 'prototype' },
+    ],
+    skills: [
+      { id: 'faq', title: 'FAQ', description: '', category: 'section', scenario: 'prototype', examplePrompt: null },
+      { id: 'faq-page', title: 'FAQ Page', description: '', category: 'page', scenario: 'prototype', examplePrompt: null },
+    ],
+  });
+
+  const textarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Design brief"]')!;
+  expect(textarea).toBeTruthy();
+
+  const findButton = (rootEl: ParentNode, label: string) =>
+    Array.from(rootEl.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes(label))!;
+
+  // Open Design skill popover and select two skills with overlapping prefixes (`faq` and `faq-page`).
+  await act(async () => { findButton(host, 'Design skill').click(); });
+  await act(async () => { findButton(document.body, 'FAQ Page').click(); });
+  await act(async () => {
+    const exactFaq = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.om-design-popover button'))
+      .find(b => b.textContent?.trim().startsWith('FAQ') && !b.textContent.includes('FAQ Page'))!;
+    exactFaq.click();
+  });
+  expect(textarea.value).toBe('@skill:faq-page @skill:faq');
+
+  // Toggling off `faq` must strip only `@skill:faq` and leave `@skill:faq-page` intact.
+  await act(async () => {
+    const exactFaq = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.om-design-popover button'))
+      .find(b => b.textContent?.includes('✓ FAQ') && !b.textContent.includes('FAQ Page'))!;
+    exactFaq.click();
+  });
+  expect(textarea.value).toBe('@skill:faq-page');
+
+  // Clearing all design skills from the popover removes the remaining `@skill:faq-page` token.
+  await act(async () => { findButton(document.body, 'Clear design skill').click(); });
+  expect(textarea.value).toBe('');
+
+  // Mentioning a template via `@` and dismissing its chip removes `@template:hero-kit` while preserving user text.
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    setter.call(textarea, 'Build a landing page ');
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+  });
+  await act(async () => { findButton(host, '@').click(); });
+  await act(async () => {
+    const tplOption = Array.from(host.querySelectorAll<HTMLButtonElement>('.om-design-mention-item'))
+      .find(b => b.textContent?.includes('Hero Kit'))!;
+    tplOption.click();
+  });
+  expect(textarea.value).toContain('@template:hero-kit');
+
+  await act(async () => {
+    host.querySelector<HTMLButtonElement>('button[aria-label="Clear template"]')!.click();
+  });
+  expect(textarea.value).toBe('Build a landing page');
+});
