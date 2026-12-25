@@ -209,11 +209,12 @@ export function AgentModelPicker({
       element: onGuestPick ? 'sign_in' : 'upgrade', hook_id: 'model_switcher_gate', entry_id: entryId,
     }, { studio: studioId });
   };
-  const openGate = (plan: 'go' | 'plus' | 'pro') => {
+  const openGate = (plan: 'go' | 'plus' | 'pro' | undefined) => {
     const entryId = newCampaignEntryId();
     trackGate(entryId);
     onOpenChange(false);
     if (onGuestPick) return onGuestPick(entryId);
+    if (!plan) return;
     openBalanceGate({
       reason: 'plan_not_included', requiredPlan: plan, hookId: 'model_picker_upgrade',
       studioId, entryId, modality: 'all', onRecovered: onRefreshRuntimes,
@@ -269,11 +270,7 @@ export function AgentModelPicker({
     options?: { closeWhenNoReasoning?: boolean },
   ) => {
     const preview = locked.find(row => row.id === model?.id);
-    if (preview) return openGate(preview.minPlan);
-    if (onGuestPick && cloud) {
-      const entryId = newCampaignEntryId(); trackV2ElementClicked({ page: route.page, scene: route.scene, area: 'entitlement_gate', element: 'sign_in', hook_id: 'model_switcher_gate', entry_id: entryId }, { studio: studioId });
-      onOpenChange(false); return onGuestPick(entryId);
-    }
+    if (preview || (onGuestPick && cloud)) return openGate(preview?.minPlan);
     const modelId = model ? model.id : 'default';
     const isSameModel = selection.engine === choice.id && selection.model === modelId;
     const remembered = agentMemory[choice.id];
