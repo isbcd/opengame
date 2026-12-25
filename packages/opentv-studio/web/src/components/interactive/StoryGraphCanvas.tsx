@@ -8,7 +8,6 @@ import reactFlowCss from '@xyflow/react/dist/style.css?inline';
 import { Badge } from 'open-design-ui/badge';
 import { Button } from 'open-design-ui/button';
 import { Divider } from 'open-design-ui/divider';
-import { IconButton } from 'open-design-ui/icon-button';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiExpandDiagonalLine from 'open-design-ui/icons/expand-diagonal-line';
 import RiFilmLine from 'open-design-ui/icons/film-line';
@@ -307,7 +306,7 @@ function Graph({ story, validation, selectedNodeId, activePlayNodeId, onSelectNo
           <Button size="xs" icon={<RiAddLine />} onClick={() => add(false)}>{graphCopy.addScene}</Button>
           <Button size="xs" variant="secondary" icon={<RiFlagLine />} onClick={() => add(true)}>{graphCopy.addEnding}</Button>
           <Divider orientation="vertical" />
-          {tools.map(tool => <IconButton key={tool.label} aria-label={tool.label} title={tool.label} icon={tool.icon}
+          {tools.map(tool => <Button key={tool.label} aria-label={tool.label} title={tool.label} icon={tool.icon}
             size="xs" variant="ghost" onClick={tool.action} />)}
         </Panel>
       </ReactFlow>

@@ -1,5 +1,4 @@
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
 import { useI18n } from "../../i18n/I18n";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -147,24 +146,26 @@ export function PropertyPanelColorSecondary({
           ))}
         </span>
         <span className="flex items-center gap-2">
-          <IconButton variant="plain"
+          <Button variant="plain"
             type="button"
             aria-label={t("Add secondary color selection")}
             title={t("Add secondary color selection")}
             disabled={secondaries.length >= SECONDARY_CAPABILITIES.max}
             onClick={addSecondary}
             className="text-panel-text-3 hover:text-panel-text-1 disabled:opacity-35"
-            icon={<Plus size={12} />}
-          />
-          <IconButton variant="plain"
+          >
+            <Plus size={12} />
+          </Button>
+          <Button variant="plain"
             type="button"
             aria-label={t("Remove selected secondary")}
             title={t("Remove selected secondary")}
             disabled={!selected}
             onClick={removeSelected}
             className="text-panel-text-3 hover:text-panel-text-1 disabled:opacity-35"
-            icon={<Trash size={12} />}
-          />
+          >
+            <Trash size={12} />
+          </Button>
         </span>
       </div>
 

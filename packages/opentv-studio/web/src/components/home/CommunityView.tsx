@@ -7,7 +7,6 @@ import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
 import RiLayoutMasonryLine from 'open-design-ui/icons/layout-masonry-line';
 import RiMagicLine from 'open-design-ui/icons/magic-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useNavigate } from 'react-router';
 import { ensureNonOverlappingLayout } from '@shared/canvas-graph';
 import type { AspectRatio, CanvasEdge, CanvasNode, WorkflowTemplate } from '@shared/types';
@@ -594,7 +593,7 @@ export function CommunityView({ mode }: { mode: 'academy' | 'featured' | 'challe
                   >
                     <span>{locale === 'zh-CN' ? '一键复用 / Remix' : 'Remix in Canvas'}</span>
                   </Button>
-                  <IconButton
+                  <Button
                     type="button"
                     variant="ghost"
                     size="md"

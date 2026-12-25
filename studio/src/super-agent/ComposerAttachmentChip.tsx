@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { RemixIcon } from '../icons/RemixIcons';
 
 export function ComposerAttachmentChip({
@@ -32,13 +31,14 @@ export function ComposerAttachmentChip({
       ) : (
         <span className="om-sa-chip-main">{content}</span>
       )}
-      <IconButton
+      <Button
         variant="plain"
         className="om-sa-chip-remove"
         aria-label={removeLabel}
         onClick={onRemove}
-        icon={<RemixIcon name="close-line" size={12} />}
-      />
+      >
+        <RemixIcon name="close-line" size={12} />
+      </Button>
     </span>
   );
 }

@@ -1,7 +1,7 @@
 import { SessionActions } from '../contexts/SessionActions';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   NEW_VIEWER_TAB_ID,
@@ -239,7 +239,7 @@ export function GameStudioTopbar({
         {activeView === 'preview' && (embeddedEditors || !['web', 'motion-project', 'design-project'].includes(activeArtifact?.kind ?? '')) && (
           <>
             <Tooltip label={t('Reload')}>
-              <IconButton size="xs"
+              <Button size="xs"
                 variant="ghost"
                 className="motion-icon-button"
                 aria-label={t('Reload')}
@@ -262,7 +262,7 @@ export function GameStudioTopbar({
               {embeddedEditors && isWebOrNewTab && (
                 <div className="om-sa-nav-btns">
                   <Tooltip label={t('Back')}>
-                    <IconButton size="xs"
+                    <Button size="xs"
                       variant="ghost"
                       className="motion-icon-button"
                       aria-label={t('Back')}
@@ -272,7 +272,7 @@ export function GameStudioTopbar({
                     />
                   </Tooltip>
                   <Tooltip label={t('Forward')}>
-                    <IconButton size="xs"
+                    <Button size="xs"
                       variant="ghost"
                       className="motion-icon-button"
                       aria-label={t('Forward')}
@@ -338,9 +338,11 @@ export function GameStudioTopbar({
                     }}
                   >
                     {normalizedDraft ? <RiGlobalLine size={14} /> : <RiSearchLine size={14} />}
-                    <input
+                    <Input
                       ref={urlInputRef}
                       data-panel-search-input=""
+                      className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                      inputClassName="px-0"
                       value={addressDraft}
                       placeholder={t('Search web, artifacts, or enter a URL')}
                       aria-label={t('Artifact address bar')}
@@ -350,7 +352,7 @@ export function GameStudioTopbar({
                       }}
                     />
                     {addressDraft.length > 0 && (
-                      <IconButton
+                      <Button
                         variant="plain"
                         type="button"
                         className="om-sa-game-url-clear"
@@ -360,8 +362,9 @@ export function GameStudioTopbar({
                           onAddressDraftChange('');
                           urlInputRef.current?.focus();
                         }}
-                        icon={<RiCloseLine size={12} />}
-                      />
+                      >
+                        <RiCloseLine size={12} />
+                      </Button>
                     )}
                   </form>
 
@@ -448,7 +451,7 @@ export function GameStudioTopbar({
                                   </span>
                                   {isCurrent && <RiCheckLine size={14} className="om-sa-game-tab-check" />}
                                 </Button>
-                                <IconButton
+                                <Button
                                   variant="plain"
                                   className="om-sa-game-tab-close"
                                   aria-label={t('Close tab')}
@@ -459,8 +462,9 @@ export function GameStudioTopbar({
                                     }
                                     onCloseTab(tab.id);
                                   }}
-                                  icon={<RiCloseLine size={12} />}
-                                />
+                                >
+                                  <RiCloseLine size={12} />
+                                </Button>
                               </div>
                             );
                           })}
@@ -525,7 +529,7 @@ export function GameStudioTopbar({
 
         <div className="om-sa-viewer-win-actions">
           <Tooltip label={t(expanded ? 'Exit fullscreen' : 'Expand viewer')}>
-            <IconButton size="xs"
+            <Button size="xs"
               variant="ghost"
               className="motion-icon-button"
               aria-label={t(expanded ? 'Exit fullscreen' : 'Expand viewer')}
@@ -535,7 +539,7 @@ export function GameStudioTopbar({
           </Tooltip>
           {!expanded && (
             <Tooltip label={t('Close viewer')}>
-              <IconButton size="xs"
+              <Button size="xs"
                 variant="ghost"
                 className="motion-icon-button om-sa-close-viewer"
                 aria-label={t('Close viewer')}

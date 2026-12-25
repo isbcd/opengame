@@ -2,6 +2,7 @@ import { getInteractiveStudioCopy } from '@/i18n/interactive-studio';
 import { useState } from 'react';
 import { Badge } from 'open-design-ui/badge';
 import { Button } from 'open-design-ui/button';
+import { Checkbox } from 'open-design-ui/checkbox';
 import { Divider } from 'open-design-ui/divider';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiPlayLine from 'open-design-ui/icons/play-line';
@@ -74,8 +75,13 @@ function Cast({ story, projectAssets, onChangeStory, onFocusNode, locale }: Stor
         change={stylePrompt => settings({ stylePrompt })} />
       {modelField('imageModel', copy.imageModel)}
       {modelField('videoModel', copy.videoModel)}
-      <label><input type="checkbox" checked={!!production.generateAudio} onChange={event => settings({ generateAudio: event.target.checked })} />
-        {copy.videoAudio}</label>
+      <Checkbox
+        className="otv-ig-checkbox"
+        checked={!!production.generateAudio}
+        onChange={event => settings({ generateAudio: event.target.checked })}
+      >
+        {copy.videoAudio}
+      </Checkbox>
     </section>
     <header>
       <strong>{copy.cast} · {cast.length}</strong>
@@ -168,10 +174,22 @@ function Variables({ story, onChangeStory, onFocusNode, locale }: StoryVariables
             <StoryNumber label={copy.max} value={variable.max} min={variable.min}
               change={max => edit({ max })} clear={() => edit({ max: undefined })} />
           </div>
-        </> : <label><input type="checkbox" checked={!!variable.initialValue}
-          onChange={input => edit({ initialValue: input.target.checked })} /> {copy.collected}</label>}
-        <label><input type="checkbox" checked={!!variable.showInHud} onChange={input => edit({ showInHud: input.target.checked })} />
-          {copy.showViewer}</label>
+        </> : (
+          <Checkbox
+            className="otv-ig-checkbox"
+            checked={!!variable.initialValue}
+            onChange={input => edit({ initialValue: input.target.checked })}
+          >
+            {copy.collected}
+          </Checkbox>
+        )}
+        <Checkbox
+          className="otv-ig-checkbox"
+          checked={!!variable.showInHud}
+          onChange={input => edit({ showInHud: input.target.checked })}
+        >
+          {copy.showViewer}
+        </Checkbox>
         {variable.showInHud && <StoryText label={copy.displayName} value={variable.hudLabel}
           change={hudLabel => edit({ hudLabel })} />}
         {used && <div className="otv-ig-links">

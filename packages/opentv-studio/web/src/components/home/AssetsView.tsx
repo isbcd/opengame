@@ -1,7 +1,6 @@
 import { apiPath } from '../../../../../../shared/public-base.ts';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
-import { use, useCallback, useEffect, useState } from 'react';
-import { Dialog } from '@base-ui/react/dialog';
+import { useCallback, useEffect, useState } from 'react';
 import { isSubtitlePath } from '@shared/asset-urls';
 import type { AssetItem, CrossStudioSource } from '@shared/types';
 import {
@@ -11,7 +10,6 @@ import {
 } from '@shared/workspace-assets';
 import RiArrowRightUpLine from 'open-design-ui/icons/arrow-right-up-line';
 import RiCheckLine from 'open-design-ui/icons/check-line';
-import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiFileTextLine from 'open-design-ui/icons/file-text-line';
 import RiFilmLine from 'open-design-ui/icons/film-line';
 import RiImageLine from 'open-design-ui/icons/image-line';
@@ -21,12 +19,12 @@ import RiSearchLine from 'open-design-ui/icons/search-line';
 import RiShareForwardLine from 'open-design-ui/icons/share-forward-line';
 import { ModelAssetIcon } from '@/components/common/ToolIcons';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
+import { Modal } from 'open-design-ui/modal';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import { useNavigate } from 'react-router';
 import { isCloud } from '../../api/cloud';
 import { api } from '../../api/client';
-import { PortalContainer } from '../../productRoot';
 import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
@@ -55,8 +53,7 @@ export function AssetsView() {
   const [kindFilter, setKindFilter] = useState<'all' | 'image' | 'video' | 'audio' | 'script'>('all');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
-  const [preview] = useState(() => Dialog.createHandle<AssetItem>());
-  const portal = use(PortalContainer);
+  const [previewAsset, setPreviewAsset] = useState<AssetItem | null>(null);
 
   const [workspaceAssets, setWorkspaceAssets] = useState<AssetItem[]>([]);
   const [workspaceTotal, setWorkspaceTotal] = useState(0);
@@ -333,21 +330,20 @@ export function AssetsView() {
           </TabsList>
         </Tabs>
 
-        <div className="otv-search-wrap" style={{ width: 'min(240px, 100%)', maxWidth: '100%' }}>
-          <RiSearchLine size={14} className="otv-subtle" />
-          <input
-            type="text"
-            placeholder={
-              isWorkspaceScope
-                ? isZh
-                  ? '搜索设计 / 游戏 / Motion 资产...'
-                  : 'Search cross-studio assets...'
-                : t.app.search
-            }
-            value={query}
-            onChange={(e) => { setQuery(e.target.value); setPage(0); }}
-          />
-        </div>
+        <Input
+          type="text"
+          className="otv-assets-search"
+          prefix={<RiSearchLine size={14} className="otv-subtle" aria-hidden="true" />}
+          placeholder={
+            isWorkspaceScope
+              ? isZh
+                ? '搜索设计 / 游戏 / Motion 资产...'
+                : 'Search cross-studio assets...'
+              : t.app.search
+          }
+          value={query}
+          onChange={(e) => { setQuery(e.target.value); setPage(0); }}
+        />
       </div>
 
       {!isWorkspaceScope && pages > 1 && (
@@ -407,14 +403,15 @@ export function AssetsView() {
                 <div key={itemKey} className="otv-card otv-asset-card">
                   <div className="otv-media-stage">
                     {(asset.kind === 'image' || asset.kind === 'video') && (
-                      <Dialog.Trigger
-                        handle={preview}
-                        payload={asset}
+                      <Button
+                        type="button"
+                        variant="plain"
                         className="otv-asset-preview"
                         aria-label={`${t.assets.preview} ${asset.name}`}
+                        onClick={() => setPreviewAsset(asset)}
                       >
                         <MediaThumbnail src={mediaUrl} kind={asset.kind} alt={asset.name} />
-                      </Dialog.Trigger>
+                      </Button>
                     )}
                     {asset.kind === 'audio' && (
                       <div className="otv-audio-stage">
@@ -536,37 +533,34 @@ export function AssetsView() {
           )}
         </>
       )}
-      <Dialog.Root handle={preview}>
-        {({ payload }) => payload && (
-          <Dialog.Portal container={portal}>
-            <Dialog.Viewport className="otv-modal-backdrop">
-              <Dialog.Popup className="otv-modal otv-asset-dialog">
-                <div className="otv-modal-header">
-                  <Dialog.Title className="otv-modal-title" title={payload.name}>{payload.name}</Dialog.Title>
-                  <Dialog.Close render={
-                    <IconButton variant="ghost" size="sm" aria-label={t.app.close} icon={<RiCloseLine size={16} />} />
-                  } />
-                </div>
-                {payload.kind === 'video'
-                  ? (
-                    <video
-                      src={isCrossStudioAsset(payload) ? apiPath(payload.crossStudio.fileUrl) : api.getAssetFileUrl(payload.projectId, payload)}
-                      controls
-                      autoPlay
-                      playsInline
-                    />
-                  )
-                  : (
-                    <img
-                      src={isCrossStudioAsset(payload) ? apiPath(payload.crossStudio.fileUrl) : api.getAssetFileUrl(payload.projectId, payload)}
-                      alt={payload.name}
-                    />
-                  )}
-              </Dialog.Popup>
-            </Dialog.Viewport>
-          </Dialog.Portal>
+      <Modal
+        open={Boolean(previewAsset)}
+        title={<span title={previewAsset?.name}>{previewAsset?.name ?? ''}</span>}
+        labels={{ close: t.app.close }}
+        footer={null}
+        className="otv-od-modal-flex otv-asset-dialog"
+        onOpenChange={(open) => {
+          if (!open) setPreviewAsset(null);
+        }}
+      >
+        {previewAsset && (
+          previewAsset.kind === 'video'
+            ? (
+              <video
+                src={isCrossStudioAsset(previewAsset) ? apiPath(previewAsset.crossStudio.fileUrl) : api.getAssetFileUrl(previewAsset.projectId, previewAsset)}
+                controls
+                autoPlay
+                playsInline
+              />
+            )
+            : (
+              <img
+                src={isCrossStudioAsset(previewAsset) ? apiPath(previewAsset.crossStudio.fileUrl) : api.getAssetFileUrl(previewAsset.projectId, previewAsset)}
+                alt={previewAsset.name}
+              />
+            )
         )}
-      </Dialog.Root>
+      </Modal>
     </div>
   );
 }

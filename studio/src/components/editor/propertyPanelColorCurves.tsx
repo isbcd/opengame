@@ -1,5 +1,4 @@
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
 import { useI18n } from "../../i18n/I18n";
 import { useState } from "react";
 import type { HfColorCurvePoint, HfHueCurvePoint } from "@hyperframes/core/color-grading";
@@ -171,15 +170,16 @@ export function ColorCurves({
           <span className="flex-1 text-[9px] text-panel-text-5">
             {t("Click the graph or press Enter to add a point")}</span>
         )}
-        <IconButton variant="plain"
+        <Button variant="plain"
           type="button"
           aria-label={t("Reset {value0} curve", { value0: t(tab.label) })}
           title={t("Reset {value0} curve", { value0: t(tab.label) })}
           disabled={disabled}
           onClick={resetActive}
           className="pb-0.5 text-panel-text-4 hover:text-panel-text-1 disabled:opacity-40"
-          icon={<RotateCcw size={11} />}
-        />
+        >
+          <RotateCcw size={11} />
+        </Button>
       </div>
     </div>
   );

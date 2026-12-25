@@ -1,19 +1,64 @@
 /**
- * Menu and ContextMenu on Base UI. Dismissal is plain Base UI (capture-phase listeners survive the overlay's
- * `stopPropagation`); `trigger` is rendered, not wrapped; `container` exists for shadow roots.
+ * Menu and ContextMenu Studio adapter over `open-design-ui/dropdown` and
+ * `open-design-ui/context-menu`. Preserves Studio's portal isolation
+ * (`useStudioPortalContainer` and `container={null}` inline portals), Tooltip
+ * trigger composition, `presentation="panel"` (`MenuPanel`), shared detached
+ * handles, and compact Studio item contracts.
  */
 
-import { useStudioPortalContainer } from "./PortalContainer";
-import { ContextMenu as BaseContextMenu } from "@base-ui/react/context-menu";
-import { Menu as BaseMenu } from "@base-ui/react/menu";
-import { useRef } from "react";
+import { Button } from "open-design-ui/button";
+import {
+  ContextMenu as OduiContextMenu,
+  ContextMenuCheckboxItem as OduiContextMenuCheckboxItem,
+  ContextMenuContent as OduiContextMenuContent,
+  ContextMenuGroup as OduiContextMenuGroup,
+  ContextMenuGroupLabel as OduiContextMenuGroupLabel,
+  ContextMenuItem as OduiContextMenuItem,
+  ContextMenuRadioGroup as OduiContextMenuRadioGroup,
+  ContextMenuRadioItem as OduiContextMenuRadioItem,
+  ContextMenuSeparator as OduiContextMenuSeparator,
+  ContextMenuShortcut as OduiContextMenuShortcut,
+  ContextMenuSub as OduiContextMenuSub,
+  ContextMenuSubTrigger as OduiContextMenuSubTrigger,
+  ContextMenuTrigger as OduiContextMenuTrigger,
+  type ContextMenuProps as OduiContextMenuProps,
+} from "open-design-ui/context-menu";
+import {
+  createDropdownHandle,
+  Dropdown as OduiDropdown,
+  DropdownCheckboxItem as OduiDropdownCheckboxItem,
+  DropdownContent as OduiDropdownContent,
+  DropdownGroup as OduiDropdownGroup,
+  DropdownGroupLabel as OduiDropdownGroupLabel,
+  DropdownItem as OduiDropdownItem,
+  DropdownRadioGroup as OduiDropdownRadioGroup,
+  DropdownRadioItem as OduiDropdownRadioItem,
+  DropdownSeparator as OduiDropdownSeparator,
+  DropdownShortcut as OduiDropdownShortcut,
+  DropdownSub as OduiDropdownSub,
+  DropdownSubTrigger as OduiDropdownSubTrigger,
+  DropdownTrigger as OduiDropdownTrigger,
+  type DropdownCheckboxItemProps,
+  type DropdownContentProps,
+  type DropdownGroupLabelProps,
+  type DropdownGroupProps,
+  type DropdownHandle,
+  type DropdownItemProps,
+  type DropdownItemTone,
+  type DropdownProps,
+  type DropdownRadioGroupProps,
+  type DropdownRadioItemProps,
+  type DropdownSeparatorProps,
+} from "open-design-ui/dropdown";
+import { IconButton } from "open-design-ui/icon-button";
+import { createContext, useContext, useRef } from "react";
 import type { ComponentPropsWithoutRef, ElementType, ReactElement, ReactNode } from "react";
 import { cn } from "./cn";
-import { Tooltip } from "./Tooltip";
 import { floatingMotion, POPUP_LAYER, popupSurface } from "./floatingSurface";
 export { floatingMotion, POPUP_LAYER, popupSurface } from "./floatingSurface";
 import { MenuPanel } from "./MenuPanel";
-import { RiArrowRightSLine, RiCheckLine } from "open-design-ui/icons";
+import { useStudioPortalContainer } from "./PortalContainer";
+import { Tooltip } from "./Tooltip";
 
 /**
  * Base UI lets `className` be a function of the part's state. Studio's parts
@@ -27,7 +72,7 @@ type StyledProps<T extends ElementType> = Omit<ComponentPropsWithoutRef<T>, "cla
 export type PopupPreviewState = "open";
 
 /** Where the portal puts the popup. `null` keeps it inline, next to its trigger. */
-export type PortalContainer = ComponentPropsWithoutRef<typeof BaseMenu.Portal>["container"];
+export type PortalContainer = DropdownContentProps["container"];
 
 const CONTENTS = { display: "contents" } as const;
 
@@ -42,11 +87,29 @@ export function useInlinePortal(container: PortalContainer) {
   };
 }
 
+/** Tracks whether menu primitives are rendered inside a Dropdown `Menu` or a pointer `ContextMenu`. */
+const MenuKindContext = createContext<"dropdown" | "context">("dropdown");
+
+/**
+ * Preserve the caller's trigger `data-slot` when composing shared ODUI buttons
+ * via Base UI `render={trigger}` so button selectors keep matching the button.
+ */
+function resolveTriggerSlot(trigger: ReactElement): string | undefined {
+  const explicit = (trigger.props as Record<string, unknown>)["data-slot"];
+  if (typeof explicit === "string") return explicit;
+  if (trigger.type === Button) return "button";
+  if (trigger.type === IconButton) return "icon-button";
+  return undefined;
+}
+
 /** Matches Tooltip's gap from its trigger, and its viewport margin. */
 const SIDE_OFFSET = 6;
 const VIEWPORT_MARGIN = 8;
 
 const menuPopup = cn(popupSurface, "min-w-36 p-1 shadow-dropdown");
+
+/** Compact Studio item typography and flexible height over ODUI's compact menu rows. */
+const itemBase = "h-auto cursor-default py-1.5 text-step-11";
 
 /**
  * The one popup recipe every menu root renders: inline portal host, positioner, popup chrome,
@@ -68,49 +131,36 @@ function MenuPopupSurface({
   presentation?: "standard" | "panel";
   children: ReactNode;
 }) {
-  const inline = useInlinePortal(container);
+  const defaultPortal = useStudioPortalContainer();
+  const inlinePortal = container === null;
+  const resolvedContainer = inlinePortal ? undefined : (container ?? defaultPortal);
   return (
-    <>
-      {inline.host}
-      <BaseMenu.Portal {...inline.portal}>
-        <BaseMenu.Positioner
-          anchor={anchor}
-          arrowPadding={anchor ? 0 : undefined}
-          side={side}
-          align={align}
-          sideOffset={sideOffset}
-          collisionPadding={VIEWPORT_MARGIN}
-          className={POPUP_LAYER}
-        >
-          <BaseMenu.Popup
-            render={presentation === "panel" ? <MenuPanel /> : undefined}
-            aria-label={ariaLabel}
-            data-preview-state={previewState}
-            className={cn(presentation === "panel" ? cn("motion-positioned-menu", floatingMotion("duration-open")) : menuPopup, className)}
-          >
-            {children}
-          </BaseMenu.Popup>
-        </BaseMenu.Positioner>
-      </BaseMenu.Portal>
-    </>
+    <OduiDropdownContent
+      density="compact"
+      portal={!inlinePortal}
+      container={resolvedContainer}
+      anchor={anchor}
+      side={side}
+      align={align}
+      sideOffset={sideOffset}
+      collisionPadding={VIEWPORT_MARGIN}
+      positionerClassName={POPUP_LAYER}
+      render={presentation === "panel" ? <MenuPanel /> : undefined}
+      aria-label={ariaLabel}
+      data-preview-state={previewState}
+      className={cn(
+        presentation === "panel"
+          ? cn("motion-positioned-menu", floatingMotion("duration-open"))
+          : menuPopup,
+        className,
+      )}
+    >
+      {children}
+    </OduiDropdownContent>
   );
 }
 
-/** One row. `data-highlighted` is set by keyboard and pointer alike, so the seen row is the Enter row. */
-const itemBase = cn(
-  "flex cursor-default select-none items-center justify-between gap-6 rounded-sm px-2 py-1.5",
-  "text-step-11 whitespace-nowrap text-text-1",
-  "outline-hidden transition-colors ease-out-quint duration-hover",
-  "data-[highlighted]:bg-hover data-[highlighted]:text-text-0",
-  "data-[preview-state=hover]:bg-hover data-[preview-state=hover]:text-text-0",
-  "data-[disabled]:pointer-events-none data-[disabled]:opacity-40",
-);
-
-const itemDanger = cn(
-  "text-danger-ink data-[highlighted]:bg-danger/15 data-[highlighted]:text-danger-ink",
-);
-
-export type MenuItemTone = "default" | "danger";
+export type MenuItemTone = DropdownItemTone;
 
 interface PositionedProps {
   side?: "top" | "bottom" | "left" | "right";
@@ -125,9 +175,9 @@ interface PositionedProps {
 }
 
 interface MenuProps
-  extends PositionedProps, Omit<ComponentPropsWithoutRef<typeof BaseMenu.Root>, "children"> {
+  extends PositionedProps, Omit<DropdownProps, "children"> {
   /** Optional positioning target, e.g. a virtual point inside a large trigger. */
-  anchor?: BaseMenu.Positioner.Props["anchor"];
+  anchor?: DropdownContentProps["anchor"];
   /** A single element. It becomes the trigger; no wrapper is added around it. */
   trigger: ReactElement;
   /** Standard hover/focus hint for the menu trigger. */
@@ -156,10 +206,15 @@ export function Menu({
   "data-preview-state": previewState,
   ...root
 }: MenuProps) {
+  const triggerSlot = resolveTriggerSlot(trigger);
+  const triggerNode = triggerSlot
+    ? <OduiDropdownTrigger render={trigger} data-slot={triggerSlot} />
+    : <OduiDropdownTrigger render={trigger} />;
+
   return (
-    <BaseMenu.Root {...root}>
-      {tooltip === undefined ? <BaseMenu.Trigger render={trigger} /> : (
-        <Tooltip label={tooltip} wrap><BaseMenu.Trigger render={trigger} /></Tooltip>
+    <OduiDropdown {...root}>
+      {tooltip === undefined ? triggerNode : (
+        <Tooltip label={tooltip} wrap>{triggerNode}</Tooltip>
       )}
       <MenuPopupSurface
         anchor={anchor}
@@ -174,15 +229,15 @@ export function Menu({
       >
         {children}
       </MenuPopupSurface>
-    </BaseMenu.Root>
+    </OduiDropdown>
   );
 }
 
-export const createMenuHandle = BaseMenu.createHandle;
+export const createMenuHandle = createDropdownHandle;
 
 interface SharedMenuRootProps<Payload>
-  extends PositionedProps, Omit<ComponentPropsWithoutRef<typeof BaseMenu.Root>, "children" | "handle"> {
-  handle: BaseMenu.Handle<Payload>;
+  extends PositionedProps, Omit<DropdownProps<Payload>, "children" | "handle"> {
+  handle: DropdownHandle<Payload>;
   presentation?: "standard" | "panel";
   children: (payload: Payload | undefined) => ReactNode;
 }
@@ -206,7 +261,7 @@ export function SharedMenuRoot<Payload>({
   ...root
 }: SharedMenuRootProps<Payload>) {
   return (
-    <BaseMenu.Root {...root} handle={handle}>
+    <OduiDropdown {...root} handle={handle}>
       {({ payload }) => (
         <MenuPopupSurface
           side={side}
@@ -221,7 +276,7 @@ export function SharedMenuRoot<Payload>({
           {children(payload)}
         </MenuPopupSurface>
       )}
-    </BaseMenu.Root>
+    </OduiDropdown>
   );
 }
 
@@ -232,12 +287,15 @@ export function SharedMenuTrigger<Payload>({
   trigger,
   tooltip,
 }: {
-  handle: BaseMenu.Handle<Payload>;
+  handle: DropdownHandle<Payload>;
   payload: Payload;
   trigger: ReactElement;
   tooltip?: string;
 }) {
-  const node = <BaseMenu.Trigger handle={handle} payload={payload} render={trigger} />;
+  const triggerSlot = resolveTriggerSlot(trigger);
+  const node = triggerSlot
+    ? <OduiDropdownTrigger handle={handle} payload={payload} render={trigger} data-slot={triggerSlot} />
+    : <OduiDropdownTrigger handle={handle} payload={payload} render={trigger} />;
   return tooltip === undefined ? node : <Tooltip label={tooltip} wrap>{node}</Tooltip>;
 }
 
@@ -254,25 +312,72 @@ export function MenuSubmenu({
   detail?: string;
   children: ReactNode;
 }) {
-  const inline = useInlinePortal(container);
+  const kind = useContext(MenuKindContext);
+  const defaultPortal = useStudioPortalContainer();
+  const inlinePortal = container === null;
+  const resolvedContainer = inlinePortal ? undefined : (container ?? defaultPortal);
+  const triggerContent = (
+    <>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {detail ? <span className="om-menu-detail shrink-0">{detail}</span> : null}
+    </>
+  );
+
+  if (kind === "context") {
+    return (
+      <OduiContextMenuSub>
+        <OduiContextMenuSubTrigger
+          className={cn(itemBase, "justify-start gap-2 text-text-1")}
+          label={ariaLabel}
+        >
+          {triggerContent}
+        </OduiContextMenuSubTrigger>
+        <OduiContextMenuContent
+          density="compact"
+          portal={!inlinePortal}
+          container={resolvedContainer}
+          sideOffset={SIDE_OFFSET}
+          alignOffset={0}
+          collisionPadding={VIEWPORT_MARGIN}
+          positionerClassName={POPUP_LAYER}
+          aria-label={ariaLabel}
+          className={cn(menuPopup, className)}
+        >
+          {children}
+        </OduiContextMenuContent>
+      </OduiContextMenuSub>
+    );
+  }
+
   return (
-    <BaseMenu.SubmenuRoot>
-      <BaseMenu.SubmenuTrigger className={itemBase} label={ariaLabel}>
-        <span className="truncate">{label}</span>
-        <span className="om-menu-detail">{detail}<RiArrowRightSLine size={14} /></span>
-      </BaseMenu.SubmenuTrigger>
-      {inline.host}
-      <BaseMenu.Portal {...inline.portal}>
-        <BaseMenu.Positioner side="right" align="start" sideOffset={SIDE_OFFSET} collisionPadding={VIEWPORT_MARGIN} className={POPUP_LAYER}>
-          <BaseMenu.Popup aria-label={ariaLabel} className={cn(menuPopup, className)}>{children}</BaseMenu.Popup>
-        </BaseMenu.Positioner>
-      </BaseMenu.Portal>
-    </BaseMenu.SubmenuRoot>
+    <OduiDropdownSub>
+      <OduiDropdownSubTrigger
+        className={cn(itemBase, "justify-start gap-2 text-text-1")}
+        label={ariaLabel}
+      >
+        {triggerContent}
+      </OduiDropdownSubTrigger>
+      <OduiDropdownContent
+        density="compact"
+        portal={!inlinePortal}
+        container={resolvedContainer}
+        side="right"
+        align="start"
+        sideOffset={SIDE_OFFSET}
+        alignOffset={0}
+        collisionPadding={VIEWPORT_MARGIN}
+        positionerClassName={POPUP_LAYER}
+        aria-label={ariaLabel}
+        className={cn(menuPopup, className)}
+      >
+        {children}
+      </OduiDropdownContent>
+    </OduiDropdownSub>
   );
 }
 
 interface ContextMenuProps
-  extends PositionedProps, Omit<ComponentPropsWithoutRef<typeof BaseContextMenu.Root>, "children"> {
+  extends PositionedProps, Omit<OduiContextMenuProps, "children"> {
   /**
    * The right-clickable area, as the caller's own element. Its children are
    * kept: the trigger renders that element rather than wrapping it.
@@ -291,38 +396,51 @@ export function ContextMenu({
   "data-preview-state": previewState,
   ...root
 }: Omit<ContextMenuProps, "side" | "align" | "sideOffset">) {
-  const inline = useInlinePortal(container);
+  const defaultPortal = useStudioPortalContainer();
+  const inlinePortal = container === null;
+  const resolvedContainer = inlinePortal ? undefined : (container ?? defaultPortal);
+  const triggerSlot = resolveTriggerSlot(trigger);
+
   return (
-    <BaseContextMenu.Root {...root}>
-      <BaseContextMenu.Trigger render={trigger} />
-      {inline.host}
-      <BaseContextMenu.Portal {...inline.portal}>
-        <BaseContextMenu.Positioner collisionPadding={VIEWPORT_MARGIN} className={POPUP_LAYER}>
-          <BaseContextMenu.Popup
-            aria-label={ariaLabel}
-            data-preview-state={previewState}
-            className={cn(menuPopup, className)}
-          >
-            {children}
-          </BaseContextMenu.Popup>
-        </BaseContextMenu.Positioner>
-      </BaseContextMenu.Portal>
-    </BaseContextMenu.Root>
+    <MenuKindContext.Provider value="context">
+      <OduiContextMenu {...root}>
+        {triggerSlot
+          ? <OduiContextMenuTrigger render={trigger} data-slot={triggerSlot} />
+          : <OduiContextMenuTrigger render={trigger} />}
+        <OduiContextMenuContent
+          density="compact"
+          portal={!inlinePortal}
+          container={resolvedContainer}
+          collisionPadding={VIEWPORT_MARGIN}
+          positionerClassName={POPUP_LAYER}
+          aria-label={ariaLabel}
+          data-preview-state={previewState}
+          className={cn(menuPopup, className)}
+        >
+          {children}
+        </OduiContextMenuContent>
+      </OduiContextMenu>
+    </MenuKindContext.Provider>
   );
 }
 
 /** Keyboard shortcut hint, mono and tabular; exported for hints that are not a plain string. */
 export function MenuShortcut({ className, ...props }: StyledProps<"span">) {
+  const ShortcutComponent = useContext(MenuKindContext) === "context"
+    ? OduiContextMenuShortcut
+    : OduiDropdownShortcut;
   return (
-    <span
-      className={cn("shrink-0 font-mono text-step-10 tabular-nums text-text-4", className)}
+    <ShortcutComponent
+      className={cn("ml-0 shrink-0 pl-0 font-mono text-step-10 tracking-normal tabular-nums text-text-4", className)}
       aria-hidden="true"
       {...props}
     />
   );
 }
 
-interface MenuItemProps extends StyledProps<typeof BaseMenu.Item> {
+interface MenuItemProps
+  extends Omit<DropdownItemProps, "className" | "shortcut" | "icon" | "tone" | "data-preview-state"> {
+  className?: string;
   /** Rendered as a dim mono hint on the trailing edge. Decorative. */
   shortcut?: string;
   icon?: ReactNode;
@@ -333,57 +451,89 @@ interface MenuItemProps extends StyledProps<typeof BaseMenu.Item> {
 
 /** One action. `disabled` items are skipped by the arrow keys, not just dimmed. */
 export function MenuItem({ shortcut, icon, tone, className, children, ...props }: MenuItemProps) {
+  const kind = useContext(MenuKindContext);
+  const ItemComponent = kind === "context" ? OduiContextMenuItem : OduiDropdownItem;
   return (
-    <BaseMenu.Item
-      className={cn(itemBase, "justify-start gap-2", tone === "danger" && itemDanger, className)}
+    <ItemComponent
+      tone={tone}
+      className={cn(itemBase, "justify-start gap-2", tone !== "danger" && "text-text-1", className)}
       data-menu-tone={tone}
       {...props}
     >
       {icon && (
-        <span className="motion-menu-icon inline-flex shrink-0 items-center justify-center" aria-hidden="true">
+        <span
+          data-slot={kind === "context" ? "context-menu-item-icon" : "dropdown-item-icon"}
+          className="motion-menu-icon inline-flex shrink-0 items-center justify-center"
+          aria-hidden="true"
+        >
           {icon}
         </span>
       )}
       <span className="min-w-0 flex-1 truncate text-left">{children}</span>
       {shortcut ? <MenuShortcut className="ml-4">{shortcut}</MenuShortcut> : null}
-    </BaseMenu.Item>
+    </ItemComponent>
   );
 }
 
 /** Semantic group of menu items paired with an optional `MenuGroupLabel`. */
-export function MenuGroup({ className, ...props }: StyledProps<typeof BaseMenu.Group>) {
-  return <BaseMenu.Group className={cn("flex flex-col", className)} {...props} />;
+export function MenuGroup({
+  className,
+  ...props
+}: Omit<DropdownGroupProps, "className"> & { className?: string }) {
+  const GroupComponent = useContext(MenuKindContext) === "context"
+    ? OduiContextMenuGroup
+    : OduiDropdownGroup;
+  return <GroupComponent className={className} {...props} />;
 }
 
 /** Non-interactive section label inside a `MenuGroup`. */
-export function MenuGroupLabel({ className, ...props }: StyledProps<typeof BaseMenu.GroupLabel>) {
+export function MenuGroupLabel({
+  className,
+  ...props
+}: Omit<DropdownGroupLabelProps, "className"> & { className?: string }) {
+  const GroupLabelComponent = useContext(MenuKindContext) === "context"
+    ? OduiContextMenuGroupLabel
+    : OduiDropdownGroupLabel;
   return (
-    <BaseMenu.GroupLabel
-      className={cn("px-2 pb-1 pt-1.5 text-step-10 font-medium text-text-4 select-none", className)}
+    <GroupLabelComponent
+      className={cn("px-2 pt-1.5 pb-1 text-step-10 font-medium text-text-4 select-none", className)}
       {...props}
     />
   );
 }
 
 /** Single-choice group; selection is `aria-checked` on each item. */
-export function MenuRadioGroup(props: ComponentPropsWithoutRef<typeof BaseMenu.RadioGroup>) {
-  return <BaseMenu.RadioGroup {...props} />;
+export function MenuRadioGroup(props: DropdownRadioGroupProps) {
+  const RadioGroupComponent = useContext(MenuKindContext) === "context"
+    ? OduiContextMenuRadioGroup
+    : OduiDropdownRadioGroup;
+  return <RadioGroupComponent {...props} />;
 }
 
-interface MenuRadioItemProps extends StyledProps<typeof BaseMenu.RadioItem> {
+interface MenuRadioItemProps
+  extends Omit<DropdownRadioItemProps, "className" | "icon" | "data-preview-state"> {
+  className?: string;
   "data-preview-state"?: "hover";
 }
 
 /** One choice in a `MenuRadioGroup`. The check renders only while it is checked. */
-export function MenuRadioItem({ className, children, ...props }: MenuRadioItemProps) {
+export function MenuRadioItem({
+  className,
+  closeOnClick = false,
+  children,
+  ...props
+}: MenuRadioItemProps) {
+  const RadioItemComponent = useContext(MenuKindContext) === "context"
+    ? OduiContextMenuRadioItem
+    : OduiDropdownRadioItem;
   return (
-    <BaseMenu.RadioItem className={cn(itemBase, className)} {...props}>
-      <span className="truncate">{children}</span>
-      {/* Fixed box so a checked and an unchecked row keep the same width. */}
-      <span className="flex size-3 shrink-0 items-center justify-center">
-        <BaseMenu.RadioItemIndicator className="flex text-accent-ink"><RiCheckLine size={12} /></BaseMenu.RadioItemIndicator>
-      </span>
-    </BaseMenu.RadioItem>
+    <RadioItemComponent
+      closeOnClick={closeOnClick}
+      className={cn(itemBase, "justify-between gap-6 text-text-1", className)}
+      {...props}
+    >
+      <span className="block truncate">{children}</span>
+    </RadioItemComponent>
   );
 }
 
@@ -392,18 +542,29 @@ export function MenuCheckboxItem({
   className,
   children,
   ...props
-}: StyledProps<typeof BaseMenu.CheckboxItem>) {
+}: Omit<DropdownCheckboxItemProps, "className" | "icon" | "shortcut" | "data-preview-state"> & {
+  className?: string;
+}) {
+  const CheckboxItemComponent = useContext(MenuKindContext) === "context"
+    ? OduiContextMenuCheckboxItem
+    : OduiDropdownCheckboxItem;
   return (
-    <BaseMenu.CheckboxItem className={cn(itemBase, className)} {...props}>
-      <span className="truncate">{children}</span>
-      <span className="flex size-3 shrink-0 items-center justify-center text-accent-ink">
-        <BaseMenu.CheckboxItemIndicator className="flex"><RiCheckLine size={12} /></BaseMenu.CheckboxItemIndicator>
-      </span>
-    </BaseMenu.CheckboxItem>
+    <CheckboxItemComponent
+      className={cn(itemBase, "justify-between gap-6 text-text-1", className)}
+      {...props}
+    >
+      <span className="block truncate">{children}</span>
+    </CheckboxItemComponent>
   );
 }
 
 /** A hairline between two groups of items. */
-export function MenuSeparator({ className, ...props }: StyledProps<typeof BaseMenu.Separator>) {
-  return <BaseMenu.Separator className={cn("my-1 h-px bg-hairline", className)} {...props} />;
+export function MenuSeparator({
+  className,
+  ...props
+}: Omit<DropdownSeparatorProps, "className"> & { className?: string }) {
+  const SeparatorComponent = useContext(MenuKindContext) === "context"
+    ? OduiContextMenuSeparator
+    : OduiDropdownSeparator;
+  return <SeparatorComponent className={cn("bg-hairline", className)} {...props} />;
 }

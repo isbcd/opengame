@@ -4,7 +4,6 @@ import { embeddedEditors } from '../gameHostBoundary/editor';
 import { gamePortalRoot } from '../gameHostBoundary/chrome';
 import { Button } from 'open-design-ui/button';
 import { gameFetch, gameResourceUrl } from '../gameHostBoundary/api';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Slider } from 'open-design-ui/slider';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { useCallback, useEffect, useRef, useState } from 'react';

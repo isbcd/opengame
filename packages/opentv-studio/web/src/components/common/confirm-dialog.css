@@ -1,24 +1,25 @@
-.otv-confirm-backdrop {
-  z-index: 100;
-}
-
-.otv-confirm-viewport {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--od-space-24);
-}
-
 .otv-confirm-dialog {
-  width: 100%;
   outline: none;
 }
 
 .otv-modal.otv-confirm-dialog {
+  width: min(360px, calc(100vw - var(--od-space-48)));
   max-width: 360px;
+}
+
+.otv-confirm-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--od-space-14);
+  outline: none;
+}
+
+.otv-confirm-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--od-space-8);
 }
 
 .otv-confirm-dialog form {

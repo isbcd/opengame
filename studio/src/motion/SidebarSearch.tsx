@@ -1,5 +1,5 @@
 import { Popover } from '@base-ui/react/popover';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import { Suspense, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { FieldInput } from '../components/ui/FormField';
 import { POPUP_LAYER, popupSurface } from '../components/ui/Menu';
@@ -117,7 +117,7 @@ export function SidebarSearch({ sidebar, close, initialOpenMethod, ...props }: W
           onCompositionEnd={event => { composing.current = false; search(event.currentTarget.value); }}
           onChange={event => { if (!composing.current) search(event.currentTarget.value); }}
         />
-        <IconButton
+        <Button
           type="button"
           size="xs" className="size-ctl-sm"
           variant="ghost"

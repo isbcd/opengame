@@ -1,5 +1,5 @@
-import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
+import { Input } from "open-design-ui/input";
 import { useI18n } from "../../i18n/I18n";
 import { memo, useState, useCallback, useRef, useEffect } from "react";
 import { ErrorNotice } from "../ui/ErrorNotice";
@@ -240,12 +240,13 @@ export const StudioFeedbackCard = memo(function StudioFeedbackCard() {
             >
               {t("Talk to us, 30 min")}</a>
           )}
-          <IconButton variant="plain"
+          <Button variant="plain"
             type="button"
             onClick={() => close("close")}
             className="-mr-1 -mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-neutral-500 transition-colors duration-150 hover:bg-press hover:text-neutral-200"
             aria-label={t("Dismiss")}
-            icon={<svg
+          >
+            <svg
               width="10"
               height="10"
               viewBox="0 0 10 10"
@@ -254,8 +255,8 @@ export const StudioFeedbackCard = memo(function StudioFeedbackCard() {
               strokeWidth="1.5"
             >
               <path d="M2 2l6 6M8 2l-6 6" />
-            </svg>}
-          />
+            </svg>
+          </Button>
         </div>
 
         {/* The failure text the user already saw, quoted back so the report
@@ -335,8 +336,9 @@ export const StudioFeedbackCard = memo(function StudioFeedbackCard() {
               {t(hint ?? "Tap one, or write your own.")}
             </p>
             <div className="flex items-center gap-2">
-              <input
+              <Input
                 ref={inputRef}
+                size="small"
                 type="text"
                 value={comment}
                 onChange={(e) => setComment(e.target.value)}
@@ -346,7 +348,8 @@ export const StudioFeedbackCard = memo(function StudioFeedbackCard() {
                 placeholder={t(followUp.placeholder)}
                 aria-label={t(followUp.prompt)}
                 maxLength={500}
-                className="h-7 min-w-0 flex-1 rounded-md border border-border bg-input px-2 text-[11px] text-neutral-100 outline-hidden transition-colors duration-150 placeholder:text-neutral-500 focus:border-ring"
+                className="h-7 min-w-0 flex-1 rounded-md border-border bg-input ring-0 transition-colors duration-150 focus-within:border-ring focus-within:ring-0"
+                inputClassName="px-2 text-step-11 text-neutral-100 placeholder:text-neutral-500"
               />
               <Button variant="plain"
                 type="button"

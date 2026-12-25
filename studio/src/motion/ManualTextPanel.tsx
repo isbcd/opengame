@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
+import { InputNumber } from 'open-design-ui/input-number';
 import { useI18n } from '../i18n/I18n';
 import { usePlayerStore } from '../player/store/playerStore';
 import { useStudioShellContext } from '../contexts/StudioContext';
@@ -33,7 +34,7 @@ export function ManualTextPanel({ kind = 'text', allowSubtitleImport = false }: 
       </label>
       {kind === 'caption' && <p className="text-step-11 text-text-3">{t('Each line becomes a caption. Adjust its timing on the timeline.')}</p>}
       <label className="flex items-center justify-between gap-3 text-step-11 text-text-2">{t(kind === 'text' ? 'Duration (seconds)' : 'Seconds per caption')}
-        <span className="om-field w-24"><input aria-label={t('Duration (seconds)')} type="number" min={0.1} max={3600} step={0.1} disabled={disabled} value={Number.isFinite(duration) ? duration : ''} onChange={event => setDuration(event.target.value === '' ? NaN : Number(event.target.value))} /></span>
+        <InputNumber size="small" controls={false} className="w-24" aria-label={t('Duration (seconds)')} min={0.1} max={3600} step={0.1} precision={1} disabled={disabled} value={Number.isFinite(duration) ? duration : null} onValueChange={next => setDuration(next ?? NaN)} />
       </label>
       <p className="text-step-11 leading-relaxed text-text-3">{t('Added at the playhead. Select the clip to edit its text, font and position.')}</p>
     </div>

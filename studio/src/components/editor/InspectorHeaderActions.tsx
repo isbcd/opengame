@@ -1,4 +1,3 @@
-import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
 import { useI18n } from '../../i18n/I18n';
 import { X } from "../../icons/SystemIcons";
@@ -35,7 +34,7 @@ export function InspectorHeaderActions({
   return (
     <div className="flex items-center gap-1">
       {selectedElementId && onToggleHidden && (
-        <IconButton variant="plain"
+        <Button variant="plain"
           type="button"
           aria-label={visibilityLabel}
           title={visibilityLabel}
@@ -44,12 +43,13 @@ export function InspectorHeaderActions({
             void onToggleHidden(selectedElementId, !selectedElementHidden);
           }}
           className="flex h-6 w-6 items-center justify-center rounded-sm text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-300"
-          icon={selectedElementHidden ? (
+        >
+          {selectedElementHidden ? (
             <RiEyeOffLine size={13} aria-hidden="true" />
           ) : (
             <RiEyeLine size={13} aria-hidden="true" />
           )}
-        />
+        </Button>
       )}
       {onUngroup && element.dataAttributes["hf-group"] != null && (
         <Button variant="plain"
@@ -64,7 +64,7 @@ export function InspectorHeaderActions({
           {t('Ungroup')}
         </Button>
       )}
-      <IconButton variant="plain" aria-label={t(copied ? "Copied!" : "Copy element info to clipboard")}
+      <Button variant="plain" aria-label={t(copied ? "Copied!" : "Copy element info to clipboard")}
         type="button"
         onClick={() => {
           track("button", "Copy element info");
@@ -76,9 +76,10 @@ export function InspectorHeaderActions({
             : "text-neutral-500 hover:bg-neutral-800 hover:text-neutral-300"
         }`}
         title={t(copied ? "Copied!" : "Copy element info to clipboard")}
-        icon={<RiFileCopyLine size={13} />}
-      />
-      <IconButton variant="plain"
+      >
+        <RiFileCopyLine size={13} />
+      </Button>
+      <Button variant="plain"
         type="button"
         aria-label={t("Clear selection")}
         onClick={() => {
@@ -86,8 +87,9 @@ export function InspectorHeaderActions({
           onClear();
         }}
         className="flex h-6 w-6 items-center justify-center rounded-sm text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-300"
-        icon={<X size={13} />}
-      />
+      >
+        <X size={13} />
+      </Button>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import RiArrowUpSLine from 'open-design-ui/icons/arrow-up-s-line';
 import RiPlugLine from 'open-design-ui/icons/plug-line';
 import RiServerLine from 'open-design-ui/icons/server-line';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import type { LocalH3ExternalServerCopy } from '../../i18n/local-h3';
 
 export type ExternalHttpEngine = 'tela' | 'sglang' | 'comfyui';
@@ -116,9 +117,8 @@ export function LocalH3ExternalServerPanel({
               <span className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)' }}>
                 {copy.urlLabel}
               </span>
-              <input
+              <Input
                 type="url"
-                className="otv-input"
                 value={url}
                 disabled={connecting}
                 placeholder={copy.urlPlaceholder}
@@ -130,9 +130,8 @@ export function LocalH3ExternalServerPanel({
               <span className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)' }}>
                 {copy.apiKeyLabel}
               </span>
-              <input
+              <Input
                 type="password"
-                className="otv-input"
                 value={apiKey}
                 disabled={connecting}
                 placeholder={copy.apiKeyPlaceholder}

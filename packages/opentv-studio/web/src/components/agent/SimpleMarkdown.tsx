@@ -17,7 +17,6 @@ import RiExternalLinkLine from 'open-design-ui/icons/external-link-line';
 import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
 import RiFileTextLine from 'open-design-ui/icons/file-text-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useAppStore } from '@/store/useAppStore';
 
 export interface SimpleMarkdownProps {
@@ -368,7 +367,7 @@ const MarkdownCodeBlock = React.memo<{
               </span>
             </Button>
           )}
-          <IconButton
+          <Button
             variant="plain"
             size="sm"
             type="button"
@@ -377,8 +376,9 @@ const MarkdownCodeBlock = React.memo<{
             aria-label={copyLabel}
             title={copyLabel}
             onClick={handleCopy}
-            icon={copied ? <RiCheckLine size={13} /> : <RiFileCopyLine size={13} />}
-          />
+          >
+            {copied ? <RiCheckLine size={13} /> : <RiFileCopyLine size={13} />}
+          </Button>
         </div>
       </div>
 

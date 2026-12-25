@@ -2,7 +2,8 @@ import { RiMoonLine, RiSunLine } from "open-design-ui/icons";
 import { createContext } from "react";
 import { useI18n } from '../i18n/I18n';
 import { setStudioTheme, studioUsesHostTheme, useShownStudioTheme } from "../utils/studioTheme";
-import { IconButton, Tooltip } from "./ui";
+import { Button } from "open-design-ui/button";
+import { Tooltip } from "./ui";
 
 // hyperframes.dev's theme toggle: the same sun and moon, revealing the new theme in a circle from
 // the button. A page that paints no frame aborts the transition; the theme is applied by then.
@@ -63,7 +64,7 @@ export function ThemeToggle() {
 
   return (
     <Tooltip label={label} side="bottom">
-      <IconButton size="xs"
+      <Button variant="ghost" size="xs"
         onClick={toggle}
         aria-label={label}
         icon={

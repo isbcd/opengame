@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import { Select } from '../../components/ui/Select';
 import { useI18n } from '../../i18n/I18n';
@@ -360,8 +361,10 @@ function ActiveStepCard({ session, platform, step, stepIndex, accountState, onNo
       {step.fields?.map(field => (
         <label key={field.label} className="om-gp-field">
           <span className="om-gp-field-label">{t(field.label)}</span>
-          <input
-            className="om-gp-input"
+          <Input
+            size="default"
+            className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+            inputClassName="om-gp-input px-0"
             inputMode={field.inputMode ?? 'url'}
             value={session.inputs[field.label] ?? ''}
             placeholder={field.placeholder ? t(field.placeholder) : undefined}

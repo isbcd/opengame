@@ -1544,8 +1544,13 @@
   padding: var(--od-space-10);
 }
 
-.otv-dock-popover-more input[type="checkbox"] {
-  margin-inline: 0;
+.otv-dock-more-check {
+  gap: var(--od-space-6);
+  font-size: var(--od-text-sm);
+}
+
+.otv-dock-seed-input {
+  width: 116px;
 }
 
 .otv-popover.otv-dock-popover.otv-dock-popover-models:not([data-odui-component]) {
@@ -1946,7 +1951,7 @@
   min-height: 0;
 }
 
-.otv-visual-dock .otv-dock-composer-box:has(> input) {
+.otv-visual-dock .otv-dock-composer-box:has(> input, > [data-slot='input']) {
   flex-basis: 126px;
 }
 

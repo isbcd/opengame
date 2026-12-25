@@ -1239,7 +1239,8 @@ it('renders justified equal-height Generations flows for both Image and Video wi
   await act(async () => generationsTab.click()); await flush();
   const history = container.querySelector<HTMLElement>('.om-gen-history')!;
   const search = history.querySelector<HTMLButtonElement>('button[aria-label="Search assets"]')!;
-  expect(search.getAttribute('data-odui-component')).toBe('icon-button');
+  expect(search.getAttribute('data-odui-component')).toBe('button');
+  expect(search.getAttribute('data-icon-only')).toBe('true');
   expect(search.classList.contains('om-nav-item')).toBe(false);
   const imageSizeButtons = [...history.querySelectorAll<HTMLButtonElement>('.om-gen-view-scale button')];
   expect(imageSizeButtons.map(btn => btn.getAttribute('aria-label'))).toEqual(['Compact grid', 'Large preview']);

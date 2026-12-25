@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { useState } from 'react';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import type { Model, Modality } from '../../../shared/gateway';
@@ -31,7 +32,7 @@ export function MediaModelChoices({ kind, scene, destination, onModel, onNavigat
     else onModel(model.id);
   }
   return <>
-    <label className="om-field"><RiSearchLine size={15} /><input type="search" aria-label={t('Search models')} placeholder={t('Search models…')} value={query} onChange={event => setQuery(event.target.value)} /></label>
+    <Input size="default" type="search" prefix={<RiSearchLine size={15} className="text-text-muted" />} aria-label={t('Search models')} placeholder={t('Search models…')} value={query} onChange={event => setQuery(event.target.value)} />
     <div className="om-creative-model-list" aria-busy={!failed && !catalog}>
       {failed ? <Button size="sm" variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry loading models')}</Button>
         : !catalog ? <Skeleton className="om-creative-model-skeleton" />

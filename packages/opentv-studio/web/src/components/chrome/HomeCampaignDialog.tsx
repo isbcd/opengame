@@ -1,11 +1,9 @@
 import './home-campaign.css';
-import { use, useEffect, useRef, useState } from 'react';
-import { Dialog } from '@base-ui/react/dialog';
+import { useEffect, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Modal } from 'open-design-ui/modal';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiArrowRightLine from 'open-design-ui/icons/arrow-right-line';
-import { PortalContainer } from '../../productRoot';
 import { useI18n } from '../../store/useI18n';
 import { useElementViewed } from '../../tracking/useElementViewed';
 import { trackUiClick } from '../../tracking/tracert';
@@ -54,7 +52,7 @@ export function HomeCampaignBanner({ item, locale, onClose, onPricing }: Props) 
         {item.offer ? <><b>{item.offer.lead}</b>{item.offer.rest}</> : item.label}
       </span>
       <Button variant="plain" className="otv-campaign-link" onClick={onPricing}>{item.cta}</Button>
-      <IconButton variant="ghost" size="xs" className="otv-campaign-close" data-testid="dismiss-banner"
+      <Button variant="ghost" size="xs" className="otv-campaign-close" data-testid="dismiss-banner"
         aria-label={item.closeLabel || t.home.dismissBanner} icon={<RiCloseLine size={14} aria-hidden="true" />}
         onClick={() => { trackUiClick('home_banner', 'dismiss', item.tracking); onClose(); }} />
     </div>
@@ -62,49 +60,52 @@ export function HomeCampaignBanner({ item, locale, onClose, onPricing }: Props) 
 }
 
 export function HomeCampaignDialog({ item, locale, onClose, onPricing }: Props) {
-  const portal = use(PortalContainer);
   const t = useI18n();
-  const popup = useRef<HTMLDivElement>(null);
   const { card } = item;
   const showVideo = card && item.id === 'seedance-26-launch-modal-tv';
+  const accessibleTitle = card ? `${card.title} ${card.heading}` : item.label;
   useElementViewed(true, item.id, 'home_campaign', 'modal', { hook_id: 'home_campaign_pricing', ...item.tracking });
   return (
-    <Dialog.Root open onOpenChange={(open) => {
-      if (open) return;
-      trackUiClick('home_campaign', 'dismiss', item.tracking);
-      onClose();
-    }}>
-      <Dialog.Portal container={portal}>
-        <Dialog.Viewport className="otv-modal-backdrop otv-campaign-backdrop" lang={locale}>
-          <Dialog.Popup ref={popup} initialFocus={popup} className="otv-campaign-dialog" data-testid="home-campaign" data-media={showVideo || undefined}>
-            {showVideo && (
-              <div className="otv-campaign-media">
-                <video muted autoPlay loop playsInline poster={productMediaUrl('/campaigns/yearend-hero.webp')} aria-hidden="true">
-                  <source src={productMediaUrl('/campaigns/yearend-hero-6s.mp4')} media="(prefers-reduced-motion: no-preference)" type="video/mp4" />
-                </video>
-              </div>
-            )}
-            <Dialog.Close render={
-              <IconButton variant="ghost" size="sm" className="otv-campaign-close"
-                aria-label={item.closeLabel || t.app.close} icon={<RiCloseLine size={14} aria-hidden="true" />} />
-            } />
-            <div className="otv-campaign-copy">
-              <Dialog.Title className="otv-campaign-title">
-                {card ? <><span>{card.title}</span>{card.heading}</> : item.label}
-              </Dialog.Title>
-              <Dialog.Description className="otv-campaign-details" render={<div />}>
-                {card ? card.details.map(({ value, strong }, index) => strong
-                  ? <strong key={index}>{value}</strong> : value)
-                  : item.lines.map((line, index) => <p key={index}>{line}</p>)}
-              </Dialog.Description>
-              <Button variant="plain" className="otv-campaign-cta" onClick={() => { onClose(); onPricing(); }}>
-                {item.cta}<RiArrowRightLine size={16} aria-hidden="true" />
-              </Button>
-              <CampaignClock item={item} />
-            </div>
-          </Dialog.Popup>
-        </Dialog.Viewport>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <Modal
+      open
+      title={accessibleTitle}
+      footer={null}
+      labels={{ close: item.closeLabel || t.app.close }}
+      className={showVideo ? 'otv-campaign-modal otv-campaign-modal--media' : 'otv-campaign-modal'}
+      onOpenChange={(open) => {
+        if (open) return;
+        trackUiClick('home_campaign', 'dismiss', item.tracking);
+        onClose();
+      }}
+    >
+      <div
+        lang={locale}
+        className="otv-campaign-dialog"
+        data-testid="home-campaign"
+        data-media={showVideo || undefined}
+      >
+        {showVideo && (
+          <div className="otv-campaign-media">
+            <video muted autoPlay loop playsInline poster={productMediaUrl('/campaigns/yearend-hero.webp')} aria-hidden="true">
+              <source src={productMediaUrl('/campaigns/yearend-hero-6s.mp4')} media="(prefers-reduced-motion: no-preference)" type="video/mp4" />
+            </video>
+          </div>
+        )}
+        <div className="otv-campaign-copy">
+          <h2 className="otv-campaign-title">
+            {card ? <><span>{card.title}</span>{card.heading}</> : item.label}
+          </h2>
+          <div className="otv-campaign-details">
+            {card ? card.details.map(({ value, strong }, index) => strong
+              ? <strong key={index}>{value}</strong> : value)
+              : item.lines.map((line, index) => <p key={index}>{line}</p>)}
+          </div>
+          <Button variant="plain" className="otv-campaign-cta" onClick={() => { onClose(); onPricing(); }}>
+            {item.cta}<RiArrowRightLine size={16} aria-hidden="true" />
+          </Button>
+          <CampaignClock item={item} />
+        </div>
+      </div>
+    </Modal>
   );
 }

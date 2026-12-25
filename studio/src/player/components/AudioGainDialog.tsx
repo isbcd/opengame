@@ -1,4 +1,5 @@
 import { Button } from "open-design-ui/button";
+import { InputNumber } from "open-design-ui/input-number";
 import { useI18n } from "../../i18n/I18n";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -130,24 +131,38 @@ export function AudioGainDialog({
     }
   };
 
-  const field = (rowMode: AudioGainMode) => (
-    <span className="flex items-center gap-1">
-      <input
-        type="number"
-        step={0.1}
-        max={PEAK_MODES.has(rowMode) ? 0 : undefined}
-        aria-label={`${t(ROWS.find((row) => row.mode === rowMode)?.label ?? "")} dB`}
-        value={valueFor(rowMode)}
-        disabled={mode !== rowMode}
-        className="w-16 rounded border border-neutral-700 bg-neutral-950 px-1 text-right disabled:opacity-50"
-        onChange={(event) => {
-          const value = event.currentTarget.value;
-          setDrafts((prev) => ({ ...prev, [rowMode]: value }));
-        }}
-      />
-      dB
-    </span>
-  );
+  const field = (rowMode: AudioGainMode) => {
+    const raw = valueFor(rowMode);
+    const trimmed = raw.trim();
+    const parsed = trimmed === "" ? null : Number(trimmed);
+    const numericValue = parsed !== null && Number.isFinite(parsed) ? parsed : null;
+    const rowOutOfRange = PEAK_MODES.has(rowMode) && numericValue !== null && numericValue > 0;
+    return (
+      <span className="flex items-center gap-1">
+        <InputNumber
+          controls={false}
+          size="mini"
+          status={rowOutOfRange ? "error" : "default"}
+          step={0.1}
+          precision={4}
+          aria-label={`${t(ROWS.find((row) => row.mode === rowMode)?.label ?? "")} dB`}
+          value={numericValue}
+          disabled={mode !== rowMode}
+          className="w-16 *:data-[slot=input-number-group]:h-auto *:data-[slot=input-number-group]:rounded-sm *:data-[slot=input-number-group]:border-neutral-700 *:data-[slot=input-number-group]:bg-neutral-950 *:data-[slot=input-number-group]:px-1 *:data-[slot=input-number-group]:ring-0 disabled:opacity-50"
+          inputClassName="text-right text-neutral-200"
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            setDrafts((prev) => ({ ...prev, [rowMode]: value }));
+          }}
+          onValueChange={(next) => {
+            const serialized = next === null ? "" : String(next);
+            setDrafts((prev) => (prev[rowMode] === serialized ? prev : { ...prev, [rowMode]: serialized }));
+          }}
+        />
+        dB
+      </span>
+    );
+  };
 
   return createPortal(
     <div

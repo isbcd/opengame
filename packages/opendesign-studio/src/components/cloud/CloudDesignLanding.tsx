@@ -1,6 +1,7 @@
 import { ArrowUp, Brush, ChevronDown, ChevronLeft, ChevronRight, Plus, Search, Sparkles, X } from '../../shims/lucide-icons';
 import { Button } from 'open-design-ui/button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui/dropdown';
+import { Input } from 'open-design-ui/input';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../i18n';
 import { workbenchHost } from '../../platform/hosted-runtime';
@@ -587,8 +588,16 @@ export function CloudDesignLanding({
             </Button>
           </div>
         ) : <h2>{zh ? '探索模板' : 'Discover templates'}</h2>}
-        <label className={styles.search}><Search size={14} /><input type="search" placeholder={filter} aria-label={filter}
-          value={query} onChange={e => setQuery(e.target.value)} /></label>
+        <Input
+          type="search"
+          size="default"
+          className={styles.search}
+          prefix={<Search size={14} />}
+          placeholder={filter}
+          aria-label={filter}
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+        />
         {headerTools && <div className={styles.panelHeaderTools}>{headerTools}</div>}
       </div>
       {(!catalogOnly || tab !== 'systems') && <div className={styles.bar}>

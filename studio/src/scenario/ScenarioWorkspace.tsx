@@ -12,7 +12,6 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { localizedScenarioMediaLabel } from '../../../shared/scenario-media-names';
 import {
   scenarioConcisePrompt,
@@ -1368,7 +1367,7 @@ export function ScenarioWorkspace({
                     }
                     className="om-scenario-card-popover om-scenario-output-popover"
                     trigger={
-                      <IconButton
+                      <Button
                         variant={outputPopoverOpen ? 'secondary' : 'ghost'}
                         size="xs"
                         type="button"
@@ -1429,7 +1428,7 @@ export function ScenarioWorkspace({
                           </span>
                         </Button>
                       ) : (
-                        <IconButton
+                        <Button
                           variant={historyPopoverOpen ? 'secondary' : 'ghost'}
                           size="xs"
                           type="button"
@@ -1478,7 +1477,7 @@ export function ScenarioWorkspace({
                     tooltip={t('Agent tools')}
                     className="om-scenario-card-popover om-scenario-capability-popover"
                     trigger={
-                      <IconButton
+                      <Button
                         variant={capabilityPopoverOpen ? 'secondary' : 'ghost'}
                         size="xs"
                         type="button"
@@ -1575,7 +1574,7 @@ export function ScenarioWorkspace({
 
               <footer className="om-scenario-step-footer">
                 {prevStep && (
-                  <IconButton
+                  <Button
                     variant="secondary"
                     size="sm"
                     type="button"

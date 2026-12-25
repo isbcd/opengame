@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import { gameFetch, gameResourceUrl } from '../gameHostBoundary/api';
 import { subscribeAccountChanged } from '../gameHostBoundary/account';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { ensureActiveLocaleNamespaces } from '../i18n/messages';
@@ -764,7 +764,7 @@ function ProjectPreviewCodeView({
           <div className="om-sa-code-header">
             <div className="om-sa-code-header-left">
               <Tooltip label={t('Project files')}>
-                <IconButton size="xs"
+                <Button size="xs"
                   variant="ghost"
                   className="motion-icon-button om-sa-code-sidebar-toggle"
                   data-active={sidebarOpen || undefined}
@@ -798,7 +798,7 @@ function ProjectPreviewCodeView({
                 <span className="om-sa-code-meta">{t('{count} lines', { count: lineCount })}</span>
               )}
               <Tooltip label={t('Copy')}>
-                <IconButton size="xs"
+                <Button size="xs"
                   variant="ghost"
                   className="motion-icon-button om-sa-code-copy-btn"
                   data-copied={copiedCode || undefined}
@@ -1025,13 +1025,14 @@ function PreviewConsoleDrawer({
           >
             <span>{t('Clear')}</span>
           </Button>
-          <IconButton
+          <Button
             variant="plain"
             className="om-sa-annot-close-btn"
             aria-label={t('Close console')}
             onClick={onClose}
-            icon={<RiCloseLine size={14} />}
-          />
+          >
+            <RiCloseLine size={14} />
+          </Button>
         </div>
       </div>
       <div className="om-sa-console-list">
@@ -2676,7 +2677,7 @@ function WorkspaceFileArtifactView({
           )}
           {data?.content !== undefined && !loading && !error && (
             <Tooltip label={t('Copy')}>
-              <IconButton size="xs"
+              <Button size="xs"
                 variant="ghost"
                 className="motion-icon-button om-sa-code-copy-btn"
                 data-copied={copied || undefined}
@@ -4103,7 +4104,7 @@ export function ArtifactBrowserPane({
   };
   const annotateButtonNode = supportsAnnotate ? (
     <Tooltip label={annotateLabel}>
-      <IconButton size="xs"
+      <Button size="xs"
         variant="ghost"
         className="motion-icon-button om-sa-annotate-btn"
         data-active={annotateActive || undefined}
@@ -4556,7 +4557,7 @@ export function ArtifactBrowserPane({
       renderPanel={<MenuPanel data-menu-layout="custom" />}
       className="motion-positioned-menu om-sa-browser-menu-popover"
       trigger={
-        <IconButton size="xs"
+        <Button size="xs"
           variant="ghost"
           className="motion-icon-button"
           data-active={browserMenuOpen || undefined}
@@ -4895,31 +4896,34 @@ export function ArtifactBrowserPane({
             <div className="om-sa-browser-menu-row">
               <span className="om-sa-browser-menu-label">{t('Zoom')}</span>
               <div className="om-sa-browser-menu-zoom">
-                <IconButton
+                <Button
                   variant="plain"
                   className="om-sa-browser-zoom-btn"
                   aria-label={t('Zoom out')}
                   disabled={webZoom <= 0.5}
                   onClick={() => void handleBrowserCommand('set-zoom', Number(Math.max(0.5, webZoom - 0.1).toFixed(2)))}
-                  icon={<RiZoomOutLine size={13} />}
-                />
+                >
+                  <RiZoomOutLine size={13} />
+                </Button>
                 <span className="om-sa-browser-zoom-val">{Math.round(webZoom * 100)}%</span>
-                <IconButton
+                <Button
                   variant="plain"
                   className="om-sa-browser-zoom-btn"
                   aria-label={t('Zoom in')}
                   disabled={webZoom >= 2}
                   onClick={() => void handleBrowserCommand('set-zoom', Number(Math.min(2, webZoom + 0.1).toFixed(2)))}
-                  icon={<RiZoomInLine size={13} />}
-                />
-                <IconButton
+                >
+                  <RiZoomInLine size={13} />
+                </Button>
+                <Button
                   variant="plain"
                   className="om-sa-browser-zoom-btn"
                   aria-label={t('Reset zoom')}
                   disabled={webZoom === 1}
                   onClick={() => void handleBrowserCommand('set-zoom', 1)}
-                  icon={<RiRefreshLine size={12} />}
-                />
+                >
+                  <RiRefreshLine size={12} />
+                </Button>
               </div>
             </div>
 
@@ -4982,7 +4986,7 @@ export function ArtifactBrowserPane({
     <div className="om-sa-nav-btns">
       {returnCatalog && (
         <Tooltip label={t('Back to asset catalog')}>
-          <IconButton size="xs"
+          <Button size="xs"
             variant="ghost"
             className="motion-icon-button"
             aria-label={t('Back to asset catalog')}
@@ -4994,15 +4998,15 @@ export function ArtifactBrowserPane({
       {(isRemoteWeb || showNewTab) && (
         <>
           <Tooltip label={t('Back')}>
-            <IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Back')} disabled={!isRemoteWeb || !webState?.canGoBack} onClick={handleBack} icon={<RiArrowLeftLine size={15} />} />
+            <Button size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Back')} disabled={!isRemoteWeb || !webState?.canGoBack} onClick={handleBack} icon={<RiArrowLeftLine size={15} />} />
           </Tooltip>
           <Tooltip label={t('Forward')}>
-            <IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Forward')} disabled={!isRemoteWeb || !webState?.canGoForward} onClick={handleForward} icon={<RiArrowRightLine size={15} />} />
+            <Button size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Forward')} disabled={!isRemoteWeb || !webState?.canGoForward} onClick={handleForward} icon={<RiArrowRightLine size={15} />} />
           </Tooltip>
         </>
       )}
       {!compactMotionTools && <Tooltip label={t('Reload')}>
-        <IconButton size="xs"
+        <Button size="xs"
           variant="ghost"
           className="motion-icon-button"
           aria-label={t('Reload')}
@@ -5017,7 +5021,7 @@ export function ArtifactBrowserPane({
   const motionToolsNode = !linkOnly && !showNewTab && activeArtifact?.kind === 'motion-project' && activeArtifact.projectId ? (
     <div className="om-sa-tool-group">
       {!compactMotionTools && <Tooltip label={t('Capture frame')}>
-        <IconButton size="xs"
+        <Button size="xs"
           variant="ghost"
           className="motion-icon-button"
           aria-label={t('Capture frame')}
@@ -5164,13 +5168,14 @@ export function ArtifactBrowserPane({
                         <RemixIcon name={isTvTab ? 'clapperboard-line' : artifactTabIcon(tab.kind, tab.filePath || tab.title, tab.mimeType)} size={13} />
                         <span>{tabTitle}</span>
                       </Button>
-                      <IconButton
+                      <Button
                         variant="plain"
                         className="om-sa-viewer-tab-close"
                         aria-label={t('Close tab')}
                         onClick={() => onCloseTab(tab.id)}
-                        icon={<RiCloseLine size={12} />}
-                      />
+                      >
+                        <RiCloseLine size={12} />
+                      </Button>
                     </div>
                   );
                 })}
@@ -5187,7 +5192,7 @@ export function ArtifactBrowserPane({
                       <RiGlobalLine size={13} />
                       <span>{t('New tab')}</span>
                     </Button>
-                    <IconButton
+                    <Button
                       variant="plain"
                       className="om-sa-viewer-tab-close"
                       aria-label={t('Close tab')}
@@ -5196,13 +5201,14 @@ export function ArtifactBrowserPane({
                         if (fallback) onSelectTab(fallback.id);
                         else onClosePane();
                       }}
-                      icon={<RiCloseLine size={12} />}
-                    />
+                    >
+                      <RiCloseLine size={12} />
+                    </Button>
                   </div>
                 )}
               </div>
               <Tooltip label={t('New tab')}>
-                <IconButton
+                <Button
                   variant="plain"
                   className="om-sa-new-tab-btn"
                   aria-label={t('New tab')}
@@ -5213,26 +5219,28 @@ export function ArtifactBrowserPane({
                     onNewTab();
                     requestAnimationFrame(() => newTabInputRef.current?.focus());
                   }}
-                  icon={<RiAddLine size={15} />}
-                />
+                >
+                  <RiAddLine size={15} />
+                </Button>
               </Tooltip>
               {toolbarSurpriseAction && (
                 <Tooltip label={t('Surprise me', undefined, 'game')}>
-                  <IconButton
+                  <Button
                     variant="plain"
                     className="om-sa-new-tab-btn om-sa-surprise-tab-btn"
                     data-browser-game-surprise
                     aria-label={t('Surprise me', undefined, 'game')}
                     onClick={toolbarSurpriseAction}
-                    icon={<RiGamepadLine size={15} />}
-                  />
+                  >
+                    <RiGamepadLine size={15} />
+                  </Button>
                 </Tooltip>
               )}
             </div>
 
             <div className="om-sa-viewer-win-actions">
               <Tooltip label={expandLabel}>
-                <IconButton size="xs"
+                <Button size="xs"
                   variant="ghost"
                   className="motion-icon-button"
                   aria-label={expandLabel}
@@ -5242,7 +5250,7 @@ export function ArtifactBrowserPane({
               </Tooltip>
               {!expanded && (
                 <Tooltip label={t('Close viewer')}>
-                  <IconButton size="xs"
+                  <Button size="xs"
                     variant="ghost"
                     className="motion-icon-button om-sa-close-viewer"
                     aria-label={t('Close viewer')}
@@ -5275,8 +5283,10 @@ export function ArtifactBrowserPane({
                   }}
                 >
                   <RemixIcon name={activeArtifact ? artifactTabIcon(activeArtifact.kind) : 'search-line'} size={14} />
-                  <input
+                  <Input
                     ref={addressInputRef}
+                    className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                    inputClassName="px-0"
                     value={addressDraft}
                     placeholder={t('Search web, artifacts, or enter a URL')}
                     aria-label={t('Artifact address bar')}
@@ -5511,8 +5521,10 @@ export function ArtifactBrowserPane({
                 }}
               >
                 <RiSearchLine size={16} />
-                <input
+                <Input
                   ref={newTabInputRef}
+                  className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                  inputClassName="px-0"
                   value={newTabQuery}
                   onChange={event => setNewTabQuery(event.target.value)}
                   placeholder={t('Search web, artifacts, or enter a URL')}

@@ -1,8 +1,8 @@
 import { SectionErrorBoundary } from '../../components/SectionErrorBoundary';
-import { Dialog } from '@base-ui/react/dialog';
+import { Modal } from 'open-design-ui/modal';
 import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Checkbox } from 'open-design-ui/checkbox';
 import { Input } from 'open-design-ui/input';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal, preconnect } from 'react-dom';
@@ -981,7 +981,7 @@ export function GameStudio({
   // The same composer renders inline at the top of the page and, once that scrolls away, docked at the bottom.
   const renderComposer = (mode: 'hero' | 'dock') =>
     <div className="om-game-composer" data-mode={mode} onFocus={() => mode === 'dock' && setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false); }}>
-        {mode === 'dock' && <IconButton size="xs" variant="ghost" className="motion-icon-button om-game-dock-toggle" aria-expanded={expanded} aria-label={expanded ? t('Collapse') : t('Expand')}
+        {mode === 'dock' && <Button size="xs" variant="ghost" className="motion-icon-button om-game-dock-toggle" aria-expanded={expanded} aria-label={expanded ? t('Collapse') : t('Expand')}
           onClick={() => { setToggled(!expanded); if (expanded) { setFocused(false); setMenu('genre'); input.current?.blur(); } }} icon={(expanded ? <RiArrowDownSLine size={18} /> : <RiArrowUpSLine size={18} />)} />}
         <div className="om-game-options" role="group" aria-label={menu === 'genre' ? t('Genre') : menu === 'style' ? t('Style') : t('Setting')} data-menu={menu} data-collapsed={mode === 'dock' && !expanded}>
           {options.map(option => <Button key={option.id} variant="plain" className="om-game-option" aria-pressed={option.selected} onClick={() => { reportGameClick('game_composer', 'game_option', null, { game_option_kind: menu, selected: !option.selected, ...optionFilter(option.id) }); option.pick(); }}>
@@ -994,7 +994,7 @@ export function GameStudio({
             onChange={event => setPrompt(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (brief && !submitting) reportGameClick('game_composer', 'submit_game'); void submit(); } }} />
           <div className="om-game-input-bar">
             {genre && <span className="om-game-chip" data-active="true"><span className="om-game-chip-art">{genreCovers[genre] && <img src={genreCovers[genre]!} alt="" />}</span>{t(genreLabels[genre])}
-              <IconButton variant="plain" className="om-game-chip-clear" aria-label={t('Remove genre')} onClick={() => setGenre(null)} icon={<RiCloseLine size={14} />} /></span>}
+              <Button variant="plain" className="om-game-chip-clear" aria-label={t('Remove genre')} onClick={() => setGenre(null)}><RiCloseLine size={14} /></Button></span>}
             <Button variant="plain" className="om-game-chip" aria-expanded={menu === 'style'} data-active={Boolean(style)} onClick={() => { setToggled(null); setMenu(menu === 'style' ? 'genre' : 'style'); }}>
               <RiBrushLine size={15} />{style ? t(styleLabels[style]) : t('Style')}</Button>
             <Button variant="plain" className="om-game-chip" aria-expanded={menu === 'setting'} data-active={Boolean(setting)} onClick={() => { setToggled(null); setMenu(menu === 'setting' ? 'genre' : 'setting'); }}>
@@ -1003,8 +1003,8 @@ export function GameStudio({
               {(['landscape', 'portrait'] as const).map(id => <Button key={id} variant="plain" role="radio" className="om-game-ratio-option" aria-checked={orientation === id} onClick={() => pickOrientation(id)}>
                 {id === 'portrait' ? <RiSmartphoneLine size={15} /> : <RiComputerLine size={15} />}{t(id === 'portrait' ? 'Portrait' : 'Landscape')}</Button>)}
             </span>
-            {orientation === 'portrait' && <label className="om-game-switch"><input type="checkbox" role="switch" checked={playableAd} onChange={event => { reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'playable_ad', selected: event.target.checked }); explicitGameOptions.current.add('gamePlayableAd'); setPlayableAd(event.target.checked); }} /><span aria-hidden="true" />{t('Playable ad')}</label>}
-            <IconButton size="xs" variant="ghost" className="om-game-send" aria-label={t('Start building')} disabled={!brief || submitting} onClick={() => { reportGameClick('game_composer', 'submit_game'); void submit(); }}
+            {orientation === 'portrait' && <Checkbox className="om-game-switch" role="switch" checked={playableAd} onChange={event => { reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'playable_ad', selected: event.target.checked }); explicitGameOptions.current.add('gamePlayableAd'); setPlayableAd(event.target.checked); }}>{t('Playable ad')}</Checkbox>}
+            <Button size="xs" variant="ghost" className="om-game-send" aria-label={t('Start building')} disabled={!brief || submitting} onClick={() => { reportGameClick('game_composer', 'submit_game'); void submit(); }}
               icon={(submitting ? <RiLoader4Line size={18} /> : <RiArrowUpLine size={18} />)} />
           </div>
         </div>
@@ -1066,14 +1066,15 @@ export function GameStudio({
               className="om-game-search"
               prefix={<RiSearchLine size={15} className="text-text-muted" />}
               suffix={query ? (
-                <IconButton
+                <Button
                   variant="plain"
                   className="om-game-search-clear"
                   aria-label={t('Clear')}
                   onMouseDown={event => event.preventDefault()}
                   onClick={() => commitSearchQuery('')}
-                  icon={<RiCloseLine size={12} />}
-                />
+                >
+                  <RiCloseLine size={12} />
+                </Button>
               ) : undefined}
               value={query}
               placeholder={t('Search')}
@@ -1707,7 +1708,7 @@ function GameProject({
     : url;
   return <div className="om-game-project" role="dialog" aria-modal="true" aria-label={game.title}>
     <header className="om-game-project-top">
-      <IconButton size="xs" ref={close} variant="ghost" className="motion-icon-button" aria-label={t('All games')} onClick={onClose} icon={<RiArrowLeftLine size={18} />} />
+      <Button size="xs" ref={close} variant="ghost" className="motion-icon-button" aria-label={t('All games')} onClick={onClose} icon={<RiArrowLeftLine size={18} />} />
       <h1 className="om-subtitle">{gameTitle(game)}</h1>
       {isTopEarningGame(game) && <span className="om-game-tag-pill"><RiSparklingFill size={13} />{t('Top earning')}</span>}
     </header>
@@ -1782,9 +1783,9 @@ function GameProject({
       </div>}
       {playable && !game.external && !mine && <footer className="om-game-actions" role="toolbar" aria-label={t('Game actions')}>
         {!game.multiplayer && <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => onRemix()}><RiAddLine size={16} />{t('Remix', undefined, 'game')}</Button>}
-        <Tooltip label={game.favorite ? t('Remove from favorites') : t('Add to favorites')}><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-pressed={game.favorite} aria-label={game.favorite ? t('Remove from favorites') : t('Add to favorites')} onClick={() => { const nextFavorite = !game.favorite; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'favorite_game', game, { selected: nextFavorite }); act('favorite', game.favorite ? 'unfavorite' : 'favorite', () => gameApi.favorite(game.id, nextFavorite, game.source, { suppressAuthRecovery }), { action: 'game_favorite', favoriteValue: nextFavorite }); }} icon={(game.favorite ? <RiBookmarkFill size={17} /> : <RiBookmarkLine size={17} />)} /></Tooltip>
-        <Tooltip label={t('Like')}><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-pressed={game.reaction === 1} aria-label={t('Like')} onClick={() => { const nextValue: -1 | 0 | 1 = game.reaction === 1 ? 0 : 1; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'like_game', game, { selected: nextValue === 1 }); act('reaction', game.reaction === 1 ? 'clear_reaction' : 'like', () => gameApi.react(game.id, nextValue, game.source, { suppressAuthRecovery }), { action: 'game_reaction', reactionValue: nextValue }); }} icon={(game.reaction === 1 ? <RiThumbUpFill size={17} /> : <RiThumbUpLine size={17} />)} /></Tooltip>
-        <Tooltip label={t('Dislike')}><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-pressed={game.reaction === -1} aria-label={t('Dislike')} onClick={() => { const nextValue: -1 | 0 | 1 = game.reaction === -1 ? 0 : -1; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'dislike_game', game, { selected: nextValue === -1 }); act('reaction', game.reaction === -1 ? 'clear_reaction' : 'dislike', () => gameApi.react(game.id, nextValue, game.source, { suppressAuthRecovery }), { action: 'game_reaction', reactionValue: nextValue }); }} icon={(game.reaction === -1 ? <RiThumbDownFill size={17} /> : <RiThumbDownLine size={17} />)} /></Tooltip>
+        <Tooltip label={game.favorite ? t('Remove from favorites') : t('Add to favorites')}><Button size="xs" variant="ghost" className="motion-icon-button" aria-pressed={game.favorite} aria-label={game.favorite ? t('Remove from favorites') : t('Add to favorites')} onClick={() => { const nextFavorite = !game.favorite; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'favorite_game', game, { selected: nextFavorite }); act('favorite', game.favorite ? 'unfavorite' : 'favorite', () => gameApi.favorite(game.id, nextFavorite, game.source, { suppressAuthRecovery }), { action: 'game_favorite', favoriteValue: nextFavorite }); }} icon={(game.favorite ? <RiBookmarkFill size={17} /> : <RiBookmarkLine size={17} />)} /></Tooltip>
+        <Tooltip label={t('Like')}><Button size="xs" variant="ghost" className="motion-icon-button" aria-pressed={game.reaction === 1} aria-label={t('Like')} onClick={() => { const nextValue: -1 | 0 | 1 = game.reaction === 1 ? 0 : 1; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'like_game', game, { selected: nextValue === 1 }); act('reaction', game.reaction === 1 ? 'clear_reaction' : 'like', () => gameApi.react(game.id, nextValue, game.source, { suppressAuthRecovery }), { action: 'game_reaction', reactionValue: nextValue }); }} icon={(game.reaction === 1 ? <RiThumbUpFill size={17} /> : <RiThumbUpLine size={17} />)} /></Tooltip>
+        <Tooltip label={t('Dislike')}><Button size="xs" variant="ghost" className="motion-icon-button" aria-pressed={game.reaction === -1} aria-label={t('Dislike')} onClick={() => { const nextValue: -1 | 0 | 1 = game.reaction === -1 ? 0 : -1; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'dislike_game', game, { selected: nextValue === -1 }); act('reaction', game.reaction === -1 ? 'clear_reaction' : 'dislike', () => gameApi.react(game.id, nextValue, game.source, { suppressAuthRecovery }), { action: 'game_reaction', reactionValue: nextValue }); }} icon={(game.reaction === -1 ? <RiThumbDownFill size={17} /> : <RiThumbDownLine size={17} />)} /></Tooltip>
         {!cloud && (!offline ? (
           <WebPublishPopover
             targetKind="game"
@@ -1799,7 +1800,7 @@ function GameProject({
             onOpenAccount={onOpenAccount}
           />
         ) : (
-          <Tooltip label={t('Share')}><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Share')} onClick={() => void openCloudShare()} icon={<RiShareForwardLine size={17} />} /></Tooltip>
+          <Tooltip label={t('Share')}><Button size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Share')} onClick={() => void openCloudShare()} icon={<RiShareForwardLine size={17} />} /></Tooltip>
         ))}
       </footer>}
       {playable && !game.external && mine && <footer className="om-game-actions" role="toolbar" aria-label={t('Game actions')}>
@@ -1819,7 +1820,7 @@ function GameProject({
             onOpenAccount={onOpenAccount}
           />
         ) : (
-          <Tooltip label={t('Share')}><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Share')} onClick={() => void openCloudShare()} icon={<RiShareForwardLine size={17} />} /></Tooltip>
+          <Tooltip label={t('Share')}><Button size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Share')} onClick={() => void openCloudShare()} icon={<RiShareForwardLine size={17} />} /></Tooltip>
         ))}
       </footer>}
     </aside>
@@ -1876,8 +1877,8 @@ function GameProject({
               onOpenAccount={onOpenAccount}
             />
           )}
-          <Tooltip label={t('Reload game')} wrap><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Reload game')} disabled={!playable} onClick={() => { reportGameClick('game_detail', 'reload_game', game); setSource(null); setReload(value => value + 1); }} icon={<RiRefreshLine size={17} />} /></Tooltip>
-          <Tooltip label={t('Full screen')} wrap><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Full screen')} disabled={!url} onClick={() => { reportGameClick('game_detail', 'fullscreen_game', game); void (view === 'preview' ? frame.current : stage.current)?.requestFullscreen?.(); }} icon={<RiFullscreenLine size={17} />} /></Tooltip>
+          <Tooltip label={t('Reload game')} wrap><Button size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Reload game')} disabled={!playable} onClick={() => { reportGameClick('game_detail', 'reload_game', game); setSource(null); setReload(value => value + 1); }} icon={<RiRefreshLine size={17} />} /></Tooltip>
+          <Tooltip label={t('Full screen')} wrap><Button size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Full screen')} disabled={!url} onClick={() => { reportGameClick('game_detail', 'fullscreen_game', game); void (view === 'preview' ? frame.current : stage.current)?.requestFullscreen?.(); }} icon={<RiFullscreenLine size={17} />} /></Tooltip>
           <Button size="sm" variant="ghost" className="om-button h-auto" disabled={!url} onClick={popout}><RiExternalLinkLine size={15} />{t('Open external')}</Button>
         </span>
       </header>
@@ -1945,9 +1946,9 @@ function GameSidebar({ games, openId, onOpen }: { games: GameCard[]; openId: str
   return <aside className="om-game-sidebar" data-collapsed={collapsed} aria-label={t('My games')}>
     <div className="om-game-sidebar-head">
       {!collapsed && <h2 className="om-game-sidebar-title">{t('My games')}</h2>}
-      <Tooltip label={toggleLabel} wrap><IconButton size="xs" variant="ghost" type="button" className="motion-icon-button" aria-expanded={!collapsed} aria-label={toggleLabel} onClick={() => setCollapsed(!collapsed)} icon={<RiSideBarLine size={16} className="motion-icon" />} /></Tooltip>
+      <Tooltip label={toggleLabel} wrap><Button size="xs" variant="ghost" type="button" className="motion-icon-button" aria-expanded={!collapsed} aria-label={toggleLabel} onClick={() => setCollapsed(!collapsed)} icon={<RiSideBarLine size={16} className="motion-icon" />} /></Tooltip>
     </div>
-    {!collapsed && games.length > 0 && <span className="om-field om-game-sidebar-search"><RiSearchLine size={15} /><input value={query} placeholder={t('Search my games')} aria-label={t('Search my games')} onChange={event => setQuery(event.target.value)} /></span>}
+    {!collapsed && games.length > 0 && <Input size="default" className="om-game-sidebar-search" prefix={<RiSearchLine size={15} className="text-text-muted" />} value={query} placeholder={t('Search my games')} aria-label={t('Search my games')} onChange={event => setQuery(event.target.value)} />}
     <nav className="om-game-sidebar-list">
       {shown.map(game => {
         const cover = coverUrl(game) ?? genreCovers[game.genre];
@@ -2220,134 +2221,132 @@ function GameAuthModal({
   };
 
   return (
-    <Dialog.Root open onOpenChange={open => { if (!open) handleDismiss(); }}>
-      <Dialog.Portal>
-        <Dialog.Backdrop className="om-mg-backdrop" />
-        <Dialog.Popup className="om-mg-popup" data-testid="game-auth-modal">
-          <header className="om-mg-head">
-            <div className="om-mg-head-title">
-              <span className="om-mg-head-icon" aria-hidden="true">
-                <RiUser3Line size={15} />
-              </span>
-              <Dialog.Title className="om-mg-title">
-                {t(reauth ? 'Sign in again with OpenDesign' : 'Sign in with OpenDesign')}
-              </Dialog.Title>
+    <Modal
+      open
+      size="md"
+      className="translate-none om-mg-popup"
+      title={
+        <span className="om-mg-head-title">
+          <span className="om-mg-head-icon" aria-hidden="true">
+            <RiUser3Line size={15} />
+          </span>
+          <span className="om-mg-title">
+            {t(reauth ? 'Sign in again with OpenDesign' : 'Sign in with OpenDesign')}
+          </span>
+        </span>
+      }
+      labels={{ close: t('Close') }}
+      footer={null}
+      onOpenChange={open => { if (!open) handleDismiss(); }}
+    >
+      <div data-testid="game-auth-modal" className="flex flex-col gap-3">
+        <div className="om-mg-body">
+          <p className="om-mg-copy">
+            {reauth
+              ? t('Your OpenDesign session expired. Sign in again to continue building in Game Studio.')
+              : t('Sign in to create, remix, and generate AI assets for your games.')}
+          </p>
+
+          {authorizing && (
+            <div className="om-mg-status" data-tone="accent" role="status" data-testid="game-auth-authorizing">
+              <RiLoader4Line size={15} className="animate-spin motion-reduce:animate-none" />
+              <span>{t('Complete OpenDesign sign-in in your browser…')}</span>
+              {account?.userCode && <code>{account.userCode}</code>}
+              {account?.authorizationUrl && (
+                <a
+                  className="om-mg-inline-btn"
+                  href={account.authorizationUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => {
+                    trackV2ElementClicked(
+                      {
+                        page: 'studio',
+                        area: 'entitlement_gate',
+                        element: 'sign_in',
+                        option_value: 'open_browser_signin',
+                        hook_id: v2HookId,
+                        entry_id: entryId,
+                        ...(v2WorkId ? { work_id: v2WorkId } : {}),
+                      },
+                      { studio: 'game', workType: 'game' },
+                    );
+                    reportEntitlementModalClick('creative_studio', 'open_browser_signin', request.hookId, modalTrackingExtra);
+                  }}
+                >
+                  {t('Open sign-in page')}
+                </a>
+              )}
             </div>
-            <div className="om-mg-head-end">
-              <Button variant="plain" type="button" className="om-mg-close" aria-label={t('Close')} onClick={handleDismiss}>
-                <RiCloseLine size={16} />
-              </Button>
+          )}
+
+          {accountError && (
+            <div className="om-mg-status" data-tone="danger" role="alert">
+              <RiErrorWarningLine size={15} />
+              <span>{accountError}</span>
             </div>
-          </header>
+          )}
+        </div>
 
-          <div className="om-mg-body">
-            <p className="om-mg-copy">
-              {reauth
-                ? t('Your OpenDesign session expired. Sign in again to continue building in Game Studio.')
-                : t('Sign in to create, remix, and generate AI assets for your games.')}
-            </p>
-
-            {authorizing && (
-              <div className="om-mg-status" data-tone="accent" role="status" data-testid="game-auth-authorizing">
-                <RiLoader4Line size={15} className="animate-spin motion-reduce:animate-none" />
-                <span>{t('Complete OpenDesign sign-in in your browser…')}</span>
-                {account?.userCode && <code>{account.userCode}</code>}
-                {account?.authorizationUrl && (
-                  <a
-                    className="om-mg-inline-btn"
-                    href={account.authorizationUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => {
-                      trackV2ElementClicked(
-                        {
-                          page: 'studio',
-                          area: 'entitlement_gate',
-                          element: 'sign_in',
-                          option_value: 'open_browser_signin',
-                          hook_id: v2HookId,
-                          entry_id: entryId,
-                          ...(v2WorkId ? { work_id: v2WorkId } : {}),
-                        },
-                        { studio: 'game', workType: 'game' },
-                      );
-                      reportEntitlementModalClick('creative_studio', 'open_browser_signin', request.hookId, modalTrackingExtra);
-                    }}
-                  >
-                    {t('Open sign-in page')}
-                  </a>
-                )}
-              </div>
-            )}
-
-            {accountError && (
-              <div className="om-mg-status" data-tone="danger" role="alert">
-                <RiErrorWarningLine size={15} />
-                <span>{accountError}</span>
-              </div>
-            )}
-          </div>
-
-          <footer className="om-mg-foot">
-            <Button variant="plain" type="button" className="om-mg-secondary" onClick={handleDismiss}>
-              {t('Not now')}
-            </Button>
-            {!authorizing && onOpenAccount && (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-mg-secondary"
-                onClick={() => {
-                  setPendingAttribution('sign_in', request.hookId, entryId, { studioId: 'game', ...(safeGameId ? { gameId: safeGameId } : {}) });
-                  trackV2ElementClicked(
-                    {
-                      page: 'studio',
-                      area: 'entitlement_gate',
-                      element: 'open_account',
-                      hook_id: v2HookId,
-                      entry_id: entryId,
-                      ...(v2WorkId ? { work_id: v2WorkId } : {}),
-                    },
-                    { studio: 'game', workType: 'game' },
-                  );
-                  reportEntitlementModalClick('creative_studio', 'start_sign_in', request.hookId, {
-                    studio_id: 'game',
+        <footer className="om-mg-foot">
+          <Button variant="plain" type="button" className="om-mg-secondary" onClick={handleDismiss}>
+            {t('Not now')}
+          </Button>
+          {!authorizing && onOpenAccount && (
+            <Button
+              variant="plain"
+              type="button"
+              className="om-mg-secondary"
+              onClick={() => {
+                setPendingAttribution('sign_in', request.hookId, entryId, { studioId: 'game', ...(safeGameId ? { gameId: safeGameId } : {}) });
+                trackV2ElementClicked(
+                  {
+                    page: 'studio',
+                    area: 'entitlement_gate',
+                    element: 'open_account',
+                    hook_id: v2HookId,
                     entry_id: entryId,
-                    ...(safeGameId ? { game_id: safeGameId } : {}),
-                  });
-                  onClose();
-                  onOpenAccount();
-                }}
-              >
-                {t('Open account settings')}
-              </Button>
-            )}
-            {authorizing ? (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-mg-primary"
-                disabled={busy}
-                onClick={() => void handleAccountAction('cancel')}
-              >
-                {t('Cancel sign-in')}
-              </Button>
-            ) : (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-mg-primary"
-                disabled={busy}
-                onClick={() => void handleAccountAction('login')}
-                data-testid="game-auth-submit"
-              >
-                <span className="om-opendesign-mark" aria-hidden="true" />
-                <span>{t(reauth ? 'Sign in again with OpenDesign' : 'Sign in with OpenDesign')}</span>
-              </Button>
-            )}
-          </footer>
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
+                    ...(v2WorkId ? { work_id: v2WorkId } : {}),
+                  },
+                  { studio: 'game', workType: 'game' },
+                );
+                reportEntitlementModalClick('creative_studio', 'start_sign_in', request.hookId, {
+                  studio_id: 'game',
+                  entry_id: entryId,
+                  ...(safeGameId ? { game_id: safeGameId } : {}),
+                });
+                onClose();
+                onOpenAccount();
+              }}
+            >
+              {t('Open account settings')}
+            </Button>
+          )}
+          {authorizing ? (
+            <Button
+              variant="plain"
+              type="button"
+              className="om-mg-primary"
+              disabled={busy}
+              onClick={() => void handleAccountAction('cancel')}
+            >
+              {t('Cancel sign-in')}
+            </Button>
+          ) : (
+            <Button
+              variant="plain"
+              type="button"
+              className="om-mg-primary"
+              disabled={busy}
+              onClick={() => void handleAccountAction('login')}
+              data-testid="game-auth-submit"
+            >
+              <span className="om-opendesign-mark" aria-hidden="true" />
+              <span>{t(reauth ? 'Sign in again with OpenDesign' : 'Sign in with OpenDesign')}</span>
+            </Button>
+          )}
+        </footer>
+      </div>
+    </Modal>
   );
 }

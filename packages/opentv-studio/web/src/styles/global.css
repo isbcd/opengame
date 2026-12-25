@@ -45,20 +45,18 @@ a[data-odui-component],
   text-decoration: none;
 }
 
-[data-odui-component='icon-button'] {
+[data-odui-component='button'][data-icon-only='true'] {
   flex-shrink: 0;
 }
 
 /* Keep disabled ghost buttons transparent so dark toolbars do not show bright gray discs. */
-[data-odui-component='button'].bg-transparent.border-transparent:disabled,
-[data-odui-component='icon-button'].bg-transparent.border-transparent:disabled {
+[data-odui-component='button'].bg-transparent.border-transparent:disabled {
   background-color: transparent;
   color: var(--od-dim);
   opacity: 0.45;
 }
 
-[data-odui-component='button'].bg-transparent.border-transparent[aria-busy='true']:disabled,
-[data-odui-component='icon-button'].bg-transparent.border-transparent[aria-busy='true']:disabled {
+[data-odui-component='button'].bg-transparent.border-transparent[aria-busy='true']:disabled {
   color: var(--otv-text-2);
   opacity: 0.72;
 }
@@ -873,6 +871,91 @@ select optgroup {
   color: var(--otv-accent-text);
 }
 
+/* Align open-design-ui/modal above OpenTV chrome/workbenches (z-95..140)
+ * and below floating menus/popovers (.otv-od-positioner: 160) and toasts (200). */
+[data-slot='modal-backdrop'] {
+  z-index: 150;
+}
+
+[data-slot='modal-panel'][data-odui-component='modal'] {
+  z-index: 151;
+}
+
+[data-slot='modal-panel'][data-odui-component='modal'].otv-od-modal-flex {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  max-width: calc(100vw - var(--od-space-32));
+  border: 1px solid var(--od-border-subtle);
+  background: var(--otv-surface-1);
+}
+
+[data-slot='modal-panel'][data-odui-component='modal'].otv-od-modal-flex > h2 {
+  flex-shrink: 0;
+  padding: var(--od-space-14) var(--od-space-48) var(--od-space-14) var(--od-space-20);
+  border-bottom: 1px solid var(--otv-border-subtle);
+  font-size: var(--od-text-body);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-slot='modal-panel'][data-odui-component='modal'].otv-od-modal-flex > [data-odui-component='button'] {
+  top: var(--od-space-10);
+  inset-inline-end: var(--od-space-12);
+}
+
+[data-slot='modal-panel'][data-odui-component='modal'].otv-od-modal-flex > div:not([data-slot='modal-footer']) {
+  margin-top: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+[data-slot='modal-panel'][data-odui-component='modal'].otv-od-modal-shell {
+  padding: 0;
+  width: auto;
+  max-width: calc(100vw - var(--od-space-32));
+  max-height: calc(100dvh - var(--od-space-32));
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  overflow: visible;
+  display: flex;
+}
+
+[data-slot='modal-panel'][data-odui-component='modal'].otv-od-modal-shell > h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+[data-slot='modal-panel'][data-odui-component='modal'].otv-od-modal-shell > [data-odui-component='button'] {
+  display: none;
+}
+
+[data-slot='modal-panel'][data-odui-component='modal'].otv-od-modal-shell > div:not([data-slot='modal-footer']) {
+  margin-top: 0;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+
 .otv-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -885,7 +968,7 @@ select optgroup {
 }
 
 .otv-modal {
-  width: 100%;
+  width: min(920px, calc(100vw - var(--od-space-48)));
   max-width: 920px;
   max-height: 88vh;
   background: var(--otv-surface-1);
@@ -898,6 +981,7 @@ select optgroup {
 }
 
 .otv-modal-sm {
+  width: min(540px, calc(100vw - var(--od-space-48)));
   max-width: 540px;
 }
 
@@ -1719,7 +1803,12 @@ button.otv-recent-project:disabled {
 }
 
 .otv-source-modal {
+  width: min(480px, calc(100vw - var(--od-space-32)));
   max-width: 480px;
+}
+
+[data-odui-component='modal'] .otv-source-body {
+  padding: var(--od-space-4) 0 0;
 }
 
 .otv-source-body {
@@ -3082,6 +3171,7 @@ svg.otv-subtle {
    Luxury Membership Modal (Black-Card Pass + Tier Cards + Editorial Table)
    ========================================================================== */
 .otv-modal-membership {
+  width: min(780px, calc(100vw - var(--od-space-48)));
   max-width: 780px;
 }
 
@@ -4359,6 +4449,7 @@ svg.otv-subtle {
 
 /* Provider Setup Gate Modal (Flat Single-Primary-Path Layout, Zero Box-in-Box) */
 .otv-setup-modal {
+  width: min(440px, calc(100vw - var(--od-space-48)));
   max-width: 440px;
 }
 

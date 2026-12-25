@@ -1,4 +1,3 @@
-import { IconButton } from 'open-design-ui/icon-button';
 import * as tracking from './pageTracking';
 import { useRef, useState } from 'react';
 import { trackV2ElementClicked } from './trackingV2';
@@ -6,6 +5,7 @@ import { useI18n } from '../i18n/I18n';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { Checkbox } from '../components/ui/Checkbox';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { Popover } from '../components/ui/Popover';
 import { Tabs, TabsList, Tab, TabPanel } from '../components/ui/Tabs';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -271,7 +271,7 @@ export function useProjectArchives(
           {tab === 'projects' && <div className="om-settings-actions">
             <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={locked} onClick={() => { tracking.reportProjectsClick('import_projects'); chooseImport(); }}><RiUpload2Line size={16} />{t(busy === 'import' ? 'Importing…' : 'Import projects')}</Button>
             <Popover modal={false} align="end" aria-label={t('Import help')} className="om-project-import-help"
-              trigger={<IconButton size="xs" variant="ghost" type="button" className="motion-icon-button" aria-label={t('Import help')} icon={<RiQuestionLine size={18} />} />}>
+              trigger={<Button size="xs" variant="ghost" type="button" className="motion-icon-button" aria-label={t('Import help')} icon={<RiQuestionLine size={18} />} />}>
               <h3 className="om-subtitle">{t('Start with a HyperFrames project')}</h3>
               <p className="om-muted">{t('Zip your HyperFrames project folder with its source and local assets, then choose Import projects to continue editing in OpenMotion.')}</p>
               <p className="om-muted">{t('OpenMotion or HyperFrames ZIP · Up to 500 MB. Local assets are included; linked online resources still need the internet.')}</p>
@@ -279,7 +279,7 @@ export function useProjectArchives(
           </div>}
         </div>
         <TabPanel key={tab} value={tab} className="om-project-manager-panel">
-          <label className="om-field"><RiSearchLine size={16} /><input type="search" aria-label={t('Search all projects')} placeholder={t('Search projects…')} value={query} onChange={event => setQuery(event.target.value)} /></label>
+          <Input size="default" type="search" prefix={<RiSearchLine size={16} className="text-text-muted" />} aria-label={t('Search all projects')} placeholder={t('Search projects…')} value={query} onChange={event => setQuery(event.target.value)} />
           <div className="om-project-manager-toolbar om-project-selection">
             <div className="om-settings-actions">
               <Checkbox aria-label={t('Select visible projects')} checked={allVisibleSelected} mixed={visibleSelected > 0 && !allVisibleSelected} disabled={locked || !visible.length} onCheckedChange={checked => toggleSelection(visible.map(project => project.id), checked)} />
@@ -322,7 +322,7 @@ export function useProjectArchives(
     </SettingsDialog>}
     {renameDraft && <SettingsDialog title={t('Rename project')} onClose={() => setRenameDraft(null)} returnFocus={renameDraft.returnFocus}>
       <form className="om-project-edit-form" onSubmit={event => { event.preventDefault(); void renameProject(renameDraft, name); }}>
-        <label className="om-label">{t('Project name')}<span className="om-field"><input autoFocus maxLength={100} value={name} disabled={locked} onFocus={event => event.target.select()} onChange={event => setName(event.target.value)} /></span></label>
+        <label className="om-label">{t('Project name')}<Input autoFocus maxLength={100} value={name} disabled={locked} onFocus={event => event.target.select()} onChange={event => setName(event.target.value)} /></label>
         <div className="om-settings-actions"><Button size="sm" variant="ghost" type="button" className="om-button h-auto" onClick={() => setRenameDraft(null)}>{t('Cancel')}</Button><Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={locked || !name.trim()}>{t(busy === 'rename' ? 'Saving…' : 'Save')}</Button></div>
       </form>
     </SettingsDialog>}
@@ -335,7 +335,7 @@ export function ProjectArchiveMenu({ projectId, title, trashed = false, archives
   const { t } = useI18n();
   const trigger = useRef<HTMLButtonElement>(null);
   const revealLabel = /Mac/i.test(navigator.platform) ? 'Reveal in Finder' : /Win/i.test(navigator.platform) ? 'Show in File Explorer' : 'Show in file manager';
-  return <Menu modal={false} align="end" presentation="panel" aria-label={t('Actions for {title}', { title })} trigger={<IconButton variant="plain" ref={trigger} type="button" className="motion-icon-button om-nav-row-action" disabled={archives.locked} aria-label={t('Actions for {title}', { title })} icon={<RiMore2Line size={16} />} />}>
+  return <Menu modal={false} align="end" presentation="panel" aria-label={t('Actions for {title}', { title })} trigger={<Button variant="plain" ref={trigger} type="button" className="motion-icon-button om-nav-row-action" disabled={archives.locked} aria-label={t('Actions for {title}', { title })}><RiMore2Line size={16} /></Button>}>
     {trashed ? <>
       <MenuItem icon={<RiHistoryLine size={14} />} onClick={() => void archives.projectAction('restore', projectId, title)}>{t('Restore project')}</MenuItem>
       <MenuItem icon={<RiDeleteBinLine size={14} />} tone="danger" onClick={() => void archives.projectAction('delete', projectId, title, trigger.current)}>{t('Delete permanently')}</MenuItem>

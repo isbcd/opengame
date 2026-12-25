@@ -5,9 +5,8 @@ import { getFileVisualKind } from '../../utils/composerFiles';
 import { LazyStyle } from '../common/LazyStyle';
 import stackCss from './composer-media.css?inline';
 import { use, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Modal } from 'open-design-ui/modal';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiFileTextLine from 'open-design-ui/icons/file-text-line';
 import RiImageAddLine from 'open-design-ui/icons/image-add-line';
@@ -111,9 +110,9 @@ export function ComposerSources({ busy, add, script, items: all, remove }: {
             <span>{script?.name ?? t.addScript}</span>
             {script?.detail && <small>{script.detail}</small>}
           </Button>
-          {script && <IconButton type="button" variant="plain" className="otv-script-remove"
-            disabled={busy} aria-label={app.delete + ' ' + script.name} icon={<RiCloseLine size={13} />}
-            onClick={() => remove(script.id)} />}
+          {script && <Button type="button" variant="plain" className="otv-script-remove"
+            disabled={busy} aria-label={app.delete + ' ' + script.name}
+            onClick={() => remove(script.id)}><RiCloseLine size={13} /></Button>}
         </div>
         <div ref={tray} className="otv-media-stack" data-open={open || undefined} data-has-items={all.length > 0 || undefined}
           onPointerLeave={event => {
@@ -138,12 +137,12 @@ export function ComposerSources({ busy, add, script, items: all, remove }: {
                     }}>
                     {/* Passing over a thumbnail on the way to the corner add button should not move it. */}
                     <Tooltip.Trigger delay={open ? 0 : 120} render={
-                      <IconButton type="button" variant="plain" className="otv-media-stack-thumb"
-                        aria-label={item.name} icon={<MediaArtwork item={item} />}
+                      <Button type="button" variant="plain" className="otv-media-stack-thumb"
+                        aria-label={item.name}
                         onClick={() => {
                           if (!open) setExpanded(true);
                           else setPreviewId(item.id);
-                        }} />
+                        }}><MediaArtwork item={item} /></Button>
                     } />
                     {open && settled && (
                       <Tooltip.Portal container={portal}>
@@ -157,10 +156,10 @@ export function ComposerSources({ busy, add, script, items: all, remove }: {
                     )}
                   </Tooltip.Root>
                   {open && (
-                    <IconButton type="button" variant="plain" className="otv-media-stack-remove"
-                      aria-label={app.delete + ' ' + item.name} icon={<RiCloseLine size={13} />}
+                    <Button type="button" variant="plain" className="otv-media-stack-remove"
+                      aria-label={app.delete + ' ' + item.name}
                       disabled={busy}
-                      onClick={() => remove(item.id)} />
+                      onClick={() => remove(item.id)}><RiCloseLine size={13} /></Button>
                   )}
                 </div>
               ))}
@@ -171,8 +170,8 @@ export function ComposerSources({ busy, add, script, items: all, remove }: {
             if (open) setMenuAnchor(pointerAnchor(event, trigger));
           }}>
             <DropdownTrigger render={all.length ? (
-              <IconButton type="button" variant="plain" className="otv-media-stack-add" disabled={busy}
-                aria-label={t.addMedia} icon={<RiAddLine size={19} />} />
+              <Button type="button" variant="plain" className="otv-media-stack-add" disabled={busy}
+                aria-label={t.addMedia}><RiAddLine size={19} /></Button>
             ) :
               <Button variant="plain" type="button" disabled={busy} className="otv-source-tile">
                 <RiImageAddLine size={19} aria-hidden="true" />
@@ -201,74 +200,72 @@ export function ComposerSources({ busy, add, script, items: all, remove }: {
             if (files.length) add(files);
           }} />
       </div>
-      <Dialog.Root open={!!panel} onOpenChange={open => { if (!open) close(); }}>
-        <Dialog.Portal container={portal}>
-          <Dialog.Viewport className="otv-modal-backdrop">
-            <Dialog.Popup className="otv-modal otv-source-modal">
-              <div className="otv-modal-header">
-                <Dialog.Title className="otv-modal-title">{panel === 'media' ? t.pickAsset : t.addScript}</Dialog.Title>
-                <Dialog.Close render={<IconButton variant="ghost" size="sm" aria-label={app.close} icon={<RiCloseLine size={16} />} />} />
+      <Modal
+        open={!!panel}
+        size="lg"
+        title={panel === 'media' ? t.pickAsset : t.addScript}
+        labels={{ close: app.close }}
+        footer={null}
+        className="otv-source-modal"
+        onOpenChange={open => { if (!open) close(); }}
+      >
+        <div className="otv-source-body">
+          {panel === 'script' ? (
+            <>
+              <input hidden ref={scriptInput} type="file" accept=".txt,.md,.markdown,.fountain"
+                onChange={event => {
+                  const files = Array.from(event.currentTarget.files ?? []);
+                  event.currentTarget.value = '';
+                  if (files.length) attach(files);
+                }} />
+              <Button type="button" variant="secondary" onClick={() => scriptInput.current?.click()}>
+                <RiUpload2Line size={16} />{t.localScript}
+              </Button>
+              <textarea rows={7} aria-label={t.pasteScript} placeholder={t.pasteScript}
+                value={text} onChange={e => setText(e.target.value)} />
+              <Button type="button" variant="primary" disabled={!text.trim()} onClick={() => {
+                attach([new File([text.trim()], t.scriptFilename, { type: 'text/plain' })]);
+                setText('');
+              }}>{t.addScript}</Button>
+            </>
+          ) : (
+            <>
+              {error && <span role="alert">{t.assetReadError}</span>}
+              {!media.length && <span>{t.noMedia}</span>}
+              <div className="otv-source-assets" aria-busy={loading}>
+                {media.map(asset => {
+                  const src = api.getAssetFileUrl(asset.projectId, asset);
+                  return <Button key={asset.projectId + ':' + asset.relativePath} type="button" variant="plain"
+                    disabled={loading} title={asset.name} aria-pressed={selected.includes(asset)}
+                    onClick={() => setSelected(prev => prev.includes(asset)
+                      ? prev.filter(item => item !== asset) : [...prev, asset])}>
+                    {asset.kind === 'image' ? <img src={src || undefined} loading="lazy" alt="" /> :
+                      <video src={src || undefined} muted playsInline preload="none" />}
+                    <span>{asset.name}</span>
+                  </Button>;
+                })}
               </div>
-              <div className="otv-source-body">
-                {panel === 'script' ? (
-                  <>
-                    <input hidden ref={scriptInput} type="file" accept=".txt,.md,.markdown,.fountain"
-                      onChange={event => {
-                        const files = Array.from(event.currentTarget.files ?? []);
-                        event.currentTarget.value = '';
-                        if (files.length) attach(files);
-                      }} />
-                    <Button type="button" variant="secondary" onClick={() => scriptInput.current?.click()}>
-                      <RiUpload2Line size={16} />{t.localScript}
-                    </Button>
-                    <textarea rows={7} aria-label={t.pasteScript} placeholder={t.pasteScript}
-                      value={text} onChange={e => setText(e.target.value)} />
-                    <Button type="button" variant="primary" disabled={!text.trim()} onClick={() => {
-                      attach([new File([text.trim()], t.scriptFilename, { type: 'text/plain' })]);
-                      setText('');
-                    }}>{t.addScript}</Button>
-                  </>
-                ) : (
-                  <>
-                    {error && <span role="alert">{t.assetReadError}</span>}
-                    {!media.length && <span>{t.noMedia}</span>}
-                    <div className="otv-source-assets" aria-busy={loading}>
-                      {media.map(asset => {
-                        const src = api.getAssetFileUrl(asset.projectId, asset);
-                        return <Button key={asset.projectId + ':' + asset.relativePath} type="button" variant="plain"
-                          disabled={loading} title={asset.name} aria-pressed={selected.includes(asset)}
-                          onClick={() => setSelected(prev => prev.includes(asset)
-                            ? prev.filter(item => item !== asset) : [...prev, asset])}>
-                          {asset.kind === 'image' ? <img src={src || undefined} loading="lazy" alt="" /> :
-                            <video src={src || undefined} muted playsInline preload="none" />}
-                          <span>{asset.name}</span>
-                        </Button>;
-                      })}
-                    </div>
-                    {!!media.length && <Button type="button" variant="primary" disabled={!selected.length || loading}
-                      onClick={async () => {
-                        const controller = new AbortController();
-                        request.current = controller;
-                        setLoading(true);
-                        setError(false);
-                        try {
-                          const files: File[] = [];
-                          for (const asset of selected) {
-                            controller.signal.throwIfAborted();
-                            files.push(await api.readComposerAsset(asset, controller.signal));
-                          }
-                          if (!controller.signal.aborted) attach(files);
-                        } catch {
-                          if (!controller.signal.aborted) { setError(true); setLoading(false); }
-                        }
-                      }}>{loading ? app.loading : app.confirm + ' (' + selected.length + ')'}</Button>}
-                  </>
-                )}
-              </div>
-            </Dialog.Popup>
-          </Dialog.Viewport>
-        </Dialog.Portal>
-      </Dialog.Root>
+              {!!media.length && <Button type="button" variant="primary" disabled={!selected.length || loading}
+                onClick={async () => {
+                  const controller = new AbortController();
+                  request.current = controller;
+                  setLoading(true);
+                  setError(false);
+                  try {
+                    const files: File[] = [];
+                    for (const asset of selected) {
+                      controller.signal.throwIfAborted();
+                      files.push(await api.readComposerAsset(asset, controller.signal));
+                    }
+                    if (!controller.signal.aborted) attach(files);
+                  } catch {
+                    if (!controller.signal.aborted) { setError(true); setLoading(false); }
+                  }
+                }}>{loading ? app.loading : app.confirm + ' (' + selected.length + ')'}</Button>}
+            </>
+          )}
+        </div>
+      </Modal>
     </>
   );
 }

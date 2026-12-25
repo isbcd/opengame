@@ -22,7 +22,6 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { RemixIcon } from '../icons/RemixIcons';
 import { gatewayRequest, type Modality } from './gatewayClient';
 import { assetRequest } from './assetClient';
-import { IconButton } from 'open-design-ui/icon-button';
 import { AssetTaskHistory } from './AssetTaskHistory';
 import type { AssetChatSummary, AssetTaskMode } from './assetTasks';
 import { openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
@@ -709,7 +708,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const references = referenceControls(draft.references, references => setDraft({ ...draft, references }), maximumReferences);
 
   const providerSettingsButton = modelProvidersEnabled
-    ? <IconButton variant="plain" className="om-nav-item" aria-label={t('Model providers')} onClick={openModelSettings} icon={<RiSettings3Line size={15} />} />
+    ? <Button variant="plain" className="om-nav-item" aria-label={t('Model providers')} onClick={openModelSettings}><RiSettings3Line size={15} /></Button>
     : null;
   const providerHeading = <div className="om-creation-row"><span className="om-eyebrow">{t('Provider')}</span>{providerSettingsButton}</div>;
   const modelHeading = <div className="om-creation-row"><span className="om-eyebrow">{t('Generation model')}</span>{providerSettingsButton}</div>;
@@ -1149,10 +1148,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             <span className={isDock ? 'sr-only' : 'om-scene-source-index'}>{t('Image {index}', { index: index + 1 })}</span>
           ) : null}
           <span className="om-sr-only">{item.name}</span>
-          <IconButton variant="plain" className="om-scene-source-remove" aria-label={removeLabel} icon={removeIcon} onClick={remove} />
+          <Button variant="plain" className="om-scene-source-remove" aria-label={removeLabel} onClick={remove}>{removeIcon}</Button>
         </div> : <div key={key} className="om-scene-source-file">
           {preview}
-          <IconButton variant="plain" aria-label={removeLabel} icon={removeIcon} onClick={remove} />
+          <Button variant="plain" aria-label={removeLabel} onClick={remove}>{removeIcon}</Button>
         </div>) : <Button variant="plain" key={key} className="om-nav-item" aria-label={removeLabel} onClick={remove}>
           {preview}{removeIcon}
         </Button>;
@@ -1273,13 +1272,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                           <span className="om-video-frame-scrim" aria-hidden="true" />
                           <span className="om-video-frame-tag">{t('First frame')}</span>
                         </Button>
-                        <IconButton
+                        <Button
                           variant="plain"
                           className="om-video-frame-remove"
                           aria-label={t('Remove reference: {name}', { name: videoFirstFrameItem.name })}
-                          icon={<RiCloseLine size={12} />}
                           onClick={() => removeReference(videoFirstFrameItem)}
-                        />
+><RiCloseLine size={12} /></Button>
                       </>
                     ) : (
                       <Button
@@ -1296,11 +1294,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                   </div>
                   {videoSupportsEndFrame && (videoFirstFrameItem || videoLastFrameItem) && (
                     <Tooltip label={t('Swap first and end frames')} wrap>
-                      <IconButton
+                      <Button
                         variant="plain"
                         className="om-video-frame-swap"
                         aria-label={t('Swap first and end frames')}
-                        icon={<RiRepeatLine size={13} />}
                         onClick={() => setDraft(current => {
                           const first = current.references.find(item => item.reference.role !== 'last_frame');
                           const last = current.references.find(item => item.reference.role === 'last_frame');
@@ -1310,7 +1307,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                           if (first) next.push({ ...first, reference: { ...first.reference, role: 'last_frame' } });
                           return { ...current, references: next };
                         })}
-                      />
+><RiRepeatLine size={13} /></Button>
                     </Tooltip>
                   )}
                   {videoSupportsEndFrame || videoLastFrameItem ? (
@@ -1322,13 +1319,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                             <span className="om-video-frame-scrim" aria-hidden="true" />
                             <span className="om-video-frame-tag">{t(videoSupportsEndFrame ? 'End frame' : 'First frame only')}</span>
                           </Button>
-                          <IconButton
+                          <Button
                             variant="plain"
                             className="om-video-frame-remove"
                             aria-label={t('Remove reference: {name}', { name: videoLastFrameItem.name })}
-                            icon={<RiCloseLine size={12} />}
                             onClick={() => removeReference(videoLastFrameItem)}
-                          />
+><RiCloseLine size={12} /></Button>
                         </>
                       ) : (
                         <Button
@@ -1380,13 +1376,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                     <div key={`${assetId}/${versionId}/${item.reference.role ?? ''}`} className="om-scene-source-file om-video-ref-thumb" title={item.name}>
                       <img src={assetMediaUrl(assetId, versionId)} alt="" />
                       <span className="om-sr-only">{item.name}</span>
-                      <IconButton
+                      <Button
                         variant="plain"
                         className="om-video-frame-remove"
                         aria-label={t('Remove reference: {name}', { name: item.name })}
-                        icon={<RiCloseLine size={12} />}
                         onClick={() => removeReference(item)}
-                      />
+><RiCloseLine size={12} /></Button>
                     </div>
                   );
                 })}
@@ -1554,7 +1549,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
               {dockHeader}
               {showCollapseHandle && (
                 <Tooltip label={t('Collapse composer')} wrap>
-                  <IconButton size="xs"
+                  <Button size="xs"
                     variant="ghost"
                     aria-label={t('Collapse composer')}
                     icon={<RiArrowDownSLine size={16} />}
@@ -1593,7 +1588,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             <div className="om-dock-controls-row">
               {showDockAddButton && (
                 <Tooltip label={t('Choose an asset')} wrap>
-                  <IconButton size="xs"
+                  <Button size="xs"
                     variant="ghost"
                     className="om-dock-add-btn"
                     aria-label={t(uploadingReferences ? 'Uploading…' : 'Choose an asset')}
@@ -1638,8 +1633,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       <h2 className="om-sr-only">{t(draft.target ? 'Create a new version' : 'Creative studio')}</h2>
       <div className="om-choice-tabs om-task-modes" role="group" aria-label={t('Task type')}>{(cloudWeb ? ['direct'] as const : ['direct', 'agent'] as const).map(value => <Tooltip label={t(value === 'direct' ? 'Direct generation' : 'Agent conversation')} wrap key={value}><Button variant="plain" className="om-nav-item" aria-pressed={mode === value} aria-label={t(value === 'direct' ? 'Direct generation' : 'Agent conversation')} disabled={switching} onClick={() => onMode(value)}>{value === 'direct' ? <RiSparklingLine size={15} /> : <RiChat1Line size={15} />}<span>{t(value === 'direct' ? 'Generate' : 'Agent')}</span></Button></Tooltip>)}</div>
       <AssetTaskHistory tooltip={selectedTask?.title ?? t('New task')} {...history} trigger={<Button variant="plain" className="om-nav-item om-task-picker" aria-label={t('Select task')} disabled={switching}><span>{selectingTask ? t('Loading tasks…') : selectedTask?.title ?? t('New task')}</span><RiArrowDownSLine size={14} /></Button>} />
-      <Tooltip label={t('New task')} wrap><IconButton size="xs" aria-label={t('New task')} icon={<RiAddLine size={17} />} disabled={switching} onClick={onNew} /></Tooltip>
-      <Tooltip label={t('Close creator')} wrap><IconButton size="xs" aria-label={t('Close creator')} icon={<RiCloseLine size={17} />} onClick={onClose} /></Tooltip>
+      <Tooltip label={t('New task')} wrap><Button variant="ghost" size="xs" aria-label={t('New task')} icon={<RiAddLine size={17} />} disabled={switching} onClick={onNew} /></Tooltip>
+      <Tooltip label={t('Close creator')} wrap><Button variant="ghost" size="xs" aria-label={t('Close creator')} icon={<RiCloseLine size={17} />} onClick={onClose} /></Tooltip>
     </header>}
     {!scene && !cloudWeb && <div className="om-asset-chat-panel" hidden={mode !== 'agent'}><AssetConversation conversationId={taskIds.agent} onChanged={onChatChanged} onStarted={onChatStarted} onSending={setAgentSending} active={active && mode === 'agent'} references={agentReferences.map(r => r.reference)} referenceControls={referenceControls(agentReferences, setAgentReferences)} jobs={jobs} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} onError={onError} /></div>}{mode === 'direct' && <>
       {isVideoSidebar ? (

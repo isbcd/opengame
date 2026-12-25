@@ -392,6 +392,13 @@ jobs:
           wait "$p1" || status=1
           wait "$p2" || status=1
           exit "$status"
+      - name: Lint changed UI files against design system
+        if: github.event_name == 'pull_request' && needs.policy.outputs.full == 'true'
+        run: |
+          base="$(git rev-parse HEAD^1)"
+          npm run design:lint -- --base "$base" --head HEAD --github-annotations
+          npm --prefix packages/opentv-studio run lint:icons
+          npm --prefix packages/opentv-studio run lint:ui -- --base "$base" --head HEAD --github-annotations
       - name: Measure component adoption and detached styles
         if: needs.policy.outputs.full == 'true'
         env:
@@ -453,7 +460,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/opentv-npm-cache
-          key: opentv-npm-${{ runner.os }}-${{ hashFiles('services/opentv-api/package-lock.json') }}
+          key: opentv-npm-${{ runner.os }}-${{ hashFiles('services/opentv-api/package-lock.json', 'packages/opentv-studio/package-lock.json') }}
           restore-keys: opentv-npm-${{ runner.os }}-
       - name: Check OpenTV cloud service and web studio types and tests
         run: |
@@ -471,6 +478,13 @@ jobs:
           fi
           if [ -f packages/opentv-studio/tests/cloud-features-multicanvas.test.ts ]; then
             node --experimental-strip-types --test packages/opentv-studio/tests/cloud-features-multicanvas.test.ts
+          fi
+      - name: Check OpenTV UI and icon lint
+        run: |
+          npm --prefix packages/opentv-studio ci --cache "$RUNNER_TEMP/opentv-npm-cache" --prefer-offline --no-fund --no-audit --ignore-scripts
+          npm --prefix packages/opentv-studio run lint:icons
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            npm --prefix packages/opentv-studio run lint:ui -- --base "$(git rev-parse HEAD^1)" --head HEAD --github-annotations
           fi
       - name: Report job timing and warn on PR budget overruns
         if: always()

@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CONTENT_BATCH_API,
@@ -278,15 +279,14 @@ export function AgentAutomationCard({
           <RiStackLine size={14} /> {t('New batch optimization job')}
         </summary>
         <div className="om-runtime-stack">
-          <label className="om-field om-runtime-label-input">
-            <input
-              type="text"
-              value={newBatchTitle}
-              onChange={event => setNewBatchTitle(event.target.value)}
-              placeholder={t('Batch title (e.g. Launch variants)')}
-              aria-label={t('Batch title')}
-            />
-          </label>
+          <Input
+            className="om-runtime-label-input"
+            type="text"
+            value={newBatchTitle}
+            onChange={event => setNewBatchTitle(event.target.value)}
+            placeholder={t('Batch title (e.g. Launch variants)')}
+            aria-label={t('Batch title')}
+          />
           <textarea
             className="om-field"
             rows={3}
@@ -376,15 +376,14 @@ export function AgentAutomationCard({
         </summary>
         <div className="om-runtime-stack">
           <div className="om-runtime-inline-form">
-            <label className="om-field om-runtime-label-input">
-              <input
-                type="text"
-                value={newTriggerName}
-                onChange={event => setNewTriggerName(event.target.value)}
-                placeholder={t('Trigger name')}
-                aria-label={t('Trigger name')}
-              />
-            </label>
+            <Input
+              className="om-runtime-label-input"
+              type="text"
+              value={newTriggerName}
+              onChange={event => setNewTriggerName(event.target.value)}
+              placeholder={t('Trigger name')}
+              aria-label={t('Trigger name')}
+            />
             <Select
               label={t('Trigger kind')}
               value={newTriggerKind}
@@ -395,15 +394,14 @@ export function AgentAutomationCard({
                 { value: 'schedule', label: t('Schedule (hourly)') },
               ]}
             />
-            <label className="om-field om-runtime-label-input">
-              <input
-                type="text"
-                value={newTriggerTool}
-                onChange={event => setNewTriggerTool(event.target.value)}
-                placeholder="openmotion_get_project"
-                aria-label={t('Target MCP tool')}
-              />
-            </label>
+            <Input
+              className="om-runtime-label-input"
+              type="text"
+              value={newTriggerTool}
+              onChange={event => setNewTriggerTool(event.target.value)}
+              placeholder="openmotion_get_project"
+              aria-label={t('Target MCP tool')}
+            />
             <Button size="sm"
               variant="ghost"
               className="om-button"

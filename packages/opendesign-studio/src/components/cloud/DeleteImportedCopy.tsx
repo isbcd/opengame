@@ -1,4 +1,4 @@
-import { Button } from 'open-design-ui';
+import { Button } from 'open-design-ui/button';
 import { useState } from 'react';
 import { useI18n } from '../../i18n';
 import type { DesignCloudClient, DesignProjectSummary } from '../../providers/design-cloud-client';

@@ -4,6 +4,10 @@ import logoMark from "@/assets/open-design-official-logo.svg";
 import deepSeekIcon from "@/assets/provider-logos/deepseek.svg";
 import { OPENMOTION_SITE_URL } from "@/lib/game-share-remix";
 import { useI18n } from "@/lib/i18n-context";
+import { Button } from "open-design-ui/button";
+import RiArrowLeftSLine from "open-design-ui/icons/arrow-left-s-line";
+import RiArrowRightSLine from "open-design-ui/icons/arrow-right-s-line";
+import RiSparkling2Fill from "open-design-ui/icons/sparkling-2-fill";
 import { useEffect, useRef, useState } from "react";
 import styles from "./GameShareBar.module.css";
 import { ShareIcon } from "./icons";
@@ -37,18 +41,7 @@ function BrandMark({ className }: { className?: string }) {
   return <img className={className} src={logoMark} alt="" aria-hidden="true" />;
 }
 function SparkleGlyph() {
-  return (
-    <svg className={styles.glyph} viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d="M6.5 1.5c.3 2.6 1.4 3.7 4 4-2.6.3-3.7 1.4-4 4-.3-2.6-1.4-3.7-4-4 2.6-.3 3.7-1.4 4-4Z"
-        fill="currentColor"
-      />
-      <path
-        d="M12.2 8.8c.2 1.5.8 2.1 2.3 2.3-1.5.2-2.1.8-2.3 2.3-.2-1.5-.8-2.1-2.3-2.3 1.5-.2 2.1-.8 2.3-2.3Z"
-        fill="currentColor"
-      />
-    </svg>
-  );
+  return <RiSparkling2Fill className={styles.glyph} aria-hidden="true" />;
 }
 function CheckGlyph() {
   return (
@@ -66,21 +59,10 @@ function CheckGlyph() {
   );
 }
 function Chevron({ direction }: { direction: "left" | "right" }) {
-  return (
-    <svg className={styles.glyph} viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d={
-          direction === "right"
-            ? "m6 3.5 4.5 4.5L6 12.5"
-            : "m10 3.5L5.5 8l4.5 4.5"
-        }
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
+  return direction === "right" ? (
+    <RiArrowRightSLine className={styles.glyph} aria-hidden="true" />
+  ) : (
+    <RiArrowLeftSLine className={styles.glyph} aria-hidden="true" />
   );
 }
 
@@ -161,8 +143,9 @@ export function GameShareBar({
   if (collapsed)
     return (
       <div className={styles.dockRight} data-game-share-bar="collapsed">
-        <button
+        <Button
           type="button"
+          variant="plain"
           className={styles.tab}
           onClick={() => toggle(false)}
           aria-label={t("share.game.expand")}
@@ -171,7 +154,7 @@ export function GameShareBar({
           <Chevron direction="left" />
           <BrandMark className={styles.mark} />
           <span>{t("share.game.remixShort")}</span>
-        </button>
+        </Button>
       </div>
     );
 
@@ -226,8 +209,9 @@ export function GameShareBar({
             {t("share.game.madeWith")}
           </span>
         </a>
-        <button
+        <Button
           type="button"
+          variant="plain"
           className={styles.remix}
           data-state={copied}
           onClick={() => void remix()}
@@ -235,9 +219,10 @@ export function GameShareBar({
         >
           <SparkleGlyph />
           <span>{remixLabel}</span>
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
+          variant="plain"
           className={styles.icon}
           data-game-share-link=""
           aria-label={t("share.game.share")}
@@ -245,16 +230,17 @@ export function GameShareBar({
           title={t("share.game.shareHint")}
         >
           <ShareIcon className={styles.glyph} />
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
+          variant="plain"
           className={styles.collapse}
           onClick={() => toggle(true)}
           aria-label={t("share.game.collapse")}
           title={t("share.game.collapse")}
         >
           <Chevron direction="right" />
-        </button>
+        </Button>
       </div>
     </div>
   );

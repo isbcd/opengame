@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/lib/i18n-context";
 import { hasShareCommentContent } from "@/lib/share-comment-content";
+import { Button as OduiButton } from "open-design-ui/button";
 import { Fragment, useId, useLayoutEffect, useRef } from "react";
 import styles from "./CommentComposer.module.css";
 import { SendArrowIcon, SendingArcIcon } from "./icons";
@@ -99,8 +100,9 @@ export function CommentComposer({
             rows={1}
           />
           <div className={styles.footer}>
-            <button
+            <OduiButton
               type="submit"
+              variant="plain"
               className={styles.send}
               disabled={!canSend}
               data-pending={pending}
@@ -111,7 +113,7 @@ export function CommentComposer({
               ) : (
                 <SendArrowIcon />
               )}
-            </button>
+            </OduiButton>
           </div>
         </div>
         {error ? (

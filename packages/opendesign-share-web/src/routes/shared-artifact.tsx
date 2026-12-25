@@ -101,6 +101,7 @@ import type {
   ShareBridgeTargetPayload,
   ShareBridgeViewportRect,
 } from "@vela/shared";
+import { Button } from "open-design-ui/button";
 import {
   Suspense,
   lazy,
@@ -1319,15 +1320,17 @@ function ShareRead({ projectId, slug }: { projectId: string; slug: string }) {
           title={t("share.comment.loadFailed")}
           description={t("share.comment.loadFailedDescription")}
           action={
-            <button
+            <Button
               type="button"
+              variant="primary"
+              size="sm"
               disabled={commentRetrying}
               data-share-comment-retry="true"
               aria-busy={commentRetrying}
               onClick={() => retryComments?.()}
             >
               {t(commentRetrying ? "common.loading" : "share.update.refresh")}
-            </button>
+            </Button>
           }
         />
       ) : comments ? (

@@ -1,6 +1,5 @@
 import { Tooltip } from '@base-ui/react/tooltip';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SuperAgentResourceAttachment as Attachment } from '../../../shared/super-agent';
 import { Menu, MenuItem } from '../components/ui/Menu';
@@ -146,13 +145,13 @@ export function MotionMediaPicker({ scene, items, attachments, localFiles, onRem
                 }}>
                 {/* Passing over a thumbnail on the way to the corner add button should not move it. */}
                 <Tooltip.Trigger delay={open ? 0 : 120} render={
-                  <IconButton type="button" variant="plain" className="om-sa-motion-media-thumb"
-                    aria-label={item.title} icon={<MediaArtwork item={item} />}
+                  <Button type="button" variant="plain" className="om-sa-motion-media-thumb"
+                    aria-label={item.title}
                     onClick={() => {
                       if (!open) setExpanded(true);
                       else if (item.localIndex !== undefined) setPreviewId(item.id);
                       else onPreview(item);
-                    }} />
+                    }}><MediaArtwork item={item} /></Button>
                 } />
                 {open && settled && (
                   <Tooltip.Portal>
@@ -166,10 +165,10 @@ export function MotionMediaPicker({ scene, items, attachments, localFiles, onRem
                 )}
               </Tooltip.Root>
               {open && (
-                <IconButton type="button" variant="plain" className="om-sa-motion-media-remove"
-                  aria-label={t('Remove {title}', { title: item.title })} icon={<RemixIcon name="close-line" size={13} />}
+                <Button type="button" variant="plain" className="om-sa-motion-media-remove"
+                  aria-label={t('Remove {title}', { title: item.title })}
                   disabled={uploading && item.localIndex !== undefined}
-                  onClick={() => item.localIndex === undefined ? onRemove(item) : onRemoveLocal(item.localIndex)} />
+                  onClick={() => item.localIndex === undefined ? onRemove(item) : onRemoveLocal(item.localIndex)}><RemixIcon name="close-line" size={13} /></Button>
               )}
             </div>
           ))}
@@ -192,9 +191,10 @@ export function MotionMediaPicker({ scene, items, attachments, localFiles, onRem
             <span>{upload.label}</span>
           </Button>
         ) : (
-          <IconButton type="button" variant="plain" className="om-sa-motion-media-add"
-            aria-label={t('Upload media')} disabled={disabled}
-            icon={<RemixIcon name={uploading ? 'loader-4-line' : 'add-line'} size={all.length ? 19 : 22} />} />
+          <Button type="button" variant="plain" className="om-sa-motion-media-add"
+            aria-label={t('Upload media')} disabled={disabled}>
+            <RemixIcon name={uploading ? 'loader-4-line' : 'add-line'} size={all.length ? 19 : 22} />
+          </Button>
         )}
       >
         <MenuItem icon={<RemixIcon name="upload-2-line" size={16} />} onClick={() => input.current?.click()}>

@@ -1,6 +1,7 @@
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import type { ScenarioDefinition, ScenarioStepDefinition } from '../../../shared/scenarios';
 import type { PoolItem, PoolRef, ScenarioBundleReceipt, ScenarioRun, ScenarioRunSummary, StepIteration } from '../../../shared/scenario-runs';
 import { buildScenarioRunProgress, type ScenarioLifecycleStatus, type ScenarioStepExecutionState } from '../../../shared/scenario-delivery';
@@ -2636,8 +2637,10 @@ export function ScenarioStudioView({
                     ) : (
                       <div className="om-ads-compact-url">
                         <RiLink size={13} />
-                        <input
+                        <Input
                           type="text"
+                          className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                          inputClassName="px-0"
                           value={quickUrl}
                           placeholder={t('Paste product or store URL…')}
                           aria-label={t('Product URL')}

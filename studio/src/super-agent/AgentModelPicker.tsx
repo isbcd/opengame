@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
@@ -537,16 +537,18 @@ export function AgentModelPicker({
           <div className="om-sa-model-col">
             <div className="om-sa-model-search">
               <RiSearchLine size={14} />
-              <input
+              <Input
                 ref={searchInputRef}
                 type="text"
+                className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                inputClassName="px-0"
                 value={search}
                 aria-label={t('Search models…')}
                 placeholder={t('Search models…')}
                 onChange={event => setSearch(event.target.value)}
               />
               {search && (
-                <IconButton
+                <Button
                   variant="plain"
                   className="om-sa-model-search-clear"
                   aria-label={t('Clear')}
@@ -554,8 +556,9 @@ export function AgentModelPicker({
                     setSearch('');
                     searchInputRef.current?.focus();
                   }}
-                  icon={<RiCloseLine size={12} />}
-                />
+                >
+                  <RiCloseLine size={12} />
+                </Button>
               )}
             </div>
 
@@ -614,7 +617,7 @@ export function AgentModelPicker({
                           </span>
                         </Button>
                         <div className="om-sa-model-row-end">
-                          <IconButton
+                          <Button
                             variant="plain"
                             className="om-sa-model-fav-btn"
                             data-favorited={isFav || undefined}
@@ -625,8 +628,9 @@ export function AgentModelPicker({
                               event.stopPropagation();
                               toggleFavorite(choice.id, model.id);
                             }}
-                            icon={(isFav ? <RiBookmarkFill size={13} /> : <RiBookmarkLine size={13} />)}
-                          />
+                          >
+                            {isFav ? <RiBookmarkFill size={13} /> : <RiBookmarkLine size={13} />}
+                          </Button>
                           {isSelected && <RiCheckLine size={14} className="om-sa-model-check" />}
                         </div>
                       </div>
@@ -817,7 +821,7 @@ export function AgentModelPicker({
                                 </span>
                               </Button>
                               <div className="om-sa-model-row-end">
-                                <IconButton
+                                <Button
                                   variant="plain"
                                   className="om-sa-model-fav-btn"
                                   data-favorited={isFav || undefined}
@@ -828,8 +832,9 @@ export function AgentModelPicker({
                                     event.stopPropagation();
                                     toggleFavorite(choice.id, model.id);
                                   }}
-                                  icon={(isFav ? <RiBookmarkFill size={13} /> : <RiBookmarkLine size={13} />)}
-                                />
+                                >
+                                  {isFav ? <RiBookmarkFill size={13} /> : <RiBookmarkLine size={13} />}
+                                </Button>
                                 {isSelected && <RiCheckLine size={14} className="om-sa-model-check" />}
                               </div>
                             </div>

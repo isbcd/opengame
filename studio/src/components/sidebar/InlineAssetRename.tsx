@@ -1,3 +1,4 @@
+import { Input } from "open-design-ui/input";
 import { ASSET_NAME_ERROR } from '../../../../shared/asset-names';
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n/I18n";
@@ -35,8 +36,9 @@ export function InlineAssetRename({ asset, displayName, onRename, onDone }: {
     onDone();
   };
   return <div className="min-w-0 flex-1" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onDragStart={e => { e.preventDefault(); e.stopPropagation(); }} onContextMenu={e => e.stopPropagation()}>
-    <input ref={input} value={draft} maxLength={200} aria-label={t("Rename {value0}", { value0: original })} aria-invalid={invalid || undefined}
-      className="motion-asset-name-input"
+    <Input ref={input} size="mini" status={invalid ? "error" : "default"} value={draft} maxLength={200} aria-label={t("Rename {value0}", { value0: original })} aria-invalid={invalid || undefined}
+      className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+      inputClassName="motion-asset-name-input px-1"
       onChange={e => { setDraft(e.target.value); setInvalid(false); }}
       onBlur={finish}
       onKeyDown={e => {

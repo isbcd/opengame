@@ -265,6 +265,7 @@
 .panel .bar button:hover, .panel .bar button[aria-pressed=true] { color: var(--text); background: var(--tint); }
 .panel .bar button[aria-pressed=true] { font-weight: 600; }
 .search { flex: none; margin-inline-start: auto; width: clamp(150px, 14vw, 200px); height: 32px; border-radius: 8px; padding: 0 10px; background: var(--tint); border: 1px solid var(--line); }
+.search [data-slot="input-prefix"] { padding-inline-start: 0; }
 .search input { flex: 1; min-width: 0; padding: 0; background: transparent; border: 0; box-shadow: none; color: var(--text); outline: none; font: inherit; }
 .search input:focus,
 .search input:focus-visible { outline: none; box-shadow: none; }

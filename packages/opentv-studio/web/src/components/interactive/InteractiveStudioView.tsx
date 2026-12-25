@@ -5,7 +5,7 @@ import { useI18n } from '@/store/useI18n';
 import { use, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Badge } from 'open-design-ui/badge';
 import { Divider } from 'open-design-ui/divider';
 import {
@@ -668,11 +668,18 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
             </>
           )}
           {renaming && story ? (
-            <input autoFocus className="otv-ig-input otv-ig-rename-input" aria-label={studio.filmTitle}
-              data-testid="studio-title" value={story.title} disabled={busy}
+            <Input
+              autoFocus
+              size="small"
+              className="otv-ig-rename-input"
+              aria-label={studio.filmTitle}
+              data-testid="studio-title"
+              value={story.title}
+              disabled={busy}
               onChange={event => edit({ ...story, title: event.target.value })}
               onBlur={() => setRenaming(false)}
-              onKeyDown={event => { if (event.key === 'Enter' || event.key === 'Escape') setRenaming(false); }} />
+              onKeyDown={event => { if (event.key === 'Enter' || event.key === 'Escape') setRenaming(false); }}
+            />
           ) : (
             <Dropdown>
               <DropdownTrigger render={
@@ -811,7 +818,7 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
             )}
             <Dropdown>
               <DropdownTrigger render={
-                <IconButton size="sm" variant="ghost" disabled={busy} icon={<RiMoreLine size={16} />}
+                <Button size="sm" variant="ghost" disabled={busy} icon={<RiMoreLine size={16} />}
                   aria-label={studio.moreActions} />
               } />
               <DropdownContent container={portalContainer} placement="bottom-end" positionerClassName="otv-od-positioner">

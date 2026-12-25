@@ -12,7 +12,6 @@ import {
   type ReactNode,
 } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import type { GameCard } from '../../../../shared/game-contract';
 import { OpenDesignLoadingMark } from '../../components/ui/OpenDesignLoadingMark';
 import { useI18n } from '../../i18n/I18n';
@@ -929,13 +928,14 @@ function GameFeedWarmSlot({
           )}
           {renderRecoveryActions({
             dismissAction: (
-              <IconButton
+              <Button
                 variant="plain"
                 className="om-gf-slow-bar-close"
                 aria-label={t('Dismiss')}
                 onClick={() => setDismissedSlowBarAttempt(attemptIdentity)}
-                icon={<RiCloseLine size={13} />}
-              />
+              >
+                <RiCloseLine size={13} />
+              </Button>
             ),
           })}
         </div>

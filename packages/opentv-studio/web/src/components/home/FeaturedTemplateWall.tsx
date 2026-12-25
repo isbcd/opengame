@@ -4,7 +4,9 @@ import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiSearchLine from 'open-design-ui/icons/search-line';
 import { FeaturedTemplateCard } from './FeaturedTemplateCard';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
+import { LazyStyle } from '../common/LazyStyle';
+import featuredTemplateWallCss from './featured-template-wall.css?inline';
 import { normalizeTrackingTemplateId } from '@shared/tracking-config';
 import { trackUiClick } from '../../tracking/tracert';
 import { useLocation, useNavigate } from 'react-router';
@@ -425,6 +427,7 @@ export function FeaturedTemplateWall({
       className={variant === 'home' ? 'otv-home-templates' : 'otv-featured-section'}
       data-testid={variant === 'home' ? 'home-featured-wall' : 'featured-wall'}
     >
+      <LazyStyle id="otv-featured-template-wall" css={featuredTemplateWallCss} />
       {variant === 'page' ? (
         <div className="otv-featured-page-header">
           <div>
@@ -436,27 +439,28 @@ export function FeaturedTemplateWall({
             </div>
           </div>
           <div className="otv-featured-page-actions">
-            <div className="otv-search-wrap">
-              <RiSearchLine size={14} className="otv-subtle" aria-hidden="true" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t.featuredWall.searchPlaceholder}
-                aria-label={t.featuredWall.searchAria}
-                data-testid="featured-search-input"
-              />
-              {searchQuery && (
-                <IconButton
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  aria-label={t.featuredWall.clearSearch}
-                  icon={<RiCloseLine size={12} aria-hidden="true" />}
-                  onClick={() => setSearchQuery('')}
-                />
-              )}
-            </div>
+            <Input
+              type="text"
+              className="otv-featured-search"
+              prefix={<RiSearchLine size={14} className="otv-subtle" aria-hidden="true" />}
+              suffix={
+                searchQuery ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    aria-label={t.featuredWall.clearSearch}
+                    icon={<RiCloseLine size={12} aria-hidden="true" />}
+                    onClick={() => setSearchQuery('')}
+                  />
+                ) : undefined
+              }
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={t.featuredWall.searchPlaceholder}
+              aria-label={t.featuredWall.searchAria}
+              data-testid="featured-search-input"
+            />
             {headerRight}
           </div>
         </div>

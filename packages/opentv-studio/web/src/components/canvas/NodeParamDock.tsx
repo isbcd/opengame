@@ -64,8 +64,10 @@ import { DirectorChairIcon } from '@/components/common/ToolIcons';
 import { GenerationModeIcon, type GenerationMode } from './GenerationModeIcon';
 import { Badge } from 'open-design-ui/badge';
 import { Button } from 'open-design-ui/button';
+import { Checkbox } from 'open-design-ui/checkbox';
 import { cn } from 'open-design-ui/cn';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
+import { InputNumber } from 'open-design-ui/input-number';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import {
   getMaterialPresetAllSnippets,
@@ -514,8 +516,13 @@ function SpeechVoicePicker({ state, data, isZh, apply, cancel }: {
       {state.acceptsVoiceId && (
         <label className="otv-form-stack">
           {isZh ? '音色 ID' : 'Voice ID'}
-          <input type="text" value={draft ?? ''} placeholder={isZh ? '输入模型支持的音色 ID' : 'Enter a supported voice ID'}
-            onChange={event => setDraft(event.target.value)} />
+          <Input
+            type="text"
+            size="small"
+            value={draft ?? ''}
+            placeholder={isZh ? '输入模型支持的音色 ID' : 'Enter a supported voice ID'}
+            onChange={event => setDraft(event.target.value)}
+          />
         </label>
       )}
       {(state.pendingVerification || (blocked && !voices.length && !state.canUseBuiltIn && !state.acceptsVoiceId)) && (
@@ -639,7 +646,7 @@ const Stage3DParamDock: React.FC<NodeParamDockProps> = ({
       if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
       if (
         useAppStore.getState().modal !== null ||
-        Boolean(document.querySelector('.otv-modal-backdrop, .otv-lightbox-backdrop, .otv-od-positioner'))
+        Boolean(document.querySelector('.otv-modal-backdrop, [data-slot="modal-backdrop"], [data-slot="modal-panel"][data-odui-component="modal"], .otv-lightbox-backdrop, .otv-od-positioner'))
       ) {
         return;
       }
@@ -1074,7 +1081,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
       if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
       if (
         useAppStore.getState().modal !== null ||
-        Boolean(document.querySelector('.otv-modal-backdrop, .otv-lightbox-backdrop, .otv-od-positioner'))
+        Boolean(document.querySelector('.otv-modal-backdrop, [data-slot="modal-backdrop"], [data-slot="modal-panel"][data-odui-component="modal"], .otv-lightbox-backdrop, .otv-od-positioner'))
       ) {
         return;
       }
@@ -1093,7 +1100,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
       if (e.isComposing || e.keyCode === 229) return;
       if (
         useAppStore.getState().modal !== null ||
-        Boolean(document.querySelector('.otv-modal-backdrop, .otv-lightbox-backdrop, .otv-od-positioner'))
+        Boolean(document.querySelector('.otv-modal-backdrop, [data-slot="modal-backdrop"], [data-slot="modal-panel"][data-odui-component="modal"], .otv-lightbox-backdrop, .otv-od-positioner'))
       ) {
         return;
       }
@@ -2510,9 +2517,9 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
             </div>
           </div>
 
-          <input
+          <Input
             type="text"
-            className="otv-dock-stage3d-input"
+            size="default"
             value={scenePromptValue}
             onChange={(e) => {
               const val = e.target.value;
@@ -2905,7 +2912,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                         {(typeof activeHoveredRefItem.removableIndex === 'number' ||
                           (activeHoveredRefItem.sourceKind === 'node' &&
                             Boolean(activeHoveredRefItem.nodeId))) && (
-                          <IconButton
+                          <Button
                             type="button"
                             variant="ghost"
                             size="xs"
@@ -3199,7 +3206,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                                 <span>{entry.label}</span>
                               </span>
                             </Button>
-                            <IconButton
+                            <Button
                               type="button"
                               variant="ghost"
                               size="xs"
@@ -3265,7 +3272,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                     <span className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)', fontWeight: 600 }}>
                       {isZh ? '画布节点 & 本地资产引用' : 'Canvas Nodes & Assets'}
                     </span>
-                    <IconButton
+                    <Button
                       type="button"
                       variant="ghost"
                       size="xs"
@@ -3498,13 +3505,13 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
         </div>
 
         {dockControlVisibility.showNegativeAndSeed && showNegative && (
-          <input
+          <Input
             type="text"
-            className="otv-input"
-            style={{ height: 28, fontSize: 'var(--od-text-xs)' }}
+            size="small"
             value={node.data.negativePrompt ?? ''}
             onChange={(e) => updateNode(node.id, { negativePrompt: e.target.value })}
             placeholder={isZh ? '负向提示词（例如：低画质、畸形手指、水印）…' : 'Negative prompt (e.g. blurry, watermark)…'}
+            aria-label={isZh ? '负向提示词' : 'Negative prompt'}
           />
         )}
         </div>
@@ -4260,24 +4267,25 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                   dataTestId="dock-more-popover"
                 >
                   <div className="otv-form-stack" style={{ gap: 'var(--od-space-8)' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-6)', fontSize: 'var(--od-text-sm)', cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={showNegative}
-                        onChange={(e) => setShowNegative(e.target.checked)}
-                      />
+                    <Checkbox
+                      className="otv-dock-more-check"
+                      checked={showNegative}
+                      onChange={(e) => setShowNegative(e.target.checked)}
+                    >
                       <span>{isZh ? '显示负向提示词' : 'Show Negative Prompt'}</span>
-                    </label>
+                    </Checkbox>
                     <div className="otv-form-row">
                       <span className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>{isZh ? '随机种子' : 'Seed'}</span>
-                      <input
-                        type="number"
-                        className="otv-input"
-                        style={{ width: 116 }}
+                      <InputNumber
+                        size="small"
+                        controls={false}
+                        className="otv-dock-seed-input"
                         placeholder="Auto"
-                        value={node.data.seed ?? ''}
-                        onChange={(e) =>
-                          updateNode(node.id, { seed: e.target.value ? Number(e.target.value) : undefined })
+                        aria-label={isZh ? '随机种子' : 'Seed'}
+                        precision={0}
+                        value={typeof node.data.seed === 'number' && Number.isFinite(node.data.seed) ? node.data.seed : null}
+                        onValueChange={(next) =>
+                          updateNode(node.id, { seed: next !== null && Number.isFinite(next) ? Math.trunc(next) : undefined })
                         }
                       />
                     </div>

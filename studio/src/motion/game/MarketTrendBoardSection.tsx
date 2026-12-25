@@ -1,6 +1,6 @@
 import { useTrialPlayIntent } from './useTrialPlayIntent';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GameCard } from '../../../../shared/game-contract';
 import { sanitizeSnakeEnum } from '../../../../tracking/v2/contract.ts';
@@ -295,27 +295,28 @@ export function MarketTrendBoardSection({
         </div>
 
         <div className="om-trend-board-actions">
-          <label className="om-trend-board-search">
-            <RiSearchLine size={14} />
-            <input
-              type="search"
-              data-panel-search-input
-              value={query}
-              placeholder={t('Search games, platforms, or genres')}
-              aria-label={t('Search trend board')}
-              onChange={event => setQuery(event.target.value)}
-            />
-            {query && (
-              <IconButton
+          <Input
+            size="default"
+            type="search"
+            data-panel-search-input
+            className="om-trend-board-search"
+            prefix={<RiSearchLine size={14} className="text-text-muted" />}
+            suffix={query ? (
+              <Button
                 variant="plain"
                 type="button"
                 className="om-trend-board-search-clear"
                 aria-label={t('Clear')}
                 onClick={() => setQuery('')}
-                icon={<RiCloseLine size={12} />}
-              />
-            )}
-          </label>
+              >
+                <RiCloseLine size={12} />
+              </Button>
+            ) : undefined}
+            value={query}
+            placeholder={t('Search games, platforms, or genres')}
+            aria-label={t('Search trend board')}
+            onChange={event => setQuery(event.target.value)}
+          />
 
           <Popover
             open={filterOpen}

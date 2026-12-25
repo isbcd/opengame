@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { isSpaRoutePath } from '../../../shared/spa-routes';
 import { useI18n } from '../i18n/I18n';
@@ -527,7 +526,7 @@ function MarkdownCodeBlock({
               </Button>
             )}
             {onCopyCode && (
-              <IconButton
+              <Button
                 variant="plain"
                 size="sm"
                 type="button"
@@ -536,8 +535,9 @@ function MarkdownCodeBlock({
                 aria-label={copyLabel}
                 title={copyLabel}
                 onClick={handleCopy}
-                icon={(copied ? <RiCheckLine size={14} /> : <RiFileCopyLine size={14} />)}
-              />
+              >
+                {copied ? <RiCheckLine size={14} /> : <RiFileCopyLine size={14} />}
+              </Button>
             )}
           </div>
         )}

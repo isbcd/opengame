@@ -8,7 +8,6 @@ import RiVidicon2Line from 'open-design-ui/icons/vidicon-2-line';
 import { Button } from 'open-design-ui/button';
 import { PortalContainer } from '../../productRoot';
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui/dropdown';
-import { IconButton } from 'open-design-ui/icon-button';
 import type { CanvasNode } from '@shared/types';
 import { useAppStore } from '../../store/useAppStore';
 import { focusCanvasNode } from '../drawers/NodeListDrawer';
@@ -77,7 +76,7 @@ export function TemplateQuickEdit() {
           </Dropdown>
         );
       })}
-      <IconButton type="button" variant="ghost" size="xs" icon={<RiCloseLine size={14} aria-hidden="true" />}
+      <Button type="button" variant="ghost" size="xs" icon={<RiCloseLine size={14} aria-hidden="true" />}
         aria-label={zh ? '关闭快速修改' : 'Dismiss quick edit'} data-testid="dismiss-quick-edit"
         onClick={() => {
           trackUiClick('template_quick_edit', 'dismiss', {

@@ -1,4 +1,4 @@
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
 import { memo } from "react";
 import { RemixIcon } from "../../icons/RemixIcons";
 
@@ -28,7 +28,7 @@ export const KeyframeDiamond = memo(function KeyframeDiamond({
   }[state];
 
   return (
-    <IconButton variant="plain"
+    <Button variant="plain"
       type="button"
       onClick={(e) => {
         e.stopPropagation();
@@ -38,7 +38,8 @@ export const KeyframeDiamond = memo(function KeyframeDiamond({
       title={title}
       aria-label={title}
       aria-pressed={state === "active"}
-      icon={<RemixIcon name={`${shape}-${state === "active" ? "fill" : "line"}`} size={size} />}
-    />
+    >
+      <RemixIcon name={`${shape}-${state === "active" ? "fill" : "line"}`} size={size} />
+    </Button>
   );
 });

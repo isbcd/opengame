@@ -1,5 +1,4 @@
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
 import { useI18n } from "../../i18n/I18n";
 import { useTrackDesignInput } from "../../contexts/DesignPanelInputContext";
 import { keyHint, useStudioKeys } from "../../player/components/studioShortcuts";
@@ -76,7 +75,7 @@ export function GestureRecordBadge({
     : t("Record gesture ({recordKey})", { recordKey: recordKey });
 
   return (
-    <IconButton variant="plain"
+    <Button variant="plain"
       type="button"
       aria-label={label}
       title={label}
@@ -102,7 +101,8 @@ export function GestureRecordBadge({
         event.stopPropagation();
         onToggleRecording();
       }}
-      icon={<GestureRecordIcon recording={recording} />}
-    />
+    >
+      <GestureRecordIcon recording={recording} />
+    </Button>
   );
 }

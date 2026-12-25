@@ -18,7 +18,7 @@ import RiTimelineView from 'open-design-ui/icons/timeline-view';
 import { DuplicateIcon } from '@/components/common/ToolIcons';
 import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import type { CanvasNode, NodeType } from '@shared/types';
 import { displayNodeLabel } from '@/utils/nodeVisuals';
 import { api } from '@/api/client';
@@ -130,7 +130,7 @@ export const NodeListDrawer: React.FC = () => {
 
   const headerActions = (
     <>
-      <IconButton
+      <Button
         type="button"
         variant="ghost"
         className="otv-editor-toggle"
@@ -141,7 +141,7 @@ export const NodeListDrawer: React.FC = () => {
         icon={<RiSearchLine size={14} aria-hidden="true" />}
         onClick={() => setSearchOpen((v) => !v)}
       />
-      <IconButton
+      <Button
         type="button"
         variant="ghost"
         className="otv-editor-toggle"
@@ -163,15 +163,13 @@ export const NodeListDrawer: React.FC = () => {
       headerActions={headerActions}
     >
       {searchOpen && (
-        <div className="otv-search-wrap">
-          <RiSearchLine size={14} className="otv-subtle" aria-hidden="true" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={isZh ? '搜索节点名称、提示词或模型...' : 'Search nodes, prompts, models...'}
-          />
-        </div>
+        <Input
+          type="text"
+          prefix={<RiSearchLine size={14} className="otv-subtle" aria-hidden="true" />}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={isZh ? '搜索节点名称、提示词或模型...' : 'Search nodes, prompts, models...'}
+        />
       )}
 
       <div className="otv-chip-rail">
@@ -256,7 +254,7 @@ export const NodeListDrawer: React.FC = () => {
                 </div>
 
                 <div className="otv-list-row-actions" onClick={(e) => e.stopPropagation()}>
-                  <IconButton
+                  <Button
                     type="button"
                     variant="ghost"
                     size="xs"
@@ -265,7 +263,7 @@ export const NodeListDrawer: React.FC = () => {
                     icon={<RiPlayLine size={12} aria-hidden="true" />}
                     onClick={() => void runNode(node.id)}
                   />
-                  <IconButton
+                  <Button
                     type="button"
                     variant="ghost"
                     size="xs"
@@ -274,7 +272,7 @@ export const NodeListDrawer: React.FC = () => {
                     icon={<DuplicateIcon size={12} aria-hidden="true" />}
                     onClick={() => duplicateNode(node.id)}
                   />
-                  <IconButton
+                  <Button
                     type="button"
                     variant="ghost"
                     size="xs"

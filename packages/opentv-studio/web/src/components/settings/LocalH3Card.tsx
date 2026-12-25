@@ -17,6 +17,7 @@ import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiSlideshow3Line from 'open-design-ui/icons/slideshow-3-line';
 import RiTerminalBoxLine from 'open-design-ui/icons/terminal-box-line';
 import { Button } from 'open-design-ui/button';
+import { Checkbox } from 'open-design-ui/checkbox';
 import type { LocalH3DoctorReport } from '@shared/types';
 import { folder, getHost } from '../../host';
 import { api } from '../../api/client';
@@ -692,11 +693,15 @@ export function LocalH3Card() {
               {modelFolder && <span className="otv-muted" style={{ overflowWrap: 'anywhere' }}>{modelFolder}</span>}
             </>
           )}
-          <label className="otv-muted">
-            <input type="checkbox" checked={useCnMirror} disabled={isLaunching}
-              onChange={(e) => setUseCnMirror(e.target.checked)} data-testid="local-h3-cn-mirror-toggle" />
+          <Checkbox
+            className="otv-muted"
+            checked={useCnMirror}
+            disabled={isLaunching}
+            onChange={(e) => setUseCnMirror(e.target.checked)}
+            data-testid="local-h3-cn-mirror-toggle"
+          >
             {isZh ? '国内镜像' : 'China mirror'}
-          </label>
+          </Checkbox>
         </div>
       )}
 

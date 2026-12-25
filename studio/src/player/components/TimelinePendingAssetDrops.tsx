@@ -1,4 +1,4 @@
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
 import { useI18n } from "../../i18n/I18n";
 import { usePlayerStore } from "../store/playerStore";
 import { dismissPendingAssetDrop } from "../store/pendingAssetDrops";
@@ -58,14 +58,15 @@ export function TimelinePendingAssetDrops({
       >
         {!drop.failed && <RiLoader4Line size={14} className="shrink-0 motion-safe:animate-spin" aria-hidden="true" />}
         {!compact && <span className="min-w-0 truncate">{drop.failed ? `${message} · ${name}` : name}</span>}
-        {drop.failed && <IconButton variant="plain"
+        {drop.failed && <Button variant="plain"
           type="button"
           className="ml-auto shrink-0 rounded p-1 focus-visible:outline focus-visible:outline-2"
           aria-label={t("Dismiss error")}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => { event.stopPropagation(); dismissPendingAssetDrop(drop.id); }}
-          icon={<RiCloseLine size={12} />}
-        />}
+        >
+          <RiCloseLine size={12} />
+        </Button>}
       </div>
     );
   });

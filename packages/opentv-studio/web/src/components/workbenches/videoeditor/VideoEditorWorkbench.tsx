@@ -23,7 +23,6 @@ import RiStackLine from 'open-design-ui/icons/stack-line';
 import RiTimelineView from 'open-design-ui/icons/timeline-view';
 import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTrigger } from 'open-design-ui/tabs';
 import type { AssetItem, AssetRef, CanvasNode, EditorTimelineClip, EditorTimelineState, EditorTrackKind } from '@shared/types';
 import { isExpiringSignedAssetUrl } from '@shared/asset-urls';
@@ -1166,7 +1165,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
                       ? (isZh ? 'A1 配音轨' : 'A1 Voiceover')
                       : (isZh ? 'A2 配乐/音效轨' : 'A2 Music/SFX')}
                 </span>
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   size="xs"
@@ -1472,7 +1471,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
                               <span className="otv-ve-sub-cue-time">
                                 {sub.startSec.toFixed(1)}s – {sub.endSec.toFixed(1)}s
                               </span>
-                              <IconButton
+                              <Button
                                 type="button"
                                 variant="ghost"
                                 size="xs"

@@ -1,4 +1,4 @@
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
 import { trackStudioClick } from "../motion/editorTracking";
 import { useI18n } from "../i18n/I18n";
 import { useMvpEditor } from "../motion/StudioHost";
@@ -59,8 +59,8 @@ export function TimelineToolPicker({ showSelectAroundPlayhead = true, splitShort
   ];
   if (mvp) {
     return <Tooltip label={`${t("Select")} (${keyHint("selectTool", keys)})`}>
-      <IconButton variant="plain" type="button" aria-label={t("Select")} aria-pressed={true} className={flatActive}
-        onClick={() => store().setActiveTool("select")} icon={<SelectIcon />} />
+      <Button variant="plain" type="button" aria-label={t("Select")} aria-pressed={true} className={flatActive}
+        onClick={() => store().setActiveTool("select")}><SelectIcon /></Button>
     </Tooltip>;
   }
   if (showSelectAroundPlayhead && !mvp) {
@@ -90,13 +90,14 @@ export function TimelineToolPicker({ showSelectAroundPlayhead = true, splitShort
     <Menu
       aria-label={t("Timeline tools")}
       trigger={
-        <IconButton variant="plain"
+        <Button variant="plain"
           type="button"
           aria-label={t("Timeline tool: {value0}", { value0: t(current.label) })}
           className={cn(flatIdle, "motion-timeline-tool-picker gap-0.5")}
-          icon={<>{current.icon}
-          <RiArrowDownSLine size={10} aria-hidden="true" /></>}
-        />
+        >
+          {current.icon}
+          <RiArrowDownSLine size={10} aria-hidden="true" />
+        </Button>
       }
     >
       {rows.map((row) => (

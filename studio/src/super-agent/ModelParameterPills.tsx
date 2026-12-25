@@ -1,4 +1,6 @@
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
+import { InputNumber } from 'open-design-ui/input-number';
 import { Slider } from 'open-design-ui/slider';
 import { useEffect, useState } from 'react';
 import type { Modality, Model } from '../../../shared/gateway';
@@ -195,9 +197,10 @@ export function ModelParameterPills({
             })}
           </div>
           {field.allowCustom && (
-            <input
+            <Input
               type="text"
-              className="om-sa-mode-url-input"
+              className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+              inputClassName="om-sa-mode-url-input px-0"
               aria-label={`${t(field.label)} (${t('Custom value')})`}
               value={typeof rawOverride === 'string' && !visibleChoices.some(c => c.value === rawOverride) ? rawOverride : ''}
               placeholder={t('Custom value')}
@@ -255,24 +258,28 @@ export function ModelParameterPills({
                 />
               </div>
             )}
-            <input
-              type="number"
-              className={hasBounds ? 'om-sa-mode-url-input om-sa-param-number-input' : 'om-sa-mode-url-input'}
+            <InputNumber
+              controls={false}
+              size="small"
+              className={cn(
+                hasBounds ? 'om-sa-param-number-input' : 'min-w-0 flex-1',
+                '*:data-[slot=input-number-group]:h-auto *:data-[slot=input-number-group]:overflow-visible *:data-[slot=input-number-group]:rounded-none *:data-[slot=input-number-group]:border-0 *:data-[slot=input-number-group]:bg-transparent *:data-[slot=input-number-group]:px-0 *:data-[slot=input-number-group]:ring-0',
+              )}
+              inputClassName={hasBounds ? 'om-sa-mode-url-input om-sa-param-number-input' : 'om-sa-mode-url-input'}
               aria-label={t(field.label)}
               min={field.min}
               max={field.max}
               step={field.step ?? 1}
+              precision={field.step !== undefined && Number.isInteger(field.step) ? 0 : 4}
               placeholder={field.default !== undefined ? String(field.default) : t('Auto')}
-              value={typeof rawOverride === 'number' ? rawOverride : ''}
-              onChange={event => {
-                const raw = event.target.value;
-                if (raw === '') {
+              value={typeof rawOverride === 'number' ? rawOverride : null}
+              onValueChange={next => {
+                if (next === null) {
                   updateField(field, undefined);
                   return;
                 }
-                const parsed = Number(raw);
-                if (Number.isFinite(parsed)) {
-                  updateField(field, parsed);
+                if (Number.isFinite(next)) {
+                  updateField(field, next);
                 }
               }}
               onBlur={() => {
@@ -292,9 +299,10 @@ export function ModelParameterPills({
     return (
       <div key={field.key} className="om-sa-mode-field">
         {renderHeader}
-        <input
+        <Input
           type="text"
-          className="om-sa-mode-url-input"
+          className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+          inputClassName="om-sa-mode-url-input px-0"
           aria-label={t(field.label)}
           placeholder={field.description ? t(field.description) : t(field.label)}
           value={typeof rawOverride === 'string' ? rawOverride : ''}

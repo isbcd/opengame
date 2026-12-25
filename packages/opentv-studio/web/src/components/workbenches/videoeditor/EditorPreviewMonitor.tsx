@@ -17,7 +17,6 @@ import RiSkipForwardLine from 'open-design-ui/icons/skip-forward-line';
 import RiVolumeMuteLine from 'open-design-ui/icons/volume-mute-line';
 import RiVolumeUpLine from 'open-design-ui/icons/volume-up-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import type { EditorTimelineClip, EditorTimelineState } from '@shared/types';
 import { isExternalAssetUrl } from '@shared/asset-urls';
 import { isCloud } from '@/api/cloud';
@@ -718,7 +717,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
 
       <div className="otv-ve-transport">
         <div className="otv-ve-transport-group">
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"
@@ -730,7 +729,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
               playhead.setState(0);
             }}
           />
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"
@@ -760,7 +759,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
           >
             <span>{playing ? (isZh ? '暂停' : 'Pause') : (isZh ? '播放' : 'Play')}</span>
           </Button>
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"
@@ -772,7 +771,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
               playhead.setState(Math.min(totalDuration, Number((playheadSec + 0.1).toFixed(2))));
             }}
           />
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"
@@ -793,7 +792,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
         </div>
 
         <div className="otv-ve-transport-group">
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             className="otv-editor-toggle"
@@ -806,7 +805,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
             icon={<RiAspectRatioLine size={14} aria-hidden="true" />}
             onClick={() => setShowSafeZone((prev) => !prev)}
           />
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             className="otv-editor-toggle"
@@ -817,7 +816,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
             icon={muted ? <RiVolumeMuteLine size={14} aria-hidden="true" /> : <RiVolumeUpLine size={14} aria-hidden="true" />}
             onClick={onToggleMute}
           />
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"

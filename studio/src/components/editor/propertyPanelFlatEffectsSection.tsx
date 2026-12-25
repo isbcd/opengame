@@ -1,4 +1,3 @@
-import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
 import { useI18n } from "../../i18n/I18n";
 import { useEffect, useState } from "react";
@@ -44,7 +43,7 @@ export function FlatEffectsAccessory({
   const track = useTrackDesignInput();
   if (!activeColorGradingEffectCount(grading)) return null;
   return (
-    <IconButton variant="plain" aria-label={t("Reset effects")}
+    <Button variant="plain" aria-label={t("Reset effects")}
       type="button"
       data-flat-effects-reset="true"
       title={t("Reset effects")}
@@ -54,8 +53,9 @@ export function FlatEffectsAccessory({
         onCommitColorGrading({ ...grading, effects: { ...DEFAULT_EFFECTS }, palette: null });
       }}
       className="shrink-0 text-panel-text-3 hover:text-panel-text-1"
-      icon={<RotateCcw size={12} />}
-    />
+    >
+      <RotateCcw size={12} />
+    </Button>
   );
 }
 
@@ -198,13 +198,14 @@ export function FlatEffectsSection({
           <>
             <div className="flex items-center justify-between">
               <span className="text-[11px] text-panel-text-3">{t("Custom palette")}</span>
-              <IconButton variant="plain" aria-label={t("Use default palette")}
+              <Button variant="plain" aria-label={t("Use default palette")}
                 type="button"
                 title={t("Use default palette")}
                 onClick={() => onCommitColorGrading({ ...grading, palette: null })}
                 className="text-panel-text-4 hover:text-panel-text-1"
-                icon={<RotateCcw size={11} />}
-              />
+              >
+                <RotateCcw size={11} />
+              </Button>
             </div>
             <div className="space-y-1.5">
               {palette.map((color, index) => (
@@ -222,7 +223,7 @@ export function FlatEffectsSection({
                     />
                   </div>
                   {palette.length > 2 && (
-                    <IconButton variant="plain"
+                    <Button variant="plain"
                       type="button"
                       aria-label={t("Remove palette color {value0}", { value0: index + 1 })}
                       onClick={() =>
@@ -232,13 +233,14 @@ export function FlatEffectsSection({
                         })
                       }
                       className="flex size-7 shrink-0 items-center justify-center rounded-md text-panel-text-2"
-                      icon={<X size={12} />}
-                    />
+                    >
+                      <X size={12} />
+                    </Button>
                   )}
                 </div>
               ))}
               {palette.length < 6 && (
-                <IconButton variant="plain"
+                <Button variant="plain"
                   type="button"
                   aria-label={t("Add palette color")}
                   onClick={() =>
@@ -248,8 +250,9 @@ export function FlatEffectsSection({
                     })
                   }
                   className="flex h-6 w-6 items-center justify-center rounded-xs border border-panel-border-input text-panel-text-4 hover:text-panel-text-1"
-                  icon={<Plus size={11} />}
-                />
+                >
+                  <Plus size={11} />
+                </Button>
               )}
             </div>
           </>
@@ -297,20 +300,22 @@ export function FlatEffectsSection({
               {t(selectedEffect.label)}
             </span>
             <span className="flex items-center gap-2">
-              <IconButton variant="plain" aria-label={t("Reset {value0}", { value0: t(selectedEffect.label) })}
+              <Button variant="plain" aria-label={t("Reset {value0}", { value0: t(selectedEffect.label) })}
                 type="button"
                 title={t("Reset {value0}", { value0: t(selectedEffect.label) })}
                 onClick={() => applyEffect(selectedEffect)}
                 className="text-panel-text-4 hover:text-panel-text-1"
-                icon={<RotateCcw size={11} />}
-              />
-              <IconButton variant="plain" aria-label={t("Remove {value0}", { value0: t(selectedEffect.label) })}
+              >
+                <RotateCcw size={11} />
+              </Button>
+              <Button variant="plain" aria-label={t("Remove {value0}", { value0: t(selectedEffect.label) })}
                 type="button"
                 title={t("Remove {value0}", { value0: t(selectedEffect.label) })}
                 onClick={() => removeEffect(selectedEffect)}
                 className="text-panel-text-4 hover:text-danger-ink"
-                icon={<X size={11} />}
-              />
+              >
+                <X size={11} />
+              </Button>
             </span>
           </div>
           {selectedEffect.showMaster !== false && (

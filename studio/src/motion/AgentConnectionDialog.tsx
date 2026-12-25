@@ -1,4 +1,3 @@
-import { IconButton } from 'open-design-ui/icon-button';
 import { Button } from 'open-design-ui/button';
 import { Tooltip } from '../components/ui/Tooltip';
 import { copyTextToClipboard } from '../utils/clipboard';
@@ -101,7 +100,7 @@ export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onO
               <span className="om-conn-status-dot" aria-hidden="true" />
               <span>{t('Workspace reachable')} · v{info.version}</span>
               <Tooltip label={t('Refresh status')}>
-                <IconButton size="xs" variant="ghost" className="om-conn-refresh-btn" aria-label={t('Refresh status')} onClick={retry} icon={<RiRefreshLine size={14} />} />
+                <Button size="xs" variant="ghost" className="om-conn-refresh-btn" aria-label={t('Refresh status')} onClick={retry} icon={<RiRefreshLine size={14} />} />
               </Tooltip>
             </div>
           ) : (

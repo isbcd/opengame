@@ -8,7 +8,6 @@ import RiRhythmLine from 'open-design-ui/icons/rhythm-line';
 import RiVolumeMuteLine from 'open-design-ui/icons/volume-mute-line';
 import RiVolumeUpLine from 'open-design-ui/icons/volume-up-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Slider } from 'open-design-ui/slider';
 import { computeQuickSpawnPosition } from '@shared/canvas-graph';
 import { normalizeAudioMode } from '@shared/node-validation';
@@ -155,7 +154,7 @@ const AudioNodePlayer: React.FC<AudioNodePlayerProps> = ({
         {formatMediaTime(playing ? currentTime : duration, duration)}
       </span>
       {ready && (
-        <IconButton
+        <Button
           type="button"
           variant="ghost"
           size="sm"

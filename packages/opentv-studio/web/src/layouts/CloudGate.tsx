@@ -2,6 +2,7 @@ import { tvRoute } from '../../../../../shared/tv-route.ts';
 import { fromPublic } from '../../../../../shared/public-base.ts';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { api, ApiError } from '../api/client';
 import { cloudScope, loginPath, subscribeWorkspace } from '../api/cloud';
 import { isApiMounted } from '../api/transport';
@@ -95,7 +96,7 @@ export function CloudGate({ children }: { children: ReactNode }) {
           tabStorage().setItem('opentv.login.attempt', workspace);
           window.location.assign(loginPath(url, workspace));
         }}>
-          <input required pattern="[a-zA-Z0-9_-]+" aria-label={t.cloud.workspace}
+          <Input required pattern="[a-zA-Z0-9_-]+" aria-label={t.cloud.workspace}
             value={workspace} onChange={event => setWorkspace(event.target.value)} />
           <Button type="submit">{t.app.signIn}</Button>
         </form>

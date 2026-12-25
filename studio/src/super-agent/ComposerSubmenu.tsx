@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { useEffect, useId, useMemo, useRef, useState, type ReactElement, type RefObject } from 'react';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { Popover } from '../components/ui/Popover';
@@ -140,11 +140,13 @@ export function ComposerSubmenu({
       <div className="om-sa-mention-menu-head">
         <div className="om-sa-mention-search">
           <RiSearchLine size={14} />
-          <input
+          <Input
             ref={search}
             type="text"
             role="searchbox"
             data-panel-search-input
+            className="h-full min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+            inputClassName="px-0"
             value={query}
             placeholder={placeholder}
             aria-label={isProject ? t('Search projects') : placeholder}
@@ -153,9 +155,10 @@ export function ComposerSubmenu({
             onChange={event => { setQuery(event.target.value); setCursor(0); }}
           />
           {query && (
-            <IconButton variant="plain" className="om-sa-mention-search-clear" aria-label={t('Clear search')}
-              onClick={() => { setQuery(''); setCursor(0); search.current?.focus(); }}
-              icon={<RiCloseLine size={13} />} />
+            <Button variant="plain" className="om-sa-mention-search-clear" aria-label={t('Clear search')}
+              onClick={() => { setQuery(''); setCursor(0); search.current?.focus(); }}>
+              <RiCloseLine size={13} />
+            </Button>
           )}
         </div>
       </div>

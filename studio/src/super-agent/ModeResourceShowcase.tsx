@@ -9,7 +9,6 @@ import { useGameGallery } from '../motion/game/useGameGallery';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { TemplateIdentity } from '../motion/TemplateGalleryCard';
@@ -1004,15 +1003,16 @@ const ShowcaseGameTile = memo(function ShowcaseGameTile({
       {(!game.multiplayer || canDeploy) && (
         <div className="om-sa-game-tile-actions" data-visible={isSelected || undefined}>
           {canDeploy && (game.status === 'ready' || game.status === 'published') && (
-            <IconButton
+            <Button
               variant="plain"
               type="button"
               className="om-sa-game-tile-deploy"
               title={t('Share')}
               aria-label={`${t('Share')}: ${title}`}
               onClick={() => onDeploy(game)}
-              icon={<RiShareForwardLine size={13} />}
-            />
+            >
+              <RiShareForwardLine size={13} />
+            </Button>
           )}
           {/* The 1-click reskin entry sits between share and remix and opens the template detail directly. */}
           {reskinTemplate && (
@@ -1108,13 +1108,14 @@ function TemplateSearchField({ value, label, onChange }: {
       className="om-sa-game-search om-sa-design-search"
       prefix={<RiSearchLine size={14} className="text-text-muted" />}
       suffix={value ? (
-        <IconButton
+        <Button
           variant="plain"
           className="om-sa-game-search-clear"
           aria-label={t('Clear')}
           onClick={() => onChange('')}
-          icon={<RiCloseLine size={12} />}
-        />
+        >
+          <RiCloseLine size={12} />
+        </Button>
       ) : undefined}
       value={value}
       placeholder={label}
@@ -2675,14 +2676,15 @@ export function ModeResourceShowcase({
                 className="om-sa-game-search"
                 prefix={<RiSearchLine size={14} className="text-text-muted" />}
                 suffix={gameQuery ? (
-                  <IconButton
+                  <Button
                     variant="plain"
                     className="om-sa-game-search-clear"
                     aria-label={t('Clear')}
                     onMouseDown={event => event.preventDefault()}
                     onClick={() => commitGameQuery('')}
-                    icon={<RiCloseLine size={12} />}
-                  />
+                  >
+                    <RiCloseLine size={12} />
+                  </Button>
                 ) : undefined}
                 value={gameQuery}
                 placeholder={t('Search')}

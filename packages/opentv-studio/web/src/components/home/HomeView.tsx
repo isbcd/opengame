@@ -32,7 +32,6 @@ import RiStackLine from 'open-design-ui/icons/stack-line';
 import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
 import { Button } from 'open-design-ui/button';
 import { PortalContainer } from '../../productRoot';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui/dropdown';
 import { useLocation, useNavigate } from 'react-router';
 import type { AgentPermissionMode } from '@shared/agent-types';
@@ -1142,7 +1141,7 @@ export function HomeView() {
                 >
                   <DropdownTrigger
                     render={
-                      <IconButton
+                      <Button
                         type="button"
                         variant="ghost"
                         size="sm"
@@ -1247,7 +1246,7 @@ export function HomeView() {
                     e.currentTarget.value = '';
                   }}
                 />
-                <IconButton
+                <Button
                   type="button"
                   variant="plain"
                   className="otv-icon-action otv-editor-toggle"
@@ -1272,9 +1271,10 @@ export function HomeView() {
                       : 'Reference a generation model or attach a file'
                   }
                   data-testid="home-mention-btn"
-                  icon={<RiAtLine size={14} />}
-                />
-                <IconButton
+                >
+                  <RiAtLine size={14} />
+                </Button>
+                <Button
                   type="button"
                   variant="plain"
                   className="otv-icon-action otv-editor-toggle"
@@ -1288,8 +1288,9 @@ export function HomeView() {
                   title={isZh ? '快捷指令' : 'Quick commands'}
                   aria-label={isZh ? '快捷指令' : 'Quick commands'}
                   data-testid="home-slash-btn"
-                  icon={<RiSlashCommands2 size={14} />}
-                />
+                >
+                  <RiSlashCommands2 size={14} />
+                </Button>
                 {!isCloud() && <AgentModelPicker
                   agentId={selectedAgentId} modelId={selectedModelId || 'default'} reasoning={selectedReasoning}
                   side="bottom" align="start" disabled={busy} isZh={isZh} testId="home-agent-picker"
@@ -1374,7 +1375,7 @@ export function HomeView() {
                   <RiShieldCheckLine size={11} />
                   <span>{permissionMode === 'on-request' ? t.agentStatus.step : t.agentStatus.auto}</span>
                 </Button>
-                <IconButton
+                <Button
                   type="button"
                   variant="primary"
                   size="sm"

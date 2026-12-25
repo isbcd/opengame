@@ -1,7 +1,6 @@
 import { IsolatedCanvasOverlay } from "../editor/IsolatedCanvasOverlay";
 import { isolatedPreviewOrigin } from "../../player/lib/previewLease";
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { useI18n } from "../../i18n/I18n";
 import { useCallback } from "react";
@@ -123,13 +122,14 @@ export function PreviewOverlays({
               className="rounded-sm text-2xs text-red-100 underline underline-offset-2 hover:text-white"
             >
               {t("Retry")}</Button>
-            <IconButton variant="plain"
+            <Button variant="plain"
               type="button"
               onClick={() => useCaptionStore.getState().setSyncError(null)}
               aria-label={t("Dismiss")}
               className="rounded-sm px-0.5 text-2xs text-red-300/70 hover:text-red-100"
-              icon="✕"
-            />
+            >
+              ✕
+            </Button>
           </div>
         )}
       </>

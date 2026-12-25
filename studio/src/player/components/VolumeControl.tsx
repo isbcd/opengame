@@ -1,4 +1,4 @@
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
 import { Slider } from "open-design-ui/slider";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { RemixIcon } from "../../icons/RemixIcons";
@@ -95,7 +95,7 @@ export const VolumeControl = memo(function VolumeControl({
       className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors disabled:pointer-events-none disabled:opacity-30 ${
         silent ? "text-accent-ink" : "text-neutral-500 hover:text-neutral-200"
       }`}
-      render={<IconButton variant="plain" aria-label={muteLabel} icon={<VolumeIcon muted={audioMuted} volume={audioVolume} />} />}
+      render={<Button variant="plain" aria-label={muteLabel}><VolumeIcon muted={audioMuted} volume={audioVolume} /></Button>}
     />
     <Popover.Portal container={typeof document !== "undefined" ? document.fullscreenElement as HTMLElement ?? undefined : undefined}>
       <Popover.Positioner side="top" align="center" sideOffset={6} collisionPadding={8} className="z-150">

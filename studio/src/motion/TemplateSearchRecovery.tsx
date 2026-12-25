@@ -1,6 +1,6 @@
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { copyTextWithMethod } from '../utils/clipboard';
@@ -155,7 +155,7 @@ export function TemplateSearchRecovery(props: RequestCallbacks & (SearchRecovery
     <div className={styles.recoveryHeading}>
       <div><h3 id={formTitleId} className="om-media-detail-title">{t(mode === 'reference' ? 'Add your reference' : 'Describe your video')}</h3>
         <p className={styles.description}>{t('Copy the request, then paste it into the chat where you use OpenMotion and send it to start.')}</p></div>
-      {props.home ? <IconButton variant="plain" type="button" className={`${styles.iconButton} ${styles.recoveryDismiss}`} onClick={back} aria-label={t('Close')} icon={<RiCloseLine size={20} className="motion-icon" />} />
+      {props.home ? <Button variant="plain" type="button" className={`${styles.iconButton} ${styles.recoveryDismiss}`} onClick={back} aria-label={t('Close')}><RiCloseLine size={20} className="motion-icon" /></Button>
         : <Button size="sm" variant="ghost" type="button" className="om-button h-auto" onClick={back} disabled={copying}>{t('Back')}</Button>}
     </div>
     {mode === 'reference' && <>
@@ -163,7 +163,7 @@ export function TemplateSearchRecovery(props: RequestCallbacks & (SearchRecovery
         <Button variant="plain" className="om-button om-filter-pill" type="button" aria-pressed={source === 'link'} disabled={copying} onClick={() => selectSource('link')}>{t('Video link')}</Button>
         <Button variant="plain" className="om-button om-filter-pill" type="button" aria-pressed={source === 'local'} disabled={copying} onClick={() => selectSource('local')}>{t('Local video')}</Button>
       </div>
-      {source === 'link' ? <label className="om-label">{t('Reference video')}<span className={`om-field ${styles.recoveryField}`}><input autoComplete="off" type="url" required maxLength={2000} value={reference} disabled={copying} onChange={event => { setReference(event.target.value); setManual(null); }} placeholder="https://…" /></span></label>
+      {source === 'link' ? <label className="om-label">{t('Reference video')}<Input autoComplete="off" type="url" required maxLength={2000} value={reference} disabled={copying} onChange={event => { setReference(event.target.value); setManual(null); }} placeholder="https://…" /></label>
         : <div className={styles.referenceFile}>
           <input ref={filePicker} type="file" accept="video/*" hidden onChange={event => {
             const file = event.currentTarget.files?.[0];

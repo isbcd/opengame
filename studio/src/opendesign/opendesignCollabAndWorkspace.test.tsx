@@ -569,6 +569,7 @@ describe('OPEND-7960 workspace switcher & single-project move entry points', () 
       (moveItem as HTMLElement).click();
     });
     await flushUi();
+    expect(document.querySelector('[role="dialog"]')?.classList.contains('od-cloud-modal')).toBe(true);
     expect([...document.body.querySelectorAll('option')].some(opt => opt.value === 'ws_team')).toBe(false);
 
     // Close move dialog, then trigger Fork: since only 1 workspace is truly writable, it forks directly without opening the workspace picker dialog.
@@ -1039,7 +1040,7 @@ it('uses Motion color triggers, labeled CSS sides and percentage opacity in visu
     act(() => field.focus());
     change(raw);
     expect(field.value).toBe(raw);
-    expect(field.nextElementSibling?.textContent).toBe('px');
+    expect(field.closest('[data-slot="input"]')?.nextElementSibling?.textContent).toBe('px');
     expect(onApplyPatch).toHaveBeenLastCalledWith({ [prop]: `${raw}px` }, expect.anything());
     onApplyPatch.mockClear();
     for (const invalid of ['2em', '150%', '8px', '36..5', '3.4.5', '-1', '+', '1e3', '中文']) {
@@ -1053,7 +1054,7 @@ it('uses Motion color triggers, labeled CSS sides and percentage opacity in visu
   const opacity = input('透明度');
   expect(opacity.dataset.formControl).toBe('boxed');
   expect(opacity.value).toBe('50');
-  expect(opacity.nextElementSibling?.textContent).toBe('%');
+  expect(opacity.closest('[data-slot="input"]')?.nextElementSibling?.textContent).toBe('%');
   await act(async () => {
     Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(opacity, '25%');
     opacity.dispatchEvent(new Event('input', { bubbles: true }));
