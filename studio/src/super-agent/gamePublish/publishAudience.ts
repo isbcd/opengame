@@ -43,10 +43,10 @@ const CHINA_MAINLAND_TIMEZONES = new Set([
 
 const NEUTRAL_UTC_TIMEZONES = new Set(['utc', 'etc/utc', 'etc/gmt', 'gmt', 'etc/gmt+0', 'etc/gmt-0', 'etc/gmt0', 'etc/greenwich', 'greenwich', 'etc/uct', 'uct', 'etc/universal', 'universal', 'etc/zulu', 'zulu']);
 
-/** Featured 5 Playable Ad network marks shown directly beneath the Game Studio headline. */
+/** Featured 5 marks shown directly beneath the Game Studio composer. */
 export const FEATURED_PUBLISH_TARGETS: Record<PublishMarket, readonly string[]> = {
-  cn: ['meta', 'google', 'tiktok', 'unity', 'applovin'],
-  global: ['meta', 'google', 'tiktok', 'unity', 'applovin'],
+  cn: ['wechat', 'douyin-minigame', 'qq', 'taptap', 'xiaohongshu'],
+  global: ['itch', 'telegram', 'google', 'meta', 'tiktok'],
 };
 
 function normalizeCountryCode(raw: unknown): string | null {

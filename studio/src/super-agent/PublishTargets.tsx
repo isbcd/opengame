@@ -90,8 +90,8 @@ export function PublishTargets() {
       >
         <div className="om-game-targets-directory">
           {[
-            { title: t('Ad networks'), entries: networks },
             { title: t('Platforms'), entries: platforms },
+            { title: t('Ad networks'), entries: networks },
           ].map(({ title, entries }) => (
             <section key={title}>
               <h3>{title}</h3>
