@@ -201,8 +201,10 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
     expect(isEntitlementModalOpen()).toBe(false);
   });
 
-  it('deduplicates self-initiated v2 exposures and delegates mode="upgrade" without rendering .om-epm-modal', async () => {
+  it('deduplicates guest v2 exposures and delegates mode="upgrade" without duplicate host element_viewed', async () => {
     await preloadEntitlementPromoModal();
+    const assign = vi.fn();
+    vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign } as Location);
     const sent: Array<{ event_name: string; properties: Record<string, unknown> }> = [];
     vi.stubGlobal(
       'fetch',
@@ -247,9 +249,17 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
         );
       });
 
-      // 1. First self-initiated open emits 1 element_viewed with canonical page/scene and no retired modal.
+      // 0. mode="upgrade" delegates cleanly to MonetizationGateModal without emitting host element_viewed.
       act(() => {
         openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate' });
+      });
+      await flushTrackingV2();
+      expect(document.querySelector('.om-epm-modal')).toBeNull();
+      expect(sent.filter(e => e.event_name === 'element_viewed')).toHaveLength(0);
+
+      // 1. First self-initiated guest open emits 1 element_viewed with canonical page/scene and no retired modal.
+      act(() => {
+        openEntitlementModal({ mode: 'guest', hookId: 'studio_free_gate' });
       });
       await flushTrackingV2();
       expect(document.querySelector('.om-epm-modal')).toBeNull();
@@ -263,9 +273,9 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
         hook_id: 'free_limit_gate',
       });
 
-      // Reopening self-initiated modal in same visit emits 0 duplicate views.
+      // Reopening self-initiated guest modal in same visit emits 0 duplicate views.
       act(() => {
-        openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate' });
+        openEntitlementModal({ mode: 'guest', hookId: 'studio_free_gate' });
       });
       await flushTrackingV2();
       expect(sent.filter(e => e.event_name === 'element_viewed')).toHaveLength(1);
@@ -273,12 +283,16 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
       // 2. Caller-seeded entryId gets its own namespaced viewKey and preserves callerEntryId.
       const callerEntryId = '77777777-8888-4999-8aaa-bbbbbbbbbbbb';
       act(() => {
-        openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate', entryId: callerEntryId });
+        openEntitlementModal({ mode: 'guest', hookId: 'studio_free_gate', entryId: callerEntryId, signInClickTracked: true });
       });
       await flushTrackingV2();
       const allViews = sent.filter(e => e.event_name === 'element_viewed');
       expect(allViews).toHaveLength(2);
       expect(allViews[1]!.properties.entry_id).toBe(callerEntryId);
+      // signInClickTracked=true prevents duplicate element_clicked(sign_in) for callerEntryId.
+      expect(
+        sent.filter(e => e.event_name === 'element_clicked' && e.properties.element === 'sign_in' && e.properties.entry_id === callerEntryId),
+      ).toHaveLength(0);
     } finally {
       resetTrackingV2ForTests();
       vi.unstubAllGlobals();

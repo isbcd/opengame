@@ -279,12 +279,14 @@ it('ignores a duplicate credential and lets an accepted exchange finish after ex
     return response.promise;
   });
   await act(async () => root.render(<Hosted />));
+  // Cross the binding deadline while staying within the exchange request timeout.
+  await act(async () => vi.advanceTimersByTimeAsync(899_000));
   await act(async () => {
     callback({ credential: 'first' });
     callback({ credential: 'duplicate' });
   });
   expect(exchange).toHaveBeenCalledOnce();
-  await act(async () => vi.advanceTimersByTimeAsync(900_001));
+  await act(async () => vi.advanceTimersByTimeAsync(1_001));
   expect(cancel).not.toHaveBeenCalled();
   summary.mockResolvedValueOnce(Response.json(signedIn));
   await act(async () => response.resolve(Response.json({ authenticated: true, planTier: 'plus' })));
