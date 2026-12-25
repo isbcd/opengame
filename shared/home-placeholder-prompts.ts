@@ -1,4 +1,4 @@
-import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import type { SuperAgentHandoffPayload } from './capability-hub.ts';
 
 type HomePlaceholderMode = NonNullable<SuperAgentHandoffPayload['mode']>;
 
