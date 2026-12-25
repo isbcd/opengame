@@ -50,7 +50,6 @@ import {
 import { ComingSoonGuide } from './ComingSoonGuide';
 import { dayKey } from './generationLabels';
 import { formatGenerationJobError, jobErrorCode } from './jobErrors';
-import { useWorkspaceChrome } from './WorkspaceFrame';
 import { GeneratingWaveform, InteractiveWaveform } from './SoundWaveforms';
 import { useAudioWaveforms } from './useAudioWaveforms';
 import { useVoiceAudition } from './voicePreviews';
@@ -220,7 +219,7 @@ function SoundFailedRow({
   studioId,
   onRetrySave,
   onResume,
-  onRetryJob,
+  onRetryJob: _onRetryJob,
   onRecreate,
   onDismiss,
 }: {
@@ -233,8 +232,6 @@ function SoundFailedRow({
   onDismiss: () => void;
 }) {
   const { t } = useI18n();
-  const { openSubscriptionSettings, openAccountSettings, openModelSettings } = useWorkspaceChrome();
-  const openBilling = openSubscriptionSettings ?? openAccountSettings ?? openModelSettings;
   const errorCode = jobErrorCode(job);
   const showDiagnostic = errorCode === 'rate_limited' || errorCode === 'upstream_timeout'
     || resolveFailureCardGate(job, { pageName: 'creative_studio', studioId }) !== null;

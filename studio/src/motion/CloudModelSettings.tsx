@@ -1,11 +1,10 @@
 import { Button } from 'open-design-ui/button';
-import { useState, type MouseEvent } from 'react';
+import { useState } from 'react';
 import type { DirectoryModel, ProviderConnection } from '../../../shared/provider-directory';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
-import { activeAccountOffer, buildModelSubscriptionUrl, MULTIMODAL_CAPABILITIES } from './accountOffer';
 import { gatewayRequest, type CloudApiError } from './gatewayClient';
 import * as tracking from './pageTracking';
 import { notifyProvidersChanged, useProviderDirectory, type CloudProviderDirectory } from './useProviderDirectory';

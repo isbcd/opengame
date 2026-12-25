@@ -19,7 +19,7 @@ export function CreationEmblem({ kind = 'agent', working = false }: { kind?: Mod
 export function WorkingIndicator() {
   return <span className="om-creation-wave" aria-hidden="true"><i /><i /><i /><i /><i /></span>;
 }
-export function AssetGenerationCard({ job, pageName = 'assets', studioId, onCancel, onView, onRetrySave, onResume, onRetryJob, onOpenBilling }: { job: GenerationJob; pageName?: NonNullable<Fields<'surface_view'>['page_name']>; studioId?: string; onCancel: (job: GenerationJob) => void; onView: (job: GenerationJob) => void; onRetrySave?: (job: GenerationJob) => Promise<void>; onResume?: (job: GenerationJob) => Promise<void>; onRetryJob?: (job: GenerationJob) => void | Promise<unknown>; onOpenBilling?: () => void }) {
+export function AssetGenerationCard({ job, pageName: _pageName = 'assets', studioId: _studioId, onCancel, onView, onRetrySave, onResume, onRetryJob: _onRetryJob, onOpenBilling: _onOpenBilling }: { job: GenerationJob; pageName?: NonNullable<Fields<'surface_view'>['page_name']>; studioId?: string; onCancel: (job: GenerationJob) => void; onView: (job: GenerationJob) => void; onRetrySave?: (job: GenerationJob) => Promise<void>; onResume?: (job: GenerationJob) => Promise<void>; onRetryJob?: (job: GenerationJob) => void | Promise<unknown>; onOpenBilling?: () => void }) {
   const { t } = useI18n();
   const working = job.state === 'queued' || job.state === 'running', done = job.state === 'completed';
   const saving = job.phase === 'downloading' || job.phase === 'saving';

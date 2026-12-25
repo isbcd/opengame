@@ -220,17 +220,23 @@ export function resolveWorkspaceBillingNotice(
 ): WorkspaceBillingNotice {
   const stored = getHostedSubscriptionAccount();
   const ws = (account?.activeWorkspace ?? stored?.activeWorkspace ?? null) as (Partial<CloudWorkspaceSummary> & { workspaceType?: string | null }) | null;
-  if (!ws || ws.workspaceType !== 'team') {
+  const workspaces = account?.workspaces ?? stored?.workspaces ?? [];
+  const matchedWs = ws
+    ? workspaces.find(item => (ws.id && item.id === ws.id) || (ws.externalWorkspaceId && item.externalWorkspaceId === ws.externalWorkspaceId))
+    : undefined;
+  const workspaceType = ws?.workspaceType ?? matchedWs?.workspaceType ?? null;
+  const role = (ws?.role ?? matchedWs?.role ?? null) as CloudWorkspaceSummary['role'] | null;
+  const workspaceName = (ws?.name ?? matchedWs?.name)?.trim() || null;
+  if (!ws || workspaceType !== 'team') {
     return {
       isTeamNonOwner: false,
-      workspaceName: ws?.name?.trim() || null,
-      role: ws?.role ?? null,
+      workspaceName,
+      role,
     };
   }
-  const role = ws.role ?? null;
   return {
     isTeamNonOwner: role !== null && role !== 'owner',
-    workspaceName: ws.name?.trim() || null,
+    workspaceName,
     role,
   };
 }

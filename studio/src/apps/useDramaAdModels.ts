@@ -123,7 +123,11 @@ export function useDramaAdModels(
       persistAuthContext: true,
     });
     // Align with ModelPickerMenu: locked model clicks route straight to AMR Plans instead of a legacy gate modal.
-    void openPlansDialogWith(attribution).catch(() => openExternalUrl(fallbackHref)).catch(() => {});
+    void openPlansDialogWith(attribution)
+      .catch(() => openExternalUrl(fallbackHref))
+      .catch(() => {
+        // fail-open: external pricing navigation fallback is best-effort if popup/tab open fails
+      });
   }, [account]);
 
   const modelSelectOptions = useMemo<SelectOption[]>(

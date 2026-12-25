@@ -95,7 +95,6 @@ export function McpConnectionPage({
   const clientGridId = useId();
   const primaryClients = httpTransport || hostedGame ? clients : clients.filter(supportsLocalConnection);
   const [manualScenario, setManualScenario] = useState<{ id: string; text: string } | null>(null);
-  const [postCopyCount, setPostCopyCount] = useState(0);
   const [localRoute, setLocalRoute] = useState(() => readWorkspacePage(location.search, location.hash, location.pathname));
   const [setupResult, setSetupResult] = useState<{ clientId: McpClient; fallbackPrompt?: string; copied?: boolean } | null>(null);
 
@@ -232,7 +231,6 @@ export function McpConnectionPage({
     try {
       if (!(await copyTextToClipboard(text))) throw new Error('Clipboard copy failed');
       toast.showToast(successMessage, 'info', 'feedback');
-      setPostCopyCount(count => count + 1);
       tracking.reportMcpCopyResult(report.kind, 'clipboard_written', clientKey, extra);
       return true;
     } catch {
@@ -283,7 +281,6 @@ export function McpConnectionPage({
     try {
       if (!(await copyTextToClipboard(instruction))) throw new Error('Clipboard copy failed');
       toast.showToast(t('Copied. Paste into your Agent.'), 'info', 'feedback');
-      setPostCopyCount(count => count + 1);
       tracking.reportMcpCopyResult('capability_example', 'clipboard_written', clientKey, {
         capability: item.id,
         includesSetup: item.id !== 'platform-export' && item.id !== 'review-comments',

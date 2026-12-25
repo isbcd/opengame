@@ -12,7 +12,6 @@ import soundStudioUi from '../i18n/sound-studio-ui.json';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
-import { closeMonetizationGate, getMonetizationGateSnapshot } from './monetization/monetizationGateBus';
 import { subscribeEntitlementModal } from './entitlementModalBus';
 import type { AssetDraft } from './AssetComposer';
 import type { useAssetBrowser } from './AssetBrowser';

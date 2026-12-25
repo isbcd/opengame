@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { useAccountSummary, type CloudAccountSummary } from '../AccountSettings';
+import { getHostedSubscriptionAccount } from '../accountOffer';
+import { useCloudDisklessMode } from '../../utils/cloudRuntime';
 import { resolveWorkspaceBillingNotice } from './monetizationGateBus';
 import {
   campaignPricingUrl,
@@ -61,8 +63,13 @@ export function StudioFreeGateCard({
   onUpgrade,
 }: StudioFreeGateCardProps) {
   const { locale, t } = useI18n();
+  const cloud = useCloudDisklessMode();
   const { account } = useAccountSummary({ eager: false });
   const isTeamNonOwner = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null).isTeamNonOwner;
+  const awaitingCloudAccount = cloud && !account && !getHostedSubscriptionAccount();
+  const suppressImpressions = isTeamNonOwner || awaitingCloudAccount;
+  const suppressImpressionsRef = useRef(suppressImpressions);
+  suppressImpressionsRef.current = suppressImpressions;
   const campaign = useBlackFridayActive();
   const [entryId, setEntryId] = useState(() => externalEntryId ?? newCampaignEntryId());
   const entryIdRef = useRef(entryId);
@@ -89,7 +96,7 @@ export function StudioFreeGateCard({
   const yearEnd = yearEndFields('ye_10', { campaign, targetTier: 'plus' });
 
   useEffect(() => {
-    if (isTeamNonOwner || reportedRef.current) return;
+    if (suppressImpressions || reportedRef.current) return;
     reportedRef.current = true;
     tracking.reportEntitlementGateView(pageName, 'studio_free_gate', {
       studio_id: effectiveStudioId,
@@ -98,13 +105,13 @@ export function StudioFreeGateCard({
       entry_id: entryIdRef.current,
       ...yearEnd,
     });
-  }, [isTeamNonOwner, pageName, effectiveStudioId, modality, validGameId, campaign]);
+  }, [suppressImpressions, pageName, effectiveStudioId, modality, validGameId, campaign]);
 
   useEffect(() => {
-    if (isTeamNonOwner || suppressViewTracking || routeCtx.suppressed || v2ReportedRef.current) return;
+    if (suppressImpressions || suppressViewTracking || routeCtx.suppressed || v2ReportedRef.current) return;
     const emitV2View = () => {
       const currentRoute = routeCtxRef.current;
-      if (v2ReportedRef.current || currentRoute.suppressed) return;
+      if (suppressImpressionsRef.current || v2ReportedRef.current || currentRoute.suppressed) return;
       const result = trackV2ElementViewedWithEntryId(
         {
           page: currentRoute.page,
@@ -133,7 +140,7 @@ export function StudioFreeGateCard({
       return;
     }
     return onTrackingV2Activated(emitV2View);
-  }, [suppressViewTracking, routeCtx.suppressed, routeCtx.page, routeCtx.scene, effectiveStudioId, validGameId]);
+  }, [suppressImpressions, suppressViewTracking, routeCtx.suppressed, routeCtx.page, routeCtx.scene, effectiveStudioId, validGameId]);
 
   if (isTeamNonOwner) return null;
 

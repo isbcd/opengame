@@ -562,7 +562,7 @@ function VisualAssetCard({
 function LiveVisualJobCard({
   job,
   mediaHeight,
-  studioId,
+  studioId: _studioId,
 }: {
   job: SuperAgentLiveMediaJob;
   mediaHeight: number;
@@ -863,7 +863,7 @@ function AudioAssetRow({
   );
 }
 
-function LiveAudioJobRow({ job, studioId }: { job: SuperAgentLiveMediaJob; studioId?: string }) {
+function LiveAudioJobRow({ job, studioId: _studioId }: { job: SuperAgentLiveMediaJob; studioId?: string }) {
   const { t } = useI18n();
   const isRemoteReady = isRemoteReadyLiveJob(job);
   const isActiveLoading = (job.state === 'queued' || job.state === 'running') && !isRemoteReady;

@@ -49,7 +49,7 @@ import {
   reportEntitlementModalView,
 } from '../pageTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../trackingV2';
-import { normalizeHookId, sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
+import { normalizeHookId } from '../../../../tracking/v2/contract.ts';
 import { useOptionalWorkspaceChrome } from '../WorkspaceChromeContext';
 import { MotionIcon } from '../icons';
 import { isDeferredP2Error } from '../p2Deferred';

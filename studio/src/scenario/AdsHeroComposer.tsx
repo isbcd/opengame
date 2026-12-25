@@ -7,6 +7,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { loadStudioLauncherModelPicker } from '../router/pageImports';
 import { HERO_CHANNEL_OPTIONS, HERO_STYLE_OPTIONS, type HeroChannelOption, type HeroStyleOption } from './adsHubOptions';
 import type { UploadedSeedReference } from './adsStudioSeed';
+import { reportAdsComposerV2Click } from './adsTracking';
 import type { CuratedAdTemplate } from './curatedAdTemplates';
 
 const LazyStudioLauncherModelPicker = lazy(loadStudioLauncherModelPicker);
@@ -62,7 +63,7 @@ export type AdsHeroComposerProps = {
   activeHeroStyle: HeroStyleOption;
   onSelectStyleIdx: (index: number) => void;
   onAgentSelectionChange: (next: HeroAgentSelection | null) => void;
-  onGuestModelPick: () => void;
+  onGuestModelPick: (entryId: string) => void;
   heroSubmitting: boolean;
   submitLabel: string;
   onSubmit: () => void;
@@ -126,7 +127,10 @@ export function AdsHeroComposer({
                   type="button"
                   className="om-sume-file-chip-remove"
                   aria-label={t('Remove product photo')}
-                  onClick={onRemoveHeroPhoto}
+                  onClick={() => {
+                    reportAdsComposerV2Click('dismiss', 'product_photo');
+                    onRemoveHeroPhoto();
+                  }}
                 >
                   <RemixIcon name="close-line" size={11} aria-hidden="true" />
                 </Button>
@@ -155,7 +159,10 @@ export function AdsHeroComposer({
                   type="button"
                   className="om-sume-file-chip-remove"
                   aria-label={t('Remove style reference')}
-                  onClick={onRemoveStyleTemplate}
+                  onClick={() => {
+                    reportAdsComposerV2Click('dismiss', 'style_template');
+                    onRemoveStyleTemplate();
+                  }}
                 >
                   <RemixIcon name="close-line" size={11} aria-hidden="true" />
                 </Button>
@@ -216,7 +223,10 @@ export function AdsHeroComposer({
                         key={option.id}
                         className="om-sume-select-item"
                         data-selected={index === heroChannelIdx ? 'true' : undefined}
-                        onClick={() => onSelectChannelIdx(index)}
+                        onClick={() => {
+                          reportAdsComposerV2Click('filter', option.id);
+                          onSelectChannelIdx(index);
+                        }}
                       >
                         <span className="om-sume-select-item-row">
                           <span className="om-sume-select-item-copy">
@@ -255,7 +265,10 @@ export function AdsHeroComposer({
                   key={option.id}
                   className="om-sume-select-item"
                   data-selected={index === heroStyleIdx ? 'true' : undefined}
-                  onClick={() => onSelectStyleIdx(index)}
+                  onClick={() => {
+                    reportAdsComposerV2Click('filter', option.id);
+                    onSelectStyleIdx(index);
+                  }}
                 >
                   <span className="om-sume-select-item-row">
                     <span className="om-sume-select-item-copy">
@@ -276,7 +289,10 @@ export function AdsHeroComposer({
               className="om-sume-tool-btn"
               data-filled={heroPhoto ? 'true' : undefined}
               aria-label={t('Product')}
-              onClick={() => heroPhotoInputRef.current?.click()}
+              onClick={() => {
+                reportAdsComposerV2Click('upload_asset');
+                heroPhotoInputRef.current?.click();
+              }}
             >
               <RemixIcon name={heroPhoto ? 'image-line' : 'add-line'} size={14} aria-hidden="true" />
               <span>{t('Product')}</span>
@@ -292,6 +308,7 @@ export function AdsHeroComposer({
               <LazyStudioLauncherModelPicker
                 active={active}
                 disabled={heroSubmitting}
+                studioId="motion"
                 onSelectionChange={onAgentSelectionChange}
                 onGuestPick={onGuestModelPick}
               />

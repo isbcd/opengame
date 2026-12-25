@@ -402,15 +402,8 @@ export function SoundComposer({
   const submitOrSignIn = async () => {
     if (!cloudGuestSubmit) {
       if (cloudFreeUpgradeSubmit) {
-        openBalanceGate({
-          reason: 'plan_not_included',
-          pageName: 'creative_studio',
-          studioId: studio.destination.studio.id,
-          modality: 'audio',
-          hookId: 'studio_free_gate',
-        });
-      }
-      else await submit();
+        openBalanceGate({ reason: 'plan_not_included', pageName: 'creative_studio', studioId: studio.destination.studio.id, modality: 'audio', hookId: 'studio_free_gate' });
+      } else await submit();
       return;
     }
     if (signInInFlightRef.current || busy) return;

@@ -35,8 +35,10 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
 import { handleScenarioRetryGateError } from './steps/MediaStepMonetization';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
 import { startBackgroundSuperAgentTask } from '../super-agent/backgroundSuperAgentTask';
+import { resolveScenarioMonetizationStudioId } from './adsMonetization';
 import { buildScenarioHandoffPromptAndTitle } from './scenarioLaunch';
 import { ScenarioStudioView } from './ScenarioStudioView';
 import { ScenarioAgentModeView } from './ScenarioAgentModeView';
@@ -554,6 +556,7 @@ export function ScenarioWorkspace({
       ? t('Checking task and workflow status…')
       : null;
 
+  const scenarioStudioId = resolveScenarioMonetizationStudioId(scenario.id, designEntry);
   const handleRunInSuperAgent = useCallback(
     async (idea?: string): Promise<{ chatId: string; runId: string | null } | null> => {
       if (agentIntegrationBlocked) return null;
@@ -566,16 +569,13 @@ export function ScenarioWorkspace({
       }
       const instructions = scenarioConcisePrompt(scenario, ensuredRun, { locale, integration });
       const { prompt: promptText, title: taskTitle } = buildScenarioHandoffPromptAndTitle({ scenario, run: ensuredRun, idea, t });
-      const payload = buildSuperAgentHandoff(
-        { kind: 'workflow', id: scenario.id, title: t(scenario.title), subtitle: t(scenario.subtitle), category: scenario.category, ...(ensuredRun ? { runId: ensuredRun.id } : {}) },
-        {
-          prompt: promptText,
-          hiddenInstructions: instructions,
-          locale,
-          autoSend: true,
-          newChat: true,
-        },
-      );
+      const payload = {
+        ...buildSuperAgentHandoff(
+          { kind: 'workflow', id: scenario.id, title: t(scenario.title), subtitle: t(scenario.subtitle), category: scenario.category, ...(ensuredRun ? { runId: ensuredRun.id } : {}) },
+          { prompt: promptText, hiddenInstructions: instructions, locale, autoSend: true, newChat: true },
+        ),
+        sourceStudio: scenarioStudioId,
+      };
       try {
         const started = await startBackgroundSuperAgentTask(
           { ...payload, title: taskTitle },
@@ -585,17 +585,13 @@ export function ScenarioWorkspace({
         chrome?.openInSuperAgent?.(payload);
         return null;
       } catch (error) {
-        toast.showToast(error instanceof Error && error.message ? error.message : t('Could not start Super Agent'), 'error', 'feedback');
+        if (!handleMonetizationGateError(error, { pageName: 'creative_studio', studioId: scenarioStudioId, modality: 'all' })) toast.showToast(error instanceof Error && error.message ? error.message : t('Could not start Super Agent'), 'error', 'feedback');
         return null;
       }
     },
-    [agentIntegrationBlocked, chrome, ensureRun, integration, locale, scenario, t, toast],
+    [agentIntegrationBlocked, chrome, ensureRun, integration, locale, scenario, scenarioStudioId, t, toast],
   );
-
-  const handleCopyAgentHandoff = useCallback(
-    () => handleCopyAgentPrompt(),
-    [handleCopyAgentPrompt],
-  );
+  const handleCopyAgentHandoff = useCallback(() => handleCopyAgentPrompt(), [handleCopyAgentPrompt]);
 
   const {
     exportingBundle,
@@ -603,7 +599,7 @@ export function ScenarioWorkspace({
     scopedExportState,
     handleExportBundle,
     handleDownloadCurrentBundle,
-  } = useScenarioBundleExport({ run, scenario, locale, mutate, toast });
+  } = useScenarioBundleExport({ run, scenario, studioId: scenarioStudioId, locale, mutate, toast });
 
   const retryGenerationIteration = useCallback(
     async (stepId: string, stepState: ScenarioStepState, iteration: StepIteration) => {

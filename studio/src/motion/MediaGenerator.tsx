@@ -5,8 +5,7 @@ import { useI18n } from '../i18n/I18n';
 import { usePlayerStore } from '../player/store/playerStore';
 import { gatewayRequest, generateAsset, loadGateway, type GatewayStatus, type Model, type GenerationJob, type Modality } from './gatewayClient';
 import { generationOptions, resolveGenerationParameters, usesInputImageRatio, validateGenerationOptions } from '../../../shared/generation-options';
-import { applyVideoDisplayedDefaults, assertRetryEpoch, isAbortError, resolveMediaGeneratorVideoControls, resolveRetryVideoParameters, resolveVideoSubmissionParameters } from './videoSubmissionDefaults';
-import { peekCachedGateway } from './gatewayCache';
+import { applyVideoDisplayedDefaults, isAbortError, resolveMediaGeneratorVideoControls, resolveVideoSubmissionParameters } from './videoSubmissionDefaults';
 import { getPrivateCacheEpoch } from './swrCache';
 import type { MediaRequest } from './MediaGatewayContext';
 import { useMediaPopoverPosition } from './useMediaPopoverPosition';
@@ -234,36 +233,6 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
     finally { if (mountedRef.current) setBusy(false); }
   }
   submitRef.current = submit;
-  async function retryFailedJob(failedJob: GenerationJob) {
-    const accountEpoch = getPrivateCacheEpoch();
-    const hasRef = Boolean(failedJob.reference?.path);
-    const retryParameters = await resolveRetryVideoParameters({
-      model: failedJob.model,
-      modality: failedJob.modality,
-      parameters: failedJob.parameters,
-      references: hasRef ? [{}] : [],
-      hasFirstFrameInput: hasRef,
-      cachedModels: [...(data?.models ?? []), ...(peekCachedGateway()?.models ?? [])],
-      getEpoch: getPrivateCacheEpoch,
-      loadCatalogModels: async () => (await loadGateway()).models,
-    });
-    assertRetryEpoch(accountEpoch, getPrivateCacheEpoch, !mountedRef.current);
-    const { job } = await generateAsset({
-      modality: failedJob.modality,
-      model: failedJob.model.id,
-      mode: failedJob.model.mode,
-      prompt: failedJob.prompt,
-      projectId: failedJob.projectId ?? (projectId || undefined),
-      parameters: retryParameters,
-      ...(failedJob.reference?.path ? { referenceAsset: failedJob.reference.path } : {}),
-      ...(failedJob.usage ? { usage: failedJob.usage } : {}),
-      idempotencyKey: `${request.id}-retry-${crypto.randomUUID()}`,
-    });
-    assertRetryEpoch(accountEpoch, getPrivateCacheEpoch, !mountedRef.current);
-    if (mountedRef.current) {
-      setJobs(prev => [job, ...prev.filter(j => j.id !== job.id)]);
-    }
-  }
   async function runTimelineAction(action: 'place' | 'replace', job: GenerationJob, asset: string) {
     const target = request.target;
     if (!target || actionPending.current || action === 'replace' && (!target.replace || !request.selection)) return;

@@ -6,6 +6,9 @@ import type { GatewayStatus, Model } from '../../../shared/gateway';
 import type { StepIteration } from '../../../shared/scenario-runs';
 import { I18nProvider } from '../i18n/I18n';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
+import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config.ts';
+import { normalizeStudio } from '../../../tracking/v2/contract.ts';
+import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from '../motion/trackingV2';
 import {
   handleMediaStepGateError,
   handleScenarioRetryGateError,
@@ -452,5 +455,83 @@ describe('Super Agent P0 monetization gates', () => {
     expect(handleScenarioRetryGateError(new Error('Insufficient credits'), odIteration.job!, { id: 'black-friday', category: 'campaign' })).toBe(true);
     expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'balance', studioId: 'ads', modality: 'image' });
     closeMonetizationGate();
+  });
+
+  it('normalizes ads/marketing/sound/audio to motion and image to design in shared normalizeStudio', () => {
+    expect(normalizeStudio('ads')).toBe('motion');
+    expect(normalizeStudio('marketing')).toBe('motion');
+    expect(normalizeStudio('sound')).toBe('motion');
+    expect(normalizeStudio('audio')).toBe('motion');
+    expect(normalizeStudio('image')).toBe('design');
+  });
+
+  it('emits v2 element_viewed + element_clicked for composer model/resolution gates', async () => {
+    const sent: Array<{ event_name: string; studio: string; properties: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input, init?: RequestInit) => {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as { events?: typeof sent };
+        if (Array.isArray(parsed.events)) sent.push(...parsed.events);
+        return Response.json({ ok: true });
+      }),
+    );
+    configureTrackingV2(
+      buildBrowserTrackingRuntimeConfig({
+        protocol: 'v2',
+        env: 'test',
+        surface: 'cloud_web',
+        posthogEnabled: true,
+        allowlistEnabled: true,
+        appVersion: '2.0.0',
+        appCommit: '1234567',
+        testRunId: '55555555-5555-4555-8555-555555555555',
+      }),
+    );
+
+    try {
+      // ModeComposerTopBar locked model + locked resolution v2 view & click (paired hook_id + entry_id).
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <ModeComposerTopBar
+              modeId="image"
+              options={DEFAULT_MODE_COMPOSER_OPTIONS}
+              onChange={vi.fn()}
+              onOpenResourcePicker={vi.fn()}
+              onOpenModelSettings={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+      const modelTrigger = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-composer-top-pill')].find(
+        btn => btn.textContent?.includes('Nano Banana 2'),
+      )!;
+      await act(async () => modelTrigger.click());
+      await act(async () => document.querySelector<HTMLButtonElement>('.om-sa-mode-model-row[data-locked="true"]')!.click());
+
+      const paramsTrigger = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-composer-top-pill')].find(
+        btn => btn.textContent?.includes('1K') || btn.textContent?.includes('Parameters'),
+      )!;
+      await act(async () => paramsTrigger.click());
+      const locked4k = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-popover-pill[data-locked="true"]')].find(
+        btn => btn.textContent?.includes('4K'),
+      )!;
+      await act(async () => locked4k.click());
+      await flushTrackingV2();
+
+      const modelView = sent.find(e => e.event_name === 'element_viewed' && e.properties.hook_id === 'model_switcher_gate');
+      const modelClick = sent.find(e => e.event_name === 'element_clicked' && e.properties.hook_id === 'model_switcher_gate');
+      expect(modelView).toMatchObject({ studio: 'design', properties: { area: 'composer', element: 'upgrade' } });
+      expect(modelClick).toMatchObject({ studio: 'design', properties: { area: 'composer', element: 'upgrade', entry_id: modelView?.properties.entry_id } });
+
+      const resView = sent.find(e => e.event_name === 'element_viewed' && e.properties.hook_id === 'plan_tier_gate');
+      const resClick = sent.find(e => e.event_name === 'element_clicked' && e.properties.hook_id === 'plan_tier_gate');
+      expect(resView).toMatchObject({ studio: 'design', properties: { area: 'composer', element: 'upgrade' } });
+      expect(resClick).toMatchObject({ studio: 'design', properties: { area: 'composer', element: 'upgrade', option_value: '4k', entry_id: resView?.properties.entry_id } });
+      expect(getMonetizationGateSnapshot()?.entryId).toBe(resView?.properties.entry_id);
+    } finally {
+      resetTrackingV2ForTests();
+      vi.unstubAllGlobals();
+    }
   });
 });
