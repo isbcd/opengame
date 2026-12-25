@@ -728,3 +728,28 @@ it.each(identityChanges)('discards submissions from the previous $key (late brid
     vi.unstubAllGlobals();
   }
 });
+
+it('does not backfill the seventeenth pre-bridge submission when a reporting slot opens', async () => {
+  vi.stubGlobal('odJobsV1', undefined);
+  const report = vi.fn().mockResolvedValue({ ok: true, data: null });
+  try {
+    await renderJobPage();
+    await click('Selected picture');
+    await click('Edit as new version');
+    jobs = Array.from({ length: 17 }, (_, index) => job(String(index + 1)));
+    await act(async () => { for (const submittedJob of jobs) composer.onCreated(submittedJob); });
+    vi.stubGlobal('odJobsV1', { report });
+    window.dispatchEvent(new Event('od-jobs-v1-ready'));
+    await flush();
+    expect(report.mock.calls.map(([input]) => input.jobId)).toEqual(jobs.slice(0, 16).map(item => 'opengame/image/' + item.id));
+    jobs[0] = job('1', 40, 'failed');
+    await tick();
+    expect(report).toHaveBeenLastCalledWith({ jobId: 'opengame/image/1', state: 'FAILED', seq: 1 });
+    window.dispatchEvent(new Event('od-jobs-v1-ready'));
+    jobs[16] = job('17', 50, 'failed');
+    await tick();
+    expect(report).toHaveBeenCalledTimes(17);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

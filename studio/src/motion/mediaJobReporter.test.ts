@@ -325,25 +325,73 @@ it('automatically retries a hidden timeout and reads completion on the same brid
   expect(read).toHaveBeenCalledTimes(1);
 });
 
-it.each(['ready', 'reconcile'])('allows one recovery read for a paused hidden terminal via %s', async signal => {
+async function startHiddenTerminalRetries() {
   report.mockResolvedValueOnce(ok).mockResolvedValue({ ok: false });
-  const r = lease.reporter;
-  r.created(job());
-  await vi.advanceTimersByTimeAsync(500);
-  r.beginPoll()!([saved]);
+  read.mockResolvedValue({ job: saved });
+  lease.reporter.created(job());
   hide();
-  await vi.advanceTimersByTimeAsync(91_000);
+  await vi.advanceTimersByTimeAsync(500);
+  lease.reporter.beginPoll()!([saved]);
+}
+
+function wake(signal: string) {
+  if (signal === 'ready') lease.reporter.ready();
+  else window.dispatchEvent(new Event('od-jobs-v1-reconcile'));
+}
+
+it.each(['ready', 'reconcile'])('keeps the first %s after pausing inside the previous recovery window', async signal => {
+  await startHiddenTerminalRetries();
+  await vi.advanceTimersByTimeAsync(2100);
+  wake('reconcile'); // 2600 ms, just before the third failure at 2700 ms.
+  await vi.advanceTimersByTimeAsync(200);
+  expect(report).toHaveBeenCalledTimes(4);
+  expect(read).toHaveBeenCalledTimes(1);
+  report.mockResolvedValue(ok);
+  wake(signal);
+  await vi.advanceTimersByTimeAsync(999);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(report).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(report).toHaveBeenLastCalledWith({ jobId: 'opengame/image/execution', state: 'SUCCEEDED', seq: 4 });
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(report).toHaveBeenCalledTimes(5);
+  expect(read.mock.calls.map(([, , body]) => body)).toEqual(Array(2).fill({
+    name: 'openmotion_assets_use', channel: 'gui', arguments: { action: 'status', jobId: 'execution' },
+  }));
+});
+
+it('cancels the pending recovery timer when the last page releases the reporter', async () => {
+  await startHiddenTerminalRetries();
+  await vi.advanceTimersByTimeAsync(2300);
+  wake('ready');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(1);
+  lease.release();
+  lease = acquireMediaJobReporter()!;
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(report).toHaveBeenCalledTimes(4);
+});
+
+it.each([
+  ['ready', 89_999], ['ready', 91_500], ['reconcile', 89_999], ['reconcile', 91_500],
+] as const)('settles once via %s at %i ms without renewing the desktop sample', async (signal, age) => {
+  await startHiddenTerminalRetries();
+  await vi.advanceTimersByTimeAsync(age - 500);
   expect(report).toHaveBeenCalledTimes(4);
   expect(read).not.toHaveBeenCalled();
   report.mockResolvedValue(ok);
-  read.mockResolvedValue({ job: saved });
-  for (let i = 0; i < 3; i++) {
-    if (signal === 'ready') r.ready();
-    else window.dispatchEvent(new Event('od-jobs-v1-reconcile'));
-  }
-  await vi.advanceTimersByTimeAsync(1000);
-  expect(read).toHaveBeenCalledTimes(1);
+  for (let i = 0; i < 3; i++) wake(signal);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(report).toHaveBeenLastCalledWith({ jobId: 'opengame/image/execution', state: 'SUCCEEDED', seq: 4 });
+  await vi.advanceTimersByTimeAsync(60_000);
+  wake(signal);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(read.mock.calls.map(([, , body]) => body)).toEqual([
+    { name: 'openmotion_assets_use', channel: 'gui', arguments: { action: 'status', jobId: 'execution' } },
+  ]);
   expect(report.mock.calls.map(([input]) => input.state)).toEqual(['RUNNING', 'SUCCEEDED', 'SUCCEEDED', 'SUCCEEDED', 'SUCCEEDED']);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it('resumes a paused initial report without adopting the terminal snapshot as its first sample', async () => {

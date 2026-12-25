@@ -112,6 +112,7 @@ function createReporter(scene: string, epoch: number) {
       // The native rate window starts after dispatch. Wakeups must respect the full delay.
       entry.notBefore = performance.now() + retryDelay;
       entry.phase = ++entry.failures >= maxFailures ? 'paused' : 'idle';
+      if (entry.phase === 'paused') lastRecovery = -Infinity;
     } else {
       entry.last = value;
       entry.failures = 0;
@@ -124,6 +125,7 @@ function createReporter(scene: string, epoch: number) {
   function flush(entry: Entry) {
     if (entry.phase !== 'idle' || entry.timer !== undefined || !navigator.onLine || !current()) return;
     // Desktop requires a real accepted active sample before it can notify on completion.
+    // After 90 seconds the host accepts late completion silently, so never replay an accepted sample to renew it.
     const value = !entry.last && terminal(entry.latest) ? entry.initial : entry.latest;
     const now = performance.now();
     if (entry.last && !entry.failures && now - entry.sentAt < heartbeat
