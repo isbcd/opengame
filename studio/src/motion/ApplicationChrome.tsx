@@ -30,9 +30,11 @@ import { mergedSignoutEnabled } from './odSessionChannel';
 import { StartEntry } from './StartEntry';
 import { AccountAvatar, BalanceMenuItem, YearEndAccountMenuItem, planLabel, quotaShare } from './BalanceEntry';
 import balanceStyles from './BalanceEntry.module.css';
-import { useBlackFridayActive } from './campaignAttribution';
+import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
-import { useCloudWebMode } from './entitlementModalBus';
+import { markExternalCheckoutPending, useCloudWebMode } from './entitlementModalBus';
+import { resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
+import { openPlansDialogWith } from './upgradeRouting';
 import { isUltraPlanTier } from './yearEndFlagships';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { preloadWorkspacePage } from '../router/lazyPages';
@@ -139,13 +141,14 @@ export function ApplicationAccountMenu({
   const planText = signedIn && account.plan && !account.billingUnavailable ? planLabel(account.plan, t) : null;
   const campaignActive = useBlackFridayActive();
   const billingAvailable = signedIn && !account.billingUnavailable;
-  const showYearEndMenuItem = campaignActive && billingAvailable && !isUltraPlanTier(account.plan);
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(account).isTeamNonOwner;
+  const showYearEndMenuItem = campaignActive && billingAvailable && !isUltraPlanTier(account.plan) && !isTeamNonOwner;
   // Touchpoint 06 outcome: the menu row is gone by the time the visitor returns from checkout, so the chrome listens.
   // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
   const markYearEndCheckoutReturn = useCheckoutReturnRefresh(trackingPage ?? 'explore', 'header_pricing',
     { modality: 'all' }, { enabled: Boolean(trackingPage) && showYearEndMenuItem && !cloudWeb });
   // A known plan below the top tier gets a plain Upgrade row outside campaigns; during campaigns YearEndAccountMenuItem owns the offer.
-  const canUpgrade = !showYearEndMenuItem && planText !== null && !TOP_PLANS.has(account!.plan!.trim().toLowerCase().replace(/^go[ _]/, ''));
+  const canUpgrade = !showYearEndMenuItem && !isTeamNonOwner && planText !== null && !TOP_PLANS.has(account!.plan!.trim().toLowerCase().replace(/^go[ _]/, ''));
 
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
   const v2RouteFields = {
@@ -165,9 +168,12 @@ export function ApplicationAccountMenu({
         </MenuItem>
       )}
       {canUpgrade && <MenuItem className="om-account-upgrade" onClick={() => {
-        trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'upgrade', hook_id: 'plan_tier_gate', nav_target: 'account' });
-        if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_upgrade' });
-        openSettings('subscription');
+        const entryId = newCampaignEntryId();
+        trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'upgrade', hook_id: 'plan_tier_gate', nav_target: 'pricing', entry_id: entryId });
+        if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_upgrade', entry_id: entryId });
+        if (cloudWeb) markExternalCheckoutPending('header_pricing', entryId, { studioId: 'account_menu' });
+        void openPlansDialogWith({ hookId: 'header_pricing', entryId, studioId: 'account_menu', modality: 'all', billing: 'plan' })
+          .catch(() => openSettings('subscription'));
       }}><span className="om-menu-label"><RemixIcon name="sparkling-line" size={16} />{t('Upgrade')}</span></MenuItem>}
       {(balance !== null || share !== null) && <BalanceMenuItem balance={balance} quota={quota} trackingPage={trackingPage} openUsage={() => openSettings('subscription')} />}
       {showYearEndMenuItem && <YearEndAccountMenuItem plan={account.plan} billingInterval={account.billingInterval} share={share} trackingPage={trackingPage} onCheckout={markYearEndCheckoutReturn} />}

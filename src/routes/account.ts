@@ -81,6 +81,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
               slug: activeWorkspace.slug,
               name: activeWorkspace.name,
               role: auth.role,
+              workspaceType: activeWorkspace.workspaceType ?? auth.workspaceType ?? 'personal',
               externalWorkspaceId: activeWorkspace.externalWorkspaceId,
             }
           : {
@@ -88,6 +89,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
               slug: 'workspace',
               name: 'Workspace',
               role: auth.role,
+              workspaceType: auth.workspaceType ?? 'personal',
               externalWorkspaceId: auth.externalWorkspaceId ?? null,
             },
         workspaces,
