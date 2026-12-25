@@ -1,4 +1,5 @@
 import {
+  estimateDramaVideoUsd,
   findDramaAdModelPreset,
   workflowAssetContentPath,
   type WorkflowAppArtifactRecord,
@@ -32,6 +33,7 @@ import {
   estimateNaturalShotDurationSec,
   resolveDramaAdVideoTarget,
   snapVideoDurationToModel,
+  verifyDramaSourceTimeline,
 } from './workflow-app-drama-director.ts';
 import { WorkflowAppLeaseLostError } from './workflow-app-llm.ts';
 import type { WorkflowAppStitchPort } from './workflow-app-stitcher.ts';
@@ -124,6 +126,9 @@ export async function advanceDramaAdRun(
       throw error;
     }
 
+    if (plan.sourceTimeline) {
+      verifyDramaSourceTimeline(run.input.script || run.title, cfg.shotCount, plan.beats);
+    }
     const finishedIso = new Date().toISOString();
     const outputs: Record<string, WorkflowAppArtifactRecord> = {
       ...state.outputs,
@@ -141,7 +146,7 @@ export async function advanceDramaAdRun(
         kind: 'subtitle',
         mimeType: 'text/plain; charset=utf-8',
         url: runArtifactUrl(run.appSlug, run.runId, 'subtitles'),
-        summary: `SRT · ${plan.beats.length} cues`,
+        summary: `SRT · ${plan.srt.match(/ --> /g)?.length ?? 0} cues`,
       },
     };
 
@@ -191,6 +196,14 @@ export async function advanceDramaAdRun(
       nextPollDelayMs: 0,
     });
     return;
+  }
+
+  const needsImage = !state.turnaround?.mediaJobId && state.turnaround?.status !== 'succeeded';
+  const needsVideo = state.turnaround?.status === 'succeeded' &&
+    (run.mode === 'auto' || state.turnaround.confirmedAt) &&
+    state.shots?.some((shot) => shot.status !== 'succeeded' && !shot.mediaJobId);
+  if (state.plan.sourceTimeline && (needsImage || needsVideo)) {
+    verifyDramaSourceTimeline(run.input.script || run.title, cfg.shotCount, state.shots ?? []);
   }
 
   // Stage 1B: Character Turnaround Sheet (atomic Image via `mediaJobs`, versioned for V1/V2 rerolls)
@@ -424,7 +437,7 @@ export async function advanceDramaAdRun(
     return;
   }
 
-  // Stage 2A: Concurrent 6-way atomic video generation (`mediaJobs`)
+  // Stage 2A: Concurrent atomic video generation (`mediaJobs`)
   const existingShots = state.shots ?? [];
   const allShotsDone = existingShots.length > 0 && existingShots.every((s) => s.status === 'succeeded');
 
@@ -445,6 +458,26 @@ export async function advanceDramaAdRun(
       [run.input.script ?? '', currentPlan.continuityNote ?? '', run.title].join('\n'),
     );
 
+    // Check every new clip before submitting the first one. Never extend a dense
+    // locked line a second time or leave a partially submitted, mistimed batch.
+    const submissions = existingShots.map((shot) => {
+      if (shot.mediaJobId || shot.status === 'succeeded') return undefined;
+      const targetSec = currentPlan.sourceTimeline ? shot.durationSec : estimateNaturalShotDurationSec(
+        { lines: shot.lines, dialogue: shot.dialogue, requestedDurationSec: shot.durationSec },
+        scriptLang,
+      );
+      const duration = snapVideoDurationToModel(targetSec, matchedVideoModel, turnaroundRef.length > 0);
+      if (currentPlan.sourceTimeline && duration.effectiveSec !== targetSec) {
+        throw new Error(`The selected model cannot render shot ${shot.index} at ${targetSec}s. Choose a model supporting the script timing.`);
+      }
+      const prompt = compileDramaAdVideoPrompt({
+        plan: currentPlan,
+        shot,
+        script: run.input.script,
+        feedback: turnaroundFeedback,
+      });
+      return { ...duration, prompt };
+    });
     const updatedShots: WorkflowAppShotState[] = [];
     let traces = state.traces;
     const outputs: Record<string, WorkflowAppArtifactRecord> = { ...state.outputs };
@@ -467,22 +500,8 @@ export async function advanceDramaAdRun(
         if (!stillOwned) {
           return;
         }
-        const naturalDur = estimateNaturalShotDurationSec(
-          { lines: shot.lines, dialogue: shot.dialogue, requestedDurationSec: shot.durationSec },
-          scriptLang,
-        );
-        const { paramDuration, effectiveSec } = snapVideoDurationToModel(
-          naturalDur,
-          matchedVideoModel,
-          turnaroundRef.length > 0,
-        );
+        const { paramDuration, effectiveSec, prompt: compiledPrompt } = submissions[i]!;
         effectiveDurationSec = effectiveSec;
-        const compiledPrompt = compileDramaAdVideoPrompt({
-          plan: currentPlan,
-          shot,
-          script: run.input.script,
-          feedback: turnaroundFeedback,
-        });
         const videoParams: Record<string, unknown> = {
           ...(resolvedRatio ? { ratio: resolvedRatio } : {}),
           ...(paramDuration !== undefined ? { duration: paramDuration } : {}),
@@ -751,7 +770,7 @@ export async function advanceDramaAdRun(
 
   const totalVideoUsd = existingShots.reduce(
     (sum, s) => sum + ((s.version || 1) > 1 ? preset.shotUsd * ((s.version || 1) - 1) : 0),
-    preset.videoUsd,
+    estimateDramaVideoUsd(preset, existingShots.length),
   );
   const turnaroundCount = Math.max(1, state.turnaround.versions?.length ?? state.turnaround.version ?? 1);
   const spentUsd = Number((turnaroundCount * preset.castUsd + totalVideoUsd).toFixed(2));

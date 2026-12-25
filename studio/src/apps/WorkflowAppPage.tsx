@@ -174,6 +174,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
               activeSlug={wb.activeSlug}
               selectedRun={wb.selectedRun}
               selectedRunPreset={wb.selectedRunPreset}
+              rerollPreset={wb.rerollPreset}
               selectedVideoModel={wb.selectedVideoModel}
               stageTab={wb.stageTab}
               deliverMode={wb.deliverMode}
@@ -222,6 +223,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
         selectedRunPreset={wb.selectedRunPreset}
         concurrencyLimit={wb.concurrencyLimit}
         pricingRows={wb.pricingRows}
+        selectedShotCounts={wb.selectedShotCounts}
         cloneModalOpen={wb.cloneModalOpen}
         cloneCount={wb.cloneCount}
         cloneScenes={wb.cloneScenes}

@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  dramaSpeakerName,
+  isDramaVoiceOnly,
+  planDramaScript,
+  type DramaScriptPlan,
+} from '../../shared/drama-ad-timeline.ts';
+
+function dialogue(plan: DramaScriptPlan): string {
+  return plan.shots.flatMap(shot => shot.lines).map(line => line.text).join('');
+}
+
+describe('Drama ad dialogue timeline', () => {
+  it('extracts the speaking subject without clothing, stage directions or listeners', () => {
+    assert.equal(dramaSpeakerName('女记者西装，背着包在公园拿着话筒大喊道'), '女记者');
+    assert.equal(dramaSpeakerName('男生路人蓝色外套从侧面跑向女记者问道'), '男生');
+    assert.equal(dramaSpeakerName('女记者看向镜头说道'), '女记者');
+    assert.equal(dramaSpeakerName('女记者笑着说'), '女记者');
+    assert.equal(dramaSpeakerName('女记者说到'), '女记者');
+    assert.equal(dramaSpeakerName('外婆对大灰狼和小红帽说'), '外婆');
+    assert.equal(dramaSpeakerName('航天员老板'), '航天员老板');
+    assert.equal(dramaSpeakerName('老大说'), '老大');
+    assert.equal(dramaSpeakerName('向阳'), '向阳');
+    assert.equal(dramaSpeakerName('Mia said to James'), 'Mia');
+    assert.equal(dramaSpeakerName('镜头'), '');
+  });
+
+  it('preserves each timed section, exact dialogue and turn order under high density', () => {
+    const long = '清晨沿河散步，先去集市买花，再到图书馆读书。'.repeat(4);
+    const script = [
+      '（1）12S', '小明：明天去哪？', '阿青：想去河边。', '小明：那就这么定了！',
+      '(2) 15s', '阿青：' + long,
+      '（3）6秒', '小明：几点出发？', '阿青：七点！',
+    ].join('\r\n');
+    const plan = planDramaScript(script);
+    assert.deepEqual(plan.roles, ['小明', '阿青']);
+    assert.equal(plan.turns, 6);
+    assert.equal(plan.requestedSec, 33);
+    assert.deepEqual(plan.warnings, ['dense']);
+    assert.deepEqual(plan.shots.map(s => s.sectionIndex), [1, 1, 2, 2, 3]);
+    assert.deepEqual([1, 2, 3].map(i =>
+      plan.shots.filter(s => s.sectionIndex === i).reduce((sum, s) => sum + s.durationSec, 0)), [12, 15, 6]);
+    for (const shot of plan.shots) {
+      assert.ok(shot.durationSec >= 4 && shot.durationSec <= 10);
+      for (const [i, line] of shot.lines.entries()) {
+        assert.ok(line.startSec > (shot.lines[i - 1]?.startSec ?? -1) && line.startSec < shot.durationSec);
+      }
+    }
+    assert.equal(dialogue(plan), '明天去哪？想去河边。那就这么定了！' + long + '几点出发？七点！');
+    assert.deepEqual(plan.shots[4].lines.map(l => l.speaker), ['小明', '阿青']);
+  });
+
+  it('schedules short dialogue without padding and treats voice-only roles as spoken lines', () => {
+    const script = 'A (VO): Bonjour !\n女记者（画外音）：你好。\n旁白：出发。\nVO: Ready?\n小张：走！';
+    const plan = planDramaScript(script);
+    assert.deepEqual(plan.roles, ['小张']);
+    assert.deepEqual(plan.shots.map(s => s.durationSec), [4]);
+    assert.deepEqual(plan.shots[0].lines.map(l => l.speaker), ['A', '女记者', '旁白', 'VO', '小张']);
+    assert.equal(dialogue(plan), 'Bonjour !你好。出发。Ready?走！');
+    assert.ok(isDramaVoiceOnly('A (V.O.)'));
+    assert.ok(isDramaVoiceOnly('女记者（画外音）'));
+    assert.ok(!isDramaVoiceOnly('小张（激动）'));
+    assert.ok(!isDramaVoiceOnly('Alex (nervous)'));
+    assert.deepEqual(planDramaScript('A (VO): Hello.\nA: Yes!').roles, ['A']);
+  });
+
+  it('warns only above the natural Chinese speaking rate, without overriding requested timing', () => {
+    const timed = (size: number) => planDramaScript('(1) 10s\n小明：' + '文'.repeat(size));
+    assert.deepEqual(timed(42).warnings, []);
+    assert.deepEqual(timed(43).warnings, ['dense']);
+    assert.deepEqual(timed(43).shots.map(s => s.durationSec), [10]);
+  });
+
+  it('prefers complete clauses and keeps prices and brands together when splitting a turn', () => {
+    const first = '一二三四五六七八九十'.repeat(2) + '。';
+    assert.equal(planDramaScript('甲：' + first + '乙'.repeat(24)).shots[0].lines[0].text, first);
+    const opening = '甲'.repeat(18) + '，';
+    const timed = planDramaScript('（1）12秒\n小张：' + opening + '乙'.repeat(34));
+    assert.equal(timed.shots[0].lines[0].text, opening);
+    assert.deepEqual(timed.shots.map(s => s.durationSec), [4, 8]);
+    for (const token of ['￥9.9元', '199', 'OpenTV']) {
+      const text = '甲'.repeat(22) + token + '乙'.repeat(22);
+      const plan = planDramaScript('小张：' + text);
+      assert.equal(plan.shots.length, 2);
+      assert.ok(plan.shots.some(s => s.lines[0].text.includes(token)));
+      assert.equal(dialogue(plan), text);
+    }
+  });
+
+  it('uses bounded automatic timing on impossible markers or when exceeding the shot budget', () => {
+    const tooShort = planDramaScript('（1）3秒\n甲：别急。');
+    assert.deepEqual(tooShort.warnings, ['timing']);
+    assert.equal(tooShort.shots[0].durationSec, 4);
+    assert.equal(dialogue(tooShort), '别急。');
+    const overflow = planDramaScript('（1）12秒\n甲：等等！\n（2）6秒\n乙：好。', 2);
+    assert.deepEqual(overflow.warnings, ['overflow']);
+    assert.equal(overflow.requestedSec, 18);
+    assert.ok(overflow.shots.length <= 2);
+    assert.equal(dialogue(overflow), '等等！好。');
+    const long = planDramaScript('张三：' + '文'.repeat(90), 2);
+    assert.deepEqual(long.warnings, ['overflow', 'dense']);
+    assert.deepEqual(long.shots.map(s => s.durationSec), [10, 10]);
+    assert.equal(dialogue(long), '文'.repeat(90));
+  });
+
+  it('defers freeform, non-dialogue and ambiguous mixed input to the director', () => {
+    for (const script of ['', '远处的灯亮了。', '画面：天空\n音效：风声', '甲：出发！\n还有一句未标说话人。']) {
+      assert.deepEqual(planDramaScript(script).shots, []);
+    }
+  });
+});

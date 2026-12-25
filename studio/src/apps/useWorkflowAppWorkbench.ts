@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isModelRunnableOnProvider } from '../../../shared/gateway';
 import {
   BUILTIN_WORKFLOW_APPS,
-  estimateDramaAdCost,
-  findDramaAdModelPreset,
   isWorkflowAppRunTerminal,
   type WorkflowAppBootstrapInfo,
   type WorkflowAppDefinition,
@@ -23,10 +21,15 @@ import { isPrivateAccountSignOutDispatch, subscribePrivateAccountChanged } from 
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { isCloudSignOutDispatch } from '../utils/cloudRuntime';
 import {
+  analyzeDraft,
+  clipSummary,
   CLONE_PERSONA_POOL,
   CLONE_SCENE_POOL,
   DEFAULT_SLUG,
+  estimateDraftBatch,
+  runPricingPreset,
   type DraftScriptItem,
+  type PlannedDraft,
   type DramaAdDeliverMode,
   type DramaAdQueueFilter,
   type DramaAdStageTab,
@@ -38,10 +41,10 @@ import {
   cloneWorkflowAppVariants,
   confirmWorkflowAppRun,
   getWorkflowAppBootstrap,
+  importScriptsLocally,
   isWorkflowAppAuthError,
   listWorkflowAppRuns,
   listWorkflowApps,
-  parseScriptFileLocally,
   rerollWorkflowAppCast,
   rerollWorkflowAppShot,
   retryWorkflowAppStitch,
@@ -67,7 +70,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
   const notify = useCallback((message: string) => showToast(message, 'info'), [showToast]);
   const [submitting, setSubmitting] = useState(false);
 
-  const [drafts, setDrafts] = useState<DraftScriptItem[]>([
+  const [draftInputs, setDrafts] = useState<DraftScriptItem[]>([
     { id: 'initial', title: '', script: '', selected: true },
   ]);
   const [activeDraftId, setActiveDraftId] = useState('initial');
@@ -108,6 +111,11 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
   const activeApp = useMemo(
     () => apps.find((item) => item.slug === activeSlug) ?? BUILTIN_WORKFLOW_APPS[0],
     [apps, activeSlug],
+  );
+  const maxShots = activeApp.config.dramaAd?.shotCount;
+  const drafts = useMemo(
+    () => draftInputs.map((draft) => analyzeDraft(draft, maxShots)),
+    [draftInputs, maxShots],
   );
   const activeDraft = useMemo(
     () => drafts.find((item) => item.id === activeDraftId) ?? drafts[0] ?? null,
@@ -329,17 +337,9 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
   };
 
   const selectedDrafts = useMemo(() => drafts.filter((d) => d.selected && d.script.trim()), [drafts]);
-  const liveEstimate = useMemo(() => {
-    const preset = models.pricingRows.find(row => row.isSelected)?.preset;
-    if (!preset) return null;
-    const estimate = estimateDramaAdCost({ modelPresetId: preset.id, mode: runMode, count: selectedDrafts.length });
-    if (estimate.unitCastUsd === preset.castUsd && estimate.unitVideoUsd === preset.videoUsd) return estimate;
-    // Honor workspace-specific rates with the same batch limit as the built-in calculator.
-    return {
-      stageNowUsd: estimate.count * (runMode === 'confirm_turnaround' ? preset.castUsd : preset.castUsd + preset.videoUsd),
-      remainingAfterApprovalUsd: estimate.count * preset.videoUsd,
-    };
-  }, [models.pricingRows, runMode, selectedDrafts.length]);
+  const selectedShotCounts = useMemo(() => selectedDrafts.map((d) => d.plan.shots.length), [selectedDrafts]);
+  const selectedPreset = models.pricingRows.find((row) => row.isSelected)?.preset;
+  const liveEstimate = selectedPreset ? estimateDraftBatch(selectedPreset, selectedShotCounts, runMode) : null;
 
   const queueCounts = useMemo(() => {
     const counts = { all: runs.length, review: 0, running: 0, done: 0, error: 0 };
@@ -375,7 +375,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     return runs.filter((r) => r.status === 'failed' || r.status === 'cancelled');
   }, [runs, queueFilter]);
 
-  const draftTitle = (draft: DraftScriptItem) =>
+  const draftTitle = (draft: PlannedDraft) =>
     draft.title.trim() || t('Script {num}', { num: drafts.indexOf(draft) + 1 });
 
   const handleFilesSelected = async (files: readonly File[] | FileList | null) => {
@@ -384,13 +384,14 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     const parsed: DraftScriptItem[] = [];
     for (const file of fileArray) {
       try {
-        const result = await parseScriptFileLocally(file);
-        parsed.push({
-          id: `draft_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          title: result.title,
-          script: result.script,
-          selected: true,
-        });
+        const scripts = await importScriptsLocally(file);
+        for (const script of scripts) {
+          parsed.push({
+            id: `draft_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            ...script,
+            selected: true,
+          });
+        }
       } catch (error) {
         showToast(error instanceof Error ? error.message : String(error), 'error', 'feedback');
       }
@@ -401,7 +402,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
         ...parsed,
       ]);
       setActiveDraftId(parsed[0].id);
-      notify(t('Parsed {count} script file(s) locally.', { count: parsed.length }));
+      notify(t('Imported {count} script(s) locally.', { count: parsed.length }));
     }
   };
 
@@ -418,7 +419,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
 
   const removeActiveDraft = () => {
     if (!activeDraft) return;
-    const next = drafts.filter((d) => d.id !== activeDraft.id);
+    const next = draftInputs.filter((d) => d.id !== activeDraft.id);
     setDrafts(next);
     setActiveDraftId(next[0]?.id ?? '');
   };
@@ -509,7 +510,8 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
       setCastAdjustNote('');
       applyRunChanges([updated]);
       setStageTab('shots');
-      notify(t('Locked turnaround for "{title}". Rendering 6 vertical clips in cloud.', { title: updated.title }));
+      const clips = clipSummary(updated.state.shots ?? run.state.shots ?? [], t);
+      notify([t('Turnaround approved for "{title}". Video queued.', { title: updated.title }), clips].filter(Boolean).join(' · '));
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error));
     }
@@ -629,10 +631,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     }
   };
 
-  const selectedRunPreset = useMemo(
-    () => findDramaAdModelPreset(selectedRun?.input.modelPresetId),
-    [selectedRun?.input.modelPresetId],
-  );
+  const selectedRunPreset = runPricingPreset(selectedRun, bootstrap?.modelPresets);
 
   return {
     ...models,
@@ -648,6 +647,8 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     filteredRuns,
     selectedRun,
     selectedRunPreset,
+    rerollPreset: models.selectedVideoModel ? selectedPreset : selectedRunPreset,
+    selectedShotCounts,
     drafts,
     setDrafts,
     activeDraft,

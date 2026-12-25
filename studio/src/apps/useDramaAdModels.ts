@@ -107,7 +107,7 @@ export function useDramaAdModels(
     () =>
       (bootstrapPresets ?? DRAMA_AD_MODEL_PRESETS).map((preset) => ({
         value: preset.id,
-        label: `${t(preset.label)} (${fmtUsd(preset.castUsd + preset.videoUsd)})`,
+        label: `${t(preset.label)} (${t('Est. per clip: {usd}', { usd: fmtUsd(preset.shotUsd) })})`,
         description: `${t(preset.discountBadge)} · ${t(preset.useCase)}`,
       })),
     [bootstrapPresets, t],

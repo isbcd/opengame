@@ -263,7 +263,7 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
         items: [
           {
             title: 'Alien and Yam Chips',
-            script: 'Girl: Hey what are you doing!\nAlien: Upgrading your Earth rations, 4 bags $9.90.\nGirl: So crispy!',
+            script: '(1) 20s\nGirl: Hey what are you doing!\n(2) 20s\nAlien: Upgrading your Earth rations, 4 bags $9.90.\n(3) 20s\nGirl: So crispy!',
           },
         ],
       }),
@@ -871,7 +871,7 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
           appSlug: 'drama-ad',
           title: 'Cancel Race',
           mode: 'auto',
-          input: { title: 'Cancel Race', script: 'A: One\nB: Two\nA: Three' },
+          input: { title: 'Cancel Race', script: '(1) 4s\nA: One\n(2) 4s\nB: Two\n(3) 4s\nA: Three' },
           state: buildInitialWorkflowRunState(appDef, 'auto'),
           actorSnapshot: buildActorSnapshotFromAuth(auth),
         },
@@ -883,7 +883,7 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
     assert.equal(await runner.tickOnce(), true); // turnaround
     assert.equal(await runner.tickOnce(), true); // shots -> cancelled during shot #2 submit!
 
-    // Must stop after shot #2 (never submit shots #3..#6) AND immediately cancel shot #2's orphaned job!
+    // Must stop after shot #2 (never submit shot #3) AND immediately cancel shot #2's orphaned job!
     assert.equal(videoSubmissions, 2);
     assert.equal(baseMedia.cancelledJobIds.length, 1);
     const finalRun = await store.getRun({ workspaceId: auth.workspaceId, userId: auth.userId }, 'drama-ad', targetRunId);

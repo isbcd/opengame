@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import {
   BUILTIN_WORKFLOW_APPS,
+  MAX_BATCH_ITEMS,
   type CreateWorkflowAppInput,
   type WorkflowAppConfig,
   type WorkflowAppDefinition,
@@ -26,7 +27,7 @@ import type {
 export const DEFAULT_WORKSPACE_CONCURRENCY_LIMIT = 3;
 
 export const WORKFLOW_APP_LIMITS = {
-  maxBatchItems: 60,
+  maxBatchItems: MAX_BATCH_ITEMS,
   maxTitleChars: 200,
   maxScriptChars: 30_000,
   maxNoteChars: 4_000,

@@ -6,6 +6,7 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import {
+  clipSummary,
   getRunStatusLabel,
   getRunStepLabel,
   runProgressPercent,
@@ -185,7 +186,7 @@ export function DramaAdQueuePanel({
                       <span className={statusTagClass(run.status)}>{getRunStatusLabel(run.status, t)}</span>
                     </div>
                     <div className="od-wa-q-meta">
-                      {`${stepProgressText} · ${runVideoModelLabel(run)}`}
+                      {[stepProgressText, clipSummary(runShots, t), runVideoModelLabel(run)].filter(Boolean).join(' · ')}
                     </div>
                     <div className="od-wa-q-bar">
                       <div className={barClass} style={{ width: `${pct}%` }} />

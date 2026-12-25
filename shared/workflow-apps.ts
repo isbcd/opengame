@@ -8,6 +8,8 @@
  *   closing or refreshing the browser never interrupts a running 24h batch.
  */
 
+import { dramaSpeakerName } from './drama-ad-timeline.ts';
+
 const WORKFLOW_APPS_API_SEGMENTS = ['motion-api', 'apps'] as const;
 const WORKFLOW_ASSETS_API_SEGMENTS = ['motion-api', 'assets'] as const;
 
@@ -22,7 +24,7 @@ export function workflowAssetContentPath(assetId: string, versionId: string, dow
   return download ? `${base}?download=1` : base;
 }
 
-const MAX_BATCH_ITEMS = 60;
+export const MAX_BATCH_ITEMS = 60;
 
 const WORKFLOW_APP_UI_MODES = ['drama_ad_workbench', 'schema_form', 'design_share'] as const;
 export type WorkflowAppUiMode = (typeof WORKFLOW_APP_UI_MODES)[number];
@@ -115,6 +117,13 @@ export function findDramaAdModelPreset(id?: string): DramaAdModelPreset {
   if (id === 'seedance25') return DRAMA_AD_MODEL_PRESETS[0];
   if (id === 'minimax_h3') return DRAMA_AD_MODEL_PRESETS[2];
   return DRAMA_AD_MODEL_PRESETS.find((item) => item.id === id) ?? DRAMA_AD_MODEL_PRESETS[0];
+}
+
+export function estimateDramaVideoUsd(
+  preset: Pick<DramaAdModelPreset, 'shotUsd' | 'videoUsd'>,
+  shots?: number,
+): number {
+  return shots && Number.isInteger(shots) && shots > 0 ? Number((shots * preset.shotUsd).toFixed(2)) : preset.videoUsd;
 }
 
 export interface DramaAdCostEstimate {
@@ -254,6 +263,7 @@ export interface WorkflowAppDramaPlan {
   readonly continuityNote?: string;
   readonly productProp?: string;
   readonly turnaroundPrompt?: string;
+  readonly sourceTimeline?: boolean;
   readonly modelUsed?: string;
   readonly lockedKeywords?: readonly string[];
   readonly characters: readonly WorkflowAppPlanCharacter[];
@@ -636,17 +646,16 @@ export function isWorkflowAppRunTerminal(status: WorkflowAppRunStatus): boolean 
  * ("外婆对大灰狼和小红帽说道" -> ["外婆", "大灰狼", "小红帽"]).
  */
 export function extractDramaScriptSpeakers(rawPrefix: string): string[] {
-  const cleaned = rawPrefix
-    .trim()
-    .replace(/(?:说道|说到|笑着说|生气地说|喊道|问道|回答道|回答|说|道)$/, '')
-    .trim();
-  if (!cleaned) return [];
-  const addressed = /^(.+?)(?:对|向|跟|和)(.+)$/.exec(cleaned);
-  if (addressed) {
-    const names = [addressed[1].trim(), ...addressed[2].split(/[和与跟、，,]+/).map((s) => s.trim())].filter(
-      (s) => s.length > 0 && s.length <= 12,
-    );
-    if (names.length > 0) return names;
-  }
-  return [cleaned.slice(0, 20)];
+  const primary = dramaSpeakerName(rawPrefix);
+  if (!primary) return [];
+  // Only collect addressees from a direct speech cue. A gaze, prop or movement
+  // direction (e.g. turning to camera) is not another cast member.
+  const address = /^(?:对着?|跟|向着?)(.+?)(?:说道|说到|喊道|问道|回答道|说|问|喊)$/u.exec(
+    rawPrefix.trim().slice(primary.length),
+  );
+  if (!address) return [primary];
+  const others = address[1].split(/[和与跟、，,]+/u)
+    .map(dramaSpeakerName)
+    .filter((name) => name && !/^(?:镜头|摄像机|画面|观众|大家)$/u.test(name));
+  return [...new Set([primary, ...others])];
 }

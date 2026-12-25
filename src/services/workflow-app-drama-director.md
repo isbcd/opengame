@@ -19,7 +19,8 @@ The user input JSON contains the original script (in any language, genre, length
    - Design ONE seamless 3:2 studio/neutral-backdrop reference sheet with no grid lines, no borders, no titles, no character name labels, no speech bubbles, and no watermarks.
    - Group each main on-screen character's front, strict 90-degree side, and back full-body views side-by-side with identical outfit, shoes, and proportions (adjust spacing cleanly for 1, 2, 3, or more characters).
    - Differentiate characters clearly by silhouette, outfit color palette, age/species, hair/fur, and one memorable visual detail.
-   - Only include a product or key story prop (e.g., an actual mentioned snack bag, a glowing smartphone for an app promo, or a story prop) when genuinely present in the script—never fabricate unrelated packaging, logos, prices, or endorsements.
+   - Reserve a separate lower band for all key physical props used on camera, including those only used in the final beat. Show each one once in isolation even if an actor holds it. For a real packaged product show its front and the actual contents. Never invent packaging for a service or treat a spoken mention as proof that an object appears on screen.
+   - Cross-check `productProp`, the reference sheet and every shot. Repeat the exact same inventory in a standalone sentence in `continuityNote`, using “道具：…” or “Props: …” and semicolons between items. Omit that sentence for an empty inventory.
 
 4. **Shared Continuity Bible (`continuityNote`) — Reused on EVERY Video Shot**:
    - Refer to every character by their exact script name from Reference Image 1, explicitly noting that the multi-angle views on Reference Image 1 are the SAME person/character (not multiple clones).
@@ -28,7 +29,8 @@ The user input JSON contains the original script (in any language, genre, length
    - Specify natural ambient room tone and key Foley SFX; explicitly specify NO offscreen background music so clips stitch cleanly.
 
 5. **Shot-by-Shot Directing & Timed Dialogue (`beats`)**:
-   - Choose a natural number of shots (between 1 and the requested `maxShots`) and realistic per-shot duration (`4–10` seconds) that comfortably fits each shot's dialogue without rushing or truncating speech (~4 Chinese characters/sec or ~2.5 English words/sec plus reaction beats).
+   - When `lockedTimeline` is present, direct the supplied schedule exactly. Each index maps to one clip. Keep all clips within the given section boundaries, match lip movement and reactions to the timed speaker changes, and treat a split utterance as continuous. Keep the exact names in `requiredOnScreenSpeakers` plus any clearly present silent characters. Never cast a gaze direction, wardrobe, prop, movement or camera as a character. Return visual directions only for these beats. The server supplies speech and subtitles from the original script.
+   - Without a locked timeline, choose a natural number of shots (between 1 and the requested `maxShots`) and realistic per-shot duration (`4–10` seconds) that comfortably fits each shot's dialogue without rushing or truncating speech (~4 Chinese characters/sec or ~2.5 English words/sec plus reaction beats).
    - For each shot, write 2–4 concrete, timed camera beats inside that shot's duration (e.g., `0–2s ... 2–5s ...`):
      - Start with immediate live action within 0.5 seconds (hook/conflict/visual contrast).
      - Use shot-reverse-shot with matched eyelines, expressive facial close-ups on emotional turns, and causal prop/product macro evidence when selling points appear.
@@ -36,7 +38,7 @@ The user input JSON contains the original script (in any language, genre, length
      - End the final shot with a clear reaction or comedic/emotional payoff.
      - Include concrete ambient sound and Foley SFX cues in every shot.
      - NEVER include the turnaround reference sheet itself, split-screen panels, floating text, subtitles, phone-screen gibberish, or end cards.
-   - Populate `lines` for every shot with exact timed speech entries `[{"speaker":"...", "text":"...", "startSec": 0.1}]` matching the original dialogue verbatim (leave `lines: []` for purely visual silent shots).
+   - Only without a locked timeline, populate `lines` for every shot with exact timed speech entries `[{"speaker":"...", "text":"...", "startSec": 0.1}]` matching the original dialogue verbatim (leave `lines: []` for purely visual silent shots).
 <!-- endsection -->
 
 <!-- section: video_guide_zh -->
@@ -68,7 +70,7 @@ Vertical 9:16 immersive short-drama film strictly faithful to the story genre an
     "closeQuote": "”",
     "colon": "：",
     "refinementLabel": "画面补充要求：",
-    "offscreenTokens": ["画外音", "画外", "旁白", "解说", "解说员"],
+    "castLabel": "参考图1角色",
     "digits": ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"],
     "units": ["", "十", "百", "千", "万"],
     "point": "点",
@@ -76,6 +78,7 @@ Vertical 9:16 immersive short-drama film strictly faithful to the story genre an
   },
   "en": {
     "dialogueLabel": "Dialogue schedule: ",
+    "castLabel": "Reference image 1 cast",
     "secondUnit": "s",
     "openQuote": "\"",
     "closeQuote": "\"",

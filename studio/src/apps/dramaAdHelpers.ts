@@ -1,3 +1,4 @@
+import { planDramaScript } from '../../../shared/drama-ad-timeline';
 import {
   isModelRunnableOnProvider,
   type Model,
@@ -5,9 +6,11 @@ import {
 } from '../../../shared/gateway';
 import {
   DRAMA_AD_MODEL_PRESETS,
-  extractDramaScriptSpeakers,
+  estimateDramaVideoUsd,
+  findDramaAdModelPreset,
   type DramaAdModelPreset,
   type WorkflowAppRunRecord,
+  type WorkflowAppRunMode,
 } from '../../../shared/workflow-apps';
 import type { Translate } from '../i18n/manifest';
 
@@ -77,25 +80,56 @@ export function fmtUsd(value: number): string {
   return `$${value.toFixed(2)}`;
 }
 
-export function estimateScriptMeta(script: string): { roles: string[]; turns: number; sec: number } {
-  const lines = script
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const roles = new Set<string>();
-  for (const line of lines) {
-    const match = /^([^:\uff1a]{1,24})[:\uff1a]/.exec(line);
-    if (!match) continue;
-    for (const speaker of extractDramaScriptSpeakers(match[1])) {
-      if (!/^(?:narrator|voiceover|vo|subtitle|旁白|画外音)$/i.test(speaker)) {
-        roles.add(speaker);
-      }
-    }
+type TimedClip = { readonly durationSec: number };
+
+export function totalSeconds(clips: readonly TimedClip[]): number {
+  return Number(clips.reduce((sum, clip) => sum + clip.durationSec, 0).toFixed(2));
+}
+
+export function clipSummary(clips: readonly TimedClip[], t: Translate): string {
+  return clips.length ? t('Clips: {count} · {sec}s', { count: clips.length, sec: totalSeconds(clips) }) : '';
+}
+
+export function analyzeDraft(draft: DraftScriptItem, maxShots?: number) {
+  const plan = planDramaScript(draft.script, maxShots);
+  const sections = new Map<number, number>();
+  for (const { sectionIndex, durationSec } of plan.shots) {
+    if (sectionIndex !== undefined) sections.set(sectionIndex, (sections.get(sectionIndex) ?? 0) + durationSec);
   }
-  if (!lines.length) return { roles: [], turns: 0, sec: 0 };
-  const turns = lines.length;
-  const sec = Math.max(30, Math.min(60, Math.round(turns * 6.5)));
-  return { roles: [...roles].slice(0, 3), turns, sec };
+  return { ...draft, plan, sec: totalSeconds(plan.shots), sections: [...sections.values()] };
+}
+
+export type PlannedDraft = ReturnType<typeof analyzeDraft>;
+
+export function runPricingPreset(
+  run: WorkflowAppRunRecord | null,
+  presets: readonly DramaAdModelPreset[] = DRAMA_AD_MODEL_PRESETS,
+): DramaAdModelPreset | undefined {
+  if (!run) return undefined;
+  const { videoModel, modelPresetId } = run.input;
+  // Never borrow a price from a routing fallback or from the current draft's model.
+  if (videoModel) return presets.find((preset) => preset.modelId === videoModel);
+  const id = modelPresetId === 'seedance25' || modelPresetId === 'minimax_h3' || !modelPresetId
+    ? findDramaAdModelPreset(modelPresetId).id
+    : modelPresetId;
+  return presets.find((preset) => preset.id === id);
+}
+
+export function estimateDraftBatch(
+  preset: DramaAdModelPreset,
+  shotCounts: readonly number[],
+  mode: WorkflowAppRunMode,
+) {
+  // A free-form script has no local plan. Only that script uses the per-ad estimate.
+  const video = shotCounts.reduce((sum, count) => sum + estimateDramaVideoUsd(preset, count), 0);
+  const cast = shotCounts.length * preset.castUsd;
+  const review = mode === 'confirm_turnaround';
+  return {
+    stageNowUsd: review ? cast : cast + video,
+    remainingAfterApprovalUsd: review ? video : 0,
+    totalUsd: cast + video,
+    unitShotUsd: preset.shotUsd,
+  };
 }
 
 export function clampPercent(value: number | undefined): number | null {
@@ -286,8 +320,9 @@ export function buildExportTreePreview(
   if (exportIncludes.includes('cast')) lines.push('  |-- cast.png      (3:2 character & product turnaround)');
   if (exportIncludes.includes('plan')) lines.push('  |-- plan.json     (Director storyboard & prompts)');
   if (exportIncludes.includes('raw_clips')) {
-    const n = selectedRun.state.shots?.length ?? 6;
-    lines.push(`  +-- raw_clips/    (01.mp4 .. ${String(n).padStart(2, '0')}.mp4)`);
+    const n = selectedRun.state.shots?.length;
+    const range = n && n > 1 ? `01.mp4 .. ${String(n).padStart(2, '0')}.mp4` : n === 1 ? '01.mp4' : '*.mp4';
+    lines.push(`  +-- raw_clips/    (${range})`);
   }
   return lines.join('\n');
 }

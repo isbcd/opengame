@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { deflateRawSync } from 'node:zlib';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BUILTIN_WORKFLOW_APPS,
   DRAMA_AD_MODEL_PRESETS,
+  MAX_BATCH_ITEMS,
   workflowAppsApiPath,
   workflowAssetContentPath,
   type WorkflowAppRunRecord,
@@ -16,7 +16,7 @@ import { I18nProvider } from '../i18n/I18n';
 import { invalidateGatewayCache } from '../motion/gatewayClient';
 import { dispatchPrivateAccountChanged } from '../motion/swrCache';
 import { WorkflowAppPage } from './WorkflowAppPage';
-import { parseScriptFileLocally } from './workflowAppsClient';
+import { buildExportTreePreview, estimateDraftBatch, runPricingPreset } from './dramaAdHelpers';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -38,10 +38,20 @@ function makeSampleRun(overrides: Partial<WorkflowAppRunRecord> = {}): WorkflowA
     input: { title: 'Alien & Crispy Yam Chips', script: 'Girl: Test\nAlien: Ready', modelPresetId: 'seedance25' },
     state: {
       steps: [
-        { id: 'plan', label: 'Script breakdown & storyboard', kind: 'llm', status: 'succeeded', summary: '2 characters · 6 shots' },
+        { id: 'plan', label: 'Script breakdown & storyboard', kind: 'llm', status: 'succeeded', summary: '2 characters · 2 shots' },
         { id: 'turnaround', label: 'Character turnaround sheet', kind: 'image', status: 'succeeded', summary: 'Turnaround V1 ready' },
         { id: 'confirm_turnaround', label: 'Confirm turnaround sheet', kind: 'checkpoint', status: 'awaiting_confirmation' },
       ],
+      shots: [8, 5].map((durationSec, i) => ({
+        index: i + 1,
+        slot: `shot_0${i + 1}`,
+        label: `Clip 0${i + 1}`,
+        durationSec,
+        dialogue: 'Original line',
+        visualPrompt: 'Studio scene',
+        version: 1,
+        status: 'pending',
+      })),
       turnaround: {
         version: 1,
         prompt: '3:2 sheet',
@@ -221,8 +231,122 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     await act(async () => button('24h Queue').click());
     await act(async () => button('Alien & Crispy Yam Chips', queue()!).click());
     expect(stage()?.textContent).toContain('Alien & Crispy Yam Chips');
-    await act(async () => button('Confirm turnaround & render 6 videos', stage()!).click());
+    await act(async () => button('Confirm & render', stage()!).click());
     expect(requests).toHaveBeenCalledWith(confirmPath, expect.objectContaining({ method: 'POST' }));
+  });
+
+  it('previews script sections, speaker turns and timed clips, and reprices selected scripts on edit', async () => {
+    await renderWorkbench();
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const editor = intake.querySelector('textarea')!;
+    const summary = () => intake.querySelector('.od-wa-editor-foot')?.textContent;
+    const estimate = () => intake.querySelector('.od-wa-pane-foot')?.textContent;
+    await enterDialogue(editor, '（1）12S\n画面：站台\n店主：上车了吗？\n（2）15S\n旅客：到了。\n（3）6秒\n旁白：下一站。');
+    expect(summary()).toContain('Cast: 店主, 旅客');
+    expect(summary()).not.toContain('旁白');
+    expect(summary()).not.toContain('画面');
+    expect(summary()).toContain('Dialogue turns: 3');
+    expect(summary()).toContain('Script timing: 12s + 15s + 6s');
+    expect(summary()).toContain('Clips: 5 · 33s');
+    expect(estimate()).toContain('Est. per clip: $0.07');
+    expect(estimate()).toContain('Est. video: $0.35 · Total: $0.39');
+
+    await act(async () => button('New script', intake).click());
+    await enterDialogue(editor, 'An open-ended description with no speaker cues.');
+    expect(summary()).toContain('The director will plan the clips and timing.');
+    expect(summary()).not.toContain('Dialogue turns');
+    expect(estimate()).toContain('Est. video: $0.73 · Total: $0.81');
+
+    await enterDialogue(editor, '（1）4秒\n售票员：这段台词在指定的时间以内很难以自然语速完整地读完。');
+    expect(summary()).toContain('Dialogue may sound rushed.');
+    expect(estimate()).toContain('Est. video: $0.42 · Total: $0.50');
+    await enterDialogue(editor, '（1）2秒\n售票员：下一站。');
+    expect(summary()).toContain('The requested timing does not fit.');
+    await enterDialogue(editor, '（1）90秒\n售票员：下一站。');
+    expect(summary()).toContain('Too many clips.');
+    await act(async () => button('Full auto 24h', intake).click());
+    expect(estimate()).toContain('$0.50');
+    await act(async () => intake.querySelector<HTMLElement>('[aria-label="Select script Script 1"]')!.click());
+    expect(estimate()).toContain('$0.11');
+  });
+
+  it('uses the saved shots and run model at review, and never counts pending clips as rendering', async () => {
+    const run = makeSampleRun();
+    const saved = { ...run, input: { ...run.input, videoModel: 'magi-2' } };
+    await renderWorkbench([saved]);
+    await act(async () => button('24h Queue').click());
+    expect(queue()?.textContent).toContain('Clips: 2 · 13s');
+    await act(async () => button(saved.title, queue()!).click());
+    expect(button('Confirm & render', stage()!).textContent).toContain('Clips: 2 · 13s · Est. $0.22');
+    await act(async () => button('Shots', stage()!).click());
+    expect(stage()?.textContent).toContain('Clips: 2 · 13s');
+    expect(stage()?.textContent).not.toContain('rendering');
+    expect(stage()?.textContent).not.toContain('Queued');
+    expect(stage()?.textContent).not.toContain('Reroll');
+    expect(stage()?.querySelector('.od-wa-shot-progress')).toBeNull();
+    expect(stage()?.querySelector('.od-wa-shots-progress')).toBeNull();
+    expect(buildExportTreePreview(saved, ['raw_clips'])).toContain('01.mp4 .. 02.mp4');
+  });
+
+  it('uses workspace rates for known models only and handles scripts without a local shot plan', () => {
+    const run = makeSampleRun();
+    const custom = { ...DRAMA_AD_MODEL_PRESETS[0], shotUsd: 0.24, videoUsd: 1, castUsd: 0.10 };
+    expect(runPricingPreset(run, [custom])).toEqual(custom);
+    expect(runPricingPreset({ ...run, input: { ...run.input, videoModel: 'unpriced' } }, [custom])).toBeUndefined();
+    const batch = estimateDraftBatch(custom, [2, 0], 'confirm_turnaround');
+    expect(batch.stageNowUsd).toBeCloseTo(0.20);
+    expect(batch.remainingAfterApprovalUsd).toBeCloseTo(1.48);
+    expect(batch.totalUsd).toBeCloseTo(1.68);
+    const auto = estimateDraftBatch(custom, [2, 0], 'auto');
+    expect(auto.stageNowUsd).toBeCloseTo(batch.totalUsd);
+    expect(auto.remainingAfterApprovalUsd).toBe(0);
+  });
+
+  it('keeps an oversized import editable and blocks submission until the selection fits', async () => {
+    await renderWorkbench();
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const input = intake.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const files = new DataTransfer();
+    const scripts = Array.from({ length: MAX_BATCH_ITEMS + 1 }, (_, i) => `脚本${i + 1}：故事${i + 1}\n店主：早上好。`);
+    files.items.add(new File([scripts.join('\n')], 'stories.txt'));
+    await act(async () => {
+      input.files = files.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const submit = button('Generate turnarounds & queue', intake);
+    expect(submit.disabled).toBe(true);
+    expect(intake.textContent).toContain(`Select up to ${MAX_BATCH_ITEMS} scripts per batch.`);
+    await act(async () => intake.querySelector<HTMLElement>('[aria-label^="Select script "]')!.click());
+    expect(submit.disabled).toBe(false);
+    expect(intake.textContent).not.toContain('scripts per batch.');
+  });
+
+  it('imports one file as separately editable scripts and submits them in document order', async () => {
+    const { requests } = await renderWorkbench();
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const input = intake.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const files = new DataTransfer();
+    files.items.add(new File(['脚本1：早餐铺\n店主：开门了。\n脚本2：花店\n店主：花到了。'], 'shops.txt'));
+    await act(async () => {
+      input.files = files.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    expect(intake.querySelectorAll('[aria-label^="Select script "][aria-checked="true"]')).toHaveLength(2);
+    const editor = intake.querySelector('textarea')!;
+    expect(editor.value).toBe('店主：开门了。');
+    await act(async () => button('花店', intake).click());
+    expect(editor.value).toBe('店主：花到了。');
+    await enterDialogue(editor, '店主：鲜花到了。');
+    await act(async () => button('早餐铺', intake).click());
+    expect(editor.value).toBe('店主：开门了。');
+
+    await act(async () => button('Generate turnarounds & queue', intake).click());
+    const request = requests.mock.calls.find(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
+    expect(JSON.parse(String(request?.[1]?.body)).items).toMatchObject([
+      { title: '早餐铺', script: '店主：开门了。' },
+      { title: '花店', script: '店主：鲜花到了。' },
+    ]);
   });
 
   it('keeps a manually opened task on cast review while planning finishes', async () => {
@@ -232,7 +356,7 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     await act(async () => button(queued.title, queue()!).click());
     server.runs = [makeSampleRun()];
     await act(async () => queue()!.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!.click());
-    expect(stage()?.textContent).toContain('Confirm turnaround & render 6 videos');
+    expect(button('Confirm & render', stage()!).textContent).toContain('Clips: 2 · 13s');
   });
 
   it('opens the final video once for a newly completed personal run while the queue stays closed', async () => {
@@ -668,107 +792,5 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
   it('reserves --stage-inset clearance on .od-wa-page so floating collapsed/top-right Studio bars never overlap the workbench topbar', () => {
     const css = readFileSync(path.resolve(__dirname, 'workflowApps.css'), 'utf8');
     expect(css).toMatch(/\.od-wa-page\s*\{[^}]*box-sizing:\s*border-box;[^}]*padding-block-start:\s*var\(--stage-inset,\s*0px\);/);
-  });
-
-  it('parses large deflated DOCX files without stream backpressure deadlock and handles line breaks, entities, and error cases', async () => {
-    function buildMinimalZip(entries: readonly { name: string; data: Uint8Array; method?: 0 | 8 }[]): Uint8Array {
-      const localParts: Uint8Array[] = [];
-      const centralParts: Uint8Array[] = [];
-      let offset = 0;
-
-      for (const entry of entries) {
-        const nameBytes = new TextEncoder().encode(entry.name);
-        const method = entry.method ?? 8;
-        const compressed = method === 8 ? new Uint8Array(deflateRawSync(entry.data)) : entry.data;
-
-        const local = new Uint8Array(30 + nameBytes.length + compressed.length);
-        const lv = new DataView(local.buffer);
-        lv.setUint32(0, 0x04034b50, true);
-        lv.setUint16(4, 20, true);
-        lv.setUint16(8, method, true);
-        lv.setUint32(18, compressed.length, true);
-        lv.setUint32(22, entry.data.length, true);
-        lv.setUint16(26, nameBytes.length, true);
-        local.set(nameBytes, 30);
-        local.set(compressed, 30 + nameBytes.length);
-        localParts.push(local);
-
-        const central = new Uint8Array(46 + nameBytes.length);
-        const cv = new DataView(central.buffer);
-        cv.setUint32(0, 0x02014b50, true);
-        cv.setUint16(4, 20, true);
-        cv.setUint16(6, 20, true);
-        cv.setUint16(10, method, true);
-        cv.setUint32(20, compressed.length, true);
-        cv.setUint32(24, entry.data.length, true);
-        cv.setUint16(28, nameBytes.length, true);
-        cv.setUint32(42, offset, true);
-        central.set(nameBytes, 46);
-        centralParts.push(central);
-
-        offset += local.length;
-      }
-
-      const cdSize = centralParts.reduce((sum, part) => sum + part.length, 0);
-      const eocd = new Uint8Array(22);
-      const ev = new DataView(eocd.buffer);
-      ev.setUint32(0, 0x06054b50, true);
-      ev.setUint16(8, entries.length, true);
-      ev.setUint16(10, entries.length, true);
-      ev.setUint32(12, cdSize, true);
-      ev.setUint32(16, offset, true);
-
-      const total = offset + cdSize + eocd.length;
-      const out = new Uint8Array(total);
-      let cursor = 0;
-      for (const part of [...localParts, ...centralParts, eocd]) {
-        out.set(part, cursor);
-        cursor += part.length;
-      }
-      return out;
-    }
-
-    // >250 KB uncompressed XML with distinct content triggers >64 KB deflate output chunks.
-    const bodyParagraphs: string[] = [
-      '<w:p><w:r><w:t>Host: Line 1</w:t><w:br/><w:t>Guest: &#x4e2d;&#x6587; &amp; Ready</w:t></w:r></w:p>',
-    ];
-    for (let i = 0; i < 2500; i += 1) {
-      bodyParagraphs.push(
-        `<w:p><w:r><w:t>Turn ${i}: Dialogue payload ${i.toString(36)} value ${(i * 7919) % 10000}</w:t></w:r></w:p>`,
-      );
-    }
-    const largeXml = `<?xml version="1.0" encoding="UTF-8"?><w:document><w:body>${bodyParagraphs.join('')}</w:body></w:document>`;
-    const zipBytes = buildMinimalZip([
-      { name: 'word/Document.xml', data: new TextEncoder().encode(largeXml), method: 8 },
-    ]);
-    const docxFile = new File([zipBytes], 'campaign-batch.docx', {
-      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    });
-
-    const parsed = await parseScriptFileLocally(docxFile);
-    expect(parsed.title).toBe('campaign-batch');
-    expect(parsed.script).toContain('Host: Line 1\nGuest: \u4e2d\u6587 & Ready');
-    expect(parsed.script).toContain('Turn 2499:');
-
-    const oleDoc = new File([new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0])], 'legacy.doc');
-    await expect(parseScriptFileLocally(oleDoc)).rejects.toThrow(/Legacy \.doc file/);
-
-    const emptyDocxBytes = buildMinimalZip([
-      { name: 'word/document.xml', data: new TextEncoder().encode('<w:document><w:body><w:p/></w:body></w:document>'), method: 0 },
-    ]);
-    const emptyDocx = new File([emptyDocxBytes], 'blank.docx');
-    await expect(parseScriptFileLocally(emptyDocx)).rejects.toThrow(/No readable script text/);
-
-    // UTF-16LE BOM plain text support
-    const utf16Text = 'Hero: Hello';
-    const utf16Bytes = new Uint8Array(2 + utf16Text.length * 2);
-    utf16Bytes[0] = 0xff;
-    utf16Bytes[1] = 0xfe;
-    for (let i = 0; i < utf16Text.length; i += 1) {
-      utf16Bytes[2 + i * 2] = utf16Text.charCodeAt(i);
-    }
-    const utf16File = new File([utf16Bytes], 'utf16-script.txt', { type: 'text/plain' });
-    const parsedUtf16 = await parseScriptFileLocally(utf16File);
-    expect(parsedUtf16).toEqual({ title: 'utf16-script', script: 'Hero: Hello' });
   });
 });

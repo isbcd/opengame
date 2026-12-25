@@ -1,3 +1,4 @@
+import { isDramaVoiceOnly, planDramaScript } from '../../shared/drama-ad-timeline.ts';
 import { readFileSync } from 'node:fs';
 import {
   extractDramaScriptSpeakers,
@@ -17,13 +18,13 @@ export interface DramaSoftRoleHint {
 }
 
 interface ZhVideoMeta {
+  readonly castLabel: string;
   readonly dialogueLabel: string;
   readonly secondUnit: string;
   readonly openQuote: string;
   readonly closeQuote: string;
   readonly colon: string;
   readonly refinementLabel: string;
-  readonly offscreenTokens: readonly string[];
   readonly digits: readonly string[];
   readonly units: readonly string[];
   readonly point: string;
@@ -31,6 +32,7 @@ interface ZhVideoMeta {
 }
 
 interface EnVideoMeta {
+  readonly castLabel: string;
   readonly dialogueLabel: string;
   readonly secondUnit: string;
   readonly openQuote: string;
@@ -104,31 +106,20 @@ export function detectDramaScriptLanguage(text: string): DramaScriptLanguage {
  * Never throws on free-form scripts, short lines, or unconventional formatting.
  */
 export function extractSoftRoleRoster(script: string): DramaSoftRoleHint[] {
-  const { offscreenTokens } = loadDramaAdDirectorSkill().meta.zh;
-  const enOffscreenRe = /^(?:narrator|voiceover|vo|v\.o\.|subtitle|announcer|off-?camera)$/i;
-  const offscreenCueRe = new RegExp(
-    `(?:[\\(\\uff08][^\\)\\uff09]*(?:${offscreenTokens.join('|')}|vo|v\\.o\\.|off-?camera)[^\\)\\uff09]*[\\)\\uff09]|^(?:${offscreenTokens.join('|')})$)`,
-    'i',
-  );
-  const stripParensRe = /[(\uff08][^)\uff09]{1,18}[)\uff09]/g;
-
   const roster = new Map<string, { voiceOnly: boolean }>();
   for (const rawLine of script.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || /^[(\uff08[].+[)\uff09\]]$/.test(line)) continue;
-    const match = /^([^:\uff1a]{1,36})[:\uff1a]\s*(.+)$/.exec(line);
+    const match = /^([^:\uff1a]{1,64})[:\uff1a]\s*(.+)$/.exec(line);
     if (!match) continue;
     const rawPrefix = match[1].trim();
-    const isOffscreen = offscreenCueRe.test(rawPrefix) || enOffscreenRe.test(rawPrefix);
-    const cleanedPrefix = rawPrefix.replace(stripParensRe, '').trim();
-    const speakers = extractDramaScriptSpeakers(cleanedPrefix || rawPrefix);
+    const speakers = extractDramaScriptSpeakers(rawPrefix);
     for (const speaker of speakers) {
-      if (!speaker) continue;
-      const pureVoiceName = enOffscreenRe.test(speaker) || offscreenTokens.includes(speaker);
+      const isOffscreen = isDramaVoiceOnly(rawPrefix) || isDramaVoiceOnly(speaker);
       const existing = roster.get(speaker);
       if (!existing) {
-        roster.set(speaker, { voiceOnly: isOffscreen || pureVoiceName });
-      } else if (!isOffscreen && !pureVoiceName) {
+        roster.set(speaker, { voiceOnly: isOffscreen });
+      } else if (!isOffscreen) {
         existing.voiceOnly = false;
       }
     }
@@ -380,7 +371,11 @@ export function compileDramaAdVideoPrompt(input: {
     parts.push(`${m.dialogueLabel}${formattedLines.join(' ')}`);
   }
 
-  return parts.join('\n').slice(0, MAX_GENERATION_PROMPT_LENGTH);
+  const prompt = parts.join('\n');
+  if (prompt.length > MAX_GENERATION_PROMPT_LENGTH) {
+    throw new Error('Shot prompt exceeds the model limit. Shorten the script or visual notes before generating.');
+  }
+  return prompt;
 }
 
 /**
@@ -478,4 +473,26 @@ export function resolveDramaAdVideoTarget(input: {
     }
   }
   return { matchedVideoModel, resolvedVideoModelId, turnaroundRef, resolvedRatio, enableAudioToggle };
+}
+
+/** Check the persisted payload again before paying for media, including after a pause or a reroll. */
+export function verifyDramaSourceTimeline(
+  script: string,
+  maxShots: number,
+  shots: readonly Pick<WorkflowAppShotState, 'index' | 'dialogue' | 'lines' | 'durationSec'>[],
+): void {
+  const expected = planDramaScript(script, maxShots).shots;
+  if (!expected.length || expected.length !== shots.length) {
+    throw new Error('Storyboard no longer matches the script. Please replan before generating.');
+  }
+  for (const [i, shot] of shots.entries()) {
+    const source = expected[i];
+    const lines = shot.lines ?? [];
+    if (shot.index !== i + 1 || shot.durationSec !== source.durationSec ||
+        shot.dialogue !== dialogueFromBeatLines(source.lines) || lines.length !== source.lines.length ||
+        lines.some((line, j) => line.speaker !== source.lines[j].speaker ||
+          line.text !== source.lines[j].text || line.startSec !== source.lines[j].startSec)) {
+      throw new Error(`Dialogue or timing mismatch at shot ${i + 1}. Please replan before generating.`);
+    }
+  }
 }
