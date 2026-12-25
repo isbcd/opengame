@@ -1,11 +1,48 @@
-import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
 import { motionApi, type ProjectCatalog, type WorkspaceStatus } from './useWorkspace';
 import { isEditableTemplate, type GalleryTemplate } from '../../../shared/catalog';
 import { formatLocalizedTemplateHandoff } from '../../../shared/template-prompts';
+import { clearAuthPendingDraft, currentReturnToPath, saveAuthPendingDraft } from './authRecoveryStore';
+import { hasEntitlementModalListeners, openEntitlementModal } from './entitlementModalBus';
+import type { GuestSignInIntent } from './WorkspaceChromeContext';
 
 const enabledKey = 'motion.template-handoff.preview';
 const resultKey = 'motion.template-handoff.results';
 const pendingKey = 'motion.template-handoff.pending';
+
+export function requestTemplateSuperAgent(options: {
+  guestMode?: boolean;
+  chrome?: { guestMode?: boolean; startGuestSignIn?: (intent: GuestSignInIntent) => void } | null;
+  templateId: string;
+  onOpen: () => void;
+}) {
+  if (options.guestMode || options.chrome?.guestMode || isKnownCloudGuest()) {
+    const returnTo = currentReturnToPath();
+    const persistDraft = () => saveAuthPendingDraft({ action: 'use_template', templateId: options.templateId, returnTo });
+    const continueOpen = () => {
+      clearAuthPendingDraft();
+      options.onOpen();
+    };
+    if (!hasEntitlementModalListeners() && options.chrome?.startGuestSignIn) {
+      options.chrome.startGuestSignIn({ action: 'use_template', templateId: options.templateId, hookId: 'template_use' });
+      return;
+    }
+    openEntitlementModal({
+      mode: 'guest',
+      hookId: 'template_use',
+      returnTo,
+      preferPopup: true,
+      attribution: { studioId: 'motion', templateId: options.templateId },
+      pendingRedirectDraft: { action: 'use_template', templateId: options.templateId },
+      onBeforeAuthRedirect: persistDraft,
+      onAuthSuccess: continueOpen,
+      onOfferContinue: continueOpen,
+    });
+    return;
+  }
+  options.onOpen();
+}
+
 export function templateHandoffEnabled() {
   try {
     const override = new URLSearchParams(location.search).get('templateHandoffPreview');

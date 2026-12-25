@@ -13,6 +13,10 @@ import { useSkillPreview } from './useSkillPreview';
 import { StudioPromptBox } from './HomePromptBox';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { releaseMediaElement } from '../utils/releaseMediaElement';
+import { isKnownCloudGuest, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { clearAuthPendingDraft, currentReturnToPath, saveAuthPendingDraft } from './authRecoveryStore';
+import { hasEntitlementModalListeners, openEntitlementModal } from './entitlementModalBus';
+import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import './homeLanding.css';
 import { publicUrl } from '../utils/publicBase';
 
@@ -91,6 +95,8 @@ export function MotionStudioPage({ active, editorDisabled, onOpenEditor, onBackT
   active: boolean; editorDisabled: boolean; onOpenEditor: (projectId: string) => void; onBackToExplore?: () => void; onOpenAgent?: () => void; onOpenSkill?: (id: string) => void;
 }) {
   const { t, locale } = useI18n();
+  const chrome = useOptionalWorkspaceChrome();
+  const cloudGuest = useIsKnownCloudGuest();
   const root = useRef<HTMLElement>(null);
   const [reducedMotion, setReducedMotion] = useState(() => (
     typeof window !== 'undefined'
@@ -128,7 +134,38 @@ export function MotionStudioPage({ active, editorDisabled, onOpenEditor, onBackT
           <div className="om-motion-scenes" role="group" aria-label={t('Scenes')}>
             {MOTION_SCENES.map(scene => <Button key={scene.label} variant="plain" type="button" className="om-motion-scene" onClick={() => {
               reportCreativeClick('creative_studio', 'studio_bar', 'select_scene', { studio: 'motion', navTarget: scene.id });
-              queueSuperAgentHandoff({ prompt: t(scene.prompt), mode: 'motion', newChat: true, autoSend: true });
+              const scenePrompt = t(scene.prompt);
+              if (cloudGuest || chrome?.guestMode || isKnownCloudGuest()) {
+                const returnTo = currentReturnToPath();
+                const persistDraft = () => saveAuthPendingDraft({
+                  action: 'create_brief',
+                  instruction: scenePrompt,
+                  returnTo,
+                });
+                const continueScene = () => {
+                  clearAuthPendingDraft();
+                  queueSuperAgentHandoff({ prompt: scenePrompt, mode: 'motion', newChat: true, autoSend: true });
+                  onOpenAgent();
+                };
+                if (!hasEntitlementModalListeners() && chrome?.startGuestSignIn) {
+                  chrome.startGuestSignIn({ action: 'create_brief', instruction: scenePrompt, hookId: 'studio_generate' });
+                  return;
+                }
+                persistDraft();
+                openEntitlementModal({
+                  mode: 'guest',
+                  hookId: 'studio_generate',
+                  returnTo,
+                  preferPopup: true,
+                  attribution: { studioId: 'motion' },
+                  pendingRedirectDraft: { action: 'create_brief', instruction: scenePrompt },
+                  onBeforeAuthRedirect: persistDraft,
+                  onAuthSuccess: continueScene,
+                  onOfferContinue: continueScene,
+                });
+                return;
+              }
+              queueSuperAgentHandoff({ prompt: scenePrompt, mode: 'motion', newChat: true, autoSend: true });
               onOpenAgent();
             }}><RemixIcon name={scene.icon} size={18} /><span>{t(scene.label, undefined, 'motion scene')}</span></Button>)}
           </div>
