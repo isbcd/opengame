@@ -218,7 +218,7 @@ describe('HTML Explore Prism 11-locale consumer, clean 2-level slugs, and /zh ro
     assert.match(hubHtml, /<h1>カスタム見出し<\/h1>/);
   });
 
-  it('keeps tag indexing thresholds and companion links alongside approved detail copy', () => {
+  it('keeps tag indexing thresholds and available community links alongside approved detail copy', () => {
     const shell = '<html><head><!-- studio:metadata --><!-- /studio:metadata --></head><body><div id="root"></div>\n    <script></script></body></html>';
     const origin = 'https://open-design.ai';
     const item = parsePrismHtmlCommunityPublication(build11LocalePrismPublication(), 'dev').items[0]!;
@@ -239,9 +239,14 @@ describe('HTML Explore Prism 11-locale consumer, clean 2-level slugs, and /zh ro
     assert.match(detail, /href="\/html-explore\/item-0"/);
     const zh = injectHtmlCommunitySeo(shell, '/zh/html-explore/' + item.slug, origin, item);
     const hub = injectHtmlCommunitySeo(shell, '/zh/html-explore', origin);
-    for (const slug of ['html-viewer', 'html-hosting', 'html-to-pdf', 'html-to-image']) {
-      for (const html of [tag(2), detail]) assert.ok(html.includes(`href="/tools/${slug}/"`));
-      for (const html of [hub, zh]) assert.ok(html.includes(`href="/zh/tools/${slug}/"`));
+    const category = injectHtmlCommunitySeo(shell, '/html-explore/category/games', origin);
+    assert.match(hub, /href="\/zh\/html-explore\/category\/games"/);
+    assert.match(zh, /href="\/zh\/html-explore"/);
+    for (const html of [tag(2), detail, hub, zh, category]) {
+      assert.doesNotMatch(html, /aria-label="HTML Tools"/);
+      for (const slug of ['html-viewer', 'html-hosting', 'html-to-pdf', 'html-to-image']) {
+        assert.ok(!html.includes(`/tools/${slug}`));
+      }
     }
   });
 
