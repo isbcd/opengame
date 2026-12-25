@@ -21,7 +21,7 @@ import {
 import { pilotTurnTools } from '../src/mcp/pilot-turn-tools.ts';
 import { evaluateKernelGates } from '../shared/opendesign-kernel-tools.ts';
 import { KERNEL_GATE_LIMITS } from '../shared/registries/types.ts';
-import { rpc, setup } from './cloud/mcp-pilot-turn.fixture.ts';
+import { callTool, rpc, setup } from './cloud/mcp-pilot-turn.fixture.ts';
 
 const SHELF_COMMIT_META_KEY = 'opendesign/shelfCommit';
 
@@ -340,5 +340,31 @@ describe('Pilot Kernel v2 tool descriptions & _meta[opendesign/shelfCommit] (OPE
     assert.doesNotMatch(fileWriteDesc, /omit requestId/i);
     assert.doesNotMatch(studioActionDesc, /omit requestId/i);
     assert.match(studioActionDesc, /required for cancel/i);
+  });
+
+  it('returns actionable UNSUPPORTED_ACTION with concrete valid call examples on unsupported studio="design" project_write actions', async () => {
+    const { app, token, creations } = setup();
+    const res = await callTool(app, token, 'opendesign_project_write', {
+      studio: 'design',
+      action: 'update_meta',
+      projectId: 'design-1',
+      title: 'Renamed',
+    }, null);
+    assert.equal(res.result.isError, true);
+    const err = res.result.structuredContent.error as {
+      code?: string;
+      status?: number;
+      applied?: boolean;
+      message?: string;
+      details?: Record<string, unknown>;
+    };
+    assert.equal(err.code, 'UNSUPPORTED_ACTION');
+    assert.equal(err.status, 400);
+    assert.equal(err.applied, false);
+    assert.match(err.message ?? '', /UNSUPPORTED_ACTION/);
+    assert.match(err.message ?? '', /opendesign_project_write\(studio="design", action="create"/);
+    assert.match(err.message ?? '', /opendesign_present\(target="artifact", studio="design", projectId="<projectId>"\)/);
+    assert.deepEqual(err.details?.supportedActions, ['create']);
+    assert.equal(creations.length, 0);
   });
 });

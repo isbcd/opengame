@@ -512,7 +512,22 @@ const DESIGN_CREATE_FIELDS = new Set(['studio', 'action', 'requestId', 'title', 
 export function pilotDesignCreation(name: string, raw: Args): PilotDesignCreation | undefined {
   if (name !== 'opendesign_project_write' || raw.studio !== 'design') return undefined;
   if (raw.action !== 'create') {
-    throw new ToolInputError('Design projects take only action="create"; edit the files in the mounted directory.', 'action', 'invalid_enum');
+    const actionLabel = typeof raw.action === 'string' && raw.action.trim() ? raw.action.trim() : String(raw.action ?? '');
+    throw new CloudError(
+      'INVALID_ARGUMENT',
+      `UNSUPPORTED_ACTION: Action "${actionLabel}" is not supported for opendesign_project_write(studio="design"). Design projects only support action="create" (e.g. opendesign_project_write(studio="design", action="create", requestId="<id>", title="<title>", scenario="prototype")); to update an existing project, edit files directly in its mounted directory and call opendesign_present(target="artifact", studio="design", projectId="<projectId>").`,
+      {
+        status: 400,
+        applied: false,
+        details: {
+          legacyCode: 'UNSUPPORTED_ACTION',
+          studio: 'design',
+          action: actionLabel,
+          supportedActions: ['create'],
+          example: 'opendesign_project_write(studio="design", action="create", requestId="<id>", title="<title>", scenario="prototype")',
+        },
+      },
+    );
   }
   const extra = Object.keys(raw).find(key => !DESIGN_CREATE_FIELDS.has(key) && raw[key] !== undefined);
   if (extra) throw new ToolInputError(`${extra} is not used to create a design project.`, extra, 'invalid_combination');
