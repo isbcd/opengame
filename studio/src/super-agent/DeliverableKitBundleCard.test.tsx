@@ -8,10 +8,10 @@ import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config.ts';
 import { I18nProvider } from '../i18n/I18n';
 import {
-  configureTrackingV2,
-  flushTrackingV2,
-  resetTrackingV2ForTests,
-} from '../motion/trackingV2';
+  closeMonetizationGate,
+  getMonetizationGateSnapshot,
+} from '../motion/monetization/monetizationGateBus';
+import * as trackingV2 from '../motion/trackingV2';
 import * as ArtifactCardModule from './ArtifactDeliverableCard';
 import {
   DeliverablesTurnGroup,
@@ -160,6 +160,7 @@ describe('DeliverableKitBundleCard', () => {
   });
 
   afterEach(() => {
+    closeMonetizationGate();
     act(() => root.unmount());
     host.remove();
     vi.restoreAllMocks();
@@ -224,6 +225,7 @@ describe('DeliverableKitBundleCard', () => {
   });
 
   it('renders a unified 1-click full-kit card with server ZIP download and interactive deliverable rows', async () => {
+    const v2ClickSpy = vi.spyOn(trackingV2, 'trackV2ElementClicked').mockReturnValue('queued');
     const downloadSpy = vi.spyOn(ArtifactCardModule, 'triggerFetchDownload').mockResolvedValue('white-musk-kit.zip');
     const onOpenArtifactId = vi.fn();
     const onNotify = vi.fn();
@@ -259,16 +261,86 @@ describe('DeliverableKitBundleCard', () => {
     expect(bundle?.textContent).toContain('下载 ZIP');
     expect(bundle?.querySelector('[data-artifact-id="design:p1"]')?.getAttribute('data-active')).toBe('true');
 
-    // Clicking a deliverable row previews it in the right pane
+    // Clicking a deliverable row previews it in the right pane and emits chat_action_card v2 click
     const motionRowBtn = bundle!.querySelector<HTMLButtonElement>('[data-artifact-id="motion:m1"] .om-sa-kit-bundle-row-main')!;
     await act(async () => motionRowBtn.click());
     expect(onOpenArtifactId).toHaveBeenCalledWith('motion:m1');
+    expect(v2ClickSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        page: 'chat',
+        area: 'chat_action_card',
+        element: 'open_detail',
+        option_value: 'motion_project',
+        position: 2,
+        work_id: 'm1',
+      }),
+      expect.objectContaining({ studio: 'super_agent', workType: 'motion' }),
+    );
 
-    // Clicking the top CTA triggers 1-click ZIP download
+    // Clicking the top CTA triggers 1-click ZIP download with chat_action_card v2 attribution
     const zipBtn = bundle!.querySelector<HTMLButtonElement>('.om-sa-kit-bundle-cta')!;
     await act(async () => zipBtn.click());
     expect(downloadSpy).toHaveBeenCalledWith(zipDownloadUrl, 'white-musk-kit.zip');
     expect(onNotify).toHaveBeenCalledWith(expect.stringContaining('white-musk-kit.zip'), 'info');
+    expect(v2ClickSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        page: 'chat',
+        area: 'chat_action_card',
+        element: 'download_package',
+        option_value: 'kit_zip',
+        work_id: 'p1',
+      }),
+      expect.objectContaining({ studio: 'super_agent', workType: 'design' }),
+    );
+  });
+
+  it('attributes 402 ZIP refusals to ads only for scenario bundles and leaves generic workspace kits unforced', async () => {
+    vi.spyOn(ArtifactCardModule, 'triggerFetchDownload')
+      .mockRejectedValueOnce(Object.assign(new Error('Insufficient credits'), { status: 402 }))
+      .mockRejectedValueOnce(Object.assign(new Error('Insufficient credits'), { status: 402 }));
+
+    const genericZip: SuperAgentArtifact = {
+      ...zipArtifact,
+      id: 'zip:generic',
+      downloadUrl: apiUrl('files/workspace-bundle.zip'),
+    };
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <DeliverablesTurnGroup
+            deliverableArtifacts={[prototypeArtifact, zipArtifact]}
+            heroDeliverables={[prototypeArtifact, zipArtifact]}
+            supportingAssets={[]}
+            heroPreviewGallery={[]}
+            useHeroSingleLayout={false}
+            chatId="chat-kit-ads"
+            onOpenArtifactId={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('.om-sa-kit-bundle-cta')!.click());
+    expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'balance', studioId: 'ads' });
+
+    closeMonetizationGate();
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <DeliverablesTurnGroup
+            deliverableArtifacts={[prototypeArtifact, genericZip]}
+            heroDeliverables={[prototypeArtifact, genericZip]}
+            supportingAssets={[]}
+            heroPreviewGallery={[]}
+            useHeroSingleLayout={false}
+            chatId="chat-kit-generic"
+            onOpenArtifactId={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('.om-sa-kit-bundle-cta')!.click());
+    expect(getMonetizationGateSnapshot()?.studioId).not.toBe('ads');
   });
 
   it('renders a 1-click client-packed ZIP card with contact thumbnails for multi-media full kits without a server ZIP', async () => {
@@ -445,7 +517,7 @@ describe('DeliverableKitBundleCard', () => {
         return Response.json({ ok: true });
       }),
     );
-    configureTrackingV2(
+    trackingV2.configureTrackingV2(
       buildBrowserTrackingRuntimeConfig({
         protocol: 'v2',
         env: 'test',
@@ -476,7 +548,7 @@ describe('DeliverableKitBundleCard', () => {
     try {
       await act(async () => root.render(renderTree()));
       await act(async () => root.render(renderTree()));
-      await flushTrackingV2();
+      await trackingV2.flushTrackingV2();
 
       const views = sent.filter(e => e.event_name === 'element_viewed');
       expect(views).toHaveLength(1);
@@ -493,7 +565,7 @@ describe('DeliverableKitBundleCard', () => {
       const cta = host.querySelector<HTMLButtonElement>('[data-kit-expand-card] button')!;
       expect(cta).not.toBeNull();
       await act(async () => cta.click());
-      await flushTrackingV2();
+      await trackingV2.flushTrackingV2();
 
       expect(onExpandToFullKit).toHaveBeenCalledExactlyOnceWith(imageArtifact);
       const clicks = sent.filter(e => e.event_name === 'element_clicked');
@@ -509,7 +581,7 @@ describe('DeliverableKitBundleCard', () => {
         },
       });
     } finally {
-      resetTrackingV2ForTests();
+      trackingV2.resetTrackingV2ForTests();
       vi.unstubAllGlobals();
     }
   });

@@ -14,7 +14,8 @@ export async function provisionBoundAdsHeroRun(options: {
   visualStyle?: string;
   uploadedPhoto?: UploadedSeedReference | null;
   skippedSteps: readonly string[];
-}): Promise<ScenarioRun | null> {
+  onCreateError?: (err: unknown) => boolean;
+}): Promise<{ run: ScenarioRun | null; aborted: boolean }> {
   let ensuredRun: ScenarioRun | null = null;
   try {
     const briefPayload: Record<string, string | string[]> = {
@@ -33,8 +34,11 @@ export async function provisionBoundAdsHeroRun(options: {
     });
     ensuredRun = created.run;
   } catch (err) {
+    if (options.onCreateError?.(err)) {
+      return { run: null, aborted: true };
+    }
     console.warn('[marketing-studio] scenarioClient.create failed; launching Super Agent without bound run', err);
-    return null;
+    return { run: null, aborted: false };
   }
 
   if (options.uploadedPhoto && ensuredRun) {
@@ -79,5 +83,5 @@ export async function provisionBoundAdsHeroRun(options: {
   if (ensuredRun) {
     writeSavedOutputsPanelPref(ensuredRun.id, true);
   }
-  return ensuredRun;
+  return { run: ensuredRun, aborted: false };
 }

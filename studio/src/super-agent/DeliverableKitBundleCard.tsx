@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
-import { sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
+import type { V2WorkType } from '../../../tracking/v2/enums';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { DeliverableExportUpsell } from './DeliverableExportUpsell';
@@ -27,6 +29,28 @@ function isZipBundleArtifact(artifact: SuperAgentArtifact): boolean {
   if (artifact.kind !== 'workspace-file' || !artifact.downloadUrl) return false;
   const lower = (artifact.filePath ?? artifact.title).toLowerCase();
   return lower.endsWith('.zip');
+}
+
+function isScenarioBundleUrl(url: string): boolean {
+  return /\/scenarios\/bundles\//.test(url);
+}
+
+function resolveArtifactWorkType(artifact: SuperAgentArtifact | undefined): V2WorkType {
+  switch (artifact?.kind) {
+    case 'design-project':
+    case 'asset-image':
+      return 'design';
+    case 'web':
+      return 'website';
+    case 'motion-project':
+    case 'motion-export':
+    case 'asset-video':
+      return 'motion';
+    case 'game-project':
+      return 'game';
+    default:
+      return 'other';
+  }
 }
 
 const STANDALONE_MEDIA_KIT_KINDS = new Set<SuperAgentArtifact['kind']>([
@@ -169,6 +193,17 @@ function DeliverableKitBundleCard({
 
   const handleDownloadZip = useCallback(async () => {
     if (!hasZip || downloadingZip) return;
+    const primaryWorkId = sanitizeV2EntityId(primaryProject?.projectId);
+    trackV2ElementClicked(
+      {
+        page: 'chat',
+        area: 'chat_action_card',
+        element: 'download_package',
+        option_value: 'kit_zip',
+        ...(primaryWorkId ? { work_id: primaryWorkId } : {}),
+      },
+      { studio: 'super_agent', workType: resolveArtifactWorkType(primaryProject) },
+    );
     setDownloadingZip(true);
     try {
       if (zipArtifact?.downloadUrl) {
@@ -196,11 +231,16 @@ function DeliverableKitBundleCard({
         }
       }
     } catch (error) {
-      onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
+      const gateContext = zipArtifact?.downloadUrl && isScenarioBundleUrl(zipArtifact.downloadUrl)
+        ? { pageName: 'creative_studio' as const, studioId: 'ads', modality: 'all' as const }
+        : { pageName: 'creative_studio' as const, modality: 'all' as const };
+      if (!handleMonetizationGateError(error, gateContext)) {
+        onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
+      }
     } finally {
       setDownloadingZip(false);
     }
-  }, [cloud, downloadingZip, hasZip, kitTitle, onNotify, packableArtifacts, t, zipArtifact]);
+  }, [cloud, downloadingZip, hasZip, kitTitle, onNotify, packableArtifacts, primaryProject, t, zipArtifact]);
 
   const handleDownloadSingleItem = useCallback(async (artifact: SuperAgentArtifact) => {
     if (downloadingItemId) return;
@@ -220,6 +260,18 @@ function DeliverableKitBundleCard({
   }, [cloud, downloadingItemId, onNotify, t]);
 
   const handleOpenEditor = useCallback((artifact: SuperAgentArtifact) => {
+    const workId = sanitizeV2EntityId(artifact.projectId);
+    const optionValue = sanitizeSnakeEnum(artifact.kind);
+    trackV2ElementClicked(
+      {
+        page: 'chat',
+        area: 'chat_action_card',
+        element: 'open_in_editor',
+        ...(optionValue ? { option_value: optionValue } : {}),
+        ...(workId ? { work_id: workId } : {}),
+      },
+      { studio: 'super_agent', workType: resolveArtifactWorkType(artifact) },
+    );
     if (!artifact.projectId) {
       onOpenArtifactId(artifact.id);
       return;
@@ -295,7 +347,22 @@ function DeliverableKitBundleCard({
                   variant="plain"
                   className="om-sa-kit-bundle-thumb"
                   aria-label={entry.artifact.title}
-                  onClick={() => onOpenArtifactId(entry.artifact.id)}
+                  onClick={() => {
+                    const workId = sanitizeV2EntityId(entry.artifact.projectId);
+                    const optionValue = sanitizeSnakeEnum(entry.artifact.kind);
+                    trackV2ElementClicked(
+                      {
+                        page: 'chat',
+                        area: 'chat_action_card',
+                        element: 'open_detail',
+                        position: index + 1,
+                        ...(optionValue ? { option_value: optionValue } : {}),
+                        ...(workId ? { work_id: workId } : {}),
+                      },
+                      { studio: 'super_agent', workType: resolveArtifactWorkType(entry.artifact) },
+                    );
+                    onOpenArtifactId(entry.artifact.id);
+                  }}
                 >
                   {entry.isVideo ? (
                     <video src={entry.url} muted playsInline preload="metadata" />
@@ -317,7 +384,7 @@ function DeliverableKitBundleCard({
         )}
 
         <div className="om-sa-kit-bundle-list" role="list">
-          {listedDeliverables.map(artifact => {
+          {listedDeliverables.map((artifact, index) => {
             const meta = artifactDeliverableMeta(artifact);
             const isActive = Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id);
             const isEditable =
@@ -339,7 +406,22 @@ function DeliverableKitBundleCard({
                   type="button"
                   variant="plain"
                   className="om-sa-kit-bundle-row-main"
-                  onClick={() => onOpenArtifactId(artifact.id)}
+                  onClick={() => {
+                    const workId = sanitizeV2EntityId(artifact.projectId);
+                    const optionValue = sanitizeSnakeEnum(artifact.kind);
+                    trackV2ElementClicked(
+                      {
+                        page: 'chat',
+                        area: 'chat_action_card',
+                        element: 'open_detail',
+                        position: index + 1,
+                        ...(optionValue ? { option_value: optionValue } : {}),
+                        ...(workId ? { work_id: workId } : {}),
+                      },
+                      { studio: 'super_agent', workType: resolveArtifactWorkType(artifact) },
+                    );
+                    onOpenArtifactId(artifact.id);
+                  }}
                 >
                   <span className="om-sa-kit-bundle-row-icon" aria-hidden="true">
                     <RemixIcon name={meta.icon} size={15} />

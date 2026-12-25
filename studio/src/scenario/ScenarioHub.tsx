@@ -1,12 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type RefObject } from 'react';
-import type { ScenarioId, ScenarioCategory } from '../../../shared/scenarios';
-import { findScenario, scenarioConcisePrompt } from '../../../shared/scenarios';
+import {
+  findScenario,
+  type ScenarioCategory,
+  type ScenarioId,
+} from '../../../shared/scenarios';
+import type { ScenarioRun } from '../../../shared/scenario-runs';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { activeSignupGrant } from '../../../shared/signup-grant';
-import { buildSuperAgentHandoff, type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
-import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
+import { buildAdsHeroHandoffPayload } from './adsHeroHandoff';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { handleAdsMonetizationError } from './adsMonetization';
 import { preloadSuperAgentHandoffTargets } from '../motion/superAgentHandoff';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
@@ -26,7 +30,6 @@ import { AdsHeroComposer, type HeroAgentSelection, type HeroPhotoState } from '.
 import { AdsHeroKitStage } from './AdsHeroKitStage';
 import { AdsHubCampaignMenu } from './AdsHubCampaignMenu';
 import {
-  buildAdsHeroGuidanceLines,
   FULL_KIT_FALLBACK_NOTICE,
   HERO_CHANNEL_OPTIONS,
   HERO_STYLE_OPTIONS,
@@ -54,7 +57,7 @@ import {
 } from './AdsTemplateCollection';
 import { AdsTemplateRecreateDialog, type AdsTemplateDraft, type RecreateSinglePayload } from './AdsTemplateRecreateDialog';
 import { findCuratedAdTemplateById } from './adsTemplateLayout';
-import { reportAdsClick, reportAdsHubPageView } from './adsTracking';
+import { reportAdsClick } from './adsTracking';
 import { curatedAdArtwork, type CuratedAdTemplate } from './curatedAdTemplates';
 import type { StudioSceneId } from './scenarioStudios';
 import '../../../packages/design-system/studio/discovery.css';
@@ -121,16 +124,6 @@ export function ScenarioHub({
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
   const hubScrollRef = useRef<HTMLElement>(null);
   const templatesSectionRef = useRef<HTMLElement>(null);
-  const trackedActiveRef = useRef(false);
-
-  useEffect(() => {
-    if (active && !trackedActiveRef.current) {
-      trackedActiveRef.current = true;
-      reportAdsHubPageView(hasProject);
-    } else if (!active) {
-      trackedActiveRef.current = false;
-    }
-  }, [active, hasProject]);
 
   const [localSkillId, setLocalSkillId] = useState<string | null>(skillId);
   useEffect(() => {
@@ -345,8 +338,11 @@ export function ScenarioHub({
             }
           : prev,
       );
-    } catch {
+    } catch (err) {
       setHeroPhoto(prev => (prev && prev.previewUrl === previewUrl ? null : prev));
+      if (handleAdsMonetizationError(err, { modality: 'image', onRetry: () => uploadHeroPhotoFile(file) })) {
+        return;
+      }
       toast.showToast(t('Could not upload {name}', { name: displayName }), 'error', 'feedback');
     }
   };
@@ -390,7 +386,7 @@ export function ScenarioHub({
     void uploadHeroPhotoFile(file);
   };
 
-  const handleHeroStart = async (overrideBrief?: string) => {
+  const handleHeroStart = async (overrideBrief?: string, options?: { isRetry?: boolean }) => {
     if (heroSubmitting) return;
     if (heroPhoto?.uploading) {
       toast.showToast(t('Uploading product image, please wait a moment'), 'info', 'feedback');
@@ -430,11 +426,13 @@ export function ScenarioHub({
     const activeStyleLabel = t(activeHeroStyle.labelKey);
     const activeStyleSub = t(activeHeroStyle.subKey);
 
-    reportAdsClick('ads_hero', 'try_prompt', {
-      sceneId: targetId,
-      filterValue: activeHeroChannel.id,
-      promptEdited: Boolean(trimmed || hasPhoto),
-    });
+    if (!options?.isRetry) {
+      reportAdsClick('ads_hero', 'try_prompt', {
+        sceneId: targetId,
+        filterValue: activeHeroChannel.id,
+        promptEdited: Boolean(trimmed || hasPhoto),
+      });
+    }
 
     if (chrome?.openInSuperAgent) {
       setHeroSubmitting(true);
@@ -450,61 +448,29 @@ export function ScenarioHub({
 
         const skippedSteps = resolveSkippedStepsForChannel(activeHeroChannel.id, targetId);
 
-        const ensuredRun = workflowsEnabled && !cloudGuest && scenarioDef
-          ? await provisionBoundAdsHeroRun({
-              requestToken,
-              targetId,
-              chatTitle,
-              idea: ideaPart || visiblePrompt,
-              aspect: activeHeroChannel.aspect,
-              locale,
-              urlPart,
-              visualStyle: activeHeroStyle.id !== 'auto' ? `${activeStyleLabel} — ${activeStyleSub}` : undefined,
-              uploadedPhoto: heroPhoto?.uploaded ?? null,
-              skippedSteps,
-            })
-          : null;
-
-        const extraAttachments: SuperAgentResourceAttachment[] = [];
-        if (heroPhoto?.uploaded) {
-          const ref = heroPhoto.uploaded.reference;
-          extraAttachments.push({
-            id: ref.assetId,
-            kind: 'asset',
-            title: heroPhoto.uploaded.name,
-            subtitle: t('Product reference'),
-            modality: 'image',
-            versionId: ref.versionId,
-            previewUrl: assetMediaUrl(ref.assetId, ref.versionId),
+        let ensuredRun: ScenarioRun | null = null;
+        if (workflowsEnabled && !cloudGuest && scenarioDef) {
+          const provisioned = await provisionBoundAdsHeroRun({
+            requestToken,
+            targetId,
+            chatTitle,
+            idea: ideaPart || visiblePrompt,
+            aspect: activeHeroChannel.aspect,
+            locale,
+            urlPart,
+            visualStyle: activeHeroStyle.id !== 'auto' ? `${activeStyleLabel} — ${activeStyleSub}` : undefined,
+            uploadedPhoto: heroPhoto?.uploaded ?? null,
+            skippedSteps,
+            onCreateError: err =>
+              handleAdsMonetizationError(err, {
+                sceneId: targetId,
+                modality: 'all',
+                onRetry: () => handleHeroStart(overrideBrief, { isRetry: true }),
+              }),
           });
+          if (provisioned.aborted) return;
+          ensuredRun = provisioned.run;
         }
-
-        const styleRefTitle = heroStyleTemplate ? t(heroStyleTemplate.titleEn) : null;
-        const styleRefPrompt = heroStyleTemplate
-          ? (locale === 'zh-CN' ? (heroStyleTemplate.promptZh || heroStyleTemplate.promptEn) : (heroStyleTemplate.promptEn || heroStyleTemplate.promptZh))
-          : null;
-
-        const contextTags: SuperAgentContextTag[] = [
-          {
-            kind: 'mode',
-            label: t('Marketing Studio · {channel}', { channel: activeChannelTrigger }),
-            source: 'explicit',
-            tone: 'agent',
-          },
-          ...(styleRefTitle
-            ? [{
-                kind: 'param' as const,
-                label: t('Style · {title}', { title: styleRefTitle }),
-                source: 'explicit' as const,
-              }]
-            : activeHeroStyle.id !== 'auto'
-              ? [{
-                  kind: 'param' as const,
-                  label: activeStyleLabel,
-                  source: 'explicit' as const,
-                }]
-              : []),
-        ];
 
         const isQuickHero = activeHeroChannel.id === 'quick-hero';
         const activeGrant = cloudGuest ? undefined : activeSignupGrant(account?.signupGrantUsage);
@@ -512,72 +478,30 @@ export function ScenarioHub({
           .filter(model => model.requestKind === 'image_generations')
           .map(model => model.modelId || model.publicModelId)
           .filter((id): id is string => Boolean(id));
-        const baseWorkflowInstructions = scenarioDef
-          ? scenarioConcisePrompt(scenarioDef, ensuredRun, { customPrompt: visiblePrompt, locale })
-          : '';
-        const adsGuidanceLines = buildAdsHeroGuidanceLines({
-          isQuickHero,
+        const payload = buildAdsHeroHandoffPayload({
+          scenarioDef,
+          ensuredRun,
+          visiblePrompt,
+          chatTitle,
+          requestToken,
+          locale,
+          urlPart,
+          uploadedPhoto: heroPhoto?.uploaded ?? null,
+          heroStyleTemplate,
+          channelAspect: activeHeroChannel.aspect,
+          workflowChannel: activeHeroChannel.id,
           activeChannelLabel,
+          activeChannelTrigger,
           activeChannelSub,
-          aspect: activeHeroChannel.aspect,
-          signupGrantImageModels,
-          preferStarterCreditModel: !isPaidPlan || account?.hasBalance === false,
-          styleRefTitle,
-          styleRefPrompt,
           activeStyleId: activeHeroStyle.id,
           activeStyleLabel,
           activeStyleSub,
-          urlPart,
-          uploadedPhoto: heroPhoto?.uploaded
-            ? {
-                assetId: heroPhoto.uploaded.reference.assetId,
-                versionId: heroPhoto.uploaded.reference.versionId,
-                name: heroPhoto.uploaded.name,
-              }
-            : null,
+          isQuickHero,
+          signupGrantImageModels,
+          preferStarterGrantModels: !isPaidPlan || account?.hasBalance === false,
+          agentSelection: heroAgentSelectionRef.current ?? undefined,
+          t,
         });
-
-        const hiddenInstructions = [baseWorkflowInstructions, adsGuidanceLines]
-          .filter(Boolean)
-          .join('\n\n');
-
-        const basePayload: SuperAgentHandoffPayload = scenarioDef
-          ? buildSuperAgentHandoff(
-              {
-                kind: 'workflow',
-                id: scenarioDef.id,
-                title: t(scenarioDef.title),
-                subtitle: t(scenarioDef.subtitle),
-                category: scenarioDef.category,
-                workflowChannel: activeHeroChannel.id,
-                ...(ensuredRun ? { runId: ensuredRun.id } : {}),
-                ...(extraAttachments.length > 0 ? { attachments: extraAttachments } : {}),
-              },
-              {
-                prompt: visiblePrompt,
-                hiddenInstructions,
-                contextTags,
-                locale,
-                autoSend: true,
-                newChat: true,
-              },
-            )
-          : {
-              prompt: visiblePrompt,
-              hiddenInstructions,
-              ...(extraAttachments.length > 0 ? { attachments: extraAttachments } : {}),
-              contextTags,
-              autoSend: true,
-              newChat: true,
-            };
-
-        const payload: SuperAgentHandoffPayload = {
-          ...basePayload,
-          title: chatTitle,
-          interactionTrack: 'direct',
-          requestId: isQuickHero ? `ads-hub-quick-${requestToken}` : `ads-hub-${requestToken}`,
-          ...(heroAgentSelectionRef.current ? { agentSelection: heroAgentSelectionRef.current } : {}),
-        };
 
         markAuthenticatedStudioUse();
         chrome.openInSuperAgent(payload);

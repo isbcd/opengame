@@ -257,6 +257,8 @@ export type SuperAgentHandoffPayload = {
   contextTags?: SuperAgentContextTag[];
   initialArtifact?: Partial<SuperAgentArtifact>;
   mode?: 'game' | 'design' | 'website' | 'motion' | 'deck' | 'image' | 'media' | 'audio';
+  /** Originating studio surface for monetization gate copy and attribution when `mode` delegates to another runtime domain (e.g. Marketing Studio launching `design-full-chain`). */
+  sourceStudio?: 'ads' | 'game' | 'motion' | 'design';
   designModule?: SuperAgentDesignModuleId;
   motionOptions?: SuperAgentMotionHandoffOptions;
   title?: string;

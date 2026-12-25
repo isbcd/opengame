@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import { assetMediaUrl, type AssetReference } from '../../../shared/asset-library';
@@ -8,7 +8,8 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { uploadLibraryAsset } from '../motion/assetClient';
 import '../motion/sceneDiscovery.css';
-import { reportAdsClick, reportAdsRecreateModalShown, reportAdsRecreateV2Click } from './adsTracking';
+import { reportAdsClick, reportAdsDismiss, reportAdsRecreateModalShown, reportAdsRecreateV2Click } from './adsTracking';
+import { resolveCuratedTemplateTrackingModality } from './adsTemplateLayout';
 import { formatKitStyleTitle } from './adsKitStyleCatalog';
 import type { CuratedAdTemplate } from './curatedAdTemplates';
 import { MARKETPLACE_TEMPLATE_IDS } from './marketplaceImageTemplates';
@@ -70,12 +71,15 @@ export function AdsTemplateRecreateDialog({
   const isZh = locale.toLowerCase().startsWith('zh');
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const shownTemplateRef = useRef<string | null>(null);
-  const closeWithReason = (method: 'close_button' | 'backdrop' | 'escape_key') => {
-    reportAdsRecreateV2Click(template.id, 'dismiss', method);
+  const isVideoTemplate = Boolean(template.previewVideo) || template.createModality === 'video';
+  const templateTrackingModality = resolveCuratedTemplateTrackingModality(template);
+  const templateLegacyModality: 'image' | 'video' = templateTrackingModality === 'video' ? 'video' : 'image';
+  const dismissWith = useCallback((reason: 'close_button' | 'backdrop' | 'escape_key') => {
+    reportAdsDismiss('template_detail', reason, { templateId: template.id, modality: templateTrackingModality });
     onClose();
-  };
-  useDialogBehavior({ open: true, containerRef: dialogRef, onClose: () => closeWithReason('escape_key') });
-  const isVideoTemplate = Boolean(template.previewVideo);
+  }, [onClose, template.id, templateTrackingModality]);
+  const dismissByEscape = useCallback(() => dismissWith('escape_key'), [dismissWith]);
+  useDialogBehavior({ open: true, containerRef: dialogRef, onClose: dismissByEscape });
   const localizedTitle = t(template.titleEn);
   const kitStyleTitle = (isVideoTemplate || MARKETPLACE_TEMPLATE_IDS.has(template.id))
     ? localizedTitle
@@ -163,10 +167,20 @@ export function AdsTemplateRecreateDialog({
   useEffect(() => {
     if (shownTemplateRef.current === template.id) return;
     shownTemplateRef.current = template.id;
-    reportAdsRecreateModalShown(template.id);
-  }, [template.id]);
+    reportAdsRecreateModalShown(template.id, templateTrackingModality);
+  }, [template.id, templateTrackingModality]);
 
   const canCycle = Boolean(onStep && totalCount && totalCount > 1);
+
+  const stepShowcase = useCallback((delta: -1 | 1) => {
+    reportAdsClick('ads_recreate', delta < 0 ? 'detail_previous' : 'detail_next', {
+      templateId: template.id,
+      modality: templateLegacyModality,
+      workTypeHint: templateTrackingModality,
+      ...(typeof currentIndex === 'number' ? { position: currentIndex } : {}),
+    });
+    onStep?.(delta);
+  }, [currentIndex, onStep, template.id, templateLegacyModality, templateTrackingModality]);
 
   useEffect(() => {
     if (!canCycle) return;
@@ -176,21 +190,24 @@ export function AdsTemplateRecreateDialog({
       if (isEditing) return;
       if (event.key === 'ArrowLeft') {
         event.preventDefault();
-        reportAdsRecreateV2Click(template.id, 'open_template', 'prev');
-        onStep?.(-1);
+        stepShowcase(-1);
       } else if (event.key === 'ArrowRight') {
         event.preventDefault();
-        reportAdsRecreateV2Click(template.id, 'open_template', 'next');
-        onStep?.(1);
+        stepShowcase(1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [canCycle, onStep, template.id]);
+  }, [canCycle, stepShowcase]);
 
   const handleCopyPrompt = () => {
     if (!promptText.trim()) return;
-    reportAdsRecreateV2Click(template.id, 'copy_brief');
+    reportAdsClick('ads_recreate', 'copy_prompt', {
+      templateId: template.id,
+      modality: templateLegacyModality,
+      workTypeHint: templateTrackingModality,
+      promptEdited: promptText !== defaultPrompt,
+    });
     void navigator.clipboard?.writeText(promptText).then(() => {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
@@ -247,7 +264,7 @@ export function AdsTemplateRecreateDialog({
       aria-modal="true"
       aria-label={t('Style reference: {title}', { title: kitStyleTitle })}
       onClick={event => {
-        if (event.target === event.currentTarget) closeWithReason('backdrop');
+        if (event.target === event.currentTarget) dismissWith('backdrop');
       }}
     >
       <div className="om-hub-lightbox-shell">
@@ -257,10 +274,7 @@ export function AdsTemplateRecreateDialog({
             variant="plain"
             className="om-hub-lightbox-nav"
             aria-label={t('Previous showcase')}
-            onClick={() => {
-              reportAdsRecreateV2Click(template.id, 'open_template', 'prev');
-              onStep?.(-1);
-            }}
+            onClick={() => stepShowcase(-1)}
           >
             <RemixIcon name="arrow-left-s-line" size={22} />
           </Button>
@@ -311,10 +325,7 @@ export function AdsTemplateRecreateDialog({
                       variant="plain"
                       className="om-hub-lightbox-close"
                       aria-label={t('Previous showcase')}
-                      onClick={() => {
-                        reportAdsRecreateV2Click(template.id, 'open_template', 'prev');
-                        onStep?.(-1);
-                      }}
+                      onClick={() => stepShowcase(-1)}
                     >
                       <RemixIcon name="arrow-left-s-line" size={18} />
                     </Button>
@@ -323,10 +334,7 @@ export function AdsTemplateRecreateDialog({
                       variant="plain"
                       className="om-hub-lightbox-close"
                       aria-label={t('Next showcase')}
-                      onClick={() => {
-                        reportAdsRecreateV2Click(template.id, 'open_template', 'next');
-                        onStep?.(1);
-                      }}
+                      onClick={() => stepShowcase(1)}
                     >
                       <RemixIcon name="arrow-right-s-line" size={18} />
                     </Button>
@@ -337,7 +345,7 @@ export function AdsTemplateRecreateDialog({
                   variant="plain"
                   className="om-hub-lightbox-close"
                   aria-label={t('Close')}
-                  onClick={() => closeWithReason('close_button')}
+                  onClick={() => dismissWith('close_button')}
                 >
                   <RemixIcon name="close-line" size={18} />
                 </Button>
@@ -396,7 +404,7 @@ export function AdsTemplateRecreateDialog({
                     className="om-ads-lightbox-upload-remove"
                     aria-label={t('Remove product photo')}
                     onClick={() => {
-                      reportAdsRecreateV2Click(template.id, 'dismiss', 'product_photo');
+                      reportAdsRecreateV2Click(template.id, 'dismiss', 'product_photo', { modality: templateTrackingModality });
                       setProductPhoto(null);
                     }}
                   >
@@ -409,7 +417,7 @@ export function AdsTemplateRecreateDialog({
                   variant="plain"
                   className="om-ads-lightbox-upload-trigger"
                   onClick={() => {
-                    reportAdsRecreateV2Click(template.id, 'upload_asset');
+                    reportAdsRecreateV2Click(template.id, 'upload_asset', undefined, { modality: templateTrackingModality });
                     productInputRef.current?.click();
                   }}
                 >
@@ -440,7 +448,7 @@ export function AdsTemplateRecreateDialog({
                   aria-expanded={promptExpanded}
                   onClick={() => {
                     const next = !promptExpanded;
-                    reportAdsRecreateV2Click(template.id, 'toggle_instruction', next ? 'on' : 'off');
+                    reportAdsRecreateV2Click(template.id, 'toggle_instruction', next ? 'on' : 'off', { modality: templateTrackingModality });
                     setPromptExpanded(next);
                   }}
                 >
@@ -490,11 +498,12 @@ export function AdsTemplateRecreateDialog({
                     disabled={productUploadPendingOrFailed}
                     className="om-hub-lightbox-cta om-ads-recreate-primary"
                     onClick={() => {
-                      reportAdsClick('ads_recreate', 'open_studio', {
+                      reportAdsClick('ads_recreate', 'start_use', {
                         templateId: template.id,
                         sceneId: targetScenarioId,
                         templateAction: 'open_edit',
                         modality: isSingleVideoPrimary ? 'video' : 'image',
+                        workTypeHint: templateTrackingModality,
                         promptEdited: promptWasEdited,
                       });
                       onCreateSingle({
@@ -521,6 +530,7 @@ export function AdsTemplateRecreateDialog({
                         templateId: template.id,
                         sceneId: targetScenarioId,
                         templateAction: 'recreate_submit',
+                        workTypeHint: templateTrackingModality,
                         promptEdited: promptWasEdited,
                       });
                       if (draft) draft.current = null;
@@ -540,6 +550,10 @@ export function AdsTemplateRecreateDialog({
                     reportAdsClick('ads_recreate', 'open_studio', {
                       templateId: template.id,
                       sceneId: targetScenarioId,
+                      templateAction: 'recreate_submit',
+                      modality: isVideoTemplate ? 'video' : 'image',
+                      workTypeHint: templateTrackingModality,
+                      promptEdited: promptWasEdited,
                     });
                     if (draft) draft.current = null;
                     onUpgradeToKit(targetScenarioId, styleOnlyPayload);
@@ -558,10 +572,7 @@ export function AdsTemplateRecreateDialog({
             variant="plain"
             className="om-hub-lightbox-nav"
             aria-label={t('Next showcase')}
-            onClick={() => {
-              reportAdsRecreateV2Click(template.id, 'open_template', 'next');
-              onStep?.(1);
-            }}
+            onClick={() => stepShowcase(1)}
           >
             <RemixIcon name="arrow-right-s-line" size={22} />
           </Button>
