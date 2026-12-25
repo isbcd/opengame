@@ -24,3 +24,21 @@ export function agentOwnerHeaders(owner?: GuestAgentOwner): Record<string, strin
     'x-studio-draft-workspace-id': owner.workspace,
   };
 }
+
+// The sign-in page can be opened in a copied tab. Only one fresh return may claim the Send.
+const redirectKey = 'om:sa-login-return.v1';
+export function issueAgentReturn() {
+  const ticket = crypto.randomUUID();
+  localStorage.setItem(redirectKey, ticket);
+  return ticket;
+}
+
+export async function claimAgentReturn(ticket: string) {
+  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+  if (navigation?.type !== 'navigate' || new URL(navigation.name).searchParams.has('auth_cancelled')) return false;
+  return navigator.locks.request(redirectKey, () => {
+    if (localStorage.getItem(redirectKey) !== ticket) return false;
+    localStorage.removeItem(redirectKey);
+    return true;
+  });
+}

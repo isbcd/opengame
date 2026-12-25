@@ -17,7 +17,7 @@ interface Options {
   onEmailExpired?: () => void;
   onExchanging?: () => void;
   disconnect: (providerFailed: boolean) => void;
-  beforeRedirect: (blocked: boolean) => void;
+  beforeRedirect: (blocked: boolean) => void | false;
   complete: (result: { method: 'provider' } | { method: 'email'; ownerEpoch?: number }, account: import('./cloudAccountTypes').CloudAccountSummary) => void;
   cancel: () => void;
 }
@@ -43,7 +43,8 @@ export function beginStudioLogin(options: Options) {
     if (!current()) return;
     abort();
     cancelAuthPendingIntent();
-    options.beforeRedirect(blocked);
+    // Stay on this page when a redirect would discard local attachments.
+    if (options.beforeRedirect(blocked) === false) return options.cancel();
     const login = new URL(buildLoginUrl(options.returnTo, attribution), location.origin);
     // An interrupted email exchange must never silently adopt a different browser account.
     if (emailSelected) login.searchParams.set('prompt', 'login');

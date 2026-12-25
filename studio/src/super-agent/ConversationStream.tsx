@@ -168,7 +168,7 @@ import { CreationHome } from './CreationHome';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { hostedPopupApi } from '../utils/hostedPopup';
 import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
-import { confirmedAgentOwner, ownsAgentSend, type GuestAgentOwner } from './guestAgentSend';
+import { claimAgentReturn, confirmedAgentOwner, issueAgentReturn, ownsAgentSend, type GuestAgentOwner } from './guestAgentSend';
 import { getPrivateSwrIdentity } from '../motion/swrCache';
 import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
@@ -179,6 +179,8 @@ import { hasUntouchedExample, manualDraft, type ComposerExample } from './compos
 // A cloud guest's draft, kept across the sign-in page round trip started from the send button (OPEND-6277 / OPEND-6439 / OPEND-6463).
 const GUEST_SEND_DRAFT_KEY = 'om:sa-guest-send-draft';
 type GuestSendDraft = {
+  sendTicket?: string;
+  reviewOwner?: boolean;
   text: string;
   example: boolean;
   gameTemplate: GameCard | null;
@@ -1343,7 +1345,9 @@ export function ConversationStream({
   const [pendingSend, setPendingSend] = useState<{
     owner: GuestAgentOwner; identity: string; returnTo: string; requestId: string; resources: string; savedAt: number;
   } | null>(null);
-  const resourceIdentity = JSON.stringify([attachments, inlineMentions, localMotionFiles.map(file => [file.name, file.size, file.lastModified])]);
+  const resourceIdentity = useMemo(() => JSON.stringify([
+    attachments.map(resourceKey), inlineMentions.map(resourceKey), localMotionFiles.map(file => [file.name, file.size, file.lastModified]),
+  ]), [attachments, inlineMentions, localMotionFiles]);
   const notifyUnsent = (message: string) => onNotify ? onNotify(message, 'error') : onError(message);
   const guestSignInIntentRef = useRef<string | null>(null);
   const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id, starterTemplate?.id, cloneUrl]);
@@ -1371,7 +1375,7 @@ export function ConversationStream({
         area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId,
       }, { studio: studioId ?? 'super_agent', workType: studioId === 'game' ? 'game' : 'none' });
     }
-    const draft: GuestSendDraft = {
+    const draft = {
       text,
       example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
       gameTemplate,
@@ -1382,7 +1386,7 @@ export function ConversationStream({
       ...(appliedMoneyDefaultPortraitRef.current ? { appliedMoneyDefaultPortrait: true } : {}),
       returnTo: currentReturnToPath(),
       savedAt: Date.now(),
-    };
+    } satisfies GuestSendDraft;
     const hasSavedDraft = Boolean(draft.text.trim() || draft.gameTemplate || draft.projectStarterId || cloneUrl);
     const serializedDraft = JSON.stringify(draft);
     const saveRedirectDraft = () => {
@@ -1404,8 +1408,21 @@ export function ConversationStream({
         returnTo: currentReturnToPath(),
         ...(studioId ? { attribution: { studioId } } : {}),
         onAgentLogin: agentSend ? account => {
-          if (!isCurrentDraft() || !matchesAuthReturnPath(draft.returnTo!)) return;
+          if (!isCurrentDraft() || !matchesAuthReturnPath(draft.returnTo)) return;
           guestSignInIntentRef.current = null;
+          if (typeof account === 'string') {
+            const checkAttachments = Boolean(attachments.length || inlineMentions.length || localMotionFiles.length || uploading);
+            if (checkAttachments) {
+              notifyUnsent(t('Check your attachments before sending. Your message was not sent.'));
+              return false;
+            }
+            const reviewOwner = account === 'interrupted' || Boolean(initialOwner);
+            try {
+              const sendTicket = !reviewOwner ? issueAgentReturn() : undefined;
+              writeStorage('session', GUEST_SEND_DRAFT_KEY, JSON.stringify({ ...draft, reviewOwner, sendTicket }));
+            } catch { saveRedirectDraft(); }
+            return;
+          }
           const owner = confirmedAgentOwner(account);
           if (!owner || !ownsAgentSend(owner) || (initialOwner && initialOwner !== getPrivateSwrIdentity())) {
             notifyUnsent(t('Your account or workspace changed. Review your draft before sending.'));
@@ -1415,8 +1432,8 @@ export function ConversationStream({
             openBalanceGate({ reason: 'insufficient_balance', pageName: 'explore' });
             return;
           }
-          setPendingSend({ owner, identity: guestDraftIdentity, returnTo: draft.returnTo!, requestId: crypto.randomUUID(),
-            resources: resourceIdentity, savedAt: draft.savedAt! });
+          setPendingSend({ owner, identity: guestDraftIdentity, returnTo: draft.returnTo, requestId: crypto.randomUUID(),
+            resources: resourceIdentity, savedAt: draft.savedAt });
         } : undefined,
         onBeforeAuthRedirect: () => {
           if (isCurrentDraft()) saveRedirectDraft();
@@ -1644,7 +1661,7 @@ export function ConversationStream({
 
   // Back from the sign-in page started by the send button: put the guest's draft back once (OPEND-6277),
   // with its picked template and, for a prefilled "make a game based on …", the same replaceable example.
-  // Authentication only restores the draft. The next Send must be an explicit user action.
+  // A text backup alone never authorizes a send. A blocked popup can also carry a single-use ticket.
   // A hosted redirect can mount before the account summary arrives. Wait for the owner
   // reset before consuming the draft. A confirmed guest can also return after cancellation.
   const awaitingCloudIdentity = getCachedCloudDisklessMode() && !cloudGuest && !getPrivateSwrIdentity();
@@ -1698,6 +1715,29 @@ export function ConversationStream({
     } else if (saved.text.trim()) {
       setText(saved.text);
       composerRef.current?.setPlainText(saved.text);
+    }
+    if (saved.reviewOwner) {
+      notifyUnsent(t('Your account or workspace changed. Review your draft before sending.'));
+    } else if (!cloudGuest && isHomeComposer && saved.sendTicket && saved.returnTo && saved.savedAt &&
+        Date.now() - saved.savedAt < 10 * 60_000 && !picked && !saved.modeId) {
+      const { sendTicket, returnTo, savedAt, text: original } = saved;
+      const returnOwner = getPrivateSwrIdentity();
+      const scope = effectiveScopeKey;
+      const identity = JSON.stringify([scope, original, undefined, undefined, saved.projectStarterId, '']);
+      void claimAgentReturn(sendTicket).then(async claimed => {
+        if (!claimed || !mountedRef.current || !activeRef.current || !matchesAuthReturnPath(returnTo)) return;
+        const { readHostedAccountSummary } = await import('../motion/AccountSettings');
+        const account = await readHostedAccountSummary(true, true);
+        const owner = confirmedAgentOwner(account);
+        if (!mountedRef.current || !activeRef.current || !matchesAuthReturnPath(returnTo)) return;
+        if (!owner || !ownsAgentSend(owner) || returnOwner !== getPrivateSwrIdentity()) {
+          notifyUnsent(t('Your account or workspace changed. Review your draft before sending.'));
+        } else if (account.hasBalance === false) {
+          openBalanceGate({ reason: 'insufficient_balance', pageName: 'explore' });
+        } else {
+          setPendingSend({ owner, identity, returnTo, requestId: sendTicket, resources: resourceIdentity, savedAt });
+        }
+      }).catch(() => notifyUnsent(t('Could not update account')));
     }
     const restoredWorkId = picked ? sanitizeV2EntityId(picked.id) : undefined;
     if (!routeCtx.suppressed) {
@@ -2845,7 +2885,7 @@ export function ConversationStream({
       notifyUnsent(t('Your account or workspace changed. Review your draft before sending.'));
       return;
     }
-    if (resources !== resourceIdentity || uploadBatchItems.some(item => item.status === 'failed')) {
+    if (resources !== resourceIdentity || uploadBatchItems.some(item => item.status === 'failed' || item.status === 'skipped')) {
       setPendingSend(null);
       notifyUnsent(t('Check your attachments before sending. Your message was not sent.'));
       return;

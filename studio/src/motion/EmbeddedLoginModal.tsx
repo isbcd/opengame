@@ -69,7 +69,7 @@ function preserveDraft(props: EntitlementPromoModalProps, returnTo: string, save
   clearGuestStudioAutoSubmit();
   const pending = props.pendingRedirectDraft;
   if (pending && savePending) saveAuthPendingDraft({ ...pending, returnTo, autoResume: false });
-  props.onBeforeAuthRedirect?.();
+  if (!props.onAgentLogin) props.onBeforeAuthRedirect?.();
   const draft = readAuthPendingDraft();
   if (draft?.autoResume) saveAuthPendingDraft({ ...draft, autoResume: false });
 }
@@ -121,6 +121,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   // The signal identifies one email attempt in memory. A restart cannot reclaim a consumed click.
   const interactionOwner = useRef<'guest' | AbortSignal | null>('guest');
   const openingProviderStarted = useRef(false);
+  const providerBusy = useRef(false);
   const automatic = Boolean(props.onGenerationLogin || props.onAgentLogin);
   const cancelInteraction = () => {
     if (!automatic && !props.onOfferContinue && !isGameInteraction(props.pendingRedirectDraft)) return;
@@ -195,6 +196,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     return () => target.removeEventListener('resize', revealField);
   }, [props.open]);
   useEffect(() => {
+    providerBusy.current = false;
     setEmailExpired(false);
     setProviderFailed(false);
     if (!props.open) { openingProviderStarted.current = false; interactionOwner.current = 'guest'; setSavedEmail(''); return; }
@@ -224,11 +226,13 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           setRedirecting(true);
           saveForRedirect.current();
           // A failed or mismatched exchange must not carry consent into a second sign-in.
-          if (generation && generation === latest.current.onGenerationLogin && interactionOwner.current === 'guest' &&
-              (blocked || !openingProviderStarted.current)) generation('redirect');
+          const carry = interactionOwner.current === 'guest' && (blocked || !openingProviderStarted.current);
+          if (carry && generation && generation === latest.current.onGenerationLogin) generation('redirect');
+          if (agent && agent === latest.current.onAgentLogin) return agent(carry ? 'redirect' : 'interrupted');
         },
         cancel: () => latest.current.onClose(),
         disconnect: failed => {
+          providerBusy.current = false;
           setProviderFailed(failed);
           setRedirecting(false);
         },
@@ -413,6 +417,8 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
             reportPrimaryClick();
           } : undefined}
           onProvider={direct ? provider => {
+            if (providerBusy.current) return;
+            providerBusy.current = true;
             setProviderFailed(false);
             // A provider may sever its opener while the same login is still in progress.
             // Retire the opening click only when the user actually starts another attempt.
@@ -423,8 +429,8 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
             void direct.popup(provider);
           } : hosted}
           onHostedRecovery={direct?.fallback ?? hosted}
-          hostedRecoveryNotice={props.onAgentLogin ? t('Message saved. It will be sent automatically after you sign in.')
-            : props.onGenerationLogin ? t('Draft saved. Generation will start automatically after you sign in.')
+          hostedRecoveryNotice={interactionOwner.current && props.onAgentLogin ? t('Message saved. It will be sent automatically after you sign in.')
+            : interactionOwner.current && props.onGenerationLogin ? t('Draft saved. Generation will start automatically after you sign in.')
             : !configuration.embeddedEmailEnabled && configuration.providers.includes('email') ? t('Email sign-in continues on OpenDesign.') : undefined}
           onRestart={restart}
           termsUrl="https://open-design.ai/terms" privacyUrl="https://open-design.ai/privacy"
