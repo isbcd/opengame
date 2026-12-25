@@ -132,6 +132,19 @@ describe('HtmlCommunityDetailModal', () => {
     });
   });
 
+  it('localizes the Chinese FAQ heading and remix action', async () => {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<I18nProvider locale="zh-CN"><HtmlCommunityDetailModal openComments
+        itemId="item-1" poolItems={SAMPLE_ITEMS} onClose={() => {}} onRemix={() => {}}
+        onItemUpdated={() => {}} onSelectTopic={() => {}} /></I18nProvider>);
+    });
+    const copy = document.querySelector('.om-html-detail-seo-fold')?.textContent;
+    expect(copy).toContain('作品介绍与常见问题');
+    expect(copy).toContain('做同款');
+    expect(copy).not.toContain('Remix');
+  });
+
   it('shows a posted reply to another reply in the original thread', async () => {
     const reply = { ...SAMPLE_COMMENT, id: 'reply', parentId: SAMPLE_COMMENT.id, body: 'Agreed' };
     const nested = { ...reply, id: 'nested', parentId: reply.id, body: 'Thank you' };
