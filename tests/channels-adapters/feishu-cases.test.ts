@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CLOUD_API_PREFIX } from '../../shared/api-paths.ts';
+import { Hono } from 'hono';
+import { CLOUD_API_PREFIX, LEGACY_API_PREFIX } from '../../shared/api-paths.ts';
+import { assetMediaUrl } from '../../shared/asset-library.ts';
 import { normalizeChannelConfig } from '../../shared/channels.ts';
-import { buildFeishuCardPayload } from '../../src/channels/adapters/feishu-cards.ts';
+import { buildFeishuCardPayload, uploadFeishuMedia } from '../../src/channels/adapters/feishu-cards.ts';
 import { parseFeishuEventPayload } from '../../src/channels/adapters/feishu.ts';
 import { getChannelAdapter } from '../../src/channels/adapters/index.ts';
 import { createCloudChannelAdapters } from '../../src/channels/cloud-adapters.ts';
@@ -10,6 +12,7 @@ import { createChannelInteraction, markProgressMessageFinalized } from '../../sr
 import {
   buildPersonalAgentOutboundMessage,
   formatArtifactsLinks,
+  resolveMediaForReply,
 } from '../../src/channels/router-helpers.ts';
 import { createLocalChannelCoordinator } from '../../src/channels/stores/redis-coord.ts';
 import type {
@@ -20,6 +23,8 @@ import type {
   OutboundChannelMessage,
 } from '../../src/channels/types.ts';
 import { createChannelRouter } from '../../src/channels/router.ts';
+import { CloudError } from '../../src/contracts/errors.ts';
+import { createAssetReadAliasRoutes } from '../../src/routes/assets.ts';
 
 export function registerFeishuAdapterTests() {
 
@@ -269,10 +274,15 @@ test('Feishu Card 2.0 wraps 4 link buttons into 2x2 bisect rows with localized n
   });
 
   // 3 deduplicated localized numbered download buttons + 打开 Odi = 4 buttons, zero raw English "Download ..."
+  // Legacy /cloud-api/assets/... download links are also canonicalized to mounted /motion-api/assets/... URLs.
   assert.equal(outbound.links?.length, 4);
   assert.deepEqual(
     outbound.links!.map((l) => l.label),
     ['下载图片 1', '下载图片 2', '下载图片 3', '打开 Odi'],
+  );
+  assert.equal(
+    outbound.links![0]!.url,
+    `https://studio.example.test${assetMediaUrl('a1', 'v1')}?download=1`,
   );
 
   // Feishu Card 2.0 splits 4 link buttons into two 2-column bisect rows (never 4 buttons on 1 row)
@@ -405,7 +415,7 @@ test('Cloud channel runner reads Shelf _outputs image bytes for inline Feishu pr
   assert.equal(revokedRead, null);
   assert.equal(readModelCalls.length, 0, 'Rejected reads must never invoke bridge.readModelFile');
 
-  // 2. formatArtifactsLinks prefers confirmed /cloud-api/assets/.../file?download=1 and omits unindexed internal file-content URLs
+  // 2. formatArtifactsLinks prefers confirmed /motion-api/assets/.../file?download=1 and omits unindexed internal file-content URLs
   const links = formatArtifactsLinks(
     {
       chatId: 'de742c11-8252-4a89-8610-e503310eebdd',
@@ -420,6 +430,12 @@ test('Cloud channel runner reads Shelf _outputs image bytes for inline Feishu pr
           assetId: 'asset-poster-1',
           versionId: 'ver-poster-1',
           url: '/cloud-api/super-agent/file-content?chatId=de742c11-8252-4a89-8610-e503310eebdd&rootKey=workspace%3Ade742c11-8252-4a89-8610-e503310eebdd&path=assets%2Fposter-1.png&raw=1',
+        },
+        {
+          id: 'art-persisted-cloud-prefix',
+          kind: 'asset-image',
+          title: 'Persisted Legacy Prefix Poster',
+          downloadUrl: '/cloud-api/assets/asset-poster-2/versions/ver-poster-2/file?download=1',
         },
         {
           id: 'art-unindexed',
@@ -438,9 +454,18 @@ test('Cloud channel runner reads Shelf _outputs image bytes for inline Feishu pr
     false,
     'External channel buttons must not expose internal workspace file-content API links',
   );
+  assert.equal(
+    links.some((l) => l.url.includes('/cloud-api/assets/')),
+    false,
+    'Outbound channel download links must canonicalize /cloud-api/assets/ to /motion-api/assets/',
+  );
   assert.ok(
-    links.some((l) => l.label === '下载图片' && l.url === 'https://studio.example.test/cloud-api/assets/asset-poster-1/versions/ver-poster-1/file?download=1'),
-    'Confirmed library asset should emit localized Download button pointing to /cloud-api/assets/.../file?download=1',
+    links.some((l) => l.label === '下载图片 1' && l.url === `https://studio.example.test${assetMediaUrl('asset-poster-1', 'ver-poster-1')}?download=1`),
+    `Confirmed library asset should emit localized Download button pointing to ${LEGACY_API_PREFIX}/assets/.../file?download=1`,
+  );
+  assert.ok(
+    links.some((l) => l.label === '下载图片 2' && l.url === `https://studio.example.test${assetMediaUrl('asset-poster-2', 'ver-poster-2')}?download=1`),
+    `Persisted ${CLOUD_API_PREFIX}/assets/... downloadUrl should be canonicalized to ${LEGACY_API_PREFIX}/assets/.../file?download=1`,
   );
 });
 
@@ -900,6 +925,359 @@ test('channel interaction awaitInitialAck exposes placeholder/reaction, guards l
     { releaseTimers: true, checkStillRunning: async () => false },
   );
   assert.equal(crossReplicaPatches, 0, 'handOffBackground must not patch once checkStillRunning reports job is terminal');
+});
+
+test('Feishu Card 2.0 img schema, multipart image MIME/extension, thumbnail fallback, and read-only /cloud-api/assets alias work end-to-end (OPEND-8923)', async () => {
+  // 1. Feishu Card 2.0 img element uses scale_type: "fit_horizontal" (not deprecated Schema 1.0 mode)
+  const card = buildFeishuCardPayload(
+    { chatId: 'oc_1', title: 'Poster Ready', cardTone: 'done', text: 'Here is your poster.' },
+    [{ imageKey: 'img_v3_poster_1', alt: 'poster.png' }],
+  );
+  const elements = (card.body as { elements: Array<Record<string, unknown>> }).elements;
+  const imgEl = elements.find((el) => el.tag === 'img');
+  assert.ok(imgEl, 'Expected Card 2.0 img element');
+  assert.equal(imgEl.img_key, 'img_v3_poster_1');
+  assert.equal(imgEl.scale_type, 'fit_horizontal');
+  assert.equal(imgEl.preview, true);
+  assert.equal('mode' in imgEl, false, 'Schema 2.0 img element must not emit legacy mode property');
+
+  // 2. uploadFeishuMedia sets explicit image MIME + filename extension and routes >10MB unindexed images to im/v1/files
+  const feishuChannel = makeTestChannel();
+  const capturedUploads: Array<{ path: string; fieldName: string; fileName: string; fileType: string; size: number }> = [];
+  const uploadFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const pathname = new URL(String(url)).pathname;
+    const form = init?.body as FormData;
+    const isImage = pathname.endsWith('/im/v1/images');
+    const fileEntry = form.get(isImage ? 'image' : 'file') as File;
+    capturedUploads.push({
+      path: pathname,
+      fieldName: isImage ? 'image' : 'file',
+      fileName: fileEntry.name,
+      fileType: fileEntry.type,
+      size: fileEntry.size,
+    });
+    return Response.json({
+      code: 0,
+      data: isImage ? { image_key: 'img_v3_norm_1' } : { file_key: 'file_v3_big_1' },
+    });
+  }) as typeof fetch;
+
+  const smallPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const oversizePng = Buffer.alloc(10 * 1024 * 1024 + 16, 1);
+  const uploaded = await uploadFeishuMedia(
+    feishuChannel,
+    'tok-upload',
+    {
+      chatId: 'oc_1',
+      text: 'Outputs ready',
+      media: [
+        { kind: 'image', filename: 'Purple Planet Poster', mimeType: 'image/png', bytes: smallPng },
+        { kind: 'image', filename: 'ultra-4k-poster.png', mimeType: 'image/png', bytes: oversizePng },
+      ],
+    },
+    uploadFetch,
+  );
+  assert.equal(uploaded.uploadedImages.length, 1);
+  assert.equal(uploaded.uploadedImages[0]!.imageKey, 'img_v3_norm_1');
+  assert.equal(uploaded.uploadedFiles.length, 1);
+  assert.equal(uploaded.uploadedFiles[0]!.fileKey, 'file_v3_big_1');
+  assert.deepEqual(capturedUploads[0], {
+    path: '/open-apis/im/v1/images',
+    fieldName: 'image',
+    fileName: 'Purple Planet Poster.png',
+    fileType: 'image/png',
+    size: smallPng.byteLength,
+  });
+  assert.equal(capturedUploads[1]!.path, '/open-apis/im/v1/files');
+
+  // 3. readArtifactBytes scans all URL candidates, falls back to w960 JPEG thumbnail on >10MB or AVIF, and resolveMediaForReply classifies image files
+  const jpegThumb = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  const thumbCalls: Array<{ assetId: string; versionId: string; spec?: string }> = [];
+  let avifStreamClosed = false;
+  const { channelRunner } = createCloudChannelAdapters({
+    cloudBridgeEnabled: false,
+    loadBridge: async () => { throw new Error('unused'); },
+    resolveChannelSession: () => undefined,
+    resolveTrackingActor: async () => undefined,
+    authStore: { findMembership: async () => ({ role: 'editor' } as never) },
+    authMode: 'session',
+    assets: {
+      openAssetVersionFile: async (_actor, ref) => {
+        if (ref.assetId === 'asset-oversize') {
+          throw new CloudError('QUOTA_EXCEEDED', 'Too large for inline upload', { status: 413 });
+        }
+        if (ref.assetId === 'asset-avif') {
+          const body = (async function* () {
+            try {
+              yield Buffer.from('avif-raw');
+            } finally {
+              avifStreamClosed = true;
+            }
+          })();
+          return {
+            metadata: { filename: 'hero.avif', mimeType: 'image/avif' } as never,
+            status: 200,
+            contentLength: 16,
+            body,
+          };
+        }
+        if (ref.assetId === 'asset-avif-uncached') {
+          return {
+            metadata: { filename: 'uncached.avif', mimeType: 'image/avif' } as never,
+            status: 200,
+            contentLength: 16,
+            body: (async function* () { yield Buffer.from('avif-raw'); })(),
+          };
+        }
+        if (ref.assetId === 'asset-png-fallback') {
+          throw new CloudError('QUOTA_EXCEEDED', 'Too large for inline upload', { status: 413 });
+        }
+        return {
+          metadata: { filename: 'poster.png', mimeType: 'image/png' } as never,
+          status: 200,
+          contentLength: smallPng.byteLength,
+          body: (async function* () { yield smallPng; })(),
+        };
+      },
+      openAssetThumbnail: async (_actor, ref, opts) => {
+        thumbCalls.push({ assetId: ref.assetId, versionId: ref.versionId, spec: opts?.spec });
+        if (ref.assetId === 'asset-avif-uncached') {
+          return {
+            contentType: 'image/avif',
+            contentLength: 8,
+            etag: '"avif-raw"',
+            cached: false,
+            body: (async function* () { yield Buffer.from('avif-raw'); })(),
+          };
+        }
+        if (ref.assetId === 'asset-png-fallback') {
+          return {
+            contentType: 'image/png',
+            contentLength: smallPng.byteLength,
+            etag: '"png-raw"',
+            cached: false,
+            body: (async function* () { yield smallPng; })(),
+          };
+        }
+        return {
+          contentType: 'image/jpeg',
+          contentLength: jpegThumb.byteLength,
+          etag: '"thumb"',
+          cached: true,
+          body: (async function* () { yield jpegThumb; })(),
+        };
+      },
+    },
+    publishApprovals: { require: async () => null },
+    appOrigin: 'https://studio.example.test',
+  });
+
+  // Scans previewUrl even when downloadUrl is non-asset
+  const fromPreview = await channelRunner.readArtifactBytes!(
+    { workspaceId: 'ws-1', ownerId: 'u-1' },
+    'chat-1',
+    {
+      id: 'art-preview-scan',
+      kind: 'file',
+      title: 'Poster File',
+      mimeType: 'image/png',
+      downloadUrl: 'https://studio.example.test/agent/chat-1',
+      previewUrl: assetMediaUrl('asset-ok', 'ver-ok'),
+    },
+  );
+  assert.ok(fromPreview);
+  assert.deepEqual(fromPreview.bytes, smallPng);
+
+  // Oversize (>10MB) falls back to w960 JPEG thumbnail
+  const oversizeLoaded = await channelRunner.readArtifactBytes!(
+    { workspaceId: 'ws-1', ownerId: 'u-1' },
+    'chat-1',
+    {
+      id: 'art-big',
+      kind: 'asset-image',
+      title: 'Huge Poster',
+      downloadUrl: `${assetMediaUrl('asset-oversize', 'ver-big')}?download=1`,
+    },
+  );
+  assert.ok(oversizeLoaded);
+  assert.equal(oversizeLoaded.mimeType, 'image/jpeg');
+  assert.equal(oversizeLoaded.filename, 'Huge Poster.jpg');
+  assert.deepEqual(oversizeLoaded.bytes, jpegThumb);
+
+  // Unsupported AVIF closes original async generator stream and falls back to w960 JPEG thumbnail
+  const avifLoaded = await channelRunner.readArtifactBytes!(
+    { workspaceId: 'ws-1', ownerId: 'u-1' },
+    'chat-1',
+    {
+      id: 'art-avif',
+      kind: 'asset-image',
+      title: 'Avif Poster',
+      downloadUrl: `${assetMediaUrl('asset-avif', 'ver-avif')}?download=1`,
+    },
+  );
+  assert.ok(avifLoaded);
+  assert.equal(avifStreamClosed, true, 'Skipped AVIF async generator stream must run finally cleanup before thumbnail fallback');
+  assert.equal(avifLoaded.mimeType, 'image/jpeg');
+
+  // Uncached thumbnail returning unsupported AVIF is rejected instead of mislabeled as .jpg; uncached PNG keeps .png
+  const avifUncached = await channelRunner.readArtifactBytes!(
+    { workspaceId: 'ws-1', ownerId: 'u-1' },
+    'chat-1',
+    {
+      id: 'art-avif-uncached',
+      kind: 'asset-image',
+      title: 'Uncached Avif',
+      downloadUrl: `${assetMediaUrl('asset-avif-uncached', 'ver-u1')}?download=1`,
+    },
+  );
+  assert.equal(avifUncached, null, 'Uncached AVIF fallback must be rejected rather than mislabeled as JPEG');
+
+  const pngFallback = await channelRunner.readArtifactBytes!(
+    { workspaceId: 'ws-1', ownerId: 'u-1' },
+    'chat-1',
+    {
+      id: 'art-png-fallback',
+      kind: 'asset-image',
+      title: 'Oversize Png',
+      downloadUrl: `${assetMediaUrl('asset-png-fallback', 'ver-p1')}?download=1`,
+    },
+  );
+  assert.ok(pngFallback);
+  assert.equal(pngFallback.mimeType, 'image/png');
+  assert.equal(pngFallback.filename, 'Oversize Png.png');
+  assert.deepEqual(thumbCalls.map((c) => c.spec), ['w960', 'w960', 'w960', 'w960']);
+
+  // Protocol-relative URLs (//evil.example/... and /\evil.example/...) are rejected by origin checks
+  const protoRelAsset = await channelRunner.readArtifactBytes!(
+    { workspaceId: 'ws-1', ownerId: 'u-1' },
+    'chat-1',
+    {
+      id: 'art-proto-rel',
+      kind: 'asset-image',
+      downloadUrl: '//evil.example.test/cloud-api/assets/asset-ok/versions/ver-ok/file',
+    },
+  );
+  assert.equal(protoRelAsset, null, 'Protocol-relative asset URL must not bypass origin validation');
+
+  const protoRelLinks = formatArtifactsLinks(
+    {
+      chatId: 'chat-1',
+      state: 'idle',
+      assistantText: 'done',
+      approvals: [],
+      artifacts: [
+        {
+          id: 'art-evil-1',
+          kind: 'asset-image',
+          downloadUrl: '//evil.example.test/cloud-api/assets/a1/versions/v1/file?download=1',
+        },
+        {
+          id: 'art-evil-2',
+          kind: 'asset-image',
+          downloadUrl: '/\\evil.example.test/cloud-api/assets/a2/versions/v2/file?download=1',
+        },
+      ],
+    },
+    'https://studio.example.test',
+    undefined,
+    true,
+  );
+  assert.equal(
+    protoRelLinks.some((l) => l.url.includes('/assets/a1/') || l.url.includes('/assets/a2/')),
+    false,
+    'Protocol-relative cross-origin URLs must never be rewritten into same-origin asset links',
+  );
+
+  // resolveMediaForReply includes image-typed file artifacts and emits kind="image"
+  const media = await resolveMediaForReply(
+    {
+      store: {} as ChannelStorePort,
+      coordinator: createLocalChannelCoordinator(),
+      runner: channelRunner,
+      publicOrigin: 'https://studio.example.test',
+    },
+    { workspaceId: 'ws-1', ownerId: 'u-1' },
+    'chat-1',
+    [
+      {
+        id: 'art-file-img',
+        kind: 'file',
+        title: 'Delivered Poster',
+        mimeType: 'image/png',
+        previewUrl: assetMediaUrl('asset-ok', 'ver-ok'),
+      },
+    ],
+  );
+  assert.equal(media.length, 1);
+  assert.equal(media[0]!.kind, 'image');
+
+  // 4. Read-only /cloud-api/assets/:id/versions/:vid/file alias enforces workspace auth and blocks writes
+  let activeAuth: { workspaceId: string; userId: string; role: 'editor'; scopes: string[]; authMode: 'session'; authMethod: 'session_cookie'; entry: 'web' } | undefined;
+  const aliasHost = new Hono();
+  aliasHost.route(
+    '/cloud-api/assets',
+    createAssetReadAliasRoutes({
+      assetService: {
+        getAssetVersionMetadata: async () => ({
+          filename: 'poster.png',
+          mimeType: 'image/png',
+          sizeBytes: smallPng.byteLength,
+          etag: '"sha256:abc"',
+        }),
+        openAssetVersionFile: async () => ({
+          status: 200,
+          contentLength: smallPng.byteLength,
+          metadata: { filename: 'poster.png', mimeType: 'image/png', etag: '"sha256:abc"' },
+          body: (async function* () { yield smallPng; })(),
+        }),
+      } as never,
+      getAuth: () => activeAuth as never,
+    }),
+  );
+
+  // Unauthenticated -> 401
+  const unauthRes = await aliasHost.request('/cloud-api/assets/a1/versions/v1/file?download=1');
+  assert.equal(unauthRes.status, 401);
+
+  // Missing assets:read scope -> 403
+  activeAuth = { workspaceId: 'ws-1', userId: 'u-1', role: 'editor', scopes: ['projects:read'], authMode: 'session', authMethod: 'session_cookie', entry: 'web' };
+  const noScopeRes = await aliasHost.request('/cloud-api/assets/a1/versions/v1/file?download=1');
+  assert.equal(noScopeRes.status, 403);
+
+  // Authorized GET & HEAD -> 200 attachment
+  activeAuth = { workspaceId: 'ws-1', userId: 'u-1', role: 'editor', scopes: ['assets:read'], authMode: 'session', authMethod: 'session_cookie', entry: 'web' };
+  const okGet = await aliasHost.request('/cloud-api/assets/a1/versions/v1/file?download=1');
+  assert.equal(okGet.status, 200);
+  assert.match(okGet.headers.get('content-disposition') ?? '', /^attachment;/);
+  assert.deepEqual(Buffer.from(await okGet.arrayBuffer()), smallPng);
+
+  const okHead = await aliasHost.request('/cloud-api/assets/a1/versions/v1/file?download=1', { method: 'HEAD' });
+  assert.equal(okHead.status, 200);
+
+  // Write routes are NOT exposed on the read-only /cloud-api/assets alias -> 404
+  const postBlocked = await aliasHost.request('/cloud-api/assets/uploads/tickets', { method: 'POST' });
+  assert.equal(postBlocked.status, 404);
+  const deleteBlocked = await aliasHost.request('/cloud-api/assets/a1', { method: 'DELETE' });
+  assert.equal(deleteBlocked.status, 404);
+
+  // Unexpected internal errors return sanitized HTTP 500 without leaking raw error.message
+  const errAliasHost = new Hono();
+  errAliasHost.route(
+    '/cloud-api/assets',
+    createAssetReadAliasRoutes({
+      assetService: {
+        openAssetVersionFile: async () => {
+          throw new Error('secret-s3-bucket-credentials-leaked');
+        },
+      } as never,
+      getAuth: () => activeAuth as never,
+    }),
+  );
+  const errRes = await errAliasHost.request('/cloud-api/assets/a1/versions/v1/file');
+  assert.equal(errRes.status, 500);
+  const errBody = await errRes.json() as { code: string; error: string };
+  assert.equal(errBody.code, 'INTERNAL_ERROR');
+  assert.equal(errBody.error, 'Unexpected asset error');
 });
 
 

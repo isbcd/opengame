@@ -633,10 +633,6 @@
   flex-shrink: 0;
 }
 
-.om-pa-topbar + .om-pa-subview-bar {
-  margin-top: 106px;
-}
-
 :root[data-motion-ui][data-motion-studio] .om-pa-back-chat-btn {
   display: inline-flex;
   align-items: center;
