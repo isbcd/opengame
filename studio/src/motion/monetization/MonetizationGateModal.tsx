@@ -594,17 +594,22 @@ export function MonetizationGateModal() {
   const balanceText = account?.state === 'signed-in' && account.balance != null ? formatBalance(account.balance) : null;
   const quotaPercent = account?.state === 'signed-in' ? quotaShare(account.quota) : null;
   const billingNotice = resolveWorkspaceBillingNotice(hostedAccount);
-  const isTeamMemberBillingBlocked = billingNotice.isTeamNonOwner && isBalance && !isPlanNotIncluded && !chatModel;
+  const isTeamMemberBillingBlocked = billingNotice.isTeamNonOwner;
+  const isTeamMemberPlanGate = isTeamMemberBillingBlocked && (!isBalance || isPlanNotIncluded || chatModel);
   const isUltraTopUpOnly = isUltra && isBalance && !isPlanNotIncluded && !isPastDue && !isMediaQuota;
   const presentation = describeGatePresentation(isPlanNotIncluded ? { ...gate, kind: 'plan' } : gate, t, effectivePlanTier);
   const title = isTeamMemberBillingBlocked
-    ? (isPastDue ? t('Contact workspace owner about billing') : t('Workspace credits depleted'))
+    ? isTeamMemberPlanGate
+      ? (chatModel ? t('Upgrade plan for this model') : presentation.title)
+      : (isPastDue ? t('Contact workspace owner about billing') : t('Workspace credits depleted'))
     : chatModel ? t('Upgrade plan for this model') : isMediaQuota ? t('Plan quota') : presentation.title;
   let description: string | undefined = chatModel ? undefined : presentation.description;
   if (isTeamMemberBillingBlocked) {
-    description = isPastDue
-      ? t('This team workspace has a billing issue. Contact the workspace owner to update payment so generation can resume.')
-      : t('This team workspace is out of credits. Contact the workspace owner to top up credits, then click Check balance to continue.');
+    description = isTeamMemberPlanGate
+      ? t('This team workspace needs a higher plan to unlock this feature. Contact the workspace owner to upgrade, then click Check now to continue.')
+      : isPastDue
+        ? t('This team workspace has a billing issue. Contact the workspace owner to update payment so generation can resume.')
+        : t('This team workspace is out of credits. Contact the workspace owner to top up credits, then click Check balance to continue.');
   } else if (isMediaQuota) {
     description = isUltraMediaQuota ? undefined : t('Higher weekly quota and parallel builds with zero API key setup');
   } else if (isMediaTopUp) {
@@ -754,20 +759,20 @@ export function MonetizationGateModal() {
     : isResolution
       ? campaign
         ? [
-            t('Nano Banana 3 up to 4K / 8K & Magi-2 1080p unlimited'),
+            t('Nano Banana 3 up to 4K & Magi-2 1080p unlimited'),
             t('10 flagships unlimited up to 365 days across studios'),
             t('Annual Pro, Max & Ultra up to 60% off'),
           ]
         : [gateHighResPerk(gate, t), t('Higher weekly quota and parallel builds with zero API key setup')]
       : isMax
         ? [
-            t('8K output & up to 100 parallel builds on priority queue'),
+            t('4K output & up to 100 parallel builds on priority queue'),
             t('Up to $8,000/mo quota pool & 365-day unlimited flagship models'),
             campaign ? t('Go Ultra 60% off · from $200/mo') : t('Highest priority cloud builds with zero API key setup'),
           ]
         : isPro
           ? [
-              t('8K output, higher monthly quota pool & more parallel builds'),
+              t('4K output, higher monthly quota pool & more parallel builds'),
               t('10 flagships unlimited up to 365 days across studios'),
               campaign ? t('Annual Max & Ultra up to 60% off') : t('Priority cloud queue with zero API key setup'),
             ]
@@ -947,9 +952,13 @@ export function MonetizationGateModal() {
               <div className="om-mg-status" data-tone="warn" role="status" data-testid="monetization-gate-contact-owner">
                 <RiInformationLine size={15} />
                 <span>
-                  {billingNotice.workspaceName
-                    ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: billingNotice.workspaceName })
-                    : t('Only the workspace owner can top up credits or update billing.')}
+                  {isTeamMemberPlanGate
+                    ? billingNotice.workspaceName
+                      ? t('Only the owner of "{workspace}" can upgrade the plan or manage billing.', { workspace: billingNotice.workspaceName })
+                      : t('Only the workspace owner can upgrade the plan or manage billing.')
+                    : billingNotice.workspaceName
+                      ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: billingNotice.workspaceName })
+                      : t('Only the workspace owner can top up credits or update billing.')}
                 </span>
               </div>
             )}
@@ -1013,7 +1022,7 @@ export function MonetizationGateModal() {
                 disabled={checking}
                 onClick={handleManualCheck}
               >
-                <span>{t('Check balance')}</span>
+                <span>{isTeamMemberPlanGate ? t('Check now') : t('Check balance')}</span>
               </Button>
             ) : (
               <>

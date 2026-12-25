@@ -7,8 +7,10 @@ import { I18nProvider } from '../../i18n/I18n';
 import { V2RouteContext } from '../../router/V2RouteContext';
 import { setHostedSubscriptionAccount } from '../accountOffer';
 import { gatewayRequest } from '../gatewayClient';
-import { closeMonetizationGate, openBalanceGate } from './monetizationGateBus';
+import { closeMonetizationGate, openBalanceGate, openPlanGate, openResolutionGate } from './monetizationGateBus';
 import { MonetizationGateModal, resetResumedCheckoutsForTests } from './MonetizationGateModal';
+import { StudioFreeGateCard } from './StudioFreeGateCard';
+import { BlackFridayTopBanner, resetBlackFridayImpression } from '../BlackFridayTopBanner';
 
 vi.mock('../tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 vi.mock('../gatewayClient', () => ({
@@ -362,5 +364,152 @@ describe('OPEND-8240 MonetizationGateModal recharge recovery beyond 3 minutes', 
     });
     expect(document.querySelector('[data-testid="monetization-gate-contact-owner"]')).toBeNull();
     expect(document.querySelector('[data-testid="monetization-gate-cta"]')).not.toBeNull();
+  });
+
+  it('blocks self-serve upgrade CTA for team non-owners on plan and resolution gates and omits 8K copy (OPEND-9135, OPEND-9192)', async () => {
+    const onRecovered = vi.fn(async () => {});
+    setHostedSubscriptionAccount({
+      state: 'signed-in',
+      plan: 'free',
+      balance: '0.00',
+      activeWorkspace: {
+        id: 'ws_team_1',
+        slug: 'team-plus',
+        name: 'Team plus',
+        role: 'editor',
+        workspaceType: 'team',
+      },
+    });
+    currentSummary = { state: 'signed-in', plan: 'free', balance: '0.00' };
+
+    const route = {
+      arrival: { arrivalKey: 'studio:design', page: 'studio' as const, scene: 'design' as const, studio: 'design' as const, workType: 'design' as const },
+      suppressed: false,
+    };
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <V2RouteContext.Provider value={route}>
+            <MonetizationGateModal />
+          </V2RouteContext.Provider>
+        </I18nProvider>,
+      );
+    });
+
+    // 1. Plan gate (locked model e.g. seedream-5.5) for team non-owner
+    await act(async () => {
+      openPlanGate({
+        reason: 'plan_not_included',
+        requiredPlan: 'pro',
+        pageName: 'creative_studio',
+        studioId: 'design',
+        entryId: '88888888-8888-4888-8888-888888888888',
+        onRecovered,
+      });
+    });
+
+    const planDialog = document.querySelector<HTMLElement>('.om-mg-popup')!;
+    expect(planDialog).not.toBeNull();
+    expect(planDialog.getAttribute('data-role-notice')).toBe('team-member');
+    expect(document.querySelector('[data-testid="monetization-gate-cta"]')).toBeNull();
+    expect(document.querySelector('[data-testid="monetization-gate-promo"]')).toBeNull();
+    const planNotice = document.querySelector('[data-testid="monetization-gate-contact-owner"]');
+    expect(planNotice?.textContent).toContain('Team plus');
+    expect(planNotice?.textContent).toContain('Owner');
+
+    // Member clicks Check now after Owner upgrades to Pro -> resumes cleanly.
+    currentSummary = { state: 'signed-in', plan: 'pro', balance: '20.00' };
+    const checkBtn = document.querySelector<HTMLButtonElement>('[data-testid="monetization-gate-member-check"]')!;
+    expect(checkBtn).not.toBeNull();
+    await act(async () => {
+      checkBtn.click();
+      await Promise.resolve();
+    });
+    expect(onRecovered).toHaveBeenCalledTimes(1);
+
+    // 2. Resolution gate (4K) for team admin (non-owner)
+    closeMonetizationGate();
+    setHostedSubscriptionAccount({
+      state: 'signed-in',
+      plan: 'free',
+      balance: '0.00',
+      activeWorkspace: {
+        id: 'ws_team_1',
+        slug: 'team-plus',
+        name: 'Team plus',
+        role: 'admin',
+        workspaceType: 'team',
+      },
+    });
+    currentSummary = { state: 'signed-in', plan: 'free', balance: '0.00' };
+    await act(async () => {
+      openResolutionGate({
+        resolutionLabel: '4K',
+        pageName: 'creative_studio',
+        studioId: 'design',
+        entryId: '99999999-9999-4999-8999-999999999999',
+      });
+    });
+    expect(document.querySelector('[data-testid="monetization-gate-cta"]')).toBeNull();
+    expect(document.querySelector('[data-testid="monetization-gate-contact-owner"]')?.textContent).toContain('Team plus');
+
+    // 3. Resolution gate for personal owner shows perks with 4K copy and zero 8K claims (OPEND-9192)
+    closeMonetizationGate();
+    setHostedSubscriptionAccount({
+      state: 'signed-in',
+      plan: 'free',
+      balance: '0.00',
+      activeWorkspace: {
+        id: 'ws_personal',
+        slug: 'personal',
+        name: 'Personal',
+        role: 'owner',
+        workspaceType: 'personal',
+      },
+    });
+    await act(async () => {
+      openResolutionGate({
+        resolutionLabel: '4K',
+        pageName: 'creative_studio',
+        studioId: 'design',
+        entryId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      });
+    });
+    const resPopup = document.querySelector<HTMLElement>('.om-mg-popup')!;
+    expect(resPopup).not.toBeNull();
+    expect(document.querySelector('[data-testid="monetization-gate-cta"]')).not.toBeNull();
+    expect(resPopup.textContent).not.toMatch(/\b8K\b/i);
+  });
+
+  it('hides StudioFreeGateCard and BlackFridayTopBanner for team workspace non-owners (OPEND-9135)', async () => {
+    resetBlackFridayImpression();
+    setHostedSubscriptionAccount({
+      state: 'signed-in',
+      plan: 'free',
+      balance: '0.00',
+      activeWorkspace: {
+        id: 'ws_team_1',
+        slug: 'team-plus',
+        name: 'Team plus',
+        role: 'editor',
+        workspaceType: 'team',
+      },
+    });
+    const route = {
+      arrival: { arrivalKey: 'studio:design', page: 'studio' as const, scene: 'design' as const, studio: 'design' as const, workType: 'design' as const },
+      suppressed: false,
+    };
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <V2RouteContext.Provider value={route}>
+            <BlackFridayTopBanner trackingPage="explore" onClose={() => {}} />
+            <StudioFreeGateCard pageName="creative_studio" studioId="design" modality="image" />
+          </V2RouteContext.Provider>
+        </I18nProvider>,
+      );
+    });
+    expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
+    expect(container.querySelector('a')).toBeNull();
   });
 });

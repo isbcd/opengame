@@ -468,7 +468,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
   const grantState = account.error || account.account?.billingUnavailable || gateway?.signupGrantState === 'unknown'
     ? 'unknown' : signupGrantState(grant);
   const summaryText = nb3FreeView
-    ? t('Nano Banana 3 Lite generates 1K images. Upgrade for the flagship model and up to 8K resolution.')
+    ? t('Nano Banana 3 Lite generates 1K images. Upgrade for the flagship model and up to 4K resolution.')
     : t(hub.summary);
   const nb3GrantText = !nb3FreeView || (signedIn && account.account?.plan === 'go') || account.error ? undefined
     : account.account?.state === 'signed-out'
