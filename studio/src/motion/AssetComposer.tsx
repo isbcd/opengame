@@ -1,4 +1,4 @@
-import { consumeGenerationResume, prepareGenerationResume, snapshot, useGenerationClaim, usesGenerationDialog, type GenerationClaim, type GenerationResume } from './studioGenerationResume';
+import { canSendStudioDraft, consumeGenerationResume, prepareGenerationResume, snapshot, useGenerationClaim, usesGenerationDialog, type GenerationClaim, type GenerationResume } from './studioGenerationResume';
 import { studioDefaultValues } from './generationDefaults';
 import { useComposerGrant } from './useComposerGrant';
 import { useComposerUploads } from './useComposerUploads';
@@ -445,7 +445,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const claim = useGenerationClaim();
   const submitRef = useRef<(autoRetry?: boolean, resumed?: GenerationClaim) => Promise<void>>(async () => {});
   const submit = async (autoRetry = false, resumed?: GenerationClaim) => {
-    if (!resumed && claim.waiting.current) return;
+    if (!resumed && (claim.waiting.current || (cloudWeb && !canSendStudioDraft(account)))) return;
     if (resumed) {
       if (!active || selected?.id !== resumed.model || hostedGuest || autoSubmitDraftKey !== resumed.draftKey ||
           snapshot({ ...draft, batchCount: showStudioBatch ? batchCount : 1 }) !== resumed.input) return;
@@ -1038,7 +1038,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : exhaustedGrant ? { disabled: busy, onClick: () => openGrantPricing('quota_exhausted') }
     : hostedGuest
     ? { disabled: busy || uploadingReferences, onClick: () => void signInToGenerate() }
-    : { disabled: claim.pending || busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked, onClick: () => void submit() };
+    : { disabled: claim.pending || (cloudWeb && !canSendStudioDraft(account)) || busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked, onClick: () => void submit() };
   const generateLabel = t(guestGrantSignup && hostedGuest ? 'Sign in for free images'
     : exhaustedGrant ? 'Upgrade to Plus'
     : !hostedGuest && busy ? 'Submitting your idea…' : featureRule?.actionLabel ?? kind.action);

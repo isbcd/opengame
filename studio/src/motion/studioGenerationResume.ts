@@ -21,6 +21,14 @@ export function usesGenerationDialog() {
   return Boolean(hostedPopupApi) && !isDesktopApp();
 }
 
+// Keep the editor mounted during account refreshes, but never let the cached
+// scope alone authorize a manual send while the live account is unavailable.
+export function canSendStudioDraft(account: CloudAccountSummary | null) {
+  if (!usesGenerationDialog()) return true;
+  const owner = account && confirmedOwner(account);
+  return Boolean(owner && ownsSend(owner));
+}
+
 export function useGenerationClaim() {
   const waiting = useRef(false);
   const [pending, setPending] = useState(false);

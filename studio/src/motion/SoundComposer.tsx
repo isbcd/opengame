@@ -1,4 +1,4 @@
-import { consumeGenerationResume, prepareGenerationResume, snapshot, useGenerationClaim, usesGenerationDialog, type GenerationClaim, type GenerationResume } from './studioGenerationResume';
+import { canSendStudioDraft, consumeGenerationResume, prepareGenerationResume, snapshot, useGenerationClaim, usesGenerationDialog, type GenerationClaim, type GenerationResume } from './studioGenerationResume';
 import { useGenerationLogin } from './useGenerationLogin';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { CloudEmptyModelsNotice, isCloudEmptyCatalog, isUnifiedCloudGateway } from './ProviderSetupNotice';
@@ -278,7 +278,7 @@ export function SoundComposer({
   const claim = useGenerationClaim();
   const submitRef = useRef<(autoRetry?: boolean, resumed?: GenerationClaim) => Promise<void>>(async () => {});
   const submit = async (autoRetry = false, resumed?: GenerationClaim) => {
-    if (!resumed && claim.waiting.current) return;
+    if (!resumed && (claim.waiting.current || (cloudWeb && !canSendStudioDraft(account)))) return;
     if (resumed) {
       if (!active || selected?.id !== resumed.model || cloudGuestSubmit || cloudFreeUpgradeSubmit ||
           soundDraftKey !== resumed.draftKey || snapshot(draft) !== resumed.input) return;
@@ -927,7 +927,7 @@ export function SoundComposer({
           variant="plain"
           className="om-button om-creation-submit-button"
           data-primary
-          disabled={!canSubmit || claim.pending}
+          disabled={!canSubmit || claim.pending || (cloudWeb && !cloudGuestSubmit && !canSendStudioDraft(account))}
           onClick={() => void submitOrSignIn()}
         >
           <RemixIcon
