@@ -11,7 +11,7 @@
  * with the conversation (`remote.outputsShelfProjectId`), so its files stay reachable after the conversation takes on
  * a game and the project is no longer mounted.
  */
-import { CLOUD_API_PREFIX } from '../../../shared/api-paths.ts';
+import { assetMediaUrl } from '../../../shared/asset-library.ts';
 import { projectMountPath } from '../../../shared/agent-projects.ts';
 import { SUPER_AGENT_API, type SuperAgentArtifact, type SuperAgentChat } from '../../../shared/super-agent.ts';
 import { listShelfFilesAt, type ShelfClient, type ShelfFileEntry } from './client.ts';
@@ -146,7 +146,7 @@ export function reconcilePilotOutputArtifacts(params: {
     }
   }
   const libraryDownloadUrl = (assetId: string, versionId: string) =>
-    `${CLOUD_API_PREFIX}/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}/file?download=1`;
+    `${assetMediaUrl(assetId, versionId)}?download=1`;
   const visibleByPath = new Map<string, ShelfFileEntry>();
   for (const file of listedFiles) {
     if (!file.path || file.path.split('/').some(part => !part || part.startsWith('.'))) continue;

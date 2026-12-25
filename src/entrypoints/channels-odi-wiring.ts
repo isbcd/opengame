@@ -129,7 +129,8 @@ export type CreateChannelsAndOdiWiringInput = {
   cloudBridgeEnabled: boolean;
   loadBridge: () => Promise<CloudChannelBridgePort>;
   authStore: Pick<AuthStore, 'findMembership'>;
-  assets: Pick<AssetLibraryService, 'openAssetVersionFile'>;
+  assets: Pick<AssetLibraryService, 'openAssetVersionFile'>
+    & Partial<Pick<AssetLibraryService, 'getAssetVersionMetadata' | 'openAssetThumbnail'>>;
   publishApprovals: CloudPublishApprovalPort;
   appOrigin: string;
   publication?: CloudPublicationPort;

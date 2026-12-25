@@ -7,6 +7,51 @@ export type UploadedFeishuImage = { imageKey: string; alt: string };
 
 const FEISHU_MAX_MARKDOWN_TABLES = 2;
 const FEISHU_MAX_TABLE_DATA_ROWS = 5;
+const FEISHU_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
+const FEISHU_IMAGE_EXT_BY_MIME: Readonly<Record<string, string>> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'image/bmp': '.bmp',
+  'image/tiff': '.tiff',
+  'image/x-icon': '.ico',
+  'image/heic': '.heic',
+};
+
+const FEISHU_IMAGE_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  bmp: 'image/bmp',
+  tif: 'image/tiff',
+  tiff: 'image/tiff',
+  ico: 'image/x-icon',
+  heic: 'image/heic',
+};
+
+function normalizeFeishuImageUpload(
+  filename: string,
+  mimeType?: string,
+): { filename: string; mimeType: string } {
+  const trimmedName = (filename || '').trim() || 'image';
+  const extMatch = /\.([a-z0-9]{2,5})$/i.exec(trimmedName);
+  const rawExt = extMatch?.[1]?.toLowerCase() ?? '';
+  const cleanedMime = (mimeType || '').split(';')[0]?.trim().toLowerCase() ?? '';
+  const resolvedMime = (cleanedMime && FEISHU_IMAGE_EXT_BY_MIME[cleanedMime])
+    ? (cleanedMime === 'image/jpg' ? 'image/jpeg' : cleanedMime)
+    : (FEISHU_IMAGE_MIME_BY_EXT[rawExt] ?? 'image/png');
+  const expectedExt = FEISHU_IMAGE_EXT_BY_MIME[resolvedMime] ?? '.png';
+  const extMime = rawExt ? FEISHU_IMAGE_MIME_BY_EXT[rawExt] : undefined;
+  const resolvedFilename = extMime === resolvedMime
+    ? trimmedName
+    : `${trimmedName.replace(/\.[a-z0-9]{2,5}$/i, '') || 'image'}${expectedExt}`;
+  return { filename: resolvedFilename, mimeType: resolvedMime };
+}
 
 export function feishuBaseUrl(domain?: 'feishu' | 'lark'): string {
   return domain === 'lark'
@@ -299,7 +344,7 @@ export function buildFeishuCardPayload(
       tag: 'img',
       img_key: img.imageKey,
       alt: { tag: 'plain_text', content: (img.alt || 'Image').slice(0, 60) },
-      mode: 'fit_horizontal',
+      scale_type: 'fit_horizontal',
       preview: true,
     });
   }
@@ -447,12 +492,15 @@ async function uploadFeishuImage(
   token: string,
   bytes: Buffer,
   filename: string,
+  mimeType: string | undefined,
   fetchImpl: typeof fetch,
 ): Promise<string | null> {
+  if (bytes.byteLength === 0 || bytes.byteLength > FEISHU_MAX_IMAGE_BYTES) return null;
+  const normalized = normalizeFeishuImageUpload(filename, mimeType);
   const base = feishuBaseUrl(channel.config.domain);
   const form = new FormData();
   form.append('image_type', 'message');
-  form.append('image', new Blob([new Uint8Array(bytes)]), filename);
+  form.append('image', new Blob([new Uint8Array(bytes)], { type: normalized.mimeType }), normalized.filename);
   const res = await fetchImpl(`${base}/open-apis/im/v1/images`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
@@ -461,8 +509,19 @@ async function uploadFeishuImage(
   const data = (await res.json().catch(() => {
     /* fail-open: non-JSON upload error falls back to null */
     return {};
-  })) as { code?: number; data?: { image_key?: string } };
-  if (!res.ok || data.code !== 0 || !data.data?.image_key) return null;
+  })) as { code?: number; msg?: string; data?: { image_key?: string } };
+  if (!res.ok || data.code !== 0 || !data.data?.image_key) {
+    console.warn('[channels/feishu] Image upload failed', {
+      channelId: channel.id,
+      status: res.status,
+      code: data.code,
+      msg: data.msg,
+      filename: normalized.filename,
+      mimeType: normalized.mimeType,
+      bytes: bytes.byteLength,
+    });
+    return null;
+  }
   return data.data.image_key;
 }
 
@@ -505,8 +564,15 @@ export async function uploadFeishuMedia(
   }
   for (const item of message.media) {
     if (!item.bytes) continue;
-    if (item.kind === 'image') {
-      const imageKey = await uploadFeishuImage(channel, token, item.bytes, item.filename, fetchImpl).catch(() => {
+    if (item.kind === 'image' && item.bytes.byteLength <= FEISHU_MAX_IMAGE_BYTES) {
+      const imageKey = await uploadFeishuImage(
+        channel,
+        token,
+        item.bytes,
+        item.filename,
+        item.mimeType,
+        fetchImpl,
+      ).catch(() => {
         /* fail-open: degrade gracefully to text/link reply if image upload fails */
         return null;
       });

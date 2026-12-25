@@ -166,4 +166,30 @@ describe('Studio UI layout regressions', () => {
     );
     expect(innerResetRule?.[1]).toContain('padding-block-start: 0;');
   });
+
+  it('reserves global topbar clearance for /odi and keeps Odi header in-flow above the clipped stream (OPEND-9154)', () => {
+    const sidebarCss = readStudioCss('./appSidebar.css');
+    const stageInsetRule = sidebarCss.match(
+      /\.om-app-stage-body \.om-channels-standalone-main,[\s\S]*?\{([^}]*)\}/,
+    );
+    expect(stageInsetRule?.[1]).toContain('box-sizing: border-box;');
+    expect(stageInsetRule?.[1]).toContain('padding-block-start: var(--stage-inset, 0px);');
+
+    const odiCss = readStudioCss('./personal-agent/personalAgentCore.css');
+    const topbarRule = odiCss.match(/^\.om-pa-topbar\s*\{([^}]*)\}/m)?.[1] ?? '';
+    expect(topbarRule).toContain('position: relative;');
+    expect(topbarRule).toContain('flex-shrink: 0;');
+    expect(topbarRule).toContain('var(--motion-workspace)');
+    expect(topbarRule).not.toContain('position: absolute;');
+    expect(topbarRule).not.toContain('background: transparent;');
+
+    const compactRule = odiCss.match(/^\.om-pa-topbar\[data-compact='true'\]\s*\{([^}]*)\}/m)?.[1] ?? '';
+    expect(compactRule).toContain('justify-content: flex-end;');
+
+    const streamRule = odiCss.match(/^\.om-pa-stream-scroll\s*\{([^}]*)\}/m)?.[1] ?? '';
+    expect(streamRule).toContain('overflow-y: auto;');
+    expect(streamRule).not.toContain('padding: 112px');
+    expect(streamRule).not.toContain('transparent 0');
+    expect(odiCss).not.toMatch(/\.om-pa-topbar\s*\+\s*\.om-pa-error-bar\s*\{[^}]*margin-top:\s*112px/);
+  });
 });

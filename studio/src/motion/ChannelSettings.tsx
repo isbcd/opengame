@@ -453,8 +453,10 @@ export function ChannelSettings({ view = 'channels', onSignIn }: ChannelSettings
         { suppressAuthRecovery: true },
       );
       if (!mountedRef.current) return;
-      if (!enabled) clearSavedTestError(channel.id);
       const updated = 'channel' in res && res.channel ? res.channel : (res as ChannelSummary);
+      if (!enabled || !(updated && typeof updated.id === 'string' && updated.lastError)) {
+        clearSavedTestError(channel.id);
+      }
       if (updated && typeof updated.id === 'string') {
         setChannels((prev) => prev.map((item) => (item.id === channel.id ? updated : item)));
       } else {
