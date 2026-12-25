@@ -28,6 +28,22 @@ export function registerWorkspaceHeaderCases(getFixture: () => HeaderFixture) {
     }
   });
 
+  it('uses the sidebar to return from video Community without reserving a second header row', async () => {
+    const { container, mount, waitForMount, click } = getFixture();
+    history.replaceState(null, '', '/explore?entry=workspace');
+    await mount();
+    const card = () => container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="seedance-2-6"]');
+    await waitForMount(card, 'Seedance 2.6 card');
+    await act(async () => card()!.click());
+    expect(location.pathname).toBe('/create/text-to-video');
+    expect(new URLSearchParams(location.search).get('tab')).toBe('community');
+    expect(container.querySelector('[data-media-tabs] .om-asset-tabs')).not.toBeNull();
+    expect(container.querySelector('.om-back-to-explore')).toBeNull();
+    expect(container.querySelector('.om-studio-bar[data-video-bar]')?.getAttribute('data-empty')).toBe('true');
+    await click('Explore inspiration');
+    expect(location.pathname).toBe('/explore');
+  });
+
   it('keeps the workspace audio header clear of breadcrumbs when opening music from Explore', async () => {
     const { container, mount } = getFixture();
     history.replaceState(null, '', '/explore?entry=workspace&medium=audio');
