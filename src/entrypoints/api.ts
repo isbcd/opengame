@@ -1,3 +1,4 @@
+import { STATIC_MIME_TYPES } from './static-mime-types.ts';
 import { healthPaths } from '../../gateway/health-paths.ts';
 import { accountPaths, modelPaths, phaseOneCallPath } from '../../gateway/account-paths.ts';
 import {
@@ -471,32 +472,6 @@ const PREVIEW_PROJECT_PATH_RE = /^\/api\/projects\/([^/]+)\/preview(?:\/.*)?$/;
 const PREVIEW_GAME_PLAY_PATH_RE = /^\/(?:motion-api|cloud-api)\/games\/([^/]+)\/play(?:\/.*)?$/;
 const PREVIEW_FONT_VIEWER_ID = '00000000-0000-4000-8000-000000000000';
 
-const STATIC_MIME_TYPES: Readonly<Record<string, string>> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.cjs': 'application/octet-stream',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.map': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.avif': 'image/avif',
-  '.gif': 'image/gif',
-  '.ico': 'image/x-icon',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.ttf': 'font/ttf',
-  '.otf': 'font/otf',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-  '.m4a': 'audio/mp4',
-  '.txt': 'text/plain; charset=utf-8',
-  '.md': 'text/markdown; charset=utf-8',
-};
 
 export type ApiQueuesPort = StudioQueuesPort &
   Pick<QueueService, 'enqueueMediaIngest' | 'enqueueMediaGenerate' | 'enqueueRenderExport' | 'renderExport' | 'waitForMediaIngestJob' | 'removeFinishedMediaIngestJob'>;

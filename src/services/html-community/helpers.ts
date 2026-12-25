@@ -90,12 +90,7 @@ export function isSafeHtmlCommunityUrl(raw: string, options: { allowRelative?: b
   if (options.allowRelative && trimmed.startsWith('/') && !trimmed.startsWith('//')) {
     return !/[\r\n\0]/.test(trimmed);
   }
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
+  return URL.parse(trimmed)?.protocol === 'https:';
 }
 
 export function buildDefaultHtmlProfile(viewer: HtmlCloudViewer): HtmlUserProfile {

@@ -120,7 +120,7 @@ export async function requestSeoDraft(
         if (typeof raw !== 'string' || !raw.trim()) return failure('invalid_output');
         return { value: JSON.parse(raw), model };
       }
-      const error = (await res.json().catch(() => null))?.error;
+      const error = (await res.json().catch(() => { warnSeo('invalid_output'); return null; }))?.error;
       const code = error?.code;
       if (res.status === 401 || res.status === 403) return pause(config, 'authorization');
       if (res.status === 402) return pause(config, 'budget', error?.details?.reset_at);

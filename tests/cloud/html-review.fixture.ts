@@ -1,3 +1,4 @@
+import { runtimeEnv } from '../../shared/runtime-env.ts';
 import assert from 'node:assert/strict';
 import { createCipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -54,7 +55,7 @@ export function signed(data: unknown, options: {
   } };
 }
 
-export async function fakeFeishu(t: TestContext) {
+export async function fakeFeishu(t: TestContext, request: typeof fetch = globalThis.fetch) {
   const requests: { method: string; path: string; content: string; uuid: string }[] = [];
   const messages = new Map<string, string>();
   let tokens = 0;
@@ -92,7 +93,7 @@ export async function fakeFeishu(t: TestContext) {
   const previews: ReviewTarget[] = [];
   const transport: typeof fetch = (url, init) => {
     const { pathname, search } = new URL(String(url));
-    return fetch('http://127.0.0.1:' + address.port + pathname + search, init);
+    return request('http://127.0.0.1:' + address.port + pathname + search, init);
   };
   const send = createCardSender(settings, async target => {
     previews.push(target);
@@ -101,11 +102,11 @@ export async function fakeFeishu(t: TestContext) {
   return { send, transport, requests, messages, failures, previews, tokens: () => tokens };
 }
 
-export const pgOnly = { skip: !process.env.OPENMOTION_TEST_DATABASE_URL };
+export const pgOnly = { skip: !runtimeEnv.source.OPENMOTION_TEST_DATABASE_URL };
 export async function pgReview(t: TestContext, autoApproveEnabled = false,
   seoLlmConfig?: import('../../src/services/html-community/seo-enrichment.ts').HtmlSeoLlmConfig,
   options: { review?: ReviewConfig; schemaVersion?: 37 } = {}) {
-  const url = new URL(process.env.OPENMOTION_TEST_DATABASE_URL!);
+  const url = new URL(runtimeEnv.source.OPENMOTION_TEST_DATABASE_URL!);
   const schema = 'review_' + randomBytes(10).toString('hex');
   url.searchParams.set('options', '-c search_path=' + schema);
   const { db, pool, close } = createDbHandle({ connectionString: url.href, max: 6 });

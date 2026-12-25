@@ -342,7 +342,10 @@ export class PrismHtmlCommunityCatalog implements HtmlCatalogPort {
           throw new Error(`Prism HTML Community fetch failed: HTTP ${res.status}`);
         }
         const raw = await res.json();
-        const baseItems = await this.fallback.loadCuratedItems().catch((): HtmlCommunityItem[] => []);
+        const baseItems = await this.fallback.loadCuratedItems().catch((): HtmlCommunityItem[] => {
+          console.warn('HTML catalog fallback unavailable');
+          return [];
+        });
         const baseMap = new Map(baseItems.map((item) => [item.id, item]));
         const parsed = parsePrismHtmlCommunityPublication(raw, this.env, baseMap);
         this.cache = { snapshot: parsed, expiresAt: Date.now() + this.ttlMs };

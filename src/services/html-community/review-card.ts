@@ -1,3 +1,4 @@
+import reviewCopy from './review-card.zh-CN.json' with { type: 'json' };
 import type { HtmlCommunityItem } from '../../../shared/html-community.ts';
 import type { htmlReviewCards } from '../../db/schema/html-review.ts';
 import type { Logger } from '../../infra/logger.ts';
@@ -37,7 +38,7 @@ export function reviewSettings(config: ReviewConfig, logger?: Pick<Logger, 'warn
     preview: { appOrigin, previewOrigin, secret: previewSecret } };
 }
 
-const labels = { approved: '通过', rejected: '拒绝', taken_down: '下架', expired: '已过期，请看新卡片' };
+const labels = { approved: reviewCopy.approved, rejected: reviewCopy.rejected, taken_down: reviewCopy.takenDown, expired: reviewCopy.expired };
 const plain = (content: string) => ({ tag: 'plain_text', content });
 const card = (title: string, template: string, elements: unknown[]) => ({
   schema: '2.0', config: { update_multi: true, width_mode: 'default' },
@@ -46,22 +47,22 @@ const card = (title: string, template: string, elements: unknown[]) => ({
 
 export function pendingCard(item: HtmlCommunityItem, preview: string, hint?: string | null) {
   const check = item.preflight;
-  const reason = check?.listingReview?.reason === 'thin' ? '内容太少' : hint === 'incomplete' ? '自动审核未完成' : '需复核';
-  const summary = check ? [reason, check.ok ? '预检通过' : '预检未通过', check.autoScore + ' 分',
-    ...(check.blockers ?? []), ...check.warnings].join(' · ').slice(0, 500) : '需要人工检查';
+  const reason = check?.listingReview?.reason === 'thin' ? reviewCopy.thin : hint === 'incomplete' ? reviewCopy.incomplete : reviewCopy.needsReview;
+  const summary = check ? [reason, check.ok ? reviewCopy.pass : reviewCopy.fail, check.autoScore + reviewCopy.points,
+    ...(check.blockers ?? []), ...check.warnings].join(' · ').slice(0, 500) : reviewCopy.manual;
   const target = { submissionId: item.id, version: seoVersion(item) };
-  return card('HTML 投稿待审核', 'blue', [
+  return card(reviewCopy.pendingTitle, 'blue', [
     { tag: 'div', text: { ...plain(item.title), text_size: 'heading-2' } },
-    { tag: 'div', text: plain('作者 ' + item.authorName + '  ·  分类 ' + item.category + '\n自动检查 ' + summary) },
-    { tag: 'button', text: plain('预览作品'), behaviors: [{ type: 'open_url', default_url: preview }] },
+    { tag: 'div', text: plain(reviewCopy.author + item.authorName + reviewCopy.category + item.category + reviewCopy.check + summary) },
+    { tag: 'button', text: plain(reviewCopy.preview), behaviors: [{ type: 'open_url', default_url: preview }] },
     { tag: 'column_set', flex_mode: 'none', columns: (['approved', 'rejected', 'taken_down'] as const).map(decision => ({
       tag: 'column', width: 'weighted', weight: 1, elements: [{
         tag: 'button', width: 'fill', type: decision === 'approved' ? 'primary_filled' : 'danger',
         text: plain(labels[decision]), behaviors: [{ type: 'callback', value: { ...target, decision } }],
-        ...(decision !== 'approved' && { confirm: { title: plain('确认' + labels[decision] + '这件作品？'), text: plain(item.title) } }),
+        ...(decision !== 'approved' && { confirm: { title: plain(reviewCopy.confirm + labels[decision] + reviewCopy.confirmEnd), text: plain(item.title) } }),
       }],
     })) },
-    { tag: 'button', text: plain('刷新预览'),
+    { tag: 'button', text: plain(reviewCopy.refresh),
       behaviors: [{ type: 'callback', value: { ...target, decision: 'refresh' } }] },
   ]);
 }
@@ -69,8 +70,8 @@ export function pendingCard(item: HtmlCommunityItem, preview: string, hint?: str
 export function resultCard(submissionId: string, result: ReviewResult) {
   const expired = result.decision === 'expired';
   return card(labels[result.decision], expired ? 'grey' : result.decision === 'approved' ? 'green' : 'red', [
-    { tag: 'div', text: plain('作品 ' + submissionId) },
-    ...(expired ? [] : [{ tag: 'div', text: plain('操作人 ' + result.actorId + '\n时间 ' + new Date(result.at).toISOString()) }]),
+    { tag: 'div', text: plain(reviewCopy.work + submissionId) },
+    ...(expired ? [] : [{ tag: 'div', text: plain(reviewCopy.actor + result.actorId + reviewCopy.time + new Date(result.at).toISOString()) }]),
   ]);
 }
 

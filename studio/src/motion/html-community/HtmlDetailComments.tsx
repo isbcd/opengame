@@ -483,7 +483,7 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
             </div>
 
             {activeItem && isVisibleInPublicHtmlCommunity(activeItem) && (
-              <HtmlSeoDetails item={activeItem} title={localizedTitle} description={localizedDescription} />
+              <HtmlSeoDetails communityLocale={communityLocale} item={activeItem} title={localizedTitle} description={localizedDescription} />
             )}
 
             {relatedItems.length > 0 && (
@@ -532,7 +532,8 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
   );
 }
 
-export function HtmlSeoDetails({ item, title, description }: {
+export function HtmlSeoDetails({ item, title, description, communityLocale = 'en' }: {
+  communityLocale?: HtmlCommunityLocale;
   item: Pick<HtmlCommunityItem, 'authorName' | 'category' | 'seoDisplay'>;
   title: string;
   description: string;
@@ -550,9 +551,10 @@ export function HtmlSeoDetails({ item, title, description }: {
           {display?.overview || description || t('Interactive HTML creation hosted for instant browser preview on OpenDesign.')}
         </p>
         <p>
-          {locale.toLowerCase().startsWith('zh')
-            ? `「${title}」由 ${item.authorName} 发布在 OpenDesign Explore「${t(CATEGORY_VISUAL_META[item.category].label)}」分类，支持在浏览器中免安装直接运行、画面打点评论协作，以及一键 Remix 进入 OpenDesign 进行二次创作与免费云端托管。`
-            : `${title} by ${item.authorName} runs directly in your browser under ${t(CATEGORY_VISUAL_META[item.category].label)} on OpenDesign Explore. Preview it live with zero setup, leave anchored visual review pins, or remix it into your own project.`}
+          {getHtmlCommunityLocaleCopy(communityLocale).seo.about.replace(
+            /\{(title|author|category)\}/g,
+            (_, key) => key === 'title' ? title : key === 'author' ? item.authorName : t(CATEGORY_VISUAL_META[item.category].label),
+          )}
         </p>
         <dl className="om-html-detail-seo-faq">
           {display?.faqs?.length ? display.faqs.map((faq, index) => (

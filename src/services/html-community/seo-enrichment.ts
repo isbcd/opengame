@@ -1,4 +1,5 @@
 import { parse, type DefaultTreeAdapterTypes } from 'parse5';
+import { decodeHtmlTitle } from '../../../shared/html-title.ts';
 import { z } from 'zod';
 import {
   HTML_COMMUNITY_CATEGORIES,
@@ -124,8 +125,7 @@ function collectHtmlSeoSignals(htmlText: string): ExtractedHtmlSeoSignals {
     const style = attrs.get('style')?.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s/g, '');
     if (style && /display:none|visibility:(hidden|collapse)|content-visibility:hidden|opacity:0(?:[;!]|$)|font-size:0/.test(style)) continue;
     if (node.tagName === 'title') {
-      const child = node.childNodes[0];
-      if (child && 'value' in child) htmlTitle = child.value.trim().slice(0, 140);
+      htmlTitle = decodeHtmlTitle(node).trim().slice(0, 140);
       continue;
     }
     for (let i = node.childNodes.length - 1; i >= 0; --i) pending.push(node.childNodes[i]!);
@@ -148,7 +148,7 @@ export function extractHtmlSeoSignals(htmlText: string): ExtractedHtmlSeoSignals
 }
 
 function redactEmail(text: string): string {
-  return text.replace(/(?<![\p{L}\p{N}._%+\-])[\p{L}\p{N}._%+\-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu, '[email]');
+  return text.replace(/(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu, '[email]');
 }
 
 export function hasThinContent(description: string, excerpt: string): boolean {

@@ -1,3 +1,5 @@
+import { apiUrl } from '../../shared/api-paths.ts';
+import { runtimeEnv } from '../../shared/runtime-env.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
@@ -90,7 +92,7 @@ function protectedResponse(response: Response) {
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
 }
 
-const database = process.env.OPENMOTION_TEST_DATABASE_URL;
+const database = runtimeEnv.source.OPENMOTION_TEST_DATABASE_URL;
 for (const backend of ['memory', 'PostgreSQL']) {
   if (backend === 'PostgreSQL' && !database) {
     test.skip('PostgreSQL review requires OPENMOTION_TEST_DATABASE_URL', () => {});
@@ -269,7 +271,7 @@ if (database) test('the API exposes the signer only to server code and confines 
   }
   assert.equal((await runtime.app.request(h.submission.shareUrl)).status, 404);
   assert.equal((await runtime.app.request(previewOrigin + '/internal/cms/html-explore', { headers })).status, 403);
-  assert.equal((await runtime.app.request(previewOrigin + '/motion-api/html-review', { method: 'POST' })).status, 403);
+  assert.equal((await runtime.app.request(previewOrigin + apiUrl('html-review'), { method: 'POST' })).status, 403);
   const exchange = await runtime.app.request(previewOrigin + reviewPath + '/open', { headers });
   assert.equal(exchange.status, 200);
   const cookie = exchange.headers.get('set-cookie')!.split(';')[0]!;

@@ -1,3 +1,4 @@
+import reviewCopy from '../../services/html-community/review-card.zh-CN.json' with { type: 'json' };
 import { createDecipheriv, createHash, timingSafeEqual } from 'node:crypto';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -212,7 +213,7 @@ export function createFeishuReviewRoutes(config: ReviewConfig, apply: Apply, log
     const actorId = event.operator.open_id;
     if (!settings.reviewers.has(actorId)) {
       warn('reviewer');
-      return c.json({ toast: { type: 'error', content: '你没有审核权限' } });
+      return c.json({ toast: { type: 'error', content: reviewCopy.denied } });
     }
     let timer: NodeJS.Timeout | undefined;
     try {
@@ -223,13 +224,13 @@ export function createFeishuReviewRoutes(config: ReviewConfig, apply: Apply, log
       const status = await Promise.race([action, new Promise<'pending'>(resolve => {
         timer = setTimeout(() => resolve('pending'), 2200);
       })]);
-      if (status === 'refresh') return c.json({ toast: { type: 'info', content: '正在刷新预览，请稍后打开原卡片' } });
-      if (status === 'accepted') return c.json({ toast: { type: 'success', content: '审核已完成' } });
-      if (status === 'pending') return c.json({ toast: { type: 'info', content: '处理中，请以卡片更新为准' } });
-      if (status === 'processed') return c.json({ toast: { type: 'info', content: '已处理，请以首次结果为准' } });
-      return c.json({ toast: { type: 'error', content: status === 'expired' ? '已过期，请看新卡片' : '无效或重复的操作' } });
+      if (status === 'refresh') return c.json({ toast: { type: 'info', content: reviewCopy.refreshing } });
+      if (status === 'accepted') return c.json({ toast: { type: 'success', content: reviewCopy.accepted } });
+      if (status === 'pending') return c.json({ toast: { type: 'info', content: reviewCopy.pending } });
+      if (status === 'processed') return c.json({ toast: { type: 'info', content: reviewCopy.processed } });
+      return c.json({ toast: { type: 'error', content: status === 'expired' ? reviewCopy.expired : reviewCopy.invalid } });
     } catch {
-      return c.json({ toast: { type: 'error', content: '审核暂不可用，请重试' } });
+      return c.json({ toast: { type: 'error', content: reviewCopy.unavailable } });
     } finally {
       clearTimeout(timer);
     }

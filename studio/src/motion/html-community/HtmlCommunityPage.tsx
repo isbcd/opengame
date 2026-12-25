@@ -286,7 +286,10 @@ export function HtmlCommunityPage({
         }
       } catch {
         // A lost response can follow a successful write. Keep the last confirmation if offline.
-        const profile = await htmlCommunityClient.fetchProfile().catch(() => null);
+        const profile = await htmlCommunityClient.fetchProfile().catch(() => {
+          console.warn('Could not refresh HTML follow preferences');
+          return null;
+        });
         if (profile) confirmed = profile.profile.follows;
         onNotify?.(t('Could not update follows'), 'error');
       }

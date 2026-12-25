@@ -1,3 +1,4 @@
+import { runtimeEnv } from '../../shared/runtime-env.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -18,7 +19,7 @@ test('a queued card opens an isolated pending upload and approval publishes it',
       ...config, NODE_ENV: 'test', WORKER_ROLE: 'api', AUTH_MODE: 'dev', MODEL_GATEWAY_MODE: 'mock',
       APP_PUBLIC_ORIGIN: h.appOrigin, PREVIEW_PUBLIC_ORIGIN: previewOrigin, WEB_PUBLISH_PUBLIC_ORIGIN: h.shareOrigin,
       APP_DATA_DIR: h.dataDir, HTML_COMMUNITY_ENABLED: 'true', HTML_COMMUNITY_REVIEW_PREVIEW_SECRET: randomUUID(),
-      DATABASE_URL: process.env.OPENMOTION_TEST_DATABASE_URL, REDIS_URL: 'redis://localhost',
+      DATABASE_URL: runtimeEnv.source.OPENMOTION_TEST_DATABASE_URL, REDIS_URL: 'redis://localhost',
     }),
     db: h.db, storage: {} as never, queues: {} as never,
     eventBus: { publish: async () => {}, subscribe: () => () => {}, checkHealth: async () => true } as never,
@@ -75,7 +76,7 @@ test('a queued card opens an isolated pending upload and approval publishes it',
     event: { ...event, token: randomUUID(), host: 'im_message', operator: { ...event.operator, user_id: randomUUID() } },
   };
   const click = signed(card, { timestamp });
-  const route = '/motion-api/html-review/feishu';
+  const route = apiUrl('html-review/feishu');
   assert.equal((await runtime.app.request(previewOrigin + route, click)).status, 403);
   const post = (data: unknown) => runtime.app.request(h.appOrigin + route, signed(data, { timestamp }));
   for (const invalid of [

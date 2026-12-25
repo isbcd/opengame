@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { decodeHtmlTitle } from '../../shared/html-title.ts';
 import { createHtmlCommunityRoutes } from '../../src/routes/html-community/index.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { createSeoQuota } from '../../src/services/html-community/seo-quota.ts';
@@ -16,6 +17,12 @@ import {
   extractHtmlSeoSignals,
   seoOutput,
 } from '../../src/services/html-community/seo-enrichment.ts';
+
+it('decodes HTML title entities once for published metadata and community SEO', () => {
+  const title = '<title>Sun &#38; Moon &amp;lt;Stars&amp;gt;</title>';
+  assert.equal(decodeHtmlTitle(title), 'Sun & Moon &lt;Stars&gt;');
+  assert.equal(extractHtmlSeoSignals(title).htmlTitle, decodeHtmlTitle(title));
+});
 
 function sampleItem(): HtmlCommunityItem {
   const now = 1_765_000_000_000;
