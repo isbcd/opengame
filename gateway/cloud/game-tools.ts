@@ -28,7 +28,8 @@ import type { CloudAssetIndexCall } from '../../src/mcp/tool-dispatcher.ts';
 import type { PilotShelfRevisions, PilotTurnClaims } from '../../src/auth/pilot-turn-token.ts';
 import type { ChatProjectRecord, ChatProjectStores } from '../../src/contracts/agent-chat-projects.ts';
 import { GameBundleFiles, type GameFileLocation } from '../../src/services/game-bundle-files.ts';
-import { designProjectsFor } from '../../design-projects.ts';
+import { designProjectsFor, type DesignProjects } from '../../design-projects.ts';
+import type { DesignProjectDetail } from '../../shared/design-project.ts';
 import { analyzeImageFrame, copyGameRevision, dispatchGameTool, GameError, gameProjectsFor, validateSelfTestReportInput, type GameProjects, type GameRevisionCopy } from '../../game-projects.ts';
 import { projectMountPath } from '../../shared/agent-projects.ts';
 import { isCloudDataOwner, type CloudDataOwner } from '../../shared/cloud-data-dir.ts';
@@ -211,6 +212,55 @@ const COVER_PATH = 'assets/cover.png';
 
 const fail = (message: string, status: number, code: string) => new GameError(message, status, code, false);
 
+/**
+ * Deterministically detects whether a Design project is still an unmodified blank starter placeholder
+ * by comparing the current entry file SHA-256 against the initial `v1` starter snapshot (matching
+ * `DesignProjects.recordAgentChange`).
+ *
+ * Non-blank projects (template, import, duplicate) and any modified blank project (including repeat
+ * viewing of already-built projects where `contentChanged === false`) always return `false`.
+ */
+export async function isUnmodifiedDesignStarterPlaceholder(
+  designs: Pick<DesignProjects, 'listVersions'>,
+  detail: Pick<DesignProjectDetail, 'id' | 'source' | 'entry' | 'files' | 'versionLabel'>,
+): Promise<boolean> {
+  if (detail.source !== 'blank') return false;
+  const entryPath = typeof detail.entry === 'string' ? detail.entry.trim() : '';
+  const currentEntry = entryPath ? detail.files?.find(file => file.path === entryPath) : undefined;
+  if (!currentEntry || !currentEntry.size) return true;
+
+  try {
+    let cursor: string | undefined;
+    let initialVersion:
+      | { number: number; entry?: string; files: ReadonlyArray<{ path: string; sha256: string; size: number }> }
+      | undefined;
+    for (;;) {
+      const page = await designs.listVersions(detail.id, { limit: 50, ...(cursor ? { cursor } : {}) });
+      const foundV1 = page.versions.find(version => version.number === 1);
+      if (foundV1) {
+        initialVersion = foundV1;
+        break;
+      }
+      if (!page.nextCursor) {
+        initialVersion = page.versions.at(-1);
+        break;
+      }
+      cursor = page.nextCursor;
+    }
+    if (!initialVersion) {
+      return detail.versionLabel === 'v1';
+    }
+    const initialEntryPath = initialVersion.entry ?? entryPath;
+    const initialEntry =
+      initialVersion.files.find(file => file.path === initialEntryPath)
+      ?? initialVersion.files.find(file => file.path === entryPath);
+    if (!initialEntry?.sha256) return false;
+    return currentEntry.sha256 === initialEntry.sha256;
+  } catch {
+    return detail.versionLabel === 'v1';
+  }
+}
+
 function revisionUnavailable(revision: string) {
   return fail(`Shelf revision ${revision} is not available yet; retry the call.`, 503, 'shelf_revision_unavailable');
 }
@@ -333,7 +383,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
     }
     if (isOutputsId) {
       return fail(
-        `${label} ${requestedId} is not mounted in this conversation: it refers to the conversation outputs folder (${OUTPUTS_MOUNT}), which is only for standalone media and loose files, not a ${studio} project. Call ${createHint} first to create and mount a real ${studio} project, copy or write your files into the returned mount path, then retry.`,
+        `OUTPUTS_NOT_A_PROJECT: ${label} ${requestedId} is not mounted in this conversation: it refers to the conversation outputs folder (${OUTPUTS_MOUNT}), which is only for standalone media and loose files, not a ${studio} project. To index standalone media in ${OUTPUTS_MOUNT}, call opendesign_asset_write(action="import", params={ source: "conversation_outputs", path: "assets/<file>" }); otherwise call ${createHint} first to create and mount a real ${studio} project, copy or write your files into the returned mount path, then retry.`,
         403,
         'project_not_mounted',
       );
@@ -743,18 +793,22 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       if (!mounted) throw await notMountedError(owner, claims.chatId, 'design', projectId, mountedList);
       const store = await storeFor(owner);
       const designs = designProjectsFor(store.directory);
-      let detail;
+      let detail: DesignProjectDetail;
+      let contentChanged: boolean | undefined;
       if (options?.syncAgentChange && mounted.access === 'rw') {
         try {
-          detail = (await designs.recordAgentChange(projectId, '', {
+          const recorded = await designs.recordAgentChange(projectId, '', {
             chatId: claims.chatId, pilotRequestId: claims.turnId,
-          })).project;
+          });
+          detail = recorded.project;
+          contentChanged = recorded.contentChanged;
         } catch {
           detail = await designs.get(projectId);
         }
       } else {
         detail = await designs.get(projectId);
       }
+      const isStarterPlaceholder = await isUnmodifiedDesignStarterPlaceholder(designs, detail);
       return {
         studio: 'design',
         projectId: detail.id,
@@ -763,6 +817,8 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         entry: detail.entry,
         revision: detail.revision,
         ...(detail.previewBase ? { previewBase: detail.previewBase } : {}),
+        ...(contentChanged !== undefined ? { contentChanged } : {}),
+        isStarterPlaceholder,
         access: mounted.access,
         mount: {
           path: projectMountPath(projectId, mounted.access),
@@ -776,9 +832,9 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       if (!isCloudDataOwner(owner)) throw fail('Invalid workspace', 400, 'INVALID_WORKSPACE');
       if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
       if (!shelf) throw fail('Shelf storage is not configured', 503, 'shelf_unavailable');
-      const mounted = (await projects.forOwner(owner).list(claims.chatId))
-        .find(project => project.studio === 'design' && project.projectId === call.projectId);
-      if (!mounted) throw fail(`Design project ${call.projectId} is not mounted in this conversation.`, 403, 'project_not_mounted');
+      const mountedList = await projects.forOwner(owner).list(claims.chatId);
+      const mounted = mountedList.find(project => project.studio === 'design' && project.projectId === call.projectId);
+      if (!mounted) throw await notMountedError(owner, claims.chatId, 'design', call.projectId, mountedList);
       if (mounted.access !== 'rw') throw fail(`Design project ${call.projectId} is mounted read-only.`, 403, 'project_read_only');
       const store = await storeFor(owner);
       const designs = designProjectsFor(store.directory);

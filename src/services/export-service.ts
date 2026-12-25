@@ -72,6 +72,12 @@ export interface StartExportOptions {
   expected?: ExportExpectation;
   workId?: string;
   exportRoute?: 'mcp' | 'studio';
+  /**
+   * When true (or automatically for MCP / Pilot export requests when `requestId` and `idempotencyKey` are omitted),
+   * synthesizes a deterministic idempotency key inside the project row lock bound to the resolved immutable
+   * content version (`versionId` + `revision`), effective export options, and operation kind.
+   */
+  autoIdempotency?: boolean;
   /** Internal server-only flag to skip automatic saving to the asset library (e.g., game trailers). */
   skipArchive?: boolean;
   /** True for trusted synthetic patrol requests so Prometheus business counters stay unpolluted. */
@@ -157,6 +163,36 @@ export function sanitizeExportFilename(raw: string | undefined, projectTitle: st
     .slice(0, 120);
   const stem = baseSource || 'export';
   return `${stem}.${format}`;
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(item => canonicalJson(item)).join(',')}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
+}
+
+export function synthesizeVersionBoundExportKey(payload: {
+  operationKind: 'export_render';
+  projectId: string;
+  versionId: string;
+  revision: string;
+  compositionPath: string;
+  outputName: string;
+  format: ExportFormat;
+  phase1: boolean;
+  settings: Record<string, unknown> | null;
+  expected: ExportExpectation | null;
+  workId: string | null;
+  skipArchive: boolean;
+}): { key: string; hash: string } {
+  const hash = createHash('sha256').update(canonicalJson(payload)).digest('hex');
+  return {
+    key: `auto-exp-${hash.slice(0, 24)}`,
+    hash,
+  };
 }
 
 function isPgUniqueViolation(error: unknown): { isUnique: boolean; constraint?: string } {
@@ -298,13 +334,23 @@ export class ExportService {
       }
     }
 
-    const requestId = opts.requestId !== undefined ? validateStableRequestId(opts.requestId) : undefined;
-    const idempotencyKey =
+    const exportRoute: 'mcp' | 'studio' = opts.exportRoute ?? (ctx.entry === 'mcp' ? 'mcp' : 'studio');
+    // MCP exportRequest (`api.ts`) forwards `requestId: String(args.requestId ?? '')` when omitted.
+    // Treat an omitted/empty MCP or Pilot requestId as automatic version-bound idempotency rather
+    // than an invalid caller-provided ID, while still rejecting any malformed non-empty string.
+    const autoEligible = exportRoute === 'mcp' || opts.autoIdempotency === true || ctx.authMethod === 'pilot_turn';
+    const isOmittedAutoRequestId = opts.requestId === '' && autoEligible;
+    const explicitRequestId =
+      opts.requestId !== undefined && !isOmittedAutoRequestId
+        ? validateStableRequestId(opts.requestId)
+        : undefined;
+    const explicitIdempotencyKey =
       opts.idempotencyKey !== undefined
         ? validateStableRequestId(opts.idempotencyKey)
-        : requestId;
+        : explicitRequestId;
+    const shouldSynthesizeVersionedIdempotency = !explicitIdempotencyKey && autoEligible;
 
-    const requestHash = createHash('sha256')
+    const explicitRequestHash = createHash('sha256')
       .update(
         JSON.stringify({
           projectId,
@@ -318,6 +364,9 @@ export class ExportService {
         }),
       )
       .digest('hex');
+
+    let effectiveIdempotencyKey: string | undefined = explicitIdempotencyKey;
+    let effectiveRequestHash = explicitRequestHash;
 
     let preloadedHasManualEdit = false;
     if (this.cloudTracking) {
@@ -367,8 +416,9 @@ export class ExportService {
           });
         }
 
-        // Idempotent replay check before enforcing revision conflict or creating new snapshot.
-        if (idempotencyKey) {
+        // Explicit idempotent replay check before enforcing revision conflict or creating new snapshot.
+        // Automatic version-bound keys are synthesized AFTER resolving/locking the immutable snapshot below.
+        if (explicitIdempotencyKey) {
           const existingIdem = await tx
             .select()
             .from(jobs)
@@ -376,13 +426,13 @@ export class ExportService {
               and(
                 eq(jobs.workspaceId, ctx.workspaceId),
                 eq(jobs.kind, 'export_render'),
-                eq(jobs.idempotencyKey, idempotencyKey),
+                eq(jobs.idempotencyKey, explicitIdempotencyKey),
               ),
             )
             .limit(1);
           if (existingIdem.length > 0) {
             const existing = existingIdem[0];
-            if (existing.requestHash && existing.requestHash !== requestHash) {
+            if (existing.requestHash && existing.requestHash !== explicitRequestHash) {
               throw new CloudError(
                 'REQUEST_ID_CONFLICT',
                 'Export requestId / idempotencyKey was already used with different export options',
@@ -490,11 +540,72 @@ export class ExportService {
         }
 
         const outputName = sanitizeExportFilename(opts.outputName, project.title, format);
+        let resolvedRequestId = explicitRequestId;
+        let resolvedIdempotencyKey = explicitIdempotencyKey;
+        let resolvedRequestHash = explicitRequestHash;
+
+        // Bind automatic export idempotency to the locked immutable content version (`snapshotVersionId`
+        // + `project.revision`), effective export options, and operation kind so advancing content
+        // always produces a distinct export job instead of replaying a stale cross-version render.
+        if (shouldSynthesizeVersionedIdempotency) {
+          const auto = synthesizeVersionBoundExportKey({
+            operationKind: 'export_render',
+            projectId,
+            versionId: snapshotVersionId,
+            revision: project.revision,
+            compositionPath,
+            outputName,
+            format,
+            phase1: opts.phase1 ?? true,
+            settings: opts.settings ?? null,
+            expected: validatedExpected ?? null,
+            workId: opts.workId ?? null,
+            skipArchive: opts.skipArchive === true,
+          });
+          resolvedRequestId = auto.key;
+          resolvedIdempotencyKey = auto.key;
+          resolvedRequestHash = auto.hash;
+          effectiveIdempotencyKey = auto.key;
+          effectiveRequestHash = auto.hash;
+
+          const existingAuto = await tx
+            .select()
+            .from(jobs)
+            .where(
+              and(
+                eq(jobs.workspaceId, ctx.workspaceId),
+                eq(jobs.kind, 'export_render'),
+                eq(jobs.idempotencyKey, auto.key),
+              ),
+            )
+            .limit(1);
+          if (existingAuto.length > 0) {
+            const existing = existingAuto[0];
+            if (existing.requestHash && existing.requestHash !== auto.hash) {
+              throw new CloudError(
+                'REQUEST_ID_CONFLICT',
+                'Export requestId / idempotencyKey was already used with different export options',
+                { status: 409, applied: false },
+              );
+            }
+            const existingOutput =
+              typeof existing.inputPayload?.outputName === 'string'
+                ? existing.inputPayload.outputName
+                : outputName;
+            return {
+              replayed: true as const,
+              row: existing,
+              snapshotVersionId: existing.versionId ?? snapshotVersionId,
+              includedStudioManifests: [],
+              outputName: existingOutput,
+            };
+          }
+        }
+
         const jobId = randomUUID();
         const now = new Date();
         const deadlineAt = new Date(now.getTime() + EXPORT_DEADLINE_MS);
         const actorUserId = ctx.appUserId ?? ctx.userId;
-        const exportRoute: 'mcp' | 'studio' = opts.exportRoute ?? (ctx.entry === 'mcp' ? 'mcp' : 'studio');
         const caller: V2Caller =
           ctx.authMethod === 'pilot_turn'
             ? 'own_agent'
@@ -512,7 +623,7 @@ export class ExportService {
         const attemptNo = priorAttempts.length + 1;
         const hasManualEdit =
           preloadedHasManualEdit || includedStudioManifests.includes('.hyperframes/studio-manual-edits.json');
-        const traceId = requestId ?? jobId;
+        const traceId = resolvedRequestId ?? jobId;
 
         const inserted = await tx
           .insert(jobs)
@@ -528,9 +639,9 @@ export class ExportService {
               versionId: snapshotVersionId,
               revision: project.revision,
               workId: opts.workId ?? null,
-              requestId: requestId ?? null,
-              idempotencyKey: idempotencyKey ?? null,
-              requestHash,
+              requestId: resolvedRequestId ?? null,
+              idempotencyKey: resolvedIdempotencyKey ?? null,
+              requestHash: resolvedRequestHash,
               inputPayload: {
                 compositionPath,
                 outputName,
@@ -579,7 +690,7 @@ export class ExportService {
     } catch (error) {
       const unique = isPgUniqueViolation(error);
       if (unique.isUnique) {
-        if (unique.constraint === 'uq_jobs_workspace_idempotency' && idempotencyKey) {
+        if (unique.constraint === 'uq_jobs_workspace_idempotency' && effectiveIdempotencyKey) {
           const existingRows = await this.db
             .select()
             .from(jobs)
@@ -587,13 +698,13 @@ export class ExportService {
               and(
                 eq(jobs.workspaceId, ctx.workspaceId),
                 eq(jobs.kind, 'export_render'),
-                eq(jobs.idempotencyKey, idempotencyKey),
+                eq(jobs.idempotencyKey, effectiveIdempotencyKey),
               ),
             )
             .limit(1);
           if (existingRows.length > 0) {
             const existing = existingRows[0];
-            if (existing.requestHash && existing.requestHash !== requestHash) {
+            if (existing.requestHash && existing.requestHash !== effectiveRequestHash) {
               throw new CloudError(
                 'REQUEST_ID_CONFLICT',
                 'Export requestId / idempotencyKey was already used with different export options',

@@ -9347,6 +9347,65 @@ export class SuperAgentConversations {
           continue;
         }
         const detail = recorded?.project ?? await designs.get(project.projectId);
+        // Never auto-deliver an unmodified blank starter placeholder as a completed artifact card.
+        // Modified blank projects (including repeat viewing with contentChanged === false), templates,
+        // imports, and duplicates remain allowed.
+        let isStarterPlaceholder = false;
+        if (detail.source === 'blank') {
+          const entryPath = typeof detail.entry === 'string' ? detail.entry.trim() : '';
+          const currentEntry = entryPath ? detail.files?.find(file => file.path === entryPath) : undefined;
+          if (!currentEntry || !currentEntry.size) {
+            isStarterPlaceholder = true;
+          } else {
+            try {
+              let cursor: string | undefined;
+              let initialVersion:
+                | { number: number; entry?: string; files: ReadonlyArray<{ path: string; sha256: string; size: number }> }
+                | undefined;
+              for (;;) {
+                const page = await designs.listVersions(project.projectId, { limit: 50, ...(cursor ? { cursor } : {}) });
+                const foundV1 = page.versions.find(item => item.number === 1);
+                if (foundV1) {
+                  initialVersion = foundV1;
+                  break;
+                }
+                if (!page.nextCursor) {
+                  initialVersion = page.versions.at(-1);
+                  break;
+                }
+                cursor = page.nextCursor;
+              }
+              if (!initialVersion) {
+                isStarterPlaceholder = !isAuthoredDesignProject({
+                  source: detail.source,
+                  versionLabel: detail.versionLabel,
+                  hasNewVersion: Boolean(version),
+                });
+              } else {
+                const initialEntryPath = initialVersion.entry ?? entryPath;
+                const initialEntry =
+                  initialVersion.files.find(file => file.path === initialEntryPath)
+                  ?? initialVersion.files.find(file => file.path === entryPath);
+                if (initialEntry?.sha256 && currentEntry.sha256 === initialEntry.sha256) {
+                  isStarterPlaceholder = true;
+                }
+              }
+            } catch {
+              isStarterPlaceholder = !isAuthoredDesignProject({
+                source: detail.source,
+                versionLabel: detail.versionLabel,
+                hasNewVersion: Boolean(version),
+              });
+            }
+          }
+        }
+        if (isStarterPlaceholder) {
+          console.info('[super-agent] Skipping auto-card delivery for unmodified blank design starter placeholder', {
+            chatId: active.chat.id,
+            projectId: project.projectId,
+          });
+          continue;
+        }
         const presented = await this.presentChatArtifact(
           active,
           await this.resolvePresentedArtifact({ kind: 'design-project', projectId: project.projectId }),

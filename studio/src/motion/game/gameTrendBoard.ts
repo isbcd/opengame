@@ -3,6 +3,7 @@
 // and live market trends snapshot (`game-market-trends.json`).
 import { useEffect, useSyncExternalStore } from 'react';
 import { getGameFetch } from '../../gameHostBoundary/api';
+import { isChineseLocale } from '../../../../shared/studio-locale';
 import type { GameCard, GameGenre } from '../../../../shared/game-contract';
 import { EXTERNAL_PLAYABLE_PROVIDER_HOSTS } from '../../../../shared/external-playable-feed';
 import {
@@ -590,7 +591,7 @@ export function trendBoardItemToOpportunity(
   const descriptor = MECHANIC_DESCRIPTORS[mechanicId];
   const gameGenre = MECHANIC_TO_GAME_GENRE[mechanicId] ?? 'casual';
   const orientation = resolveTrendBoardOrientation(item, mechanicId);
-  const isZh = locale === 'zh-CN';
+  const isZh = isChineseLocale(locale);
 
   const specificMechanicSlug = (item.tags.mechanic ?? []).find(slug => Boolean(ownLookup(MECHANIC_TAG_BRIEFS, slug)));
   const specificMechanic = specificMechanicSlug ? ownLookup(MECHANIC_TAG_BRIEFS, specificMechanicSlug) ?? null : null;

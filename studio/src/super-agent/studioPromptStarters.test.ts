@@ -5,13 +5,16 @@ import { bundledGames } from '../motion/game/gameCatalog';
 import {
   DEFAULT_RANDOM_INSPIRATION_IDS,
   HOME_PLACEHOLDER_IDS,
+  getDesignScenarioInspirations,
   getHomePlaceholderPrompts,
+  getMotionCategoryInspirations,
   getMotionProductPromotion,
   getMotionSceneTabs,
   getStudioPromptStarters,
   getStudioRandomInspirations,
   pickNextRandomInspiration,
   resolvePromptStarterStudio,
+  resolveStarterLocale,
   type PromptStarterStudio,
 } from './studioPromptStarters';
 
@@ -222,6 +225,57 @@ describe('studioPromptStarters', () => {
       }
       expect(cards[2].prompt).toContain('Velar');
       expect(cards[3].prompt).toContain('Aura Pro');
+    }
+  });
+
+  it('normalizes BCP-47 and shorthand locale tags consistently across all starter and inspiration helpers', () => {
+    expect(resolveStarterLocale('zh-CN')).toBe('zh-CN');
+    expect(resolveStarterLocale('zh')).toBe('zh-CN');
+    expect(resolveStarterLocale('zh-Hans')).toBe('zh-CN');
+    expect(resolveStarterLocale(' zh_CN ')).toBe('zh-CN');
+    expect(resolveStarterLocale('en')).toBe('en');
+    expect(resolveStarterLocale('en-US')).toBe('en');
+    expect(resolveStarterLocale('ja-JP')).toBe('ja');
+    expect(resolveStarterLocale('pt-br')).toBe('pt-BR');
+    expect(resolveStarterLocale('fr-CA')).toBe('fr');
+    expect(resolveStarterLocale('ar')).toBe('en');
+    expect(resolveStarterLocale('')).toBe('en');
+    expect(resolveStarterLocale(undefined)).toBe('en');
+
+    // Shorthand and padded Chinese tags align with zh-CN across every starter/inspiration pool.
+    for (const zhLocale of ['zh-CN', 'zh', 'zh-Hans', ' zh ']) {
+      expect(getDesignScenarioInspirations('general', zhLocale)).toEqual(getDesignScenarioInspirations('general', 'zh-CN'));
+      expect(getMotionCategoryInspirations('launch', zhLocale)).toEqual(getMotionCategoryInspirations('launch', 'zh-CN'));
+      expect(getMotionCategoryInspirations('video-model', zhLocale)).toEqual(getMotionCategoryInspirations('video-model', 'zh-CN'));
+      expect(getStudioRandomInspirations('game', zhLocale)).toEqual(getStudioRandomInspirations('game', 'zh-CN'));
+      expect(getStudioPromptStarters('game', zhLocale)).toEqual(getStudioPromptStarters('game', 'zh-CN'));
+      expect(getHomePlaceholderPrompts(zhLocale)).toEqual(getHomePlaceholderPrompts('zh-CN'));
+      expect(getMotionSceneTabs(zhLocale)).toEqual(getMotionSceneTabs('zh-CN'));
+    }
+
+    // Regional non-zh/en tags resolve to their target Studio locale instead of leaking English.
+    expect(getHomePlaceholderPrompts('ja-JP')).toEqual(getHomePlaceholderPrompts('ja'));
+    expect(getStudioPromptStarters('default', 'ja-JP')).toEqual(getStudioPromptStarters('default', 'ja'));
+    expect(getStudioRandomInspirations('default', 'pt-br')).toEqual(getStudioRandomInspirations('default', 'pt-BR'));
+    expect(getMotionSceneTabs('fr-FR')).toEqual(getMotionSceneTabs('fr'));
+
+    // Bilingual studio pools fall back to English (never Chinese) for non-zh/en and unsupported locales,
+    // while still honoring an explicit translateFn when translations exist.
+    expect(getDesignScenarioInspirations('general', 'ja')).toEqual(getDesignScenarioInspirations('general', 'en'));
+    expect(getMotionCategoryInspirations('launch', 'de-DE')).toEqual(getMotionCategoryInspirations('launch', 'en'));
+    expect(getStudioRandomInspirations('game', 'ar')).toEqual(getStudioRandomInspirations('game', 'en'));
+    expect(getStudioPromptStarters('game', 'ja').map(card => card.prompt)).toEqual(
+      getStudioPromptStarters('game', 'en').map(card => card.prompt),
+    );
+    const customTr = (key: string) => `[ja] ${key}`;
+    expect(getDesignScenarioInspirations('general', 'ja', customTr)[0]).toMatch(/^\[ja\] /);
+
+    // Default random inspirations never leak English in zh-CN/zh even when a translateFn returns raw English keys.
+    const identityTr = (key: string) => key;
+    const coldZhPool = getStudioRandomInspirations('default', 'zh', identityTr);
+    expect(coldZhPool).toHaveLength(10);
+    for (const item of coldZhPool) {
+      expect(item).toMatch(/[\u3400-\u9fff]/u);
     }
   });
 });
