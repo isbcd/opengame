@@ -9,7 +9,8 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { SUPER_AGENT_API, type SuperAgentChat } from '../../../../shared/super-agent';
-import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
+import { setCachedCloudDisklessMode, setCloudAuthHint } from '../../utils/cloudRuntime';
+import * as popup from '../../utils/hostedPopup';
 import { PRIVATE_SCOPE_STORAGE_KEY } from '../../motion/privateAccountStorage';
 import { dispatchPrivateAccountChanged, setPrivateSwrIdentity, subscribePrivateAccountChanged } from '../../motion/swrCache';
 import { bindChatAccount } from '../../motion/chatOwner';
@@ -28,6 +29,82 @@ export function registerChatSubmissionTests(
   },
   typeInComposer: (editor: HTMLElement, value: string, options?: { clear?: boolean }) => Promise<void>,
 ) {
+  it.each(['account', 'workspace', 'success', 'cancel'])('isolates popup continuation during chat creation (%s)', async outcome => {
+    const harness = setup();
+    const container = getContainer();
+    const prompt = 'Private garden plan';
+    const account = { state: 'signed-in' as const, userId: 'first',
+      activeWorkspace: { id: 'shared', name: 'Team', slug: 'team', role: 'owner' as const } };
+    const api = vi.spyOn(popup, 'hostedPopupApi', 'get').mockReturnValue('https://accounts.example.test');
+    const requests: entitlements.EntitlementModalRequest[] = [];
+    const unsubscribe = entitlements.subscribeEntitlementModal(request => requests.push(request));
+    const writes: RequestInit[] = [];
+    const fallback = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (init?.method === 'POST' && String(input).startsWith(SUPER_AGENT_API + '/chats')) writes.push(init);
+      return fallback(input, init);
+    };
+    onTestFinished(() => {
+      unsubscribe();
+      api.mockRestore();
+      writeStorage('session', 'om:sa-guest-send-draft', null);
+      bindChatAccount(null);
+      setPrivateSwrIdentity(null);
+      setCloudAuthHint(null);
+      setCachedCloudDisklessMode(null);
+    });
+    setCachedCloudDisklessMode(true);
+    setCloudAuthHint('guest');
+    setPrivateSwrIdentity(null);
+    await harness.render(null);
+    const send = () => act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+    await typeInComposer(getComposerEditor(container), prompt);
+    await send();
+    expect(requests[0].onAgentLogin).toBeDefined();
+    if (outcome === 'cancel') {
+      await act(async () => { requests[0].onAuthCancel?.(); });
+      expect(getComposerEditor(container).textContent).toBe(prompt);
+      expect(writes).toHaveLength(0);
+      return;
+    }
+    await act(async () => {
+      setCloudAuthHint('authenticated');
+      bindChatAccount(account);
+      setPrivateSwrIdentity({ userId: account.userId, workspaceId: account.activeWorkspace.id });
+      requests[0].onAgentLogin?.(account);
+      requests[0].onAgentLogin?.(account);
+    });
+    await vi.waitFor(() => expect(harness.createStarted()).toBe(true));
+    const headers = new Headers(writes[0].headers);
+    expect([headers.get('x-studio-draft-state'), headers.get('x-studio-draft-user-id'),
+      headers.get('x-studio-draft-workspace-id')]).toEqual(['owned', 'first', 'shared']);
+    const body = JSON.parse(String(writes[0].body));
+    expect(body.requestId).toBeTruthy();
+    expect(body.turn).toMatchObject({ requestId: body.requestId, text: prompt });
+    if (outcome === 'success') {
+      await act(async () => harness.settleCreate(Response.json({ conversation: harness.handoffChat, turnStarted: true })));
+      expect(harness.onChatIdChange).toHaveBeenCalledOnce();
+      expect(readStorage('session', 'om:sa-guest-send-draft')).toBeNull();
+    } else {
+      const current = outcome === 'account' ? { user: 'second', workspace: 'shared' } : { user: 'first', workspace: 'other' };
+      await act(async () => harness.settleCreate(Response.json({
+        code: outcome === 'account' ? 'DRAFT_OWNER_MISMATCH' : 'DRAFT_WORKSPACE_MISMATCH', current,
+      }, { status: 409 })));
+      expect(getComposerEditor(container).textContent).toBe('');
+      await act(async () => {
+        bindChatAccount({ ...account, userId: current.user, activeWorkspace: { ...account.activeWorkspace, id: current.workspace } });
+        setPrivateSwrIdentity({ userId: current.user, workspaceId: current.workspace });
+      });
+      await harness.unmount();
+      await harness.render(null);
+      expect(container.textContent).not.toContain(prompt);
+      expect(getComposerEditor(container).textContent).toBe('');
+      expect(harness.onChatIdChange).not.toHaveBeenCalled();
+      await send();
+    }
+    expect(writes).toHaveLength(1);
+  });
+
   it('retries a local auth failure on another Agent without sending cloud ownership headers', async () => {
     setCachedCloudDisklessMode(false);
     onTestFinished(() => setCachedCloudDisklessMode(null));

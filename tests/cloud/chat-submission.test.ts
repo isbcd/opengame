@@ -1,5 +1,6 @@
 import { rm } from 'node:fs/promises';
 import { apiUrl } from '../../shared/api-paths.ts';
+import { chatHeaders } from '../../shared/chat-submission.ts';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { Hono } from 'hono';
@@ -66,6 +67,28 @@ async function fixture(mode: 'single' | 'split' | 'legacy') {
   };
   return { a, b, other, post, calls, store, session, app, env };
 }
+
+it('checks the popup-confirmed binding against the session at dispatch, including a legacy first turn', async () => {
+  const { a, b, other, post, calls } = await fixture('single');
+  const submission = { binding: { owner: { user: a.user.id, workspace: a.workspace.id } }, resumed: true };
+  const turn = { text: 'Private garden plan', requestId: 'popup-first-turn' };
+  const create = apiUrl('super-agent/chats');
+  for (const current of [b, other]) {
+    for (const path of [create, apiUrl('super-agent/chats/id/turn')]) {
+      const body = path === create ? { turn, requestId: turn.requestId } : turn;
+      const response = await post(current, path, await chatHeaders(submission), undefined, body);
+      assert.equal(response.status, 409);
+      const denial = await response.json();
+      assert.equal(denial.code, current === b ? 'DRAFT_OWNER_MISMATCH' : 'DRAFT_WORKSPACE_MISMATCH');
+      assert.equal(denial.current.user, current.user.id);
+      assert.equal(denial.current.workspace, current.workspace.id);
+      assert.deepEqual(calls, []);
+    }
+  }
+  const response = await post(a, create, await chatHeaders(submission), undefined, { turn, requestId: turn.requestId });
+  assert.equal(response.status, 200);
+  assert.deepEqual(calls, ['create task', 'charge']);
+});
 
 for (const mode of ['single', 'split', 'legacy'] as const) {
   for (const kind of ['chats', 'turn', 'image', 'audio'] as const) {
