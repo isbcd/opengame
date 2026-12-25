@@ -329,6 +329,8 @@ export interface EditorTimelineClip {
   speed?: number;
   volume?: number;
   muted?: boolean;
+  keepAudio?: boolean;
+  speechAudio?: boolean;
   brightness?: number;
   contrast?: number;
   saturation?: number;
@@ -346,6 +348,10 @@ export interface EditorPackaging {
   endingCard?: { text: string; subtitle?: string; durationSec?: number; style?: EditorCardStyle } | null;
   speakerStyles?: Record<string, { tag?: string; color?: string }>;
   subtitlePreset?: 'default' | 'guofeng' | 'cinematic' | 'bold';
+  keepClipAudio?: boolean;
+  duckBgm?: boolean;
+  targetLufs?: number;
+  vignette?: boolean;
 }
 
 export interface EditorTimelineState {

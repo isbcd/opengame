@@ -102,6 +102,7 @@ const clipConfigSchema = z.object({
   transitionIn: z.enum(['none', 'cut', 'fade', 'dissolve', 'fadeblack', 'fadewhite', 'wipeleft', 'wiperight', 'slideleft']).optional(),
   transitionDurationSec: z.number().finite().nonnegative().max(4).optional(),
   keepAudio: z.boolean().optional(),
+  speechAudio: z.boolean().optional(),
   filterPreset: z.enum(['none', 'cinema', 'noir', 'warm', 'cool', 'vivid']).optional(),
 });
 
@@ -320,6 +321,7 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
               transitionIn: cfg.transitionIn,
               transitionDurationSec: cfg.transitionDurationSec,
               keepAudio: cfg.keepAudio,
+              speechAudio: cfg.speechAudio,
               filterPreset: cfg.filterPreset,
             };
           });

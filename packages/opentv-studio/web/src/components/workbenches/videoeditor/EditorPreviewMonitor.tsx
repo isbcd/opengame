@@ -32,6 +32,7 @@ import {
   formatTimecode,
   getPreviewCssFilter,
   parseAspectNumeric,
+  resolveEffectiveClipKeepAudio,
   resolveTimelineClipMediaCandidates,
 } from './timelineUtils';
 
@@ -316,11 +317,13 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
     const speed = clampNum(activeClip.speed ?? 1, 0.5, 2.0);
     const targetTime = computeClipTargetTime(activeClip, playheadSec, el.duration);
     el.playbackRate = speed;
+    const effectiveKeepClipAudio = resolveEffectiveClipKeepAudio(activeClip, timeline);
     el.muted =
       muted ||
       autoplayMutedRef.current ||
       Boolean(activeClip.muted) ||
-      timeline.keepClipAudio === false;
+      activeClip.volume === 0 ||
+      effectiveKeepClipAudio === false;
     el.volume = clampNum(activeClip.volume ?? 1, 0, 1);
 
     if (playing) {
@@ -356,7 +359,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
       }
       seek();
     }
-  }, [activeClip, activeUrl, playheadSec, playing, muted, timeline.keepClipAudio]);
+  }, [activeClip, activeUrl, playheadSec, playing, muted, timeline.keepClipAudio, timeline.packaging?.keepClipAudio]);
 
   // Sync outgoing transition video element
   useEffect(() => {

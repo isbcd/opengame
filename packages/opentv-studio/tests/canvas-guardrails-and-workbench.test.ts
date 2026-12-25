@@ -12,6 +12,10 @@ import {
 import {
   applyEditorQuickTemplate,
   buildInitialTimelineFromCanvas,
+  resolveAudioTrackKind,
+  resolveEffectiveClipKeepAudio,
+  resolveMediaTrack,
+  setTimelineKeepClipAudio,
   syncTimelineFromCanvas,
 } from '../web/src/components/workbenches/videoeditor/timelineUtils.ts';
 
@@ -464,4 +468,123 @@ test('OPEND-8751: applyEditorQuickTemplate preserves aspect ratio and applies vi
   assert.equal(drama.clips.find((c) => c.id === 'v1')?.filterPreset, 'cinema');
   assert.equal(drama.clips.find((c) => c.id === 'v2')?.transitionIn, 'fade');
   assert.equal(drama.keepClipAudio, false);
+
+  // OPEND-9236: hybrid canvas preserves native generateAudio=true clips, explicit audio startSec, and hybrid drama-batch mix
+  const hybridCanvas: CanvasDocument = {
+    id: 'c-hybrid',
+    name: 'Hybrid Native Audio',
+    createdAt: '2026-12-25T00:00:00Z',
+    updatedAt: '2026-12-25T00:00:00Z',
+    nodes: [
+      {
+        id: 'v-intro',
+        type: 'video',
+        position: { x: 0, y: 0 },
+        data: {
+          label: 'Intro Silent',
+          nodeType: 'video',
+          status: 'completed',
+          generateAudio: false,
+          durationSec: 4,
+          outputAssets: [{ id: 'a-v1', kind: 'video', relativePath: 'v1.mp4', name: 'v1.mp4', durationSec: 4 }],
+        },
+      },
+      {
+        id: 'v-talk',
+        type: 'video',
+        position: { x: 200, y: 0 },
+        data: {
+          label: 'Dialogue Native',
+          nodeType: 'video',
+          status: 'completed',
+          generateAudio: true,
+          durationSec: 6,
+          outputAssets: [{ id: 'a-v2', kind: 'video', relativePath: 'v2.mp4', name: 'v2.mp4', durationSec: 6 }],
+        },
+      },
+      {
+        id: 'vo-bridge',
+        type: 'audio',
+        position: { x: 400, y: 0 },
+        data: {
+          label: 'Intro Bridge VO',
+          nodeType: 'audio',
+          status: 'completed',
+          audioTrackKind: 'vo',
+          startSec: 0.5,
+          durationSec: 3,
+          outputAssets: [{ id: 'a-vo', kind: 'audio', relativePath: 'vo.mp3', name: 'vo.mp3', durationSec: 3 }],
+        },
+      },
+      {
+        id: 'bgm-1',
+        type: 'audio',
+        position: { x: 400, y: 120 },
+        data: {
+          label: 'Theme',
+          nodeType: 'audio',
+          status: 'completed',
+          audioTrackKind: 'bgm',
+          durationSec: 12,
+          outputAssets: [{ id: 'a-bgm', kind: 'audio', relativePath: 'bgm.mp3', name: 'bgm.mp3', durationSec: 12 }],
+        },
+      },
+      {
+        id: 'ed-h',
+        type: 'editor',
+        position: { x: 700, y: 0 },
+        data: { label: 'Cut', nodeType: 'editor', status: 'idle', aspectRatio: '9:16' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'v-intro', target: 'ed-h' },
+      { id: 'e2', source: 'v-talk', target: 'ed-h' },
+      { id: 'e3', source: 'vo-bridge', target: 'ed-h' },
+      { id: 'e4', source: 'bgm-1', target: 'ed-h' },
+    ],
+  };
+  const hybridTimeline = buildInitialTimelineFromCanvas('ed-h', hybridCanvas, 'proj-h', '9:16');
+  assert.equal(hybridTimeline.keepClipAudio, true);
+  assert.equal(hybridTimeline.clips.find((c) => c.sourceNodeId === 'v-intro')?.keepAudio, false);
+  assert.equal(hybridTimeline.clips.find((c) => c.sourceNodeId === 'v-talk')?.keepAudio, true);
+  assert.equal(hybridTimeline.clips.find((c) => c.sourceNodeId === 'v-talk')?.speechAudio, true);
+  assert.equal(hybridTimeline.clips.find((c) => c.sourceNodeId === 'vo-bridge')?.startSec, 0.5);
+  const hybridDrama = applyEditorQuickTemplate(hybridTimeline, 'drama-batch', { defaultSubtitleText: 'Sample' });
+  assert.equal(hybridDrama.keepClipAudio, true, 'drama-batch must preserve native audio clips on hybrid canvases');
+
+  // Toggle Keep Clip Audio off -> on must mute preview when off without destroying per-clip keepAudio,
+  // and must restore native clip audio (while keeping silent clips muted) when re-enabled.
+  const vIntroBefore = hybridTimeline.clips.find((c) => c.sourceNodeId === 'v-intro')!;
+  const vTalkBefore = hybridTimeline.clips.find((c) => c.sourceNodeId === 'v-talk')!;
+  assert.equal(resolveEffectiveClipKeepAudio(vIntroBefore, hybridTimeline), false);
+  assert.equal(resolveEffectiveClipKeepAudio(vTalkBefore, hybridTimeline), true);
+
+  const mutedTimeline = setTimelineKeepClipAudio(
+    { ...hybridTimeline, packaging: { ...hybridTimeline.packaging, keepClipAudio: true } },
+    false,
+  );
+  assert.equal(mutedTimeline.keepClipAudio, false);
+  assert.equal(mutedTimeline.packaging?.keepClipAudio, false);
+  const vTalkMuted = mutedTimeline.clips.find((c) => c.sourceNodeId === 'v-talk')!;
+  assert.equal(vTalkMuted.keepAudio, true, 'disabling Keep Clip Audio must not overwrite per-clip keepAudio intent');
+  assert.equal(vTalkMuted.speechAudio, true);
+  assert.equal(resolveEffectiveClipKeepAudio(vTalkMuted, mutedTimeline), false, 'preview must mute native clip while global toggle is off');
+
+  const restoredTimeline = setTimelineKeepClipAudio(mutedTimeline, true);
+  assert.equal(restoredTimeline.keepClipAudio, true);
+  assert.equal(restoredTimeline.packaging?.keepClipAudio, true);
+  const vIntroRestored = restoredTimeline.clips.find((c) => c.sourceNodeId === 'v-intro')!;
+  const vTalkRestored = restoredTimeline.clips.find((c) => c.sourceNodeId === 'v-talk')!;
+  assert.equal(resolveEffectiveClipKeepAudio(vIntroRestored, restoredTimeline), false, 'silent non-native clip stays muted after re-enable');
+  assert.equal(resolveEffectiveClipKeepAudio(vTalkRestored, restoredTimeline), true, 'native speech clip restores audio after re-enable');
+
+  // Editor audio-role aliases must match server stitch-plan/plan.ts (score, data.kind, sound-effect(s)).
+  assert.equal(resolveAudioTrackKind({ data: { audioTrackKind: 'score' } as never }), 'audio-bgm');
+  assert.equal(resolveAudioTrackKind({ data: { kind: 'score' } as never }), 'audio-bgm');
+  assert.equal(resolveAudioTrackKind({ data: { kind: 'bgm' } as never }), 'audio-bgm');
+  assert.equal(resolveAudioTrackKind({ data: { audioTrackKind: 'sound-effects' } as never }), 'audio-sfx');
+  assert.equal(resolveAudioTrackKind({ data: { kind: 'sound_effects' } as never }), 'audio-sfx');
+  assert.equal(resolveAudioTrackKind({ data: { role: 'sound-effect' } as never }), 'audio-sfx');
+  assert.equal(resolveMediaTrack({ kind: 'audio', role: 'score' }, null), 'audio-bgm');
+  assert.equal(resolveMediaTrack({ kind: 'audio', role: 'sound-effects' }, null), 'audio-sfx');
 });

@@ -12,7 +12,7 @@ Combine real user-uploaded product photography, presenter lip-sync, upbeat voice
 | --- | --- | --- | --- |
 | Beat 1 · Pain Hook | `3s` | Relatable frustration close-up (`text-to-image` -> `image-to-video`) | Punchy question hook arresting scroll |
 | Beat 2 · Hero Product Reveal | `4s` | Uploaded product photo -> `image-to-image` -> `reference-to-video` | Core differentiator + crisp SFX punctuation |
-| Beat 3 · Presenter Lip-Sync | `5s` | Talking-head clip + TTS voiceover -> `lipsync` video node | Authentic UGC testimonial line |
+| Beat 3 · Presenter Testimonial | `5s` | Talking-head clip with native `generateAudio: true` (or clip + TTS -> `lipsync` only when live discovery confirms lipsync) | Authentic UGC testimonial line |
 | Beat 4 · CTA End Card | `3s` | Clean studio composition -> subtle `image-to-video` push | Offer reminder with unobstructed bottom safe zone for SRT and CTA |
 
 ### Compliance & stitch checks
@@ -48,7 +48,7 @@ Lock visual cuts and energy escalation tightly to musical phrasing (`Intro -> Ve
    - **Pre-Chorus:** Rising momentum—slow dolly-in close-up, faster environmental motion, pulsing practical light.
    - **Chorus / Drop:** Kinetic release—hero orbit or crane reveal, high-contrast rim lighting, energetic cutting rhythm.
 3. **Optional vocal performance lip-sync:**
-   - For chorus singing cuts, chain the singer clip + vocal audio stem into a `lipsync` video node.
+   - For chorus singing cuts, chain the singer clip + vocal audio stem into a `lipsync` video node **only** when live capability discovery confirms a lipsync capability is available; otherwise frame stylized performance/cutaways synced to the master music stem.
 4. **Beat-synced assembly:** Wire the master track as the primary `bgm`/music stem, align lyrics as optional `.srt` captions, and verify audio/video duration parity after stitching.
 
 ## 4. Game gameplay & concept PV trailer (from uploaded captures)

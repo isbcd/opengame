@@ -2813,6 +2813,107 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.equal(quoteResult.confirmationRequired, true);
   });
 
+  it('OPEND-9236: opendesign_verify(canvas_audit) fetches live model capabilities via PilotTvPort and enforces maxInputImages/durations over HTTP', async () => {
+    const auth = makePilotAuth();
+    const requestedUrls: string[] = [];
+    const graphWithCapViolations = {
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'c1', type: 'image', data: { role: 'character', aspectRatio: '9:16', prompt: 'Lead A', model: 'img-m' } },
+        { id: 'c2', type: 'image', data: { role: 'character', aspectRatio: '9:16', prompt: 'Lead B', model: 'img-m' } },
+        { id: 's1', type: 'image', data: { role: 'scene', aspectRatio: '9:16', prompt: 'Hall', model: 'img-m' } },
+        { id: 'v1', type: 'video', data: { mode: 'reference-to-video', aspectRatio: '9:16', durationSec: 12, generateAudio: true, prompt: 'Confrontation', model: 'vid-cap-2' } },
+      ],
+      edges: [
+        { id: 'e1', source: 'c1', target: 'v1', targetHandle: 'ref_image' },
+        { id: 'e2', source: 'c2', target: 'v1', targetHandle: 'ref_image' },
+        { id: 'e3', source: 's1', target: 'v1', targetHandle: 'ref_image' },
+      ],
+    };
+
+    const httpPort = createHttpPilotTvPort({
+      baseUrl: 'http://127.0.0.1:4999',
+      serviceToken: 'secret-cap-test',
+      fetchImpl: (async (url: string | URL | Request) => {
+        const strUrl = String(url);
+        requestedUrls.push(strUrl);
+        if (strUrl.includes('/models')) {
+          return new Response(
+            JSON.stringify({
+              models: [
+                {
+                  id: 'opendesign:vid-cap-2',
+                  modality: 'video',
+                  supportedModes: ['text-to-video', 'image-to-video', 'reference-to-video'],
+                  maxInputImages: 2,
+                  supportedDurations: [5, 10],
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            projectId: 'tv-cap-1',
+            canvasId: 'canvas-cap-1',
+            name: 'Cap Audit',
+            revision: '1',
+            aspectRatio: '9:16',
+            embedPath: '/opentv-app/project/tv-cap-1',
+            graph: graphWithCapViolations,
+          }),
+          { status: 200 },
+        );
+      }) as typeof fetch,
+    });
+
+    const { result } = await dispatchPilotTvTool(
+      'opendesign_verify',
+      { studio: 'tv', projectId: 'tv-cap-1', verifier: 'canvas_audit' },
+      auth,
+      httpPort,
+    );
+    const report = result as {
+      passed: boolean;
+      issues: Array<{ code: string; nodeId?: string; severity: string }>;
+    };
+    assert.ok(requestedUrls.some(u => /\/internal\/opentv\/models\?workspaceId=/.test(u)), 'canvas_audit must fetch live model capabilities');
+    assert.equal(report.passed, false);
+    assert.ok(report.issues.some(i => i.code === 'input_images_exceeded' && i.nodeId === 'v1'), JSON.stringify(report.issues));
+    assert.ok(report.issues.some(i => i.code === 'unsupported_shot_duration' && i.nodeId === 'v1'), JSON.stringify(report.issues));
+
+    // Fail-open: when /models is temporarily unavailable (503), canvas_audit still runs deterministic checks.
+    const degradedPort = createHttpPilotTvPort({
+      baseUrl: 'http://127.0.0.1:4999',
+      serviceToken: 'secret-cap-test',
+      fetchImpl: (async (url: string | URL | Request) => {
+        if (String(url).includes('/models')) {
+          return new Response(JSON.stringify({ error: 'CATALOG_UNAVAILABLE' }), { status: 503 });
+        }
+        return new Response(
+          JSON.stringify({
+            projectId: 'tv-cap-1',
+            canvasId: 'canvas-cap-1',
+            name: 'Cap Audit',
+            revision: '1',
+            aspectRatio: '9:16',
+            embedPath: '/opentv-app/project/tv-cap-1',
+            graph: graphWithCapViolations,
+          }),
+          { status: 200 },
+        );
+      }) as typeof fetch,
+    });
+    const degraded = await dispatchPilotTvTool(
+      'opendesign_verify',
+      { studio: 'tv', projectId: 'tv-cap-1', verifier: 'canvas_audit' },
+      auth,
+      degradedPort,
+    );
+    assert.equal((degraded.result as { verifier: string }).verifier, 'canvas_audit');
+  });
+
   it('presents interactive branching dramas via explicit storyId, auto-falls back on seed-only canvases, and guards invalid/missing storyIds', async () => {
     const seedOnlyGraph: TvCanvasGraphDocument = {
       aspectRatio: '9:16',

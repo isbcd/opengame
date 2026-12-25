@@ -4010,3 +4010,99 @@ it('preserves both characters and reserves future explicit ids when a cast id re
   assert.deepEqual(normalizeNodeSettings({ characters: ['lead', 'Ben'] }, normalized).characterIds, ['lead', 'char-2']);
   assert.deepEqual(normalizeStorySettings({ cast }, { ...createBlankStory({ projectId: 'p' }), cast: normalized }, []).cast, normalized);
 });
+
+it('OPEND-9236: GET /models returns live model capability hints and fails open when no catalog loader is wired', async () => {
+  const token = 'svc-models-test';
+  const mockPool = { query: async () => ({ rows: [] }) } as unknown as Pool;
+  const appWithCatalog = internalSuperAgentRoutes(mockPool, token, {
+    listCloudModels: async () => [
+      {
+        id: 'gemini-3.8-flash',
+        name: 'Gemini',
+        displayName: 'Gemini',
+        providerId: 'opendesign-account',
+        providerKind: 'opendesign-account',
+        modality: 'text',
+        categories: ['LLM'],
+        description: '',
+        supportedModes: ['chat'],
+        source: 'live',
+      },
+      {
+        id: 'opendesign:seedance-2.0',
+        name: 'Seedance 2.0',
+        displayName: 'Seedance 2.0',
+        providerId: 'opendesign-account',
+        providerKind: 'opendesign-account',
+        modality: 'video',
+        categories: ['VIDEO'],
+        description: '',
+        supportedModes: ['text-to-video', 'image-to-video', 'first-last-frame', 'reference-to-video'],
+        capabilities: { maxInputImages: 9, durations: [5, 10] },
+        source: 'live',
+      },
+      {
+        id: 'opendesign:t2v-only',
+        name: 'T2V Only',
+        displayName: 'T2V Only',
+        providerId: 'opendesign-account',
+        providerKind: 'opendesign-account',
+        modality: 'video',
+        categories: ['VIDEO'],
+        description: '',
+        supportedModes: ['text-to-video'],
+        capabilities: { maxInputImages: 0 },
+        source: 'live',
+      },
+      {
+        id: 'opendesign:img-t2i-only',
+        name: 'Image T2I',
+        displayName: 'Image T2I',
+        providerId: 'opendesign-account',
+        providerKind: 'opendesign-account',
+        modality: 'image',
+        categories: ['IMAGE'],
+        description: '',
+        supportedModes: ['text-to-image'],
+        capabilities: { edits: false, maxInputImages: 0 },
+        source: 'live',
+      },
+    ],
+  });
+
+  const res = await appWithCatalog.request('/models?workspaceId=ws_test_1', {
+    headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token },
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json() as { models: Array<Record<string, unknown>> };
+  assert.equal(body.models.length, 3, 'text models must be excluded from media capability hints');
+  assert.deepEqual(body.models[0], {
+    id: 'opendesign:seedance-2.0',
+    modality: 'video',
+    supportedModes: ['text-to-video', 'image-to-video', 'first-last-frame', 'reference-to-video'],
+    maxInputImages: 9,
+    supportedDurations: [5, 10],
+    supportsFirstLastFrame: true,
+  });
+  assert.deepEqual(body.models[1], {
+    id: 'opendesign:t2v-only',
+    modality: 'video',
+    supportedModes: ['text-to-video'],
+    maxInputImages: 0,
+    supportsFirstLastFrame: false,
+  });
+  assert.deepEqual(body.models[2], {
+    id: 'opendesign:img-t2i-only',
+    modality: 'image',
+    supportedModes: ['text-to-image'],
+    maxInputImages: 0,
+    supportsImageReference: false,
+  });
+
+  const appNoCatalog = internalSuperAgentRoutes(mockPool, token);
+  const emptyRes = await appNoCatalog.request('/models?workspaceId=ws_test_1', {
+    headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token },
+  });
+  assert.equal(emptyRes.status, 200);
+  assert.deepEqual(await emptyRes.json(), { models: [] });
+});
