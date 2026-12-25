@@ -10,7 +10,7 @@ import {
   type WorkflowAppStepStatus,
 } from '../../shared/workflow-apps.ts';
 import type { Model } from '../../shared/gateway.ts';
-import { generationOptions } from '../../shared/generation-options.ts';
+import { generationOptions, usesInputImageRatio } from '../../shared/generation-options.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { Logger } from '../infra/logger.ts';
 import type { MediaJobPort } from '../routes/models.ts';
@@ -104,6 +104,10 @@ export async function advanceDramaAdRun(
       adaptationNote: run.input.adaptationNote,
       config: cfg,
       requestId,
+      actor,
+      onHeartbeat: async () => {
+        await ctx.store.renewRunLease(run.workspaceId, run.runId, ctx.workerId, ctx.leaseMs);
+      },
     });
 
     const finishedIso = new Date().toISOString();
@@ -154,7 +158,7 @@ export async function advanceDramaAdRun(
         id: `trace_${requestId}`,
         stepId: 'plan',
         operation: 'atomic_llm',
-        model: cfg.llmModel,
+        model: plan.modelUsed ?? cfg.llmModel,
         requestId,
         status: 'succeeded',
         startedAt: nowIso,
@@ -186,13 +190,22 @@ export async function advanceDramaAdRun(
       }
       const liveModels = await loadLiveModels(ctx, actor);
       const resolvedImage = resolveLiveImageModel(cfg.imageModel, liveModels, '3:2');
-      const castDesc = state.plan.characters
-        .map((c) => `${c.name}: ${c.appearance}; wardrobe: ${c.wardrobe}`)
-        .join(' | ');
       const adjustSuffix = turnaround?.feedback?.trim() ? ` Refinement: ${turnaround.feedback.trim()}.` : '';
-      const prompt = `${cfg.turnaroundPromptPrefix}. Style: ${state.plan.visualStyle}. Characters: ${castDesc}.${
-        run.input.adaptationNote?.trim() ? ` Adaptation note: ${run.input.adaptationNote.trim()}.` : ''
-      }${adjustSuffix}`;
+      const adaptationSuffix = run.input.adaptationNote?.trim()
+        ? ` Adaptation note: ${run.input.adaptationNote.trim()}.`
+        : '';
+      const noTextGuardrail =
+        'Strictly no speech bubbles, no dialogue captions, no Chinese or English text labels, no watermarks.';
+      let prompt: string;
+      if (state.plan.turnaroundPrompt?.trim()) {
+        prompt = `${state.plan.turnaroundPrompt.trim()}${adaptationSuffix}${adjustSuffix} ${noTextGuardrail}`;
+      } else {
+        const castDesc = state.plan.characters
+          .map((c) => `${c.name}: ${c.appearance}; wardrobe: ${c.wardrobe}`)
+          .join(' | ');
+        const propSuffix = state.plan.productProp?.trim() ? ` Key prop: ${state.plan.productProp.trim()}.` : '';
+        prompt = `${cfg.turnaroundPromptPrefix}. Style: ${state.plan.visualStyle}. Characters: ${castDesc}.${propSuffix}${adaptationSuffix}${adjustSuffix} ${noTextGuardrail}`;
+      }
 
       const submitted = parseMediaJobPayload(
         await ctx.mediaJobs.submitGeneration(actor, {
@@ -419,9 +432,14 @@ export async function advanceDramaAdRun(
         .map((candidate) => liveVideoModels.find((m) => m.modelId === candidate))
         .find((m): m is Model => Boolean(m)) ?? liveVideoModels[0];
     const resolvedVideoModelId = matchedVideoModel?.modelId ?? cfg.videoModel;
+    const prefersReferenceRole =
+      matchedVideoModel === undefined ||
+      matchedVideoModel.maxInputImages === undefined ||
+      matchedVideoModel.maxInputImages > 1;
+    const turnaroundRefRole = prefersReferenceRole ? ('reference' as const) : ('first_frame' as const);
     const turnaroundRef =
       state.turnaround.assetId && state.turnaround.versionId
-        ? [{ assetId: state.turnaround.assetId, versionId: state.turnaround.versionId, role: 'first_frame' as const }]
+        ? [{ assetId: state.turnaround.assetId, versionId: state.turnaround.versionId, role: turnaroundRefRole }]
         : [];
     const feedbackNote = state.turnaround.feedback?.trim()
       ? ` User adjustment: ${state.turnaround.feedback.trim()}.`
@@ -435,9 +453,11 @@ export async function advanceDramaAdRun(
         ? Math.round(durationField.default)
         : 5;
 
-    const hasFirstFrameRef = turnaroundRef.length > 0;
+    const omitVideoRatio =
+      (turnaroundRef.length > 0 && turnaroundRefRole === 'first_frame') ||
+      (matchedVideoModel ? usesInputImageRatio(matchedVideoModel, turnaroundRef, {}) : false);
     const pickTextToVideoRatio = (): string | undefined => {
-      if (hasFirstFrameRef) return undefined;
+      if (omitVideoRatio) return undefined;
       if (!matchedVideoModel) return cfg.aspectRatio;
       if (!ratioField) return undefined;
       const choices = (ratioField.choices ?? []).map((c) => String(c.value));

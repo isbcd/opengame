@@ -22,6 +22,7 @@ import {
   hasLocalFfmpegBinary,
   type WorkflowAppAssetByteReader,
 } from './workflow-app-runner.ts';
+import { createPilotWorkflowAppLlmPort, type PilotWorkflowAppLlmDeps } from './workflow-app-llm.ts';
 import { createPgWorkflowAppsStore } from './workflow-apps-store.ts';
 
 export function createWorkflowAppAssetByteReader(deps: {
@@ -83,6 +84,7 @@ export function createWorkflowAppAssetByteReader(deps: {
 export function mountWorkflowAppsApi(
   app: Hono<AuthEnv>,
   deps: {
+    readonly config?: PilotWorkflowAppLlmDeps['config'];
     readonly authenticate: MiddlewareHandler<AuthEnv>;
     readonly db: Database;
     readonly assets: Pick<AssetLibraryService, 'openAssetVersionFile'>;
@@ -94,12 +96,16 @@ export function mountWorkflowAppsApi(
     readonly startBackgroundLoop: boolean;
   },
 ) {
+  const llm = deps.config
+    ? createPilotWorkflowAppLlmPort({ config: deps.config, logger: deps.logger })
+    : undefined;
   return mountWorkflowAppRoutes(app, {
     authenticate: deps.authenticate,
     db: deps.db,
     mediaJobs: deps.mediaJobs,
     listModels: deps.listModels,
     storage: deps.storage,
+    ...(llm ? { llm } : {}),
     logger: deps.logger,
     startBackgroundLoop: deps.startBackgroundLoop,
     readAssetBytes: createWorkflowAppAssetByteReader({
