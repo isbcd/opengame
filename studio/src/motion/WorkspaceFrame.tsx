@@ -1392,7 +1392,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     <StudioConnectionToast reconnecting={reconnecting} />
     {isDesktopApp() && <Suspense fallback={null}><LazyDesktopUpdatePrompt /></Suspense>}
     {archives.manager}
-    <Dialog.Root open={showProjectNavigation && sidebarOpen && narrow && editorActive && !mobileEditorGate} onOpenChange={setSidebarOpen}>
     <div ref={applicationRef} className="om-application" data-embedded={presentation.embedded} data-host-chrome={hostChrome} data-has-bf-banner={bfBannerVisible || undefined} data-navigation-collapsed={navigationCollapsed}>
       <div
         className="om-app-shell"
@@ -1474,12 +1473,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                   <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} />
                 </div>}
       {isRoutePending && <div className="motion-route-progress" role="progressbar" aria-hidden="true" />}
-      <Dialog.Portal>
-        <Dialog.Backdrop className="hf-overlay-backdrop motion-sidebar-backdrop" />
-        <Dialog.Popup id="om-project-navigation" className="motion-sidebar-drawer" aria-label={t('Project list')} onKeyDown={event => event.stopPropagation()}>
-          <WorkspaceSidebar archives={archives} currentId={projectId} close={() => setSidebarOpen(false)} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
-        </Dialog.Popup>
-      </Dialog.Portal>
+      <Dialog.Root open={showProjectNavigation && sidebarOpen && narrow && editorActive && !mobileEditorGate} onOpenChange={setSidebarOpen}>
+        <Dialog.Portal>
+          <Dialog.Backdrop className="hf-overlay-backdrop motion-sidebar-backdrop" />
+          <Dialog.Popup id="om-project-navigation" className="motion-sidebar-drawer" aria-label={t('Project list')} onKeyDown={event => event.stopPropagation()}>
+            <WorkspaceSidebar archives={archives} currentId={projectId} close={() => setSidebarOpen(false)} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>
       {showProjectNavigation && !narrow && editorRoute && <div id="om-project-navigation" className="om-project-navigation om-collapsible" data-collapsed={!sidebarOpen || navigationCollapsed} aria-hidden={!sidebarOpen || navigationCollapsed} inert={!sidebarOpen || navigationCollapsed}>
         <WorkspaceSidebar archives={archives} currentId={projectId} close={() => setSidebarOpen(false)} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
       </div>}
@@ -1576,7 +1577,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         </div>
       </div>
     </div>
-    </Dialog.Root>
     <OverlayLayer {...overlaySharedProps} placement="portal" />
     {!editorRoute && !hostChrome && !helpInSidebar && <HelpMenu />}
     {cloudWeb && <EntitlementModalHost />}

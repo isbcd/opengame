@@ -2,8 +2,10 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/lib/i18n-context";
 import { useShareAuthSession } from "@/lib/share-auth-client";
 import { Input } from "open-design-ui/input";
-import { Modal } from "open-design-ui/modal";
+import { Popover, PopoverContent, PopoverTrigger } from "open-design-ui/popover";
 import { useEffect, useRef, useState } from "react";
+import cardShellStyles from "./CardShell.module.css";
+import { CloseButton } from "./CloseButton";
 import styles from "./CopyCurrentLink.module.css";
 import { IconButton } from "./IconButton";
 import { ShareIcon } from "./icons";
@@ -11,6 +13,7 @@ import { ShareIcon } from "./icons";
 /** V5 only: copies the host page address, never creates or republishes a share. */
 export function CopyCurrentLink({
   iconClassName,
+  floating = false,
 }: { iconClassName?: string; floating?: boolean }) {
   const { t } = useI18n();
   const session = useShareAuthSession();
@@ -46,13 +49,27 @@ export function CopyCurrentLink({
 
   useEffect(() => {
     if (!open) return;
+    const close = () => {
+      setOpen(false);
+      setState("idle");
+    };
     // Focus entering the opaque artifact frame blurs the host; dismiss cleanly.
     const frameFocus = () => {
-      if (document.activeElement instanceof HTMLIFrameElement) setOpen(false);
+      if (document.activeElement instanceof HTMLIFrameElement) close();
     };
     window.addEventListener("blur", frameFocus);
-    return () => window.removeEventListener("blur", frameFocus);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("blur", frameFocus);
+      window.removeEventListener("resize", close);
+    };
   }, [open]);
+
+  function closePopover() {
+    setOpen(false);
+    setState("idle");
+    queueMicrotask(() => trigger.current?.focus());
+  }
 
   async function copy() {
     if (pending.current) return;
@@ -69,31 +86,47 @@ export function CopyCurrentLink({
   }
 
   return (
-    <Modal
+    <Popover
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
         if (!next) setState("idle");
       }}
-      size="sm"
-      title={t("share.page.shareLink")}
-      footer={null}
-      labels={{ close: t("share.page.closeShare") }}
-      trigger={
-        <IconButton
-          ref={trigger}
-          className={iconClassName}
-          aria-label={t("share.page.share")}
-          aria-haspopup="dialog"
-        >
-          <ShareIcon />
-        </IconButton>
-      }
     >
-      <div className={styles.content}>
+      <PopoverTrigger
+        ref={trigger}
+        render={
+          <IconButton
+            className={iconClassName}
+            aria-label={t("share.page.share")}
+            aria-haspopup="dialog"
+          />
+        }
+      >
+        <ShareIcon />
+      </PopoverTrigger>
+      <PopoverContent
+        arrow={false}
+        side="bottom"
+        align="end"
+        sideOffset={floating ? 8 : 14}
+        alignOffset={floating ? 0 : -34}
+        collisionPadding={12}
+        aria-label={t("share.page.shareLink")}
+        className={`${cardShellStyles.shell} ${styles.panel}`}
+      >
+        <div className={styles.heading}>
+          <span>{t("share.page.shareLink")}</span>
+          <CloseButton
+            ariaLabel={t("share.page.closeShare")}
+            color="var(--share-color-icon-faint)"
+            onClick={closePopover}
+          />
+        </div>
         <Input
           ref={address}
           size="default"
+          className={styles.address}
           aria-label={t("share.page.shareLink")}
           readOnly
           value={window.location.href}
@@ -125,7 +158,7 @@ export function CopyCurrentLink({
               ? t("share.page.copyFailed")
               : null}
         </output>
-      </div>
-    </Modal>
+      </PopoverContent>
+    </Popover>
   );
 }
