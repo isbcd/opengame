@@ -3282,9 +3282,10 @@ export function internalSuperAgentRoutes(
           for (const rawCl of rawTimelineClips) {
             if (!rawCl || typeof rawCl !== 'object') continue;
             const cl = rawCl as Record<string, unknown>;
-            if (cl.muted === true) continue;
             const track = String(cl.track ?? (cl.kind === 'audio' ? 'audio' : 'video')).trim().toLowerCase();
             const isVideoTrack = track === 'video' || track === 'image';
+            // Muted audio tracks are skipped; muted video tracks keep their picture and mute only clip audio.
+            if (!isVideoTrack && cl.muted === true) continue;
             const isAudioTrack =
               track === 'audio'
               || track.startsWith('audio-')

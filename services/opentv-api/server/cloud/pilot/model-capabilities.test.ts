@@ -12,7 +12,7 @@ import {
   resolveCloudVideoDuration,
   resolveCloudVideoResolution,
 } from './model-capabilities.ts';
-import { prepareMediaEstimateSpec, type CloudCatalogModelEntry } from './media.ts';
+import { normalizeCloudCatalogRow, prepareMediaEstimateSpec, type CloudCatalogModelEntry } from './media.ts';
 import { planSteps } from '../workers/gen/plan.ts';
 import { getSpeechVoices, resolveSpeechVoice, speechVoiceState } from '../../../../../packages/opentv-shared/speech-voices.ts';
 
@@ -470,5 +470,76 @@ describe('Dynamic AMR model capability extraction & parameter adaptation', () =>
     assert.equal(st.voices.length, 2);
     assert.equal(st.voice, 'zh_female_xiaohe_uranus_bigtts');
     assert.equal(st.blocked, false);
+  });
+
+  it('OPEND-9236: derives Ref2V/FLF catalog modes dynamically and preserves Chinese voice language + explicit audioTrackKind in planSteps', () => {
+    const ref2vRow = normalizeCloudCatalogRow(
+      {
+        model: 'seedance-2.0',
+        kind: 'video',
+        capabilities: {
+          max_input_images: 9,
+          durations: { values: [5, 10], default: 5 },
+          audio: { values: ['on', 'off'], default: 'on' },
+        },
+      },
+      {},
+    );
+    assert.ok(ref2vRow);
+    assert.equal(ref2vRow!.supportedModes.includes('first-last-frame'), true);
+    assert.equal(ref2vRow!.supportedModes.includes('reference-to-video'), true);
+
+    const frameOnlyRow = normalizeCloudCatalogRow(
+      {
+        model: 'basic-i2v',
+        kind: 'video',
+        capabilities: { max_input_images: 1 },
+      },
+      {},
+    );
+    assert.ok(frameOnlyRow);
+    assert.equal(frameOnlyRow!.supportedModes.includes('reference-to-video'), false);
+    assert.equal(frameOnlyRow!.supportedModes.includes('first-last-frame'), false);
+
+    const ttsCatalog: CloudCatalogModelEntry[] = [
+      {
+        id: 'opendesign:multi-tts',
+        name: 'Multi TTS',
+        displayName: 'Multi TTS',
+        providerId: 'opendesign-account',
+        providerKind: 'opendesign-account',
+        modality: 'audio',
+        audioSubKind: 'tts',
+        voices: ['en_male_tim_uranus_bigtts', 'zh_female_vv_uranus_bigtts'],
+        defaultVoice: 'en_male_tim_uranus_bigtts',
+        categories: ['AUDIO'],
+        description: '',
+        supportedModes: ['text-to-speech'],
+        source: 'live',
+      },
+    ];
+    const steps = planSteps(
+      {
+        nodes: [
+          {
+            id: 'aud-zh',
+            type: 'audio',
+            position: { x: 0, y: 0 },
+            data: { model: 'multi-tts', voiceId: 'zh_male_retired_uranus_bigtts', dialogueText: '夜色已深，准备行动。' },
+          } as never,
+          {
+            id: 'aud-bgm',
+            type: 'audio',
+            position: { x: 0, y: 100 },
+            data: { model: 'generic-audio-v1', audioTrackKind: 'bgm', prompt: 'tense strings' },
+          } as never,
+        ],
+        edges: [],
+      },
+      undefined,
+      ttsCatalog,
+    );
+    assert.equal(JSON.parse(steps[0].body).voice, 'zh_female_vv_uranus_bigtts');
+    assert.deepEqual(JSON.parse(steps[1].body), { model: 'generic-audio-v1', parameters: { prompt: 'tense strings' } });
   });
 });

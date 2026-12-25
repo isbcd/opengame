@@ -13,7 +13,7 @@ import { chatTimeoutMs, detectMediaMimeType, digest, isImageEdit, TransientAmrEr
 import { isContentPolicyCode, type CloudMonitor, type OpenTvTraceCarrier } from '../../metrics.ts';
 import { buildResolvedStitchPlan } from '../../routes/projects/stitch-plan.ts';
 import { resolveNodeOutputAssetId, writeNodeFailure, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
-import { orderKey, transaction, type Step, type StepModality } from './plan.ts';
+import { orderKey, sanitizeSpokenTtsText, transaction, type Step, type StepModality } from './plan.ts';
 import { confirmedSpecFailure } from './confirmed-spec.ts';
 import { advance, channel, publishJobSnapshots, type StoredPlan, type Ticket, type Transport } from './queue.ts';
 
@@ -527,7 +527,7 @@ async function buildRuntimeMediaBody(
         const params = parsed.parameters && typeof parsed.parameters === 'object'
           ? { ...(parsed.parameters as Record<string, unknown>) }
           : {};
-        params.text = hydratedPrompt;
+        params.text = typeof parsed.voice === 'string' ? sanitizeSpokenTtsText(hydratedPrompt) : hydratedPrompt;
         parsed.parameters = params;
         bodyMutated = true;
       } else if (step.promptSources.targetField === 'audio_prompt') {

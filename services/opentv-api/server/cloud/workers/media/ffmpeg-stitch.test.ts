@@ -67,8 +67,9 @@ describe('OPEND-8740 & OPEND-8745 cloud FFmpeg stitcher filtergraph & captions',
     assert.ok(graph.includes('adelay=3250|3250'), 'sfx should start at 3250ms');
     assert.ok(graph.includes('lowpass=f=850'), 'underwater reverb filter should be applied');
 
-    // BGM sidechain ducking under VO
-    assert.ok(graph.includes('asplit=2[vo_sc][vo_mix]'), 'VO bus should split to sidechain key');
+    // BGM sidechain ducking under VO with full-duration control bus padding so short VO never truncates BGM
+    assert.ok(graph.includes('asplit=2[vo_sc_raw][vo_mix]'), 'VO bus should split to sidechain control tap');
+    assert.ok(graph.includes('[vo_sc_raw]apad,atrim=0:12,asetpts=PTS-STARTPTS[vo_sc]'), 'VO control bus must pad to totalDuration');
     assert.ok(graph.includes('[bgm_raw][vo_sc]sidechaincompress='), 'BGM should duck via sidechaincompress');
 
     // Must use normalize=0 so amix doesn't crush loudness to -25 LUFS, followed by loudnorm I=-14
@@ -76,7 +77,7 @@ describe('OPEND-8740 & OPEND-8745 cloud FFmpeg stitcher filtergraph & captions',
     assert.ok(graph.includes('loudnorm=I=-14:TP=-1.5:LRA=7'), 'master bus must normalize to -14 LUFS');
   });
 
-  it('supports xfade transitions with accurate totalDuration and keeps clip audio with anti-pop fades when requested', () => {
+  it('supports xfade transitions with overlap-locked acrossfade, settb=AVTB, and anti-pop fades on non-crossfaded seams', () => {
     const clips = [
       videoClip('s1.mp4', 5),
       videoClip('s2.mp4', 5, {}, { transitionIn: 'dissolve', transitionDurationSec: 0.5 }),
@@ -86,10 +87,124 @@ describe('OPEND-8740 & OPEND-8745 cloud FFmpeg stitcher filtergraph & captions',
     const graph = plan.filters.join(';');
 
     assert.equal(Math.round(plan.totalDuration * 100) / 100, 13.1);
+    assert.ok(graph.includes('settb=AVTB'), 'multi-clip transition path must normalize timebases');
     assert.ok(graph.includes('xfade=transition=fade:duration=0.5:offset=4.5'));
     assert.ok(graph.includes('xfade=transition=fadeblack:duration=0.4:offset=9.1'));
+    assert.ok(graph.includes('acrossfade=d=0.5:c1=tri:c2=tri'), 'audio clip transition 1 must overlap-lock with video xfade');
+    assert.ok(graph.includes('acrossfade=d=0.4:c1=tri:c2=tri'), 'audio clip transition 2 must overlap-lock with video xfade');
     assert.ok(graph.includes('vignette=PI/5'));
     assert.ok(graph.includes('[0:a:0]') && graph.includes('afade=t=in:st=0:d=0.02'));
+  });
+
+  it('OPEND-9236: preserves legacy MV default muting while enabling native speech retention, voice-band ducking, BGM-only fade, and single-mix invariants', () => {
+    // 1. Legacy MV: BGM + clips without speechAudio/keepAudio MUST remain muted with full 0.85 BGM bed
+    const mvClips = [videoClip('mv1.mp4', 5), videoClip('mv2.mp4', 5)];
+    const mvPlan = buildStitchFilterGraph(mvClips, [{ file: 'song.mp3', startSec: 0, role: 'bgm' }], []);
+    const mvGraph = mvPlan.filters.join(';');
+    assert.ok(!mvGraph.includes('[0:a:0]'), 'legacy MV video clip audio must remain muted by default');
+    assert.ok(mvGraph.includes('volume=0.85'), 'legacy MV BGM bed must stay at 0.85 without speech');
+    assert.ok(!mvGraph.includes('sidechaincompress'), 'legacy MV without speech must not sidechain-compress BGM');
+
+    // 2. Native speech drama + BGM: speechAudio=true keeps clip audio, lowers BGM bed to 0.38, band-limits control tap, and pads sidechain
+    const nativeClips = [
+      videoClip('s1.mp4', 5, {}, { keepAudio: true, speechAudio: true }),
+      videoClip('s2.mp4', 5, {}, { keepAudio: true, speechAudio: true }),
+    ];
+    const nativePlan = buildStitchFilterGraph(nativeClips, [{ file: 'bgm.mp3', startSec: 0, role: 'bgm' }], []);
+    const nativeGraph = nativePlan.filters.join(';');
+    assert.ok(nativeGraph.includes('[0:a:0]') && nativeGraph.includes('[1:a:0]'), 'native speech clips must retain original audio');
+    assert.ok(nativeGraph.includes('volume=0.38'), 'BGM bed must drop to 0.38 under native speech');
+    assert.ok(nativeGraph.includes('[clip_sc_in]highpass=f=200,lowpass=f=3500[clip_sc_raw]'), 'only control tap is voice-band limited');
+    assert.ok(nativeGraph.includes('[clip_sc_raw]apad,atrim=0:10,asetpts=PTS-STARTPTS[vo_sc]'), 'control bus must pad to totalDuration');
+    assert.ok(nativeGraph.includes('sidechaincompress=threshold=0.08:ratio=3.5'), 'native speech sidechain uses anti-rumble threshold');
+    assert.ok(nativeGraph.includes('[bgm_raw]'), 'BGM-only fade-out applied before ducking');
+    assert.ok(nativeGraph.includes('afade=t=out:st=9.94:d=0.06,loudnorm='), 'master fade stays crisp (0.06s) so final dialogue is never attenuated for 1.2s');
+
+    // 3. Single-mix invariant across non-ducking branches (duckBgm=false, SFX-only, no BGM)
+    const noDuckPlan = buildStitchFilterGraph(
+      [videoClip('s1.mp4', 5, {}, { keepAudio: true, speechAudio: true })],
+      [{ file: 'bgm.mp3', startSec: 0, role: 'bgm' }, { file: 'hit.mp3', startSec: 2, role: 'sfx' }],
+      [],
+      { duckBgm: false },
+    );
+    const noDuckGraph = noDuckPlan.filters.join(';');
+    assert.ok(!noDuckGraph.includes('sidechaincompress'));
+    assert.ok(noDuckGraph.includes('[a0][bgm_raw][extra1]amix=inputs=3'), 'retained clip audio must be mixed exactly once when duckBgm=false');
+
+    const sfxOnlyPlan = buildStitchFilterGraph(
+      [videoClip('s1.mp4', 5, {}, { keepAudio: true, speechAudio: true })],
+      [{ file: 'hit.mp3', startSec: 2, role: 'sfx' }],
+      [],
+    );
+    assert.ok(sfxOnlyPlan.filters.join(';').includes('[a0][extra0]amix=inputs=2'), 'retained clip audio must be mixed exactly once on SFX-only canvas');
+  });
+
+  it('OPEND-9236: buildResolvedStitchPlan opts in native generateAudio=true, keeps muted video picture, honors audioTrackKind, and advances explicit VO cursor', () => {
+    // 1. DAG hybrid canvas: silent intro clip + explicit VO at 0s + native speech shot + neutral-label BGM via audioTrackKind
+    const dagPlan = buildResolvedStitchPlan({
+      nodes: [
+        { id: 'v1', type: 'video', position: { x: 0, y: 0 }, data: { generateAudio: false, outputAssets: [{ id: 'v1.mp4', relativePath: 'v1.mp4' }] } },
+        { id: 'v2', type: 'video', position: { x: 0, y: 200 }, data: { generateAudio: true, outputAssets: [{ id: 'v2.mp4', relativePath: 'v2.mp4' }] } },
+        { id: 'vo1', type: 'audio', position: { x: 300, y: 0 }, data: { audioTrackKind: 'vo', startSec: 0.5, durationSec: 3, outputAssets: [{ id: 'vo1.mp3', relativePath: 'vo1.mp3' }] } },
+        { id: 'vo2', type: 'audio', position: { x: 300, y: 200 }, data: { audioTrackKind: 'vo', durationSec: 2, outputAssets: [{ id: 'vo2.mp3', relativePath: 'vo2.mp3' }] } },
+        { id: 'track1', type: 'audio', position: { x: 300, y: 400 }, data: { label: 'Track 1', audioTrackKind: 'bgm', outputAssets: [{ id: 'bgm1.mp3', relativePath: 'bgm1.mp3' }] } },
+        { id: 'ed1', type: 'editor', position: { x: 600, y: 0 }, data: {} },
+      ],
+      edges: [
+        { source: 'v1', target: 'ed1' },
+        { source: 'v2', target: 'ed1' },
+        { source: 'vo1', target: 'ed1' },
+        { source: 'vo2', target: 'ed1' },
+        { source: 'track1', target: 'ed1' },
+      ],
+      nodeId: 'ed1',
+    });
+    assert.equal(dagPlan.clipConfigs[0].keepAudio, undefined, 'generateAudio=false must not emit keepAudio=false (preserves video-only takes)');
+    assert.equal(dagPlan.clipConfigs[1].keepAudio, true);
+    assert.equal(dagPlan.clipConfigs[1].speechAudio, true);
+    assert.equal(dagPlan.audioTracks.find(t => t.assetId === 'bgm1.mp3')?.role, 'bgm', 'audioTrackKind=bgm must classify neutral label as bgm');
+    assert.equal(dagPlan.audioTracks.find(t => t.assetId === 'vo1.mp3')?.startSec, 0.5);
+    assert.equal(dagPlan.audioTracks.find(t => t.assetId === 'vo2.mp3')?.startSec, 3.9, 'implicit VO after explicit startSec must advance cursor');
+
+    // 2. Explicit packaging.keepClipAudio=false prevents implicit DAG keepAudio=true injection
+    const mutedAllPlan = buildResolvedStitchPlan({
+      nodes: [
+        { id: 'v2', type: 'video', data: { generateAudio: true, outputAssets: [{ id: 'v2.mp4', relativePath: 'v2.mp4' }] } },
+        { id: 'ed1', type: 'editor', data: { keepClipAudio: false } },
+      ],
+      edges: [{ source: 'v2', target: 'ed1' }],
+      nodeId: 'ed1',
+    });
+    assert.equal(mutedAllPlan.packaging.keepClipAudio, false);
+    assert.equal(mutedAllPlan.clipConfigs[0].keepAudio, undefined);
+
+    // 3. Timeline muted video clip keeps video picture and sets keepAudio=false; muted audio track is dropped
+    const tlPlan = buildResolvedStitchPlan({
+      nodes: [
+        { id: 'v1', type: 'video', data: { generateAudio: true, outputAssets: [{ id: 'v1.mp4', relativePath: 'v1.mp4' }] } },
+        { id: 'v2', type: 'video', data: { generateAudio: true, outputAssets: [{ id: 'v2.mp4', relativePath: 'v2.mp4' }] } },
+        { id: 'bgm1', type: 'audio', data: { outputAssets: [{ id: 'bgm1.mp3', relativePath: 'bgm1.mp3' }] } },
+        {
+          id: 'ed1',
+          type: 'editor',
+          data: {
+            editorTimeline: {
+              clips: [
+                { track: 'video', sourceNodeId: 'v1', startSec: 0, muted: true },
+                { track: 'video', sourceNodeId: 'v2', startSec: 5, volume: 0 },
+                { track: 'audio-bgm', sourceNodeId: 'bgm1', startSec: 0, muted: true },
+              ],
+            },
+          },
+        },
+      ],
+      edges: [],
+      nodeId: 'ed1',
+    });
+    assert.deepEqual(tlPlan.clips, ['v1.mp4', 'v2.mp4'], 'muted/volume=0 video clips must keep their picture in export');
+    assert.equal(tlPlan.clipConfigs[0].keepAudio, false);
+    assert.equal(tlPlan.clipConfigs[1].keepAudio, false);
+    assert.equal(tlPlan.audioTracks.length, 0, 'muted audio track must still be excluded');
   });
 
   it('renders styled ASS subtitles with speaker colors/tags and title/episode/ending overlay cards', () => {

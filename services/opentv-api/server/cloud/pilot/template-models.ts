@@ -247,11 +247,14 @@ export function adaptCanvasNodesForCloud(
     if (isTtsNode && liveByBare.size > 0) {
       const nextBareLower = nextModel.trim().replace(/^opendesign:/, '').toLowerCase();
       const liveEntry = liveByBare.get(nextBareLower);
+      const spokenSample = [rawData.dialogueText, rawData.prompt, rawData.text]
+        .find((v): v is string => typeof v === 'string' && v.trim().length > 0);
+      const preferredLanguage = spokenSample && /\p{Script=Han}/u.test(spokenSample) ? 'zh' : undefined;
       if (liveEntry?.voices?.length) {
         for (const key of ['voiceId', 'speakerVoice', 'voice'] as const) {
           const current = typeof rawData[key] === 'string' ? rawData[key].trim() : '';
           if (!current) continue;
-          const reconciled = reconcileSpeechVoiceForCatalog(current, liveEntry.voices, liveEntry.defaultVoice);
+          const reconciled = reconcileSpeechVoiceForCatalog(current, liveEntry.voices, liveEntry.defaultVoice, preferredLanguage);
           if (reconciled && reconciled !== current) {
             voicePatch ??= {};
             voicePatch[key] = reconciled;

@@ -464,4 +464,87 @@ test('OPEND-8751: applyEditorQuickTemplate preserves aspect ratio and applies vi
   assert.equal(drama.clips.find((c) => c.id === 'v1')?.filterPreset, 'cinema');
   assert.equal(drama.clips.find((c) => c.id === 'v2')?.transitionIn, 'fade');
   assert.equal(drama.keepClipAudio, false);
+
+  // OPEND-9236: hybrid canvas preserves native generateAudio=true clips, explicit audio startSec, and hybrid drama-batch mix
+  const hybridCanvas: CanvasDocument = {
+    id: 'c-hybrid',
+    name: 'Hybrid Native Audio',
+    createdAt: '2026-12-25T00:00:00Z',
+    updatedAt: '2026-12-25T00:00:00Z',
+    nodes: [
+      {
+        id: 'v-intro',
+        type: 'video',
+        position: { x: 0, y: 0 },
+        data: {
+          label: 'Intro Silent',
+          nodeType: 'video',
+          status: 'completed',
+          generateAudio: false,
+          durationSec: 4,
+          outputAssets: [{ id: 'a-v1', kind: 'video', relativePath: 'v1.mp4', name: 'v1.mp4', durationSec: 4 }],
+        },
+      },
+      {
+        id: 'v-talk',
+        type: 'video',
+        position: { x: 200, y: 0 },
+        data: {
+          label: 'Dialogue Native',
+          nodeType: 'video',
+          status: 'completed',
+          generateAudio: true,
+          durationSec: 6,
+          outputAssets: [{ id: 'a-v2', kind: 'video', relativePath: 'v2.mp4', name: 'v2.mp4', durationSec: 6 }],
+        },
+      },
+      {
+        id: 'vo-bridge',
+        type: 'audio',
+        position: { x: 400, y: 0 },
+        data: {
+          label: 'Intro Bridge VO',
+          nodeType: 'audio',
+          status: 'completed',
+          audioTrackKind: 'vo',
+          startSec: 0.5,
+          durationSec: 3,
+          outputAssets: [{ id: 'a-vo', kind: 'audio', relativePath: 'vo.mp3', name: 'vo.mp3', durationSec: 3 }],
+        },
+      },
+      {
+        id: 'bgm-1',
+        type: 'audio',
+        position: { x: 400, y: 120 },
+        data: {
+          label: 'Theme',
+          nodeType: 'audio',
+          status: 'completed',
+          audioTrackKind: 'bgm',
+          durationSec: 12,
+          outputAssets: [{ id: 'a-bgm', kind: 'audio', relativePath: 'bgm.mp3', name: 'bgm.mp3', durationSec: 12 }],
+        },
+      },
+      {
+        id: 'ed-h',
+        type: 'editor',
+        position: { x: 700, y: 0 },
+        data: { label: 'Cut', nodeType: 'editor', status: 'idle', aspectRatio: '9:16' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'v-intro', target: 'ed-h' },
+      { id: 'e2', source: 'v-talk', target: 'ed-h' },
+      { id: 'e3', source: 'vo-bridge', target: 'ed-h' },
+      { id: 'e4', source: 'bgm-1', target: 'ed-h' },
+    ],
+  };
+  const hybridTimeline = buildInitialTimelineFromCanvas('ed-h', hybridCanvas, 'proj-h', '9:16');
+  assert.equal(hybridTimeline.keepClipAudio, true);
+  assert.equal(hybridTimeline.clips.find((c) => c.sourceNodeId === 'v-intro')?.keepAudio, false);
+  assert.equal(hybridTimeline.clips.find((c) => c.sourceNodeId === 'v-talk')?.keepAudio, true);
+  assert.equal(hybridTimeline.clips.find((c) => c.sourceNodeId === 'v-talk')?.speechAudio, true);
+  assert.equal(hybridTimeline.clips.find((c) => c.sourceNodeId === 'vo-bridge')?.startSec, 0.5);
+  const hybridDrama = applyEditorQuickTemplate(hybridTimeline, 'drama-batch', { defaultSubtitleText: 'Sample' });
+  assert.equal(hybridDrama.keepClipAudio, true, 'drama-batch must preserve native audio clips on hybrid canvases');
 });

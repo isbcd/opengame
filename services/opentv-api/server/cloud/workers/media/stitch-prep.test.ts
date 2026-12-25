@@ -7,6 +7,8 @@ import { promisify } from 'node:util';
 import type { Pool } from 'pg';
 import { projectAssets } from './assets.ts';
 import { probe, stitch } from './ffmpeg.ts';
+import { buildResolvedStitchPlan } from '../../routes/projects/stitch-plan.ts';
+import { planSteps } from '../gen/plan.ts';
 import { mapWithConcurrency, processMedia, stitchProgressKey, type StitchProgressUpdate } from './jobs.ts';
 import type { MediaObjects } from './objects.ts';
 import { mediaConfig, withSandbox, type Sandbox } from './runtime.ts';
@@ -512,5 +514,200 @@ describe('cloud media stitch preparation and encoding defaults', () => {
     }
     assert.equal(updates[0].progress, 12);
     assert.equal(updates.at(-1)?.progress, 95);
+  });
+
+  it('OPEND-9236 E2E (real FFmpeg): keeps transition audio frame-synced, handles cut->dissolve timebases, keeps BGM after short VO, and runs full hybrid short-drama mix', async (t) => {
+    const bins = findFfmpegBins();
+    if (!bins) {
+      t.skip('ffmpeg/ffprobe unavailable');
+      return;
+    }
+
+    async function measureWindowMeanDb(file: string, startSec: number, durSec: number): Promise<number> {
+      const { stderr } = await execFileAsync(bins!.ffmpeg, [
+        '-ss', String(startSec), '-t', String(durSec), '-i', file,
+        '-af', 'volumedetect', '-f', 'null', '-',
+      ]);
+      const match = /mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB/.exec(stderr);
+      return match ? Number(match[1]) : -91;
+    }
+
+    const config = mediaConfig({ FFMPEG_PATH: bins.ffmpeg, FFPROBE_PATH: bins.ffprobe, OPENTV_FFMPEG_PRESET: 'ultrafast' });
+
+    // 1. Transition sync (3s + 3s + 3s with two 0.5s dissolves -> total 8.0s; Clip 3 starts at 5.0s, tone at +0.5s => 5.5s!)
+    await withSandbox(config, async s => {
+      const c1 = join(s.dir, 'sync-c1.mp4');
+      const c2 = join(s.dir, 'sync-c2.mp4');
+      const c3 = join(s.dir, 'sync-c3.mp4');
+      await execFileAsync(bins.ffmpeg, [
+        '-y', '-f', 'lavfi', '-i', 'color=c=black:s=360x640:d=3:r=24',
+        '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
+        '-t', '3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-f', 'mp4', c1,
+      ]);
+      await execFileAsync(bins.ffmpeg, [
+        '-y', '-f', 'lavfi', '-i', 'color=c=navy:s=360x640:d=3:r=24',
+        '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
+        '-t', '3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-f', 'mp4', c2,
+      ]);
+      // Clip 3: 0.5s silence followed by 2.5s loud 1000Hz tone
+      await execFileAsync(bins.ffmpeg, [
+        '-y', '-f', 'lavfi', '-i', 'color=c=maroon:s=360x640:d=3:r=24',
+        '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=48000:duration=2.5',
+        '-filter_complex', '[1:a]adelay=500|500,apad,atrim=0:3[a]',
+        '-map', '0:v:0', '-map', '[a]', '-t', '3',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', '-f', 'mp4', c3,
+      ]);
+      const [i1, i2, i3] = await Promise.all([probe(s, c1), probe(s, c2), probe(s, c3)]);
+      const syncOut = await stitch(
+        s,
+        [
+          { file: c1, info: i1, keepAudio: true },
+          { file: c2, info: i2, keepAudio: true, transitionIn: 'dissolve', transitionDurationSec: 0.5 },
+          { file: c3, info: i3, keepAudio: true, transitionIn: 'dissolve', transitionDurationSec: 0.5 },
+        ],
+        [],
+        [],
+      );
+      assert.ok(Math.abs(syncOut.info.duration - 8) <= 0.25, `expected ~8s, got ${syncOut.info.duration}`);
+      const beforeOnsetDb = await measureWindowMeanDb(syncOut.file, 4.6, 0.5);
+      const afterOnsetDb = await measureWindowMeanDb(syncOut.file, 5.65, 0.7);
+      assert.ok(beforeOnsetDb < -40, `expected silence before 5.5s onset, got ${beforeOnsetDb} dB`);
+      assert.ok(afterOnsetDb > -25, `expected synced tone immediately after 5.5s (not 6.5s!), got ${afterOnsetDb} dB`);
+    });
+
+    // 2. Hard cut followed by dissolve + 6s BGM with 1s VO -> no timebase crash, BGM survives after VO ends!
+    await withSandbox(config, async s => {
+      const c1 = join(s.dir, 'mix-c1.mp4');
+      const c2 = join(s.dir, 'mix-c2.mp4');
+      const c3 = join(s.dir, 'mix-c3.mp4');
+      const vo = join(s.dir, 'vo.wav');
+      const bgm = join(s.dir, 'bgm.wav');
+      for (const [file, color] of [[c1, 'red'], [c2, 'green'], [c3, 'blue']] as const) {
+        await execFileAsync(bins.ffmpeg, [
+          '-y', '-f', 'lavfi', '-i', `color=c=${color}:s=360x640:d=2.5:r=24`,
+          '-f', 'lavfi', '-i', 'sine=frequency=600:sample_rate=48000:duration=2.5',
+          '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', '-f', 'mp4', file,
+        ]);
+      }
+      await execFileAsync(bins.ffmpeg, [
+        '-y', '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000:duration=1.0', '-ac', '2', vo,
+      ]);
+      await execFileAsync(bins.ffmpeg, [
+        '-y', '-f', 'lavfi', '-i', 'sine=frequency=220:sample_rate=48000:duration=8.0', '-ac', '2', bgm,
+      ]);
+
+      // Full end-to-end TV Studio plan -> resolved stitch plan -> real FFmpeg execution!
+      const graph = {
+        aspectRatio: '9:16',
+        nodes: [
+          {
+            id: 'v-intro',
+            type: 'video',
+            position: { x: 0, y: 0 },
+            data: { model: 'seedance-2.0', mode: 'image-to-video', aspectRatio: '9:16', durationSec: 2, generateAudio: false, prompt: 'Silent push', outputAssets: [{ id: 'c1', relativePath: 'c1.mp4' }] },
+          },
+          {
+            id: 'v-mid',
+            type: 'video',
+            position: { x: 200, y: 0 },
+            data: { model: 'seedance-2.0', mode: 'reference-to-video', aspectRatio: '9:16', durationSec: 2, generateAudio: true, prompt: 'Spoken line one', outputAssets: [{ id: 'c2', relativePath: 'c2.mp4' }] },
+          },
+          {
+            id: 'v-end',
+            type: 'video',
+            position: { x: 400, y: 0 },
+            data: { model: 'seedance-2.0', mode: 'reference-to-video', aspectRatio: '9:16', durationSec: 2, generateAudio: true, prompt: 'Spoken line two', outputAssets: [{ id: 'c3', relativePath: 'c3.mp4' }] },
+          },
+          {
+            id: 'vo-1',
+            type: 'audio',
+            position: { x: 0, y: 200 },
+            data: { model: 'multi-tts', audioTrackKind: 'vo', startSec: 0, durationSec: 1, dialogueText: '风雨欲来。', outputAssets: [{ id: 'vo1', relativePath: 'vo1.wav' }] },
+          },
+          {
+            id: 'bgm-1',
+            type: 'audio',
+            position: { x: 200, y: 200 },
+            data: { model: 'music-v1', audioTrackKind: 'bgm', prompt: 'Strings', outputAssets: [{ id: 'bgm1', relativePath: 'bgm1.wav' }] },
+          },
+          { id: 'ed-1', type: 'editor', position: { x: 600, y: 0 }, data: {} },
+        ],
+        edges: [
+          { id: 'e1', source: 'v-intro', target: 'ed-1' },
+          { id: 'e2', source: 'v-mid', target: 'ed-1' },
+          { id: 'e3', source: 'v-end', target: 'ed-1' },
+          { id: 'e4', source: 'vo-1', target: 'ed-1' },
+          { id: 'e5', source: 'bgm-1', target: 'ed-1' },
+        ],
+      };
+
+      const plannedSteps = planSteps(
+        graph as never,
+        undefined,
+        [
+          {
+            id: 'opendesign:seedance-2.0',
+            name: 'Seedance 2.0',
+            displayName: 'Seedance 2.0',
+            providerId: 'opendesign-account',
+            providerKind: 'opendesign-account',
+            modality: 'video',
+            categories: ['VIDEO'],
+            description: '',
+            supportedModes: ['text-to-video', 'image-to-video', 'reference-to-video'],
+            capabilities: { audio: { values: ['on', 'off'], default: 'on' }, durations: [2, 5, 10], maxInputImages: 9 },
+            source: 'live',
+          },
+          {
+            id: 'opendesign:multi-tts',
+            name: 'Multi TTS',
+            displayName: 'Multi TTS',
+            providerId: 'opendesign-account',
+            providerKind: 'opendesign-account',
+            modality: 'audio',
+            audioSubKind: 'tts',
+            voices: ['en_male_tim_uranus_bigtts', 'zh_female_vv_uranus_bigtts'],
+            defaultVoice: 'en_male_tim_uranus_bigtts',
+            categories: ['AUDIO'],
+            description: '',
+            supportedModes: ['text-to-speech'],
+            source: 'live',
+          },
+        ],
+      );
+      assert.equal(JSON.parse(plannedSteps.find(st => st.nodeId === 'v-intro')!.body).generate_audio, false);
+      assert.equal(JSON.parse(plannedSteps.find(st => st.nodeId === 'v-mid')!.body).generate_audio, true);
+      assert.equal(JSON.parse(plannedSteps.find(st => st.nodeId === 'vo-1')!.body).voice, 'zh_female_vv_uranus_bigtts');
+
+      const resolved = buildResolvedStitchPlan({ nodes: graph.nodes, edges: graph.edges, nodeId: 'ed-1' });
+      assert.equal(resolved.clipConfigs[0].keepAudio, undefined);
+      assert.equal(resolved.clipConfigs[1].keepAudio, true);
+      assert.equal(resolved.clipConfigs[1].speechAudio, true);
+      assert.equal(resolved.audioTracks.find(tr => tr.role === 'bgm')?.assetId, 'bgm1.wav');
+
+      // Test hard-cut (clip 1 -> clip 2) followed by dissolve (clip 2 -> clip 3) + short 1s VO + 8s BGM!
+      const [i1, i2, i3] = await Promise.all([probe(s, c1), probe(s, c2), probe(s, c3)]);
+      const rendered = await stitch(
+        s,
+        [
+          { file: c1, info: i1, keepAudio: resolved.clipConfigs[0].keepAudio, speechAudio: resolved.clipConfigs[0].speechAudio },
+          { file: c2, info: i2, keepAudio: resolved.clipConfigs[1].keepAudio, speechAudio: resolved.clipConfigs[1].speechAudio },
+          { file: c3, info: i3, keepAudio: resolved.clipConfigs[2].keepAudio, speechAudio: resolved.clipConfigs[2].speechAudio, transitionIn: 'dissolve', transitionDurationSec: 0.5 },
+        ],
+        [
+          { file: vo, startSec: 0, role: 'vo' },
+          { file: bgm, startSec: 0, role: 'bgm' },
+        ],
+        [],
+      );
+      assert.equal(rendered.info.hasAudio, true);
+      assert.ok(Math.abs(rendered.info.duration - 7) <= 0.25, `expected ~7s (2.5+2.5+2.5-0.5), got ${rendered.info.duration}`);
+      // After 1s VO finishes on silent clip 1 (1.3s..2.2s), BGM MUST still be audible (not cut off by sidechaincompress EOF!)
+      const bgmAfterVoDb = await measureWindowMeanDb(rendered.file, 1.35, 0.85);
+      assert.ok(bgmAfterVoDb > -30, `BGM must survive after 1s VO ends (expected > -30 dB, got ${bgmAfterVoDb} dB)`);
+      // Native speech on clip 3 during final second (5.8s..6.6s) MUST remain crisp (not crushed by 1.2s master fade!)
+      const finalSpeechDb = await measureWindowMeanDb(rendered.file, 5.8, 0.8);
+      assert.ok(finalSpeechDb > -25, `Final native dialogue must remain crisp (got ${finalSpeechDb} dB)`);
+    });
   });
 });

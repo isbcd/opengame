@@ -123,7 +123,7 @@ export function resolveAudioTrackKind(
   asset?: Pick<AssetRef, 'role'>,
 ): Exclude<EditorTrackKind, 'video'> {
   const data = (node.data ?? {}) as Record<string, unknown>;
-  const trackKind = typeof data.audioTrackKind === 'string' ? data.audioTrackKind.trim().toLowerCase() : '';
+  const trackKind = String(data.audioTrackKind ?? data.trackKind ?? '').trim().toLowerCase();
   const nodeRole = typeof data.role === 'string' ? data.role.trim().toLowerCase() : '';
   const assetRole = typeof asset?.role === 'string' ? asset.role.trim().toLowerCase() : '';
   const mode = typeof data.mode === 'string' ? data.mode.trim().toLowerCase() : '';
@@ -480,6 +480,11 @@ export function buildInitialTimelineFromCanvas(
   let sfxCursor = 0;
   let clipCounter = 0;
 
+  const hasAudioSource = sourceNodes.some((n) => getNodeAudioAssets(n).length > 0);
+  const hasNativeAudioVideo = sourceNodes.some(
+    (n) => n.type === 'video' && n.data.generateAudio === true && getNodeVisualAssets(n).length > 0,
+  );
+
   for (const node of sourceNodes) {
     const visualAssets = getNodeVisualAssets(node);
     for (const asset of visualAssets) {
@@ -497,6 +502,12 @@ export function buildInitialTimelineFromCanvas(
       const durationSec = roundSec(Math.max(MIN_CLIP_DURATION_SEC, rawDuration));
       const rawThumbUrl = projectId ? buildAssetUrl(projectId, asset) : asset.url;
       const thumbUrl = rawThumbUrl && !isExpiringSignedAssetUrl(rawThumbUrl) ? rawThumbUrl : undefined;
+      const isNativeSpeechClip = isVideo && node.type === 'video' && node.data.generateAudio === true;
+      const perClipAudio = isNativeSpeechClip
+        ? { keepAudio: true, speechAudio: true }
+        : isVideo && hasAudioSource && hasNativeAudioVideo
+          ? { keepAudio: false }
+          : {};
 
       clips.push({
         id: `clip-${node.id}-${clipCounter}`,
@@ -512,6 +523,7 @@ export function buildInitialTimelineFromCanvas(
         speed: 1,
         volume: 1,
         muted: false,
+        ...perClipAudio,
         brightness: 0,
         contrast: 1,
         saturation: 1,
@@ -536,17 +548,22 @@ export function buildInitialTimelineFromCanvas(
             ? node.data.durationSec
             : DEFAULT_AUDIO_DURATION_SEC;
       const durationSec = roundSec(Math.max(MIN_CLIP_DURATION_SEC, rawDuration));
+      const rawNodeStart = (node.data as Record<string, unknown>).startSec;
+      const explicitStart =
+        typeof rawNodeStart === 'number' && Number.isFinite(rawNodeStart) && rawNodeStart >= 0
+          ? roundSec(rawNodeStart)
+          : undefined;
 
       let startSec = 0;
       if (track === 'audio-vo') {
-        startSec = voCursor;
-        voCursor = roundSec(voCursor + durationSec);
+        startSec = explicitStart ?? voCursor;
+        voCursor = roundSec(Math.max(voCursor, startSec + durationSec));
       } else if (track === 'audio-bgm') {
-        startSec = bgmCursor;
-        bgmCursor = roundSec(bgmCursor + durationSec);
+        startSec = explicitStart ?? bgmCursor;
+        bgmCursor = roundSec(Math.max(bgmCursor, startSec + durationSec));
       } else {
-        startSec = sfxCursor;
-        sfxCursor = roundSec(sfxCursor + durationSec);
+        startSec = explicitStart ?? sfxCursor;
+        sfxCursor = roundSec(Math.max(sfxCursor, startSec + durationSec));
       }
 
       clips.push({
@@ -572,6 +589,10 @@ export function buildInitialTimelineFromCanvas(
   const nodeSubtitles = extractNodeSubtitleCues(editorNode?.data);
   const subtitles = nodeSubtitles.length > 0 ? nodeSubtitles : importSubtitlesFromCanvas(canvas, clips);
   const lastRendered = editorNode?.data.outputAssets?.find((a) => a.kind === 'video');
+  const defaultKeepClipAudio =
+    typeof editorNode?.data.keepClipAudio === 'boolean'
+      ? editorNode.data.keepClipAudio
+      : (!hasAudioSource || hasNativeAudioVideo);
 
   return {
     ...(editorNode?.data.packaging && { packaging: editorNode.data.packaging }),
@@ -581,7 +602,7 @@ export function buildInitialTimelineFromCanvas(
     clips,
     subtitles,
     burnSubtitles: subtitles.length > 0,
-    keepClipAudio: true,
+    keepClipAudio: defaultKeepClipAudio,
     ...(lastRendered?.relativePath ? { lastRenderedAssetPath: lastRendered.relativePath } : {}),
   };
 }
@@ -728,6 +749,7 @@ export function applyEditorQuickTemplate(
 
   // 'drama-batch'
   const hasVoiceoverTrack = base.clips.some((c) => c.track === 'audio-vo');
+  const hasNativeAudioClip = base.clips.some((c) => c.track === 'video' && c.keepAudio === true);
   let seenFirstVideo = false;
   const clips = base.clips.map((c) => {
     if (c.track !== 'video') return c;
@@ -749,7 +771,7 @@ export function applyEditorQuickTemplate(
     subtitles,
     burnSubtitles: true,
     defaultSubtitleStyle: 'cinema',
-    keepClipAudio: hasVoiceoverTrack ? false : base.keepClipAudio,
+    keepClipAudio: hasVoiceoverTrack && !hasNativeAudioClip ? false : base.keepClipAudio,
   };
 }
 
@@ -1255,6 +1277,10 @@ export function computeExportSignature(t: EditorTimelineState): string {
             }
           : null,
         subtitlePreset: pkg.subtitlePreset ?? null,
+        keepClipAudio: pkg.keepClipAudio ?? null,
+        duckBgm: pkg.duckBgm ?? null,
+        targetLufs: pkg.targetLufs ?? null,
+        vignette: pkg.vignette ?? null,
         speakerStyles: pkg.speakerStyles
           ? Object.keys(pkg.speakerStyles)
               .sort()
@@ -1288,6 +1314,8 @@ export function computeExportSignature(t: EditorTimelineState): string {
       speed: c.speed ?? null,
       volume: c.volume ?? null,
       muted: Boolean(c.muted),
+      keepAudio: c.keepAudio ?? null,
+      speechAudio: c.speechAudio ?? null,
       brightness: c.brightness ?? null,
       contrast: c.contrast ?? null,
       saturation: c.saturation ?? null,

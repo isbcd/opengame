@@ -264,16 +264,20 @@ function voiceMatchesHint(voiceId: string, hint: string): boolean {
 /**
  * Reconciles a requested TTS voice ID against a live model's authorized voice catalog.
  * Exact hits pass through unchanged; stale IDs, semantic aliases, and cross-provider presets
- * are mapped to the closest live voice preserving language and gender traits.
+ * are mapped to the closest live voice, strictly prioritizing language over gender so retired
+ * or omitted Chinese voices never fall back to foreign-language voices when native voices exist.
  */
 export function reconcileSpeechVoiceForCatalog(
   requestedVoice: unknown,
   catalogVoices: readonly string[],
   defaultVoice?: string,
+  preferredLanguage?: string,
 ): string | undefined {
   if (!catalogVoices.length) return undefined;
   const requested = typeof requestedVoice === 'string' ? requestedVoice.trim() : '';
   if (requested && catalogVoices.includes(requested)) return requested;
+
+  const normalizedPreferredLang = preferredLanguage?.trim().toLowerCase() || undefined;
 
   if (requested) {
     const semanticHints = SEMANTIC_VOICE_KEYWORDS[requested.toLowerCase()];
@@ -285,24 +289,35 @@ export function reconcileSpeechVoiceForCatalog(
     }
 
     const wanted = inferSpeechVoiceTraits(requested);
-    if (wanted.language && wanted.gender) {
+    const targetLang = wanted.language ?? normalizedPreferredLang;
+    if (targetLang && wanted.gender) {
       const exactBoth = catalogVoices.find(voice => {
         const traits = inferSpeechVoiceTraits(voice);
-        return traits.language === wanted.language && traits.gender === wanted.gender;
+        return traits.language === targetLang && traits.gender === wanted.gender;
       });
       if (exactBoth) return exactBoth;
+    }
+    // Prioritize matching spoken language ahead of gender-only cross-language fallback.
+    if (targetLang) {
+      const byLang = catalogVoices.find(voice => inferSpeechVoiceTraits(voice).language === targetLang);
+      if (byLang) return byLang;
     }
     if (wanted.gender) {
       const byGender = catalogVoices.find(voice => inferSpeechVoiceTraits(voice).gender === wanted.gender);
       if (byGender) return byGender;
     }
-    if (wanted.language) {
-      const byLang = catalogVoices.find(voice => inferSpeechVoiceTraits(voice).language === wanted.language);
-      if (byLang) return byLang;
-    }
   }
 
   const trimmedDefault = defaultVoice?.trim();
+  if (normalizedPreferredLang) {
+    if (trimmedDefault && catalogVoices.includes(trimmedDefault)) {
+      const defLang = inferSpeechVoiceTraits(trimmedDefault).language;
+      if (!defLang || defLang === normalizedPreferredLang) return trimmedDefault;
+    }
+    const byPreferredLang = catalogVoices.find(voice => inferSpeechVoiceTraits(voice).language === normalizedPreferredLang);
+    if (byPreferredLang) return byPreferredLang;
+  }
+
   if (trimmedDefault && catalogVoices.includes(trimmedDefault)) return trimmedDefault;
   return catalogVoices[0];
 }

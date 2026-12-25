@@ -134,6 +134,8 @@ export interface StitchClipInput {
   transitionIn?: StitchTransitionKind;
   transitionDurationSec?: number;
   keepAudio?: boolean;
+  /** True when the clip carries intentional native speech/narration that should duck BGM. */
+  speechAudio?: boolean;
   filterPreset?: StitchFilterPreset;
 }
 
@@ -306,11 +308,14 @@ export function buildStitchFilterGraph(
     parts.push('format=yuv420p');
     const colorFilter = clip.filterPreset ? COLOR_PRESET_FILTER[clip.filterPreset] : undefined;
     if (colorFilter) parts.push(colorFilter);
+    if (clips.length > 1) parts.push('settb=AVTB');
     filters.push(`[${i}:v:0]${parts.join(',')}[v${i}]`);
   });
 
-  // 2. Assemble video timeline (hard cuts or xfade transitions)
+  // 2. Assemble video timeline (hard cuts or xfade transitions) and record exact transition
+  // overlaps once so clip audio assembly stays frame-locked across transitions.
   const hasAnyTransition = clips.some((clip, i) => i > 0 && Boolean(clip.transitionIn && XFADE_MAP[clip.transitionIn]));
+  const transitionDurs: number[] = clips.map(() => 0);
   let totalDuration = clipMetrics[0].outDuration;
   let videoLabel = '[v0]';
 
@@ -333,11 +338,12 @@ export function buildStitchFilterGraph(
         const reqDur = clips[i].transitionDurationSec ?? 0.5;
         const maxSafe = Math.min(accDur * 0.45, clipDur * 0.45);
         const transDur = clamp(reqDur, 0.1, Math.max(0.1, Math.min(2, maxSafe)));
+        transitionDurs[i] = transDur;
         const offset = Math.max(0, accDur - transDur);
-        filters.push(`${cur}${next}xfade=transition=${xfadeKind}:duration=${fmt(transDur)}:offset=${fmt(offset)}${out}`);
+        filters.push(`${cur}${next}xfade=transition=${xfadeKind}:duration=${fmt(transDur)}:offset=${fmt(offset)},settb=AVTB${out}`);
         accDur = accDur + clipDur - transDur;
       } else {
-        filters.push(`${cur}${next}concat=n=2:v=1:a=0${out}`);
+        filters.push(`${cur}${next}concat=n=2:v=1:a=0,settb=AVTB${out}`);
         accDur = accDur + clipDur;
       }
       cur = out;
@@ -390,23 +396,56 @@ export function buildStitchFilterGraph(
     videoMap = '[captioned]';
   }
 
-  // 4. Audio mixing: mute raw clip audio by default when external VO/BGM/SFX tracks exist (OPEND-8740 / OPEND-8745)
+  // 4. Audio mixing: preserve legacy default (mute raw clip audio when external tracks exist)
+  // while honoring explicit per-clip keepAudio/speechAudio opt-in and overlap-locked transitions.
   const hasExternalAudio = audioTracks.length > 0;
   const defaultKeepClipAudio = packaging.keepClipAudio ?? !hasExternalAudio;
-  const keepAnyClipAudio = clips.some((clip, i) => {
+  const isClipKept = (clip: StitchClipInput, i: number): boolean => {
     const keep = clip.keepAudio ?? defaultKeepClipAudio;
     return keep && clip.info.hasAudio && !clip.info.isImage && clipMetrics[i].outDuration > 0;
-  });
+  };
+  const keepAnyClipAudio = clips.some((clip, i) => isClipKept(clip, i));
+  const hasNativeSpeechAudio = clips.some((clip, i) => isClipKept(clip, i) && clip.speechAudio === true);
+  const allKeptClipsAreSpeech =
+    hasNativeSpeechAudio && clips.every((clip, i) => !isClipKept(clip, i) || clip.speechAudio === true);
+
+  const foldAudioSegments = (segments: readonly string[], outLabel: string, prefix: string): string => {
+    if (segments.length === 1) return segments[0];
+    if (!hasAnyTransition) {
+      filters.push(`${segments.join('')}concat=n=${segments.length}:v=0:a=1${outLabel}`);
+      return outLabel;
+    }
+    let cur = segments[0];
+    for (let i = 1; i < segments.length; i++) {
+      const next = segments[i];
+      const out = i === segments.length - 1 ? outLabel : `[${prefix}x${i}]`;
+      const transDur = transitionDurs[i];
+      if (transDur > 0) {
+        filters.push(`${cur}${next}acrossfade=d=${fmt(transDur)}:c1=tri:c2=tri${out}`);
+      } else {
+        filters.push(`${cur}${next}concat=n=2:v=0:a=1${out}`);
+      }
+      cur = out;
+    }
+    return cur;
+  };
 
   const voLabels: string[] = [];
   const bgmLabels: string[] = [];
   const otherAudioLabels: string[] = [];
+  let clipAudioLabel: string | undefined;
+  let clipSpeechControlLabel: string | undefined;
+
+  const hasBgmTracks = audioTracks.some(track => track.role === 'bgm');
+  const needsSeparateSpeechControl =
+    hasNativeSpeechAudio && !allKeptClipsAreSpeech && hasBgmTracks && packaging.duckBgm !== false;
 
   if (keepAnyClipAudio) {
     const audioSegments: string[] = [];
+    const speechControlSegments: string[] = [];
     clips.forEach((clip, i) => {
       const m = clipMetrics[i];
-      const keep = (clip.keepAudio ?? defaultKeepClipAudio) && clip.info.hasAudio && !clip.info.isImage;
+      const keep = isClipKept(clip, i);
       if (keep) {
         const chain: string[] = [stereo];
         if (m.srcStart > 0) chain.push(`atrim=start=${fmt(m.srcStart)}:duration=${fmt(m.srcDur)}`);
@@ -419,25 +458,39 @@ export function buildStitchFilterGraph(
         chain.push('apad');
         chain.push(`atrim=duration=${fmt(m.outDuration)}`);
         chain.push('asetpts=PTS-STARTPTS');
+        const crossfadesIn = i > 0 && transitionDurs[i] > 0;
+        const crossfadesOut = i + 1 < clips.length && transitionDurs[i + 1] > 0;
         if (m.outDuration > 0.08) {
-          chain.push('afade=t=in:st=0:d=0.02');
-          chain.push(`afade=t=out:st=${fmt(m.outDuration - 0.02)}:d=0.02`);
+          if (!crossfadesIn) chain.push('afade=t=in:st=0:d=0.02');
+          if (!crossfadesOut) chain.push(`afade=t=out:st=${fmt(m.outDuration - 0.02)}:d=0.02`);
         }
-        filters.push(`[${i}:a:0]${chain.join(',')}[a${i}]`);
+        if (needsSeparateSpeechControl && clip.speechAudio === true) {
+          filters.push(`[${i}:a:0]${chain.join(',')},asplit=2[a${i}][as${i}]`);
+          speechControlSegments.push(`[as${i}]`);
+        } else {
+          filters.push(`[${i}:a:0]${chain.join(',')}[a${i}]`);
+          if (needsSeparateSpeechControl) {
+            filters.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${fmt(m.outDuration)},asetpts=PTS-STARTPTS[as${i}]`);
+            speechControlSegments.push(`[as${i}]`);
+          }
+        }
       } else {
         filters.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${fmt(m.outDuration)},asetpts=PTS-STARTPTS[a${i}]`);
+        if (needsSeparateSpeechControl) {
+          filters.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${fmt(m.outDuration)},asetpts=PTS-STARTPTS[as${i}]`);
+          speechControlSegments.push(`[as${i}]`);
+        }
       }
       audioSegments.push(`[a${i}]`);
     });
-    if (audioSegments.length === 1) {
-      otherAudioLabels.push('[a0]');
-    } else {
-      filters.push(`${audioSegments.join('')}concat=n=${audioSegments.length}:v=0:a=1[original]`);
-      otherAudioLabels.push('[original]');
+    clipAudioLabel = foldAudioSegments(audioSegments, '[original]', 'ax');
+    if (needsSeparateSpeechControl) {
+      clipSpeechControlLabel = foldAudioSegments(speechControlSegments, '[original_sc]', 'asx');
     }
   }
 
   const hasVoTracks = audioTracks.some(track => track.role === 'vo');
+  const hasForegroundSpeech = hasVoTracks || hasNativeSpeechAudio;
 
   audioTracks.forEach((track, j) => {
     const inputIdx = clips.length + j;
@@ -465,7 +518,7 @@ export function buildStitchFilterGraph(
       chain.push('aecho=0.8:0.88:60|120:0.45|0.3');
     }
 
-    const defaultVol = role === 'bgm' ? (hasVoTracks ? 0.38 : 0.85) : 1;
+    const defaultVol = role === 'bgm' ? (hasForegroundSpeech ? 0.38 : 0.85) : 1;
     const vol = clamp(track.volume ?? defaultVol, 0, 3);
     if (Math.abs(vol - 1) > 0.001) {
       chain.push(`volume=${fmt(vol)}`);
@@ -498,26 +551,86 @@ export function buildStitchFilterGraph(
     else otherAudioLabels.push(label);
   });
 
-  // 5. BGM sidechain ducking when VO + BGM are both present
+  // 5. BGM bus shaping (trim + smooth BGM-only ending fade) & speech-keyed sidechain ducking.
+  // Always pad the sidechain control bus to full totalDuration so short VO clips never truncate BGM.
   const mixInputs: string[] = [];
-  if (voLabels.length > 0 && bgmLabels.length > 0 && packaging.duckBgm !== false) {
-    if (voLabels.length === 1) {
-      filters.push(`${voLabels[0]}asplit=2[vo_sc][vo_mix]`);
-    } else {
-      filters.push(`${voLabels.join('')}amix=inputs=${voLabels.length}:duration=longest:dropout_transition=0:normalize=0,asplit=2[vo_sc][vo_mix]`);
-    }
+  let shapedBgmLabel: string | undefined;
+  if (bgmLabels.length > 0) {
+    const bgmFadeOut = Math.min(1.2, Math.max(0.05, totalDuration * 0.15));
+    const bgmFadeStart = Math.max(0, totalDuration - bgmFadeOut);
     if (bgmLabels.length === 1) {
-      filters.push(`${bgmLabels[0]}acopy[bgm_raw]`);
+      filters.push(
+        `${bgmLabels[0]}atrim=0:${fmt(totalDuration)},asetpts=PTS-STARTPTS,afade=t=out:st=${fmt(bgmFadeStart)}:d=${fmt(bgmFadeOut)}[bgm_raw]`,
+      );
     } else {
-      filters.push(`${bgmLabels.join('')}amix=inputs=${bgmLabels.length}:duration=longest:dropout_transition=0:normalize=0[bgm_raw]`);
+      filters.push(
+        `${bgmLabels.join('')}amix=inputs=${bgmLabels.length}:duration=longest:dropout_transition=0:normalize=0,atrim=0:${fmt(totalDuration)},asetpts=PTS-STARTPTS,afade=t=out:st=${fmt(bgmFadeStart)}:d=${fmt(bgmFadeOut)}[bgm_raw]`,
+      );
     }
-    filters.push('[bgm_raw][vo_sc]sidechaincompress=threshold=0.04:ratio=4:attack=30:release=350[bgm_ducked]');
-    mixInputs.push('[vo_mix]', '[bgm_ducked]', ...otherAudioLabels);
-  } else {
-    mixInputs.push(...voLabels, ...bgmLabels, ...otherAudioLabels);
+    shapedBgmLabel = '[bgm_raw]';
   }
 
-  // 6. Master mix, smooth ending fade-out, and broadcast loudness normalization (-14 LUFS)
+  const shouldDuckBgm =
+    Boolean(shapedBgmLabel)
+    && packaging.duckBgm !== false
+    && (voLabels.length > 0 || hasNativeSpeechAudio);
+
+  if (shouldDuckBgm && shapedBgmLabel) {
+    const controlTapLabels: string[] = [];
+    if (voLabels.length === 1) {
+      filters.push(`${voLabels[0]}asplit=2[vo_sc_raw][vo_mix]`);
+      mixInputs.push('[vo_mix]');
+      controlTapLabels.push('[vo_sc_raw]');
+    } else if (voLabels.length > 1) {
+      filters.push(
+        `${voLabels.join('')}amix=inputs=${voLabels.length}:duration=longest:dropout_transition=0:normalize=0,asplit=2[vo_sc_raw][vo_mix]`,
+      );
+      mixInputs.push('[vo_mix]');
+      controlTapLabels.push('[vo_sc_raw]');
+    }
+
+    if (clipAudioLabel) {
+      if (hasNativeSpeechAudio) {
+        if (clipSpeechControlLabel) {
+          // Mixed speech + non-speech kept clips: audible bus already separated from speech-only control bus.
+          mixInputs.push(clipAudioLabel);
+          filters.push(`${clipSpeechControlLabel}highpass=f=200,lowpass=f=3500[clip_sc_raw]`);
+          controlTapLabels.push('[clip_sc_raw]');
+        } else {
+          filters.push(`${clipAudioLabel}asplit=2[clip_sc_in][clip_mix]`);
+          mixInputs.push('[clip_mix]');
+          // Band-limit only the control tap so low-frequency room rumble does not falsely crush BGM.
+          filters.push('[clip_sc_in]highpass=f=200,lowpass=f=3500[clip_sc_raw]');
+          controlTapLabels.push('[clip_sc_raw]');
+        }
+      } else {
+        mixInputs.push(clipAudioLabel);
+      }
+    }
+
+    if (controlTapLabels.length === 1) {
+      filters.push(`${controlTapLabels[0]}apad,atrim=0:${fmt(totalDuration)},asetpts=PTS-STARTPTS[vo_sc]`);
+    } else {
+      filters.push(
+        `${controlTapLabels.join('')}amix=inputs=${controlTapLabels.length}:duration=longest:dropout_transition=0:normalize=0,apad,atrim=0:${fmt(totalDuration)},asetpts=PTS-STARTPTS[vo_sc]`,
+      );
+    }
+    const scThreshold = hasNativeSpeechAudio ? '0.08' : '0.04';
+    const scRatio = hasNativeSpeechAudio ? '3.5' : '4';
+    filters.push(
+      `${shapedBgmLabel}[vo_sc]sidechaincompress=threshold=${scThreshold}:ratio=${scRatio}:attack=30:release=350[bgm_ducked]`,
+    );
+    mixInputs.push('[bgm_ducked]', ...otherAudioLabels);
+  } else {
+    mixInputs.push(
+      ...voLabels,
+      ...(clipAudioLabel ? [clipAudioLabel] : []),
+      ...(shapedBgmLabel ? [shapedBgmLabel] : []),
+      ...otherAudioLabels,
+    );
+  }
+
+  // 6. Master mix, crisp anti-pop ending fade (dialogue stays unattenuated), and -14 LUFS loudness norm.
   if (mixInputs.length === 0) {
     filters.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${fmt(totalDuration)}[mix]`);
   } else {
@@ -527,9 +640,7 @@ export function buildStitchFilterGraph(
       filters.push(`${mixInputs.join('')}amix=inputs=${mixInputs.length}:duration=longest:dropout_transition=0:normalize=0[mix_raw]`);
     }
     const targetLufs = clamp(packaging.targetLufs ?? -14, -24, -8);
-    const masterFadeOut = bgmLabels.length > 0
-      ? Math.min(1.2, Math.max(0.05, totalDuration * 0.15))
-      : Math.min(0.06, Math.max(0.02, totalDuration * 0.1));
+    const masterFadeOut = Math.min(0.06, Math.max(0.02, totalDuration * 0.1));
     const fadeStart = Math.max(0, totalDuration - masterFadeOut);
     filters.push(
       `[mix_raw]apad,atrim=0:${fmt(totalDuration)},afade=t=out:st=${fmt(fadeStart)}:d=${fmt(masterFadeOut)},loudnorm=I=${fmt(targetLufs)}:TP=-1.5:LRA=7[mix]`,

@@ -329,6 +329,23 @@ describe('OpenTV cloud stitch job lifecycle normalization', () => {
       lastRenderedSignature: sig1,
     };
     assert.equal(resolveReusableExportAsset(dirtyWithV1Meta, sig2, v2LatestRender, null, '短剧'), undefined);
+
+    // OPEND-9236: changing per-clip keepAudio/speechAudio or packaging audio mix controls invalidates export reuse
+    const sigClipKeepAudio = computeExportSignature({
+      ...baseTimeline,
+      clips: [{ ...baseTimeline.clips[0], keepAudio: true, speechAudio: true }],
+    });
+    assert.notEqual(sigClipKeepAudio, sig1);
+    const sigDuckOff = computeExportSignature({
+      ...baseTimeline,
+      packaging: { duckBgm: false },
+    });
+    assert.notEqual(sigDuckOff, sig1);
+    const sigLufs = computeExportSignature({
+      ...baseTimeline,
+      packaging: { targetLufs: -16 },
+    });
+    assert.notEqual(sigLufs, sig1);
   });
 
   it('OPEND-8763: exportStage formats staged stitch percentages and fetchBoundedDownloadBlob guards against OOM', async () => {

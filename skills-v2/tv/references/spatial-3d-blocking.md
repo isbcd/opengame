@@ -47,7 +47,7 @@ Turn a deterministic, zero-GPU 3D set into spatially locked multi-shot video acr
 3. **Stage 4 (Confirmed Quote) — Spatially locked motion:**
    - *Single-angle camera move:* Stylized keyframe -> `image-to-video`.
    - *Start-to-end angle transition:* Angle A stylized keyframe (`first_frame`) + Angle B stylized keyframe (`last_frame`) -> `first-last-frame` video node.
-   - *Multi-view consistency:* `quad` overview + shot-angle stylized keyframes + locked character turnaround sheet -> `reference-to-video` node (respecting the live video capability's maximum reference image count).
+   - *Multi-view consistency:* `quad` overview + shot-angle stylized keyframes + clean single-subject character reference (avoiding multi-view turnaround grids on video inputs) -> `reference-to-video` node (strictly within the live video capability's maximum reference image count).
 
 ## 4. Fallback when 3D spatial blocking is unavailable
 

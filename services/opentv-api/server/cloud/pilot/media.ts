@@ -412,9 +412,29 @@ export function normalizeCloudCatalogRow(row: Record<string, unknown>, env: Node
           ? 'sfx'
           : 'tts'
       : undefined;
+  const caps = (row.capabilities && typeof row.capabilities === 'object' ? row.capabilities : {}) as Record<string, unknown>;
+  const speechVoices = audioSubKind === 'tts' ? catalogSpeechVoices(row, caps) : undefined;
+  const extractedCaps = extractCloudModelCapabilities(row);
+  const supportsRef2vVideo =
+    modality === 'video'
+    && (
+      (extractedCaps.maxInputImages !== undefined && extractedCaps.maxInputImages > 2)
+      || caps.multi_reference === true
+      || caps.reference_images === true
+      || (typeof caps.max_input_videos === 'number' && caps.max_input_videos > 0)
+    );
+  const supportsFlfVideo =
+    modality === 'video'
+    && extractedCaps.maxInputImages !== undefined
+    && extractedCaps.maxInputImages >= 2;
   const supportedModes =
     modality === 'video'
-      ? ['text-to-video', 'image-to-video']
+      ? [
+          'text-to-video',
+          ...(extractedCaps.maxInputImages === 0 ? [] : ['image-to-video']),
+          ...(supportsFlfVideo ? ['first-last-frame'] : []),
+          ...(supportsRef2vVideo ? ['reference-to-video'] : []),
+        ]
       : modality === 'audio'
         ? audioSubKind === 'music'
           ? ['text-to-music']
@@ -424,9 +444,6 @@ export function normalizeCloudCatalogRow(row: Record<string, unknown>, env: Node
         : modality === 'text'
           ? ['chat', 'director']
           : ['text-to-image', 'image-to-image'];
-  const caps = (row.capabilities && typeof row.capabilities === 'object' ? row.capabilities : {}) as Record<string, unknown>;
-  const speechVoices = audioSubKind === 'tts' ? catalogSpeechVoices(row, caps) : undefined;
-  const extractedCaps = extractCloudModelCapabilities(row);
   const mergedCapabilities = speechVoices && (speechVoices.voices.length > 0 || speechVoices.defaultVoice)
     ? {
         ...(extractedCaps ?? {}),

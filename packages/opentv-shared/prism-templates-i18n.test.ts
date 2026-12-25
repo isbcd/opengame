@@ -184,4 +184,17 @@ test('OPEND-8875: reconcileSpeechVoiceForCatalog dynamically maps stale, cross-p
   assert.equal(reconcileSpeechVoiceForCatalog('narrator_elder', liveBytePlus), 'zh_male_m191_uranus_bigtts');
   assert.equal(reconcileSpeechVoiceForCatalog('male_en', liveBytePlus), 'en_male_tim_uranus_bigtts');
   assert.equal(reconcileSpeechVoiceForCatalog('female_en', liveBytePlus), 'en_female_stokie_uranus_bigtts');
+
+  // OPEND-9236: language strictly outranks gender so a retired Chinese male voice falls back to a Chinese voice
+  // rather than an English male voice when no zh_male exists in catalog.
+  const noZhMaleCatalog = ['en_male_tim_uranus_bigtts', 'zh_female_vv_uranus_bigtts'];
+  assert.equal(
+    reconcileSpeechVoiceForCatalog('zh_male_retired_uranus_bigtts', noZhMaleCatalog, 'en_male_tim_uranus_bigtts'),
+    'zh_female_vv_uranus_bigtts',
+  );
+  // Empty requested voice with preferredLanguage='zh' picks a Chinese voice ahead of an English defaultVoice.
+  assert.equal(
+    reconcileSpeechVoiceForCatalog('', noZhMaleCatalog, 'en_male_tim_uranus_bigtts', 'zh'),
+    'zh_female_vv_uranus_bigtts',
+  );
 });

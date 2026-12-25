@@ -657,6 +657,82 @@ describe('TV Studio Deterministic Read-Only Verifiers', () => {
     assert.equal(cleanMultiGenre.stats.warningCount, 0, JSON.stringify(cleanMultiGenre.issues));
   });
 
+  it('OPEND-9236: supports dual-track Ref2V graphs, catches unwired zero-keyframe Ref2V actors, enforces maxInputImages/durations, and advises on voice-language mismatch', () => {
+    // 1. Dual-track canvas: character anchor feeds Ref2V sequence directly + characterless auxiliary establishing keyframe -> passes with 0 blocking errors
+    const dualTrackReport = runTvCanvasAudit({
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'char-lead', type: 'image', data: { label: 'Lead Portrait', role: 'character', aspectRatio: '9:16', prompt: 'Clean portrait', model: 'nano-banana-3' } },
+        { id: 'scene-hall', type: 'image', data: { label: 'Palace Hall', role: 'scene', aspectRatio: '9:16', prompt: 'Empty hall', model: 'nano-banana-3' } },
+        { id: 'kf-est', type: 'image', data: { label: 'Establishing KF', mode: 'image-to-image', aspectRatio: '9:16', prompt: 'Empty hall wide', model: 'nano-banana-3' } },
+        { id: 'vid-est', type: 'video', data: { label: 'Establishing Shot', mode: 'image-to-video', aspectRatio: '9:16', durationSec: 4, generateAudio: false, prompt: 'Slow push-in', model: 'seedance-2.0' } },
+        { id: 'vid-seq1', type: 'video', data: { label: 'Dialogue Seq 1', mode: 'reference-to-video', aspectRatio: '9:16', durationSec: 8, generateAudio: true, prompt: 'Continuous confrontation', model: 'seedance-2.0' } },
+        { id: 'ed-1', type: 'editor', data: { label: 'Ep 1', aspectRatio: '9:16' } },
+      ],
+      edges: [
+        { id: 'e1', source: 'scene-hall', target: 'kf-est', targetHandle: 'ref_image' },
+        { id: 'e2', source: 'kf-est', target: 'vid-est', targetHandle: 'first_frame' },
+        { id: 'e3', source: 'char-lead', target: 'vid-seq1', targetHandle: 'ref_image' },
+        { id: 'e4', source: 'scene-hall', target: 'vid-seq1', targetHandle: 'ref_image' },
+        { id: 'e5', source: 'vid-est', target: 'ed-1' },
+        { id: 'e6', source: 'vid-seq1', target: 'ed-1' },
+      ],
+    });
+    assert.equal(dualTrackReport.passed, true, JSON.stringify(dualTrackReport.issues));
+    assert.equal(dualTrackReport.issues.filter(i => i.code === 'unlinked_character_reference').length, 0);
+    assert.equal(dualTrackReport.issues.filter(i => i.code === 'keyframe_missing_character_ref').length, 1);
+
+    // 2. Zero-keyframe Ref2V canvas with unwired character anchor -> caught as blocking unlinked_character_reference
+    const unwiredRef2vReport = runTvCanvasAudit({
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'char-lead', type: 'image', data: { label: 'Lead Portrait', role: 'character', aspectRatio: '9:16', prompt: 'Clean portrait', model: 'nano-banana-3' } },
+        { id: 'scene-hall', type: 'image', data: { label: 'Palace Hall', role: 'scene', aspectRatio: '9:16', prompt: 'Empty hall', model: 'nano-banana-3' } },
+        { id: 'vid-seq1', type: 'video', data: { label: 'Dialogue Seq 1', mode: 'reference-to-video', aspectRatio: '9:16', durationSec: 8, generateAudio: true, prompt: 'Speak', model: 'seedance-2.0' } },
+      ],
+      edges: [
+        { id: 'e1', source: 'scene-hall', target: 'vid-seq1', targetHandle: 'ref_image' },
+      ],
+    });
+    assert.equal(unwiredRef2vReport.passed, false);
+    assert.equal(unwiredRef2vReport.issues.some(i => i.code === 'unlinked_character_reference' && i.nodeId === 'char-lead'), true);
+
+    // 3. Capacity & duration checks when live model capability hints are supplied + voice-language mismatch advisory
+    const capReport = runTvCanvasAudit(
+      {
+        aspectRatio: '9:16',
+        nodes: [
+          { id: 'c1', type: 'image', data: { role: 'character', aspectRatio: '9:16', prompt: 'A', model: 'img-m' } },
+          { id: 'c2', type: 'image', data: { role: 'character', aspectRatio: '9:16', prompt: 'B', model: 'img-m' } },
+          { id: 's1', type: 'image', data: { role: 'scene', aspectRatio: '9:16', prompt: 'Hall', model: 'img-m' } },
+          { id: 'v1', type: 'video', data: { mode: 'reference-to-video', aspectRatio: '9:16', durationSec: 12, generateAudio: true, prompt: 'Talk', model: 'vid-cap-2' } },
+          { id: 'vo-bad-zh', type: 'audio', data: { audioTrackKind: 'voiceover', voiceId: 'en_male_tim_uranus_bigtts', dialogueText: '这一局，我们赢定了。', model: 'tts-v2' } },
+          { id: 'vo-bad-en', type: 'audio', data: { audioTrackKind: 'voiceover', voiceId: 'zh_female_vv_uranus_bigtts', dialogueText: 'The train leaves at midnight.', model: 'tts-v2' } },
+          { id: 'vo-good-zh', type: 'audio', data: { audioTrackKind: 'voiceover', voiceId: 'zh_male_m191_uranus_bigtts', dialogueText: '天亮前撤离。', model: 'tts-v2' } },
+          { id: 'vo-good-en', type: 'audio', data: { audioTrackKind: 'voiceover', language: 'en-US', voiceId: 'en_male_tim_uranus_bigtts', dialogueText: 'Move before dawn.', model: 'tts-v2' } },
+        ],
+        edges: [
+          { id: 'e1', source: 'c1', target: 'v1', targetHandle: 'ref_image' },
+          { id: 'e2', source: 'c2', target: 'v1', targetHandle: 'ref_image' },
+          { id: 'e3', source: 's1', target: 'v1', targetHandle: 'ref_image' },
+        ],
+      },
+      {
+        knownModels: [
+          { id: 'vid-cap-2', modality: 'video', supportedModes: ['text-to-video', 'image-to-video', 'reference-to-video'], maxInputImages: 2, supportedDurations: [5, 10] },
+        ],
+      },
+    );
+    assert.equal(capReport.passed, false);
+    assert.equal(capReport.issues.some(i => i.code === 'input_images_exceeded' && i.nodeId === 'v1'), true);
+    assert.equal(capReport.issues.some(i => i.code === 'unsupported_shot_duration' && i.nodeId === 'v1'), true);
+    const mismatchNodes = capReport.issues
+      .filter(i => i.code === 'voiceover_voice_language_mismatch' && i.severity === 'warning')
+      .map(i => i.nodeId)
+      .sort();
+    assert.deepEqual(mismatchNodes, ['vo-bad-en', 'vo-bad-zh']);
+  });
+
   it('interactive_audit passes a clean branching story with multiple reachable endings', () => {
     const cleanStory: TvInternalInteractiveStoryGraph = {
       id: 'story-clean',

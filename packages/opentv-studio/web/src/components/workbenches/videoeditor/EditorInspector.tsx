@@ -1211,10 +1211,27 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
                 ? '关闭后导出成片将静音原始视频音轨，仅保留配音/配乐'
                 : 'Mute source video audio and keep only voiceover/BGM'
             }
-            checked={timeline.keepClipAudio !== false}
-            onChange={(e) =>
-              onChangeTimeline({ ...timeline, keepClipAudio: e.target.checked }, true)
-            }
+            checked={(timeline.packaging?.keepClipAudio ?? timeline.keepClipAudio) !== false}
+            onChange={(e) => {
+              const enabled = e.target.checked;
+              onChangeTimeline(
+                {
+                  ...timeline,
+                  keepClipAudio: enabled,
+                  ...(timeline.packaging?.keepClipAudio !== undefined
+                    ? { packaging: { ...timeline.packaging, keepClipAudio: enabled } }
+                    : {}),
+                  ...(!enabled
+                    ? {
+                        clips: timeline.clips.map((c) =>
+                          c.track === 'video' && c.keepAudio === true ? { ...c, keepAudio: false } : c,
+                        ),
+                      }
+                    : {}),
+                },
+                true,
+              );
+            }}
           >
             <span className="otv-ve-toggle-label">{isZh ? '保留原片声音' : 'Keep Clip Audio'}</span>
           </Checkbox>
