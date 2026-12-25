@@ -166,6 +166,7 @@ test('Harness verifies pull requests into main and pilot/mfe', async () => {
   const harness = await readFile(new URL('harness.yml', ciPath), 'utf8');
   assert(harness.includes('types: [opened, synchronize, reopened, ready_for_review]'));
   assert.match(jobBody(harness, 'harness-gates'), /^    if: github\.event\.pull_request\.draft != true$/m);
+  assert.match(jobBody(harness, 'harness-gates'), /^    runs-on: ubuntu-24\.04$/m);
   const ignored = [...harness.matchAll(/^      - '([^']+)'$/gm)].map(match => match[1]);
   assert(harness.includes('    paths-ignore:'));
   assert.deepEqual(ignored, [
@@ -407,8 +408,9 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
     assert(shared.includes(`npm run test:studio -- --maxWorkers=3 --shard=${shard}/\${{ needs.policy.outputs.studio_shards }}`));
     assert(lane.indexOf('Install locked dependencies') < lane.indexOf('Studio regression on the shared install'));
   }
+  assert.match(policy, /^    runs-on: ubuntu-24\.04$/m);
   const gate = jobBody(ci, 'standalone');
-  assert(gate.includes("runs-on: ${{ needs.policy.outputs.windows_shim == 'true' && 'windows-2025' || ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04')) }}"));
+  assert(gate.includes("runs-on: ${{ needs.policy.outputs.windows_shim == 'true' && 'windows-2025' || 'ubuntu-24.04' }}"));
   const shim = stepBody(gate, 'Check real batch argument handling and shim resolution');
   assert(shim.includes("needs.policy.outputs.windows_shim == 'true'"));
   assert(shim.includes('node --experimental-strip-types --test tests/agent-cmd-shim.test.ts'));
