@@ -1670,6 +1670,7 @@ export function ModeComposerTopBar({
             aria-label={[styleTitle, ...styleParts].join(' · ')}
             data-active={styleActive || openMenu === styleMenuKey || undefined}
             data-open={openMenu === styleMenuKey || undefined}
+            data-style-trigger=""
             disabled={disabled}
           >
             <RemixIcon name="brush-line" size={13} />

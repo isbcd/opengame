@@ -1352,7 +1352,8 @@ it('shows Chinese image controls and keeps the design draft while docking the co
   const example = container.querySelector<HTMLButtonElement>('.om-sa-showcase-card')!;
   expect(example.textContent).toContain('GPT Image 2.6 · 图片');
   const composer = getComposerEditor(container);
-  expect(composer.getAttribute('data-placeholder')).toBe('描述你想生成的海报、插画、产品视觉图或参考修图需求…');
+  expect(composer.getAttribute('data-placeholder')).toMatch(/[\u3400-\u9fff]/u);
+  expect(container.querySelector('.om-sa-example-hint')?.textContent).toContain('Tab');
   await act(async () => example.click());
   expect(composer.textContent).toMatch(/[\u3400-\u9fff]/u);
   // Generic image/design template cards trigger the light sweep only, not the game Remix border glow.
@@ -1362,9 +1363,7 @@ it('shows Chinese image controls and keeps the design draft while docking the co
   const group = container.querySelector('.om-sa-mode-composer-group')!;
   const slot = group.querySelector<HTMLElement>('.om-sa-dock-slot')!;
   expect(slot.contains(composer)).toBe(true);
-  const exampleRow = slot.nextElementSibling!;
-  expect(exampleRow.querySelectorAll('.om-sa-prompt-starter-card')).toHaveLength(3);
-  expect(exampleRow.lastElementChild?.textContent).toBe('随机灵感');
+  expect(group.querySelector('.om-sa-prompt-starters')).toBeNull();
   expect(group.nextElementSibling?.querySelector('h3')?.textContent).toBe('探索模板');
   const scroll = container.querySelector<HTMLElement>('.om-sa-messages')!;
   Object.defineProperty(scroll, 'clientHeight', { value: 600 });
@@ -7928,9 +7927,16 @@ it('keeps one Design Studio template selected and uses only the latest pick on S
 });
 
 function expectDesignLandingModule(label: string) {
-  const selected = container.querySelectorAll('.om-sa-design-deck-card[aria-pressed="true"]');
-  expect(selected).toHaveLength(1);
-  expect(selected[0].textContent?.trim()).toBe(label);
+  const deckCards = [...container.querySelectorAll('.om-sa-design-deck-card')];
+  const isPrimaryDeckModule = deckCards.some(el => el.textContent?.trim() === label);
+  if (isPrimaryDeckModule) {
+    const selected = container.querySelectorAll('.om-sa-design-deck-card[aria-pressed="true"]');
+    expect(selected).toHaveLength(1);
+    expect(selected[0].textContent?.trim()).toBe(label);
+  } else {
+    const activeTab = container.querySelector('.om-sa-showcase-tab[aria-selected="true"]');
+    expect(activeTab?.textContent?.trim()).toContain(label);
+  }
   expect(container.querySelector('.om-sa-composer .om-sa-design-inner-head')).toBeNull();
   expect(container.querySelector('.om-sa-showcase-bar input[aria-label="Filter templates…"]')).toBeTruthy();
   expect(container.querySelector('.om-sa-showcase-bar .om-sa-showcase-more')).toBeNull();
@@ -7979,7 +7985,7 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
     await act(async () => designCard.click());
     await flushMore();
 
-    // Prototype leads the module row without changing the default selection.
+    // Top 5 Design Studio modules lead the landing tab row without changing the default selection.
     expect(container.textContent).toContain('Design anything, from visuals to live HTML');
     const moduleLabels = [...container.querySelectorAll('.om-sa-design-module-card')].map(el => el.textContent?.trim());
     expect(moduleLabels).toEqual([
@@ -7987,11 +7993,7 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
       'Image design',
       'Mobile App',
       'Slide deck',
-      'Website clone',
-      'Live artifact',
-      'Document',
       'Poster',
-      'WebGL',
     ]);
 
     // Default active module is Image design with integrated in-composer controls
@@ -8008,30 +8010,15 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
     expect(footerControls.textContent).toContain('Text to image');
     expect(footerControls.textContent).toContain('GPT Image 1.5');
     expect(footerControls.textContent).not.toContain('Options');
-    const examples = container.querySelector('.om-sa-prompt-starters')!;
-    expect(examples.querySelectorAll('.om-sa-prompt-starter-thumb')).toHaveLength(3);
-    expect(examples.lastElementChild?.textContent).toBe('Random inspiration');
+    expect(container.querySelector('.om-sa-prompt-starters')).toBeNull();
     expect(container.querySelector('.om-sa-composer .om-sa-inspire-btn')).toBeNull();
+    expect(getComposerEditor().getAttribute('data-placeholder')).toContain('wireless speaker');
+    expect(container.querySelector('.om-sa-example-hint')?.textContent).toContain('Tab');
     expect(container.querySelector('.om-sa-showcase-tabs')?.textContent).toContain('All image scenes');
 
     const draft = getComposerEditor();
     await typeInComposer(draft, 'Use the existing palette.');
-    const idea = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find(button => button.textContent?.trim() === label)!;
-    const firstIdea = idea('Cinematic product hero');
-    const secondIdea = idea('Editorial poster artwork');
-    await act(async () => firstIdea.click());
-    const firstPrompt = draft.querySelector('p:last-of-type')?.textContent;
     expect(draft.querySelector('p:first-child')?.textContent).toBe('Use the existing palette.');
-    expect(firstPrompt).not.toBe('Use the existing palette.');
-    await act(async () => secondIdea.click());
-    expect(draft.querySelector('p:first-child')?.textContent).toBe('Use the existing palette.');
-    expect(draft.textContent).not.toContain(firstPrompt);
-    const secondPrompt = draft.querySelector('p:last-of-type')?.textContent;
-    await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-inspire-btn')!.click());
-    expect(draft.querySelector('p:first-child')?.textContent).toBe('Use the existing palette.');
-    expect(draft.querySelector('p:last-of-type')?.textContent).not.toBe(secondPrompt);
-    expect(secondIdea.hasAttribute('data-active')).toBe(false);
 
     const imageTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-tab')];
     const brandTab = imageTabs.find(tab => tab.textContent?.startsWith('Brand Kits'))!;
@@ -8070,8 +8057,8 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
     expectDesignLandingModule('Prototype');
     expect(container.querySelector('.om-sa-composer-send .om-sa-model-trigger')).toBe(agentPicker);
     expect(container.querySelectorAll('.om-sa-composer .om-sa-model-trigger')).toHaveLength(1);
-    expect(container.querySelector('.om-sa-prompt-starters')?.textContent).toContain('Interactive SaaS dashboard');
-    expect(container.querySelector('.om-sa-prompt-starters')?.textContent).not.toContain('Cinematic product hero');
+    expect(container.querySelector('.om-sa-prompt-starters')).toBeNull();
+    expect(getComposerEditor(container).getAttribute('data-placeholder')).toContain('AI product landing page');
     const htmlFooter = container.querySelector('.om-sa-composer .om-sa-design-footer-controls')!;
     expect(htmlFooter.textContent).not.toContain('Responsive');
     expect(htmlFooter.textContent).toContain('Style & Theme');
@@ -8080,17 +8067,16 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
     expect(container.textContent).not.toContain('3D Shader Stage');
     expect(container.querySelector('.om-sa-showcase-iframe-wrap .om-design-card-thumb iframe')?.getAttribute('src')).toContain('?thumb=1');
 
-    // WebGL updates the footer, placeholder, quick ideas, and showcase cards.
-    const webglCard = [...container.querySelectorAll('.om-sa-design-module-card')].find(
-      el => el.textContent?.trim() === 'WebGL',
+    // WebGL updates the footer, placeholder, quick ideas, and showcase cards via the showcase filter tab.
+    const webglTab = [...container.querySelectorAll('.om-sa-showcase-tab')].find(
+      el => el.textContent?.trim().startsWith('WebGL'),
     ) as HTMLButtonElement;
-    await act(async () => webglCard.click());
+    await act(async () => webglTab.click());
     await flushMore();
 
     expectDesignLandingModule('WebGL');
     expect(container.querySelector('.om-sa-composer .om-sa-design-footer-controls')?.textContent).toContain('Particle field · Pointer');
     expect(getComposerEditor(container).getAttribute('data-placeholder')).toContain('WebGL');
-    expect(container.textContent).toContain('Reactive particle hero');
     expect(container.textContent).toContain('3D Shader Stage');
     expect(container.textContent).not.toContain('Fintech Interactive Landing');
 
@@ -8156,12 +8142,19 @@ it('switches Design modules from the deck and updates the footer without a dupli
 
   const footerControls = () => container.querySelector('.om-sa-composer .om-sa-design-footer-controls')!;
   const pickModule = async (label: string) => {
-    const card = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-design-deck-card')]
+    const deckCard = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-design-deck-card')]
       .find(button => button.textContent?.trim() === label);
-    expect(card).toBeTruthy();
-    await act(async () => card!.click());
-    await flushMore();
-    expectDesignLandingModule(label);
+    if (deckCard) {
+      await act(async () => deckCard.click());
+      await flushMore();
+      expectDesignLandingModule(label);
+    } else {
+      const filterTab = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-tab')]
+        .find(button => button.textContent?.trim().startsWith(label));
+      expect(filterTab).toBeTruthy();
+      await act(async () => filterTab!.click());
+      await flushMore();
+    }
     expect(footerControls().textContent).not.toContain('Options');
     expect(footerControls().textContent).not.toContain('Reference URL');
   };
@@ -8198,7 +8191,7 @@ it('switches Design modules from the deck and updates the footer without a dupli
   // Slide deck has its own slide count and density controls.
   await pickModule('Slide deck');
   expect(container.querySelector('.om-sa-composer-send .om-sa-model-trigger')).toBeTruthy();
-  expect(container.querySelector('.om-sa-prompt-starters')?.textContent).toContain('Investor pitch deck');
+  expect(getComposerEditor(container).getAttribute('data-placeholder')).toContain('investor pitch deck');
   expect(footerControls().textContent).toContain('Slides');
   expect(footerControls().textContent).not.toContain('Responsive');
 
@@ -8525,7 +8518,9 @@ it('enables sending as the Website clone URL changes without requiring Apply or 
 
   const switchModule = async (label: string) => {
     const card = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-design-deck-card')]
-      .find(button => button.textContent?.trim() === label)!;
+      .find(button => button.textContent?.trim() === label)
+      ?? [...container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-tab')]
+        .find(button => button.textContent?.trim().startsWith(label))!;
     await act(async () => card.click());
     await flushMore();
   };
@@ -11203,7 +11198,10 @@ it('enters the Slide deck and Document modules through Design Studio', async () 
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-home [data-starter="design"]')!.click());
   await flushMore();
   await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-design-module-card')]
-    .find(card => card.textContent?.trim() === 'Document')!.click());
+    .find(card => card.textContent?.trim() === 'Prototype')!.click());
+  await flushMore();
+  await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-tab')]
+    .find(tab => tab.textContent?.trim().startsWith('Document'))!.click());
   await flushMore();
 
   expectDesignLandingModule('Document');

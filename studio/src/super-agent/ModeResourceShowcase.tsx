@@ -17,7 +17,7 @@ import { designScenarios, isDesignScenario } from '../../../shared/design-projec
 import { galleryGenreId, galleryGenres } from '../../../shared/game-gallery';
 import { gameTagLabel } from '../../../shared/game-tags';
 import { gameGenres, type GameCard } from '../../../shared/game-contract';
-import type { SuperAgentDesignModuleId, SuperAgentModeId, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import type { SuperAgentModeId, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { Select } from '../components/ui/Select';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
@@ -97,24 +97,6 @@ import epicSeaOfStarsArt from '../motion/game/hero-art/sea-of-stars.webp';
 import epicSilksongArt from '../motion/game/hero-art/silksong.webp';
 import epicZeldaArt from '../motion/game/hero-art/zelda.webp';
 import lunarRef from '../motion/scene-art/apollo-11.webp';
-import { PromptStarterCard } from './PromptStarterCard';
-import landingPageArt from '../scenario/stage-art/design-landing-page.webp';
-import chartArt from '../scenario/stage-art/gemini-brief.webp';
-import editorialArt from '../scenario/stage-art/design-embed-images.webp';
-import fitnessArt from '../motion/scene-art/image-curated-fencers.webp';
-import walletArt from '../scenario/stage-art/inf-home-page.webp';
-import travelArt from '../motion/scene-art/komona-sunset.webp';
-import pitchArt from '../scenario/stage-art/design-promo-video.webp';
-import briefArt from '../scenario/stage-art/design-brief.webp';
-import launchArt from '../scenario/stage-art/motion-social.webp';
-import reportArt from '../scenario/stage-art/motion-brief.webp';
-import priceArt from '../scenario/stage-art/bf-detail-page.webp';
-import metricsArt from '../scenario/stage-art/gemini-code-animation.webp';
-import cohortArt from '../scenario/stage-art/gemini-social.webp';
-import particleArt from '../motion/scene-art/video-vfx-liquid.webp';
-import shaderArt from '../scenario/stage-art/gemini-stills.webp';
-import posterArt from '../motion/scene-art/image-curated-powder.webp';
-import campaignArt from '../scenario/stage-art/bf-social.webp';
 import speakerRoomRef from '../motion/scene-art/speaker-room.webp';
 import speakerStudioRef from '../motion/scene-art/speaker-studio.webp';
 import { sceneExamples } from '../motion/sceneShowcase';
@@ -382,54 +364,6 @@ export const SUPER_AGENT_MODES: readonly SuperAgentModeSpec[] = [
     ],
   },
 ];
-
-const DESIGN_MODULE_QUICK_IDEAS: Record<SuperAgentDesignModuleId, readonly { coverUrl: string; title: string; prompt: string; optionsPatch?: Partial<ModeComposerOptions> }[]> = {
-  prototype: [
-    { coverUrl: landingPageArt, title: 'AI product landing page', prompt: 'Build a responsive AI product landing page with interactive feature switcher, pricing toggle, and customer proof.' },
-    { coverUrl: chartArt, title: 'Interactive SaaS dashboard', prompt: 'Create a live analytics dashboard with KPI cards, interactive filters, and trend charts.' },
-    { coverUrl: editorialArt, title: 'Editorial studio showcase', prompt: 'Design a kinetic editorial agency portfolio website with bold typography and interactive project previews.' },
-  ],
-  'mobile-app': [
-    { coverUrl: fitnessArt, title: 'Fitness coaching app', prompt: 'Prototype a mobile fitness coaching app covering goal setup, weekly plans, workout check-ins and progress review.' },
-    { coverUrl: walletArt, title: 'Personal finance wallet', prompt: 'Design an iOS personal finance app with account balance, recent transactions, budget rings and quick transfer.' },
-    { coverUrl: travelArt, title: 'Travel itinerary companion', prompt: 'Create a mobile travel companion app with itinerary timeline, boarding pass card and offline city tips.' },
-  ],
-  deck: [
-    { coverUrl: pitchArt, title: 'Investor pitch deck', prompt: 'Create an 8-slide investor pitch deck covering problem, solution, traction KPIs, and roadmap with speaker notes.' },
-    { coverUrl: briefArt, title: 'Quarterly business review', prompt: 'Build a quarterly performance deck with metric comparisons, key milestones, and next-quarter priorities.' },
-    { coverUrl: launchArt, title: 'Product launch keynote', prompt: 'Design a clean 10-slide keynote presentation announcing a new hardware & AI product with bold visual slides.' },
-  ],
-  document: [
-    { coverUrl: briefArt, title: 'One-page designer resume', prompt: 'Draft a one-page resume for a senior product designer with summary, experience, skills and selected work.' },
-    { coverUrl: reportArt, title: 'Quarterly finance report', prompt: 'Write a two-page quarterly finance report with KPIs, charts and commentary.' },
-    { coverUrl: editorialArt, title: 'Competitor landscape brief', prompt: 'Draft a structured competitor analysis report with positioning matrix and executive summary.' },
-  ],
-  poster: [
-    { coverUrl: posterArt, title: 'Product launch vertical poster', prompt: 'Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art, and clear event details.' },
-    { coverUrl: campaignArt, title: 'Social editorial cover card', prompt: 'Create a shareable social cover card with one crisp headline, structured highlights, and clean safe margins.' },
-    { coverUrl: editorialArt, title: 'Exhibition & event key visual', prompt: 'Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.' },
-  ],
-  'web-clone': [
-    { coverUrl: walletArt, title: 'Clone a SaaS home page', prompt: 'Rebuild a modern developer-tool landing page as clean, responsive, editable HTML with interactive tabs.' },
-    { coverUrl: editorialArt, title: 'Rebuild an editorial blog', prompt: 'Recreate an editorial publication homepage with featured stories, reading list, and dark/light theme.' },
-    { coverUrl: priceArt, title: 'Responsive pricing page clone', prompt: 'Rebuild a multi-tier pricing page with billing toggle, feature comparison table, and FAQ accordion.' },
-  ],
-  'live-artifact': [
-    { coverUrl: chartArt, title: 'Live sales KPI dashboard', prompt: 'Create a live sales dashboard driven by data.json with KPIs, a trend chart and a top-accounts table.' },
-    { coverUrl: metricsArt, title: 'Real-time metrics board', prompt: 'Build an operational telemetry dashboard backed by data.json with live filter chips and status breakdown.' },
-    { coverUrl: cohortArt, title: 'Interactive cohort explorer', prompt: 'Design a retention cohort analysis viewer powered by data.json with date-range and segment controls.' },
-  ],
-  webgl: [
-    { coverUrl: particleArt, title: 'Reactive particle hero', prompt: 'Build a WebGL2 hero with a flowing particle field that reacts to the pointer and scroll.' },
-    { coverUrl: speakerRoomRef, title: 'Interactive 3D product stage', prompt: 'Create a WebGL2 interactive 3D showcase with smooth camera orbit, studio lighting, and material presets.' },
-    { coverUrl: shaderArt, title: 'Fluid shader background', prompt: 'Author an interactive GLSL shader canvas with live color palette controls and pointer ripples.' },
-  ],
-  image: [
-    { coverUrl: speakerStudioRef, title: 'Cinematic product hero', prompt: 'Generate a studio-lit matte ceramic wireless speaker hero visual with warm rim lighting on a dark slate surface.', optionsPatch: { imageScene: 'text-to-image' } },
-    { coverUrl: posterArt, title: 'Editorial poster artwork', prompt: 'Design a bold editorial campaign visual with dramatic lighting and clean composition.', optionsPatch: { imageScene: 'text-to-image' } },
-    { coverUrl: campaignArt, title: 'Brand campaign visual', prompt: 'Create a cohesive key visual artwork tailored for social launch banners and product thumbnails.', optionsPatch: { imageScene: 'text-to-image' } },
-  ],
-};
 
 const RESEARCH_SKILL_IDS = new Set([
   'research-decision-room',
@@ -1124,7 +1058,6 @@ export function ModeResourceShowcase({
   onPreloadGameFeed,
   composer,
   motionScenes,
-  designInspiration,
   onApplyTemplate,
   onFocusComposer,
   onPickPrompt,
@@ -1160,7 +1093,6 @@ export function ModeResourceShowcase({
     onSelect: (index: number) => void;
     tabs: ReturnType<typeof import('./studioPromptStarters').getMotionSceneTabs>;
   };
-  designInspiration?: ReactNode;
   onApplyTemplate: (options?: { remix?: boolean }) => void;
   onFocusComposer?: () => void;
   onPickPrompt: (prompt: string, meta?: PickPromptMeta) => void;
@@ -2257,7 +2189,11 @@ export function ModeResourceShowcase({
   );
 
   return (
-    <div className="om-sa-mode-showcase" data-motion-layout={motionScenes ? 'tabs' : undefined}>
+    <div
+      className="om-sa-mode-showcase"
+      data-motion-layout={motionScenes ? 'tabs' : undefined}
+      data-design-layout={mode.id === 'design' ? 'tabs' : undefined}
+    >
       {(mode.id !== 'game' || !playingGameId) && <div
         className="om-sa-mode-hero"
         data-game-theme={mode.id === 'game' ? gameTheme : undefined}
@@ -2424,27 +2360,6 @@ export function ModeResourceShowcase({
         {composer}
         {mode.id === 'motion' && onOpenMotionEditor && (
           <MotionEditorLink onOpen={onOpenMotionEditor} disabled={motionEditorDisabled} />
-        )}
-        {mode.id === 'design' && (
-          <div className="om-sa-prompt-starters" data-composer-source role="group" aria-label={t('Quick start prompts')}>
-            {DESIGN_MODULE_QUICK_IDEAS[
-              modeOptions?.designFormat === 'image' ? 'image' : (modeOptions?.designScenario ?? 'prototype')
-            ].map(idea => {
-              const prompt = t(idea.prompt);
-              return (
-                <PromptStarterCard
-                  key={idea.title}
-                  coverUrl={idea.coverUrl}
-                  title={prompt}
-                  data-active={composerText === prompt ? 'true' : undefined}
-                  onClick={() => onPickPrompt(prompt, { optionsPatch: idea.optionsPatch, referenceImage: null })}
-                >
-                  <span className="om-sa-prompt-starter-title">{t(idea.title)}</span>
-                </PromptStarterCard>
-              );
-            })}
-            {designInspiration}
-          </div>
         )}
         {mode.id !== 'game' && mode.id !== 'design' && !(mode.id === 'motion' && isMotionGraphicsView) && (
           <div className="om-sa-mode-ideas" data-composer-source>
